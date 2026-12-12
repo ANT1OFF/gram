@@ -1,9 +1,12 @@
 import * as Schema from "effect/Schema";
-import { rateLimitFields } from "./agent.ts";
+import { rateLimitFields, type LimitScope } from "./agent.ts";
 import { AgentKind } from "./domain.ts";
 
-/** The agents' names for the windows the meter shows; overage and per-model windows are left out. */
-export const SUBSCRIPTION_LIMIT_WINDOWS = ["five_hour", "seven_day"] as const;
+/**
+ * The agents' names for the windows the meter shows; overage and per-model windows are left out.
+ * `monthly` is GitHub Copilot's, a calendar month with more than one quota in it (`LimitRecord.quota`).
+ */
+export const SUBSCRIPTION_LIMIT_WINDOWS = ["five_hour", "seven_day", "monthly"] as const;
 export type SubscriptionLimitWindow = (typeof SUBSCRIPTION_LIMIT_WINDOWS)[number];
 
 export const isSubscriptionLimitWindow = (window: string): window is SubscriptionLimitWindow =>
@@ -26,6 +29,10 @@ export const LIMIT_SAMPLES_MAX = 120;
 export const LIMIT_SAME_WINDOW_MS = 10 * 60 * 1000;
 
 const LIMIT_DROP = 0.1;
+
+/** Whether reaching `limit` stops its whole login; absent `scope` is `account`. */
+export const limitStopsAccount = (limit: { readonly scope?: LimitScope | undefined }): boolean =>
+  limit.scope !== "models";
 
 /** One change in a window's use: when it was read and the share used then. */
 export const LimitSample = Schema.Struct({ at: Schema.Number, utilization: Schema.Number });
@@ -59,6 +66,8 @@ export const LimitRecord = Schema.Struct({
   profileId: Schema.optionalKey(Schema.String),
   /** The agent's name for it, one of `SUBSCRIPTION_LIMIT_WINDOWS`. */
   window: Schema.String,
+  quota: rateLimitFields.quota,
+  scope: rateLimitFields.scope,
   ...LimitReading.fields,
 });
 export type LimitRecord = typeof LimitRecord.Type;
@@ -66,6 +75,8 @@ export type LimitRecord = typeof LimitRecord.Type;
 /** What one report of a limit says, as `usageLimit` carries it. */
 export interface LimitReport {
   readonly status: LimitReading["status"];
+  readonly quota?: string | undefined;
+  readonly scope?: LimitScope | undefined;
   readonly utilization?: number | undefined;
   readonly resetsAt?: number | undefined;
   readonly credits?: true | undefined;
@@ -77,6 +88,8 @@ export interface LimitReport {
 /** A CLI-owned account query's normalized subscription window. */
 export interface SubscriptionLimitReport extends LimitReport {
   readonly window: SubscriptionLimitWindow;
+  readonly quota?: string;
+  readonly scope?: LimitScope;
   readonly utilization: number;
   readonly resetsAt?: number;
   readonly credits?: true;

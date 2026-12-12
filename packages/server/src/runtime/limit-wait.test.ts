@@ -252,6 +252,21 @@ describe("limitClearedBy", () => {
     ).toBe(false);
   });
 
+  it("clears past a quota that stops only some models, held by the one that stops the account", () => {
+    const month = { agent: "copilot", window: "monthly" };
+    const chat = (utilization: number, status = "allowed") =>
+      read(utilization, NOW, { ...month, quota: "chat", status });
+    const premium = read(1, NOW, {
+      ...month,
+      quota: "premium_interactions",
+      scope: "models",
+      status: "rejected",
+    });
+    expect(limitClearedBy([chat(0.2), premium], "copilot/", HIT, NOW)).toBe(true);
+    expect(limitClearedBy([premium], "copilot/", HIT, NOW)).toBe(false);
+    expect(limitClearedBy([chat(1, "rejected"), premium], "copilot/", HIT, NOW)).toBe(false);
+  });
+
   it("reads only the account's own login", () => {
     expect(limitClearedBy([read(0.1, NOW, { agent: "codex" })], "claude/", HIT, NOW)).toBe(false);
     expect(limitClearedBy([read(0.1, NOW, { profileId: "gw" })], "claude/", HIT, NOW)).toBe(false);

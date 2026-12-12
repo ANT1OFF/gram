@@ -12,6 +12,7 @@ import { ManagedRuntimes } from "./service.ts";
 import { LaunchChecksCache, pathLookup } from "../launch-checks/handler.ts";
 import { logDefects, type Handlers } from "../rpc/handlers/common.ts";
 import { makeCliUpdates } from "./cli-update.ts";
+import { copilotAccountHandlers } from "./copilot-account-handlers.ts";
 import { runtimeInstallHandlers } from "./install-handlers.ts";
 import { NPM_PACKAGES } from "./policy.ts";
 import { makeVendorReleases, npmView } from "./releases.ts";
@@ -101,7 +102,11 @@ const agentRuntimeHandlers = Effect.gen(function* () {
 /** The agent runtime group's handler layer: which install runs, and the managed store's installs. */
 export const AgentRuntimeHandlersLive = AgentRuntimeRpcs.toLayer(
   Effect.gen(function* () {
-    const handlers = { ...(yield* agentRuntimeHandlers), ...(yield* runtimeInstallHandlers) };
+    const handlers = {
+      ...(yield* agentRuntimeHandlers),
+      ...(yield* runtimeInstallHandlers),
+      ...(yield* copilotAccountHandlers),
+    };
     return AgentRuntimeRpcs.of(logDefects(AgentRuntimeRpcs, handlers));
   }),
 );

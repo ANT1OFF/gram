@@ -208,12 +208,14 @@ const WAKE_LOOK = "500 millis";
  * A thread whose folder its machine's resume couldn't put back (`StopMarks.blocked`) opens no
  * session there, and says why at once. Nor does one whose machine's resume made no progress for
  * too long while it waited. A relayed worker's wait ends at the start deadline even during a
- * restore. Its queued work retries once the folders are ready.
+ * restore. Its queued work retries once the folders are ready. Nor does one whose start was refused
+ * during the wait as this computer is signed out of the machine's server (`signedOutOf`): it ends
+ * at once with the app's words, and its queued work retries once signed in there again.
  */
 export const awaitedMachines =
   (
     get: (id: HostId) => Effect.Effect<WorkerHost, HostUnavailable>,
-    remote: Pick<RemoteHostsShape, "machines" | "stops">,
+    remote: Pick<RemoteHostsShape, "machines" | "stops" | "signedOutOf">,
     store: Pick<ThreadStore["Service"], "getSettings">,
     waitMs: number = WAKE_WAIT_MS,
   ) =>
@@ -243,6 +245,11 @@ export const awaitedMachines =
       );
       if (threadId !== undefined) remote.stops.awaiting(id, threadId);
       const stalledNow = () => remote.stops.stalled(id) !== undefined;
+      const toldBefore = remote.signedOutOf?.(id)?.told ?? 0;
+      const signedOutNow = () => {
+        const out = remote.signedOutOf?.(id);
+        return out !== undefined && out.told > toldBefore ? out : undefined;
+      };
       const ready = get(id).pipe(
         Effect.filterOrFail(
           settled,
@@ -269,6 +276,7 @@ export const awaitedMachines =
                   (at) =>
                     notBack() === undefined &&
                     !stalledNow() &&
+                    signedOutNow() === undefined &&
                     (at - since < waitMs ||
                       (machine.via === undefined && remote.stops.resumeRunning(id))),
                 ),
@@ -284,6 +292,17 @@ export const awaitedMachines =
               Effect.annotateLogs({ hostId: id, ...(threadId === undefined ? {} : { threadId }) }),
             );
             return yield* stop(RESUME_STALLED);
+          }
+          const out = host instanceof HostUnavailable ? signedOutNow() : undefined;
+          if (out !== undefined) {
+            yield* Effect.logWarning(
+              "a session waiting on a worker machine wasn't opened: this computer is signed out of its server",
+            ).pipe(
+              Effect.annotateLogs({ hostId: id, ...(threadId === undefined ? {} : { threadId }) }),
+            );
+            return yield* stop(
+              `${machine.name} can't be started from here. ${out.why} Queued work will retry once you're signed in.`,
+            );
           }
           if (host instanceof HostUnavailable) {
             if (machine.via === undefined) return yield* host;

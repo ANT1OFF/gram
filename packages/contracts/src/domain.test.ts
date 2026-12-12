@@ -179,6 +179,9 @@ describe("gateway helpers", () => {
     expect(gatewayKindOf("https://api.x.ai.example.invalid/v1")).toBeUndefined();
     // A LiteLLM-style gateway offers everything to everyone.
     expect(gatewayModelForAgent({}, { id: "gpt-6.1" }, "claude")).toBe(true);
+    // GitHub Copilot runs only on its own sign-in, on no gateway of any kind.
+    for (const profile of [{}, openRouter, xai])
+      expect(gatewayModelForAgent(profile, { id: "openai/gpt-6.1" }, "copilot")).toBe(false);
   });
 
   it("requires explicit context consent for the exact gateway endpoint", () => {

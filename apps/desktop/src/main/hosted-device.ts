@@ -26,8 +26,12 @@ export interface MadeDevice {
 }
 
 export interface DeviceHostOptions {
-  /** Makes the device; called once the app is ready, and only while the setting is on. */
-  readonly make: () => Promise<MadeDevice>;
+  /**
+   * Makes the device; called once the app is ready, and only while the setting is on. `stopping`
+   * is aborted when the app quits or the setting goes off before it is made
+   * (`HostedDeviceOptions.stopping`).
+   */
+  readonly make: (stopping: AbortSignal) => Promise<MadeDevice>;
   readonly ready: () => Promise<void>;
   readonly failed: (error: unknown) => void;
   /** The device came or went, for the windows that show it. */
@@ -56,6 +60,7 @@ export const createDeviceHost = (options: DeviceHostOptions): DeviceHost => {
   let wanted = false;
   let closed = false;
   let made: MadeDevice | undefined;
+  let making: AbortController | undefined;
   let turning: Promise<void> = Promise.resolve();
 
   const end = async () => {
@@ -75,7 +80,11 @@ export const createDeviceHost = (options: DeviceHostOptions): DeviceHost => {
     if (made !== undefined) return;
     await options.ready();
     if (!wanted || closed) return;
-    const next = await options.make();
+    const stopping = new AbortController();
+    making = stopping;
+    const next = await options.make(stopping.signal).finally(() => {
+      if (making === stopping) making = undefined;
+    });
     if (!wanted || closed) {
       await next.device.close().finally(next.end);
       return;
@@ -102,15 +111,18 @@ export const createDeviceHost = (options: DeviceHostOptions): DeviceHost => {
     setEmbedding: (on) => {
       if (on === wanted) return;
       wanted = on;
+      if (!on) making?.abort();
       void turn();
     },
     device: () => made?.device,
     stop: async () => {
       wanted = false;
+      making?.abort();
       await turn();
     },
     close: async () => {
       closed = true;
+      making?.abort();
       await turn();
     },
   };

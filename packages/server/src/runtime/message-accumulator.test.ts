@@ -109,6 +109,7 @@ describe("MessageAccumulator", () => {
         threadId: "synthetic",
         turn: {
           id: "turn",
+          clientTurnId: null,
           rootTurnId: null,
           status: "inProgress",
           items: [],
@@ -149,6 +150,7 @@ describe("MessageAccumulator", () => {
         threadId: "synthetic",
         turn: {
           id: "turn",
+          clientTurnId: null,
           rootTurnId: null,
           status: "interrupted",
           items: [],

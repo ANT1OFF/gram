@@ -282,6 +282,14 @@ export const ModelEvent = Schema.Struct({
 });
 
 /**
+ * What a limit stops once it is reached. `account`: every turn on the login, so Gram holds and
+ * waits on it. `models`: only the models it pays for (Copilot's premium requests), while the rest
+ * still run, so it never holds a brief or keeps a thread waiting.
+ */
+export const LimitScope = /* @__PURE__ */ Schema.Literals(["account", "models"]);
+export type LimitScope = typeof LimitScope.Type;
+
+/**
  * A usage limit the agent is near (`warning`) or at (`rejected`), as the agent reported it, or a
  * plain reading of it (`allowed`) for the usage meter, which never notifies.
  */
@@ -289,6 +297,10 @@ export const rateLimitFields = {
   status: Schema.Literals(["allowed", "warning", "rejected"]),
   /** The agent's name for the limit's window, e.g. `five_hour` or `overage`; `usage` when it gave none. */
   window: Schema.String,
+  /** Which of the window's quotas, where it has several (Copilot's `chat`, `premium_interactions`). */
+  quota: Schema.optionalKey(Schema.String),
+  /** What the limit stops once reached (`LimitScope`); absent is `account`. */
+  scope: Schema.optionalKey(LimitScope),
   /** How much of the window is used, from 0 to 1. */
   utilization: Schema.optionalKey(Schema.Number),
   /** When the window resets, in epoch milliseconds. */

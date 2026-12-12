@@ -118,6 +118,12 @@ export const MachineState = Schema.Struct({
   /** What whoever runs it last said of it (`MachineProviderWord`); set only while it is offline. */
   provider: Schema.optionalKey(MachineProviderWord),
   /**
+   * Epoch ms since this computer is known to be signed out of the hosted server the machine came
+   * through, so nothing here can start it until the person signs in there again. Set only while
+   * it is offline.
+   */
+  signedOut: Schema.optionalKey(Schema.Number),
+  /**
    * The hosted server a provisioned host came through, for a worker's machine a desktop asked one
    * for: the server's own name for itself, and its mark as a `data:` image where it gave one
    * (`hosted-logo.ts`). A thread on it is said to run on that server's machine.

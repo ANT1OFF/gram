@@ -52,6 +52,12 @@ const machine = (
 
 const callFor = (person: string | undefined) => Effect.provideService(RoutedFor, { person });
 
+const sharingSaid = (said: object) =>
+  parseChoices({
+    choices: [{ id: "size", label: "Size", options: [{ id: "large", label: "Large" }] }],
+    sharing: { workers: { large: 2 }, ...said },
+  })?.sharing;
+
 describe("hosts provisioned on demand: placement", () => {
   const ada = machine({ id: "m-ada", owner: "ada", onDemand: "personal" });
   const grace = machine({ id: "m-grace", owner: "grace", onDemand: "personal" });
@@ -375,6 +381,20 @@ describe("hosts provisioned on demand: requests and progress", () => {
     });
     expect(parseChoices({ choices: [] })).toBeUndefined();
     expect(parseChoices("size")).toBeUndefined();
+  });
+
+  it("reads that a move up may name its pull request only as `true`, and only with `movesUp`", () => {
+    expect(sharingSaid({ movesUp: true, movesUpPullRequests: true })).toMatchObject({
+      movesUp: true,
+      movesUpPullRequests: true,
+    });
+    for (const said of [
+      { movesUpPullRequests: true },
+      { movesUp: true, movesUpPullRequests: "true" },
+      { movesUp: true, movesUpPullRequests: 1 },
+      { movesUp: "true", movesUpPullRequests: true },
+    ])
+      expect(sharingSaid(said)).not.toHaveProperty("movesUpPullRequests");
   });
 
   it("asks the provider for a person's choices once in a while, and offers none it can't read", async () => {

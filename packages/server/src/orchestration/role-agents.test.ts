@@ -7,6 +7,7 @@ describe("roleAgentsFrom", () => {
     expect(roleAgentsFrom("antigravity, grok")).toEqual(["grok", "antigravity"]);
     expect(roleAgentsFrom(" Grok , opencode")).toEqual(["grok"]);
     expect(roleAgentsFrom("opencode,claude")).toEqual([]);
+    expect(roleAgentsFrom("copilot, grok")).toEqual(["grok"]);
     expect(roleAgentsFrom(undefined)).toEqual([]);
   });
 });

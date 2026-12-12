@@ -3,6 +3,7 @@ import {
   coarsenLimitPoints,
   creditBalanceNumber,
   isSubscriptionLimitWindow,
+  limitStopsAccount,
   sameLimitWindow,
   LIMIT_HISTORY_BUCKET_MS,
   LIMIT_HISTORY_RETENTION_MS,
@@ -79,7 +80,8 @@ export interface LimitHistoryStore {
  * (`0005_usage_limit_history`): one row per agent, window and quarter hour, two where the window
  * reset inside the quarter hour (`window_id` tells them apart), at most
  * `LIMIT_HISTORY_RETENTION_MS / LIMIT_HISTORY_BUCKET_MS` per series, the oldest pruned as they age.
- * It holds the shares, resets and balances the meter already shows, nothing else.
+ * It holds the shares, resets and balances the meter already shows, nothing else: of a window with
+ * several quotas, only the one that stops the account (`limitStopsAccount`), Copilot's `chat`.
  */
 export function makeLimitHistory(sql: SqlClient.SqlClient) {
   const lastWindow = new Map<string, WindowState>();
@@ -148,7 +150,12 @@ export function makeLimitHistory(sql: SqlClient.SqlClient) {
 
   const sample: LimitHistoryStore["sample"] = (record, at) =>
     Effect.gen(function* () {
-      if (record.profileId !== undefined || !isSubscriptionLimitWindow(record.window)) return;
+      if (
+        record.profileId !== undefined ||
+        !isSubscriptionLimitWindow(record.window) ||
+        !limitStopsAccount(record)
+      )
+        return;
       if (at - prunedAt >= LIMIT_HISTORY_PRUNE_EVERY_MS) yield* prune(at);
       const bucket = limitHistoryBucket(at);
       const key = `${record.agent}/${record.window}`;

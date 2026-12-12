@@ -1,6 +1,6 @@
 # Mounting Gram in another app
 
-[Up: documentation map](README.md) · the server side is [running Gram behind another service](EMBEDDING.md)
+Up: documentation map · the server side is [running Gram behind another service](EMBEDDING.md)
 
 Gram's web app can be mounted whole inside a web app of your own: a service that runs Gram behind
 it and has pages of its own to show beside Gram's. Your app supplies the page and a little of the
@@ -89,7 +89,10 @@ title and a plain-text conversation so far: `{ id, title, messages: [{ role, tex
 yours that shows one of your threads then has something to show in a preview. With
 `awaitingMachine: {}` the thread is one [started before its machine](#a-thread-started-before-its-machine):
 its `user` messages wait in its queue, and `awaitingMachine: { failed: "…" }` is one no machine
-came for, saying that sentence. It is ignored with a real server.
+came for, saying that sentence. An assistant message may carry `tools: [{ name, input, output }]`,
+calls it made before its text, drawn as finished calls and by your `toolCards` where one matches,
+so a preview shows a tool card in its thread; `working: true` leaves the thread mid-turn. It is
+ignored with a real server.
 
 The answer is a handle: `shell` says `"on"` or `"off"` (whether the server took your additions),
 `update` replaces what it names of the navigation, the switcher, `threads`, `panel`, `threadsPage`, `newEntry` and `document` and keeps the rest
@@ -380,8 +383,9 @@ Draw it there as a short label of the current workspace that leads to a page of 
 `settings.pages`, where the full switcher is.
 
 Inside your pages and switcher, `ShellLink` is a link to a path under the app that doesn't load
-the page again, and `useShellLocation()` gives the path the window is on (without `basePath`) and
-a `navigate`. A page that sends the window on by itself (a redirect, or dropping a query it has
+the page again. `useShellLocation()` gives you `pathname` (without `basePath`), `search` (including
+the leading `?`, or empty) and `navigate`. A change to the query alone updates `search`, including
+on Back and Forward. A page that sends the window on by itself (a redirect, or dropping a query it has
 read) calls `navigate(to, { replace: true })`, so the browser's Back skips it instead of landing
 on it and being sent on again.
 

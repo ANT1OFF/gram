@@ -24,7 +24,7 @@ orchestrator here can give a heavy worker a machine of its own from that server,
 `spawn_worker`'s `sandbox`. The machine joins this Gram as a worker host: it shows under Machines
 while it runs, takes only the workers placed on it, and is released when their work is over. It
 reaches this Gram through the hosted server, which the app dials, so nothing here listens for it.
-See [the design](design/desktop-worker-machines.md).
+See the design.
 
 ## A hosted server's workspaces in the sidebar
 
@@ -44,7 +44,7 @@ to sign in again. Its menu also opens the server in Settings, or hides it from t
 Each server's **Show in the sidebar** switch, on its card in Settings, is on unless the person
 turns it off. The choice is kept by the app's main process with the server's other settings.
 The rows show what the server's workspace list already says: their names, not whether anything
-runs or asks there. See [the design](design/hosted-orchestrators-in-sidebar.md) for what comes
+runs or asks there. See the design for what comes
 next.
 
 ## Start a thread on a machine
@@ -582,7 +582,7 @@ checks and continuation budget still apply.
 An orchestrator can move one of its own workers from one machine to another (`move_worker`): the
 same thread, conversation, branch and pull request, with what it had committed and what it
 hadn't. It says where as `spawn_worker` does, with `machine` or `sandbox`, and the worker is
-placed there by the same rules as a spawn. The [design note](design/move-a-worker.md) has the
+placed there by the same rules as a spawn. The design note has the
 whole sequence and what is built so far.
 
 - **What comes with it.** Its folders, in every repository it works in: unpushed commits, and
@@ -618,6 +618,21 @@ whole sequence and what is built so far.
 - **Its branches.** Where the machines' provider keeps the right to push a branch per machine, it
   is told of the move and hands the worker's branches to the new machine. When it isn't told of
   moves, or moved none of them, the result says a push from the new machine may be refused.
+- **A worker with a pull request.** A worker that follows pull requests (`pr_bind`, each in the
+  repository of one of its folders) isn't moved to a hosted machine whose provider won't hand it
+  each one's branch: moved up from this computer, any but its main folder's branch, that one when
+  Gram can't name it, and all of them where the provider takes no branch up. Gram names the main
+  folder's branch when this computer made it for the worker and alone pushed it. Where the
+  provider takes a pull request's branch, Gram also names it when GitHub has the pull request
+  open from that branch of the same repository, at exactly this computer's commit. Then the move's
+  card opens with the repository, the pull request's number and the branch (no title), and the
+  move hands over only what you approved there. A branch whose name isn't plain ASCII letters,
+  digits and `. _ - /` isn't handed over. Otherwise the refusal says what to do first: push commits not pushed
+  yet, pull ones GitHub has that this computer doesn't, or switch the folder back to its branch; from a machine you joined, any branch; from one
+  of the provider's machines, where the provider isn't told of moves. The
+  refusal comes before any machine is started, and says why. `withoutPush: true` moves it
+  anyway: the card says it won't push that branch from there, and the worker's note says to ask
+  to be moved back to push. A merged pull request leaves nothing to push, so nothing is refused.
 - **This computer.** A worker moves to or from the computer Gram runs on as between two other
   machines, with its conversation, and the card says what happens here. Moved down, its folder is
   made in the project's own clone, as a plain folder under its `.worktrees` (a repository with no
@@ -634,7 +649,8 @@ whole sequence and what is built so far.
   renamed. A folder an earlier move still holds here stays, as it was, until the worker's
   session is open here again, and the card names it. Where the machines' provider takes it, a
   worker moved up keeps its one branch: it is given to the new machine at the commit this
-  computer last knew it at. Work is kept and fetched with this computer's own git sign-in. This
+  computer last knew it at, or, for a pull request's branch, at the pull request's head with its
+  number, which the provider checks on GitHub's own record before the machine may push it. Work is kept and fetched with this computer's own git sign-in. This
   computer is never lost.
 - **A stopped machine** (stopped when idle, its disk kept) isn't gone: a move from it asks for
   it to be started and waits up to five minutes for it, then keeps its work as it is now.
@@ -852,7 +868,7 @@ the local app, as the other `/machines/*` routes are.
   the answer or error the synchronous route gives. A machine runs one job at a time, and a start
   while one of its kind runs, or naming the key of one kept, joins it. So does the synchronous
   route, which stays. After a restart of Gram a poll answers `404`: start again. See
-  [long steps as jobs](design/long-steps-as-jobs.md) for the contract and the budget each
+  long steps as jobs for the contract and the budget each
   caller's deadline must exceed.
 - `POST /machines/stop/expect` says a machine is being started on another disk: `{ "id" }`. Once
   it dials in, it waits for its resume as above, though this Gram saw no stop of it (the machine
@@ -1083,7 +1099,7 @@ on the row of a machine that isn't signed in, and in the **⋯** menu of one tha
 
 Gram runs the `claude` your login shell finds, as a terminal would, but starts it directly
 and without debugger, preload or request-logging settings. The
-[design note](design/machine-setup-token.md) covers the threat model.
+design note covers the threat model.
 
 ## Its repositories
 

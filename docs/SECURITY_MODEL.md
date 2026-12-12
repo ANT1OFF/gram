@@ -1,6 +1,6 @@
 # Security model
 
-[Up: Documentation map](README.md) · [Security policy](../SECURITY.md) · [Architecture](ARCHITECTURE.md#local-trust-boundaries)
+Up: Documentation map · [Security policy](../SECURITY.md) · Architecture
 
 What Gram defends, against whom, and what it leaves to you, so a report or a review can be weighed
 against one bar. Defence in depth where it is cheap; not at any cost. Each section links the page
@@ -26,7 +26,7 @@ every ask without reading it. Gram can make each decision legible; it can't make
 - The renderer is sandboxed and context-isolated with no Node integration. The loopback server
   takes a per-launch boot token and cookie, and checks Host and Origin
   ([HTTP auth](../packages/server/src/http/auth.ts)). Each check is redone at its owner: a disabled
-  button or a cached state never stands in for one ([local trust boundaries](ARCHITECTURE.md#local-trust-boundaries)).
+  button or a cached state never stands in for one (local trust boundaries).
 - Decisions (approvals, plan requests, consent) are answered only by you, in the app. Messages
   between threads carry their sender and are never shown as yours.
 - No telemetry, analytics or crash reporting. Releases are signed and checked before an install
@@ -54,11 +54,41 @@ every ask without reading it. Gram can make each decision legible; it can't make
   Gram's local vault, and run in homes of their own. A saved key never replaces a subscription
   silently, and a gateway profile's key never leaves this Gram, so such a session doesn't run on
   a joined machine.
+- **GitHub Copilot signs in inside Gram's own home**
+  ([GitHub Copilot](AGENTS_AND_FEATURES.md#github-copilot)). Gram's pinned Copilot runtime never
+  sees your `~/.copilot`, `gh` login, keychain or token variables. A sign-in made in Gram's
+  Settings is kept only once you agree to plain text, in `<data>/copilot-owned-home/config.json`
+  (owner-only). Only the runtime reads it: Gram never opens it, its own file reads and previews
+  refuse it, and it notes the login and host alone (`<data>/copilot-sign-in.json`). Gram deletes
+  the file on sign-out, after a sign-in that doesn't finish and when it finds one with no note, and
+  never follows a link there; a sign-out that can't delete it names the file. The runtime's cache
+  stays in `copilot-owned-home/cache` (`COPILOT_CACHE_HOME`); sign-out also deletes its
+  `copilot-user-cache.json`, the one file there that names the account and its plan. Threads'
+  session history and the runtime's logs stay, holding neither. GitHub keeps the authorisation until
+  you revoke it at [github.com/settings/applications](https://github.com/settings/applications). The one file it writes outside is a
+  device id it shares with Microsoft's other developer tools, which Settings names before you sign
+  in: `~/Library/Application Support/Microsoft/DeveloperTools/deviceid` on macOS,
+  `$XDG_CACHE_HOME/Microsoft/DeveloperTools/deviceid` (else `~/.cache/…`) on Linux, and not yet
+  known on Windows. The delete
+  is by path, after checking that the home is a real folder and the file a plain file, so a process
+  already swapping that folder for a link inside Gram's data folder can have a `config.json`
+  elsewhere deleted. Such a process could delete it itself.
+- **Copilot doesn't reach your GitHub CLI login.** Its runtime would otherwise run `gh auth token`,
+  and `gh` finds its token in the keychain whatever its config folder. Gram puts a `gh` of its own
+  first on the runtime's `PATH` that refuses every call, checks before each start that it is
+  Gram's, unchanged, runnable by you alone and first, and starts nothing otherwise; Windows has no
+  such `gh` yet, so Copilot doesn't run there. The session's commands get the same environment as
+  the runtime, with Gram's `gh` first and your token variables withheld: the runtime doesn't load
+  your login profile for them, runs a `!command` in bash rather than your shell, and gets no
+  `BASH_ENV`, `ENV` or `ZDOTDIR`. **Known limits:** in a Copilot thread, the agent's commands can't
+  use `gh` by name, and don't load your login profile. They still run as you: `git` uses your own
+  credential helpers (a `git push` pushes as you), unless a helper calls `gh` by name, and a command
+  that names your `gh` by its full path uses your login.
 - **A token sent to a joined machine is your choice, each time**
   ([a Claude token from this machine](MACHINES.md#a-claude-token-from-this-machine)). It is never
   shown, kept or logged here, is owner-only there, and lasts a year. Deleting it doesn't revoke
   it; revoke it at claude.ai. Its threat model is in the
-  [design note](design/machine-setup-token.md#threat-model).
+  design note.
 
 ## Helper context consent
 
@@ -89,7 +119,7 @@ thread, so they need consent of their own
 ## Hosted worker machines
 
 A hosted server you sign in to may offer machines for your orchestrators' workers
-([design](design/desktop-worker-machines.md#6-trust-boundaries),
+(design,
 [embedding](EMBEDDING.md#workers-own-machines-for-a-desktop-orchestrator)).
 
 - **Guarantees.** Such a machine gets no more than a joined machine, and no subscription token.

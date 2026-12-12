@@ -210,6 +210,9 @@ export const toolCardFor = (
 export const useHostToolCard = (name: string) =>
   useEmbedShell((s) => toolCardFor(s.toolCards, name));
 
+/** The embedding app's tool cards (`shell.toolCards`), none on Gram's own. */
+export const useHostToolCards = () => useEmbedShell((s) => s.toolCards);
+
 /** The embedding app's word for an orchestrator's workers together: "Workers" on Gram's own. */
 export const useWorkersWord = () => useEmbedShell((s) => s.threadsPage.kinds?.workers ?? "Workers");
 

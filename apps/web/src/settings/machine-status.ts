@@ -87,8 +87,13 @@ export const compareReleases = (a: string, b: string): number => {
  */
 export type MachineHealthFacts = Pick<
   JoinedMachine,
-  "name" | "confirmed" | "onlineSince" | "offline" | "release" | "selfUpdate"
+  "name" | "confirmed" | "onlineSince" | "offline" | "release" | "selfUpdate" | "signedOut"
 >;
+
+/** A machine this computer can't start, as it is signed out of the hosted server it came through. */
+export const SIGNED_OUT_WHY = "This computer is signed out of the hosted server it came through.";
+export const SIGNED_OUT_FIX =
+  "Sign in again under Settings → Machines → Hosted servers; queued work retries then.";
 
 const behind = (machine: MachineHealthFacts, mine: string | undefined) =>
   mine !== undefined &&
@@ -141,6 +146,9 @@ export function machineHealth(
             update,
           }),
     };
+
+  if (machine.signedOut !== undefined)
+    return { tone: "offline", label: "signed out", why: SIGNED_OUT_WHY, fix: SIGNED_OUT_FIX };
 
   const offline = machine.offline ?? { kind: "never" as const };
   switch (offline.kind) {

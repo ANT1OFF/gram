@@ -59,6 +59,12 @@ export interface WorkerMachineHeld {
   readonly size?: string;
   readonly architecture?: string;
   readonly running: boolean;
+  /** It takes room of the total now, as the provider says; one that doesn't say: `running`. */
+  readonly holds?: boolean;
+  /** Its work was said to be over: its disk is kept only until the provider reclaims it. */
+  readonly released?: boolean;
+  /** How many workers are seated on it, where the provider keeps seats. */
+  readonly workers?: number;
 }
 
 /** CPU and memory, as the provider counts them. */
@@ -129,7 +135,7 @@ export const parseOverTotal = (
   const asked = resources(body["asked"]);
   const inUse = resources(body["inUse"]);
   const total = resources(body["total"]);
-  const listed = Array.isArray(body["machines"]) ? body["machines"].slice(0, 32) : [];
+  const listed = Array.isArray(body["machines"]) ? body["machines"].slice(0, 64) : [];
   const machines: WorkerMachineHeld[] = [];
   for (const raw of listed) {
     if (!Predicate.isObject(raw)) continue;
@@ -138,11 +144,18 @@ export const parseOverTotal = (
     if (typeof name !== "string" || !NAME.test(name)) continue;
     const size = entry["size"];
     const architecture = entry["architecture"];
+    const holds = entry["holds"];
+    const workers = entry["workers"];
     machines.push({
       name,
       ...(typeof size === "string" && SHORT.test(size) ? { size } : {}),
       ...(typeof architecture === "string" && SHORT.test(architecture) ? { architecture } : {}),
       running: entry["running"] === true,
+      ...(typeof holds === "boolean" ? { holds } : {}),
+      ...(entry["released"] === true ? { released: true } : {}),
+      ...(typeof workers === "number" && Number.isSafeInteger(workers) && workers >= 0
+        ? { workers }
+        : {}),
     });
   }
   return {
@@ -497,30 +510,68 @@ export const awaitWorkerMachine = (
 const amount = (r: Resources | undefined) =>
   r === undefined ? undefined : `${r.cpu} CPU · ${r.memoryGb} GB`;
 
-/** What an orchestrator is told when a worker's machine would go over the total. */
+const plural = (count: number) => (count === 1 ? "" : "s");
+const NAMED_IDLE = 6;
+const LISTED_HOLDING = 12;
+const DECIDE =
+  'Decide: wait for room (schedule_wake with condition threadFinished on a worker, then spawn again); put it on one of these machines (sandbox: {"shareWith": "<machine or threadId>"}); run it on your own machine (sandbox: {"own": false}); or ask for a smaller size.';
+
+/**
+ * What an orchestrator is told when a worker's machine would go over the total. It leads with
+ * what frees room: the machines that hold room with no worker on them (seated, where the provider
+ * says, else of this orchestrator's), to put the worker on or release. Then the provider's words,
+ * the machines that hold room, and those that hold none in a line. A provider that says nothing of
+ * `holds` is read by `running`, as it always was.
+ */
 export const overTotalWords = (
   over: Extract<WorkerMachineStart, { kind: "over-total" }>,
   workersOn: (machine: string) => ReadonlyArray<string>,
 ): string => {
+  const holding = over.machines.filter((machine) => machine.holds ?? machine.running);
+  const idle = holding.filter((machine) =>
+    machine.workers === undefined ? workersOn(machine.name).length === 0 : machine.workers === 0,
+  );
+  const named = idle.slice(0, NAMED_IDLE).map((machine) => machine.name);
+  const more = idle.length > NAMED_IDLE ? ` and ${idle.length - NAMED_IDLE} more` : "";
   const lines = [
+    idle.length === 0
+      ? holding.length === 0
+        ? DECIDE
+        : `Every machine that holds room has a worker on it. ${DECIDE}`
+      : `${idle.length === 1 ? "One machine holds" : `${idle.length} machines hold`} room with no worker on ${idle.length === 1 ? "it" : "them"}: ${named.join(", ")}${more}. Put this worker on one (sandbox: {"shareWith": "${named[0]}"}), or release ${idle.length === 1 ? "it" : "them"} on the server, then spawn again.`,
     over.message,
     ...(over.inUse && over.total
       ? [`In use: ${amount(over.inUse)} of ${amount(over.total)}.`]
       : []),
     ...(over.asked ? [`This one asks ${amount(over.asked)}.`] : []),
   ];
-  if (over.machines.length > 0) {
-    lines.push("Your workers' machines:");
-    for (const machine of over.machines) {
+  if (holding.length > 0) {
+    lines.push("Your workers' machines that hold room:");
+    for (const machine of holding.slice(0, LISTED_HOLDING)) {
       const on = workersOn(machine.name);
+      const seated =
+        on.length > 0
+          ? on.join("; ")
+          : machine.workers === undefined || machine.workers === 0
+            ? "no live worker"
+            : `${machine.workers} worker${machine.workers === 1 ? "" : "s"} seated`;
       lines.push(
-        `- ${machine.name}: ${[machine.size, machine.architecture].filter(Boolean).join(", ") || "?"}, ${machine.running ? "running" : "paused"}${on.length === 0 ? ", no live worker" : `, ${on.join("; ")}`}`,
+        `- ${machine.name}: ${[machine.size, machine.architecture].filter(Boolean).join(", ") || "?"}, ${machine.running ? "running" : "stopped"}, ${seated}`,
       );
     }
+    if (holding.length > LISTED_HOLDING)
+      lines.push(`- and ${holding.length - LISTED_HOLDING} more`);
   }
-  lines.push(
-    'Decide: wait for room (schedule_wake with condition threadFinished on a worker, then spawn again); put it on one of these machines (sandbox: {"shareWith": "<machine or threadId>"}); run it on your own machine (sandbox: {"own": false}); or ask for a smaller size.',
-  );
+  const none = over.machines.filter((machine) => machine.holds === false);
+  if (none.length > 0) {
+    const released = none.filter((machine) => machine.released === true).length;
+    lines.push(
+      `${none.length} stopped machine${plural(none.length)} hold${none.length === 1 ? "s" : ""} no room${released > 0 ? ` (${released} released: kept only until the server reclaims ${released === 1 ? "it" : "them"})` : ""}.`,
+    );
+  }
+  const unsaid = over.machines.filter((machine) => machine.holds === undefined && !machine.running);
+  if (unsaid.length > 0) lines.push(`${unsaid.length} stopped machine${plural(unsaid.length)}.`);
+  if (idle.length > 0) lines.push(DECIDE);
   return lines.join("\n");
 };
 

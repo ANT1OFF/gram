@@ -1344,6 +1344,8 @@ export const digestDiff = (input: {
   readonly turnEndsAtReport?: Readonly<Record<string, number>> | undefined;
   /** Workers sent a wrap-up turn at their last stop, whose report is still to come (`wrapUpDue`). */
   readonly wrappingUp?: ReadonlySet<string> | undefined;
+  /** By thread id, what Gram did about its silent stops since its last report (`nudgeNote`). */
+  readonly nudged?: Readonly<Record<string, string>> | undefined;
   /** The workspace's level, which decides whose a merge is. */
   readonly autonomy?: Autonomy | undefined;
   /** Epoch ms from the service clock, for quiet ages. */
@@ -1441,7 +1443,10 @@ export const digestDiff = (input: {
         worker.quiet === undefined
           ? WENT_QUIET
           : `went quiet mid-turn: last tool ${workText(worker.quiet.lastTool ?? "none")}, ${Math.max(0, Math.floor(((input.now ?? worker.quiet.at) - worker.quiet.at) / 60_000))} min ago (${worker.quiet.kind === "toolStalled" ? "tool still running with no streamed progress" : "ended its turn without reporting"}); read its last messages with get_thread`;
-      const remarks: Array<string> = wentQuiet ? [quietNote] : [];
+      const nudged = input.nudged?.[worker.threadId];
+      const remarks: Array<string> = wentQuiet
+        ? [nudged === undefined ? quietNote : `${quietNote}; ${nudged}`]
+        : [];
       const newOverlaps = worker.overlapsWith.filter(
         (id) => before === undefined || !before.overlapsWith.includes(id),
       );
@@ -2105,71 +2110,6 @@ export const restartContinuation = (lost: ReadonlyArray<BackgroundWork>, told?: 
       ? ""
       : ` The restart also stopped your background work (${workList(lost)}); start again what you still need.`
   }`;
-
-/** What a worker's turn end says about whether it gets a wrap-up turn (`wrapUpDue`). */
-export interface WrapUpFacts {
-  readonly reason: "completed" | "interrupted" | "error" | "maxTurns";
-  /** The host ended the turn itself: a crash, a closed session, the interrupt watchdog. */
-  readonly synthesized: boolean;
-  /** Nothing was queued behind it. */
-  readonly queueEmpty: boolean;
-  /** Its orchestrator stopped it with `stop_thread`. */
-  readonly stopAsked: boolean;
-  /** It called `report` in the turn that ended. */
-  readonly reported: boolean;
-  /** Gram opened the turn to compact the idle thread. */
-  readonly idleCompaction: boolean;
-  /** It is waiting out a usage limit, which resumes it on its own. */
-  readonly limitWait: boolean;
-  /** Archived or marked completed. */
-  readonly parked: boolean;
-  /** The user paused the workspace or its feature. */
-  readonly paused: boolean;
-  /** The user typed into it since its last report and still holds it. */
-  readonly userIntervened: boolean;
-  /**
-   * Something it started is still to come back to it, so the stop is a wait, not silence: a
-   * scheduled wake, a run or PR monitor, a merge when ready, a PR dependency, a background shell,
-   * subagent or workflow, its open `ask_question`, or a request waiting on the user.
-   */
-  readonly pending: ReadonlyArray<
-    "automation" | "dependency" | "background" | "question" | "request"
-  >;
-  /** The turn that ended was itself a wrap-up, so this stop gets none. */
-  readonly afterWrapUp: boolean;
-  /** The ledger reads it as having ended its turn without reporting. */
-  readonly ledgerQuiet: boolean;
-}
-
-/**
- * Whether a worker's stop earns one wrap-up turn, and why: it ended a turn without a `report`
- * (`ended`), or its orchestrator stopped it (`stopped`). Never for a stop that isn't silent: one
- * the user paused, holds or archived, one waiting on a limit or on anything else still to come
- * back to it (`pending`), one that errored or that a restart cut off, or the stop that ends a
- * wrap-up turn itself.
- */
-export const wrapUpDue = (facts: WrapUpFacts): "ended" | "stopped" | undefined => {
-  if (
-    !facts.queueEmpty ||
-    facts.reported ||
-    facts.idleCompaction ||
-    facts.limitWait ||
-    facts.parked ||
-    facts.paused ||
-    facts.userIntervened ||
-    facts.pending.length > 0 ||
-    facts.afterWrapUp ||
-    !facts.ledgerQuiet ||
-    facts.reason === "error"
-  )
-    return undefined;
-  if (facts.stopAsked) return "stopped";
-  return facts.reason === "interrupted" || facts.synthesized ? undefined : "ended";
-};
-
-/** The one turn a worker is sent when it stops without a word (`wrapUpDue`). */
-export const wrapUpText = (why: "ended" | "stopped"): string =>
-  `${why === "stopped" ? "Your orchestrator stopped you." : "Your turn ended without a `report`."} Don't start new work. Call \`report\` once, saying what is done, what you tried and ruled out, and what remains, then end your turn.`;
 
 const ZONED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
 

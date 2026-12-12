@@ -83,6 +83,28 @@ describe("the personal device in the main process", () => {
     expect(log.slice(-2)).toEqual(["close q", "end q"]);
   });
 
+  it("tells a device still being made that the app quits, so it stops restoring and settles", async () => {
+    const log: Array<string> = [];
+    let told: AbortSignal | undefined;
+    const host = createDeviceHost({
+      ready: async () => undefined,
+      // Made once it is told to stop, as a restore stuck on a slow server is.
+      make: (stopping) => {
+        told = stopping;
+        return new Promise((done) =>
+          stopping.addEventListener("abort", () => done(fakeDevice(log, "slow")), { once: true }),
+        );
+      },
+      failed: () => undefined,
+    });
+    host.setEmbedding(true);
+    await settle();
+    expect(told?.aborted).toBe(false);
+    await host.close();
+    expect(told?.aborted).toBe(true);
+    expect(log).toEqual(["close slow", "end slow"]);
+  });
+
   it("reports a device that didn't start, and tries again when the setting comes back", async () => {
     const failures: Array<unknown> = [];
     let attempts = 0;

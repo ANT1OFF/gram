@@ -1,9 +1,33 @@
+import { OFFERED_AGENTS } from "@/agents/agent-label";
 import { AgentChecks } from "@/launch-checks/tool-checks";
+import { lazyPart } from "@/lib/lazy-part";
 
 import { AgentsSection } from "./agents-section";
 import { YourBrowserSection } from "./browser-section";
 import { CustomModelsSection } from "./custom-models-section";
 import { SettingsGroup } from "./settings-group";
+
+const copilotSignIn = lazyPart(() => import("./copilot-sign-in"));
+const OFFERS_COPILOT = OFFERED_AGENTS.includes("copilot");
+
+function CopilotAccountGroup() {
+  const loaded = copilotSignIn.useModule(OFFERS_COPILOT);
+  if (!OFFERS_COPILOT) return null;
+  return (
+    <SettingsGroup
+      label="GitHub Copilot"
+      description="The sign-in Gram's own Copilot runs on, and where it is kept."
+      keywords={["copilot", "sign in", "sign out", "github"]}
+      testId="copilot-account"
+    >
+      {loaded === undefined ? (
+        <p className="text-muted-foreground">Loading…</p>
+      ) : (
+        <loaded.CopilotSignIn />
+      )}
+    </SettingsGroup>
+  );
+}
 
 const CUSTOM_MODEL_KEYWORDS = ["model id", "reasoning effort"];
 
@@ -12,6 +36,7 @@ export function AgentsPage() {
   return (
     <>
       <AgentChecks />
+      <CopilotAccountGroup />
       <AgentsSection />
       <YourBrowserSection />
       <SettingsGroup

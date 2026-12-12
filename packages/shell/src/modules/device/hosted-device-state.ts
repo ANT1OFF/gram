@@ -27,6 +27,11 @@ export interface HostedServerState {
   /** What the server calls itself: its word. */
   readonly name: string;
   readonly signedIn: boolean;
+  /**
+   * Its sign-in here ended (the server ended it, or none was kept): signed out until the person
+   * signs in again, unlike a server only not reached yet.
+   */
+  readonly ended?: true;
   readonly paused: boolean;
   /** It takes threads moved from this machine. */
   readonly takesThreads: boolean;

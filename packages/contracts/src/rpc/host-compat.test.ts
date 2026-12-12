@@ -91,13 +91,43 @@ const FIRST_WITH_GROK = "1.33.0";
 const beforeGrok = (released: Released): boolean =>
   byRelease(released.release, FIRST_WITH_GROK) < 0;
 
+/**
+ * GitHub Copilot, the sixth agent kind, at each place Grok's grew, and its `monthly` limit window
+ * in a digest's budget: no release before 1.56.0 speaks either. A control plane opens a Copilot
+ * session, reloads its config or names a Copilot worker only on a host that names `agent-copilot`
+ * (host/session-gates.ts), and leaves Copilot's limits out of a digest for any other host
+ * (`withoutAgents`), so no released host meets them.
+ */
+const FIRST_WITH_COPILOT = "1.56.0";
+const COPILOT_BECAUSE =
+  "A control plane sends GitHub Copilot only to a host that names agent-copilot, which no host of that release does, and never opens a Copilot session there.";
+const COPILOT_LIMITS_BECAUSE =
+  "Only GitHub Copilot's limits are monthly, and a control plane leaves Copilot's limits out of a digest sent to a host that doesn't name agent-copilot (withoutAgents), which no host of that release does.";
+const BUDGET_WINDOW = 'payload.input.notice(kind "orchestration").budget.limits[].window';
+
+/** Whether `released` predates GitHub Copilot. */
+const beforeCopilot = (released: Released): boolean =>
+  byRelease(released.release, FIRST_WITH_COPILOT) < 0;
+
 /** The agent kinds `released` doesn't know, as a break names them. */
 const unknownKinds = (released: Released): ReadonlyArray<string> => [
   ...(byRelease(released.release, FIRST_WITH_OPENCODE) < 0 ? ["opencode"] : []),
   ...(beforeGrok(released) ? GROK_KINDS : []),
+  ...(beforeCopilot(released) ? ["copilot"] : []),
 ];
 
-/** Calls whose agent grew only by Grok's kinds, as every release with them took OpenCode. */
+/** Why no peer of a release meets `kinds`, with OpenCode's own reason for the call where it is one. */
+const becauseOf = (kinds: ReadonlyArray<string>, openCode?: string): string =>
+  [
+    ...(kinds.includes("opencode") && openCode !== undefined ? [openCode] : []),
+    ...(kinds.some((kind) => GROK_KINDS.includes(kind)) ? [GROK_BECAUSE] : []),
+    ...(kinds.includes("copilot") ? [COPILOT_BECAUSE] : []),
+  ].join(" ");
+
+const takes = (kinds: ReadonlyArray<string>): string =>
+  `it now also takes ${kinds.map((kind) => JSON.stringify(kind)).join(", ")}`;
+
+/** Calls whose agent grew only by the kinds after OpenCode, as every release with them took it. */
 const GROK_ONLY_BREAKS: ReadonlyArray<readonly [call: string, at: string]> = [
   ["host.sessions.accountScope", "payload.agent"],
   ["host.sessions.accountScope", 'error(_tag "AgentUnavailable").agent'],
@@ -121,13 +151,21 @@ const ACCEPTED = (released: Released): ReadonlyArray<Accepted> => [
         },
       ]
     : []),
-  ...GROK_ONLY_BREAKS.filter(([call]) => beforeGrok(released) && call in released.calls).map(
-    ([call, at]) => ({
-      at: `${call} ${at}`,
-      what: `it now also takes ${GROK_KINDS.map((kind) => JSON.stringify(kind)).join(", ")}`,
-      because: GROK_BECAUSE,
-    }),
-  ),
+  ...(beforeCopilot(released)
+    ? ["host.sessions.send", "host.sessions.steer"]
+        .filter((call) => call in released.calls)
+        .map((call) => ({
+          at: `${call} ${BUDGET_WINDOW}`,
+          what: 'it now also takes "monthly"',
+          because: COPILOT_LIMITS_BECAUSE,
+        }))
+    : []),
+  ...GROK_ONLY_BREAKS.flatMap(([call, at]) => {
+    const kinds = unknownKinds(released).filter((kind) => kind !== "opencode");
+    return kinds.length > 0 && call in released.calls
+      ? [{ at: `${call} ${at}`, what: takes(kinds), because: becauseOf(kinds) }]
+      : [];
+  }),
   ...OPENCODE_BREAKS.filter(
     ([call, , , since]) =>
       unknownKinds(released).length > 0 &&
@@ -135,11 +173,7 @@ const ACCEPTED = (released: Released): ReadonlyArray<Accepted> => [
       (since === undefined || byRelease(released.release, since) >= 0),
   ).map(([call, at, because]) => {
     const kinds = unknownKinds(released);
-    return {
-      at: `${call} ${at}`,
-      what: `it now also takes ${kinds.map((kind) => JSON.stringify(kind)).join(", ")}`,
-      because: kinds.includes("opencode") ? `${because} ${GROK_BECAUSE}` : GROK_BECAUSE,
-    };
+    return { at: `${call} ${at}`, what: takes(kinds), because: becauseOf(kinds, because) };
   }),
 ];
 

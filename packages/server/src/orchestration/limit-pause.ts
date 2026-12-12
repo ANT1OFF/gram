@@ -1,6 +1,7 @@
 import {
   limitCurrent,
   limitExpiresAt,
+  limitStopsAccount,
   type HeldBrief,
   type LimitRecord,
   type LimitUse,
@@ -13,10 +14,19 @@ import { featureSlug } from "./rules.ts";
 const WINDOW_OF: Readonly<Record<string, LimitUse["window"]>> = {
   five_hour: "fiveHour",
   seven_day: "weekly",
+  monthly: "monthly",
 };
 
-const AGENT_NAME: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex" };
-const WINDOW_NAME: Readonly<Record<string, string>> = { five_hour: "5-hour", seven_day: "weekly" };
+const AGENT_NAME: Readonly<Record<string, string>> = {
+  claude: "Claude",
+  codex: "Codex",
+  copilot: "Copilot",
+};
+const WINDOW_NAME: Readonly<Record<string, string>> = {
+  five_hour: "5-hour",
+  seven_day: "weekly",
+  monthly: "monthly",
+};
 
 /** "Claude's 5-hour limit". */
 export const limitName = (
@@ -50,7 +60,8 @@ export const subscriptionAgents = (
 
 /**
  * The subscription readings of `agents` still current at `now`, of the windows the meter shows,
- * tightest first: the higher share, then the sooner reset.
+ * tightest first: the higher share, then the sooner reset. A quota that stops only some models
+ * (`limitStopsAccount`) is left out: the login's other models still run past it.
  */
 export const subscriptionLimits = (
   records: ReadonlyArray<LimitRecord>,
@@ -63,6 +74,7 @@ export const subscriptionLimits = (
         record.profileId === undefined &&
         agents.has(record.agent) &&
         WINDOW_OF[record.window] !== undefined &&
+        limitStopsAccount(record) &&
         limitCurrent(record, now),
     )
     .toSorted(

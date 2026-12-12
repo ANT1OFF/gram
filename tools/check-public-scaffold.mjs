@@ -5,10 +5,11 @@ import { existsSync, lstatSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  embeddedCredential,
+  bootUrl,
   forbiddenReference,
   formerName,
   privateName,
+  tokenCredential,
 } from "./scaffold-boundaries.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -75,7 +76,8 @@ const appId = /APP_ID = "([^"]+)"/.exec(read("apps/desktop/src/main/app-id.ts"))
 assert.equal(/^appId:\s*(\S+)$/m.exec(read("apps/desktop/electron-builder.yml"))?.[1], appId);
 assert.equal(appId, "io.github.ant1off.gram");
 
-// These inherited tests deliberately exercise redaction with synthetic token signatures.
+// These inherited tests deliberately exercise redaction with synthetic token signatures. They are
+// exempt from the token and key rule only: none needs a boot URL, so that rule holds them too.
 const syntheticCredentialTests = new Set([
   "packages/server/src/orchestration/rules.test.ts",
   "packages/server/src/orchestration/service-restarts.test.ts",
@@ -96,7 +98,8 @@ for (const area of ["apps", "packages", "tools", ".github"]) {
       `Internal organization reference: ${relative}`,
     );
     assert(
-      syntheticCredentialTests.has(relative) || !embeddedCredential.test(content),
+      (syntheticCredentialTests.has(relative) || !tokenCredential.test(content)) &&
+        !bootUrl.test(content),
       `Possible embedded credential: ${relative}`,
     );
     checked += 1;
@@ -119,6 +122,14 @@ for (const path of tracked) {
   assert(
     !match,
     `Former project name in ${path}:${match && text.slice(0, match.index).split("\n").length}`,
+  );
+  // Credentials in every tracked text file, whatever its kind or folder (docs, fixtures, snapshots).
+  const token = syntheticCredentialTests.has(path) ? -1 : (tokenCredential.exec(text)?.index ?? -1);
+  const credential = token === -1 ? bootUrl.indexIn(text) : token;
+  assert(
+    credential === -1,
+    `Possible embedded credential in ${path}:${text.slice(0, credential).split("\n").length}. ` +
+      "Write a placeholder (`?boot=<token>`) and keep real tokens out of tracked files.",
   );
   const named = privateName.indexIn(text);
   assert(

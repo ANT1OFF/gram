@@ -1,9 +1,14 @@
 import type { BudgetMeters, LimitUse } from "./orchestration.ts";
 
-const LIMIT_AGENT: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex" };
+const LIMIT_AGENT: Readonly<Record<string, string>> = {
+  claude: "Claude",
+  codex: "Codex",
+  copilot: "Copilot",
+};
 const LIMIT_WINDOW: Readonly<Record<LimitUse["window"], string>> = {
   fiveHour: "5-hour",
   weekly: "weekly",
+  monthly: "monthly",
 };
 
 export const utcMinute = (at: number): string => `${new Date(at).toISOString().slice(0, 16)}Z`;

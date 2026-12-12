@@ -2,9 +2,9 @@ import * as Schema from "effect/Schema";
 import { type AgentKind, ModelRef, type ReasoningVariant } from "./domain.ts";
 import { claudeLabel } from "./model-catalogue.ts";
 import type { AgentModel } from "./models.ts";
-import data from "./recommended/table.json" with { type: "json" };
 import v2026_11 from "./recommended/history/2026.11.json" with { type: "json" };
 import v2026_11_18 from "./recommended/history/2026.11.18.json" with { type: "json" };
+import v2026_12_12 from "./recommended/history/2026.12.12.json" with { type: "json" };
 
 /** A kind of work, from cheapest to most capable. A following slot stores one of these. */
 export const Tier = Schema.Literals(["cheap", "scoped", "lead", "top"]);
@@ -109,17 +109,19 @@ export const RecommendationTable = Schema.Struct({
 });
 export type RecommendationTable = typeof RecommendationTable.Type;
 
-export const RECOMMENDED: RecommendationTable = Schema.decodeUnknownSync(RecommendationTable)(data);
-
 /**
  * Every table a Gram release has shipped, oldest first, the current one last: what a user who saw
  * an older one is told changed since. Changing `table.json` means bumping its `version` and adding
  * the new table here as `recommended/history/<version>.json`, keeping the older ones; a test holds
  * the last entry equal to `table.json`.
  */
-export const RECOMMENDED_HISTORY: ReadonlyArray<RecommendationTable> = [v2026_11, v2026_11_18].map(
-  (table) => Schema.decodeUnknownSync(RecommendationTable)(table),
-);
+export const RECOMMENDED_HISTORY: ReadonlyArray<RecommendationTable> = [
+  v2026_11,
+  v2026_11_18,
+  v2026_12_12,
+].map((table) => Schema.decodeUnknownSync(RecommendationTable)(table));
+
+export const RECOMMENDED: RecommendationTable = RECOMMENDED_HISTORY.at(-1)!;
 
 /**
  * What changed in the recommendation since the table version `seen`, one line each

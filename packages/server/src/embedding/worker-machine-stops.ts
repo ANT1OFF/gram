@@ -216,6 +216,14 @@ export interface StopHolds {
   readonly until: (origin: string, name: string, now: number) => number | undefined;
 }
 
+/** How long from now a stop on its way still holds a name on `origin`: 0 once none does. */
+export const heldForOf =
+  (holds: StopHolds | undefined, origin: string, now: () => number = Date.now) =>
+  (name: string): number => {
+    const until = holds?.until(origin, name, now());
+    return until === undefined ? 0 : until - now();
+  };
+
 interface StopHold {
   readonly id: string;
   readonly origin: string;

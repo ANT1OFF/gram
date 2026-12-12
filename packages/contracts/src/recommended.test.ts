@@ -94,12 +94,15 @@ describe("the recommendation table", () => {
 });
 
 describe("resolveTier", () => {
-  it("prefers the 6.2 subscription models while keeping older CLI fallbacks", () => {
+  it("prefers the current subscription models while keeping older CLI fallbacks", () => {
     const current = [...codex, codexRow("gpt-6.2-astra"), codexRow("gpt-6.2-sol")];
     for (const tier of ["scoped", "lead"] as const) {
       expect(resolve(tier, { codex: current })?.model).toBe("gpt-6.2-sol");
       expect(resolve(tier, { codex })?.model).toBe("gpt-6.1-sol");
     }
+    expect(resolve("top", { codex: [...current, codexRow("gpt-6.3-astra")] })?.model).toBe(
+      "gpt-6.3-astra",
+    );
     expect(resolve("top", { codex: current })?.model).toBe("gpt-6.2-astra");
     expect(resolve("top", { codex })?.model).toBe("gpt-6-astra");
   });
@@ -191,7 +194,7 @@ describe("tableDiff", () => {
       "Scoped on Codex: gpt-6.2-sol · medium → gpt-6.3-sol · medium",
       "Scoped with both installed: Codex → Claude",
       "Top on Claude: claude-fable-5-2 · medium → claude-fable-5-2 · high",
-      "Top on Codex: gpt-6.2-astra · medium → gpt-6.2-astra · high",
+      "Top on Codex: gpt-6.3-astra · medium → gpt-6.3-astra · high",
     ]);
     expect(tableDiff(RECOMMENDED, RECOMMENDED)).toEqual([]);
   });
@@ -200,6 +203,7 @@ describe("tableDiff", () => {
 describe("RECOMMENDED_HISTORY", () => {
   it("ends with the table this Gram ships, so a changed table bumps its version and is kept", () => {
     expect(RECOMMENDED_HISTORY.at(-1)).toEqual(RECOMMENDED);
+    expect(RECOMMENDED).toEqual(data);
     const versions = RECOMMENDED_HISTORY.map((table) => table.version);
     expect(new Set(versions).size).toBe(versions.length);
     expect(versions).toEqual(versions.toSorted());

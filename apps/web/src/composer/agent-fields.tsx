@@ -1,6 +1,6 @@
 import {
   aboveHigh,
-  AgentKind,
+  type AgentKind,
   type AgentModel,
   type GatewayProfile,
   type ModelRef,
@@ -15,6 +15,7 @@ import { KeyRound } from "lucide-react";
 import { useEffect } from "react";
 
 import { AgentIcon, agentLabel } from "@/agents/agent-display";
+import { OFFERED_AGENTS } from "@/agents/agent-label";
 import { useApi } from "@/api/context";
 import { Hint } from "@/components/hint";
 import {
@@ -58,7 +59,7 @@ const withVariant = (choice: AgentChoice, variant: ReasoningVariant | undefined)
 export const choiceModel = (choice: AgentChoice): ModelRef => withVariant(choice, choice.variant);
 
 /** The harnesses the pickers offer, each including when signed out. */
-export const OFFERED_AGENTS: readonly AgentKind[] = AgentKind.literals;
+export { OFFERED_AGENTS };
 
 export function useAvailableAgents(): readonly AgentKind[] {
   return OFFERED_AGENTS;

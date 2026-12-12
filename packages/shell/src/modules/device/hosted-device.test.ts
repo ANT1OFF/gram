@@ -454,7 +454,8 @@ describe("this machine as a personal device", () => {
     const { machineMark: _gone, ...before } = stored as { machineMark?: string };
     first.store.set(`device-sign-in ${origin}`, JSON.stringify(before));
     const restored = await setUp({}, first.store);
-    await restored.waitFor(() => restored.device.state().servers[0]?.problem === undefined);
+    // Its first renewal gives it its mark.
+    await restored.waitFor(() => markOf(first.store) !== undefined);
     const given = markOf(first.store);
     expect(given).toMatch(/^[A-Za-z0-9_-]{8,64}$/);
     await restored.device.close();
@@ -706,6 +707,13 @@ describe("this machine as a personal device", () => {
         paused: true,
         problem: expect.any(String),
       });
+      expect(second.device.state().servers[0]?.ended).toBeUndefined();
+      // Not reached is not signed out: a worker machine's call says so, and is asked again.
+      const call = await second.device.workerMachineCall(origin, "status", {
+        name: "worker-0123456789",
+      });
+      expect(call).toMatchObject({ ok: false });
+      expect("signIn" in call).toBe(false);
       // Signing in elsewhere doesn't erase it.
       expect(await second.device.signIn(otherOrigin)).toEqual({ ok: true });
       const after = await readDeviceSettings(file, key);
@@ -767,8 +775,23 @@ describe("this machine as a personal device", () => {
     clock += 2 * 60 * 60_000;
     expect(await device.refresh(origin)).toMatchObject({ ok: false });
     await settle();
-    expect(device.state().servers[0]).toMatchObject({ signedIn: false });
+    expect(device.state().servers[0]).toMatchObject({
+      signedIn: false,
+      ended: true,
+      problem: "The server ended the sign-in. Sign in again.",
+    });
+    // A worker machine's call isn't sent, and says this computer is signed out, not offline.
+    expect(
+      await device.workerMachineCall(origin, "status", { name: "worker-0123456789" }),
+    ).toMatchObject({ ok: false, signIn: true, why: expect.stringMatching(/signed out of/) });
     expect(store.has(`device-sign-in ${origin}`)).toBe(false);
+    // So does the next start, which finds no sign-in kept.
+    const next = await setUp({}, new Map(store));
+    expect(next.device.state().servers[0]).toMatchObject({ signedIn: false, ended: true });
+    expect(
+      await next.device.workerMachineCall(origin, "status", { name: "worker-0123456789" }),
+    ).toMatchObject({ ok: false, signIn: true });
+    await next.device.close();
     expect(device.grants(origin)?.size()).toBe(0);
     expect(await device.signIn(origin)).toEqual({ ok: true });
     expect(device.state().servers).toHaveLength(1);

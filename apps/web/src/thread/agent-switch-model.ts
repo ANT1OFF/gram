@@ -19,7 +19,7 @@ import {
   isTierAgent,
 } from "@gram/contracts";
 
-import { AGENT_LABEL } from "@/agents/agent-label";
+import { AGENT_LABEL, OFFERED_AGENTS } from "@/agents/agent-label";
 import { OLDER_SERVER } from "@/api/use-serves";
 import { isOlderVersion } from "@/launch-checks/issues";
 import { formatClockTime } from "@/lib/time";
@@ -33,6 +33,7 @@ export const AGENT_SHORT: Readonly<Record<AgentKind, string>> = {
   opencode: "OpenCode",
   grok: "Grok Build",
   antigravity: "Antigravity",
+  copilot: "Copilot",
 };
 
 /** The agent a thread's menu offers to move it to: Claude Code's and Codex's other, else Claude Code. */
@@ -59,7 +60,7 @@ export const switchTargets = (
     return [thread.sessionSwitch.target.agent];
   const first = otherAgent(thread.model.agent);
   const role = thread.role === "orchestrator" || thread.spawnedBy !== undefined;
-  return [first, ...AgentKind.literals.filter((agent) => agent !== first)].filter(
+  return [first, ...OFFERED_AGENTS.filter((agent) => agent !== first)].filter(
     (agent) => agent !== thread.model.agent && (!role || admitted.includes(agent)),
   );
 };

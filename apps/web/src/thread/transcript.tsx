@@ -42,6 +42,7 @@ import type { ScrollAnchor } from "./find-bar";
 import { ConversationRail } from "./table-of-contents";
 import { showsInConversation } from "./conversation-only";
 import { reuseFolds, turnFolds, type MessageFold } from "./tool-group-model";
+import { useHasHostCard } from "./tool-cards";
 import { useWaitLine, WaitLine } from "./wait-line";
 import { WorkingLine } from "./working-line";
 import { FileRefsProvider } from "./file-ref-link";
@@ -292,6 +293,7 @@ export function Transcript({
   const endRoom = FADE_PX + (tailLine ? compactingRow : 0);
   const orchestrated = useOrchestratorStreamContext() !== undefined;
   const background = useThreadsStore((s) => s.byId[threadId]?.background);
+  const hasCard = useHasHostCard();
   const workingCalls = useStable(
     useMemo(
       () =>
@@ -310,8 +312,10 @@ export function Transcript({
   );
   const builtFolds = useMemo(
     () =>
-      orchestrated || conversationOnly ? NO_FOLDS : turnFolds(messages, inProgress, workingCalls),
-    [messages, inProgress, orchestrated, conversationOnly, workingCalls],
+      orchestrated || conversationOnly
+        ? NO_FOLDS
+        : turnFolds(messages, inProgress, workingCalls, hasCard),
+    [messages, inProgress, orchestrated, conversationOnly, workingCalls, hasCard],
   );
   const retryHidden = useMemo(
     () => (orchestrated ? NO_RETRY_HIDDEN : retryHiddenOf(messages)),

@@ -738,9 +738,9 @@ export type FeatureGroupLedgerEntry = typeof FeatureGroupLedgerEntry.Type;
  * what the user chose about it at the workspace's threshold.
  */
 export const LimitUse = Schema.Struct({
-  /** The agent whose login the limit is: `claude` or `codex`. */
+  /** The agent whose login the limit is: `claude`, `codex` or `copilot`. */
   agent: Schema.String,
-  window: Schema.Literals(["fiveHour", "weekly"]),
+  window: Schema.Literals(["fiveHour", "weekly", "monthly"]),
   /** The share used, as a whole percent. */
   usedPct: Schema.Int,
   /** Turns can continue past the window on credits. */

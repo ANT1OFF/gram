@@ -1,6 +1,6 @@
 # Agents and features
 
-[Up: Gram](../README.md) · [Architecture](ARCHITECTURE.md)
+[Up: Gram](../README.md) · Architecture
 
 Gram's primary workflow is your own installed Claude Code or Codex CLI using its
 existing subscription login. This guide owns feature and permission distinctions;
@@ -231,7 +231,7 @@ has a name of its own in the workspace, a brief of up to 4,000 characters, and e
 time (for `week` a `day` from 0 for Sunday to 6, Monday when absent), or `every` `hours` with
 `hours` from 1 to 168, counted from its last run. An event is one of a closed list, seen by polling
 through the user's own `gh` and npm (no webhook, no public endpoint), why these four in
-[the survey](design/event-routines-sources.md):
+the survey:
 
 - `reviewRequested` (optional `repo`, `owner/name`): a review is requested from the user, as
   Notifications' review requests list it, once the review holds there let it through. It reads that
@@ -384,7 +384,9 @@ at every armed merge in the repo, and fires `freezeLifted` wakes.
 
 Claude Code and Codex run every role; OpenCode, Grok Build and Antigravity run chat threads and,
 where the workspace is at Full autonomy, workers (see
-[Grok Build](#grok-build) and [Antigravity](#antigravity)). Select one when starting a thread. Signed-out agents remain selectable and
+[Grok Build](#grok-build) and [Antigravity](#antigravity)); GitHub Copilot runs chat threads on
+your own computer (see
+[GitHub Copilot](#github-copilot)). Select one when starting a thread. Signed-out agents remain selectable and
 explain login/retry. New defaults come from CLI discovery: Claude Code, then Codex, and only when
 neither lists a model, Antigravity, then Grok Build, each on the model its CLI starts on. An
 explicit saved model, effort, speed or gateway profile remains authoritative. **Retry models** and
@@ -610,6 +612,87 @@ forms, or to one that mustn't wait on you; links (URL elicitation) are never off
 Source: [Antigravity adapter](../packages/agents/src/antigravity/index.ts),
 [shared ACP harness](../packages/agents/src/acp/session.ts).
 
+## GitHub Copilot
+
+GitHub Copilot runs plain threads, and only in Gram on your own computer, on macOS or Linux. It
+takes no orchestrator, worker or memory-update role yet, joined machines don't run it yet (their
+`gram-host` has no Copilot host, so it doesn't name `agent-copilot`, and a Copilot thread placed on
+one is refused, saying so), and Windows doesn't run it (see below). A Gram server embedded in
+another app (headless) runs no Copilot either: its Settings row says so. Its agent picker and
+move menu still list GitHub Copilot, and an embedder can't hide it yet; picking it there shows
+that the server runs none, with Retry, and `ShellModels.none` for `copilot` adds the embedder's
+words beside that. On Linux, sign-in has been
+run offline only; a live sign-in has been run on macOS.
+
+Gram doesn't run a `copilot` you installed. It runs its own copy of GitHub's Copilot runtime
+(1.0.123, the one the pinned Copilot SDK 2.0.10 names) as a child process over stdio, which exits
+when Gram does. The runtime is downloaded only when you ask for it in Settings → Agents, which
+first says its size (about 100 MB, 243 MB unpacked) and that it is closed-source software from
+GitHub, used under GitHub's terms for Copilot. The download is your own `npm pack` (your registry
+and proxy, no GitHub or Copilot sign-in), checked against the pinned integrity, and never taken
+within a day of its publication. Gram records a digest of every file before anything runs and
+checks it at each start. Moving to a newer runtime is its own reviewed change.
+
+It runs on a sign-in made in Gram and nothing else. The runtime's home is
+`copilot-owned-home` in Gram's data folder, its cache is inside it (`COPILOT_CACHE_HOME`), its
+`gh` config folder is an empty one of Gram's, and the keychain is off. Its environment drops your
+tokens, the `COPILOT_*`, `GH_*`, `GITHUB_COPILOT_*`, `GITHUB_MCP_*` and `GITHUB_ENTERPRISE_*`
+names, any `GITHUB_*TOKEN`, the GitHub endpoint and host names, and the shell startup names
+`BASH_ENV`, `ENV` and `ZDOTDIR`; your proxy and certificate settings pass. The same environment is
+what the session's commands get: the runtime doesn't load your login profile again for them
+(`COPILOT_DISABLE_LOGIN_SHELL_ENV`), and a `!command` runs in bash, not your own shell, so neither
+your profile's `PATH` nor its `GH_TOKEN` comes back. So a Copilot session's shell doesn't load your
+login profile: what you add to `PATH` or export there after Gram started isn't in it. The runtime falls back to `gh auth token`, and `gh` keeps its token in the keychain
+whatever its config folder, so a `gh` of Gram's own comes first on the runtime's `PATH`, and it
+refuses every call. Gram starts no runtime unless that `gh` is in place as Gram wrote it, runnable
+by you alone and first on the `PATH`, and on Windows, which has no such `gh` yet, none at all. So
+the runtime never uses your `~/.copilot`, your `gh` login or an editor's Copilot sign-in.
+
+That has a cost for now: in a Copilot thread, neither Copilot nor the commands its agent runs can
+use `gh` by name (`gh pr view` says `gh` isn't available to Copilot in Gram). `git` still works,
+with your own git credential helpers, unless one of them calls `gh` by name (`!gh auth
+git-credential`; the full path `gh auth setup-git` writes works): a `git push` the agent runs,
+through Gram's approvals (a card, or the mode you picked), pushes as you, as it would in a terminal.
+A command can still reach your own `gh` by its full path, which also runs as you.
+
+You sign in with GitHub's device code in Settings → Agents; the runtime keeps the sign-in only
+once you agree to it being stored as plain text, which
+[the security model](SECURITY_MODEL.md#subscription-credentials) covers. Sign-out removes it from
+Gram, with the runtime's cache of who was signed in and on which plan. Your Copilot threads' history
+(`session-state`) and the runtime's logs stay in Gram's Copilot home, so past threads can still be
+read back; they hold neither the sign-in nor the login. GitHub keeps the authorisation until you
+revoke it in [GitHub's settings, under Applications](https://github.com/settings/applications).
+
+Nothing from the folder or your own setup runs: repository and host hooks, extensions and config
+discovery are off for every session, so a folder's MCP servers, agents, skills, plugins and `.env`
+aren't loaded. The runtime reads instruction files into the prompt as text, those of the thread's folder and of
+its repository's root: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.claude/CLAUDE.md`,
+`.github/copilot-instructions.md`, and everything under `.github/instructions/`. Nothing in them
+runs, and none from your home folder, a parent of the repository, `.github/agents` or
+`.github/skills` is read. Someone else's code (an untrusted tree) is refused. Every built-in tool is decided
+in `COPILOT_TOOLS`: a tool either comes to Gram's cards or is excluded, as `lsp` (it would start a
+folder's language servers) and the code-search tools (they call GitHub with no card) are. A test on
+the real runtime fails when it gains a tool Gram hasn't decided, in Ask and in Plan.
+
+| Mode         | GitHub Copilot                                                                                                                |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| Ask          | Every tool request comes to you, apart from reads inside the thread's folders                                                 |
+| Accept edits | Ask, with Gram also allowing writes inside the thread's folders                                                               |
+| Plan         | Copilot's plan mode; leaving it is a plan card, and approving goes on in your pick                                            |
+| Auto         | Not offered: Copilot has none in Gram, and a thread set to it runs as Ask                                                     |
+| Bypass       | Gram allows each request, except a command the outward gate holds, or one an organisation's Copilot policy keeps for a person |
+
+A read or write is allowed by itself only when its real path, links followed, lands inside the
+thread's folders and the file has no second hard link; otherwise it asks. Read and write cards
+offer once only, and the runtime's own "always" answers are never offered, as they would pass
+Gram's gate. `ask_user` becomes a question card. Forms, shell passwords and Copilot's switch to
+autopilot stay off. Copilot's monthly chat and premium quotas show in the usage meter and on
+Settings → Usage, read at most every 10 minutes, and its past sessions are listed and read back
+like the other agents'.
+
+Source: [GitHub Copilot adapter](../packages/agents/src/copilot/index.ts),
+[its runtime](../packages/server/src/agent-runtime/copilot-runtime.ts).
+
 ## Orchestration context
 
 Digests count archived groups without listing their names. `list_workers` omits
@@ -664,6 +747,21 @@ A tool's listed input schema leaves out what its `run` never takes: the `"Infini
 `"-Infinity"` and `"NaN"` strings Effect lists beside a number, an integer's safe-integer
 bounds, and `additionalProperties: true`, which is JSON Schema's default. Run still
 decodes each call with the tool's full schema.
+
+### Prompt budget
+
+What a role costs at open is held by `packages/server/src/orchestration/prompt-budget.test.ts`,
+measured as sessions load it. Claude Code loads the core tools (`CORE_APP_TOOLS`) in full and
+lists every other Gram tool by name, fetching it through tool search; Codex keeps every MCP tool
+behind its `tool_search`. So each role has an **up-front** cap: its longest prompt, the core
+tools and one name line per deferred tool. That cap holds the cost of opening a session, which
+role prompt lines and core tools share. A **per-tool** cap holds any one tool's definition, which
+a session pays when it fetches it, so a deferred tool's description can grow without cutting a
+role prompt. A **tool-count** cap and a **core** cap (how many tools load up front, and their
+size) keep the core set from growing unnoticed or at the prompt's expense. Where nothing is
+deferred (OpenCode, Grok, Antigravity, and Claude with tool search off), a loose **full** ceiling
+holds the prompt and every tool in full. A failure names the role, the measure, how far over it
+is and what counts toward it. Raise a cap only on purpose, in the change that needs the room.
 
 Workers may add `evidence: { headSha, gate, pr?, nextStep }` to `report`. These
 bounded, worker-authored claims appear in full before the prose excerpt and in
@@ -988,7 +1086,7 @@ shows both. A remote server that needs a sign-in is signed in from the agent:
 
 Settings → Connectors starts with the servers Gram gives every agent it runs on this computer:
 Claude Code, Codex, Antigravity, Grok Build and OpenCode, without writing any agent's own config
-([design](design/shared-mcp-servers.md)). Paste a server's URL or command and press Enter: what
+(design). Paste a server's URL or command and press Enter: what
 it adds, a program's whole command line included, shows under the field first. Each server's
 row says which agents get it, and its menu switches agents off one by one or all at once. A
 server that needs a key or a sign-in can't be shared yet: the field says so and offers the
@@ -1024,7 +1122,7 @@ it. An approved change is applied whole or not at all: if the workspace changed,
 folder stopped being a repository, while the card waited, nothing changes. These cards are never answered by Full Auto, Bypass
 or an earlier approval. An orchestrator may propose changes only to its own
 workspace; workers get none of these tools. See
-[settings by chat](design/settings-by-chat.md).
+settings by chat.
 
 ## Orchestration tool inputs
 
@@ -1586,7 +1684,7 @@ threads, which have no workspace, and memory updates get no shared folder.
     removed at once. So a restore that races a writer is
     refused and the writer's file stays. The path is absent while the old file is hashed. What
     always holds, each step's order and what a stop at each leaves are in
-    [the shared folder's tools that write](design/shared-folder-lazy.md#tools-that-write).
+    the shared folder's tools that write.
   - A round deletes from a machine the version a tool removed, however many there are, and an
     old copy a machine that was away still holds as the two last agreed it, when the store holds
     that version. Anything else a machine holds for that path is an edit and goes up. If the round can't read
@@ -1623,7 +1721,7 @@ Source: [shared folders](../packages/server/src/shared/shared-folders.ts),
 [sync](../packages/server/src/shared/sync.ts), [one copy on a machine](../packages/server/src/shared/tree.ts).
 [The store and its log](../packages/server/src/shared/shared-store.ts).
 What is weak in it and what is being built instead:
-[the shared folder rethink](design/shared-folder-rethink.md).
+the shared folder rethink.
 
 ## Pausing a workspace
 
@@ -1696,7 +1794,7 @@ chat can change both with the usual approval card.
   machine) is started for it; one held when the server was asked to stop isn't, since what clears
   the hold starts the server anyway. A server that starts plans again what its threads' last
   turns left owed: what fell due while it was stopped goes at once, and a last turn that was the
-  compaction plans none. [Design note](design/wake-to-compact.md).
+  compaction plans none. Design note.
 - **Afterwards.** The transcript shows Gram's request and a marker with the outcome and a link
   to the setting. A compaction that didn't complete is retried only after the context has grown
   by a tenth. After an orchestrator's compaction, its next digest carries its boot context again.
@@ -1953,7 +2051,7 @@ the local Gram app. Paired browsers can view the request. On a hosted machine, t
 provider's environment policy decides. The thread shows the latest result and its log.
 An unsuccessful hook leaves the worktree available so the worker can diagnose it.
 The worker's brief includes the setup failure and identifies missing prerequisites when Gram
-can distinguish them. [Worktree hook design](design/worktree-hooks.md)
+can distinguish them. Worktree hook design
 
 ## Project scripts
 

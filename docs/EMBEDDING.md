@@ -201,7 +201,7 @@ The route is refused on a server that runs work itself, which would hand its age
 
 ## Shared folders
 
-Each workspace's shared folder (`docs/AGENTS_AND_FEATURES.md`, "Workspace shared folder") is kept in the data folder, at `shared/<workspaceId>/`, and what each machine's mirror last agreed on is kept in `shared-sync/`. Neither is sent to the object store. A deployment that keeps the data folder, or copies it, keeps them. The machines it starts need no setup: each host keeps its mirrors in its own folder, or in `GRAM_HOST_SHARED` when that is set, and the server brings them in step over the host's connection. When a machine is readied to stop (`/machines/stop/prepare`), its mirrors are brought in step once more, for up to 15 seconds, before the answer. A deployment can start its machines' hosts with `GRAM_HOST_SHARED_LAZY=1` so that each keeps a lazy copy instead of a full mirror: the host then names `shared-lazy`, and a round sends it the bodies of files of 256 KiB or less, newest first up to 64 MiB, and of files it already holds, and puts a `<name>.gram-remote` stand-in beside every other file. A stand-in is never sent up as the file, and an agent's delete of one deletes the version it names. `shared_get` and the files a message names bring bodies down, and past 2 GiB a copy turns the files asked for longest ago back into stand-ins. Off by default; see [phase 2 as built](design/shared-folder-lazy.md#phase-2-as-built).
+Each workspace's shared folder (`docs/AGENTS_AND_FEATURES.md`, "Workspace shared folder") is kept in the data folder, at `shared/<workspaceId>/`, and what each machine's mirror last agreed on is kept in `shared-sync/`. Neither is sent to the object store. A deployment that keeps the data folder, or copies it, keeps them. The machines it starts need no setup: each host keeps its mirrors in its own folder, or in `GRAM_HOST_SHARED` when that is set, and the server brings them in step over the host's connection. When a machine is readied to stop (`/machines/stop/prepare`), its mirrors are brought in step once more, for up to 15 seconds, before the answer. A deployment can start its machines' hosts with `GRAM_HOST_SHARED_LAZY=1` so that each keeps a lazy copy instead of a full mirror: the host then names `shared-lazy`, and a round sends it the bodies of files of 256 KiB or less, newest first up to 64 MiB, and of files it already holds, and puts a `<name>.gram-remote` stand-in beside every other file. A stand-in is never sent up as the file, and an agent's delete of one deletes the version it names. `shared_get` and the files a message names bring bodies down, and past 2 GiB a copy turns the files asked for longest ago back into stand-ins. Off by default; see phase 2 as built.
 
 ## Hosts on demand
 
@@ -368,9 +368,13 @@ host, so the provider holds it to what the person and their organisation allow:
   `owner` and `onDemand: "worker"`, and the server waits up to five minutes for it to come online;
 - `409` is over the person's total: `{ message, asked?, inUse?, total?, machines? }`, CPU and memory
   as `{ cpu, memoryGb }`, and the worker machines the person has as `{ name, size?, architecture?,
-  running }`. Nothing starts: the orchestrator is refused with `over_total`, what is in use and
-  which of its workers are on which machine, and decides whether to wait, share one, run the worker
-  on its own machine or ask for less;
+  running, holds?, released?, workers? }`: whether it takes room of the total now, whether its work
+  was said to be over, and how many workers are seated on it. Nothing starts: the orchestrator is
+  refused with `over_total`. It leads with the machines that hold room with no worker on them, to
+  share or release, then what is in use and which of its workers are on which machine that holds
+  room, with stopped machines counted in a line, and decides whether to wait, share one, run the
+  worker on its own machine or ask for less. A provider that doesn't say `holds` is read by
+  `running`;
 - `403` or `404` is not allowed, with the provider's `message`.
 
 A worker host is placed on only by its owner's orchestrators, and is never anyone's default. Pausing
@@ -384,6 +388,15 @@ or closed, delivered or archived, or closed with its worktree), it asks `POST /h
 again, a worker reopened, it asks the same with `released: false, reason: "working"`, so the
 provider keeps the disk. Each is told once; after a restart it may be told again, which a provider
 takes as the same word. `404` means the provider keeps none of this.
+
+A hosted server a desktop app signed in to is told the same through the app. Releases of machines
+online go first, as they hold room until told. A release told is told again after an hour while
+its machine is online, and after six once the release stopped it. One the app couldn't send because
+the computer is signed out of that server is sent again within minutes of signing in, never after a
+wait that grows. Every half hour the server's own list of the person's machines (`machines`, with
+`all: true` where it knows the field) is held against what is registered here: a machine there that
+this app forgot is released once every thread here placed on it is over and no worker is seated on
+it (`embedding/worker-machine-reconcile.ts`).
 
 A worker host can hold a larger size for a while (`request_resources`,
 `orchestration/request-resources-tool.ts`). A worker asks for its host before a heavy step,
@@ -684,6 +697,41 @@ follows, and this Gram's own cap is all that bounds a machine.
   pushed. It is asked again until answered, as `movedFrom` is. Only this computer's Gram says it,
   on the signed-in person's word; a provider that doesn't say `movesUp` is told nothing, and the
   orchestrator is told a push from the new machine may be refused.
+- A provider that also adds `"movesUpPullRequests": true` beside `movesUp` takes a pull request's
+  branch with its number. Gram sends it only where this computer can't name the branch itself:
+  `movedUp: { branches: [{ repository, branch, head, pullRequest }] }`, `pullRequest` a whole
+  number above zero. Which pull requests the worker follows decides only when to ask. Before the
+  move, Gram's own reads must all hold:
+  - github.com, read with this computer's own `gh` sign-in, has that pull request open (a draft
+    included), from a branch of the same repository;
+  - that branch is the worker's main folder's, and the folder is on it;
+  - `head` is the pull request's head commit, and it must be exactly this computer's own branch's.
+
+  The folder's branch may be one an agent chose (a worker started on an existing branch, a
+  worktree moved to), so the move's card always asks the person. It opens with the hand-over as
+  fixed fields, first so a copy of the card cut short keeps them: the repository, the pull
+  request's `#number` and the branch. It shows no pull request title, which anyone who can edit
+  the pull request can write, and names the worker by its id, not by its title, which the worker
+  sets itself. A branch is named, on the card and in every message, only when its
+  name is plain: ASCII letters, digits, `.`, `_`, `-` and `/`, at most 100 characters. A branch
+  that isn't is never handed over, on purpose, non-ASCII look-alikes included: the person is told
+  to rename it (and open its pull request again from the new name) or to move the worker without
+  the hand-over. The move hands over only exactly what that card approved; if any of it changed
+  by the time the move starts, nothing is moved, and the refusal says what changed. Where the
+  reads differ (commits not pushed yet, or commits on GitHub this computer doesn't have), no
+  number is sent, and the move is refused before it starts, saying what to do first.
+
+  Each send checks it all again: that the provider still says `movesUpPullRequests` (its choices
+  are kept 30 seconds), and that GitHub and this computer's clone still have the branch at that
+  commit. While either, the worker's machine or the provider can't be read, the hand-over is asked
+  again later, quietly. Once anything changed, or an hour after the move whatever can be read, it
+  fails: the worker and its orchestrator are each told once, in fixed words (the branch, the
+  machines, and to move it back to push the branch or push a branch of its own), and the branch is
+  never sent without its number. Any other hand-over that fails after the move is told the same
+  way; one that fails at the move tells the worker, and its orchestrator reads the move's result. The number proves nothing by itself: the provider is expected to check the
+  branch on GitHub's own record before the new machine pushes it. A provider that doesn't say
+  `movesUpPullRequests` is never sent one, and a branch sent without one keeps the meaning above.
+
 - `POST /hosts/machines` `{ kind: "worker", owner }` lists the person's worker machines: `{
   machines: [{ name, size?, held?, architecture?, isolation?, environment?, running, mode?,
   cap?, workers, usage? }] }`. `usage` is what the provider measured, each field only where it
@@ -713,7 +761,7 @@ no `kind` or `owner`.
 ### Workers' own machines for a desktop orchestrator
 
 The desktop app's orchestrators can have the same machines, from a hosted server the app is signed
-in to, when that server offers them ([design](design/desktop-worker-machines.md)). The server says
+in to, when that server offers them (design). The server says
 so in its discovery document with `worker_machines_endpoint` and `worker_machine_connect`, both on
 its own origin, and the app then asks for the `machines:workers` scope. The desktop's Gram server
 asks the app over its parent port, and the app makes each call with the person's DPoP-bound token:
@@ -965,7 +1013,7 @@ POST /embed/v1/thread-starts
 ## A thread moved here from another Gram
 
 The platform can bring in a thread that a person moved here from another Gram, such as their own
-laptop's, as a bundle that Gram exported (`POST /threads/export`, [moving a thread](design/move-a-thread.md)).
+laptop's, as a bundle that Gram exported (`POST /threads/export`, moving a thread).
 
 ```
 POST /embed/v1/thread-imports
@@ -1126,8 +1174,8 @@ The choice is kept in the device's signed settings, by main, never by the server
 ### The server's site, signed in, in the app's window
 
 A server that names `site_session_endpoint` in its discovery lets **Open** on a workspace land
-signed in, without a second sign-in in the window (`docs/design/personal-device.md`, "The hosted
-site window, as built"). The app asks for `site:session` at sign-in only of such a server.
+signed in, without a second sign-in in the window. The app asks for `site:session` at sign-in
+only of such a server.
 
 - **Ask.** Only for a window the person opened with their own click or Enter, main sends
   `POST site_session_endpoint {workspaceId}` with a `site:session` token, as every call,

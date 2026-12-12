@@ -66,6 +66,18 @@ describe("hosted workspaces in the sidebar", () => {
       },
     ]);
     expect(hostedRowsOf(view(server({ signedIn: false })))[0]?.state).toBe("signed out");
+    // A sign-in the server ended says so beside its words, not that the server can't be reached.
+    expect(
+      hostedRowsOf(
+        view(
+          server({
+            signedIn: false,
+            ended: true,
+            problem: "The server ended the sign-in. Sign in again.",
+          }),
+        ),
+      )[0]?.state,
+    ).toBe("signed out");
   });
 
   it("opens a row in the server's own window, and a signed-out one in Settings instead", async () => {

@@ -44,6 +44,7 @@ export function useSwitchOffers(threadId: ThreadId): readonly SwitchTarget[] {
     opencode: useModelsQuery("opencode", undefined, wanted("opencode")),
     grok: useModelsQuery("grok", undefined, wanted("grok")),
     antigravity: useModelsQuery("antigravity", undefined, wanted("antigravity")),
+    copilot: useModelsQuery("copilot", undefined, wanted("copilot")),
   };
   if (summary === undefined || thread?.model === undefined) return [];
   return targets.flatMap((to): SwitchTarget[] => {

@@ -21,6 +21,7 @@ export const PROVIDER_SHORT: Readonly<Record<LimitProvider, string>> = {
   claude: "Claude",
   codex: "Codex",
   grok: "Grok",
+  copilot: "Copilot",
 };
 
 const shortName = (agent: string): string => {
@@ -32,6 +33,8 @@ const shortName = (agent: string): string => {
 export const WINDOW_LABEL: Readonly<Record<LimitWindow, string>> = {
   fiveHour: "5-hour",
   weekly: "Weekly",
+  monthly: "Monthly",
+  premium: "Premium",
 };
 
 /**

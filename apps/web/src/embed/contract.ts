@@ -268,7 +268,7 @@ export interface ShellMachines {
  * is offered; the deployment still has to refuse a model it does not allow.
  */
 /** The agents whose models the prompt box lists. */
-export type ShellAgent = "claude" | "codex" | "opencode" | "grok" | "antigravity";
+export type ShellAgent = "claude" | "codex" | "opencode" | "grok" | "antigravity" | "copilot";
 
 /** One model the prompt box lists, as the embedding app's `ShellModels.offered` is given it. */
 export interface ShellModelChoice {
@@ -860,14 +860,28 @@ export interface GramServer {
  * A thread the in-memory server starts with, beside its own: a conversation of the embedding
  * app's, for previews and tests of the pages around the app, at an id the app chooses.
  */
+/** A finished tool call in a mock thread's message: its name as the agent called it, and its answer. */
+export interface MockToolCall {
+  readonly name: string;
+  readonly input?: unknown;
+  readonly output: unknown;
+}
+
 export interface MockThread {
   readonly id: string;
   readonly title: string;
-  /** Its conversation so far, as plain text, oldest first. */
+  /**
+   * Its conversation so far, oldest first. An assistant message's `tools` are calls it made before
+   * its text, each with its answer, drawn as any call is (and by `shell.toolCards` where one
+   * matches its name), so a fixture shows what a tool card looks like in its thread.
+   */
   readonly messages?: readonly {
     readonly role: "user" | "assistant";
     readonly text: string;
+    readonly tools?: readonly MockToolCall[];
   }[];
+  /** It is mid-turn: working on its last message, as a thread whose agent hasn't answered yet. */
+  readonly working?: boolean;
   /**
    * Makes it a worker of the named workspace's orchestrator, started with `brief` for `feature`,
    * when the mock has that workspace. `askedBy` is the id of another of these threads whose message
@@ -1217,6 +1231,8 @@ export type ShellThreadPanelComponent = ComponentType<{
 export type UseShellLocation = () => {
   /** The path under the app, without `basePath`. */
   readonly pathname: string;
+  /** The query string with its leading question mark, or an empty string. */
+  readonly search: string;
   /**
    * Moves the window to `to`, a path under the app. `replace` takes the place of the current entry
    * in the history instead of adding one: for a page that sends the window on (a redirect), so

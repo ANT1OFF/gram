@@ -19,7 +19,9 @@ const levelOf = (limit: RateLimit) =>
  * hours after its last report, or, with no reset known, six hours after it was first shown, so a
  * reset that is missing, late or stale can neither silence it for good nor show it twice. Windows
  * are per `account`, since a gateway profile's `five_hour` is a different quota from the
- * subscription's. Held in memory only, so a restart may show one again.
+ * subscription's, and per named quota within a window (Copilot's monthly `chat` and
+ * `premium_interactions`), so one spent quota never hides another. Held in memory only, so a
+ * restart may show one again.
  */
 export const makeRateLimitGate = () => {
   const shown = new Map<
@@ -39,7 +41,7 @@ export const makeRateLimitGate = () => {
           : entry.resetsAt <= now;
       if (reset || now - entry.seenAt >= RATE_LIMIT_FORGET_MS) shown.delete(key);
     }
-    const key = `${account}\0${limit.window}`;
+    const key = `${account}\0${limit.window}\0${limit.quota ?? ""}`;
     const seen = shown.get(key);
     const level = Math.max(levelOf(limit), seen?.level ?? 0);
     const resetsAt =

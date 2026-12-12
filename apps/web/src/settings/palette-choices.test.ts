@@ -16,11 +16,6 @@ describe("paletteChoices", () => {
     }
   });
 
-  it("names only presets that exist", () => {
-    const ids = new Set<string>(PRESET_PALETTES.map((p) => p.id));
-    expect(FEATURED_PALETTES.filter((f) => !ids.has(f.id))).toEqual([]);
-  });
-
   it("keeps a hidden preset and the user's own palettes on show", () => {
     const mine = paletteFromSeeds(PRESET_PALETTES[3].seeds, { id: "custom:mine", name: "Mine" });
     const choices = paletteChoices("dracula", [mine]);

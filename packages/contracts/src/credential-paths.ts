@@ -60,6 +60,8 @@ const CREDENTIAL_FILES = [
   [".gemini", "antigravity", "mcp_oauth_tokens.json"],
   [".gemini", "antigravity-cli", "mcp_oauth_tokens.json"],
   [".local", "share", "opencode", "auth.json"],
+  [".copilot", "config.json"],
+  ["copilot-owned-home", "config.json"],
 ] as const;
 
 const SSH_KEY = /^id_(?:rsa|dsa|ecdsa|ed25519|ecdsa_sk|ed25519_sk|xmss)(?:\.pub)?$/;
@@ -72,7 +74,9 @@ const contains = (segments: readonly string[], folder: readonly string[]) =>
 /**
  * Whether `path` looks like it holds a secret: `.env*`, keys and certificates (`*.pem`, `*.key`,
  * `id_*` SSH keys), registry and login files (`.npmrc`, `.netrc`, …), the coding agents' logins
- * (Claude's `.credentials.json`, Codex's and OpenCode's `auth.json`), keychains, and anything in
+ * (Claude's `.credentials.json`, Codex's and OpenCode's `auth.json`, the `config.json` GitHub
+ * Copilot keeps its sign-in in when the keychain is off, in `~/.copilot` and in Gram's own
+ * `copilot-owned-home`), keychains, and anything in
  * a credential folder such as `~/.aws` or `~/.ssh`. Judged on the path alone, with either
  * separator; a file it misses is no more exposed than any other file the user can read.
  */
@@ -91,7 +95,7 @@ export function isCredentialPath(path: string): boolean {
   );
 }
 
-const AGENT_LOGIN_FOLDERS = [[".claude"], [".codex"]] as const;
+const AGENT_LOGIN_FOLDERS = [[".claude"], [".codex"], [".copilot"]] as const;
 
 /**
  * The folders no session runs in, as they sit in a home: the credential folders and the agents'
@@ -105,7 +109,7 @@ export const CREDENTIAL_FOLDERS_IN_HOME: ReadonlyArray<ReadonlyArray<string>> = 
 
 /**
  * Whether `path` is a credential folder (`~/.ssh`, `~/.aws`, …), an agent's login folder
- * (`~/.claude`, `~/.codex`) or inside one, judged on the path's names alone. A session never runs
+ * (`~/.claude`, `~/.codex`, `~/.copilot`) or inside one, judged on the path's names alone. A session never runs
  * there, and a folder picker never offers one. The name is only the first test: a host also
  * compares where the folder really is with where those folders really are.
  */

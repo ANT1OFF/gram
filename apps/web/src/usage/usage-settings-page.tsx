@@ -269,7 +269,11 @@ function WindowCard({
   const percent = limit === undefined ? undefined : limitPercent(limit.utilization);
   const warns = limit !== undefined && limitWarns(limit);
   const spent = limit !== undefined && limitSpent(limit);
-  const pace = limit === undefined ? undefined : limitPace(HISTORY_WINDOW[window], limit, now);
+  const historyWindow = HISTORY_WINDOW[window];
+  const pace =
+    limit === undefined || historyWindow === undefined
+      ? undefined
+      : limitPace(historyWindow, limit, now);
   const forecast =
     limit?.at === undefined || limit.samples === undefined
       ? undefined

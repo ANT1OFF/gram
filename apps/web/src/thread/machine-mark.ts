@@ -119,6 +119,7 @@ export function machineCondition(
       why: RESTORING_WHY,
     };
   }
+  if (machine.signedOut !== undefined) return undefined;
   const said = machine.provider;
   const offlineAt =
     machine.offline !== undefined && "at" in machine.offline ? machine.offline.at : undefined;
@@ -247,7 +248,13 @@ export function machineMark(
     machine.offline?.kind === "mismatch" &&
     machine.offline.protocol > HOST_PROTOCOL_VERSION;
   const state =
-    older && !newer ? "needs update" : machine.starting !== undefined ? "starting" : "offline";
+    older && !newer
+      ? "needs update"
+      : machine.signedOut !== undefined
+        ? "signed out"
+        : machine.starting !== undefined
+          ? "starting"
+          : "offline";
   return {
     name: machine.name,
     state,
@@ -260,11 +267,13 @@ export function machineMark(
       head,
       `${kind} · ${newer ? "newer than this Gram" : state}`,
       state === "starting" ? STARTING_WHY : health.why,
-      machine.kind === "provisioned" || state === "starting"
-        ? undefined
-        : older && !newer
-          ? "Update it in Settings → Machines."
-          : health.fix,
+      state === "signed out"
+        ? health.fix
+        : machine.kind === "provisioned" || state === "starting"
+          ? undefined
+          : older && !newer
+            ? "Update it in Settings → Machines."
+            : health.fix,
     ]
       .filter((line) => line !== undefined)
       .join("\n"),

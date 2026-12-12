@@ -64,6 +64,11 @@ const onlineIn = (hosts: Pick<RemoteHostsShape, "states">): ReadonlySet<HostId> 
     hosts.states().flatMap((machine) => (machine.onlineSince === undefined ? [] : [machine.id])),
   );
 
+const signedOutIn = (hosts: Pick<RemoteHostsShape, "states">): ReadonlySet<HostId> =>
+  new Set(
+    hosts.states().flatMap((machine) => (machine.signedOut === undefined ? [] : [machine.id])),
+  );
+
 /**
  * Sends, when a machine comes online, what waits queued in the threads that run on it. A message
  * sent while the machine was offline stays queued (the send there failed), and the queue waits for
@@ -72,6 +77,8 @@ const onlineIn = (hosts: Pick<RemoteHostsShape, "states">): ReadonlySet<HostId> 
  *
  * So does a machine back after a stop as its resume puts threads' folders back (`StopMarks.onReady`):
  * the queue doesn't open a session while they are being put back, and their coming back sends it.
+ * And so does a machine this computer was signed out of the server of (`MachineState.signedOut`),
+ * once it is signed in there again: the session that sends it asks for the machine to be started.
  */
 export const sendQueuedOnJoin = (
   runtimes: { readonly sendQueuedOn: (hostId: HostId) => Effect.Effect<void> },
@@ -82,13 +89,17 @@ export const sendQueuedOnJoin = (
   Effect.gen(function* () {
     const run = yield* FiberSet.makeRuntime<never>();
     let online = onlineIn(hosts);
+    let signedOut = signedOutIn(hosts);
     yield* Effect.acquireRelease(
       Effect.sync(() =>
         hosts.watch(() => {
           const now = onlineIn(hosts);
           const joined = [...now].filter((id) => !online.has(id));
           online = now;
-          for (const id of joined) run(runtimes.sendQueuedOn(id));
+          const out = signedOutIn(hosts);
+          const signedIn = [...signedOut].filter((id) => !out.has(id) && !now.has(id));
+          signedOut = out;
+          for (const id of [...joined, ...signedIn]) run(runtimes.sendQueuedOn(id));
         }),
       ),
       (unwatch) => Effect.sync(unwatch),

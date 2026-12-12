@@ -23,7 +23,8 @@ before the first version.
 - Hierarchy from size, weight and space before colour. Muted text for secondary facts, subtle
   for tertiary; never three greys fighting.
 - Tight, consistent spacing from the kit's `--gap` and `--pad`; align to a few edges.
-- No AI tropes: gradients, glows, emoji as icons, glass, cards with a coloured left border,
+- No AI tropes: gradients, glows, emoji as icons, glass the product doesn't use (Gram's own look
+  is Glass), cards with a coloured left border,
   everything in a rounded card, Inter/Roboto/Arial when the product uses something else, centred
   everything, decorative blobs.
 

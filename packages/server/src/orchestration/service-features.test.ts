@@ -20,7 +20,7 @@ import { hasGit, makeRepo } from "../git/test-repo.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { orchestrationHandlers } from "./handler.ts";
-import { wrapUpText } from "./rules.ts";
+import { wrapUpText } from "./early-stop.ts";
 import { Orchestration } from "./service.ts";
 import {
   atAutonomy,

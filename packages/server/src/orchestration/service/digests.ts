@@ -70,6 +70,7 @@ import type { LedgerWatch } from "./ledger-watch.ts";
 import type { Pauses } from "./pauses.ts";
 import { digestReports } from "./digest-reports.ts";
 import { makeCoalesce } from "./coalesce.ts";
+import { nudgeNote } from "../early-stop.ts";
 
 /** How long after a failed delivery the same digest is tried again: the first retry, then the second. */
 export const DELIVERY_RETRY_DELAYS: ReadonlyArray<Duration.Duration> = [
@@ -210,6 +211,12 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
           Object.entries(outbox.workers).flatMap(([threadId, memo]) =>
             memo.wrapUp === true ? [threadId] : [],
           ),
+        ),
+        nudged: Object.fromEntries(
+          Object.entries(outbox.workers).flatMap(([threadId, memo]) => {
+            const note = nudgeNote(memo.nudge);
+            return note === undefined ? [] : [[threadId, note]];
+          }),
         ),
         autonomy: autonomyOf(state.charter),
         paused: new Set(state.pausedFeatures ?? []),
