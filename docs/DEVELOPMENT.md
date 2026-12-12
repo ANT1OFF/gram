@@ -1,6 +1,6 @@
 # Developing Gram
 
-[Up: Gram](../README.md) · [Docs map](README.md)
+[Up: Gram](../README.md) · Docs map
 
 This guide owns local setup and run commands. For check selection use
 [testing](VERIFICATION.md), including opt-in provider and native checks.
@@ -211,6 +211,6 @@ logins; never copy credential stores into the test profile or publish raw logs.
 
 ## Continue work
 
-[Architecture](ARCHITECTURE.md) maps the packages and boundary owners.
+Architecture maps the packages and boundary owners.
 [Contributing](../CONTRIBUTING.md) covers PRs, reviews and merging.
 [Releasing](RELEASING.md) covers versions and publication.

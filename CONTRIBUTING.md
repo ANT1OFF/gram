@@ -1,10 +1,10 @@
 # Contributing
 
-[Up: Gram](README.md) · [Docs map](docs/README.md)
+[Up: Gram](README.md) · Docs map
 
 Gram is built for individual developers using their own tools and accounts. Read
 [AGENTS.md](AGENTS.md) for the standing rules, [development](docs/DEVELOPMENT.md) for setup and
-[architecture](docs/ARCHITECTURE.md) for package boundaries. Everyone taking part follows the
+architecture for package boundaries. Everyone taking part follows the
 [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Issues and questions

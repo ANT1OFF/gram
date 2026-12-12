@@ -959,7 +959,7 @@ describe("clock-24h", () => {
   });
 });
 
-// The runtime graph in docs/ARCHITECTURE.md: the renderer and the shared packages load no Node or
+// The runtime graph: the renderer and the shared packages load no Node or
 // Electron, only the shell imports Electron at runtime, and no package imports an app.
 const restricted = (dir, source) =>
   probeConfig(dir, `${source}\nexport const probe = 1;\n`).includes(

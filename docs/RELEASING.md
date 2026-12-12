@@ -1,6 +1,6 @@
 # Releasing Gram
 
-[Up: docs map](README.md) · [Updates](UPDATES.md)
+Up: docs map · [Updates](UPDATES.md)
 
 Releases, the update feed and issues all live in `ANT1OFF/gram`. A release is built and signed
 once on an Apple silicon Mac, with its Linux x64 files built on GitHub from the same commit, then

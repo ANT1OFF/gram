@@ -1,6 +1,6 @@
 # Mounting Gram in another app
 
-[Up: documentation map](README.md) · the server side is [running Gram behind another service](EMBEDDING.md)
+Up: documentation map · the server side is [running Gram behind another service](EMBEDDING.md)
 
 Gram's web app can be mounted whole inside a web app of your own: a service that runs Gram behind
 it and has pages of its own to show beside Gram's. Your app supplies the page and a little of the

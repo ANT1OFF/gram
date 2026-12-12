@@ -1,7 +1,7 @@
 # Lend this Mac to a hosted workspace
 
 The protocol, the trust model and the threat model behind this mock are in
-[the design note](../../personal-device.md). The mock draws what a person sees.
+the design note. The mock draws what a person sees.
 
 ## Problem
 
