@@ -203,6 +203,7 @@ describe("tableDiff", () => {
 describe("RECOMMENDED_HISTORY", () => {
   it("ends with the table this Gram ships, so a changed table bumps its version and is kept", () => {
     expect(RECOMMENDED_HISTORY.at(-1)).toEqual(RECOMMENDED);
+    expect(RECOMMENDED).toEqual(data);
     const versions = RECOMMENDED_HISTORY.map((table) => table.version);
     expect(new Set(versions).size).toBe(versions.length);
     expect(versions).toEqual(versions.toSorted());
