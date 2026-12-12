@@ -154,7 +154,22 @@ for (const mode of ["dark"] as const) {
         expect(bounds.scrollHeight).toBeGreaterThan(bounds.clientHeight);
         await trigger.press("ArrowDown");
         await expect(card).toBeFocused();
+        // A positive offset can still be the first frame of PageDown. Wait for the card's
+        // native scroll to finish before sending End, even when the whole scroll takes one frame.
+        const pageDown = await card.evaluateHandle((element) => {
+          const state = { finished: false };
+          element.addEventListener(
+            "scrollend",
+            () => {
+              state.finished = true;
+            },
+            { once: true },
+          );
+          return state;
+        });
         await card.press("PageDown");
+        await expect.poll(() => pageDown.evaluate((state) => state.finished)).toBe(true);
+        await pageDown.dispose();
         await expect.poll(() => card.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
         await card.press("End");
         await expect.poll(() => card.evaluate((element) => element.scrollTop)).toBeGreaterThan(900);
