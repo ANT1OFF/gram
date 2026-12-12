@@ -36,6 +36,7 @@ import {
   type SharedStatus,
 } from "./copy-status.ts";
 import { sharedTrees, sideOf } from "./host-shared.ts";
+import { foldCopyLevels } from "./limit-levels.ts";
 import { type SharedNotice, sideThatNotes, speakOf, storeNotice } from "./limit-notices.ts";
 import { type SharedManage, sharedManage } from "./manage.ts";
 import { tidyNotice } from "./tidy.ts";
@@ -124,7 +125,8 @@ export interface SharedFoldersShape {
   readonly placesOf: (thread: Thread) => Effect.Effect<SharedPlaces | undefined>;
   /**
    * What the workspace's orchestrator and the person are told about a folder: a limit near or hit,
-   * files held back, deletes refused. Once per change of state, kept across restarts.
+   * files held back, deletes refused. A limit is said of the folder, not of each copy, as
+   * `nextTold` decides; the rest once per change of state. Kept across restarts.
    */
   readonly notices: Stream.Stream<SharedNotice>;
   /**
@@ -280,6 +282,7 @@ export const makeSharedFolders = (
         }
       }),
     );
+    const foldedAtStart = foldCopyLevels(told, yield* Clock.currentTimeMillis);
     const toldWrites = Semaphore.makeUnsafe(1);
     const saveTold = toldWrites.withPermits(1)(
       Effect.tryPromise(async () => {
@@ -290,6 +293,7 @@ export const makeSharedFolders = (
         await rename(`${toldFile}.partial`, toldFile);
       }).pipe(Effect.ignore),
     );
+    if (foldedAtStart) yield* saveTold;
     const flushing = new Map<string, number>();
     const isFlushing = (key: string) => (flushing.get(key) ?? 0) > 0;
 
@@ -490,7 +494,7 @@ export const makeSharedFolders = (
               pinned.get(key)?.delete(path);
           if (JSON.stringify(done.base) !== JSON.stringify(base))
             yield* writeBase(hostId, workspaceId, done.base);
-          yield* speak(hostId, workspaceId, own.seen, there.seen, done.refused);
+          yield* speak(hostId, workspaceId, own.seen, there.seen, done.refused, host.value.name);
           const said = done.refused.map((r) => `${r.on}: ${r.why}`).join("; ");
           if (said === "") refusalLastSaid.delete(key);
           else if (refusalLastSaid.get(key) !== said) {
