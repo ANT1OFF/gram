@@ -383,8 +383,9 @@ Draw it there as a short label of the current workspace that leads to a page of 
 `settings.pages`, where the full switcher is.
 
 Inside your pages and switcher, `ShellLink` is a link to a path under the app that doesn't load
-the page again, and `useShellLocation()` gives the path the window is on (without `basePath`) and
-a `navigate`. A page that sends the window on by itself (a redirect, or dropping a query it has
+the page again. `useShellLocation()` gives you `pathname` (without `basePath`), `search` (including
+the leading `?`, or empty) and `navigate`. A change to the query alone updates `search`, including
+on Back and Forward. A page that sends the window on by itself (a redirect, or dropping a query it has
 read) calls `navigate(to, { replace: true })`, so the browser's Back skips it instead of landing
 on it and being sent on again.
 
