@@ -18,7 +18,7 @@ import { startupDiagnostic } from "./startup-diagnostic.ts";
 import { confinedConfig, leftOutConfig, unconfinedServers } from "./thread-config.ts";
 import { codexFixture, serverMessages } from "./testing.ts";
 import { toCodexTranscript } from "./transcript.ts";
-import { gatewayModel, profile } from "./session-fixtures.ts";
+import { gatewayModel, manualTurn, profile } from "./session-fixtures.ts";
 
 import { harness, openSession, project, take, thread } from "./session-harness.ts";
 
@@ -168,15 +168,6 @@ describe("CodexHost.open", () => {
       const session = yield* openSession({}).pipe(Effect.provide(h.layer));
       yield* take(session, 2); // Discovery warning and identity only.
       yield* session.send({ text: "/compact" });
-      const manualTurn = {
-        id: "manual-turn",
-        clientTurnId: null,
-        rootTurnId: null,
-        items: [],
-        itemsView: "full" as const,
-        error: null,
-        startedAt: 1,
-      };
       h.push({
         method: "turn/started",
         params: {
