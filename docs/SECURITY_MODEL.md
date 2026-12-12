@@ -1,6 +1,6 @@
 # Security model
 
-[Up: Documentation map](README.md) · [Security policy](../SECURITY.md) · [Architecture](ARCHITECTURE.md#local-trust-boundaries)
+Up: Documentation map · [Security policy](../SECURITY.md) · Architecture
 
 What Gram defends, against whom, and what it leaves to you, so a report or a review can be weighed
 against one bar. Defence in depth where it is cheap; not at any cost. Each section links the page
@@ -26,7 +26,7 @@ every ask without reading it. Gram can make each decision legible; it can't make
 - The renderer is sandboxed and context-isolated with no Node integration. The loopback server
   takes a per-launch boot token and cookie, and checks Host and Origin
   ([HTTP auth](../packages/server/src/http/auth.ts)). Each check is redone at its owner: a disabled
-  button or a cached state never stands in for one ([local trust boundaries](ARCHITECTURE.md#local-trust-boundaries)).
+  button or a cached state never stands in for one (local trust boundaries).
 - Decisions (approvals, plan requests, consent) are answered only by you, in the app. Messages
   between threads carry their sender and are never shown as yours.
 - No telemetry, analytics or crash reporting. Releases are signed and checked before an install
@@ -84,7 +84,7 @@ every ask without reading it. Gram can make each decision legible; it can't make
   ([a Claude token from this machine](MACHINES.md#a-claude-token-from-this-machine)). It is never
   shown, kept or logged here, is owner-only there, and lasts a year. Deleting it doesn't revoke
   it; revoke it at claude.ai. Its threat model is in the
-  [design note](design/machine-setup-token.md#threat-model).
+  design note.
 
 ## Helper context consent
 
@@ -115,7 +115,7 @@ thread, so they need consent of their own
 ## Hosted worker machines
 
 A hosted server you sign in to may offer machines for your orchestrators' workers
-([design](design/desktop-worker-machines.md#6-trust-boundaries),
+(design,
 [embedding](EMBEDDING.md#workers-own-machines-for-a-desktop-orchestrator)).
 
 - **Guarantees.** Such a machine gets no more than a joined machine, and no subscription token.

@@ -201,7 +201,7 @@ The route is refused on a server that runs work itself, which would hand its age
 
 ## Shared folders
 
-Each workspace's shared folder (`docs/AGENTS_AND_FEATURES.md`, "Workspace shared folder") is kept in the data folder, at `shared/<workspaceId>/`, and what each machine's mirror last agreed on is kept in `shared-sync/`. Neither is sent to the object store. A deployment that keeps the data folder, or copies it, keeps them. The machines it starts need no setup: each host keeps its mirrors in its own folder, or in `GRAM_HOST_SHARED` when that is set, and the server brings them in step over the host's connection. When a machine is readied to stop (`/machines/stop/prepare`), its mirrors are brought in step once more, for up to 15 seconds, before the answer. A deployment can start its machines' hosts with `GRAM_HOST_SHARED_LAZY=1` so that each keeps a lazy copy instead of a full mirror: the host then names `shared-lazy`, and a round sends it the bodies of files of 256 KiB or less, newest first up to 64 MiB, and of files it already holds, and puts a `<name>.gram-remote` stand-in beside every other file. A stand-in is never sent up as the file, and an agent's delete of one deletes the version it names. `shared_get` and the files a message names bring bodies down, and past 2 GiB a copy turns the files asked for longest ago back into stand-ins. Off by default; see [phase 2 as built](design/shared-folder-lazy.md#phase-2-as-built).
+Each workspace's shared folder (`docs/AGENTS_AND_FEATURES.md`, "Workspace shared folder") is kept in the data folder, at `shared/<workspaceId>/`, and what each machine's mirror last agreed on is kept in `shared-sync/`. Neither is sent to the object store. A deployment that keeps the data folder, or copies it, keeps them. The machines it starts need no setup: each host keeps its mirrors in its own folder, or in `GRAM_HOST_SHARED` when that is set, and the server brings them in step over the host's connection. When a machine is readied to stop (`/machines/stop/prepare`), its mirrors are brought in step once more, for up to 15 seconds, before the answer. A deployment can start its machines' hosts with `GRAM_HOST_SHARED_LAZY=1` so that each keeps a lazy copy instead of a full mirror: the host then names `shared-lazy`, and a round sends it the bodies of files of 256 KiB or less, newest first up to 64 MiB, and of files it already holds, and puts a `<name>.gram-remote` stand-in beside every other file. A stand-in is never sent up as the file, and an agent's delete of one deletes the version it names. `shared_get` and the files a message names bring bodies down, and past 2 GiB a copy turns the files asked for longest ago back into stand-ins. Off by default; see phase 2 as built.
 
 ## Hosts on demand
 
@@ -726,7 +726,7 @@ no `kind` or `owner`.
 ### Workers' own machines for a desktop orchestrator
 
 The desktop app's orchestrators can have the same machines, from a hosted server the app is signed
-in to, when that server offers them ([design](design/desktop-worker-machines.md)). The server says
+in to, when that server offers them (design). The server says
 so in its discovery document with `worker_machines_endpoint` and `worker_machine_connect`, both on
 its own origin, and the app then asks for the `machines:workers` scope. The desktop's Gram server
 asks the app over its parent port, and the app makes each call with the person's DPoP-bound token:
@@ -978,7 +978,7 @@ POST /embed/v1/thread-starts
 ## A thread moved here from another Gram
 
 The platform can bring in a thread that a person moved here from another Gram, such as their own
-laptop's, as a bundle that Gram exported (`POST /threads/export`, [moving a thread](design/move-a-thread.md)).
+laptop's, as a bundle that Gram exported (`POST /threads/export`, moving a thread).
 
 ```
 POST /embed/v1/thread-imports
@@ -1139,8 +1139,8 @@ The choice is kept in the device's signed settings, by main, never by the server
 ### The server's site, signed in, in the app's window
 
 A server that names `site_session_endpoint` in its discovery lets **Open** on a workspace land
-signed in, without a second sign-in in the window (`docs/design/personal-device.md`, "The hosted
-site window, as built"). The app asks for `site:session` at sign-in only of such a server.
+signed in, without a second sign-in in the window. The app asks for `site:session` at sign-in
+only of such a server.
 
 - **Ask.** Only for a window the person opened with their own click or Enter, main sends
   `POST site_session_endpoint {workspaceId}` with a `site:session` token, as every call,

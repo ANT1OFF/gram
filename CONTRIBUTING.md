@@ -1,10 +1,10 @@
 # Contributing
 
-[Up: Gram](README.md) · [Docs map](docs/README.md)
+[Up: Gram](README.md) · Docs map
 
 Gram is built for individual developers using their own tools and accounts. Read
 [AGENTS.md](AGENTS.md) for the standing rules, [development](docs/DEVELOPMENT.md) for setup and
-[architecture](docs/ARCHITECTURE.md) for package boundaries. Everyone taking part follows the
+architecture for package boundaries. Everyone taking part follows the
 [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Issues and questions
@@ -25,7 +25,7 @@ Use synthetic fixtures; never commit real transcripts, tokens, private discussio
 configuration or environment files.
 
 Run `bun run check:scaffold` and the checks the change calls for, chosen from the
-[verification matrix](docs/VERIFICATION.md#task-verification-matrix). `bun run check` is the
+verification matrix. `bun run check` is the
 complete application check; browser and native checks have their own setup.
 
 ## Features ship on
@@ -55,7 +55,7 @@ The code is what an agent reads most, so a rule works best when the code enforce
 - **A timer is not a way to wait.** Never use `setTimeout`, `requestAnimationFrame`, `queueMicrotask` or a sleep to wait for state to settle or a test to catch up. Wait on the thing itself: a promise, an event, a locator, `expect.poll`. Timers are for real time: debounce, backoff, polling, clocks. In the web app, `gram/no-timer` holds them to the named helpers in `apps/web/src/lib/timers.ts`, `use-now.ts` and `sleep.ts`.
 - **Derive in render.** A React effect talks to something outside React. A value that follows from props or state is computed while rendering, not copied into state by an effect. See [React effects](#react-effects).
 - **Say it in code, not in a comment.** Product source (`apps/*/src`, `packages/*/src`) keeps no explanatory comments: put it in a name, a type, a test or a check whose message names the fix, and fix a workaround's cause rather than explaining it. What stays is directives with their reason, license headers and `/** … */` docs on exports and their members. `gram/no-comment` holds it for what a change adds: each touched file is compared with its merge base on `origin/main`, so existing comments wait to be cleared and a new one fails. `GRAM_CHECK_ALL_COMMENTS=1 bunx oxlint` lists every one left.
-- **Prove the change by running it**: the checks the [verification matrix](docs/VERIFICATION.md#task-verification-matrix) calls for, and for behaviour, the app itself (`bun run dev:preview`, `pr:shots`).
+- **Prove the change by running it**: the checks the verification matrix calls for, and for behaviour, the app itself (`bun run dev:preview`, `pr:shots`).
 
 ## React effects
 
@@ -143,7 +143,7 @@ A pull request runs only the CI lanes its diff can affect: prose alone (Markdown
 `packages/` and `tools/`, and `docs/`) runs only the docs, format and scaffold checks, and a test
 file, an e2e spec or `apps/desktop` skips the jobs it can't reach. Workflows, root configuration
 and shared package sources run everything, as every push to `main` does. The lanes and what selects
-them are in [verification](docs/VERIFICATION.md#ci).
+them are in verification.
 
 ## Merging with Gram
 

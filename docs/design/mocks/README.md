@@ -1,6 +1,6 @@
 # Mocks
 
-[Up: design notes](../../../DESIGN.md) · [Mock-first playbook](../../orchestration/playbooks/mock-first.md)
+Up: design notes · [Mock-first playbook](../../orchestration/playbooks/mock-first.md)
 
 Local HTML mocks drawn before a UI change is built, one folder per mock. They are made with the
 [mock-build](../../../.agents/skills/mock-build/SKILL.md) skill and reviewed with

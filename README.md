@@ -143,12 +143,12 @@ nothing asked.
 ## Docs
 
 - [Agents and features](docs/AGENTS_AND_FEATURES.md)
-- [Architecture](docs/ARCHITECTURE.md)
-- [Development](docs/DEVELOPMENT.md) and [testing](docs/VERIFICATION.md)
+- Architecture
+- [Development](docs/DEVELOPMENT.md) and testing
 - [Updates](docs/UPDATES.md) and [releasing](docs/RELEASING.md)
-- [Design notes](DESIGN.md)
+- Design notes
 
-The [docs map](docs/README.md) lists every page and what it covers.
+The docs map lists every page and what it covers.
 
 ## Contributing and security
 

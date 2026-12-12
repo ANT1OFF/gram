@@ -467,7 +467,7 @@ export default {
             for (const prop of props)
               context.report({
                 node: prop,
-                message: `\`${prop.name.name}\` does nothing on a Lucide icon: its \`lucide\` class sets the stroke from --icon-stroke for each size (styles/base.css), and DESIGN.md keeps one optical stroke. Drop it and pick the size token; a glyph of Gram's own that needs a thinner line sets \`strokeWidth\` on its strokes in createLucideIcon's node, as motion/spinner.tsx's rings do.`,
+                message: `\`${prop.name.name}\` does nothing on a Lucide icon: its \`lucide\` class sets the stroke from --icon-stroke for each size (styles/base.css), so every icon keeps one optical stroke. Drop it and pick the size token; a glyph of Gram's own that needs a thinner line sets \`strokeWidth\` on its strokes in createLucideIcon's node, as motion/spinner.tsx's rings do.`,
               });
           },
         };

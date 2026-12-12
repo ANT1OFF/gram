@@ -19,7 +19,7 @@ bun run drive --all --no-shot --full
 
 On the cloud machines add `--chromium /opt/pw-browsers/chromium`. `--full` keeps the whole page's
 accessibility tree, so the settings navigation and the sidebar are in it. A feature that is not reached is a finding by itself: fix its `ui`
-steps or landmark first (docs/VERIFICATION.md#reaching-a-feature-by-name).
+steps or landmark first.
 
 ## 2. Compare each entry with what it shows
 

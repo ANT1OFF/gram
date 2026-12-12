@@ -23,7 +23,7 @@ When in doubt, skip it and say so; a mock can be added when the first build draw
 
 ## In one thread
 
-1. **Brief** (design-brief): ground in the code and `DESIGN.md`, ask once if two or more
+1. **Brief** (design-brief): ground in the code and the theme, ask once if two or more
    result-changing decisions are open, scaffold the folder and write `brief.md`.
 2. **Build** (mock-build): write `v1.html` with the Write tool, screenshot each direction to the
    local `shots/` in dark and light, and present it with `show_mock`: a card with the title, version,

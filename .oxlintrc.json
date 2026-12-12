@@ -207,7 +207,7 @@
                   "@gram/server/**",
                   "@gram/shell/**"
                 ],
-                "message": "The web app runs in the browser and only talks to the server and the shell over their contracts. Its package.json names what it may depend on (see docs/ARCHITECTURE.md): @gram/contracts, @gram/themes. Move the shared piece down into one of those (shapes go in @gram/contracts), or put this code in the package that already owns the dependency."
+                "message": "The web app runs in the browser and only talks to the server and the shell over their contracts. Its package.json names what it may depend on: @gram/contracts, @gram/themes. Move the shared piece down into one of those (shapes go in @gram/contracts), or put this code in the package that already owns the dependency."
               }
             ]
           }
@@ -246,7 +246,7 @@
                   "@gram/shell/**",
                   "@gram/themes/**"
                 ],
-                "message": "Contracts and themes are the bottom of the graph and import nothing in the workspace. Its package.json names what it may depend on (see docs/ARCHITECTURE.md): nothing in the workspace. Move the shared piece down into one of those (shapes go in @gram/contracts), or put this code in the package that already owns the dependency."
+                "message": "Contracts and themes are the bottom of the graph and import nothing in the workspace. Its package.json names what it may depend on: nothing in the workspace. Move the shared piece down into one of those (shapes go in @gram/contracts), or put this code in the package that already owns the dependency."
               },
               {
                 "group": ["@gram/web", "@gram/web/**", "@gram/desktop", "@gram/desktop/**"],
@@ -284,7 +284,7 @@
                   "@gram/shell/**",
                   "@gram/themes/**"
                 ],
-                "message": "This package sits just above contracts. Its package.json names what it may depend on (see docs/ARCHITECTURE.md): @gram/contracts. Move the shared piece down into one of those (shapes go in @gram/contracts), or put this code in the package that already owns the dependency."
+                "message": "This package sits just above contracts. Its package.json names what it may depend on: @gram/contracts. Move the shared piece down into one of those (shapes go in @gram/contracts), or put this code in the package that already owns the dependency."
               },
               {
                 "group": ["@gram/web", "@gram/web/**", "@gram/desktop", "@gram/desktop/**"],
@@ -318,7 +318,7 @@
                   "@gram/shell/**",
                   "@gram/themes/**"
                 ],
-                "message": "The server runs as its own Node process, with or without the desktop. Its package.json names what it may depend on (see docs/ARCHITECTURE.md): @gram/agents, @gram/contracts, @gram/git. Move the shared piece down into one of those (shapes go in @gram/contracts), or put this code in the package that already owns the dependency."
+                "message": "The server runs as its own Node process, with or without the desktop. Its package.json names what it may depend on: @gram/agents, @gram/contracts, @gram/git. Move the shared piece down into one of those (shapes go in @gram/contracts), or put this code in the package that already owns the dependency."
               },
               {
                 "group": ["@gram/web", "@gram/web/**", "@gram/desktop", "@gram/desktop/**"],
@@ -347,7 +347,7 @@
                   "@gram/shell/**",
                   "@gram/themes/**"
                 ],
-                "message": "The shell is the Electron layer and reaches the server over its API, not its source. Its package.json names what it may depend on (see docs/ARCHITECTURE.md): @gram/contracts, @gram/git. Move the shared piece down into one of those (shapes go in @gram/contracts), or put this code in the package that already owns the dependency."
+                "message": "The shell is the Electron layer and reaches the server over its API, not its source. Its package.json names what it may depend on: @gram/contracts, @gram/git. Move the shared piece down into one of those (shapes go in @gram/contracts), or put this code in the package that already owns the dependency."
               },
               {
                 "group": ["@gram/web", "@gram/web/**", "@gram/desktop", "@gram/desktop/**"],

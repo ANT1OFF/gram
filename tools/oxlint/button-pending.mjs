@@ -55,7 +55,7 @@ export const buttonPending = {
           context.report({
             node: child,
             message:
-              'A label swapped by hand while an action runs (`{pending ? "Adding…" : "Add server"}`) flashes on a fast action and changes the button\'s width. Give the Button `pending={…}` and `pendingLabel="Adding…"`, with its own label as children: it disables at once, says the words only once the action is slow, and keeps its width (DESIGN.md, Pending actions).',
+              'A label swapped by hand while an action runs (`{pending ? "Adding…" : "Add server"}`) flashes on a fast action and changes the button\'s width. Give the Button `pending={…}` and `pendingLabel="Adding…"`, with its own label as children: it disables at once, says the words only once the action is slow, and keeps its width.',
           });
         }
       },

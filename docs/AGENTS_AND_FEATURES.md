@@ -1,10 +1,10 @@
 # Agents and features
 
-[Up: Gram](../README.md) · [Architecture](ARCHITECTURE.md)
+[Up: Gram](../README.md) · Architecture
 
 Gram's primary workflow is your own installed Claude Code or Codex CLI using its
 existing subscription login. This guide owns feature and permission distinctions;
-[verification](VERIFICATION.md#protocol-native-and-live-checks) covers testing and its limits.
+verification covers testing and its limits.
 
 ## Overview
 
@@ -231,7 +231,7 @@ has a name of its own in the workspace, a brief of up to 4,000 characters, and e
 time (for `week` a `day` from 0 for Sunday to 6, Monday when absent), or `every` `hours` with
 `hours` from 1 to 168, counted from its last run. An event is one of a closed list, seen by polling
 through the user's own `gh` and npm (no webhook, no public endpoint), why these four in
-[the survey](design/event-routines-sources.md):
+the survey:
 
 - `reviewRequested` (optional `repo`, `owner/name`): a review is requested from the user, as
   Notifications' review requests list it, once the review holds there let it through. It reads that
@@ -1071,7 +1071,7 @@ shows both. A remote server that needs a sign-in is signed in from the agent:
 
 Settings → Connectors starts with the servers Gram gives every agent it runs on this computer:
 Claude Code, Codex, Antigravity, Grok Build and OpenCode, without writing any agent's own config
-([design](design/shared-mcp-servers.md)). Paste a server's URL or command and press Enter: what
+(design). Paste a server's URL or command and press Enter: what
 it adds, a program's whole command line included, shows under the field first. Each server's
 row says which agents get it, and its menu switches agents off one by one or all at once. A
 server that needs a key or a sign-in can't be shared yet: the field says so and offers the
@@ -1107,7 +1107,7 @@ it. An approved change is applied whole or not at all: if the workspace changed,
 folder stopped being a repository, while the card waited, nothing changes. These cards are never answered by Full Auto, Bypass
 or an earlier approval. An orchestrator may propose changes only to its own
 workspace; workers get none of these tools. See
-[settings by chat](design/settings-by-chat.md).
+settings by chat.
 
 ## Orchestration tool inputs
 
@@ -1669,7 +1669,7 @@ threads, which have no workspace, and memory updates get no shared folder.
     removed at once. So a restore that races a writer is
     refused and the writer's file stays. The path is absent while the old file is hashed. What
     always holds, each step's order and what a stop at each leaves are in
-    [the shared folder's tools that write](design/shared-folder-lazy.md#tools-that-write).
+    the shared folder's tools that write.
   - A round deletes from a machine the version a tool removed, however many there are, and an
     old copy a machine that was away still holds as the two last agreed it, when the store holds
     that version. Anything else a machine holds for that path is an edit and goes up. If the round can't read
@@ -1706,7 +1706,7 @@ Source: [shared folders](../packages/server/src/shared/shared-folders.ts),
 [sync](../packages/server/src/shared/sync.ts), [one copy on a machine](../packages/server/src/shared/tree.ts).
 [The store and its log](../packages/server/src/shared/shared-store.ts).
 What is weak in it and what is being built instead:
-[the shared folder rethink](design/shared-folder-rethink.md).
+the shared folder rethink.
 
 ## Pausing a workspace
 
@@ -1779,7 +1779,7 @@ chat can change both with the usual approval card.
   machine) is started for it; one held when the server was asked to stop isn't, since what clears
   the hold starts the server anyway. A server that starts plans again what its threads' last
   turns left owed: what fell due while it was stopped goes at once, and a last turn that was the
-  compaction plans none. [Design note](design/wake-to-compact.md).
+  compaction plans none. Design note.
 - **Afterwards.** The transcript shows Gram's request and a marker with the outcome and a link
   to the setting. A compaction that didn't complete is retried only after the context has grown
   by a tenth. After an orchestrator's compaction, its next digest carries its boot context again.
@@ -1978,7 +1978,7 @@ open conservatively requires owner exit too. This is not an OS-wide ownership lo
 across independent server layers or Gram processes.
 
 Source: [thread ownership](../packages/agents/src/codex/thread-ownership.ts).
-See [verification](VERIFICATION.md#protocol-native-and-live-checks) for synthetic and live lifecycle checks.
+See verification for synthetic and live lifecycle checks.
 
 ## A broken configuration file
 
@@ -2036,7 +2036,7 @@ the local Gram app. Paired browsers can view the request. On a hosted machine, t
 provider's environment policy decides. The thread shows the latest result and its log.
 An unsuccessful hook leaves the worktree available so the worker can diagnose it.
 The worker's brief includes the setup failure and identifies missing prerequisites when Gram
-can distinguish them. [Worktree hook design](design/worktree-hooks.md)
+can distinguish them. Worktree hook design
 
 ## Project scripts
 
@@ -2705,7 +2705,7 @@ at 3,000 and read again when the commit or index changes. Settings → Voice →
 the user's own terms with "sounds like" spellings. Names made only of everyday words, and single
 common words, are never replaced unless listed as a spelling.
 Native loading does not prove
-microphone or recognition quality; see [verification](VERIFICATION.md#manual-provider-and-dictation-checks).
+microphone or recognition quality; see verification.
 
 Source: [browser bridge](../packages/server/src/browser),
 [notifications](../apps/web/src/stores/notifications.ts),
