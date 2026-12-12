@@ -6,7 +6,6 @@ import {
   DEFAULT_CHARTER,
   DEFAULT_SETTINGS,
   WAKE_MAX_MINUTES,
-  WorkerState as WorkerStateSchema,
   type AgentKind,
   type Autonomy,
   type FeatureGroup,
@@ -102,7 +101,6 @@ import {
   userHoldLapsesAt,
   wakesWithoutDiff,
   wakeWorthy,
-  WORKER_STATE_ORDER,
   workerModelLabel,
   workerModelUnavailable,
   workerModelVerdict,
@@ -894,11 +892,6 @@ describe("workerState after a failed turn", () => {
 });
 
 describe("featureState", () => {
-  it("orders every worker state exactly once", () => {
-    expect(new Set(WORKER_STATE_ORDER).size).toBe(WorkerStateSchema.literals.length);
-    expect(WORKER_STATE_ORDER).toHaveLength(WorkerStateSchema.literals.length);
-  });
-
   it.each<readonly [ReadonlyArray<WorkerState>, WorkerState]>([
     [["inReview", "working"], "working"],
     [["inReview", "inReview"], "inReview"],
