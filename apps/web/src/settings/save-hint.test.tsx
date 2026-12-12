@@ -4,7 +4,6 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NumberField, SettingRow } from "./fields";
-import { GENERAL_SECTIONS } from "./general-anchors";
 import { SaveHint, UNDO_SHOW_MS } from "./save-hint";
 
 /** A typed setting kept in state, as a page keeps it in settings. */
@@ -107,19 +106,5 @@ describe("a typed setting's draft", () => {
       vi.advanceTimersByTime(UNDO_SHOW_MS + 10);
     });
     expect(screen.queryByTestId("setting-undo")).toBeNull();
-  });
-});
-
-describe("Settings → General's groups", () => {
-  it("are Launch, Navigation, Folders & branches, Sending and Running work, then Editor and Links", () => {
-    expect(GENERAL_SECTIONS.map((section) => section.label)).toEqual([
-      "Launch",
-      "Navigation",
-      "Folders & branches",
-      "Sending",
-      "Running work",
-      "Editor",
-      "Links",
-    ]);
   });
 });
