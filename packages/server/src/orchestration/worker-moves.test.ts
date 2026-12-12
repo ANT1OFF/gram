@@ -565,6 +565,17 @@ describe("a worker with a pull request", () => {
               "feat/other (acme/other#5): only the branch of its main folder goes up",
             );
             expect(extra).not.toContain("feat/cart");
+            // With the main folder's branch handed over by its pull request, what is said of the
+            // one left behind names the worker by its id, never its own title.
+            tip = undefined;
+            const handedToo = refusal(
+              yield* resolving({ up: true, pullRequests: true, from: false }),
+            );
+            expect(handedToo).toMatch(/^Worker \S+ couldn't push its pull requests' branches/);
+            expect(handedToo).toContain("feat/other (acme/other#5)");
+            const { title } = yield* store.getThread(threadId);
+            expect(handedToo).not.toContain(title);
+            tip = "a".repeat(40);
             yield* store.updateThread(threadId, ({ extraPrs: _extra, ...thread }) => ({
               ...thread,
               boundPr: OTHER_PR,
