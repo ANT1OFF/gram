@@ -1,26 +1,7 @@
 import { PreviewCard } from "@base-ui/react/preview-card";
 import type { ThreadId } from "@gram/contracts";
 import { useParams } from "@tanstack/react-router";
-import {
-  AlarmClock,
-  Bot,
-  CircleArrowUp,
-  Cpu,
-  Flag,
-  Gauge,
-  GitBranch,
-  HardDrive,
-  Hourglass,
-  LaptopMinimalCheck,
-  Link2,
-  MessageCircleQuestion,
-  Snail,
-  Snowflake,
-  Tag,
-  Timer,
-  Workflow,
-  type LucideIcon,
-} from "lucide-react";
+import { Hourglass } from "lucide-react";
 import {
   useLayoutEffect,
   useRef,
@@ -28,6 +9,7 @@ import {
   type ComponentType,
   type KeyboardEvent,
   type MouseEvent,
+  type ReactNode,
   type RefObject,
 } from "react";
 
@@ -36,7 +18,7 @@ import { keyLabel } from "@/keyboard/registry";
 import { agoText, formatRelative, formatStamp } from "@/lib/time";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
-import { PendingRing, Swap } from "@/motion";
+import { Swap } from "@/motion";
 import { CARD_SURFACE } from "@/reviews/pr-display";
 import { useOpenThread } from "@/shell/thread-switcher";
 import { activityLine, SETTLED_AFTER_MS, threadStatusOf } from "@/sidebar/status";
@@ -70,6 +52,7 @@ import {
   type ReportNext,
 } from "./overview-model";
 import { shownPrNumbers, useChipsFit, useWorkerPrChips, WorkerPrChips } from "./overview-pr-chips";
+import { MAX_PR_CHIPS, type PrChip as RowPrChip } from "./overview-pr-chips-model";
 import {
   CURRENT_ROW,
   ROW,
@@ -81,20 +64,14 @@ import {
   STOP,
 } from "./overview-section";
 import { peek } from "./peek-store";
-import {
-  ANSWERED,
-  edgeBesidePrs,
-  nowBesidePrs,
-  TONE_DOT,
-  workerStarting,
-  type RailTone,
-} from "./rail-model";
+import { ANSWERED, nowBesidePrs, TONE_DOT, workerStarting, type RailTone } from "./rail-model";
 import { RAIL_TONES } from "./rail-tones";
 import { StatusDot } from "./status-dot";
 import { STARTING, type DotState } from "./status-words";
 import { threadWorking } from "./tree-model";
 import { PAUSE_WORD, useWorkerPause, WorkerPauseMark, type WorkerPauseState } from "./worker-pause";
-import { besideRuns, watchedRuns, type WaitGlyph, type WaitingOn } from "./waiting-on";
+import { besideRuns, watchedRuns, type WaitingOn } from "./waiting-on";
+import { WaitingLine } from "./waiting-line";
 
 type ThreadsState = ReturnType<typeof useThreadsStore.getState>;
 
@@ -146,9 +123,11 @@ export const useWorkLine = (
  * (`card={false}`), the flyout being one.
  *
  * `wide` is the right pane's Workers list: the same mark, title, agent, PR chips, words and age, in
- * the same order, with the age on the title's line, the words wrapped to two lines rather than
- * cut, and under them a last line with its plan's steps and the docs it wrote. A worker that
- * asks you to pick between pictures shows the first two under that.
+ * the same order, with the age on the title's line; then one line of its PR that most needs
+ * someone and a "+N" for the rest (all of them on its card), its words after them in the same
+ * line, wrapped to two lines rather than cut; and under them a last line with its plan's steps and
+ * the docs it wrote. A worker that asks you to pick between pictures shows the first two under
+ * that.
  */
 export function WorkerRow({
   row,
@@ -218,7 +197,9 @@ export function WorkerRow({
   const machine = useMachineMark(hostId, sent);
   const edgeSays =
     starting || (routine ? doing !== undefined : waiting !== undefined || nowLineShown(row));
-  const prChips = useWorkerPrChips(row.threadId, row.prs);
+  const cardChips = useWorkerPrChips(row.threadId, row.prs);
+  const prChips = parts === undefined ? cardChips : parts.order(cardChips);
+  const chipMax = isWide ? WIDE_PR_CHIPS : MAX_PR_CHIPS;
   const startedAt = useThreadsStore((s) => s.byId[row.threadId]?.thread.createdAt);
   const hasChips = prChips.length > 0 || runs.length > 0;
   const room = useRef<HTMLSpanElement>(null);
@@ -286,18 +267,18 @@ export function WorkerRow({
       settled && SETTLED,
     ),
   };
-  const shownPrs = shownPrNumbers(prChips, true);
+  const shownPrs = shownPrNumbers(prChips, true, chipMax);
   const words = starting ? (
     <span
       data-testid="overview-worker-starting"
-      className="min-w-0 truncate text-meta text-muted-foreground"
+      className={cn("min-w-0 text-meta text-muted-foreground", !isWide && "truncate")}
     >
       {STARTING}
     </span>
   ) : doing !== undefined ? (
     <span
       data-testid="overview-worker-doing"
-      className={cn("min-w-0 text-meta text-muted-foreground", isWide ? WRAPPED : "truncate")}
+      className={cn("min-w-0 text-meta text-muted-foreground", !isWide && "truncate")}
     >
       {doing}
     </span>
@@ -371,7 +352,7 @@ export function WorkerRow({
         ? (edgeSays || hasChips) && (
             <span
               data-testid="overview-worker-line"
-              className="col-span-2 col-start-2 flex min-w-0 flex-wrap items-start gap-x-1.5 gap-y-0.5 text-meta"
+              className={cn("col-span-2 col-start-2 min-w-0 text-meta", WRAPPED)}
             >
               {hasChips && (
                 <WorkerPrChips
@@ -383,12 +364,11 @@ export function WorkerRow({
                   ghost
                   ghostRef={chipsRoom}
                   foldMerged
-                  className="h-lh shrink-0 items-center"
+                  max={chipMax}
+                  className="mr-1.5 inline-flex h-lh items-center align-top"
                 />
               )}
-              {edgeSays && (
-                <span className="flex min-w-0 flex-1 basis-24 items-start gap-x-1.5">{words}</span>
-              )}
+              {edgeSays && words}
             </span>
           )
         : twoLines && (
@@ -430,6 +410,7 @@ export function WorkerRow({
             className={WIDE_CHIPS}
             style={roomAt}
             fit={fit}
+            max={chipMax}
             onOpenOwn={openOwnPr}
           />
         )}
@@ -497,6 +478,11 @@ export function WorkerRow({
                 pause={pause}
                 waiting={waiting}
                 machine={machine}
+                prs={
+                  parts !== undefined && prChips.length > 1 ? (
+                    <parts.CardPrs threadId={row.threadId} cardPrs={row.prs} chips={prChips} />
+                  ) : undefined
+                }
               />
             </PreviewCard.Popup>
           </PreviewCard.Positioner>
@@ -536,10 +522,18 @@ function useRoomAt(
   return on ? at : undefined;
 }
 
-/** The parts only the pane's wide row draws: its last line, and an ask's pictures. */
+/** The parts only the pane's wide row has: its last line, an ask's pictures, and its PRs' order and list. */
 export interface WideParts {
   readonly Foot: ComponentType<WideFootProps>;
   readonly Pictures: ComponentType<{ readonly askKey: string }>;
+  /** Its PR chips in the order it draws them, the one that most needs someone first. */
+  readonly order: (chips: readonly RowPrChip[]) => readonly RowPrChip[];
+  /** Every one of its PRs, on its card, once it has more than one. */
+  readonly CardPrs: ComponentType<{
+    readonly threadId: ThreadId;
+    readonly cardPrs: OverviewWorkerRow["prs"];
+    readonly chips: readonly RowPrChip[];
+  }>;
 }
 
 /** "Asks you: put the sheet under Help or under Settings?" */
@@ -618,6 +612,8 @@ export const WORKER_TRAIL = "in-data-phone-drawer:col-start-3 in-data-phone-draw
 
 const PLAIN_OPEN = { metaKey: false, ctrlKey: false } as const;
 
+const WIDE_PR_CHIPS = 1;
+
 const WIDE_CHIPS =
   "pointer-events-none absolute flex h-lh items-center text-meta *:pointer-events-auto";
 
@@ -639,7 +635,7 @@ function WorkerNow({
   prs?: readonly { readonly number: number }[];
   wrap?: boolean;
 }) {
-  const cut = wrap ? "line-clamp-2 break-words" : "truncate";
+  const cut = wrap ? "inline" : "truncate";
   if (!nowLineShown(row)) {
     return (
       <span
@@ -690,6 +686,7 @@ function WorkerCard({
   pause,
   waiting,
   machine,
+  prs,
 }: {
   row: OverviewWorkerRow;
   feature: string;
@@ -702,6 +699,7 @@ function WorkerCard({
   pause: WorkerPauseState | undefined;
   waiting: WaitingOn | undefined;
   machine: MachineMark | undefined;
+  prs: ReactNode;
 }) {
   const time = formatStamp(lastActivity);
   const context = [
@@ -763,11 +761,12 @@ function WorkerCard({
           {workerPauseHint(pause.state, pause.at)}
         </p>
       )}
-      {row.pr !== undefined && (
-        <span className="flex">
-          <PrChip pr={row.pr} threadId={row.threadId} />
-        </span>
-      )}
+      {prs ??
+        (row.pr !== undefined && (
+          <span className="flex">
+            <PrChip pr={row.pr} threadId={row.threadId} />
+          </span>
+        ))}
       {machine !== undefined && (
         <p
           data-testid="overview-worker-card-machine"
@@ -785,78 +784,6 @@ function WorkerCard({
         <span>{keyLabel("⌘-click")} · beside</span>
       </p>
     </>
-  );
-}
-
-const WAIT_GLYPH: Readonly<Record<WaitGlyph, LucideIcon>> = {
-  ci: PendingRing,
-  localCheck: LaptopMinimalCheck,
-  review: Bot,
-  merge: Timer,
-  dependency: Link2,
-  limit: Gauge,
-  run: Workflow,
-  timer: AlarmClock,
-  triage: MessageCircleQuestion,
-  branch: GitBranch,
-  thread: Flag,
-  ciQueued: Snail,
-  load: Cpu,
-  disk: HardDrive,
-  freeze: Snowflake,
-  release: Tag,
-  version: CircleArrowUp,
-  condition: Hourglass,
-};
-
-/**
- * What a worker or an orchestrator at rest waits on, at its row's edge, as calm as an idle row
- * beside the row's hollow dot that already says it waits: the wait's glyph and its key token, the
- * PR or the time ("#397", "08:10"), or its glyph alone for a condition ("a release is published"),
- * where it has them (`WaitEdge`), else its short words without "Waiting" (`waitShort`). Its label
- * and its whole words are its hover; the whole list is on the row's card.
- */
-export function WaitingLine({
-  waiting,
-  testId,
-  prs = NO_PRS,
-  wrap = false,
-}: {
-  waiting: WaitingOn;
-  testId: string;
-  /** PRs its row's chips show, left out of its words. */
-  prs?: readonly { readonly number: number }[];
-  /** The pane's wide row: its words whole, wrapped to two lines, beside the wait's glyph. */
-  wrap?: boolean;
-}) {
-  const edge = wrap ? undefined : edgeBesidePrs(waiting.edge, prs);
-  const Glyph = edge === undefined ? undefined : WAIT_GLYPH[edge.glyph];
-  const detail = waiting.reasons[0]?.detail;
-  return (
-    <Swap
-      swapKey={waiting.label}
-      className={cn("min-w-0 text-meta text-muted-foreground", wrap ? "" : "truncate")}
-    >
-      <span
-        data-testid={testId}
-        data-kind={waiting.kind}
-        data-glyph={edge?.glyph}
-        title={detail === undefined ? waiting.label : `${waiting.label}\n${detail}`}
-        className={cn("flex min-w-0 gap-1", wrap ? "items-start" : "items-center")}
-      >
-        {Glyph !== undefined && <Glyph aria-hidden className="size-icon-chip shrink-0" />}
-        <span
-          className={cn(
-            wrap ? "line-clamp-2 break-words" : "truncate",
-            edge !== undefined && "tabular-nums",
-          )}
-        >
-          {edge === undefined
-            ? nowBesidePrs(wrap ? waiting.label : waitShort(waiting.label), prs)
-            : edge.token}
-        </span>
-      </span>
-    </Swap>
   );
 }
 

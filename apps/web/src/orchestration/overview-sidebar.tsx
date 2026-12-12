@@ -141,11 +141,11 @@ import {
   TWO_LINE_ROW,
   UNREAD_TITLE,
   useWorkLine,
-  WaitingLine,
   WORKER_ROW,
   WORKER_TRAIL,
   WorkerRow,
 } from "./worker-row";
+import { WaitingLine } from "./waiting-line";
 
 /**
  * The live workers of `workspaceId` by feature, from its cards, and the ask each one waits on. Only
