@@ -423,6 +423,8 @@ export const MergeIntent = Schema.Struct({
    * change). Absent: it waits on a person.
    */
   holdWaitsOn: Schema.optionalKey(Schema.Literal("agent")),
+  /** Epoch ms `hold` was set to what it says now; absent on holds set before this was kept. */
+  heldAt: Schema.optionalKey(Schema.Number),
   /** Who set `after` and `hold`: a worker can't lift what its orchestrator set. */
   heldBy: Schema.optionalKey(Schema.Literals(["orchestrator", "thread"])),
   /**

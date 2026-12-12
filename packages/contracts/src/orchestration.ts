@@ -45,7 +45,7 @@ export {
   digestSummaryMax,
   prioritizeDigestReports,
 } from "./digest-report-text.ts";
-import { localCheckText, localGateText, mergeText, rowStateText } from "./digest-row-text.ts";
+import { localGateText, prText, rowStateText } from "./digest-row-text.ts";
 import { budgetLines, utcMinute } from "./digest-budget-text.ts";
 
 /** What a thread is beyond a conversation: a workspace's orchestrator, or its memory's dream pass. */
@@ -363,6 +363,11 @@ export const WorkerPrDependency = Schema.Struct({
 });
 export type WorkerPrDependency = typeof WorkerPrDependency.Type;
 
+/** How long a worker's PR may sit green and mergeable, neither armed nor held, before it is flagged. */
+export const UNARMED_READY_FLAG_MIN = 15;
+/** How long a hold waiting on an agent may stand with nothing set to end it before it is flagged. */
+export const IDLE_HOLD_FLAG_MIN = 60;
+
 /** A worker's PR as the ledger shows it; the words are the PR badge's. */
 export const WorkerPr = Schema.Struct({
   /** `owner/repo`. */
@@ -405,8 +410,20 @@ export const WorkerPr = Schema.Struct({
       refused: Schema.optionalKey(Schema.Literal(true)),
       /** Why it waits, when that isn't a hold or a blocker the PR shows. */
       waiting: Schema.optionalKey(Schema.String),
+      /** Whole minutes `hold` has stood. */
+      heldMin: Schema.optionalKey(Schema.Int),
+      /**
+       * The hold waits on an agent and has stood `IDLE_HOLD_FLAG_MIN` or more with nothing set to
+       * end it: the worker is at rest with no wake.
+       */
+      holdIdle: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
+  /**
+   * Whole minutes it has been open, not a draft, green on its required checks and mergeable with
+   * nothing set to merge or hold it; absent until that is `UNARMED_READY_FLAG_MIN`.
+   */
+  unarmedReadyMin: Schema.optionalKey(Schema.Int),
   /**
    * Gram's own full check of its current head merged onto its current base (the solo merge gate),
    * when one ran or runs: a failure says why, in a line, and what kind of failure it was.
@@ -1038,19 +1055,6 @@ const changeLine = (change: DigestChange): string => {
   return `- ${inline(change.feature)} · "${inline(change.title)}" [thread ${change.threadId}]: ${move}${note}`;
 };
 
-const prText = (pr: WorkerPr): string => {
-  const merge = mergeText(pr);
-  const facts = [
-    ...(pr.state === undefined || pr.state === "open" ? [] : [pr.state]),
-    ...(pr.checks === undefined ? [] : [`checks ${pr.checks}`]),
-    ...(pr.verdictOnHead === undefined ? [] : [`verdict ${pr.verdictOnHead}`]),
-    ...(merge === undefined ? [] : [merge]),
-    ...(pr.localCheck === undefined ? [] : [localCheckText(pr.localCheck)]),
-  ];
-  const chain = (pr.dependsOn ?? []).map((dependency) => ` ← ${dependencyText(dependency)}`);
-  return `PR ${pr.repo}#${pr.number}${facts.length === 0 ? "" : ` (${facts.join(", ")})`}${chain.join("")}`;
-};
-
 const stageText = (stage: FeatureStage | undefined, readAt: number | undefined): string => {
   if (stage === undefined) return "";
   const name = ` · stage "${inline(stage.stage, FEATURE_STAGE_MAX)}"`;
@@ -1116,22 +1120,6 @@ export const wakeText = (wake: PendingWake): string => {
         ? at
         : `when ${prWakeWhen(wake.onPr, wake.on ?? DEFAULT_PR_WAKE_EVENTS, prRefText(wake.onPr))}, else ${at}`;
   return `wakes ${when} "${inline(wake.note, REASON_MAX)}"`;
-};
-
-const dependencyText = (dependency: WorkerPrDependency): string => {
-  const facts = [
-    ...(dependency.state === undefined || dependency.state === "open" ? [] : [dependency.state]),
-    ...(dependency.rounds === undefined || dependency.rounds === 0
-      ? []
-      : [`round ${dependency.rounds}`]),
-    ...(dependency.verdictOnHead === undefined
-      ? []
-      : [dependency.verdictOnHead === "changesRequested" ? "changes requested" : "approved"]),
-    ...(dependency.threadId === undefined ? [] : [`thread ${dependency.threadId}`]),
-    ...(dependency.mergeAfter === false ? ["needn't merge first"] : []),
-    ...(dependency.setBy === "orchestrator" ? [] : ["declared by the worker"]),
-  ];
-  return `${dependency.repo}#${dependency.number}${facts.length === 0 ? "" : ` (${facts.join(", ")})`}`;
 };
 
 const dragText = (pr: WorkerPr, dependency: WorkerPrDependency): string => {

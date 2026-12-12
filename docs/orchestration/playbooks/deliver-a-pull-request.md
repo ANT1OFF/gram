@@ -62,7 +62,8 @@ and briefs the worker for the rest.
   GitHub would merge it, pinned to the head it checked. It squash-merges unless `method` says otherwise.
   The thread is told when it merges, or why GitHub refused.
 - `pr` names a pull request other than the bound one, stacked ones included: a number in the checkout's
-  repo, `owner/repo#N` or its URL. Arming binds it, and is refused while another of the thread's is armed.
+  repo, `owner/repo#N` or its URL. Arming one the thread doesn't follow makes it the main one, or
+  follows it beside the main one while that is armed, so a thread can have several armed at once.
 - A hold keeps the intent armed but waiting: `hold: "<why>"`, with `holdWaitsOn: "person"` (the
   default: the user or a reviewer) or `"agent"` (a review bot's re-review, another worker's change).
   Lift it with `hold: null`, or `release: true`, which also drops the `after` list. A worker can't lift

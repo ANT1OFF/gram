@@ -6,6 +6,7 @@ import {
   samePr,
   type BoundPr,
   type HiddenPr,
+  type MergeIntent,
   type MonitorMark,
   type PrStatus,
   type Thread,
@@ -47,6 +48,28 @@ export const dependencyBlocker = (thread: Thread): string | undefined => {
   if (thread.boundPr === undefined || declared.length === 0) return undefined;
   return `Your orchestrator declared that ${label(thread.boundPr)} depends on ${declared.map(label).join(", ")}; only it can drop that (depends_on remove: true), so this binding stays.`;
 };
+
+/**
+ * Where `merge_when_ready` arms `ref` on `thread`: in place when the thread binds it, else as its
+ * main PR, unless making it main would drop an armed main PR or the dependencies its orchestrator
+ * declared there, when it is followed beside the main PR instead. So one thread can have several
+ * PRs armed at once.
+ */
+export const armingSite = (thread: Thread, ref: PrRef, byOrchestrator: boolean): PrEdit => {
+  if (bindingOf(thread, ref) !== undefined || thread.boundPr === undefined) return { thread };
+  const keepsMain =
+    rebindBlocker(thread, ref) !== undefined ||
+    (!byOrchestrator && dependencyBlocker(thread) !== undefined);
+  return keepsMain ? addExtraPr(thread, ref, false) : { thread };
+};
+
+/** When a merge's `hold` was set: kept while the hold says the same, now when it changes. */
+export const heldAtOf = (
+  hold: string | undefined,
+  current: MergeIntent | undefined,
+  now: number,
+): number | undefined =>
+  hold === undefined ? undefined : hold === current?.hold ? (current.heldAt ?? current.setAt) : now;
 
 export const validPrRef = (ref: PrRef): boolean =>
   /^[\w.-]+\/[\w.-]+$/.test(ref.repo) && Number.isSafeInteger(ref.number) && ref.number > 0;

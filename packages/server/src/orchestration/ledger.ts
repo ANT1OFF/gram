@@ -55,6 +55,7 @@ import type { CostBucket, WorkerMemo } from "./outbox.ts";
 import { localDayOf } from "../zone-time.ts";
 import { workerErrorOf } from "./worker-error.ts";
 import { openWorkOf, quietOfWorker, waitingOnAutomation } from "./ledger-attention.ts";
+import { withMergeGaps } from "./merge-gaps.ts";
 
 export { openWorkOf, waitingOnAutomation, workerErrorOf };
 import {
@@ -140,6 +141,8 @@ export interface WorkerFacts {
   readonly conflictedSince?: number | undefined;
   /** Gram's own check of `badge`'s head on its base, where one ran or runs (`LocalChecks.latest`). */
   readonly localCheck?: WorkerPr["localCheck"] | undefined;
+  /** Epoch ms each of its PRs was first seen ready with nothing set to merge it, by `mergeGapKey`. */
+  readonly readySince?: ReadonlyMap<string, number> | undefined;
 }
 
 type WorkspacePrs = ReadonlyMap<string, { readonly threadId: ThreadId; readonly badge: PrStatus }>;
@@ -485,7 +488,9 @@ const entryOf = (
     (extra) =>
       sameRepo(extra.repo, thread.boundPr?.repo) && !sameRepo(facts.git?.origin, extra.repo),
   );
-  const pr = elsewhere ? undefined : prOf(facts, primaryBadge(facts), workspacePrs);
+  const gaps = (row: WorkerPr) => withMergeGaps(facts, row);
+  const primary = elsewhere ? undefined : prOf(facts, primaryBadge(facts), workspacePrs);
+  const pr = primary === undefined ? undefined : gaps(primary);
   const ownRepo = pr?.repo ?? facts.git?.origin;
   const branchPr = branchPrOf(facts.thread, facts.git);
   const branchRepo =
@@ -495,8 +500,12 @@ const entryOf = (
     ...(thread.extraPrs ?? [])
       .filter((extra) => sameRepo(extra.repo, ownRepo))
       .map((extra) => extraRow(facts, extra)),
-  ];
-  const alsoIn = alsoInOf(facts, workspacePrs);
+  ].map(gaps);
+  const alsoIn = alsoInOf(facts, workspacePrs).map((repo) => ({
+    ...repo,
+    ...(repo.pr === undefined ? {} : { pr: gaps(repo.pr) }),
+    ...(repo.morePrs === undefined ? {} : { morePrs: repo.morePrs.map(gaps) }),
+  }));
   const pct = contextPct(facts.usage);
   const lastError = workerErrorOf(thread);
   const plan = planOfWorker(facts);

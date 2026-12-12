@@ -1,4 +1,5 @@
-// Rebinding a thread to a new pull request keeps the watches it had on the last one.
+// Rebinding a thread to a new pull request keeps the watches it had on the last one, and arming
+// another PR while the main one is armed follows it beside the main one instead.
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { hasGit } from "../git/test-repo.ts";
@@ -53,6 +54,46 @@ describe("rebinding a pull request", () => {
             ...watched,
             mergeWhenReady: { allowedBy: "autonomy" },
           });
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+  it.effect.skipIf(!hasGit)("arms several PRs on one thread, keeping the armed main PR", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const registry = yield* AppToolRegistry;
+          const { session, thread } = yield* openOrchestrator(world);
+          const worker = yield* spawn(session, { feature: "dependency-pass" });
+          yield* completeTurn(worker.session);
+          yield* atAutonomy(thread, "full");
+          const branch = worker.thread.checkout.branch!;
+          for (const number of [12, 13, 14]) world.prHeads.set(number, { headRefName: branch });
+          const merge = registry
+            .forTransport(worker.thread.id, "worker")
+            .find((t) => t.descriptor.name === "merge_when_ready")!;
+
+          yield* merge.run({ pr: 12 });
+          yield* merge.run({ pr: 13 });
+          yield* merge.run({ pr: 14, hold: "waits on independent review" });
+
+          const after = yield* store.getThread(worker.thread.id);
+          expect(after.boundPr).toMatchObject({
+            number: 12,
+            mergeWhenReady: { allowedBy: "autonomy" },
+          });
+          expect(after.extraPrs).toMatchObject([
+            { number: 13, mergeWhenReady: { allowedBy: "autonomy" } },
+            {
+              number: 14,
+              mergeWhenReady: { allowedBy: "autonomy", hold: "waits on independent review" },
+            },
+          ]);
+          expect(after.extraPrs![0]!.mergeWhenReady?.hold).toBeUndefined();
+          expect(yield* store.listRequests(worker.thread.id)).toEqual([]);
         }),
       );
     }).pipe(Effect.scoped),

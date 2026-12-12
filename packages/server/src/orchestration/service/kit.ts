@@ -869,6 +869,7 @@ export const makeOrchestrationKit = Effect.gen(function* () {
   const extraFacts = new Map<string, ExtraCheckoutFacts>();
   const extraBadges = new Map<ThreadId, ReadonlyArray<PrStatus>>();
   const conflictedSince = new Map<ThreadId, number>();
+  const readySince = new Map<string, number>();
   const dragsTold = new Set<string>();
   const dragTimers = yield* FiberMap.make<ThreadId>();
   const baseRechecks = yield* FiberMap.make<string>();
@@ -1312,6 +1313,7 @@ export const makeOrchestrationKit = Effect.gen(function* () {
     extraFacts,
     extraBadges,
     conflictedSince,
+    readySince,
     dragsTold,
     dragTimers,
     baseRechecks,

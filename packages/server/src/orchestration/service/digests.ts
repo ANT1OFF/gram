@@ -33,6 +33,7 @@ import {
   withNotesAcked,
   type OutboxState,
 } from "../outbox.ts";
+import { mergeGapNotes } from "../merge-gaps.ts";
 import { digestQuestions, withCopiesTold } from "../worker-questions.ts";
 import { bootContext } from "../prompt.ts";
 import { switchBootNote } from "./switch-boot.ts";
@@ -400,6 +401,7 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
               `Worker [thread ${removal.threadId}] was ${removal.action === "moved" ? "moved to another workspace" : removal.action} while live; it is no longer your worker.`,
           ),
           ...(outbox.dueWakes ?? []).map(orchestratorWakeNote),
+          ...mergeGapNotes(found.features),
           ...(context.note === undefined ? [] : [context.note]),
           ...(limitNote === undefined ? [] : [limitNote]),
           ...(switchNote === undefined ? [] : [switchNote]),
