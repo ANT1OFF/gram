@@ -120,6 +120,7 @@ for (const telemetry of [
               threadId: "original-session",
               turn: {
                 id: "native-turn",
+                clientTurnId: null,
                 rootTurnId: null,
                 items: [],
                 itemsView: "full",

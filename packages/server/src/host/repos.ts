@@ -124,7 +124,9 @@ export const cloneIdentityOf = (url: string): string | undefined => {
 export const repositoryOfIdentity = (identity: string): string | undefined => {
   const url = cloneUrlOf(identity);
   const remote = url === undefined ? undefined : remoteOf(url);
-  return remote === undefined || "error" in remote ? undefined : remote.legacyFolder.toLowerCase();
+  return remote === undefined || "error" in remote
+    ? undefined
+    : remote.legacyFolder.split(sep).join("/").toLowerCase();
 };
 
 /**

@@ -1,5 +1,5 @@
 {
-  "$comment": "The feature map: from the feature a person names to the code, tests and docs that own it, in the app's own words. Paths are globs from the repository root; a docs path may end in #heading. tools/feature-map/check.mjs (bun run lint) fails when a path matches nothing or a heading is gone. A feature with a screen has a ui block: where a person finds it, and the route, steps and landmark `bun run drive` reaches it by.",
+  "$comment": "The feature map: from the feature a person names to the code, tests and docs that own it, in the app's own words. Paths are globs from the repository root; a docs path may end in #heading. tools/feature-map/check.mjs (bun run lint) fails when a path matches nothing or a heading is gone. A feature with a screen has a ui block: where a person finds it, and the route, steps and landmark `bun run drive` reaches it by (docs/VERIFICATION.md#reaching-a-feature-by-name).",
   "features": [
     {
       "name": "Workspaces and the orchestrator",
@@ -156,7 +156,7 @@
     },
     {
       "name": "Harnesses",
-      "purpose": "Adapters that drive the person's own installed Claude Code, Codex, Antigravity, Grok Build and OpenCode CLIs on their own logins, and GitHub Copilot (not offered yet) on Gram's own pinned runtime and a sign-in made in Gram.",
+      "purpose": "Adapters that drive the person's own installed Claude Code, Codex, Antigravity, Grok Build and OpenCode CLIs on their own logins, and GitHub Copilot on Gram's own pinned runtime and a sign-in made in Gram.",
       "code": [
         "packages/agents/src/**",
         "packages/server/src/agent-runtime/**",
@@ -292,14 +292,14 @@
       "purpose": "The shell's views of a workspace and solo threads, and the quiet view that holds back what can wait.",
       "code": ["apps/web/src/views/**", "apps/web/src/shell/**"],
       "tests": ["apps/web/src/views/*.test.{ts,tsx}", "apps/web/e2e/quiet*.spec.ts"],
-      "docs": ["README.md"]
+      "docs": ["DESIGN.md"]
     },
     {
       "name": "Sidebar and title bar",
       "purpose": "Workspaces, threads and the Workspace menu around every screen.",
       "code": ["apps/web/src/sidebar/**"],
       "tests": ["apps/web/e2e/{sidebar,titlebar}*.spec.ts"],
-      "docs": ["README.md"],
+      "docs": ["DESIGN.md"],
       "ui": {
         "where": "The left sidebar (Orchestrators, Solo threads, At rest, History, Settings) and the bar above the chat",
         "route": "/",
@@ -823,6 +823,7 @@
         "packages/server/src/host/worker-move.ts",
         "packages/server/src/host/session-carry.ts",
         "packages/server/src/orchestration/move-worker-tool.ts",
+        "packages/server/src/host/move-up-pull-request.ts",
         "packages/server/src/runtime/session-arrival.ts",
         "packages/server/src/runtime/relocated-note.ts",
         "packages/contracts/src/session-carry.ts"
@@ -830,6 +831,7 @@
       "tests": [
         "packages/server/src/host/worker-move.acceptance.test.ts",
         "packages/server/src/host/session-carry.test.ts",
+        "packages/server/src/host/move-up-pull-request.test.ts",
         "packages/server/src/orchestration/worker-moves.test.ts"
       ],
       "docs": ["docs/MACHINES.md#move-a-worker-to-another-machine"]
@@ -929,7 +931,7 @@
         "tools/design-tokens/check.test.mjs",
         "apps/web/e2e/appearance*.spec.ts"
       ],
-      "docs": ["README.md"],
+      "docs": ["DESIGN.md"],
       "ui": {
         "where": "Settings → Appearance",
         "route": "/settings/appearance",
@@ -1163,7 +1165,7 @@
         "tools/oxlint/gram.test.mjs",
         "tools/release-*/**/*.test.mjs"
       ],
-      "docs": ["docs/RELEASING.md", "docs/DOCKER.md", "CONTRIBUTING.md"]
+      "docs": ["docs/VERIFICATION.md", "docs/RELEASING.md", "docs/DOCKER.md", "CONTRIBUTING.md"]
     }
   ]
 }

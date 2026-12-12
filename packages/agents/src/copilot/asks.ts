@@ -79,14 +79,16 @@ export const planResultOf = (
         feedback: answer.message ?? "The user rejected the plan. Stay in plan mode and revise it.",
       };
 
+/** The mode Copilot runs `wanted` in: it has no `auto` or `dontAsk` in Gram, so those go on asking. */
+export const copilotMode = (wanted: PermissionMode): PermissionMode =>
+  wanted === "auto" || wanted === "dontAsk" ? "default" : wanted;
+
 /**
  * The mode a thread goes on in once its plan is approved: the one the person picked, else Accept
- * edits as for Claude. Copilot has no `auto` or `dontAsk` in Gram, so those go on asking.
+ * edits as for Claude, in the mode Copilot runs it in.
  */
-export const modeAfterPlan = (answer: PlanAnswer): PermissionMode => {
-  const picked = answer.mode ?? "acceptEdits";
-  return picked === "auto" || picked === "dontAsk" ? "default" : picked;
-};
+export const modeAfterPlan = (answer: PlanAnswer): PermissionMode =>
+  copilotMode(answer.mode ?? "acceptEdits");
 
 /** A plan nobody answered: the runtime stays in plan mode. */
 export const PLAN_UNANSWERED: ExitPlanModeResult = {

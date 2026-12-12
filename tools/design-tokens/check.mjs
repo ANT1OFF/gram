@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Design-token drift check for the web UI.
+// Design-token drift check for the web UI (DESIGN.md → Tokens).
 //
 // Flags, in apps/web/src: text sizes outside the type scale (Tailwind's own `text-xs` … `text-9xl`
 // and arbitrary `text-[13px]`), raw arbitrary spacing (`p-[7px]`, `gap-[2px]`), raw radii
@@ -253,7 +253,7 @@ function main() {
   }
   if (added.length || stale.length) {
     console.log(
-      `design tokens: ${added.length} new, ${stale.length} stale allowlist entries (${list.mode} mode)`,
+      `design tokens: ${added.length} new, ${stale.length} stale allowlist entries (${list.mode} mode; DESIGN.md → Tokens)`,
     );
   }
   if (strict && (added.length || stale.length)) process.exitCode = 1;

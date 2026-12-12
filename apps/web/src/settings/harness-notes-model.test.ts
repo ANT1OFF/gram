@@ -35,11 +35,11 @@ describe("harness notes", () => {
   });
 });
 
-describe("GitHub Copilot before its harness ships", () => {
-  it("is offered nowhere a person picks an agent, nor named among the plain threads", () => {
-    expect(OFFERED_AGENTS).not.toContain("copilot");
-    expect(harnessGeneralNote()).not.toMatch(/copilot/i);
+describe("GitHub Copilot", () => {
+  it("is offered where a person picks an agent, and named among the plain threads", () => {
+    expect(OFFERED_AGENTS).toContain("copilot");
+    expect(harnessGeneralNote()).toMatch(/GitHub Copilot/);
     const thread = { model: claude } as Parameters<typeof switchTargets>[0];
-    expect(switchTargets(thread, [])).not.toContain("copilot");
+    expect(switchTargets(thread, [])).toContain("copilot");
   });
 });

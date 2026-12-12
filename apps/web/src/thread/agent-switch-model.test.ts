@@ -304,10 +304,16 @@ describe("moving a started thread to an agent the launch checks don't look for",
   const ANTIGRAVITY = { to: "antigravity" as const };
 
   it("lists every other agent as a target, the menu's own first", () => {
-    expect(switchTargets(thread(), ADMITTED)).toEqual(["codex", "opencode", "grok", "antigravity"]);
+    expect(switchTargets(thread(), ADMITTED)).toEqual([
+      "codex",
+      "opencode",
+      "grok",
+      "antigravity",
+      "copilot",
+    ]);
     expect(
       switchTargets(thread({ model: { agent: "antigravity", model: "g" } }), ADMITTED),
-    ).toEqual(["claude", "codex", "opencode", "grok"]);
+    ).toEqual(["claude", "codex", "opencode", "grok", "copilot"]);
   });
 
   it("keeps an orchestrator and a worker to the agents admitted to their role", () => {

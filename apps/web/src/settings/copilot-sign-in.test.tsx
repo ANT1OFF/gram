@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { NotImplemented } from "@gram/contracts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -58,5 +59,24 @@ describe("Copilot's sign-in in Settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Don't keep it" }));
     await waitFor(() => expect(phase()).toBe("signedOut"));
     expect(api.copilotConsent).toHaveBeenCalledWith(false);
+  });
+});
+
+describe("Copilot's row on a Gram server that runs no Copilot", () => {
+  it("says so plainly, with no sign-in to start and no error", async () => {
+    const api = {
+      watchCopilotAccount: async function* () {
+        yield* [];
+        throw new NotImplemented({ rpc: "agentRuntime.watchCopilotAccount" });
+      },
+    };
+    render(
+      <ApiProvider api={api as unknown as Api}>
+        <CopilotSignIn />
+      </ApiProvider>,
+    );
+    await waitFor(() => expect(screen.getByTestId("copilot-not-here")).toBeTruthy());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 });

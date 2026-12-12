@@ -8,6 +8,7 @@ import type { Turn } from "./protocol/v2/Turn.ts";
 const reasoning: ThreadItem = { type: "reasoning", id: "r", summary: [], content: [] };
 const turn = (status: Turn["status"] = "inProgress"): Turn => ({
   id: "turn",
+  clientTurnId: null,
   rootTurnId: null,
   items: [],
   itemsView: "full",

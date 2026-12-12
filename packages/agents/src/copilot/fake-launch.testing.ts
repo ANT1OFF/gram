@@ -79,8 +79,9 @@ export const fakeLaunch = (
   return { dir, launch, recorded, requests };
 };
 
-export const hostOf = (fake: ReturnType<typeof fakeLaunch>) =>
+export const hostOf = (fake: ReturnType<typeof fakeLaunch>, platform?: NodeJS.Platform) =>
   makeCopilotHost({
+    ...(platform === undefined ? {} : { platform }),
     runtimePath: Effect.succeed(fake.launch.runtimePath),
     home: fake.launch.home,
     inheritedEnv: Effect.succeed(fake.launch.inheritedEnv),

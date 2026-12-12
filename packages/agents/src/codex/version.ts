@@ -2,7 +2,7 @@
  * The Codex CLI version `protocol/` was generated from (`scripts/codex-protocol.mjs`). A different
  * installed CLI gets a skew warning.
  */
-export const CODEX_CLI_VERSION = "0.170.0";
+export const CODEX_CLI_VERSION = "0.177.3";
 
 const numeric = "(?:0|[1-9][0-9]*)";
 const identifier = `(?:${numeric}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)`;

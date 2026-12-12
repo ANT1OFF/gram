@@ -383,8 +383,9 @@ Draw it there as a short label of the current workspace that leads to a page of 
 `settings.pages`, where the full switcher is.
 
 Inside your pages and switcher, `ShellLink` is a link to a path under the app that doesn't load
-the page again, and `useShellLocation()` gives the path the window is on (without `basePath`) and
-a `navigate`. A page that sends the window on by itself (a redirect, or dropping a query it has
+the page again. `useShellLocation()` gives you `pathname` (without `basePath`), `search` (including
+the leading `?`, or empty) and `navigate`. A change to the query alone updates `search`, including
+on Back and Forward. A page that sends the window on by itself (a redirect, or dropping a query it has
 read) calls `navigate(to, { replace: true })`, so the browser's Back skips it instead of landing
 on it and being sent on again.
 
@@ -937,7 +938,7 @@ theme: its colours (`bg-surface-3`, `text-muted-foreground`), type steps (`text-
 and utilities (`focus-ring`). The values behind the names are the custom properties the app's
 stylesheet sets on `<html>`, so your pages follow the person's palette, mode and look.
 
-The type steps are the seven of the design notes, and there is no smaller
+The type steps are the seven of [the design notes](../DESIGN.md#tokens), and there is no smaller
 one: words read for meaning (a time, a state, a chip's word) are `text-meta`, 13 px, and
 `text-caption`, 11 px, is only for what is never read for meaning, such as a key cap or a count.
 A class outside the scale, such as `text-micro`, writes no style at all.
@@ -951,7 +952,7 @@ A class outside the scale, such as `text-micro`, writes no style at all.
 ```
 
 Leave Tailwind's base styles out, as above: the page's are Gram's. Follow
-the design notes for which name goes where.
+[the design notes](../DESIGN.md) for which name goes where.
 
 ### One utilities layer
 

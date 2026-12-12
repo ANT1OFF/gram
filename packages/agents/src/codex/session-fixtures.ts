@@ -16,3 +16,13 @@ export const gatewayModel = {
   profileId: profile.id,
   variant: "high" as const,
 };
+
+export const manualTurn = {
+  id: "manual-turn",
+  clientTurnId: null,
+  rootTurnId: null,
+  items: [],
+  itemsView: "full" as const,
+  error: null,
+  startedAt: 1,
+};

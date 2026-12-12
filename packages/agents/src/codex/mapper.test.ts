@@ -232,6 +232,7 @@ describe("makeCodexMapper", () => {
           threadId: "thread",
           turn: {
             id: turnId,
+            clientTurnId: null,
             rootTurnId: null,
             status: "completed",
             items: [],
@@ -1076,6 +1077,7 @@ describe("Codex startup diagnostic identity", () => {
       })[0],
     ).not.toHaveProperty("startupDiagnostic");
     const params = {
+      environmentId: null,
       threadId: null,
       name: "sample",
       status: "failed" as const,

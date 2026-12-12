@@ -1,7 +1,7 @@
 import { RuntimeConnection, type CopilotClientOptions } from "@microsoft/copilot-sdk";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 
 import { record } from "../acp/json.ts";
 
@@ -103,17 +103,25 @@ export const copilotHome = (dataDir: string): CopilotHome => {
 /**
  * The one file the runtime writes outside Gram's Copilot home, once its cache is pointed inside it
  * (`COPILOT_CACHE_HOME`; seen on macOS with runtime 1.0.123): a device id in the person's own home,
- * shared with GitHub's other developer tools. Its path on macOS and Linux; `undefined` where it
- * hasn't been seen yet.
+ * shared with GitHub's other developer tools. Its path on macOS, and on Linux under an absolute
+ * `XDG_CACHE_HOME` (else `~/.cache`); `undefined` where it hasn't been seen yet.
  */
 export const copilotDeviceIdFile = (
   home: string,
   platform: NodeJS.Platform = process.platform,
+  xdgCacheHome: string | undefined = process.env["XDG_CACHE_HOME"],
 ): string | undefined =>
   platform === "darwin"
     ? join(home, "Library", "Application Support", "Microsoft", "DeveloperTools", "deviceid")
     : platform === "linux"
-      ? join(home, ".cache", "Microsoft", "DeveloperTools", "deviceid")
+      ? join(
+          xdgCacheHome !== undefined && isAbsolute(xdgCacheHome)
+            ? xdgCacheHome
+            : join(home, ".cache"),
+          "Microsoft",
+          "DeveloperTools",
+          "deviceid",
+        )
       : undefined;
 
 /**

@@ -33,9 +33,9 @@ export const HOST_GROK_MISSING =
 export const HOST_ANTIGRAVITY_MISSING =
   "Its gram-host doesn't run Antigravity sessions: it is older than this Gram, or has no Antigravity CLI. Update Gram there (Settings → Machines), then try again.";
 
-/** Why a GitHub Copilot session isn't opened on a host that doesn't name `agent-copilot`. */
+/** Why a GitHub Copilot session isn't opened on a joined machine: no `gram-host` names `agent-copilot` yet. */
 export const HOST_COPILOT_MISSING =
-  "Its gram-host doesn't run GitHub Copilot sessions: it is older than this Gram, or has no Copilot runtime. Update Gram there (Settings → Machines), then try again.";
+  "GitHub Copilot runs only in Gram on your own computer for now: joined machines don't run it yet. Start the thread on your own computer, or pick another agent.";
 
 const AGENT_FEATURES: Partial<Record<AgentKind, HostFeature>> = {
   opencode: "agent-opencode",

@@ -31,6 +31,7 @@ const setup = () => {
           status,
           items: [],
           itemsView: "full",
+          clientTurnId: null,
           rootTurnId: null,
           error: null,
           startedAt: 1,

@@ -3,7 +3,7 @@
 [Up: Gram](../README.md) · Docs map
 
 This guide owns local setup and run commands. For check selection use
-testing, including opt-in provider and native checks.
+[testing](VERIFICATION.md), including opt-in provider and native checks.
 
 ## Toolchain and install
 
@@ -58,7 +58,7 @@ Effect patch intact. No pnpm is required.
 | `bun run build`                         | Typecheck, then web and desktop bundles                                                   |
 
 For isolated UI inspection and a signed-out capture, use the
-preview procedure. It uses the installed
+[preview procedure](VERIFICATION.md#isolated-ui-preview). It uses the installed
 pinned Chromium and browser mocks; the launcher owns its Vite/browser cleanup.
 
 Use `GRAM_DATA_DIR=<temporary-folder>` for disposable server data. It does **not**
@@ -104,7 +104,7 @@ token-checked server on 127.0.0.1 and warms routes. Each checkout searches for a
 port from its own start (derived from its path); `GRAM_E2E_PORT` pins one and refuses
 an occupied one. Real-server setup builds web/server bundles and runs isolated
 temporary repos with fake agents/`gh`, one worker and no retries; it refuses
-Windows. See testing before reusing a build.
+Windows. See [testing](VERIFICATION.md#browser-checks) before reusing a build.
 
 ## Packaging and dependency notices
 

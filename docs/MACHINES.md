@@ -621,8 +621,14 @@ whole sequence and what is built so far.
 - **A worker with a pull request.** A worker that follows pull requests (`pr_bind`, each in the
   repository of one of its folders) isn't moved to a hosted machine whose provider won't hand it
   each one's branch: moved up from this computer, any but its main folder's branch, that one when
-  Gram can't name it (made in another thread or on another machine, or moved by a fetch), and all
-  of them where the provider takes no branch up; from a machine you joined, any branch; from one
+  Gram can't name it, and all of them where the provider takes no branch up. Gram names the main
+  folder's branch when this computer made it for the worker and alone pushed it. Where the
+  provider takes a pull request's branch, Gram also names it when GitHub has the pull request
+  open from that branch of the same repository, at exactly this computer's commit. Then the move's
+  card opens with the repository, the pull request's number and the branch (no title), and the
+  move hands over only what you approved there. A branch whose name isn't plain ASCII letters,
+  digits and `. _ - /` isn't handed over. Otherwise the refusal says what to do first: push commits not pushed
+  yet, pull ones GitHub has that this computer doesn't, or switch the folder back to its branch; from a machine you joined, any branch; from one
   of the provider's machines, where the provider isn't told of moves. The
   refusal comes before any machine is started, and says why. `withoutPush: true` moves it
   anyway: the card says it won't push that branch from there, and the worker's note says to ask
@@ -643,7 +649,8 @@ whole sequence and what is built so far.
   renamed. A folder an earlier move still holds here stays, as it was, until the worker's
   session is open here again, and the card names it. Where the machines' provider takes it, a
   worker moved up keeps its one branch: it is given to the new machine at the commit this
-  computer last knew it at. Work is kept and fetched with this computer's own git sign-in. This
+  computer last knew it at, or, for a pull request's branch, at the pull request's head with its
+  number, which the provider checks on GitHub's own record before the machine may push it. Work is kept and fetched with this computer's own git sign-in. This
   computer is never lost.
 - **A stopped machine** (stopped when idle, its disk kept) isn't gone: a move from it asks for
   it to be started and waits up to five minutes for it, then keeps its work as it is now.

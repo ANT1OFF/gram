@@ -10,6 +10,7 @@ import {
   makeCopilotLauncher,
   readCopilotSignIn,
   removeCopilotCredential,
+  removeCopilotUserCache,
   signOutCopilot,
   startCopilotForAccount,
   stopCopilotRuntimesIn,
@@ -69,6 +70,13 @@ export interface CopilotAccountsShape {
   readonly signOut: Effect.Effect<CopilotAccount, CopilotSignInRefused>;
 }
 
+/**
+ * Whether Gram runs Copilot on this machine: a pinned runtime for it, and not Windows, where Gram
+ * has no `gh` of its own yet to keep the person's GitHub CLI sign-in from the runtime.
+ */
+export const copilotRunsOn = (os: NodeJS.Platform, runtimePlatform: string | undefined): boolean =>
+  runtimePlatform !== undefined && os !== "win32";
+
 export class CopilotAccounts extends Context.Service<CopilotAccounts, CopilotAccountsShape>()(
   "@gram/server/CopilotAccounts",
 ) {
@@ -80,11 +88,13 @@ export class CopilotAccounts extends Context.Service<CopilotAccounts, CopilotAcc
       const proc = yield* Proc;
       const store = makeRuntimeStore(runtimeRoot(config.dataDir), "copilot");
       const platform = copilotPlatform();
+      const launcher = yield* makeCopilotLauncher({
+        dataDir: config.dataDir,
+        managedRuntime: copilotManagedRuntime(store),
+      });
+      const runtimeEnv = yield* launcher.inheritedEnv;
       return yield* makeCopilotAccounts({
-        launcher: yield* makeCopilotLauncher({
-          dataDir: config.dataDir,
-          managedRuntime: copilotManagedRuntime(store),
-        }),
+        launcher,
         install: ensureCopilotRuntime({
           store,
           downloader: copilotNpmDownloader(proc),
@@ -92,8 +102,12 @@ export class CopilotAccounts extends Context.Service<CopilotAccounts, CopilotAcc
           platform,
           now: Date.now,
         }).pipe(Effect.asVoid),
-        platformSupported: platform !== undefined,
-        deviceIdFile: copilotDeviceIdFile(homedir()),
+        platformSupported: copilotRunsOn(process.platform, platform),
+        deviceIdFile: copilotDeviceIdFile(
+          homedir(),
+          process.platform,
+          runtimeEnv["XDG_CACHE_HOME"],
+        ),
         now: Date.now,
       });
     }),
@@ -184,6 +198,7 @@ export const makeCopilotAccounts = (
       yield* stopCopilotRuntimesIn(home.root, timing);
       const removal = yield* Effect.sync(() => removeCopilotCredential(home));
       if (!removal.gone) return yield* new SignInFailed({ message: removal.problem });
+      yield* Effect.sync(() => removeCopilotUserCache(home));
     });
     const tidy = Effect.gen(function* () {
       const noted = readCopilotSignIn(home) !== undefined;

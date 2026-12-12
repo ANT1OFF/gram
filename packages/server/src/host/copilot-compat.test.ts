@@ -2,6 +2,7 @@ import { ThreadId, type UserInput } from "@gram/contracts";
 import type { HostSessionOpen } from "@gram/contracts/host";
 import { describe, expect, it } from "vitest";
 
+import { copilotRunsOn } from "../agent-runtime/copilot-account.ts";
 import { HOST_FEATURES } from "./protocol.ts";
 import { HOST_COPILOT_MISSING, openRefusal, readableBy } from "./session-gates.ts";
 
@@ -14,6 +15,8 @@ const open = (agent: HostSessionOpen["agent"]): HostSessionOpen => ({
   threadId: ThreadId.make("t-1"),
   cwd: "/work",
 });
+
+const RUNS_COPILOT = [...HOST_FEATURES, "agent-copilot"];
 
 const limit = (agent: string, window: string) => ({ agent, window, usedPct: 40 });
 
@@ -40,17 +43,14 @@ const limitsOf = (input: UserInput) =>
 const workersOf = (input: UserInput) =>
   (input.notice as unknown as { features: [{ workers: unknown[] }] }).features[0].workers;
 
-describe("a host that doesn't name agent-copilot", () => {
-  it("this build's own host doesn't name it yet, so no GitHub Copilot session opens on one", () => {
+describe("a joined machine, whose gram-host has no Copilot host yet", () => {
+  it("doesn't name agent-copilot, so a Copilot thread there is refused in plain words", () => {
     expect(HOST_FEATURES).not.toContain("agent-copilot");
-    expect(openRefusal(hello(HOST_FEATURES), open("copilot"))).toBe(HOST_COPILOT_MISSING);
+    const refused = openRefusal(hello(HOST_FEATURES), open("copilot"));
+    expect(refused).toBe(HOST_COPILOT_MISSING);
+    expect(refused).toMatch(/joined machines don't run it/);
     expect(openRefusal(hello(HOST_FEATURES), open("claude"))).toBeUndefined();
-  });
-
-  it("a host that names it is sent the session", () => {
-    expect(
-      openRefusal(hello([...HOST_FEATURES, "agent-copilot"]), open("copilot")),
-    ).toBeUndefined();
+    expect(openRefusal(hello(RUNS_COPILOT), open("copilot"))).toBeUndefined();
   });
 
   it("reads a digest with a Copilot worker's agent left out, the rest kept", () => {
@@ -59,7 +59,7 @@ describe("a host that doesn't name agent-copilot", () => {
       { threadId: "t-claude", agent: "claude" },
       { threadId: "t-copilot" },
     ]);
-    const knows = readableBy(hello([...HOST_FEATURES, "agent-copilot"]))(digest(["copilot"]));
+    const knows = readableBy(hello(RUNS_COPILOT))(digest(["copilot"]));
     expect(workersOf(knows)).toEqual([{ threadId: "t-copilot", agent: "copilot" }]);
   });
 
@@ -68,7 +68,15 @@ describe("a host that doesn't name agent-copilot", () => {
     const read = readableBy(hello(HOST_FEATURES))(digest(["claude"], both));
     expect(limitsOf(read)).toEqual([limit("claude", "fiveHour")]);
     expect(workersOf(read)).toEqual([{ threadId: "t-claude", agent: "claude" }]);
-    const knows = readableBy(hello([...HOST_FEATURES, "agent-copilot"]))(digest(["claude"], both));
+    const knows = readableBy(hello(RUNS_COPILOT))(digest(["claude"], both));
     expect(limitsOf(knows)).toEqual(both);
+  });
+});
+
+describe("Windows, where Gram doesn't run Copilot yet", () => {
+  it("counts as having no Copilot runtime", () => {
+    expect(copilotRunsOn("win32", "win32-x64")).toBe(false);
+    expect(copilotRunsOn("darwin", "darwin-arm64")).toBe(true);
+    expect(copilotRunsOn("linux", undefined)).toBe(false);
   });
 });

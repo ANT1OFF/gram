@@ -171,7 +171,7 @@ const signOut = (accounts: CopilotAccountsShape) =>
     say(
       left
         ? "   FAIL: the sign-in's file is still there after signing out."
-        : "   Signed out, and the sign-in's file is gone. GitHub still lists the authorisation under Settings → Applications.",
+        : "   Signed out, and the sign-in's file is gone. GitHub keeps the authorisation until you revoke it at https://github.com/settings/applications.",
     );
     return {
       phase: out.phase.state,
@@ -218,7 +218,9 @@ const oneSession = Effect.scoped(
             const shown = JSON.stringify(request.input).slice(0, 200);
             const suggested = shown.includes("rm notes") ? "n" : "y";
             const answer = await ask(
-              `   Card: ${request.toolName} ${shown}. Allow once? [${suggested === "y" ? "Y/n" : "y/N"}]`,
+              suggested === "y"
+                ? `   Card: ${request.toolName} ${shown}. Allow once? [Y/n]`
+                : `   Card: ${request.toolName} ${shown}. This is the denial check: answer n. Allow once? [y/N]`,
             );
             const yes = (answer === "" ? suggested : answer.toLowerCase()) === "y";
             cards.push(`${request.toolName}:${yes ? "allowed" : "denied"}`);

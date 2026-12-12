@@ -697,6 +697,41 @@ follows, and this Gram's own cap is all that bounds a machine.
   pushed. It is asked again until answered, as `movedFrom` is. Only this computer's Gram says it,
   on the signed-in person's word; a provider that doesn't say `movesUp` is told nothing, and the
   orchestrator is told a push from the new machine may be refused.
+- A provider that also adds `"movesUpPullRequests": true` beside `movesUp` takes a pull request's
+  branch with its number. Gram sends it only where this computer can't name the branch itself:
+  `movedUp: { branches: [{ repository, branch, head, pullRequest }] }`, `pullRequest` a whole
+  number above zero. Which pull requests the worker follows decides only when to ask. Before the
+  move, Gram's own reads must all hold:
+  - github.com, read with this computer's own `gh` sign-in, has that pull request open (a draft
+    included), from a branch of the same repository;
+  - that branch is the worker's main folder's, and the folder is on it;
+  - `head` is the pull request's head commit, and it must be exactly this computer's own branch's.
+
+  The folder's branch may be one an agent chose (a worker started on an existing branch, a
+  worktree moved to), so the move's card always asks the person. It opens with the hand-over as
+  fixed fields, first so a copy of the card cut short keeps them: the repository, the pull
+  request's `#number` and the branch. It shows no pull request title, which anyone who can edit
+  the pull request can write, and names the worker by its id, not by its title, which the worker
+  sets itself. A branch is named, on the card and in every message, only when its
+  name is plain: ASCII letters, digits, `.`, `_`, `-` and `/`, at most 100 characters. A branch
+  that isn't is never handed over, on purpose, non-ASCII look-alikes included: the person is told
+  to rename it (and open its pull request again from the new name) or to move the worker without
+  the hand-over. The move hands over only exactly what that card approved; if any of it changed
+  by the time the move starts, nothing is moved, and the refusal says what changed. Where the
+  reads differ (commits not pushed yet, or commits on GitHub this computer doesn't have), no
+  number is sent, and the move is refused before it starts, saying what to do first.
+
+  Each send checks it all again: that the provider still says `movesUpPullRequests` (its choices
+  are kept 30 seconds), and that GitHub and this computer's clone still have the branch at that
+  commit. While either, the worker's machine or the provider can't be read, the hand-over is asked
+  again later, quietly. Once anything changed, or an hour after the move whatever can be read, it
+  fails: the worker and its orchestrator are each told once, in fixed words (the branch, the
+  machines, and to move it back to push the branch or push a branch of its own), and the branch is
+  never sent without its number. Any other hand-over that fails after the move is told the same
+  way; one that fails at the move tells the worker, and its orchestrator reads the move's result. The number proves nothing by itself: the provider is expected to check the
+  branch on GitHub's own record before the new machine pushes it. A provider that doesn't say
+  `movesUpPullRequests` is never sent one, and a branch sent without one keeps the meaning above.
+
 - `POST /hosts/machines` `{ kind: "worker", owner }` lists the person's worker machines: `{
   machines: [{ name, size?, held?, architecture?, isolation?, environment?, running, mode?,
   cap?, workers, usage? }] }`. `usage` is what the provider measured, each field only where it

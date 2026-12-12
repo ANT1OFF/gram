@@ -2,6 +2,7 @@ import type { AgentKind } from "@gram/contracts";
 import { Bot, Plug } from "lucide-react";
 import type { ComponentType } from "react";
 
+import { lazyPart } from "@/lib/lazy-part";
 import { cn } from "@/lib/utils";
 
 import { AGENT_LABEL, agentLabel, isAgentKind } from "./agent-label";
@@ -23,6 +24,13 @@ export interface AgentDisplay {
   readonly tone: string;
 }
 
+const copilotMark = lazyPart(() => import("./copilot-mark"));
+
+function CopilotIcon(props: AgentMarkProps) {
+  const Mark = copilotMark.useModule(true)?.CopilotMark ?? Bot;
+  return <Mark {...props} />;
+}
+
 /** How each agent is named (`AGENT_LABEL`) and drawn: pane headers, sidebar rows, pickers, ⌘K and resume. */
 export const AGENT_DISPLAY: Readonly<Record<AgentKind, AgentDisplay>> = {
   claude: { label: AGENT_LABEL.claude, icon: ClaudeMark, tone: "text-provider-anthropic" },
@@ -34,7 +42,7 @@ export const AGENT_DISPLAY: Readonly<Record<AgentKind, AgentDisplay>> = {
     icon: AntigravityMark,
     tone: "text-provider-google",
   },
-  copilot: { label: AGENT_LABEL.copilot, icon: Bot, tone: "text-foreground" },
+  copilot: { label: AGENT_LABEL.copilot, icon: CopilotIcon, tone: "text-foreground" },
 };
 
 const displayOf = (agent: string): AgentDisplay | undefined =>
