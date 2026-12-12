@@ -1,5 +1,5 @@
 import { Dialog } from "@base-ui/react/dialog";
-import { useRouterState } from "@tanstack/react-router";
+import { useRouter } from "@tanstack/react-router";
 import { Menu as MenuIcon } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { create } from "zustand";
@@ -17,6 +17,7 @@ import {
   useThreadsListed,
 } from "@/embed/store";
 import { attentionWords } from "@/embed/attention";
+import { useSubscription } from "@/lib/effects";
 import { cn } from "@/lib/utils";
 import { lazyPart } from "@/lib/lazy-part";
 import { ROUND } from "@/shell/phone-button-style";
@@ -108,22 +109,25 @@ export function PhoneMenuButton() {
 }
 
 function useCloseOnPick(open: boolean) {
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const router = useRouter();
+  // A link to the current page can clear a filter or pick the same address again.
+  // Let the router decide which clicks actually navigate in this window.
+  useSubscription(() => {
+    if (!open) return;
+    return router.subscribe("onResolved", () => usePhoneDrawer.getState().setOpen(false));
+  }, [open, router]);
   const palette = useLayoutStore((s) => s.paletteOpen);
   const history = useHistoryStore((s) => s.open);
   const inbox = useInboxStore((s) => s.open);
-  const at = useRef({ pathname, palette, history, inbox });
+  const at = useRef({ palette, history, inbox });
   useEffect(() => {
     const before = at.current;
-    at.current = { pathname, palette, history, inbox };
+    at.current = { palette, history, inbox };
     if (!open) return;
     const moved =
-      pathname !== before.pathname ||
-      (palette && !before.palette) ||
-      (history && !before.history) ||
-      (inbox && !before.inbox);
+      (palette && !before.palette) || (history && !before.history) || (inbox && !before.inbox);
     if (moved) usePhoneDrawer.getState().setOpen(false);
-  }, [open, pathname, palette, history, inbox]);
+  }, [open, palette, history, inbox]);
 }
 
 /**
