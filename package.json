@@ -92,7 +92,7 @@
   "devDependencies": {
     "@oxlint/plugins": "catalog:",
     "@types/node": "catalog:",
-    "node-gyp": "13.1.0",
+    "node-gyp": "13.2.0",
     "oxlint": "catalog:",
     "tsrs": "catalog:",
     "typescript": "catalog:",
