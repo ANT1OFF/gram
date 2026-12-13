@@ -1,3 +1,5 @@
+import { repositoryOfIdentity } from "../host/repos.ts";
+import type { AttemptStore, DefaultAttempt } from "./default-attempt.ts";
 import type { MergeDecisionUnrecorded } from "./pr-merge-decisions.ts";
 import { isLocalHost, type Thread } from "@gram/contracts";
 import type { CreatedPr } from "@gram/git";
@@ -32,12 +34,16 @@ export const creationScope = (thread: Thread) => {
     !thread.workspaceId ||
     thread.currentCheckout !== undefined ||
     checkout.kind !== "worktree" ||
+    checkout.branchMade !== true ||
+    checkout.untrusted === true ||
+    !checkout.cloneIdentity ||
     !isLocalHost(checkout) ||
     !checkout.path ||
     !checkout.branch
   )
     return undefined;
   return {
+    identity: checkout.cloneIdentity,
     worker: thread.id,
     workerCreatedAt: thread.createdAt,
     workspace: thread.workspaceId,
@@ -50,22 +56,28 @@ export const creationScope = (thread: Thread) => {
 
 export type CreationScope = NonNullable<ReturnType<typeof creationScope>>;
 
+export const createdInClone = (scope: CreationScope, repo: string) =>
+  repositoryOfIdentity(scope.identity) === `github.com/${repo.toLowerCase()}`;
+
 export const insertCreation = (
   sql: SqlClient.SqlClient,
   scope: CreationScope,
   pr: CreatedPr,
   startedAt: number,
+  pending = false,
 ) =>
   sql`INSERT INTO pr_creations
-    (repo,number,worker,worker_created_at,workspace,orchestrator,project,checkout,branch,started_at,recorded_at)
+    (repo,number,worker,worker_created_at,workspace,orchestrator,project,checkout,branch,started_at,recorded_at,default_attempt)
     VALUES (${pr.repo},${pr.number},${scope.worker},${scope.workerCreatedAt},${scope.workspace},
-      ${scope.orchestrator},${scope.project},${scope.checkout},${scope.branch},${startedAt},${Date.now()})
+      ${scope.orchestrator},${scope.project},${scope.checkout},${scope.branch},${startedAt},${Date.now()},${pending ? "pending" : null})
     ON CONFLICT (repo,number) DO NOTHING`.pipe(Effect.asVoid);
 
-export interface PrCreationStore {
+export type { DefaultAttempt };
+export interface PrCreationStore extends AttemptStore {
   recordPrCreation(
     scope: CreationScope,
     pr: CreatedPr,
     startedAt: number,
+    optedIn?: boolean,
   ): Effect.Effect<void, MergeDecisionUnrecorded>;
 }

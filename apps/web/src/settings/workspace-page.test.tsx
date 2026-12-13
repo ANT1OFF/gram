@@ -47,6 +47,22 @@ const undoLast = async () => {
 };
 
 describe("a workspace's settings page", () => {
+  it("starts automatic merging off and saves a workspace choice without changing review policy", async () => {
+    const { api, state, stored } = await mount();
+    await renderInRouter(<WorkspaceSettingsPage workspaceId={state.workspace.id} />, { api });
+    const control = await screen.findByRole("switch", {
+      name: "Merge worker pull requests when ready",
+    });
+    expect(control.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(control);
+    await waitFor(async () =>
+      expect((await stored()).charter).toEqual({ ...state.charter, mergeDefault: "whenReady" }),
+    );
+    fireEvent.click(control);
+    await waitFor(async () =>
+      expect((await stored()).charter).toEqual({ ...state.charter, mergeDefault: "orchestrator" }),
+    );
+  });
   it("opens Continue in Codex… on the orchestrator, the sheet the thread's menu opens", async () => {
     const { api, state } = await mount();
     const thread = await api.openOrchestrator({ workspaceId: state.workspace.id });

@@ -92,6 +92,15 @@ export const WorkerPlacement = Schema.Struct({
 });
 export type WorkerPlacement = typeof WorkerPlacement.Type;
 
+/**
+ * A hold its orchestrator put on the worker's merges when it spawned it: every merge intent on its
+ * pull requests starts held for this, by the orchestrator, until the orchestrator releases it.
+ */
+export const MergeHoldAtSpawn = Schema.Struct({
+  reason: Schema.String.check(Schema.isMaxLength(200)),
+});
+export type MergeHoldAtSpawn = typeof MergeHoldAtSpawn.Type;
+
 export const SpawnedBy = Schema.Struct({
   threadId: ThreadId,
   /** Slug of the feature the worker was spawned for; workers sharing it are one ledger group. */
@@ -102,6 +111,7 @@ export const SpawnedBy = Schema.Struct({
   askedBy: Schema.optionalKey(AskedBy),
   /** Where it was put when that is a machine for workers; absent on its orchestrator's machine. */
   placement: Schema.optionalKey(WorkerPlacement),
+  mergeHold: Schema.optionalKey(MergeHoldAtSpawn),
 });
 export type SpawnedBy = typeof SpawnedBy.Type;
 

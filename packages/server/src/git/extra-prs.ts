@@ -63,10 +63,28 @@ export const armingSite = (thread: Thread, ref: PrRef, byOrchestrator: boolean):
   return keepsMain ? addExtraPr(thread, ref, false) : { thread };
 };
 
+/**
+ * The hold a new merge intent on `thread`'s pull requests starts with: the one its orchestrator gave
+ * at spawn (`spawnedBy.mergeHold`), as the orchestrator's own; `undefined` without one.
+ */
+export const heldAtSpawn = (
+  thread: Thread,
+  now: number,
+): Pick<MergeIntent, "hold" | "holdWaitsOn" | "heldBy" | "heldAt" | "after"> | undefined => {
+  const held = thread.spawnedBy?.mergeHold;
+  return held === undefined
+    ? undefined
+    : {
+        hold: held.reason,
+        heldBy: "orchestrator",
+        heldAt: now,
+      };
+};
+
 /** When a merge's `hold` was set: kept while the hold says the same, now when it changes. */
 export const heldAtOf = (
   hold: string | undefined,
-  current: MergeIntent | undefined,
+  current: (Pick<MergeIntent, "hold" | "heldAt"> & { readonly setAt?: number }) | undefined,
   now: number,
 ): number | undefined =>
   hold === undefined ? undefined : hold === current?.hold ? (current.heldAt ?? current.setAt) : now;

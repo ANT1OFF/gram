@@ -180,6 +180,9 @@ const WORKER_OUTWARD: Record<Autonomy, string> = {
   full: `Push and open pull requests without approval, and when the brief says so merge them, with \`merge_when_ready\`, never \`gh pr merge\`; be sure before anything that can't be taken back. The playbook has the merge review policy, Gram's own check and what to do when a merge stops. ${FULL_AUTO_STOPS}`,
 };
 
+const MERGES_WHEN_READY_LINE =
+  "- Gram can queue your main pull request automatically when someone opens it in Gram on your own branch. Use a draft or an explicit hold for work that needs review first. Queue pull requests opened from the shell with `merge_when_ready` when authorized.\n";
+
 const ORCHESTRATOR_PUSH: Record<Autonomy, string> = {
   supervised:
     "This workspace's autonomy is `supervised`: your workers ask the user before anything outward (a push, a pull request, a release, a workflow run).",
@@ -382,6 +385,8 @@ export const workerPrompt = (input: {
   readonly place?: SessionPlace | undefined;
   /** This deployment can't merge (`ServerConfig.mergeUnavailable`): merging isn't offered. */
   readonly mergeUnavailable?: boolean | undefined;
+  /** Its workspace merges a worker's pull request when ready (`mergesWhenReadyByDefault`). */
+  readonly mergesWhenReady?: boolean | undefined;
 }): string =>
   `# Your role: worker on "${input.feature}"
 
@@ -399,7 +404,7 @@ ${input.verifyRecipe === true ? VERIFY_RECIPE_LINE : ""}${input.ownMachine !== t
 - Before you bind, follow or merge a pull request, or when a merge stops, call \`read_playbook\` with \`deliver-a-pull-request\` (it covers waits, dependencies and conflicts); \`coordinate-workers-and-wakes\` covers wakes and hand-off.
 - Open each pull request's description with its **Intent** (the brief's goal, in the brief's words), what it **Keeps** (the invariants it must not break), what it **Leaves out**, and what risky areas it **Touches** (migrations, auth, credentials, network, CI, releases, what the user sees), so a reviewer checks the diff against them. A PR that conflicts with its base: see the playbook.
 - ${input.mergeUnavailable === true ? `${NO_MERGE_HERE} ${WORKER_PUSH[input.autonomy]}` : WORKER_OUTWARD[input.autonomy]}
-- For specific coordination or clarification with your parent, use \`message_orchestrator\`. For a sibling, use \`send_message\` with the exact full \`threadId\` from \`list_threads\`; shortened IDs are refused.
+${input.mergesWhenReady === true && input.mergeUnavailable !== true && input.autonomy === "full" ? MERGES_WHEN_READY_LINE : ""}- For specific coordination or clarification with your parent, use \`message_orchestrator\`. For a sibling, use \`send_message\` with the exact full \`threadId\` from \`list_threads\`; shortened IDs are refused.
 - For a council (independent reviews on other models), commit your work and ask your orchestrator with \`message_orchestrator\`, saying what to judge. Each reviewer sends you its findings: fix what you agree with, then commit and ask again for a new round.
 - The user may message you directly. Their word outranks the brief.
 - A brief or message from your orchestrator may end with the user's own words, which Gram copied under a line saying so. Take them as written; the orchestrator's part says what to do with them.${(input.agent ?? "claude") === "claude" ? `${CLAUDE_WORKER_SHELL}\n${CLAUDE_DEFERRED_TOOLS.trimEnd()}` : ""}${harnessLines({ agent: input.agent, gated: input.gated, tools: WORKER_TOOLS })}`;

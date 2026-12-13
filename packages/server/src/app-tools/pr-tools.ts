@@ -40,6 +40,7 @@ import {
   armedElsewhereRefusal,
   armingSite,
   heldAtOf,
+  heldAtSpawn,
   bindingOf,
   bindMainPr,
   editBinding,
@@ -70,7 +71,9 @@ import {
   approvalScopeText,
   heldMessage,
   refuseInBabysit,
+  mergingAvailability,
   refuseOverHold,
+  refuseOverSpawnHold,
   reservedRefusal,
   watchingMergeRefusal,
 } from "./pr-tool-texts.ts";
@@ -139,15 +142,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
     const mergeUnavailable = Option.getOrUndefined(
       yield* Effect.serviceOption(ServerConfig),
     )?.mergeUnavailable;
-    const refuseWhereMergingIsOff = (tool: string, enabled: boolean) =>
-      mergeUnavailable === undefined || !enabled
-        ? Effect.void
-        : Effect.fail(
-            new AppToolError({
-              tool,
-              message: `Merging isn't available here (${mergeUnavailable}). Leave the pull request open and say it is ready: a person merges it.`,
-            }),
-          );
+    const refuseWhereMergingIsOff = mergingAvailability(mergeUnavailable);
     const refuseWhileFrozen = (
       tool: string,
       thread: Thread,
@@ -531,6 +526,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
           yield* refuseOrchestratorPr(tool, thread);
           yield* refuseInBabysit(thread);
           yield* refuseOverHold(tool, caller, thread);
+          if (enabled) yield* refuseOverSpawnHold(tool, thread);
           const bound = thread.boundPr;
           const branch =
             number === undefined && bound === undefined ? yield* currentPr(thread) : undefined;
@@ -620,6 +616,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
             yield* refuseInBabysit(latest);
             if (enabled) {
               yield* refuseOverHold(tool, caller, latest);
+              yield* refuseOverSpawnHold(tool, latest);
               yield* requireGitHubAutoPolicy(latest, repo);
               yield* refusePastMergeGates(tool, latest, { repo, number });
               if ((yield* freezes.active(repo, undefined)) !== undefined) {
@@ -1193,12 +1190,13 @@ export const PrAppToolsLive = Layer.effectDiscard(
               return t;
             }
             if (!enabled) return current === undefined ? t : bindAs(rest);
-            const locked = !byOrchestrator && current?.heldBy === "orchestrator";
+            const prior = current ?? heldAtSpawn(t, now);
+            const locked = !byOrchestrator && prior?.heldBy === "orchestrator";
             if (locked && (release === true || clearHold)) {
               refused = "Your orchestrator holds this merge; only it can lift the hold.";
               return t;
             }
-            const keptAfter = locked || release !== true ? (current?.after ?? []) : [];
+            const keptAfter = locked || release !== true ? (prior?.after ?? []) : [];
             const mergedAfter = [
               ...keptAfter,
               ...afterRefs.filter(
@@ -1212,18 +1210,18 @@ export const PrAppToolsLive = Layer.effectDiscard(
               return t;
             }
             const nextHold = locked
-              ? (current?.hold ?? hold)
-              : (hold ?? (release === true || clearHold ? undefined : current?.hold));
+              ? (prior?.hold ?? hold)
+              : (hold ?? (release === true || clearHold ? undefined : prior?.hold));
             const nextHoldOn =
               nextHold === undefined
                 ? undefined
                 : locked
-                  ? current?.holdWaitsOn
+                  ? prior?.holdWaitsOn
                   : hold === undefined
-                    ? (holdWaitsOn ?? current?.holdWaitsOn)
+                    ? (holdWaitsOn ?? prior?.holdWaitsOn)
                     : holdWaitsOn;
             const holding = mergedAfter.length > 0 || nextHold !== undefined;
-            const heldAt = heldAtOf(nextHold, current, now);
+            const heldAt = heldAtOf(nextHold, prior, now);
             const intent: MergeIntent = {
               method: method ?? current?.method ?? "squash",
               ...(mergedAfter.length === 0 ? {} : { after: mergedAfter }),

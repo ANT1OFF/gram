@@ -1,4 +1,4 @@
-import type { PrCreationStore } from "./pr-creations.ts";
+import type { PrCreationStore, DefaultAttempt } from "./pr-creations.ts";
 import { mergeHolder } from "./merge-holder.ts";
 import type { StoredActor } from "../host/ownership.ts";
 import {
@@ -505,7 +505,7 @@ export interface ThreadStoreShape extends PrCreationStore {
   armDefault(
     id: ThreadId,
     pr: PendingMerge["pr"],
-    eligible: (owner: Thread, context: ThreadUpdateContext) => boolean,
+    eligible: DefaultAttempt | ((owner: Thread, context: ThreadUpdateContext) => boolean),
   ): Effect.Effect<Thread | undefined, MergeDecisionUnrecorded>;
   listMergeFences: Effect.Effect<ReadonlyArray<MergeFence>>;
   putMergeFence(fence: MergeFence, landed?: PendingMerge["pr"]): Effect.Effect<void>;

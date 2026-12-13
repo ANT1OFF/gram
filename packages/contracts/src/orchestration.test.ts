@@ -187,6 +187,7 @@ describe("orchestration schemas", () => {
       memoryUpdateEveryHours: DEFAULT_MEMORY_UPDATE_EVERY_HOURS,
       automaticDreamThreshold: DEFAULT_MEMORY_UPDATE_MIN_ITEMS,
     });
+    expect(fresh).not.toHaveProperty("mergeDefault");
     expect(memoryUpdateModeOf(fresh)).toBe("review");
     expect(fresh).not.toHaveProperty("workerModels");
     expect(newWorkspaceCharter({ recommended: true }).otherWorkerModels).toBe(true);
@@ -212,6 +213,8 @@ describe("orchestration schemas", () => {
     expect(newWorkspaceCharter({})).not.toHaveProperty("workerBriefFooter");
     // One made before they existed keeps the workspace features off.
     expect(stored).not.toHaveProperty("watchDefaultBranch");
+    expect(stored).not.toHaveProperty("mergeDefault");
+    expect(DEFAULT_CHARTER).not.toHaveProperty("mergeDefault");
     expect(memoryUpdateRuleOf(stored)).toBeUndefined();
     // A blank footer appends nothing; one is kept trimmed, and a footer too long is refused.
     expect(briefFooterOf({ workerBriefFooter: "  \n " })).toBeUndefined();

@@ -31,6 +31,15 @@ export const fakeGh = (world: World) => {
     world.ghCalls.push([bin, ...args]);
     world.ghDirs.push(cwd);
     world.ghTokens.push(token);
+    if (args[0] === "pr" && args[1] === "create" && world.prHeads.has(12)) {
+      world.createdPrAt = new Date().toISOString().slice(0, 19) + "Z";
+      return {
+        status: 0,
+        stdout: "https://github.com/acme/app/pull/12",
+        stderr: "",
+        truncated: false,
+      };
+    }
     if (args[0] === "pr" && args[1] === "list") {
       const branch = args.find((arg) => arg.startsWith("--head="))?.slice("--head=".length);
       const number = branch === undefined ? undefined : world.openPrs.get(branch);
@@ -129,7 +138,17 @@ export const fakeGh = (world: World) => {
       if (head === undefined) {
         return { status: 1, stdout: "", stderr: "no pull requests found", truncated: false };
       }
+      const now = world.createdPrAt;
       const view = {
+        ...(args.some((a) => a.includes("createdAt"))
+          ? {
+              createdAt: now,
+              updatedAt: now,
+              isDraft: false,
+              headRepository: { name: repo?.split("/")[1] },
+              headRepositoryOwner: { login: repo?.split("/")[0] },
+            }
+          : {}),
         number: Number(args[2]),
         url: `https://${world.prHost ?? "github.com"}/${repo}/pull/${args[2]}`,
         title: "t",

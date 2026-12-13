@@ -1,4 +1,9 @@
-import { InvalidState, ORCHESTRATOR_HAS_NO_PR, type BoundPr } from "@gram/contracts";
+import {
+  mergesWhenReadyByDefault,
+  InvalidState,
+  ORCHESTRATOR_HAS_NO_PR,
+  type BoundPr,
+} from "@gram/contracts";
 import { createPrWithReceipt, git, Proc, prDraftFromCommits } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { actionGuard } from "../../embedding/guard.ts";
@@ -72,6 +77,13 @@ export const prCreateHandlers = Effect.gen(function* () {
           scope === undefined
             ? undefined
             : yield* workerRepo(scope).pipe(Effect.provideService(Proc, proc));
+        const optedIn =
+          scope !== undefined &&
+          before !== undefined &&
+          (yield* store.getWorkspace(scope.workspace).pipe(
+            Effect.map((w) => mergesWhenReadyByDefault(w.charter)),
+            Effect.orElseSucceed(() => false),
+          ));
         const startedAt = Date.now();
         const { created, unambiguous } = yield* createPrWithReceipt(cwd, {
           title,
@@ -89,7 +101,7 @@ export const prCreateHandlers = Effect.gen(function* () {
           before === (yield* workerRepo(scope).pipe(Effect.provideService(Proc, proc)))
         )
           yield* store
-            .recordPrCreation(scope, created, startedAt)
+            .recordPrCreation(scope, created, startedAt, optedIn)
             .pipe(
               Effect.catch(() =>
                 Effect.logWarning(

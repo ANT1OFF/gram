@@ -24,6 +24,8 @@ import { join } from "node:path";
 import type { HostCheckRequest } from "../host/checks.ts";
 import type { HostConnection } from "../host/protocol.ts";
 import { RemoteHosts, type RemoteHostsShape } from "../host/remote-hosts.ts";
+import { SqlClient } from "../platform/unstable.ts";
+import { configured } from "./local-checks-fixture.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ServerConfig } from "../config.ts";
 import { RuntimeTestLayer, TEST_CONFIG } from "../runtime/test-harness.ts";
@@ -108,6 +110,7 @@ const machine = (
 ) => {
   const asked: Array<HostCheckRequest> = [];
   const connection = {
+    hello: { capabilities: [], features: ["repository-check-setup"] },
     ...(options.checks === false
       ? {}
       : {
@@ -316,6 +319,38 @@ const MERGE_ARGS = [
 ];
 
 describe("Gram's own check of a thread on a joined machine", () => {
+  it.live("a default waits before scheduling a joined machine repository setup", () =>
+    Effect.gen(function* () {
+      const host = machine((request) => Effect.succeed(passed(request)));
+      const { dir, merged, layer } = yield* armed(host.layer);
+      yield* Effect.gen(function* () {
+        const { thread, site } = yield* placed(dir);
+        const store = yield* ThreadStore;
+        const sql = yield* SqlClient.SqlClient;
+        const checks = yield* LocalChecks;
+        yield* configured(dir, { command: "invented-check", setup: { source: "repository" } });
+        expect((yield* checks.configuration(site, thread.projectId)).config?.repositorySetup).toBe(
+          true,
+        );
+        const ref = { repo: "example/project", number: 7 };
+        yield* store.updateThread(thread.id, (t) => ({ ...t, boundPr: { ...ref, monitor: true } }));
+        yield* sql`DELETE FROM pr_merge_decisions`;
+        expect(
+          (yield* store.armDefault(thread.id, ref, () => true))?.boundPr?.mergeWhenReady
+            ?.defaultAuthorization,
+        ).toBeDefined();
+        yield* (yield* MergeWhenReady).check(thread.id);
+        expect((yield* store.getThread(thread.id)).boundPr?.mergeWaiting?.why).toBe(
+          "Re-arm manually to request setup approval.",
+        );
+        expect(yield* store.listRequests(thread.id)).toEqual([]);
+        expect(yield* sql`SELECT key FROM local_checks`).toEqual([]);
+        expect(host.asked).toEqual([]);
+        expect(merged).toEqual([]);
+      }).pipe(Effect.scoped, Effect.provide(layer));
+    }).pipe(Effect.scoped),
+  );
+
   it.live("runs on its host, and its pass lets the merge through as a local one does", () =>
     Effect.gen(function* () {
       const host = machine((request) => Effect.succeed(passed(request)));

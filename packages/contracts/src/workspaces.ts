@@ -503,6 +503,8 @@ export const OrchestratorCharter = Schema.Struct({
   browserApps: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Absent in migrated workspaces keeps the bot approval gate. */
   mergeReviewPolicy: Schema.optionalKey(MergeReviewPolicy),
+  /** Only an explicit choice can opt new worker pull requests into default arming. */
+  mergeDefault: Schema.optionalKey(Schema.Literals(["whenReady", "orchestrator"])),
   /** Advisory overlap exclusions: exact repo-relative paths, or basenames at any depth.
    * Absent uses lockfiles only; an empty array disables exclusions. */
   overlapIgnorePaths: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
@@ -727,6 +729,9 @@ export const newWorkspaceCharter = (saved: NewWorkspaceModels): OrchestratorChar
 /** The autonomy a charter grants, with the default for one that doesn't say. */
 export const autonomyOf = (charter: Pick<OrchestratorCharter, "autonomy">): Autonomy =>
   charter.autonomy ?? DEFAULT_AUTONOMY;
+
+export const mergesWhenReadyByDefault = (charter: OrchestratorCharter): boolean =>
+  charter.mergeDefault === "whenReady" && autonomyOf(charter) === "full";
 
 /** A group of features as it is stored: its members, and the stage somebody set for the whole. */
 export const FeatureGroup = Schema.Struct({

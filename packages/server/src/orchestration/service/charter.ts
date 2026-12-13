@@ -118,6 +118,7 @@ const charterChangeNotes = (
     | "routeAtLimit"
     | "otherWorkerModels"
     | "watchDefaultBranch"
+    | "mergeDefault"
     | "routines"
     | "workerPacking"
     | "workersPerMachine"
@@ -161,6 +162,12 @@ const charterChangeNotes = (
         : "The user turned off other worker models: spawn workers only on the charter's worker models now.",
     );
   }
+  if ((before.mergeDefault === "whenReady") !== (after.mergeDefault === "whenReady"))
+    notes.push(
+      after.mergeDefault === "whenReady"
+        ? "At full autonomy, Gram can now queue new main pull requests opened in the Create PR dialog for workers. Use spawn_worker holdMerge for work that must wait for your release."
+        : "The user turned off automatic merging for worker pull requests. Manual merge intents stay in place.",
+    );
   if ((before.watchDefaultBranch === true) !== (after.watchDefaultBranch === true)) {
     notes.push(
       after.watchDefaultBranch === true

@@ -91,6 +91,7 @@ describe("migration ordering gate", () => {
         [26, "pr_merge_requests"],
         [27, "merge_writer_cutover"],
         [28, "pr_creations"],
+        [29, "default_attempts"],
       ]);
     }).pipe(
       Effect.provide(SqliteMigrator.layer(migratorOptions({})).pipe(Layer.provideMerge(memory))),
