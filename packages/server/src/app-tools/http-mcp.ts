@@ -1,5 +1,5 @@
 import { spawnDescription } from "../orchestration/spawn-description.ts";
-import { mergesWhenReadyByDefault } from "@gram/contracts";
+import { effectiveCheckout, isLocalHost, mergesWhenReadyByDefault } from "@gram/contracts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import * as Option from "effect/Option";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
@@ -169,6 +169,15 @@ export const McpRoute = Layer.unwrap(
         }
         const { threadId, signal: authorization } = identity;
         const audience = yield* registry.audienceOf(threadId);
+        const localAntigravity =
+          store !== undefined &&
+          (yield* store.getThread(threadId).pipe(
+            Effect.map(
+              (thread) =>
+                thread.model.agent === "antigravity" && isLocalHost(effectiveCheckout(thread)),
+            ),
+            Effect.orElseSucceed(() => false),
+          ));
         const disconnected = new AbortController();
         const incoming = NodeHttpServerRequest.toIncomingMessage(request);
         const response = NodeHttpServerRequest.toServerResponse(request);
@@ -179,7 +188,8 @@ export const McpRoute = Layer.unwrap(
           if (!response.writableEnded) disconnected.abort();
         };
         response.once("close", onClose);
-        const server = makeMcpServer(() => registry.forTransport(threadId, audience), {
+        const tools = () => registry.forTransport(threadId, audience, localAntigravity);
+        const server = makeMcpServer(tools, {
           offerHold:
             audience !== "orchestrator" || !store
               ? Effect.succeed(false)

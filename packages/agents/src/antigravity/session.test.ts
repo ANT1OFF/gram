@@ -510,6 +510,24 @@ describe("Antigravity host", () => {
     });
   });
 
+  it("binds saved output to the opened or resumed ACP conversation", async () => {
+    for (const resumeId of [undefined, "old-session"]) {
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const host = yield* hostWith(fakeAgent());
+            const session = yield* host.open({
+              threadId: ThreadId.make("t"),
+              cwd: "/work",
+              ...(resumeId === undefined ? {} : { resumeId }),
+            });
+            expect(session.antigravityConversationId).toBe(resumeId ?? "new-session");
+          }),
+        ),
+      );
+    }
+  });
+
   it("resumes the thread's own session rather than starting another", async () => {
     const agent = fakeAgent();
     await turn(agent, { resumeId: "old-session" });

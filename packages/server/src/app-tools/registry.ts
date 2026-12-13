@@ -51,6 +51,7 @@ import {
 } from "../embedding/readable-by.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
 import { makeActionGuard, type ActionGuard } from "../embedding/guard.ts";
+import { savedOutputTool } from "./saved-output.ts";
 import { dreamFileTools } from "./dream-tools.ts";
 import { SharedFolders } from "../shared/shared-folders.ts";
 import { sendFileTool, sharedFolderTools, sharedManageTools } from "./file-tools.ts";
@@ -533,7 +534,11 @@ export interface AppToolRegistryShape extends AppToolRegistryPort {
   /** Adds another subsystem's tools (git, review bots). A duplicate name is a defect. */
   register(definitions: ReadonlyArray<AppToolDefinition>): Effect.Effect<void>;
   /** The tools for the HTTP MCP server (Codex), with the registry's gate in `run`. */
-  forTransport(threadId: ThreadId, audience?: ToolAudience): ReadonlyArray<AppTool>;
+  forTransport(
+    threadId: ThreadId,
+    audience?: ToolAudience,
+    localAntigravity?: boolean,
+  ): ReadonlyArray<AppTool>;
   /** Who `threadId` is to the tools, for a transport that has only the thread id to go on. */
   audienceOf(threadId: ThreadId): Effect.Effect<ToolAudience>;
 }
@@ -792,6 +797,10 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
         showWidgetTool(runtimes),
         ...waitAppTools(waits, runtimes, store),
       ];
+      const savedOutput =
+        config && (process.platform === "darwin" || process.platform === "linux")
+          ? savedOutputTool(config.dataDir, runtimes.session)
+          : undefined;
       const gate = makeApprovalGate(runtimes, store);
       const guard = makeActionGuard({
         hook: Option.getOrUndefined(yield* Effect.serviceOption(DecisionHook)),
@@ -822,9 +831,11 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
             lineage,
             foldersOf,
           ),
-        forTransport: (threadId, audience = "plain") =>
+        forTransport: (threadId, audience = "plain", localAntigravity = false) =>
           bindAppTools(
-            definitions.filter((d) => boundFor(d, audience)),
+            (localAntigravity && savedOutput ? [...definitions, savedOutput] : definitions).filter(
+              (d) => boundFor(d, audience),
+            ),
             threadId,
             gate,
             guard,

@@ -589,6 +589,7 @@ export const openAcpSession = (
 
     const interject = controls.interject;
     const agentSession: AgentSession = {
+      ...(spec.kind === "antigravity" ? { antigravityConversationId: id } : {}),
       events: Stream.fromQueue(events),
       send: (input) =>
         Effect.sync(() => {

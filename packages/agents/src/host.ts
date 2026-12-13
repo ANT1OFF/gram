@@ -438,6 +438,8 @@ export type LateSessionReconnect = Effect.Effect<
 >;
 
 export interface AgentSession {
+  /** Only a local Antigravity session exposes its live ACP id for saved output reads. */
+  readonly antigravityConversationId?: string;
   /**
    * Workspace-switch only. Requests graceful relinquishment and succeeds only after the actual
    * owning child exits. Must refuse held siblings and must never escalate on timeout/cancel.
