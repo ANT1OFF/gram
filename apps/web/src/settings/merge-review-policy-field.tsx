@@ -74,13 +74,13 @@ export function MergeReviewPolicyField({
     <div className="flex flex-col gap-4" data-testid="merge-review-policy">
       <Toggle
         label="Merge worker pull requests"
-        description="At full autonomy, Gram merges new main pull requests it opens for workers when ready."
+        description="At full autonomy, Gram queues new pull requests. Turning this off clears the automatic queue."
         learnMore={
           <p>
-            Use the Create PR dialog on a worker’s own local branch. Reviews, checks, holds and
-            dependencies still apply. Drafts wait until ready for review. Pull requests opened from
-            the shell still need someone to queue them. Turning this off leaves manual merges in
-            place.
+            Only main pull requests opened with Create PR on a worker’s own local branch qualify.
+            Reviews, checks, holds and dependencies still apply. Drafts wait until ready for review.
+            Pull requests opened from the shell still need someone to queue them. Manual merges stay
+            queued. Turning this back on only applies to new pull requests.
           </p>
         }
         checked={charter.mergeDefault === "whenReady"}

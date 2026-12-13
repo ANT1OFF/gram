@@ -1,3 +1,4 @@
+import { activePeriod } from "./default-period.ts";
 import { collision, receiptFor, reserveDefaultExchange } from "./default-attempt.ts";
 
 import type { CreatedPr } from "@gram/git";
@@ -67,7 +68,9 @@ export const mergeRecordWrites = (
   const deciding = (decision: PrMergeDecision) =>
     decideRevoking(sql, decision, Date.now(), threads);
   return {
-    recordPrCreation: (scope: CreationScope, pr: CreatedPr, startedAt: number, optedIn = false) =>
+    defaultPeriod: (id: CreationScope["workspace"]) =>
+      activePeriod(sql, id).pipe(Effect.mapError(unrecordedFrom)),
+    recordPrCreation: (scope: CreationScope, pr: CreatedPr, startedAt: number, period?: string) =>
       durably(
         Effect.gen(function* () {
           const thread = yield* threads.read(scope.worker);
@@ -101,7 +104,10 @@ export const mergeRecordWrites = (
             scope,
             pr,
             startedAt,
-            optedIn && mergesWhenReadyByDefault(workspace.charter) && !thread.spawnedBy?.mergeHold,
+            period !== undefined &&
+              mergesWhenReadyByDefault(workspace.charter) &&
+              !thread.spawnedBy?.mergeHold &&
+              period === (yield* activePeriod(sql, scope.workspace)),
           );
         }),
       ),
@@ -297,6 +303,7 @@ export const mergeRecordWrites = (
   } satisfies Pick<
     ThreadStoreShape,
     | "takeDefaultAttempt"
+    | "defaultPeriod"
     | "recordPrCreation"
     | "clearRequests"
     | "putMergeFence"

@@ -1,3 +1,6 @@
+import { join } from "node:path";
+import { EventHub } from "../events/event-hub.ts";
+import { Orchestration } from "../orchestration/service.ts";
 import * as Fiber from "effect/Fiber";
 import { prCreateHandlers } from "../rpc/handlers/pr-create.ts";
 import { GitRefresh } from "./platform.ts";
@@ -79,7 +82,12 @@ it.effect.skipIf(!hasGit)(
           }>`SELECT started_at AS started FROM pr_creations WHERE number=12 AND default_attempt='pending'`;
           expect(proof).toBeDefined();
           yield* sql`UPDATE pr_creations SET default_attempt=NULL WHERE number=12`;
-          yield* store.recordPrCreation(scope, { ...pr, url }, proof!.started, true);
+          yield* store.recordPrCreation(
+            scope,
+            { ...pr, url },
+            proof!.started,
+            yield* store.defaultPeriod(scope.workspace),
+          );
           const calls = world.ghCalls.length;
           yield* observe();
           expect(world.ghCalls).toHaveLength(calls);
@@ -209,6 +217,7 @@ for (const change of [
   "reader",
   "park",
   "setting",
+  "cycle",
   "remove",
   "replace",
   "extra",
@@ -242,11 +251,13 @@ for (const change of [
               case "park":
                 yield* store.updateThread(id, (t) => ({ ...t, parked: true }));
                 break;
+              case "cycle":
               case "setting":
                 yield* store.putWorkspace({
                   ...ws,
                   charter: { ...ws.charter, mergeDefault: "orchestrator" },
                 });
+                if (change === "cycle") yield* store.putWorkspace(ws);
                 break;
               case "pause":
                 yield* store.putWorkspace({ ...ws, pausedFeatures: ["example"] });
@@ -472,24 +483,31 @@ it.effect.skipIf(!hasGit)(
           expect((yield* get()).boundPr?.mergeWhenReady?.defaultAuthorization).toBeDefined();
           const original = store.reserveMergeFence;
           const results: Array<unknown> = [];
+          const reservations: Array<unknown> = [];
           store.reserveMergeFence = (...args) =>
             Effect.gen(function* () {
+              const authority = store.getThreadWithAuthority(id, args[4] ?? id).pipe(Effect.orDie);
+              const before = yield* authority;
+              expect(args[3]?.(before.thread, before.context)).toBe(true);
               yield* store
                 .updateWorkspace(root.workspaceId, (w) => ({
                   ...w,
                   charter: { ...w.charter, mergeDefault: "orchestrator" },
                 }))
                 .pipe(Effect.orDie);
+              const after = yield* authority;
+              results.push(args[3]?.(before.thread, after.context));
               const result = yield* original(...args);
-              results.push(result);
+              reservations.push(result);
               return result;
             });
           yield* publishGit(world, yield* store.getThread(id), { pr: armedWorkerBadge(true) });
           yield* waitReal(
             "fence decision",
-            Effect.sync(() => results.length > 0),
+            Effect.sync(() => reservations.length > 0),
           );
           expect(results).toEqual([false]);
+          expect(reservations).toEqual(["stale"]);
           expect(world.ghCalls.filter((c) => c[2] === "merge")).toEqual([]);
         }),
       );
@@ -533,3 +551,177 @@ for (const allow of [true, false])
         );
       }).pipe(Effect.scoped),
   );
+
+for (const reason of ["draft", "autonomy"] as const)
+  it.effect.skipIf(!hasGit)(
+    `a temporary ${reason} pause preserves a pending receipt until ready`,
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const { thread, root, sql, observe, get } = yield* fixture(world, true);
+            const calls = world.ghCalls.length;
+            if (reason === "draft")
+              yield* observeDefault(thread, { ...badge, isDraft: true }).pipe(
+                Effect.provide(fakeGh(world)),
+              );
+            else {
+              yield* atAutonomy(root.thread, "publish", { mergeDefault: "whenReady" });
+              yield* observe();
+              yield* atAutonomy(root.thread, "full", { mergeDefault: "whenReady" });
+            }
+            expect(world.ghCalls).toHaveLength(calls);
+            expect(yield* sql`SELECT default_attempt FROM pr_creations`).toEqual([
+              { default_attempt: "pending" },
+            ]);
+            yield* observe();
+            expect((yield* get()).boundPr?.mergeWhenReady?.defaultAuthorization).toBeDefined();
+          }),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+it.effect.skipIf(!hasGit)(
+  "off in another store withdraws drafts and in-flight creations across restart",
+  () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const owner = yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const { thread, scope, root, store, sql } = yield* fixture(world, true);
+          yield* observeDefault(thread, { ...badge, isDraft: true }).pipe(
+            Effect.provide(fakeGh(world)),
+          );
+          const period = yield* store.defaultPeriod(root.workspaceId);
+          expect(period).toBeDefined();
+          const ws = yield* store.getWorkspace(root.workspaceId);
+          yield* Effect.gen(function* () {
+            const other = yield* ThreadStore;
+            yield* other.putWorkspace({
+              ...ws,
+              charter: { ...ws.charter, mergeDefault: "orchestrator" },
+            });
+            expect(yield* other.defaultPeriod(root.workspaceId)).toBeUndefined();
+            yield* other.putWorkspace(ws);
+          }).pipe(Effect.provide(ThreadStore.layerSqlite(join(world.dir, "gram.db"))));
+          expect(yield* store.defaultPeriod(root.workspaceId)).not.toBe(period);
+          yield* store.recordPrCreation(
+            scope,
+            { ...pr, number: 13, url: url.replace("12", "13") },
+            Date.now(),
+            period,
+          );
+          expect(yield* sql`SELECT default_attempt FROM pr_creations`).toEqual([
+            { default_attempt: null },
+            { default_attempt: null },
+          ]);
+          return thread;
+        }),
+      );
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const calls = world.ghCalls.length;
+          yield* observeDefault(owner, badge).pipe(Effect.provide(fakeGh(world)));
+          expect(world.ghCalls).toHaveLength(calls);
+          expect((yield* store.getThread(owner.id)).boundPr?.mergeWhenReady).toBeUndefined();
+        }),
+      );
+    }).pipe(Effect.scoped),
+);
+
+it.effect.skipIf(!hasGit)(
+  "off drops an automatic queue entry immediately, publishes it and tells the worker",
+  () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const { root, id, store, observe, get } = yield* fixture(world, true);
+          yield* observe();
+          const armed = yield* get();
+          expect(armed.boundPr?.mergeWhenReady?.defaultAuthorization).toBeDefined();
+          const charter = (yield* store.getWorkspace(root.workspaceId)).charter;
+          const orchestration = yield* Orchestration;
+          const hub = yield* EventHub;
+          const published: number[] = [];
+          const publish = hub.publish;
+          hub.publish = (event) => {
+            if (
+              event.type === "thread.upsert" &&
+              event.thread.id === id &&
+              !event.thread.boundPr?.mergeWhenReady
+            )
+              published.push(event.thread.revision ?? 0);
+            return publish(event);
+          };
+          yield* orchestration.setCharter(root.workspaceId, {
+            ...charter,
+            mergeDefault: "orchestrator",
+          });
+          const dropped = yield* get();
+          expect(dropped.boundPr?.mergeWhenReady).toBeUndefined();
+          expect(dropped.boundPr?.mergeWaiting).toBeUndefined();
+          expect(dropped.revision).toBeGreaterThan(armed.revision!);
+          expect(published.some((r) => r > armed.revision!)).toBe(true);
+          const invalidated = yield* store.prMergeDecision(pr);
+          expect(invalidated).toMatchObject({ kind: "uncertain", actor: "settingOff" });
+          expect(invalidated?.authorization).toBeUndefined();
+          expect(JSON.stringify(yield* store.listMessages(id))).toContain(
+            "removed acme/app#12 from the automatic queue",
+          );
+          yield* orchestration.setCharter(root.workspaceId, charter);
+          yield* observe();
+          expect((yield* get()).boundPr?.mergeWhenReady).toBeUndefined();
+          const tool = (yield* AppToolRegistry)
+            .forTransport(id, "worker")
+            .find((t) => t.descriptor.name === "merge_when_ready")!;
+          yield* tool.run({ hold: "manual" });
+          const manual = (yield* get()).boundPr?.mergeWhenReady;
+          expect(manual?.hold).toBe("manual");
+          yield* orchestration.setCharter(root.workspaceId, {
+            ...charter,
+            mergeDefault: "orchestrator",
+          });
+          expect((yield* get()).boundPr?.mergeWhenReady).toEqual(manual);
+          expect((yield* store.prMergeDecision(pr))?.kind).toBe("held");
+        }),
+      );
+    }).pipe(Effect.scoped),
+);
+
+it.effect.skipIf(!hasGit)(
+  "launch fallback drops and tells when automatic merging is off below full autonomy",
+  () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const { root, id, store, observe, get } = yield* fixture(world, true);
+          yield* observe();
+          expect((yield* get()).boundPr?.mergeWhenReady?.defaultAuthorization).toBeDefined();
+          yield* store.updateWorkspace(root.workspaceId, (w) => ({
+            ...w,
+            charter: { ...w.charter, autonomy: "publish" },
+          }));
+          yield* publishGit(world, yield* get(), { pr: armedWorkerBadge(true) });
+          yield* waitReal(
+            "automatic drop notice",
+            store
+              .listMessages(id)
+              .pipe(Effect.map((messages) => JSON.stringify(messages).includes("was dropped"))),
+          );
+          expect(JSON.stringify(yield* store.listMessages(id))).toContain(
+            "automatic merging is off",
+          );
+          expect((yield* get()).boundPr?.mergeWhenReady).toBeUndefined();
+        }),
+      );
+    }).pipe(Effect.scoped),
+);

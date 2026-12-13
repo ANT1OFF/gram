@@ -1,3 +1,4 @@
+import { noteWithdrawals } from "./default-period.ts";
 import type { PrCreationStore, DefaultAttempt } from "./pr-creations.ts";
 import { mergeHolder } from "./merge-holder.ts";
 import type { StoredActor } from "../host/ownership.ts";
@@ -2131,6 +2132,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
       const writeWorkspace = (state: WorkspaceState) =>
         Effect.gen(function* () {
           const id = state.workspace.id;
+          yield* noteWithdrawals(sql, state);
           yield* sql`INSERT INTO workspaces (id, orchestrator_thread_id, created_at, data)
           VALUES (${id}, ${state.workspace.orchestratorThreadId ?? null},
             ${state.workspace.createdAt}, ${toJson(WorkspaceState, state)})

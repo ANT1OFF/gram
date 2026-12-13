@@ -1,3 +1,4 @@
+import { spawnDescription } from "../orchestration/spawn-description.ts";
 import { mergesWhenReadyByDefault } from "@gram/contracts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import * as Option from "effect/Option";
@@ -98,7 +99,10 @@ export const makeMcpServer = (tools: () => ReadonlyArray<AppTool>, calls?: McpCa
     return {
       tools: tools().map((tool) => ({
         name: tool.descriptor.name,
-        description: tool.descriptor.description,
+        description:
+          tool.descriptor.name === "spawn_worker"
+            ? spawnDescription(offerHold)
+            : tool.descriptor.description,
         inputSchema: listedToolInput(tool, offerHold),
         annotations: appToolAnnotations(tool.descriptor.class),
         ...(CORE_APP_TOOLS.has(tool.descriptor.name)

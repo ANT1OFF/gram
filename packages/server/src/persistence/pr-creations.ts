@@ -74,10 +74,13 @@ export const insertCreation = (
 
 export type { DefaultAttempt };
 export interface PrCreationStore extends AttemptStore {
+  defaultPeriod(
+    id: CreationScope["workspace"],
+  ): Effect.Effect<string | undefined, MergeDecisionUnrecorded>;
   recordPrCreation(
     scope: CreationScope,
     pr: CreatedPr,
     startedAt: number,
-    optedIn?: boolean,
+    period?: string | undefined,
   ): Effect.Effect<void, MergeDecisionUnrecorded>;
 }

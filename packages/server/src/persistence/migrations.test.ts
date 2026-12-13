@@ -92,6 +92,7 @@ describe("migration ordering gate", () => {
         [27, "merge_writer_cutover"],
         [28, "pr_creations"],
         [29, "default_attempts"],
+        [30, "default_periods"],
       ]);
     }).pipe(
       Effect.provide(SqliteMigrator.layer(migratorOptions({})).pipe(Layer.provideMerge(memory))),
@@ -269,6 +270,7 @@ describe("the baseline", () => {
         "trigger messages_search_update",
         "trigger messages_usage_insert",
         "trigger messages_usage_update",
+        "trigger pr_default_withdraw",
         "trigger pr_merge_requests_end",
         "trigger threads_search_delete",
         "trigger threads_search_insert",
@@ -276,6 +278,8 @@ describe("the baseline", () => {
         "trigger threads_version_delete",
         "trigger threads_version_insert",
         "trigger threads_version_update",
+        "trigger workspace_merge_off",
+        "trigger workspace_merge_period",
       ]);
       expect((yield* applied).map((row) => [row.migration_id, row.name])).toEqual(everyMigration);
       const sql = yield* SqlClient.SqlClient;

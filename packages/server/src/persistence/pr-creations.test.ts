@@ -1,5 +1,5 @@
 import { cloneIdentityOf } from "../host/repos.ts";
-import { Thread, ThreadId } from "@gram/contracts";
+import { HostId, Thread, ThreadId } from "@gram/contracts";
 import { SqliteMigrator } from "@effect/sql-sqlite-node";
 import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
 import { expect, it } from "@effect/vitest";
@@ -106,6 +106,16 @@ it("excludes standalone threads, main checkouts and checkout overrides", () => {
   ).toBeUndefined();
   expect(creationScope(standalone)).toBeUndefined();
   expect(
+    creationScope({ ...worker, checkout: { ...worker.checkout, kind: "main" } }),
+  ).toBeUndefined();
+  expect(
+    creationScope({ ...worker, checkout: { ...worker.checkout, hostId: HostId.make("remote") } }),
+  ).toBeUndefined();
+  expect(creationScope({ ...worker, role: "dream" })).toBeUndefined();
+  const { workspaceId, ...noWorkspace } = worker;
+  expect(workspaceId).toBeDefined();
+  expect(creationScope(noWorkspace)).toBeUndefined();
+  expect(
     creationScope({ ...worker, checkout: { kind: "main", path: "/invented" } }),
   ).toBeUndefined();
   expect(creationScope({ ...worker, currentCheckout: worker.checkout })).toBeUndefined();
@@ -126,6 +136,33 @@ it.effect("upgrading 0028 leaves even an exact prior creation ineligible", () =>
         migratorOptions(
           Object.fromEntries(
             Object.entries(migrations).filter(([key]) => Number(key.slice(0, 4)) <= 28),
+          ),
+        ),
+      ).pipe(Layer.provideMerge(SqliteClient.layer({ filename: ":memory:" }))),
+    ),
+  ),
+);
+
+it.effect("upgrading 0029 retires pending receipts with no continuous setting history", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const data = JSON.stringify({ charter: { mergeDefault: "whenReady", autonomy: "full" } });
+    yield* sql`INSERT INTO workspaces(id,created_at,data) VALUES('workspace',1,${data})`;
+    yield* sql`INSERT INTO pr_creations VALUES('acme/app',12,'worker',1,'workspace','boss','p','/invented/work','feat/work',2,3,'pending')`;
+    yield* Effect.gen(function* () {
+      expect(yield* sql`SELECT default_attempt FROM pr_creations`).toEqual([
+        { default_attempt: null },
+      ]);
+      expect(yield* sql`SELECT data,length(merge_period) AS size FROM workspaces`).toEqual([
+        { data, size: 32 },
+      ]);
+    }).pipe(Effect.provide(SqliteMigrator.layer(migratorOptions(migrations))));
+  }).pipe(
+    Effect.provide(
+      SqliteMigrator.layer(
+        migratorOptions(
+          Object.fromEntries(
+            Object.entries(migrations).filter(([key]) => Number(key.slice(0, 4)) <= 29),
           ),
         ),
       ).pipe(Layer.provideMerge(SqliteClient.layer({ filename: ":memory:" }))),

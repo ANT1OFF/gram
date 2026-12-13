@@ -1,3 +1,4 @@
+import { publishWithdrawals } from "./withdrawals.ts";
 import {
   admitThread,
   callerPerson,
@@ -401,6 +402,7 @@ export const makeWorkspaces = (kit: OrchestrationKit, deps: WorkspacesDeps) => {
               spawnLock.withLocks([id], registryLock.withPermits(1)(write)),
             )
         ).pipe(
+          publishWithdrawals(kit),
           Effect.tap((committed) => (committed === undefined ? Effect.void : follow(committed))),
         ),
       );

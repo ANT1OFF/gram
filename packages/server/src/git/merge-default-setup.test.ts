@@ -52,7 +52,7 @@ for (const next of ["CI", "manual"] as const)
               creationScope(worker)!,
               { ...ref, url: "https://github.com/acme/app/pull/12" },
               Date.now(),
-              true,
+              yield* store.defaultPeriod(pr.workspaceId),
             );
             const attempt = yield* store.takeDefaultAttempt(pr.threadId, ref);
             expect(attempt).toBeDefined();

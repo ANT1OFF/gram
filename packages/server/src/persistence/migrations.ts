@@ -1,3 +1,4 @@
+import { defaultPeriods } from "./default-period.ts";
 import { defaultAttempts } from "./default-attempt.ts";
 import { prCreations } from "./pr-creations.ts";
 import { mergeWriterCutover } from "./merge-cutover.ts";
@@ -594,6 +595,7 @@ export const migrations = {
   "0027_merge_writer_cutover": mergeWriterCutover,
   "0028_pr_creations": prCreations,
   "0029_default_attempts": defaultAttempts,
+  "0030_default_periods": defaultPeriods,
 };
 
 const MOVED: ReadonlyArray<{ readonly from: number; readonly name: string }> = [
