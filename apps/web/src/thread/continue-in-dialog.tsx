@@ -173,7 +173,13 @@ function ContinueInSheet({ threadId, model: picked, to: asked, onClose }: Contin
     : orchestrator && to === "antigravity"
       ? "Antigravity is unavailable. Check Full autonomy, host policy and sign-in."
       : undefined;
-  const fresh = offer.offered && !sent ? offer.fresh : undefined;
+  const fresh = sent
+    ? undefined
+    : offer.offered
+      ? offer.fresh
+      : orchestrator && to === "antigravity"
+        ? "Antigravity can't take over another agent's session."
+        : undefined;
   const title = fresh === undefined ? continueLabel(to) : freshLabel(to);
 
   const pickModel = (id: string) => setChoice(target(id) ?? choice);

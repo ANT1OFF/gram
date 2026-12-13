@@ -96,10 +96,6 @@ export function SwitchOrchestratorAction({
     offer.to === pending.agent &&
     pending.profileId === undefined &&
     current.model.profileId === undefined;
-  const open = () => {
-    if (offer.offered)
-      useThreadDialogs.getState().open({ kind: "continueIn", threadId: thread.id, to: offer.to });
-  };
   const savedAvailable =
     pending?.agent !== "antigravity" ||
     current.model.agent === "antigravity" ||
@@ -109,18 +105,32 @@ export function SwitchOrchestratorAction({
         candidate.refusal === undefined &&
         models?.some((model) => model.id === pending.model),
     );
-  const button = (refusal: string | undefined) => (
-    <Button
-      size="sm"
-      variant="outline"
-      disabled={disabled || refusal !== undefined}
-      aria-description={refusal}
-      onClick={open}
-      data-testid="switch-orchestrator-open"
-    >
-      {offer.offered ? `${offer.fresh ? freshLabel(offer.to) : continueLabel(offer.to)}…` : ""}
-    </Button>
-  );
+  const button = (target: (typeof targets)[number]["offer"], primary = false) => {
+    const action = (
+      <Button
+        key={target.to}
+        size="sm"
+        variant="outline"
+        disabled={disabled || target.refusal !== undefined}
+        aria-description={target.refusal}
+        onClick={() =>
+          useThreadDialogs
+            .getState()
+            .open({ kind: "continueIn", threadId: thread.id, to: target.to })
+        }
+        data-testid={primary ? "switch-orchestrator-open" : undefined}
+      >
+        {target.fresh ? freshLabel(target.to) : continueLabel(target.to)}…
+      </Button>
+    );
+    return target.refusal === undefined ? (
+      action
+    ) : (
+      <Hint key={target.to} label={target.refusal} side="bottom" render={<span tabIndex={0} />}>
+        {action}
+      </Hint>
+    );
+  };
   return (
     <div
       className="flex flex-wrap items-center justify-between gap-2"
@@ -139,25 +149,13 @@ export function SwitchOrchestratorAction({
         )}
       </div>
       {pending === undefined &&
-        targets.slice(1).map(
-          ({ offer: other }) =>
-            (other.to === "antigravity" || current.model.agent === "antigravity") && (
-              <Button
-                key={other.to}
-                size="sm"
-                variant="outline"
-                disabled={disabled || other.refusal !== undefined}
-                aria-description={other.refusal}
-                onClick={() =>
-                  useThreadDialogs
-                    .getState()
-                    .open({ kind: "continueIn", threadId: thread.id, to: other.to })
-                }
-              >
-                {freshLabel(other.to)}…
-              </Button>
-            ),
-        )}
+        targets
+          .slice(1)
+          .map(
+            ({ offer: other }) =>
+              (other.to === "antigravity" || current.model.agent === "antigravity") &&
+              button(other),
+          )}
       {pending !== undefined && savedAvailable && !carries && state !== undefined ? (
         <StartFreshOn
           state={state}
@@ -167,14 +165,7 @@ export function SwitchOrchestratorAction({
           disabled={disabled}
         />
       ) : (
-        offer.offered &&
-        (offer.refusal === undefined ? (
-          button(undefined)
-        ) : (
-          <Hint label={offer.refusal} side="bottom" render={<span tabIndex={0} />}>
-            {button(offer.refusal)}
-          </Hint>
-        ))
+        offer.offered && button(offer, true)
       )}
     </div>
   );

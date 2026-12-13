@@ -1,5 +1,4 @@
 import {
-  autonomyOf,
   InvalidState,
   serializeDigest,
   type Handoff,
@@ -11,7 +10,6 @@ import {
   type ThreadId,
   type TurnId,
   type UserInput,
-  type WorkspaceState,
   type WorkspaceId,
 } from "@gram/contracts";
 import * as Cause from "effect/Cause";
@@ -21,8 +19,9 @@ import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Option from "effect/Option";
 import { randomUUID } from "node:crypto";
-import { antigravityOrchestratorRefusal } from "../gate-needs.ts";
-import { checkFreshTarget, checkSwitchTarget, turnNote } from "../../runtime/agent-switch.ts";
+import { makeHandoffAdmission } from "./handoff-admission.ts";
+import { holdsNoGate } from "../gate-needs.ts";
+import { turnNote } from "../../runtime/agent-switch.ts";
 import type {
   ObservedTurnEnd,
   SystemDelivery,
@@ -30,13 +29,7 @@ import type {
 } from "../../runtime/thread-runtimes.ts";
 import { visibleFeatures, type WorkerFacts } from "../ledger.ts";
 import { outboxAfterHandoff, type HandoffMarker, type SwitchBoot } from "../outbox.ts";
-import {
-  admittedForRole,
-  digestGroups,
-  gateNeedsReason,
-  gateOfAutonomy,
-  kindName,
-} from "../rules.ts";
+import { digestGroups } from "../rules.ts";
 import { OUTBOX_UNREADABLE_DETAIL, DIGEST_KEY, type OrchestrationKit, underKeysOf } from "./kit.ts";
 import {
   checkpointNote,
@@ -97,10 +90,10 @@ export const makeHandoff = (kit: OrchestrationKit, deps: HandoffDeps) => {
     workspaceStartupKeys,
     readOutbox,
     hosts,
-    needsUnderGate,
   } = kit;
   const { armWake, survey, endRecovery, armAlarms, deliveryFor, cancelDelivery } = deps;
 
+  const { validateSwitch, validateFreshOn, gateRefusal } = makeHandoffAdmission(kit);
   const clearHandoff = (workspaceId: WorkspaceId) =>
     Effect.gen(function* () {
       yield* FiberMap.remove(handoffTimers, workspaceId);
@@ -276,11 +269,16 @@ export const makeHandoff = (kit: OrchestrationKit, deps: HandoffDeps) => {
         yield* underKeysOf(
           taskStartupLock,
           workspaceStartupKeys(workspaceId),
-          store.updateWorkspace(workspaceId, (value) =>
-            value.workspace.orchestratorThreadId === threadId
-              ? { ...value, charter: { ...value.charter, orchestratorModel: freshOn } }
-              : value,
-          ),
+          Effect.gen(function* () {
+            const latest = yield* store.getWorkspace(workspaceId);
+            const why = yield* gateRefusal(latest, freshOn);
+            if (why !== undefined) return;
+            yield* store.updateWorkspace(workspaceId, (value) =>
+              value.workspace.orchestratorThreadId === threadId
+                ? { ...value, charter: { ...value.charter, orchestratorModel: freshOn } }
+                : value,
+            );
+          }),
         ).pipe(Effect.ignore);
       const agent = (yield* store.getThread(threadId).pipe(Effect.option)).pipe(
         Option.map((thread) => thread.model.agent),
@@ -493,6 +491,17 @@ export const makeHandoff = (kit: OrchestrationKit, deps: HandoffDeps) => {
           ).pipe(Effect.asVoid);
         }
         const freshOn = marker.freshOn;
+        if (freshOn !== undefined && holdsNoGate(freshOn.agent)) {
+          const latest = yield* findWorkspace(workspaceId);
+          if (latest?.workspace.orchestratorThreadId !== threadId)
+            return yield* abandonHandoff(
+              workspaceId,
+              threadId,
+              "The workspace changed orchestrators.",
+            );
+          const why = yield* gateRefusal(latest, freshOn);
+          if (why !== undefined) return yield* abandonHandoff(workspaceId, threadId, why);
+        }
         const replaced = yield* runtimes.freshSession(threadId, freshOn).pipe(
           Effect.map((previous) => ({ previous })),
           Effect.catchTag("InvalidState", (e) =>
@@ -612,62 +621,6 @@ export const makeHandoff = (kit: OrchestrationKit, deps: HandoffDeps) => {
       );
     });
 
-  const validateSwitch = (state: WorkspaceState, thread: Thread, target: ModelRef) =>
-    Effect.gen(function* () {
-      if (
-        thread.forkedFrom !== undefined ||
-        thread.role !== "orchestrator" ||
-        thread.workspaceId !== state.workspace.id ||
-        state.workspace.orchestratorThreadId !== thread.id
-      )
-        return yield* new InvalidState({
-          message:
-            "This thread cannot transfer the workspace's orchestrator session. Review the current holder; forked or detached threads cannot be switched here.",
-        });
-      if (!admittedForRole(target.agent, "orchestrator"))
-        return yield* new InvalidState({
-          message: "Choose Codex or Claude Code for the orchestrator.",
-        });
-      yield* checkSwitchTarget(store, hosts, thread, target);
-      const mode = thread.mode;
-      const needs = yield* needsUnderGate(target, gateOfAutonomy(autonomyOf(state.charter)), mode);
-      if (needs !== undefined)
-        return yield* new InvalidState({
-          message: `The selected ${kindName(target.agent)} session cannot preserve this workspace's approval policy in ${mode} mode. ${gateNeedsReason(needs, target.agent, mode)} No switch was started.`,
-        });
-      return mode;
-    });
-
-  const validateFreshOn = (state: WorkspaceState, thread: Thread, model: ModelRef) =>
-    Effect.gen(function* () {
-      if (
-        thread.forkedFrom !== undefined ||
-        thread.role !== "orchestrator" ||
-        state.workspace.orchestratorThreadId !== thread.id
-      )
-        return yield* new InvalidState({
-          message: "Only the workspace's orchestrator starts fresh on another model here.",
-        });
-      if (!admittedForRole(model.agent, "orchestrator"))
-        return yield* new InvalidState({
-          message: "Choose Codex or Claude Code for the orchestrator.",
-        });
-      const gate = gateOfAutonomy(autonomyOf(state.charter));
-      const why = yield* antigravityOrchestratorRefusal(model, gate, kit.hookOn);
-      if (why !== undefined) return yield* new InvalidState({ message: why });
-      yield* checkFreshTarget(store, hosts, model, thread);
-      const mode = thread.mode;
-      if (mode === "plan" && model.agent !== thread.model.agent)
-        return yield* new InvalidState({
-          message: "Finish the plan in the current session before starting fresh on another agent.",
-        });
-      const needs = yield* needsUnderGate(model, gate, mode);
-      if (needs !== undefined)
-        return yield* new InvalidState({
-          message: `A ${kindName(model.agent)} session can't keep this workspace's approval policy in ${mode} mode. ${gateNeedsReason(needs, model.agent, mode)} Nothing was started.`,
-        });
-    });
-
   const handoff: OrchestrationShape["handoff"] = (workspaceId, reason, asked, options) =>
     Effect.gen(function* () {
       const target = options?.fresh === true ? undefined : asked;
@@ -742,10 +695,15 @@ export const makeHandoff = (kit: OrchestrationKit, deps: HandoffDeps) => {
           ? { unsavedBecause: "failed" as const }
           : {}),
       };
-      const requiresCharterLock = target !== undefined || freshOn?.agent === "antigravity";
+      const requiresCharterLock =
+        target !== undefined || (freshOn !== undefined && holdsNoGate(freshOn.agent));
       const claim = Effect.gen(function* () {
         if (requiresCharterLock) {
           const latest = yield* store.getWorkspace(workspaceId);
+          if (freshOn !== undefined) {
+            const why = yield* gateRefusal(latest, freshOn);
+            if (why !== undefined) return yield* new InvalidState({ message: why });
+          }
           const current = yield* findThread(thread.id);
           if (
             latest.workspace.orchestratorThreadId !== thread.id ||

@@ -25,7 +25,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import type { SettingsAuditEntry } from "../../persistence/thread-store.ts";
-import { holdsNoGate } from "../gate-needs.ts";
+import { holdsNoGate, orchestratorGateRefusal } from "../gate-needs.ts";
 import { withNotes } from "../outbox.ts";
 import {
   admittedForRole,
@@ -264,15 +264,16 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
           return yield* new InvalidState({ message: profileModelRefusal(profile, slot.model) });
       }
       yield* refuseConnectorEntries(charter);
-      if (standing === undefined) return;
       const gate = gateOfAutonomy(autonomyOf(charter));
-      if (gateOfAutonomy(autonomyOf(standing.charter)) === undefined && gate !== undefined) {
-        if (
-          (yield* kit.readOutbox(standing.workspace.id)).handoff?.freshOn?.agent === "antigravity"
-        )
+      if (
+        standing !== undefined &&
+        gateOfAutonomy(autonomyOf(standing.charter)) === undefined &&
+        gate !== undefined
+      ) {
+        const pending = (yield* kit.readOutbox(standing.workspace.id)).handoff?.freshOn;
+        if (pending !== undefined && holdsNoGate(pending.agent))
           return yield* new InvalidState({
-            message:
-              "Wait for the Antigravity handoff, then switch the orchestrator to Claude Code or Codex before lowering autonomy.",
+            message: `Wait for the ${kindName(pending.agent)} handoff, then switch the orchestrator to Claude Code or Codex before lowering autonomy.`,
           });
         const holder = standing.workspace.orchestratorThreadId;
         const threads = yield* store.listThreads;
@@ -304,14 +305,21 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
             ? " Choose a mode that can ask."
             : "";
           const remedy = inTheWay.some(
-            ({ thread }) => thread.role === "orchestrator" && thread.model.agent === "antigravity",
+            ({ thread }) => thread.role === "orchestrator" && holdsNoGate(thread.model.agent),
           )
-            ? "Switch the orchestrator to Claude Code or Codex before lowering autonomy."
+            ? "Switch the orchestrator to Claude Code or Codex before lowering autonomy." +
+              (inTheWay.some(({ thread }) => thread.spawnedBy !== undefined)
+                ? " Switch the affected workers, detach them or let them finish."
+                : "")
             : "You can also detach them or let them finish, then lower autonomy.";
           return yield* new InvalidState({
             message: `Autonomy can't go from full to ${autonomyOf(charter)} yet, because ${names} can't enforce its approval policy. ${whys}${changeMode} ${remedy}`,
           });
         }
+      }
+      if (orchestratorAgent !== undefined) {
+        const why = yield* orchestratorGateRefusal({ agent: orchestratorAgent }, gate, kit.hookOn);
+        if (why !== undefined) return yield* new InvalidState({ message: why });
       }
     });
 
