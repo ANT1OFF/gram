@@ -203,11 +203,13 @@ export const copilotNpmDownloader = (proc: ProcShape): Downloader =>
  * Windows, a scratch profile) with nothing of the person's environment but `PATH`, asks its version (`status.get`), closes its input and waits
  * for it to exit, killing it if it doesn't within `SMOKE_EXIT_MS`. Fails unless it reports
  * `version`. Never signs in. It proves the native runtime loads, not that the package is whole:
- * the tree digest does that.
+ * the tree digest does that. A runtime that won't start, or exits before it reads the request
+ * (its input closed under the write), fails it with that error. `start` spawns it.
  */
 export const smokeCopilotRuntime = (
   executable: string,
   version: string,
+  start: typeof spawn = spawn,
 ): Effect.Effect<void, { readonly message: string }> =>
   Effect.acquireUseRelease(
     Effect.promise(() => mkdtemp(join(tmpdir(), "gram-copilot-smoke-"))),
@@ -215,7 +217,7 @@ export const smokeCopilotRuntime = (
       Effect.tryPromise({
         try: () =>
           new Promise<string>((resolve, reject) => {
-            const child = spawn(
+            const child = start(
               executable,
               ["--headless", "--no-auto-update", "--no-auto-login", "--stdio"],
               {
@@ -244,9 +246,11 @@ export const smokeCopilotRuntime = (
               timer = stop(undefined, SMOKE_EXIT_MS);
               child.stdin.end();
             });
-            child.once("error", (error) => {
+            const failedToStart = (error: Error) => {
               failure ??= error;
-            });
+            };
+            child.once("error", failedToStart);
+            child.stdin.on("error", failedToStart);
             child.once("close", (code) => {
               clearTimeout(timer);
               if (reported !== undefined) resolve(reported);
