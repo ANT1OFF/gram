@@ -11,7 +11,7 @@ import {
   type PrMergeDecision,
   readPrMergeDecision,
   reserveMergeRequest,
-  revokesDefault,
+  isVeto,
   withoutDefault,
   writePrMergeDecision,
 } from "./pr-merge-decisions.ts";
@@ -31,6 +31,8 @@ export interface StoredThreads {
  */
 export interface VetoNotes {
   inFlight?: string;
+  /** Set by `MergeWhenReady.mutate`: Gram saw the pull request's merge land before this. */
+  landed?: string;
 }
 
 /** The `VetoNotes` a veto recorded now notes to, if its caller asked (`provideService`). */
@@ -77,11 +79,12 @@ const stripDefault = (
  * one stands only on the thread's main pull request, under its own `defaultArmed` decision (same
  * authorization, this thread its owner), and is otherwise taken off. A default `before` carried
  * that `next` no longer does (an unbind, a strip, a move to an extra, another binding) has its
- * decision invalidated, so no later copy of the thread can bring it back.
+ * decision invalidated, so no later copy of the thread can bring it back. `before` is every copy
+ * the write started from: the stored one and, for an insert, the one coming in.
  */
 export const checkedDefaults = (
   sql: SqlClient.SqlClient,
-  before: Thread | undefined,
+  before: Thread | undefined | ReadonlyArray<Thread | undefined>,
   next: Thread,
   at: number,
 ): Effect.Effect<Thread, SqlError> =>
@@ -98,7 +101,7 @@ export const checkedDefaults = (
         kept = yield* stripDefault(sql, kept, pr, authorization, "invalid", at);
     }
     const carried = defaultsOf(kept);
-    for (const { pr, authorization } of defaultsOf(before))
+    for (const { pr, authorization } of [before].flat().flatMap((prior) => defaultsOf(prior)))
       if (!carried.some((d) => d.authorization === authorization && isMainPr(kept, d.pr)))
         yield* invalidateDefault(sql, pr, authorization, "unbound", at);
     return kept;
@@ -113,11 +116,12 @@ export const invalidateCarried = (sql: SqlClient.SqlClient, thread: Thread, at: 
   );
 
 /**
- * Writes `decision`. A stop or decline notes a merge already launched (`MergeVetoNotes`), and
- * landing on a `defaultArmed` decision revokes that default in the same transaction: its owner's
- * intent under that authorization goes. `editing` is the thread the caller is about to write
- * itself, which gets the revocation instead of a write of its own when it is the owner; it comes
- * back as it should be written.
+ * Writes `decision`. A stop or decline notes a merge already launched (`MergeVetoNotes`). Any
+ * decision that replaces a `defaultArmed` one (every kind but the weak ones) retires that default
+ * in the same transaction: its owner's intent under that authorization goes, so a later stop finds
+ * no default left to revoke. `editing` is the thread the caller is about to write itself, which
+ * gets the revocation instead of a write of its own when it is the owner; it comes back as it
+ * should be written.
  */
 export const decideRevoking = (
   sql: SqlClient.SqlClient,
@@ -129,9 +133,14 @@ export const decideRevoking = (
   Effect.gen(function* () {
     const before = yield* readPrMergeDecision(sql, decision);
     yield* writePrMergeDecision(sql, decision, at);
-    if (!revokesDefault(decision.kind)) return editing;
-    yield* noteInFlight(sql, decision);
-    if (before?.kind !== "defaultArmed" || before.owner === undefined) return editing;
+    if (isVeto(decision.kind)) yield* noteInFlight(sql, decision);
+    if (
+      before?.kind !== "defaultArmed" ||
+      before.owner === undefined ||
+      decision.kind === "uncertain" ||
+      decision.kind === "preexisting"
+    )
+      return editing;
     if (editing?.id === before.owner)
       return withoutDefault(editing, decision, before.authorization) ?? editing;
     const owner = yield* threads.read(ThreadId.make(before.owner));
@@ -169,7 +178,8 @@ export const reserveRevoking = (
 
 /**
  * Whether the launch `pending` may still go, as far as the merge record goes, with `stale` when it
- * never may. A manual launch (no `authorization`) needs its thread's intent still manual; a default
+ * never may: its intent (`setAt`) dropped or replaced since. A manual launch (no `authorization`)
+ * needs its thread's intent still manual; a default
  * one needs that exact authorization on the thread's intent and on its `defaultArmed` decision,
  * this thread its owner, its main pull request, and no merge card waiting. A default that may not
  * is taken off the thread with its decision, so nothing launches it again.
@@ -181,15 +191,22 @@ export const launchStillAllowed = (
   at: number,
 ): Effect.Effect<true | "stale", SqlError> =>
   Effect.gen(function* () {
-    const { pr, threadId, authorization } = pending;
+    const { pr, threadId, authorization, setAt } = pending;
     const owner = yield* threads.read(threadId);
+    const standing =
+      owner === undefined
+        ? undefined
+        : bindingsOf(owner).find((b) => b.repo === pr.repo && b.number === pr.number)
+            ?.mergeWhenReady;
+    const same = setAt === undefined || standing?.setAt === setAt;
     const held =
       owner !== undefined && isMainPr(owner, pr)
         ? owner.boundPr?.mergeWhenReady?.defaultAuthorization
         : undefined;
-    if (authorization === undefined) return held === undefined ? true : "stale";
+    if (authorization === undefined) return same && held === undefined ? true : "stale";
     const row = yield* readPrMergeDecision(sql, pr);
     if (
+      same &&
       held === authorization &&
       row?.kind === "defaultArmed" &&
       row.authorization === authorization &&

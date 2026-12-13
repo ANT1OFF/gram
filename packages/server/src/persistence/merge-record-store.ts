@@ -6,6 +6,7 @@ import {
   claimRestoration,
   endMergeExchange,
   type PrMergeDecision,
+  releaseUnshownRequest,
   resolveMergeRequest,
   unrecordedFrom,
 } from "./pr-merge-decisions.ts";
@@ -35,6 +36,8 @@ export const mergeRecordWrites = (sql: SqlClient.SqlClient, threads: StoredThrea
           decision === undefined ? undefined : deciding(decision),
         ),
       ),
+    releaseUnshownRequest: (threadId, requestId) =>
+      durably(releaseUnshownRequest(sql, threadId, requestId)),
     claimRestoration: (pr) => durably(claimRestoration(sql, pr, Date.now())),
   } satisfies Pick<
     ThreadStoreShape,
@@ -42,6 +45,7 @@ export const mergeRecordWrites = (sql: SqlClient.SqlClient, threads: StoredThrea
     | "reserveMergeRequest"
     | "resolveMergeRequest"
     | "endMergeExchange"
+    | "releaseUnshownRequest"
     | "claimRestoration"
   >;
 };

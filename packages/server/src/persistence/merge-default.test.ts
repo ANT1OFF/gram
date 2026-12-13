@@ -85,16 +85,42 @@ const gram = Effect.gen(function* () {
 const inMemory = ThreadStore.layerSqlite(":memory:");
 
 describe("arming a merge by default", () => {
-  it.effect("only over no decision or a weak one, never a veto or an open card", () =>
+  it.effect("only where the pull request has no decision at all, and no open card", () =>
     Effect.gen(function* () {
-      const { store, sql } = yield* gram;
+      const { store, sql, binding, armDefault } = yield* gram;
       const arm = (number: number) => armDefaultDecision(sql, { ...pr, number }, "owner", 2);
       const first = yield* arm(20);
       expect(first).toEqual(expect.any(String));
-      yield* store.recordPrMergeDecision({ ...pr, number: 21, kind: "uncertain", actor: "x" });
-      const second = yield* arm(21);
-      expect(second).toEqual(expect.any(String));
-      expect(second).not.toBe(first);
+      expect(yield* store.prMergeDecision({ ...pr, number: 20 })).toMatchObject({
+        kind: "defaultArmed",
+        owner: "owner",
+        authorization: first,
+      });
+      expect(yield* arm(20)).toBeUndefined();
+      // Weak evidence of what someone may have meant, from each of its producers, blocks it too.
+      yield* store.recordPrMergeDecision({ ...pr, number: 21, kind: "preexisting", actor: "x" });
+      yield* store.reserveMergeRequest("card", "asker" as ThreadId, {
+        pr: { ...pr, number: 28 },
+        decliner: "user",
+      });
+      yield* store.endMergeExchange("asker" as ThreadId, "card", undefined);
+      yield* store.recordPrMergeDecision({ ...pr, number: 29, kind: "uncertain", actor: "host" });
+      const unbinding = yield* binding("unbinding", 30);
+      yield* armDefault(unbinding, 30);
+      yield* store.updateThread(unbinding, ({ boundPr: _, ...t }) => t);
+      yield* store.insertThread(threadOf("incoming", { boundPr: bound(manual, 31) }));
+      for (const [number, actor] of [
+        [21, "x"],
+        [28, "pending"],
+        [29, "host"],
+        [30, "unbound"],
+        [31, "ingress"],
+      ] as const) {
+        const before = yield* store.prMergeDecision({ ...pr, number });
+        expect(before).toMatchObject({ actor });
+        expect(yield* arm(number)).toBeUndefined();
+        expect(yield* store.prMergeDecision({ ...pr, number })).toEqual(before);
+      }
       for (const [number, kind] of [
         [22, "stopped"],
         [23, "declined"],
@@ -191,6 +217,21 @@ describe("revoking a default merge", () => {
     }).pipe(Effect.provide(inMemory)),
   );
 
+  for (const kind of ["armed", "held", "dispatched"] as const)
+    it.effect(`another actor's ${kind} retires it at once, so no stop is needed later`, () =>
+      Effect.gen(function* () {
+        const { store, binding, armDefault, intentOf, fence } = yield* gram;
+        const owner = yield* binding("owner");
+        const authorization = yield* armDefault(owner);
+        yield* store.recordPrMergeDecision({ ...pr, kind, actor: "elsewhere" });
+        expect(yield* intentOf(owner)).toBeUndefined();
+        // A foreign stop after it has nothing left to revoke, and the old token never launches.
+        yield* store.recordPrMergeDecision({ ...pr, kind: "stopped", actor: "someone" });
+        expect(yield* intentOf(owner)).toBeUndefined();
+        expect(yield* fence(owner, authorization)).toBe("stale");
+      }).pipe(Effect.provide(inMemory)),
+    );
+
   it.effect("a merge card raised on it revokes it, and its withdrawal brings nothing back", () =>
     Effect.gen(function* () {
       const { store, sql, binding, armDefault, intentOf, fence } = yield* gram;
@@ -209,6 +250,9 @@ describe("revoking a default merge", () => {
       }));
       expect(yield* intentOf(owner)).toBeUndefined();
       expect(yield* fence(owner, authorization)).toBe("stale");
+      // Nor can a fresh default take its place: the card's reservation left uncertainty behind.
+      expect(yield* armDefaultDecision(sql, pr, owner, 3)).toBeUndefined();
+      expect(yield* store.prMergeDecision(pr)).toMatchObject({ kind: "uncertain" });
     }).pipe(Effect.provide(inMemory)),
   );
 });
@@ -446,5 +490,30 @@ describe("a thread coming into the store", () => {
       expect(yield* store.prMergeDecision({ ...pr, number: 30 })).toBeUndefined();
       expect(yield* store.prMergeDecision({ ...pr, number: 31 })).toBeUndefined();
     }).pipe(Effect.provide(inMemory)),
+  );
+
+  it.effect(
+    "loses a default a conflict strips from it for good, though nothing stored held it",
+    () =>
+      Effect.gen(function* () {
+        const { store, sql, binding } = yield* gram;
+        // A grant on #60 whose owner the store doesn't hold, and #60 armed as another's extra.
+        const authorization = yield* armDefaultDecision(sql, { ...pr, number: 60 }, "importee", 2);
+        const holder = yield* binding("holder", 61);
+        yield* store.updateThread(holder, (t) => ({ ...t, extraPrs: [bound(manual, 60)] }));
+        const copy = threadOf("importee", {
+          boundPr: bound({ ...manual, defaultAuthorization: authorization! }, 60),
+        });
+        const imported = yield* store.insertThread(copy);
+        expect(imported.boundPr).toBeUndefined();
+        expect(yield* store.prMergeDecision({ ...pr, number: 60 })).toMatchObject({
+          kind: "uncertain",
+          actor: "unbound",
+        });
+        // The conflict gone, the same copy restored doesn't bring the grant back.
+        yield* store.updateThread(holder, ({ extraPrs: _, ...t }) => t);
+        const restored = yield* store.insertThread(copy);
+        expect(restored.boundPr?.mergeWhenReady?.defaultAuthorization).toBeUndefined();
+      }).pipe(Effect.provide(inMemory)),
   );
 });

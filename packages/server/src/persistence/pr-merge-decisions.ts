@@ -60,8 +60,8 @@ export const MergeDecisionAtStake = Context.Reference<MergeAtStake | undefined>(
   { defaultValue: () => undefined },
 );
 
-/** A decision that revokes a default arm when it lands on one. */
-export const revokesDefault = (kind: PrMergeDecisionKind): boolean =>
+/** A veto, a stop or a decline: a merge already launched is too far along for it to hold back. */
+export const isVeto = (kind: PrMergeDecisionKind): boolean =>
   kind === "stopped" || kind === "declined";
 
 /**
@@ -391,7 +391,8 @@ export const claimRestoration = (
     if (row === undefined) return "Gram's merge record has nothing of the freeze taking it";
     if (row.kind === "stopped" || row.kind === "declined" || row.kind === "held")
       return `its merge is ${row.kind} on Gram's merge record, which a freeze ending doesn't undo`;
-    if (yield* mergeRequestPending(sql, pr)) return "a merge card on it is waiting on an answer";
+    const waiting = yield* openRequestOf(sql, pr);
+    if (waiting !== undefined) return waiting;
     yield* writePrMergeDecision(
       sql,
       { ...pr, kind: "armed", actor: "freeze", owner: row.owner },
@@ -422,6 +423,40 @@ export const endMergeExchange = <E>(
   });
 
 /** Whether a merge card on `pr` is still waiting on an answer. */
+const openRequestOf = (
+  sql: SqlClient.SqlClient,
+  pr: { readonly repo: string; readonly number: number },
+) =>
+  sql<{ request_id: string; live: number }>`SELECT request_id, EXISTS (SELECT 1 FROM requests
+      WHERE requests.thread_id = pr_merge_requests.thread_id
+        AND requests.id = pr_merge_requests.request_id) AS live
+    FROM pr_merge_requests WHERE repo = ${pr.repo} AND number = ${pr.number} LIMIT 1`.pipe(
+    Effect.map(([open]) =>
+      open === undefined
+        ? undefined
+        : open.request_id.startsWith("exchange:")
+          ? "the embedding app's policy is being asked about its merge, or was cut off before Gram recorded how that ended"
+          : Number(open.live) > 0
+            ? "a merge card on it is waiting on an answer"
+            : "a merge card on it was cut off before Gram recorded how it ended",
+    ),
+  );
+
+/**
+ * Releases card `requestId`'s reservation (`reserveMergeRequest`) when the card never made it into
+ * the store, as when writing it failed or its call was interrupted first: nothing else would. Its
+ * `uncertain` decision stays, and a card that is there keeps its reservation.
+ */
+export const releaseUnshownRequest = (
+  sql: SqlClient.SqlClient,
+  threadId: string,
+  requestId: string,
+) =>
+  sql`DELETE FROM pr_merge_requests WHERE thread_id = ${threadId} AND request_id = ${requestId}
+    AND NOT EXISTS (SELECT 1 FROM requests WHERE thread_id = ${threadId} AND id = ${requestId})`.pipe(
+    Effect.asVoid,
+  );
+
 export const mergeRequestPending = (
   sql: SqlClient.SqlClient,
   pr: { readonly repo: string; readonly number: number },
@@ -455,9 +490,11 @@ export const writePrMergeDecision = (
       );
 
 /**
- * Arms `pr`'s merge by default for `owner`, under a new authorization it answers: only over no
- * decision or a weak one, never a stop, decline, hold or any other, and never while a merge card
- * is waiting on it. `undefined`, writing nothing, when it may not.
+ * Arms `pr`'s merge by default for `owner`, under a new authorization it answers: only where `pr`
+ * has no decision at all, and never while a merge card is waiting on it. A weak one blocks it as
+ * well as a strong one: a withdrawn card, a host that couldn't be asked, an unbind, an incoming
+ * thread and the table's own migration each leave one, which says someone may have meant otherwise.
+ * `undefined`, writing nothing, when it may not.
  */
 export const armDefaultDecision = (
   sql: SqlClient.SqlClient,
@@ -470,9 +507,7 @@ export const armDefaultDecision = (
     const authorization = randomUUID();
     yield* sql`INSERT INTO pr_merge_decisions (repo, number, kind, actor, owner, authorization, at)
       VALUES (${pr.repo}, ${pr.number}, 'defaultArmed', 'default', ${owner}, ${authorization}, ${at})
-      ON CONFLICT (repo, number) DO UPDATE SET kind = excluded.kind, actor = excluded.actor,
-        owner = excluded.owner, authorization = excluded.authorization, at = excluded.at
-      WHERE pr_merge_decisions.kind IN ('preexisting', 'uncertain')`;
+      ON CONFLICT (repo, number) DO NOTHING`;
     const row = yield* readPrMergeDecision(sql, pr);
     return row?.kind === "defaultArmed" && row.authorization === authorization
       ? authorization

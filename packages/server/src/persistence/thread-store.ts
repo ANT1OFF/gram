@@ -508,7 +508,8 @@ export interface ThreadStoreShape {
    * scanned in the same transaction; `false` (nothing written) when one does. Closes the bind race
    * at the launch fence: a competing `pr_bind` committed since the launch's last conflict scan is
    * seen here, where a separate final scan would still race the commit. `stale` (nothing written)
-   * when the merge record says the launch may never go (`launchStillAllowed`).
+   * when the merge record says the launch may never go (`launchStillAllowed`), decided before any
+   * contention, so a stale launch never reads as one to retry.
    */
   reserveMergeFence(
     fence: MergeFence,
@@ -586,6 +587,14 @@ export interface ThreadStoreShape {
     exchangeId: string,
     decision: PrMergeDecision | undefined,
   ): Effect.Effect<boolean, MergeDecisionUnrecorded>;
+  /**
+   * Releases card `requestId`'s reservation when the card itself never made it into the store
+   * (`releaseUnshownRequest`), leaving its uncertain decision.
+   */
+  releaseUnshownRequest(
+    threadId: ThreadId,
+    requestId: string,
+  ): Effect.Effect<void, MergeDecisionUnrecorded>;
   /** Claims a freeze's restoring of `pr`'s auto-merge, durably (`claimRestoration`). */
   claimRestoration(pr: {
     readonly repo: string;
@@ -2549,7 +2558,9 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                   before === undefined ? incoming : keepReader(before, incoming),
                 ).pipe(
                   Effect.flatMap((held) => holdForArmedFollowers(before, held)),
-                  Effect.flatMap((held) => checkedDefaults(sql, before, held, Date.now())),
+                  Effect.flatMap((held) =>
+                    checkedDefaults(sql, [before, incoming], held, Date.now()),
+                  ),
                 ),
               );
             }),
@@ -2608,9 +2619,16 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         reserveMergeFence: (fence, pr, excluding, authorized, authorityCaller) =>
           durableFence(
             Effect.gen(function* () {
-              if (yield* otherThreadBindsPr(excluding, pr)) return false;
               if (fence.pending === undefined)
                 return yield* Effect.die("a launch fence needs its launch");
+              const allowed = yield* launchStillAllowed(
+                sql,
+                fence.pending,
+                storedThreads,
+                Date.now(),
+              );
+              if (allowed !== true) return allowed;
+              if (yield* otherThreadBindsPr(excluding, pr)) return false;
               if (authorized !== undefined) {
                 const owner = Option.getOrUndefined(
                   yield* readThread(excluding).pipe(Effect.option),
@@ -2621,13 +2639,6 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                     : yield* readThreadAuthority(owner, authorityCaller ?? excluding);
                 if (!authorized(owner, context)) return false;
               }
-              const allowed = yield* launchStillAllowed(
-                sql,
-                fence.pending,
-                storedThreads,
-                Date.now(),
-              );
-              if (allowed !== true) return allowed;
               yield* writeMergeFence(fence);
               return true;
             }),

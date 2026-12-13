@@ -231,6 +231,31 @@ describe("set_auto_merge's decisions", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect.skipIf(!hasGit)(
+    "turning it off while a merge of it is launched says that may land",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const { worker, run } = yield* workers(world);
+            yield* run(worker.id, "set_auto_merge", {});
+            yield* store.putMergeFence({
+              key: "acme/app#main",
+              moved: [],
+              pending: { pr, threadId: worker.id, head: "h", at: 1 },
+            });
+            const off = yield* run(worker.id, "set_auto_merge", { enabled: false });
+            expect(off).toMatchObject({ autoMerge: false });
+            expect(JSON.stringify(off)).toContain("acme/app#12 had already been launched");
+            expect(yield* decisionOf).toMatchObject({ kind: "stopped", actor: worker.id });
+          }),
+        );
+      }).pipe(Effect.scoped),
+  );
+
   it.effect.skipIf(!hasGit)("a person declining its card is declined, and nothing merges", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;

@@ -4,6 +4,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import { MergeRecheckMs } from "../git/merge-when-ready.ts";
 import { hasGit } from "../git/test-repo.ts";
 import { armDefaultDecision } from "../persistence/pr-merge-decisions.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -83,6 +84,90 @@ describe("a merge launched by merge_when_ready", () => {
           }),
         );
       }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(!hasGit)("a stop after Gram saw its merge land says it had merged", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const { store, tool, publish, merges } = yield* boundWorker(world);
+          yield* tool("merge_when_ready").run({});
+          yield* publish(true);
+          yield* waitReal(
+            "the merge settled",
+            store.listMergeFences.pipe(
+              Effect.map(
+                (fences) =>
+                  (merges().length > 0 && fences.every((f) => f.pending === undefined)) ||
+                  undefined,
+              ),
+            ),
+          );
+          const stopped = yield* tool("merge_when_ready").run({
+            pr: "acme/app#12",
+            enabled: false,
+          });
+          expect(JSON.stringify(stopped)).toContain("acme/app#12 had already merged");
+          expect(JSON.stringify(stopped)).not.toContain("may still land");
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(!hasGit)(
+    "a launch whose intent was replaced just before its fence ends there, and never retries",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const { store, worker, tool, publish, merges } = yield* boundWorker(world);
+            yield* tool("merge_when_ready").run({});
+            const setAt = (yield* store.getThread(worker.thread.id)).boundPr!.mergeWhenReady!.setAt;
+            const original = store.reserveMergeFence;
+            let replaced = false;
+            const fenced: Array<unknown> = [];
+            // A fresh manual arm takes the intent's place after the launch's last live checks, just
+            // before its fence: the real authority callback then refuses it as well.
+            store.reserveMergeFence = (...args: Parameters<typeof original>) =>
+              Effect.gen(function* () {
+                if (!replaced) {
+                  replaced = true;
+                  yield* store
+                    .updateThread(worker.thread.id, (t) => ({
+                      ...t,
+                      boundPr: {
+                        ...t.boundPr!,
+                        mergeWhenReady: { ...t.boundPr!.mergeWhenReady!, setAt: setAt + 1 },
+                      },
+                    }))
+                    .pipe(Effect.orDie);
+                }
+                const reserved = yield* original(...args);
+                fenced.push(reserved);
+                return reserved;
+              });
+            yield* publish(true);
+            yield* waitReal(
+              "the replacement",
+              Effect.sync(() => replaced || undefined),
+            );
+            // A retry would follow at once (no wait between rechecks here), before things settle.
+            yield* settle;
+            store.reserveMergeFence = original;
+            // One fence, stale, and no retry: the launch is never taken as contention to try again.
+            expect(fenced).toEqual(["stale"]);
+            expect(world.freshPrReads.filter((read) => read === "acme/app#12")).toHaveLength(1);
+            expect(merges()).toEqual([]);
+            const bound = (yield* store.getThread(worker.thread.id)).boundPr;
+            expect(bound?.mergeWhenReady?.setAt).toBe(setAt + 1);
+            expect(bound?.mergeWaiting).toBeUndefined();
+          }),
+        );
+      }).pipe(Effect.scoped, Effect.provideService(MergeRecheckMs, 0)),
   );
 
   for (const standing of [true, false])

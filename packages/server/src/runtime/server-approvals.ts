@@ -68,6 +68,8 @@ export type ServerApprovalAnswer = ApprovalAnswer & {
   readonly resolution?: AppToolApprovalResolution;
   /** The signed-in person who answered, where the server knows one (`embedding/person.ts`). */
   readonly answeredBy?: string;
+  /** A merge of the pull request this rejection declined was already launched when it was recorded. */
+  readonly mergeInFlight?: string;
 };
 
 export interface ServerApprovalRequest {
@@ -329,6 +331,11 @@ export const makeServerApprovals = ({
             }),
           ),
         ),
+        Effect.onExit((exit) =>
+          merge === undefined || Exit.isSuccess(exit)
+            ? Effect.void
+            : store.releaseUnshownRequest(threadId, request.id).pipe(Effect.ignore),
+        ),
       );
     });
 
@@ -424,6 +431,13 @@ export const makeServerApprovals = ({
               }
               serverApprovalOrigins.delete(requestId);
               yield* hub.publish({ type: "thread.requestResolved", threadId, requestId });
+              if (notes.inFlight !== undefined)
+                yield* hub.publish({
+                  type: "notify",
+                  kind: "info",
+                  title: notes.inFlight,
+                  threadId,
+                });
             }).pipe(
               Effect.onExit((exit) =>
                 Effect.gen(function* () {
@@ -445,6 +459,9 @@ export const makeServerApprovals = ({
                     decision: failed ? "deny" : answer.decision,
                     scope: failed ? "once" : answer.scope,
                     ...(failed ? {} : told(answer.message, notes.inFlight)),
+                    ...(failed || notes.inFlight === undefined
+                      ? {}
+                      : { mergeInFlight: notes.inFlight }),
                     resolution,
                     ...(failed || answeredBy === undefined ? {} : { answeredBy }),
                   });

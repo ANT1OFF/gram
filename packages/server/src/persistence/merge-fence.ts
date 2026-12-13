@@ -18,16 +18,24 @@ export const PendingMerge = Schema.Struct({
    * for a manual intent's launch, which its last check then requires.
    */
   authorization: Schema.optionalKey(Schema.String),
+  /**
+   * When the intent the launch went under was set (`MergeIntent.setAt`): once that intent is
+   * dropped or replaced the launch is stale, whatever else contends for it. Absent in older records.
+   */
+  setAt: Schema.optionalKey(Schema.Number),
   /** Only a definitive provider rejection, never a timeout or an arbitrary nonzero exit. */
   confirmedFailure: Schema.optionalKey(Schema.Literal(true)),
 });
 export type PendingMerge = typeof PendingMerge.Type;
 
-/** What a launch of `intent` records of its authorization (`PendingMerge.authorization`). */
-export const authorizedBy = (intent: {
+/** What a launch of `intent` records of it: when it was set and the default authorization it has. */
+export const launchedUnder = (intent: {
+  readonly setAt: number;
   readonly defaultAuthorization?: string | undefined;
-}): { readonly authorization?: string } =>
-  intent.defaultAuthorization === undefined ? {} : { authorization: intent.defaultAuthorization };
+}): { readonly setAt: number; readonly authorization?: string } =>
+  intent.defaultAuthorization === undefined
+    ? { setAt: intent.setAt }
+    : { setAt: intent.setAt, authorization: intent.defaultAuthorization };
 
 /** One base's durable uncertainty and tips already moved by Gram. No expiry. */
 export const MergeFence = Schema.Struct({

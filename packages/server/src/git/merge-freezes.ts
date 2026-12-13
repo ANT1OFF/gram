@@ -215,7 +215,7 @@ export const MergeFreezesLive = Layer.effect(
     const tellNotRearmed = (owner: Thread, ended: StoredFreeze, number: number, why: string) =>
       runtimes
         .sendNotice(owner.id, `merge-freeze:${ended.repo}#${number}`, {
-          text: `The merge freeze on ${ended.repo} ${ended.branch} ended, and Gram left the GitHub auto-merge it turned off on ${ended.repo}#${number} off: ${why}. Gram arms an auto-merge again only on the head it stood on. If the PR's head now is one to merge, arm its auto-merge again (set_auto_merge) or ask the user to.`,
+          text: `The merge freeze on ${ended.repo} ${ended.branch} ended, and Gram left the GitHub auto-merge it turned off on ${ended.repo}#${number} off: ${why.replace(/\.$/, "")}. Gram arms an auto-merge again only on the head it stood on. If the PR's head now is one to merge, arm its auto-merge again (set_auto_merge) or ask the user to.`,
         })
         .pipe(
           Effect.catch((e) =>
@@ -494,10 +494,13 @@ export const MergeFreezesLive = Layer.effect(
                 .pipe(Effect.match({ onSuccess: () => undefined, onFailure: (u) => u.message }));
               if (seeded !== undefined) {
                 const why = yield* autoMerges.disable(cwd, set.repo, pr.number);
-                notRestored.push(
-                  `#${pr.number}: Gram couldn't record taking it on its merge record: ${seeded.slice(0, 200)}`,
-                );
-                return why ?? ("taken" as const);
+                const unrecorded = `Gram couldn't record taking it on its merge record: ${seeded.slice(0, 200)}`;
+                if (why === undefined) {
+                  notRestored.push(`#${pr.number}: ${unrecorded}`);
+                  return "taken" as const;
+                }
+                failed.push(`#${pr.number}: ${why.split("\n")[0]!.slice(0, 200)}; ${unrecorded}`);
+                return "reported" as const;
               }
               const taken = {
                 number: pr.number,
@@ -517,7 +520,7 @@ export const MergeFreezesLive = Layer.effect(
             }),
           );
           if (outcome === "ended") break;
-          if (outcome !== "kept" && outcome !== "taken") {
+          if (outcome !== "kept" && outcome !== "taken" && outcome !== "reported") {
             failed.push(`#${pr.number}: ${outcome.split("\n")[0]!.slice(0, 200)}`);
           }
         }

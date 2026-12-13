@@ -118,6 +118,13 @@ export const atStake =
       ? effect
       : effect.pipe(Effect.provideService(MergeDecisionAtStake, { pr: target, decliner }));
 
+/**
+ * `effect` with no merge decision at stake: what a gated call's own handler runs, so a card it
+ * raises for something else (a repository's setup, say) neither reserves nor declines the merge.
+ */
+export const offStake = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  effect.pipe(Effect.provideService(MergeDecisionAtStake, undefined));
+
 /** What is added to an error whose decision Gram couldn't record: nothing when it could. */
 export const unrecordedNote = (unrecorded: MergeDecisionUnrecorded | undefined): string =>
   unrecorded === undefined
@@ -228,7 +235,8 @@ export const holdStuck = (
 
 /**
  * The guard's refusal, recorded (`hostDecision`) unless a person's rejection on the host's card
- * ended it, or the exchange's ending recorded it already (`ActionRefused.recorded`).
+ * ended it, or the exchange's ending recorded it already (`ActionRefused.recorded`); its note says
+ * so when a merge of the pull request was already launched.
  */
 export const hostRefused = <E>(
   record: RecordDecision | undefined,
@@ -236,12 +244,20 @@ export const hostRefused = <E>(
   target: MergeDecisionTarget | undefined,
   errorOf: (note: string) => E,
 ): Effect.Effect<never, E> =>
-  recordThenFail(
-    record,
-    target === undefined || refused.recorded === true ? undefined : hostDecision(refused, target),
-    errorOf(""),
-    errorOf,
-  );
+  Effect.suspend(() => {
+    const decided =
+      target === undefined || refused.recorded === true ? undefined : hostDecision(refused, target);
+    if (decided === undefined || record === undefined) return Effect.fail(errorOf(""));
+    const notes: VetoNotes = {};
+    return record(decided).pipe(
+      Effect.provideService(MergeVetoNotes, notes),
+      Effect.matchEffect({
+        onSuccess: () =>
+          Effect.fail(errorOf(notes.inFlight === undefined ? "" : ` ${notes.inFlight}`)),
+        onFailure: (unrecorded) => Effect.fail(errorOf(unrecordedNote(unrecorded))),
+      }),
+    );
+  });
 
 /** Gram's own card's error, recorded (`cardDecision`) where it decided anything. */
 export const cardRefused = (
@@ -344,6 +360,27 @@ export const vetoUnwritten = (
   });
 
 /**
+ * `effect`'s result with what a veto it records came too late for (`launched`): a merge of its pull
+ * request already launched (`mergeInFlight`), or, for a stop, one Gram saw land (`alreadyMerged`).
+ */
+export const vetoNoted = <A extends object, E, R>(effect: Effect.Effect<A, E, R>, stop: boolean) =>
+  Effect.suspend(() => {
+    const notes: VetoNotes = {};
+    return effect.pipe(
+      Effect.provideService(MergeVetoNotes, notes),
+      Effect.map((result) => ({
+        ...result,
+        launched:
+          notes.inFlight !== undefined
+            ? { mergeInFlight: notes.inFlight }
+            : stop && notes.landed !== undefined
+              ? { alreadyMerged: notes.landed }
+              : {},
+      })),
+    );
+  });
+
+/**
  * `merge_when_ready`'s write (`writeDeciding`, under `MergeWhenReady.mutate` when there is one):
  * the thread as written, with the decision that didn't commit when only that failed, and what to
  * add to a stop's result when a merge it comes too late for was already launched (`launched`). When neither
@@ -379,16 +416,12 @@ export const writeIntent = (
       },
       ...forwarded,
     );
-    const notes: VetoNotes = {};
-    const written = yield* (
-      mergeWhenReady === undefined ? write : mergeWhenReady.mutate(latest.id, write, pr)
-    ).pipe(Effect.provideService(MergeVetoNotes, notes));
+    const written = yield* vetoNoted(
+      mergeWhenReady === undefined ? write : mergeWhenReady.mutate(latest.id, write, pr),
+      !enabled,
+    );
     if (written.thread !== undefined)
-      return {
-        thread: written.thread,
-        unrecorded: written.unrecorded,
-        launched: notes.inFlight === undefined ? {} : { mergeInFlight: notes.inFlight },
-      };
+      return { thread: written.thread, unrecorded: written.unrecorded, launched: written.launched };
     const holding = enabled && written.veto;
     const stuck =
       holding && mergeWhenReady !== undefined

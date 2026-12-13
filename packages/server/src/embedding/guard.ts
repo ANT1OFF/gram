@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { MergeVetoNotes, type VetoNotes } from "../persistence/merge-default.ts";
 import { MergeDecisionAtStake } from "../persistence/pr-merge-decisions.ts";
 import { ThreadStore, type ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
@@ -69,8 +70,8 @@ export { ASKED_TOO_OFTEN, CARDS_PER_ACTION };
 /**
  * The guard (`ActionGuard`). Where the call decides a merge (`MergeDecisionAtStake`), its pull
  * request is reserved for the whole exchange with the hook, re-asks and cards included, and
- * released only with how the exchange ended recorded, together (`endMergeExchange`): a crash or
- * interruption in between leaves it reserved.
+ * released only with how the exchange ended recorded, together (`endMergeExchange`): a crash in
+ * between leaves it reserved, and an interruption releases it with nothing decided.
  */
 export const makeActionGuard =
   (deps: ActionGuardDeps): ActionGuard =>
@@ -94,6 +95,7 @@ export const makeActionGuard =
             }),
         ),
       );
+      const notes: VetoNotes = {};
       const end = (refused: ActionRefused | undefined) =>
         endMergeExchange(
           threadId,
@@ -105,8 +107,8 @@ export const makeActionGuard =
                 kind: refused.undecided === true ? "uncertain" : "declined",
                 actor: "host",
               },
-        );
-      return yield* exchange(deps, hook, threadId, question, card).pipe(
+        ).pipe(Effect.provideService(MergeVetoNotes, notes));
+      return yield* exchange(deps, hook, threadId, question, card, notes).pipe(
         Effect.tap(() =>
           end(undefined).pipe(
             Effect.catch((unrecorded) =>
@@ -119,21 +121,29 @@ export const makeActionGuard =
         Effect.catch((refused) =>
           end(refused).pipe(
             Effect.matchEffect({
-              onSuccess: () =>
-                Effect.fail(
-                  new ActionRefused({
-                    message: refused.message,
-                    ...(refused.forAgent === undefined ? {} : { forAgent: refused.forAgent }),
-                    ...(refused.undecided === undefined ? {} : { undecided: refused.undecided }),
-                    recorded: true,
-                  }),
-                ),
-              onFailure: () => Effect.fail(refused),
+              onSuccess: () => Effect.fail(noting(refused, notes.inFlight, true)),
+              onFailure: () => Effect.fail(noting(refused, notes.inFlight)),
             }),
           ),
         ),
+        Effect.onInterrupt(() => end(undefined).pipe(Effect.ignore)),
       );
     });
+
+const noting = (
+  refused: ActionRefused,
+  inFlight: string | undefined,
+  recorded = refused.recorded === true,
+): ActionRefused =>
+  new ActionRefused({
+    message:
+      inFlight === undefined || refused.message.includes(inFlight)
+        ? refused.message
+        : `${refused.message} ${inFlight}`,
+    ...(refused.forAgent === undefined ? {} : { forAgent: refused.forAgent }),
+    ...(refused.undecided === undefined ? {} : { undecided: refused.undecided }),
+    ...(recorded ? { recorded: true as const } : {}),
+  });
 
 const exchange = (
   { store, runtimes }: ActionGuardDeps,
@@ -141,6 +151,7 @@ const exchange = (
   threadId: ThreadId,
   question: Parameters<ActionGuard>[1],
   card: Effect.Effect<ActionCard>,
+  notes: VetoNotes = {},
 ) =>
   Effect.gen(function* () {
     const unavailable = new ActionRefused({
@@ -182,6 +193,7 @@ const exchange = (
           },
         )
         .pipe(Effect.mapError(() => unavailable));
+      if (answer.mergeInFlight !== undefined) notes.inFlight = answer.mergeInFlight;
       const origin = answer.resolution?.origin;
       const why =
         origin === "user"

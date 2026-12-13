@@ -623,3 +623,133 @@ describe("a merge card or host policy ending unapproved", () => {
     );
   }
 });
+
+/** A running thread with an invented `merge_when_ready` on #7 whose handler does `handle`. */
+/** Whether the never-answering host below has been asked. */
+let asked = false;
+
+const toolOn7 = (handle: (threadId: ThreadId) => Effect.Effect<unknown, never, ThreadRuntimes>) =>
+  Effect.gen(function* () {
+    const runtimes = yield* ThreadRuntimes;
+    const registry = yield* AppToolRegistry;
+    yield* registry.register([
+      defineAppTool({
+        descriptor: { name: "merge_when_ready", class: "outward", description: "Merge #7." },
+        input: Schema.Struct({}),
+        decision: () => ({ action: "pr.merge", detail: { ...pr } }),
+        mergeDecisionOf: (threadId) => ({ ...pr, owner: threadId }),
+        handle: (threadId) =>
+          handle(threadId).pipe(Effect.provideService(ThreadRuntimes, runtimes)),
+      }),
+    ]);
+    const thread = yield* runtimes.create({
+      projectRoot: "/work/invented",
+      checkout: { kind: "main", path: "/work/invented" },
+      model: { agent: "codex", model: "gpt-6.1-sol" },
+    });
+    yield* runtimes.send(thread.id, { text: "invented turn" });
+    yield* waitFor("running", runtimes.status(thread.id).pipe(Effect.map((s) => s === "running")));
+    const run = registry
+      .forTransport(thread.id)
+      .find((t) => t.descriptor.name === "merge_when_ready")!;
+    return { runtimes, thread, run: run.run({}) };
+  });
+
+describe("a merge's reservation, past its own card", () => {
+  const gram = makeRuntimeTestLayer();
+
+  it.effect("a card the call's own handler raises for something else decides no merge", () =>
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const { runtimes, thread, run } = yield* toolOn7((threadId) =>
+        ThreadRuntimes.pipe(
+          Effect.flatMap((rt) =>
+            rt.requestApproval(threadId, "anyone", {
+              toolName: "repository_setup",
+              displayName: "repository setup",
+              input: {},
+              suggestions: [],
+            }),
+          ),
+          Effect.orDie,
+        ),
+      );
+      const call = yield* Effect.forkScoped(Effect.exit(run));
+      const card = (name: string) =>
+        waitFor(
+          name,
+          store
+            .listRequests(thread.id)
+            .pipe(
+              Effect.map((all) =>
+                all.find((r) => r.kind === "approval" && r.toolName.includes(name)),
+              ),
+            ),
+        );
+      const merge = yield* card("merge_when_ready");
+      yield* runtimes.respond(thread.id, merge.id, {
+        kind: "approval",
+        decision: "allow",
+        scope: "once",
+      });
+      const elsewhere = yield* card("repository_setup");
+      expect(yield* openMergeCards).toBe(0);
+      yield* runtimes.respond(thread.id, elsewhere.id, {
+        kind: "approval",
+        decision: "deny",
+        scope: "once",
+      });
+      yield* Fiber.join(call);
+      expect(yield* store.prMergeDecision(pr)).not.toMatchObject({ kind: "declined" });
+    }).pipe(Effect.provide(gram)),
+  );
+
+  it.effect("a card that can't be stored releases its reservation, leaving it uncertain", () =>
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const sql = yield* SqlClient.SqlClient;
+      const { run } = yield* toolOn7(() => Effect.void);
+      yield* sql`CREATE TRIGGER refuse_card BEFORE INSERT ON requests
+        BEGIN SELECT RAISE(ABORT, 'invented failure'); END`;
+      expect(Exit.isFailure(yield* Effect.exit(run))).toBe(true);
+      expect(yield* openMergeCards).toBe(0);
+      expect(yield* store.prMergeDecision(pr)).toMatchObject({
+        kind: "uncertain",
+        actor: "pending",
+      });
+    }).pipe(Effect.provide(gram)),
+  );
+
+  it.effect(
+    "an exchange with the host cut off releases its reservation, leaving it uncertain",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        const { run } = yield* toolOn7(() => Effect.void);
+        const call = yield* Effect.forkScoped(run);
+        yield* waitFor(
+          "the host asked",
+          Effect.sync(() => asked || undefined),
+        );
+        expect(yield* openMergeCards).toBe(1);
+        yield* Fiber.interrupt(call);
+        expect(yield* openMergeCards).toBe(0);
+        expect(yield* store.prMergeDecision(pr)).toMatchObject({
+          kind: "uncertain",
+          actor: "pending",
+        });
+      }).pipe(
+        Effect.provide(
+          gram.pipe(
+            Layer.provide(
+              Layer.succeed(DecisionHook)({
+                enabled: Effect.succeed(true),
+                decide: () =>
+                  Effect.sync(() => void (asked = true)).pipe(Effect.andThen(Effect.never)),
+              }),
+            ),
+          ),
+        ),
+      ),
+  );
+});

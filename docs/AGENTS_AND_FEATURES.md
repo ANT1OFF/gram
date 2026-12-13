@@ -163,17 +163,26 @@ changes into events that wake the thread that cares:
   records arming again (`armed` by `freeze`) only while its record stands with no stop, decline or
   hold and no merge card open, and only then arms it. That record is the last point a stop or
   decline holds it back: one recorded after it leaves GitHub's auto-merge armed until someone turns
-  it off (`set_auto_merge`) or holds the merge. A merge's whole exchange with the embedding app's
-  policy, re-asks and cards included, keeps its pull request reserved until how it ended is
-  recorded. A thread coming into the store with an intent (a reopen, an import) leaves an
+  it off (`set_auto_merge`) or holds the merge. A freeze ending that leaves an auto-merge off (a
+  stop, decline or hold, a card still open or cut off, a record it can't write) tells the pull
+  request's thread why, and nothing retries it: arm it again with `set_auto_merge` once the card is
+  answered. A merge's whole exchange with the embedding app's policy, re-asks and cards included,
+  keeps its pull request reserved until how it ended is recorded; one cut off, or a card that
+  couldn't be stored, releases it with the decision left uncertain, while a crash in between leaves
+  it reserved and a freeze ending says so. A thread coming into the store with an intent (a reopen, an import) leaves an
   uncertain decision where there was none, before any conflict strips that intent. A merge armed by
-  default (none is yet; only a conditional write that never replaces a decision arms one) carries
+  default (none is yet; only a write where the pull request has no decision at all, not even a
+  weak one, arms one) carries
   its own authorization. It stands only on its thread's main pull request under its own decision,
-  checked on every write of the thread. A stop, a decline or a merge card raised on the pull
-  request revokes it, and an unbind, a move, closing the thread or any other write that drops it
+  checked on every write of the thread. A stop, a decline, a merge card raised on the pull
+  request or any other decision that replaces its own revokes it, and an unbind, a move, closing the thread or any other write that drops it
   invalidates it for good. Its launch goes only under that exact authorization, its owner and main
-  binding, with no merge card open; otherwise the launch ends for good. A merge's last safe stop is
-  its launch's reservation: a stop or decline recorded after that says the merge may still land.
+  binding, with no merge card open; otherwise the launch ends for good, never retried, even when a
+  fresh intent has taken its place. A merge's last safe stop is its launch's reservation: a stop
+  or decline recorded after that says the merge may still land, to whoever recorded it (the
+  `merge_when_ready` or `set_auto_merge` call, the call the host's policy refused, and the person
+  rejecting a card, as a notification), and a stop after Gram saw the merge land says it had
+  already merged.
   A thread a revocation changes shows it on its next update. Only Gram's own
   tools, cards and app actions are recorded: a merge, stop or approval made with `gh` in a shell or
   in another GitHub client is not.

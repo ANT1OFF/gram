@@ -19,7 +19,7 @@ import {
   withServer,
   type World,
 } from "../orchestration/test-harness.ts";
-import { MERGE_CARD_ENDED_POLL } from "./pr-tools.ts";
+import { MERGE_CARD_ENDED_POLL } from "./pr-ended.ts";
 import { ready } from "./pr-tools-kit.ts";
 import { AppToolRegistry } from "./registry.ts";
 
