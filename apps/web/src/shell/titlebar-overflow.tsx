@@ -1,11 +1,11 @@
 import { Menu } from "@base-ui/react/menu";
 import { Ellipsis } from "lucide-react";
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useShortcutHint } from "@/keyboard/use-shortcut-hint";
-import { lazyPart } from "@/lib/lazy-part";
+import { lazyPart, useCancelOnEscape } from "@/lib/lazy-part";
 import { cn } from "@/lib/utils";
 import type { TitlebarFolds } from "@/shell/titlebar-fold";
 import { useTitlebarThread } from "@/shell/titlebar-slot";
@@ -34,11 +34,14 @@ export function TitlebarOverflow({
   const workspaceId = useViewWorkspace()?.workspace.id;
   const paletteHint = useShortcutHint("palette.open");
   const [wanted, setWanted] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [opening, setOpening] = useState(0);
   const [hint, setHint] = useState(false);
   const closedAt = useRef(0);
   const trigger = useRef<HTMLButtonElement>(null);
-  const mod = titlebarFold.useModule(wanted);
+  const mod = titlebarFold.useModule(wanted || menuOpen);
+  const cancelMenu = useCallback(() => setMenuOpen(false), []);
+  useCancelOnEscape(menuOpen && mod === undefined, cancelMenu);
   if (hostPage && carried === undefined) return null;
   const returnFocus = () => {
     const active = document.activeElement;
@@ -51,7 +54,9 @@ export function TitlebarOverflow({
   return (
     <Menu.Root
       key={portalScopeKey}
+      open={menuOpen && mod !== undefined}
       onOpenChange={(open) => {
+        setMenuOpen(open);
         if (open) {
           setWanted(true);
           setOpening((n) => n + 1);
