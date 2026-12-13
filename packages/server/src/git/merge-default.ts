@@ -36,13 +36,13 @@ export const liveCreation = (
   started: number,
   recorded: number,
 ) => {
-  let view: Record<string, unknown>;
+  let view: unknown;
   try {
     view = JSON.parse(stdout);
   } catch {
     return undefined;
   }
-  if (!view) return undefined;
+  if (!Predicate.isObject(view)) return undefined;
   const created = timestamp(view["createdAt"]);
   const updated = timestamp(view["updatedAt"]);
   const base = view["baseRefName"];

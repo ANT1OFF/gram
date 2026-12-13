@@ -66,6 +66,34 @@ const fixture = (world: Effect.Success<typeof makeWorld>, on: boolean, holdMerge
   });
 
 it.effect.skipIf(!hasGit)(
+  "a matching 1.58 receipt cannot be promoted by a new writer or consumed by the observer",
+  () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const { sql, store, scope, observe, get } = yield* fixture(world, true);
+          const [proof] = yield* sql<{
+            started: number;
+          }>`SELECT started_at AS started FROM pr_creations WHERE number=12 AND default_attempt='pending'`;
+          expect(proof).toBeDefined();
+          yield* sql`UPDATE pr_creations SET default_attempt=NULL WHERE number=12`;
+          yield* store.recordPrCreation(scope, { ...pr, url }, proof!.started, true);
+          const calls = world.ghCalls.length;
+          yield* observe();
+          expect(world.ghCalls).toHaveLength(calls);
+          expect((yield* get()).boundPr?.mergeWhenReady).toBeUndefined();
+          expect(yield* store.prMergeDecision(pr)).toBeUndefined();
+          expect(yield* sql`SELECT default_attempt FROM pr_creations`).toEqual([
+            { default_attempt: null },
+          ]);
+        }),
+      );
+    }).pipe(Effect.scoped),
+);
+
+it.effect.skipIf(!hasGit)(
   "off leaves the exact worker and decision bytes alone and makes no GitHub calls, even on later opt-in",
   () =>
     Effect.gen(function* () {

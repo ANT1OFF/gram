@@ -1234,11 +1234,11 @@ export const MergeWhenReadyLive = Layer.effect(
         if (site === undefined) return noCheckoutIn(bound.repo);
         const dir = yield* checkSiteFor(site.checkout, repoDirOf(site.checkout));
 
-        const run = automatic
+        const pinned = automatic
           ? (yield* localChecks.configuration(dir, site.projectId)).config
           : undefined;
-        if (automatic && !run) return undefined;
-        if (run?.repositorySetup) return "Re-arm manually to request setup approval.";
+        if (automatic && !pinned) return undefined;
+        if (pinned?.repositorySetup) return "Re-arm manually to request setup approval.";
 
         if (provenance !== undefined) return checkOwnershipWait(bound, head, provenance);
         const claim = yield* claimTurn(key, thread.id, bound, listener);
@@ -1247,7 +1247,7 @@ export const MergeWhenReadyLive = Layer.effect(
         const found = yield* localChecks
           .ensure(dir, head, base, {
             ...(site.projectId === undefined ? {} : { projectId: site.projectId }),
-            ...(run === undefined ? { approvalThread: thread.id } : { run }),
+            ...(pinned === undefined ? { approvalThread: thread.id } : { run: pinned }),
             pr: bound,
             since: intent.setAt,
             ...(verificationAfter.has(key) ? { after: verificationAfter.get(key)! } : {}),

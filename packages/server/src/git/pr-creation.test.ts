@@ -1,3 +1,4 @@
+import { repositoryOfIdentity } from "../host/repos.ts";
 import { expect, it } from "@effect/vitest";
 import { WorkspaceId, ProjectId, ThreadId } from "@gram/contracts";
 import { creationScope } from "../persistence/pr-creations.ts";
@@ -74,7 +75,7 @@ it.effect.skipIf(!hasGit)(
                           );
                         expect(args).toEqual(["remote", "get-url", "--all", "origin"]);
                         if (scenario === "retarget")
-                          return output("https://github.com/acme/other.git");
+                          return output("https://github.com/acme/secret.git");
                         if (scenario === "port")
                           return output("https://github.com:8443/acme/app.git");
                         if (scenario === "sshPort")
@@ -99,7 +100,7 @@ it.effect.skipIf(!hasGit)(
                       created = true;
                       yield* during;
                       if (scenario === "retarget")
-                        return output(url.replace("acme/app", "acme/other"));
+                        return output(url.replace("acme/app", "acme/secret"));
                       if (scenario === "park")
                         yield* store
                           .updateThread(id, (t) => ({ ...t, parked: true }))
@@ -145,9 +146,18 @@ it.effect.skipIf(!hasGit)(
             "headPrefix",
             "retarget",
           ].entries()) {
-            const result = yield* create(n + 30, scenario);
-            expect(result.number).toBe(n + 30);
-            expect((yield* store.getThread(id)).boundPr?.number).toBe(n + 30);
+            const number = scenario === "retarget" ? 150 : n + 30;
+            const result = yield* create(number, scenario);
+            expect(result.number).toBe(number);
+            const bound = (yield* store.getThread(id)).boundPr;
+            expect(bound?.number).toBe(number);
+            if (scenario === "retarget") {
+              expect(repositoryOfIdentity(before.checkout.cloneIdentity!)).toBe(
+                "github.com/acme/app",
+              );
+              expect(result.repo).toBe("acme/secret");
+              expect(bound?.repo).toBe("acme/secret");
+            }
             expect(yield* receipts, scenario).toEqual([]);
           }
           const scope = creationScope(before)!;
@@ -156,6 +166,7 @@ it.effect.skipIf(!hasGit)(
           const other = ThreadId.make("other");
           const elsewhere = WorkspaceId.make("elsewhere");
           for (const [n, patch] of [
+            { worker: other },
             { workerCreatedAt: before.createdAt + 1 },
             { branch: "another" },
             { project: ProjectId.make("elsewhere") },
@@ -173,6 +184,15 @@ it.effect.skipIf(!hasGit)(
             expect(yield* receipts).toEqual([]);
           }
           const during: ReadonlyArray<Effect.Effect<unknown, unknown>> = [
+            store.updateThread(id, (t) => {
+              const { branchMade: _, ...inherited } = t.checkout;
+              return { ...t, checkout: inherited };
+            }),
+            store.updateThread(id, (t) => ({ ...t, checkout: { ...t.checkout, untrusted: true } })),
+            store.updateThread(id, (t) => ({
+              ...t,
+              checkout: { ...t.checkout, cloneIdentity: "github.com/acme/secret" },
+            })),
             store.updateThread(id, (t) => ({ ...t, createdAt: t.createdAt + 1 })),
             store.updateThread(id, (t) => ({ ...t, checkout: { ...t.checkout, branch: "other" } })),
             store.updateThread(id, (t) => ({
