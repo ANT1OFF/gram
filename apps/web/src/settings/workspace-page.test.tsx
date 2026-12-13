@@ -51,7 +51,7 @@ describe("a workspace's settings page", () => {
     const { api, state, stored } = await mount();
     await renderInRouter(<WorkspaceSettingsPage workspaceId={state.workspace.id} />, { api });
     const control = await screen.findByRole("switch", {
-      name: "Merge worker pull requests when ready",
+      name: "Merge worker pull requests",
     });
     expect(control.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(control);
