@@ -1,3 +1,13 @@
+import {
+  completedReasonOf,
+  decodePlan,
+  type LedgerRead,
+  readLedger,
+  turnEndReasonOf,
+  TurnPlanJson,
+  turnRecord,
+  type TurnRow,
+} from "./ledger-reads.ts";
 import { noteWithdrawals } from "./default-period.ts";
 import type { PrCreationStore, DefaultAttempt } from "./pr-creations.ts";
 import { mergeHolder } from "./merge-holder.ts";
@@ -13,7 +23,7 @@ import {
   applySettingsPatch,
   CLOSED_THREADS_LIMIT,
   type ClosedThread,
-  CompletedReason,
+  type CompletedReason,
   DEFAULT_SETTINGS,
   DRAFT_STASH_LIMIT,
   DraftStash,
@@ -40,7 +50,7 @@ import {
   PendingRequest,
   PERSONAL_SETTINGS,
   personalSettingKey,
-  PlanItem,
+  type PlanItem,
   type ProfileId,
   Project,
   ProjectId,
@@ -76,7 +86,6 @@ import {
   type WaitItem,
   type WakeConditionFired,
   type WakeConditionSeen,
-  withoutHelperSteps,
   withoutPersonalSettings,
   WorkerReport,
   WorkspaceId,
@@ -396,21 +405,11 @@ export interface ActorEventRecord extends ActorEventEntry {
 
 const RESOLVED_WAITS_KEPT_MS = 30 * DAY_MS;
 
-interface LedgerRead {
-  requests: PendingRequest[];
-  lastTurn: TurnRecord | undefined;
-  usage: UsageSummary | undefined;
-  completedReason: CompletedReason | undefined;
-  plan: ThreadPlanRecord;
-}
-
 /** A thread's plan and the agent's latest todo list, as `thread_plans` keeps them. */
 export interface ThreadPlanRecord {
   readonly plan: ThreadPlan | undefined;
   readonly turnPlan: ReadonlyArray<PlanItem> | undefined;
 }
-
-const TurnPlanJson = Schema.Array(PlanItem);
 
 const samePrRef = (
   a: { readonly repo: string; readonly number: number },
@@ -1313,13 +1312,6 @@ const alreadyHere = (message: string) => new InvalidState({ message });
 
 const roleOf = (role: string): GramUIMessage["role"] =>
   role === "user" || role === "system" ? role : "assistant";
-const isCompletedReason = Schema.is(CompletedReason);
-const completedReasonOf = (reason: string | null | undefined) =>
-  isCompletedReason(reason) ? reason : undefined;
-const isTurnEndReason = Schema.is(TurnEndReason);
-const turnEndReasonOf = (reason: string | null | undefined) =>
-  isTurnEndReason(reason) ? reason : undefined;
-
 const toJson = <S extends Schema.Top>(schema: S, value: S["Type"]): string =>
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- stored values are JSON, so any stored schema encodes to unknown
   JSON.stringify(Schema.encodeSync(schema as unknown as Schema.Codec<S["Type"], unknown>)(value));
@@ -1580,35 +1572,8 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         Effect.gen(function* () {
           const [row] = yield* sql<{ plan: string | null; turn_plan: string | null }>`
             SELECT plan, turn_plan FROM thread_plans WHERE thread_id = ${threadId}`;
-          return yield* decodePlan(threadId, row);
+          return yield* decodePlan(unreadable, threadId, row);
         });
-      const decodePlan = (
-        threadId: string,
-        row: { plan: string | null; turn_plan: string | null } | undefined,
-      ) =>
-        Effect.gen(function* () {
-          const plan = row?.plan == null ? undefined : decodeStored(ThreadPlan, row.plan);
-          const turnPlan =
-            row?.turn_plan == null ? undefined : decodeStored(TurnPlanJson, row.turn_plan);
-          const record: ThreadPlanRecord = {
-            plan:
-              plan === undefined
-                ? undefined
-                : withoutHelperSteps(
-                    yield* readableRow(unreadable, "thread_plans.plan", threadId, plan),
-                  ),
-            turnPlan:
-              turnPlan === undefined
-                ? undefined
-                : yield* readableRow(unreadable, "thread_plans.turn_plan", threadId, turnPlan),
-          };
-          return {
-            record,
-            unreadPlan: plan?.ok === false ? row!.plan! : undefined,
-            unreadTurnPlan: turnPlan?.ok === false ? row!.turn_plan! : undefined,
-          };
-        });
-
       interface WakeRow {
         id: string;
         thread_id: string;
@@ -1940,22 +1905,6 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
             return rev;
           }),
         );
-
-      interface TurnRow {
-        id: string;
-        thread_id: string;
-        started_at: number;
-        ended_at: number | null;
-        reason: string | null;
-      }
-
-      const turnRecord = (r: TurnRow): TurnRecord => ({
-        id: TurnId.make(r.id),
-        threadId: ThreadId.make(r.thread_id),
-        startedAt: Number(r.started_at),
-        endedAt: r.ended_at === null ? undefined : Number(r.ended_at),
-        reason: turnEndReasonOf(r.reason),
-      });
 
       const entityStore = <S extends Schema.Top & { Type: { id: string } }>(
         table: "labels" | "palettes" | "profiles",
@@ -3240,72 +3189,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
               ),
             ),
           ),
-        ledgerReads: (ids) =>
-          run(
-            Effect.gen(function* () {
-              const result = new Map<ThreadId, LedgerRead>();
-              if (ids.length === 0) return result;
-              const keys = JSON.stringify(ids);
-              // Drive both lookups from the caller's worker set. The latest inserted turn
-              // and latest billed turn can differ even when there is no running turn.
-              const workers = yield* sql<{
-                worker: ThreadId;
-                completed_reason: string | null;
-                plan: string | null;
-                turn_plan: string | null;
-                id: string | null;
-                started_at: number;
-                ended_at: number | null;
-                reason: string | null;
-                usage_id: string | null;
-                usage: string | null;
-              }>`SELECT w.value AS worker, t.completed_reason, p.plan, p.turn_plan,
-            last.id, last.started_at, last.ended_at, last.reason, billed.id AS usage_id, billed.usage
-            FROM json_each(${keys}) w
-            LEFT JOIN threads t ON t.id = w.value
-            LEFT JOIN thread_plans p ON p.thread_id = w.value
-            LEFT JOIN turns last ON last.rowid = (
-              SELECT MAX(rowid) FROM turns WHERE thread_id = w.value)
-            LEFT JOIN turns billed ON billed.rowid = (
-              SELECT rowid FROM turns WHERE thread_id = w.value
-                AND ended_at IS NOT NULL AND usage IS NOT NULL
-              ORDER BY ended_at DESC, rowid DESC LIMIT 1)`;
-              for (const row of workers) {
-                result.set(row.worker, {
-                  requests: [],
-                  lastTurn:
-                    row.id === null
-                      ? undefined
-                      : turnRecord({ ...row, id: row.id, thread_id: row.worker }),
-                  usage:
-                    row.usage === null || row.usage_id === null
-                      ? undefined
-                      : yield* readableRow(
-                          unreadable,
-                          "turns.usage",
-                          row.usage_id,
-                          decodeStored(UsageSummary, row.usage),
-                        ),
-                  completedReason: completedReasonOf(row.completed_reason),
-                  plan: (yield* decodePlan(row.worker, row)).record,
-                });
-              }
-              const requests = yield* sql<{ thread_id: ThreadId; id: string; request: string }>`
-            SELECT thread_id,id,request FROM pending_requests
-            WHERE thread_id IN (SELECT value FROM json_each(${keys}))
-            ORDER BY thread_id, created_at, rowid`;
-              for (const row of requests) {
-                const request = yield* readableRow(
-                  unreadable,
-                  "requests",
-                  row.thread_id + "/" + row.id,
-                  decodeStored(PendingRequest, row.request),
-                );
-                if (request !== undefined) result.get(row.thread_id)!.requests.push(request);
-              }
-              return result;
-            }),
-          ),
+        ledgerReads: (ids) => run(readLedger(sql, unreadable, ids)),
         lastTurnUsage: (threadId) =>
           run(
             sql<{ id: string; usage: string }>`SELECT id, usage FROM turns
