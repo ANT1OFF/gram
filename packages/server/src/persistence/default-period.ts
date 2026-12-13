@@ -51,6 +51,7 @@ export const activePeriod = (sql: SqlClient.SqlClient, id: WorkspaceId) =>
   );
 
 export interface Withdrawn {
+  readonly status: "merged" | "merging" | "withdrawn";
   readonly id: ThreadId;
   readonly repo: string;
   readonly number: number;
@@ -66,7 +67,15 @@ export const noteWithdrawals = (sql: SqlClient.SqlClient, state: WorkspaceState)
     if (state.charter.mergeDefault === "whenReady") return;
     const notes = yield* Withdrawals;
     if (!notes) return;
-    const rows = yield* sql<Withdrawn>`SELECT c.worker AS id,c.repo,c.number
+    const rows = yield* sql<Withdrawn>`SELECT c.worker AS id,c.repo,c.number,
+      CASE WHEN EXISTS (SELECT 1 FROM pr_merge_landed WHERE repo=c.repo AND number=c.number)
+        THEN 'merged'
+        WHEN EXISTS (SELECT 1 FROM merge_fences
+          WHERE json_extract(launch,'$.pending.authorization')=d.grant_id
+          AND json_extract(launch,'$.pending.threadId')=c.worker
+          AND json_extract(launch,'$.pending.pr.repo')=c.repo COLLATE NOCASE
+          AND json_extract(launch,'$.pending.pr.number')=c.number)
+        THEN 'merging' ELSE 'withdrawn' END AS status
       FROM pr_creations c JOIN pr_merge_decisions d USING(repo,number)
       JOIN workspaces w ON w.id=c.workspace JOIN threads t ON t.id=c.worker
       WHERE c.workspace=${state.workspace.id} AND json_extract(w.data,'$.charter.mergeDefault')='whenReady'

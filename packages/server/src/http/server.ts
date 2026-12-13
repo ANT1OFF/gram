@@ -1,3 +1,4 @@
+import { WithdrawalRefreshLive } from "../orchestration/service/withdrawals.ts";
 import { join } from "node:path";
 import { NOBODY, ReadingAs, SERVER } from "../embedding/readable-by.ts";
 import { KeptSessions } from "../runtime/kept-sessions.ts";
@@ -849,6 +850,7 @@ export const ServerCore = Layer.unwrap(
     return Layer.mergeAll(
       HiddenPrsLive,
       MergeDefaultLive,
+      WithdrawalRefreshLive,
       PrAppToolsLive,
       ReviewAppToolsLive,
       ReadAppToolsLive,

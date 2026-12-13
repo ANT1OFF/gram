@@ -1,3 +1,4 @@
+import { withdrawalOutcomes } from "./withdrawal-outcomes.ts";
 import { defaultPeriods } from "./default-period.ts";
 import { defaultAttempts } from "./default-attempt.ts";
 import { prCreations } from "./pr-creations.ts";
@@ -596,6 +597,7 @@ export const migrations = {
   "0028_pr_creations": prCreations,
   "0029_default_attempts": defaultAttempts,
   "0030_default_periods": defaultPeriods,
+  "0031_withdrawal_outcomes": withdrawalOutcomes,
 };
 
 const MOVED: ReadonlyArray<{ readonly from: number; readonly name: string }> = [

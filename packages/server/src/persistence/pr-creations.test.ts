@@ -169,3 +169,32 @@ it.effect("upgrading 0029 retires pending receipts with no continuous setting hi
     ),
   ),
 );
+
+it.effect("upgrading 0030 repairs only confirmed withdrawals and preserves later vetoes", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO pr_merge_decisions(repo,number,kind,actor,at) VALUES
+      ('acme/app',12,'uncertain','settingOff',1),('acme/app',13,'uncertain','settingOff',1),
+      ('acme/app',14,'stopped','user',1),('acme/app',15,'declined','user',1)`;
+    yield* sql`INSERT INTO pr_merge_landed VALUES('ACME/app',12),('acme/app',14)`;
+    yield* Effect.gen(function* () {
+      yield* sql`INSERT INTO pr_merge_landed VALUES('acme/app',15)`;
+      expect(yield* sql`SELECT number,kind FROM pr_merge_decisions ORDER BY number`).toEqual([
+        { number: 12, kind: "merged" },
+        { number: 13, kind: "uncertain" },
+        { number: 14, kind: "stopped" },
+        { number: 15, kind: "declined" },
+      ]);
+    }).pipe(Effect.provide(SqliteMigrator.layer(migratorOptions(migrations))));
+  }).pipe(
+    Effect.provide(
+      SqliteMigrator.layer(
+        migratorOptions(
+          Object.fromEntries(
+            Object.entries(migrations).filter(([key]) => Number(key.slice(0, 4)) <= 30),
+          ),
+        ),
+      ).pipe(Layer.provideMerge(SqliteClient.layer({ filename: ":memory:" }))),
+    ),
+  ),
+);

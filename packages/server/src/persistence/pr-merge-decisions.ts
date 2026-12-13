@@ -111,7 +111,9 @@ export const unrecordedFrom = (error: SqlError): MergeDecisionUnrecorded =>
   });
 
 /** A decision as stored, with when it was last written. */
-export interface StoredPrMergeDecision extends PrMergeDecision {
+export interface StoredPrMergeDecision extends Omit<PrMergeDecision, "kind"> {
+  /** Only a confirmed landing can turn a late withdrawal into a merged outcome. */
+  readonly kind: PrMergeDecisionKind | "merged";
   readonly at: number;
 }
 
@@ -550,7 +552,7 @@ export const readPrMergeDecision = (
   sql<{
     repo: string;
     number: number;
-    kind: PrMergeDecisionKind;
+    kind: StoredPrMergeDecision["kind"];
     actor: string | null;
     owner: string | null;
     authorization: string | null;
