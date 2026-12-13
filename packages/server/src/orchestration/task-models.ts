@@ -1,5 +1,6 @@
 import {
   DEFAULT_CHARTER,
+  slotAgent,
   NEW_WORKSPACE_CHOICES,
   type Autonomy,
   type ModelRef,
@@ -22,7 +23,12 @@ export const subscriptionTaskCharter = (
 ): OrchestratorCharter => {
   const recommended = recommendedSetupOn({ agents });
   const model: ModelSlot | undefined =
-    selected ?? (recommended ? { tier: "lead" } : agents.defaultModel);
+    selected ??
+    (recommended
+      ? { tier: "lead" }
+      : slotAgent(agents.defaultModel) === "antigravity"
+        ? undefined
+        : agents.defaultModel);
   const roster =
     recommended && (agents.workerModels ?? []).length === 0
       ? RECOMMENDED_ROSTER

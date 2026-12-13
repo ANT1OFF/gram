@@ -56,6 +56,7 @@ import {
   firstMessageOf,
   startFrom,
   subscriptionWorkspaceCharter,
+  workspaceChatDefault,
   toggleRepo,
   workspaceNameFor,
   type NewWorkspaceDraft,
@@ -109,7 +110,7 @@ export function NewWorkspaceSheet({
   const codexDiscovery = useModelsSettled("codex");
   const modelsSettled = claudeDiscovery.settled && codexDiscovery.settled;
   const explicitModel =
-    settings?.agents.defaultModel !== undefined ||
+    workspaceChatDefault(settings) !== undefined ||
     workspaces.find((state) => state.workspace.id === from)?.charter.orchestratorModel !==
       undefined;
   const loaded =

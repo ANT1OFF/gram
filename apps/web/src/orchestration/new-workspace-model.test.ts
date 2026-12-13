@@ -12,6 +12,7 @@ import {
   emptyNewWorkspace,
   startFrom,
   subscriptionWorkspaceCharter,
+  workspaceChatDefault,
 } from "./new-workspace-model";
 
 const claude: AgentModel[] = [
@@ -36,6 +37,26 @@ describe("subscription workspace defaults", () => {
       expect(charter.orchestratorModel).not.toHaveProperty("profileId");
     },
   );
+
+  it("still discovers Claude and Codex with an Antigravity chat default and leaves an Antigravity-only workspace unset", () => {
+    const settings = {
+      ...DEFAULT_SETTINGS,
+      agents: {
+        ...DEFAULT_SETTINGS.agents,
+        defaultModel: { agent: "antigravity", model: "gemini-test" } as const,
+      },
+    };
+    expect(workspaceChatDefault(settings)).toBeUndefined();
+    expect(subscriptionWorkspaceCharter(settings, claude, undefined).orchestratorModel?.agent).toBe(
+      "claude",
+    );
+    expect(subscriptionWorkspaceCharter(settings, undefined, codex).orchestratorModel?.agent).toBe(
+      "codex",
+    );
+    expect(subscriptionWorkspaceCharter(settings, undefined, undefined)).not.toHaveProperty(
+      "orchestratorModel",
+    );
+  });
 
   it("uses the discovered Codex default when only Codex can list local models", () => {
     expect(

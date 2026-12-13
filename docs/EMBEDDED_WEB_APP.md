@@ -303,8 +303,8 @@ takes it as before.
 **More agents for the roles.** Antigravity, Grok Build and OpenCode are offered for workers
 without any option. `roleAgents: ["grok", "antigravity"]` offers Grok Build and Antigravity beside
 Claude Code and Codex where a workspace's orchestrator is picked; list either or both. The server
-decides: it admits each as orchestrator only when it runs with it in `GRAM_ROLE_AGENTS` (`grok`,
-`antigravity`, or `grok,antigravity`), and refuses a pick otherwise. Either works only at Full
+requires `GRAM_ROLE_AGENTS=grok` for Grok Build. Antigravity is available for orchestrator
+switches without either option. Servers still accept `antigravity` in `GRAM_ROLE_AGENTS`. Either works only at Full
 autonomy and never under your decision hook, which gates every session: neither can enforce the
 outward gate. Both run in a config home of Gram's own wherever they run, so no allow rule of the
 person's clears their calls. OpenCode doesn't: wherever it runs it loads the account's own OpenCode

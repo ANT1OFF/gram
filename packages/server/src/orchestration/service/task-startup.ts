@@ -6,11 +6,13 @@ import {
   type StartTaskInput,
   type TaskModelSelection,
   defaultSlotOf,
+  slotAgent,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { moveKindOf } from "../../runtime/agent-switch.ts";
 import { discoverDefaultModel } from "../../runtime/default-model.ts";
 import { slotHereNow } from "../../runtime/model-slots.ts";
+import { orchestratorGateRefusal } from "../gate-needs.ts";
 import { subscriptionTaskCharter } from "../task-models.ts";
 import { sameTaskModel, sameTaskSelection } from "../task-selection.ts";
 import {
@@ -42,7 +44,11 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
     Effect.gen(function* () {
       const settings = yield* store.getSettings;
       const own = yield* slotHereNow(hosts, charter.orchestratorModel);
-      const app = own.model === undefined ? yield* slotHereNow(hosts, defaultSlotOf(settings)) : {};
+      const fallback = defaultSlotOf(settings);
+      const app =
+        own.model === undefined && slotAgent(fallback) !== "antigravity"
+          ? yield* slotHereNow(hosts, fallback)
+          : {};
       const preferred = own.model ?? app.model;
       const model = preferred ?? expected ?? (yield* discoverDefaultModel(hosts));
       const missing = own.missing ?? (preferred === undefined ? app.missing : undefined);
@@ -50,6 +56,11 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
         missing === undefined
           ? undefined
           : `The orchestrator's ${own.missing === undefined ? "default " : ""}model can't run here: ${missing}. It opens on ${workerModelLabel(model)} instead.`;
+      if (model.agent === "antigravity" && own.model === undefined)
+        return yield* new InvalidState({
+          message:
+            "Select Antigravity explicitly for a Full autonomy workspace, or choose Claude Code or Codex.",
+        });
       if (!admittedForRole(model.agent, "orchestrator"))
         return yield* new InvalidState({
           message: `${kindName(model.agent)} cannot orchestrate. Choose an admitted harness explicitly in Settings → Workspaces.`,
@@ -60,6 +71,8 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
             "The task's selected orchestrator changed. Check the task preview and start again.",
         });
       const gate = gateOfAutonomy(autonomyOf(charter));
+      const why = yield* orchestratorGateRefusal(model, gate, kit.hookOn);
+      if (why !== undefined) return yield* new InvalidState({ message: why });
       const mode = startModeFor(
         model.agent,
         settings,
@@ -146,6 +159,14 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
         picked !== undefined &&
         !sameTaskModel(holder.model, picked) &&
         (switching === undefined || !sameTaskModel(switching, picked));
+      if (moves) {
+        const why = yield* orchestratorGateRefusal(
+          picked,
+          gateOfAutonomy(autonomyOf(charter)),
+          kit.hookOn,
+        );
+        if (why !== undefined) return yield* new InvalidState({ message: why });
+      }
       const move = moves
         ? yield* moveKindOf(store, hosts, holder, picked).pipe(
             Effect.mapError(
@@ -172,7 +193,7 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
             message: "The task's selected harness changed. Check the task preview and start again.",
           });
       });
-      return { selection, fresh };
+      return { selection, fresh, state: context.state };
     });
 
   const taskPreflight: OrchestrationShape["taskPreflight"] = (input) =>
@@ -196,25 +217,58 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
         : startupKeysOf(state.workspace.id, state);
     });
 
-  const withTaskStartup: OrchestrationShape["withTaskStartup"] = (input, selected, run) =>
-    Effect.gen(function* () {
-      const plan = yield* taskPlan(input);
-      return yield* underKeysOf(
-        taskStartupLock,
-        startupKeys(input),
-        Effect.gen(function* () {
-          yield* plan.fresh;
-          if (selected !== undefined && !sameTaskSelection(plan.selection, selected))
-            return yield* new InvalidState({
-              message:
-                "The task's selected harness changed. Check the task preview and start again.",
-            });
-          return yield* run(plan.selection);
-        }),
-      );
-    });
+  const withTaskStartup =
+    (
+      openForTask: (pick?: ModelRef) => OrchestrationShape["open"],
+    ): OrchestrationShape["withTaskStartup"] =>
+    (input, selected, run) =>
+      Effect.gen(function* () {
+        const plan = yield* taskPlan(input);
+        return yield* underKeysOf(
+          taskStartupLock,
+          startupKeys(input),
+          Effect.gen(function* () {
+            yield* plan.fresh;
+            if (selected !== undefined && !sameTaskSelection(plan.selection, selected))
+              return yield* new InvalidState({
+                message:
+                  "The task's selected harness changed. Check the task preview and start again.",
+              });
+            const { target, autonomy, orchestrator: picked } = input;
+            const current = plan.selection;
+            const firstPick = current.orchestratorThreadId === undefined ? picked : undefined;
+            const open = openForTask(firstPick)(
+              "projectId" in target ? { projectId: target.projectId, autonomy } : target,
+              current.orchestratorThreadId !== undefined && picked !== undefined
+                ? undefined
+                : current.orchestrator,
+            );
+            const result = yield* run(open);
+            if (
+              firstPick !== undefined &&
+              plan.state !== undefined &&
+              sameTaskModel(firstPick, current.orchestrator)
+            ) {
+              const id = plan.state.workspace.id;
+              const latest = yield* store.getWorkspace(id);
+              const why = yield* orchestratorGateRefusal(
+                firstPick,
+                gateOfAutonomy(autonomyOf(latest.charter)),
+                kit.hookOn,
+              );
+              if (why !== undefined) return result;
+              yield* store.updateWorkspace(id, (state) => ({
+                ...state,
+                charter: { ...state.charter, orchestratorModel: firstPick },
+              }));
+              yield* kit.workspacesChanged;
+            }
+            return result;
+          }),
+        );
+      });
 
-  return { openModel, taskPreflight, withTaskStartup };
+  return { openModel, taskPreflight, withTaskStartup, startupKeys };
 };
 
 /** What `makeTaskStartup` makes, for the parts whose `deps` take some of it. */

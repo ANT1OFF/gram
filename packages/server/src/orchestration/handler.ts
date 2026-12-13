@@ -97,14 +97,9 @@ export const orchestrationHandlers = Effect.gen(function* () {
             ...(picked === undefined ? {} : { orchestrator: picked }),
           },
           selection,
-          (current) =>
+          (open) =>
             Effect.gen(function* () {
-              const orchestrator = yield* orchestration.open(
-                "projectId" in target ? { projectId: target.projectId, autonomy } : target,
-                current.orchestratorThreadId !== undefined && picked !== undefined
-                  ? undefined
-                  : current.orchestrator,
-              );
+              const orchestrator = yield* open;
               if (orchestrator.workspaceId === undefined) {
                 return yield* new InvalidState({ message: "The orchestrator has no workspace." });
               }
