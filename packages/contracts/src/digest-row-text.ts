@@ -21,34 +21,6 @@ export const mergeText = (pr: Pick<WorkerPr, "state" | "mergeState">): string | 
   return pr.mergeState in MERGE_WORDS ? MERGE_WORDS[pr.mergeState] : `merge ${pr.mergeState}`;
 };
 
-/**
- * What Gram will do about merging a PR, as a row gives it: armed, held and why, or flagged as green
- * and mergeable with nothing set to merge or hold it. Nothing for a PR with no intent and no flag.
- */
-export const mergeIntentText = (
-  pr: Pick<WorkerPr, "state" | "mergeWhenReady" | "unarmedReadyMin">,
-): ReadonlyArray<string> => {
-  if (pr.state !== undefined && pr.state !== "open") return [];
-  const intent = pr.mergeWhenReady;
-  if (intent === undefined)
-    return pr.unarmedReadyMin === undefined
-      ? []
-      : [`green and mergeable ${pr.unarmedReadyMin} min, neither armed nor held`];
-  if (intent.hold === undefined) {
-    const after = (intent.after ?? []).map((ref) => `${ref.repo}#${ref.number}`);
-    return [
-      `merge armed${after.length === 0 ? "" : ` after ${after.join(", ")}`}${intent.refused === true ? ", refused on this head" : ""}`,
-    ];
-  }
-  const facts = [
-    intent.heldBy === "orchestrator" ? "by you" : "by the worker",
-    ...(intent.heldMin === undefined ? [] : [`${intent.heldMin} min`]),
-    ...(intent.holdWaitsOn === "agent" ? ["waits on an agent"] : []),
-    ...(intent.holdIdle === true ? ["nothing set to end it"] : []),
-  ];
-  return [`merge held (${facts.join(", ")}): "${inline(intent.hold, REASON_MAX)}"`];
-};
-
 /** A PR's local check as a row gives it: a queued one is only "queued". */
 export const localCheckText = (check: NonNullable<WorkerPr["localCheck"]>): string =>
   check.reason?.startsWith("queued") === true
@@ -90,8 +62,11 @@ const dependencyText = (dependency: WorkerPrDependency): string => {
   return `${dependency.repo}#${dependency.number}${facts.length === 0 ? "" : ` (${facts.join(", ")})`}`;
 };
 
-/** A worker's PR as a digest row gives it, with what it depends on. */
-export const prText = (pr: WorkerPr): string => {
+/** Words a digest's caller adds to each PR's facts, e.g. what will merge it. */
+export type DigestPrWords = (pr: WorkerPr) => ReadonlyArray<string>;
+
+/** A worker's PR as a digest row gives it, with what it depends on and `words`' facts. */
+export const prText = (pr: WorkerPr, words?: DigestPrWords): string => {
   const merge = mergeText(pr);
   const facts = [
     ...(pr.state === undefined || pr.state === "open" ? [] : [pr.state]),
@@ -99,7 +74,7 @@ export const prText = (pr: WorkerPr): string => {
     ...(pr.verdictOnHead === undefined ? [] : [`verdict ${pr.verdictOnHead}`]),
     ...(merge === undefined ? [] : [merge]),
     ...(pr.localCheck === undefined ? [] : [localCheckText(pr.localCheck)]),
-    ...mergeIntentText(pr),
+    ...(words?.(pr) ?? []),
   ];
   const chain = (pr.dependsOn ?? []).map((dependency) => ` ← ${dependencyText(dependency)}`);
   return `PR ${pr.repo}#${pr.number}${facts.length === 0 ? "" : ` (${facts.join(", ")})`}${chain.join("")}`;

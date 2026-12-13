@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { expect, it } from "vitest";
-import { OrchestrationDigest, serializeDigest, WorkerReport } from "./orchestration.ts";
+import { serializeDigest } from "./digest-text.ts";
+import { OrchestrationDigest, WorkerReport } from "./orchestration.ts";
 import { expectRoundTrip } from "./test-utils.ts";
 
 const decode =

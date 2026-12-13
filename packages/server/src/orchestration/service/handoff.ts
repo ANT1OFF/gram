@@ -45,6 +45,7 @@ import {
 } from "./handoff-words.ts";
 import type { OrchestrationShape } from "./shape.ts";
 import type { LedgerWatch } from "./ledger-watch.ts";
+import { mergeIntentText } from "../merge-intent-text.ts";
 
 /**
  * The key of a handoff's checkpoint prompt. Its own, so a digest asked for meanwhile can't replace
@@ -203,7 +204,7 @@ export const makeHandoff = (kit: OrchestrationKit, deps: HandoffDeps) => {
           ],
           ...(state.paused === undefined ? {} : { paused: state.paused }),
         };
-        const input: UserInput = { text: serializeDigest(digest), notice: digest };
+        const input: UserInput = { text: serializeDigest(digest, mergeIntentText), notice: digest };
         return input;
       }),
     accepted: () => Effect.void,

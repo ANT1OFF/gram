@@ -8,6 +8,7 @@ import {
   type PrStatus,
 } from "@gram/contracts";
 import { featuresOf, type WorkerFacts } from "./ledger.ts";
+import { mergeIntentText } from "./merge-intent-text.ts";
 import {
   mergeGapNotes,
   mergeGapsOf,
@@ -84,7 +85,7 @@ describe("a worker's PR ready to merge with nothing set to merge or hold it", ()
     const flagged = surveyed(since, facts(), later);
     expect(rowOf(flagged).pr?.unarmedReadyMin).toBe(UNARMED_READY_FLAG_MIN);
     expect(mergeGapNotes(flagged)).toHaveLength(1);
-    expect(serializeDigest(digestOf(flagged))).toContain("neither armed nor held");
+    expect(serializeDigest(digestOf(flagged), mergeIntentText)).toContain("neither armed nor held");
 
     const armed = surveyed(
       since,
