@@ -582,6 +582,53 @@ describe("Grok Build host", () => {
       cwd: "/work",
     });
   });
+
+  it("attributes the initial model and updated model after mid-session setModel switches", async () => {
+    const agent = fakeAgent();
+    const starts: Array<unknown> = [];
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const host = yield* hostWith(agent);
+          const session = yield* host.open({
+            threadId: ThreadId.make("t-grok-model"),
+            cwd: "/work",
+            permissionMode: "default",
+          });
+          let turnEnded = yield* Deferred.make<void>();
+          const fiber = yield* Stream.runForEach(session.events, (event) =>
+            Effect.gen(function* () {
+              if (event.type === "chunk" && event.chunk.type === "start") {
+                starts.push(event.chunk.messageMetadata);
+              }
+              if (event.type === "request") {
+                yield* session.respond(event.request.id, {
+                  kind: "approval",
+                  decision: "allow",
+                  scope: "once",
+                });
+              }
+              if (event.type === "turnEnd") yield* Deferred.succeed(turnEnded, undefined);
+            }),
+          ).pipe(Effect.forkScoped);
+
+          yield* session.send({ text: "first turn" });
+          yield* Deferred.await(turnEnded);
+
+          turnEnded = yield* Deferred.make<void>();
+          yield* session.setModel({ agent: "grok", model: "grok-4.8" });
+          yield* session.send({ text: "second turn" });
+          yield* Deferred.await(turnEnded);
+          yield* Fiber.interrupt(fiber);
+        }),
+      ),
+    );
+
+    expect(starts).toEqual([
+      { agent: "grok", agentSessionId: "new-session", model: "grok-4.7" },
+      { agent: "grok", agentSessionId: "new-session", model: "grok-4.8" },
+    ]);
+  });
 });
 
 const recording = () => {

@@ -11,7 +11,7 @@ import { create } from "zustand";
 type UsageLimitEvent = Extract<ServerEvent, { type: "usageLimit" }>;
 
 /** The subscriptions the meter knows: the CLIs' own logins, never a gateway's. */
-export const LIMIT_PROVIDERS = ["claude", "codex", "grok", "copilot"] as const;
+export const LIMIT_PROVIDERS = ["claude", "codex", "antigravity", "grok", "copilot"] as const;
 export type LimitProvider = (typeof LIMIT_PROVIDERS)[number];
 
 export const LIMIT_WINDOWS = ["fiveHour", "weekly", "monthly", "premium"] as const;

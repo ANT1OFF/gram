@@ -19,11 +19,16 @@ import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
 import {
   agentStopped,
+  holdOf,
   holdingLimit,
   limitReached,
+  limitUses,
   subscriptionAgents,
+  summarySubscriptionLimits,
   subscriptionLimits,
 } from "./limit-pause.ts";
+import { emptyOutbox } from "./outbox.ts";
+import { sameLimitKey, withLiftedHolds, withLimitHold } from "./service/held-outbox.ts";
 import { Orchestration } from "./service.ts";
 import {
   makeWorld,
@@ -395,5 +400,153 @@ describe("a Copilot quota that stops only some models", () => {
     const limits = subscriptionLimits([full, premium], new Set(["copilot"]), NOW);
     expect(holdingLimit(limits, undefined)).toEqual(full);
     expect(agentStopped(limits, undefined, "copilot", NOW)).toBe(true);
+  });
+
+  it("matches pre-upgrade Copilot holds (without quota) against live chat readings without duplicating or colliding with premium", () => {
+    const legacyHold = {
+      agent: "copilot",
+      window: "monthly",
+      decision: "keepGoing" as const,
+      until: RESET,
+      usedPct: 92,
+      at: NOW - 10_000,
+    };
+    const highChat = { ...chat, utilization: 0.95 };
+    expect(holdOf([legacyHold], highChat, NOW)).toEqual(legacyHold);
+    expect(holdOf([legacyHold], premium, NOW)).toBeUndefined();
+    expect(sameLimitKey(legacyHold, highChat)).toBe(true);
+    expect(sameLimitKey(legacyHold, premium)).toBe(false);
+    expect(limitUses([highChat], [legacyHold], NOW)).toEqual([
+      {
+        agent: "copilot",
+        window: "monthly",
+        quota: "chat",
+        usedPct: 95,
+        resetsAt: RESET,
+        hold: "keepGoing",
+      },
+    ]);
+
+    const replaced = withLimitHold(
+      {
+        ...emptyOutbox,
+        limitHolds: [legacyHold],
+      },
+      { ...legacyHold, decision: "paused", usedPct: 96, at: NOW },
+      NOW,
+    );
+    expect(replaced.limitHolds).toHaveLength(1);
+    expect(replaced.limitHolds?.[0]?.decision).toBe("paused");
+    expect(agentStopped([], replaced.limitHolds, "copilot", NOW)).toBe(true);
+
+    const lifted = withLiftedHolds(replaced, [replaced.limitHolds![0]!], NOW);
+    expect(lifted.limitHolds?.[0]?.until).toBe(NOW);
+  });
+});
+
+describe("Antigravity Gemini pool limits in ledger, digest, and mixed-roster admission", () => {
+  const NOW = Date.UTC(2026, 11, 13, 20);
+  const RESET_5H = NOW + 3 * 3_600_000;
+  const RESET_7D = NOW + 5 * 24 * 3_600_000;
+
+  const geminiRecord = (
+    window: "five_hour" | "seven_day",
+    utilization: number,
+    resetsAt: number,
+  ): LimitRecord => ({
+    agent: "antigravity",
+    window,
+    quota: "gemini",
+    scope: "models",
+    status: utilization >= 1 ? "rejected" : "allowed",
+    utilization,
+    resetsAt,
+    at: NOW,
+    samples: [],
+  });
+
+  it("includes Antigravity Gemini limits in summarySubscriptionLimits, limitUses, and serialized digest", () => {
+    const agents = subscriptionAgents(
+      { workerModels: [{ agent: "antigravity", model: "gemini-4-neon" }] },
+      undefined,
+    );
+    expect([...agents]).toEqual(["antigravity"]);
+    const records: ReadonlyArray<LimitRecord> = [
+      geminiRecord("five_hour", 0.42, RESET_5H),
+      geminiRecord("seven_day", 0.15, RESET_7D),
+    ];
+    const uses = limitUses(summarySubscriptionLimits(records, agents, NOW), undefined, NOW);
+    expect(uses).toEqual([
+      {
+        agent: "antigravity",
+        window: "fiveHour",
+        quota: "gemini",
+        usedPct: 42,
+        resetsAt: RESET_5H,
+      },
+      {
+        agent: "antigravity",
+        window: "weekly",
+        quota: "gemini",
+        usedPct: 15,
+        resetsAt: RESET_7D,
+      },
+    ]);
+    const text = serializeDigest({
+      kind: "orchestration",
+      variant: "boot",
+      generation: 1,
+      workspaceId: "ws-1" as never,
+      workspaceName: "shop",
+      reasons: [],
+      changes: [],
+      reports: [],
+      features: [],
+      budget: { liveWorkers: 1, maxConcurrentWorkers: 4, costUsdToday: 0, limits: uses },
+      notes: [],
+    });
+    expect(text).toContain("Gemini");
+    expect(text).toContain("42%");
+  });
+
+  it("stops Gemini models when the Gemini pool is exhausted without blocking unrelated Antigravity models", () => {
+    const exhausted = geminiRecord("five_hour", 1, RESET_5H);
+    const weekly = geminiRecord("seven_day", 0.3, RESET_7D);
+    const records = [exhausted, weekly];
+    const agents = new Set(["antigravity"]);
+
+    // Account-wide (no model specified) and third-party models on Antigravity are unaffected.
+    expect(subscriptionLimits(records, agents, NOW)).toEqual([]);
+    const gptLimits = subscriptionLimits(records, agents, NOW, "gpt-oss-120b-medium");
+    expect(gptLimits).toEqual([]);
+    expect(holdingLimit(gptLimits, undefined)).toBeUndefined();
+    expect(holdingLimit(gptLimits, 90)).toBeUndefined();
+    expect(limitReached(gptLimits)).toBeUndefined();
+    expect(agentStopped(gptLimits, undefined, "antigravity", NOW, "gpt-oss-120b-medium")).toBe(
+      false,
+    );
+
+    // Gemini models on Antigravity ARE held, reached, and stopped.
+    const geminiLimits = subscriptionLimits(records, agents, NOW, "gemini-4-neon");
+    expect(geminiLimits).toEqual([exhausted, weekly]);
+    expect(holdingLimit(geminiLimits, undefined)).toEqual(exhausted);
+    expect(limitReached(geminiLimits)).toEqual(exhausted);
+    expect(agentStopped(geminiLimits, undefined, "antigravity", NOW, "gemini-4-neon")).toBe(true);
+
+    // A user pause hold on Antigravity's Gemini pool only stops Gemini models, not GPT-OSS.
+    const geminiHold = [
+      {
+        agent: "antigravity",
+        window: "five_hour",
+        quota: "gemini",
+        scope: "models" as const,
+        decision: "paused" as const,
+        until: RESET_5H,
+        usedPct: 95,
+        at: NOW,
+      },
+    ];
+    expect(agentStopped([], geminiHold, "antigravity", NOW, "gpt-oss-120b-medium")).toBe(false);
+    expect(agentStopped([], geminiHold, "antigravity", NOW, "gemini-4-carbon")).toBe(true);
   });
 });

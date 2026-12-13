@@ -33,6 +33,7 @@ import {
   creditsText,
   forecastText,
   limitPercent,
+  limitProviderLabel,
   meterHint,
   meterButtonLabel,
   meterLabel,
@@ -346,13 +347,13 @@ function ProviderLimits({
   const age = agoText(newest.at ?? now, now);
   return (
     <section
-      aria-label={agentLabel(provider)}
+      aria-label={limitProviderLabel(provider)}
       data-provider={provider}
       className="grid gap-1.5 not-first-of-type:border-t not-first-of-type:border-border not-first-of-type:pt-3"
     >
       <div className={cn(LIMIT_ROW, "items-baseline")}>
         <div className="col-span-2 flex min-w-0 items-baseline gap-2">
-          <h3 className="truncate font-medium whitespace-nowrap">{agentLabel(provider)}</h3>
+          <h3 className="truncate font-medium whitespace-nowrap">{limitProviderLabel(provider)}</h3>
           {thisThread && (
             <span
               data-testid="usage-limit-this-thread"

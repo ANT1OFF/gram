@@ -34,6 +34,46 @@ const LIMIT_DROP = 0.1;
 export const limitStopsAccount = (limit: { readonly scope?: LimitScope | undefined }): boolean =>
   limit.scope !== "models";
 
+/**
+ * Canonical pool key for matching limits, holds, and held briefs: account-wide limits (including
+ * Copilot's `chat` and pre-upgrade holds with no `quota`) normalize to `undefined`, while
+ * model-scoped pools (such as Antigravity's `gemini`) retain their `quota` id.
+ */
+export const limitPoolKey = (limit: {
+  readonly scope?: LimitScope | undefined;
+  readonly quota?: string | undefined;
+}): string | undefined => (limitStopsAccount(limit) ? undefined : limit.quota);
+
+/** Whether a model on Antigravity draws from the Gemini pool rather than the third-party pool. */
+export const isAntigravityGeminiModel = (model: string | undefined): boolean =>
+  model !== undefined && /^gemini(?:-|$)/i.test(model.trim());
+
+/**
+ * Whether `limit` restricts turns on `model` (for `limit.agent`): an account-wide limit applies to
+ * every model on the login, while Antigravity's `gemini` pool applies only to Gemini models.
+ */
+export const limitAppliesToModel = (
+  limit: {
+    readonly agent: string;
+    readonly scope?: LimitScope | undefined;
+    readonly quota?: string | undefined;
+  },
+  model?: string | undefined,
+): boolean =>
+  limitStopsAccount(limit) ||
+  (limit.agent === "antigravity" && limit.quota === "gemini" && isAntigravityGeminiModel(model));
+
+/**
+ * Whether `limit` is kept in limit history and shown in the orchestrator ledger: every account-wide
+ * limit, plus Antigravity's `gemini` pool.
+ */
+export const limitTrackedForSummary = (limit: {
+  readonly agent: string;
+  readonly scope?: LimitScope | undefined;
+  readonly quota?: string | undefined;
+}): boolean =>
+  limitStopsAccount(limit) || (limit.agent === "antigravity" && limit.quota === "gemini");
+
 /** One change in a window's use: when it was read and the share used then. */
 export const LimitSample = Schema.Struct({ at: Schema.Number, utilization: Schema.Number });
 export type LimitSample = typeof LimitSample.Type;
@@ -216,6 +256,8 @@ export const LIMIT_PAUSE_TOOL = "mcp__gram__limit_pause";
 export const LimitPauseInput = Schema.Struct({
   agent: AgentKind,
   window: Schema.String,
+  /** The specific model pool when the limit is model-scoped (e.g. Antigravity's `gemini`). */
+  quota: Schema.optionalKey(Schema.String),
   /** The share used, as a whole percent. */
   usedPct: Schema.Int,
   /** The workspace's threshold (`OrchestratorCharter.pauseAtLimitPct`). */
