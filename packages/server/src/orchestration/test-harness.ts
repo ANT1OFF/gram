@@ -128,6 +128,9 @@ export interface World {
       readonly state?: string;
       readonly headRefOid?: string;
       readonly baseRef?: string;
+      readonly isDraft?: boolean;
+      /** GitHub's `createdAt`; the time of the read when unset. */
+      readonly createdAt?: string;
     }
   >;
   /**

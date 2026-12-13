@@ -39,8 +39,26 @@ export interface ActionCard {
 export type ActionGuard = (
   threadId: ThreadId,
   question: Pick<DecisionQuestion, "action" | "initiator" | "detail">,
-  card: Effect.Effect<ActionCard>,
+  card: Effect.Effect<ActionCard, ActionRefused>,
 ) => Effect.Effect<boolean, ActionRefused>;
+
+/**
+ * `guard` for a call Gram makes with nobody there to ask (the merge default): the host's allow and
+ * refuse stand, and where it would ask a person the call is refused, before any card is raised.
+ */
+export const refusingHostAsks =
+  (guard: ActionGuard): ActionGuard =>
+  (threadId, question) =>
+    guard(
+      threadId,
+      question,
+      Effect.fail(
+        new ActionRefused({
+          message:
+            "The embedding app would ask a person about this, and Gram didn't make the call.",
+        }),
+      ),
+    );
 
 export interface ActionGuardDeps {
   /** `undefined` where no hook is configured: the guard then lets everything through unasked. */

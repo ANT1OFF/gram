@@ -36,14 +36,17 @@ export const endedFromBadges = (
     ),
   );
 
+/** `pr` as GitHub describes it now, from the thread's checkout; `undefined` when unreadable. */
+export const liveHead = (proc: Proc["Service"], thread: Thread, pr: PrRef) =>
+  Effect.gen(function* () {
+    const cwd = yield* ghFolderOf(thread.checkout);
+    return yield* prHead(cwd, pr.number, pr.repo).pipe(Effect.provideService(Proc, proc));
+  }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
+
 /** The head and base an approval of `pr` covers, read from GitHub; `undefined` when unreadable. */
 export const approvalScope = (proc: Proc["Service"], thread: Thread, pr: PrRef) =>
   Effect.gen(function* () {
-    const cwd = yield* ghFolderOf(thread.checkout);
-    const head = yield* prHead(cwd, pr.number, pr.repo).pipe(
-      Effect.provideService(Proc, proc),
-      Effect.catchCause(() => Effect.succeed(undefined)),
-    );
+    const head = yield* liveHead(proc, thread, pr);
     if (
       head === undefined ||
       head.headRefOid === undefined ||

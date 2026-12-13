@@ -49,7 +49,7 @@ import {
   workspacesMentioned,
 } from "../embedding/readable-by.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
-import { makeActionGuard, type ActionGuard } from "../embedding/guard.ts";
+import { makeActionGuard, refusingHostAsks, type ActionGuard } from "../embedding/guard.ts";
 import { dreamFileTools } from "./dream-tools.ts";
 import { SharedFolders } from "../shared/shared-folders.ts";
 import { sendFileTool, sharedFolderTools, sharedManageTools } from "./file-tools.ts";
@@ -829,7 +829,7 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
             definitions.filter((d) => boundFor(d, audience)),
             threadId,
             NEVER_ASKS,
-            guard,
+            refusingHostAsks(guard),
             lineage,
             foldersOf,
             onBehalfOf,

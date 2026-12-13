@@ -304,7 +304,6 @@ export const SETTINGS_CATALOGUE: ReadonlyArray<Entry> = [
     words: {
       whenReady: "by themselves once green and mergeable, unless held (at full autonomy)",
       orchestrator: "when the orchestrator or a worker sets them to",
-      ask: "only once you approve each one",
     },
   },
   ...Object.entries(MEMORY_UPDATE_KEYS).map(([key, { label, rule }]) =>

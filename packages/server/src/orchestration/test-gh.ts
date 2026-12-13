@@ -138,6 +138,8 @@ export const fakeGh = (world: World) => {
         state: head.state ?? "OPEN",
         headRefOid: head.headRefOid ?? "h1",
         baseRefName: head.baseRef ?? "main",
+        isDraft: head.isDraft === true,
+        createdAt: head.createdAt ?? new Date().toISOString(),
       };
       return {
         status: 0,

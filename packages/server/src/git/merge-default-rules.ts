@@ -1,6 +1,5 @@
 import {
-  MAX_ARMED_BY_DEFAULT,
-  MAX_MERGE_DECLINED,
+  MAX_MERGE_INTENT_SEEN,
   mergesWhenReadyByDefault,
   samePr,
   type GitState,
@@ -8,141 +7,140 @@ import {
   type PrStatus,
   type Thread,
 } from "@gram/contracts";
-import { repoFromPrUrl } from "@gram/git";
-import { bindingOf, type PrRef } from "./extra-prs.ts";
+import { repoFromPrUrl, type PrHead } from "@gram/git";
+import { bindingOf, isMainPr, type PrRef } from "./extra-prs.ts";
 
-const listed = (list: ReadonlyArray<PrRef> | undefined, pr: PrRef): boolean =>
-  (list ?? []).some((each) => samePr(each, pr));
+const seen = (thread: Thread, pr: PrRef): boolean =>
+  (thread.mergeIntentSeen ?? []).some((each) => samePr(each, pr));
 
-const withListed = (list: ReadonlyArray<PrRef> | undefined, pr: PrRef, max: number) =>
-  [...(list ?? []).filter((each) => !samePr(each, pr)), { repo: pr.repo, number: pr.number }].slice(
-    -max,
-  );
-
-/** `thread` remembering that the merge default armed `pr`, the oldest forgotten past the cap. */
-export const withArmedByDefault = (thread: Thread, pr: PrRef): Thread => ({
-  ...thread,
-  armedByDefault: withListed(thread.armedByDefault, pr, MAX_ARMED_BY_DEFAULT),
-});
-
-/** `thread` remembering that someone stopped `pr`'s merge, so the default never arms it. */
-export const withMergeDeclined = (thread: Thread, pr: PrRef): Thread => ({
-  ...thread,
-  mergeDeclined: withListed(thread.mergeDeclined, pr, MAX_MERGE_DECLINED),
-});
-
-/** `thread` with `pr` off its declined list: someone armed it again. */
-export const withoutMergeDeclined = (thread: Thread, pr: PrRef): Thread => {
-  if (!listed(thread.mergeDeclined, pr)) return thread;
-  const { mergeDeclined, ...rest } = thread;
-  const kept = (mergeDeclined ?? []).filter((each) => !samePr(each, pr));
-  return kept.length === 0 ? rest : { ...rest, mergeDeclined: kept };
-};
+const seenFull = (thread: Thread): boolean =>
+  (thread.mergeIntentSeen ?? []).length >= MAX_MERGE_INTENT_SEEN;
 
 /**
- * Whether `badge` is a PR the worker made: its head is one of the worker's own branches, in its
- * checkout or another repo's. Following a PR, as a worker may for its CI, is no mandate to merge it.
+ * `thread` recording that `pr` had a merge intent armed or stopped on it. Nothing is ever dropped:
+ * a full record stays as it is, and the merge default then arms nothing more on the thread.
  */
-export const isWorkersOwnPr = (
-  thread: Thread,
-  badge: Pick<PrStatus, "headRef">,
-  branch?: string | undefined,
-): boolean => {
-  const branches = [
-    branch,
-    thread.checkout.branch,
-    ...(thread.extraCheckouts ?? []).map((each) => each.branch),
-  ];
-  return badge.headRef !== undefined && branches.includes(badge.headRef);
-};
+export const withMergeIntentSeen = (thread: Thread, pr: PrRef): Thread =>
+  seen(thread, pr) || seenFull(thread)
+    ? thread
+    : {
+        ...thread,
+        mergeIntentSeen: [...(thread.mergeIntentSeen ?? []), { repo: pr.repo, number: pr.number }],
+      };
 
-/** Whether another thread, live or parked, holds a merge intent on `pr`, which the default leaves. */
-export const intentElsewhere = (
+const branchesOf = (thread: Thread): ReadonlyArray<string> =>
+  [thread.checkout.branch, ...(thread.extraCheckouts ?? []).map((each) => each.branch)].filter(
+    (branch): branch is string => branch !== undefined,
+  );
+
+/**
+ * Whether any other thread, archived ones included, has a say in `pr`: it binds or follows it, a
+ * merge intent was armed or stopped on it there, or it works on a branch of the same name. The
+ * default then leaves the PR to people and agents, since its owner can't be told apart.
+ */
+export const claimedElsewhere = (
   thread: Thread,
   threads: ReadonlyArray<Thread>,
   pr: PrRef,
+  headRef: string | undefined,
 ): boolean =>
   threads.some(
     (other) =>
       other.id !== thread.id &&
-      (bindingOf(other, pr)?.mergeWhenReady !== undefined ||
-        (!other.parked && bindingOf(other, pr) !== undefined)),
+      (bindingOf(other, pr) !== undefined ||
+        seen(other, pr) ||
+        (headRef !== undefined && branchesOf(other).includes(headRef))),
   );
 
 /**
- * The PRs of a worker's state the merge default would arm: open, fresh, not drafts, from one of the
- * worker's own branches, bound with no merge intent (or its branch's PR while it binds none), with
- * no intent on any other thread's binding, nobody having stopped their merge, and never armed by
- * the default before.
+ * Why the merge default may not arm `pr` on `thread` from what the thread and the others say, or
+ * `undefined`. Only a live worker's own main pull request qualifies: from its checkout's branch,
+ * bound as its main PR with no merge intent or the PR of its branch while it binds none, never one
+ * it follows, never one with an intent armed or stopped on it before, and claimed by no other
+ * thread. Checked on the candidate, before the write and again inside it.
+ */
+export const defaultArmThreadRefusal = (
+  thread: Thread,
+  threads: ReadonlyArray<Thread>,
+  pr: PrRef,
+  headRef: string | undefined,
+): string | undefined => {
+  if (thread.parked || thread.spawnedBy === undefined || thread.workspaceId === undefined)
+    return "The thread isn't a live worker.";
+  if (headRef === undefined || headRef !== thread.checkout.branch)
+    return "This pull request isn't from the worker's own branch.";
+  if (thread.boundPr !== undefined && !isMainPr(thread, pr))
+    return "This isn't the worker's main pull request.";
+  if (bindingOf(thread, pr)?.mergeWhenReady !== undefined)
+    return "This pull request already has a merge intent.";
+  if (seenFull(thread)) return "The thread's record of merge intents is full.";
+  if (seen(thread, pr)) return "A merge intent was armed or stopped on this pull request before.";
+  if (claimedElsewhere(thread, threads, pr, headRef))
+    return "Another thread binds this pull request, stopped or armed it, or shares its branch.";
+  return undefined;
+};
+
+/**
+ * The PR of a worker's state the merge default would try to arm: its main one only, open, fresh and
+ * out of draft as published, that `defaultArmThreadRefusal` lets through.
  */
 export const defaultArmCandidates = (
   thread: Thread,
-  state: Pick<GitState, "pr" | "extraPrs" | "branch">,
+  state: Pick<GitState, "pr">,
   threads: ReadonlyArray<Thread> = [],
 ): ReadonlyArray<{ readonly pr: PrRef; readonly badge: PrStatus }> => {
-  if (thread.parked || thread.spawnedBy === undefined || thread.workspaceId === undefined)
+  const badge = state.pr;
+  const repo = badge === undefined ? undefined : repoFromPrUrl(badge.url);
+  if (
+    badge === undefined ||
+    repo === undefined ||
+    badge.state !== "OPEN" ||
+    badge.isDraft ||
+    badge.stale !== undefined
+  )
     return [];
-  const badges = [...(state.pr === undefined ? [] : [state.pr]), ...(state.extraPrs ?? [])];
-  return badges.flatMap((badge) => {
-    const repo = repoFromPrUrl(badge.url);
-    if (repo === undefined || badge.state !== "OPEN" || badge.isDraft || badge.stale !== undefined)
-      return [];
-    const pr = { repo, number: badge.number };
-    const binding = bindingOf(thread, pr);
-    if (binding === undefined ? thread.boundPr !== undefined : binding.mergeWhenReady !== undefined)
-      return [];
-    if (!isWorkersOwnPr(thread, badge, state.branch)) return [];
-    if (listed(thread.armedByDefault, pr) || listed(thread.mergeDeclined, pr)) return [];
-    if (intentElsewhere(thread, threads, pr)) return [];
-    return [{ pr, badge }];
-  });
+  const pr = { repo, number: badge.number };
+  return defaultArmThreadRefusal(thread, threads, pr, badge.headRef) === undefined
+    ? [{ pr, badge }]
+    : [];
 };
 
 /**
- * Why the merge default may not arm `pr` on `thread` as the write stands, or `undefined`: the
- * workspace still merges when ready, the thread binds it with no intent (or binds nothing it would
- * replace), and nobody stopped it since the candidate was read. Checked inside the arming write, so a
- * stale read arms nothing.
+ * Why the merge default may not arm `pr` as GitHub describes it now (`live`), or `undefined`: open,
+ * not a draft, not from a fork, in the worker's checkout's repository (`origin`), and opened after
+ * the worker started, so a PR it took over from another thread never qualifies. Whatever GitHub
+ * didn't say refuses. Its branch is `defaultArmThreadRefusal`'s, given the live `headRefName`.
  */
+export const defaultArmLiveRefusal = (
+  thread: Thread,
+  pr: PrRef,
+  live: PrHead | undefined,
+  origin: string | undefined,
+): string | undefined => {
+  const opened = live?.createdAt === undefined ? Number.NaN : Date.parse(live.createdAt);
+  if (
+    live === undefined ||
+    live.state !== "OPEN" ||
+    live.isDraft !== false ||
+    live.fork ||
+    live.repo.toLowerCase() !== pr.repo.toLowerCase()
+  )
+    return "GitHub doesn't show this pull request open and out of draft.";
+  if (origin === undefined || origin.toLowerCase() !== pr.repo.toLowerCase())
+    return "This pull request isn't in the worker's own repository.";
+  if (!(opened >= thread.createdAt))
+    return "This pull request was opened before the worker started.";
+  return undefined;
+};
+
+/** Why the merge default may not arm `pr` inside the write, beyond the thread's own say. */
 export const defaultArmRefusal = (
   thread: Thread,
-  pr: PrRef,
-  charter: Pick<OrchestratorCharter, "autonomy" | "mergeDefault"> | undefined,
-): string | undefined => {
-  if (charter === undefined || !mergesWhenReadyByDefault(charter))
-    return "The workspace no longer merges when ready.";
-  const binding = bindingOf(thread, pr);
-  if (binding === undefined && thread.boundPr !== undefined)
-    return "The thread follows another pull request now, which arming this one would replace.";
-  if (binding?.mergeWhenReady !== undefined) return "This pull request already has a merge intent.";
-  if (listed(thread.mergeDeclined, pr) || listed(thread.armedByDefault, pr))
-    return "Someone stopped this pull request's merge, or the default armed it before.";
-  return undefined;
-};
-
-/**
- * Why the merge default may not arm `pr` given what is published of it now, or `undefined`: it is
- * open, fresh, not a draft and from one of the worker's own branches, and no other thread holds an
- * intent on it. Read just ahead of the arming write, which checks the rest (`defaultArmRefusal`).
- */
-export const defaultArmBadgeRefusal = (
-  thread: Thread,
   threads: ReadonlyArray<Thread>,
-  badges: ReadonlyArray<PrStatus | undefined>,
   pr: PrRef,
-  branch?: string | undefined,
-): string | undefined => {
-  const badge = badges.find(
-    (each) =>
-      each !== undefined &&
-      each.number === pr.number &&
-      repoFromPrUrl(each.url)?.toLowerCase() === pr.repo.toLowerCase(),
-  );
-  if (badge === undefined || badge.state !== "OPEN" || badge.isDraft || badge.stale !== undefined)
-    return "This pull request isn't open, fresh and out of draft as Gram last saw it.";
-  if (!isWorkersOwnPr(thread, badge, branch))
-    return "This pull request isn't from one of the worker's own branches.";
-  if (intentElsewhere(thread, threads, pr))
-    return "Another thread follows this pull request or holds its merge.";
-  return undefined;
-};
+  headRef: string | undefined,
+  charter: Pick<OrchestratorCharter, "autonomy" | "mergeDefault"> | undefined,
+): string | undefined =>
+  charter === undefined || !mergesWhenReadyByDefault(charter)
+    ? "The workspace no longer merges when ready."
+    : defaultArmThreadRefusal(thread, threads, pr, headRef);

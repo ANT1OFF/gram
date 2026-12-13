@@ -7,14 +7,13 @@ const OPTIONS: readonly { value: MergeDefault; label: string; description: strin
   {
     value: "whenReady",
     label: "When ready",
-    description: "By themselves once green, unless held.",
+    description: "Each opens set to merge once green, unless held.",
   },
   {
     value: "orchestrator",
     label: "When set to",
     description: "When the orchestrator or a worker arms one.",
   },
-  { value: "ask", label: "When you say", description: "Each one asks you first." },
 ];
 
 /**

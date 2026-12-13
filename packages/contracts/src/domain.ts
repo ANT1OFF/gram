@@ -620,11 +620,11 @@ export type HiddenPr = typeof HiddenPr.Type;
 /** The most hidden PRs a thread keeps; hiding one more forgets the oldest. */
 export const MAX_HIDDEN_PRS = 16;
 
-/** The most PRs a thread remembers having been armed by the merge default; the oldest go first. */
-export const MAX_ARMED_BY_DEFAULT = 32;
-
-/** The most PRs a thread remembers someone stopping the merge of; the oldest go first. */
-export const MAX_MERGE_DECLINED = 64;
+/**
+ * The most PRs a thread records as having had a merge intent (`mergeIntentSeen`). None is ever
+ * dropped: a full record arms nothing more by the merge default on that thread.
+ */
+export const MAX_MERGE_INTENT_SEEN = 64;
 
 /** The most docs a thread keeps off its composer; hiding one more forgets the oldest. */
 export const MAX_HIDDEN_DOCS = 32;
@@ -889,13 +889,6 @@ export const MovedToServer = Schema.Struct({
 });
 export type MovedToServer = typeof MovedToServer.Type;
 
-const prRefsUpTo = (max: number) =>
-  Schema.optionalKey(
-    Schema.Array(Schema.Struct({ repo: Schema.String, number: Schema.Int })).check(
-      Schema.isMaxLength(max),
-    ),
-  );
-
 export const Thread = Schema.Struct({
   id: ThreadId,
   /**
@@ -1056,16 +1049,15 @@ export const Thread = Schema.Struct({
   /** PRs kept out of the PR strip (`pr.hide`), oldest first; bindings are untouched. */
   hiddenPrs: Schema.optionalKey(Schema.Array(HiddenPr).check(Schema.isMaxLength(MAX_HIDDEN_PRS))),
   /**
-   * The pull requests Gram armed by the workspace's merge default (`mergesWhenReadyByDefault`),
-   * newest last: never armed by it again, so dropping that intent sticks.
+   * The pull requests `merge_when_ready` armed or stopped on this thread, by anyone, oldest first.
+   * The merge default (`mergesWhenReadyByDefault`) never arms one of them again, so a stopped merge
+   * stays stopped. Never trimmed: once full, the default arms nothing more on this thread.
    */
-  armedByDefault: prRefsUpTo(MAX_ARMED_BY_DEFAULT),
-  /**
-   * The pull requests whose merge someone stopped with `merge_when_ready`'s `enabled: false`,
-   * newest last, however their intent came to be: the merge default never arms them, and only a
-   * later call that arms one takes it off.
-   */
-  mergeDeclined: prRefsUpTo(MAX_MERGE_DECLINED),
+  mergeIntentSeen: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ repo: Schema.String, number: Schema.Int })).check(
+      Schema.isMaxLength(MAX_MERGE_INTENT_SEEN),
+    ),
+  ),
   /**
    * Docs whose chip the user put away above this thread's composer (`thread.hideDoc`), oldest
    * first. Kept by doc id alone, so a later save of the doc leaves it hidden; the doc itself and

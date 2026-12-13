@@ -16,7 +16,7 @@ import { merges, prOf, workerWithTwoPrs } from "./merge-default-kit.ts";
 
 describe("the merge default", () => {
   it.effect.skipIf(!hasGit)(
-    "arms a worker's open PR as its orchestrator, with no card, and remembers it did",
+    "arms a worker's own main PR as its orchestrator as it opens, with no card, never one it follows",
     () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;
@@ -26,37 +26,15 @@ describe("the merge default", () => {
             const at = yield* workerWithTwoPrs(world, { mergeDefault: "whenReady" });
             yield* at.publish(prOf(12, { checks: "pending" }), [prOf(13, { checks: "pending" })]);
             expect(yield* at.armed(12)).toMatchObject({ allowedBy: "autonomy" });
-            expect(yield* at.armed(13)).toMatchObject({ allowedBy: "autonomy" });
-            expect((yield* at.current()).armedByDefault).toEqual([
+            expect((yield* at.current()).mergeIntentSeen).toEqual([
               { repo: "acme/app", number: 12 },
-              { repo: "acme/app", number: 13 },
             ]);
+            expect(at.intentOn(yield* at.current(), 13)).toBeUndefined();
             expect(yield* at.store.listRequests(at.thread.id)).toEqual([]);
             expect(yield* at.store.listRequests(at.worker.thread.id)).toEqual([]);
           }),
         );
       }).pipe(Effect.scoped),
-  );
-
-  it.effect.skipIf(!hasGit)("never arms again a PR whose intent was dropped", () =>
-    Effect.gen(function* () {
-      const world = yield* makeWorld;
-      yield* withServer(
-        world,
-        Effect.gen(function* () {
-          const at = yield* workerWithTwoPrs(world, { mergeDefault: "whenReady" });
-          const pending = { checks: "pending" as const };
-          yield* at.publish(prOf(12, pending), []);
-          yield* at.armed(12);
-          yield* at.tool("merge_when_ready").run({ pr: 12, enabled: false });
-          expect(at.intentOn(yield* at.current(), 12)).toBeUndefined();
-          // A later state, with #13 to arm, shows the default ran again and left #12 alone.
-          yield* at.publish(prOf(12, { ...pending, headRefOid: "h2" }), [prOf(13, pending)]);
-          yield* at.armed(13);
-          expect(at.intentOn(yield* at.current(), 12)).toBeUndefined();
-        }),
-      );
-    }).pipe(Effect.scoped),
   );
 
   for (const [what, head] of [
@@ -70,12 +48,13 @@ describe("the merge default", () => {
           world,
           Effect.gen(function* () {
             const at = yield* workerWithTwoPrs(world, { mergeDefault: "whenReady" });
-            const branch = at.worker.thread.checkout.branch!;
-            world.prHeads.set(12, { headRefName: branch, ...head });
-            const pending = { checks: "pending" as const };
-            // #12 is tried first; #13 armed means the default is past it.
-            yield* at.publish(prOf(12, pending), [prOf(13, pending)]);
-            yield* at.armed(13);
+            world.prHeads.set(12, { headRefName: at.branch, ...head });
+            const refused = yield* at.registry
+              .unasked(at.thread.id, "orchestrator", "mergeDefault")
+              .find((t) => t.descriptor.name === "merge_when_ready")!
+              .run({ threadId: at.worker.thread.id, pr: "acme/app#12" })
+              .pipe(Effect.flip);
+            expect(refused.message).not.toBe("");
             expect(at.intentOn(yield* at.current(), 12)).toBeUndefined();
             expect(yield* at.store.listRequests(at.thread.id)).toEqual([]);
             expect(yield* at.store.listRequests(at.worker.thread.id)).toEqual([]);
@@ -166,7 +145,7 @@ describe("whether a workspace merges when ready", () => {
 const mine = (number: number, overrides: Partial<PrStatus> = {}) =>
   prOf(number, { headRef: "feat/f", ...overrides });
 
-describe("the PRs the merge default would arm", () => {
+describe("the PR the merge default would arm", () => {
   const worker = {
     id: "w",
     parked: false,
@@ -174,23 +153,19 @@ describe("the PRs the merge default would arm", () => {
     spawnedBy: { threadId: "o", feature: "f" },
     checkout: { path: "/w", branch: "feat/f" },
     boundPr: { repo: "acme/app", number: 12, monitor: false },
-    extraPrs: [
-      { repo: "acme/app", number: 13, monitor: false },
-      { repo: "acme/app", number: 14, monitor: false },
-    ],
+    extraPrs: [{ repo: "acme/app", number: 13, monitor: false }],
   } as unknown as Thread;
 
-  it("are a worker's open, non-draft PRs with no intent it wasn't armed on before", () => {
-    const state = {
-      pr: mine(12),
-      extraPrs: [mine(13, { isDraft: true }), mine(14, { state: "MERGED" })],
-    };
-    expect(defaultArmCandidates(worker, state).map(({ pr }) => pr.number)).toEqual([12]);
-    const armedBefore = { ...worker, armedByDefault: [{ repo: "ACME/app", number: 12 }] };
-    expect(defaultArmCandidates(armedBefore, state)).toEqual([]);
+  it("is the worker's open, fresh, non-draft main PR, and nothing it follows", () => {
+    expect(defaultArmCandidates(worker, { pr: mine(12) }).map(({ pr }) => pr.number)).toEqual([12]);
+    expect(defaultArmCandidates(worker, { pr: mine(12, { isDraft: true }) })).toEqual([]);
+    expect(defaultArmCandidates(worker, { pr: mine(12, { state: "MERGED" }) })).toEqual([]);
+    expect(defaultArmCandidates(worker, { pr: mine(13) })).toEqual([]);
+    const seenBefore = { ...worker, mergeIntentSeen: [{ repo: "ACME/app", number: 12 }] };
+    expect(defaultArmCandidates(seenBefore, { pr: mine(12) })).toEqual([]);
   });
 
-  it("are none for a thread that isn't a live worker", () => {
+  it("is none for a thread that isn't a live worker", () => {
     const state = { pr: mine(12) };
     expect(defaultArmCandidates({ ...worker, parked: true }, state)).toEqual([]);
     const { spawnedBy: _, ...plain } = worker;

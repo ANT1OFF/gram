@@ -26,13 +26,14 @@ export const mergeHoldOf = (
 const REFUSED_RETRY_AFTER_MS = 10 * 60_000;
 
 /**
- * In a workspace that merges when ready (`mergesWhenReadyByDefault`), arms `merge_when_ready` on each
- * of a worker's own pull requests (`defaultArmCandidates`) as its orchestrator, once per PR. It goes
- * through the tool itself, bound so that anything that would ask the user refuses instead
+ * In a workspace that merges when ready (`mergesWhenReadyByDefault`), arms `merge_when_ready` on a
+ * worker's own main pull request as it opens (`defaultArmCandidates`), as its orchestrator. It goes
+ * through the tool itself, bound so that anything that would ask anyone refuses instead
  * (`AppToolRegistry.unasked`): ownership, delegation, holds, the merge review policy, checks,
  * dependencies and freezes are all the tool's and the merge engine's, as when an agent calls it.
- * The tool's write checks again what the default read (`defaultArmRefusal`) and records the arming
- * with it. A hold its orchestrator gave at spawn is on the intent from the start.
+ * The tool reads the PR live from GitHub and checks again inside its write. Wherever that is unsure
+ * it arms nothing, which is safe: a green PR nobody armed or held is flagged to the orchestrator.
+ * A hold its orchestrator gave at spawn is on the intent from the start.
  */
 export const MergeDefaultLive = Layer.effectDiscard(
   Effect.gen(function* () {

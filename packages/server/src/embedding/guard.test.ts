@@ -11,7 +11,7 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { TEST_CONFIG } from "../runtime/test-harness.ts";
 import { endpoint, setHosted } from "./acceptance-harness.ts";
 import { DecisionHook } from "./decision-hook.ts";
-import { makeActionGuard } from "./guard.ts";
+import { makeActionGuard, refusingHostAsks } from "./guard.ts";
 import { ActingPerson } from "./person.ts";
 
 describe("decision hook: an action the server takes", () => {
@@ -27,6 +27,32 @@ describe("decision hook: an action the server takes", () => {
     description: "Merge",
     input: {},
   });
+
+  it.effect("refuses, raising no card, where a call nobody can answer would be asked about", () =>
+    Effect.gen(function* () {
+      let cards = 0;
+      const answering = (decision: "allow" | "ask") =>
+        makeActionGuard({
+          hook: {
+            enabled: Effect.succeed(true),
+            decide: () => Effect.succeed({ id: "d1", decision }),
+          },
+          store: { getThread: () => Effect.succeed(thread) },
+          runtimes: {
+            requestApproval: () => {
+              cards++;
+              return Effect.die("no card is raised");
+            },
+          },
+        });
+      const refused = yield* Effect.flip(
+        refusingHostAsks(answering("ask"))(thread.id, question, card),
+      );
+      expect(refused.message).toContain("would ask a person");
+      expect(cards).toBe(0);
+      expect(yield* refusingHostAsks(answering("allow"))(thread.id, question, card)).toBe(true);
+    }),
+  );
 
   it.live("a refusal fails the action with the reason; off, it is let through unasked", () =>
     Effect.gen(function* () {

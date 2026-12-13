@@ -210,13 +210,12 @@ export const Autonomy = Schema.Literals(["supervised", "publish", "full"]);
 export type Autonomy = typeof Autonomy.Type;
 
 /**
- * What happens to a worker's pull request that is ready to merge, at autonomy `full`. `whenReady`:
- * Gram arms `merge_when_ready` on it as the orchestrator, unless something holds it, so not merging
- * is a recorded hold. `orchestrator`: nothing is armed until the orchestrator or the worker arms it.
- * `ask`: every merge asks the user, as below `full`, while the rest of `full` stands. Below `full`
- * merging asks the user whatever this says.
+ * What happens to a worker's own pull request when it opens, at autonomy `full`. `whenReady`: Gram
+ * arms `merge_when_ready` on it as the orchestrator, held where the orchestrator held it, so not
+ * merging is a recorded hold. `orchestrator`: nothing is armed until the orchestrator or the worker
+ * arms it. Below `full` merging asks the user whatever this says.
  */
-export const MergeDefault = Schema.Literals(["whenReady", "orchestrator", "ask"]);
+export const MergeDefault = Schema.Literals(["whenReady", "orchestrator"]);
 export type MergeDefault = typeof MergeDefault.Type;
 
 /**
@@ -745,10 +744,6 @@ export const newWorkspaceCharter = (saved: NewWorkspaceModels): OrchestratorChar
 /** The autonomy a charter grants, with the default for one that doesn't say. */
 export const autonomyOf = (charter: Pick<OrchestratorCharter, "autonomy">): Autonomy =>
   charter.autonomy ?? DEFAULT_AUTONOMY;
-
-/** Whether a merge goes without the user's yes at `full`: every `mergeDefault` but `ask`. */
-export const mergesWithoutAsking = (charter: Pick<OrchestratorCharter, "mergeDefault">): boolean =>
-  charter.mergeDefault !== "ask";
 
 /** Whether Gram arms a worker's ready pull request itself: `whenReady` at autonomy `full`. */
 export const mergesWhenReadyByDefault = (

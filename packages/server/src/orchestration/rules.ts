@@ -14,7 +14,6 @@ import {
   AgentKind,
   type Autonomy,
   autonomyOf,
-  mergesWithoutAsking,
   type BackgroundTask,
   browserScope,
   type BrowserScope,
@@ -364,19 +363,15 @@ export const workerOwnPrFollowsMode = (input: {
 
 /**
  * Whether a worker merges its own PR without a card (`merge_when_ready`, `set_auto_merge`): its PR
- * work follows its mode (`workerOwnPrFollowsMode`), the workspace's autonomy is `full`, its merges
- * don't ask (`mergesWithoutAsking`), and it isn't paused. At any lower level a merge is the user's.
+ * work follows its mode (`workerOwnPrFollowsMode`), the workspace's autonomy is `full`, and it
+ * isn't paused. At any lower level a merge is the user's.
  */
 export const workerMergesOwnAtFull = (
-  input: Omit<Parameters<typeof workerOwnPrFollowsMode>[0], "charter"> & {
-    readonly charter: Pick<OrchestratorCharter, "autonomy" | "mergeDefault"> | undefined;
-    readonly paused?: boolean | undefined;
-  },
+  input: Parameters<typeof workerOwnPrFollowsMode>[0] & { readonly paused?: boolean | undefined },
 ): boolean =>
   workerOwnPrFollowsMode(input) &&
   input.charter !== undefined &&
   autonomyOf(input.charter) === "full" &&
-  mergesWithoutAsking(input.charter) &&
   input.paused !== true;
 
 /**
@@ -394,7 +389,7 @@ export const mergeDelegationStands = (input: {
   readonly state:
     | {
         readonly workspace: RuleWorkspace;
-        readonly charter: Pick<OrchestratorCharter, "autonomy" | "mergeDefault"> | undefined;
+        readonly charter: Pick<OrchestratorCharter, "autonomy"> | undefined;
         readonly paused?: unknown;
         readonly pausedFeatures?: ReadonlyArray<string> | undefined;
       }
@@ -420,7 +415,6 @@ export const mergeDelegationStands = (input: {
     });
   }
   if (caller.workspaceId !== target.workspaceId) return false;
-  if (state.charter !== undefined && !mergesWithoutAsking(state.charter)) return false;
   return fullAutonomyAllows({
     caller,
     target,

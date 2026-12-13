@@ -64,8 +64,9 @@ and briefs the worker for the rest.
 - `pr` names a pull request other than the bound one, stacked ones included: a number in the checkout's
   repo, `owner/repo#N` or its URL. Arming one the thread doesn't follow makes it the main one, or
   follows it beside the main one while that is armed, so a thread can have several armed at once.
-- In a workspace that merges when ready (at `full`), Gram arms it for you as each open, non-draft
-  pull request appears, and never again once its intent is dropped. Not merging is then a hold: open it
+- In a workspace that merges when ready (at `full`), Gram arms a worker's own main pull request
+  for it as it opens, out of draft. Never one it follows or took over, and never one whose merge
+  was armed or stopped on that thread before; where unsure, it arms nothing. Not merging is then a hold: open it
   as a draft, or hold it. An orchestrator gives `spawn_worker` `holdMerge` for work that needs a
   review first, so its pull requests are held from the start. That hold waits on a person; when an
   agent's review ends it, say so with `merge_when_ready`'s `holdWaitsOn: "agent"`.

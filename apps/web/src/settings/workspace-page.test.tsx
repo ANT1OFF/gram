@@ -99,9 +99,9 @@ describe("a workspace's settings page", () => {
       within(merges)
         .getAllByRole("radio")
         .map((radio) => radio.getAttribute("aria-label")),
-    ).toEqual(["When ready", "When set to", "When you say"]);
-    fireEvent.click(within(merges).getByRole("radio", { name: "When you say" }));
-    await waitFor(async () => expect((await stored()).charter.mergeDefault).toBe("ask"));
+    ).toEqual(["When ready", "When set to"]);
+    fireEvent.click(within(merges).getByRole("radio", { name: "When set to" }));
+    await waitFor(async () => expect((await stored()).charter.mergeDefault).toBe("orchestrator"));
 
     fireEvent.click(
       within(screen.getByTestId("autonomy")).getByRole("radio", { name: "Supervised" }),

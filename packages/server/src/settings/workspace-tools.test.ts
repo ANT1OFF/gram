@@ -264,9 +264,9 @@ describe("workspace_create", () => {
         });
         // Choosing otherwise on the proposal shows on the card, and is what gets made.
         expect(
-          yield* propose([{ op: "set", key: "workspace.mergeDefault", value: "ask" }]),
-        ).toMatchObject({ after: "only once you approve each one" });
-        expect((yield* workspaceNamed("Full 1"))?.charter.mergeDefault).toBe("ask");
+          yield* propose([{ op: "set", key: "workspace.mergeDefault", value: "orchestrator" }]),
+        ).toMatchObject({ after: "when the orchestrator or a worker sets them to" });
+        expect((yield* workspaceNamed("Full 1"))?.charter.mergeDefault).toBe("orchestrator");
       }),
     ),
   );

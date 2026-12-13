@@ -181,7 +181,7 @@ const WORKER_OUTWARD: Record<Autonomy, string> = {
 };
 
 const MERGES_WHEN_READY_LINE =
-  "- This workspace merges pull requests when ready: Gram arms `merge_when_ready` on yours as it opens, unless it is a draft. One that shouldn't merge yet: open it as a draft, or hold it with `merge_when_ready` `hold` and the reason.\n";
+  "- This workspace merges pull requests when ready: Gram arms `merge_when_ready` on your own main one as it opens, unless it is a draft. One that shouldn't merge yet: open it as a draft, or hold it with `merge_when_ready` `hold` and the reason.\n";
 
 const ORCHESTRATOR_PUSH: Record<Autonomy, string> = {
   supervised:

@@ -2210,7 +2210,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
             "--repo",
             "acme/app",
             "--json",
-            "number,url,title,headRefName,isCrossRepository,state,headRefOid,baseRefName,headRepository,headRepositoryOwner",
+            "number,url,title,headRefName,isCrossRepository,state,headRefOid,baseRefName,headRepository,headRepositoryOwner,isDraft,createdAt",
           ];
           const read = world.ghCalls.slice(0, 4).map((c) => (c[2] === "graphql" ? c[4] : c));
           expect(read).toEqual([headView, `query=${PR_PROVENANCE_QUERY}`, headView, read[1]]);

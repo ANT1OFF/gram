@@ -257,13 +257,18 @@ describe("NewWorkspaceSheet", { timeout: 20_000 }, () => {
     fireEvent.click(within(autonomyCard()).getByRole("radio", { name: "Full" }));
     const merges = await screen.findByTestId("merge-default");
     expect(merges.dataset["value"]).toBe("whenReady");
-    expect(merges.textContent).toContain("By themselves once green, unless held.");
-    fireEvent.click(within(merges).getByRole("radio", { name: "When you say" }));
-    await waitFor(() => expect(screen.getByTestId("merge-default").dataset["value"]).toBe("ask"));
+    expect(merges.textContent).toContain("Each opens set to merge once green, unless held.");
+    fireEvent.click(within(merges).getByRole("radio", { name: "When set to" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("merge-default").dataset["value"]).toBe("orchestrator"),
+    );
 
     fireEvent.click(screen.getByTestId("new-workspace-start"));
     await waitFor(() => expect(save).toHaveBeenCalledOnce());
-    expect(save.mock.calls[0]![0].charter).toMatchObject({ autonomy: "full", mergeDefault: "ask" });
+    expect(save.mock.calls[0]![0].charter).toMatchObject({
+      autonomy: "full",
+      mergeDefault: "orchestrator",
+    });
   });
 
   it("keeps the environment picked from the embedding app's on the workspace, and none by default", async () => {

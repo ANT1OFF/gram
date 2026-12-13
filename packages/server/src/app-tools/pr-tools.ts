@@ -6,7 +6,6 @@ import {
   MERGE_AFTER_MAX,
   mergeAfterDependencies,
   mergeFreezeText,
-  mergesWithoutAsking,
   type MergeIntent,
   mergeReviewPolicyOf,
   reviewBotsOf,
@@ -66,7 +65,7 @@ import { mergeBlocker, MergeWhenReady, parsePrRef, prName } from "../git/merge-w
 import { soloGateCantPass } from "../git/solo-gate.ts";
 import { GitStatePublisher } from "../git/publisher.ts";
 import { makeMergeFreezeTool } from "./merge-freeze-tool.ts";
-import { approvalScope, endedFromBadges, endedState } from "./merge-pr-facts.ts";
+import { approvalScope, endedFromBadges, endedState, liveHead } from "./merge-pr-facts.ts";
 import { makeRunMonitorTool } from "./run-monitor-tool.ts";
 import { makeCiRerunTool } from "./ci-rerun-tool.ts";
 import { makeLocalCheckTool } from "./local-check-tool.ts";
@@ -90,11 +89,9 @@ import { MachineBranchPr } from "../git/machine-branch-pr.ts";
 import { ThreadPrLookup } from "../git/thread-pr.ts";
 import { mergeDelegationStands } from "../orchestration/rules.ts";
 import {
-  defaultArmBadgeRefusal,
+  defaultArmLiveRefusal,
   defaultArmRefusal,
-  withArmedByDefault,
-  withMergeDeclined,
-  withoutMergeDeclined,
+  withMergeIntentSeen,
 } from "../git/merge-default-rules.ts";
 import { Orchestration } from "../orchestration/service.ts";
 import { armedByOtherRefusal } from "../persistence/pr-claims.ts";
@@ -735,12 +732,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
     const mergeDelegated = (caller: ThreadId, thread: Thread) =>
       Effect.gen(function* () {
         if (orchestration === undefined) return false;
-        if (thread.id !== caller)
-          return (
-            (yield* orchestration.fullAutonomyAllows(caller, thread.id)) &&
-            thread.workspaceId !== undefined &&
-            mergesWithoutAsking((yield* store.getWorkspace(thread.workspaceId)).charter)
-          );
+        if (thread.id !== caller) return yield* orchestration.fullAutonomyAllows(caller, thread.id);
         return yield* orchestration.workerMergesOwn(caller);
       }).pipe(Effect.catchCause(() => Effect.succeed(false)));
 
@@ -1133,14 +1125,24 @@ export const PrAppToolsLive = Layer.effectDiscard(
           }
           const now = yield* Clock.currentTimeMillis;
           const byDefault = call.onBehalfOf === "mergeDefault";
+          const threads = byDefault ? yield* store.listThreads : [];
+          const live = byDefault ? yield* liveHead(proc, latest, pr) : undefined;
           let refused = byDefault
-            ? defaultArmBadgeRefusal(
+            ? (defaultArmLiveRefusal(
                 latest,
-                yield* store.listThreads,
-                [yield* publisher.badgeFor(latest), ...(yield* publisher.extraBadgesFor(latest))],
                 pr,
-                (yield* publisher.stateForThread(latest))?.branch,
-              )
+                live,
+                yield* originOf(latest).pipe(Effect.orElseSucceed(() => undefined)),
+              ) ??
+              defaultArmRefusal(
+                latest,
+                threads,
+                pr,
+                live?.headRefName,
+                (yield* store
+                  .getWorkspace(latest.workspaceId!)
+                  .pipe(Effect.orElseSucceed(() => undefined)))?.charter,
+              ))
             : undefined;
           if (refused !== undefined)
             return yield* new AppToolError({ tool: MERGE, message: refused });
@@ -1165,7 +1167,16 @@ export const PrAppToolsLive = Layer.effectDiscard(
                 return t;
               }
               refused = byDefault
-                ? defaultArmRefusal(t, pr, context?.workspace?.charter)
+                ? (defaultArmRefusal(
+                    t,
+                    threads,
+                    pr,
+                    live?.headRefName,
+                    context?.workspace?.charter,
+                  ) ??
+                  (context?.prClaimedByOther === true
+                    ? "Another thread binds this pull request."
+                    : undefined))
                 : undefined;
               if (refused !== undefined) return t;
               if (t.parked || t.babysit?.phase === "watching") {
@@ -1216,7 +1227,8 @@ export const PrAppToolsLive = Layer.effectDiscard(
                 refused = heldMessage(current);
                 return t;
               }
-              if (!enabled) return withMergeDeclined(current === undefined ? t : bindAs(rest), pr);
+              if (!enabled)
+                return withMergeIntentSeen(current === undefined ? t : bindAs(rest), pr);
               const prior = current ?? heldAtSpawn(t, now);
               const locked = !byOrchestrator && prior?.heldBy === "orchestrator";
               if (locked && (release === true || clearHold)) {
@@ -1287,8 +1299,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
                     : {}),
                 setAt: now,
               };
-              const armed = bindAs({ ...rest, mergeWhenReady: intent });
-              return byDefault ? withArmedByDefault(armed, pr) : withoutMergeDeclined(armed, pr);
+              return withMergeIntentSeen(bindAs({ ...rest, mergeWhenReady: intent }), pr);
             },
             reusing || (call.carded === true && byOrchestrator) || allowedBy === "autonomy"
               ? caller

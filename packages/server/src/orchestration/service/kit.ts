@@ -201,7 +201,7 @@ export const AUTONOMY_LINES: Record<Autonomy, string> = {
 };
 
 export const MERGE_WHEN_READY_LINE =
-  "workers' pull requests merge when ready: Gram arms merge_when_ready on each one as it opens (not drafts), as you, and the merge review policy and checks still decide when. Not merging is a hold with its reason (merge_when_ready hold); give spawn_worker holdMerge for work that needs a review first, so it is held from the start";
+  "workers' pull requests merge when ready: Gram arms merge_when_ready on a worker's own main PR as it opens (not drafts, never one it follows or took over), as you, and the merge review policy and checks still decide when. Not merging is a hold with its reason (merge_when_ready hold); give spawn_worker holdMerge for work that needs a review first, so it is held from the start";
 
 export const ROUTE_AT_LIMIT_LINE =
   "another worker model at a limit: when a subscription limit stops a spawn (its account is at its limit, or the limit gates hold or refuse it) and another worker model is clear of it, spawn_worker's result lists those `alternatives` with the user's notes: a spawn not made returns `routeOffer: true`, a held brief carries them. Pick one whose note fits the brief, never one whose note rules that work out, and spawn again with `model` (or retarget the held brief); or pass `atLimit: \"stay\"` to keep the model you named";

@@ -40,6 +40,10 @@ export interface PrHead {
   readonly baseRef?: string;
   /** `owner/name` of the repository the head branch lives in, when GitHub names it. */
   readonly headRepo?: string;
+  /** Absent when GitHub didn't say. */
+  readonly isDraft?: boolean;
+  /** GitHub's `createdAt`, an ISO time; absent when GitHub didn't say. */
+  readonly createdAt?: string;
 }
 
 /**
@@ -78,7 +82,7 @@ export const prHead = (
         String(number),
         ...(repo === undefined ? [] : ["--repo", repo]),
         "--json",
-        "number,url,title,headRefName,isCrossRepository,state,headRefOid,baseRefName,headRepository,headRepositoryOwner",
+        "number,url,title,headRefName,isCrossRepository,state,headRefOid,baseRefName,headRepository,headRepositoryOwner,isDraft,createdAt",
       ],
       { timeoutMs: 15_000 },
     ).pipe(Effect.mapError((e) => fail(e.message)));
@@ -115,6 +119,8 @@ export const prHead = (
       ...(headOwner === undefined || headName === undefined
         ? {}
         : { headRepo: `${headOwner}/${headName}` }),
+      ...(typeof view["isDraft"] === "boolean" ? { isDraft: view["isDraft"] } : {}),
+      ...(text("createdAt") === "" ? {} : { createdAt: text("createdAt") }),
     };
   });
 
