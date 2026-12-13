@@ -33,7 +33,12 @@ import {
   type ExtraRepoFacts,
   type WorkerFacts,
 } from "../ledger.ts";
-import { activeHolds, limitUses, subscriptionAgents, subscriptionLimits } from "../limit-pause.ts";
+import {
+  activeHolds,
+  limitUses,
+  subscriptionAgents,
+  summarySubscriptionLimits,
+} from "../limit-pause.ts";
 import { trackUnarmedReady, unarmedReadyKeys } from "../merge-gaps.ts";
 import { wakesOf } from "../outbox.ts";
 import { pendingKind } from "../rules.ts";
@@ -223,7 +228,7 @@ export const makeLedgerWatch = (
       const holds = activeHolds(outbox.limitHolds, now);
       const limits = Option.isNone(limitReadings)
         ? []
-        : subscriptionLimits(
+        : summarySubscriptionLimits(
             yield* limitReadings.value.current,
             subscriptionAgents(state.charter, own?.model),
             now,

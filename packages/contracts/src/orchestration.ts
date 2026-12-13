@@ -751,9 +751,11 @@ export type FeatureGroupLedgerEntry = typeof FeatureGroupLedgerEntry.Type;
  * what the user chose about it at the workspace's threshold.
  */
 export const LimitUse = Schema.Struct({
-  /** The agent whose login the limit is: `claude`, `codex` or `copilot`. */
+  /** The agent whose login the limit is: `claude`, `codex`, `copilot` or `antigravity`. */
   agent: Schema.String,
   window: Schema.Literals(["fiveHour", "weekly", "monthly"]),
+  /** The specific model pool when the limit is model-scoped (e.g. Antigravity's `gemini`). */
+  quota: Schema.optionalKey(Schema.String),
   /** The share used, as a whole percent. */
   usedPct: Schema.Int,
   /** Turns can continue past the window on credits. */

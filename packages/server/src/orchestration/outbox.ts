@@ -359,6 +359,9 @@ export const LimitHold = Schema.Struct({
   agent: Schema.String,
   /** The agent's name for the window: `five_hour` or `seven_day`. */
   window: Schema.String,
+  /** The specific model pool when the limit is model-scoped (e.g. Antigravity's `gemini`). */
+  quota: Schema.optionalKey(Schema.String),
+  scope: Schema.optionalKey(Schema.Literals(["account", "models"])),
   decision: Schema.Literals(["paused", "keepGoing"]),
   /** Epoch ms the window resets, when the hold ends and paused workers resume. */
   until: Schema.Number,
@@ -445,6 +448,9 @@ export const StoredHeldBrief = Schema.Struct({
   agent: Schema.String,
   /** The agent's name for the window it waits on: `five_hour` or `seven_day`. */
   window: Schema.String,
+  /** The specific model pool when the limit is model-scoped (e.g. Antigravity's `gemini`). */
+  quota: Schema.optionalKey(Schema.String),
+  scope: Schema.optionalKey(Schema.Literals(["account", "models"])),
   usedPct: Schema.Int,
   /** Epoch ms the window resets, when it is released. */
   until: Schema.Number,

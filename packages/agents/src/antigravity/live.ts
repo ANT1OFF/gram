@@ -60,6 +60,7 @@ export const AntigravityHostLive = (
       const host = yield* makeAntigravityHost({
         binary: cli.binary,
         env: cli.env.pipe(Effect.flatMap(config.ownedHome)),
+        usageEnv: cli.env,
         geminiDir: config.geminiDir,
         start: startAcpAgent,
         newMessageId: () => MessageId.make(randomUUID()),

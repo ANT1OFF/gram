@@ -98,6 +98,8 @@ export interface AcpMapper {
   readonly costUsd: () => number;
   /** The context window of the model the session runs on, for the usage meter. */
   setContextWindow(window: number | undefined): void;
+  /** The model the session runs on, stamped onto each assistant reply for usage attribution. */
+  setModel(model: string | undefined): void;
 }
 
 const TOOL_FLAGS = { providerExecuted: true, dynamic: true } as const;
@@ -121,6 +123,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
   let pendingUsage: TokenUsage | undefined;
   let contextTokens: number | undefined;
   let contextWindow: number | undefined;
+  let model: string | undefined;
   const asked = new Set<RequestId>();
   let shownPlan: string | undefined;
   let unreadPlan: ReadonlyArray<PlanItem> | undefined;
@@ -149,7 +152,11 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
       chunk(t, {
         type: "start",
         messageId: t.messageId,
-        messageMetadata: { agent: options.agent, agentSessionId: options.sessionId },
+        messageMetadata: {
+          agent: options.agent,
+          agentSessionId: options.sessionId,
+          ...(model === undefined ? {} : { model }),
+        },
       }),
     );
     return t;
@@ -484,6 +491,9 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     costUsd: () => costUsd,
     setContextWindow: (window) => {
       contextWindow = window;
+    },
+    setModel: (next) => {
+      model = next === undefined || next === "" ? undefined : next;
     },
   };
 };

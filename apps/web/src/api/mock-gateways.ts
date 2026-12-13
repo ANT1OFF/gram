@@ -329,13 +329,46 @@ export function createMockGateways(
         return {
           models: [
             {
+              id: "gemini-4-neon",
+              displayName: "Gemini 4 Neon",
+              supportsEffort: true,
+              efforts: ["low", "medium", "high", "xhigh"],
+              isDefault: true,
+            },
+            {
+              id: "gemini-4-carbon",
+              displayName: "Gemini 4 Carbon",
+              supportsEffort: true,
+              efforts: ["low", "medium", "high"],
+            },
+            {
               id: "gemini-4-hydrogen",
               displayName: "Gemini 4 Hydrogen",
               supportsEffort: true,
               efforts: ["low", "high"],
-              isDefault: true,
             },
-            { id: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash", supportsEffort: false },
+            {
+              id: "gemini-pro-orchestrator-neon",
+              displayName: "Orchestrator (Neon)",
+              supportsEffort: false,
+            },
+            {
+              id: "gemini-pro-orchestrator",
+              displayName: "Orchestrator (Carbon)",
+              supportsEffort: false,
+            },
+            {
+              id: "claude-opus-5-5",
+              displayName: "Claude Opus 5.5",
+              supportsEffort: true,
+              efforts: ["low", "medium", "high"],
+            },
+            {
+              id: "claude-sonnet-5-5",
+              displayName: "Claude Sonnet 5.5",
+              supportsEffort: true,
+              efforts: ["low", "medium", "high"],
+            },
           ],
         };
       if (profileId === undefined && agent === "opencode")
