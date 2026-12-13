@@ -513,7 +513,8 @@ export const PrAppToolsLive = Layer.effectDiscard(
           if (!(yield* mergeDelegated(caller, thread))) return false;
           return yield* workerOwnsPr(thread, target.repo, target.number);
         }).pipe(Effect.catchCause(() => Effect.succeed(false))),
-      mergeDecisionOf: (_caller, t: MergeTarget) => decisions.decisionTarget(t.thread, t),
+      mergeDecisionOf: (_caller, t: MergeTarget) =>
+        decisions.enablingTarget(t.enabled, t.thread, t),
       decision: (_caller, target: MergeTarget) =>
         target.enabled
           ? {
@@ -661,8 +662,8 @@ export const PrAppToolsLive = Layer.effectDiscard(
             );
           const merge = (pin: string) =>
             run(["pr", "merge", String(number), `--${method}`, "--match-head-commit", pin]);
-          const fail = (out: ProcOutput) =>
-            new AppToolError({ tool, message: gitFailMsg(out, "gh pr merge failed") });
+          const fail = (out: ProcOutput, note = "") =>
+            new AppToolError({ tool, message: `${gitFailMsg(out, "gh pr merge failed")}${note}` });
 
           const go = freezes.fence(
             repo,
@@ -679,11 +680,14 @@ export const PrAppToolsLive = Layer.effectDiscard(
                 tool,
               );
               let merged = false;
+              let undone: string | undefined;
               if (!enabled) {
                 const out = yield* run(["pr", "merge", String(number), "--disable-auto"]);
-                if (out.status !== 0) return yield* fail(out);
-                yield* freezes.forget(repo, number);
-                yield* decisions.vetoUnrecorded(unrecorded, tool, "Turning auto-merge off");
+                if (out.status !== 0) return yield* fail(out, decisions.unrecordedNote(unrecorded));
+                undone = yield* decisions.leftUndone(
+                  freezes.forget(repo, number),
+                  "A freeze on its base still lists it, and may turn auto-merge back on as it lifts",
+                );
               } else if (mergeState === "CLEAN" && head !== undefined) {
                 const out = yield* merge(head);
                 if (out.status !== 0) return yield* fail(out);
@@ -702,14 +706,15 @@ export const PrAppToolsLive = Layer.effectDiscard(
                   return yield* fail(armed);
                 }
               }
-              return merged;
+              return { merged, unrecorded, undone };
             }),
           );
-          const merged = yield* mergeWhenReady === undefined
+          const { merged, unrecorded, undone } = yield* mergeWhenReady === undefined
             ? go
             : mergeWhenReady.mutate(thread.id, go, { repo, number });
           invalidatePrBadges();
           yield* refreshes.request(cwd, true, { expectChange: true });
+          yield* decisions.vetoUnrecorded(unrecorded, tool, "Turning auto-merge off", undone);
           return {
             ...(other ? { threadId: thread.id } : {}),
             number,
@@ -964,7 +969,8 @@ export const PrAppToolsLive = Layer.effectDiscard(
                 : undefined,
           };
         }),
-      mergeDecisionOf: (_caller, { pr, thread }) => decisions.decisionTarget(thread, pr),
+      mergeDecisionOf: (_caller, { enabled = true, pr, thread }) =>
+        decisions.enablingTarget(enabled, thread, pr),
       decision: (_caller, { enabled = true, pr, method, thread, scope }) =>
         enabled
           ? {
@@ -1298,23 +1304,18 @@ export const PrAppToolsLive = Layer.effectDiscard(
             };
             return bindAs({ ...rest, mergeWhenReady: intent });
           };
-          const write = decisions.writeDeciding(
-            runtimes,
-            thread.id,
+          const { thread: updated, unrecorded } = yield* decisions.writeIntent(
+            { runtimes, mergeWhenReady, latest, pr, enabled, hold },
             edit,
             (written) =>
               refused === undefined
                 ? decisions.intentDecision(written, pr, enabled, caller, now)
                 : undefined,
-            !enabled || hold !== undefined || afterRefs.length > 0,
             reusing || (call.carded === true && byOrchestrator) || allowedBy === "autonomy"
               ? caller
               : undefined,
             enabled ? { pr } : undefined,
           );
-          const { thread: updated, unrecorded } = yield* mergeWhenReady === undefined
-            ? write
-            : mergeWhenReady.mutate(thread.id, write, pr);
           if (refused !== undefined)
             return yield* new AppToolError({ tool: MERGE, message: refused });
           if (
@@ -1325,17 +1326,14 @@ export const PrAppToolsLive = Layer.effectDiscard(
             return yield* new AppToolError({ tool: MERGE, message: reservedRefusal(pr) });
           yield* refreshes.request(updated.checkout.path, true);
           const intent = bindingOf(updated, pr)?.mergeWhenReady;
-          if (intent?.hold !== undefined || (intent?.after ?? []).length > 0) {
+          if (decisions.isHeld(intent)) {
             yield* freezes.forget(pr.repo, pr.number);
             const stuck =
               mergeWhenReady === undefined
                 ? undefined
                 : yield* mergeWhenReady.stopGitHubAutoMerge(thread.id, pr);
             if (stuck !== undefined)
-              return yield* new AppToolError({
-                tool: MERGE,
-                message: `The ${intent?.hold === undefined ? "`after`" : "hold"} on ${prName(pr)} is recorded, but GitHub's own auto-merge may still be armed on it and could merge it past that: ${stuck}. Call merge_when_ready again, or ask the user to turn auto-merge off on GitHub.`,
-              });
+              return yield* decisions.holdStuck(intent, prName(pr), stuck, unrecorded);
           }
           yield* decisions.vetoUnrecorded(unrecorded, MERGE, enabled ? "The hold" : "The stop");
           if (intent === undefined) return { pr: prName(pr), mergeWhenReady: false };

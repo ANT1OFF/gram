@@ -51,16 +51,126 @@ export interface StoredPrMergeDecision extends PrMergeDecision {
 
 const NOW_MS = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
 
-const isGitHubOwnerSlashName = (
-  value: string,
-) => `(typeof(${value}) = 'text' AND ${value} GLOB '?*/?*'
-  AND ${value} NOT GLOB '*/*/*' AND ${value} NOT GLOB '*[^A-Za-z0-9._/-]*'
-  AND substr(${value}, 1, instr(${value}, '/') - 1) NOT GLOB '*[^A-Za-z0-9-]*')`;
+const isRepoName = (value: string) => `(typeof(${value}) = 'text' AND ${value} GLOB '?*/?*'
+  AND ${value} NOT GLOB '*/*/*' AND ${value} NOT GLOB '*[^A-Za-z0-9_./-]*')`;
+
+const type = (path: string) => `json_type(data, ${path})`;
+const child = (path: string, key: string) => `${path} || '.${key}'`;
+const isText = (path: string) => `${type(path)} IS 'text'`;
+const isInt = (path: string) => `${type(path)} IS 'integer'`;
+const isNumber = (path: string) => `coalesce(${type(path)} IN ('integer', 'real'), 0)`;
+const isOneOf = (path: string, values: ReadonlyArray<string>) =>
+  `(${isText(path)} AND json_extract(data, ${path}) IN (${values.map((v) => `'${v}'`).join(", ")}))`;
+const optional = (path: string, check: (path: string) => string) =>
+  `(${type(path)} IS NULL OR ${check(path)})`;
+const isBool = (path: string) => `coalesce(${type(path)} IN ('true', 'false'), 0)`;
+const isTrue = (path: string) => `${type(path)} IS 'true'`;
+const isShortText = (max: number) => (path: string) =>
+  `(${isText(path)} AND length(json_extract(data, ${path})) <= ${max})`;
+const isObjectOf =
+  (...checks: ReadonlyArray<(path: string) => string>) =>
+  (path: string) =>
+    `(${type(path)} IS 'object' AND ${checks.map((check) => check(path)).join(" AND ")})`;
+const isArrayOf = (check: (path: string) => string, max?: number) => (path: string) =>
+  `(${type(path)} IS 'array'${max === undefined ? "" : ` AND json_array_length(data, ${path}) <= ${max}`}
+    AND NOT EXISTS (SELECT 1 FROM json_each(data, ${path}) AS item
+      WHERE NOT coalesce(${check("item.fullkey")}, 0)))`;
+const field = (key: string, check: (path: string) => string) => (path: string) =>
+  check(child(path, key));
+const maybe = (key: string, check: (path: string) => string) => (path: string) =>
+  optional(child(path, key), check);
+const METHODS = ["squash", "merge", "rebase"];
+const isBranchName = (path: string) =>
+  `(${isShortText(200)(path)} AND json_extract(data, ${path}) NOT GLOB '-*'
+    AND json_extract(data, ${path}) NOT GLOB '*..*'
+    AND json_extract(data, ${path}) NOT GLOB '*[^A-Za-z0-9_./-]*' AND json_extract(data, ${path}) != '')`;
+
+const isMergeIntent = isObjectOf(
+  field("method", (p) => isOneOf(p, METHODS)),
+  maybe("after", isArrayOf(isObjectOf(field("repo", isText), field("number", isInt)), 8)),
+  maybe("hold", isShortText(200)),
+  maybe("holdWaitsOn", (p) => isOneOf(p, ["agent"])),
+  maybe("heldAt", isNumber),
+  maybe("heldBy", (p) => isOneOf(p, ["orchestrator", "thread"])),
+  field("allowedBy", (p) => isOneOf(p, ["user", "autonomy"])),
+  maybe(
+    "userAuthorization",
+    isObjectOf(
+      ...["id", "callerId", "threadId", "workspaceId", "repo"].map((key) => field(key, isText)),
+      field("number", isInt),
+      field("method", (p) => isOneOf(p, METHODS)),
+      maybe("reused", isTrue),
+    ),
+  ),
+  maybe(
+    "approved",
+    isObjectOf(
+      field("head", isText),
+      field("baseRef", isText),
+      field("fork", isBool),
+      maybe("headRepo", isText),
+    ),
+  ),
+  field("setAt", isNumber),
+  maybe("failedOn", isText),
+);
+
+const isBinding = isObjectOf(
+  field("repo", isText),
+  field("number", isInt),
+  field("monitor", isBool),
+  maybe("reviewMonitor", isBool),
+  maybe("mergeWhenReady", isMergeIntent),
+);
+
+const isPending = isObjectOf(
+  field("pr", isObjectOf(field("repo", isText), field("number", isNumber))),
+  field("threadId", isText),
+  field("head", isText),
+  maybe("branch", isText),
+  maybe("tip", isText),
+  field("at", isNumber),
+  maybe("confirmedFailure", isTrue),
+);
+
+const isDisarmed = isObjectOf(
+  field("number", isInt),
+  field("method", (p) => isOneOf(p, METHODS)),
+  maybe("head", isText),
+);
+
+const isFence = isObjectOf(
+  field("key", isText),
+  field("moved", isArrayOf(isText)),
+  maybe("verifyAfter", isNumber),
+);
+
+const isFreeze = isObjectOf(
+  (p) => isRepoName(`json_extract(data, ${child(p, "repo")})`),
+  field("branch", isBranchName),
+  field("threadId", isText),
+  field("title", isText),
+  maybe("workspaceId", isText),
+  maybe("acrossWorkspaces", isTrue),
+  field("reason", isShortText(200)),
+  maybe("allow", isArrayOf(isInt, 4)),
+  maybe("disarmed", (p) => `${type(p)} IS 'array'`),
+  field("at", isNumber),
+  maybe("since", isNumber),
+  field("until", isNumber),
+);
+
+const isThreadRoot = isObjectOf(
+  field("id", isText),
+  maybe("extraPrs", (p) => `${type(p)} IS 'array'`),
+);
 
 /**
  * Migration 0025: the table, and a row for every pull request the store already holds an intent or
- * binding on, from live, archived and closed threads, merge fences and freezes. What it can't read
- * leaves a store-wide `uncertain` mark naming where, never a guess. Nothing in it is ever deleted.
+ * binding on, from live, archived and closed threads, merge fences and freezes. Each record is
+ * checked against the shape Gram stores it in apart from reading its pull request: what fails
+ * leaves a store-wide `uncertain` mark naming where, never a guess, and any pull request it still
+ * names in Gram's own `owner/name` grammar keeps its row. Nothing in it is ever deleted.
  */
 export const prMergeDecisions = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -93,33 +203,29 @@ export const prMergeDecisions = Effect.gen(function* () {
       UNION ALL
       SELECT d.source, d.id, d.data, e.fullkey, e.fullkey || '.repo', 'binding'
         FROM pr_docs AS d, json_each(d.data, '$.extraPrs') AS e
-        WHERE d.source IN ('thread', 'closed') AND json_type(d.data, '$.extraPrs') = 'array'
+        WHERE d.source IN ('thread', 'closed')
+          AND json_type(d.data, '$.extraPrs') IN ('array', 'object')
       UNION ALL
-      SELECT source, id, data, '$.pending.pr', '$.pending.pr.repo', 'pending' FROM pr_docs
+      SELECT source, id, data, '$.pending', '$.pending.pr.repo', 'pending' FROM pr_docs
         WHERE source = 'fence' AND json_type(data, '$.pending') IS NOT NULL
       UNION ALL
       SELECT d.source, d.id, d.data, e.fullkey, '$.repo', 'disarmed'
         FROM pr_docs AS d, json_each(d.data, '$.disarmed') AS e
-        WHERE d.source = 'freeze' AND json_type(d.data, '$.disarmed') = 'array'
+        WHERE d.source = 'freeze' AND json_type(d.data, '$.disarmed') IN ('array', 'object')
     ),
     ids AS (
       SELECT source, id, data, path, kind,
         CASE WHEN json_type(data, repo_path) = 'text' THEN json_extract(data, repo_path) END AS repo,
-        CASE WHEN json_type(data, path || '.number') = 'integer'
-          THEN json_extract(data, path || '.number') END AS number
-      FROM spots
+        CASE WHEN json_type(data, number_path) = 'integer'
+          THEN json_extract(data, number_path) END AS number
+      FROM (SELECT *, CASE kind WHEN 'pending' THEN path || '.pr.number'
+        ELSE path || '.number' END AS number_path FROM spots)
     )
     SELECT source || ':' || id AS place, repo, number,
-      CASE WHEN ${isGitHubOwnerSlashName("repo")} AND number > 0 THEN 1 ELSE 0 END AS identified,
-      CASE WHEN json_type(data, path) = 'object' AND CASE kind
-        WHEN 'binding' THEN json_type(data, path || '.monitor') IN ('true', 'false')
-          AND coalesce(json_type(data, path || '.mergeWhenReady'), 'object') = 'object'
-        WHEN 'pending' THEN json_type(data, '$.pending') = 'object'
-          AND json_type(data, '$.pending.threadId') = 'text'
-          AND json_type(data, '$.pending.head') = 'text'
-          AND json_type(data, '$.pending.at') IN ('integer', 'real')
-        ELSE json_type(data, path || '.method') = 'text' END
-      THEN 1 ELSE 0 END AS shaped
+      CASE WHEN ${isRepoName("repo")} AND number > 0 THEN 1 ELSE 0 END AS identified,
+      coalesce(CASE kind WHEN 'binding' THEN ${isBinding("path")}
+        WHEN 'pending' THEN ${isPending("path")}
+        ELSE ${isDisarmed("path")} END, 0) AS shaped
     FROM ids`);
   yield* sql.unsafe(`INSERT OR IGNORE INTO pr_merge_decisions (repo, number, kind, at)
     SELECT repo, number, 'preexisting', ${NOW_MS} FROM pr_refs WHERE identified = 1`);
@@ -134,15 +240,10 @@ export const prMergeDecisions = Effect.gen(function* () {
         WHERE key NOT IN (SELECT id FROM pr_docs WHERE source = 'fence')
       UNION ALL SELECT 'freeze:' || key FROM merge_freezes
         WHERE key NOT IN (SELECT id FROM pr_docs WHERE source = 'freeze')
-      UNION ALL SELECT source || ':' || id FROM pr_docs WHERE CASE source
-        WHEN 'fence' THEN json_type(data, '$.key') IS NOT 'text'
-          OR json_type(data, '$.moved') IS NOT 'array'
-        WHEN 'freeze' THEN NOT coalesce(${isGitHubOwnerSlashName("json_extract(data, '$.repo')")}, 0)
-          OR json_type(data, '$.repo') IS NOT 'text'
-          OR json_type(data, '$.branch') IS NOT 'text'
-          OR coalesce(json_type(data, '$.disarmed'), 'array') != 'array'
-        ELSE json_type(data, '$.id') IS NOT 'text'
-          OR coalesce(json_type(data, '$.extraPrs'), 'array') != 'array' END
+      UNION ALL SELECT source || ':' || id FROM pr_docs WHERE NOT coalesce(CASE source
+        WHEN 'fence' THEN ${isFence("'$'")}
+        WHEN 'freeze' THEN ${isFreeze("'$'")}
+        ELSE ${isThreadRoot("'$'")} END, 0)
     )`);
   yield* sql`DELETE FROM pr_merge_decision_marks WHERE key = 'uncertain' AND detail = '[]'`;
   yield* sql.unsafe(`INSERT INTO pr_merge_decision_marks (key, at) VALUES ('since', ${NOW_MS})`);

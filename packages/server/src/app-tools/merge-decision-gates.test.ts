@@ -55,7 +55,13 @@ const refuseDecisionWrites = SqlClient.SqlClient.pipe(
   ),
 );
 
-const setup = (options: { readonly fails?: boolean; readonly moot?: boolean } = {}) =>
+const setup = (
+  options: {
+    readonly fails?: boolean;
+    readonly moot?: boolean;
+    readonly binding?: "transport" | "session";
+  } = {},
+) =>
   Effect.gen(function* () {
     const runtimes = yield* ThreadRuntimes;
     const store = yield* ThreadStore;
@@ -89,9 +95,11 @@ const setup = (options: { readonly fails?: boolean; readonly moot?: boolean } = 
     });
     yield* runtimes.send(thread.id, { text: "invented turn" });
     yield* waitFor("running", runtimes.status(thread.id).pipe(Effect.map((s) => s === "running")));
-    const tool = registry
-      .forTransport(thread.id)
-      .find((t) => t.descriptor.name === "merge_when_ready")!;
+    const tool = (
+      options.binding === "session"
+        ? registry.forSession(thread.id)
+        : registry.forTransport(thread.id)
+    ).find((t) => t.descriptor.name === "merge_when_ready")!;
     const call = yield* Effect.forkScoped(Effect.exit(tool.run({})));
     const nextCard = waitFor("card", store.listRequests(thread.id).pipe(Effect.map(([r]) => r)));
     yield* nextCard;
@@ -122,19 +130,22 @@ const messageOf = (exit: Exit.Exit<unknown, AppToolError>) =>
 describe("a merge card or host policy ending unapproved", () => {
   const gram = makeRuntimeTestLayer();
 
-  it.effect("a person's rejection of Gram's card is declined on the pull request", () =>
-    Effect.gen(function* () {
-      const { store, thread, call, answer, executed } = yield* setup();
-      yield* answer("deny");
-      yield* Fiber.join(call);
-      expect(executed()).toBe(false);
-      expect(yield* store.prMergeDecision(pr)).toMatchObject({
-        kind: "declined",
-        actor: "user",
-        owner: thread.id,
-      });
-    }).pipe(Effect.provide(gram)),
-  );
+  for (const binding of ["transport", "session"] as const)
+    it.effect(
+      `a person's rejection of Gram's card is declined on the pull request (${binding})`,
+      () =>
+        Effect.gen(function* () {
+          const { store, thread, call, answer, executed } = yield* setup({ binding });
+          yield* answer("deny");
+          yield* Fiber.join(call);
+          expect(executed()).toBe(false);
+          expect(yield* store.prMergeDecision(pr)).toMatchObject({
+            kind: "declined",
+            actor: "user",
+            owner: thread.id,
+          });
+        }).pipe(Effect.provide(gram)),
+    );
 
   it.effect("a card withdrawn unanswered is uncertain, never a person's decline", () =>
     Effect.gen(function* () {

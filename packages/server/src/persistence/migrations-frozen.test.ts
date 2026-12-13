@@ -38,7 +38,7 @@ const FROZEN: Readonly<Record<string, string>> = {
   "0022_shared_reads": "f0cdd076a82aeb0a5e39b57229d9051f3faef8d97f3aa4a50092fd89bc3aeca4",
   "0023_shared_log_cause": "b9269208fa441280f2a9cae618e483ca496121b15c11e85b976869736d7e58dc",
   "0024_usage_every_agent": "7e1c5c23fe1ad39daebe991a50ed1737a34ba26a46e12a762fd1779ef24c1045",
-  "0025_pr_merge_decisions": "4b32296ec488ce586b6936aee39c670a1c2377111ea51d2cbcb398775a0e166f",
+  "0025_pr_merge_decisions": "97ee3e67f942fb36780c399429b0a15ba1bf3c3b9cf064d46e948b083bd04545",
 };
 
 const FIX =

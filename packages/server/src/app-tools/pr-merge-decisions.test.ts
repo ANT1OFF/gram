@@ -163,16 +163,35 @@ describe("merge_when_ready's decisions", () => {
   );
 });
 
-/** Makes every write of a merge decision fail from here on, as a busy or full database would. */
-const refuseDecisionWrites = (world: World) => {
+/** Runs `statement` on the world's database beside the server, as another process would. */
+const onDatabase = (world: World, statement: string) => {
   const db = new DatabaseSync(`${world.dir}/gram.db`);
   try {
-    db.exec(`CREATE TRIGGER refuse BEFORE INSERT ON pr_merge_decisions
-      BEGIN SELECT RAISE(ABORT, 'invented failure'); END`);
+    db.exec(statement);
   } finally {
     db.close();
   }
 };
+
+/** Makes every write of a merge decision fail from here on, as a busy or full database would. */
+const refuseDecisionWrites = (world: World) =>
+  onDatabase(
+    world,
+    `CREATE TRIGGER refuse BEFORE INSERT ON pr_merge_decisions
+      BEGIN SELECT RAISE(ABORT, 'invented failure'); END`,
+  );
+
+/** Makes every write of thread `id` fail too, until `allowThreadWrites`: a second failure. */
+const refuseThreadWrites = (world: World, id: ThreadId) =>
+  onDatabase(
+    world,
+    `CREATE TRIGGER refuse_thread BEFORE UPDATE ON threads WHEN old.id = '${id}'
+      BEGIN SELECT RAISE(ABORT, 'second failure'); END`,
+  );
+
+const allowThreadWrites = (world: World) => onDatabase(world, "DROP TRIGGER refuse_thread");
+
+const AUTO = "acme/app#12";
 
 /** Keeps the decision on acme/app#12 as each `gh pr merge` starts, before GitHub is asked. */
 const decisionsAtDispatch = (world: World) =>
@@ -270,9 +289,74 @@ describe("set_auto_merge's decisions", () => {
             expect(stop.message).toContain("invented failure");
             expect(world.autoMerges.has("acme/app#12")).toBe(false);
             expect(yield* decisionOf).toMatchObject({ kind: "armed" });
+            // GitHub failing too: its failure and the unwritten record both reach the caller.
+            world.autoMerges.set(AUTO, { base: "main", method: "squash", head: "" });
+            world.autoMergeStuck = true;
+            const both = yield* run(worker.id, "set_auto_merge", { enabled: false }).pipe(
+              Effect.flip,
+            );
+            expect(both.message).toContain("HTTP 502");
+            expect(both.message).toContain("invented failure");
+            expect(both.message).not.toContain("took effect");
           }),
         );
       }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(!hasGit)(
+    "autonomy revoked after the gate and before its last check: refused, nothing recorded",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const registry = yield* AppToolRegistry;
+            const { orchestrator, worker } = yield* workers(world);
+            const definition = registry.definitions.find(
+              (t) => t.descriptor.name === "set_auto_merge",
+            )!;
+            const target = yield* definition.resolve!(worker.id, {});
+            expect(yield* definition.delegatedAtFullAutonomy!(worker.id, {}, target)).toBe(true);
+            yield* atAutonomy(orchestrator, "publish", { mergeReviewPolicy: "bot" });
+            const refused = yield* definition
+              .handle(worker.id, target, { carded: false })
+              .pipe(Effect.flip);
+            expect(refused.message).toContain("autonomy changed");
+            expect(yield* decisionOf).toBeUndefined();
+            expect(world.ghCalls.filter((c) => c[2] === "merge")).toEqual([]);
+          }),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(!hasGit)("a person refusing to turn it off never replaces the stop", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const runtimes = yield* ThreadRuntimes;
+          const { worker, run } = yield* workers(world, "supervised");
+          yield* store.recordPrMergeDecision({ ...pr, kind: "stopped", actor: "user" });
+          const call = yield* Effect.forkScoped(
+            Effect.exit(run(worker.id, "set_auto_merge", { enabled: false })),
+          );
+          const card = yield* waitReal(
+            "the set_auto_merge card",
+            store.listRequests(worker.id).pipe(Effect.map(([r]) => r)),
+          );
+          yield* runtimes.respond(worker.id, card.id, {
+            kind: "approval",
+            decision: "deny",
+            scope: "once",
+          });
+          expect((yield* Fiber.join(call))._tag).toBe("Failure");
+          expect(yield* decisionOf).toMatchObject({ kind: "stopped", actor: "user" });
+        }),
+      );
+    }).pipe(Effect.scoped),
   );
 });
 
@@ -312,6 +396,109 @@ describe("merge_when_ready with a decision it can't record", () => {
             expect(stop.message).toContain("The stop took effect");
             expect(yield* intent).toBeUndefined();
             expect(yield* decisionOf).toBeUndefined();
+          }),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(!hasGit)(
+    "a method change under a hold still re-enforces the hold on GitHub when unrecorded",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const { worker, run } = yield* workers(world);
+            yield* run(worker.id, "merge_when_ready", { hold: "review" });
+            // GitHub's auto-merge came back on, as after a failed enforcement.
+            world.autoMerges.set(AUTO, { base: "main", method: "squash", head: "" });
+            refuseDecisionWrites(world);
+            const change = yield* run(worker.id, "merge_when_ready", { method: "rebase" }).pipe(
+              Effect.flip,
+            );
+            expect(change.message).toContain("The hold took effect");
+            expect(change.message).toContain("invented failure");
+            const intent = (yield* store.getThread(worker.id)).boundPr?.mergeWhenReady;
+            expect(intent).toMatchObject({ method: "rebase", hold: "review" });
+            expect(world.autoMerges.has(AUTO)).toBe(false);
+            expect(yield* decisionOf).toMatchObject({ kind: "held" });
+          }),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(!hasGit)(
+    "a hold cleared between the two writes turns the retry into an arm, which isn't done",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const { worker, run } = yield* workers(world);
+            yield* run(worker.id, "merge_when_ready", { hold: "review" });
+            refuseDecisionWrites(world);
+            const original = store.updateThreadDeciding;
+            let writes = 0;
+            store.updateThreadDeciding = (...args: Parameters<typeof original>) =>
+              args[0] === worker.id && ++writes === 2
+                ? store
+                    .updateThread(worker.id, (t) => {
+                      const {
+                        hold: _,
+                        heldBy: __,
+                        heldAt: ___,
+                        ...rest
+                      } = t.boundPr!.mergeWhenReady!;
+                      return { ...t, boundPr: { ...t.boundPr!, mergeWhenReady: rest } };
+                    })
+                    .pipe(Effect.andThen(original(...args)))
+                : original(...args);
+            const change = yield* run(worker.id, "merge_when_ready", { method: "rebase" }).pipe(
+              Effect.flip,
+              Effect.ensuring(Effect.sync(() => (store.updateThreadDeciding = original))),
+            );
+            expect(writes).toBe(2);
+            expect(change.message).toContain("Nothing was done");
+            expect(change.message).toContain("invented failure");
+            const intent = (yield* store.getThread(worker.id)).boundPr?.mergeWhenReady;
+            expect(intent?.method).toBe("squash");
+            expect(intent?.hold).toBeUndefined();
+          }),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(!hasGit)(
+    "a hold neither written nor recorded still turns GitHub's auto-merge off, and says both",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const { worker, run } = yield* workers(world);
+            yield* run(worker.id, "merge_when_ready", {});
+            world.autoMerges.set(AUTO, { base: "main", method: "squash", head: "" });
+            refuseDecisionWrites(world);
+            refuseThreadWrites(world, worker.id);
+            const hold = yield* run(worker.id, "merge_when_ready", { hold: "review" }).pipe(
+              Effect.flip,
+              Effect.ensuring(Effect.sync(() => allowThreadWrites(world))),
+            );
+            expect(hold.message).toContain("The hold wasn't saved");
+            expect(hold.message).toContain("invented failure");
+            expect(hold.message).toContain("second failure");
+            expect(hold.message).toContain("is off");
+            expect(world.autoMerges.has(AUTO)).toBe(false);
+            expect(
+              (yield* store.getThread(worker.id)).boundPr?.mergeWhenReady?.hold,
+            ).toBeUndefined();
+            expect(yield* decisionOf).toMatchObject({ kind: "armed" });
           }),
         );
       }).pipe(Effect.scoped),

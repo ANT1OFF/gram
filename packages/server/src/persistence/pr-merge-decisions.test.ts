@@ -1,4 +1,4 @@
-import { Thread, type ThreadId } from "@gram/contracts";
+import { MergeFreeze, Thread, type ThreadId } from "@gram/contracts";
 import { SqliteMigrator } from "@effect/sql-sqlite-node";
 import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
 import { describe, expect, it } from "@effect/vitest";
@@ -8,9 +8,10 @@ import * as Schema from "effect/Schema";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SqlClient } from "../platform/unstable.ts";
+import { SqlClient, SqlStatement } from "../platform/unstable.ts";
 import { migrations, migratorOptions } from "./migrations.ts";
 import { intentDecision } from "../app-tools/merge-decisions.ts";
+import { MergeFence } from "./merge-fence.ts";
 import { ThreadStore } from "./thread-store.ts";
 
 // Invented repositories and threads only: no real pull request, account or database.
@@ -52,6 +53,72 @@ const threadOf = (id: string, more: Record<string, unknown> = {}) =>
 
 const bound = (repo: string, number: number | string) => ({ repo, number, monitor: false });
 
+/** A held intent with every optional field Gram writes, which must pass as it is. */
+const intent = {
+  method: "squash",
+  after: [{ repo: "acme/lib", number: 3 }],
+  hold: "release",
+  holdWaitsOn: "agent",
+  heldAt: 1,
+  heldBy: "orchestrator",
+  allowedBy: "user",
+  userAuthorization: {
+    id: "approval",
+    callerId: "live",
+    threadId: "live",
+    workspaceId: "decisions-workspace",
+    repo: "acme/app",
+    number: 1,
+    method: "squash",
+    reused: true,
+  },
+  approved: { head: "h", baseRef: "main", fork: false, headRepo: "acme/app" },
+  setAt: 1,
+  failedOn: "g",
+};
+
+const fence = (key: string, pending: number) =>
+  Schema.decodeUnknownSync(MergeFence)({
+    key,
+    moved: ["t"],
+    verifyAfter: 1,
+    pending: {
+      pr: { repo: "acme/app", number: pending },
+      threadId: "live",
+      head: "h",
+      branch: "b",
+      tip: "t",
+      at: 1,
+    },
+  });
+
+const freeze = (branch: string, disarmed: ReadonlyArray<unknown>) => ({
+  ...Schema.decodeUnknownSync(MergeFreeze)({
+    repo: "acme/app",
+    branch,
+    threadId: "live",
+    title: "Release",
+    reason: "the release cut",
+    allow: [9],
+    disarmed: [],
+    at: 1,
+    since: 1,
+    until: 2,
+  }),
+  disarmed,
+});
+
+/** What the clean seed leaves: Gram's own grammar keeps an owner with `_` or `.` as it is. */
+const CLEAN = [
+  { repo: "acme/app", number: 1, kind: "preexisting" },
+  { repo: "acme/app", number: 2, kind: "preexisting" },
+  { repo: "acme/app", number: 3, kind: "preexisting" },
+  { repo: "acme/app", number: 4, kind: "preexisting" },
+  { repo: "acme/app", number: 5, kind: "preexisting" },
+  { repo: "acme/app", number: 6, kind: "preexisting" },
+  { repo: "alice_team.dev/app_1.js", number: 7, kind: "preexisting" },
+];
+
 /** Every decision row, its repository lowercased so the comparison doesn't hang on case. */
 const rows = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -84,7 +151,10 @@ const seed = (broken: boolean) =>
         VALUES (${id}, 'decisions-project', 1, 1, ${parked ? 1 : 0}, ${raw(data)})`;
     yield* thread(
       "live",
-      threadOf("live", { boundPr: bound("acme/app", 1), extraPrs: [bound("Acme/App", 2)] }),
+      threadOf("live", {
+        boundPr: { ...bound("acme/app", 1), reviewMonitor: true, mergeWhenReady: intent },
+        extraPrs: [bound("Acme/App", 2), bound("alice_team.dev/app_1.js", 7)],
+      }),
     );
     yield* thread(
       "parked",
@@ -95,16 +165,11 @@ const seed = (broken: boolean) =>
     yield* thread("unbound", threadOf("unbound"));
     yield* sql`INSERT INTO closed_threads (thread_id, closed_at, data)
       VALUES ('closed', 1, ${raw(threadOf("closed", { boundPr: bound("acme/app", 4) }))})`;
-    yield* sql`INSERT INTO merge_fences (key, data) VALUES ('acme/app#main', ${raw({
-      key: "acme/app#main",
-      moved: [],
-      pending: { pr: { repo: "acme/app", number: 5 }, threadId: "live", head: "h", at: 1 },
-    })})`;
-    yield* sql`INSERT INTO merge_freezes (key, data) VALUES ('acme/app#main', ${raw({
-      repo: "acme/app",
-      branch: "main",
-      disarmed: [{ number: 6, method: "squash" }],
-    })})`;
+    yield* sql`INSERT INTO merge_fences (key, data)
+      VALUES ('acme/app#main', ${raw(fence("acme/app#main", 5))})`;
+    yield* sql`INSERT INTO merge_freezes (key, data) VALUES ('acme/app#main', ${raw(
+      freeze("main", [{ number: 6, method: "squash", head: "h" }]),
+    )})`;
     if (!broken) return;
     yield* thread("malformed", "{not json");
     yield* thread("spaced", { ...threadOf("spaced"), boundPr: bound("acme app", 7) });
@@ -154,6 +219,27 @@ const seed = (broken: boolean) =>
       pending: { pr: { repo: "acme/app", number: 19 }, threadId: "live", head: "h", at: 1 },
     })})`;
     yield* sql`INSERT INTO merge_freezes (key, data) VALUES ('acme/app#dev', ${raw({ repo: "acme/app" })})`;
+    // Well-formed identities in records that aren't Gram's shape: each keeps its row and a mark.
+    yield* thread("intentless", {
+      ...threadOf("intentless"),
+      boundPr: { ...bound("acme/app", 25), mergeWhenReady: {} },
+    });
+    yield* sql`INSERT INTO merge_freezes (key, data) VALUES ('acme/app#bogus', ${raw(
+      freeze("bogus", [{ number: 26, method: "bogus" }]),
+    )})`;
+    yield* sql`INSERT INTO merge_freezes (key, data) VALUES ('acme/app#bare', ${raw({
+      repo: "acme/app",
+      branch: "bare",
+      disarmed: [{ number: 27, method: "squash" }],
+    })})`;
+    const { threadId: _owner, ...ownerless } = freeze("ownerless", [
+      { number: 29, method: "merge" },
+    ]);
+    yield* sql`INSERT INTO merge_freezes (key, data) VALUES ('acme/app#ownerless', ${raw(ownerless)})`;
+    yield* sql`INSERT INTO merge_fences (key, data) VALUES ('acme/app#loose', ${raw({
+      ...fence("acme/app#loose", 28),
+      moved: [1],
+    })})`;
   });
 
 const preexisting = (numbers: ReadonlyArray<number>) =>
@@ -169,7 +255,7 @@ describe("migration 0025: one merge decision per pull request", () => {
         yield* seed(false).pipe(Effect.provide(open(file, before)));
         for (let reopen = 0; reopen < 2; reopen++)
           yield* Effect.gen(function* () {
-            expect(yield* rows).toEqual(preexisting([1, 2, 3, 4, 5, 6]));
+            expect(yield* rows).toEqual(CLEAN);
             const kept = yield* marks;
             // Nothing unreadable, so no barrier; the cutoff is when the table was made.
             expect(kept.map((m) => m.key)).toEqual(["since"]);
@@ -184,18 +270,27 @@ describe("migration 0025: one merge decision per pull request", () => {
       const file = join(yield* tempDir, "broken.db");
       yield* seed(true).pipe(Effect.provide(open(file, before)));
       yield* Effect.gen(function* () {
-        // The loose thread's readable extra is still recorded; nothing is guessed for the rest.
-        expect(yield* rows).toEqual(preexisting([1, 2, 3, 4, 5, 6, 11, 16, 17, 18, 19, 20, 22]));
+        // Every readable identity is still recorded, inside a malformed container too; nothing is
+        // guessed for the rest.
+        expect(yield* rows).toEqual([
+          ...CLEAN,
+          ...preexisting([11, 16, 17, 18, 19, 20, 22, 23, 25, 26, 27, 28, 29]),
+        ]);
         const barrier = (yield* marks).find((m) => m.key === "uncertain");
         expect((JSON.parse(barrier!.detail!) as Array<string>).toSorted()).toEqual([
           "closed:closed-malformed",
           "closed:closed-stringy",
+          "fence:acme/app#loose",
           "fence:acme/app#next",
           "fence:acme/lib#main",
+          "freeze:acme/app#bare",
+          "freeze:acme/app#bogus",
           "freeze:acme/app#dev",
+          "freeze:acme/app#ownerless",
           "freeze:acme/app#release",
           "freeze:acme/lib#main",
           "thread:boolean",
+          "thread:intentless",
           "thread:keyed",
           "thread:listed",
           "thread:loose",
@@ -244,7 +339,7 @@ describe("migration 0025: one merge decision per pull request", () => {
           expect(yield* store.prMergeDecision({ repo: "acme/app", number: 3 })).toMatchObject({
             kind: "preexisting",
           });
-          expect(yield* rows).toEqual(preexisting([1, 2, 3, 4, 5, 6]));
+          expect(yield* rows).toEqual(CLEAN);
         }).pipe(Effect.provide(ThreadStore.layerSqlite(file)));
     }).pipe(Effect.scoped),
   );
@@ -345,6 +440,40 @@ describe("recording a merge decision", () => {
         );
       }).pipe(Effect.provide(ThreadStore.layerSqlite(":memory:"))),
     );
+
+  it.effect("each decision is written inside a FULL-sync transaction, and NORMAL comes back", () =>
+    Effect.gen(function* () {
+      const file = join(yield* tempDir, "sync.db");
+      yield* Effect.gen(function* () {
+        const { store, sql, thread } = yield* writer;
+        const seen: Array<number> = [];
+        // Reads `synchronous` on the connection each decision INSERT runs on, as it runs.
+        const probe: SqlStatement.Transformer = (statement) =>
+          statement.compile()[0].trimStart().startsWith("INSERT INTO pr_merge_decisions")
+            ? sql<{ synchronous: number }>`PRAGMA synchronous`.pipe(
+                Effect.map(([row]) => {
+                  seen.push(Number(row!.synchronous));
+                  return statement;
+                }),
+                Effect.orDie,
+              )
+            : Effect.succeed(statement);
+        const probed = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          effect.pipe(Effect.provideService(SqlStatement.CurrentTransformer, probe));
+        yield* probed(store.recordPrMergeDecision({ ...pr, kind: "stopped", actor: "user" }));
+        yield* probed(
+          store.updateThreadDeciding(
+            thread.id,
+            (t) => t,
+            () => ({ ...pr, number: 13, kind: "stopped", actor: thread.id }),
+          ),
+        );
+        expect(seen).toEqual([2, 2]);
+        const [after] = yield* sql<{ synchronous: number }>`PRAGMA synchronous`;
+        expect(Number(after!.synchronous)).toBe(1);
+      }).pipe(Effect.provide(ThreadStore.layerSqlite(file)));
+    }).pipe(Effect.scoped),
+  );
 
   it.effect("an arm the store's guards undo keeps the earlier stop", () =>
     Effect.gen(function* () {

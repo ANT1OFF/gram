@@ -1,6 +1,14 @@
-import { AppToolError, type Thread, type ThreadId } from "@gram/contracts";
+import {
+  AppToolError,
+  type MergeIntent,
+  type Thread,
+  type ThreadId,
+  type ThreadNotFound,
+} from "@gram/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { bindingOf } from "../git/extra-prs.ts";
+import type { MergeWhenReadyShape } from "../git/merge-when-ready.ts";
 import type {
   MergeDecisionUnrecorded,
   PrMergeDecision,
@@ -32,6 +40,17 @@ export const decisionTarget = (thread: Thread, pr: PrRef): MergeDecisionTarget =
 });
 
 /**
+ * What a card or the embedding app's policy decides on, for a gated call: the merge it would
+ * enable. Turning a merge off decides none, so a person refusing that never reads as declining the
+ * merge, and never replaces a stop already recorded.
+ */
+export const enablingTarget = (
+  enabled: boolean,
+  thread: Thread,
+  pr: PrRef,
+): MergeDecisionTarget | undefined => (enabled ? decisionTarget(thread, pr) : undefined);
+
+/**
  * What an accepted `merge_when_ready` call decided, read from the thread as the store will write
  * it. A disable is `stopped`, bound or not. An enable is `held` (a hold or an `after` list) or
  * `armed`, and only when the written binding carries the intent this call set (`setAt`): an edit
@@ -48,9 +67,12 @@ export const intentDecision = (
   if (!enabled) return { ...target, kind: "stopped", actor };
   const intent = bindingOf(written, pr)?.mergeWhenReady;
   if (intent?.setAt !== setAt) return undefined;
-  const held = intent.hold !== undefined || (intent.after ?? []).length > 0;
-  return { ...target, kind: held ? "held" : "armed", actor };
+  return { ...target, kind: isHeld(intent) ? "held" : "armed", actor };
 };
+
+/** An intent that keeps its merge waiting on a hold or on other pull requests. */
+export const isHeld = (intent: MergeIntent | undefined): boolean =>
+  intent?.hold !== undefined || (intent?.after ?? []).length > 0;
 
 /**
  * What Gram's own approval card ending unapproved decided: a person's rejection is `declined`;
@@ -85,9 +107,11 @@ export const hostDecision = (
   actor: "host",
 });
 
-/** What is added to an error whose decision Gram couldn't record. */
-export const unrecordedNote = (unrecorded: MergeDecisionUnrecorded): string =>
-  ` Gram couldn't record this on the pull request's merge record: ${unrecorded.message}`;
+/** What is added to an error whose decision Gram couldn't record: nothing when it could. */
+export const unrecordedNote = (unrecorded: MergeDecisionUnrecorded | undefined): string =>
+  unrecorded === undefined
+    ? ""
+    : ` Gram couldn't record this on the pull request's merge record: ${unrecorded.message}`;
 
 /**
  * Records `decided` where there is a decision and a writer, then fails with `error`: as it was,
@@ -134,20 +158,62 @@ export const recordFirst = (
     }),
   );
 
-/** Fails a veto that took effect but isn't on the merge record; nothing when it is. */
+/**
+ * Fails a veto that took effect with what of it didn't: its record, when that wasn't written, and
+ * `also`, anything else left undone. Nothing when all of it was done.
+ */
 export const vetoUnrecorded = (
   unrecorded: MergeDecisionUnrecorded | undefined,
   tool: string,
   what: string,
+  also?: string,
 ): Effect.Effect<void, AppToolError> =>
-  unrecorded === undefined
+  unrecorded === undefined && also === undefined
     ? Effect.void
     : Effect.fail(
         new AppToolError({
           tool,
-          message: `${what} took effect, but isn't on the pull request's merge record: ${unrecorded.message} Call ${tool} again to record it.`,
+          message: [
+            `${what} took effect.`,
+            unrecorded === undefined
+              ? undefined
+              : `It isn't on the pull request's merge record: ${unrecorded.message}`,
+            also,
+            `Call ${tool} again to ${unrecorded === undefined ? "finish" : "record"} it.`,
+          ]
+            .filter((part) => part !== undefined)
+            .join(" "),
         }),
       );
+
+/** Runs a step a veto still needs once it took effect, and what of it failed as `what` says. */
+export const leftUndone = (
+  step: Effect.Effect<void>,
+  what: string,
+): Effect.Effect<string | undefined> =>
+  step.pipe(
+    Effect.as(undefined),
+    Effect.catchCause((cause) => {
+      const error = Cause.squash(cause);
+      return Effect.succeed(`${what} (${error instanceof Error ? error.message : String(error)}).`);
+    }),
+  );
+
+/** The error for a hold set where GitHub's own auto-merge may still be armed past it. */
+export const holdStuck = (
+  intent: MergeIntent | undefined,
+  pr: string,
+  stuck: string,
+  unrecorded: MergeDecisionUnrecorded | undefined,
+): AppToolError =>
+  new AppToolError({
+    tool: "merge_when_ready",
+    message: `The ${intent?.hold === undefined ? "`after`" : "hold"} on ${pr} ${
+      unrecorded === undefined
+        ? "is recorded"
+        : `is set, though not on the pull request's merge record (${unrecorded.message})`
+    }, but GitHub's own auto-merge may still be armed on it and could merge it past that: ${stuck}. Call merge_when_ready again, or ask the user to turn auto-merge off on GitHub.`,
+  });
 
 /** The guard's refusal, recorded (`hostDecision`) unless the guard already failed to record it. */
 export const hostRefused = <E>(
@@ -201,28 +267,133 @@ export const cardRefused = (
   );
 
 /**
- * Writes a `merge_when_ready` edit with its decision (`updateThreadDeciding`). A veto (a stop or a
- * hold) whose record can't be written is applied without it all the same, as `updateThread`, and
- * comes back with what didn't commit (`unrecorded`); anything else that can't be recorded fails,
- * unwritten. `edit` may run twice, so it sets whatever it reports afresh each time.
+ * A `merge_when_ready` write: the thread as written, with the decision that didn't commit when it
+ * was applied without it (`unrecorded`); or, when neither could be written, both causes and
+ * whether the call was a veto by what it would have left (`veto`).
+ */
+export type DecidingWrite =
+  | { readonly thread: Thread; readonly unrecorded?: MergeDecisionUnrecorded | undefined }
+  | {
+      readonly thread?: undefined;
+      readonly unrecorded: MergeDecisionUnrecorded;
+      readonly unwritten: MergeDecisionUnrecorded;
+      readonly veto: boolean;
+    };
+
+/**
+ * Writes a `merge_when_ready` edit with its decision (`updateThreadDeciding`). When the decision
+ * can't be written, the edit runs again on the thread as it is then, and is applied without its
+ * record only if what it leaves is a veto (`vetoOf`: a stop, or an intent still held); anything
+ * else isn't done and fails with the cause. Both writes keep SQL failures typed. `veto` is what
+ * the caller asked for, for when the edit never ran. `edit` may run twice, so it sets whatever it
+ * reports afresh each time.
  */
 export const writeDeciding = (
-  runtimes: Pick<ThreadRuntimesShape, "updateThread" | "updateThreadDeciding">,
+  runtimes: Pick<ThreadRuntimesShape, "updateThreadDeciding">,
   id: ThreadId,
   edit: ThreadEdit,
   decide: (written: Thread) => PrMergeDecision | undefined,
-  veto: boolean,
+  vetoOf: (next: Thread) => boolean,
+  asked: { readonly tool: string; readonly veto: boolean },
+  ...forwarded: [authorityCaller?: ThreadId, claimScan?: { readonly pr: PrRef }]
+): Effect.Effect<DecidingWrite, AppToolError | ThreadNotFound> =>
+  runtimes.updateThreadDeciding(id, edit, decide, ...forwarded).pipe(
+    Effect.map((thread): DecidingWrite => ({ thread })),
+    Effect.catchTag("MergeDecisionUnrecorded", (unrecorded) => {
+      let veto: boolean | undefined;
+      const vetoOnly: ThreadEdit = (t, context) => {
+        const next = edit(t, context);
+        veto = vetoOf(next);
+        return veto ? next : t;
+      };
+      return runtimes
+        .updateThreadDeciding(id, vetoOnly, () => undefined, ...forwarded)
+        .pipe(
+          Effect.matchEffect({
+            onSuccess: (thread): Effect.Effect<DecidingWrite, AppToolError> =>
+              veto === true
+                ? Effect.succeed({ thread, unrecorded })
+                : Effect.fail(
+                    new AppToolError({
+                      tool: asked.tool,
+                      message: `Nothing was done: Gram records a merge decision before acting on it.${unrecordedNote(unrecorded)}`,
+                    }),
+                  ),
+            onFailure: (unwritten) =>
+              unwritten._tag === "MergeDecisionUnrecorded"
+                ? Effect.succeed({ unrecorded, unwritten, veto: veto ?? asked.veto })
+                : Effect.fail(unwritten),
+          }),
+        );
+    }),
+  );
+
+/** The error for a veto neither written nor recorded, with what GitHub's side came to (`github`). */
+export const vetoUnwritten = (
+  tool: string,
+  what: string,
+  failed: {
+    readonly unrecorded: MergeDecisionUnrecorded;
+    readonly unwritten: MergeDecisionUnrecorded;
+  },
+  github: string | undefined,
+): AppToolError =>
+  new AppToolError({
+    tool,
+    message: `${what} wasn't saved: ${failed.unrecorded.message} Saving it without its record failed too: ${failed.unwritten.message}${github === undefined ? "" : ` ${github}`} Call ${tool} again.`,
+  });
+
+/**
+ * `merge_when_ready`'s write (`writeDeciding`, under `MergeWhenReady.mutate` when there is one):
+ * the thread as written, with the decision that didn't commit when only that failed. When neither
+ * could be written and the call held its merge, GitHub's own auto-merge is turned off all the same,
+ * and the call fails with both causes and what GitHub's side came to.
+ */
+export const writeIntent = (
+  call: {
+    readonly runtimes: Pick<ThreadRuntimesShape, "updateThreadDeciding">;
+    readonly mergeWhenReady:
+      | Pick<MergeWhenReadyShape, "mutate" | "stopGitHubAutoMerge">
+      | undefined;
+    readonly latest: Thread;
+    readonly pr: PrRef;
+    readonly enabled: boolean;
+    readonly hold: string | undefined;
+  },
+  edit: ThreadEdit,
+  decide: (written: Thread) => PrMergeDecision | undefined,
   ...forwarded: [authorityCaller?: ThreadId, claimScan?: { readonly pr: PrRef }]
 ) =>
-  runtimes.updateThreadDeciding(id, edit, decide, ...forwarded).pipe(
-    Effect.map((thread): { thread: Thread; unrecorded: MergeDecisionUnrecorded | undefined } => ({
-      thread,
-      unrecorded: undefined,
-    })),
-    Effect.catchTag("MergeDecisionUnrecorded", (unrecorded) =>
-      Effect.gen(function* () {
-        if (!veto) return yield* unrecorded;
-        return { thread: yield* runtimes.updateThread(id, edit, ...forwarded), unrecorded };
-      }),
-    ),
-  );
+  Effect.gen(function* () {
+    const { mergeWhenReady, latest, pr, enabled } = call;
+    const write = writeDeciding(
+      call.runtimes,
+      latest.id,
+      edit,
+      decide,
+      (next) => !enabled || isHeld(bindingOf(next, pr)?.mergeWhenReady),
+      {
+        tool: "merge_when_ready",
+        veto: !enabled || call.hold !== undefined || isHeld(bindingOf(latest, pr)?.mergeWhenReady),
+      },
+      ...forwarded,
+    );
+    const written = yield* mergeWhenReady === undefined
+      ? write
+      : mergeWhenReady.mutate(latest.id, write, pr);
+    if (written.thread !== undefined)
+      return { thread: written.thread, unrecorded: written.unrecorded };
+    const holding = enabled && written.veto;
+    const stuck =
+      holding && mergeWhenReady !== undefined
+        ? yield* mergeWhenReady.stopGitHubAutoMerge(latest.id, pr)
+        : undefined;
+    return yield* vetoUnwritten(
+      "merge_when_ready",
+      enabled ? "The hold" : "The stop",
+      written,
+      holding
+        ? `GitHub's own auto-merge on ${pr.repo}#${pr.number} ${stuck === undefined ? "is off" : `may still be armed: ${stuck}`}.`
+        : undefined,
+    );
+  });
