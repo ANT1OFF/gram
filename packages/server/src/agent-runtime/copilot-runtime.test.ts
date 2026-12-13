@@ -51,12 +51,14 @@ import {
   withInstallLock,
   type Mount,
 } from "./copilot-tree.ts";
+import { RELEASE_AGE_MS } from "./gate.ts";
 import { makeRuntimeStore, type RuntimeStore } from "./store.ts";
 import { tarGz, type Entry } from "./tar.testing.ts";
 import type { Downloader } from "./transaction.ts";
 
 const PLATFORM = "darwin-arm64";
-const NOW = Date.parse("2026-12-10T00:00:00Z");
+const PUBLISHED = Math.max(...COPILOT_RUNTIME_PACKAGES.map((each) => Date.parse(each.publishedAt)));
+const NOW = PUBLISHED + 2 * RELEASE_AGE_MS;
 const integrityOf = (bytes: Buffer) =>
   `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
 
@@ -112,7 +114,7 @@ const copilotPackage = (manifest: Record<string, unknown> = {}, extra: Array<Ent
         name: "package.json",
         body: JSON.stringify({
           name: `@microsoft/copilot-sdk-${PLATFORM}`,
-          version: "2.0.10",
+          version: COPILOT_RUNTIME_SDK_VERSION,
           ...manifest,
         }),
       },
@@ -178,7 +180,7 @@ describe("fetching Copilot's runtime", () => {
     const path = Exit.isSuccess(first) ? first.value : "";
     expect(path.startsWith(store.versionDir(`${COPILOT_RUNTIME_VERSION}-${PLATFORM}`))).toBe(true);
     expect(path.endsWith(copilotEntrypoint(PLATFORM))).toBe(true);
-    expect(fetches).toEqual([`@microsoft/copilot-sdk-${PLATFORM}@2.0.10`]);
+    expect(fetches).toEqual([`@microsoft/copilot-sdk-${PLATFORM}@${COPILOT_RUNTIME_SDK_VERSION}`]);
     expect(smoked).toEqual([path]);
     expect(existsSync(join(path, "../../../ripgrep/bin/rg"))).toBe(true);
     expect(await ensure(deps, pins)).toEqual(Exit.succeed(path));
@@ -461,8 +463,8 @@ describe("fetching Copilot's runtime", () => {
     for (const manifest of [{ version: "2.0.9" }, { name: "@someone/else" }]) {
       const { deps, store, smoked, pins } = world(copilotPackage(manifest));
       const exit = await ensure(deps, pins);
-      expect(Exit.isFailure(exit) && String(exit.cause)).toMatch(
-        /not @microsoft\/copilot-sdk-darwin-arm64@2\.0\.10/,
+      expect(Exit.isFailure(exit) && String(exit.cause)).toContain(
+        `not @microsoft/copilot-sdk-darwin-arm64@${COPILOT_RUNTIME_SDK_VERSION}`,
       );
       expect(smoked).toEqual([]);
       expect(await store.readActive()).toEqual({});
@@ -481,13 +483,15 @@ describe("fetching Copilot's runtime", () => {
   it("drops a package whose runtime fails its smoke test", async () => {
     const { deps, store, pins } = world(copilotPackage(), { smoke: "it exited" });
     const exit = await ensure(deps, pins);
-    expect(Exit.isFailure(exit) && String(exit.cause)).toMatch(/it exited \(1\.0\.123\)/);
+    expect(Exit.isFailure(exit) && String(exit.cause)).toContain(
+      `it exited (${COPILOT_RUNTIME_VERSION})`,
+    );
     expect(await store.readActive()).toEqual({});
     expect(readdirSync(store.versionDir(`${COPILOT_RUNTIME_VERSION}-${PLATFORM}`))).toEqual([]);
   });
 
   it("holds a release back for 24 hours, and fetches nothing for an unknown platform", async () => {
-    const early = world(copilotPackage(), { now: Date.parse("2026-12-09T00:00:00Z") });
+    const early = world(copilotPackage(), { now: PUBLISHED + RELEASE_AGE_MS / 2 });
     const exit = await ensure(early.deps, early.pins);
     expect(Exit.isFailure(exit) && String(exit.cause)).toMatch(/releases wait at least 24 hours/);
     expect(early.fetches).toEqual([]);

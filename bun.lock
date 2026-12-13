@@ -103,7 +103,7 @@
         "@anthropic-ai/claude-agent-sdk": "0.3.330",
         "@anthropic-ai/sdk": "1.12.0",
         "@gram/contracts": "workspace:*",
-        "@microsoft/copilot-sdk": "2.0.10",
+        "@microsoft/copilot-sdk": "2.0.12",
         "@modelcontextprotocol/sdk": "catalog:",
         "effect": "catalog:",
         "zod": "4.6.7",
@@ -470,23 +470,23 @@
 
     "@malept/flatpak-bundler": ["@malept/flatpak-bundler@0.4.0", "", { "dependencies": { "debug": "4.4.3", "fs-extra": "9.1.0", "lodash": "4.18.1", "tmp-promise": "3.0.3" } }, "sha512-9QOtNffcOF/c1seMCDnjckb3R9WHcG34tky+FHpNKKCW0wc/scYLwMtO+ptyGUfMW0/b/n4qRiALlaFHc9Oj7Q=="],
 
-    "@microsoft/copilot-sdk": ["@microsoft/copilot-sdk@2.0.10", "", { "dependencies": { "koffi": "3.3.8", "lossless-json": "4.3.3", "vscode-jsonrpc": "10.0.0", "zod": "4.6.7" }, "optionalDependencies": { "@microsoft/copilot-sdk-darwin-arm64": "2.0.10", "@microsoft/copilot-sdk-darwin-x64": "2.0.10", "@microsoft/copilot-sdk-linux-arm64": "2.0.10", "@microsoft/copilot-sdk-linux-x64": "2.0.10", "@microsoft/copilot-sdk-linuxmusl-arm64": "2.0.10", "@microsoft/copilot-sdk-linuxmusl-x64": "2.0.10", "@microsoft/copilot-sdk-win32-arm64": "2.0.10", "@microsoft/copilot-sdk-win32-x64": "2.0.10" } }, "sha512-z7HF24lAmRDkfHFbhN4ZRRvyUW6CSDHZoSA/CoTRm/kDIuuGryoihmIGDeQYWSOCZzlZlpqYtamm7O9DHO/YuQ=="],
+    "@microsoft/copilot-sdk": ["@microsoft/copilot-sdk@2.0.12", "", { "dependencies": { "koffi": "3.3.8", "lossless-json": "4.3.3", "vscode-jsonrpc": "10.0.0", "zod": "4.6.7" }, "optionalDependencies": { "@microsoft/copilot-sdk-darwin-arm64": "2.0.12", "@microsoft/copilot-sdk-darwin-x64": "2.0.12", "@microsoft/copilot-sdk-linux-arm64": "2.0.12", "@microsoft/copilot-sdk-linux-x64": "2.0.12", "@microsoft/copilot-sdk-linuxmusl-arm64": "2.0.12", "@microsoft/copilot-sdk-linuxmusl-x64": "2.0.12", "@microsoft/copilot-sdk-win32-arm64": "2.0.12", "@microsoft/copilot-sdk-win32-x64": "2.0.12" } }, "sha512-RyAjSWben33+QpxSL4XLk+8dIlwSOnKMhwUSOCaJKANPtx+/rymVkqinCVQCri4HLNmfmYT4WXIdacmbCTI7Yw=="],
 
-    "@microsoft/copilot-sdk-darwin-arm64": ["@microsoft/copilot-sdk-darwin-arm64@2.0.10", "", { "os": "darwin", "cpu": "arm64" }, "sha512-uSfZZ8ov5mIwwUFDGiYBAuLYe/XW44LBL4c/ohzTn5hvUIh6CiVCiTLNXKfkq6ZIapVgJ7ewG0rhtbcgRjBeOg=="],
+    "@microsoft/copilot-sdk-darwin-arm64": ["@microsoft/copilot-sdk-darwin-arm64@2.0.12", "", { "os": "darwin", "cpu": "arm64" }, "sha512-/g+4+qU3nnGBk/klHaL4vE5+bdOCvJ5Xb7DDe6MA7Dcsrcl5ltinNqg44QRGlGbD2gjfZTiuyXVmHBmvVdrqWg=="],
 
-    "@microsoft/copilot-sdk-darwin-x64": ["@microsoft/copilot-sdk-darwin-x64@2.0.10", "", { "os": "darwin", "cpu": "x64" }, "sha512-tTxJ37uz0cpX7AEatZV0iwyfd5gXHYqBiy4VzZcqNBA9ZQMop3GfPXiLGLdu644QGSQ+uBA4GxWB2W3c0YwuAg=="],
+    "@microsoft/copilot-sdk-darwin-x64": ["@microsoft/copilot-sdk-darwin-x64@2.0.12", "", { "os": "darwin", "cpu": "x64" }, "sha512-TsrTyGhP8cjM5BOtffZBVabo7ib4x0QwRLGBt+utMqAK85ZOz6aWE4/pgc7cV67EJdLJsyxmScOJk+Vb6aBGAA=="],
 
-    "@microsoft/copilot-sdk-linux-arm64": ["@microsoft/copilot-sdk-linux-arm64@2.0.10", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-WSRz3gqMtC0RT52CmI7S2Ka7Bb/fWmZ8F+GUtzVvbDpjWXIKRTZ9NoRoTDzQBZxcZQC+ZcELrC3SIIwcyX7bWg=="],
+    "@microsoft/copilot-sdk-linux-arm64": ["@microsoft/copilot-sdk-linux-arm64@2.0.12", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-RP6THHAHz0clyd8fAYeASnyASHgExLNDEAAms4F0mSiLSMspdBdqdxm+WzVBm5CYvlgCJGlAOACGye3ObSJCng=="],
 
-    "@microsoft/copilot-sdk-linux-x64": ["@microsoft/copilot-sdk-linux-x64@2.0.10", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-B0xvKmPrEpUnS3ezxq2HHDsQiWxUHY84SZ6FPze0rkoMttZyerxLZDseN6P1xp4SML+TlO6hg1Kt6OB2uUmG9g=="],
+    "@microsoft/copilot-sdk-linux-x64": ["@microsoft/copilot-sdk-linux-x64@2.0.12", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-ksZJWx1R3s7QOjPTdHUjqcSYEl4DfejRQc1PBcoq3Tr0LYp8fjrY6c6ON9ozqipI5mPnfw8pTjVDWbpJdJWa6g=="],
 
-    "@microsoft/copilot-sdk-linuxmusl-arm64": ["@microsoft/copilot-sdk-linuxmusl-arm64@2.0.10", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-i5eSL3HB6gd7PRqLe5LUJutVux+Y444Iet2AHLjYr2nk3I6xmrczSfzxbTOc0eCcFIEJddIOThrTeePdIMyaJw=="],
+    "@microsoft/copilot-sdk-linuxmusl-arm64": ["@microsoft/copilot-sdk-linuxmusl-arm64@2.0.12", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-koI6B70Z/kWIacP4aysTmeGEcKSFOnWkWtMYcrKZKFgmBvjW29zJV6y6ZgR+OOq6LEidOQWZdhyTPJRw24GXwQ=="],
 
-    "@microsoft/copilot-sdk-linuxmusl-x64": ["@microsoft/copilot-sdk-linuxmusl-x64@2.0.10", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-f5Vbu5ofmghuVkoIPSlnos+HQgGMbRyZexKbwRs/Qy1LStJWPEw0ahEIgg8Izf1VQAIy8+Hd1k3gGc33WAbxfA=="],
+    "@microsoft/copilot-sdk-linuxmusl-x64": ["@microsoft/copilot-sdk-linuxmusl-x64@2.0.12", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-A4ycb/5FoTmaytqhie+fnxIBtUsF0GSyCobhZjGPcmQFwQqHktMU9cNFVuvsyKv0z2T5Hl1ZzbnPh6XEFNQjnw=="],
 
-    "@microsoft/copilot-sdk-win32-arm64": ["@microsoft/copilot-sdk-win32-arm64@2.0.10", "", { "os": "win32", "cpu": "arm64" }, "sha512-w2YLl3V9WT8NEa1AR+tYwe3h59sI+pe27yqAOhr2dgtgVJm2zYPHlXo74YAeM8GFP02S1gGTQbVUHsV5kJmaCQ=="],
+    "@microsoft/copilot-sdk-win32-arm64": ["@microsoft/copilot-sdk-win32-arm64@2.0.12", "", { "os": "win32", "cpu": "arm64" }, "sha512-31Intj9gvPSUBLKx9HnWjIFVM16p57CFb8gVIGSv7CWUzzZVE6+bx3Z7BfStEjv5OGv40OdZudg+bmdH/aGQHw=="],
 
-    "@microsoft/copilot-sdk-win32-x64": ["@microsoft/copilot-sdk-win32-x64@2.0.10", "", { "os": "win32", "cpu": "x64" }, "sha512-9ebTby8pHqYiUcXxJ8QGwLA5nU7NMLGxHeSu2jhj29Ptid/euBeFo1pmPLt/SUwZD1rPJq9TFN0VqWNfFtNxcA=="],
+    "@microsoft/copilot-sdk-win32-x64": ["@microsoft/copilot-sdk-win32-x64@2.0.12", "", { "os": "win32", "cpu": "x64" }, "sha512-k/44oZSDtH0/z7P7zbChbRSnmCB50F6mRhJV9+FuyyuYECtuDFevqHG7XEc0p9rFVLmpCNHqHITyKDf4TgdBAQ=="],
 
     "@modelcontextprotocol/core": ["@modelcontextprotocol/core@2.4.0", "", { "dependencies": { "zod": "^4.2.0" } }, "sha512-z8QBKqdfXLPzkLQuG4xp8hrVEMm1PZ1IgxMN2sMbJiFiAKOWXnAzogXn2W4aqIBlP1ea6U5yiqVquvUNM1Cj6Q=="],
 
