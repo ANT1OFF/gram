@@ -34,7 +34,7 @@
     "@streamdown/code": "2.0.1",
     "@tanstack/react-query": "catalog:",
     "@tanstack/react-router": "catalog:",
-    "@tanstack/react-virtual": "3.14.28",
+    "@tanstack/react-virtual": "3.14.32",
     "ai": "catalog:",
     "class-variance-authority": "catalog:",
     "cn": "catalog:",
