@@ -246,6 +246,46 @@ describe("Antigravity subscription limit parsing", () => {
     ).toEqual({ ok: true, reports: [] });
 
     expect(
+      parseAntigravityUsageOutput("Claude and GPT models\tFive Hour Limit Remaining\t100%\t\n"),
+    ).toEqual({ ok: true, reports: [] });
+
+    // Malformed known Gemini bucket/row or arbitrary TSV must fail as invalid, never return ok: [].
+    expect(
+      parseAntigravityUsageOutput(
+        JSON.stringify({
+          status: "SUCCESS",
+          num_turns: 0,
+          command: {
+            name: "usage",
+            data: {
+              groups: [
+                {
+                  name: "Gemini Models",
+                  buckets: [
+                    {
+                      id: "gemini-5h",
+                      window: "5h",
+                      remaining_fraction: "0.5",
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        }),
+      ),
+    ).toMatchObject({ ok: false, reason: "invalid" });
+
+    expect(parseAntigravityUsageOutput("foo\tbar\t50%\n")).toMatchObject({
+      ok: false,
+      reason: "invalid",
+    });
+
+    expect(
+      parseAntigravityUsageOutput("Gemini Models\tFive Hour Limit Remaining\tnot-a-percent\t\n"),
+    ).toMatchObject({ ok: false, reason: "invalid" });
+
+    expect(
       parseAntigravityUsageOutput(
         JSON.stringify({
           status: "SUCCESS",
@@ -294,44 +334,78 @@ describe("Antigravity subscription limit parsing", () => {
     ).toMatchObject({ ok: false, reason: "billed-turn" });
   });
 
-  it("builds a minimal allowlisted env that drops API keys, gateway tokens, and config overrides", () => {
+  it("builds a minimal allowlisted env that drops secrets, arbitrary LC_* names, and authenticated proxies, and canonicalizes Windows Path", () => {
     expect(
-      antigravityUsageEnv({
-        HOME: "/users/example",
-        PATH: "/usr/bin",
-        LANG: "en_US.UTF-8",
-        LC_ALL: "en_US.UTF-8",
-        HTTPS_PROXY: "http://proxy.internal:8080",
-        SSL_CERT_FILE: "/etc/ssl/certs/ca.pem",
-        GEMINI_API_KEY: "synthetic-gemini-secret",
-        GOOGLE_API_KEY: "synthetic-google-secret",
-        ANTHROPIC_API_KEY: "synthetic-anthropic-secret",
-        OPENAI_API_KEY: "synthetic-openai-secret",
-        GH_TOKEN: "synthetic-gh-secret",
-        CUSTOM_GATEWAY_TOKEN: "synthetic-gateway-secret",
-        ANTIGRAVITY_CONFIG_REL_DIR: ".custom",
-        ANTIGRAVITY_PERM_GRANTS: "all",
-        ANTIGRAVITY_PLUGIN_SHIM_DIR: "/shims",
-        EMPTY: undefined,
-      }),
+      antigravityUsageEnv(
+        {
+          HOME: "/users/example",
+          PATH: "/usr/bin",
+          LANG: "en_US.UTF-8",
+          LC_ALL: "en_US.UTF-8",
+          LC_TIME: "C",
+          LC_API_TOKEN: "synthetic-lc-secret",
+          HTTPS_PROXY: "http://proxy.internal:8080",
+          HTTP_PROXY: "http://user:pass@proxy.internal:8080",
+          all_proxy: "socks5://token@proxy.internal:1080",
+          SSL_CERT_FILE: "/etc/ssl/certs/ca.pem",
+          GEMINI_API_KEY: "synthetic-gemini-secret",
+          GOOGLE_API_KEY: "synthetic-google-secret",
+          ANTHROPIC_API_KEY: "synthetic-anthropic-secret",
+          OPENAI_API_KEY: "synthetic-openai-secret",
+          GH_TOKEN: "synthetic-gh-secret",
+          CUSTOM_GATEWAY_TOKEN: "synthetic-gateway-secret",
+          ANTIGRAVITY_CONFIG_REL_DIR: ".custom",
+          ANTIGRAVITY_PERM_GRANTS: "all",
+          ANTIGRAVITY_PLUGIN_SHIM_DIR: "/shims",
+          EMPTY: undefined,
+        },
+        "darwin",
+      ),
     ).toEqual({
       HOME: "/users/example",
       PATH: "/usr/bin",
       LANG: "en_US.UTF-8",
       LC_ALL: "en_US.UTF-8",
+      LC_TIME: "C",
       HTTPS_PROXY: "http://proxy.internal:8080",
       SSL_CERT_FILE: "/etc/ssl/certs/ca.pem",
       AGY_CLI_DISABLE_AUTO_UPDATE: "true",
     });
+
+    // Windows preserves case-insensitive Path and OS vars while dropping secrets and auth proxies.
+    expect(
+      antigravityUsageEnv(
+        {
+          Path: "C:\\Tools;C:\\Windows\\System32",
+          SystemRoot: "C:\\Windows",
+          TEMP: "C:\\Temp",
+          HTTPS_PROXY: "http://proxy.corp:8080",
+          http_proxy: "http://alice:secret@proxy.corp:8080",
+          LC_API_TOKEN: "synthetic-lc-secret",
+          GEMINI_API_KEY: "synthetic-gemini-secret",
+        },
+        "win32",
+      ),
+    ).toEqual({
+      PATH: "C:\\Tools;C:\\Windows\\System32",
+      SystemRoot: "C:\\Windows",
+      TEMP: "C:\\Temp",
+      HTTPS_PROXY: "http://proxy.corp:8080",
+      AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+    });
   });
 
-  it("checks CLI version capability against 1.5.22 and classifies signed-out/unsupported diagnostics", () => {
+  it("checks CLI version capability strictly against 1.5.22 and classifies signed-out/unsupported diagnostics", () => {
     expect(parseAntigravityVersion("1.5.30\n")).toEqual([1, 5, 30]);
     expect(parseAntigravityVersion("agy version 1.5.22 (build 123)")).toEqual([1, 5, 22]);
     expect(parseAntigravityVersion("unknown")).toBeUndefined();
+    expect(parseAntigravityVersion("error: node 20.1.0 crashed")).toBeUndefined();
     expect(supportsAntigravityUsage("1.5.21")).toBe(false);
+    expect(supportsAntigravityUsage("1.5.22-rc.1")).toBe(false);
     expect(supportsAntigravityUsage("1.4.99")).toBe(false);
+    expect(supportsAntigravityUsage("error: node 20.1.0 crashed")).toBe(false);
     expect(supportsAntigravityUsage("1.5.22")).toBe(true);
+    expect(supportsAntigravityUsage("1.5.23-rc.1")).toBe(true);
     expect(supportsAntigravityUsage("1.5.30")).toBe(true);
     expect(supportsAntigravityUsage("1.6.0")).toBe(true);
     expect(supportsAntigravityUsage("2.0.0")).toBe(true);

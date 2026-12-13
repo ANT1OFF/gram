@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import { expect, it, vi } from "vitest";
 import { runCommand } from "./process.ts";
 
@@ -146,7 +147,62 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
-  "captures bounded stderr and rejects streams that exceed maxBytes",
+  "kills launcher and descendant when the Effect fiber is interrupted (app shutdown)",
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gram-probe-shutdown-"));
+    const launcherPidFile = join(dir, "launcher");
+    const childPidFile = join(dir, "child");
+    const script = [
+      "trap '' TERM",
+      `echo $$ > '${launcherPidFile}'`,
+      "sleep 30 &",
+      `echo $! > '${childPidFile}'`,
+      "while true; do sleep 1; done",
+    ].join("\n");
+    try {
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const fiber = yield* Effect.forkScoped(
+              runCommand("/bin/bash", ["-c", script], {
+                env: { PATH: "/usr/bin:/bin" },
+                timeoutMs: 30_000,
+                isolateSession: true,
+                captureStderr: true,
+                maxBytes: 512 * 1024,
+                killGraceMs: 100,
+              }),
+            );
+            yield* Effect.promise(() =>
+              vi.waitFor(
+                () => {
+                  expect(Number(readFileSync(launcherPidFile, "utf8").trim())).toBeGreaterThan(0);
+                  expect(Number(readFileSync(childPidFile, "utf8").trim())).toBeGreaterThan(0);
+                },
+                { timeout: 2_000, interval: 10 },
+              ),
+            );
+            yield* Fiber.interrupt(fiber);
+          }),
+        ),
+      );
+      const launcherPid = Number(readFileSync(launcherPidFile, "utf8").trim());
+      const childPid = Number(readFileSync(childPidFile, "utf8").trim());
+      await vi.waitFor(
+        () => {
+          expect(isProcessRunning(launcherPid)).toBe(false);
+          expect(isProcessRunning(childPid)).toBe(false);
+        },
+        { timeout: 2_000, interval: 10 },
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "captures bounded stderr and awaits process cleanup before rejecting on maxBytes overflow",
   async () => {
     const ok = await Effect.runPromise(
       runCommand("/bin/sh", ["-c", "printf out; printf err >&2; exit 2"], {
@@ -159,17 +215,35 @@ it.skipIf(process.platform === "win32")(
     );
     expect(ok).toEqual({ stdout: "out", stderr: "err", exitCode: 2 });
 
-    const overflow = await Effect.runPromise(
-      Effect.flip(
-        runCommand("/bin/sh", ["-c", "head -c 4096 /dev/zero | tr '\\0' 'x' >&2"], {
-          env: { PATH: "/usr/bin:/bin" },
-          timeoutMs: 3_000,
-          isolateSession: true,
-          captureStderr: true,
-          maxBytes: 512,
-        }),
-      ),
-    );
-    expect(overflow.message).toMatch(/stderr exceeded 512 bytes/);
+    const dir = mkdtempSync(join(tmpdir(), "gram-probe-overflow-"));
+    const childPidFile = join(dir, "child");
+    const script = [
+      "sleep 30 &",
+      `echo $! > '${childPidFile}'`,
+      "head -c 4096 /dev/zero | tr '\\0' 'x' >&2",
+      "sleep 30",
+    ].join("\n");
+    try {
+      const overflow = await Effect.runPromise(
+        Effect.flip(
+          runCommand("/bin/sh", ["-c", script], {
+            env: { PATH: "/usr/bin:/bin" },
+            timeoutMs: 3_000,
+            isolateSession: true,
+            captureStderr: true,
+            maxBytes: 512,
+          }),
+        ),
+      );
+      expect(overflow.message).toMatch(/stderr exceeded 512 bytes/);
+      const childPid = Number(readFileSync(childPidFile, "utf8").trim());
+      expect(Number.isInteger(childPid)).toBe(true);
+      await vi.waitFor(() => expect(isProcessRunning(childPid)).toBe(false), {
+        timeout: 2_000,
+        interval: 10,
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   },
 );

@@ -1,6 +1,8 @@
 import {
   isAntigravityGeminiModel,
   limitExpiresAt,
+  limitPoolKey,
+  limitStopsAccount,
   rosterName,
   type LimitRecord,
   type ModelRef,
@@ -66,20 +68,22 @@ export const heldAgain = (outbox: OutboxState, brief: StoredHeldBrief): OutboxSt
   };
 };
 
-/** Optional pool/scope fields copied from a `LimitRecord` onto holds and held briefs. */
+/** Optional pool/scope fields copied from a model-scoped `LimitRecord` onto holds and held briefs. */
 export const limitScopeFields = (
   limit: Pick<LimitRecord, "quota" | "scope">,
-): Pick<LimitHold, "quota" | "scope"> => ({
-  ...(limit.quota === undefined ? {} : { quota: limit.quota }),
-  ...(limit.scope === undefined ? {} : { scope: limit.scope }),
-});
+): Pick<LimitHold, "quota" | "scope"> =>
+  limitStopsAccount(limit)
+    ? {}
+    : {
+        ...(limit.quota === undefined ? {} : { quota: limit.quota }),
+        ...(limit.scope === undefined ? {} : { scope: limit.scope }),
+      };
 
-/** Whether two holds or readings refer to the same agent, window, and model pool. */
+/** Whether two holds or readings refer to the same agent, window, and canonical pool. */
 export const sameLimitKey = (
-  a: Pick<LimitHold, "agent" | "window" | "quota">,
-  b: Pick<LimitHold, "agent" | "window" | "quota">,
-): boolean =>
-  a.agent === b.agent && a.window === b.window && (a.quota ?? undefined) === (b.quota ?? undefined);
+  a: Pick<LimitHold, "agent" | "window" | "quota" | "scope">,
+  b: Pick<LimitHold, "agent" | "window" | "quota" | "scope">,
+): boolean => a.agent === b.agent && a.window === b.window && limitPoolKey(a) === limitPoolKey(b);
 
 /** Adds or replaces `hold` in `outbox`, pruning holds already expired by `at`. */
 export const withLimitHold = (outbox: OutboxState, hold: LimitHold, at: number): OutboxState => ({

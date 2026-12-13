@@ -34,6 +34,16 @@ const LIMIT_DROP = 0.1;
 export const limitStopsAccount = (limit: { readonly scope?: LimitScope | undefined }): boolean =>
   limit.scope !== "models";
 
+/**
+ * Canonical pool key for matching limits, holds, and held briefs: account-wide limits (including
+ * Copilot's `chat` and pre-upgrade holds with no `quota`) normalize to `undefined`, while
+ * model-scoped pools (such as Antigravity's `gemini`) retain their `quota` id.
+ */
+export const limitPoolKey = (limit: {
+  readonly scope?: LimitScope | undefined;
+  readonly quota?: string | undefined;
+}): string | undefined => (limitStopsAccount(limit) ? undefined : limit.quota);
+
 /** Whether a model on Antigravity draws from the Gemini pool rather than the third-party pool. */
 export const isAntigravityGeminiModel = (model: string | undefined): boolean =>
   model !== undefined && /^gemini(?:-|$)/i.test(model.trim());

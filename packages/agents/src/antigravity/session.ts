@@ -6,6 +6,7 @@ import {
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { randomBytes } from "node:crypto";
+import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 
 import type { AgentHost } from "../host.ts";
@@ -79,6 +80,13 @@ const unsupportedError = () =>
     reason: "startup-failed",
     message: USAGE_UNSUPPORTED_MESSAGE,
   });
+
+const statBinaryIdentity = (binary: string): Effect.Effect<string | undefined> =>
+  Effect.tryPromise(async () => {
+    const resolved = await realpath(binary);
+    const info = await stat(resolved);
+    return `${resolved}:${info.dev}:${info.ino}:${info.size}:${Math.trunc(info.mtimeMs)}`;
+  }).pipe(Effect.orElseSucceed(() => undefined));
 
 export interface AntigravityUsageOutput {
   readonly stdout: string;
@@ -282,9 +290,17 @@ export const makeAntigravityHost = (
     >;
     /** Runs `agy usage --json`; tests stand one in. */
     readonly runUsage?: RunAntigravityUsage;
+    /** Returns a fingerprint for the resolved binary file; tests may stand one in. */
+    readonly binaryIdentity?: (binary: string) => Effect.Effect<string | undefined>;
   },
 ): Effect.Effect<AgentHost> => {
-  const { geminiDir, usageEnv, runUsage = runAgyUsage, ...rest } = given;
+  const {
+    geminiDir,
+    usageEnv,
+    runUsage = runAgyUsage,
+    binaryIdentity = statBinaryIdentity,
+    ...rest
+  } = given;
   const config: AcpHostConfig =
     geminiDir === undefined ? rest : { ...rest, args: Effect.succeed(["--gemini-dir", geminiDir]) };
   const guarded = geminiDir === undefined ? [] : [configFolderName(geminiDir)];
@@ -294,15 +310,15 @@ export const makeAntigravityHost = (
       autoAnswer(mode, gate, call, roots, server, guarded),
   };
   let signedOut = false;
-  let usageCapableBinary: string | undefined;
-  let usageUnsupportedBinary: string | undefined;
+  let usageCapableKey: string | undefined;
+  let usageUnsupportedKey: string | undefined;
   const clearSignedOut = () => {
     signedOut = false;
   };
   const clearAllLatches = () => {
     signedOut = false;
-    usageCapableBinary = undefined;
-    usageUnsupportedBinary = undefined;
+    usageCapableKey = undefined;
+    usageUnsupportedKey = undefined;
   };
   const readSubscriptionLimits = Effect.gen(function* () {
     if (signedOut) {
@@ -313,26 +329,31 @@ export const makeAntigravityHost = (
       });
     }
     const binary = yield* config.binary;
-    if (usageUnsupportedBinary === binary) {
+    const identity = yield* binaryIdentity(binary);
+    const identityKey = identity === undefined ? undefined : `${binary}\0${identity}`;
+    if (identityKey !== undefined && usageUnsupportedKey === identityKey) {
       return yield* unsupportedError();
     }
     const env = antigravityUsageEnv(yield* usageEnv ?? config.env);
-    if (usageCapableBinary !== binary) {
+    if (identityKey === undefined || usageCapableKey !== identityKey) {
       const version = yield* runUsage(binary, ANTIGRAVITY_VERSION_ARGS, env);
       const versionText = `${version.stdout}\n${version.stderr}`;
       if (version.exitCode === 0) {
         if (!supportsAntigravityUsage(versionText)) {
-          usageUnsupportedBinary = binary;
+          usageUnsupportedKey = identityKey;
+          usageCapableKey = undefined;
           return yield* unsupportedError();
         }
-        usageCapableBinary = binary;
+        usageCapableKey = identityKey;
+        usageUnsupportedKey = undefined;
       } else {
         if (
           (parseAntigravityVersion(versionText) !== undefined &&
             !supportsAntigravityUsage(versionText)) ||
           isAntigravityUsageUnsupported(versionText)
         ) {
-          usageUnsupportedBinary = binary;
+          usageUnsupportedKey = identityKey;
+          usageCapableKey = undefined;
           return yield* unsupportedError();
         }
         return yield* new AgentUnavailable({
@@ -355,8 +376,8 @@ export const makeAntigravityHost = (
         });
       }
       if (parsed.reason === "unsupported" || parsed.reason === "billed-turn") {
-        usageUnsupportedBinary = binary;
-        usageCapableBinary = undefined;
+        usageUnsupportedKey = identityKey;
+        usageCapableKey = undefined;
         return yield* unsupportedError();
       }
       return yield* new AgentUnavailable({
@@ -383,8 +404,8 @@ export const makeAntigravityHost = (
         (parsedError.reason === "unsupported" || parsedError.reason === "billed-turn")) ||
       isAntigravityUsageUnsupported(combined)
     ) {
-      usageUnsupportedBinary = binary;
-      usageCapableBinary = undefined;
+      usageUnsupportedKey = identityKey;
+      usageCapableKey = undefined;
       return yield* unsupportedError();
     }
     return yield* new AgentUnavailable({

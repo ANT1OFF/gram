@@ -57,7 +57,7 @@ export const runCommand = (
   const invocation = batch ? batchFileInvocation(file, args) : { file, args };
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
   const useSpawn =
-    options.isolateSession === true ||
+    (options.isolateSession === true && process.platform !== "win32") ||
     options.captureStderr === true ||
     options.maxBytes !== undefined ||
     options.killGraceMs !== undefined;
@@ -168,16 +168,20 @@ export const runCommand = (
         return killing;
       };
 
+      let overflowing = false;
       const overflow = (streamName: string) => {
-        void killTree();
-        finish(
-          Effect.fail(
-            new CommandError({
-              command,
-              message: `${streamName} exceeded ${maxBytes} bytes`,
-            }),
-          ),
-        );
+        if (overflowing) return;
+        overflowing = true;
+        void killTree().finally(() => {
+          finish(
+            Effect.fail(
+              new CommandError({
+                command,
+                message: `${streamName} exceeded ${maxBytes} bytes`,
+              }),
+            ),
+          );
+        });
       };
 
       stdout.on("data", (chunk: Buffer) => {
@@ -199,18 +203,23 @@ export const runCommand = (
       child.on("error", (error) => {
         closed = true;
         resolveClose?.();
-        finish(Effect.fail(new CommandError({ command, message: error.message })));
+        if (!overflowing)
+          finish(Effect.fail(new CommandError({ command, message: error.message })));
       });
       child.on("close", (exitCode) => {
         closed = true;
         resolveClose?.();
-        finish(
-          Effect.succeed({
-            stdout: Buffer.concat(outChunks).toString("utf8"),
-            ...(options.captureStderr ? { stderr: Buffer.concat(errChunks).toString("utf8") } : {}),
-            exitCode,
-          }),
-        );
+        if (!overflowing) {
+          finish(
+            Effect.succeed({
+              stdout: Buffer.concat(outChunks).toString("utf8"),
+              ...(options.captureStderr
+                ? { stderr: Buffer.concat(errChunks).toString("utf8") }
+                : {}),
+              exitCode,
+            }),
+          );
+        }
       });
       signal.addEventListener(
         "abort",

@@ -5,9 +5,10 @@ const object = (value: unknown): Record<string, unknown> =>
   Predicate.isObject(value) ? value : {};
 
 const GEMINI_GROUP = /^gemini models$/i;
+const KNOWN_TSV_POOLS = /^(?:gemini models|claude and gpt models)$/i;
 const GEMINI_BUCKETS: ReadonlySet<string> = new Set(["gemini-5h", "gemini-weekly"]);
 
-const ALLOWED_ENV_KEYS: ReadonlySet<string> = new Set([
+const ALLOWED_POSIX_KEYS: ReadonlySet<string> = new Set([
   "PATH",
   "HOME",
   "USER",
@@ -20,6 +21,19 @@ const ALLOWED_ENV_KEYS: ReadonlySet<string> = new Set([
   "TERM",
   "LANG",
   "LANGUAGE",
+  "LC_ALL",
+  "LC_CTYPE",
+  "LC_COLLATE",
+  "LC_MESSAGES",
+  "LC_MONETARY",
+  "LC_NUMERIC",
+  "LC_TIME",
+  "LC_ADDRESS",
+  "LC_IDENTIFICATION",
+  "LC_MEASUREMENT",
+  "LC_NAME",
+  "LC_PAPER",
+  "LC_TELEPHONE",
   "XDG_CONFIG_HOME",
   "XDG_CACHE_HOME",
   "XDG_DATA_HOME",
@@ -40,38 +54,88 @@ const ALLOWED_ENV_KEYS: ReadonlySet<string> = new Set([
   "https_proxy",
   "no_proxy",
   "all_proxy",
-  "SYSTEMROOT",
-  "SystemRoot",
-  "WINDIR",
-  "COMSPEC",
-  "ComSpec",
-  "PATHEXT",
-  "USERPROFILE",
-  "APPDATA",
-  "LOCALAPPDATA",
-  "HOMEDRIVE",
-  "HOMEPATH",
-  "PROGRAMDATA",
-  "PROGRAMFILES",
-  "ProgramFiles",
-  "ProgramFiles(x86)",
 ]);
 
-const LOCALE_ENV = /^LC_[A-Z0-9_]+$/;
+const WINDOWS_CANONICAL_KEYS: Readonly<Record<string, string>> = {
+  path: "PATH",
+  home: "HOME",
+  user: "USER",
+  tmpdir: "TMPDIR",
+  temp: "TEMP",
+  tmp: "TMP",
+  tz: "TZ",
+  term: "TERM",
+  lang: "LANG",
+  language: "LANGUAGE",
+  lc_all: "LC_ALL",
+  lc_ctype: "LC_CTYPE",
+  lc_collate: "LC_COLLATE",
+  lc_messages: "LC_MESSAGES",
+  lc_monetary: "LC_MONETARY",
+  lc_numeric: "LC_NUMERIC",
+  lc_time: "LC_TIME",
+  ssl_cert_file: "SSL_CERT_FILE",
+  ssl_cert_dir: "SSL_CERT_DIR",
+  node_extra_ca_certs: "NODE_EXTRA_CA_CERTS",
+  node_use_system_ca: "NODE_USE_SYSTEM_CA",
+  http_proxy: "HTTP_PROXY",
+  https_proxy: "HTTPS_PROXY",
+  no_proxy: "NO_PROXY",
+  all_proxy: "ALL_PROXY",
+  systemroot: "SystemRoot",
+  windir: "WINDIR",
+  comspec: "ComSpec",
+  pathext: "PATHEXT",
+  userprofile: "USERPROFILE",
+  appdata: "APPDATA",
+  localappdata: "LOCALAPPDATA",
+  homedrive: "HOMEDRIVE",
+  homepath: "HOMEPATH",
+  programdata: "PROGRAMDATA",
+  programfiles: "ProgramFiles",
+  "programfiles(x86)": "ProgramFiles(x86)",
+};
+
+const PROXY_URL_KEYS: ReadonlySet<string> = new Set(["http_proxy", "https_proxy", "all_proxy"]);
+
+const hasProxyCredentials = (value: string): boolean => {
+  const trimmed = value.trim();
+  if (trimmed === "") return false;
+  try {
+    const parsed = new URL(
+      /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`,
+    );
+    return parsed.username !== "" || parsed.password !== "";
+  } catch {
+    return trimmed.includes("@");
+  }
+};
 
 /**
  * Minimal allowlisted environment for `agy --version` and `agy usage --json`.
- * Forwards only runtime, locale, desktop-keyring, TLS, and proxy variables, excluding API keys,
- * gateway tokens, and inherited Antigravity config overrides, and disables CLI auto-update.
+ * Forwards only explicit runtime, POSIX locale, desktop-keyring, TLS, and unauthenticated proxy
+ * variables, excluding API keys, gateway tokens, authenticated proxy URLs, arbitrary `LC_*` names,
+ * and inherited Antigravity config overrides. Canonicalizes Windows keys case-insensitively (such
+ * as `Path` → `PATH`) and disables CLI auto-update.
  */
 export const antigravityUsageEnv = (
   env: Readonly<Record<string, string | undefined>>,
+  platform: NodeJS.Platform = process.platform,
 ): Record<string, string> => {
   const out: Record<string, string> = {};
+  const isWin = platform === "win32";
   for (const [key, value] of Object.entries(env)) {
-    if (value !== undefined && (ALLOWED_ENV_KEYS.has(key) || LOCALE_ENV.test(key))) {
-      out[key] = value;
-    }
+    if (value === undefined) continue;
+    const lower = key.toLowerCase();
+    const targetKey = isWin
+      ? WINDOWS_CANONICAL_KEYS[lower]
+      : ALLOWED_POSIX_KEYS.has(key)
+        ? key
+        : undefined;
+    if (targetKey === undefined) continue;
+    if (PROXY_URL_KEYS.has(lower) && hasProxyCredentials(value)) continue;
+    if (isWin && targetKey === "PATH" && out["PATH"] !== undefined && value === "") continue;
+    out[targetKey] = value;
   }
   out["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true";
   return out;
@@ -80,21 +144,46 @@ export const antigravityUsageEnv = (
 /** First Antigravity CLI release with `agy usage --json`. */
 export const ANTIGRAVITY_USAGE_MIN_VERSION = "1.5.22";
 
-/** Extracts a `major.minor.patch` tuple from `agy --version` output, or `undefined`. */
-export const parseAntigravityVersion = (
+const VERSION_LINE =
+  /^(?:(?:agy|antigravity)(?:\s+version)?\s+)?v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?(?:\s+\([^)]*\))?$/i;
+
+const parseVersionDetail = (
   output: string,
-): readonly [number, number, number] | undefined => {
-  const match = /\b(\d+)\.(\d+)\.(\d+)\b/.exec(output);
+):
+  | { readonly version: readonly [number, number, number]; readonly prerelease: boolean }
+  | undefined => {
+  const firstLine = output
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line !== "");
+  if (firstLine === undefined) return undefined;
+  const match = VERSION_LINE.exec(firstLine);
   if (match === null) return undefined;
-  return [Number(match[1]), Number(match[2]), Number(match[3])];
+  return {
+    version: [Number(match[1]), Number(match[2]), Number(match[3])],
+    prerelease: match[4] !== undefined,
+  };
 };
 
-/** Whether `agy --version` output meets `ANTIGRAVITY_USAGE_MIN_VERSION` (1.5.22). */
+/** Extracts an anchored `major.minor.patch` tuple from `agy --version` output, or `undefined`. */
+export const parseAntigravityVersion = (
+  output: string,
+): readonly [number, number, number] | undefined => parseVersionDetail(output)?.version;
+
+/**
+ * Whether `agy --version` output strictly meets `ANTIGRAVITY_USAGE_MIN_VERSION` (1.5.22).
+ * Rejects prereleases of 1.5.22 (e.g. `1.5.22-rc.1`) and unanchored/unrelated version triples.
+ */
 export const supportsAntigravityUsage = (versionOutput: string): boolean => {
-  const parsed = parseAntigravityVersion(versionOutput);
-  if (parsed === undefined) return false;
-  const [major, minor, patch] = parsed;
-  return major > 1 || (major === 1 && (minor > 5 || (minor === 5 && patch >= 22)));
+  const detail = parseVersionDetail(versionOutput);
+  if (detail === undefined) return false;
+  const [major, minor, patch] = detail.version;
+  if (major > 1) return true;
+  if (major < 1) return false;
+  if (minor > 5) return true;
+  if (minor < 5) return false;
+  if (patch > 22) return true;
+  return patch === 22 && !detail.prerelease;
 };
 
 const windowOf = (raw: string | undefined): SubscriptionLimitWindow | undefined => {
@@ -140,29 +229,39 @@ const reportOf = (
 
 const parseUsageRows = (
   text: string,
-): { readonly recognized: boolean; readonly reports: ReadonlyArray<SubscriptionLimitReport> } => {
+): {
+  readonly recognized: boolean;
+  readonly malformedKnown: boolean;
+  readonly reports: ReadonlyArray<SubscriptionLimitReport>;
+} => {
   const seen = new Set<SubscriptionLimitWindow>();
   const reports: Array<SubscriptionLimitReport> = [];
   let recognized = false;
+  let malformedKnown = false;
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (line === "") continue;
     const cols = rawLine.split("\t");
     if (cols.length < 3) continue;
     const pool = cols[0]?.trim() ?? "";
-    const percentMatch = /^(\d+(?:\.\d+)?)%$/.exec(cols[2]?.trim() ?? "");
-    if (pool === "" || percentMatch === null) continue;
-    const remaining = Number(percentMatch[1]);
-    if (!Number.isFinite(remaining) || remaining < 0 || remaining > 100) continue;
-    recognized = true;
-    if (!GEMINI_GROUP.test(pool)) continue;
+    const knownPool = KNOWN_TSV_POOLS.test(pool);
     const window = windowOf(cols[1]);
-    if (window === undefined || seen.has(window)) continue;
+    const percentMatch = /^(\d+(?:\.\d+)?)%$/.exec(cols[2]?.trim() ?? "");
+    const remaining = percentMatch === null ? Number.NaN : Number(percentMatch[1]);
+    const validPercent =
+      percentMatch !== null && Number.isFinite(remaining) && remaining >= 0 && remaining <= 100;
+    if (GEMINI_GROUP.test(pool) && window !== undefined && !validPercent) {
+      malformedKnown = true;
+      continue;
+    }
+    if (!validPercent) continue;
+    if (knownPool && window !== undefined) recognized = true;
+    if (!GEMINI_GROUP.test(pool) || window === undefined || seen.has(window)) continue;
     const resetsAt = parseResetAt(cols[3]);
     seen.add(window);
     reports.push(reportOf(window, (100 - remaining) / 100, resetsAt));
   }
-  return { recognized, reports };
+  return { recognized, malformedKnown, reports };
 };
 
 /**
@@ -197,8 +296,8 @@ export type AntigravityUsageParseResult =
 
 /**
  * Parses the structured JSON envelope from `agy usage --json`, distinguishing authoritative
- * snapshots (including an authoritative empty snapshot) from malformed, signed-out, unsupported,
- * or model-turn responses.
+ * snapshots (including an authoritative empty `groups: []`) from malformed buckets/rows,
+ * signed-out envelopes, unsupported commands, or billed model-turn responses.
  */
 export function parseAntigravityUsageJsonResult(raw: unknown): AntigravityUsageParseResult {
   if (!Predicate.isObject(raw)) {
@@ -226,31 +325,44 @@ export function parseAntigravityUsageJsonResult(raw: unknown): AntigravityUsageP
     const seen = new Set<SubscriptionLimitWindow>();
     const reports: Array<SubscriptionLimitReport> = [];
     for (const entry of groups) {
-      const group = object(entry);
-      const groupName = typeof group["name"] === "string" ? group["name"].trim() : "";
-      const buckets = group["buckets"];
-      if (!Array.isArray(buckets)) continue;
-      for (const item of buckets) {
-        const bucket = object(item);
-        if (bucket["disabled"] === true) continue;
-        const id = typeof bucket["id"] === "string" ? bucket["id"].trim() : "";
-        const isGemini =
-          id !== "" ? GEMINI_BUCKETS.has(id.toLowerCase()) : GEMINI_GROUP.test(groupName);
+      if (!Predicate.isObject(entry) || !Array.isArray(entry["buckets"])) {
+        return { ok: false, reason: "invalid", detail: "malformed usage group entry" };
+      }
+      const groupName = typeof entry["name"] === "string" ? entry["name"].trim() : "";
+      for (const item of entry["buckets"]) {
+        if (!Predicate.isObject(item)) {
+          return { ok: false, reason: "invalid", detail: "malformed usage bucket entry" };
+        }
+        if (item["disabled"] === true) continue;
+        const id = typeof item["id"] === "string" ? item["id"].trim() : "";
+        const knownGeminiBucketId = id !== "" && GEMINI_BUCKETS.has(id.toLowerCase());
+        const isGemini = id !== "" ? knownGeminiBucketId : GEMINI_GROUP.test(groupName);
         if (!isGemini) continue;
         const window =
-          windowOf(typeof bucket["window"] === "string" ? bucket["window"] : undefined) ??
-          windowOf(typeof bucket["name"] === "string" ? bucket["name"] : undefined);
-        if (window === undefined || seen.has(window)) continue;
-        const remaining = bucket["remaining_fraction"];
+          windowOf(typeof item["window"] === "string" ? item["window"] : undefined) ??
+          windowOf(typeof item["name"] === "string" ? item["name"] : undefined);
+        if (window === undefined) {
+          if (knownGeminiBucketId) {
+            return { ok: false, reason: "invalid", detail: `malformed window on bucket ${id}` };
+          }
+          continue;
+        }
+        const remaining = item["remaining_fraction"];
         if (
           typeof remaining !== "number" ||
           !Number.isFinite(remaining) ||
           remaining < 0 ||
           remaining > 1
-        )
-          continue;
+        ) {
+          return {
+            ok: false,
+            reason: "invalid",
+            detail: `malformed remaining_fraction on Gemini ${window} bucket`,
+          };
+        }
+        if (seen.has(window)) continue;
         seen.add(window);
-        reports.push(reportOf(window, 1 - remaining, parseResetAt(bucket["reset_time"])));
+        reports.push(reportOf(window, 1 - remaining, parseResetAt(item["reset_time"])));
       }
     }
     return { ok: true, reports };
@@ -260,8 +372,11 @@ export function parseAntigravityUsageJsonResult(raw: unknown): AntigravityUsageP
       return { ok: false, reason: "signed-out", detail: envelope["response"].trim() };
     }
     const parsed = parseUsageRows(envelope["response"]);
+    if (parsed.malformedKnown) {
+      return { ok: false, reason: "invalid", detail: "malformed Gemini usage row in response" };
+    }
     if (parsed.recognized) return { ok: true, reports: parsed.reports };
-    return { ok: false, reason: "invalid", detail: "response contained no usage rows" };
+    return { ok: false, reason: "invalid", detail: "response contained no recognized usage rows" };
   }
   return { ok: false, reason: "invalid", detail: "missing usage command data" };
 }
@@ -302,6 +417,9 @@ export function parseAntigravityUsageOutput(output: string): AntigravityUsagePar
     return { ok: false, reason: "unsupported", detail: trimmed };
   }
   const rows = parseUsageRows(output);
+  if (rows.malformedKnown) {
+    return { ok: false, reason: "invalid", detail: "malformed Gemini usage row" };
+  }
   if (rows.recognized) return { ok: true, reports: rows.reports };
   return { ok: false, reason: "invalid", detail: "unrecognized usage output" };
 }

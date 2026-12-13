@@ -643,6 +643,7 @@ describe("Antigravity host", () => {
     const host = await Effect.runPromise(
       makeAntigravityHost({
         binary: Effect.succeed("agy"),
+        binaryIdentity: () => Effect.succeed("stable-agy-v1.5.30"),
         env: Effect.sync(() => {
           ownedEnvCalls++;
           return {};
@@ -732,19 +733,18 @@ describe("Antigravity host", () => {
     ]);
   });
 
-  it("checks CLI version before invoking usage, latches unsupported across opens, and re-checks on reload or binary change", async () => {
+  it("checks CLI version by executable identity, catches in-place downgrade/upgrade at the same path, and latches unsupported across opens", async () => {
     const agent = fakeAgent();
+    const dir = mkdtempSync(join(tmpdir(), "gram-agy-bin-"));
+    const binaryPath = join(dir, "agy");
+    writeFileSync(binaryPath, "v1.5.21-binary");
     const calls: Array<{ binary: string; args: ReadonlyArray<string> }> = [];
-    let currentBinary = "/old/agy";
+    let cliVersion = "1.5.21\n";
     const runUsage: RunAntigravityUsage = (binary, args) =>
       Effect.sync(() => {
         calls.push({ binary, args });
         if (args[0] === "--version") {
-          return {
-            exitCode: 0,
-            stdout: binary === "/old/agy" ? "1.5.21\n" : "1.5.30\n",
-            stderr: "",
-          };
+          return { exitCode: 0, stdout: cliVersion, stderr: "" };
         }
         return {
           exitCode: 0,
@@ -752,57 +752,66 @@ describe("Antigravity host", () => {
           stderr: "",
         };
       });
-    const host = await Effect.runPromise(
-      makeAntigravityHost({
-        binary: Effect.sync(() => currentBinary),
-        env: Effect.succeed({}),
-        usageEnv: Effect.succeed({ HOME: "/users/example" }),
-        geminiDir: GEMINI_DIR,
-        start: agent.start,
-        newMessageId: () => MessageId.make("m1"),
-        runUsage,
-      }),
-    );
+    try {
+      const host = await Effect.runPromise(
+        makeAntigravityHost({
+          binary: Effect.succeed(binaryPath),
+          env: Effect.succeed({}),
+          usageEnv: Effect.succeed({ HOME: "/users/example" }),
+          geminiDir: GEMINI_DIR,
+          start: agent.start,
+          newMessageId: () => MessageId.make("m1"),
+          runUsage,
+        }),
+      );
 
-    const err1 = await Effect.runPromise(Effect.flip(host.readSubscriptionLimits!));
-    expect(err1.reason).toBe("startup-failed");
-    // Only --version was invoked; usage --json was never called on the older binary.
-    expect(calls).toEqual([{ binary: "/old/agy", args: ANTIGRAVITY_VERSION_ARGS }]);
+      const err1 = await Effect.runPromise(Effect.flip(host.readSubscriptionLimits!));
+      expect(err1.reason).toBe("startup-failed");
+      // Only --version was invoked; usage --json was never called on the older binary.
+      expect(calls).toEqual([{ binary: binaryPath, args: ANTIGRAVITY_VERSION_ARGS }]);
 
-    // Repeated reads and repeated ACP opens do not clear the unsupported latch.
-    await Effect.runPromise(
-      Effect.scoped(host.open({ threadId: ThreadId.make("t-1"), cwd: "/work" })),
-    );
-    await Effect.runPromise(
-      Effect.scoped(host.open({ threadId: ThreadId.make("t-2"), cwd: "/work" })),
-    );
-    const err2 = await Effect.runPromise(Effect.flip(host.readSubscriptionLimits!));
-    expect(err2.reason).toBe("startup-failed");
-    expect(calls).toHaveLength(1);
+      // Repeated reads and repeated ACP opens do not clear the unsupported latch for the same file.
+      await Effect.runPromise(
+        Effect.scoped(host.open({ threadId: ThreadId.make("t-1"), cwd: "/work" })),
+      );
+      await Effect.runPromise(
+        Effect.scoped(host.open({ threadId: ThreadId.make("t-2"), cwd: "/work" })),
+      );
+      const err2 = await Effect.runPromise(Effect.flip(host.readSubscriptionLimits!));
+      expect(err2.reason).toBe("startup-failed");
+      expect(calls).toHaveLength(1);
 
-    // Explicit reload re-checks --version (still unsupported on /old/agy, still never calls usage).
-    await Effect.runPromise(host.reloadConfig!(undefined));
-    const err3 = await Effect.runPromise(Effect.flip(host.readSubscriptionLimits!));
-    expect(err3.reason).toBe("startup-failed");
-    expect(calls).toHaveLength(2);
-    expect(calls.every((c) => c.args[0] === "--version")).toBe(true);
+      // In-place upgrade at the SAME path automatically invalidates the latch without reloadConfig.
+      writeFileSync(binaryPath, "v1.5.30-upgraded-binary-payload");
+      cliVersion = "1.5.30\n";
+      const ok1 = await Effect.runPromise(host.readSubscriptionLimits!);
+      expect(ok1).toEqual([
+        {
+          status: "allowed",
+          window: "five_hour",
+          quota: "gemini",
+          scope: "models",
+          utilization: 0.4,
+        },
+      ]);
+      expect(calls.slice(1)).toEqual([
+        { binary: binaryPath, args: ANTIGRAVITY_VERSION_ARGS },
+        { binary: binaryPath, args: ANTIGRAVITY_USAGE_ARGS },
+      ]);
 
-    // Switching to a newer binary path re-probes and reads usage.
-    currentBinary = "/new/agy";
-    const ok = await Effect.runPromise(host.readSubscriptionLimits!);
-    expect(ok).toEqual([
-      {
-        status: "allowed",
-        window: "five_hour",
-        quota: "gemini",
-        scope: "models",
-        utilization: 0.4,
-      },
-    ]);
-    expect(calls.slice(2)).toEqual([
-      { binary: "/new/agy", args: ANTIGRAVITY_VERSION_ARGS },
-      { binary: "/new/agy", args: ANTIGRAVITY_USAGE_ARGS },
-    ]);
+      // Unchanged binary hits the capability cache (only usage --json runs).
+      await Effect.runPromise(host.readSubscriptionLimits!);
+      expect(calls.slice(3)).toEqual([{ binary: binaryPath, args: ANTIGRAVITY_USAGE_ARGS }]);
+
+      // In-place downgrade at the SAME path re-runs --version and refuses usage --json.
+      writeFileSync(binaryPath, "v1.5.21-downgraded");
+      cliVersion = "1.5.21\n";
+      const err3 = await Effect.runPromise(Effect.flip(host.readSubscriptionLimits!));
+      expect(err3.reason).toBe("startup-failed");
+      expect(calls.slice(4)).toEqual([{ binary: binaryPath, args: ANTIGRAVITY_VERSION_ARGS }]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("attributes the active base model on session/resume and session/load when only models.currentModelId is returned", async () => {

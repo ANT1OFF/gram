@@ -2,6 +2,7 @@ import {
   limitAppliesToModel,
   limitCurrent,
   limitExpiresAt,
+  limitPoolKey,
   limitTrackedForSummary,
   type HeldBrief,
   type LimitRecord,
@@ -126,14 +127,14 @@ export const activeHolds = (
 /** What the user chose about `record`'s window, while that window lasts. */
 export const holdOf = (
   holds: ReadonlyArray<LimitHold> | undefined,
-  record: Pick<LimitRecord, "agent" | "window" | "quota">,
+  record: Pick<LimitRecord, "agent" | "window" | "quota" | "scope">,
   now: number,
 ): LimitHold | undefined =>
   activeHolds(holds, now).find(
     (hold) =>
       hold.agent === record.agent &&
       hold.window === record.window &&
-      (hold.quota ?? undefined) === (record.quota ?? undefined),
+      limitPoolKey(hold) === limitPoolKey(record),
   );
 
 /** The limits as the ledger and the digest carry them, tightest first. */

@@ -19,12 +19,16 @@ import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
 import {
   agentStopped,
+  holdOf,
   holdingLimit,
   limitReached,
+  limitUses,
   subscriptionAgents,
   summarySubscriptionLimits,
   subscriptionLimits,
 } from "./limit-pause.ts";
+import { emptyOutbox } from "./outbox.ts";
+import { sameLimitKey, withLiftedHolds, withLimitHold } from "./service/held-outbox.ts";
 import { Orchestration } from "./service.ts";
 import {
   makeWorld,
@@ -397,6 +401,47 @@ describe("a Copilot quota that stops only some models", () => {
     expect(holdingLimit(limits, undefined)).toEqual(full);
     expect(agentStopped(limits, undefined, "copilot", NOW)).toBe(true);
   });
+
+  it("matches pre-upgrade Copilot holds (without quota) against live chat readings without duplicating or colliding with premium", () => {
+    const legacyHold = {
+      agent: "copilot",
+      window: "monthly",
+      decision: "keepGoing" as const,
+      until: RESET,
+      usedPct: 92,
+      at: NOW - 10_000,
+    };
+    const highChat = { ...chat, utilization: 0.95 };
+    expect(holdOf([legacyHold], highChat, NOW)).toEqual(legacyHold);
+    expect(holdOf([legacyHold], premium, NOW)).toBeUndefined();
+    expect(sameLimitKey(legacyHold, highChat)).toBe(true);
+    expect(sameLimitKey(legacyHold, premium)).toBe(false);
+    expect(limitUses([highChat], [legacyHold], NOW)).toEqual([
+      {
+        agent: "copilot",
+        window: "monthly",
+        quota: "chat",
+        usedPct: 95,
+        resetsAt: RESET,
+        hold: "keepGoing",
+      },
+    ]);
+
+    const replaced = withLimitHold(
+      {
+        ...emptyOutbox,
+        limitHolds: [legacyHold],
+      },
+      { ...legacyHold, decision: "paused", usedPct: 96, at: NOW },
+      NOW,
+    );
+    expect(replaced.limitHolds).toHaveLength(1);
+    expect(replaced.limitHolds?.[0]?.decision).toBe("paused");
+    expect(agentStopped([], replaced.limitHolds, "copilot", NOW)).toBe(true);
+
+    const lifted = withLiftedHolds(replaced, [replaced.limitHolds![0]!], NOW);
+    expect(lifted.limitHolds?.[0]?.until).toBe(NOW);
+  });
 });
 
 describe("Antigravity Gemini pool limits in ledger, digest, and mixed-roster admission", () => {
@@ -420,8 +465,7 @@ describe("Antigravity Gemini pool limits in ledger, digest, and mixed-roster adm
     samples: [],
   });
 
-  it("includes Antigravity Gemini limits in summarySubscriptionLimits, limitUses, and serialized digest", async () => {
-    const { limitUses } = await import("./limit-pause.ts");
+  it("includes Antigravity Gemini limits in summarySubscriptionLimits, limitUses, and serialized digest", () => {
     const agents = subscriptionAgents(
       { workerModels: [{ agent: "antigravity", model: "gemini-4-neon" }] },
       undefined,

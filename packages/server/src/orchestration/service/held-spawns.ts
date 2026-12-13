@@ -4,6 +4,7 @@ import {
   LIMIT_PAUSE_TOOL,
   LIMIT_SAME_WINDOW_MS,
   limitExpiresAt,
+  limitPoolKey,
   type LimitPauseInput,
   type LimitRecord,
   PlanStepId,
@@ -199,13 +200,16 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
       if (state === undefined) return;
       const readings = yield* limitReadings.value.current;
       const now = yield* Clock.currentTimeMillis;
-      const freshOf = (agent: string, window: string, since: number, quota?: string | undefined) =>
+      const freshOf = (
+        target: Pick<LimitHold, "agent" | "window" | "quota" | "scope">,
+        since: number,
+      ) =>
         readings.find(
           (record) =>
             record.profileId === undefined &&
-            record.agent === agent &&
-            record.window === window &&
-            (record.quota ?? undefined) === (quota ?? undefined) &&
+            record.agent === target.agent &&
+            record.window === target.window &&
+            limitPoolKey(record) === limitPoolKey(target) &&
             record.at > since &&
             now - record.at <= LIMIT_FRESH_MS,
         );
@@ -217,7 +221,7 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
             brief.breaker === undefined &&
             brief.releasedEarly !== true &&
             brief.until > now &&
-            freshOf(brief.agent, brief.window, brief.heldAt, brief.quota) !== undefined &&
+            freshOf(brief, brief.heldAt) !== undefined &&
             holdingLimit(limitsForHeldBrief(readings, brief, now), pct) === undefined,
         )
         .toSorted((a, b) => a.heldAt - b.heldAt);
@@ -229,7 +233,7 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
       }
       const lifted = activeHolds(outbox.limitHolds, now).filter((hold) => {
         if (hold.decision !== "paused") return false;
-        const reading = freshOf(hold.agent, hold.window, hold.at, hold.quota);
+        const reading = freshOf(hold, hold.at);
         return (
           reading !== undefined &&
           Math.abs(limitExpiresAt(reading) - hold.until) > LIMIT_SAME_WINDOW_MS &&
@@ -257,7 +261,7 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
     pauseAtPct: number,
   ) =>
     Effect.gen(function* () {
-      const key = `${workspaceId}/${limit.agent}/${limit.window}/${limit.quota ?? ""}`;
+      const key = `${workspaceId}/${limit.agent}/${limit.window}/${limitPoolKey(limit) ?? ""}`;
       const asking = limitAsks.get(key);
       if (asking !== undefined) return yield* Deferred.await(asking);
       const answered = yield* Deferred.make<LimitHold["decision"] | undefined>();
