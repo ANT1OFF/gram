@@ -79,6 +79,7 @@ describe("useWindowPlacementsSync", () => {
     await waitFor(() =>
       expect(useWindowPlacements.getState().windows[0]?.threadIds).toEqual(["t-a"]),
     );
+    await new Promise((resolve) => setTimeout(resolve, 100));
     expect(reportWindow.mock.calls.length).toBeLessThanOrEqual(2);
 
     act(() => useLayoutStore.getState().openThread("t-b" as ThreadId));
@@ -89,6 +90,7 @@ describe("useWindowPlacementsSync", () => {
     await waitFor(() =>
       expect(useWindowPlacements.getState().windows[0]?.threadIds).toEqual(["t-b"]),
     );
+    await new Promise((resolve) => setTimeout(resolve, 100));
     expect(reportWindow.mock.calls.length).toBe(settled);
   });
 

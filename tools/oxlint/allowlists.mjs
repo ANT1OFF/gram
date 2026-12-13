@@ -191,6 +191,8 @@ export const ALLOWLISTS = {
       "apps/web/src/composer/start-machine-card.test.tsx": 1,
       "apps/web/src/desktop/away-notifications.test.tsx": 1,
       "apps/web/src/desktop/menu-bar.test.tsx": 1,
+      // Observe each pane echo for 100 ms to catch delayed re-reports.
+      "apps/web/src/desktop/use-window-placements.test.tsx": 2,
       "apps/web/src/launch-checks/banner.test.tsx": 1,
       "apps/web/src/motion/primitives.test.tsx": 1,
       "apps/web/src/new-thread/project-picker.test.tsx": 1,
