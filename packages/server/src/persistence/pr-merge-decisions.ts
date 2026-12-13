@@ -345,11 +345,12 @@ export const reserveMergeRequest = (
   threadId: string,
   stake: MergeAtStake,
   at: number,
+  holder: string,
 ) =>
   writePrMergeDecision(sql, { ...stake.pr, kind: "uncertain", actor: "pending" }, at).pipe(
     Effect.andThen(
-      sql`INSERT INTO pr_merge_requests (thread_id, request_id, repo, number, at)
-        VALUES (${threadId}, ${requestId}, ${stake.pr.repo}, ${stake.pr.number}, ${at})`,
+      sql`INSERT INTO pr_merge_requests (thread_id, request_id, repo, number, reserved_at, holder_id)
+        VALUES (${threadId}, ${requestId}, ${stake.pr.repo}, ${stake.pr.number}, ${at}, ${holder})`,
     ),
     Effect.asVoid,
   );
@@ -366,10 +367,10 @@ export const resolveMergeRequest = <E>(
   record: Effect.Effect<unknown, E>,
 ) =>
   Effect.gen(function* () {
-    const open = yield* sql<{ id: string }>`SELECT id FROM requests
+    const open = yield* sql<{ id: string }>`SELECT id FROM pending_requests
       WHERE thread_id = ${threadId} AND id = ${requestId}`;
     if (open.length === 0) return false;
-    yield* sql`DELETE FROM requests WHERE thread_id = ${threadId} AND id = ${requestId}`;
+    yield* sql`DELETE FROM pending_requests WHERE thread_id = ${threadId} AND id = ${requestId}`;
     yield* record;
     return true;
   });
@@ -391,6 +392,7 @@ export const claimRestoration = (
     if (row === undefined) return "Gram's merge record has nothing of the freeze taking it";
     if (row.kind === "stopped" || row.kind === "declined" || row.kind === "held")
       return `its merge is ${row.kind} on Gram's merge record, which a freeze ending doesn't undo`;
+    if (row.actor === "interrupted") return "Gram lost the outcome of a merge approval";
     const waiting = yield* openRequestOf(sql, pr);
     if (waiting !== undefined) return waiting;
     yield* writePrMergeDecision(
@@ -427,9 +429,12 @@ const openRequestOf = (
   sql: SqlClient.SqlClient,
   pr: { readonly repo: string; readonly number: number },
 ) =>
-  sql<{ request_id: string; live: number }>`SELECT request_id, EXISTS (SELECT 1 FROM requests
-      WHERE requests.thread_id = pr_merge_requests.thread_id
-        AND requests.id = pr_merge_requests.request_id) AS live
+  sql<{
+    request_id: string;
+    live: number;
+  }>`SELECT request_id, EXISTS (SELECT 1 FROM pending_requests
+      WHERE pending_requests.thread_id = pr_merge_requests.thread_id
+        AND pending_requests.id = pr_merge_requests.request_id) AS live
     FROM pr_merge_requests WHERE repo = ${pr.repo} AND number = ${pr.number} LIMIT 1`.pipe(
     Effect.map(([open]) =>
       open === undefined
@@ -453,7 +458,7 @@ export const releaseUnshownRequest = (
   requestId: string,
 ) =>
   sql`DELETE FROM pr_merge_requests WHERE thread_id = ${threadId} AND request_id = ${requestId}
-    AND NOT EXISTS (SELECT 1 FROM requests WHERE thread_id = ${threadId} AND id = ${requestId})`.pipe(
+    AND NOT EXISTS (SELECT 1 FROM pending_requests WHERE thread_id = ${threadId} AND id = ${requestId})`.pipe(
     Effect.asVoid,
   );
 
@@ -482,7 +487,7 @@ export const writePrMergeDecision = (
     VALUES (${decision.repo}, ${decision.number}, ${decision.kind}, ${decision.actor},
       ${decision.owner ?? null}, ${at})
     ON CONFLICT (repo, number) DO UPDATE SET kind = excluded.kind, actor = excluded.actor,
-      owner = excluded.owner, authorization = NULL, at = excluded.at
+      owner = excluded.owner, grant_id = NULL, at = excluded.at
     WHERE excluded.kind NOT IN ('preexisting', 'uncertain')
       OR (excluded.kind = 'uncertain' AND pr_merge_decisions.kind = 'uncertain'
         AND pr_merge_decisions.actor = 'pending' AND excluded.actor != 'pending')`.pipe(
@@ -503,10 +508,14 @@ export const armDefaultDecision = (
   at: number,
 ) =>
   Effect.gen(function* () {
-    if (yield* mergeRequestPending(sql, pr)) return undefined;
     const authorization = randomUUID();
-    yield* sql`INSERT INTO pr_merge_decisions (repo, number, kind, actor, owner, authorization, at)
-      VALUES (${pr.repo}, ${pr.number}, 'defaultArmed', 'default', ${owner}, ${authorization}, ${at})
+    yield* sql`INSERT INTO pr_merge_decisions (repo, number, kind, actor, owner, grant_id, at)
+      SELECT ${pr.repo}, ${pr.number}, 'defaultArmed', 'default', ${owner}, ${authorization}, ${at}
+      FROM pr_merge_decision_marks
+      WHERE key = 'since' AND typeof(at) = 'integer' AND at BETWEEN 1 AND ${Date.now()}
+        AND detail IS NULL AND NOT EXISTS (SELECT 1 FROM pr_merge_decision_marks WHERE key <> 'since')
+        AND NOT EXISTS (SELECT 1 FROM pr_merge_requests WHERE repo = ${pr.repo} AND number = ${pr.number})
+        AND NOT EXISTS (SELECT 1 FROM pr_merge_landed WHERE repo = ${pr.repo} AND number = ${pr.number})
       ON CONFLICT (repo, number) DO NOTHING`;
     const row = yield* readPrMergeDecision(sql, pr);
     return row?.kind === "defaultArmed" && row.authorization === authorization
@@ -526,10 +535,10 @@ export const invalidateDefault = (
   actor: string,
   at: number,
 ) =>
-  sql`UPDATE pr_merge_decisions SET kind = 'uncertain', actor = ${actor}, authorization = NULL,
+  sql`UPDATE pr_merge_decisions SET kind = 'uncertain', actor = ${actor}, grant_id = NULL,
       at = ${at}
     WHERE repo = ${pr.repo} AND number = ${pr.number} AND kind = 'defaultArmed'
-      AND authorization = ${authorization}`.pipe(Effect.asVoid);
+      AND grant_id = ${authorization}`.pipe(Effect.asVoid);
 
 /** The decision recorded on `pr`, if any. */
 export const readPrMergeDecision = (
@@ -544,7 +553,7 @@ export const readPrMergeDecision = (
     owner: string | null;
     authorization: string | null;
     at: number;
-  }>`SELECT repo, number, kind, actor, owner, authorization, at FROM pr_merge_decisions
+  }>`SELECT repo, number, kind, actor, owner, grant_id AS authorization, at FROM pr_merge_decisions
     WHERE repo = ${pr.repo} AND number = ${pr.number}`.pipe(
     Effect.map(([row]): StoredPrMergeDecision | undefined =>
       row === undefined

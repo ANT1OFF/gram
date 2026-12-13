@@ -345,13 +345,13 @@ export class WorkspaceOutputs extends Context.Service<WorkspaceOutputs, Workspac
           const afterSeq = after?.seq ?? null;
           const rows = yield* run(
             sql<Row>`SELECT o.seq, o.thread_id, o.path, o.kind, o.source, o.media_type, o.size, o.at,
-                json_extract(t.data, '$.title') AS title,
-                json_extract(t.data, '$.role') AS role,
-                json_extract(t.data, '$.spawnedBy.feature') AS feature
+                json_extract(t.thread_json, '$.title') AS title,
+                json_extract(t.thread_json, '$.role') AS role,
+                json_extract(t.thread_json, '$.spawnedBy.feature') AS feature
               FROM thread_outputs o JOIN threads t ON t.id = o.thread_id
-              WHERE json_valid(t.data)
-                AND json_extract(t.data, '$.workspaceId') = ${workspaceId}
-                AND coalesce(json_extract(t.data, '$.role'), '') <> 'dream'
+              WHERE json_valid(t.thread_json)
+                AND json_extract(t.thread_json, '$.workspaceId') = ${workspaceId}
+                AND coalesce(json_extract(t.thread_json, '$.role'), '') <> 'dream'
                 AND (${kind} IS NULL OR o.kind = ${kind})
                 AND (${afterAt} IS NULL OR o.at < ${afterAt}
                   OR (o.at = ${afterAt} AND o.seq < ${afterSeq}))

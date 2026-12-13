@@ -1,3 +1,4 @@
+import { mergeWriterCutover } from "./merge-cutover.ts";
 import { SqliteMigrator } from "@effect/sql-sqlite-node";
 import * as Effect from "effect/Effect";
 import { SqlClient } from "../platform/unstable.ts";
@@ -588,6 +589,7 @@ export const migrations = {
   "0024_usage_every_agent": usageEveryAgent,
   "0025_pr_merge_decisions": prMergeDecisions,
   "0026_pr_merge_requests": prMergeRequests,
+  "0027_merge_writer_cutover": mergeWriterCutover,
 };
 
 const MOVED: ReadonlyArray<{ readonly from: number; readonly name: string }> = [

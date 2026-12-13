@@ -89,6 +89,7 @@ describe("migration ordering gate", () => {
         [24, "usage_every_agent"],
         [25, "pr_merge_decisions"],
         [26, "pr_merge_requests"],
+        [27, "merge_writer_cutover"],
       ]);
     }).pipe(
       Effect.provide(SqliteMigrator.layer(migratorOptions({})).pipe(Layer.provideMerge(memory))),
@@ -222,15 +223,16 @@ describe("the baseline", () => {
         "table orchestration_events",
         "table orchestration_outbox",
         "table palettes",
+        "table pending_requests",
         "table person_settings",
         "table pr_merge_decision_marks",
         "table pr_merge_decisions",
+        "table pr_merge_landed",
         "table pr_merge_requests",
         "table private_readers",
         "table profiles",
         "table projects",
         "table queue_items",
-        "table requests",
         "table schema_migrations",
         "table session_leases",
         "table settings",
@@ -501,7 +503,7 @@ describe("the baseline", () => {
               retired: 1,
             },
           ]);
-          expect(yield* sql`SELECT key, data FROM merge_fences`).toEqual([
+          expect(yield* sql`SELECT key, launch AS data FROM merge_fences`).toEqual([
             { key: "synthetic-base", data: '{"synthetic":true}' },
           ]);
           if (reopen === 0) {

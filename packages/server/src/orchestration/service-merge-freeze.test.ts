@@ -718,7 +718,7 @@ describe.skipIf(!hasGit)("merge freezes", () => {
                 yield* sql`CREATE TRIGGER refuse BEFORE UPDATE ON pr_merge_decisions
                   WHEN NEW.kind = 'armed' BEGIN SELECT RAISE(ABORT, 'invented failure'); END`;
               if (veto === "cut off")
-                yield* sql`INSERT INTO pr_merge_requests (thread_id, request_id, repo, number, at)
+                yield* sql`INSERT INTO pr_merge_requests (thread_id, request_id, repo, number, reserved_at)
                   VALUES (${release.thread.id}, 'card-gone', 'acme/app', 13, 1)`;
               // A card's rejection commits while the thaw reads #13's head from GitHub.
               world.autoMergeHeadGate = (number) =>

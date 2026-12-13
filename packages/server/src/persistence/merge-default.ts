@@ -31,7 +31,7 @@ export interface StoredThreads {
  */
 export interface VetoNotes {
   inFlight?: string;
-  /** Set by `MergeWhenReady.mutate`: Gram saw the pull request's merge land before this. */
+  /** Gram saw the pull request's merge land before this. */
   landed?: string;
 }
 
@@ -45,9 +45,15 @@ const noteInFlight = (sql: SqlClient.SqlClient, pr: PrRef) =>
   Effect.gen(function* () {
     const notes = yield* MergeVetoNotes;
     if (notes === undefined) return;
-    const [launched] = yield* sql<{ data: string }>`SELECT data FROM merge_fences
-      WHERE json_extract(data, '$.pending.pr.number') = ${pr.number}
-        AND lower(json_extract(data, '$.pending.pr.repo')) = lower(${pr.repo})`;
+    const [landed] =
+      yield* sql`SELECT 1 FROM pr_merge_landed WHERE repo = ${pr.repo} AND number = ${pr.number}`;
+    if (landed !== undefined) {
+      notes.landed = `${pr.repo}#${pr.number} had already merged when this was recorded.`;
+      return;
+    }
+    const [launched] = yield* sql<{ data: string }>`SELECT launch AS data FROM merge_fences
+      WHERE json_extract(launch, '$.pending.pr.number') = ${pr.number}
+        AND lower(json_extract(launch, '$.pending.pr.repo')) = lower(${pr.repo})`;
     if (launched !== undefined)
       notes.inFlight = `A merge of ${pr.repo}#${pr.number} had already been launched when this was recorded, so it may still land.`;
   });
@@ -162,6 +168,7 @@ export const reserveRevoking = (
   stake: MergeAtStake,
   at: number,
   threads: StoredThreads,
+  holder: string,
 ) =>
   Effect.gen(function* () {
     const before = yield* readPrMergeDecision(sql, stake.pr);
@@ -173,7 +180,7 @@ export const reserveRevoking = (
         owner === undefined ? undefined : withoutDefault(owner, stake.pr, before.authorization);
       if (revoked !== undefined) yield* threads.write(revoked);
     }
-    yield* reserveMergeRequest(sql, requestId, threadId, stake, at);
+    yield* reserveMergeRequest(sql, requestId, threadId, stake, at, holder);
   });
 
 /**

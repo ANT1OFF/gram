@@ -122,7 +122,7 @@ describe("pruneHistory", () => {
           createdAt: 1,
           lastActivityAt: 1,
         } as unknown as Thread);
-        yield* sql`INSERT INTO requests (thread_id, id, created_at, request)
+        yield* sql`INSERT INTO pending_requests (thread_id, id, created_at, request)
           VALUES ('asker', 'still-open', 1, '{}')`;
         const old = NOW - SETTINGS_AUDIT_KEPT_MS - DAY_MS;
         const audit = (requestId: string | null) =>

@@ -137,7 +137,7 @@ export const makeHelperStore: Effect.Effect<HelperStore, never, SqlClient.SqlCli
             ${JSON.stringify(r.data)}, ${r.createdAt}
           WHERE EXISTS (SELECT 1 FROM threads WHERE id = ${r.threadId})
           AND (${r.requestId ?? ""} = '' OR EXISTS
-            (SELECT 1 FROM requests WHERE thread_id = ${r.threadId} AND id = ${r.requestId ?? ""}))
+            (SELECT 1 FROM pending_requests WHERE thread_id = ${r.threadId} AND id = ${r.requestId ?? ""}))
           ON CONFLICT (thread_id, kind, request_id) DO UPDATE SET
             basis = excluded.basis,
             prompt_version = excluded.prompt_version,

@@ -178,7 +178,7 @@ describe("searchThreads", () => {
                 marked: string;
               }>(
                 `SELECT message_search.thread_id AS threadId, message_search.message_id AS messageId,
-              json_extract(threads.data, '$.title') AS title,
+              json_extract(threads.thread_json, '$.title') AS title,
               snippet(message_search, -1, char(1), char(2), '…', 16) AS marked
             FROM message_search JOIN threads ON threads.id = message_search.thread_id
             WHERE message_search MATCH ? ${threadId === undefined ? "" : "AND message_search.thread_id = ?"}

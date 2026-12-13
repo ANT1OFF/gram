@@ -402,7 +402,7 @@ describe("a merge card or host policy ending unapproved", () => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const { store, thread, call, answer } = yield* setup();
-      yield* sql`CREATE TRIGGER keep_card BEFORE DELETE ON requests
+      yield* sql`CREATE TRIGGER keep_card BEFORE DELETE ON pending_requests
         BEGIN SELECT RAISE(ABORT, 'invented failure'); END`;
       expect((yield* answer("deny").pipe(Effect.flip)).message).toContain("invented failure");
       expect(yield* store.prMergeDecision(pr)).toMatchObject({
@@ -709,7 +709,7 @@ describe("a merge's reservation, past its own card", () => {
       const store = yield* ThreadStore;
       const sql = yield* SqlClient.SqlClient;
       const { run } = yield* toolOn7(() => Effect.void);
-      yield* sql`CREATE TRIGGER refuse_card BEFORE INSERT ON requests
+      yield* sql`CREATE TRIGGER refuse_card BEFORE INSERT ON pending_requests
         BEGIN SELECT RAISE(ABORT, 'invented failure'); END`;
       expect(Exit.isFailure(yield* Effect.exit(run))).toBe(true);
       expect(yield* openMergeCards).toBe(0);
