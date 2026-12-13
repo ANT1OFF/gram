@@ -2,7 +2,6 @@ import type { ThreadId } from "@gram/contracts";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import type { MergeDecisionUnrecorded } from "../persistence/pr-merge-decisions.ts";
 import { ThreadStore, type ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
@@ -27,8 +26,11 @@ export class ActionRefused extends Data.TaggedError("ActionRefused")<{
    * or only people the hook doesn't take answered it.
    */
   readonly undecided?: true;
-  /** A person's rejection the guard couldn't record (`onRejected`), which ended the action. */
-  readonly unrecorded?: MergeDecisionUnrecorded;
+  /**
+   * A person's rejection on the host's card: the card's own ending recorded it where it decided a
+   * merge (`MergeDecisionAtStake`), so nothing records it again.
+   */
+  readonly onCard?: true;
 }> {}
 
 /** The card a person sees when the hook answers `ask`. */
@@ -48,7 +50,6 @@ export type ActionGuard = (
   threadId: ThreadId,
   question: Pick<DecisionQuestion, "action" | "initiator" | "detail">,
   card: Effect.Effect<ActionCard>,
-  onRejected?: Effect.Effect<void, MergeDecisionUnrecorded>,
 ) => Effect.Effect<boolean, ActionRefused>;
 
 export interface ActionGuardDeps {
@@ -62,7 +63,7 @@ export { ASKED_TOO_OFTEN, CARDS_PER_ACTION };
 
 export const makeActionGuard =
   ({ hook, store, runtimes }: ActionGuardDeps): ActionGuard =>
-  (threadId, question, card, onRejected) =>
+  (threadId, question, card) =>
     Effect.gen(function* () {
       if (hook === undefined || !(yield* hook.enabled)) return false;
       const unavailable = new ActionRefused({
@@ -116,7 +117,7 @@ export const makeActionGuard =
         const notApproved = new ActionRefused({
           message: `${why} (${question.action})${answer.message === undefined ? "." : `: ${answer.message}`}`,
           forAgent: origin === "runtime" ? "Ask again if needed." : "Nothing was done.",
-          ...(origin === "user" ? {} : { undecided: true as const }),
+          ...(origin === "user" ? { onCard: true as const } : { undecided: true as const }),
         });
         if (answer.decision !== "allow" && answer.answeredBy === undefined)
           return yield* notApproved;
@@ -130,17 +131,6 @@ export const makeActionGuard =
           },
         });
         if (second.decision === "ask") {
-          if (answer.decision !== "allow" && origin === "user" && onRejected !== undefined)
-            yield* onRejected.pipe(
-              Effect.mapError(
-                (unrecorded) =>
-                  new ActionRefused({
-                    message: `A person declined (${question.action}).`,
-                    forAgent: "Nothing was done.",
-                    unrecorded,
-                  }),
-              ),
-            );
           asking = second;
           continue;
         }

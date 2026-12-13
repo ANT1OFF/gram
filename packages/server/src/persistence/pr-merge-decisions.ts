@@ -1,4 +1,3 @@
-import type { BoundPr, Thread } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -11,8 +10,7 @@ import { SqlClient, type SqlError } from "../platform/unstable.ts";
  * the embedding app's policy, `dispatched` for a merge the app sent to GitHub, `uncertain` for an
  * approval that ended without anyone's answer or is still waiting on one, and `preexisting` for a
  * pull request a thread held when the table was made. The last two are weak: they never replace
- * another kind. `defaultArmed` is a merge Gram armed by default, under the `authorization` its
- * intent carries; a later `stopped` or `declined` revokes it.
+ * another kind.
  */
 export const PrMergeDecisionKind = Schema.Literals([
   "armed",
@@ -22,7 +20,6 @@ export const PrMergeDecisionKind = Schema.Literals([
   "dispatched",
   "uncertain",
   "preexisting",
-  "defaultArmed",
 ]);
 export type PrMergeDecisionKind = typeof PrMergeDecisionKind.Type;
 
@@ -33,8 +30,6 @@ export interface PrMergeDecision {
   readonly kind: PrMergeDecisionKind;
   readonly actor: string;
   readonly owner?: string | undefined;
-  /** The id a `defaultArmed` decision allows its intent by (`MergeIntent.defaultAuthorization`). */
-  readonly authorization?: string | undefined;
 }
 
 /**
@@ -57,40 +52,6 @@ export const MergeDecisionAtStake = Context.Reference<MergeAtStake | undefined>(
   "@gram/server/MergeDecisionAtStake",
   { defaultValue: () => undefined },
 );
-
-/** A decision that revokes a default arm when it lands on one. */
-export const revokesDefault = (kind: PrMergeDecisionKind): boolean =>
-  kind === "stopped" || kind === "declined";
-
-/**
- * `thread` without the default intent on `pr` that `authorization` allowed, or `undefined` when
- * it carries none: a manual intent, or another authorization's, is never touched.
- */
-export const withoutDefault = (
-  thread: Thread,
-  pr: { readonly repo: string; readonly number: number },
-  authorization: string | undefined,
-): Thread | undefined => {
-  const strip = (binding: BoundPr): BoundPr | undefined => {
-    if (binding.repo.toLowerCase() !== pr.repo.toLowerCase() || binding.number !== pr.number)
-      return undefined;
-    const intent = binding.mergeWhenReady?.defaultAuthorization;
-    if (intent === undefined || (authorization !== undefined && intent !== authorization))
-      return undefined;
-    const { mergeWhenReady: _, mergeWaiting: __, ...rest } = binding;
-    return rest;
-  };
-  const main = thread.boundPr === undefined ? undefined : strip(thread.boundPr);
-  const extras = (thread.extraPrs ?? []).map((extra) => strip(extra) ?? extra);
-  const changed =
-    main !== undefined || extras.some((extra, i) => extra !== (thread.extraPrs ?? [])[i]);
-  if (!changed) return undefined;
-  return {
-    ...thread,
-    ...(main === undefined ? {} : { boundPr: main }),
-    ...(thread.extraPrs === undefined ? {} : { extraPrs: extras }),
-  };
-};
 
 /**
  * A merge decision that didn't commit: the store couldn't write it (busy past its timeout, a full
@@ -314,22 +275,22 @@ export const prMergeDecisions = Effect.gen(function* () {
 });
 
 /**
- * Migration 0026: the merge cards still waiting on an answer, by pull request (`MergeAtStake`). A
- * card's row goes with its request, whichever way it ends, and a default arm can't launch while
- * one stands on its pull request.
+ * Migration 0026: the merge cards still waiting on an answer, by pull request (`MergeAtStake`),
+ * keyed as `requests` is. A card's row goes with its request, whichever way it ends.
  */
 export const prMergeRequests = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`CREATE TABLE pr_merge_requests (
-    request_id TEXT PRIMARY KEY,
     thread_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
     repo TEXT NOT NULL COLLATE NOCASE,
     number INTEGER NOT NULL,
-    at INTEGER NOT NULL
+    at INTEGER NOT NULL,
+    PRIMARY KEY (thread_id, request_id)
   )`;
   yield* sql`CREATE INDEX pr_merge_requests_pr ON pr_merge_requests (repo, number)`;
   yield* sql`CREATE TRIGGER pr_merge_requests_end AFTER DELETE ON requests BEGIN
-    DELETE FROM pr_merge_requests WHERE request_id = old.id;
+    DELETE FROM pr_merge_requests WHERE thread_id = old.thread_id AND request_id = old.id;
   END`;
 });
 
@@ -346,11 +307,58 @@ export const reserveMergeRequest = (
 ) =>
   writePrMergeDecision(sql, { ...stake.pr, kind: "uncertain", actor: "pending" }, at).pipe(
     Effect.andThen(
-      sql`INSERT INTO pr_merge_requests (request_id, thread_id, repo, number, at)
-        VALUES (${requestId}, ${threadId}, ${stake.pr.repo}, ${stake.pr.number}, ${at})`,
+      sql`INSERT INTO pr_merge_requests (thread_id, request_id, repo, number, at)
+        VALUES (${threadId}, ${requestId}, ${stake.pr.repo}, ${stake.pr.number}, ${at})`,
     ),
     Effect.asVoid,
   );
+
+/**
+ * Ends merge card `requestId` of `threadId` with `decision`: removes its request (and with it its
+ * row here) and writes the decision, together, so the decision is recorded once, as the card ends,
+ * and only when the card was still open. `false`, writing nothing, when it wasn't.
+ */
+export const resolveMergeRequest = (
+  sql: SqlClient.SqlClient,
+  threadId: string,
+  requestId: string,
+  decision: PrMergeDecision,
+  at: number,
+) =>
+  Effect.gen(function* () {
+    const open = yield* sql<{ id: string }>`SELECT id FROM requests
+      WHERE thread_id = ${threadId} AND id = ${requestId}`;
+    if (open.length === 0) return false;
+    yield* sql`DELETE FROM requests WHERE thread_id = ${threadId} AND id = ${requestId}`;
+    yield* writePrMergeDecision(sql, decision, at);
+    return true;
+  });
+
+/**
+ * Claims a freeze's restoring of the GitHub auto-merge it took on `pr`, once GitHub's side has
+ * been read: an `armed` decision by `freeze`, written only while the record still holds the
+ * freeze's evidence of taking it (any decision), no stop, decline or hold since, and no merge card
+ * waiting. A decision after the claim commits comes after the restoring, which then goes ahead.
+ * Answers why not, or nothing once claimed.
+ */
+export const claimRestoration = (
+  sql: SqlClient.SqlClient,
+  pr: { readonly repo: string; readonly number: number },
+  at: number,
+) =>
+  Effect.gen(function* () {
+    const row = yield* readPrMergeDecision(sql, pr);
+    if (row === undefined) return "Gram's merge record has nothing of the freeze taking it";
+    if (row.kind === "stopped" || row.kind === "declined" || row.kind === "held")
+      return `its merge is ${row.kind} on Gram's merge record, which a freeze ending doesn't undo`;
+    if (yield* mergeRequestPending(sql, pr)) return "a merge card on it is waiting on an answer";
+    yield* writePrMergeDecision(
+      sql,
+      { ...pr, kind: "armed", actor: "freeze", owner: row.owner },
+      at,
+    );
+    return undefined;
+  });
 
 /** Whether a merge card on `pr` is still waiting on an answer. */
 export const mergeRequestPending = (
@@ -372,11 +380,11 @@ export const writePrMergeDecision = (
   decision: PrMergeDecision,
   at: number,
 ) =>
-  sql`INSERT INTO pr_merge_decisions (repo, number, kind, actor, owner, authorization, at)
+  sql`INSERT INTO pr_merge_decisions (repo, number, kind, actor, owner, at)
     VALUES (${decision.repo}, ${decision.number}, ${decision.kind}, ${decision.actor},
-      ${decision.owner ?? null}, ${decision.kind === "defaultArmed" ? (decision.authorization ?? null) : null}, ${at})
+      ${decision.owner ?? null}, ${at})
     ON CONFLICT (repo, number) DO UPDATE SET kind = excluded.kind, actor = excluded.actor,
-      owner = excluded.owner, authorization = excluded.authorization, at = excluded.at
+      owner = excluded.owner, authorization = NULL, at = excluded.at
     WHERE excluded.kind NOT IN ('preexisting', 'uncertain')
       OR (excluded.kind = 'uncertain' AND pr_merge_decisions.kind = 'uncertain'
         AND pr_merge_decisions.actor = 'pending' AND excluded.actor != 'pending')`.pipe(
@@ -394,9 +402,8 @@ export const readPrMergeDecision = (
     kind: PrMergeDecisionKind;
     actor: string | null;
     owner: string | null;
-    authorization: string | null;
     at: number;
-  }>`SELECT repo, number, kind, actor, owner, authorization, at FROM pr_merge_decisions
+  }>`SELECT repo, number, kind, actor, owner, at FROM pr_merge_decisions
     WHERE repo = ${pr.repo} AND number = ${pr.number}`.pipe(
     Effect.map(([row]): StoredPrMergeDecision | undefined =>
       row === undefined
@@ -407,7 +414,6 @@ export const readPrMergeDecision = (
             kind: row.kind,
             actor: row.actor ?? "",
             ...(row.owner === null ? {} : { owner: row.owner }),
-            ...(row.authorization === null ? {} : { authorization: row.authorization }),
             at: row.at,
           },
     ),

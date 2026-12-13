@@ -468,12 +468,6 @@ export const MergeIntent = Schema.Struct({
   setAt: Schema.Number,
   /** The head a merge was refused on; it is tried again once the head moves. */
   failedOn: Schema.optionalKey(Schema.String),
-  /**
-   * Set only on an intent Gram armed by default (stage 3 of merge-by-default): the id of the
-   * `defaultArmed` merge decision that allows it. A launch needs that decision still standing, and
-   * a stop or decline on the pull request takes the intent away.
-   */
-  defaultAuthorization: Schema.optionalKey(Schema.String),
 });
 export type MergeIntent = typeof MergeIntent.Type;
 

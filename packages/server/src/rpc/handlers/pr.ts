@@ -5,7 +5,6 @@ import {
   decisionTarget,
   hostRefused,
   atStake,
-  rejectionsOf,
   unrecordedNote,
 } from "../../app-tools/merge-decisions.ts";
 import { actionGuard } from "../../embedding/guard.ts";
@@ -46,7 +45,6 @@ export const prHandlers = Effect.gen(function* () {
         description: `${action === "pr.merge" ? "Merge" : "Close"} ${repo}#${number}`,
         input: { repo, number, ...more },
       }),
-      rejectionsOf(store.recordPrMergeDecision, merging),
     ).pipe(
       atStake(merging, "host"),
       Effect.catch((refused) =>

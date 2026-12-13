@@ -44,6 +44,34 @@ const hostThat = (answer: "refuse" | "ask" | "askTwice") => {
   });
 };
 
+/**
+ * A host that asks a person, then takes its time over the answer (`secondAsked`) and says what
+ * the test gives it (`secondAnswer`), then allows whatever comes after.
+ */
+const slowSecondHost = (
+  secondAsked: Deferred.Deferred<void>,
+  secondAnswer: Deferred.Deferred<"ask" | "refuse">,
+) =>
+  Layer.effect(DecisionHook)(
+    Effect.sync(() => {
+      let asked = 0;
+      return {
+        enabled: Effect.succeed(true),
+        decide: () =>
+          Effect.gen(function* () {
+            asked++;
+            if (asked === 1) return { id: "d1", decision: "ask" as const };
+            if (asked > 2) return { id: `d${asked}`, decision: "allow" as const };
+            yield* Deferred.succeed(secondAsked, undefined);
+            const then = yield* Deferred.await(secondAnswer);
+            return then === "ask"
+              ? { id: "d2", decision: "ask" as const }
+              : { id: "d2", decision: "refuse" as const, reason: "Not now." };
+          }),
+      };
+    }),
+  );
+
 /** The real hook over an endpoint nobody listens on: it can't be asked at all. */
 const unreachableHost = Layer.succeed(DecisionHook)(
   makeDecisionHook({ url: "http://127.0.0.1:1/decide" }, Effect.succeed(true), undefined, 2_000),
@@ -67,6 +95,24 @@ const refuseDeclines = SqlClient.SqlClient.pipe(
         BEGIN SELECT RAISE(ABORT, 'invented failure'); END`,
     ]),
   ),
+);
+
+/** Counts each write of a `declined` decision from here on (`declinesWritten`). */
+const countDeclines = SqlClient.SqlClient.pipe(
+  Effect.flatMap((sql) =>
+    Effect.all([
+      sql`CREATE TABLE declines_written (n INTEGER)`,
+      sql`CREATE TRIGGER count_new AFTER INSERT ON pr_merge_decisions WHEN NEW.kind = 'declined'
+        BEGIN INSERT INTO declines_written VALUES (1); END`,
+      sql`CREATE TRIGGER count_kept AFTER UPDATE ON pr_merge_decisions WHEN NEW.kind = 'declined'
+        BEGIN INSERT INTO declines_written VALUES (1); END`,
+    ]),
+  ),
+);
+
+const declinesWritten = SqlClient.SqlClient.pipe(
+  Effect.flatMap((sql) => sql<{ readonly n: number }>`SELECT count(*) AS n FROM declines_written`),
+  Effect.map(([row]) => row?.n ?? 0),
 );
 
 /** How many merge cards are open on the pull request. */
@@ -196,12 +242,20 @@ describe("a merge card or host policy ending unapproved", () => {
               pr: { ...pr, owner: thread.id },
               decliner: "user",
             }),
+            // What the record holds the moment the caller hears the answer.
+            Effect.flatMap((answered) =>
+              Effect.map(store.prMergeDecision(pr), (row) => ({ answered, row })),
+            ),
           ),
       );
       const card = yield* waitFor(
         "the card",
         store.listRequests(thread.id).pipe(Effect.map(([r]) => r)),
       );
+      expect(yield* store.prMergeDecision(pr)).toMatchObject({
+        kind: "uncertain",
+        actor: "pending",
+      });
       expect(yield* openMergeCards).toBe(1);
       yield* runtimes.respond(thread.id, card.id, {
         kind: "approval",
@@ -214,7 +268,9 @@ describe("a merge card or host policy ending unapproved", () => {
         owner: thread.id,
       });
       expect(yield* openMergeCards).toBe(0);
-      expect((yield* Fiber.join(asking)).decision).toBe("deny");
+      const { answered, row } = yield* Fiber.join(asking);
+      expect(answered.decision).toBe("deny");
+      expect(row).toMatchObject({ kind: "declined", actor: "user" });
     }).pipe(Effect.provide(gram)),
   );
 
@@ -296,20 +352,59 @@ describe("a merge card or host policy ending unapproved", () => {
     }).pipe(Effect.provide(gram)),
   );
 
-  it.effect("a rejection it can't record still ends the call, saying both", () =>
+  it.effect("a rejection it can't record keeps the card open, and an answer after ends it", () =>
     Effect.gen(function* () {
-      const { store, call, answer, executed } = yield* setup();
+      const sql = yield* SqlClient.SqlClient;
+      const { store, thread, call, answer, executed } = yield* setup();
       yield* refuseDeclines;
-      yield* answer("deny");
-      const message = messageOf(yield* Fiber.join(call));
-      expect(message).toContain("declined merge_when_ready");
-      expect(message).toContain("couldn't record this on the pull request's merge record");
-      expect(message).toContain("invented failure");
-      expect(executed()).toBe(false);
+      const refused = yield* answer("deny").pipe(Effect.flip);
+      expect(refused.message).toContain("couldn't record this rejection");
+      expect(refused.message).toContain("invented failure");
+      // Nothing was acknowledged: the card, its reservation and the call all wait still.
+      expect(yield* store.listRequests(thread.id)).toHaveLength(1);
+      expect(yield* openMergeCards).toBe(1);
+      expect(call.pollUnsafe()).toBeUndefined();
       expect(yield* store.prMergeDecision(pr)).toMatchObject({
         kind: "uncertain",
         actor: "pending",
       });
+      yield* sql`DROP TRIGGER refuse_new`;
+      yield* sql`DROP TRIGGER refuse_kept`;
+      yield* answer("deny");
+      expect(messageOf(yield* Fiber.join(call))).toContain("declined merge_when_ready");
+      expect(executed()).toBe(false);
+      expect(yield* store.prMergeDecision(pr)).toMatchObject({ kind: "declined", actor: "user" });
+      expect(yield* openMergeCards).toBe(0);
+    }).pipe(Effect.provide(gram)),
+  );
+
+  it.effect("a rejection whose card can't be ended isn't recorded either", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const { store, thread, call, answer } = yield* setup();
+      yield* sql`CREATE TRIGGER keep_card BEFORE DELETE ON requests
+        BEGIN SELECT RAISE(ABORT, 'invented failure'); END`;
+      expect((yield* answer("deny").pipe(Effect.flip)).message).toContain("invented failure");
+      expect(yield* store.prMergeDecision(pr)).toMatchObject({
+        kind: "uncertain",
+        actor: "pending",
+      });
+      expect(yield* store.listRequests(thread.id)).toHaveLength(1);
+      expect(call.pollUnsafe()).toBeUndefined();
+      yield* sql`DROP TRIGGER keep_card`;
+      yield* answer("deny");
+      yield* Fiber.join(call);
+      expect(yield* store.prMergeDecision(pr)).toMatchObject({ kind: "declined", actor: "user" });
+    }).pipe(Effect.provide(gram)),
+  );
+
+  it.effect("a person's rejection of Gram's card is written once", () =>
+    Effect.gen(function* () {
+      const { call, answer } = yield* setup();
+      yield* countDeclines;
+      yield* answer("deny");
+      yield* Fiber.join(call);
+      expect(yield* declinesWritten).toBe(1);
     }).pipe(Effect.provide(gram)),
   );
 
@@ -400,6 +495,7 @@ describe("a merge card or host policy ending unapproved", () => {
   it.effect("a rejection the host asks again after is kept, though a later answer allows it", () =>
     Effect.gen(function* () {
       const { store, thread, call, answer, executed } = yield* setup();
+      yield* countDeclines;
       // Answered by a named person, so the host may ask again rather than end it there.
       yield* answer("deny").pipe(Effect.provideService(ActingPerson, "member-2"));
       expect(yield* waitFor("the rejection kept", store.prMergeDecision(pr))).toMatchObject({
@@ -413,6 +509,36 @@ describe("a merge card or host policy ending unapproved", () => {
       expect((yield* Fiber.join(call))._tag).toBe("Success");
       expect(executed()).toBe(true);
       expect(yield* store.prMergeDecision(pr)).toMatchObject({ kind: "declined" });
+      expect(yield* declinesWritten).toBe(1);
     }).pipe(Effect.provide(gram.pipe(Layer.provide(hostThat("askTwice"))))),
   );
+
+  for (const then of ["ask", "refuse"] as const) {
+    const secondAsked = Deferred.makeUnsafe<void>();
+    const secondAnswer = Deferred.makeUnsafe<"ask" | "refuse">();
+    it.effect(
+      `a rejection on the host's card is never written again over a later arm (host then says ${then})`,
+      () =>
+        Effect.gen(function* () {
+          const { store, call, answer } = yield* setup();
+          yield* answer("deny").pipe(Effect.provideService(ActingPerson, "member-2"));
+          // The host is deciding again; meanwhile someone arms the merge elsewhere.
+          yield* Deferred.await(secondAsked);
+          expect(yield* store.prMergeDecision(pr)).toMatchObject({ kind: "declined" });
+          yield* store.recordPrMergeDecision({ ...pr, kind: "armed", actor: "elsewhere" });
+          yield* Deferred.succeed(secondAnswer, then);
+          if (then === "ask") {
+            yield* answer("allow").pipe(Effect.provideService(ActingPerson, "member-2"));
+            yield* answer("allow");
+          }
+          yield* Fiber.join(call);
+          expect(yield* store.prMergeDecision(pr)).toMatchObject({
+            kind: "armed",
+            actor: "elsewhere",
+          });
+        }).pipe(
+          Effect.provide(gram.pipe(Layer.provide(slowSecondHost(secondAsked, secondAnswer)))),
+        ),
+    );
+  }
 });

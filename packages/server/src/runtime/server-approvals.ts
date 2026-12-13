@@ -386,25 +386,31 @@ export const makeServerApprovals = ({
             if (refused !== undefined) {
               return yield* new InvalidState({ message: refused, threadId, status: rt.status });
             }
+            const declines = answer.decision === "allow" ? undefined : pending.merge;
+            const declined =
+              declines === undefined
+                ? undefined
+                : yield* store
+                    .resolveMergeRequest(threadId, requestId, {
+                      ...declines.pr,
+                      kind: "declined",
+                      actor: declines.decliner,
+                    })
+                    .pipe(
+                      Effect.mapError(
+                        (unrecorded) =>
+                          new InvalidState({
+                            message: `Gram couldn't record this rejection on the pull request's merge record, so the card is still open: ${unrecorded.message} Answer it again.`,
+                            threadId,
+                            status: rt.status,
+                          }),
+                      ),
+                    );
             serverRequests.delete(requestId);
             const answeredBy = yield* ActingPerson;
-            if (answer.decision !== "allow" && pending.merge !== undefined)
-              yield* store
-                .recordPrMergeDecision({
-                  ...pending.merge.pr,
-                  kind: "declined",
-                  actor: pending.merge.decliner,
-                })
-                .pipe(
-                  Effect.catch((unrecorded) =>
-                    Effect.logWarning("a merge card's rejection wasn't recorded").pipe(
-                      Effect.annotateLogs({ threadId, requestId, error: unrecorded.message }),
-                    ),
-                  ),
-                );
             yield* noteAnswer(threadId, requestId, answer);
             yield* Effect.gen(function* () {
-              if (!(yield* store.removeRequest(threadId, requestId))) {
+              if (!(declined ?? (yield* store.removeRequest(threadId, requestId)))) {
                 yield* unnoteAnswer(threadId, requestId);
                 return yield* new RequestNotFound({ threadId, requestId });
               }

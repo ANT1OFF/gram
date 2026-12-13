@@ -156,15 +156,16 @@ changes into events that wake the thread that cares:
   recorded or saved. The record is never trimmed or deleted. Pull requests threads already held
   when it was made are recorded as found then, and a record it couldn't read in Gram's own shape
   leaves a store-wide mark. A merge card is reserved on its pull request before it is shown (and
-  not shown when that can't be written), and a person's or the policy's rejection is recorded
-  before the call hears of it. A thread coming into the store with an intent (a reopen, an import)
-  leaves an uncertain decision where there was none, and a merge freeze records each auto-merge it
-  takes (one it can't record stays armed, and says so); it never arms again one stopped or declined
-  while it stood. A merge armed by default (none is yet) carries its own authorization: a stop or
-  decline revokes it, and it launches only from its thread's main pull request with that
-  authorization still standing and no merge card open. A thread a revocation changes shows it on
-  its next update. Only Gram's own tools, cards and app actions are recorded: a merge, stop or
-  approval made with `gh` in a shell or in another GitHub client is not.
+  not shown when that can't be written). A person's rejection on it is recorded once, together with
+  the card's ending, before anyone hears of it; when that can't be written the card stays open to
+  be answered again. A merge freeze records each auto-merge it takes. One it can't record it still
+  turns off, says so, and never turns back on. As the freeze ends it reads GitHub's head, then
+  records arming again (`armed` by `freeze`) only while its record stands with no stop, decline or
+  hold and no merge card open, and only then arms it. That record is the last point a stop or
+  decline holds it back: one recorded after it leaves GitHub's auto-merge armed until someone turns
+  it off (`set_auto_merge`) or holds the merge. Only Gram's own
+  tools, cards and app actions are recorded: a merge, stop or approval made with `gh` in a shell or
+  in another GitHub client is not.
 - **CI reruns.** A worker whose machine may not rerun CI asks its orchestrator, which calls
   `rerun_failed_jobs` with the worker's `threadId` (and `repo` when it has several pull requests).
   Gram finds the pull request from the worker's own bindings, checks it is the workspace's own as

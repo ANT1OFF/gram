@@ -54,10 +54,14 @@ export interface FreezeInput {
   readonly acrossWorkspaces?: boolean | undefined;
 }
 
-/** What a freeze did: the freeze, and the GitHub auto-merges it couldn't turn off, with why. */
+/**
+ * What a freeze did: the freeze, the GitHub auto-merges it couldn't turn off, and those it turned
+ * off but won't turn back on when it ends (`notRestored`), with why.
+ */
 export interface FreezeSet {
   readonly freeze: MergeFreeze;
   readonly notDisarmed: ReadonlyArray<string>;
+  readonly notRestored: ReadonlyArray<string>;
 }
 
 /** A repo's branch whose freeze changed: set, renewed, lifted or expired. */
@@ -249,15 +253,6 @@ export const MergeFreezesLive = Layer.effect(
             if (yield* handOff(key, [entry])) return;
             const owner = yield* rearmOwner(ended.repo, number);
             if (owner === undefined) return;
-            const decided = (yield* store.prMergeDecision({ repo: ended.repo, number }))?.kind;
-            if (decided === "stopped" || decided === "declined") {
-              return yield* tellNotRearmed(
-                owner,
-                ended,
-                number,
-                `its merge is ${decided} on Gram's merge record, which a freeze ending doesn't undo`,
-              );
-            }
             if (head === undefined) {
               return yield* tellNotRearmed(
                 owner,
@@ -276,6 +271,14 @@ export const MergeFreezesLive = Layer.effect(
                 `its head moved from ${shortHead(head)}, the head it was armed on, to ${shortHead(now.head)} while the freeze stood`,
               );
             }
+            const vetoed = yield* store
+              .claimRestoration({ repo: ended.repo, number })
+              .pipe(
+                Effect.catch((unrecorded) =>
+                  Effect.succeed(`Gram couldn't record re-arming it: ${unrecorded.message}`),
+                ),
+              );
+            if (vetoed !== undefined) return yield* tellNotRearmed(owner, ended, number, vetoed);
             const failed = yield* autoMerges.enable(cwd, ended.repo, number, method, head);
             if (failed === undefined) return;
             yield* Effect.logWarning("merge freeze couldn't re-arm an auto-merge").pipe(
@@ -457,10 +460,14 @@ export const MergeFreezesLive = Layer.effect(
       Effect.gen(function* () {
         const cwd = yield* ghFolder(set);
         const armed = yield* autoMerges.armed(cwd, set.repo, set.branch);
+        const notRestored: Array<string> = [];
         if (armed === undefined) {
-          return [
-            `GitHub's auto-merges onto ${set.branch} couldn't be listed, so any armed on Gram's PRs are still armed`,
-          ];
+          return {
+            failed: [
+              `GitHub's auto-merges onto ${set.branch} couldn't be listed, so any armed on Gram's PRs are still armed`,
+            ],
+            notRestored,
+          };
         }
         const failed: Array<string> = [];
         for (const pr of armed) {
@@ -485,8 +492,13 @@ export const MergeFreezesLive = Layer.effect(
                   actor: "freeze",
                 })
                 .pipe(Effect.match({ onSuccess: () => undefined, onFailure: (u) => u.message }));
-              if (seeded !== undefined)
-                return `Gram couldn't record taking it on its merge record, so left it armed: ${seeded}`;
+              if (seeded !== undefined) {
+                const why = yield* autoMerges.disable(cwd, set.repo, pr.number);
+                notRestored.push(
+                  `#${pr.number}: Gram couldn't record taking it on its merge record: ${seeded.slice(0, 200)}`,
+                );
+                return why ?? ("taken" as const);
+              }
               const taken = {
                 number: pr.number,
                 method: pr.method,
@@ -509,7 +521,7 @@ export const MergeFreezesLive = Layer.effect(
             failed.push(`#${pr.number}: ${outcome.split("\n")[0]!.slice(0, 200)}`);
           }
         }
-        return failed;
+        return { failed, notRestored };
       });
 
     const named = (input: { readonly repo: string; readonly branch?: string | undefined }) =>
@@ -599,8 +611,8 @@ export const MergeFreezesLive = Layer.effect(
         );
         yield* arm(key);
         yield* PubSub.publish(changed, { repo: set.repo, branch: set.branch });
-        const notDisarmed = yield* disarm(key, set);
-        return { freeze: publicOf(freezes.get(key) ?? set), notDisarmed };
+        const { failed: notDisarmed, notRestored } = yield* disarm(key, set);
+        return { freeze: publicOf(freezes.get(key) ?? set), notDisarmed, notRestored };
       });
 
     const orchestrates = (caller: Thread, held: MergeFreeze) =>
