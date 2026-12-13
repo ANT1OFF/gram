@@ -21,6 +21,8 @@ export class ActionRefused extends Data.TaggedError("ActionRefused")<{
   readonly message: string;
   /** What the agent is told beside `message`; absent, `REFUSAL_FOR_AGENT`. */
   readonly forAgent?: string;
+  /** Nobody decided: the hook, the thread or the card couldn't be reached, or the card was withdrawn. */
+  readonly undecided?: true;
 }> {}
 
 /** The card a person sees when the hook answers `ask`. */
@@ -59,6 +61,7 @@ export const makeActionGuard =
       const unavailable = new ActionRefused({
         message: refusalText(question.action, DECISION_UNAVAILABLE),
         forAgent: UNAVAILABLE_FOR_AGENT,
+        undecided: true,
       });
       const thread = yield* store.getThread(threadId).pipe(Effect.mapError(() => unavailable));
       const first = yield* hook.decide({ ...question, thread });
@@ -103,6 +106,7 @@ export const makeActionGuard =
         const notApproved = new ActionRefused({
           message: `${why} (${question.action})${answer.message === undefined ? "." : `: ${answer.message}`}`,
           forAgent: origin === "runtime" ? "Ask again if needed." : "Nothing was done.",
+          ...(origin === "user" ? {} : { undecided: true as const }),
         });
         if (answer.decision !== "allow" && answer.answeredBy === undefined)
           return yield* notApproved;

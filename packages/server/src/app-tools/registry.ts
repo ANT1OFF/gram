@@ -65,6 +65,8 @@ import { moveToWorktreeTool } from "./worktree-tools.ts";
 import { forThread } from "../embedding/gh-thread.ts";
 import { type PendingCard, pendingCardsOf } from "./pending-cards.ts";
 import { type ApprovalGate, makeApprovalGate, plainCardText } from "./approval-gate.ts";
+import { cardDecision, hostDecision, recordIfAny } from "./merge-decisions.ts";
+import type { PrMergeDecision } from "../persistence/pr-merge-decisions.ts";
 
 export { defineAppTool, type AppToolDefinition } from "./definition.ts";
 export {
@@ -176,6 +178,7 @@ export const bindAppTools = (
   guard?: ActionGuard,
   lineage?: (threadId: ThreadId) => Effect.Effect<string | undefined>,
   foldersOf?: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<string>>,
+  recordDecision?: (decision: PrMergeDecision) => Effect.Effect<void>,
 ): ReadonlyArray<AppTool> =>
   definitions.toSorted(byToolName).map((definition) => {
     const { descriptor } = definition;
@@ -438,6 +441,7 @@ export const bindAppTools = (
                 });
             }
             const target = yield* resolve(decoded);
+            const decides = definition.mergeDecisionOf?.(threadId, target);
             const decision =
               guard === undefined ? undefined : definition.decision?.(threadId, target);
             let decidedByHost = false;
@@ -459,6 +463,12 @@ export const bindAppTools = (
                   })),
                 ),
               ).pipe(
+                Effect.tapError((refused) =>
+                  recordIfAny(
+                    recordDecision,
+                    decides === undefined ? undefined : hostDecision(refused, decides),
+                  ),
+                ),
                 Effect.mapError(
                   (refused) =>
                     new AppToolError({
@@ -473,6 +483,13 @@ export const bindAppTools = (
               target,
               (call) => definition.handle(threadId, target, call).pipe(forThread(threadId)),
               decidedByHost,
+            ).pipe(
+              Effect.tapError((error) =>
+                recordIfAny(
+                  recordDecision,
+                  decides === undefined ? undefined : cardDecision(error, decides),
+                ),
+              ),
             );
             if (approved.kind === "joined")
               return askedElsewhere(descriptor.name, approved.askedIn);
@@ -796,6 +813,7 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
             guard,
             lineage,
             foldersOf,
+            store.recordPrMergeDecision,
           ),
         forSession: (threadId, audience = "plain") =>
           bindAppTools(
@@ -805,6 +823,7 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
             guard,
             lineage,
             foldersOf,
+            store.recordPrMergeDecision,
           ),
         audienceOf: runtimes.audienceOf,
       });

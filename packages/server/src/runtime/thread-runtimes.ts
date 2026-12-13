@@ -1139,15 +1139,10 @@ const make = Effect.gen(function* () {
       );
     });
 
-  const updateThread: ThreadRuntimesShape["updateThread"] = (
-    threadId,
-    f,
-    authorityCaller,
-    claimScan,
-  ) =>
+  const updateThread: ThreadRuntimesShape["updateThread"] = (threadId, f, ...forwarded) =>
     Effect.gen(function* () {
       const [before, edit] = yield* policyMethods.unparking(threadId, f);
-      const thread = yield* store.updateThread(threadId, edit, authorityCaller, claimScan);
+      const thread = yield* store.updateThread(threadId, edit, ...forwarded);
       yield* publishUpsert(thread);
       const unarchived = before.parked && !thread.parked;
       if (thread.parked && !before.parked) outwardTurns.forget(threadId);

@@ -19,7 +19,6 @@ import {
   gitFailMsg,
   invalidatePrBadges,
   originOwnerRepo,
-  prHead,
   Proc,
   repoFromPrUrl,
   type ProcOutput,
@@ -93,6 +92,8 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { defineAppTool, failed, OWN_PR_AUDIENCE, refuseOrchestratorPr } from "./definition.ts";
 import { resolveMergeFenceTool } from "./resolve-merge-fence.ts";
+import { intentDecision } from "./merge-decisions.ts";
+import { approvalScopeOf } from "./merge-approval-scope.ts";
 import { AppToolRegistry } from "./registry.ts";
 
 const REPO = /^[\w.-]+\/[\w.-]+$/;
@@ -511,6 +512,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
           if (!(yield* mergeDelegated(caller, thread))) return false;
           return yield* workerOwnsPr(thread, target.repo, target.number);
         }).pipe(Effect.catchCause(() => Effect.succeed(false))),
+      mergeDecisionOf: (_caller, t: MergeTarget) => ({ ...t, owner: t.thread.id }),
       decision: (_caller, target: MergeTarget) =>
         target.enabled
           ? {
@@ -665,6 +667,9 @@ export const PrAppToolsLive = Layer.effectDiscard(
             repo,
             Effect.gen(function* () {
               yield* stillAllowed;
+              yield* store.recordPrMergeDecision(
+                intentDecision(undefined, { repo, number }, enabled, caller, thread.id),
+              );
               let merged = false;
               if (!enabled) {
                 const out = yield* run(["pr", "merge", String(number), "--disable-auto"]);
@@ -840,27 +845,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
     const approvalScope = (
       thread: Thread,
       pr: { readonly repo: string; readonly number: number },
-    ) =>
-      Effect.gen(function* () {
-        const cwd = yield* ghFolderOf(thread.checkout);
-        const head = yield* prHead(cwd, pr.number, pr.repo).pipe(
-          Effect.provideService(Proc, proc),
-          Effect.catchCause(() => Effect.succeed(undefined)),
-        );
-        if (
-          head === undefined ||
-          head.headRefOid === undefined ||
-          head.baseRef === undefined ||
-          head.repo.toLowerCase() !== pr.repo.toLowerCase()
-        )
-          return undefined;
-        return {
-          head: head.headRefOid,
-          baseRef: head.baseRef,
-          fork: head.fork,
-          ...(head.headRepo === undefined ? {} : { headRepo: head.headRepo }),
-        } satisfies NonNullable<MergeIntent["approved"]>;
-      }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
+    ) => approvalScopeOf(thread, pr).pipe(Effect.provideService(Proc, proc));
 
     const mergeWhenReadyTool = defineAppTool({
       descriptor: {
@@ -970,6 +955,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
                 : undefined,
           };
         }),
+      mergeDecisionOf: (_caller, { pr, thread }) => ({ ...pr, owner: thread.id }),
       decision: (_caller, { enabled = true, pr, method, thread, scope }) =>
         enabled
           ? {
@@ -1308,6 +1294,10 @@ export const PrAppToolsLive = Layer.effectDiscard(
               ? caller
               : undefined,
             enabled ? { pr } : undefined,
+            (next) =>
+              refused === undefined
+                ? intentDecision(next, pr, enabled, caller, thread.id)
+                : undefined,
           );
           const updated = yield* mergeWhenReady === undefined
             ? write

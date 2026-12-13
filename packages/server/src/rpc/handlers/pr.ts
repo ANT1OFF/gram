@@ -1,6 +1,7 @@
 import { effectiveCheckout, InvalidState, type Thread, type ThreadId } from "@gram/contracts";
 import type { PrActionError } from "@gram/git";
 import * as Effect from "effect/Effect";
+import { hostDecision } from "../../app-tools/merge-decisions.ts";
 import { actionGuard } from "../../embedding/guard.ts";
 import { toGitError } from "../../git/mapping.ts";
 import { GitRefresh } from "../../git/platform.ts";
@@ -38,7 +39,14 @@ export const prHandlers = Effect.gen(function* () {
         description: `${action === "pr.merge" ? "Merge" : "Close"} ${repo}#${number}`,
         input: { repo, number, ...more },
       }),
-    ).pipe(Effect.mapError((e) => new InvalidState({ message: e.message, threadId })));
+    ).pipe(
+      Effect.tapError((refused) =>
+        action === "pr.merge"
+          ? store.recordPrMergeDecision(hostDecision(refused, { repo, number, owner: threadId }))
+          : Effect.void,
+      ),
+      Effect.mapError((e) => new InvalidState({ message: e.message, threadId })),
+    );
 
   const target = (threadId: ThreadId) =>
     Effect.gen(function* () {
@@ -91,7 +99,18 @@ export const prHandlers = Effect.gen(function* () {
                 method: strategy,
                 auto,
               },
-            ).pipe(Effect.andThen(actions.merge(cwd, repo, number, strategy, auto))),
+            ).pipe(
+              Effect.andThen(
+                store.recordPrMergeDecision({
+                  repo,
+                  number,
+                  kind: "dispatched",
+                  actor: "user",
+                  owner: threadId,
+                }),
+              ),
+              Effect.andThen(actions.merge(cwd, repo, number, strategy, auto)),
+            ),
       ),
 
     "pr.ready": ({ threadId, draft }) =>

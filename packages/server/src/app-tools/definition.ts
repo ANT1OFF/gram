@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import type { DecisionQuestion } from "../embedding/decision-hook.ts";
 import type { ApprovalReach } from "../runtime/answer-reach.ts";
+import type { MergeDecisionTarget } from "./merge-decisions.ts";
 
 type ToolInput = Schema.Codec<unknown, unknown>;
 
@@ -144,6 +145,11 @@ export interface AppToolDefinition<S extends ToolInput = ToolInput, T = S["Type"
    * that is no such action (a merge intent dropped, say). Reads nothing.
    */
   decision?(threadId: ThreadId, target: T): Pick<DecisionQuestion, "action" | "detail"> | undefined;
+  /**
+   * The pull request whose merge this call decides, for `pr_merge_decisions`: Gram's card or the
+   * host refusing the call is recorded against it (`merge-decisions.ts`). Reads nothing.
+   */
+  mergeDecisionOf?(threadId: ThreadId, target: T): MergeDecisionTarget | undefined;
   /**
    * A call the decision hook decided (`decision`, with the hook on) raises no card of Gram's own:
    * the host's answer, and the card it asked a person for, is the approval. For an action on the
