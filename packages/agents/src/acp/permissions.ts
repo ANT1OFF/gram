@@ -192,6 +192,19 @@ const globsGuarded = (line: string, guarded: ReadonlySet<string>) =>
       );
     });
 
+const guardedLanding = (path: string): string | undefined => {
+  const real = landing(path);
+  if (real !== undefined || !exists(path)?.isSymbolicLink()) return real;
+  try {
+    const target = realpathSync(path);
+    const found = lstatSync(target);
+    if (found.isSymbolicLink() || (found.isFile() && found.nlink > 1)) return undefined;
+    return target;
+  } catch {
+    return undefined;
+  }
+};
+
 const namedPaths = (call: Json, keys: ReadonlyArray<string>) => {
   const input = record(call["rawInput"]);
   return [
@@ -229,7 +242,7 @@ export const touchesGuarded = (
   const cwd = roots[0] ?? "/";
   return named.some((path) => {
     const absolute = resolve(cwd, path);
-    const real = landing(absolute);
+    const real = guardedLanding(absolute);
     return (
       inGuarded(path, names) ||
       inGuarded(absolute, names) ||

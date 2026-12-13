@@ -236,6 +236,11 @@ export const openAcpSession = (
     let sessionId: string | undefined;
     let mapper: AcpMapper | undefined;
     let mode: PermissionMode = options.permissionMode ?? "default";
+    const pendingModes: PermissionMode[] = [];
+    const approvalMode = () =>
+      mode === "bypassPermissions"
+        ? (pendingModes.find((requested) => requested !== "bypassPermissions") ?? mode)
+        : mode;
     const gate = gateLevel(options.outwardGate);
     const roots = [options.cwd, ...(options.additionalDirectories ?? [])];
     const appToolsServer = spec.appToolsServer();
@@ -326,7 +331,7 @@ export const openAcpSession = (
         const params = withinScopes(asked, spec.capabilities.approvalScopes);
         const call = record(params["toolCall"]);
         const offered = offeredOptions(params);
-        const own = spec.autoAnswer(mode, gate, call, roots, appToolsServer);
+        const own = spec.autoAnswer(approvalMode(), gate, call, roots, appToolsServer);
         if (own !== undefined) {
           const option = optionFor(offered, own, "once");
           return Promise.resolve(
@@ -653,8 +658,9 @@ export const openAcpSession = (
       },
       setMode: (next) =>
         Effect.tryPromise({
-          try: () =>
-            inMode(async () => {
+          try: () => {
+            pendingModes.push(next);
+            return inMode(async () => {
               switchingTo = next;
               const before = reports;
               try {
@@ -664,11 +670,13 @@ export const openAcpSession = (
                 throw error;
               } finally {
                 switchingTo = undefined;
+                pendingModes.shift();
               }
               mode = next;
               if (reports === before) agentModeId = spec.modeIdFor(next, gate);
               else if (agentModeId !== spec.modeIdFor(next, gate)) void putBack();
-            }),
+            });
+          },
           catch: (error) =>
             new ModeRefused({
               mode: next,

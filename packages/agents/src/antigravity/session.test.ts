@@ -508,6 +508,26 @@ describe("Antigravity host", () => {
     expect(events.some((event) => event.type === "request")).toBe(false);
   });
 
+  it("allows an ordinary project symlink in gated Auto but asks about guarded and broken targets", () => {
+    const work = workFolder();
+    try {
+      work.write("hooks.json");
+      writeFileSync(join(work.root, "AGENTS.md"), "instructions");
+      symlinkSync("AGENTS.md", join(work.root, "CLAUDE.md"));
+      symlinkSync(".agents/hooks.json", join(work.root, "hooks"));
+      symlinkSync("missing", join(work.root, "dangling"));
+      const answer = (file: string) => autoAnswer("auto", "all", edit(file), [work.root], APP);
+      expect(answer("CLAUDE.md")).toBe("allow");
+      expect(answer("hooks")).toBeUndefined();
+      expect(answer("dangling")).toBeUndefined();
+      expect(
+        autoAnswer("acceptEdits", undefined, edit("CLAUDE.md"), [work.root], APP),
+      ).toBeUndefined();
+    } finally {
+      work.done();
+    }
+  });
+
   it("asks in gated Auto when a structured edit targets a leaf symlink or hard link", () => {
     const work = workFolder();
     try {
@@ -555,7 +575,9 @@ describe("Antigravity host", () => {
           expect(answer("acceptEdits", call)).toBeUndefined();
           expect(answer("plan", call)).toBeUndefined();
           expect(answer("dontAsk", call)).toBe("deny");
-          if (name !== "alias") expect(answer("auto", call, "all")).toBeUndefined();
+          // The shell text check cannot resolve an outside symlink.
+          if (name === "alias") expect(answer("auto", call, "all")).toBe("allow");
+          else expect(answer("auto", call, "all")).toBeUndefined();
         }
         if (name !== "antigravity-own*") {
           expect(answer("auto", edit(settings), "all")).toBeUndefined();
