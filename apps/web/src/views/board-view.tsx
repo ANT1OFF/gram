@@ -63,7 +63,7 @@ export interface ViewProps {
 
 const GRID_LINE_HEIGHT = 56;
 const GRID_SUB_ROW_HEIGHT = 44;
-const LINE_OVERSCAN = 2;
+const LINE_OVERSCAN = 3;
 
 const gridLineEstimate = (row: RailRow): number => {
   let entries = row.held.length;
