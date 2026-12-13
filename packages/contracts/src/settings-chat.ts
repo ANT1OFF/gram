@@ -67,6 +67,7 @@ import {
   WORKER_BRIEF_FOOTER_MAX,
   WORKER_MODEL_NOTE_MAX,
   WorkerBriefFooter,
+  MergeDefault,
   type RosterModel,
   WorkerModel,
   type WorkspaceState,
@@ -189,6 +190,7 @@ interface EntryBase {
   readonly tier: SettingsTier;
   readonly scope: SettingsScope;
   readonly unset?: string;
+  readonly words?: Readonly<Record<string, string>>;
 }
 
 interface ValueEntry extends EntryBase {
@@ -295,6 +297,16 @@ export const SETTINGS_CATALOGUE: ReadonlyArray<Entry> = [
   ws("workspace.mergeReviewPolicy", "Merge review policy", (w) =>
     charterOf(w) === undefined ? undefined : (charterOf(w)?.mergeReviewPolicy ?? "bot"),
   ),
+  {
+    ...ws("workspace.mergeDefault", "Workers' pull requests merge", (w) =>
+      charterOf(w) === undefined ? undefined : (charterOf(w)?.mergeDefault ?? "orchestrator"),
+    ),
+    words: {
+      whenReady: "by themselves once green and mergeable, unless held (at full autonomy)",
+      orchestrator: "when the orchestrator or a worker sets them to",
+      ask: "only once you approve each one",
+    },
+  },
   ...Object.entries(MEMORY_UPDATE_KEYS).map(([key, { label, rule }]) =>
     ws(key, label, (w) => memoryUpdateRuleOf(charterOf(w) ?? {})?.[rule], "off"),
   ),
@@ -604,6 +616,7 @@ const routineText = (routine: WorkspaceRoutine): string =>
 const valueText = (entry: Entry, value: unknown): string => {
   if (value === undefined || value === null) return entry.unset ?? "not set";
   if (typeof value === "boolean") return value ? "on" : "off";
+  if (typeof value === "string" && entry.words?.[value] !== undefined) return entry.words[value];
   if (typeof value === "string" || typeof value === "number") return String(value);
   if (isModelRef(value)) return modelText(value);
   if (isTierValue(value)) return tierText(value);
@@ -962,6 +975,13 @@ export const planSettingsChanges = (
         const decoded = decodeWith(MergeReviewPolicy, value);
         if (Result.isFailure(decoded)) {
           errors.push(`${key}: expected one of ${MergeReviewPolicy.literals.join(", ")}.`);
+        } else into[field] = decoded.success;
+        break;
+      }
+      case "workspace.mergeDefault": {
+        const decoded = decodeWith(MergeDefault, value);
+        if (Result.isFailure(decoded)) {
+          errors.push(`${key}: expected one of ${MergeDefault.literals.join(", ")}.`);
         } else into[field] = decoded.success;
         break;
       }

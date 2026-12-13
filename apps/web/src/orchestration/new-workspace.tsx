@@ -41,9 +41,10 @@ import { focusIfConnected } from "@/lib/use-return-focus";
 import { Expand, PressScale, Spinner } from "@/motion";
 import { AddRepository, type AddRepositoryHandle } from "@/new-thread/add-repository";
 import { AutonomyChoice } from "@/new-thread/autonomy-choice";
+import { MergeDefaultChoice } from "@/new-thread/merge-default-choice";
 import { Field } from "@/settings/fields";
 import { useSaveSettings } from "@/settings/use-save-settings";
-import { projectNameOf, withAutonomy } from "@/settings/workspace-settings-model";
+import { projectNameOf, withAutonomy, withMergeDefault } from "@/settings/workspace-settings-model";
 import { useServerSettings } from "@/settings-sync/store";
 import { useLayoutStore } from "@/stores/layout";
 import { useWelcome } from "@/welcome/welcome-state";
@@ -512,6 +513,18 @@ function SheetForm({
               }))
             }
           />
+          {autonomyOf(charter) === "full" && (
+            <MergeDefaultChoice
+              value={charter.mergeDefault}
+              disabled={busy || waiting || created !== undefined}
+              onChange={(mergeDefault) =>
+                setDraft((current) => ({
+                  ...current,
+                  charter: withMergeDefault(charterOf(current, starting), mergeDefault),
+                }))
+              }
+            />
+          )}
           <EnvironmentField
             testId="new-workspace-environment"
             value={draft.environment}

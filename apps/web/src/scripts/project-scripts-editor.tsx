@@ -1,7 +1,6 @@
 import {
   normalizeShortcut,
   scriptProblem,
-  SCRIPTS_FILE,
   type ProjectId,
   type ProjectScript,
   type ScriptSuggestion,
@@ -15,6 +14,7 @@ import { formatKeys, keysFromEvent } from "@/keyboard/registry";
 import { cn } from "@/lib/utils";
 import { inputCls } from "@/settings/fields";
 
+import { ScriptsFileNote } from "./scripts-file-note";
 import { useProjectScripts, useSaveProjectScripts } from "./use-project-scripts";
 
 const LABEL = "text-meta font-medium text-muted-foreground";
@@ -75,17 +75,6 @@ export const filterSuggestions = (suggestions: readonly ScriptSuggestion[], quer
           suggestion.command.toLowerCase().includes(wanted),
       );
 };
-
-/** Where scripts are saved, and that only a person runs one. */
-export function ScriptsFileNote({ projects = 1 }: { projects?: number }) {
-  return (
-    <p className="text-meta text-muted-foreground">
-      Saved in <code className="font-mono">{SCRIPTS_FILE}</code> in{" "}
-      {projects > 1 ? "each project's folder" : "the project's folder"}, which you can also edit by
-      hand. Only your click or key runs one; agents can't.
-    </p>
-  );
-}
 
 /**
  * A project's scripts to add, edit and remove, with one-click Add for what its `package.json` and

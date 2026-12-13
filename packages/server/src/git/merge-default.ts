@@ -1,13 +1,9 @@
 import {
-  MAX_ARMED_BY_DEFAULT,
   mergesWhenReadyByDefault,
-  samePr,
   type GitState,
   type MergeHoldAtSpawn,
-  type PrStatus,
   type Thread,
 } from "@gram/contracts";
-import { repoFromPrUrl } from "@gram/git";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -15,8 +11,7 @@ import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import { AppToolRegistry } from "../app-tools/registry.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
-import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
-import { bindingOf, type PrRef } from "./extra-prs.ts";
+import { defaultArmCandidates } from "./merge-default-rules.ts";
 import { GitStatePublisher } from "./publisher.ts";
 
 /**
@@ -28,64 +23,34 @@ export const mergeHoldOf = (
 ): { readonly mergeHold?: MergeHoldAtSpawn } =>
   reason === undefined || reason.trim() === "" ? {} : { mergeHold: { reason: reason.trim() } };
 
-/** `thread` remembering that the merge default armed `pr`, the oldest forgotten past the cap. */
-export const withArmedByDefault = (thread: Thread, pr: PrRef): Thread => ({
-  ...thread,
-  armedByDefault: [
-    ...(thread.armedByDefault ?? []).filter((each) => !samePr(each, pr)),
-    { repo: pr.repo, number: pr.number },
-  ].slice(-MAX_ARMED_BY_DEFAULT),
-});
-
-/**
- * The PRs of a worker's state the merge default would arm: open, not drafts, with no merge intent
- * on the thread's binding of them, and never armed by the default before.
- */
-export const defaultArmCandidates = (
-  thread: Thread,
-  state: Pick<GitState, "pr" | "extraPrs">,
-): ReadonlyArray<{ readonly pr: PrRef; readonly badge: PrStatus }> => {
-  if (thread.parked || thread.spawnedBy === undefined || thread.workspaceId === undefined)
-    return [];
-  const badges = [...(state.pr === undefined ? [] : [state.pr]), ...(state.extraPrs ?? [])];
-  return badges.flatMap((badge) => {
-    const repo = repoFromPrUrl(badge.url);
-    if (repo === undefined || badge.state !== "OPEN" || badge.isDraft) return [];
-    const pr = { repo, number: badge.number };
-    if (bindingOf(thread, pr)?.mergeWhenReady !== undefined) return [];
-    if ((thread.armedByDefault ?? []).some((each) => samePr(each, pr))) return [];
-    return [{ pr, badge }];
-  });
-};
-
 const REFUSED_RETRY_AFTER_MS = 10 * 60_000;
 
 /**
  * In a workspace that merges when ready (`mergesWhenReadyByDefault`), arms `merge_when_ready` on each
- * of a worker's open, non-draft pull requests as its orchestrator, once per PR. It goes through the
- * tool itself, bound so that anything that would ask the user refuses instead
+ * of a worker's own pull requests (`defaultArmCandidates`) as its orchestrator, once per PR. It goes
+ * through the tool itself, bound so that anything that would ask the user refuses instead
  * (`AppToolRegistry.unasked`): ownership, delegation, holds, the merge review policy, checks,
- * dependencies and freezes are all the tool's and the merge engine's, as when an agent calls it. A
- * hold its orchestrator gave at spawn is on the intent from the start.
+ * dependencies and freezes are all the tool's and the merge engine's, as when an agent calls it.
+ * The tool's write checks again what the default read (`defaultArmRefusal`) and records the arming
+ * with it. A hold its orchestrator gave at spawn is on the intent from the start.
  */
 export const MergeDefaultLive = Layer.effectDiscard(
   Effect.gen(function* () {
     const publisher = yield* GitStatePublisher;
     const store = yield* ThreadStore;
     const registry = yield* AppToolRegistry;
-    const runtimes = yield* ThreadRuntimes;
     const tried = new Map<string, { readonly head: string; readonly at: number }>();
     const arming = yield* FiberMap.make<string>();
 
     const arm = (thread: Thread, state: GitState) =>
       Effect.gen(function* () {
-        const candidates = defaultArmCandidates(thread, state);
+        const candidates = defaultArmCandidates(thread, state, yield* store.listThreads);
         if (candidates.length === 0) return;
         const workspace = yield* store.getWorkspace(thread.workspaceId!);
         const orchestrator = workspace.workspace.orchestratorThreadId;
         if (!mergesWhenReadyByDefault(workspace.charter) || orchestrator === undefined) return;
         const tool = registry
-          .unasked(orchestrator, "orchestrator")
+          .unasked(orchestrator, "orchestrator", "mergeDefault")
           .find((each) => each.descriptor.name === "merge_when_ready");
         if (tool === undefined) return;
         const now = yield* Clock.currentTimeMillis;
@@ -106,7 +71,6 @@ export const MergeDefaultLive = Layer.effectDiscard(
             continue;
           }
           tried.delete(key);
-          yield* runtimes.updateThread(thread.id, (current) => withArmedByDefault(current, pr));
         }
       });
 

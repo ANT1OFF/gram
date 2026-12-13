@@ -18,6 +18,7 @@ import {
   type PinnedWorkerModel,
   type WorkerModel,
   type Workspace,
+  type MergeDefault,
 } from "@gram/contracts";
 
 import { sameSlot } from "./model-slots";
@@ -304,11 +305,11 @@ export const withWatchDefaultBranch = (
   return on ? { ...rest, watchDefaultBranch: true } : rest;
 };
 
-/** The charter merging workers' pull requests when ready, or leaving it to the orchestrator. */
+/** The charter with `value` deciding when workers' pull requests merge at full autonomy. */
 export const withMergeDefault = (
   charter: OrchestratorCharter,
-  on: boolean,
-): OrchestratorCharter => ({ ...charter, mergeDefault: on ? "whenReady" : "orchestrator" });
+  value: MergeDefault,
+): OrchestratorCharter => ({ ...charter, mergeDefault: value });
 
 /** How a charter's connector set reads in the selector: none, an allowlist, or a denylist. */
 export type ConnectorMode = "all" | "allow" | "deny";

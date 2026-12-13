@@ -5,72 +5,14 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_CHARTER,
   mergesWhenReadyByDefault,
-  type OrchestratorCharter,
   type PrStatus,
   type Thread,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import { ready } from "../app-tools/pr-tools-kit.ts";
-import { AppToolRegistry } from "../app-tools/registry.ts";
-import { ThreadStore } from "../persistence/thread-store.ts";
-import {
-  atAutonomy,
-  completeTurn,
-  makeWorld,
-  openOrchestrator,
-  publishGit,
-  spawn,
-  waitReal,
-  withServer,
-  type World,
-} from "../orchestration/test-harness.ts";
+import { makeWorld, withServer } from "../orchestration/test-harness.ts";
 import { hasGit } from "./test-repo.ts";
-import { defaultArmCandidates, MergeDefaultLive } from "./merge-default.ts";
-
-const intentOn = (of: Thread, number: number) =>
-  [of.boundPr, ...(of.extraPrs ?? [])].find((pr) => pr?.number === number)?.mergeWhenReady;
-
-const prOf = (number: number, overrides: Partial<PrStatus> = {}) =>
-  ready({ number, url: `https://github.com/acme/app/pull/${number}`, ...overrides });
-
-/**
- * A worker at full autonomy in a workspace whose charter has `charter` on top, following acme/app#12
- * as its main PR and #13 beside it, with the merge default running.
- */
-const workerWithTwoPrs = (
-  world: World,
-  charter: Partial<OrchestratorCharter>,
-  spawnWith: Record<string, unknown> = {},
-) =>
-  Effect.gen(function* () {
-    const store = yield* ThreadStore;
-    const registry = yield* AppToolRegistry;
-    const { session, thread } = yield* openOrchestrator(world);
-    const worker = yield* spawn(session, { feature: "merge-default", ...spawnWith });
-    yield* completeTurn(worker.session);
-    yield* atAutonomy(thread, "full", charter);
-    const branch = worker.thread.checkout.branch!;
-    for (const number of [12, 13, 14]) world.prHeads.set(number, { headRefName: branch });
-    const tool = (name: string) =>
-      registry.forTransport(worker.thread.id, "worker").find((t) => t.descriptor.name === name)!;
-    yield* tool("pr_bind").run({ repo: "acme/app", number: 12 });
-    yield* tool("pr_bind").run({ repo: "acme/app", number: 13, add: true });
-    yield* Layer.build(MergeDefaultLive);
-    const current = () => store.getThread(worker.thread.id);
-    const publish = (main: PrStatus, extras: ReadonlyArray<PrStatus>) =>
-      Effect.gen(function* () {
-        yield* publishGit(world, yield* current(), { pr: main, extraPrs: [...extras] });
-      });
-    const armed = (number: number) =>
-      waitReal(
-        `acme/app#${number} armed by the merge default`,
-        current().pipe(Effect.map((now) => intentOn(now, number))),
-      );
-    return { thread, worker, tool, current, intentOn, publish, armed, store };
-  });
-
-const merges = (world: World) => world.ghCalls.filter((call) => call[2] === "merge");
+import { defaultArmCandidates } from "./merge-default-rules.ts";
+import { merges, prOf, workerWithTwoPrs } from "./merge-default-kit.ts";
 
 describe("the merge default", () => {
   it.effect.skipIf(!hasGit)(
@@ -221,19 +163,27 @@ describe("whether a workspace merges when ready", () => {
   });
 });
 
+const mine = (number: number, overrides: Partial<PrStatus> = {}) =>
+  prOf(number, { headRef: "feat/f", ...overrides });
+
 describe("the PRs the merge default would arm", () => {
   const worker = {
     id: "w",
     parked: false,
     workspaceId: "ws",
     spawnedBy: { threadId: "o", feature: "f" },
+    checkout: { path: "/w", branch: "feat/f" },
     boundPr: { repo: "acme/app", number: 12, monitor: false },
+    extraPrs: [
+      { repo: "acme/app", number: 13, monitor: false },
+      { repo: "acme/app", number: 14, monitor: false },
+    ],
   } as unknown as Thread;
 
   it("are a worker's open, non-draft PRs with no intent it wasn't armed on before", () => {
     const state = {
-      pr: prOf(12),
-      extraPrs: [prOf(13, { isDraft: true }), prOf(14, { state: "MERGED" })],
+      pr: mine(12),
+      extraPrs: [mine(13, { isDraft: true }), mine(14, { state: "MERGED" })],
     };
     expect(defaultArmCandidates(worker, state).map(({ pr }) => pr.number)).toEqual([12]);
     const armedBefore = { ...worker, armedByDefault: [{ repo: "ACME/app", number: 12 }] };
@@ -241,7 +191,7 @@ describe("the PRs the merge default would arm", () => {
   });
 
   it("are none for a thread that isn't a live worker", () => {
-    const state = { pr: prOf(12) };
+    const state = { pr: mine(12) };
     expect(defaultArmCandidates({ ...worker, parked: true }, state)).toEqual([]);
     const { spawnedBy: _, ...plain } = worker;
     expect(defaultArmCandidates(plain as Thread, state)).toEqual([]);

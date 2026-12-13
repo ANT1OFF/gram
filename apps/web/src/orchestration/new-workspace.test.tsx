@@ -42,6 +42,7 @@ const mount = async (settings: Settings) => {
 };
 
 const form = () => screen.getByRole("form", { name: "New workspace" });
+const autonomyCard = () => screen.getByTestId("autonomy");
 const chips = () => screen.queryAllByTestId("new-workspace-repo").map((chip) => chip.textContent);
 
 const chord = (event: KeyboardEvent) => {
@@ -239,6 +240,30 @@ describe("NewWorkspaceSheet", { timeout: 20_000 }, () => {
     expect(within(autonomy).getByRole("radio", { name: /Full/ }).textContent).toContain(
       "You merge.",
     );
+    fireEvent.click(within(autonomy).getByRole("radio", { name: /Full/ }));
+    await waitFor(() => expect(screen.getByTestId("autonomy").dataset["value"]).toBe("full"));
+    expect(screen.queryByTestId("merge-default")).toBeNull();
+  });
+
+  it("says at Full that green pull requests merge by themselves, and saves another pick", async () => {
+    const { api, render } = await mount(settingsWith({ welcomeSeen: true }));
+    const save = vi.spyOn(api, "saveWorkspace");
+    await render({ repo: API });
+    await screen.findByRole("form", { name: "New workspace" });
+    fireEvent.click(within(autonomyCard()).getByRole("radio", { name: "Publish" }));
+    await waitFor(() => expect(autonomyCard().dataset["value"]).toBe("publish"));
+    expect(screen.queryByTestId("merge-default")).toBeNull();
+
+    fireEvent.click(within(autonomyCard()).getByRole("radio", { name: "Full" }));
+    const merges = await screen.findByTestId("merge-default");
+    expect(merges.dataset["value"]).toBe("whenReady");
+    expect(merges.textContent).toContain("By themselves once green, unless held.");
+    fireEvent.click(within(merges).getByRole("radio", { name: "When you say" }));
+    await waitFor(() => expect(screen.getByTestId("merge-default").dataset["value"]).toBe("ask"));
+
+    fireEvent.click(screen.getByTestId("new-workspace-start"));
+    await waitFor(() => expect(save).toHaveBeenCalledOnce());
+    expect(save.mock.calls[0]![0].charter).toMatchObject({ autonomy: "full", mergeDefault: "ask" });
   });
 
   it("keeps the environment picked from the embedding app's on the workspace, and none by default", async () => {

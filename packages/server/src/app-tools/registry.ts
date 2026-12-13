@@ -176,6 +176,7 @@ export const bindAppTools = (
   guard?: ActionGuard,
   lineage?: (threadId: ThreadId) => Effect.Effect<string | undefined>,
   foldersOf?: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<string>>,
+  onBehalfOf?: AppToolCall["onBehalfOf"],
 ): ReadonlyArray<AppTool> =>
   definitions.toSorted(byToolName).map((definition) => {
     const { descriptor } = definition;
@@ -471,7 +472,14 @@ export const bindAppTools = (
             const approved = yield* approve(
               decoded,
               target,
-              (call) => definition.handle(threadId, target, call).pipe(forThread(threadId)),
+              (call) =>
+                definition
+                  .handle(
+                    threadId,
+                    target,
+                    onBehalfOf === undefined ? call : { ...call, onBehalfOf },
+                  )
+                  .pipe(forThread(threadId)),
               decidedByHost,
             );
             if (approved.kind === "joined")
@@ -514,7 +522,11 @@ export interface AppToolRegistryShape extends AppToolRegistryPort {
    * The tools as `forTransport` gates them, except that a call which would ask the user refuses
    * instead: for what Gram does on a thread's behalf with nobody there to ask (the merge default).
    */
-  unasked(threadId: ThreadId, audience?: ToolAudience): ReadonlyArray<AppTool>;
+  unasked(
+    threadId: ThreadId,
+    audience: ToolAudience,
+    onBehalfOf: NonNullable<AppToolCall["onBehalfOf"]>,
+  ): ReadonlyArray<AppTool>;
   /** Who `threadId` is to the tools, for a transport that has only the thread id to go on. */
   audienceOf(threadId: ThreadId): Effect.Effect<ToolAudience>;
 }
@@ -812,7 +824,7 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
             lineage,
             foldersOf,
           ),
-        unasked: (threadId, audience = "plain") =>
+        unasked: (threadId, audience, onBehalfOf) =>
           bindAppTools(
             definitions.filter((d) => boundFor(d, audience)),
             threadId,
@@ -820,6 +832,7 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
             guard,
             lineage,
             foldersOf,
+            onBehalfOf,
           ),
         forSession: (threadId, audience = "plain") =>
           bindAppTools(

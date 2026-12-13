@@ -91,6 +91,25 @@ describe("a workspace's settings page", () => {
     expect((await stored()).charter.autonomy).toBe("full");
   });
 
+  it("saves when workers' pull requests merge, a choice shown only at Full", async () => {
+    const { api, state, stored } = await mount();
+    await renderInRouter(<WorkspaceSettingsPage workspaceId={state.workspace.id} />, { api });
+    const merges = await screen.findByTestId("merge-default");
+    expect(
+      within(merges)
+        .getAllByRole("radio")
+        .map((radio) => radio.getAttribute("aria-label")),
+    ).toEqual(["When ready", "When set to", "When you say"]);
+    fireEvent.click(within(merges).getByRole("radio", { name: "When you say" }));
+    await waitFor(async () => expect((await stored()).charter.mergeDefault).toBe("ask"));
+
+    fireEvent.click(
+      within(screen.getByTestId("autonomy")).getByRole("radio", { name: "Supervised" }),
+    );
+    await waitFor(async () => expect((await stored()).charter.autonomy).toBe("supervised"));
+    await waitFor(() => expect(screen.queryByTestId("merge-default")).toBeNull());
+  });
+
   it("keeps current identity separate from optimistic model preference, refused save and Undo", async () => {
     const { api, state, stored } = await mount();
     const thread = await api.openOrchestrator({ workspaceId: state.workspace.id });

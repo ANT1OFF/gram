@@ -19,7 +19,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { lazy, Suspense, useId, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { useApi } from "@/api/context";
@@ -31,7 +31,7 @@ import { AutonomyChip } from "@/orchestration/autonomy-chip";
 import { EnvironmentField } from "@/orchestration/environment-field";
 import { ModelsAllowedBy } from "@/composer/models";
 import { SwitchOrchestratorAction } from "@/orchestration/switch-orchestrator";
-import { ProjectScriptsEditor, ScriptsFileNote } from "@/scripts/project-scripts-editor";
+import { ScriptsFileNote } from "@/scripts/scripts-file-note";
 import { useThreadsStore } from "@/stores/threads";
 import { pauseText } from "@/thread/orchestration-model";
 import { useThreadDialogs } from "@/thread/thread-dialogs-store";
@@ -75,6 +75,10 @@ import {
 } from "./workspace-settings-model";
 
 type Changes = ReturnType<typeof useWorkspaceChanges>;
+
+const ProjectScriptsEditor = lazy(async () => ({
+  default: (await import("@/scripts/project-scripts-editor")).ProjectScriptsEditor,
+}));
 
 const ownModel = (model: OrchestratorCharter["orchestratorModel"]) =>
   model === undefined || "tier" in model ? undefined : model;
@@ -144,16 +148,20 @@ export function WorkspaceSettingsPage({
         ]}
         testId="workspace-scripts"
       >
-        {state.workspace.projectIds.map((projectId) => (
-          <ProjectScriptsEditor
-            key={projectId}
-            projectId={projectId}
-            label={
-              state.workspace.projectIds.length > 1 ? projectNameOf(projects, projectId) : undefined
-            }
-            note={false}
-          />
-        ))}
+        <Suspense fallback={null}>
+          {state.workspace.projectIds.map((projectId) => (
+            <ProjectScriptsEditor
+              key={projectId}
+              projectId={projectId}
+              label={
+                state.workspace.projectIds.length > 1
+                  ? projectNameOf(projects, projectId)
+                  : undefined
+              }
+              note={false}
+            />
+          ))}
+        </Suspense>
         <ScriptsFileNote projects={state.workspace.projectIds.length} />
       </SettingsGroup>
       <AutonomySection state={state} changes={changes} />

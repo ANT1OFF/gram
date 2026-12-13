@@ -20,6 +20,11 @@ export interface AppToolCall {
    * (`false`); absent when the binding has no gate, as a scripted test call has none.
    */
   readonly carded?: boolean | undefined;
+  /**
+   * Gram made the call itself for this feature, not an agent (`AppToolRegistry.unasked`): set only by
+   * the server, never from a tool's input.
+   */
+  readonly onBehalfOf?: "mergeDefault" | undefined;
 }
 
 /**

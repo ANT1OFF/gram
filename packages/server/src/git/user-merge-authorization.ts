@@ -1,4 +1,4 @@
-import { samePr, type Thread, type ThreadId } from "@gram/contracts";
+import { mergesWithoutAsking, samePr, type Thread, type ThreadId } from "@gram/contracts";
 import type { ThreadUpdateContext } from "../persistence/thread-store.ts";
 import { fullAutonomyAllows, isDelegated } from "../orchestration/rules.ts";
 import { bindingOf } from "./extra-prs.ts";
@@ -62,6 +62,8 @@ export const userMergeDelegationIsLive = (
   !context.caller.parked &&
   context.caller.babysit === undefined &&
   thread.workspaceId === context.caller.workspaceId &&
+  context.workspace !== undefined &&
+  mergesWithoutAsking(context.workspace.charter) &&
   fullAutonomyAllows({
     caller: context.caller,
     target: thread,

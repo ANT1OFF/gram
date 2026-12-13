@@ -6,6 +6,7 @@ import {
   MERGE_AFTER_MAX,
   mergeAfterDependencies,
   mergeFreezeText,
+  mergesWithoutAsking,
   type MergeIntent,
   mergeReviewPolicyOf,
   reviewBotsOf,
@@ -19,7 +20,6 @@ import {
   gitFailMsg,
   invalidatePrBadges,
   originOwnerRepo,
-  prHead,
   Proc,
   repoFromPrUrl,
   type ProcOutput,
@@ -66,6 +66,7 @@ import { mergeBlocker, MergeWhenReady, parsePrRef, prName } from "../git/merge-w
 import { soloGateCantPass } from "../git/solo-gate.ts";
 import { GitStatePublisher } from "../git/publisher.ts";
 import { makeMergeFreezeTool } from "./merge-freeze-tool.ts";
+import { approvalScope, endedFromBadges, endedState } from "./merge-pr-facts.ts";
 import { makeRunMonitorTool } from "./run-monitor-tool.ts";
 import { makeCiRerunTool } from "./ci-rerun-tool.ts";
 import { makeLocalCheckTool } from "./local-check-tool.ts";
@@ -74,12 +75,12 @@ import {
   heldMessage,
   refuseInBabysit,
   refuseOverHold,
+  refuseOverSpawnHold,
   reservedRefusal,
   watchingMergeRefusal,
 } from "./pr-tool-texts.ts";
 import { refuseOutOfReach, repoOfIdentity, repoOutOfReach } from "../git/repo-reach.ts";
 import {
-  endedPrText,
   ownershipRefusal,
   workerOwnsPr as ownsPr,
   workerPrOwnership,
@@ -88,6 +89,13 @@ import {
 import { MachineBranchPr } from "../git/machine-branch-pr.ts";
 import { ThreadPrLookup } from "../git/thread-pr.ts";
 import { mergeDelegationStands } from "../orchestration/rules.ts";
+import {
+  defaultArmBadgeRefusal,
+  defaultArmRefusal,
+  withArmedByDefault,
+  withMergeDeclined,
+  withoutMergeDeclined,
+} from "../git/merge-default-rules.ts";
 import { Orchestration } from "../orchestration/service.ts";
 import { armedByOtherRefusal } from "../persistence/pr-claims.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -535,6 +543,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
           yield* refuseOrchestratorPr(tool, thread);
           yield* refuseInBabysit(thread);
           yield* refuseOverHold(tool, caller, thread);
+          if (enabled) yield* refuseOverSpawnHold(tool, thread);
           const bound = thread.boundPr;
           const branch =
             number === undefined && bound === undefined ? yield* currentPr(thread) : undefined;
@@ -598,7 +607,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
         }),
       refuseInsteadOfAsking: (caller, { thread, number, repo }) =>
         Effect.gen(function* () {
-          const ended = yield* endedFromBadges(thread, { repo, number });
+          const ended = yield* endedFromBadges(publisher, thread, { repo, number });
           if (ended !== undefined) return ended;
           return yield* refusalForAgent(caller, thread, { repo, number }, "set_auto_merge", false);
         }),
@@ -624,6 +633,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
             yield* refuseInBabysit(latest);
             if (enabled) {
               yield* refuseOverHold(tool, caller, latest);
+              yield* refuseOverSpawnHold(tool, latest);
               yield* requireGitHubAutoPolicy(latest, repo);
               yield* refusePastMergeGates(tool, latest, { repo, number });
               if ((yield* freezes.active(repo, undefined)) !== undefined) {
@@ -725,7 +735,12 @@ export const PrAppToolsLive = Layer.effectDiscard(
     const mergeDelegated = (caller: ThreadId, thread: Thread) =>
       Effect.gen(function* () {
         if (orchestration === undefined) return false;
-        if (thread.id !== caller) return yield* orchestration.fullAutonomyAllows(caller, thread.id);
+        if (thread.id !== caller)
+          return (
+            (yield* orchestration.fullAutonomyAllows(caller, thread.id)) &&
+            thread.workspaceId !== undefined &&
+            mergesWithoutAsking((yield* store.getWorkspace(thread.workspaceId)).charter)
+          );
         return yield* orchestration.workerMergesOwn(caller);
       }).pipe(Effect.catchCause(() => Effect.succeed(false)));
 
@@ -776,30 +791,6 @@ export const PrAppToolsLive = Layer.effectDiscard(
           });
       });
 
-    const endedState = (thread: Thread, pr: { readonly repo: string; readonly number: number }) =>
-      Effect.gen(function* () {
-        const badges = [
-          yield* publisher.badgeFor(thread),
-          ...(yield* publisher.extraBadgesFor(thread)),
-        ];
-        const badge = badges.find((each) => each !== undefined && isBadgeOf(each, pr));
-        return badge?.state === "MERGED"
-          ? ("merged" as const)
-          : badge?.state === "CLOSED"
-            ? ("closed" as const)
-            : undefined;
-      }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
-
-    const endedFromBadges = (
-      thread: Thread,
-      pr: { readonly repo: string; readonly number: number },
-    ) =>
-      endedState(thread, pr).pipe(
-        Effect.map((state) =>
-          state === undefined ? undefined : endedPrText(pr.repo, pr.number, state),
-        ),
-      );
-
     const mergeCardEnded = (
       threadId: ThreadId,
       pr: { readonly repo: string; readonly number: number },
@@ -810,7 +801,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
           const latest = yield* store
             .getThread(threadId)
             .pipe(Effect.orElseSucceed(() => undefined));
-          const state = latest === undefined ? undefined : yield* endedState(latest, pr);
+          const state = latest === undefined ? undefined : yield* endedState(publisher, latest, pr);
           if (state !== undefined)
             return `${prName(pr)} ${state} while the user was being asked, so there is nothing to merge: the card was withdrawn. Check it with pr_status.`;
         }
@@ -826,7 +817,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
     ) =>
       Effect.gen(function* () {
         if (merge) {
-          const ended = yield* endedFromBadges(thread, pr);
+          const ended = yield* endedFromBadges(publisher, thread, pr);
           if (ended !== undefined) return ended;
         }
         if (!(yield* mergeDelegated(caller, thread))) return undefined;
@@ -838,31 +829,6 @@ export const PrAppToolsLive = Layer.effectDiscard(
       }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
 
     const MERGE = "merge_when_ready";
-    const approvalScope = (
-      thread: Thread,
-      pr: { readonly repo: string; readonly number: number },
-    ) =>
-      Effect.gen(function* () {
-        const cwd = yield* ghFolderOf(thread.checkout);
-        const head = yield* prHead(cwd, pr.number, pr.repo).pipe(
-          Effect.provideService(Proc, proc),
-          Effect.catchCause(() => Effect.succeed(undefined)),
-        );
-        if (
-          head === undefined ||
-          head.headRefOid === undefined ||
-          head.baseRef === undefined ||
-          head.repo.toLowerCase() !== pr.repo.toLowerCase()
-        )
-          return undefined;
-        return {
-          head: head.headRefOid,
-          baseRef: head.baseRef,
-          fork: head.fork,
-          ...(head.headRepo === undefined ? {} : { headRepo: head.headRepo }),
-        } satisfies NonNullable<MergeIntent["approved"]>;
-      }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
-
     const mergeWhenReadyTool = defineAppTool({
       descriptor: {
         name: MERGE,
@@ -955,7 +921,9 @@ export const PrAppToolsLive = Layer.effectDiscard(
             pr: { repo, number },
             afterRefs: after.flatMap((entry) => (entry.ref === undefined ? [] : [entry.ref])),
             scope:
-              input.enabled === false ? undefined : yield* approvalScope(thread, { repo, number }),
+              input.enabled === false
+                ? undefined
+                : yield* approvalScope(proc, thread, { repo, number }),
             reuseApproval:
               input.enabled !== false &&
               input.after === undefined &&
@@ -1115,7 +1083,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
             allowedBy !== "user" || !enabled
               ? undefined
               : call.carded === true
-                ? yield* approvalScope(latest, pr)
+                ? yield* approvalScope(proc, latest, pr)
                 : scope;
           if (allowedBy === "user" && enabled) {
             if (approved === undefined || scope === undefined)
@@ -1164,7 +1132,18 @@ export const PrAppToolsLive = Layer.effectDiscard(
             });
           }
           const now = yield* Clock.currentTimeMillis;
-          let refused: string | undefined;
+          const byDefault = call.onBehalfOf === "mergeDefault";
+          let refused = byDefault
+            ? defaultArmBadgeRefusal(
+                latest,
+                yield* store.listThreads,
+                [yield* publisher.badgeFor(latest), ...(yield* publisher.extraBadgesFor(latest))],
+                pr,
+                (yield* publisher.stateForThread(latest))?.branch,
+              )
+            : undefined;
+          if (refused !== undefined)
+            return yield* new AppToolError({ tool: MERGE, message: refused });
           const write = runtimes.updateThread(
             thread.id,
             (t, context) => {
@@ -1185,6 +1164,10 @@ export const PrAppToolsLive = Layer.effectDiscard(
                   "The approved intent or the workspace's delegation changed during the call; call it again.";
                 return t;
               }
+              refused = byDefault
+                ? defaultArmRefusal(t, pr, context?.workspace?.charter)
+                : undefined;
+              if (refused !== undefined) return t;
               if (t.parked || t.babysit?.phase === "watching") {
                 refused =
                   "This thread is parked or watching its PR; call it again after that changes.";
@@ -1233,7 +1216,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
                 refused = heldMessage(current);
                 return t;
               }
-              if (!enabled) return current === undefined ? t : bindAs(rest);
+              if (!enabled) return withMergeDeclined(current === undefined ? t : bindAs(rest), pr);
               const prior = current ?? heldAtSpawn(t, now);
               const locked = !byOrchestrator && prior?.heldBy === "orchestrator";
               if (locked && (release === true || clearHold)) {
@@ -1304,7 +1287,8 @@ export const PrAppToolsLive = Layer.effectDiscard(
                     : {}),
                 setAt: now,
               };
-              return bindAs({ ...rest, mergeWhenReady: intent });
+              const armed = bindAs({ ...rest, mergeWhenReady: intent });
+              return byDefault ? withArmedByDefault(armed, pr) : withoutMergeDeclined(armed, pr);
             },
             reusing || (call.carded === true && byOrchestrator) || allowedBy === "autonomy"
               ? caller

@@ -238,6 +238,39 @@ describe("workspace_create", () => {
     ),
   );
 
+  it.effect("tells the user on the card whether workers' pull requests merge by themselves", () =>
+    inWorkspaces((world) =>
+      Effect.gen(function* () {
+        const plain = yield* plainThread(world);
+        const propose = (settings: ReadonlyArray<unknown>) =>
+          Effect.gen(function* () {
+            const asked = yield* call(plain.id, "plain", "workspace_create", {
+              name: `Full ${settings.length}`,
+              projects: [world.repo],
+              autonomy: "full",
+              settings,
+            }).pipe(Effect.forkScoped);
+            const card = yield* cardIn(plain.id);
+            const row = (card.input as unknown as WorkspaceProposalCard).rows.find(
+              (each) => each.key === "workspace.mergeDefault",
+            );
+            yield* answer(plain.id, card, "allow");
+            yield* Fiber.join(asked);
+            return row;
+          });
+        expect(yield* propose([])).toMatchObject({
+          label: "Workers' pull requests merge",
+          after: expect.stringContaining("by themselves once green"),
+        });
+        // Choosing otherwise on the proposal shows on the card, and is what gets made.
+        expect(
+          yield* propose([{ op: "set", key: "workspace.mergeDefault", value: "ask" }]),
+        ).toMatchObject({ after: "only once you approve each one" });
+        expect((yield* workspaceNamed("Full 1"))?.charter.mergeDefault).toBe("ask");
+      }),
+    ),
+  );
+
   it.effect("changes nothing when the user declines", () =>
     inWorkspaces((world) =>
       Effect.gen(function* () {

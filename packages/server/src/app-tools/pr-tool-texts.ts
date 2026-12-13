@@ -40,6 +40,22 @@ export const refuseOverHold = (
     : Effect.void;
 };
 
+/**
+ * Refuses GitHub's auto-merge on a worker its orchestrator held at spawn (`holdMerge`): that hold
+ * covers every merge of its pull requests, and only `merge_when_ready` carries it.
+ */
+export const refuseOverSpawnHold = (tool: string, thread: Thread) => {
+  const held = thread.spawnedBy?.mergeHold;
+  return held === undefined
+    ? Effect.void
+    : Effect.fail(
+        new AppToolError({
+          tool,
+          message: `This worker's orchestrator held its merges from the start ("${held.reason}"), and ${tool} would merge past that hold. Let merge_when_ready merge it once the orchestrator releases the hold.`,
+        }),
+      );
+};
+
 /** Why Gram doesn't merge while Watch PR is on: the user merges then. */
 export const watchingMergeRefusal = (thread: Thread): string => {
   const pr = thread.boundPr === undefined ? "this pull request" : prName(thread.boundPr);
