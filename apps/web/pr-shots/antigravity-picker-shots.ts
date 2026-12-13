@@ -104,7 +104,7 @@ export const ANTIGRAVITY_PICKER_SHOTS: readonly Shot[] = [
   {
     name: "claude-worker-picker-moves",
     title:
-      "A worker on Claude Code scrolled to the end: Continue in Codex, then Start fresh in Antigravity with its models in the same order and words",
+      "A worker on Claude Code scrolled to its last group: Start fresh in Antigravity, its models in the same order and words",
     open: (page) => openWorkerPicker(page, "claude", true),
     element: popup,
   },
