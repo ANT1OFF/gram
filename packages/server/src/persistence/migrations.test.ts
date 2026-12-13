@@ -88,6 +88,7 @@ describe("migration ordering gate", () => {
         [23, "shared_log_cause"],
         [24, "usage_every_agent"],
         [25, "pr_merge_decisions"],
+        [26, "pr_merge_requests"],
       ]);
     }).pipe(
       Effect.provide(SqliteMigrator.layer(migratorOptions({})).pipe(Layer.provideMerge(memory))),
@@ -178,6 +179,7 @@ describe("the baseline", () => {
         "index messages_thread_user",
         "index messages_turn",
         "index orchestration_events_workspace",
+        "index pr_merge_requests_pr",
         "index session_leases_host",
         "index shared_log_body",
         "index shared_log_path",
@@ -223,6 +225,7 @@ describe("the baseline", () => {
         "table person_settings",
         "table pr_merge_decision_marks",
         "table pr_merge_decisions",
+        "table pr_merge_requests",
         "table private_readers",
         "table profiles",
         "table projects",
@@ -261,6 +264,7 @@ describe("the baseline", () => {
         "trigger messages_search_update",
         "trigger messages_usage_insert",
         "trigger messages_usage_update",
+        "trigger pr_merge_requests_end",
         "trigger threads_search_delete",
         "trigger threads_search_insert",
         "trigger threads_search_update",

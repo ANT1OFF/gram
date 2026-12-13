@@ -24,6 +24,7 @@ import { type Runtime, locked, type GetRuntime } from "./runtime-state.ts";
 import type { ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
 import { randomUUID } from "node:crypto";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
+import { type MergeAtStake, MergeDecisionAtStake } from "../persistence/pr-merge-decisions.ts";
 import type { EventHubShape } from "../events/event-hub.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import type { MessageQueue } from "./message-queue.ts";
@@ -77,6 +78,8 @@ export interface ServerApprovalRequest {
   readonly reach: ApprovalReach;
   readonly shown?: string;
   readonly answer: Deferred.Deferred<ServerApprovalAnswer>;
+  /** The merge it decides, reserved before it was shown (`MergeDecisionAtStake`). */
+  readonly merge?: MergeAtStake;
 }
 
 export const approvalResolution = (
@@ -237,6 +240,28 @@ export const makeServerApprovals = ({
         ...fields,
       };
       const answer = yield* Deferred.make<ServerApprovalAnswer>();
+      const merge = yield* MergeDecisionAtStake;
+      const unreserved =
+        merge === undefined
+          ? undefined
+          : yield* store
+              .reserveMergeRequest(request.id, threadId, merge)
+              .pipe(Effect.match({ onSuccess: () => undefined, onFailure: (failed) => failed }));
+      if (unreserved !== undefined)
+        return {
+          kind: "approval" as const,
+          decision: "deny" as const,
+          scope: "once" as const,
+          message: `Gram didn't ask: ${unreserved.message}`,
+          resolution: yield* approvalResolution(
+            threadId,
+            request.id,
+            fields.toolName,
+            "runtime",
+            "merge-reservation-failed",
+            undefined,
+          ),
+        };
       return yield* locked(
         rt,
         Effect.gen(function* () {
@@ -250,6 +275,7 @@ export const makeServerApprovals = ({
             reach,
             ...(request.shown === undefined ? {} : { shown: request.shown }),
             ...(thread === undefined ? {} : { permissionMode: thread.mode }),
+            ...(merge === undefined ? {} : { merge }),
           });
           serverApprovalOrigins.set(request.id, threadId);
           yield* store.putRequest(threadId, request, yield* Clock.currentTimeMillis);
@@ -360,11 +386,31 @@ export const makeServerApprovals = ({
             if (refused !== undefined) {
               return yield* new InvalidState({ message: refused, threadId, status: rt.status });
             }
+            const declines = answer.decision === "allow" ? undefined : pending.merge;
+            const declined =
+              declines === undefined
+                ? undefined
+                : yield* store
+                    .resolveMergeRequest(threadId, requestId, {
+                      ...declines.pr,
+                      kind: "declined",
+                      actor: declines.decliner,
+                    })
+                    .pipe(
+                      Effect.mapError(
+                        (unrecorded) =>
+                          new InvalidState({
+                            message: `Gram couldn't record this rejection on the pull request's merge record, so the card is still open: ${unrecorded.message} Answer it again.`,
+                            threadId,
+                            status: rt.status,
+                          }),
+                      ),
+                    );
             serverRequests.delete(requestId);
             const answeredBy = yield* ActingPerson;
             yield* noteAnswer(threadId, requestId, answer);
             yield* Effect.gen(function* () {
-              if (!(yield* store.removeRequest(threadId, requestId))) {
+              if (!(declined ?? (yield* store.removeRequest(threadId, requestId)))) {
                 yield* unnoteAnswer(threadId, requestId);
                 return yield* new RequestNotFound({ threadId, requestId });
               }

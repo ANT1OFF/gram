@@ -155,8 +155,17 @@ changes into events that wake the thread that cares:
   that leaves the merge held, still takes effect (on GitHub too) and the call says what wasn't
   recorded or saved. The record is never trimmed or deleted. Pull requests threads already held
   when it was made are recorded as found then, and a record it couldn't read in Gram's own shape
-  leaves a store-wide mark. Only Gram's own tools, cards and app actions are recorded: a merge,
-  stop or approval made with `gh` in a shell or in another GitHub client is not.
+  leaves a store-wide mark. A merge card is reserved on its pull request before it is shown (and
+  not shown when that can't be written). A person's rejection on it is recorded once, together with
+  the card's ending, before anyone hears of it; when that can't be written the card stays open to
+  be answered again. A merge freeze records each auto-merge it takes. One it can't record it still
+  turns off, says so, and never turns back on. As the freeze ends it reads GitHub's head, then
+  records arming again (`armed` by `freeze`) only while its record stands with no stop, decline or
+  hold and no merge card open, and only then arms it. That record is the last point a stop or
+  decline holds it back: one recorded after it leaves GitHub's auto-merge armed until someone turns
+  it off (`set_auto_merge`) or holds the merge. Only Gram's own
+  tools, cards and app actions are recorded: a merge, stop or approval made with `gh` in a shell or
+  in another GitHub client is not.
 - **CI reruns.** A worker whose machine may not rerun CI asks its orchestrator, which calls
   `rerun_failed_jobs` with the worker's `threadId` (and `repo` when it has several pull requests).
   Gram finds the pull request from the worker's own bindings, checks it is the workspace's own as

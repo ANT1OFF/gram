@@ -1,3 +1,4 @@
+import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -7,8 +8,9 @@ import { SqlClient, type SqlError } from "../platform/unstable.ts";
  * What someone decided about a pull request's merge, as `pr_merge_decisions` keeps it: `armed`,
  * `held` or `stopped` through `merge_when_ready` or `set_auto_merge`, `declined` on a card or by
  * the embedding app's policy, `dispatched` for a merge the app sent to GitHub, `uncertain` for an
- * approval that ended without anyone's answer, and `preexisting` for a pull request a thread held
- * when the table was made. The last two are weak: they never replace another kind.
+ * approval that ended without anyone's answer or is still waiting on one, and `preexisting` for a
+ * pull request a thread held when the table was made. The last two are weak: they never replace
+ * another kind.
  */
 export const PrMergeDecisionKind = Schema.Literals([
   "armed",
@@ -29,6 +31,27 @@ export interface PrMergeDecision {
   readonly actor: string;
   readonly owner?: string | undefined;
 }
+
+/**
+ * The merge a card being raised decides, and who declines it: `user` on Gram's own card, `host`
+ * on the embedding app's. Set around a gated call (`AppToolRegistry`, the app's `pr.merge`), so a
+ * card it raises reserves its pull request before it is shown and keeps a rejection before the
+ * answer is acknowledged.
+ */
+export interface MergeAtStake {
+  readonly pr: {
+    readonly repo: string;
+    readonly number: number;
+    readonly owner?: string | undefined;
+  };
+  readonly decliner: "user" | "host";
+}
+
+/** The merge decision a card raised now decides (`MergeAtStake`); none outside a gated call. */
+export const MergeDecisionAtStake = Context.Reference<MergeAtStake | undefined>(
+  "@gram/server/MergeDecisionAtStake",
+  { defaultValue: () => undefined },
+);
 
 /**
  * A merge decision that didn't commit: the store couldn't write it (busy past its timeout, a full
@@ -252,8 +275,105 @@ export const prMergeDecisions = Effect.gen(function* () {
 });
 
 /**
+ * Migration 0026: the merge cards still waiting on an answer, by pull request (`MergeAtStake`),
+ * keyed as `requests` is. A card's row goes with its request, whichever way it ends.
+ */
+export const prMergeRequests = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE TABLE pr_merge_requests (
+    thread_id TEXT NOT NULL,
+    request_id TEXT NOT NULL,
+    repo TEXT NOT NULL COLLATE NOCASE,
+    number INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (thread_id, request_id)
+  )`;
+  yield* sql`CREATE INDEX pr_merge_requests_pr ON pr_merge_requests (repo, number)`;
+  yield* sql`CREATE TRIGGER pr_merge_requests_end AFTER DELETE ON requests BEGIN
+    DELETE FROM pr_merge_requests WHERE thread_id = old.thread_id AND request_id = old.id;
+  END`;
+});
+
+/**
+ * Reserves `stake`'s pull request for card `requestId` of `threadId` before it is shown: a weak
+ * `uncertain` decision, which stands until a decision replaces it, and the card's row.
+ */
+export const reserveMergeRequest = (
+  sql: SqlClient.SqlClient,
+  requestId: string,
+  threadId: string,
+  stake: MergeAtStake,
+  at: number,
+) =>
+  writePrMergeDecision(sql, { ...stake.pr, kind: "uncertain", actor: "pending" }, at).pipe(
+    Effect.andThen(
+      sql`INSERT INTO pr_merge_requests (thread_id, request_id, repo, number, at)
+        VALUES (${threadId}, ${requestId}, ${stake.pr.repo}, ${stake.pr.number}, ${at})`,
+    ),
+    Effect.asVoid,
+  );
+
+/**
+ * Ends merge card `requestId` of `threadId` with `decision`: removes its request (and with it its
+ * row here) and writes the decision, together, so the decision is recorded once, as the card ends,
+ * and only when the card was still open. `false`, writing nothing, when it wasn't.
+ */
+export const resolveMergeRequest = (
+  sql: SqlClient.SqlClient,
+  threadId: string,
+  requestId: string,
+  decision: PrMergeDecision,
+  at: number,
+) =>
+  Effect.gen(function* () {
+    const open = yield* sql<{ id: string }>`SELECT id FROM requests
+      WHERE thread_id = ${threadId} AND id = ${requestId}`;
+    if (open.length === 0) return false;
+    yield* sql`DELETE FROM requests WHERE thread_id = ${threadId} AND id = ${requestId}`;
+    yield* writePrMergeDecision(sql, decision, at);
+    return true;
+  });
+
+/**
+ * Claims a freeze's restoring of the GitHub auto-merge it took on `pr`, once GitHub's side has
+ * been read: an `armed` decision by `freeze`, written only while the record still holds the
+ * freeze's evidence of taking it (any decision), no stop, decline or hold since, and no merge card
+ * waiting. A decision after the claim commits comes after the restoring, which then goes ahead.
+ * Answers why not, or nothing once claimed.
+ */
+export const claimRestoration = (
+  sql: SqlClient.SqlClient,
+  pr: { readonly repo: string; readonly number: number },
+  at: number,
+) =>
+  Effect.gen(function* () {
+    const row = yield* readPrMergeDecision(sql, pr);
+    if (row === undefined) return "Gram's merge record has nothing of the freeze taking it";
+    if (row.kind === "stopped" || row.kind === "declined" || row.kind === "held")
+      return `its merge is ${row.kind} on Gram's merge record, which a freeze ending doesn't undo`;
+    if (yield* mergeRequestPending(sql, pr)) return "a merge card on it is waiting on an answer";
+    yield* writePrMergeDecision(
+      sql,
+      { ...pr, kind: "armed", actor: "freeze", owner: row.owner },
+      at,
+    );
+    return undefined;
+  });
+
+/** Whether a merge card on `pr` is still waiting on an answer. */
+export const mergeRequestPending = (
+  sql: SqlClient.SqlClient,
+  pr: { readonly repo: string; readonly number: number },
+) =>
+  sql<{ n: number }>`SELECT COUNT(*) AS n FROM pr_merge_requests
+    WHERE repo = ${pr.repo} AND number = ${pr.number}`.pipe(
+    Effect.map(([row]) => Number(row?.n ?? 0) > 0),
+  );
+
+/**
  * Records `decision` on its pull request. A strong kind replaces what was there; `preexisting` and
- * `uncertain` only fill an empty row. The row itself is never removed.
+ * `uncertain` only fill an empty row, except that how a card ended (`uncertain`) replaces the
+ * reservation it made (`uncertain` by `pending`). The row itself is never removed.
  */
 export const writePrMergeDecision = (
   sql: SqlClient.SqlClient,
@@ -265,7 +385,11 @@ export const writePrMergeDecision = (
       ${decision.owner ?? null}, ${at})
     ON CONFLICT (repo, number) DO UPDATE SET kind = excluded.kind, actor = excluded.actor,
       owner = excluded.owner, authorization = NULL, at = excluded.at
-    WHERE excluded.kind NOT IN ('preexisting', 'uncertain')`.pipe(Effect.asVoid);
+    WHERE excluded.kind NOT IN ('preexisting', 'uncertain')
+      OR (excluded.kind = 'uncertain' AND pr_merge_decisions.kind = 'uncertain'
+        AND pr_merge_decisions.actor = 'pending' AND excluded.actor != 'pending')`.pipe(
+    Effect.asVoid,
+  );
 
 /** The decision recorded on `pr`, if any. */
 export const readPrMergeDecision = (

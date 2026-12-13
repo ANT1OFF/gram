@@ -220,6 +220,8 @@ export interface World {
   readonly autoMergeCalls: Array<string>;
   /** Runs before a PR's auto-merge is turned off, for a test to hold the freeze there. */
   autoMergeDisableGate?: ((number: number) => Effect.Effect<void>) | undefined;
+  /** Runs once a PR's head has been read for an auto-merge, for a test to hold the read there. */
+  autoMergeHeadGate?: ((number: number) => Effect.Effect<void>) | undefined;
   /**
    * What npm or GitHub lists of a package's releases, by `npm:name` or `github:owner/repo`: the
    * releases, `null` for no such package; absent, it can't be read. Each read is in `releaseReads`.

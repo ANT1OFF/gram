@@ -5,12 +5,14 @@ import { afterAll, describe, expect, it } from "@effect/vitest";
 import { initialBabysitState } from "@gram/contracts";
 import { Pr, PrActionError } from "@gram/git";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { DecisionHook } from "../embedding/decision-hook.ts";
+import { ActingPerson } from "../embedding/person.ts";
 import { SqlClient } from "../platform/unstable.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { prHandlers } from "../rpc/handlers/pr.ts";
-import { makeRuntimeTestLayer } from "../runtime/test-harness.ts";
+import { makeRuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { gitPlatformTest } from "./platform.ts";
 import { PrActions } from "./pr-actions.ts";
@@ -161,5 +163,50 @@ describe.skipIf(!hasGit)("pr.merge's decisions", () => {
         owner: threadId,
       });
     }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.live("a person's rejection the host asks again after is kept until the merge is sent", () =>
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const runtimes = yield* ThreadRuntimes;
+      let asked = 0;
+      const askingTwice = {
+        enabled: Effect.succeed(true),
+        decide: () =>
+          Effect.sync(() => {
+            asked++;
+            return {
+              id: `d${asked}`,
+              decision: asked <= 2 ? ("ask" as const) : ("allow" as const),
+            };
+          }),
+      };
+      const handlers = yield* prHandlers.pipe(Effect.provideService(DecisionHook, askingTwice));
+      const threadId = yield* bound(18);
+      const call = yield* Effect.forkScoped(
+        Effect.exit(handlers["pr.merge"]({ threadId, strategy: "squash" })),
+      );
+      const answer = (decision: "allow" | "deny") =>
+        waitFor("the host's card", store.listRequests(threadId).pipe(Effect.map(([r]) => r))).pipe(
+          Effect.flatMap((card) =>
+            runtimes.respond(threadId, card.id, { kind: "approval", decision, scope: "once" }),
+          ),
+          Effect.provideService(ActingPerson, "member-2"),
+        );
+      yield* answer("deny");
+      expect(
+        yield* waitFor(
+          "the rejection kept",
+          store.prMergeDecision({ repo: "acme/web", number: 18 }),
+        ),
+      ).toMatchObject({ kind: "declined", actor: "host", owner: threadId });
+      expect(merges).not.toContain("acme/web#18");
+      yield* answer("allow");
+      expect((yield* Fiber.join(call))._tag).toBe("Success");
+      expect(merges).toContain("acme/web#18");
+      expect(yield* store.prMergeDecision({ repo: "acme/web", number: 18 })).toMatchObject({
+        kind: "dispatched",
+      });
+    }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 });

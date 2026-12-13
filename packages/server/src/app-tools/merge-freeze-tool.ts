@@ -59,7 +59,11 @@ export const makeMergeFreezeTool = Effect.gen(function* () {
         if (input.reason === undefined) {
           return yield* new AppToolError({ tool, message: "Say why in `reason`." });
         }
-        const { freeze: frozen, notDisarmed } = yield* freezes.freeze(thread, {
+        const {
+          freeze: frozen,
+          notDisarmed,
+          notRestored,
+        } = yield* freezes.freeze(thread, {
           repo,
           branch: input.branch,
           reason: input.reason,
@@ -77,6 +81,7 @@ export const makeMergeFreezeTool = Effect.gen(function* () {
             ? {}
             : { autoMergeOff: frozen.disarmed.map((pr) => pr.number) }),
           ...(notDisarmed.length === 0 ? {} : { autoMergeStillArmed: notDisarmed }),
+          ...(notRestored.length === 0 ? {} : { autoMergeOffForGood: notRestored }),
         };
       }),
   });

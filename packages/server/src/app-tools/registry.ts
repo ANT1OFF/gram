@@ -66,7 +66,7 @@ import { moveToWorktreeTool } from "./worktree-tools.ts";
 import { forThread } from "../embedding/gh-thread.ts";
 import { type PendingCard, pendingCardsOf } from "./pending-cards.ts";
 import { type ApprovalGate, makeApprovalGate, plainCardText } from "./approval-gate.ts";
-import { cardRefused, hostRefused, rejectionsOf, type RecordDecision } from "./merge-decisions.ts";
+import { atStake, cardRefused, hostRefused, type RecordDecision } from "./merge-decisions.ts";
 
 export { defineAppTool, type AppToolDefinition } from "./definition.ts";
 export {
@@ -476,8 +476,8 @@ export const bindAppTools = (
                     input: decision.detail,
                   })),
                 ),
-                rejectionsOf(recordDecision, decides),
               ).pipe(
+                atStake(decides, "host"),
                 Effect.catch((refused) =>
                   hostRefused(
                     recordDecision,
@@ -497,7 +497,10 @@ export const bindAppTools = (
               target,
               (call) => definition.handle(threadId, target, call).pipe(forThread(threadId)),
               decidedByHost,
-            ).pipe(Effect.catch((error) => cardRefused(recordDecision, error, decides)));
+            ).pipe(
+              atStake(decides, "user"),
+              Effect.catch((error) => cardRefused(recordDecision, error, decides)),
+            );
             if (approved.kind === "joined")
               return askedElsewhere(descriptor.name, approved.askedIn);
             const { result, why } = approved;

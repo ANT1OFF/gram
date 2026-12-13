@@ -2,7 +2,7 @@ import { SqliteMigrator } from "@effect/sql-sqlite-node";
 import * as Effect from "effect/Effect";
 import { SqlClient } from "../platform/unstable.ts";
 import { moveGraduatedSettings } from "./graduated-settings.ts";
-import { prMergeDecisions } from "./pr-merge-decisions.ts";
+import { prMergeDecisions, prMergeRequests } from "./pr-merge-decisions.ts";
 import { searchSchema } from "../search/schema.ts";
 import { usageEveryAgent, usageSchema } from "../usage/schema.ts";
 
@@ -587,6 +587,7 @@ export const migrations = {
   "0023_shared_log_cause": sharedLogCause,
   "0024_usage_every_agent": usageEveryAgent,
   "0025_pr_merge_decisions": prMergeDecisions,
+  "0026_pr_merge_requests": prMergeRequests,
 };
 
 const MOVED: ReadonlyArray<{ readonly from: number; readonly name: string }> = [

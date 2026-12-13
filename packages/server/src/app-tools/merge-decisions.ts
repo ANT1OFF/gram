@@ -9,9 +9,11 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { bindingOf } from "../git/extra-prs.ts";
 import type { MergeWhenReadyShape } from "../git/merge-when-ready.ts";
-import type {
-  MergeDecisionUnrecorded,
-  PrMergeDecision,
+import {
+  type MergeAtStake,
+  MergeDecisionAtStake,
+  type MergeDecisionUnrecorded,
+  type PrMergeDecision,
 } from "../persistence/pr-merge-decisions.ts";
 import type { ActionRefused } from "../embedding/guard.ts";
 import type { ThreadEdit } from "../runtime/thread-edit.ts";
@@ -75,9 +77,10 @@ export const isHeld = (intent: MergeIntent | undefined): boolean =>
   intent?.hold !== undefined || (intent?.after ?? []).length > 0;
 
 /**
- * What Gram's own approval card ending unapproved decided: a person's rejection is `declined`;
- * a withdrawn, moot or unavailable card, or one whose answer wasn't recorded, is `uncertain`. Any
- * other failure (the tool's own) decides nothing.
+ * What Gram's own approval card ending unapproved decided, beyond what its ending recorded: a
+ * withdrawn, moot or unavailable card, or one whose answer wasn't recorded, is `uncertain`. A
+ * person's rejection was recorded as it was answered (`MergeDecisionAtStake`), once, and isn't
+ * again. Any other failure (the tool's own) decides nothing.
  */
 export const cardDecision = (
   error: AppToolError,
@@ -85,12 +88,8 @@ export const cardDecision = (
 ): PrMergeDecision | undefined => {
   if (error.approvalRequired !== true) return undefined;
   const resolution = error.approvalResolution;
-  const declined = resolution?.origin === "user" && resolution.reason === "rejected";
-  return {
-    ...target,
-    kind: declined ? "declined" : "uncertain",
-    actor: declined ? "user" : (resolution?.origin ?? "unknown"),
-  };
+  if (resolution?.origin === "user" && resolution.reason === "rejected") return undefined;
+  return { ...target, kind: "uncertain", actor: resolution?.origin ?? "unknown" };
 };
 
 /**
@@ -106,6 +105,17 @@ export const hostDecision = (
   kind: refused.undecided === true ? "uncertain" : "declined",
   actor: "host",
 });
+
+/**
+ * Runs a gated call with the merge it decides at stake (`MergeDecisionAtStake`), so a card it
+ * raises reserves the pull request before it is shown and keeps a rejection as it is answered.
+ */
+export const atStake =
+  (target: MergeDecisionTarget | undefined, decliner: MergeAtStake["decliner"]) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    target === undefined
+      ? effect
+      : effect.pipe(Effect.provideService(MergeDecisionAtStake, { pr: target, decliner }));
 
 /** What is added to an error whose decision Gram couldn't record: nothing when it could. */
 export const unrecordedNote = (unrecorded: MergeDecisionUnrecorded | undefined): string =>
@@ -215,33 +225,22 @@ export const holdStuck = (
     }, but GitHub's own auto-merge may still be armed on it and could merge it past that: ${stuck}. Call merge_when_ready again, or ask the user to turn auto-merge off on GitHub.`,
   });
 
-/** The guard's refusal, recorded (`hostDecision`) unless the guard already failed to record it. */
+/**
+ * The guard's refusal, recorded (`hostDecision`) unless a person's rejection on the host's card
+ * ended it, which that card's ending recorded already (`ActionRefused.onCard`).
+ */
 export const hostRefused = <E>(
   record: RecordDecision | undefined,
   refused: ActionRefused,
   target: MergeDecisionTarget | undefined,
   errorOf: (note: string) => E,
 ): Effect.Effect<never, E> =>
-  refused.unrecorded === undefined
-    ? recordThenFail(
-        record,
-        target === undefined ? undefined : hostDecision(refused, target),
-        errorOf(""),
-        errorOf,
-      )
-    : Effect.fail(errorOf(unrecordedNote(refused.unrecorded)));
-
-/**
- * What the guard runs on each person's rejection of the host's card that it asks again after, so
- * a rejection is kept even when a later answer lets the call through.
- */
-export const rejectionsOf = (
-  record: RecordDecision | undefined,
-  target: MergeDecisionTarget | undefined,
-): Effect.Effect<void, MergeDecisionUnrecorded> | undefined =>
-  record === undefined || target === undefined
-    ? undefined
-    : record({ ...target, kind: "declined", actor: "host" });
+  recordThenFail(
+    record,
+    target === undefined || refused.onCard === true ? undefined : hostDecision(refused, target),
+    errorOf(""),
+    errorOf,
+  );
 
 /** Gram's own card's error, recorded (`cardDecision`) where it decided anything. */
 export const cardRefused = (

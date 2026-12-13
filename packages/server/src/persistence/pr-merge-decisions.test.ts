@@ -1,4 +1,4 @@
-import { MergeFreeze, Thread, type ThreadId } from "@gram/contracts";
+import { MergeFreeze, RequestId, Thread, type ThreadId } from "@gram/contracts";
 import { SqliteMigrator } from "@effect/sql-sqlite-node";
 import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
 import { describe, expect, it } from "@effect/vitest";
@@ -473,6 +473,58 @@ describe("recording a merge decision", () => {
         expect(Number(after!.synchronous)).toBe(1);
       }).pipe(Effect.provide(ThreadStore.layerSqlite(file)));
     }).pipe(Effect.scoped),
+  );
+
+  it.effect("a merge card's row goes with its own request, not another thread's of that id", () =>
+    Effect.gen(function* () {
+      const { store, sql, thread } = yield* writer;
+      const other = threadOf("other");
+      yield* store.insertThread(other);
+      const stake = { pr, decliner: "user" } as const;
+      const card = RequestId.make("card-1");
+      for (const owner of [thread, other]) {
+        yield* sql`INSERT INTO requests (thread_id, id, created_at, request)
+          VALUES (${owner.id}, ${card}, 1, '{}')`;
+        yield* store.reserveMergeRequest(card, owner.id, stake);
+      }
+      yield* store.removeRequest(other.id, card);
+      expect(yield* sql`SELECT thread_id FROM pr_merge_requests`).toEqual([
+        { thread_id: thread.id },
+      ]);
+      // Ending it records once, and only while it is open.
+      const declined = { ...pr, kind: "declined", actor: "user" } as const;
+      expect(yield* store.resolveMergeRequest(thread.id, card, declined)).toBe(true);
+      expect(yield* sql`SELECT thread_id FROM pr_merge_requests`).toEqual([]);
+      yield* store.recordPrMergeDecision({ ...pr, kind: "armed", actor: "later" });
+      expect(yield* store.resolveMergeRequest(thread.id, card, declined)).toBe(false);
+      expect(yield* store.prMergeDecision(pr)).toMatchObject({ kind: "armed", actor: "later" });
+    }).pipe(Effect.provide(ThreadStore.layerSqlite(":memory:"))),
+  );
+
+  it.effect("a freeze ending claims a restore only over its evidence, with no veto or card", () =>
+    Effect.gen(function* () {
+      const { store, sql, thread } = yield* writer;
+      const claim = (number: number) => store.claimRestoration({ ...pr, number });
+      expect(yield* claim(20)).toContain("nothing of the freeze");
+      for (const [number, kind] of [
+        [21, "stopped"],
+        [22, "declined"],
+        [23, "held"],
+      ] as const) {
+        yield* store.recordPrMergeDecision({ ...pr, number, kind, actor: "user" });
+        expect(yield* claim(number)).toContain(kind);
+      }
+      yield* store.recordPrMergeDecision({ ...pr, number: 24, kind: "uncertain", actor: "freeze" });
+      yield* sql`INSERT INTO pr_merge_requests (thread_id, request_id, repo, number, at)
+        VALUES (${thread.id}, 'card', ${pr.repo}, 24, 1)`;
+      expect(yield* claim(24)).toContain("waiting on an answer");
+      yield* store.recordPrMergeDecision({ ...pr, number: 25, kind: "uncertain", actor: "freeze" });
+      expect(yield* claim(25)).toBeUndefined();
+      expect(yield* store.prMergeDecision({ ...pr, number: 25 })).toMatchObject({
+        kind: "armed",
+        actor: "freeze",
+      });
+    }).pipe(Effect.provide(ThreadStore.layerSqlite(":memory:"))),
   );
 
   it.effect("an arm the store's guards undo keeps the earlier stop", () =>

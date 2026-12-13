@@ -123,8 +123,12 @@ import {
 } from "./stored.ts";
 import { durableCommit, durableRecord, durableSqliteLayer } from "./durable-commit.ts";
 import {
+  type MergeAtStake,
   type MergeDecisionUnrecorded,
+  claimRestoration,
   readPrMergeDecision,
+  reserveMergeRequest,
+  resolveMergeRequest,
   unrecordedFrom,
   writePrMergeDecision,
   type PrMergeDecision,
@@ -546,6 +550,26 @@ export interface ThreadStoreShape {
   ): Effect.Effect<Thread, ThreadNotFound | MergeDecisionUnrecorded>;
   /** Records a merge decision with no thread edit, durably (`pr_merge_decisions`). */
   recordPrMergeDecision(decision: PrMergeDecision): Effect.Effect<void, MergeDecisionUnrecorded>;
+  /** Reserves a merge card's pull request before it is shown, durably (`reserveMergeRequest`). */
+  reserveMergeRequest(
+    requestId: string,
+    threadId: ThreadId,
+    stake: MergeAtStake,
+  ): Effect.Effect<void, MergeDecisionUnrecorded>;
+  /**
+   * Ends an open merge card with `decision`, durably and together (`resolveMergeRequest`): `false`,
+   * with nothing written, when the card was no longer open.
+   */
+  resolveMergeRequest(
+    threadId: ThreadId,
+    requestId: RequestId,
+    decision: PrMergeDecision,
+  ): Effect.Effect<boolean, MergeDecisionUnrecorded>;
+  /** Claims a freeze's restoring of `pr`'s auto-merge, durably (`claimRestoration`). */
+  claimRestoration(pr: {
+    readonly repo: string;
+    readonly number: number;
+  }): Effect.Effect<string | undefined, MergeDecisionUnrecorded>;
   /** The merge decision recorded on `pr`, if any. */
   prMergeDecision(pr: {
     readonly repo: string;
@@ -2538,6 +2562,19 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         updateThreadDeciding,
         recordPrMergeDecision: (decision) =>
           durableRecord(sql, writePrMergeDecision(sql, decision, Date.now())).pipe(
+            Effect.mapError(unrecordedFrom),
+          ),
+        reserveMergeRequest: (requestId, threadId, stake) =>
+          durableRecord(sql, reserveMergeRequest(sql, requestId, threadId, stake, Date.now())).pipe(
+            Effect.mapError(unrecordedFrom),
+          ),
+        resolveMergeRequest: (threadId, requestId, decision) =>
+          durableRecord(
+            sql,
+            resolveMergeRequest(sql, threadId, requestId, decision, Date.now()),
+          ).pipe(Effect.mapError(unrecordedFrom)),
+        claimRestoration: (pr) =>
+          durableRecord(sql, claimRestoration(sql, pr, Date.now())).pipe(
             Effect.mapError(unrecordedFrom),
           ),
         prMergeDecision: (pr) => run(readPrMergeDecision(sql, pr)),

@@ -503,4 +503,41 @@ describe("merge_when_ready with a decision it can't record", () => {
         );
       }).pipe(Effect.scoped),
   );
+
+  it.effect.skipIf(!hasGit)(
+    "a method change under a hold whose writes are both busy still turns GitHub's auto-merge off",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const { worker, run } = yield* workers(world);
+            yield* run(worker.id, "merge_when_ready", { hold: "review" });
+            world.autoMerges.set(AUTO, { base: "main", method: "squash", head: "" });
+            // Another connection holds the write lock past both writes' busy timeouts, so the edit
+            // never runs: the veto comes from the hold the thread already had.
+            const lock = new DatabaseSync(`${world.dir}/gram.db`);
+            lock.exec("PRAGMA busy_timeout = 0");
+            lock.exec("BEGIN IMMEDIATE");
+            const change = yield* run(worker.id, "merge_when_ready", { method: "rebase" }).pipe(
+              Effect.flip,
+              Effect.ensuring(
+                Effect.sync(() => {
+                  lock.exec("ROLLBACK");
+                  lock.close();
+                }),
+              ),
+            );
+            expect(change.message).toContain("The hold wasn't saved");
+            expect(change.message).toContain("is off");
+            expect(world.autoMerges.has(AUTO)).toBe(false);
+            const intent = (yield* store.getThread(worker.id)).boundPr?.mergeWhenReady;
+            expect(intent).toMatchObject({ method: "squash", hold: "review" });
+          }),
+        );
+      }).pipe(Effect.scoped),
+    { timeout: 60_000 },
+  );
 });
