@@ -109,6 +109,73 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
         }),
     );
 
+    it.effect("does not invent an empty line at the exact character cap", () =>
+      Effect.gen(function* () {
+        const { file, bind } = yield* fixture;
+        const { run } = bind();
+        const text = "x".repeat(16384);
+        writeFileSync(file, text + "\nFAIL: 3 tests failed");
+        expect(yield* run({ step: 24 })).toEqual({ lines: [{ line: 1, text }], truncated: true });
+        writeFileSync(file, text + "\n");
+        expect(yield* run({ step: 24 })).toEqual({ lines: [{ line: 1, text }], truncated: false });
+      }),
+    );
+
+    it.effect("preserves the end of long tails, including an oversized final line", () =>
+      Effect.gen(function* () {
+        const { file, bind } = yield* fixture;
+        const { run } = bind();
+        const text = "x".repeat(16380);
+        writeFileSync(file, "skip\n0123456789\r\n" + text + "\nend\n");
+        expect(yield* run({ step: 24, tail: 3 })).toEqual({
+          lines: [
+            { line: 2, text: "9" },
+            { line: 3, text },
+            { line: 4, text: "end" },
+          ],
+          truncated: true,
+        });
+        writeFileSync(file, "skip\n" + text + "last");
+        expect(yield* run({ step: 24, tail: 2 })).toEqual({
+          lines: [{ line: 2, text: text + "last" }],
+          truncated: true,
+        });
+        writeFileSync(file, "prefix" + text + "last");
+        expect(yield* run({ step: 24, tail: 1 })).toEqual({
+          lines: [{ line: 1, text: text + "last" }],
+          truncated: true,
+        });
+      }),
+    );
+
+    it.effect("caps both ends at whole Unicode characters", () =>
+      Effect.gen(function* () {
+        const { file, bind } = yield* fixture;
+        const { run } = bind();
+        const text = "x".repeat(16383);
+        writeFileSync(file, text + "😀" + text);
+        for (const args of [{ step: 24 }, { step: 24, tail: 1 }])
+          expect(yield* run(args)).toEqual({ lines: [{ line: 1, text }], truncated: true });
+      }),
+    );
+
+    it.effect("refuses a directory as output and a symlink above the conversation", () =>
+      Effect.gen(function* () {
+        const { file, root, bind } = yield* fixture;
+        const { run } = bind();
+        const brain = join(antigravityGeminiDir(root), "antigravity-cli/brain");
+        const otherBrain = join(root, "outside");
+        renameSync(brain, otherBrain);
+        symlinkSync(otherBrain, brain);
+        expect((yield* Effect.flip(run({ step: 24 }))).message).toContain("No readable");
+        rmSync(brain);
+        renameSync(otherBrain, brain);
+        rmSync(file);
+        mkdirSync(file);
+        expect((yield* Effect.flip(run({ step: 24 }))).message).toContain("No readable");
+      }),
+    );
+
     it.effect("refuses hard links and symlinks at the leaf and directory boundaries", () =>
       Effect.gen(function* () {
         const { root, file, bind } = yield* fixture;

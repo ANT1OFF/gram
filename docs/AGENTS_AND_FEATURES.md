@@ -600,7 +600,9 @@ stricter modes. For example, `{"step":24,"search":"oxlint"}` finds lines contain
 text and `{"step":24,"tail":220}` returns the last 220 lines. Use `start` (one-based) and
 `limit` for a range. Only the current conversation's saved output is available. Files must be at
 most 4 MiB. Each response contains up to 300 lines and 16,384 characters of output, with line
-numbers and a truncation flag. Shell commands still follow the selected permission mode.
+numbers and a truncation flag. When the character limit cuts a tail short, Gram keeps the end
+of the output. For a range or search it keeps the beginning. Shell commands still follow the
+selected permission mode.
 
 Antigravity keeps the conversation; Gram resumes it by id after a restart. Models and their
 thinking levels are the ones the CLI lists. Each turn reports its tokens, cached and thinking

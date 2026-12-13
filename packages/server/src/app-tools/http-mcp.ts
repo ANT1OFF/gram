@@ -1,5 +1,5 @@
 import { spawnDescription } from "../orchestration/spawn-description.ts";
-import { effectiveCheckout, isLocalHost, mergesWhenReadyByDefault } from "@gram/contracts";
+import { LOCAL_HOST_ID, mergesWhenReadyByDefault, sessionHostOf } from "@gram/contracts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import * as Option from "effect/Option";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
@@ -174,7 +174,7 @@ export const McpRoute = Layer.unwrap(
           (yield* store.getThread(threadId).pipe(
             Effect.map(
               (thread) =>
-                thread.model.agent === "antigravity" && isLocalHost(effectiveCheckout(thread)),
+                thread.model.agent === "antigravity" && sessionHostOf(thread) === LOCAL_HOST_ID,
             ),
             Effect.orElseSucceed(() => false),
           ));

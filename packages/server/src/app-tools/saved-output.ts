@@ -3,7 +3,7 @@ import { AppToolError, type ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { ANTIGRAVITY_OWNED_HOME } from "../gateway/antigravity-owned-home.ts";
-import { anchoredRequest } from "../orchestration/anchored-files.ts";
+import { ANCHORED_HELPER_UNAVAILABLE, anchoredRequest } from "../orchestration/anchored-files.ts";
 import { defineAppTool } from "./definition.ts";
 
 const tool = "read_saved_output";
@@ -22,6 +22,32 @@ const input = Schema.Struct({
   tail: Schema.optionalKey(count),
 });
 
+type OutputLine = { line: number; text: string };
+
+const capped = (lines: OutputLine[], fromEnd: boolean, truncated: boolean) => {
+  let left = 16384;
+  const kept: OutputLine[] = [];
+  for (const entry of fromEnd ? lines.toReversed() : lines) {
+    if (left === 0) {
+      truncated = true;
+      break;
+    }
+    if (entry.text.length > left) {
+      const cut = fromEnd ? entry.text.length - left : left;
+      const splitsPair = (entry.text.codePointAt(cut - 1) ?? 0) > 0xffff;
+      const text = fromEnd
+        ? entry.text.slice(splitsPair ? cut + 1 : cut)
+        : entry.text.slice(0, splitsPair ? cut - 1 : cut);
+      if (text.length > 0) kept.push({ line: entry.line, text });
+      truncated = true;
+      break;
+    }
+    kept.push(entry);
+    left -= entry.text.length;
+  }
+  return { lines: fromEnd ? kept.reverse() : kept, truncated };
+};
+
 const excerpt = (text: string, { start = 1, limit = 100, search, tail }: typeof input.Type) => {
   let offset = 0;
   let line = 1;
@@ -30,22 +56,19 @@ const excerpt = (text: string, { start = 1, limit = 100, search, tail }: typeof 
     for (let i = 0; i < text.length; i++) if (text[i] === "\n") total++;
     start = Math.max(1, total - tail + 1);
   }
-  const lines: Array<{ line: number; text: string }> = [];
-  let left = 16384;
+  const lines: OutputLine[] = [];
   while (offset < text.length) {
     const next = text.indexOf("\n", offset);
     const value = text.slice(offset, next < 0 ? text.length : next).replace(/\r$/, "");
     if (line >= start && (search === undefined || value.includes(search))) {
-      if (lines.length >= (tail ?? limit)) return { lines, truncated: true };
-      lines.push({ line, text: value.slice(0, left) });
-      left -= value.length;
-      if (left < 0) return { lines, truncated: true };
+      if (lines.length >= (tail ?? limit)) return capped(lines, false, true);
+      lines.push({ line, text: value });
     }
     if (next < 0) break;
     offset = next + 1;
     line++;
   }
-  return { lines, truncated: false };
+  return capped(lines, tail !== undefined, false);
 };
 
 export const savedOutputTool = (
@@ -83,7 +106,17 @@ export const savedOutputTool = (
           within,
           rel: `${within}/${args.step}/output.txt`,
           maxBytes: 4 * 1024 * 1024,
-        }).pipe(Effect.mapError(unavailable));
+        }).pipe(
+          Effect.mapError((error) =>
+            error.message === ANCHORED_HELPER_UNAVAILABLE
+              ? new AppToolError({
+                  tool,
+                  message:
+                    "Reading saved output requires /usr/bin/python3 with POSIX directory-handle support.",
+                })
+              : unavailable(),
+          ),
+        );
         if ((yield* current) !== session) return yield* unavailable();
         return excerpt(text, args);
       }),
