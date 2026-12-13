@@ -51,8 +51,6 @@ export const readUsageOverview = (query: UsageOverviewQuery, historyInput?: Usag
         AND max_usage_bytes <= ${USAGE_SNAPSHOT_BYTES}
         AND usage_bytes <= ${USAGE_PAYLOAD_BYTES} FROM period_budget)
     ), linked_messages AS MATERIALIZED (
-      -- Keep small projections in the bounded link set (at most 50,001 x 512 bytes).
-      -- Fetch larger ones by rowid only after admission. Every role counts toward both limits.
       SELECT p.id, p.closed, m.rowid AS message_rowid,
         COALESCE(octet_length(m.usage_metadata), 0) AS message_bytes,
         m.role = 'assistant' AS assistant,

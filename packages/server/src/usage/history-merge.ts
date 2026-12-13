@@ -204,8 +204,6 @@ export function mergeHistoryUsage(
       result.push(fromHistory(combined, record));
       continue;
     }
-    // Only Codex normalization and overlapping CLI records need the snapshot here.
-    // Aggregation still decodes and validates every counted usage amount.
     const decoded =
       record.usage === null || (record.agent !== "codex" && matched.length === 0)
         ? undefined

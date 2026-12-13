@@ -97,10 +97,6 @@ export const searchThreads = ({
       hidden.length === 0 ? "" : `AND ${column} NOT IN (SELECT value FROM json_each(?))`;
     const orderedRank = threadId === undefined;
 
-    // The FTS triggers copy messages.rowid. Give MATCH both bounds, then check
-    // exact membership for interleaved histories without loading the unindexed
-    // thread_id of every candidate. Unary + keeps SQLite from restarting MATCH
-    // once per rowid in the IN list. Retain the thread check on returned hits.
     const messageRows =
       threadId === undefined
         ? yield* readOffLoop<HitRow>(
