@@ -1,6 +1,8 @@
 import { TurnId, type GramUIMessage } from "@gram/contracts";
 import * as Schema from "effect/Schema";
 
+import { keepOnSingleChange } from "@/thread/parts";
+
 export interface TurnOption {
   turnId: TurnId;
   /** The first line of the user message that started the turn. */
@@ -60,6 +62,26 @@ export function turnEndMessages(messages: readonly GramUIMessage[]): ReadonlyMap
   for (const { message, turnId } of repliesByTurn(messages)) last.set(turnId, message.id);
   return new Map([...last].map(([turnId, messageId]) => [messageId, turnId]));
 }
+
+/**
+ * Updates `turnEndMessages` without rescanning when a single message changed in place with the
+ * same role, nesting and turn id.
+ */
+export const incrementalTurnEndMessages = (
+  previous:
+    | { readonly messages: readonly GramUIMessage[]; readonly value: ReadonlyMap<string, TurnId> }
+    | undefined,
+  messages: readonly GramUIMessage[],
+): ReadonlyMap<string, TurnId> =>
+  keepOnSingleChange(
+    previous,
+    messages,
+    (before, after) =>
+      before.role === after.role &&
+      before.metadata?.parentToolUseId === after.metadata?.parentToolUseId &&
+      before.metadata?.turnId === after.metadata?.turnId,
+    turnEndMessages,
+  );
 
 /** A Diff panel target that selects a turn rather than focusing a file. */
 export const turnTarget = (turnId: TurnId): string => `turn:${turnId}`;

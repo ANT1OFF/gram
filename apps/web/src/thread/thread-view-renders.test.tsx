@@ -10,12 +10,14 @@ import { renderInRouter } from "@/panels/test-utils";
 import { useThreadsStore } from "@/stores/threads";
 
 import { ThreadView } from "./thread-view";
+import type * as ThreadMenuMod from "./thread-menu";
 import type * as ToolCards from "./tool-cards";
 
 type ToolCardsModule = typeof ToolCards;
+type ThreadMenuModule = typeof ThreadMenuMod;
 
-/** Counts each tool card's renders by its tool call id. */
-const cards = vi.hoisted(() => ({ renders: new Map<string, number>() }));
+/** Counts each tool card's renders by its tool call id and header menu renders. */
+const cards = vi.hoisted(() => ({ renders: new Map<string, number>(), headerMenu: 0 }));
 vi.mock("./tool-cards", async (original) => {
   const actual = await original<ToolCardsModule>();
   return {
@@ -24,6 +26,16 @@ vi.mock("./tool-cards", async (original) => {
       const id = props.part.toolCallId;
       cards.renders.set(id, (cards.renders.get(id) ?? 0) + 1);
       return <actual.ToolCard {...props} />;
+    },
+  };
+});
+vi.mock("./thread-menu", async (original) => {
+  const actual = await original<ThreadMenuModule>();
+  return {
+    ...actual,
+    ThreadMenu: (props: Parameters<typeof actual.ThreadMenu>[0]) => {
+      cards.headerMenu++;
+      return <actual.ThreadMenu {...props} />;
     },
   };
 });
@@ -129,6 +141,7 @@ let api: MockApi;
 
 beforeEach(async () => {
   cards.renders.clear();
+  cards.headerMenu = 0;
   // happy-dom lays nothing out; a tall viewport lets the virtualized transcript render its rows.
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(
     DOMRect.fromRect({ width: 800, height: 4_000 }),
@@ -163,7 +176,9 @@ describe("ThreadView while a reply streams", () => {
     await nextFrame();
     await waitFor(() => expect(document.querySelector('[data-message-id="a2"]')).not.toBeNull());
     const settled = cards.renders.get("task-1") ?? 0;
+    const settledMenu = cards.headerMenu;
     expect(settled).toBeGreaterThan(0);
+    expect(settledMenu).toBeGreaterThan(0);
 
     for (let frame = 0; frame < 10; frame++) {
       feed.push(chunk({ type: "text-delta", id: "t", delta: `word${frame} ` }));
@@ -171,5 +186,6 @@ describe("ThreadView while a reply streams", () => {
     }
     expect(await screen.findByText(/word0 word1 .*word9/)).toBeTruthy();
     expect(cards.renders.get("task-1")).toBe(settled);
+    expect(cards.headerMenu).toBe(settledMenu);
   });
 });
