@@ -294,6 +294,40 @@ describe("Antigravity's models and usage", () => {
     ]);
   });
 
+  it("folds each model's thinking levels into it, presets and Claude included, by whole id", () => {
+    const listed = antigravityModels({
+      models: {
+        availableModels: [
+          ...["high", "xhigh", "medium", "low"].map((level) => ({
+            modelId: `gemini-4-neon-${level}`,
+          })),
+          { modelId: "gemini-pro-orchestrator-neon" },
+          { modelId: "gemini-pro-orchestrator" },
+          ...["low", "medium", "high"].map((level) => ({ modelId: `claude-opus-5-5-${level}` })),
+        ],
+      },
+      configOptions: [
+        {
+          id: "model",
+          currentValue: "gemini-4-neon",
+          options: [
+            { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+            { value: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
+            { value: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)" },
+            { value: "claude-opus-5-5", name: "Claude Opus 5.5" },
+          ],
+        },
+      ],
+    });
+    expect(listed.map((model) => [model.id, model.efforts ?? []])).toEqual([
+      ["gemini-4-neon", ["high", "xhigh", "medium", "low"]],
+      // `gemini-pro-orchestrator-neon` is a model of its own, not a level of the bare preset.
+      ["gemini-pro-orchestrator-neon", []],
+      ["gemini-pro-orchestrator", []],
+      ["claude-opus-5-5", ["low", "medium", "high"]],
+    ]);
+  });
+
   it("reads a turn's usage, cached input and thinking apart", () => {
     expect(
       promptUsage({

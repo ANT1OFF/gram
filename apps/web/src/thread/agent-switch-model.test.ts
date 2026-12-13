@@ -374,6 +374,63 @@ describe("moving a started thread to an agent the launch checks don't look for",
     expect(parseSwitchValue("gemini-4-hydrogen")).toBeUndefined();
   });
 
+  it("moves a worker between Claude Code, Codex and Antigravity in every direction", () => {
+    const WORKERS: readonly AgentKind[] = ["claude", "codex", "antigravity", "grok", "opencode"];
+    const worker = { spawnedBy: { threadId: "t-o" as ThreadId, feature: "f" } };
+    const onAgent = (agent: AgentKind) =>
+      summary({}, { ...worker, model: { agent, model: "m" }, agentSessionId: "s" });
+    const offered = (agent: AgentKind) =>
+      switchTargets(onAgent(agent).thread, WORKERS)
+        .filter((to) => to === "claude" || to === "codex" || to === "antigravity")
+        .map((to) => offer(onAgent(agent), checks(), { to }))
+        .filter((each) => each.offered)
+        .map((each) => (each.offered ? [each.to, each.fresh === undefined] : []));
+    // A carried-over session between Claude Code and Codex; a fresh one to or from Antigravity,
+    // which can't hand its session over nor take another's.
+    expect(offered("claude")).toEqual([
+      ["codex", true],
+      ["antigravity", false],
+    ]);
+    expect(offered("codex")).toEqual([
+      ["claude", true],
+      ["antigravity", false],
+    ]);
+    expect(offered("antigravity")).toEqual([
+      ["claude", false],
+      ["codex", false],
+    ]);
+    for (const agent of ["claude", "codex", "antigravity"] as const)
+      for (const to of switchTargets(onAgent(agent).thread, WORKERS))
+        if (to === "claude" || to === "codex" || to === "antigravity")
+          expect(offer(onAgent(agent), checks(), { to })).not.toHaveProperty("refusal");
+  });
+
+  it("offers Codex to an Antigravity worker only while its CLI is found", () => {
+    const s = summary(
+      {},
+      {
+        spawnedBy: { threadId: "t-o" as ThreadId, feature: "f" },
+        model: { agent: "antigravity", model: "gemini-4-neon" },
+      },
+    );
+    const noCodex = checks({ tools: [{ tool: "claude", found: true }] });
+    expect(offer(s, noCodex, { to: "codex" }).offered).toBe(false);
+    expect(offer(s, noCodex, { to: "claude" }).offered).toBe(true);
+    expect(offer(s, checks({ codexSignIn: "notSignedIn" }), { to: "codex" })).toMatchObject({
+      refusal: "Sign in to Codex in Settings → Agents.",
+    });
+  });
+
+  it("never offers an orchestrator an agent its role doesn't admit, Antigravity included", () => {
+    expect(switchTargets(orchestrator().thread, ADMITTED)).toEqual(["codex"]);
+    expect(
+      switchTargets(orchestrator({}, { model: { agent: "codex", model: "m" } }).thread, ADMITTED),
+    ).toEqual(["claude"]);
+    const enabled = [...ADMITTED, "antigravity"] as const;
+    expect(switchTargets(orchestrator().thread, enabled)).toEqual(["codex"]);
+    expect(switchTargets(orchestrator().thread, enabled, "full")).toEqual(["codex", "antigravity"]);
+  });
+
   it("names the agent a fresh session opened on in the divider", () => {
     expect(
       switchDividerLabel({ previousAgent: "claude", agent: "antigravity", at: 0 }, "Gemini"),

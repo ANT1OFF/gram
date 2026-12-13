@@ -6,9 +6,11 @@ import { seedDesktopShell } from "../e2e/desktop-shell-fixture";
 import { openOverviewDensity } from "../e2e/overview-density";
 import { openPanelTab } from "../e2e/panel-tab";
 import { openBoardSidebar, openBoardView } from "./board";
+import { seedModelsWorkspace } from "./models-workspace";
 import { MACHINE_MARKER_SHOTS } from "./machine-marker-shots";
 import { QUESTION_REFS_SHOTS } from "./question-refs-shots";
 import { AGENT_CONTEXT_SHOTS } from "./agent-context-shots";
+import { ANTIGRAVITY_PICKER_SHOTS } from "./antigravity-picker-shots";
 import { CONNECTORS_SHOTS } from "./connectors-shots";
 import { MOVE_THREAD_SHOTS } from "./move-thread-shots";
 import { PENDING_BUTTON_SHOTS } from "./pending-button-shots";
@@ -168,58 +170,8 @@ const openSwitchWorkspace = async (page: Page) => {
   await page.getByTestId("workspace-page").waitFor();
 };
 
-/**
- * An invented workspace's Models at `width` × 1000: an orchestrator model of its own, and a Claude
- * and a Codex worker model, so each row and the Codex notes show.
- */
-const openModelsWorkspace = async (page: Page, width: number, agents = "claude,codex") => {
-  await page.setViewportSize({ width, height: 1000 });
-  await page.addInitScript((available) => {
-    sessionStorage.setItem("gram.mock.agents", available);
-    sessionStorage.setItem(
-      "gram.mock.launchChecks",
-      JSON.stringify({
-        claudeSignIn: "signedIn",
-        codexSignIn: "signedIn",
-        ghSignedIn: false,
-      }),
-    );
-  }, agents);
-  await page.goto("/settings/workspaces");
-  await page.getByTestId("workspace-settings").waitFor();
-  await page.evaluate(async () => {
-    const api = window.gramMock!;
-    const made = await api.simulateOrchestration("board");
-    const state = (await api.listWorkspaces()).find(
-      (each) => each.workspace.id === made.workspaceId,
-    )!;
-    const codex = (await api.listModels("codex")).models[0]?.id ?? "gpt-5-codex";
-    await api.setOrchestratorCharter(made.workspaceId, {
-      ...state.charter,
-      autonomy: "full",
-      orchestratorModel: {
-        agent: "claude",
-        model: "opus",
-        speed: "standard",
-        variant: "high",
-      },
-      workerModels: [
-        {
-          agent: "claude",
-          model: "opus",
-          speed: "standard",
-          useFor: "implementation",
-          default: true,
-        },
-        {
-          agent: "codex",
-          model: codex,
-          speed: "standard",
-          useFor: "reviews and audits",
-        },
-      ],
-    });
-  });
+const openModelsWorkspace = async (page: Page, width: number, agents?: string) => {
+  await seedModelsWorkspace(page, width, agents);
   await page
     .getByRole("listitem", { name: "Workspace agent-platform" })
     .getByTestId("workspace-link")
@@ -3170,6 +3122,7 @@ export const SHOTS: readonly Shot[] = [
   },
   ...ORCHESTRATOR_CONTINUE_IN_SHOTS,
   ...CONTINUE_IN_SHOTS,
+  ...ANTIGRAVITY_PICKER_SHOTS,
   ...MACHINE_SHOTS,
   ...MACHINE_MARKER_SHOTS,
   ...WORKERS_PRS_SHOTS,
