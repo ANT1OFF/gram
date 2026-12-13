@@ -38,6 +38,7 @@ import type {
   SettingsWrite,
   WorkerPlacement,
   UserInput,
+  MergeHoldAtSpawn,
 } from "@gram/contracts";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
@@ -119,6 +120,8 @@ export interface SpawnWorkerInput {
    * its agent's consent allow when it spawns; otherwise it starts without, with a warning.
    */
   readonly browser?: boolean | undefined;
+  /** Every merge of its pull requests starts held for this, by its orchestrator (`spawnedBy`). */
+  readonly mergeHold?: MergeHoldAtSpawn | undefined;
   /**
    * The routine whose due run this is (`routines/routines.ts`), kept on the worker's `spawnedBy`;
    * set by the routines engine alone, never by the agent's tool.

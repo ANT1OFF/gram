@@ -114,6 +114,7 @@ export interface World {
   /** The origin URL every checkout's git reports to the PR tools; acme/app on GitHub when unset. */
   origin?: string | undefined;
   /** The host `gh pr view` puts in a PR's URL; `github.com` when unset. */
+  createdPrAt?: string;
   prHost?: string | undefined;
   /** The login `gh api user` answers; `TEST_GH_LOGIN` when unset, and none when `null`. */
   ghLogin?: string | null | undefined;

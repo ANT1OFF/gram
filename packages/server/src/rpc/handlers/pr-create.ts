@@ -72,6 +72,12 @@ export const prCreateHandlers = Effect.gen(function* () {
           scope === undefined
             ? undefined
             : yield* workerRepo(scope).pipe(Effect.provideService(Proc, proc));
+        const period =
+          scope && before
+            ? yield* store
+                .defaultPeriod(scope.workspace)
+                .pipe(Effect.orElseSucceed(() => undefined))
+            : undefined;
         const startedAt = Date.now();
         const { created, unambiguous } = yield* createPrWithReceipt(cwd, {
           title,
@@ -89,7 +95,7 @@ export const prCreateHandlers = Effect.gen(function* () {
           before === (yield* workerRepo(scope).pipe(Effect.provideService(Proc, proc)))
         )
           yield* store
-            .recordPrCreation(scope, created, startedAt)
+            .recordPrCreation(scope, created, startedAt, period)
             .pipe(
               Effect.catch(() =>
                 Effect.logWarning(

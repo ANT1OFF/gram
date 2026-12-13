@@ -1,7 +1,21 @@
+import { activePeriod } from "./default-period.ts";
+import { collision, receiptFor, reserveDefaultExchange } from "./default-attempt.ts";
+
 import type { CreatedPr } from "@gram/git";
-import { creationScope, insertCreation, type CreationScope } from "./pr-creations.ts";
+import {
+  createdInClone,
+  creationScope,
+  insertCreation,
+  type CreationScope,
+} from "./pr-creations.ts";
 import { clearBootRequests } from "./merge-cutover.ts";
-import { claimsPr, samePr, type Thread, type ThreadId } from "@gram/contracts";
+import {
+  mergesWhenReadyByDefault,
+  claimsPr,
+  samePr,
+  type Thread,
+  type ThreadId,
+} from "@gram/contracts";
 import * as Schema from "effect/Schema";
 import { MergeFence, type PendingMerge } from "./merge-fence.ts";
 import { isMainPr } from "../git/extra-prs.ts";
@@ -54,7 +68,9 @@ export const mergeRecordWrites = (
   const deciding = (decision: PrMergeDecision) =>
     decideRevoking(sql, decision, Date.now(), threads);
   return {
-    recordPrCreation: (scope: CreationScope, pr: CreatedPr, startedAt: number) =>
+    defaultPeriod: (id: CreationScope["workspace"]) =>
+      activePeriod(sql, id).pipe(Effect.mapError(unrecordedFrom)),
+    recordPrCreation: (scope: CreationScope, pr: CreatedPr, startedAt: number, period?: string) =>
       durably(
         Effect.gen(function* () {
           const thread = yield* threads.read(scope.worker);
@@ -62,6 +78,8 @@ export const mergeRecordWrites = (
           const current = creationScope(thread);
           if (
             !current ||
+            current.identity !== scope.identity ||
+            !createdInClone(current, pr.repo) ||
             current.worker !== scope.worker ||
             current.workerCreatedAt !== scope.workerCreatedAt ||
             current.workspace !== scope.workspace ||
@@ -81,7 +99,16 @@ export const mergeRecordWrites = (
             caller.workspaceId !== scope.workspace
           )
             return;
-          yield* insertCreation(sql, scope, pr, startedAt);
+          yield* insertCreation(
+            sql,
+            scope,
+            pr,
+            startedAt,
+            period !== undefined &&
+              mergesWhenReadyByDefault(workspace.charter) &&
+              !thread.spawnedBy?.mergeHold &&
+              period === (yield* activePeriod(sql, scope.workspace)),
+          );
         }),
       ),
     clearRequests: (threadId) =>
@@ -139,6 +166,24 @@ export const mergeRecordWrites = (
         VALUES (${landed.repo}, ${landed.number}) ON CONFLICT DO NOTHING`;
         }),
       ),
+    takeDefaultAttempt: (id, pr) =>
+      durably(
+        Effect.gen(function* () {
+          const owner = yield* threads.read(id);
+          if (!owner?.spawnedBy) return undefined;
+          const receipt = yield* receiptFor(
+            sql,
+            owner,
+            yield* readThreadAuthority(owner, owner.spawnedBy.threadId),
+            pr,
+          );
+          if (!receipt) return undefined;
+          const all = yield* claims;
+          return all.unknown.length || all.unknownParked.length || collision(owner, pr, all.threads)
+            ? undefined
+            : receipt;
+        }),
+      ),
     armDefault: (id, pr, eligible) =>
       durableRecord(
         sql,
@@ -160,7 +205,20 @@ export const mergeRecordWrites = (
             all.threads.some((t) => t.id !== id && claimsPr(t, pr))
           )
             return undefined;
-          if (!eligible(owner, yield* readThreadAuthority(owner, id))) return undefined;
+          if (typeof eligible === "function") {
+            if (!eligible(owner, yield* readThreadAuthority(owner, id))) return undefined;
+          } else if (
+            !owner.spawnedBy ||
+            collision(owner, pr, all.threads) ||
+            !(yield* receiptFor(
+              sql,
+              owner,
+              yield* readThreadAuthority(owner, owner.spawnedBy.threadId),
+              pr,
+              eligible,
+            ))
+          )
+            return undefined;
           const setAt = Date.now();
           const defaultAuthorization = yield* armDefaultDecision(sql, pr, id, setAt);
           if (defaultAuthorization === undefined) return undefined;
@@ -200,7 +258,32 @@ export const mergeRecordWrites = (
     reserveMergeRequest: (requestId, threadId, stake) =>
       holderScope.acquire.pipe(
         Effect.flatMap((holder) =>
-          durably(reserveRevoking(sql, requestId, threadId, stake, Date.now(), threads, holder)),
+          stake.defaultAttempt !== undefined &&
+          stake.decliner === "host" &&
+          requestId.startsWith("exchange:")
+            ? durably(
+                reserveDefaultExchange(
+                  sql,
+                  requestId,
+                  threadId,
+                  stake.pr,
+                  stake.defaultAttempt,
+                  holder,
+                ),
+              ).pipe(
+                Effect.flatMap((reserved) =>
+                  reserved
+                    ? Effect.void
+                    : Effect.fail(
+                        new MergeDecisionUnrecorded({
+                          message: "The default attempt is no longer available.",
+                        }),
+                      ),
+                ),
+              )
+            : durably(
+                reserveRevoking(sql, requestId, threadId, stake, Date.now(), threads, holder),
+              ),
         ),
       ),
     resolveMergeRequest: (threadId, requestId, decision) =>
@@ -219,6 +302,8 @@ export const mergeRecordWrites = (
     claimRestoration: (pr) => durably(claimRestoration(sql, pr, Date.now())),
   } satisfies Pick<
     ThreadStoreShape,
+    | "takeDefaultAttempt"
+    | "defaultPeriod"
     | "recordPrCreation"
     | "clearRequests"
     | "putMergeFence"

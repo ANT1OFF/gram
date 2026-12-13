@@ -2,9 +2,11 @@ import {
   type BoundPr,
   type MergeIntent,
   samePr,
+  mergesWhenReadyByDefault,
   type Thread,
   type ThreadId,
 } from "@gram/contracts";
+import { creationScope, createdInClone } from "../persistence/pr-creations.ts";
 import { mergeDelegationStands } from "../orchestration/rules.ts";
 import type { ThreadUpdateContext } from "../persistence/thread-store.ts";
 import { bindingOf } from "./extra-prs.ts";
@@ -49,6 +51,21 @@ export const launchAuthority =
       context.workspace?.paused !== undefined
     )
       return false;
+    if (intent.defaultAuthorization !== undefined) {
+      const scope = creationScope(current);
+      if (
+        !scope ||
+        !createdInClone(scope, bound.repo) ||
+        !context.workspace ||
+        !mergesWhenReadyByDefault(context.workspace.charter) ||
+        current.spawnedBy?.mergeHold ||
+        current.checkout.branch !== owned?.branch ||
+        current.currentCheckout !== undefined ||
+        current.extraPrs?.some((extra) => samePr(extra, bound)) ||
+        JSON.stringify(binding.mergeWhenReady) !== JSON.stringify(intent)
+      )
+        return false;
+    }
     if (intent.allowedBy === "autonomy")
       return (
         owned !== undefined &&

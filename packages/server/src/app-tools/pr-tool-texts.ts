@@ -3,6 +3,17 @@ import * as Effect from "effect/Effect";
 import { bindingOf, type PrRef } from "../git/extra-prs.ts";
 import { prName } from "../git/merge-when-ready.ts";
 
+export const mergingAvailability =
+  (mergeUnavailable: string | undefined) => (tool: string, enabled: boolean) =>
+    mergeUnavailable === undefined || !enabled
+      ? Effect.void
+      : Effect.fail(
+          new AppToolError({
+            tool,
+            message: `Merging isn't available here (${mergeUnavailable}). Leave the pull request open and say it is ready: a person merges it.`,
+          }),
+        );
+
 /** Refuses `set_auto_merge` on a thread in babysit mode, where the user merges. */
 export const refuseInBabysit = (thread: Thread) =>
   thread.babysit === undefined
@@ -38,6 +49,22 @@ export const refuseOverHold = (
   return intent?.heldBy === "orchestrator" && caller === thread.id
     ? Effect.fail(new AppToolError({ tool, message: heldMessage(intent) }))
     : Effect.void;
+};
+
+/**
+ * Refuses GitHub's auto-merge on a worker its orchestrator held at spawn (`holdMerge`): that hold
+ * covers every merge of its pull requests, and only `merge_when_ready` carries it.
+ */
+export const refuseOverSpawnHold = (tool: string, thread: Thread) => {
+  const held = thread.spawnedBy?.mergeHold;
+  return held === undefined
+    ? Effect.void
+    : Effect.fail(
+        new AppToolError({
+          tool,
+          message: `This worker's orchestrator held its merges from the start ("${held.reason}"), and ${tool} would merge past that hold. Let merge_when_ready merge it once the orchestrator releases the hold.`,
+        }),
+      );
 };
 
 /** Why Gram doesn't merge while Watch PR is on: the user merges then. */

@@ -51,6 +51,7 @@ import { VerifyAppToolsLive, VerifyStatusLive } from "../verify/verify-tools.ts"
 import { PrCommentWakesLive } from "../babysit/pr-comments.ts";
 import { PrCommentReads } from "../git/pr-comments.ts";
 import { BabysitLive } from "../babysit/service.ts";
+import { MergeDefaultLive } from "../git/merge-default.ts";
 import { HiddenPrsLive } from "../git/hidden-prs.ts";
 import { WorktreeSweepLive } from "../git/worktree-gc.ts";
 import { ThreadArchive, ThreadArchiverLive } from "../orchestration/archive.ts";
@@ -847,6 +848,7 @@ export const ServerCore = Layer.unwrap(
         : join(config.dataDir, "kept-terminals");
     return Layer.mergeAll(
       HiddenPrsLive,
+      MergeDefaultLive,
       PrAppToolsLive,
       ReviewAppToolsLive,
       ReadAppToolsLive,

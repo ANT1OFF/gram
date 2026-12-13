@@ -2,7 +2,7 @@ import * as nodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { createPr, PrCreateFailed, prDraftFromCommits } from "./pr-create.ts";
+import { createPrWithReceipt, createPr, PrCreateFailed, prDraftFromCommits } from "./pr-create.ts";
 import { Proc, ProcLive } from "./proc.ts";
 import { hasGit, makeRepo, removeDir, run, tempDir, write } from "./test-utils.ts";
 
@@ -31,6 +31,20 @@ const fakeGh = (output: { status: number; stdout: string; stderr?: string }) => 
 };
 
 describe("createPr", () => {
+  it.effect("a loose URL for a zero or imprecise number never proves creation", () =>
+    Effect.gen(function* () {
+      for (const number of ["0", "001", "9007199254740992"]) {
+        const gh = fakeGh({ status: 0, stdout: `https://github.com/acme/web/pull/${number}` });
+        const receipt = yield* createPrWithReceipt("/repo", {
+          title: "Change",
+          body: "",
+          base: "main",
+          draft: false,
+        }).pipe(Effect.provide(gh.layer));
+        expect(receipt.unambiguous).toBe(false);
+      }
+    }),
+  );
   it.effect("runs gh pr create with the body on stdin and reads the new PR from its URL", () =>
     Effect.gen(function* () {
       const gh = fakeGh({ status: 0, stdout: "\nhttps://github.com/acme/web/pull/42\n" });

@@ -4,6 +4,7 @@ import {
   currentBaseOf,
   samePr,
   mergeReviewPolicyOf,
+  mergesWhenReadyByDefault,
   reviewBotsOf,
   autonomyOf,
   mergeAfterDependencies,
@@ -47,8 +48,15 @@ import {
   isMainPr,
   type PrRef,
 } from "./extra-prs.ts";
-import { ASK_AGAIN, approvalBlocker, mergeBlocker } from "./merge-blockers.ts";
-import { checkSiteFor, makeMergeChecks, noCheckoutIn, repoDirOf } from "./merge-sites.ts";
+import { approvalBlocker, mergeBlocker } from "./merge-blockers.ts";
+import {
+  checkProvenanceFor,
+  checkOwnershipWait,
+  checkSiteFor,
+  makeMergeChecks,
+  noCheckoutIn,
+  repoDirOf,
+} from "./merge-sites.ts";
 import { LocalChecks, type LocalCheck } from "./local-checks.ts";
 import { armedOf, makeCheckSettle } from "./merge-check-cancel.ts";
 import { armedKeys, prKey } from "./merge-attempts.ts";
@@ -58,11 +66,9 @@ import { GitRefresh } from "./platform.ts";
 import { GitStatePublisher } from "./publisher.ts";
 import {
   explainOwnershipBlocker,
-  OWNERSHIP_BLOCKERS,
   ownershipFix,
   ownedPrNoLongerStands,
   prHostOf,
-  workerPrBlocker,
   workerPrIdentity,
   workerPrOwnership,
 } from "./worker-pr.ts";
@@ -639,6 +645,11 @@ export const MergeWhenReadyLive = Layer.effect(
               let why: string | undefined;
               let fix: string | undefined;
               if (workspace === undefined) why = "the worker no longer belongs to a workspace";
+              else if (
+                intent.defaultAuthorization !== undefined &&
+                !mergesWhenReadyByDefault(workspace.charter)
+              )
+                why = "automatic merging is off";
               else if (autonomyOf(workspace.charter) !== "full")
                 why = "the workspace's autonomy is no longer full";
               else if (
@@ -1193,27 +1204,7 @@ export const MergeWhenReadyLive = Layer.effect(
           return verdict === "gone" ? take(turn.queued) : verdict;
         }),
       );
-    const checkProvenance = (
-      thread: Thread,
-      bound: BoundPr,
-      badge: PrStatus,
-      head: string,
-      intent: MergeIntent | undefined,
-    ): Effect.Effect<string | undefined> =>
-      Effect.gen(function* () {
-        if (
-          intent?.allowedBy === "user" &&
-          intent.approved?.head === head &&
-          approvalBlocker(intent, badge) === undefined
-        )
-          return undefined;
-        return yield* workerPrBlocker(thread, bound.repo, bound.number, head).pipe(
-          Effect.provideService(ThreadStore, store),
-          Effect.provideService(Proc, proc),
-          Effect.orElseSucceed(() => OWNERSHIP_BLOCKERS.unverified),
-        );
-      });
-
+    const checkProvenance = checkProvenanceFor(store, proc);
     const startLocalCheck = (
       thread: Thread,
       bound: BoundPr,
@@ -1234,19 +1225,29 @@ export const MergeWhenReadyLive = Layer.effect(
         const key = baseKey(bound.repo, badge.baseRef);
         if (movedBases.get(key)?.includes(base))
           return `GitHub still reads ${base.slice(0, 7)} as a base Gram moved on from`;
+
+        const automatic = intent.defaultAuthorization !== undefined;
         const provenance = yield* checkProvenance(thread, bound, badge, head, intent);
-        if (provenance !== undefined)
-          return `Gram doesn't run its own check of ${head.slice(0, 7)} on this machine, since ${prName(bound)} isn't this thread's own (${explainOwnershipBlocker(provenance).reason}) and the user didn't approve merging this head; CI on the head can still satisfy the merge, or ${ASK_AGAIN}`;
+        if (!automatic && provenance !== undefined)
+          return checkOwnershipWait(bound, head, provenance);
         const site = yield* siteOf(thread, bound);
         if (site === undefined) return noCheckoutIn(bound.repo);
         const dir = yield* checkSiteFor(site.checkout, repoDirOf(site.checkout));
+
+        const pinned = automatic
+          ? (yield* localChecks.configuration(dir, site.projectId)).config
+          : undefined;
+        if (automatic && !pinned) return undefined;
+        if (pinned?.repositorySetup) return "Re-arm manually to request setup approval.";
+
+        if (provenance !== undefined) return checkOwnershipWait(bound, head, provenance);
         const claim = yield* claimTurn(key, thread.id, bound, listener);
         if (claim === "running") return undefined;
         if (claim !== "claimed") return claim.waits;
         const found = yield* localChecks
           .ensure(dir, head, base, {
             ...(site.projectId === undefined ? {} : { projectId: site.projectId }),
-            approvalThread: thread.id,
+            ...(pinned === undefined ? { approvalThread: thread.id } : { run: pinned }),
             pr: bound,
             since: intent.setAt,
             ...(verificationAfter.has(key) ? { after: verificationAfter.get(key)! } : {}),

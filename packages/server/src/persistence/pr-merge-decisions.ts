@@ -46,6 +46,8 @@ export interface PrMergeDecision {
  * answer is acknowledged.
  */
 export interface MergeAtStake {
+  /** Only the observer supplies a consumed creation attempt, never an approval card. */
+  readonly defaultAttempt?: string;
   readonly pr: {
     readonly repo: string;
     readonly number: number;

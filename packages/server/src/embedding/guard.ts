@@ -53,7 +53,7 @@ export interface ActionCard {
 export type ActionGuard = (
   threadId: ThreadId,
   question: Pick<DecisionQuestion, "action" | "initiator" | "detail">,
-  card: Effect.Effect<ActionCard>,
+  card: Effect.Effect<ActionCard, ActionRefused>,
 ) => Effect.Effect<boolean, ActionRefused>;
 
 export interface ActionGuardDeps {
@@ -110,13 +110,27 @@ export const makeActionGuard =
         ).pipe(Effect.provideService(MergeVetoNotes, notes));
       return yield* exchange(deps, hook, threadId, question, card, notes).pipe(
         Effect.tap(() =>
-          end(undefined).pipe(
-            Effect.catch((unrecorded) =>
-              Effect.logWarning("a merge's exchange with the host stays reserved").pipe(
-                Effect.annotateLogs({ threadId, error: unrecorded.message }),
+          stake.defaultAttempt !== undefined
+            ? end(undefined).pipe(
+                Effect.orElseSucceed(() => false),
+                Effect.flatMap((ended) =>
+                  ended
+                    ? Effect.void
+                    : Effect.fail(
+                        new ActionRefused({
+                          message: "Could not confirm the end of the host decision.",
+                          undecided: true,
+                        }),
+                      ),
+                ),
+              )
+            : end(undefined).pipe(
+                Effect.catch((unrecorded) =>
+                  Effect.logWarning("a merge's exchange with the host stays reserved").pipe(
+                    Effect.annotateLogs({ threadId, error: unrecorded.message }),
+                  ),
+                ),
               ),
-            ),
-          ),
         ),
         Effect.catch((refused) =>
           end(refused).pipe(
@@ -126,7 +140,13 @@ export const makeActionGuard =
             }),
           ),
         ),
-        Effect.onInterrupt(() => end(undefined).pipe(Effect.ignore)),
+        Effect.onInterrupt(() =>
+          end(
+            stake.defaultAttempt === undefined
+              ? undefined
+              : new ActionRefused({ message: "Interrupted default attempt.", undecided: true }),
+          ).pipe(Effect.ignore),
+        ),
       );
     });
 
@@ -150,7 +170,7 @@ const exchange = (
   hook: DecisionHookShape,
   threadId: ThreadId,
   question: Parameters<ActionGuard>[1],
-  card: Effect.Effect<ActionCard>,
+  card: Effect.Effect<ActionCard, ActionRefused>,
   notes: VetoNotes = {},
 ) =>
   Effect.gen(function* () {

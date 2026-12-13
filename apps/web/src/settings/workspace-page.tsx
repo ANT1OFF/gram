@@ -19,7 +19,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { lazy, Suspense, useId, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { useApi } from "@/api/context";
@@ -38,7 +38,6 @@ import { useThreadDialogs } from "@/thread/thread-dialogs-store";
 
 import { useOpenBoard } from "@/orchestration/open-board";
 import { DraftActions, SaveHint } from "./save-hint";
-import { AutomaticDreamField } from "./automatic-dream-field";
 import { AutonomyField } from "./autonomy-field";
 import { Field, inputCls, NumberField } from "./fields";
 import { MergeReviewPolicyField } from "./merge-review-policy-field";
@@ -52,12 +51,10 @@ import { PauseAtLimitField } from "./pause-at-limit-field";
 import { RosterEditor } from "./roster-editor";
 import { RowMenuButton, type RowAction } from "./row-menu";
 import { RoutinesSection } from "./routines-section";
-import { SETTINGS_CARD, SETTINGS_STACK, SettingsGroup } from "./settings-group";
+import { SETTINGS_STACK, SettingsGroup } from "./settings-group";
 import { WorkerBriefFooterField } from "./worker-brief-footer-field";
 import { WorkerModeField } from "./worker-mode-field";
 import { useWorkspaceChanges } from "./workspace-actions";
-import { WorkspaceBrowserFields } from "./workspace-browser-field";
-import { WorkspaceConnectorsField } from "./workspace-connectors-field";
 import { WorkspaceReposField } from "./workspace-repos-field";
 import {
   autonomyLevel,
@@ -590,12 +587,14 @@ function AutonomySection({ state, changes }: { state: WorkspaceState; changes: C
   );
 }
 
+const WorkspaceMoreFields = lazy(async () => ({
+  default: (await import("./workspace-more-fields")).WorkspaceMoreFields,
+}));
+
 function MoreOptions({ state, changes }: { state: WorkspaceState; changes: Changes }) {
   const [open, setOpen] = useState(false);
   const id = useId();
-  const { workspace } = state;
-  const charter = changes.charter ?? state.charter;
-  const save = (next: OrchestratorCharter, title: string) => changes.saveCharter(next, title);
+  const [visited, setVisited] = useState(false);
   return (
     <section aria-label="More options" className="flex flex-col gap-2">
       <button
@@ -603,7 +602,10 @@ function MoreOptions({ state, changes }: { state: WorkspaceState; changes: Chang
         aria-expanded={open}
         aria-controls={id}
         data-testid="workspace-advanced"
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          setVisited(true);
+          setOpen(!open);
+        }}
         className="flex min-h-7 items-center gap-1 rounded-sm px-1 text-meta font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
         <ChevronRight
@@ -616,38 +618,11 @@ function MoreOptions({ state, changes }: { state: WorkspaceState; changes: Chang
         More options
       </button>
       <Expand open={open} id={id}>
-        <div className={SETTINGS_CARD}>
-          <WorkspaceConnectorsField
-            charter={charter}
-            disabled={changes.busy}
-            onChange={(next) =>
-              new Promise<void>((resolve, reject) => {
-                void changes
-                  .saveCharter(next, "Connectors saved", (message) => reject(new Error(message)))
-                  .then(resolve);
-              })
-            }
-          />
-          <WorkspaceBrowserFields
-            charter={charter}
-            disabled={changes.busy}
-            onChange={(next) =>
-              new Promise<void>((resolve, reject) => {
-                void changes
-                  .saveCharter(next, "Browser limits saved", (message) =>
-                    reject(new Error(message)),
-                  )
-                  .then(resolve);
-              })
-            }
-          />
-          <AutomaticDreamField
-            workspaceId={workspace.id}
-            charter={charter}
-            disabled={changes.busy}
-            onChange={(next) => void save(next, "Memory update setting saved")}
-          />
-        </div>
+        {visited && (
+          <Suspense fallback={null}>
+            <WorkspaceMoreFields state={state} changes={changes} />
+          </Suspense>
+        )}
       </Expand>
     </section>
   );

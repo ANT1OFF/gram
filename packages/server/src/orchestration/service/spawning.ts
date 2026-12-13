@@ -969,6 +969,7 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
               : { routine: { id: input.routine.id, name: input.routine.name } }),
             ...(askedBy === undefined ? {} : { askedBy }),
             ...(placement === undefined ? {} : { placement }),
+            ...(input.mergeHold === undefined ? {} : { mergeHold: input.mergeHold }),
           };
           const inFolder = (home: HomeWorker) =>
             Effect.gen(function* () {

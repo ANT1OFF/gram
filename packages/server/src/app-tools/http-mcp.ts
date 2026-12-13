@@ -1,3 +1,7 @@
+import { spawnDescription } from "../orchestration/spawn-description.ts";
+import { mergesWhenReadyByDefault } from "@gram/contracts";
+import { ThreadStore } from "../persistence/thread-store.ts";
+import * as Option from "effect/Option";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -47,6 +51,13 @@ export const toolInputSchema = (tool: AppTool): Tool["inputSchema"] => {
   };
 };
 
+export const listedToolInput = (tool: AppTool, offerHold: boolean) => {
+  const schema = toolInputSchema(tool);
+  if (offerHold || tool.descriptor.name !== "spawn_worker" || !schema.properties) return schema;
+  const { holdMerge: _, ...properties } = schema.properties;
+  return { ...schema, properties };
+};
+
 const textResult = (text: string, isError = false): CallToolResult =>
   isError
     ? { isError: true, content: [{ type: "text", text }] }
@@ -73,6 +84,7 @@ export const callAppTool = (tool: AppTool, args: unknown): Effect.Effect<CallToo
   );
 
 interface McpCalls {
+  readonly offerHold: Effect.Effect<boolean>;
   start(id: RequestId): AbortController;
   finish(id: RequestId, controller: AbortController): void;
   cancel(id: RequestId): void;
@@ -82,17 +94,23 @@ interface McpCalls {
 
 export const makeMcpServer = (tools: () => ReadonlyArray<AppTool>, calls?: McpCalls): Server => {
   const server = new Server({ name: "gram", version: "1.0.0" }, { capabilities: { tools: {} } });
-  server.setRequestHandler(ListToolsRequestSchema, () => ({
-    tools: tools().map((tool) => ({
-      name: tool.descriptor.name,
-      description: tool.descriptor.description,
-      inputSchema: toolInputSchema(tool),
-      annotations: appToolAnnotations(tool.descriptor.class),
-      ...(CORE_APP_TOOLS.has(tool.descriptor.name)
-        ? { _meta: { "anthropic/alwaysLoad": true } }
-        : {}),
-    })),
-  }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => {
+    const offerHold = calls !== undefined && (await Effect.runPromise(calls.offerHold));
+    return {
+      tools: tools().map((tool) => ({
+        name: tool.descriptor.name,
+        description:
+          tool.descriptor.name === "spawn_worker"
+            ? spawnDescription(offerHold)
+            : tool.descriptor.description,
+        inputSchema: listedToolInput(tool, offerHold),
+        annotations: appToolAnnotations(tool.descriptor.class),
+        ...(CORE_APP_TOOLS.has(tool.descriptor.name)
+          ? { _meta: { "anthropic/alwaysLoad": true } }
+          : {}),
+      })),
+    };
+  });
   server.setRequestHandler(CallToolRequestSchema, (request, extra) => {
     const tool = tools().find((t) => t.descriptor.name === request.params.name);
     if (tool === undefined) {
@@ -137,6 +155,7 @@ const methodNotAllowed = HttpServerResponse.text(
  */
 export const McpRoute = Layer.unwrap(
   Effect.gen(function* () {
+    const store = Option.getOrUndefined(yield* Effect.serviceOption(ThreadStore));
     const tokens = yield* McpTokens;
     const registry = yield* AppToolRegistry;
     const running = new Map<AbortSignal, Map<RequestId, AbortController>>();
@@ -161,6 +180,17 @@ export const McpRoute = Layer.unwrap(
         };
         response.once("close", onClose);
         const server = makeMcpServer(() => registry.forTransport(threadId, audience), {
+          offerHold:
+            audience !== "orchestrator" || !store
+              ? Effect.succeed(false)
+              : store.getThreadWithAuthority(threadId, threadId).pipe(
+                  Effect.map(
+                    ({ context }) =>
+                      context.workspace !== undefined &&
+                      mergesWhenReadyByDefault(context.workspace.charter),
+                  ),
+                  Effect.orElseSucceed(() => false),
+                ),
           disconnected: disconnected.signal,
           authorization,
           start: (id) => {

@@ -31,7 +31,11 @@ const boundWorker = (world: Parameters<typeof openOrchestrator>[0]) =>
     const { session, thread } = yield* openOrchestrator(world);
     const worker = yield* spawn(session, { feature: "voice-desktop" });
     yield* completeTurn(worker.session);
-    yield* atAutonomy(thread, "full");
+    yield* atAutonomy(thread, "full", { mergeDefault: "whenReady" });
+    yield* store.updateThread(worker.thread.id, (t) => ({
+      ...t,
+      checkout: { ...t.checkout, branchMade: true },
+    }));
     world.prHeads.set(12, { headRefName: worker.thread.checkout.branch! });
     const tools = registry.forTransport(worker.thread.id, "worker");
     const tool = (name: string) => tools.find((t) => t.descriptor.name === name)!;

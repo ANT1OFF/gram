@@ -1,3 +1,4 @@
+import { publishWithdrawals } from "./withdrawals.ts";
 import {
   autonomyOf,
   briefFooterOf,
@@ -118,6 +119,7 @@ const charterChangeNotes = (
     | "routeAtLimit"
     | "otherWorkerModels"
     | "watchDefaultBranch"
+    | "mergeDefault"
     | "routines"
     | "workerPacking"
     | "workersPerMachine"
@@ -161,6 +163,12 @@ const charterChangeNotes = (
         : "The user turned off other worker models: spawn workers only on the charter's worker models now.",
     );
   }
+  if ((before.mergeDefault === "whenReady") !== (after.mergeDefault === "whenReady"))
+    notes.push(
+      after.mergeDefault === "whenReady"
+        ? "At full autonomy, Gram can now queue new main pull requests opened in the Create PR dialog for workers. Use spawn_worker holdMerge for work that must wait for your release."
+        : "The user turned off automatic merging for worker pull requests. Gram removed automatically queued pull requests. Manual merges stay queued. Earlier pull requests need manual arming even if the setting is turned back on.",
+    );
   if ((before.watchDefaultBranch === true) !== (after.watchDefaultBranch === true)) {
     notes.push(
       after.watchDefaultBranch === true
@@ -430,7 +438,7 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
           }
           return { state: committedState, auditSeq: committedAudit, prior: priorCharter };
         }),
-      );
+      ).pipe(publishWithdrawals(kit));
       yield* workspacesChanged;
       yield* orchestrationChanged(workspaceId);
       yield* afterCharter(workspaceId, state, prior);
