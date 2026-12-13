@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.58.0](https://github.com/ANT1OFF/gram/compare/v1.57.0...v1.58.0) (2026-12-13)
+
+
+### Features
+
+* record pull request creation for delegated workers ([#1357](https://github.com/ANT1OFF/gram/issues/1357)) ([7b7ea21](https://github.com/ANT1OFF/gram/commit/7b7ea218314878a688748c62a54ccba5c112a2c5))
+
 ## [1.57.0](https://github.com/ANT1OFF/gram/compare/v1.56.0...v1.57.0) (2026-12-13)
 
 
