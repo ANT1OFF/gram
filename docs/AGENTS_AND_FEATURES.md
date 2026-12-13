@@ -506,7 +506,9 @@ your login, the worktrees its subagents work in, its agent id, logs and lock fil
 config again. A session's scheduled loops (its `resume_status.json`) aren't kept either. Grok
 refuses its agent's own edits to that config, and commands that name a config path there, in every
 mode. Bypass removes Gram's own card for those paths. Grok's native refusals still apply.
-Its subagents' worktrees stay open to it. A command that builds the path at run time (say
+In Grok Auto, with or without an outward gate, Gram checks shell command text. A symlink
+outside the home can hide the target from that check. Its subagents' worktrees stay open to it.
+A command that builds the path at run time (say
 with `printf`), or a process left running, can still write there, and that lasts only until the
 next start: the reset at each start is the boundary. Concurrent Gram Grok threads share the home,
 so such a write can reach another running thread before its next start. Commands it runs still see your `HOME`. The session takes the thread's permission
@@ -566,8 +568,11 @@ of all but its conversations (and their index), its sign-in (the method it recor
 installation id and its logs, then writes its settings again, and the CLI rebuilds the rest, its
 built-in skills included, as on a first start. In Bypass, Gram lets
 commands and edits there through, including reads of long tool outputs saved under `brain`.
-Other modes keep the folder check for commands and edits sent to Gram. It checks command text
-and targeted globs, so a shell alias or a path computed at run time can escape that check.
+Other modes keep the folder check for commands and edits sent to Gram. Gram asks about
+structured edits through a file symlink or a file with multiple hard links. In Auto without an
+outward gate, Gram shows requests Antigravity escalates. With a gate, Gram checks command text
+and targeted globs. A symlink outside the folder or a path computed at run time can hide the
+target of a shell command from that check.
 `HOME` stays yours, so the commands it runs see your home as usual. Settings →
 Connectors still shows and changes your own `agy`'s MCP servers, for use outside Gram. The session is always
 put in the thread's mode, never a default of Antigravity's own:
@@ -593,7 +598,7 @@ thread's extra folders holds one of them: the thread fails with that reason in t
 them aside or use another agent for that folder. Gram looks again before every turn, and a file
 that appeared during the session (from a command, say) ends the turn unprompted with the same
 reason. Bypass lets commands and edits under `.agents` through. The startup and turn checks
-still apply. Auto and stricter review modes keep the approval check for those edits.
+still apply. Auto and stricter review modes keep the approval check for those commands and edits.
 
 When a desktop has no keyring sign-in and Gram falls back on the `GEMINI_API_KEY` in its
 environment (below), the thread says so: it runs on that key and is billed to it.

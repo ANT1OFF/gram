@@ -192,13 +192,21 @@ const globsGuarded = (line: string, guarded: ReadonlySet<string>) =>
       );
     });
 
+const namedPaths = (call: Json, keys: ReadonlyArray<string>) => {
+  const input = record(call["rawInput"]);
+  return [
+    ...records(call["locations"]).map((at) => at["path"]),
+    ...keys.map((key) => input[key]),
+  ].filter((path): path is string => typeof path === "string" && path !== "");
+};
+
 /**
  * Whether a call that may change files touches one of the `guarded` folders, whose contents the
  * agent loads as its own config: its `command` line mentions one, or has a shell glob step that
  * would match one (`antigravity-own*`, `.agen?s`; a step of wildcards alone names nothing in
  * particular and, as in the shell, only a step starting with a dot matches a name that does), a
  * path it names (its `locations`
- * and its input's `keys`) runs through one, as written or once links are followed, or a writing
+ * and its input's `keys`) runs through one, cannot be resolved safely, or a writing
  * call, or one of kind `other` with no command line, names no path at all.
  */
 export const touchesGuarded = (
@@ -215,11 +223,7 @@ export const touchesGuarded = (
   if (line !== undefined && globsGuarded(line, names)) return true;
   const kind = text(call["kind"]) ?? "other";
   if (kind === "execute" || READING_KINDS.has(kind)) return false;
-  const input = record(call["rawInput"]);
-  const named = [
-    ...records(call["locations"]).map((at) => at["path"]),
-    ...keys.map((key) => input[key]),
-  ].filter((path): path is string => typeof path === "string" && path !== "");
+  const named = namedPaths(call, keys);
   if (named.length === 0)
     return WRITING_KINDS.has(kind) || (kind === "other" && line === undefined);
   const cwd = roots[0] ?? "/";
@@ -229,7 +233,8 @@ export const touchesGuarded = (
     return (
       inGuarded(path, names) ||
       inGuarded(absolute, names) ||
-      (real !== undefined && inGuarded(real, names))
+      real === undefined ||
+      inGuarded(real, names)
     );
   });
 };
@@ -272,11 +277,17 @@ export const answerItself = (
     touchesGuarded(call, roots, keys, facts.guarded ?? [], facts.command)
   )
     return undefined;
-  const kind = text(call["kind"]);
+  const kind = text(call["kind"]) ?? "other";
   if (mode === "acceptEdits" && kind === "edit" && editWithin(call, roots, facts.editKeys))
     return "allow";
   if (mode !== "bypassPermissions" && mode !== "auto") return undefined;
   if (gate === undefined) return mode === "auto" && facts.autoAsks === true ? undefined : "allow";
-  if (facts.command === undefined) return kind === "execute" ? undefined : "allow";
+  if (facts.command === undefined) {
+    const opaque =
+      (facts.guarded?.length ?? 0) > 0 &&
+      (kind === "other" || WRITING_KINDS.has(kind)) &&
+      namedPaths(call, keys).length === 0;
+    return kind === "execute" || opaque ? undefined : "allow";
+  }
   return gateAsks(gate, outwardKind(facts.command)) ? undefined : "allow";
 };
