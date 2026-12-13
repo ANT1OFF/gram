@@ -148,9 +148,11 @@ changes into events that wake the thread that cares:
 - **Merge decisions.** Gram keeps the latest merge decision on each pull request, apart from any
   thread: armed, held or stopped through `merge_when_ready` or `set_auto_merge`, sent to GitHub
   from the app's merge button, declined on Gram's card or by the embedding app's policy, or
-  uncertain when a card ended with nobody's answer. A stop or decline from a thread that never
-  bound the PR is kept all the same, and a refused call keeps nothing. The record is never trimmed
-  or deleted. Pull requests threads already held when it was made are recorded as found then, and
+  uncertain when a card ended with nobody's answer or the app's policy couldn't be reached. A stop
+  or decline from a thread that never bound the PR is kept all the same, with no owning thread,
+  and a refused call keeps nothing. When Gram can't write a decision, an arm or merge isn't done
+  and says why, while a stop or hold still takes effect and the call reports it unrecorded. The
+  record is never trimmed or deleted. Pull requests threads already held when it was made are recorded as found then, and
   a thread it couldn't read leaves a store-wide mark. Only Gram's own tools, cards and app actions
   are recorded: a merge, stop or approval made with `gh` in a shell or in another GitHub client is
   not.

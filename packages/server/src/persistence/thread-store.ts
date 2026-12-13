@@ -121,9 +121,11 @@ import {
   readableRow,
   readableRows,
 } from "./stored.ts";
-import { durableCommit, durableSqliteLayer } from "./durable-commit.ts";
+import { durableCommit, durableRecord, durableSqliteLayer } from "./durable-commit.ts";
 import {
+  type MergeDecisionUnrecorded,
   readPrMergeDecision,
+  unrecordedFrom,
   writePrMergeDecision,
   type PrMergeDecision,
   type StoredPrMergeDecision,
@@ -523,20 +525,27 @@ export interface ThreadStoreShape {
     readonly unknown: ReadonlyArray<ThreadId>;
     readonly unknownParked: ReadonlyArray<ThreadId>;
   }>;
-  /**
-   * Edits a thread in one transaction. With `decision`, asked after `f` with what it returned, the
-   * merge decision it names is recorded in that same transaction (`pr_merge_decisions`), whether or
-   * not the thread changed, and the commit is durable; `undefined` (a refusal) records nothing.
-   */
   updateThread(
     id: ThreadId,
     f: (thread: Thread, context?: ThreadUpdateContext) => Thread,
     authorityCaller?: ThreadId,
     claimScan?: { readonly pr: { readonly repo: string; readonly number: number } },
-    decision?: (next: Thread) => PrMergeDecision | undefined,
   ): Effect.Effect<Thread, ThreadNotFound>;
+  /**
+   * `updateThread` that also records a merge decision (`pr_merge_decisions`) in the same durable
+   * transaction. `decision` is asked with the thread as it will be written, after normalizing and
+   * the store's own guards, so it sees what the edit actually did; `undefined` (a refusal, or an
+   * edit the guards undid) records nothing. Nothing commits when the write fails.
+   */
+  updateThreadDeciding(
+    id: ThreadId,
+    f: (thread: Thread, context?: ThreadUpdateContext) => Thread,
+    decision: (written: Thread) => PrMergeDecision | undefined,
+    authorityCaller?: ThreadId,
+    claimScan?: { readonly pr: { readonly repo: string; readonly number: number } },
+  ): Effect.Effect<Thread, ThreadNotFound | MergeDecisionUnrecorded>;
   /** Records a merge decision with no thread edit, durably (`pr_merge_decisions`). */
-  recordPrMergeDecision(decision: PrMergeDecision): Effect.Effect<void>;
+  recordPrMergeDecision(decision: PrMergeDecision): Effect.Effect<void, MergeDecisionUnrecorded>;
   /** The merge decision recorded on `pr`, if any. */
   prMergeDecision(pr: {
     readonly repo: string;
@@ -1754,37 +1763,47 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
           ),
         );
 
-      const updateThread: ThreadStoreShape["updateThread"] = (
+      const editThread = (
+        id: ThreadId,
+        f: Parameters<ThreadStoreShape["updateThread"]>[1],
+        authorityCaller: ThreadId | undefined,
+        claimScan: Parameters<ThreadStoreShape["updateThread"]>[3],
+        decision?: Parameters<ThreadStoreShape["updateThreadDeciding"]>[2],
+      ) =>
+        Effect.gen(function* () {
+          const thread = yield* readThread(id);
+          const base =
+            authorityCaller === undefined && claimScan === undefined
+              ? undefined
+              : yield* readThreadAuthority(thread, authorityCaller ?? id);
+          const context =
+            claimScan === undefined
+              ? base
+              : {
+                  ...base!,
+                  prClaimedByOther: yield* otherThreadBindsPr(id, claimScan.pr),
+                  prArmedByOther: armedByOther((yield* claimRows).threads, id, claimScan.pr),
+                };
+          const next = yield* holdForReservations(
+            thread,
+            keepReader(thread, normalizeThreadPrs(f(thread, context))),
+          ).pipe(Effect.flatMap((held) => holdForArmedFollowers(thread, held)));
+          const written = stampParked(thread, next, Date.now());
+          const decided = decision?.(written);
+          if (decided !== undefined) yield* writePrMergeDecision(sql, decided, Date.now());
+          return yield* writeThread(written);
+        });
+      const updateThread: ThreadStoreShape["updateThread"] = (id, f, authorityCaller, claimScan) =>
+        tx(editThread(id, f, authorityCaller, claimScan));
+      const updateThreadDeciding: ThreadStoreShape["updateThreadDeciding"] = (
         id,
         f,
+        decision,
         authorityCaller,
         claimScan,
-        decision,
       ) =>
-        (decision === undefined ? tx : durableFence)(
-          Effect.gen(function* () {
-            const thread = yield* readThread(id);
-            const base =
-              authorityCaller === undefined && claimScan === undefined
-                ? undefined
-                : yield* readThreadAuthority(thread, authorityCaller ?? id);
-            const context =
-              claimScan === undefined
-                ? base
-                : {
-                    ...base!,
-                    prClaimedByOther: yield* otherThreadBindsPr(id, claimScan.pr),
-                    prArmedByOther: armedByOther((yield* claimRows).threads, id, claimScan.pr),
-                  };
-            const edited = f(thread, context);
-            const decided = decision?.(edited);
-            if (decided !== undefined) yield* writePrMergeDecision(sql, decided, Date.now());
-            const next = yield* holdForReservations(
-              thread,
-              keepReader(thread, normalizeThreadPrs(edited)),
-            ).pipe(Effect.flatMap((held) => holdForArmedFollowers(thread, held)));
-            return yield* writeThread(stampParked(thread, next, Date.now()));
-          }),
+        durableRecord(sql, editThread(id, f, authorityCaller, claimScan, decision)).pipe(
+          Effect.catch((e) => Effect.fail(e instanceof SqlError ? unrecordedFrom(e) : e)),
         );
 
       const takeRev = (threadId: string, reset = false) =>
@@ -2516,8 +2535,11 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
               return { thread, context: yield* readThreadAuthority(thread, callerId) };
             }),
           ),
+        updateThreadDeciding,
         recordPrMergeDecision: (decision) =>
-          durableFence(writePrMergeDecision(sql, decision, Date.now())),
+          durableRecord(sql, writePrMergeDecision(sql, decision, Date.now())).pipe(
+            Effect.mapError(unrecordedFrom),
+          ),
         prMergeDecision: (pr) => run(readPrMergeDecision(sql, pr)),
         listMergeFences: run(
           sql<{ data: string }>`SELECT data FROM merge_fences`.pipe(

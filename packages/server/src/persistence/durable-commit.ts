@@ -184,3 +184,42 @@ export const durableCommit = <A, E, R>(
       }),
     ),
   );
+
+/**
+ * `durableCommit` for a write whose failure the caller handles: every SQL failure before COMMIT
+ * is a typed `SqlError`, with the transaction rolled back. Once COMMIT has run the write stands,
+ * whatever restoring NORMAL then does: a connection that can't be restored, or rolled back, is
+ * discarded rather than failing a write that committed.
+ */
+export const durableRecord = <A, E, R>(
+  sql: SqlClient.SqlClient,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E | SqlError, R> =>
+  Effect.scoped(
+    Effect.uninterruptible(
+      Effect.gen(function* () {
+        const conn = yield* sql.reserve;
+        if (!isOwned(conn)) {
+          return yield* Effect.die(new Error("durableRecord requires durableSqliteLayer"));
+        }
+        const discard = conn[discardConnection];
+        const execute = (text: string) => conn.executeUnprepared(text, [], undefined);
+        const orDiscard = (step: Effect.Effect<unknown, SqlError>) =>
+          step.pipe(
+            Effect.asVoid,
+            Effect.catch(() => Effect.sync(discard)),
+          );
+        return yield* execute("PRAGMA synchronous = FULL").pipe(
+          Effect.andThen(execute("BEGIN IMMEDIATE")),
+          Effect.andThen(
+            effect.pipe(
+              Effect.provideService(sql.transactionService, [conn, 0]),
+              Effect.tap(() => execute("COMMIT")),
+              Effect.onError(() => orDiscard(execute("ROLLBACK"))),
+            ),
+          ),
+          Effect.ensuring(orDiscard(execute("PRAGMA synchronous = NORMAL"))),
+        );
+      }),
+    ),
+  );

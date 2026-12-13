@@ -1,6 +1,7 @@
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { SqlClient } from "../platform/unstable.ts";
+import { SqlClient, type SqlError } from "../platform/unstable.ts";
 
 /**
  * What someone decided about a pull request's merge, as `pr_merge_decisions` keeps it: `armed`,
@@ -29,12 +30,32 @@ export interface PrMergeDecision {
   readonly owner?: string | undefined;
 }
 
+/**
+ * A merge decision that didn't commit: the store couldn't write it (busy past its timeout, a full
+ * disk, a failed COMMIT), so nothing of that transaction was kept.
+ */
+export class MergeDecisionUnrecorded extends Data.TaggedError("MergeDecisionUnrecorded")<{
+  readonly message: string;
+}> {}
+
+/** The unrecorded decision for a store write that failed with `error`. */
+export const unrecordedFrom = (error: SqlError): MergeDecisionUnrecorded =>
+  new MergeDecisionUnrecorded({
+    message: `Gram couldn't record the merge decision (${error.reason.cause instanceof Error ? error.reason.cause.message : error.message}), so nothing of it was kept.`,
+  });
+
 /** A decision as stored, with when it was last written. */
 export interface StoredPrMergeDecision extends PrMergeDecision {
   readonly at: number;
 }
 
 const NOW_MS = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
+
+const isGitHubOwnerSlashName = (
+  value: string,
+) => `(typeof(${value}) = 'text' AND ${value} GLOB '?*/?*'
+  AND ${value} NOT GLOB '*/*/*' AND ${value} NOT GLOB '*[^A-Za-z0-9._/-]*'
+  AND substr(${value}, 1, instr(${value}, '/') - 1) NOT GLOB '*[^A-Za-z0-9-]*')`;
 
 /**
  * Migration 0025: the table, and a row for every pull request the store already holds an intent or
@@ -58,59 +79,75 @@ export const prMergeDecisions = Effect.gen(function* () {
     at INTEGER NOT NULL,
     detail TEXT
   )`;
-  yield* sql.unsafe(`CREATE TEMP TABLE pr_refs AS
-    WITH stored(source, id, data) AS (
-      SELECT 'thread', id, data FROM threads
+  yield* sql.unsafe(`CREATE TEMP TABLE pr_docs AS
+    SELECT source, id, data FROM (
+      SELECT 'thread' AS source, id, data FROM threads
       UNION ALL SELECT 'closed', thread_id, data FROM closed_threads
+      UNION ALL SELECT 'fence', key, data FROM merge_fences
+      UNION ALL SELECT 'freeze', key, data FROM merge_freezes
+    ) WHERE (CASE WHEN json_valid(data) THEN json_type(data) END) = 'object'`);
+  yield* sql.unsafe(`CREATE TEMP TABLE pr_refs AS
+    WITH spots(source, id, data, path, repo_path, kind) AS (
+      SELECT source, id, data, '$.boundPr', '$.boundPr.repo', 'binding' FROM pr_docs
+        WHERE source IN ('thread', 'closed') AND json_type(data, '$.boundPr') IS NOT NULL
+      UNION ALL
+      SELECT d.source, d.id, d.data, e.fullkey, e.fullkey || '.repo', 'binding'
+        FROM pr_docs AS d, json_each(d.data, '$.extraPrs') AS e
+        WHERE d.source IN ('thread', 'closed') AND json_type(d.data, '$.extraPrs') = 'array'
+      UNION ALL
+      SELECT source, id, data, '$.pending.pr', '$.pending.pr.repo', 'pending' FROM pr_docs
+        WHERE source = 'fence' AND json_type(data, '$.pending') IS NOT NULL
+      UNION ALL
+      SELECT d.source, d.id, d.data, e.fullkey, '$.repo', 'disarmed'
+        FROM pr_docs AS d, json_each(d.data, '$.disarmed') AS e
+        WHERE d.source = 'freeze' AND json_type(d.data, '$.disarmed') = 'array'
     ),
-    readable AS (SELECT * FROM stored WHERE json_valid(data)),
-    refs(source, id, repo, number) AS (
-      SELECT source, id, json_extract(data, '$.boundPr.repo'), json_extract(data, '$.boundPr.number')
-        FROM readable WHERE json_type(data, '$.boundPr') = 'object'
-      UNION ALL
-      SELECT readable.source, readable.id, json_extract(each.value, '$.repo'),
-          json_extract(each.value, '$.number')
-        FROM readable, json_each(readable.data, '$.extraPrs') AS each
-        WHERE json_type(readable.data, '$.extraPrs') = 'array'
-      UNION ALL
-      SELECT 'fence', key, json_extract(data, '$.pending.pr.repo'),
-          json_extract(data, '$.pending.pr.number')
-        FROM merge_fences WHERE json_valid(data) AND json_type(data, '$.pending') IS NOT NULL
-      UNION ALL
-      SELECT 'freeze', f.key, json_extract(f.data, '$.repo'), json_extract(each.value, '$.number')
-        FROM merge_freezes AS f, json_each(f.data, '$.disarmed') AS each
-        WHERE json_valid(f.data) AND json_type(f.data, '$.disarmed') = 'array'
+    ids AS (
+      SELECT source, id, data, path, kind,
+        CASE WHEN json_type(data, repo_path) = 'text' THEN json_extract(data, repo_path) END AS repo,
+        CASE WHEN json_type(data, path || '.number') = 'integer'
+          THEN json_extract(data, path || '.number') END AS number
+      FROM spots
     )
-    SELECT source, id, repo, number,
-      typeof(repo) = 'text' AND repo GLOB '?*/?*' AND repo NOT GLOB '*/*/*'
-        AND instr(repo, ' ') = 0 AND instr(repo, char(9)) = 0 AND instr(repo, char(10)) = 0
-        AND typeof(number) = 'integer' AND number > 0 AS valid
-    FROM refs`);
+    SELECT source || ':' || id AS place, repo, number,
+      CASE WHEN ${isGitHubOwnerSlashName("repo")} AND number > 0 THEN 1 ELSE 0 END AS identified,
+      CASE WHEN json_type(data, path) = 'object' AND CASE kind
+        WHEN 'binding' THEN json_type(data, path || '.monitor') IN ('true', 'false')
+          AND coalesce(json_type(data, path || '.mergeWhenReady'), 'object') = 'object'
+        WHEN 'pending' THEN json_type(data, '$.pending') = 'object'
+          AND json_type(data, '$.pending.threadId') = 'text'
+          AND json_type(data, '$.pending.head') = 'text'
+          AND json_type(data, '$.pending.at') IN ('integer', 'real')
+        ELSE json_type(data, path || '.method') = 'text' END
+      THEN 1 ELSE 0 END AS shaped
+    FROM ids`);
   yield* sql.unsafe(`INSERT OR IGNORE INTO pr_merge_decisions (repo, number, kind, at)
-    SELECT repo, number, 'preexisting', ${NOW_MS} FROM pr_refs WHERE valid`);
+    SELECT repo, number, 'preexisting', ${NOW_MS} FROM pr_refs WHERE identified = 1`);
   yield* sql.unsafe(`INSERT INTO pr_merge_decision_marks (key, at, detail)
     SELECT 'uncertain', ${NOW_MS}, json_group_array(DISTINCT place) FROM (
-      SELECT source || ':' || id AS place FROM pr_refs WHERE NOT valid
-      UNION ALL SELECT 'thread:' || id FROM threads WHERE NOT json_valid(data)
-        OR json_type(data, '$.boundPr') NOT IN ('object', 'null')
-        OR json_type(data, '$.extraPrs') NOT IN ('array', 'null')
-      UNION ALL SELECT 'closed:' || thread_id FROM closed_threads WHERE NOT json_valid(data)
-        OR json_type(data, '$.boundPr') NOT IN ('object', 'null')
-        OR json_type(data, '$.extraPrs') NOT IN ('array', 'null')
-      UNION ALL SELECT 'thread:' || t.id FROM threads AS t, json_each(t.data, '$.extraPrs') AS each
-        WHERE json_valid(t.data) AND json_type(t.data, '$.extraPrs') = 'array'
-          AND each.type != 'object'
-      UNION ALL SELECT 'closed:' || c.thread_id FROM closed_threads AS c,
-          json_each(c.data, '$.extraPrs') AS each
-        WHERE json_valid(c.data) AND json_type(c.data, '$.extraPrs') = 'array'
-          AND each.type != 'object'
-      UNION ALL SELECT 'fence:' || key FROM merge_fences WHERE NOT json_valid(data)
-      UNION ALL SELECT 'freeze:' || key FROM merge_freezes WHERE NOT json_valid(data)
-        OR json_type(data, '$.disarmed') NOT IN ('array', 'null')
+      SELECT place FROM pr_refs WHERE identified = 0 OR shaped = 0
+      UNION ALL SELECT 'thread:' || id FROM threads
+        WHERE id NOT IN (SELECT id FROM pr_docs WHERE source = 'thread')
+      UNION ALL SELECT 'closed:' || thread_id FROM closed_threads
+        WHERE thread_id NOT IN (SELECT id FROM pr_docs WHERE source = 'closed')
+      UNION ALL SELECT 'fence:' || key FROM merge_fences
+        WHERE key NOT IN (SELECT id FROM pr_docs WHERE source = 'fence')
+      UNION ALL SELECT 'freeze:' || key FROM merge_freezes
+        WHERE key NOT IN (SELECT id FROM pr_docs WHERE source = 'freeze')
+      UNION ALL SELECT source || ':' || id FROM pr_docs WHERE CASE source
+        WHEN 'fence' THEN json_type(data, '$.key') IS NOT 'text'
+          OR json_type(data, '$.moved') IS NOT 'array'
+        WHEN 'freeze' THEN NOT coalesce(${isGitHubOwnerSlashName("json_extract(data, '$.repo')")}, 0)
+          OR json_type(data, '$.repo') IS NOT 'text'
+          OR json_type(data, '$.branch') IS NOT 'text'
+          OR coalesce(json_type(data, '$.disarmed'), 'array') != 'array'
+        ELSE json_type(data, '$.id') IS NOT 'text'
+          OR coalesce(json_type(data, '$.extraPrs'), 'array') != 'array' END
     )`);
   yield* sql`DELETE FROM pr_merge_decision_marks WHERE key = 'uncertain' AND detail = '[]'`;
   yield* sql.unsafe(`INSERT INTO pr_merge_decision_marks (key, at) VALUES ('since', ${NOW_MS})`);
   yield* sql`DROP TABLE pr_refs`;
+  yield* sql`DROP TABLE pr_docs`;
 });
 
 /**

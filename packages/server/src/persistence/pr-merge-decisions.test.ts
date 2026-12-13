@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqlClient } from "../platform/unstable.ts";
 import { migrations, migratorOptions } from "./migrations.ts";
+import { intentDecision } from "../app-tools/merge-decisions.ts";
 import { ThreadStore } from "./thread-store.ts";
 
 // Invented repositories and threads only: no real pull request, account or database.
@@ -102,7 +103,7 @@ const seed = (broken: boolean) =>
     yield* sql`INSERT INTO merge_freezes (key, data) VALUES ('acme/app#main', ${raw({
       repo: "acme/app",
       branch: "main",
-      disarmed: [{ number: 6 }],
+      disarmed: [{ number: 6, method: "squash" }],
     })})`;
     if (!broken) return;
     yield* thread("malformed", "{not json");
@@ -118,6 +119,41 @@ const seed = (broken: boolean) =>
       branch: "main",
       disarmed: "everything",
     })})`;
+    // A string beside good elements: the migration must still start, and keep the good ones.
+    yield* thread(
+      "stringy",
+      threadOf("stringy", { parked: true, extraPrs: [bound("acme/app", 16)] }),
+      true,
+    ).pipe(
+      Effect.andThen(sql`UPDATE threads SET data = json_insert(data, '$.extraPrs[#]', 'broken')
+      WHERE id = 'stringy'`),
+    );
+    yield* sql`INSERT INTO closed_threads (thread_id, closed_at, data)
+      VALUES ('closed-stringy', 1, ${raw({ ...threadOf("closed-stringy"), extraPrs: ["broken", bound("acme/app", 20)] })})`;
+    yield* sql`INSERT INTO merge_freezes (key, data) VALUES ('acme/app#release', ${raw({
+      repo: "acme/app",
+      branch: "release",
+      disarmed: ["broken", { number: 17, method: "squash" }],
+    })})`;
+    // Valid JSON in the wrong shape: an array for a thread, a binding missing a required field, a
+    // boolean for a number, a carriage return in a name, a fence and a freeze missing their keys.
+    yield* thread("listed", []);
+    const { id: _, ...nameless } = threadOf("nameless", { boundPr: bound("acme/app", 22) });
+    yield* thread("nameless", nameless);
+    yield* thread("keyed", { ...threadOf("keyed"), extraPrs: { first: bound("acme/app", 23) } });
+    yield* thread("unmonitored", {
+      ...threadOf("unmonitored"),
+      boundPr: { repo: "acme/app", number: 18 },
+    });
+    yield* thread("boolean", {
+      ...threadOf("boolean"),
+      boundPr: bound("acme/flag", true as never),
+    });
+    yield* thread("returned", { ...threadOf("returned"), boundPr: bound("acme/app\r", 21) });
+    yield* sql`INSERT INTO merge_fences (key, data) VALUES ('acme/app#next', ${raw({
+      pending: { pr: { repo: "acme/app", number: 19 }, threadId: "live", head: "h", at: 1 },
+    })})`;
+    yield* sql`INSERT INTO merge_freezes (key, data) VALUES ('acme/app#dev', ${raw({ repo: "acme/app" })})`;
   });
 
 const preexisting = (numbers: ReadonlyArray<number>) =>
@@ -149,17 +185,28 @@ describe("migration 0025: one merge decision per pull request", () => {
       yield* seed(true).pipe(Effect.provide(open(file, before)));
       yield* Effect.gen(function* () {
         // The loose thread's readable extra is still recorded; nothing is guessed for the rest.
-        expect(yield* rows).toEqual(preexisting([1, 2, 3, 4, 5, 6, 11]));
+        expect(yield* rows).toEqual(preexisting([1, 2, 3, 4, 5, 6, 11, 16, 17, 18, 19, 20, 22]));
         const barrier = (yield* marks).find((m) => m.key === "uncertain");
         expect((JSON.parse(barrier!.detail!) as Array<string>).toSorted()).toEqual([
           "closed:closed-malformed",
+          "closed:closed-stringy",
+          "fence:acme/app#next",
           "fence:acme/lib#main",
+          "freeze:acme/app#dev",
+          "freeze:acme/app#release",
           "freeze:acme/lib#main",
+          "thread:boolean",
+          "thread:keyed",
+          "thread:listed",
           "thread:loose",
           "thread:malformed",
+          "thread:nameless",
+          "thread:returned",
           "thread:scalar",
           "thread:spaced",
+          "thread:stringy",
           "thread:textual",
+          "thread:unmonitored",
         ]);
       }).pipe(Effect.provide(open(file, migrations)));
     }).pipe(Effect.scoped),
@@ -232,45 +279,97 @@ describe("recording a merge decision", () => {
     }).pipe(Effect.provide(ThreadStore.layerSqlite(":memory:"))),
   );
 
+  const writer = Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO projects (id, root, name)
+      VALUES ('decisions-project', '/invented/decisions', 'decisions')`;
+    const thread = threadOf("writer");
+    yield* store.insertThread(thread);
+    return { store, sql, thread, stored: yield* store.getThread(thread.id) };
+  });
+
   it.effect("with a thread write commits both, or neither when the edit is refused", () =>
     Effect.gen(function* () {
-      const store = yield* ThreadStore;
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql`INSERT INTO projects (id, root, name)
-        VALUES ('decisions-project', '/invented/decisions', 'decisions')`;
-      const thread = threadOf("writer");
-      yield* store.insertThread(thread);
-      const stored = yield* store.getThread(thread.id);
+      const { store, thread, stored } = yield* writer;
       // A refusal: the edit leaves the thread and names no decision.
-      yield* store.updateThread(
+      yield* store.updateThreadDeciding(
         thread.id,
         (t) => t,
-        undefined,
-        undefined,
         () => undefined,
       );
       expect(yield* store.prMergeDecision(pr)).toBeUndefined();
-      // A stop on a pull request the thread never bound: the thread is unchanged, the row is new.
-      yield* store.updateThread(
+      // A stop on a pull request the thread never bound: the row is new, and names no owner.
+      yield* store.updateThreadDeciding(
         thread.id,
         (t) => t,
-        undefined,
-        undefined,
-        () => ({
-          ...pr,
-          kind: "stopped",
-          actor: thread.id,
-          owner: thread.id,
-        }),
+        () => ({ ...pr, kind: "stopped", actor: thread.id }),
       );
-      expect(yield* store.prMergeDecision(pr)).toMatchObject({
-        kind: "stopped",
-        actor: thread.id,
-        owner: thread.id,
-      });
+      const row = yield* store.prMergeDecision(pr);
+      expect(row).toMatchObject({ kind: "stopped", actor: thread.id });
+      expect(row?.owner).toBeUndefined();
       const after = yield* store.getThread(thread.id);
       expect(after.boundPr).toEqual(stored.boundPr);
       expect(after.extraPrs).toEqual(stored.extraPrs);
+    }).pipe(Effect.provide(ThreadStore.layerSqlite(":memory:"))),
+  );
+
+  for (const failing of ["decision", "thread"] as const)
+    it.effect(`a failing ${failing} write keeps neither, as a typed error`, () =>
+      Effect.gen(function* () {
+        const { store, sql, thread } = yield* writer;
+        yield* failing === "decision"
+          ? sql`CREATE TRIGGER refuse BEFORE INSERT ON pr_merge_decisions
+              BEGIN SELECT RAISE(ABORT, 'invented failure'); END`
+          : sql`CREATE TRIGGER refuse BEFORE UPDATE ON threads
+              BEGIN SELECT RAISE(ABORT, 'invented failure'); END`;
+        const error = yield* store
+          .updateThreadDeciding(
+            thread.id,
+            (t) => ({ ...t, title: "renamed" }),
+            () => ({ ...pr, kind: "armed", actor: thread.id }),
+          )
+          .pipe(Effect.flip);
+        expect(error).toMatchObject({ _tag: "MergeDecisionUnrecorded" });
+        expect(error.message).toContain("invented failure");
+        const recorded = yield* store
+          .recordPrMergeDecision({ ...pr, number: 13, kind: "stopped", actor: thread.id })
+          .pipe(Effect.flip, Effect.option);
+        yield* sql`DROP TRIGGER refuse`;
+        expect(yield* store.prMergeDecision(pr)).toBeUndefined();
+        expect((yield* store.getThread(thread.id)).title).toBe("writer");
+        // A decision-only write fails typed too, and keeps nothing.
+        expect(recorded._tag === "Some").toBe(failing === "decision");
+        expect((yield* store.prMergeDecision({ ...pr, number: 13 })) === undefined).toBe(
+          failing === "decision",
+        );
+      }).pipe(Effect.provide(ThreadStore.layerSqlite(":memory:"))),
+    );
+
+  it.effect("an arm the store's guards undo keeps the earlier stop", () =>
+    Effect.gen(function* () {
+      const { store, thread } = yield* writer;
+      yield* store.recordPrMergeDecision({ ...pr, kind: "stopped", actor: "earlier" });
+      // Another thread's merge of #12 is reserved and outlived its claim: a new binding gives way.
+      yield* store.putMergeFence({
+        key: "acme/app#main",
+        moved: [],
+        pending: { pr, threadId: "launcher" as ThreadId, head: "h", at: 1 },
+      });
+      const written = yield* store.updateThreadDeciding(
+        thread.id,
+        (t) => ({
+          ...t,
+          boundPr: {
+            ...pr,
+            monitor: false,
+            mergeWhenReady: { method: "squash", allowedBy: "user", setAt: 5 },
+          },
+        }),
+        (next) => intentDecision(next, pr, true, thread.id, 5),
+      );
+      expect(written.boundPr).toBeUndefined();
+      expect(yield* store.prMergeDecision(pr)).toMatchObject({ kind: "stopped", actor: "earlier" });
     }).pipe(Effect.provide(ThreadStore.layerSqlite(":memory:"))),
   );
 });

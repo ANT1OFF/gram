@@ -6,6 +6,7 @@ import { describe, expect, it } from "@effect/vitest";
 import type { ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { DatabaseSync } from "node:sqlite";
 import { hasGit } from "../git/test-repo.ts";
 import {
   atAutonomy,
@@ -24,7 +25,7 @@ import { AppToolRegistry } from "./registry.ts";
 const pr = { repo: "acme/app", number: 12 };
 
 /** A workspace at `full` with a worker bound to acme/app#12, its own login's PR, and an unbound sibling. */
-const workers = (world: World) =>
+const workers = (world: World, autonomy: "full" | "supervised" = "full") =>
   Effect.gen(function* () {
     const registry = yield* AppToolRegistry;
     const { session, thread } = yield* openOrchestrator(world);
@@ -32,7 +33,7 @@ const workers = (world: World) =>
     const sibling = yield* spawn(session, { feature: "bystander" });
     yield* completeTurn(worker.session);
     yield* completeTurn(sibling.session);
-    yield* atAutonomy(thread, "full", { mergeReviewPolicy: "bot" });
+    yield* atAutonomy(thread, autonomy, { mergeReviewPolicy: "bot" });
     world.prHeads.set(12, { headRefName: "feat/off-branch" });
     const run = (id: ThreadId, name: string, args: Record<string, unknown>) =>
       registry
@@ -105,11 +106,10 @@ describe("merge_when_ready's decisions", () => {
             world,
             Effect.gen(function* () {
               const store = yield* ThreadStore;
-              expect(yield* decisionOf).toMatchObject({
-                kind: "stopped",
-                actor: siblingId,
-                owner: siblingId,
-              });
+              const row = yield* decisionOf;
+              expect(row).toMatchObject({ kind: "stopped", actor: siblingId });
+              // The sibling never bound it, so it isn't the PR's owner.
+              expect(row?.owner).toBeUndefined();
               const oldest = yield* store.prMergeDecision({ repo: "acme/other", number: 1 });
               expect(oldest === undefined).toBe(earlier === 0);
             }),
@@ -163,6 +163,29 @@ describe("merge_when_ready's decisions", () => {
   );
 });
 
+/** Makes every write of a merge decision fail from here on, as a busy or full database would. */
+const refuseDecisionWrites = (world: World) => {
+  const db = new DatabaseSync(`${world.dir}/gram.db`);
+  try {
+    db.exec(`CREATE TRIGGER refuse BEFORE INSERT ON pr_merge_decisions
+      BEGIN SELECT RAISE(ABORT, 'invented failure'); END`);
+  } finally {
+    db.close();
+  }
+};
+
+/** Keeps the decision on acme/app#12 as each `gh pr merge` starts, before GitHub is asked. */
+const decisionsAtDispatch = (world: World) =>
+  Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    const seen: Array<string | undefined> = [];
+    world.mergeLaunch = store.prMergeDecision(pr).pipe(
+      Effect.map((row) => void seen.push(row?.kind)),
+      Effect.orDie,
+    );
+    return seen;
+  });
+
 describe("set_auto_merge's decisions", () => {
   it.effect.skipIf(!hasGit)("are kept before GitHub is called, even when that call fails", () =>
     Effect.gen(function* () {
@@ -171,8 +194,10 @@ describe("set_auto_merge's decisions", () => {
         world,
         Effect.gen(function* () {
           const { worker, run } = yield* workers(world);
+          const seen = yield* decisionsAtDispatch(world);
           yield* run(worker.id, "set_auto_merge", {});
           expect(world.autoMerges.has("acme/app#12")).toBe(true);
+          expect(seen).toEqual(["armed"]);
           expect(yield* decisionOf).toMatchObject({
             kind: "armed",
             actor: worker.id,
@@ -180,9 +205,115 @@ describe("set_auto_merge's decisions", () => {
           });
           world.autoMergeStuck = true;
           yield* run(worker.id, "set_auto_merge", { enabled: false }).pipe(Effect.flip);
+          expect(seen).toEqual(["armed", "stopped"]);
           expect(yield* decisionOf).toMatchObject({ kind: "stopped", actor: worker.id });
         }),
       );
     }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(!hasGit)("a person declining its card is declined, and nothing merges", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const runtimes = yield* ThreadRuntimes;
+          const { worker, run } = yield* workers(world, "supervised");
+          const call = yield* Effect.forkScoped(Effect.exit(run(worker.id, "set_auto_merge", {})));
+          const card = yield* waitReal(
+            "the set_auto_merge card",
+            store.listRequests(worker.id).pipe(Effect.map(([r]) => r)),
+          );
+          yield* runtimes.respond(worker.id, card.id, {
+            kind: "approval",
+            decision: "deny",
+            scope: "once",
+          });
+          expect((yield* Fiber.join(call))._tag).toBe("Failure");
+          expect(yield* decisionOf).toMatchObject({
+            kind: "declined",
+            actor: "user",
+            owner: worker.id,
+          });
+          expect(world.ghCalls.filter((c) => c[2] === "merge")).toEqual([]);
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(!hasGit)(
+    "an unrecordable arm isn't sent; an unrecordable stop is, and says it wasn't recorded",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const { worker, run } = yield* workers(world);
+            yield* run(worker.id, "set_auto_merge", {});
+            expect(world.autoMerges.has("acme/app#12")).toBe(true);
+            world.autoMerges.delete("acme/app#12");
+            refuseDecisionWrites(world);
+            const calls = world.ghCalls.length;
+            const arm = yield* run(worker.id, "set_auto_merge", {}).pipe(Effect.flip);
+            expect(arm.message).toContain("Nothing was done");
+            expect(arm.message).toContain("invented failure");
+            expect(world.ghCalls.slice(calls).filter((c) => c[2] === "merge")).toEqual([]);
+            expect(world.autoMerges.has("acme/app#12")).toBe(false);
+            world.autoMerges.set("acme/app#12", { base: "main", method: "squash", head: "" });
+            const stop = yield* run(worker.id, "set_auto_merge", { enabled: false }).pipe(
+              Effect.flip,
+            );
+            expect(stop.message).toContain("Turning auto-merge off took effect");
+            expect(stop.message).toContain("invented failure");
+            expect(world.autoMerges.has("acme/app#12")).toBe(false);
+            expect(yield* decisionOf).toMatchObject({ kind: "armed" });
+          }),
+        );
+      }).pipe(Effect.scoped),
+  );
+});
+
+describe("merge_when_ready with a decision it can't record", () => {
+  it.effect.skipIf(!hasGit)(
+    "doesn't arm, but still stops and holds, saying it wasn't recorded",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const { worker, run } = yield* workers(world);
+            const intent = store
+              .getThread(worker.id)
+              .pipe(Effect.map((t) => t.boundPr?.mergeWhenReady));
+            refuseDecisionWrites(world);
+            const arm = yield* run(worker.id, "merge_when_ready", {}).pipe(Effect.flip);
+            expect(arm.message).toContain("invented failure");
+            expect(yield* intent).toBeUndefined();
+            yield* store.updateThread(worker.id, (t) => ({
+              ...t,
+              boundPr: {
+                ...t.boundPr!,
+                mergeWhenReady: { method: "squash", allowedBy: "autonomy", setAt: 1 },
+              },
+            }));
+            const hold = yield* run(worker.id, "merge_when_ready", { hold: "review" }).pipe(
+              Effect.flip,
+            );
+            expect(hold.message).toContain("The hold took effect");
+            expect((yield* intent)?.hold).toBe("review");
+            const stop = yield* run(worker.id, "merge_when_ready", { enabled: false }).pipe(
+              Effect.flip,
+            );
+            expect(stop.message).toContain("The stop took effect");
+            expect(yield* intent).toBeUndefined();
+            expect(yield* decisionOf).toBeUndefined();
+          }),
+        );
+      }).pipe(Effect.scoped),
   );
 });

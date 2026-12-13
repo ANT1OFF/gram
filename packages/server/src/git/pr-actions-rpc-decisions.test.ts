@@ -7,6 +7,7 @@ import { Pr, PrActionError } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { DecisionHook } from "../embedding/decision-hook.ts";
+import { SqlClient } from "../platform/unstable.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { prHandlers } from "../rpc/handlers/pr.ts";
 import { makeRuntimeTestLayer } from "../runtime/test-harness.ts";
@@ -17,16 +18,20 @@ import { GitStatePublisherLive } from "./publisher.ts";
 import { hasGit, makeRepo, removeDir, tempDir } from "./test-repo.ts";
 
 const merges: Array<string> = [];
+/** Runs as each merge is dispatched, before the fake GitHub answers. */
+let atDispatch: (repo: string, number: number) => Effect.Effect<void> = () => Effect.void;
 
 const FakeActions = Layer.succeed(PrActions, {
   merge: (_workTree, repo, number, strategy) =>
-    Effect.sync(() => void merges.push(`${repo}#${number}`)).pipe(
-      Effect.andThen(
-        strategy === "merge"
-          ? Effect.fail(new PrActionError({ message: "gh pr merge timed out" }))
-          : Effect.void,
+    atDispatch(repo, number)
+      .pipe(Effect.andThen(Effect.sync(() => void merges.push(`${repo}#${number}`))))
+      .pipe(
+        Effect.andThen(
+          strategy === "merge"
+            ? Effect.fail(new PrActionError({ message: "gh pr merge timed out" }))
+            : Effect.void,
+        ),
       ),
-    ),
   setDraft: () => Effect.void,
   close: () => Effect.void,
   reopen: () => Effect.void,
@@ -82,12 +87,23 @@ describe.skipIf(!hasGit)("pr.merge's decisions", () => {
       const store = yield* ThreadStore;
       const handlers = yield* prHandlers;
       const threadId = yield* bound(12);
+      const seen: Array<string | undefined> = [];
+      atDispatch = (repo, number) =>
+        store
+          .prMergeDecision({ repo, number })
+          .pipe(Effect.map((row) => void seen.push(row?.kind)));
       yield* handlers["pr.merge"]({ threadId, strategy: "squash" });
+      expect(seen).toEqual(["dispatched"]);
       expect(yield* store.prMergeDecision({ repo: "acme/web", number: 12 })).toMatchObject({
         kind: "dispatched",
         actor: "user",
         owner: threadId,
       });
+      const auto = yield* bound(16);
+      yield* handlers["pr.merge"]({ threadId: auto, strategy: "squash", auto: true });
+      expect(seen).toEqual(["dispatched", "dispatched"]);
+      expect(merges).toContain("acme/web#16");
+      atDispatch = () => Effect.void;
       const failing = yield* bound(13);
       yield* handlers["pr.merge"]({ threadId: failing, strategy: "merge" }).pipe(Effect.flip);
       expect(merges).toContain("acme/web#13");
@@ -100,6 +116,32 @@ describe.skipIf(!hasGit)("pr.merge's decisions", () => {
         Effect.flip,
       );
       expect(yield* store.prMergeDecision({ repo: "acme/web", number: 14 })).toBeUndefined();
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.live("one Gram can't record isn't sent, and says why", () =>
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const sql = yield* SqlClient.SqlClient;
+      const handlers = yield* prHandlers;
+      const threadId = yield* bound(17);
+      yield* sql`CREATE TRIGGER refuse BEFORE INSERT ON pr_merge_decisions
+        BEGIN SELECT RAISE(ABORT, 'invented failure'); END`;
+      const refused = yield* handlers["pr.merge"]({ threadId, strategy: "squash" }).pipe(
+        Effect.flip,
+      );
+      expect(refused.message).toContain("Nothing was sent to GitHub");
+      expect(refused.message).toContain("invented failure");
+      expect(merges).not.toContain("acme/web#17");
+      // The host's refusal stays what the person reads, with the record's failure beside it.
+      const hosted = yield* prHandlers.pipe(Effect.provideService(DecisionHook, refusingHost));
+      const declined = yield* hosted["pr.merge"]({ threadId, strategy: "squash" }).pipe(
+        Effect.flip,
+      );
+      expect(declined.message).toContain("Merges are frozen.");
+      expect(declined.message).toContain("couldn't record this on the pull request's merge record");
+      yield* sql`DROP TRIGGER refuse`;
+      expect(yield* store.prMergeDecision({ repo: "acme/web", number: 17 })).toBeUndefined();
     }).pipe(Effect.provide(TestLayer)),
   );
 

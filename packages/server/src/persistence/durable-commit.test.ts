@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqlClient, SqlError, ConnectionError } from "../platform/unstable.ts";
-import { durableCommit } from "./durable-commit.ts";
+import { durableCommit, durableRecord } from "./durable-commit.ts";
 import { ThreadStore } from "./thread-store.ts";
 
 const withFile = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
@@ -147,4 +147,84 @@ describe("durable commit cleanup", () => {
       expect((yield* sql`SELECT 1 AS n`.pipe(Effect.exit))._tag).toBe("Failure");
     }).pipe(Effect.scoped),
   );
+});
+
+/** `sql` whose reserved connection fails `statement` once, as a cleanup step can. */
+const failingOnce = (sql: SqlClient.SqlClient, statement: string) => {
+  let failures = 0;
+  const faulty = new Proxy(sql, {
+    get(target, key, receiver) {
+      // oxlint-disable-next-line anti-slop/no-reflect-get -- a Proxy trap forwards through Reflect
+      if (key !== "reserve") return Reflect.get(target, key, receiver);
+      return target.reserve.pipe(
+        Effect.map(
+          (conn) =>
+            new Proxy(conn, {
+              get(connection, method, connectionReceiver) {
+                if (method !== "executeUnprepared")
+                  // oxlint-disable-next-line anti-slop/no-reflect-get -- a Proxy trap forwards through Reflect
+                  return Reflect.get(connection, method, connectionReceiver);
+                const execute: typeof conn.executeUnprepared = (text, params, transform) => {
+                  if (text !== statement || failures > 0)
+                    return connection.executeUnprepared(text, params, transform);
+                  failures++;
+                  return Effect.fail(
+                    new SqlError({
+                      reason: new ConnectionError({
+                        cause: new Error("synthetic cleanup failure"),
+                        operation: "cleanup",
+                      }),
+                    }),
+                  );
+                };
+                return execute;
+              },
+            }),
+        ),
+      );
+    },
+  });
+  return { faulty, failures: () => failures };
+};
+
+describe("durable record", () => {
+  it.effect("keeps a write that committed when restoring NORMAL then fails", () =>
+    withFile(
+      Effect.gen(function* () {
+        yield* schema;
+        const sql = yield* SqlClient.SqlClient;
+        const { faulty, failures } = failingOnce(sql, "PRAGMA synchronous = NORMAL");
+        const done = yield* durableRecord(
+          faulty,
+          sql`INSERT INTO durable_parent(id) VALUES (5)`,
+        ).pipe(Effect.exit);
+        expect(done._tag).toBe("Success");
+        expect(failures()).toBe(1);
+        expect(yield* sql`SELECT id FROM durable_parent WHERE id = 5`).toEqual([{ id: 5 }]);
+        const [sync] = yield* sql<{ synchronous: number }>`PRAGMA synchronous`;
+        expect(Number(sync!.synchronous)).toBe(1);
+      }),
+    ),
+  );
+
+  for (const cleanup of ["ROLLBACK", "none"] as const)
+    it.effect(`fails typed, keeping nothing, when COMMIT fails (${cleanup} failing too)`, () =>
+      withFile(
+        Effect.gen(function* () {
+          yield* schema;
+          const sql = yield* SqlClient.SqlClient;
+          const { faulty } = failingOnce(sql, cleanup);
+          const failed = yield* durableRecord(
+            faulty,
+            sql`INSERT INTO durable_child(parent_id) VALUES (404)`,
+          ).pipe(Effect.exit);
+          // A typed failure, never a defect.
+          expect(Exit.isFailure(failed) && Exit.hasFails(failed)).toBe(true);
+          expect(Exit.isFailure(failed) && Exit.hasDies(failed)).toBe(false);
+          expect(yield* sql`SELECT parent_id FROM durable_child`).toEqual([]);
+          yield* durableRecord(sql, sql`INSERT INTO durable_parent(id) VALUES (6)`);
+          expect(yield* sql`SELECT id FROM durable_parent WHERE id = 6`).toEqual([{ id: 6 }]);
+        }),
+      ),
+    );
 });

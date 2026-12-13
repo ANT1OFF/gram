@@ -1,7 +1,12 @@
 import { effectiveCheckout, InvalidState, type Thread, type ThreadId } from "@gram/contracts";
 import type { PrActionError } from "@gram/git";
 import * as Effect from "effect/Effect";
-import { hostDecision } from "../../app-tools/merge-decisions.ts";
+import {
+  decisionTarget,
+  hostRefused,
+  rejectionsOf,
+  unrecordedNote,
+} from "../../app-tools/merge-decisions.ts";
 import { actionGuard } from "../../embedding/guard.ts";
 import { toGitError } from "../../git/mapping.ts";
 import { GitRefresh } from "../../git/platform.ts";
@@ -27,10 +32,11 @@ export const prHandlers = Effect.gen(function* () {
   const decided = (
     threadId: ThreadId,
     action: "pr.merge" | "pr.close",
-    { repo, number }: Target,
+    { thread, repo, number }: Target,
     more: Readonly<Record<string, unknown>> = {},
-  ) =>
-    guard(
+  ) => {
+    const merging = action === "pr.merge" ? decisionTarget(thread, { repo, number }) : undefined;
+    return guard(
       threadId,
       { action, initiator: "person", detail: { repo, number, ...more } },
       Effect.succeed({
@@ -39,14 +45,18 @@ export const prHandlers = Effect.gen(function* () {
         description: `${action === "pr.merge" ? "Merge" : "Close"} ${repo}#${number}`,
         input: { repo, number, ...more },
       }),
+      rejectionsOf(store.recordPrMergeDecision, merging),
     ).pipe(
-      Effect.tapError((refused) =>
-        action === "pr.merge"
-          ? store.recordPrMergeDecision(hostDecision(refused, { repo, number, owner: threadId }))
-          : Effect.void,
+      Effect.catch((refused) =>
+        hostRefused(
+          store.recordPrMergeDecision,
+          refused,
+          merging,
+          (note) => new InvalidState({ message: `${refused.message}${note}`, threadId }),
+        ),
       ),
-      Effect.mapError((e) => new InvalidState({ message: e.message, threadId })),
     );
+  };
 
   const target = (threadId: ThreadId) =>
     Effect.gen(function* () {
@@ -101,13 +111,21 @@ export const prHandlers = Effect.gen(function* () {
               },
             ).pipe(
               Effect.andThen(
-                store.recordPrMergeDecision({
-                  repo,
-                  number,
-                  kind: "dispatched",
-                  actor: "user",
-                  owner: threadId,
-                }),
+                store
+                  .recordPrMergeDecision({
+                    ...decisionTarget(thread, { repo, number }),
+                    kind: "dispatched",
+                    actor: "user",
+                  })
+                  .pipe(
+                    Effect.mapError(
+                      (lost) =>
+                        new InvalidState({
+                          message: `Nothing was sent to GitHub: Gram records a merge before sending it.${unrecordedNote(lost)}`,
+                          threadId,
+                        }),
+                    ),
+                  ),
               ),
               Effect.andThen(actions.merge(cwd, repo, number, strategy, auto)),
             ),
