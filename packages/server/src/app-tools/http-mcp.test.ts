@@ -482,15 +482,16 @@ layer(McpServer, { excludeTestServices: true })("HTTP MCP transport", (it) => {
   );
 });
 
+const testServer = (dataDir: string) =>
+  ServerLayer.pipe(
+    Layer.provideMerge(FakeAgentAdapter),
+    Layer.provide(TurnHooks.layerNoop),
+    Layer.provide(gitPlatformTest()),
+    Layer.provide(ServerConfig.layer({ ...TEST_CONFIG, dataDir })),
+    Layer.orDie,
+  );
+
 describe("mounted in ServerLayer", () => {
-  const testServer = (dataDir: string) =>
-    ServerLayer.pipe(
-      Layer.provideMerge(FakeAgentAdapter),
-      Layer.provide(TurnHooks.layerNoop),
-      Layer.provide(gitPlatformTest()),
-      Layer.provide(ServerConfig.layer({ ...TEST_CONFIG, dataDir })),
-      Layer.orDie,
-    );
   const TestServer = testServer(TEST_CONFIG.dataDir);
   // Turns log as they end; a warning would be news.
   const QuietServer = TestServer.pipe(

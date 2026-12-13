@@ -45,7 +45,7 @@ const capped = (lines: OutputLine[], fromEnd: boolean, truncated: boolean) => {
     kept.push(entry);
     left -= entry.text.length;
   }
-  return { lines: fromEnd ? kept.reverse() : kept, truncated };
+  return { lines: fromEnd ? kept.toReversed() : kept, truncated };
 };
 
 const excerpt = (text: string, { start = 1, limit = 100, search, tail }: typeof input.Type) => {
