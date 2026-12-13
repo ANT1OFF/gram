@@ -4020,8 +4020,8 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                 holder === undefined
                   ? []
                   : yield* sql<{ id: string }>`SELECT id FROM threads
-                      WHERE json_extract(data, '$.spawnedBy.threadId') = ${holder}
-                        AND json_extract(data, '$.spawnedBy.feature') = ${from}`;
+                      WHERE json_extract(thread_json, '$.spawnedBy.threadId') = ${holder}
+                        AND json_extract(thread_json, '$.spawnedBy.feature') = ${from}`;
               const renamed: Array<Thread> = [];
               for (const row of rows) {
                 const thread = yield* readThread(ThreadId.make(row.id)).pipe(
