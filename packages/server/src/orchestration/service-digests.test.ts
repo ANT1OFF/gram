@@ -33,6 +33,29 @@ import { inServer, sessionsOf, notifications, wakeAlsoOn } from "./service-kit.t
 const HOUR = 3_600_000;
 
 describe.skipIf(!hasGit)("orchestration service", () => {
+  it.effect("delivers a wake once after the current turn on an adapter without steering", () =>
+    inServer((world) =>
+      Effect.gen(function* () {
+        const fake = yield* FakeAgentControl;
+        yield* fake.setSteerCapability(false);
+        const { thread, session } = yield* openOrchestrator(world);
+        const worker = yield* spawn(session, { feature: "billing", title: "Billing" });
+        yield* (yield* ThreadRuntimes).send(thread.id, { text: "Working" });
+        yield* waitSent(thread.id, 2);
+        yield* stopSilently(worker.session);
+        yield* TestClock.adjust("60 seconds");
+        yield* settle;
+        expect(session.steered).toEqual([]);
+        expect(session.sent).toHaveLength(2);
+        yield* session.completeTurn();
+        yield* waitSent(thread.id, 3);
+        expect(session.sent[2]?.text).toContain("'Billing' finished a turn");
+        yield* completeTurn(session);
+        expect(session.sent).toHaveLength(3);
+      }),
+    ),
+  );
+
   it.effect("folds a burst of reasons into one digest, which is a diff of what it last told", () =>
     inServer((world) =>
       Effect.gen(function* () {

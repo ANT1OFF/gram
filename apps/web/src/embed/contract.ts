@@ -830,8 +830,8 @@ export interface ShellContributions {
   readonly messages?: ShellMessages;
   /**
    * Agents beyond Claude Code and Codex the pickers offer for the orchestrator role, where the
-   * server admits them too (`GRAM_ROLE_AGENTS`): only `grok` and `antigravity` are taken. Both are
-   * offered for workers without it, as OpenCode is; naming one adds the orchestrator role. Read
+   * server admits them too. Only `grok` and `antigravity` are taken. Grok Build requires
+   * `GRAM_ROLE_AGENTS`. Antigravity switches are available without this option. Read
    * once, when the app mounts.
    */
   readonly roleAgents?: readonly ShellAgent[];

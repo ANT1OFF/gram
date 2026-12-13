@@ -67,6 +67,22 @@ const profile = (id: string, patch: Partial<GatewayProfile> = {}): GatewayProfil
 afterEach(cleanup);
 
 describe("AgentFields", () => {
+  it("labels a saved Antigravity orchestrator without adding it to the allowed choices", async () => {
+    renderWithApi(
+      <AgentFields
+        allowed={["claude", "codex"]}
+        value={{ agent: "antigravity", model: "gemini-test" }}
+        onChange={() => {}}
+      />,
+      mockApi(),
+    );
+    const trigger = screen.getByLabelText("Agent");
+    expect(trigger.textContent).toContain("Antigravity");
+    await userEvent.setup().click(trigger);
+    expect(screen.queryByRole("option", { name: "Antigravity" })).toBeNull();
+    expect(screen.getByRole("option", { name: "Claude Code" })).toBeTruthy();
+  });
+
   it("keeps supported subscription agents discoverable without optional adapters", async () => {
     const api = mockApi();
     const listModels = vi.spyOn(api, "listModels");

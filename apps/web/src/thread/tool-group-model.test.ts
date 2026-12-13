@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { toolNameOf, type AnyToolPart, type MessagePart } from "./parts";
 import {
+  incrementalTurnFolds,
   missingToolImageLabel,
   reuseFolds,
   runState,
@@ -561,5 +562,66 @@ describe("a call the embedding app draws a card for", () => {
         .get("r")!
         .hidden.has(2),
     ).toBe(true);
+  });
+});
+
+const streamingText = (value: string): MessagePart => ({
+  type: "text",
+  text: value,
+  state: "streaming",
+});
+
+describe("incrementalTurnFolds", () => {
+  it("keeps the fold map identity on no-op streamed deltas and matches turnFolds on transitions", () => {
+    const firstTurn = [
+      user("u1", 1_000),
+      reply("a1", [text("checking"), tool("Read"), tool("Grep"), text("done")], worked),
+    ];
+    const t2User = user("u2", 2_000);
+    const streaming = [
+      ...firstTurn,
+      t2User,
+      reply("a2", [tool("Read"), tool("Grep"), streamingText("Hello")]),
+    ];
+    const initial = incrementalTurnFolds(undefined, streaming, true);
+    expect(initial.folds).toEqual(turnFolds(streaming, true));
+
+    const grown = [
+      ...firstTurn,
+      t2User,
+      reply("a2", [tool("Read"), tool("Grep"), streamingText("Hello world")]),
+    ];
+    const afterDelta = incrementalTurnFolds(initial, grown, true);
+    expect(afterDelta.folds).toBe(initial.folds);
+    expect(afterDelta.folds).toEqual(turnFolds(grown, true));
+
+    const withAnotherTool = [
+      ...firstTurn,
+      t2User,
+      reply("a2", [
+        tool("Read"),
+        tool("Grep"),
+        text("Hello world"),
+        tool("Bash"),
+        streamingText("next"),
+      ]),
+    ];
+    const afterTool = incrementalTurnFolds(afterDelta, withAnotherTool, true);
+    expect(afterTool.folds).not.toBe(afterDelta.folds);
+    expect(afterTool.folds.get("a1")).toBe(initial.folds.get("a1"));
+    expect(afterTool.folds).toEqual(turnFolds(withAnotherTool, true));
+
+    const finished = [
+      ...firstTurn,
+      t2User,
+      reply(
+        "a2",
+        [tool("Read"), tool("Grep"), text("Hello world"), tool("Bash"), text("next")],
+        worked,
+      ),
+    ];
+    const afterEnd = incrementalTurnFolds(afterTool, finished, false);
+    expect(afterEnd.folds.get("a1")).toBe(initial.folds.get("a1"));
+    expect(afterEnd.folds).toEqual(turnFolds(finished, false));
   });
 });

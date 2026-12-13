@@ -3,6 +3,7 @@ import type { ThreadId } from "@gram/contracts";
 import { useParams } from "@tanstack/react-router";
 import { Hourglass } from "lucide-react";
 import {
+  memo,
   useLayoutEffect,
   useRef,
   useState,
@@ -129,7 +130,7 @@ export const useWorkLine = (
  * the docs it wrote. A worker that asks you to pick between pictures shows the first two under
  * that.
  */
-export function WorkerRow({
+export const WorkerRow = memo(function WorkerRow({
   row,
   feature,
   updatedAt,
@@ -137,6 +138,7 @@ export function WorkerRow({
   wide,
   current,
   onOpen,
+  onOpenThread,
   at,
   mark,
 }: {
@@ -153,6 +155,11 @@ export function WorkerRow({
   current?: boolean;
   /** What a click (or ⌘⏎) does in place of opening it in the main view; ⌥-click still peeks. */
   onOpen?: (event: Pick<MouseEvent<HTMLElement>, "metaKey" | "ctrlKey">) => void;
+  /** Stable thread-keyed alternative to `onOpen` so list callers do not break row memoization. */
+  onOpenThread?: (
+    threadId: ThreadId,
+    event: Pick<MouseEvent<HTMLElement>, "metaKey" | "ctrlKey">,
+  ) => void;
   /** When it last moved, for a worker whose thread is gone (its record's finish). */
   at?: number | undefined;
   /** Its mark, where a finished worker's says more than its tone (done, archived). */
@@ -205,10 +212,17 @@ export function WorkerRow({
   const room = useRef<HTMLSpanElement>(null);
   const roomAt = useRoomAt(room, isWide && hasChips);
   const { ghost: chipsRoom, fit } = useChipsFit(room);
+  const openHandler =
+    onOpen !== undefined
+      ? onOpen
+      : onOpenThread !== undefined
+        ? (event: Pick<MouseEvent<HTMLElement>, "metaKey" | "ctrlKey">) =>
+            onOpenThread(row.threadId, event)
+        : undefined;
   const openOwnPr =
-    isWide && onOpen !== undefined
+    isWide && openHandler !== undefined
       ? () => {
-          onOpen(PLAIN_OPEN);
+          openHandler(PLAIN_OPEN);
           useBesideStore.getState().setTab("pr");
         }
       : undefined;
@@ -230,16 +244,16 @@ export function WorkerRow({
     preview.picked();
     if (event.altKey) {
       peek({ kind: "worker", threadId: row.threadId, title: row.title }, event.currentTarget);
-    } else if (onOpen !== undefined) onOpen(event);
+    } else if (openHandler !== undefined) openHandler(event);
     else if (besideKey(event)) keepBeside(row.threadId, openThread);
     else openThread(row.threadId);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     rowMenuKeys(event);
-    if (onOpen === undefined || event.defaultPrevented) return;
+    if (openHandler === undefined || event.defaultPrevented) return;
     if (event.key !== "Enter" || !besideKey(event)) return;
     event.preventDefault();
-    onOpen(event);
+    openHandler(event);
   };
   const props = {
     type: "button" as const,
@@ -492,7 +506,7 @@ export function WorkerRow({
       {pictures}
     </RowMenu>
   );
-}
+});
 
 /** What the wide row's last line takes. */
 export interface WideFootProps {

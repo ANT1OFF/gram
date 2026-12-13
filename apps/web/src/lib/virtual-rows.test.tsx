@@ -247,4 +247,27 @@ describe("VirtualRows", () => {
     });
     expect(document.activeElement?.getAttribute("data-row")).toBe("row-2");
   });
+
+  it("uses estimateItem for variable-height rows before measurement", () => {
+    const varied = Array.from({ length: 10 }, (_, i) => ({
+      id: `item-${i}`,
+      tall: i % 2 === 0,
+    }));
+    const { container } = render(
+      <div style={{ overflowY: "auto", height: VIEW }}>
+        <VirtualRows
+          items={varied}
+          rowKey={(item) => item.id}
+          estimate={ROW}
+          estimateItem={(item) => (item.tall ? 200 : 50)}
+          overscan={1}
+        >
+          {(item) => <button data-row={item.id}>{item.id}</button>}
+        </VirtualRows>
+      </div>,
+    );
+    const list = container.querySelector<HTMLElement>("[data-virtual-list]")!;
+    expect(list.style.height).toBe(`${5 * 200 + 5 * 50}px`);
+    expect(drawn(list).length).toBeLessThan(varied.length);
+  });
 });

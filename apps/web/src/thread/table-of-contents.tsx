@@ -46,7 +46,7 @@ function keepInRail(rail: HTMLElement, button: HTMLElement) {
  * The thread header's chapter list. A menu, so Escape and a click outside close it, the arrows move
  * between chapters, and focus returns to the Contents button.
  */
-export function TableOfContents({
+export const TableOfContents = memo(function TableOfContents({
   chapters,
   onJump,
   ...history
@@ -97,7 +97,7 @@ export function TableOfContents({
       </Menu.Portal>
     </Menu.Root>
   );
-}
+});
 
 /** The fewest prompts or chapters that make the rail an outline rather than a stray mark. */
 export const RAIL_MIN_MARKS = 3;
@@ -108,7 +108,7 @@ export const RAIL_MIN_MARKS = 3;
  * or focus grow and brighten (CSS alone, in globals.css), and the one under it says its title and
  * place. Hidden for fewer than `RAIL_MIN_MARKS`.
  */
-export function ConversationRail({
+export const ConversationRail = memo(function ConversationRail({
   chapters,
   currentId,
   onJump,
@@ -254,7 +254,7 @@ export function ConversationRail({
       </div>
     </nav>
   );
-}
+});
 
 function promptOrdinals(chapters: readonly Chapter[]): number[] {
   let count = 0;

@@ -665,6 +665,24 @@ describe("Antigravity host", () => {
     });
   });
 
+  it("binds saved output to the opened or resumed ACP conversation", async () => {
+    for (const resumeId of [undefined, "old-session"]) {
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const host = yield* hostWith(fakeAgent());
+            const session = yield* host.open({
+              threadId: ThreadId.make("t"),
+              cwd: "/work",
+              ...(resumeId === undefined ? {} : { resumeId }),
+            });
+            expect(session.antigravityConversationId).toBe(resumeId ?? "new-session");
+          }),
+        ),
+      );
+    }
+  });
+
   it("resumes the thread's own session rather than starting another", async () => {
     const agent = fakeAgent();
     await turn(agent, { resumeId: "old-session" });
@@ -680,12 +698,24 @@ describe("Antigravity host", () => {
     expect(events).toContainEqual({ type: "notice", level: "warning", message: API_KEY_NOTICE });
   });
 
+  it("backs off a provider 429 and leaves unrelated errors alone", async () => {
+    for (const message of ["HTTP 429", "Missing file 429"]) {
+      const events = await turn(fakeAgent({ promptFails: new AcpError(-32603, message) }));
+      const end = events.find((event) => event.type === "turnEnd");
+      expect(end?.reason).toBe("error");
+      if (message === "HTTP 429")
+        expect(end?.failure).toEqual({ kind: "rateLimit", retryable: true });
+      else expect(end?.failure).toBeUndefined();
+    }
+  });
+
   it("ends a failed turn with what the provider answered, beside the CLI's own error", async () => {
     const refused = new AcpError(-32603, "Internal error", { message: "quota exhausted (429)" });
     const events = await turn(fakeAgent({ promptFails: refused }));
     expect(events.find((event) => event.type === "turnEnd")).toMatchObject({
       reason: "error",
       error: "Internal error: quota exhausted (429)",
+      failure: { kind: "rateLimit", retryable: false },
     });
   });
 

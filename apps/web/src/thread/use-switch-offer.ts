@@ -1,9 +1,12 @@
-import type { AgentKind, AgentModel, ThreadId } from "@gram/contracts";
+import { autonomyOf, type AgentKind, type AgentModel, type ThreadId } from "@gram/contracts";
+import { useQuery } from "@tanstack/react-query";
 
+import { useApi } from "@/api/context";
 import { useServes } from "@/api/use-serves";
 import { useModelsQuery } from "@/composer/models";
 import { useLaunchChecks } from "@/launch-checks/use-launch-checks";
 import { useAdmittedAgents } from "@/orchestration/admitted";
+import { useWorkspaces } from "@/orchestration/use-orchestration";
 import { useThreadsStore } from "@/stores/threads";
 
 import {
@@ -34,7 +37,11 @@ export function useSwitchOffers(threadId: ThreadId): readonly SwitchTarget[] {
   const servesFresh = useServes("thread.startFreshOn");
   const thread = summary?.thread;
   const admitted = thread?.role === "orchestrator" ? orchestrators : workers;
-  const targets = thread?.model === undefined ? [] : switchTargets(thread, admitted);
+  const workspace = useWorkspaces().find((each) => each.workspace.id === thread?.workspaceId);
+  const targets =
+    thread?.model === undefined
+      ? []
+      : switchTargets(thread, admitted, workspace && autonomyOf(workspace.charter));
   const wanted = (agent: AgentKind) =>
     targets.includes(agent) &&
     (agent === "claude" || agent === "codex" ? installed(checks, agent) : true);
@@ -46,8 +53,32 @@ export function useSwitchOffers(threadId: ThreadId): readonly SwitchTarget[] {
     antigravity: useModelsQuery("antigravity", undefined, wanted("antigravity")),
     copilot: useModelsQuery("copilot", undefined, wanted("copilot")),
   };
+  const api = useApi();
+  const first = listings.antigravity.isSuccess ? listings.antigravity.data.models[0] : undefined;
+  const preview =
+    thread?.role === "orchestrator" && workspace && targets.includes("antigravity") && first
+      ? {
+          target: { workspaceId: workspace.workspace.id },
+          orchestrator: { agent: "antigravity" as const, model: first.id },
+        }
+      : undefined;
+  const admission = useQuery({
+    queryKey: ["orchestrator-switch-preview", threadId, thread?.model, preview],
+    queryFn: () => api.taskPreflight(preview!),
+    enabled: preview !== undefined,
+    retry: false,
+    staleTime: 30_000,
+  });
   if (summary === undefined || thread?.model === undefined) return [];
   return targets.flatMap((to): SwitchTarget[] => {
+    if (
+      thread.role === "orchestrator" &&
+      to === "antigravity" &&
+      (preview === undefined ||
+        !admission.isSuccess ||
+        admission.data.orchestratorThreadId !== threadId)
+    )
+      return [];
     const listing = listings[to];
     const models = listing.isError ? undefined : listing.data?.models;
     const offer = switchOffer({

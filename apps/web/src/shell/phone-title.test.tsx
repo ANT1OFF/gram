@@ -30,7 +30,10 @@ const at = vi.hoisted(() => ({
 
 // What the workspace knows of its workers, which the sidebar's own tests cover.
 vi.mock("@/orchestration/use-orchestration", () => ({
+  selectQuietLedger: <T,>(value: T) => value,
   useOrchestratorLedger: () => ({ data: undefined }),
+  useOrchestratorLedgerSelect: () => ({ data: undefined }),
+  useOrchestratorLedgersSelect: () => new Map(),
 }));
 vi.mock("@/orchestration/ask-stack", () => ({ useWorkspaceAsks: () => [] }));
 vi.mock("@/orchestration/use-workspace-statuses", () => ({

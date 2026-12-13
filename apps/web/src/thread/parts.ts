@@ -93,15 +93,83 @@ export const PHASE_DISPLAY: Record<ToolPhase, { label: string; icon: LucideIcon;
 
 export interface SplitMessages {
   /** Messages rendered in the transcript. */
-  top: GramUIMessage[];
+  top: readonly GramUIMessage[];
   /** Subagent transcripts keyed by the Task tool call that spawned them. */
-  children: ReadonlyMap<string, GramUIMessage[]>;
+  children: ReadonlyMap<string, readonly GramUIMessage[]>;
   /**
    * The newest snapshot for each subagent run, keyed by its tool call id. The server puts the part
    * on the run's own transcript once that lane has opened and on the reply before then, so the
    * whole history is swept rather than one message.
    */
   subagentUsage: ReadonlyMap<string, SubagentUsageData>;
+}
+
+/**
+ * When `next` differs from `previous` at exactly one index and keeps the same message id there (as
+ * a streamed chunk updating one message in place does), returns that index and the old/new pair.
+ */
+export function singleMessageChange(
+  previous: readonly GramUIMessage[],
+  next: readonly GramUIMessage[],
+):
+  | { readonly index: number; readonly before: GramUIMessage; readonly after: GramUIMessage }
+  | undefined {
+  const n = next.length;
+  if (n === 0 || previous.length !== n) return undefined;
+  let index = -1;
+  for (let i = n - 1; i >= 0; i--) {
+    if (previous[i] !== next[i]) {
+      if (index !== -1) return undefined;
+      index = i;
+    }
+  }
+  if (index === -1) return undefined;
+  const before = previous[index]!;
+  const after = next[index]!;
+  return before.id === after.id ? { index, before, after } : undefined;
+}
+
+const hasSubagentUsage = (message: GramUIMessage): boolean =>
+  message.parts.some((part) => part.type === "data-subagent-usage");
+
+/**
+ * Updates a prior `splitSubagents` result without rescanning unchanged history when a single
+ * top-level message changed in place without carrying subagent usage.
+ */
+export function incrementalSplitSubagents(
+  previous:
+    | { readonly messages: readonly GramUIMessage[]; readonly split: SplitMessages }
+    | undefined,
+  messages: readonly GramUIMessage[],
+): SplitMessages {
+  if (previous !== undefined) {
+    if (previous.messages === messages) return previous.split;
+    const change = singleMessageChange(previous.messages, messages);
+    if (
+      change !== undefined &&
+      change.before.metadata?.parentToolUseId === undefined &&
+      change.after.metadata?.parentToolUseId === undefined &&
+      !hasSubagentUsage(change.before) &&
+      !hasSubagentUsage(change.after)
+    ) {
+      if (previous.split.children.size === 0) {
+        return {
+          top: messages,
+          children: previous.split.children,
+          subagentUsage: previous.split.subagentUsage,
+        };
+      }
+      const topIndex = previous.split.top.findLastIndex((m) => m.id === change.after.id);
+      if (topIndex !== -1) {
+        return {
+          top: previous.split.top.with(topIndex, change.after),
+          children: previous.split.children,
+          subagentUsage: previous.split.subagentUsage,
+        };
+      }
+    }
+  }
+  return splitSubagents(messages);
 }
 
 export function splitSubagents(messages: readonly GramUIMessage[]): SplitMessages {
@@ -214,5 +282,53 @@ export function chaptersOf(top: readonly GramUIMessage[]): Chapter[] {
     ];
   });
 }
+
+/**
+ * Returns `previous.value` without running `compute` when `messages` differs from
+ * `previous.messages` at most at one in-place message that `unchanged` says cannot affect the
+ * derived result.
+ */
+export function keepOnSingleChange<T>(
+  previous: { readonly messages: readonly GramUIMessage[]; readonly value: T } | undefined,
+  messages: readonly GramUIMessage[],
+  unchanged: (before: GramUIMessage, after: GramUIMessage) => boolean,
+  compute: (messages: readonly GramUIMessage[]) => T,
+): T {
+  if (previous !== undefined) {
+    if (previous.messages === messages) return previous.value;
+    const change = singleMessageChange(previous.messages, messages);
+    if (change !== undefined && unchanged(change.before, change.after)) return previous.value;
+  }
+  return compute(messages);
+}
+
+const hasChapterPart = (message: GramUIMessage): boolean =>
+  message.parts.some((part) => part.type === "data-chapter");
+
+/**
+ * Updates `chaptersOf` without rescanning when only one top-level assistant message changed in
+ * place and carries no chapter markers.
+ */
+export const incrementalChapters = (
+  previous:
+    | { readonly messages: readonly GramUIMessage[]; readonly value: readonly Chapter[] }
+    | undefined,
+  top: readonly GramUIMessage[],
+): readonly Chapter[] =>
+  keepOnSingleChange(
+    previous,
+    top,
+    (before, after) =>
+      before.role === "assistant" &&
+      after.role === "assistant" &&
+      before.metadata?.parentToolUseId === undefined &&
+      after.metadata?.parentToolUseId === undefined &&
+      !hasChapterPart(before) &&
+      !hasChapterPart(after),
+    (list) => {
+      const next = chaptersOf(list);
+      return previous !== undefined && sameChapters(previous.value, next) ? previous.value : next;
+    },
+  );
 
 export const basename = (path: string) => path.split(/[\\/]/).pop() ?? path;

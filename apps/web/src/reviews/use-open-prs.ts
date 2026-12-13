@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
 
 import { useApi } from "@/api/context";
 import type { Api } from "@/api/types";
 import { useThreadsStore } from "@/stores/threads";
+import { useSame } from "@/stores/use-same";
 
 import { openPrRows, type OpenPrRow } from "./open-prs-model";
 
@@ -23,7 +23,6 @@ function useOpenPrs() {
  */
 export function useOpenPrRows(): { rows: OpenPrRow[]; checkedAt: number | undefined } {
   const { data } = useOpenPrs();
-  const byId = useThreadsStore((s) => s.byId);
-  const rows = useMemo(() => openPrRows(data?.prs ?? [], byId), [data, byId]);
+  const rows = useThreadsStore(useSame((s) => openPrRows(data?.prs ?? [], s.byId)));
   return { rows, checkedAt: data?.checkedAt };
 }

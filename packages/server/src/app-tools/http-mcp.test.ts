@@ -3,7 +3,7 @@ import { describe, expect, it as effectTest, layer } from "@effect/vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { appToolContent, type AppTool } from "@gram/agents";
-import { AppToolError, type ThreadId } from "@gram/contracts";
+import { AppToolError, HostId, type ThreadId } from "@gram/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -13,11 +13,13 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ServerConfig } from "../config.ts";
+import { ThreadStore } from "../persistence/thread-store.ts";
+import { antigravityGeminiDir } from "../gateway/antigravity-owned-home.ts";
 import { gitPlatformTest } from "../git/platform.ts";
 import { tokenCookieName } from "../http/auth.ts";
 import { RemoteControl } from "../http/remote-control.ts";
@@ -480,17 +482,83 @@ layer(McpServer, { excludeTestServices: true })("HTTP MCP transport", (it) => {
   );
 });
 
-describe("mounted in ServerLayer", () => {
-  const TestServer = ServerLayer.pipe(
+const testServer = (dataDir: string) =>
+  ServerLayer.pipe(
     Layer.provideMerge(FakeAgentAdapter),
     Layer.provide(TurnHooks.layerNoop),
     Layer.provide(gitPlatformTest()),
-    Layer.provide(ServerConfig.layer(TEST_CONFIG)),
+    Layer.provide(ServerConfig.layer({ ...TEST_CONFIG, dataDir })),
     Layer.orDie,
   );
+
+describe("mounted in ServerLayer", () => {
+  const TestServer = testServer(TEST_CONFIG.dataDir);
   // Turns log as they end; a warning would be news.
   const QuietServer = TestServer.pipe(
     Layer.provideMerge(captureLogs({ printWarnings: true }).layer),
+  );
+
+  effectTest.live.skipIf(process.platform !== "darwin" && process.platform !== "linux")(
+    "lists and reads saved output only with the local Antigravity thread's bearer",
+    () =>
+      Effect.gen(function* () {
+        const root = mkdtempSync(join(tmpdir(), "gram-output-http-"));
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => rmSync(root, { recursive: true, force: true })),
+        );
+        const id = "12345678-1234-1234-1234-123456789abc";
+        const dir = join(
+          antigravityGeminiDir(root),
+          "antigravity-cli/brain",
+          id,
+          ".system_generated/steps/24",
+        );
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "output.txt"), "session-only text");
+        yield* Effect.gen(function* () {
+          const runtimes = yield* ThreadRuntimes;
+          const store = yield* ThreadStore;
+          const fake = yield* FakeAgentControl;
+          const p = yield* port;
+          const name = "read_saved_output";
+          const list = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+          const call = JSON.stringify({
+            jsonrpc: "2.0",
+            id: 2,
+            method: "tools/call",
+            params: { name, arguments: { step: 24 } },
+          });
+          expect((yield* rawPost(p, {}, call)).status).toBe(401);
+          for (const agent of ["antigravity", "codex", "claude"] as const) {
+            const thread = yield* runtimes.create({
+              projectRoot: root,
+              checkout: { kind: "main", path: root },
+              model: { agent, model: "test-model" },
+              input: { text: "go" },
+            });
+            yield* waitFor(
+              "first send",
+              fake.latest(thread.id).pipe(Effect.map((s) => s.sent.length === 1 && s)),
+            );
+            const { headers } = yield* mcpConnectionFor(thread.id);
+            if (agent === "antigravity") {
+              const session = yield* runtimes.session(thread.id);
+              Object.assign(session, { antigravityConversationId: id });
+              expect((yield* rawPost(p, headers, list)).body).toContain(name);
+              expect((yield* rawPost(p, headers, call)).body).toContain("session-only text");
+              const sibling = yield* mcpConnectionFor(THREAD_B);
+              expect((yield* rawPost(p, sibling.headers, call)).body).toContain("Unknown tool");
+              yield* store.updateThread(thread.id, (t) => ({
+                ...t,
+                currentCheckout: { ...t.checkout, hostId: HostId.make("remote") },
+              }));
+            }
+            expect((yield* rawPost(p, headers, list)).body).not.toContain(name);
+            expect((yield* rawPost(p, headers, call)).body).toContain("Unknown tool");
+            yield* runtimes.close(thread.id);
+          }
+        }).pipe(Effect.provide(testServer(root)), Effect.scoped);
+      }).pipe(Effect.scoped),
   );
 
   layer(QuietServer, { excludeTestServices: true })("ServerLayer", (it) => {

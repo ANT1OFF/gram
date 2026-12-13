@@ -261,7 +261,7 @@ export function AgentFields({
 
   return (
     <>
-      {agents.length > 1 ? (
+      {agents.length > 1 || (agents.length === 1 && agents[0] !== value.agent) ? (
         <Select
           value={value.agent}
           items={agentItems}
@@ -281,7 +281,7 @@ export function AgentFields({
           ) : (
             <SelectTrigger aria-label="Agent" {...trigger}>
               <AgentIcon agent={value.agent} className="size-icon-bar" />
-              <SelectValue />
+              <SelectValue>{agentLabel(value.agent)}</SelectValue>
             </SelectTrigger>
           )}
           <SelectContent>

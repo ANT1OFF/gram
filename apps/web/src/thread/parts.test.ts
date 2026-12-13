@@ -1,7 +1,13 @@
 import type { GramUIMessage } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 
-import { chaptersOf, splitSubagents } from "./parts";
+import {
+  chaptersOf,
+  incrementalChapters,
+  incrementalSplitSubagents,
+  singleMessageChange,
+  splitSubagents,
+} from "./parts";
 
 describe("conversation contents", () => {
   it("keeps server notice payloads behind their existing disclosures", () => {
@@ -123,5 +129,48 @@ describe("conversation contents", () => {
     expect(outline[3]!.title).toMatch(/^<img src=x onerror="attack\(\)"> /);
     expect(outline[3]!.title.length).toBeLessThanOrEqual(81);
     expect(JSON.stringify(outline)).not.toMatch(/PRIVATE_NAME|PRIVATE_PATH/);
+  });
+});
+
+describe("incremental message derivations", () => {
+  it("reuses maps and chapters across single-message streaming text deltas and recomputes on structural parts", () => {
+    const u1: GramUIMessage = { id: "u1", role: "user", parts: [{ type: "text", text: "Hello" }] };
+    const a1: GramUIMessage = {
+      id: "a1",
+      role: "assistant",
+      parts: [{ type: "text", text: "Hi", state: "streaming" }],
+    };
+    const first = [u1, a1];
+    const split1 = incrementalSplitSubagents(undefined, first);
+    const chapters1 = incrementalChapters(undefined, split1.top);
+
+    const a1Next: GramUIMessage = {
+      id: "a1",
+      role: "assistant",
+      parts: [{ type: "text", text: "Hi there", state: "streaming" }],
+    };
+    const second = [u1, a1Next];
+    expect(singleMessageChange(first, second)).toEqual({ index: 1, before: a1, after: a1Next });
+
+    const split2 = incrementalSplitSubagents({ messages: first, split: split1 }, second);
+    expect(split2.children).toBe(split1.children);
+    expect(split2.subagentUsage).toBe(split1.subagentUsage);
+    expect(split2.top).toBe(second);
+
+    const chapters2 = incrementalChapters({ messages: split1.top, value: chapters1 }, split2.top);
+    expect(chapters2).toBe(chapters1);
+
+    const a1Chapter: GramUIMessage = {
+      id: "a1",
+      role: "assistant",
+      parts: [
+        { type: "text", text: "Hi there", state: "streaming" },
+        { type: "data-chapter", data: { id: "ch1", title: "Step 1" } },
+      ],
+    };
+    const third = [u1, a1Chapter];
+    const chapters3 = incrementalChapters({ messages: split2.top, value: chapters2 }, third);
+    expect(chapters3).toEqual(chaptersOf(third));
+    expect(chapters3).toHaveLength(2);
   });
 });

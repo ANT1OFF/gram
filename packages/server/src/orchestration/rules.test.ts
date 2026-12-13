@@ -165,13 +165,13 @@ const workspace = (overrides: Partial<RuleWorkspace> = {}): RuleWorkspace => ({
 });
 
 describe("admission", () => {
-  const workersOnly: ReadonlyArray<AgentKind> = ["antigravity", "grok", "opencode"];
-  const kinds: ReadonlyArray<AgentKind> = ["claude", "codex", ...workersOnly, UNADMITTED];
+  const additionalWorkers: ReadonlyArray<AgentKind> = ["antigravity", "grok", "opencode"];
+  const kinds: ReadonlyArray<AgentKind> = ["claude", "codex", ...additionalWorkers, UNADMITTED];
   const roles = ["orchestrator", "worker", "dream"] as const;
 
-  it("admits Claude and Codex for every role, and the others as workers", () => {
+  it("admits Claude and Codex for every role, Antigravity for both interactive roles and Grok and OpenCode as workers", () => {
     expect(ADMITTED).toEqual({
-      orchestrator: ["claude", "codex"],
+      orchestrator: ["claude", "codex", "antigravity"],
       worker: ["claude", "codex", "antigravity", "grok", "opencode"],
       dream: ["claude", "codex"],
     });
@@ -180,8 +180,13 @@ describe("admission", () => {
   it.each(roles.flatMap((role) => kinds.map((kind) => [role, kind] as const)))(
     "as %s: %s",
     (role, kind) => {
-      const asWorker = workersOnly.includes(kind) && role === "worker";
-      expect(admittedForRole(kind, role)).toBe(kind === "claude" || kind === "codex" || asWorker);
+      const asWorker = additionalWorkers.includes(kind) && role === "worker";
+      expect(admittedForRole(kind, role)).toBe(
+        kind === "claude" ||
+          kind === "codex" ||
+          asWorker ||
+          (kind === "antigravity" && role === "orchestrator"),
+      );
     },
   );
 });
