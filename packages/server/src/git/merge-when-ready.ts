@@ -35,9 +35,9 @@ import * as Cause from "effect/Cause";
 import { forThread } from "../embedding/gh-thread.ts";
 import { EventHub } from "../events/event-hub.ts";
 import { ghFolderOf } from "../fs/folders.ts";
-import { mergeDelegationStands } from "../orchestration/rules.ts";
 import { Orchestration } from "../orchestration/service.ts";
-import type { MergeFence, PendingMerge } from "../persistence/merge-fence.ts";
+import { MergeVetoNotes } from "../persistence/merge-default.ts";
+import { launchedUnder, type MergeFence, type PendingMerge } from "../persistence/merge-fence.ts";
 import { ThreadStore, type ThreadUpdateContext } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import {
@@ -54,6 +54,7 @@ import { LocalChecks, type LocalCheck } from "./local-checks.ts";
 import { armedOf, makeCheckSettle } from "./merge-check-cancel.ts";
 import { armedKeys, prKey } from "./merge-attempts.ts";
 import { MergeFreezes } from "./merge-freezes.ts";
+import { launchAuthority } from "./merge-launch-authority.ts";
 import { GitRefresh } from "./platform.ts";
 import { GitStatePublisher } from "./publisher.ts";
 import {
@@ -351,14 +352,14 @@ export const MergeWhenReadyLive = Layer.effect(
             authorized,
             authorityCaller,
           );
-          if (reserved) {
-            movedBases.set(key, [...moved]);
-            unsettled.set(key, pending);
-          }
-          return reserved;
+          if (reserved !== true) return reserved;
+          movedBases.set(key, [...moved]);
+          unsettled.set(key, pending);
+          return true;
         }),
       );
 
+    const landed = new Set<string>();
     const observedMerge = Schema.Struct({ state: Schema.String, headRefOid: Schema.String });
     const settle = (key: string, cwd: string) =>
       Effect.gen(function* () {
@@ -393,6 +394,7 @@ export const MergeWhenReadyLive = Layer.effect(
                   merge.tip,
                 ].slice(-MOVED_BASES_KEPT);
           yield* writeFence(key, undefined, moved);
+          landed.add(prName(merge.pr).toLowerCase());
           yield* clearFenceWait(merge);
           if (merge.tip !== undefined) baseMoved(key, merge.tip);
           return "merged" as const;
@@ -551,6 +553,8 @@ export const MergeWhenReadyLive = Layer.effect(
 
     const attempt = (threadId: ThreadId, pr: PrRef, head: string, tries = 0): Effect.Effect<void> =>
       Effect.gen(function* () {
+        const again = (next: number) =>
+          recheck.pipe(Effect.andThen(Effect.suspend(() => attempt(threadId, pr, head, next))));
         const thread = yield* store.getThread(threadId).pipe(Effect.option);
         if (
           Option.isNone(thread) ||
@@ -584,9 +588,7 @@ export const MergeWhenReadyLive = Layer.effect(
             bound,
             `${waiting.map(prName).join(", ")} must merge first`,
           );
-          return yield* recheck.pipe(
-            Effect.andThen(Effect.suspend(() => attempt(threadId, pr, head))),
-          );
+          return yield* again(0);
         }
         let launchedLocalCheck: LocalCheck | undefined;
         let foundMerged = false;
@@ -832,56 +834,13 @@ export const MergeWhenReadyLive = Layer.effect(
                       return undefined;
                     const frozenNow = yield* frozenFor(latest, bound, fresh.baseRef);
                     if (frozenNow !== undefined) return { frozen: frozenNow } as const;
-                    const stillAuthorized = (
-                      current: Thread | undefined,
-                      context: ThreadUpdateContext | undefined,
-                    ): boolean => {
-                      const binding = current === undefined ? undefined : bindingOf(current, bound);
-                      if (
-                        current === undefined ||
-                        context === undefined ||
-                        current.parked ||
-                        current.babysit?.phase === "watching" ||
-                        binding === undefined ||
-                        !samePr(binding, bound) ||
-                        binding.mergeWhenReady?.setAt !== intent.setAt ||
-                        binding.mergeWhenReady.hold !== undefined ||
-                        context.workspace?.paused !== undefined
-                      )
-                        return false;
-                      if (intent.allowedBy === "autonomy")
-                        return (
-                          owned !== undefined &&
-                          mergeDelegationStands({
-                            callerId: threadId,
-                            caller: context.caller,
-                            target: current,
-                            state: context.workspace,
-                          }) &&
-                          JSON.stringify(context.workspace?.workspace.projectIds) === owned.projects
-                        );
-                      if (intent.userAuthorization?.reused === true) {
-                        const approval = intent.userAuthorization;
-                        return (
-                          reusedScope !== undefined &&
-                          userMergeAuthorizationMatches(
-                            approval.callerId,
-                            current,
-                            bound,
-                            intent.method,
-                          ) &&
-                          userMergeDelegationIsLive(approval.callerId, current, context) &&
-                          JSON.stringify(binding.mergeWhenReady) === JSON.stringify(intent) &&
-                          JSON.stringify(current.checkout) ===
-                            JSON.stringify(reusedScope.thread.checkout) &&
-                          JSON.stringify(current.extraCheckouts) ===
-                            JSON.stringify(reusedScope.thread.extraCheckouts) &&
-                          JSON.stringify(context.workspace?.workspace.projectIds) ===
-                            JSON.stringify(reusedScope.context.workspace?.workspace.projectIds)
-                        );
-                      }
-                      return true;
-                    };
+                    const stillAuthorized = launchAuthority({
+                      threadId,
+                      bound,
+                      intent,
+                      owned,
+                      reusedScope,
+                    });
                     const reservedBranch = owned?.branch ?? fresh.headRef;
                     const merge = Effect.gen(function* () {
                       const reserved = yield* reserveFence(
@@ -893,13 +852,14 @@ export const MergeWhenReadyLive = Layer.effect(
                           ...(reservedBranch === undefined ? {} : { branch: reservedBranch }),
                           ...(tip === undefined ? {} : { tip }),
                           at: yield* Clock.currentTimeMillis,
+                          ...launchedUnder(intent),
                         },
                         stillAuthorized,
                         intent.userAuthorization?.reused === true
                           ? intent.userAuthorization.callerId
                           : threadId,
                       );
-                      if (!reserved) return { claimed: true } as const;
+                      if (reserved !== true) return { claimed: reserved } as const;
                       return yield* run(ghCwd, [
                         "pr",
                         "merge",
@@ -977,19 +937,16 @@ export const MergeWhenReadyLive = Layer.effect(
             bound,
             `${launched.waitingAfter.map(prName).join(", ")} must merge first`,
           );
-          return yield* recheck.pipe(
-            Effect.andThen(Effect.suspend(() => attempt(threadId, pr, head))),
-          );
+          return yield* again(0);
         }
         if ("claimed" in launched) {
+          if (launched.claimed === "stale") return;
           yield* noteWait(
             thread.value,
             bound,
             "another thread bound it or its merge's authority changed just before the launch",
           );
-          return yield* recheck.pipe(
-            Effect.andThen(Effect.suspend(() => attempt(threadId, pr, head))),
-          );
+          return yield* again(0);
         }
         if ("frozen" in launched) return yield* noteWait(thread.value, bound, launched.frozen);
         if ("undeclared" in launched) {
@@ -1024,9 +981,7 @@ export const MergeWhenReadyLive = Layer.effect(
           "blocked" in launched
         ) {
           yield* noteWait(thread.value, bound, launchHeldText(launched, badge.baseRef), true);
-          return yield* recheck.pipe(
-            Effect.andThen(Effect.suspend(() => attempt(threadId, pr, head, tries))),
-          );
+          return yield* again(tries);
         }
         yield* noteWait(thread.value, bound, undefined);
         if ("lost" in launched) {
@@ -1048,9 +1003,7 @@ export const MergeWhenReadyLive = Layer.effect(
               refusedText(bound, head, `gh failed ${LAUNCH_TRIES} times (${launched.lost})`),
             );
           }
-          return yield* recheck.pipe(
-            Effect.andThen(Effect.suspend(() => attempt(threadId, pr, head, tries + 1))),
-          );
+          return yield* again(tries + 1);
         }
         const out = launched.out;
         invalidatePrBadges();
@@ -1714,7 +1667,16 @@ export const MergeWhenReadyLive = Layer.effect(
     const mutate: MergeWhenReadyShape["mutate"] = (threadId, change, pr) =>
       serial(
         threadId,
-        Effect.andThen(pr === undefined ? stop(threadId) : stopPr(threadId, pr), change),
+        Effect.andThen(pr === undefined ? stop(threadId) : stopPr(threadId, pr), change).pipe(
+          Effect.tap(() =>
+            MergeVetoNotes.pipe(
+              Effect.map((notes) => {
+                if (notes !== undefined && pr !== undefined && landed.has(prName(pr).toLowerCase()))
+                  notes.landed = `${prName(pr)} had already merged when this was recorded.`;
+              }),
+            ),
+          ),
+        ),
       ).pipe(Effect.ensuring(check(threadId, pr)));
 
     const { stopGitHubAutoMerge, mayChangeAutoMerge } = autoMergeControls({

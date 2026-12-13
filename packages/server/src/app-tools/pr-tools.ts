@@ -30,7 +30,6 @@ import {
   userMergeDelegationIsLive,
 } from "../git/user-merge-authorization.ts";
 import * as Clock from "effect/Clock";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -77,7 +76,6 @@ import {
 } from "./pr-tool-texts.ts";
 import { refuseOutOfReach, repoOfIdentity, repoOutOfReach } from "../git/repo-reach.ts";
 import {
-  endedPrText,
   ownershipRefusal,
   workerOwnsPr as ownsPr,
   workerPrOwnership,
@@ -94,16 +92,11 @@ import type { ThreadEdit } from "../runtime/thread-edit.ts";
 import { defineAppTool, failed, OWN_PR_AUDIENCE, refuseOrchestratorPr } from "./definition.ts";
 import { resolveMergeFenceTool } from "./resolve-merge-fence.ts";
 import * as decisions from "./merge-decisions.ts";
+import { endedChecks } from "./pr-ended.ts";
 import { approvalScopeOf } from "./merge-approval-scope.ts";
 import { AppToolRegistry } from "./registry.ts";
 
 const REPO = /^[\w.-]+\/[\w.-]+$/;
-
-/**
- * How often a waiting merge card reads its PR's badge, to be withdrawn once the PR has merged or
- * closed: an in-memory read of what the badge sweep last saw, which costs no GitHub call.
- */
-export const MERGE_CARD_ENDED_POLL = Duration.seconds(15);
 
 interface BindInput {
   readonly repo?: string;
@@ -709,16 +702,21 @@ export const PrAppToolsLive = Layer.effectDiscard(
               return { merged, unrecorded, undone };
             }),
           );
-          const { merged, unrecorded, undone } = yield* mergeWhenReady === undefined
-            ? go
-            : mergeWhenReady.mutate(thread.id, go, { repo, number });
+          const { merged, unrecorded, undone, launched } = yield* decisions.vetoNoted(
+            mergeWhenReady === undefined
+              ? go
+              : mergeWhenReady.mutate(thread.id, go, { repo, number }),
+            !enabled,
+          );
           invalidatePrBadges();
           yield* refreshes.request(cwd, true, { expectChange: true });
           yield* decisions.vetoUnrecorded(unrecorded, tool, "Turning auto-merge off", undone);
           return {
             ...(other ? { threadId: thread.id } : {}),
             number,
-            ...(enabled ? { merged, autoMerge: !merged, method } : { autoMerge: false }),
+            ...(enabled
+              ? { merged, autoMerge: !merged, method }
+              : { autoMerge: false, ...launched }),
           };
         }).pipe(Effect.mapError(failed("set_auto_merge"))),
     });
@@ -794,45 +792,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
           });
       });
 
-    const endedState = (thread: Thread, pr: { readonly repo: string; readonly number: number }) =>
-      Effect.gen(function* () {
-        const badges = [
-          yield* publisher.badgeFor(thread),
-          ...(yield* publisher.extraBadgesFor(thread)),
-        ];
-        const badge = badges.find((each) => each !== undefined && isBadgeOf(each, pr));
-        return badge?.state === "MERGED"
-          ? ("merged" as const)
-          : badge?.state === "CLOSED"
-            ? ("closed" as const)
-            : undefined;
-      }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
-
-    const endedFromBadges = (
-      thread: Thread,
-      pr: { readonly repo: string; readonly number: number },
-    ) =>
-      endedState(thread, pr).pipe(
-        Effect.map((state) =>
-          state === undefined ? undefined : endedPrText(pr.repo, pr.number, state),
-        ),
-      );
-
-    const mergeCardEnded = (
-      threadId: ThreadId,
-      pr: { readonly repo: string; readonly number: number },
-    ) =>
-      Effect.gen(function* () {
-        for (;;) {
-          yield* Effect.sleep(MERGE_CARD_ENDED_POLL);
-          const latest = yield* store
-            .getThread(threadId)
-            .pipe(Effect.orElseSucceed(() => undefined));
-          const state = latest === undefined ? undefined : yield* endedState(latest, pr);
-          if (state !== undefined)
-            return `${prName(pr)} ${state} while the user was being asked, so there is nothing to merge: the card was withdrawn. Check it with pr_status.`;
-        }
-      });
+    const { endedFromBadges, mergeCardEnded } = endedChecks(publisher, store);
 
     const refusalForAgent = (
       caller: ThreadId,
@@ -1304,7 +1264,11 @@ export const PrAppToolsLive = Layer.effectDiscard(
             };
             return bindAs({ ...rest, mergeWhenReady: intent });
           };
-          const { thread: updated, unrecorded } = yield* decisions.writeIntent(
+          const {
+            thread: updated,
+            unrecorded,
+            launched,
+          } = yield* decisions.writeIntent(
             { runtimes, mergeWhenReady, latest, pr, enabled, hold },
             edit,
             (written) =>
@@ -1336,7 +1300,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
               return yield* decisions.holdStuck(intent, prName(pr), stuck, unrecorded);
           }
           yield* decisions.vetoUnrecorded(unrecorded, MERGE, enabled ? "The hold" : "The stop");
-          if (intent === undefined) return { pr: prName(pr), mergeWhenReady: false };
+          if (intent === undefined) return { pr: prName(pr), mergeWhenReady: false, ...launched };
           const site = yield* checkoutForPr(store, updated, pr);
           const configuration =
             localChecks === undefined || site === undefined

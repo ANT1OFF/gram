@@ -135,13 +135,18 @@ describe.skipIf(!hasGit)("pr.merge's decisions", () => {
       expect(refused.message).toContain("Nothing was sent to GitHub");
       expect(refused.message).toContain("invented failure");
       expect(merges).not.toContain("acme/web#17");
-      // The host's refusal stays what the person reads, with the record's failure beside it.
-      const hosted = yield* prHandlers.pipe(Effect.provideService(DecisionHook, refusingHost));
-      const declined = yield* hosted["pr.merge"]({ threadId, strategy: "squash" }).pipe(
-        Effect.flip,
-      );
-      expect(declined.message).toContain("Merges are frozen.");
-      expect(declined.message).toContain("couldn't record this on the pull request's merge record");
+      // With a host, it isn't even asked: its exchange is reserved on the record first.
+      let asked = 0;
+      const counted = {
+        ...refusingHost,
+        decide: () => Effect.suspend(() => (asked++, refusingHost.decide())),
+      };
+      const hosted = yield* prHandlers.pipe(Effect.provideService(DecisionHook, counted));
+      const unasked = yield* hosted["pr.merge"]({ threadId, strategy: "squash" }).pipe(Effect.flip);
+      expect(unasked.message).toContain("Gram didn't ask the host's policy about pr.merge");
+      expect(unasked.message).toContain("invented failure");
+      expect(asked).toBe(0);
+      expect(merges).not.toContain("acme/web#17");
       yield* sql`DROP TRIGGER refuse`;
       expect(yield* store.prMergeDecision({ repo: "acme/web", number: 17 })).toBeUndefined();
     }).pipe(Effect.provide(TestLayer)),
@@ -161,6 +166,28 @@ describe.skipIf(!hasGit)("pr.merge's decisions", () => {
         kind: "declined",
         actor: "host",
         owner: threadId,
+      });
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.live("a host refusal while a merge of it is launched says that merge may still land", () =>
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const handlers = yield* prHandlers.pipe(Effect.provideService(DecisionHook, refusingHost));
+      const threadId = yield* bound(19);
+      yield* store.putMergeFence({
+        key: "acme/web#main",
+        moved: [],
+        pending: { pr: { repo: "acme/web", number: 19 }, threadId, head: "h", at: 1 },
+      });
+      const refused = yield* handlers["pr.merge"]({ threadId, strategy: "squash" }).pipe(
+        Effect.flip,
+      );
+      expect(refused.message).toContain("Merges are frozen.");
+      expect(refused.message).toContain("acme/web#19 had already been launched");
+      expect(yield* store.prMergeDecision({ repo: "acme/web", number: 19 })).toMatchObject({
+        kind: "declined",
+        actor: "host",
       });
     }).pipe(Effect.provide(TestLayer)),
   );

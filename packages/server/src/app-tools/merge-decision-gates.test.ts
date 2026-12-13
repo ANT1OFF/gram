@@ -4,7 +4,7 @@
 // card the host asks again after is kept, and a record that can't be written never hides why the
 // call ended. Invented offline tool and repository: no GitHub, CLI account or real merge.
 import { describe, expect, it } from "@effect/vitest";
-import { AppToolError } from "@gram/contracts";
+import { AppToolError, ThreadId } from "@gram/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -71,6 +71,26 @@ const slowSecondHost = (
       };
     }),
   );
+
+/**
+ * A host that asks a person once, then answers `then`, running `probe.during` each time it is
+ * asked, for a test to look at the merge record mid-exchange.
+ */
+const probedHost = (probe: { during: Effect.Effect<void> }, then: "allow" | "refuse") => {
+  let asked = 0;
+  return Layer.succeed(DecisionHook)({
+    enabled: Effect.succeed(true),
+    decide: () =>
+      Effect.gen(function* () {
+        asked++;
+        yield* probe.during;
+        if (asked === 1) return { id: "d1", decision: "ask" as const };
+        return then === "allow"
+          ? { id: `d${asked}`, decision: "allow" as const }
+          : { id: `d${asked}`, decision: "refuse" as const, reason: "Not this one." };
+      }),
+  });
+};
 
 /** The real hook over an endpoint nobody listens on: it can't be asked at all. */
 const unreachableHost = Layer.succeed(DecisionHook)(
@@ -492,6 +512,67 @@ describe("a merge card or host policy ending unapproved", () => {
         }).pipe(Effect.provide(gram.pipe(Layer.provide(hostThat("ask"))))),
     );
 
+  for (const then of ["allow", "refuse"] as const) {
+    const probe: { during: Effect.Effect<void> } = { during: Effect.void };
+    it.effect(
+      `the host's whole exchange keeps the pull request reserved until its outcome is recorded (${then})`,
+      () =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const seen: Array<string> = [];
+          probe.during = Effect.gen(function* () {
+            const [row] = yield* sql<{ kind: string; actor: string }>`SELECT kind, actor
+              FROM pr_merge_decisions WHERE number = 7`;
+            seen.push(`${row?.kind}/${row?.actor} ${yield* openMergeCards}`);
+          }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie);
+          const { store, call, answer } = yield* setup();
+          yield* countDeclines;
+          yield* answer("allow").pipe(Effect.provideService(ActingPerson, "member-2"));
+          if (then === "allow") yield* answer("allow");
+          yield* Fiber.join(call);
+          // Asked first, and again once its card was answered: reserved both times.
+          expect(seen).toEqual(["uncertain/pending 1", "uncertain/pending 1"]);
+          expect(yield* openMergeCards).toBe(0);
+          expect(yield* store.prMergeDecision(pr)).toMatchObject(
+            then === "allow"
+              ? { kind: "uncertain", actor: "pending" }
+              : { kind: "declined", actor: "host" },
+          );
+          expect(yield* declinesWritten).toBe(then === "allow" ? 0 : 1);
+        }).pipe(Effect.provide(gram.pipe(Layer.provide(probedHost(probe, then))))),
+    );
+  }
+
+  it.effect("an exchange whose ending can't be recorded leaves the pull request reserved", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TRIGGER keep_exchange BEFORE DELETE ON pr_merge_requests
+        WHEN OLD.request_id LIKE 'exchange:%'
+        BEGIN SELECT RAISE(ABORT, 'invented failure'); END`;
+      const { call, answer } = yield* setup();
+      yield* answer("deny");
+      yield* Fiber.join(call);
+      expect(yield* openMergeCards).toBe(1);
+    }).pipe(Effect.provide(gram.pipe(Layer.provide(hostThat("ask"))))),
+  );
+
+  it.effect(
+    "a rejection while a merge of the pull request is launched says it may still land",
+    () =>
+      Effect.gen(function* () {
+        const { store, call, answer } = yield* setup();
+        yield* store.putMergeFence({
+          key: "acme/app#main",
+          moved: [],
+          pending: { pr, threadId: ThreadId.make("launcher"), head: "h", at: 1 },
+        });
+        yield* answer("deny");
+        expect(messageOf(yield* Fiber.join(call))).toContain(
+          "acme/app#7 had already been launched",
+        );
+      }).pipe(Effect.provide(gram)),
+  );
+
   it.effect("a rejection the host asks again after is kept, though a later answer allows it", () =>
     Effect.gen(function* () {
       const { store, thread, call, answer, executed } = yield* setup();
@@ -541,4 +622,134 @@ describe("a merge card or host policy ending unapproved", () => {
         ),
     );
   }
+});
+
+/** A running thread with an invented `merge_when_ready` on #7 whose handler does `handle`. */
+/** Whether the never-answering host below has been asked. */
+let asked = false;
+
+const toolOn7 = (handle: (threadId: ThreadId) => Effect.Effect<unknown, never, ThreadRuntimes>) =>
+  Effect.gen(function* () {
+    const runtimes = yield* ThreadRuntimes;
+    const registry = yield* AppToolRegistry;
+    yield* registry.register([
+      defineAppTool({
+        descriptor: { name: "merge_when_ready", class: "outward", description: "Merge #7." },
+        input: Schema.Struct({}),
+        decision: () => ({ action: "pr.merge", detail: { ...pr } }),
+        mergeDecisionOf: (threadId) => ({ ...pr, owner: threadId }),
+        handle: (threadId) =>
+          handle(threadId).pipe(Effect.provideService(ThreadRuntimes, runtimes)),
+      }),
+    ]);
+    const thread = yield* runtimes.create({
+      projectRoot: "/work/invented",
+      checkout: { kind: "main", path: "/work/invented" },
+      model: { agent: "codex", model: "gpt-6.1-sol" },
+    });
+    yield* runtimes.send(thread.id, { text: "invented turn" });
+    yield* waitFor("running", runtimes.status(thread.id).pipe(Effect.map((s) => s === "running")));
+    const run = registry
+      .forTransport(thread.id)
+      .find((t) => t.descriptor.name === "merge_when_ready")!;
+    return { runtimes, thread, run: run.run({}) };
+  });
+
+describe("a merge's reservation, past its own card", () => {
+  const gram = makeRuntimeTestLayer();
+
+  it.effect("a card the call's own handler raises for something else decides no merge", () =>
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const { runtimes, thread, run } = yield* toolOn7((threadId) =>
+        ThreadRuntimes.pipe(
+          Effect.flatMap((rt) =>
+            rt.requestApproval(threadId, "anyone", {
+              toolName: "repository_setup",
+              displayName: "repository setup",
+              input: {},
+              suggestions: [],
+            }),
+          ),
+          Effect.orDie,
+        ),
+      );
+      const call = yield* Effect.forkScoped(Effect.exit(run));
+      const card = (name: string) =>
+        waitFor(
+          name,
+          store
+            .listRequests(thread.id)
+            .pipe(
+              Effect.map((all) =>
+                all.find((r) => r.kind === "approval" && r.toolName.includes(name)),
+              ),
+            ),
+        );
+      const merge = yield* card("merge_when_ready");
+      yield* runtimes.respond(thread.id, merge.id, {
+        kind: "approval",
+        decision: "allow",
+        scope: "once",
+      });
+      const elsewhere = yield* card("repository_setup");
+      expect(yield* openMergeCards).toBe(0);
+      yield* runtimes.respond(thread.id, elsewhere.id, {
+        kind: "approval",
+        decision: "deny",
+        scope: "once",
+      });
+      yield* Fiber.join(call);
+      expect(yield* store.prMergeDecision(pr)).not.toMatchObject({ kind: "declined" });
+    }).pipe(Effect.provide(gram)),
+  );
+
+  it.effect("a card that can't be stored releases its reservation, leaving it uncertain", () =>
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const sql = yield* SqlClient.SqlClient;
+      const { run } = yield* toolOn7(() => Effect.void);
+      yield* sql`CREATE TRIGGER refuse_card BEFORE INSERT ON requests
+        BEGIN SELECT RAISE(ABORT, 'invented failure'); END`;
+      expect(Exit.isFailure(yield* Effect.exit(run))).toBe(true);
+      expect(yield* openMergeCards).toBe(0);
+      expect(yield* store.prMergeDecision(pr)).toMatchObject({
+        kind: "uncertain",
+        actor: "pending",
+      });
+    }).pipe(Effect.provide(gram)),
+  );
+
+  it.effect(
+    "an exchange with the host cut off releases its reservation, leaving it uncertain",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        const { run } = yield* toolOn7(() => Effect.void);
+        const call = yield* Effect.forkScoped(run);
+        yield* waitFor(
+          "the host asked",
+          Effect.sync(() => asked || undefined),
+        );
+        expect(yield* openMergeCards).toBe(1);
+        yield* Fiber.interrupt(call);
+        expect(yield* openMergeCards).toBe(0);
+        expect(yield* store.prMergeDecision(pr)).toMatchObject({
+          kind: "uncertain",
+          actor: "pending",
+        });
+      }).pipe(
+        Effect.provide(
+          gram.pipe(
+            Layer.provide(
+              Layer.succeed(DecisionHook)({
+                enabled: Effect.succeed(true),
+                decide: () =>
+                  Effect.sync(() => void (asked = true)).pipe(Effect.andThen(Effect.never)),
+              }),
+            ),
+          ),
+        ),
+      ),
+  );
 });

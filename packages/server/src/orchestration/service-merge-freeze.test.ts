@@ -668,9 +668,39 @@ describe.skipIf(!hasGit)("merge freezes", () => {
       }),
   );
 
-  for (const veto of ["declined", "missing"] as const)
+  it.effect(
+    "a freeze that can't record taking an auto-merge nor turn it off says both, and only that",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const { release } = yield* armedWorkspace(world);
+            yield* sql`CREATE TRIGGER refuse BEFORE INSERT ON pr_merge_decisions
+              WHEN NEW.actor = 'freeze' AND NEW.number = 13
+              BEGIN SELECT RAISE(ABORT, 'invented failure'); END`;
+            world.autoMergeDisableGate = () => Effect.succeed("GitHub answered 502");
+            const set = yield* release.session.callTool("merge_freeze", {
+              repo: "acme/app",
+              reason: "cut",
+            });
+            expect(world.autoMerges.has("acme/app#13")).toBe(true);
+            expect(set).not.toHaveProperty("autoMergeOffForGood");
+            const stillArmed = JSON.stringify(
+              (set as { autoMergeStillArmed?: unknown }).autoMergeStillArmed,
+            );
+            expect(stillArmed).toContain("#13: GitHub answered 502");
+            expect(stillArmed).toContain("invented failure");
+          }),
+        );
+      }),
+  );
+
+  for (const veto of ["declined", "missing", "unclaimable", "cut off"] as const)
     it.effect(
-      `a freeze ending never arms again an auto-merge whose record is ${veto === "declined" ? "declined while its head was read" : "gone"}`,
+      `a freeze ending never arms again an auto-merge whose record is ${veto === "declined" ? "declined while its head was read" : veto === "missing" ? "gone" : veto === "unclaimable" ? "one it can't write to" : "reserved by a card that was cut off"}`,
       () =>
         Effect.gen(function* () {
           const world = yield* makeWorld;
@@ -684,6 +714,12 @@ describe.skipIf(!hasGit)("merge freezes", () => {
               yield* release.session.callTool("merge_freeze", { repo: "acme/app", reason: "cut" });
               expect(world.autoMergeCalls).toEqual(["disable acme/app#13"]);
               if (veto === "missing") yield* sql`DELETE FROM pr_merge_decisions WHERE number = 13`;
+              if (veto === "unclaimable")
+                yield* sql`CREATE TRIGGER refuse BEFORE UPDATE ON pr_merge_decisions
+                  WHEN NEW.kind = 'armed' BEGIN SELECT RAISE(ABORT, 'invented failure'); END`;
+              if (veto === "cut off")
+                yield* sql`INSERT INTO pr_merge_requests (thread_id, request_id, repo, number, at)
+                  VALUES (${release.thread.id}, 'card-gone', 'acme/app', 13, 1)`;
               // A card's rejection commits while the thaw reads #13's head from GitHub.
               world.autoMergeHeadGate = (number) =>
                 number === 13 && veto === "declined"
@@ -709,8 +745,19 @@ describe.skipIf(!hasGit)("merge freezes", () => {
                 ),
               );
               expect(told.text).toContain(
-                veto === "declined" ? "declined on Gram's merge record" : "nothing of the freeze",
+                {
+                  declined: "declined on Gram's merge record",
+                  missing: "nothing of the freeze",
+                  unclaimable: "Gram couldn't record re-arming it",
+                  "cut off": "a merge card on it was cut off before Gram recorded how it ended",
+                }[veto],
               );
+              expect(told.text).toContain("set_auto_merge");
+              expect(told.text).not.toContain("..");
+              if (veto === "unclaimable")
+                expect(
+                  yield* store.prMergeDecision({ repo: "acme/app", number: 13 }),
+                ).toMatchObject({ kind: "uncertain", actor: "freeze" });
             }),
           );
         }),

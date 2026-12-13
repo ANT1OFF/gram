@@ -218,8 +218,11 @@ export interface World {
   readonly autoMergePrHeads: Map<string, string>;
   /** What a freeze did to them, in order: `disable acme/app#7`, `enable acme/app#7 squash`. */
   readonly autoMergeCalls: Array<string>;
-  /** Runs before a PR's auto-merge is turned off, for a test to hold the freeze there. */
-  autoMergeDisableGate?: ((number: number) => Effect.Effect<void>) | undefined;
+  /**
+   * Runs before a PR's auto-merge is turned off, for a test to hold the freeze there, or to fail
+   * the call with what GitHub answered (a string).
+   */
+  autoMergeDisableGate?: ((number: number) => Effect.Effect<void | string>) | undefined;
   /** Runs once a PR's head has been read for an auto-merge, for a test to hold the read there. */
   autoMergeHeadGate?: ((number: number) => Effect.Effect<void>) | undefined;
   /**

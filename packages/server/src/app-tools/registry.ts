@@ -66,7 +66,13 @@ import { moveToWorktreeTool } from "./worktree-tools.ts";
 import { forThread } from "../embedding/gh-thread.ts";
 import { type PendingCard, pendingCardsOf } from "./pending-cards.ts";
 import { type ApprovalGate, makeApprovalGate, plainCardText } from "./approval-gate.ts";
-import { atStake, cardRefused, hostRefused, type RecordDecision } from "./merge-decisions.ts";
+import {
+  atStake,
+  cardRefused,
+  hostRefused,
+  offStake,
+  type RecordDecision,
+} from "./merge-decisions.ts";
 
 export { defineAppTool, type AppToolDefinition } from "./definition.ts";
 export {
@@ -495,7 +501,8 @@ export const bindAppTools = (
             const approved = yield* approve(
               decoded,
               target,
-              (call) => definition.handle(threadId, target, call).pipe(forThread(threadId)),
+              (call) =>
+                definition.handle(threadId, target, call).pipe(forThread(threadId), offStake),
               decidedByHost,
             ).pipe(
               atStake(decides, "user"),
