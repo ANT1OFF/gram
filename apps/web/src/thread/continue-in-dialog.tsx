@@ -22,6 +22,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ModelsAllowedBy, useModels } from "@/composer/models";
 import { EFFORT_OPTIONS } from "@/composer/options";
+import { shownModels } from "@/composer/shown-models";
 import { useLaunchChecks } from "@/launch-checks/use-launch-checks";
 import { cn } from "@/lib/utils";
 import { switchStatusText } from "@/orchestration/switch-orchestrator";
@@ -132,7 +133,7 @@ function ContinueInSheet({ threadId, model: picked, to: asked, onClose }: Contin
     () => workspaceId !== undefined && thread?.sessionSwitch !== undefined,
   );
 
-  const listed = models ?? [];
+  const listed = shownModels(to, models) ?? [];
   const target = (model: string | undefined) =>
     thread === undefined
       ? undefined
