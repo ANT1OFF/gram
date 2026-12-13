@@ -1,13 +1,32 @@
 import { InvalidState, ORCHESTRATOR_HAS_NO_PR, type BoundPr } from "@gram/contracts";
-import { createPr, Proc, prDraftFromCommits } from "@gram/git";
+import { createPrWithReceipt, git, Proc, prDraftFromCommits } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { actionGuard } from "../../embedding/guard.ts";
 import { applyPrEdit, bindAsMain, mainBindRefusal } from "../../git/extra-prs.ts";
 import { GitRefresh } from "../../git/platform.ts";
 import { threadFolder } from "../../git/thread-pr.ts";
+import { creationScope, type CreationScope } from "../../persistence/pr-creations.ts";
+import { remoteRepoOf } from "../../git/worker-pr.ts";
 import { ThreadStore } from "../../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../../runtime/thread-runtimes.ts";
 import type { Handlers } from "./common.ts";
+
+const workerRepo = (scope: CreationScope) =>
+  Effect.gen(function* () {
+    const head = yield* git(scope.checkout, ["symbolic-ref", "--quiet", "HEAD"]);
+    if (
+      head.status !== 0 ||
+      head.truncated ||
+      head.stdout.replace(/\r?\n$/, "") !== `refs/heads/${scope.branch}`
+    )
+      return undefined;
+    const origin = yield* git(scope.checkout, ["remote", "get-url", "--all", "origin"]);
+    if (origin.status !== 0 || origin.truncated) return undefined;
+    const repo = remoteRepoOf(origin.stdout.replace(/\r?\n$/, ""));
+    if (repo?.host !== "github.com" || repo.port !== (repo.transport === "ssh" ? "22" : "443"))
+      return undefined;
+    return `${repo.owner}/${repo.name}`.toLowerCase();
+  }).pipe(Effect.orElseSucceed(() => undefined));
 
 /** `pr.draft` and `pr.create`: open a PR for the thread's branch from the create-PR dialog. */
 export const prCreateHandlers = Effect.gen(function* () {
@@ -48,10 +67,36 @@ export const prCreateHandlers = Effect.gen(function* () {
             input: { title, base, draft },
           }),
         ).pipe(Effect.mapError((e) => new InvalidState({ message: e.message, threadId })));
-        const created = yield* createPr(cwd, { title, body, base, draft }).pipe(
+        const scope = creationScope(thread);
+        const before =
+          scope === undefined
+            ? undefined
+            : yield* workerRepo(scope).pipe(Effect.provideService(Proc, proc));
+        const startedAt = Date.now();
+        const { created, unambiguous } = yield* createPrWithReceipt(cwd, {
+          title,
+          body,
+          base,
+          draft,
+        }).pipe(
           Effect.provideService(Proc, proc),
           Effect.mapError((e) => new InvalidState({ message: e.message, threadId })),
         );
+        if (
+          unambiguous &&
+          scope &&
+          before === created.repo.toLowerCase() &&
+          before === (yield* workerRepo(scope).pipe(Effect.provideService(Proc, proc)))
+        )
+          yield* store
+            .recordPrCreation(scope, created, startedAt)
+            .pipe(
+              Effect.catch(() =>
+                Effect.logWarning(
+                  "Could not record pull request creation. Automatic arming will be unavailable.",
+                ),
+              ),
+            );
         const boundPr: BoundPr = { repo: created.repo, number: created.number, monitor: false };
         const edited = yield* applyPrEdit(
           runtimes.updateThread,

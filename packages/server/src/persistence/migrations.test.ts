@@ -90,6 +90,7 @@ describe("migration ordering gate", () => {
         [25, "pr_merge_decisions"],
         [26, "pr_merge_requests"],
         [27, "merge_writer_cutover"],
+        [28, "pr_creations"],
       ]);
     }).pipe(
       Effect.provide(SqliteMigrator.layer(migratorOptions({})).pipe(Layer.provideMerge(memory))),
@@ -225,6 +226,7 @@ describe("the baseline", () => {
         "table palettes",
         "table pending_requests",
         "table person_settings",
+        "table pr_creations",
         "table pr_merge_decision_marks",
         "table pr_merge_decisions",
         "table pr_merge_landed",

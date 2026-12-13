@@ -1,3 +1,4 @@
+import { prCreations } from "./pr-creations.ts";
 import { mergeWriterCutover } from "./merge-cutover.ts";
 import { SqliteMigrator } from "@effect/sql-sqlite-node";
 import * as Effect from "effect/Effect";
@@ -590,6 +591,7 @@ export const migrations = {
   "0025_pr_merge_decisions": prMergeDecisions,
   "0026_pr_merge_requests": prMergeRequests,
   "0027_merge_writer_cutover": mergeWriterCutover,
+  "0028_pr_creations": prCreations,
 };
 
 const MOVED: ReadonlyArray<{ readonly from: number; readonly name: string }> = [

@@ -41,6 +41,7 @@ const FROZEN: Readonly<Record<string, string>> = {
   "0025_pr_merge_decisions": "97ee3e67f942fb36780c399429b0a15ba1bf3c3b9cf064d46e948b083bd04545",
   "0026_pr_merge_requests": "27ce2bc4c6246c12c6d186efe86c065a8b49572f75711f81987843517de320d8",
   "0027_merge_writer_cutover": "8aa587b45e2cd71734f7bdf5c90a5ed950b0695e1d3c4b60ac27de5131fb8d6e",
+  "0028_pr_creations": "480210e393c61d03c8315fc41fca5b4cdbe03a72a5ec9716c3a09c82db76d461",
 };
 
 const FIX =

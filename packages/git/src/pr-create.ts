@@ -66,7 +66,7 @@ export interface CreatedPr {
 const PR_CREATE_TIMEOUT_MS = 60_000;
 
 /** `gh pr create` for the current branch into `base`; resolves with the new PR's repo, number and URL. */
-export const createPr = (
+export const createPrWithReceipt = (
   cwd: string,
   input: {
     readonly title: string;
@@ -74,7 +74,7 @@ export const createPr = (
     readonly base: string;
     readonly draft: boolean;
   },
-): Effect.Effect<CreatedPr, PrCreateFailed, Proc> =>
+): Effect.Effect<{ created: CreatedPr; unambiguous: boolean }, PrCreateFailed, Proc> =>
   Effect.gen(function* () {
     const args = [
       "pr",
@@ -107,5 +107,16 @@ export const createPr = (
       });
     }
     invalidatePrBadges();
-    return { repo, number, url };
+    const unambiguous =
+      !out.truncated &&
+      out.stdout.trim() === url &&
+      Number.isSafeInteger(number) &&
+      number > 0 &&
+      /^[\w.-]+\/[\w.-]+$/.test(repo) &&
+      url === `https://github.com/${repo}/pull/${number}`;
+    return { created: { repo, number, url }, unambiguous };
   });
+
+/** Create a PR without retaining evidence for later automated decisions. */
+export const createPr = (...args: Parameters<typeof createPrWithReceipt>) =>
+  createPrWithReceipt(...args).pipe(Effect.map(({ created }) => created));
