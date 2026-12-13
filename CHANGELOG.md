@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.59.0](https://github.com/ANT1OFF/gram/compare/v1.58.0...v1.59.0) (2026-12-13)
+
+
+### Features
+
+* let workspaces queue worker-created pull requests when ready ([#1359](https://github.com/ANT1OFF/gram/issues/1359)) ([636332d](https://github.com/ANT1OFF/gram/commit/636332d23829a0ea4db831ef4ed7594c317e6ff6))
+
+
+### Bug Fixes
+
+* report late automatic merges and refresh withdrawn board entries ([#1361](https://github.com/ANT1OFF/gram/issues/1361)) ([56ae8a8](https://github.com/ANT1OFF/gram/commit/56ae8a8ade6a8be52383a78c489ffab9957258be))
+
 ## [1.58.0](https://github.com/ANT1OFF/gram/compare/v1.57.0...v1.58.0) (2026-12-13)
 
 
