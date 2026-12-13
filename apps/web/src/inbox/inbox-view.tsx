@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 
-import { lazyPart } from "@/lib/lazy-part";
+import { lazyPart, useCancelOnEscape } from "@/lib/lazy-part";
 import { returnFocusTo, useOpener } from "@/lib/use-return-focus";
 import { cn } from "@/lib/utils";
 import { PHONE_SHEET } from "@/thread/dialog-shell";
@@ -21,6 +21,7 @@ export function InboxView() {
   const body = inboxBody.useModule(requested);
   const open = requested && body !== undefined;
   const close = useInboxStore((s) => s.close);
+  useCancelOnEscape(requested && body === undefined, close);
   const opener = useOpener(open);
   return (
     <Dialog.Root
