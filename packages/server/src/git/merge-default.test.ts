@@ -1,3 +1,6 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { WithdrawalRefreshLive } from "../orchestration/service/withdrawals.ts";
 import { join } from "node:path";
 import { EventHub } from "../events/event-hub.ts";
 import { Orchestration } from "../orchestration/service.ts";
@@ -721,6 +724,136 @@ it.effect.skipIf(!hasGit)(
             "automatic merging is off",
           );
           expect((yield* get()).boundPr?.mergeWhenReady).toBeUndefined();
+        }),
+      );
+    }).pipe(Effect.scoped),
+);
+
+it.effect.skipIf(!hasGit)(
+  "off after reservation reports the launch, then the confirmed merge",
+  () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const { store, id, root, observe, get } = yield* fixture(world, true);
+          yield* observe();
+          const orchestration = yield* Orchestration;
+          const { charter } = yield* store.getWorkspace(root.workspaceId);
+          const original = store.reserveMergeFence;
+          const reservations: unknown[] = [];
+          const messages = store.listMessages(id).pipe(Effect.map((rows) => JSON.stringify(rows)));
+          let inFlight = "";
+          store.reserveMergeFence = (...args) =>
+            Effect.gen(function* () {
+              const reserved = yield* original(...args);
+              reservations.push(reserved);
+              if (reserved === true) {
+                yield* orchestration
+                  .setCharter(root.workspaceId, { ...charter, mergeDefault: "orchestrator" })
+                  .pipe(Effect.orDie);
+                inFlight = yield* messages;
+                expect((yield* store.prMergeDecision(pr))?.kind).not.toBe("merged");
+              }
+              return reserved;
+            });
+          yield* publishGit(world, yield* get(), { pr: armedWorkerBadge(true) });
+          yield* waitReal(
+            "confirmed merge notice",
+            messages.pipe(Effect.map((text) => text.includes("Gram merged acme/app#12"))),
+          );
+          expect(reservations).toEqual([true]);
+          expect(inFlight).toContain("already merging acme/app#12");
+          expect(yield* messages).not.toContain("removed acme/app#12");
+          expect(world.ghCalls.filter((c) => c[2] === "merge")).toHaveLength(1);
+          expect(yield* store.prMergeDecision(pr)).toMatchObject({
+            kind: "merged",
+            actor: "default",
+            owner: id,
+          });
+        }),
+      );
+    }).pipe(Effect.scoped),
+);
+
+it.live.skipIf(!hasGit)(
+  "another process switching off refreshes the board without a new Git event",
+  () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const { id, root, observe, get } = yield* fixture(world, true);
+          yield* observe();
+          const armed = yield* get();
+          expect(armed.boundPr?.mergeWhenReady?.defaultAuthorization).toBeDefined();
+          const hub = yield* EventHub;
+          const publish = hub.publish;
+          const upserts: number[] = [];
+          hub.publish = (event) => {
+            if (
+              event.type === "thread.upsert" &&
+              event.thread.id === id &&
+              event.thread.boundPr?.number === pr.number &&
+              !event.thread.boundPr.mergeWhenReady
+            )
+              upserts.push(event.thread.revision ?? 0);
+            return publish(event);
+          };
+          yield* Layer.build(WithdrawalRefreshLive);
+          yield* Effect.promise(() =>
+            promisify(execFile)(process.execPath, [
+              "-e",
+              `
+        const db=new (require("node:sqlite").DatabaseSync)(process.argv[1]);
+        db.exec("PRAGMA busy_timeout=5000");
+        const change=db.prepare("UPDATE workspaces SET data=json_set(data,'$.charter.mergeDefault','orchestrator') WHERE id=?").run(process.argv[2]);
+        if(change.changes!==1) throw Error("Expected one workspace");
+        db.close();
+      `,
+              join(world.dir, "gram.db"),
+              root.workspaceId,
+            ]),
+          );
+          const dropped = yield* get();
+          expect(dropped.boundPr?.mergeWhenReady).toBeUndefined();
+          expect(dropped.revision).toBeGreaterThan(armed.revision!);
+          yield* waitReal(
+            "external withdrawal upsert",
+            Effect.sync(() => upserts.includes(dropped.revision!)),
+          );
+          expect(world.ghCalls.filter((c) => c[2] === "merge")).toEqual([]);
+        }),
+      );
+    }).pipe(Effect.scoped),
+);
+
+it.effect.skipIf(!hasGit)(
+  "off after confirmation but before intent cleanup reports the landed merge",
+  () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const { store, id, root, observe, sql } = yield* fixture(world, true);
+          yield* observe();
+          expect((yield* store.prMergeDecision(pr))?.kind).toBe("defaultArmed");
+          yield* sql`INSERT INTO pr_merge_landed(repo,number) VALUES('ACME/APP',12)`;
+          const { charter } = yield* store.getWorkspace(root.workspaceId);
+          yield* (yield* Orchestration).setCharter(root.workspaceId, {
+            ...charter,
+            mergeDefault: "orchestrator",
+          });
+          expect(yield* store.prMergeDecision(pr)).toMatchObject({
+            kind: "merged",
+            actor: "default",
+          });
+          expect(JSON.stringify(yield* store.listMessages(id))).toContain(
+            "already merged acme/app#12",
+          );
         }),
       );
     }).pipe(Effect.scoped),

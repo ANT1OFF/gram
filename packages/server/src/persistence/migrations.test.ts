@@ -93,6 +93,7 @@ describe("migration ordering gate", () => {
         [28, "pr_creations"],
         [29, "default_attempts"],
         [30, "default_periods"],
+        [31, "withdrawal_outcomes"],
       ]);
     }).pipe(
       Effect.provide(SqliteMigrator.layer(migratorOptions({})).pipe(Layer.provideMerge(memory))),
@@ -183,6 +184,7 @@ describe("the baseline", () => {
         "index messages_thread_user",
         "index messages_turn",
         "index orchestration_events_workspace",
+        "index pr_creations_withdrawn",
         "index pr_merge_requests_pr",
         "index session_leases_host",
         "index shared_log_body",
@@ -271,7 +273,9 @@ describe("the baseline", () => {
         "trigger messages_usage_insert",
         "trigger messages_usage_update",
         "trigger pr_default_withdraw",
+        "trigger pr_default_withdrawn",
         "trigger pr_merge_requests_end",
+        "trigger pr_withdrawal_landed",
         "trigger threads_search_delete",
         "trigger threads_search_insert",
         "trigger threads_search_update",
