@@ -742,11 +742,9 @@ export const makeHandoff = (kit: OrchestrationKit, deps: HandoffDeps) => {
           ? { unsavedBecause: "failed" as const }
           : {}),
       };
-      // A fresh Antigravity handoff has no sessionSwitch. Serialize its marker with
-      // charter writes so autonomy cannot change between preflight and the new session.
-      const guarded = target !== undefined || freshOn?.agent === "antigravity";
+      const requiresCharterLock = target !== undefined || freshOn?.agent === "antigravity";
       const claim = Effect.gen(function* () {
-        if (guarded) {
+        if (requiresCharterLock) {
           const latest = yield* store.getWorkspace(workspaceId);
           const current = yield* findThread(thread.id);
           if (
@@ -791,7 +789,7 @@ export const makeHandoff = (kit: OrchestrationKit, deps: HandoffDeps) => {
             );
         }
       });
-      yield* !guarded
+      yield* !requiresCharterLock
         ? claim
         : underKeysOf(taskStartupLock, workspaceStartupKeys(workspaceId), claim);
       yield* store.appendOrchestrationEvent(workspaceId, {

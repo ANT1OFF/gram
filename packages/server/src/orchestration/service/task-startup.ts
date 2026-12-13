@@ -51,7 +51,6 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
         missing === undefined
           ? undefined
           : `The orchestrator's ${own.missing === undefined ? "default " : ""}model can't run here: ${missing}. It opens on ${workerModelLabel(model)} instead.`;
-      // Discovery and an app-wide chat default cannot opt a workspace into Antigravity.
       if (model.agent === "antigravity" && own.model === undefined)
         return yield* new InvalidState({
           message:

@@ -53,8 +53,6 @@ export function useSwitchOffers(threadId: ThreadId): readonly SwitchTarget[] {
     antigravity: useModelsQuery("antigravity", undefined, wanted("antigravity")),
     copilot: useModelsQuery("copilot", undefined, wanted("copilot")),
   };
-  // A host decision hook can still require approval at Full. Ask the same server
-  // preflight as New task before exposing the signed-in catalog.
   const api = useApi();
   const first = listings.antigravity.isSuccess ? listings.antigravity.data.models[0] : undefined;
   const preview =

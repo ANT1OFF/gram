@@ -111,7 +111,6 @@ const ANTIGRAVITY: AcpAgentSpec = {
     makeAcpMapper({
       agent: "antigravity",
       agentName: "Antigravity",
-      // ACP has no quota feed. Only classify the provider's explicit prompt errors.
       promptFailure: (error) => {
         if (/\b(?:quota (?:exhausted|exceeded)|usage limit reached)\b/i.test(error))
           return { kind: "rateLimit", retryable: false };
