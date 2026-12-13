@@ -276,8 +276,8 @@ export const makeAntigravityHost = (
   given: AcpHostConfig & {
     /**
      * Antigravity's config folder of Gram's own, which every agent process starts on
-     * (`--gemini-dir`, in place of `args`). A change in the folder Gram keeps it in always shows
-     * its card rather than going through in Bypass or Auto.
+     * (`--gemini-dir`, in place of `args`). A change in the folder Gram keeps it in shows its
+     * card outside Bypass.
      */
     readonly geminiDir?: string;
     /**

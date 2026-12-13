@@ -330,6 +330,52 @@ describe("ACP mode: the thread's mode is the only authority", () => {
     ]);
   });
 
+  it.each(["queued", "in flight"])("stops Bypass answers while a switch is %s", async (phase) => {
+    let session: AgentSession | undefined;
+    const agent = fakeAgent(async (a) => {
+      await a.ask(EDIT);
+      if (phase === "queued") {
+        agent.hold("default");
+        a.report("auto");
+        await a.settled();
+      } else agent.hold("plan");
+      const changed = Effect.runPromise(session!.setMode("plan"));
+      await a.settled();
+      await a.ask(EDIT);
+      agent.release();
+      await changed;
+      await a.ask(EDIT);
+    });
+    const events = await run(agent, "bypassPermissions", (s) =>
+      Effect.sync(() => {
+        session = s;
+      }),
+    );
+    expect(agent.answers).toEqual(["allow", "reject", "reject"]);
+    expect(of(events, "request")).toHaveLength(2);
+    expect(agent.setModes.at(-1)).toBe("plan");
+  });
+
+  it("restores Bypass only after the agent refuses the requested switch", async () => {
+    let session: AgentSession | undefined;
+    const agent = fakeAgent(async (a) => {
+      agent.hold("plan");
+      agent.failOnce("plan");
+      const changed = Effect.runPromise(Effect.flip(session!.setMode("plan")));
+      await a.settled();
+      await a.ask(EDIT);
+      agent.release();
+      await changed;
+      await a.ask(EDIT);
+    });
+    await run(agent, "bypassPermissions", (s) =>
+      Effect.sync(() => {
+        session = s;
+      }),
+    );
+    expect(agent.answers).toEqual(["reject", "allow"]);
+  });
+
   it("answers by the thread's mode while a correction is still on its way to the agent", async () => {
     const agent = fakeAgent(async (a) => {
       agent.hold("default");

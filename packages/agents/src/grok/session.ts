@@ -86,7 +86,7 @@ export interface GrokHostConfig {
   readonly newMessageId: () => MessageId;
   /**
    * Gram's home of its own for Grok (`HOME`, holding its `.grok`): a change there, or one through
-   * `GROK_HOME`, always shows its card.
+   * `GROK_HOME`, shows its card outside Bypass.
    */
   readonly homeFolder?: string;
 }
