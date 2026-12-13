@@ -110,6 +110,7 @@ import { effortSection, modelSection, modeSection, speedSection } from "./choice
 import { ComposerChoices, type ChoiceSection } from "./choices";
 import { DEFAULT_EFFORT, DEFAULT_EFFORT_OPTION, MODE_OPTIONS, pickedVariant } from "./options";
 import type { PickerOption } from "./picker";
+import { shownModels } from "./shown-models";
 import { useSwitchGroups } from "./switch-groups";
 import { inOpenFence } from "./mention";
 import { sendAction, type SendAction } from "./send-action";
@@ -864,7 +865,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
   const provider = useProviderLabel(model?.agent ?? "claude", model?.profileId);
   const pickedModel = pickerModelId(models, model?.model);
   const modelChoices = modelOptions(
-    models,
+    shownModels(model?.agent ?? "claude", models),
     pickedModel ?? summary?.identity?.model,
     model && model.agent !== "claude" ? [] : undefined,
     unlistedWarning(model?.agent ?? "claude", model?.profileId),
