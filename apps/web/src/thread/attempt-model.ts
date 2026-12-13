@@ -1,5 +1,7 @@
 import type { GramUIMessage, ThreadError, TurnEnd } from "@gram/contracts";
 
+import { keepOnSingleChange } from "./parts";
+
 /** A failed turn's error, as its transcript card names it: by when it failed and in which turn. */
 export const errorKey = (error: Pick<ThreadError, "at" | "turnId">): string =>
   `${error.turnId ?? ""}@${error.at}`;
@@ -197,6 +199,34 @@ export const retryHiddenOf = (messages: readonly GramUIMessage[]): ReadonlySet<s
 };
 
 const NO_HIDDEN: ReadonlySet<string> = new Set();
+
+const hasAgentError = (message: GramUIMessage): boolean =>
+  message.parts.some((part) => part.type === "data-agent-error");
+
+/**
+ * Updates `retryHiddenOf` without rescanning when only one top-level assistant message changed in
+ * place without adding, removing or changing an agent error or turn end.
+ */
+export const incrementalRetryHidden = (
+  previous:
+    | { readonly messages: readonly GramUIMessage[]; readonly value: ReadonlySet<string> }
+    | undefined,
+  messages: readonly GramUIMessage[],
+): ReadonlySet<string> =>
+  keepOnSingleChange(
+    previous,
+    messages,
+    (before, after) =>
+      before.role === "assistant" &&
+      after.role === "assistant" &&
+      before.metadata?.parentToolUseId === undefined &&
+      after.metadata?.parentToolUseId === undefined &&
+      before.metadata?.turnId === after.metadata?.turnId &&
+      before.metadata?.turnEnd?.reason === after.metadata?.turnEnd?.reason &&
+      !hasAgentError(before) &&
+      !hasAgentError(after),
+    retryHiddenOf,
+  );
 
 const STOP_SETTLE_MS = 120_000;
 

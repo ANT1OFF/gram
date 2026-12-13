@@ -2,16 +2,7 @@ import type { Thread, ThreadId } from "@gram/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { GitFork, MessageSquareOff } from "lucide-react";
-import {
-  lazy,
-  Suspense,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type DragEvent,
-  type ReactNode,
-} from "react";
+import { lazy, Suspense, useCallback, useState, type DragEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { useApi } from "@/api/context";
@@ -30,18 +21,14 @@ import { PortChips } from "@/components/port-chips";
 import { Hint } from "@/components/hint";
 import { Button } from "@/components/ui/button";
 import { Composer } from "@/composer/composer";
-import { useReturns } from "@/desktop/presence";
 import { EditBanner } from "@/composer/edit-banner";
 import { UndoLine } from "@/inbox/inbox-line";
 import { useShortcut } from "@/keyboard/registry";
 import { targetBadge } from "@/panels/pr-identity";
-import { turnEndMessages } from "@/panels/turn-diff";
 import { FakeAgentBadge } from "@/shell/fake-agent-badge";
 import { Foldable } from "@/shell/foldable";
-import { useTitlebarOutline } from "@/shell/titlebar-outline";
 import { FOLD_ICONS, useTitlebarSlot, useTitlebarThread } from "@/shell/titlebar-slot";
 import { usePhone } from "@/lib/use-phone";
-import { useStable } from "@/lib/use-stable";
 import { cn } from "@/lib/utils";
 import { AttentionPulse, Swap, TurnCompleteSheen } from "@/motion";
 import { orchestratorRowTitle } from "@/orchestration/tree-model";
@@ -52,10 +39,7 @@ import { besideShown, useBesideStore } from "@/orchestration/beside-store";
 import { BesideLinkScope } from "@/orchestration/beside-link";
 import { CatchUpCard } from "@/orchestration/catch-up-card";
 import { FailuresCard } from "@/orchestration/failures-card";
-import { StatusHeader } from "@/orchestration/status-header";
-import { useAllActivity } from "@/stores/all-activity";
 import { useConversationOnly } from "@/stores/conversation-only";
-import { OrchestratorStreamProvider, useOrchestratorStream } from "@/orchestration/stream-context";
 import { StuckCard } from "@/orchestration/stuck-card";
 import {
   useBackToOrchestrator,
@@ -64,20 +48,17 @@ import {
   WorkerNowChip,
 } from "@/orchestration/worker-header";
 import { RunScriptMenu } from "@/scripts/run-script-menu";
-import { loadEarlier, useThreadFeed } from "@/stores/feeds";
+import { feedMessages, useThreadFeed } from "@/stores/feeds";
 import { fitShell, useLayoutStore } from "@/stores/layout";
 import { useRevealStore } from "@/stores/reveal";
 import { useThreadsStore } from "@/stores/threads";
 
 import { messageMarkdown } from "./copy-markdown";
-import { sameCommand, toggleCommandView, useCommandViewStore } from "./command-view-store";
-import { useStopTask } from "./use-stop-task";
-import { FindBar } from "./find-bar";
 import { copyMarkdown } from "./copy-command";
 import { forkedFromText } from "./fork-text";
 import { trackWrappedChips } from "./header-chips";
 import { LabelChip, useThreadLabel } from "./label-chip";
-import { AwaitingMachine, MachineStarting, useMachineWait } from "./awaiting-machine";
+import { useMachineWait } from "./awaiting-machine";
 import { WAIT_WORDS } from "./awaiting-machine-model";
 import { MachineChip } from "./machine-chip";
 import { ArrivedUntrustedNotice } from "./arrived-untrusted-notice";
@@ -85,36 +66,33 @@ import { FolderMissingNotice } from "./folder-missing-notice";
 import { WorktreeHookNotice } from "./worktree-hook-notice";
 import { LapsedConnectorsNotice } from "./lapsed-connectors-notice";
 import { MergedCleanupNotice } from "./merged-cleanup-notice";
-import { chaptersOf, sameChapters } from "./parts";
-import { useSplitSubagents } from "./use-split-subagents";
 import { trackPaneHeight } from "./pane-height";
 import { PlanStrip } from "./plan-strip";
 import { WaitingTray } from "./waiting-tray";
 import { PrStrip } from "./pr-strip";
 import { ownPrOnStrip } from "./pr-strip-model";
-import { LimitWaitLine } from "./limit-wait-line";
 import { QueueList } from "./queue-list";
 import { RecapCard } from "./recap-card";
 import { ApprovalSlotsProvider } from "./approval-slots";
 import { RequestCards } from "./request-cards";
 import { RoleGlyph, useThreadRole } from "./role-chip";
-import { activeStreamingIds } from "./streaming";
-import { SubagentStrip } from "./subagent-strip";
-import {
-  nextJump,
-  runningSubagents,
-  stripRows,
-  type RunningSubagent,
-  type StripRow,
-} from "./subagent-strip-model";
-import { TableOfContents } from "./table-of-contents";
+import type { RunningSubagent } from "./subagent-strip-model";
 import { ConversationOnlyButton } from "./conversation-only-toggle";
+import {
+  createPaneFeedChrome,
+  PaneLimitWaitLine,
+  PaneStatusHeader,
+  PaneSubagentStrip,
+  PaneTableOfContents,
+  ThreadConversation,
+  ThreadFindBar,
+  ThreadTrace,
+} from "./thread-conversation";
 import { ThreadMenu } from "./thread-menu";
 import { useTraceViewStore } from "./trace-view-store";
-import { Transcript, transcriptScroller, type JumpRequest, type ScrollRestore } from "./transcript";
+import { transcriptScroller, type ScrollRestore } from "./transcript";
+import { TranscriptProviders } from "./transcript-row";
 import { ReplyNote } from "./reply-note";
-import { turnUndos } from "./turn-undo-marker";
-import { useUnseenFrom } from "./unread";
 import { SnoozeChip } from "./snooze-chip";
 import { BrowserChip } from "./browser-chip";
 import { HeaderWakeChip } from "./wake-chip";
@@ -132,16 +110,12 @@ const LeftOpenNotice = lazy(async () => ({
 
 const traceBody = lazyPart(() => import("./trace-view"));
 
-const FLASH_MS = 1600;
-
 const focusedMessageId = (): string | undefined =>
   document.activeElement?.closest<HTMLElement>("[data-message-id]")?.dataset["messageId"];
 
 const isControl = (target: EventTarget) =>
   target instanceof Element &&
   target.closest("button, a, input, select, textarea, [role='button'], [role='menuitem']") !== null;
-
-const NO_STRIP_LINES: readonly StripRow[] = [];
 
 export function ThreadView({
   threadId,
@@ -187,198 +161,36 @@ export function ThreadView({
   const detail = useThreadsStore((s) => s.statusDetail[threadId]);
   const ready = useThreadsStore((s) => s.ready);
   const phase = useThreadFeed(threadId, (s) => s.phase);
-  const slow = useThreadFeed(threadId, (s) => s.slow);
-  const messages = useThreadFeed(threadId, (s) => s.messages);
-  const streamingIds = useThreadFeed(threadId, (s) => s.streamingMessageIds);
-  const earlier = useThreadFeed(threadId, (s) => s.earlier);
-  const loadingEarlier = useThreadFeed(threadId, (s) => s.loadingEarlier);
-  const earlierFailed = useThreadFeed(threadId, (s) => s.earlierFailed);
-  const pageEarlier = (retry?: boolean) =>
-    loadEarlier(threadId, { retry: retry === true }).catch((error: unknown) =>
-      console.error("thread history", error),
-    );
-
-  const { top, children, subagentUsage } = useSplitSubagents(messages);
   const tracing = useTraceViewStore((s) => (beside === undefined ? s.open[threadId] : undefined));
   const trace = traceBody.useModule(tracing !== undefined);
   const traceShown = tracing !== undefined && trace !== undefined;
-  const stream = useOrchestratorStream(summary?.thread, top);
-  const shown = stream?.plan.messages ?? top;
-  const returns = useReturns();
-  const unreadFrom = useUnseenFrom(
-    threadId,
-    shown,
-    summary?.thread.lastViewedAt,
-    summary !== undefined && phase !== "loading",
-    returns,
-  );
-  const chapters = useStable(
-    useMemo(() => chaptersOf(shown), [shown]),
-    sameChapters,
-  );
-  const turnEnds = useMemo(() => turnEndMessages(top), [top]);
-  const undos = useMemo(() => turnUndos(top), [top]);
-  const turnStatus = summary?.status;
-  const nestedIds = useMemo(
-    () => new Set([...children.values()].flatMap((list) => list.map((m) => m.id))),
-    [children],
-  );
-  const streamingSet = useMemo(
-    () => activeStreamingIds(turnStatus, streamingIds, nestedIds),
-    [turnStatus, streamingIds, nestedIds],
-  );
-  const running = useMemo(
-    () =>
-      runningSubagents({
-        top,
-        children,
-        usage: subagentUsage,
-        streamingIds: streamingSet,
-      }),
-    [top, children, subagentUsage, streamingSet],
-  );
-  const background = summary?.background;
-  const canStop = summary?.capabilities?.stopTasks === true;
   const conversationOnly = useConversationOnly((s) => s.on);
-  const stripLines = useMemo(
-    () => stripRows(running, background ?? [], canStop),
-    [running, background, canStop],
-  );
-  const stopTask = useStopTask(threadId);
-  const commandOf = (row: StripRow) =>
-    row.output === undefined
-      ? undefined
-      : {
-          threadId,
-          ...row.output,
-          command: row.command ?? row.label,
-          startedAt: row.startedAt,
-        };
-  const shownCommand = useCommandViewStore((s) =>
-    s.shown && s.open?.threadId === threadId ? s.open : undefined,
-  );
-  const shownRow =
-    shownCommand === undefined
-      ? undefined
-      : stripLines.find((row) => {
-          const open = commandOf(row);
-          return open !== undefined && sameCommand(shownCommand, open);
-        })?.key;
-  const openCommand = (row: StripRow) => {
-    const open = commandOf(row);
-    if (open !== undefined) toggleCommandView(open);
-  };
-  const [chapterJump, setChapterJump] = useState<JumpRequest>();
-  const jumpToChapter = (messageId: string) => {
-    const index = shown.findIndex((message) => message.id === messageId);
-    if (index === -1) return;
-    setChapterJump((previous) => ({
-      index,
-      messageId,
-      nonce: (previous?.nonce ?? 0) + 1,
-    }));
-  };
   const carriedByBar =
     titlebarSlot !== null &&
     titlebarThread === threadId &&
     actions === undefined &&
     beside === undefined;
-  const latestOutline = useRef({ jump: jumpToChapter, loadEarlier: () => void pageEarlier(true) });
-  useEffect(() => {
-    latestOutline.current = { jump: jumpToChapter, loadEarlier: () => void pageEarlier(true) };
-  });
-  useEffect(() => {
-    if (!carriedByBar) return;
-    const { set } = useTitlebarOutline.getState();
-    set({
-      threadId,
-      chapters,
-      earlier,
-      loadingEarlier,
-      earlierFailed,
-      jump: (messageId) => latestOutline.current.jump(messageId),
-      onLoadEarlier: () => latestOutline.current.loadEarlier(),
-    });
-    return () => {
-      if (useTitlebarOutline.getState().outline?.threadId === threadId) set(undefined);
-    };
-  }, [carriedByBar, threadId, chapters, earlier, loadingEarlier, earlierFailed]);
-  const lastSubagentJump = useRef<string>(undefined);
   const [finding, setFinding] = useState(false);
   const [restore, setRestore] = useState<ScrollRestore>();
-  const revealRequest = useRevealStore((s) => s.request);
+  const [chromeStore] = useState(createPaneFeedChrome);
+  const jumpToChapter = useCallback(
+    (messageId: string) => chromeStore.getState().jumpToChapter(messageId),
+    [chromeStore],
+  );
+  const jumpToSubagent = useCallback(
+    (run: RunningSubagent) => chromeStore.getState().jumpToSubagent(run),
+    [chromeStore],
+  );
+  const loadEarlierOutline = useCallback(() => chromeStore.getState().loadEarlier(), [chromeStore]);
   const sourceTitle = useThreadsStore((s) => {
     const from = s.byId[threadId]?.thread.forkedFrom?.threadId;
     return from ? s.byId[from]?.thread.title : undefined;
   });
   const label = useThreadLabel(summary?.thread);
   const paneTitle = usePaneTitle(summary?.thread);
-
-  const revealIndex =
-    revealRequest?.threadId === threadId
-      ? shown.findIndex((m) => m.id === revealRequest.messageId)
-      : -1;
-  const revealLoaded =
-    revealRequest?.threadId === threadId && top.some((m) => m.id === revealRequest.messageId);
-  const revealNonce = revealIndex === -1 ? undefined : revealRequest?.nonce;
-  const revealJump = useMemo(
-    () => (revealNonce === undefined ? undefined : { index: revealIndex, nonce: revealNonce }),
-    [revealIndex, revealNonce],
-  );
-  const flashId = revealNonce === undefined ? undefined : revealRequest?.messageId;
-  const unloadedHit =
-    revealRequest?.threadId === threadId && !revealLoaded && earlier
-      ? revealRequest.messageId
-      : undefined;
-  useEffect(() => {
-    if (unloadedHit === undefined || earlierFailed) return;
-    loadEarlier(threadId, { until: unloadedHit }).catch((error: unknown) =>
-      console.error("thread history", error),
-    );
-  }, [unloadedHit, threadId, earlierFailed]);
-
-  useEffect(() => {
-    if (revealNonce === undefined) return;
-    const timer = setTimeout(() => useRevealStore.getState().done(revealNonce), FLASH_MS);
-    return () => clearTimeout(timer);
-  }, [revealNonce]);
-
-  const foldedHit =
-    revealRequest?.threadId === threadId && revealIndex === -1
-      ? stream?.plan.foldedInto.has(revealRequest.messageId)
-      : false;
-  useEffect(() => {
-    if (foldedHit === true) useAllActivity.getState().set(threadId, true);
-  }, [foldedHit, threadId]);
-
-  const reveal = (messageId: string) => useRevealStore.getState().reveal(threadId, messageId);
-
-  const jumpToSubagent = (run: RunningSubagent) => {
-    lastSubagentJump.current = run.toolCallId;
-    const messageId = top[run.index]?.id;
-    const index = shown.findIndex((m) => m.id === messageId);
-    if (index === -1) return;
-    setChapterJump({
-      index,
-      nonce: Date.now(),
-      toolCallId: run.toolCallId,
-      ancestors: run.ancestors,
-    });
-  };
-
-  useShortcut(
-    {
-      id: "subagent.jump",
-      keys: "mod+alt+j",
-      label: "Jump to a running subagent (again for the next)",
-      group: "Thread",
-      when: () => running.length > 0,
-      run: () => {
-        const run = nextJump(running, lastSubagentJump.current);
-        if (run) jumpToSubagent(run);
-      },
-    },
-    focused,
+  const reveal = useCallback(
+    (messageId: string) => useRevealStore.getState().reveal(threadId, messageId),
+    [threadId],
   );
 
   useBackToOrchestrator(threadId, focused && beside === undefined);
@@ -410,7 +222,10 @@ export function ThreadView({
       group: "Thread",
       when: () => focusedMessageId() !== undefined,
       run: (event) => {
-        const message = top.find((m) => m.id === focusedMessageId());
+        const id = focusedMessageId();
+        const message = feedMessages(threadId).find(
+          (m) => m.id === id && m.metadata?.parentToolUseId === undefined,
+        );
         if (message === undefined) return;
         event.preventDefault();
         void copyMarkdown(messageMarkdown(message), { toast: true });
@@ -608,13 +423,10 @@ export function ThreadView({
         )}
         {!inTitlebar && (
           <>
-            <TableOfContents
-              chapters={chapters}
+            <PaneTableOfContents
+              store={chromeStore}
               onJump={jumpToChapter}
-              earlier={earlier}
-              loadingEarlier={loadingEarlier}
-              earlierFailed={earlierFailed}
-              onLoadEarlier={() => void pageEarlier(true)}
+              onLoadEarlier={loadEarlierOutline}
             />
             {thread.role !== "orchestrator" && (
               <HeaderRunScript
@@ -655,23 +467,16 @@ export function ThreadView({
           </p>
         )}
         {traceShown && (
-          <trace.TraceView
+          <ThreadTrace
+            TraceView={trace.TraceView}
             threadId={threadId}
-            messages={top}
-            subagents={children}
-            subagentUsage={subagentUsage}
             turn={tracing.turn}
             working={status === "running" || status === "needsApproval" || status === "needsInput"}
-            onTurn={(turn) => useTraceViewStore.getState().show(threadId, turn)}
-            onClose={() => useTraceViewStore.getState().close(threadId)}
-            onReveal={(messageId) => {
-              useTraceViewStore.getState().close(threadId);
-              reveal(messageId);
-            }}
+            onReveal={reveal}
           />
         )}
         <div className={traceShown ? "hidden" : "contents"}>
-          <StatusHeader thread={thread} digests={stream?.plan.digests} />
+          <PaneStatusHeader thread={thread} store={chromeStore} />
           <WaitingTray threadId={threadId} />
           {beside?.ownHead !== true && <PlanStrip threadId={threadId} />}
           <WorkerBanner thread={thread} repos={beside?.ownHead !== true} />
@@ -685,11 +490,8 @@ export function ThreadView({
             />
           )}
           {finding && (
-            <FindBar
+            <ThreadFindBar
               threadId={threadId}
-              messages={top}
-              earlier={earlier}
-              getScroller={() => transcriptScroller(threadId)}
               onReveal={reveal}
               onClose={(anchor) => {
                 setFinding(false);
@@ -698,44 +500,19 @@ export function ThreadView({
             />
           )}
           <ApprovalSlotsProvider threadId={threadId}>
-            {awaiting && shown.length === 0 && (
-              <div
-                data-testid="machine-wait-scroll"
-                className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-              >
-                <AwaitingMachine thread={thread} />
-              </div>
-            )}
-            <OrchestratorStreamProvider stream={stream}>
-              {!(awaiting && shown.length === 0) && (
-                <Transcript
-                  threadId={threadId}
-                  loading={phase === "loading"}
-                  slow={slow}
-                  messages={shown}
-                  subagents={children}
-                  subagentUsage={subagentUsage}
-                  streamingIds={streamingSet}
-                  turnEnds={turnEnds}
-                  turnUndos={undos}
-                  animate={focused}
-                  jump={chapterJump}
-                  chapters={chapters}
-                  onChapterJump={jumpToChapter}
-                  reveal={revealJump}
-                  restore={restore}
-                  flashId={flashId}
-                  earlier={earlier}
-                  loadingEarlier={loadingEarlier}
-                  earlierFailed={earlierFailed}
-                  onLoadEarlier={(retry) => void pageEarlier(retry)}
-                  live={thread.spawnedBy !== undefined}
-                  unreadFrom={unreadFrom}
-                />
-              )}
-            </OrchestratorStreamProvider>
-            {awaiting && shown.length > 0 && <AwaitingMachine thread={thread} />}
-            {!awaiting && <MachineStarting thread={thread} />}
+            <TranscriptProviders threadId={threadId}>
+              <ThreadConversation
+                threadId={threadId}
+                thread={thread}
+                status={status}
+                phase={phase}
+                focused={focused}
+                awaiting={awaiting}
+                carriedByBar={carriedByBar}
+                restore={restore}
+                chromeStore={chromeStore}
+              />
+            </TranscriptProviders>
             <div className="w-full thread-column shrink-0 px-6">
               {thread.spawnedBy === undefined && !conversationOnly && (
                 <RecapCard threadId={threadId} focused={focused} />
@@ -746,7 +523,7 @@ export function ThreadView({
                 focused={focused}
                 thread={thread}
               />
-              {shown.length === 0 && <LimitWaitLine thread={thread} />}
+              <PaneLimitWaitLine thread={thread} store={chromeStore} />
               <QueueList threadId={threadId} />
             </div>
           </ApprovalSlotsProvider>
@@ -768,12 +545,13 @@ export function ThreadView({
           <EditBanner threadId={threadId} />
           <PinnedDocChip threadId={threadId} />
           {beside?.readOnly !== true && <PrStrip threadId={threadId} focused={focused} />}
-          <SubagentStrip
-            rows={conversationOnly ? NO_STRIP_LINES : stripLines}
-            shownRow={shownRow}
+          <PaneSubagentStrip
+            threadId={threadId}
+            background={summary.background}
+            canStop={summary.capabilities?.stopTasks === true}
+            conversationOnly={conversationOnly}
+            store={chromeStore}
             onJump={jumpToSubagent}
-            onOpen={openCommand}
-            onStop={stopTask}
           />
           {thread.role === "orchestrator" && <UndoLine />}
           {beside?.readOnly === true ? (

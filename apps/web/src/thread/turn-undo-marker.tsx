@@ -4,6 +4,8 @@ import { Undo2 } from "lucide-react";
 import { formatStamp } from "@/lib/time";
 import { useNow } from "@/lib/use-now";
 
+import { keepOnSingleChange } from "./parts";
+
 /**
  * The receipt's line: `Undid edits to 3 files at 14:32`, with the date before the time when it
  * wasn't today (`formatStamp`). `intl` pins the zone, for tests.
@@ -29,6 +31,26 @@ export function turnUndos(messages: readonly GramUIMessage[]): ReadonlyMap<TurnI
   }
   return undos;
 }
+
+const hasTurnUndo = (message: GramUIMessage): boolean =>
+  message.parts.some((part) => part.type === "data-turn-undo");
+
+/** Updates `turnUndos` without rescanning when only one message changed without undo parts. */
+export const incrementalTurnUndos = (
+  previous:
+    | {
+        readonly messages: readonly GramUIMessage[];
+        readonly value: ReadonlyMap<TurnId, TurnUndoData>;
+      }
+    | undefined,
+  messages: readonly GramUIMessage[],
+): ReadonlyMap<TurnId, TurnUndoData> =>
+  keepOnSingleChange(
+    previous,
+    messages,
+    (before, after) => !hasTurnUndo(before) && !hasTurnUndo(after),
+    turnUndos,
+  );
 
 /** A message that is only undo receipts: no reply to copy, rewind to or fork from. */
 export const isUndoReceipt = (message: GramUIMessage): boolean =>

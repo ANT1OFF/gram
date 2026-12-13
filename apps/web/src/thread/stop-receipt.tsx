@@ -26,9 +26,12 @@ const CONTINUE = "Continue";
 export function useStopReceipt(threadId: ThreadId): StopReceipt | undefined {
   const status = useThreadsStore((s) => s.byId[threadId]?.status);
   const stoppedAt = useStopStore((s) => s.stoppedAt[threadId]);
+  const running = inTurn(status);
   const messages = useThreadFeed(threadId, (state) => state.messages);
-  const receipt = useMemo(() => stopOf(messages, stoppedAt), [messages, stoppedAt]);
-  return receipt === undefined || inTurn(status) ? undefined : receipt;
+  return useMemo(
+    () => (running ? undefined : stopOf(messages, stoppedAt)),
+    [running, messages, stoppedAt],
+  );
 }
 
 /**
