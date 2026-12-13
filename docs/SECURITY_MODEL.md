@@ -37,7 +37,9 @@ every ask without reading it. Gram can make each decision legible; it can't make
 
 - **Permission modes are the CLI's own.** Ask, Accept edits, Plan, Auto and Bypass map to each
   agent's own modes ([permission modes](AGENTS_AND_FEATURES.md#permission-modes-by-harness)). In
-  Bypass an agent runs as you: your files, your credentials, your network.
+  Bypass an agent runs as you. Gram skips local approval checks even for the agent's own
+  configuration and credential paths, on local and hosted machines alike. Use Auto or a stricter
+  mode for local review. Permission checks do not provide filesystem isolation.
 - **Autonomy decides what leaves your machine.** Supervised asks before a push, a pull request or a
   merge; Publish before a merge, a close, a release or a workflow; Full asks about none of them
   ([orchestration](AGENTS_AND_FEATURES.md)).

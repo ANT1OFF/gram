@@ -443,13 +443,15 @@ describe("Grok Build host", () => {
     });
   });
 
-  it("shows a card for a change in Gram's home for it or through GROK_HOME, even in Bypass", async () => {
+  it("asks about Gram's home and GROK_HOME outside Bypass", async () => {
     for (const asksAbout of [
       runs(`echo '{}' > ${HOME_FOLDER}/.grok/hooks/left.json`),
       runs("cd $GROK_HOME && echo '{}' > hooks/left.json"),
     ]) {
-      const events = await turnIn(fakeAgent({ asksAbout }), "bypassPermissions");
-      expect(events.some((event) => event.type === "request")).toBe(true);
+      for (const mode of ["bypassPermissions", "auto", "default"] as const) {
+        const events = await turnIn(fakeAgent({ asksAbout }), mode);
+        expect(events.some((event) => event.type === "request")).toBe(mode !== "bypassPermissions");
+      }
     }
     const events = await turnIn(fakeAgent(), "bypassPermissions");
     expect(events.some((event) => event.type === "request")).toBe(false);

@@ -244,7 +244,7 @@ export interface CallFacts {
   readonly editKeys?: ReadonlyArray<string>;
   /** The agent's own auto mode asks the person about what it won't run, so Gram shows that. */
   readonly autoAsks?: boolean;
-  /** Folders the agent loads its own config from, so a change in one always shows its card. */
+  /** Folders the agent loads its own config from, so a change in one shows its card outside Bypass. */
   readonly guarded?: ReadonlyArray<string>;
 }
 
@@ -254,7 +254,7 @@ export interface CallFacts {
  * inside the thread's folders (`roots`, `editWithin`) go through in `acceptEdits`, and a mode that
  * would have run the call unasked lets it through when the outward gate doesn't ask about it, any
  * call carrying a command line being a command whatever its kind. A change to a `guarded` folder
- * always shows its card.
+ * shows its card outside Bypass.
  * `undefined` shows the card.
  */
 export const answerItself = (
@@ -267,7 +267,11 @@ export const answerItself = (
   if (facts.appTool) return "allow";
   if (mode === "dontAsk") return "deny";
   const keys = [...EDIT_PATH_KEYS, ...(facts.editKeys ?? [])];
-  if (touchesGuarded(call, roots, keys, facts.guarded ?? [], facts.command)) return undefined;
+  if (
+    mode !== "bypassPermissions" &&
+    touchesGuarded(call, roots, keys, facts.guarded ?? [], facts.command)
+  )
+    return undefined;
   const kind = text(call["kind"]);
   if (mode === "acceptEdits" && kind === "edit" && editWithin(call, roots, facts.editKeys))
     return "allow";

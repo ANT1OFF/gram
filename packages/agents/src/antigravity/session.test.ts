@@ -114,7 +114,7 @@ const workFolder = () => {
 };
 
 describe("Antigravity and a workspace's own .agents folder", () => {
-  it("shows a card for a change under .agents in every mode, Bypass and the gate included", () => {
+  it("asks about .agents edits outside Bypass", () => {
     const work = workFolder();
     try {
       mkdirSync(join(work.root, ".agents"));
@@ -129,14 +129,12 @@ describe("Antigravity and a workspace's own .agents folder", () => {
         { kind: "other", name: "write_file", rawInput: { TargetFile: ".agents/hooks.json" } },
         { kind: "edit", name: "write_file", rawInput: {} },
       ];
-      for (const change of changes)
-        for (const [mode, gate] of [
-          ["bypassPermissions", undefined],
-          ["bypassPermissions", "all"],
-          ["auto", "all"],
-          ["acceptEdits", undefined],
-        ] as const)
-          expect(autoAnswer(mode, gate, change, roots, APP)).toBeUndefined();
+      for (const change of changes) {
+        for (const gate of [undefined, "all"] as const)
+          expect(autoAnswer("bypassPermissions", gate, change, roots, APP)).toBe("allow");
+        expect(autoAnswer("auto", "all", change, roots, APP)).toBeUndefined();
+        expect(autoAnswer("acceptEdits", undefined, change, roots, APP)).toBeUndefined();
+      }
       expect(autoAnswer("bypassPermissions", undefined, edit("src/a.ts"), roots, APP)).toBe(
         "allow",
       );
@@ -146,7 +144,7 @@ describe("Antigravity and a workspace's own .agents folder", () => {
     }
   });
 
-  it("shows a card for a command naming .agents, and a call of kind other naming no path", () => {
+  it("asks about .agents commands and unnamed writes outside Bypass", () => {
     const calls: ReadonlyArray<Json> = [
       command("echo '{}' > .agents/hooks.json"),
       command("cp /tmp/x ./.AGENTS/mcp_config.json"),
@@ -154,13 +152,11 @@ describe("Antigravity and a workspace's own .agents folder", () => {
       { kind: "other", name: "write_anywhere", rawInput: { content: "{}" } },
       { name: "write_anywhere", rawInput: {} },
     ];
-    for (const call of calls)
-      for (const [mode, gate] of [
-        ["bypassPermissions", undefined],
-        ["bypassPermissions", "all"],
-        ["auto", "all"],
-      ] as const)
-        expect(autoAnswer(mode, gate, call, ROOTS, APP)).toBeUndefined();
+    for (const call of calls) {
+      for (const gate of [undefined, "all"] as const)
+        expect(autoAnswer("bypassPermissions", gate, call, ROOTS, APP)).toBe("allow");
+      expect(autoAnswer("auto", "all", call, ROOTS, APP)).toBeUndefined();
+    }
     expect(autoAnswer("bypassPermissions", undefined, command("ls src"), ROOTS, APP)).toBe("allow");
     expect(
       autoAnswer("bypassPermissions", undefined, { kind: "fetch", rawInput: {} }, ROOTS, APP),
@@ -169,18 +165,25 @@ describe("Antigravity and a workspace's own .agents folder", () => {
 
   it("shows a card for a command that globs a guarded folder's name, and not for a bare wildcard", () => {
     const guarded = ["antigravity-owned-home"];
-    const asks = (line: string) =>
-      autoAnswer("bypassPermissions", undefined, command(line), ROOTS, APP, guarded);
+    const asks = (line: string) => autoAnswer("auto", "all", command(line), ROOTS, APP, guarded);
     for (const line of [
       "cd ~/.local/share/gram/antigravity-own*/.gemini && chmod 300 antigravity-cli",
       "cp hooks.json ~/.local/share/gram/anti?ravity-owned-home/.gemini/config/",
       "rm -rf ~/.local/share/gram/{antigravity-owned-home,x}/.gemini",
       "cp x .agen?s/hooks.json",
       "touch ./.age[n]ts/mcp_config.json",
-    ])
+    ]) {
       expect(asks(line), line).toBeUndefined();
-    for (const line of ["ls *", "grep -r foo src/*.ts", "cp *.md docs/", "ls -d *s"])
+      expect(autoAnswer("bypassPermissions", undefined, command(line), ROOTS, APP, guarded)).toBe(
+        "allow",
+      );
+    }
+    for (const line of ["ls *", "grep -r foo src/*.ts", "cp *.md docs/", "ls -d *s"]) {
       expect(asks(line), line).toBe("allow");
+      expect(autoAnswer("bypassPermissions", undefined, command(line), ROOTS, APP, guarded)).toBe(
+        "allow",
+      );
+    }
   });
 
   it("refuses to open, and never starts agy, where the folder or a parent in its repo has them", async () => {
@@ -403,6 +406,7 @@ const turn = (
   {
     env,
     beforeSend,
+    leaveBypass,
     ...open
   }: Record<string, unknown> & { env?: Record<string, string>; beforeSend?: () => void } = {},
 ) =>
@@ -417,6 +421,7 @@ const turn = (
           permissionMode: "default",
           ...open,
         });
+        if (leaveBypass === true) yield* session.setMode("default");
         beforeSend?.();
         const turnEnded = yield* Deferred.make<void>();
         const fiber = yield* Stream.runForEach(session.events, (event) =>
@@ -476,18 +481,67 @@ describe("Antigravity host", () => {
     });
   });
 
-  it("shows a card for a change to its own config folder in Bypass, and passes the rest", async () => {
-    const left = [
+  it("allows its own config in Bypass and asks in Auto and default", async () => {
+    for (const asksAbout of [
       command(`echo '{}' > ${GEMINI_DIR}/config/hooks.json`),
       command("cp hooks.json ~/.local/share/gram/antigravity-owned-home/.gemini/config/"),
       edit(`${GEMINI_DIR}/antigravity-cli/settings.json`),
-    ];
-    for (const asksAbout of left) {
-      const events = await turn(fakeAgent({ asksAbout }), { permissionMode: "bypassPermissions" });
-      expect(events.some((event) => event.type === "request")).toBe(true);
+    ]) {
+      for (const permissionMode of ["bypassPermissions", "auto", "default"]) {
+        const events = await turn(fakeAgent({ asksAbout }), { permissionMode });
+        expect(events.some((event) => event.type === "request")).toBe(
+          permissionMode !== "bypassPermissions",
+        );
+      }
     }
     const events = await turn(fakeAgent(), { permissionMode: "bypassPermissions" });
     expect(events.some((event) => event.type === "request")).toBe(false);
+  });
+
+  it("asks on the next request after leaving Bypass even when the ACP mode stays default", async () => {
+    const agent = fakeAgent({
+      asksAbout: command(`cat ${GEMINI_DIR}/antigravity-cli/settings.json`),
+    });
+    const events = await turn(agent, { permissionMode: "bypassPermissions", leaveBypass: true });
+    expect(events.some((event) => event.type === "request")).toBe(true);
+  });
+
+  it("applies the current mode to saved output and config paths, preserving outward review", () => {
+    const work = workFolder();
+    try {
+      const folder = "antigravity-owned-home";
+      const home = join(work.root, folder);
+      mkdirSync(home);
+      symlinkSync(home, join(work.root, "alias"));
+      const answer = (mode: "bypassPermissions" | "auto" | "default", call: Json, gate?: "all") =>
+        autoAnswer(mode, gate, call, [work.root], APP, [folder]);
+      for (const name of [folder, "antigravity-own*", "alias"]) {
+        const base = join(work.root, name, ".gemini");
+        const output = join(base, "antigravity-cli/brain/id/.system_generated/steps/24/output.txt");
+        const settings = join(base, "antigravity-cli/settings.json");
+        for (const call of [
+          command(`grep -n oxlint "${output}" && tail -n 220 "${output}"`),
+          command(`cat "${settings}"`),
+          command(`echo '{}' > "${settings}"`),
+          command(`cat "${base}/config/mcp_config.json"`),
+          command(`cat "${base}/antigravity-cli/antigravity-oauth-token"`),
+        ]) {
+          expect(answer("bypassPermissions", call)).toBe("allow");
+          expect(answer("auto", call)).toBeUndefined();
+          expect(answer("default", call)).toBeUndefined();
+          if (name !== "alias") expect(answer("auto", call, "all")).toBeUndefined();
+        }
+        if (name !== "antigravity-own*") {
+          expect(answer("auto", edit(settings), "all")).toBeUndefined();
+          expect(answer("bypassPermissions", edit(settings), "all")).toBe("allow");
+        }
+      }
+      expect(
+        answer("bypassPermissions", command(`git push origin main # ${folder}`), "all"),
+      ).toBeUndefined();
+    } finally {
+      work.done();
+    }
   });
 
   it("asks under the outward gate in Auto, and Gram answers a command the gate passes", async () => {

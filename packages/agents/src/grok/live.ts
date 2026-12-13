@@ -20,7 +20,7 @@ export interface GrokHostLiveConfig {
   readonly ownedHome: (
     env: Record<string, string>,
   ) => Effect.Effect<Record<string, string>, AgentUnavailable>;
-  /** The home of Gram's own that `ownedHome` prepares: a change there always shows its card. */
+  /** The home of Gram's own that `ownedHome` prepares: a change there shows its card outside Bypass. */
   readonly homeFolder: string;
   /** Login shell for the PATH probe; defaults to `$SHELL`, then the platform's. */
   readonly shell?: string;

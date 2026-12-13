@@ -505,7 +505,8 @@ each time `grok` starts, Gram empties it of all but its sessions (and their inde
 your login, the worktrees its subagents work in, its agent id, logs and lock files, then writes its
 config again. A session's scheduled loops (its `resume_status.json`) aren't kept either. Grok
 refuses its agent's own edits to that config, and commands that name a config path there, in every
-mode; its subagents' worktrees stay open to it. A command that builds the path at run time (say
+mode. Bypass removes Gram's own card for those paths. Grok's native refusals still apply.
+Its subagents' worktrees stay open to it. A command that builds the path at run time (say
 with `printf`), or a process left running, can still write there, and that lasts only until the
 next start: the reset at each start is the boundary. Concurrent Gram Grok threads share the home,
 so such a write can reach another running thread before its next start. Commands it runs still see your `HOME`. The session takes the thread's permission
@@ -563,7 +564,10 @@ not your `~/.gemini` settings, permission rules, hooks, MCP servers, plugins, sk
 rules. Nor does anything a session leaves there: each time `agy` starts, Gram empties that folder
 of all but its conversations (and their index), its sign-in (the method it recorded and, without an OS keyring, its token), its
 installation id and its logs, then writes its settings again, and the CLI rebuilds the rest, its
-built-in skills included, as on a first start. A write or edit there always comes to you as a card.
+built-in skills included, as on a first start. In Bypass, Gram lets
+commands and edits there through, including reads of long tool outputs saved under `brain`.
+Other modes keep the folder check for commands and edits sent to Gram. It checks command text
+and targeted globs, so a shell alias or a path computed at run time can escape that check.
 `HOME` stays yours, so the commands it runs see your home as usual. Settings →
 Connectors still shows and changes your own `agy`'s MCP servers, for use outside Gram. The session is always
 put in the thread's mode, never a default of Antigravity's own:
@@ -588,8 +592,8 @@ its models or past sessions, where the folder, a parent up to its repository's r
 thread's extra folders holds one of them: the thread fails with that reason in the Inbox. Move
 them aside or use another agent for that folder. Gram looks again before every turn, and a file
 that appeared during the session (from a command, say) ends the turn unprompted with the same
-reason. A write or edit to anything under `.agents` always comes to you as a card, in Bypass and
-under the outward gate too.
+reason. Bypass lets commands and edits under `.agents` through. The startup and turn checks
+still apply. Auto and stricter review modes keep the approval check for those edits.
 
 When a desktop has no keyring sign-in and Gram falls back on the `GEMINI_API_KEY` in its
 environment (below), the thread says so: it runs on that key and is billed to it.
@@ -836,8 +840,10 @@ its repositories; no project-specific files are excluded by default.
 
 The composer's modes mean the same thing on both harnesses: **Ask** asks before each edit and
 command, **Accept edits** asks only before commands, **Plan** reads and plans, **Auto** lets the
-agent's own reviewer decide and asks you only when it can't, and **Bypass** never asks. How each
-CLI holds them differs:
+agent's own reviewer decide and asks you only when it can't, and **Bypass** lets local commands and edits run
+without Gram's approval cards on your own machine and on remote machines. This includes agent
+settings and credential paths. Workspace outward gates, Gram tool approvals, questions, plan
+review and organisation policy still apply. Each CLI can also enforce its own restrictions.
 
 | Mode                    | Claude Code                                                            | Codex                                                                                                                              |
 | ----------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |

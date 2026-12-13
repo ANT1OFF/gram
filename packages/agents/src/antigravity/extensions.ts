@@ -87,7 +87,7 @@ export const commandLineOf = (call: Json): string | undefined => {
  * server (`mcp_<server>_<tool>`), which no other server can take; Antigravity's auto mode asks the
  * person about what its classifier won't run. A change under `.agents`, where Antigravity reads a
  * workspace's hooks, MCP servers and plugins from, or under one of `configFolders` (Gram's own
- * config folder for it, by name), always shows its card.
+ * config folder for it, by name), shows its card outside Bypass.
  */
 export const autoAnswer = (
   mode: PermissionMode,
