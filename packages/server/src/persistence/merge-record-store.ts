@@ -1,3 +1,5 @@
+import type { CreatedPr } from "@gram/git";
+import { creationScope, insertCreation, type CreationScope } from "./pr-creations.ts";
 import { clearBootRequests } from "./merge-cutover.ts";
 import { claimsPr, samePr, type Thread, type ThreadId } from "@gram/contracts";
 import * as Schema from "effect/Schema";
@@ -52,6 +54,36 @@ export const mergeRecordWrites = (
   const deciding = (decision: PrMergeDecision) =>
     decideRevoking(sql, decision, Date.now(), threads);
   return {
+    recordPrCreation: (scope: CreationScope, pr: CreatedPr, startedAt: number) =>
+      durably(
+        Effect.gen(function* () {
+          const thread = yield* threads.read(scope.worker);
+          if (!thread) return;
+          const current = creationScope(thread);
+          if (
+            !current ||
+            current.worker !== scope.worker ||
+            current.workerCreatedAt !== scope.workerCreatedAt ||
+            current.workspace !== scope.workspace ||
+            current.orchestrator !== scope.orchestrator ||
+            current.project !== scope.project ||
+            current.checkout !== scope.checkout ||
+            current.branch !== scope.branch
+          )
+            return;
+          const { workspace, caller } = yield* readThreadAuthority(thread, scope.orchestrator);
+          if (
+            !workspace ||
+            workspace.workspace.id !== scope.workspace ||
+            workspace.workspace.orchestratorThreadId !== scope.orchestrator ||
+            !workspace.workspace.projectIds.includes(scope.project) ||
+            caller?.role !== "orchestrator" ||
+            caller.workspaceId !== scope.workspace
+          )
+            return;
+          yield* insertCreation(sql, scope, pr, startedAt);
+        }),
+      ),
     clearRequests: (threadId) =>
       threadId === undefined
         ? durableFence(clearBootRequests(sql, holderScope.gone))
@@ -187,6 +219,7 @@ export const mergeRecordWrites = (
     claimRestoration: (pr) => durably(claimRestoration(sql, pr, Date.now())),
   } satisfies Pick<
     ThreadStoreShape,
+    | "recordPrCreation"
     | "clearRequests"
     | "putMergeFence"
     | "reserveMergeFence"

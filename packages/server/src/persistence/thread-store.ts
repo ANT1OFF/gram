@@ -1,3 +1,4 @@
+import type { PrCreationStore } from "./pr-creations.ts";
 import { mergeHolder } from "./merge-holder.ts";
 import type { StoredActor } from "../host/ownership.ts";
 import {
@@ -450,7 +451,7 @@ const StoredActorJson = Schema.Union([
   Schema.Struct({ person: Schema.optionalKey(Schema.String) }),
 ]);
 
-export interface ThreadStoreShape {
+export interface ThreadStoreShape extends PrCreationStore {
   readonly messageReceipt: ReturnType<typeof makeMessageReceipts>;
   usageOverview(
     query: UsageOverviewQuery,
@@ -1383,7 +1384,6 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
       const unreadable = makeUnreadableLog();
       yield* notePrivateThreads(sql);
       yield* run(backfillProjectOrigins(sql));
-      const mergeOwner = yield* mergeHolder(sql);
       const receiptScope = yield* Effect.scope;
       const tx = <A, E, R>(effect: Effect.Effect<A, E, R>) => run(sql.withTransaction(effect));
       const commitReservation = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -2612,7 +2612,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         updateThreadDeciding,
         ...mergeRecordWrites(
           sql,
-          mergeOwner,
+          yield* mergeHolder(sql),
           storedThreads,
           readThreadAuthority,
           claimRows,
