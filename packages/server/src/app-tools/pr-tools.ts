@@ -40,6 +40,8 @@ import {
   addExtraPr,
   applyPrEdit,
   armedElsewhereRefusal,
+  armingSite,
+  heldAtOf,
   bindingOf,
   bindMainPr,
   editBinding,
@@ -865,7 +867,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
         name: MERGE,
         class: "outward",
         description:
-          "Merge a pull request once it is ready, then end your turn: Gram squash-merges it (or `method`), pinned to the head it checked, once the workspace's merge review policy is satisfied, required checks are green and GitHub would merge it. Defaults to this thread's bound PR or its branch's new PR; threadId targets your worker. `pr` is a number in its checkout's repo or owner/repo#N (or URL): a followed one is armed in place, others bound as main (not while main is armed). `after` lists PRs that must merge first. `hold` keeps it waiting, with why, until `release: true` or `hold: null` (or an empty hold); `holdWaitsOn` says on whom: `person` (default) or `agent`. What an orchestrator holds, its worker can't lift. enabled: false drops the intent, and on your own PR never asks. The thread is told when it merges, or why GitHub refused. The user approves the call, except a worker on its own PR, or an orchestrator on its worker's, at autonomy `full`: an open, non-fork PR in a workspace project that gh's account or a bot opened, whatever its branch. There, unverified ownership refuses to the agent with repair steps, never a user card, and a worker's call on an intent its orchestrator holds still asks.",
+          "Merge a pull request once it is ready, then end your turn: Gram squash-merges it (or `method`), pinned to the head it checked, once the workspace's merge review policy is satisfied, required checks are green and GitHub would merge it. Defaults to this thread's bound PR or its branch's new PR; threadId targets your worker. `pr` is a number in its checkout's repo or owner/repo#N (or URL): a followed one is armed in place; another becomes the main PR, or is followed beside it while the main PR is armed, so one thread can have several armed. `after` lists PRs that must merge first. `hold` keeps it waiting, with why, until `release: true` or `hold: null` (or an empty hold); `holdWaitsOn` says on whom: `person` (default) or `agent`. What an orchestrator holds, its worker can't lift. enabled: false drops the intent, and on your own PR never asks. The thread is told when it merges, or why GitHub refused. The user approves the call, except a worker on its own PR, or an orchestrator on its worker's, at autonomy `full`: an open, non-fork PR in a workspace project that gh's account or a bot opened, whatever its branch. There, unverified ownership refuses to the agent with repair steps, never a user card, and a worker's call on an intent its orchestrator holds still asks.",
       },
       input: Schema.Struct({
         enabled: Schema.optionalKey(Schema.Boolean),
@@ -1214,19 +1216,18 @@ export const PrAppToolsLive = Layer.effectDiscard(
                   "The workspace's autonomy, the worker's delegation or its scope changed during the call; call it again.";
                 return t;
               }
-              const extra = isMainPr(t, pr) ? undefined : bindingOf(t, pr);
-              refused =
-                extra !== undefined
-                  ? undefined
-                  : (rebindBlocker(t, pr) ??
-                    (!byOrchestrator && t.boundPr !== undefined && !samePr(t.boundPr, pr)
-                      ? dependencyBlocker(t)
-                      : undefined));
-              if (refused !== undefined) return t;
-              const bound: BoundPr = extra ?? (isMainPr(t, pr) ? t.boundPr! : reboundPr(t, pr));
+              const followedBeside = enabled ? armingSite(t, pr, byOrchestrator) : { thread: t };
+              if (followedBeside.refused !== undefined) {
+                refused = followedBeside.refused;
+                return t;
+              }
+              const site = followedBeside.thread;
+              const extra = isMainPr(site, pr) ? undefined : bindingOf(site, pr);
+              const bound: BoundPr =
+                extra ?? (isMainPr(site, pr) ? site.boundPr! : reboundPr(site, pr));
               const { mergeWhenReady: current, mergeWaiting: _, ...rest } = bound;
               const bindAs = (next: BoundPr) =>
-                extra === undefined ? bindMainPr(t, next) : editBinding(t, pr, () => next);
+                extra === undefined ? bindMainPr(site, next) : editBinding(site, pr, () => next);
               if (!enabled && current?.heldBy === "orchestrator" && !byOrchestrator) {
                 refused = heldMessage(current);
                 return t;
@@ -1262,10 +1263,12 @@ export const PrAppToolsLive = Layer.effectDiscard(
                       ? (holdWaitsOn ?? current?.holdWaitsOn)
                       : holdWaitsOn;
               const holding = mergedAfter.length > 0 || nextHold !== undefined;
+              const heldAt = heldAtOf(nextHold, current, now);
               const intent: MergeIntent = {
                 method: method ?? current?.method ?? "squash",
                 ...(mergedAfter.length === 0 ? {} : { after: mergedAfter }),
                 ...(nextHold === undefined ? {} : { hold: nextHold }),
+                ...(heldAt === undefined ? {} : { heldAt }),
                 ...(nextHoldOn === "agent" ? { holdWaitsOn: nextHoldOn } : {}),
                 ...(!holding
                   ? {}

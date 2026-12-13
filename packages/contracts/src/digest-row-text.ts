@@ -1,5 +1,5 @@
 import { inline } from "./agent-text.ts";
-import type { WorkerLedgerEntry, WorkerPr } from "./orchestration.ts";
+import type { WorkerLedgerEntry, WorkerPr, WorkerPrDependency } from "./orchestration.ts";
 
 const REASON_MAX = 200;
 
@@ -45,3 +45,37 @@ export const rowStateText = (
     : worker.state === "working"
       ? DONE_WITH_UNREAD
       : `${worker.state} (${DONE_WITH_UNREAD})`;
+
+const dependencyText = (dependency: WorkerPrDependency): string => {
+  const facts = [
+    ...(dependency.state === undefined || dependency.state === "open" ? [] : [dependency.state]),
+    ...(dependency.rounds === undefined || dependency.rounds === 0
+      ? []
+      : [`round ${dependency.rounds}`]),
+    ...(dependency.verdictOnHead === undefined
+      ? []
+      : [dependency.verdictOnHead === "changesRequested" ? "changes requested" : "approved"]),
+    ...(dependency.threadId === undefined ? [] : [`thread ${dependency.threadId}`]),
+    ...(dependency.mergeAfter === false ? ["needn't merge first"] : []),
+    ...(dependency.setBy === "orchestrator" ? [] : ["declared by the worker"]),
+  ];
+  return `${dependency.repo}#${dependency.number}${facts.length === 0 ? "" : ` (${facts.join(", ")})`}`;
+};
+
+/** Words a digest's caller adds to each PR's facts, e.g. what will merge it. */
+export type DigestPrWords = (pr: WorkerPr) => ReadonlyArray<string>;
+
+/** A worker's PR as a digest row gives it, with what it depends on and `words`' facts. */
+export const prText = (pr: WorkerPr, words?: DigestPrWords): string => {
+  const merge = mergeText(pr);
+  const facts = [
+    ...(pr.state === undefined || pr.state === "open" ? [] : [pr.state]),
+    ...(pr.checks === undefined ? [] : [`checks ${pr.checks}`]),
+    ...(pr.verdictOnHead === undefined ? [] : [`verdict ${pr.verdictOnHead}`]),
+    ...(merge === undefined ? [] : [merge]),
+    ...(pr.localCheck === undefined ? [] : [localCheckText(pr.localCheck)]),
+    ...(words?.(pr) ?? []),
+  ];
+  const chain = (pr.dependsOn ?? []).map((dependency) => ` ← ${dependencyText(dependency)}`);
+  return `PR ${pr.repo}#${pr.number}${facts.length === 0 ? "" : ` (${facts.join(", ")})`}${chain.join("")}`;
+};

@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
-import { OrchestrationDigest, serializeDigest } from "./orchestration.ts";
+import { serializeDigest } from "./digest-text.ts";
+import { OrchestrationDigest } from "./orchestration.ts";
 import { expectRoundTrip } from "./test-utils.ts";
 
 // What a digest after the first leaves out of its text, because the orchestrator has read it.

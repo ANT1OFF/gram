@@ -34,6 +34,7 @@ import {
   type WorkerFacts,
 } from "../ledger.ts";
 import { activeHolds, limitUses, subscriptionAgents, subscriptionLimits } from "../limit-pause.ts";
+import { trackUnarmedReady, unarmedReadyKeys } from "../merge-gaps.ts";
 import { wakesOf } from "../outbox.ts";
 import { pendingKind } from "../rules.ts";
 import { ledgerQuestions } from "../worker-questions.ts";
@@ -84,6 +85,7 @@ export const makeLedgerWatch = (
     changedFiles,
     extraBadges,
     conflictedSince,
+    readySince,
     findThread,
     updateOutbox,
     limitReadings,
@@ -98,7 +100,8 @@ export const makeLedgerWatch = (
     Effect.gen(function* () {
       yield* deps.reconcileQuestions(state.workspace.id);
       const now = yield* Clock.currentTimeMillis;
-      const workers = workersOf(yield* store.listThreads, state);
+      const threads = yield* store.listThreads;
+      const workers = workersOf(threads, state);
       const projects = new Map((yield* store.listProjects).map((p) => [p.id, p]));
       const extrasOf = (thread: Thread): ReadonlyArray<ExtraRepoFacts> =>
         (thread.extraCheckouts ?? []).map((checkout) =>
@@ -181,7 +184,21 @@ export const makeLedgerWatch = (
           };
         }),
       );
-      const features = featuresOf(facts, state);
+      const workerIds = new Set<string>(workers.map((worker) => worker.id));
+      const known = new Set<string>(threads.map((thread) => thread.id));
+      trackUnarmedReady(
+        readySince,
+        new Set(facts.flatMap((each) => unarmedReadyKeys(each, threads))),
+        now,
+        (key) => {
+          const id = key.split(" ")[0]!;
+          return workerIds.has(id) || !known.has(id);
+        },
+      );
+      const features = featuresOf(
+        facts.map((each) => ({ ...each, readySince })),
+        state,
+      );
       const groups = groupsOf(features, state.groups);
       const holder = state.workspace.orchestratorThreadId;
       const own = holder === undefined ? undefined : yield* findThread(holder);

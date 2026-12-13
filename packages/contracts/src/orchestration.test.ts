@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
 import { DigestWaiting } from "./digest-waiting.ts";
+import { serializeDigest } from "./digest-text.ts";
 import { UserInput } from "./domain.ts";
 import {
   BudgetMeters,
@@ -12,7 +13,6 @@ import {
   fromOwnOrchestrator,
   type MessageOrigin,
   OrchestrationDigest,
-  serializeDigest,
   ThreadWake,
   WAKE_NOTE_MAX,
   WORKER_ANSWER_MAX,

@@ -371,6 +371,7 @@ export type Signal =
   | { readonly type: "limitReset"; readonly workspaceId: WorkspaceId }
   | { readonly type: "limitHeadroom" }
   | { readonly type: "dragCheck"; readonly threadId: ThreadId }
+  | { readonly type: "mergeGapCheck"; readonly workspaceId: WorkspaceId }
   | {
       readonly type: "handoffFailed";
       readonly workspaceId: WorkspaceId;
@@ -442,6 +443,7 @@ export const SIGNAL_COALESCING: Coalescing<Signal> = {
       case "limitReset":
       case "outboxUnreadable":
       case "questionDue":
+      case "mergeGapCheck":
         return workspaceSubject(signal.workspaceId);
       case "hub": {
         const { event } = signal;
@@ -869,8 +871,11 @@ export const makeOrchestrationKit = Effect.gen(function* () {
   const extraFacts = new Map<string, ExtraCheckoutFacts>();
   const extraBadges = new Map<ThreadId, ReadonlyArray<PrStatus>>();
   const conflictedSince = new Map<ThreadId, number>();
+  const readySince = new Map<string, number>();
   const dragsTold = new Set<string>();
   const dragTimers = yield* FiberMap.make<ThreadId>();
+  const mergeGapsTold = new Set<string>();
+  const mergeGapTimers = yield* FiberMap.make<string>();
   const baseRechecks = yield* FiberMap.make<string>();
   const worktreesGone = new Set<ThreadId>();
   const bootWhilePaused = new Set<WorkspaceId>();
@@ -1312,8 +1317,11 @@ export const makeOrchestrationKit = Effect.gen(function* () {
     extraFacts,
     extraBadges,
     conflictedSince,
+    readySince,
     dragsTold,
     dragTimers,
+    mergeGapsTold,
+    mergeGapTimers,
     baseRechecks,
     worktreesGone,
     bootWhilePaused,
