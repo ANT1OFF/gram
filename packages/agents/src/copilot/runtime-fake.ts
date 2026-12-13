@@ -299,7 +299,7 @@ export const runFakeRuntime = (): void => {
       case "ping":
         return { message: "pong", timestamp: new Date().toISOString(), protocolVersion: 4 };
       case "status.get":
-        return { version: process.env["FAKE_COPILOT_VERSION"] ?? "1.0.123", protocolVersion: 4 };
+        return { version: process.env["FAKE_COPILOT_VERSION"] ?? "1.0.125", protocolVersion: 4 };
       case "session.mcp.list":
         return {
           servers: [...given, ...own].map((name) => ({

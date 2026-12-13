@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 
 import {
   COPILOT_RUNTIME_PACKAGES,
+  COPILOT_RUNTIME_SDK_VERSION,
   copilotEntrypoint,
   copilotPlatform,
   ensureCopilotRuntime,
@@ -44,7 +45,10 @@ export const syntheticPackage = (dataDir: string, platform: string) => {
     [
       {
         name: "package.json",
-        body: JSON.stringify({ name: `@microsoft/copilot-sdk-${platform}`, version: "2.0.10" }),
+        body: JSON.stringify({
+          name: `@microsoft/copilot-sdk-${platform}`,
+          version: COPILOT_RUNTIME_SDK_VERSION,
+        }),
       },
       {
         name: copilotEntrypoint(platform),

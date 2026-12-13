@@ -52,7 +52,7 @@ import type { CopilotLaunch } from "./runtime.ts";
 export const GITHUB_MCP_SERVER = "github-mcp-server";
 
 /**
- * Every built-in tool the pinned runtime (1.0.123) offers a session, each decided. Kept tools reach
+ * Every built-in tool the pinned runtime (1.0.125) offers a session, each decided. Kept tools reach
  * Gram's cards for whatever they touch outside the thread's folders (a shell command, a read, a
  * write, a URL) or touch nothing outside the session (`sql`'s own sandboxed database, the shells
  * Gram already approved, `ask_user`'s question and `exit_plan_mode`'s plan on Gram's cards).

@@ -25,10 +25,10 @@ import { extractTarGz, UnsafeArchive } from "./tar.ts";
 import { RuntimeInstallFailed, RuntimeRefused, type Downloader } from "./transaction.ts";
 
 /** The Copilot SDK version whose runtime Gram fetches: `@gram/agents`' exact pin. */
-export const COPILOT_RUNTIME_SDK_VERSION = "2.0.10";
+export const COPILOT_RUNTIME_SDK_VERSION = "2.0.12";
 
 /** The runtime that SDK ships, as it reports its own version. */
-export const COPILOT_RUNTIME_VERSION = "1.0.123";
+export const COPILOT_RUNTIME_VERSION = "1.0.125";
 
 /** One platform's runtime package, by npm coordinates and the registry's integrity for it. */
 export interface CopilotRuntimePackage {
@@ -60,43 +60,43 @@ const pinned = (
 export const COPILOT_RUNTIME_PACKAGES: ReadonlyArray<CopilotRuntimePackage> = [
   pinned(
     "darwin-arm64",
-    "sha512-uSfZZ8ov5mIwwUFDGiYBAuLYe/XW44LBL4c/ohzTn5hvUIh6CiVCiTLNXKfkq6ZIapVgJ7ewG0rhtbcgRjBeOg==",
-    "2026-12-08T18:11:38.390Z",
+    "sha512-/g+4+qU3nnGBk/klHaL4vE5+bdOCvJ5Xb7DDe6MA7Dcsrcl5ltinNqg44QRGlGbD2gjfZTiuyXVmHBmvVdrqWg==",
+    "2026-12-11T17:56:11.622Z",
   ),
   pinned(
     "darwin-x64",
-    "sha512-tTxJ37uz0cpX7AEatZV0iwyfd5gXHYqBiy4VzZcqNBA9ZQMop3GfPXiLGLdu644QGSQ+uBA4GxWB2W3c0YwuAg==",
-    "2026-12-08T18:13:03.323Z",
+    "sha512-TsrTyGhP8cjM5BOtffZBVabo7ib4x0QwRLGBt+utMqAK85ZOz6aWE4/pgc7cV67EJdLJsyxmScOJk+Vb6aBGAA==",
+    "2026-12-11T18:01:34.412Z",
   ),
   pinned(
     "linux-arm64",
-    "sha512-WSRz3gqMtC0RT52CmI7S2Ka7Bb/fWmZ8F+GUtzVvbDpjWXIKRTZ9NoRoTDzQBZxcZQC+ZcELrC3SIIwcyX7bWg==",
-    "2026-12-08T18:13:23.504Z",
+    "sha512-RP6THHAHz0clyd8fAYeASnyASHgExLNDEAAms4F0mSiLSMspdBdqdxm+WzVBm5CYvlgCJGlAOACGye3ObSJCng==",
+    "2026-12-11T17:57:48.858Z",
   ),
   pinned(
     "linux-x64",
-    "sha512-B0xvKmPrEpUnS3ezxq2HHDsQiWxUHY84SZ6FPze0rkoMttZyerxLZDseN6P1xp4SML+TlO6hg1Kt6OB2uUmG9g==",
-    "2026-12-08T18:12:45.049Z",
+    "sha512-ksZJWx1R3s7QOjPTdHUjqcSYEl4DfejRQc1PBcoq3Tr0LYp8fjrY6c6ON9ozqipI5mPnfw8pTjVDWbpJdJWa6g==",
+    "2026-12-11T17:57:05.521Z",
   ),
   pinned(
     "linuxmusl-arm64",
-    "sha512-i5eSL3HB6gd7PRqLe5LUJutVux+Y444Iet2AHLjYr2nk3I6xmrczSfzxbTOc0eCcFIEJddIOThrTeePdIMyaJw==",
-    "2026-12-08T18:11:59.465Z",
+    "sha512-koI6B70Z/kWIacP4aysTmeGEcKSFOnWkWtMYcrKZKFgmBvjW29zJV6y6ZgR+OOq6LEidOQWZdhyTPJRw24GXwQ==",
+    "2026-12-11T17:57:20.811Z",
   ),
   pinned(
     "linuxmusl-x64",
-    "sha512-f5Vbu5ofmghuVkoIPSlnos+HQgGMbRyZexKbwRs/Qy1LStJWPEw0ahEIgg8Izf1VQAIy8+Hd1k3gGc33WAbxfA==",
-    "2026-12-08T18:13:16.466Z",
+    "sha512-A4ycb/5FoTmaytqhie+fnxIBtUsF0GSyCobhZjGPcmQFwQqHktMU9cNFVuvsyKv0z2T5Hl1ZzbnPh6XEFNQjnw==",
+    "2026-12-11T17:59:46.773Z",
   ),
   pinned(
     "win32-arm64",
-    "sha512-w2YLl3V9WT8NEa1AR+tYwe3h59sI+pe27yqAOhr2dgtgVJm2zYPHlXo74YAeM8GFP02S1gGTQbVUHsV5kJmaCQ==",
-    "2026-12-08T18:12:38.241Z",
+    "sha512-31Intj9gvPSUBLKx9HnWjIFVM16p57CFb8gVIGSv7CWUzzZVE6+bx3Z7BfStEjv5OGv40OdZudg+bmdH/aGQHw==",
+    "2026-12-11T17:59:01.427Z",
   ),
   pinned(
     "win32-x64",
-    "sha512-9ebTby8pHqYiUcXxJ8QGwLA5nU7NMLGxHeSu2jhj29Ptid/euBeFo1pmPLt/SUwZD1rPJq9TFN0VqWNfFtNxcA==",
-    "2026-12-08T18:13:54.003Z",
+    "sha512-k/44oZSDtH0/z7P7zbChbRSnmCB50F6mRhJV9+FuyyuYECtuDFevqHG7XEc0p9rFVLmpCNHqHITyKDf4TgdBAQ==",
+    "2026-12-11T17:58:10.961Z",
   ),
 ];
 
