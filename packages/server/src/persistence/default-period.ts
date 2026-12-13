@@ -1,4 +1,4 @@
-import { type ThreadId, type WorkspaceId, type WorkspaceState } from "@gram/contracts";
+import type { ThreadId, WorkspaceId, WorkspaceState } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { SqlClient } from "../platform/unstable.ts";
