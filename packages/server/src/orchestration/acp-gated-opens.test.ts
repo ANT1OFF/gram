@@ -22,6 +22,7 @@ import {
   spawn,
   stopSilently,
   waitReal,
+  waitSent,
   waitStatus,
 } from "./test-harness.ts";
 
@@ -67,6 +68,71 @@ const fullWorker = (world: Parameters<typeof openOrchestrator>[0]) =>
   });
 
 describe.skipIf(!hasGit)("Antigravity sessions under the outward gate", () => {
+  for (const autonomy of ["publish", "supervised"] as const) {
+    it.effect(`refuses an Antigravity orchestrator at ${autonomy} and refuses lowering to it`, () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const orchestration = yield* Orchestration;
+          const { thread, workspaceId } = yield* openOrchestrator(world);
+          if (autonomy === "supervised") yield* atAutonomy(thread, autonomy);
+          const preview = orchestration.taskPreflight({
+            target: { workspaceId },
+            orchestrator: ANTIGRAVITY,
+          });
+          expect((yield* Effect.flip(preview)).message).toContain("Full autonomy");
+          const move = orchestration.handoff(workspaceId, "user", ANTIGRAVITY, {
+            fresh: true,
+            checkpoint: false,
+          });
+          expect((yield* Effect.flip(move)).message).toMatch(
+            /Full autonomy.*outward approval gate/,
+          );
+          yield* atAutonomy(thread, "full");
+          expect((yield* preview).orchestrator).toEqual(ANTIGRAVITY);
+          if (autonomy === "publish") {
+            yield* orchestration.handoff(workspaceId, "user", ANTIGRAVITY, { fresh: true });
+            expect((yield* Effect.flip(atAutonomy(thread, autonomy))).message).toContain(
+              "Wait for the Antigravity handoff",
+            );
+            const checkpoint = yield* waitSent(thread.id, 1);
+            yield* checkpoint.completeTurn();
+          } else yield* move;
+          const fake = yield* FakeAgentControl;
+          const session = yield* waitReal(
+            "Antigravity boot",
+            Effect.sync(() =>
+              fake.sessions.find(
+                (s) =>
+                  s.options.threadId === thread.id &&
+                  s.options.model?.agent === "antigravity" &&
+                  s.sent.length > 0,
+              ),
+            ),
+          );
+          expect(session.options.audience).toBe("orchestrator");
+          expect(session.options.outwardGate).toBeUndefined();
+          expect(yield* session.callTool("ask_user", { question: "Which release?" })).toMatchObject(
+            { id: "Q1" },
+          );
+          expect(yield* session.callTool("memory_read", { path: "questions.md" })).toMatchObject({
+            content: expect.stringContaining("Which release?"),
+          });
+          expect(
+            yield* session.callTool("close_question", {
+              id: "Q1",
+              answer: "Next release",
+              how: "decided",
+            }),
+          ).toMatchObject({ closed: true });
+          yield* completeTurn(session);
+          expect((yield* Effect.flip(atAutonomy(thread, autonomy))).message).toContain(
+            "Switch the orchestrator",
+          );
+        }),
+      ),
+    );
+  }
+
   it.effect("won't lower autonomy while a Full Antigravity worker rests", () =>
     inServer((world) =>
       Effect.gen(function* () {
@@ -202,8 +268,23 @@ describe.skipIf(!hasGit)("Antigravity sessions under the decision hook", () => {
           const runtimes = yield* ThreadRuntimes;
           const { thread, worker } = yield* fullWorker(world);
 
-          // On before the open: refused there, in the hook's words.
+          // A Full workspace still cannot start a fresh orchestrator under the host hook.
           on = true;
+          const preview = yield* Effect.flip(
+            (yield* Orchestration).taskPreflight({
+              target: { workspaceId: thread.workspaceId! },
+              orchestrator: ANTIGRAVITY,
+            }),
+          );
+          expect(preview.message).toMatch(/its host's policy asks before actions leave/);
+          const move = yield* Effect.flip(
+            (yield* Orchestration).handoff(thread.workspaceId!, "user", ANTIGRAVITY, {
+              fresh: true,
+            }),
+          );
+          expect(move.message).toMatch(/its host's policy asks before actions leave/);
+
+          // On before the open: refused there, in the hook's words.
           expect(yield* runtimes.restSession(worker.thread.id)).toBe("rested");
           const refused = yield* Effect.flip(
             runtimes.send(worker.thread.id, { text: "Under the hook." }),

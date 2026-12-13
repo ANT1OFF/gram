@@ -172,10 +172,10 @@ const openSwitchWorkspace = async (page: Page) => {
  * An invented workspace's Models at `width` × 1000: an orchestrator model of its own, and a Claude
  * and a Codex worker model, so each row and the Codex notes show.
  */
-const openModelsWorkspace = async (page: Page, width: number) => {
+const openModelsWorkspace = async (page: Page, width: number, agents = "claude,codex") => {
   await page.setViewportSize({ width, height: 1000 });
-  await page.addInitScript(() => {
-    sessionStorage.setItem("gram.mock.agents", "claude,codex");
+  await page.addInitScript((available) => {
+    sessionStorage.setItem("gram.mock.agents", available);
     sessionStorage.setItem(
       "gram.mock.launchChecks",
       JSON.stringify({
@@ -184,7 +184,7 @@ const openModelsWorkspace = async (page: Page, width: number) => {
         ghSignedIn: false,
       }),
     );
-  });
+  }, agents);
   await page.goto("/settings/workspaces");
   await page.getByTestId("workspace-settings").waitFor();
   await page.evaluate(async () => {
@@ -2804,7 +2804,7 @@ const orchestratorSheet = (page: Page) =>
 
 /** Settings → Workspaces → Models for an invented workspace, its orchestrator open. */
 const openOrchestratorSettingsRow = async (page: Page) => {
-  await openModelsWorkspace(page, 1280);
+  await openModelsWorkspace(page, 1280, "claude,codex,antigravity");
   await page.evaluate(async () => {
     const api = window.gramMock!;
     const state = (await api.listWorkspaces()).find(
@@ -2836,6 +2836,16 @@ const ORCHESTRATOR_CONTINUE_IN_SHOTS: readonly Shot[] = [
       else await page.getByTestId("menu-switch-orchestrator").click();
       await orchestratorSheet(page).waitFor();
       await page.waitForTimeout(600);
+    },
+    element: orchestratorSheet,
+  },
+  {
+    name: "orchestrator-antigravity",
+    title: "Full autonomy · Start fresh in Antigravity",
+    open: async (page) => {
+      await openOrchestratorSettingsRow(page);
+      await page.getByRole("button", { name: /Start fresh in Antigravity/ }).click();
+      await orchestratorSheet(page).waitFor();
     },
     element: orchestratorSheet,
   },

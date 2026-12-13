@@ -104,3 +104,15 @@ export const hookedRoleRefusal = (
   holdsNoGate(thread.model.agent)
     ? Effect.map(hookOn, (on) => (on ? gatedRoleRefusal(thread, "all", true) : undefined))
     : Effect.succeed(undefined);
+
+/** A fresh switch and its preview must both refuse before the outgoing checkpoint. */
+export const antigravityOrchestratorRefusal = (
+  model: ModelRef,
+  gate: OutwardGate | undefined,
+  hookOn: Effect.Effect<boolean>,
+) =>
+  model.agent === "antigravity"
+    ? Effect.map(hookOn, (hooked) =>
+        gatedRoleRefusal({ role: "orchestrator", model }, hooked ? "all" : gate, hooked),
+      )
+    : Effect.succeed(undefined);

@@ -267,6 +267,13 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
       if (standing === undefined) return;
       const gate = gateOfAutonomy(autonomyOf(charter));
       if (gateOfAutonomy(autonomyOf(standing.charter)) === undefined && gate !== undefined) {
+        if (
+          (yield* kit.readOutbox(standing.workspace.id)).handoff?.freshOn?.agent === "antigravity"
+        )
+          return yield* new InvalidState({
+            message:
+              "Wait for the Antigravity handoff, then switch the orchestrator to Claude Code or Codex before lowering autonomy.",
+          });
         const holder = standing.workspace.orchestratorThreadId;
         const threads = yield* store.listThreads;
         const held = [
@@ -296,8 +303,13 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
           const changeMode = inTheWay.some(({ mode }) => mode)
             ? " Choose a mode that can ask."
             : "";
+          const remedy = inTheWay.some(
+            ({ thread }) => thread.role === "orchestrator" && thread.model.agent === "antigravity",
+          )
+            ? "Switch the orchestrator to Claude Code or Codex before lowering autonomy."
+            : "You can also detach them or let them finish, then lower autonomy.";
           return yield* new InvalidState({
-            message: `Autonomy can't go from full to ${autonomyOf(charter)} yet, because ${names} can't enforce its approval policy. ${whys}${changeMode} You can also detach them or let them finish, then lower autonomy.`,
+            message: `Autonomy can't go from full to ${autonomyOf(charter)} yet, because ${names} can't enforce its approval policy. ${whys}${changeMode} ${remedy}`,
           });
         }
       }

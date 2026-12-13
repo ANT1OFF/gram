@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import { moveKindOf } from "../../runtime/agent-switch.ts";
 import { discoverDefaultModel } from "../../runtime/default-model.ts";
 import { slotHereNow } from "../../runtime/model-slots.ts";
+import { antigravityOrchestratorRefusal } from "../gate-needs.ts";
 import { subscriptionTaskCharter } from "../task-models.ts";
 import { sameTaskModel, sameTaskSelection } from "../task-selection.ts";
 import {
@@ -50,6 +51,12 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
         missing === undefined
           ? undefined
           : `The orchestrator's ${own.missing === undefined ? "default " : ""}model can't run here: ${missing}. It opens on ${workerModelLabel(model)} instead.`;
+      // Discovery and an app-wide chat default cannot opt a workspace into Antigravity.
+      if (model.agent === "antigravity" && own.model === undefined)
+        return yield* new InvalidState({
+          message:
+            "Select Antigravity explicitly for a Full autonomy workspace, or choose Claude Code or Codex.",
+        });
       if (!admittedForRole(model.agent, "orchestrator"))
         return yield* new InvalidState({
           message: `${kindName(model.agent)} cannot orchestrate. Choose an admitted harness explicitly in Settings → Workspaces.`,
@@ -60,6 +67,8 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
             "The task's selected orchestrator changed. Check the task preview and start again.",
         });
       const gate = gateOfAutonomy(autonomyOf(charter));
+      const why = yield* antigravityOrchestratorRefusal(model, gate, kit.hookOn);
+      if (why !== undefined) return yield* new InvalidState({ message: why });
       const mode = startModeFor(
         model.agent,
         settings,
@@ -146,6 +155,14 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
         picked !== undefined &&
         !sameTaskModel(holder.model, picked) &&
         (switching === undefined || !sameTaskModel(switching, picked));
+      if (moves) {
+        const why = yield* antigravityOrchestratorRefusal(
+          picked,
+          gateOfAutonomy(autonomyOf(charter)),
+          kit.hookOn,
+        );
+        if (why !== undefined) return yield* new InvalidState({ message: why });
+      }
       const move = moves
         ? yield* moveKindOf(store, hosts, holder, picked).pipe(
             Effect.mapError(

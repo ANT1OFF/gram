@@ -7,9 +7,9 @@ import { Hint } from "@/components/hint";
 import { Button } from "@/components/ui/button";
 import { modelDisplayName, useModels } from "@/composer/models";
 import { useThreadsStore } from "@/stores/threads";
-import { continueLabel, leavesLine } from "@/thread/agent-switch-model";
+import { continueLabel, freshLabel, leavesLine } from "@/thread/agent-switch-model";
 import { useThreadDialogs } from "@/thread/thread-dialogs-store";
-import { useSwitchOffer } from "@/thread/use-switch-offer";
+import { useSwitchOffers } from "@/thread/use-switch-offer";
 
 import { HandingOff, SaveFirst } from "./fresh-session";
 import { useHandoff } from "./use-board-actions";
@@ -82,7 +82,8 @@ export function SwitchOrchestratorAction({
 }) {
   const current = useThreadsStore((s) => s.byId[thread.id]?.thread) ?? thread;
   const identity = useThreadsStore((s) => s.byId[thread.id]?.identity);
-  const offer = useSwitchOffer(thread.id);
+  const targets = useSwitchOffers(thread.id);
+  const offer = targets[0]?.offer ?? { offered: false as const };
   const pending =
     saved !== undefined && current.sessionSwitch === undefined && savedDiffers(saved, current.model)
       ? saved
@@ -91,10 +92,23 @@ export function SwitchOrchestratorAction({
     pending !== undefined &&
     offer.offered &&
     offer.refusal === undefined &&
+    offer.fresh === undefined &&
     offer.to === pending.agent &&
     pending.profileId === undefined &&
     current.model.profileId === undefined;
-  const open = () => useThreadDialogs.getState().open({ kind: "continueIn", threadId: thread.id });
+  const open = () => {
+    if (offer.offered)
+      useThreadDialogs.getState().open({ kind: "continueIn", threadId: thread.id, to: offer.to });
+  };
+  const savedAvailable =
+    pending?.agent !== "antigravity" ||
+    current.model.agent === "antigravity" ||
+    targets.some(
+      ({ offer: candidate, models }) =>
+        candidate.to === "antigravity" &&
+        candidate.refusal === undefined &&
+        models?.some((model) => model.id === pending.model),
+    );
   const button = (refusal: string | undefined) => (
     <Button
       size="sm"
@@ -104,7 +118,7 @@ export function SwitchOrchestratorAction({
       onClick={open}
       data-testid="switch-orchestrator-open"
     >
-      {offer.offered ? `${continueLabel(offer.to)}…` : ""}
+      {offer.offered ? `${offer.fresh ? freshLabel(offer.to) : continueLabel(offer.to)}…` : ""}
     </Button>
   );
   return (
@@ -124,7 +138,27 @@ export function SwitchOrchestratorAction({
           </p>
         )}
       </div>
-      {pending !== undefined && !carries && state !== undefined ? (
+      {pending === undefined &&
+        targets.slice(1).map(
+          ({ offer: other }) =>
+            (other.to === "antigravity" || current.model.agent === "antigravity") && (
+              <Button
+                key={other.to}
+                size="sm"
+                variant="outline"
+                disabled={disabled || other.refusal !== undefined}
+                aria-description={other.refusal}
+                onClick={() =>
+                  useThreadDialogs
+                    .getState()
+                    .open({ kind: "continueIn", threadId: thread.id, to: other.to })
+                }
+              >
+                {freshLabel(other.to)}…
+              </Button>
+            ),
+        )}
+      {pending !== undefined && savedAvailable && !carries && state !== undefined ? (
         <StartFreshOn
           state={state}
           running={current}

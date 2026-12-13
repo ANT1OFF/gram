@@ -140,6 +140,21 @@ describe("the chip's other-agent rows", () => {
 });
 
 describe("switchOffer", () => {
+  it("offers a fresh Antigravity orchestrator only at Full with a signed-in model listing", () => {
+    const s = orchestrator();
+    for (const autonomy of ["publish", "supervised", undefined] as const)
+      expect(switchTargets(s.thread, [...ADMITTED, "antigravity"], autonomy)).not.toContain(
+        "antigravity",
+      );
+    expect(switchTargets(s.thread, ADMITTED, "full")).toEqual(["codex", "antigravity"]);
+    expect(
+      offer(s, checks(), { to: "antigravity", listed: false, unlisted: "Not signed in" }),
+    ).toEqual({ offered: false });
+    expect(offer(s, checks(), { to: "antigravity" })).toMatchObject({
+      offered: true,
+      fresh: expect.any(String),
+    });
+  });
   it("offers the other agent on an idle plain thread", () => {
     expect(offer(summary())).toEqual({ offered: true, to: "codex" });
     expect(offer(summary({}, { model: { agent: "codex", model: "gpt-5.5" } }))).toEqual({

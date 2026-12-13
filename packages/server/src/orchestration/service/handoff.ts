@@ -21,6 +21,7 @@ import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Option from "effect/Option";
 import { randomUUID } from "node:crypto";
+import { antigravityOrchestratorRefusal } from "../gate-needs.ts";
 import { checkFreshTarget, checkSwitchTarget, turnNote } from "../../runtime/agent-switch.ts";
 import type {
   ObservedTurnEnd,
@@ -651,13 +652,16 @@ export const makeHandoff = (kit: OrchestrationKit, deps: HandoffDeps) => {
         return yield* new InvalidState({
           message: "Choose Codex or Claude Code for the orchestrator.",
         });
+      const gate = gateOfAutonomy(autonomyOf(state.charter));
+      const why = yield* antigravityOrchestratorRefusal(model, gate, kit.hookOn);
+      if (why !== undefined) return yield* new InvalidState({ message: why });
       yield* checkFreshTarget(store, hosts, model, thread);
       const mode = thread.mode;
       if (mode === "plan" && model.agent !== thread.model.agent)
         return yield* new InvalidState({
           message: "Finish the plan in the current session before starting fresh on another agent.",
         });
-      const needs = yield* needsUnderGate(model, gateOfAutonomy(autonomyOf(state.charter)), mode);
+      const needs = yield* needsUnderGate(model, gate, mode);
       if (needs !== undefined)
         return yield* new InvalidState({
           message: `A ${kindName(model.agent)} session can't keep this workspace's approval policy in ${mode} mode. ${gateNeedsReason(needs, model.agent, mode)} Nothing was started.`,
@@ -738,8 +742,11 @@ export const makeHandoff = (kit: OrchestrationKit, deps: HandoffDeps) => {
           ? { unsavedBecause: "failed" as const }
           : {}),
       };
+      // A fresh Antigravity handoff has no sessionSwitch. Serialize its marker with
+      // charter writes so autonomy cannot change between preflight and the new session.
+      const guarded = target !== undefined || freshOn?.agent === "antigravity";
       const claim = Effect.gen(function* () {
-        if (target !== undefined) {
+        if (guarded) {
           const latest = yield* store.getWorkspace(workspaceId);
           const current = yield* findThread(thread.id);
           if (
@@ -784,7 +791,7 @@ export const makeHandoff = (kit: OrchestrationKit, deps: HandoffDeps) => {
             );
         }
       });
-      yield* target === undefined
+      yield* !guarded
         ? claim
         : underKeysOf(taskStartupLock, workspaceStartupKeys(workspaceId), claim);
       yield* store.appendOrchestrationEvent(workspaceId, {

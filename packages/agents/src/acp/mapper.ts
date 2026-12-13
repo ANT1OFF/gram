@@ -1,5 +1,6 @@
 import type {
   AgentEvent,
+  AgentFailure,
   AgentKind,
   ApprovalRequest,
   GramUIMessageChunk,
@@ -34,6 +35,8 @@ export interface TurnControls {
 
 export interface AcpMapperOptions {
   readonly agent: AgentKind;
+  /** A provider failure the runtime can back off from or hold until reset. */
+  readonly promptFailure?: (error: string) => AgentFailure | undefined;
   /** The agent's name, which its notices are shown under (`agentNotice`). */
   readonly agentName: string;
   readonly newMessageId: () => MessageId;
@@ -392,8 +395,15 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     const out: Array<AgentEvent> = [];
     const interrupted = stopReason === "cancelled";
     flush(out, interrupted, result);
-    if (error !== undefined) out.push({ type: "turnEnd", reason: "error", error });
-    else if (interrupted) out.push({ type: "turnEnd", reason: "interrupted" });
+    if (error !== undefined) {
+      const failure = options.promptFailure?.(error);
+      out.push({
+        type: "turnEnd",
+        reason: "error",
+        error,
+        ...(failure === undefined ? {} : { failure }),
+      });
+    } else if (interrupted) out.push({ type: "turnEnd", reason: "interrupted" });
     else if (stopReason === "max_turn_requests") out.push({ type: "turnEnd", reason: "maxTurns" });
     else if (stopReason === "refusal")
       out.push({ type: "turnEnd", reason: "error", error: options.refusal });
