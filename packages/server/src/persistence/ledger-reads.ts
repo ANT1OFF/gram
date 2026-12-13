@@ -77,8 +77,6 @@ export const readLedger = (
     const result = new Map<ThreadId, LedgerRead>();
     if (ids.length === 0) return result;
     const keys = JSON.stringify(ids);
-    // Drive both lookups from the caller's worker set. The latest inserted turn
-    // and latest billed turn can differ even when there is no running turn.
     const workers = yield* sql<{
       worker: ThreadId;
       completed_reason: string | null;
