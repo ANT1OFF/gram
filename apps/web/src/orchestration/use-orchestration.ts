@@ -8,7 +8,7 @@ import {
   type QueryClient,
 } from "@tanstack/react-query";
 import * as Schema from "effect/Schema";
-import { useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 
 import { useApi } from "@/api/context";
 import type { Api } from "@/api/types";
@@ -98,6 +98,17 @@ function useLedgerWatch(workspaceIds: readonly WorkspaceId[]) {
   }, [api, queryClient, key]);
 }
 
+const sameLedgerMap = <T>(
+  previous: ReadonlyMap<WorkspaceId, T>,
+  next: ReadonlyMap<WorkspaceId, T>,
+): boolean => {
+  if (previous.size !== next.size) return false;
+  for (const [id, value] of next) {
+    if (!previous.has(id) || !Object.is(previous.get(id), value)) return false;
+  }
+  return true;
+};
+
 /** One workspace's ledger, kept live for as long as something shows it. */
 export function useOrchestratorLedger(workspaceId: WorkspaceId | undefined) {
   const api = useApi();
@@ -108,17 +119,78 @@ export function useOrchestratorLedger(workspaceId: WorkspaceId | undefined) {
   });
 }
 
+/**
+ * One slice of a workspace's ledger, structurally shared by TanStack Query so callers sit out
+ * updates to unrelated workers or volatile fields.
+ */
+export function useOrchestratorLedgerSelect<T>(
+  workspaceId: WorkspaceId | undefined,
+  select: (ledger: OrchestratorLedger) => T,
+) {
+  const api = useApi();
+  useLedgerWatch(useMemo(() => (workspaceId === undefined ? [] : [workspaceId]), [workspaceId]));
+  return useQuery({
+    ...ledgerQuery(api, workspaceId),
+    enabled: workspaceId !== undefined,
+    select,
+  });
+}
+
 /** The ledgers of several workspaces by id, for the sidebar's feature states; missing until fetched. */
 export function useOrchestratorLedgers(
   workspaceIds: readonly WorkspaceId[],
 ): ReadonlyMap<WorkspaceId, OrchestratorLedger> {
+  return useOrchestratorLedgersSelect(workspaceIds, identityLedger);
+}
+
+const identityLedger = (ledger: OrchestratorLedger): OrchestratorLedger => ledger;
+
+/**
+ * Projects a ledger without volatile per-snapshot timestamps (`builtAt`, `pendingRequests[].askedAt`)
+ * so TanStack Query's structural sharing keeps the reference stable when nothing shown changed.
+ */
+export const selectQuietLedger = (ledger: OrchestratorLedger): OrchestratorLedger => ({
+  ...ledger,
+  builtAt: 0,
+  features: ledger.features.map((feature) => ({
+    ...feature,
+    workers: feature.workers.map((worker) =>
+      worker.pendingRequests.length === 0
+        ? worker
+        : {
+            ...worker,
+            pendingRequests: worker.pendingRequests.map(({ askedAt: _askedAt, ...rest }) => rest),
+          },
+    ),
+  })),
+});
+
+/**
+ * Each workspace's ledger projected by `select`, reusing the previous `Map` while every selected
+ * ledger keeps its reference.
+ */
+export function useOrchestratorLedgersSelect(
+  workspaceIds: readonly WorkspaceId[],
+  select: (ledger: OrchestratorLedger) => OrchestratorLedger,
+): ReadonlyMap<WorkspaceId, OrchestratorLedger> {
   const api = useApi();
   useLedgerWatch(workspaceIds);
+  const previous = useRef<ReadonlyMap<WorkspaceId, OrchestratorLedger>>(new Map());
+  const combine = useCallback(
+    (results: readonly { readonly data?: OrchestratorLedger | undefined }[]) => {
+      const next = new Map<WorkspaceId, OrchestratorLedger>();
+      for (const [index, id] of workspaceIds.entries()) {
+        const value = results[index]?.data;
+        if (value !== undefined) next.set(id, value);
+      }
+      if (sameLedgerMap(previous.current, next)) return previous.current;
+      previous.current = next;
+      return next;
+    },
+    [workspaceIds],
+  );
   return useQueries({
-    queries: workspaceIds.map((id) => ledgerQuery(api, id)),
-    combine: (results) =>
-      new Map(
-        results.flatMap(({ data }) => (data === undefined ? [] : [[data.workspaceId, data]])),
-      ),
+    queries: workspaceIds.map((id) => ({ ...ledgerQuery(api, id), select })),
+    combine,
   });
 }

@@ -50,10 +50,14 @@ export function useViewSolo(): boolean {
  */
 export function useViewWorkspace(): WorkspaceState | undefined {
   const params: { threadId?: ThreadId; workspaceId?: WorkspaceId } = useParams({ strict: false });
-  const thread = useThreadsStore((s) =>
-    params.threadId === undefined ? undefined : s.byId[params.threadId]?.thread,
+  const workspaceId = useThreadsStore((s) =>
+    params.threadId === undefined ? undefined : s.byId[params.threadId]?.thread.workspaceId,
   );
   const drafting = useTaskDraftStore((s) => s.showing);
   const workspaces = useWorkspaces();
-  return viewWorkspace(thread, workspaces, params.workspaceId ?? drafting ?? readLast());
+  return viewWorkspace(
+    workspaceId === undefined ? undefined : { workspaceId },
+    workspaces,
+    params.workspaceId ?? drafting ?? readLast(),
+  );
 }

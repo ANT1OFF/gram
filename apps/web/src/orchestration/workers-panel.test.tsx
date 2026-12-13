@@ -47,8 +47,14 @@ const api: Partial<Api> = {
 let ledger: Pick<OrchestratorLedger, "features"> | undefined;
 
 vi.mock("./use-orchestration", () => ({
+  selectQuietLedger: <T,>(value: T) => value,
   useOrchestratorLedgers: () => new Map([[WORKSPACE, ledger]]),
+  useOrchestratorLedgersSelect: () => new Map([[WORKSPACE, ledger]]),
   useOrchestratorLedger: () => ({ data: ledger }),
+  useOrchestratorLedgerSelect: <T,>(
+    _id: WorkspaceId | undefined,
+    select: (value: OrchestratorLedger) => T,
+  ) => ({ data: ledger === undefined ? undefined : select(ledger as OrchestratorLedger) }),
   useWorkspaces: () => [],
 }));
 vi.mock("./use-finished-workers", () => ({

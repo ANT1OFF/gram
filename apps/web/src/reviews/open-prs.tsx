@@ -3,7 +3,7 @@ import type { ThreadId } from "@gram/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { GitPullRequestArrow, MessageSquare } from "lucide-react";
-import { useMemo, type ReactElement, type ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 
 import { useApi } from "@/api/context";
 import { openExternalUrl } from "@/api/open-external";
@@ -30,6 +30,7 @@ import { PanelMessage } from "@/panels/panel-message";
 import { useLayoutStore, type ReviewRequestsPlacement } from "@/stores/layout";
 import { SectionToggle, SubgroupToggle } from "@/sidebar/section-header";
 import { useThreadsStore } from "@/stores/threads";
+import { useSame } from "@/stores/use-same";
 import { useThreadDialogs } from "@/thread/thread-dialogs-store";
 
 import { prRefText } from "@/components/pr-marks-model";
@@ -63,8 +64,7 @@ function useOpenPrs() {
  */
 export function useOpenPrRows(): { rows: OpenPrRow[]; checkedAt: number | undefined } {
   const { data } = useOpenPrs();
-  const byId = useThreadsStore((s) => s.byId);
-  const rows = useMemo(() => openPrRows(data?.prs ?? [], byId), [data, byId]);
+  const rows = useThreadsStore(useSame((s) => openPrRows(data?.prs ?? [], s.byId)));
   return { rows, checkedAt: data?.checkedAt };
 }
 

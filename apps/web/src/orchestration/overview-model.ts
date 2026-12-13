@@ -13,6 +13,7 @@ import {
   planText,
 } from "@gram/contracts";
 
+import { keepSame } from "@/lib/same-data";
 import type { RowStatus } from "@/sidebar/status";
 
 import { briefTitle, type NeedsYouItem } from "./needs-you-items";
@@ -212,6 +213,26 @@ export const overviewFeatures = (
   }
   return features;
 };
+
+/**
+ * Keeps unchanged `OverviewWorkerRow` references from `previous` so memoized worker rows skip
+ * re-rendering when an unrelated sibling worker ticks.
+ */
+export function reuseOverviewFeatures(
+  previous: readonly OverviewFeature[],
+  next: readonly OverviewFeature[],
+): readonly OverviewFeature[] {
+  if (previous.length === 0) return next;
+  const prevRows = new Map<ThreadId, OverviewWorkerRow>();
+  for (const feature of previous) {
+    for (const row of feature.rows) prevRows.set(row.threadId, row);
+  }
+  const reused = next.map((feature, index) => {
+    const rows = feature.rows.map((row) => keepSame(prevRows.get(row.threadId), row));
+    return keepSame(previous[index], { ...feature, rows });
+  });
+  return keepSame(previous, reused);
+}
 
 /** One line under a workspace in the overview: a live worker, or a brief held for a limit. */
 export type OverviewItem =

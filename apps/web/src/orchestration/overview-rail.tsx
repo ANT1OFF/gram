@@ -1,8 +1,7 @@
-import type { OrchestratorLedger, ThreadId, ThreadSummary, WorkspaceState } from "@gram/contracts";
+import type { OrchestratorLedger, ThreadId, WorkspaceState } from "@gram/contracts";
 import { useRouterState } from "@tanstack/react-router";
 import { History, Inbox, MessageSquare, PanelLeft, PanelLeftClose, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
-import { useShallow } from "zustand/react/shallow";
 
 import { Hint } from "@/components/hint";
 import { useWindowLights } from "@/desktop/window-lights";
@@ -20,7 +19,6 @@ import { OVERVIEW_STOP } from "@/shell/focus-regions";
 import { TopLeftNav } from "@/shell/top-left-nav";
 import { useSwitchWorkspace } from "@/shell/workspace-switcher";
 import { useLayoutStore } from "@/stores/layout";
-import { useThreadsStore } from "@/stores/threads";
 import { OVERVIEW_ROOT, toggleOverviewSidebar } from "@/views/shell-layout";
 import { useViewSolo, useViewWorkspace } from "@/views/view-workspace";
 
@@ -353,14 +351,7 @@ function WorkspaceTiles() {
   const viewed = useViewWorkspace();
   const current = solo ? undefined : viewed;
   const asks = useWorkspaceAsks();
-  const own = useThreadsStore(
-    useShallow((s) =>
-      Object.values(s.byId).filter(
-        (summary): summary is ThreadSummary => summary?.thread.workspaceId !== undefined,
-      ),
-    ),
-  );
-  const { statuses, ledgers } = useWorkspaceStatuses(own);
+  const { statuses, ledgers } = useWorkspaceStatuses();
   const { byWorkspace } = useNeedsYouCounts();
   const hosted = useHostedRows();
   const openHosted = useOpenHostedRow();

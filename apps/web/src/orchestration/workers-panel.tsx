@@ -10,6 +10,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -23,8 +24,10 @@ import { EmptyState } from "@/components/empty-state";
 import { Hint } from "@/components/hint";
 import { Button } from "@/components/ui/button";
 import { useWorkersWord } from "@/embed/store";
+import { useLatest } from "@/lib/effects";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
+import { scrollVirtualRow, virtualCurrent, virtualLists, VirtualRows } from "@/lib/virtual-rows";
 import { focusWhenRendered } from "@/shell/focus-regions";
 import { useOpenThread } from "@/shell/thread-switcher";
 import { useThreadsStore } from "@/stores/threads";
@@ -40,7 +43,7 @@ import { needsYouThreads } from "./needs-you-items";
 import { useNeedsYouIn } from "./use-needs-you";
 import { useOrchestratorLedgers } from "./use-orchestration";
 import { WorkersDocs } from "./workers-docs";
-import { GroupHeading, ROW_NOTE } from "./workers-group";
+import { GroupHeading, groupRowMargins, ROW_NOTE, workersPanelRowKeys } from "./workers-group";
 import { workersByTab } from "./workers-model";
 import {
   DONE_SHOWN,
@@ -237,14 +240,36 @@ export function WorkersPanel({
   const liveCount = all.reduce((sum, group) => sum + group.rows.length, 0) - doneCount;
   usePlaceKept(scroller, all, current);
 
-  const open = (row: PanelRow, event: Pick<MouseEvent, "metaKey" | "ctrlKey">) => {
-    const rows = [...(scroller.current?.querySelectorAll<HTMLElement>(LIST_ROWS) ?? [])];
-    const index = rows.findIndex((each) => each.dataset.threadId === row.threadId);
-    useWorkersPanelStore.setState({
-      place: { scroll: scroller.current?.scrollTop ?? 0, index: Math.max(index, 0) },
-    });
-    openWorker(row, event);
-  };
+  const rowMap = useMemo(() => {
+    const map = new Map<ThreadId, { row: PanelRow; index: number }>();
+    let index = 0;
+    for (const group of listed) {
+      for (const row of group.rows) map.set(row.threadId, { row, index: index++ });
+    }
+    return map;
+  }, [listed]);
+  const openRef = useLatest({ openWorker, rowMap });
+  const openById = useCallback(
+    (threadId: ThreadId, event: Pick<MouseEvent, "metaKey" | "ctrlKey">) => {
+      const entry = openRef.current.rowMap.get(threadId);
+      if (entry === undefined) return;
+      useWorkersPanelStore.setState({
+        place: { scroll: scroller.current?.scrollTop ?? 0, index: entry.index },
+      });
+      openRef.current.openWorker(entry.row, event);
+    },
+    [openRef],
+  );
+
+  const toggled = useWorkersPanelStore((s) => s.toggled);
+  const doneAll = useWorkersPanelStore((s) => s.doneAll);
+  const margins = groupRowMargins(
+    listed,
+    WIDE_ROW_ESTIMATE,
+    (id) => !searching && folded(toggled, id),
+    (id, count) =>
+      id === "done" && !doneAll && !searching && count > DONE_SHOWN + 1 ? DONE_SHOWN : count,
+  );
 
   return (
     <div
@@ -264,7 +289,7 @@ export function WorkersPanel({
       <div
         ref={scroller}
         data-testid="workers-panel-list"
-        onKeyDown={rowKeys}
+        onKeyDown={workersPanelRowKeys}
         className="flex min-h-0 flex-1 flex-col gap-section overflow-y-auto px-section pt-inset pb-section"
       >
         {none ? (
@@ -284,11 +309,13 @@ export function WorkersPanel({
           </p>
         ) : (
           <>
-            {listed.map((group) => (
+            {listed.map((group, index) => (
               <Group
                 key={group.id}
                 group={group}
                 open={searching}
+                current={current}
+                initialMargin={margins[index] ?? 0}
                 render={(row) => {
                   const card = cards.get(row.threadId);
                   const done = row.source.tab === "done";
@@ -300,7 +327,7 @@ export function WorkersPanel({
                       updatedAt={card?.at ?? row.atMs ?? 0}
                       wide={WIDE_ROW_PARTS}
                       current={current === row.threadId}
-                      onOpen={(event) => open(row, event)}
+                      onOpenThread={openById}
                       {...(done ? { at: row.atMs, mark: row.dot } : {})}
                     />
                   );
@@ -356,6 +383,10 @@ function usePlaceKept(
     const box = scroller.current;
     if (box === null) return;
     if (restore && place !== undefined) box.scrollTo({ top: place.scroll });
+    for (const list of virtualLists(box)) {
+      const index = virtualCurrent(list);
+      if (index >= 0) scrollVirtualRow(list, index);
+    }
     const rows = () =>
       [...box.querySelectorAll<HTMLElement>(LIST_ROWS)].filter(
         (row) => row.closest("[hidden]") === null,
@@ -610,13 +641,22 @@ function Check() {
   );
 }
 
+const WIDE_ROW_ESTIMATE = 84;
+const WORKERS_OVERSCAN = 3;
+const VIRTUALIZE_FROM = 6;
+const panelRowKey = (row: PanelRow): string => row.threadId;
+
 function Group({
   group,
   open,
+  current,
+  initialMargin,
   render,
 }: {
   group: StatusGroup;
   open: boolean;
+  current: ThreadId | undefined;
+  initialMargin: number;
   render: (row: PanelRow) => React.ReactNode;
 }) {
   const isFolded = useWorkersPanelStore((s) => !open && folded(s.toggled, group.id));
@@ -627,6 +667,8 @@ function Group({
   const count = group.rows.length;
   const capped = group.id === "done" && !doneAll && !open && count > DONE_SHOWN + 1;
   const rows = capped ? group.rows.slice(0, DONE_SHOWN) : group.rows;
+  const currentIndex =
+    current === undefined ? -1 : rows.findIndex((row) => row.threadId === current);
   return (
     <section
       aria-label={group.label}
@@ -642,45 +684,38 @@ function Group({
         onToggle={() => toggle(group.id)}
       />
       <div id={body} hidden={isFolded} className="flex flex-col gap-px">
-        {rows.map(render)}
-        {capped && (
-          <button
-            type="button"
-            data-testid="workers-done-more"
-            onClick={() => setDoneAll(true)}
-            className={ROW_NOTE}
-          >
-            <span className="col-start-2">{count - DONE_SHOWN} more</span>
-          </button>
+        {!isFolded && (
+          <>
+            {rows.length > VIRTUALIZE_FROM ? (
+              <VirtualRows
+                items={rows}
+                rowKey={panelRowKey}
+                estimate={WIDE_ROW_ESTIMATE}
+                initialMargin={initialMargin}
+                gap={1}
+                overscan={WORKERS_OVERSCAN}
+                current={currentIndex}
+              >
+                {(row) => render(row)}
+              </VirtualRows>
+            ) : (
+              rows.map(render)
+            )}
+            {capped && (
+              <button
+                type="button"
+                data-testid="workers-done-more"
+                onClick={() => setDoneAll(true)}
+                className={ROW_NOTE}
+              >
+                <span className="col-start-2">{count - DONE_SHOWN} more</span>
+              </button>
+            )}
+          </>
         )}
       </div>
     </section>
   );
-}
-
-const KEYED_ROWS = '[data-testid="workers-panel-row"], [data-testid="doc-row"]';
-
-function rowKeys(event: KeyboardEvent<HTMLElement>) {
-  const from =
-    event.target instanceof Element ? event.target.closest<HTMLElement>(KEYED_ROWS) : null;
-  if (from === null) return;
-  const rows = [...event.currentTarget.querySelectorAll<HTMLElement>(KEYED_ROWS)].filter(
-    (row) => row.closest("[hidden]") === null,
-  );
-  const at = rows.indexOf(from);
-  const next =
-    event.key === "ArrowDown"
-      ? Math.min(at + 1, rows.length - 1)
-      : event.key === "ArrowUp"
-        ? Math.max(at - 1, 0)
-        : event.key === "Home"
-          ? 0
-          : event.key === "End"
-            ? rows.length - 1
-            : undefined;
-  if (next === undefined) return;
-  event.preventDefault();
-  rows[next]?.focus();
 }
 
 /** Every worker in the list's order, for ↑ ↓ and the switcher: the groups' rows, all of Done. */
