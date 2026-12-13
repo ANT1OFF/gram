@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import {
   decisionTarget,
   hostRefused,
+  atStake,
   rejectionsOf,
   unrecordedNote,
 } from "../../app-tools/merge-decisions.ts";
@@ -47,6 +48,7 @@ export const prHandlers = Effect.gen(function* () {
       }),
       rejectionsOf(store.recordPrMergeDecision, merging),
     ).pipe(
+      atStake(merging, "host"),
       Effect.catch((refused) =>
         hostRefused(
           store.recordPrMergeDecision,

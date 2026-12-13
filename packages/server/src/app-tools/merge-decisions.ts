@@ -9,9 +9,11 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { bindingOf } from "../git/extra-prs.ts";
 import type { MergeWhenReadyShape } from "../git/merge-when-ready.ts";
-import type {
-  MergeDecisionUnrecorded,
-  PrMergeDecision,
+import {
+  type MergeAtStake,
+  MergeDecisionAtStake,
+  type MergeDecisionUnrecorded,
+  type PrMergeDecision,
 } from "../persistence/pr-merge-decisions.ts";
 import type { ActionRefused } from "../embedding/guard.ts";
 import type { ThreadEdit } from "../runtime/thread-edit.ts";
@@ -106,6 +108,17 @@ export const hostDecision = (
   kind: refused.undecided === true ? "uncertain" : "declined",
   actor: "host",
 });
+
+/**
+ * Runs a gated call with the merge it decides at stake (`MergeDecisionAtStake`), so a card it
+ * raises reserves the pull request before it is shown and keeps a rejection as it is answered.
+ */
+export const atStake =
+  (target: MergeDecisionTarget | undefined, decliner: MergeAtStake["decliner"]) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    target === undefined
+      ? effect
+      : effect.pipe(Effect.provideService(MergeDecisionAtStake, { pr: target, decliner }));
 
 /** What is added to an error whose decision Gram couldn't record: nothing when it could. */
 export const unrecordedNote = (unrecorded: MergeDecisionUnrecorded | undefined): string =>

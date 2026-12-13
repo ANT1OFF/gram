@@ -249,6 +249,15 @@ export const MergeFreezesLive = Layer.effect(
             if (yield* handOff(key, [entry])) return;
             const owner = yield* rearmOwner(ended.repo, number);
             if (owner === undefined) return;
+            const decided = (yield* store.prMergeDecision({ repo: ended.repo, number }))?.kind;
+            if (decided === "stopped" || decided === "declined") {
+              return yield* tellNotRearmed(
+                owner,
+                ended,
+                number,
+                `its merge is ${decided} on Gram's merge record, which a freeze ending doesn't undo`,
+              );
+            }
             if (head === undefined) {
               return yield* tellNotRearmed(
                 owner,
@@ -468,6 +477,16 @@ export const MergeFreezesLive = Layer.effect(
               if ((current.disarmed ?? []).some((d) => d.number === pr.number)) {
                 return "kept" as const;
               }
+              const seeded = yield* store
+                .recordPrMergeDecision({
+                  repo: set.repo,
+                  number: pr.number,
+                  kind: "uncertain",
+                  actor: "freeze",
+                })
+                .pipe(Effect.match({ onSuccess: () => undefined, onFailure: (u) => u.message }));
+              if (seeded !== undefined)
+                return `Gram couldn't record taking it on its merge record, so left it armed: ${seeded}`;
               const taken = {
                 number: pr.number,
                 method: pr.method,

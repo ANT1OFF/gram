@@ -123,13 +123,20 @@ import {
 } from "./stored.ts";
 import { durableCommit, durableRecord, durableSqliteLayer } from "./durable-commit.ts";
 import {
+  type MergeAtStake,
   type MergeDecisionUnrecorded,
   readPrMergeDecision,
+  reserveMergeRequest,
   unrecordedFrom,
-  writePrMergeDecision,
   type PrMergeDecision,
   type StoredPrMergeDecision,
 } from "./pr-merge-decisions.ts";
+import {
+  admitted,
+  decideRevoking,
+  defaultStillAllowed,
+  type StoredThreads,
+} from "./merge-default.ts";
 import { makeMessageReceipts } from "./message-receipts.ts";
 import { makeWaitRows } from "./wait-rows.ts";
 import { MergeFence, type PendingMerge } from "./merge-fence.ts";
@@ -544,8 +551,17 @@ export interface ThreadStoreShape {
     authorityCaller?: ThreadId,
     claimScan?: { readonly pr: { readonly repo: string; readonly number: number } },
   ): Effect.Effect<Thread, ThreadNotFound | MergeDecisionUnrecorded>;
-  /** Records a merge decision with no thread edit, durably (`pr_merge_decisions`). */
+  /**
+   * Records a merge decision with no thread edit, durably (`pr_merge_decisions`). A stop or decline
+   * on a default arm revokes it in the same transaction (`decideRevoking`).
+   */
   recordPrMergeDecision(decision: PrMergeDecision): Effect.Effect<void, MergeDecisionUnrecorded>;
+  /** Reserves a merge card's pull request before it is shown, durably (`reserveMergeRequest`). */
+  reserveMergeRequest(
+    requestId: string,
+    threadId: ThreadId,
+    stake: MergeAtStake,
+  ): Effect.Effect<void, MergeDecisionUnrecorded>;
   /** The merge decision recorded on `pr`, if any. */
   prMergeDecision(pr: {
     readonly repo: string;
@@ -1763,6 +1779,12 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
           ),
         );
 
+      const storedThreads: StoredThreads = {
+        read: (id) =>
+          readThread(id).pipe(Effect.catchTag("ThreadNotFound", () => Effect.succeed(undefined))),
+        write: writeThread,
+      };
+
       const editThread = (
         id: ThreadId,
         f: Parameters<ThreadStoreShape["updateThread"]>[1],
@@ -1788,10 +1810,13 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
             thread,
             keepReader(thread, normalizeThreadPrs(f(thread, context))),
           ).pipe(Effect.flatMap((held) => holdForArmedFollowers(thread, held)));
-          const written = stampParked(thread, next, Date.now());
-          const decided = decision?.(written);
-          if (decided !== undefined) yield* writePrMergeDecision(sql, decided, Date.now());
-          return yield* writeThread(written);
+          const stamped = stampParked(thread, next, Date.now());
+          const decided = decision?.(stamped);
+          const written =
+            decided === undefined
+              ? stamped
+              : yield* decideRevoking(sql, decided, Date.now(), storedThreads, stamped);
+          return yield* writeThread(written ?? stamped);
         });
       const updateThread: ThreadStoreShape["updateThread"] = (id, f, authorityCaller, claimScan) =>
         tx(editThread(id, f, authorityCaller, claimScan));
@@ -2491,7 +2516,10 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                 yield* holdForReservations(
                   before,
                   before === undefined ? thread : keepReader(before, thread),
-                ).pipe(Effect.flatMap((held) => holdForArmedFollowers(before, held))),
+                ).pipe(
+                  Effect.flatMap((held) => holdForArmedFollowers(before, held)),
+                  Effect.flatMap((held) => admitted(sql, held, Date.now())),
+                ),
               );
             }),
           ),
@@ -2537,7 +2565,12 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
           ),
         updateThreadDeciding,
         recordPrMergeDecision: (decision) =>
-          durableRecord(sql, writePrMergeDecision(sql, decision, Date.now())).pipe(
+          durableRecord(sql, decideRevoking(sql, decision, Date.now(), storedThreads)).pipe(
+            Effect.asVoid,
+            Effect.mapError(unrecordedFrom),
+          ),
+        reserveMergeRequest: (requestId, threadId, stake) =>
+          durableRecord(sql, reserveMergeRequest(sql, requestId, threadId, stake, Date.now())).pipe(
             Effect.mapError(unrecordedFrom),
           ),
         prMergeDecision: (pr) => run(readPrMergeDecision(sql, pr)),
@@ -2563,6 +2596,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                     : yield* readThreadAuthority(owner, authorityCaller ?? excluding);
                 if (!authorized(owner, context)) return false;
               }
+              if (!(yield* defaultStillAllowed(sql, excluding, pr, storedThreads))) return false;
               yield* writeMergeFence(fence);
               return true;
             }),

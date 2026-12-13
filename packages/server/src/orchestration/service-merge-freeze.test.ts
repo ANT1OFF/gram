@@ -591,6 +591,75 @@ describe.skipIf(!hasGit)("merge freezes", () => {
   );
 
   it.effect(
+    "a freeze records each auto-merge it takes, and never arms again one stopped meanwhile",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const fake = yield* FakeAgentControl;
+            const { release } = yield* armedWorkspace(world);
+            world.autoMerges.set("acme/app#12", { base: "main", method: "squash" });
+            yield* release.session.callTool("merge_freeze", { repo: "acme/app", reason: "cut" });
+            expect(yield* store.prMergeDecision({ repo: "acme/app", number: 13 })).toMatchObject({
+              kind: "uncertain",
+              actor: "freeze",
+            });
+            // #12's arm is a decision already, which the freeze leaves as it was.
+            expect(yield* store.prMergeDecision({ repo: "acme/app", number: 12 })).toMatchObject({
+              kind: "armed",
+            });
+            yield* store.recordPrMergeDecision({
+              repo: "acme/app",
+              number: 13,
+              kind: "stopped",
+              actor: "user",
+            });
+            yield* release.session.callTool("merge_freeze", { repo: "acme/app", lift: true });
+            expect(world.autoMergeCalls).not.toContain("enable acme/app#13 rebase");
+            expect(world.autoMerges.has("acme/app#13")).toBe(false);
+            const told = yield* waitReal(
+              "the notice to #13's thread",
+              Effect.sync(() =>
+                fake.sessions
+                  .filter((session) => session.options.threadId === release.thread.id)
+                  .flatMap((session) => [...session.sent, ...session.steered])
+                  .find((input) => input.text.includes("stopped on Gram's merge record")),
+              ),
+            );
+            expect(told.text).toContain("acme/app#13");
+          }),
+        );
+      }),
+  );
+
+  it.effect("a freeze that can't record taking an auto-merge leaves it armed, and says so", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const { release } = yield* armedWorkspace(world);
+          yield* sql`CREATE TRIGGER refuse BEFORE INSERT ON pr_merge_decisions
+            WHEN NEW.actor = 'freeze' AND NEW.number = 13
+            BEGIN SELECT RAISE(ABORT, 'invented failure'); END`;
+          const set = yield* release.session.callTool("merge_freeze", {
+            repo: "acme/app",
+            reason: "cut",
+          });
+          expect(JSON.stringify(set)).toContain("#13: Gram couldn't record taking it");
+          expect(JSON.stringify(set)).toContain("invented failure");
+          expect(world.autoMergeCalls).not.toContain("disable acme/app#13");
+          expect(world.autoMerges.has("acme/app#13")).toBe(true);
+        }),
+      );
+    }),
+  );
+
+  it.effect(
     "a freeze kept from before it recorded heads arms none of its auto-merges again, and tells their threads",
     () =>
       Effect.gen(function* () {
