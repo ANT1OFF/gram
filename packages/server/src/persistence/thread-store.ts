@@ -1,4 +1,4 @@
-import { clearBootRequests } from "./merge-cutover.ts";
+import { mergeHolder } from "./merge-holder.ts";
 import type { StoredActor } from "../host/ownership.ts";
 import {
   advanceDreamCursor,
@@ -1383,6 +1383,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
       const unreadable = makeUnreadableLog();
       yield* notePrivateThreads(sql);
       yield* run(backfillProjectOrigins(sql));
+      const mergeOwner = yield* mergeHolder(sql);
       const receiptScope = yield* Effect.scope;
       const tx = <A, E, R>(effect: Effect.Effect<A, E, R>) => run(sql.withTransaction(effect));
       const commitReservation = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -2611,6 +2612,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         updateThreadDeciding,
         ...mergeRecordWrites(
           sql,
+          mergeOwner,
           storedThreads,
           readThreadAuthority,
           claimRows,
@@ -3293,13 +3295,6 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
               ),
             ),
           ),
-        clearRequests: (threadId) =>
-          run(
-            threadId === undefined
-              ? durableCommit(sql, clearBootRequests(sql))
-              : sql`DELETE FROM pending_requests WHERE thread_id = ${threadId}`,
-          ),
-
         listThreadWakes: run(
           sql<WakeRow>`SELECT id, thread_id, at, set_at, note, pr FROM thread_wakes
             ORDER BY at, rowid`.pipe(Effect.flatMap((rows) => wakeRows(rows))),

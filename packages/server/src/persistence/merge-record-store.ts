@@ -1,3 +1,4 @@
+import { clearBootRequests } from "./merge-cutover.ts";
 import { claimsPr, samePr, type Thread, type ThreadId } from "@gram/contracts";
 import * as Schema from "effect/Schema";
 import { MergeFence, type PendingMerge } from "./merge-fence.ts";
@@ -30,6 +31,10 @@ import type { ThreadStoreShape, ThreadUpdateContext } from "./thread-store.ts";
  */
 export const mergeRecordWrites = (
   sql: SqlClient.SqlClient,
+  holderScope: {
+    acquire: Effect.Effect<string, MergeDecisionUnrecorded>;
+    gone: (id: string) => boolean;
+  },
   threads: StoredThreads,
   readThreadAuthority: (
     thread: Thread,
@@ -47,6 +52,13 @@ export const mergeRecordWrites = (
   const deciding = (decision: PrMergeDecision) =>
     decideRevoking(sql, decision, Date.now(), threads);
   return {
+    clearRequests: (threadId) =>
+      threadId === undefined
+        ? durableFence(clearBootRequests(sql, holderScope.gone))
+        : sql`DELETE FROM pending_requests WHERE thread_id = ${threadId}`.pipe(
+            Effect.asVoid,
+            Effect.orDie,
+          ),
     reserveMergeFence: (fence, pr, excluding, authorized, authorityCaller) =>
       durableFence(
         Effect.gen(function* () {
@@ -154,7 +166,11 @@ export const mergeRecordWrites = (
       ),
     recordPrMergeDecision: (decision) => durably(deciding(decision)).pipe(Effect.asVoid),
     reserveMergeRequest: (requestId, threadId, stake) =>
-      durably(reserveRevoking(sql, requestId, threadId, stake, Date.now(), threads)),
+      holderScope.acquire.pipe(
+        Effect.flatMap((holder) =>
+          durably(reserveRevoking(sql, requestId, threadId, stake, Date.now(), threads, holder)),
+        ),
+      ),
     resolveMergeRequest: (threadId, requestId, decision) =>
       durably(resolveMergeRequest(sql, threadId, requestId, deciding(decision))),
     endMergeExchange: (threadId, exchangeId, decision) =>
@@ -171,6 +187,7 @@ export const mergeRecordWrites = (
     claimRestoration: (pr) => durably(claimRestoration(sql, pr, Date.now())),
   } satisfies Pick<
     ThreadStoreShape,
+    | "clearRequests"
     | "putMergeFence"
     | "reserveMergeFence"
     | "reconcileMergeFence"

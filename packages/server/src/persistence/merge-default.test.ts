@@ -103,6 +103,28 @@ describe("arming a merge by default", () => {
       }).pipe(Effect.provide(inMemory)),
   );
 
+  it.effect(
+    "a parked owner, a duplicate extra and unreadable live or parked claims each block an otherwise eligible arm",
+    () =>
+      Effect.gen(function* () {
+        const { store, sql, binding } = yield* gram;
+        const owner = yield* binding("owner");
+        const arm = () => store.armDefault(owner, pr, () => true);
+        yield* store.updateThread(owner, (t) => ({ ...t, parked: true }));
+        expect(yield* arm()).toBeUndefined();
+        yield* store.updateThread(owner, (t) => ({ ...t, parked: false }));
+        yield* sql`UPDATE threads SET thread_json=json_set(thread_json,'$.extraPrs',json(${JSON.stringify([bound()])})) WHERE id=${owner}`;
+        expect(yield* arm()).toBeUndefined();
+        yield* sql`UPDATE threads SET thread_json=json_remove(thread_json,'$.extraPrs') WHERE id=${owner}`;
+        yield* sql`INSERT INTO threads (id,project_id,created_at,last_activity_at,thread_json) VALUES ('unknown','default-project',1,1,'{')`;
+        expect(yield* arm()).toBeUndefined();
+        yield* sql`UPDATE threads SET parked=1 WHERE id='unknown'`;
+        expect(yield* arm()).toBeUndefined();
+        yield* sql`DELETE FROM threads WHERE id='unknown'`;
+        expect((yield* arm())?.id).toBe(owner);
+      }).pipe(Effect.provide(inMemory)),
+  );
+
   it.effect("the grant and its main intent commit together or both roll back", () =>
     Effect.gen(function* () {
       const { sql, store, binding, intentOf } = yield* gram;

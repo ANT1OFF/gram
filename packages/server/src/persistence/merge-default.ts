@@ -168,6 +168,7 @@ export const reserveRevoking = (
   stake: MergeAtStake,
   at: number,
   threads: StoredThreads,
+  holder: string,
 ) =>
   Effect.gen(function* () {
     const before = yield* readPrMergeDecision(sql, stake.pr);
@@ -179,7 +180,7 @@ export const reserveRevoking = (
         owner === undefined ? undefined : withoutDefault(owner, stake.pr, before.authorization);
       if (revoked !== undefined) yield* threads.write(revoked);
     }
-    yield* reserveMergeRequest(sql, requestId, threadId, stake, at);
+    yield* reserveMergeRequest(sql, requestId, threadId, stake, at, holder);
   });
 
 /**

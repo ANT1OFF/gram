@@ -169,11 +169,15 @@ changes into events that wake the thread that cares:
   answered. A merge's whole exchange with the embedding app's policy, re-asks and cards included,
   keeps its pull request reserved until how it ended is recorded; one cut off, or a card that
   couldn't be stored, releases it with the decision left uncertain. At startup Gram retires
-  reservations left by a process it can confirm has exited. The interrupted approval still
-  blocks restoration and default arming. A live or inconclusive process check keeps the
-  reservation. Upgrade 0027 changes the stored thread, approval, decision and launch formats
+  reservations whose store session has ended. Each session holds its own SQLite lock
+  beside the database from its first merge approval until shutdown. A busy lock or an
+  inconclusive check keeps the reservation. An interrupted approval still blocks restoration
+  and default arming. Upgrade 0027 changes the stored thread, approval, decision and launch formats
   together. Close older versions before upgrading. They cannot use the upgraded store.
-  An open request without a matching reservation at upgrade blocks default arming store-wide.
+  A pending merge approval at upgrade blocks default arming permanently for the pull
+  request it identifies. If Gram cannot identify that pull request or read a card, it
+  blocks defaults across the store. Questions, plans, unrelated approvals and requests
+  to disable merging leave defaults alone.
   A thread coming into the store with an intent (a reopen, an import) leaves an
   uncertain decision where there was none, before any conflict strips that intent. A merge armed by
   default (none is yet; only a write where the pull request has no decision at all, not even a

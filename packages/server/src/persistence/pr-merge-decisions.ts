@@ -345,11 +345,12 @@ export const reserveMergeRequest = (
   threadId: string,
   stake: MergeAtStake,
   at: number,
+  holder: string,
 ) =>
   writePrMergeDecision(sql, { ...stake.pr, kind: "uncertain", actor: "pending" }, at).pipe(
     Effect.andThen(
-      sql`INSERT INTO pr_merge_requests (thread_id, request_id, repo, number, reserved_at, process_id)
-        VALUES (${threadId}, ${requestId}, ${stake.pr.repo}, ${stake.pr.number}, ${at}, ${process.pid})`,
+      sql`INSERT INTO pr_merge_requests (thread_id, request_id, repo, number, reserved_at, holder_id)
+        VALUES (${threadId}, ${requestId}, ${stake.pr.repo}, ${stake.pr.number}, ${at}, ${holder})`,
     ),
     Effect.asVoid,
   );
