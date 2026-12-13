@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.57.0](https://github.com/ANT1OFF/gram/compare/v1.56.0...v1.57.0) (2026-12-13)
+
+
+### Features
+
+* authorize default merges by token, end stale launches for good, and report every late veto ([#1354](https://github.com/ANT1OFF/gram/issues/1354)) ([75a68a9](https://github.com/ANT1OFF/gram/commit/75a68a9de1b5e48addcac9ca9394288e29590008))
+* keep every pull request merge decision in one durable record ([#1349](https://github.com/ANT1OFF/gram/issues/1349)) ([84afb6e](https://github.com/ANT1OFF/gram/commit/84afb6e6ee3507e6ef683701d88ffabd8bc63f71))
+
+
+### Bug Fixes
+
+* arm several PRs on one thread and flag green PRs nobody armed or held ([#1337](https://github.com/ANT1OFF/gram/issues/1337)) ([903144c](https://github.com/ANT1OFF/gram/commit/903144c32e61063081f0d633bb51eb9a169948eb))
+* **copilot:** fail the runtime smoke test, not the server, when the runtime closes its input ([#1347](https://github.com/ANT1OFF/gram/issues/1347)) ([4890336](https://github.com/ANT1OFF/gram/commit/48903361a1b650e0fdd717ceaa211fd07c5ebf05))
+* **deps:** take the advisory fixes inside existing ranges ([#1332](https://github.com/ANT1OFF/gram/issues/1332)) ([ed67724](https://github.com/ANT1OFF/gram/commit/ed67724d7f83237a8cd648ef0d95818fbf424d4e))
+* isolate older merge writers and commit default grants with their intents ([#1355](https://github.com/ANT1OFF/gram/issues/1355)) ([b9a86f6](https://github.com/ANT1OFF/gram/commit/b9a86f62dce938569ba7dfd88f62c77a854570ca))
+* keep merge card refusals at the decision boundary and thaw only over a standing record ([#1353](https://github.com/ANT1OFF/gram/issues/1353)) ([5fb5479](https://github.com/ANT1OFF/gram/commit/5fb5479384a9451f4e89f07132fefd0f074dd6f9))
+* **machines:** a move that hands a branch over names the worker by its id in what it says of a branch left behind ([#1320](https://github.com/ANT1OFF/gram/issues/1320)) ([89e2c10](https://github.com/ANT1OFF/gram/commit/89e2c1004048dd24627d501ef0f3d531d71e7173))
+* **shared:** tell a shared folder's limit once per folder, with a cooldown ([#1330](https://github.com/ANT1OFF/gram/issues/1330)) ([0420a5f](https://github.com/ANT1OFF/gram/commit/0420a5f0c9d8505968dba5bc57b77880223fb853))
+* **web:** a Workers row reads the same whatever its PR count ([#1339](https://github.com/ANT1OFF/gram/issues/1339)) ([52a5e99](https://github.com/ANT1OFF/gram/commit/52a5e993e94da699747fddcd00f1011bf67a667a))
+
 ## [1.56.0](https://github.com/ANT1OFF/gram/compare/v1.55.0...v1.56.0) (2026-12-12)
 
 
