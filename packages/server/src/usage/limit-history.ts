@@ -1,15 +1,15 @@
 import {
+  AgentKind,
   coarsenCreditPoints,
   coarsenLimitPoints,
   creditBalanceNumber,
   isSubscriptionLimitWindow,
-  limitStopsAccount,
+  limitTrackedForSummary,
   sameLimitWindow,
   LIMIT_HISTORY_BUCKET_MS,
   LIMIT_HISTORY_RETENTION_MS,
   limitHistoryBucket,
   limitHistoryStep,
-  type AgentKind,
   type CreditHistoryPoint,
   type CreditHistorySeries,
   type LimitHistoryDays,
@@ -19,6 +19,7 @@ import {
   type UsageLimitHistory,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import type { SqlClient, SqlError } from "../platform/unstable.ts";
 import { DAY_MS as DAY } from "../zone-time.ts";
 
@@ -153,7 +154,7 @@ export function makeLimitHistory(sql: SqlClient.SqlClient) {
       if (
         record.profileId !== undefined ||
         !isSubscriptionLimitWindow(record.window) ||
-        !limitStopsAccount(record)
+        !limitTrackedForSummary(record)
       )
         return;
       if (at - prunedAt >= LIMIT_HISTORY_PRUNE_EVERY_MS) yield* prune(at);
@@ -287,4 +288,4 @@ export function makeLimitHistory(sql: SqlClient.SqlClient) {
   return { sample, prune, read } satisfies LimitHistoryStore;
 }
 
-const isAgent = (agent: string): agent is AgentKind => agent === "claude" || agent === "codex";
+const isAgent = Schema.is(AgentKind);

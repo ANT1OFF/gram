@@ -170,6 +170,7 @@ const GROK: AcpAgentSpec = {
               configId: "reasoning_effort",
               value: effort,
             });
+          mapper.setModel(model);
           mapper.setContextWindow(contextWindowOf(modelState, model));
         });
       yield* applyModel(options.model?.model, options.model?.variant);

@@ -47,6 +47,53 @@ export const antigravityModels = (opened: Json): ReadonlyArray<AgentModel> => {
   });
 };
 
+const stripEffortSuffix = (
+  raw: string,
+): { readonly base: string; readonly effort: string } | undefined => {
+  const dash = raw.lastIndexOf("-");
+  if (dash <= 0) return undefined;
+  const effort = raw.slice(dash + 1);
+  if (!EFFORTS.has(effort)) return undefined;
+  return { base: raw.slice(0, dash), effort };
+};
+
+/**
+ * Resolves the session's active base model id from a `session/new`, `session/resume`, or
+ * `session/load` response. Prefers `configOptions[id="model"].currentValue`, then falls back to
+ * `models.currentModelId`, mapping paired `<model>-<effort>` ids (e.g. `gemini-4-neon-high`) back
+ * to their base model id while preserving literal ids such as `gpt-oss-120b-medium`.
+ */
+export const antigravityCurrentModel = (
+  opened: Json,
+  models: ReadonlyArray<AgentModel>,
+): string => {
+  const fromConfig = text(configOption(opened, "model")["currentValue"]);
+  if (fromConfig !== undefined && fromConfig !== "") return fromConfig;
+  const modelsNode = record(opened["models"]);
+  const raw = text(modelsNode["currentModelId"]);
+  if (raw === undefined || raw === "") return "";
+  if (models.some((each) => each.id === raw)) return raw;
+  for (const candidate of models) {
+    if (!raw.startsWith(`${candidate.id}-`)) continue;
+    const suffix = raw.slice(candidate.id.length + 1);
+    if (EFFORTS.has(suffix)) return candidate.id;
+  }
+  const split = stripEffortSuffix(raw);
+  if (split === undefined) return raw;
+  const available = records(modelsNode["availableModels"]).flatMap((entry) => {
+    const id = text(entry["modelId"]);
+    return id === undefined ? [] : [id];
+  });
+  if (available.length > 0) {
+    const hasEffortSibling = available.some((id) => {
+      if (id === raw || !id.startsWith(`${split.base}-`)) return false;
+      return EFFORTS.has(id.slice(split.base.length + 1));
+    });
+    return hasEffortSibling ? split.base : raw;
+  }
+  return /^gemini-/i.test(split.base) ? split.base : raw;
+};
+
 /**
  * Antigravity's mode for a Gram mode. Plan and Accept edits are its own; Auto is its own auto mode,
  * whose classifier still asks about what it won't run. Bypass asks, and Gram answers every request

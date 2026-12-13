@@ -9,6 +9,7 @@ import { openBoardSidebar, openBoardView } from "./board";
 import { MACHINE_MARKER_SHOTS } from "./machine-marker-shots";
 import { QUESTION_REFS_SHOTS } from "./question-refs-shots";
 import { AGENT_CONTEXT_SHOTS } from "./agent-context-shots";
+import { ANTIGRAVITY_PICKER_SHOTS } from "./antigravity-picker-shots";
 import { CONNECTORS_SHOTS } from "./connectors-shots";
 import { MOVE_THREAD_SHOTS } from "./move-thread-shots";
 import { PENDING_BUTTON_SHOTS } from "./pending-button-shots";
@@ -3160,6 +3161,7 @@ export const SHOTS: readonly Shot[] = [
   },
   ...ORCHESTRATOR_CONTINUE_IN_SHOTS,
   ...CONTINUE_IN_SHOTS,
+  ...ANTIGRAVITY_PICKER_SHOTS,
   ...MACHINE_SHOTS,
   ...MACHINE_MARKER_SHOTS,
   ...WORKERS_PRS_SHOTS,

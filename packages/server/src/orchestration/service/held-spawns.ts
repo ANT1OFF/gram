@@ -4,6 +4,7 @@ import {
   LIMIT_PAUSE_TOOL,
   LIMIT_SAME_WINDOW_MS,
   limitExpiresAt,
+  limitPoolKey,
   type LimitPauseInput,
   type LimitRecord,
   PlanStepId,
@@ -13,7 +14,6 @@ import {
   type WorkspaceState,
   type WorkspaceId,
   type AppToolError,
-  rosterName,
 } from "@gram/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -41,12 +41,10 @@ import {
   holdOf,
   limitAgentName,
   limitName,
-  agentStopped,
   limitReached,
   reachedWords,
   releaseFailedNote,
   routeChoiceWords,
-  type RouteAlternative,
   type RouteOffer,
   releasedNote,
   resumeNote,
@@ -60,11 +58,22 @@ import {
   type LimitHold,
   type StoredHeldBrief,
 } from "../outbox.ts";
-import { admittedForRole, budgetVerdict, featureSlug, refusal } from "../rules.ts";
+import { budgetVerdict, featureSlug, refusal } from "../rules.ts";
 import { workerModel, toolError, type OrchestrationKit, underKeysOf } from "./kit.ts";
 import { threadOwner } from "../../host/ownership.ts";
 import type { SpawnWorkerInput, HeldSpawn, SpawnedWorker, OrchestrationShape } from "./shape.ts";
-import { claimedHeld, heldAgain, withoutHeld } from "./held-outbox.ts";
+import {
+  claimedHeld,
+  heldAgain,
+  limitsForHeldBrief,
+  limitScopeFields,
+  refreshedHeldBrief,
+  retargetedHeldBrief,
+  routeAlternativesOf,
+  withLiftedHolds,
+  withLimitHold,
+  withoutHeld,
+} from "./held-outbox.ts";
 import type { LedgerWatch } from "./ledger-watch.ts";
 import type { Digests } from "./digests.ts";
 import type { Projects } from "./projects.ts";
@@ -191,12 +200,16 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
       if (state === undefined) return;
       const readings = yield* limitReadings.value.current;
       const now = yield* Clock.currentTimeMillis;
-      const freshOf = (agent: string, window: string, since: number) =>
+      const freshOf = (
+        target: Pick<LimitHold, "agent" | "window" | "quota" | "scope">,
+        since: number,
+      ) =>
         readings.find(
           (record) =>
             record.profileId === undefined &&
-            record.agent === agent &&
-            record.window === window &&
+            record.agent === target.agent &&
+            record.window === target.window &&
+            limitPoolKey(record) === limitPoolKey(target) &&
             record.at > since &&
             now - record.at <= LIMIT_FRESH_MS,
         );
@@ -208,9 +221,8 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
             brief.breaker === undefined &&
             brief.releasedEarly !== true &&
             brief.until > now &&
-            freshOf(brief.agent, brief.window, brief.heldAt) !== undefined &&
-            holdingLimit(subscriptionLimits(readings, new Set([brief.agent]), now), pct) ===
-              undefined,
+            freshOf(brief, brief.heldAt) !== undefined &&
+            holdingLimit(limitsForHeldBrief(readings, brief, now), pct) === undefined,
         )
         .toSorted((a, b) => a.heldAt - b.heldAt);
       for (const [index, brief] of early.entries()) {
@@ -221,7 +233,7 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
       }
       const lifted = activeHolds(outbox.limitHolds, now).filter((hold) => {
         if (hold.decision !== "paused") return false;
-        const reading = freshOf(hold.agent, hold.window, hold.at);
+        const reading = freshOf(hold, hold.at);
         return (
           reading !== undefined &&
           Math.abs(limitExpiresAt(reading) - hold.until) > LIMIT_SAME_WINDOW_MS &&
@@ -230,14 +242,7 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
       });
       if (lifted.length > 0) {
         yield* updateOutbox(workspaceId, (current) => [
-          {
-            ...current,
-            limitHolds: (current.limitHolds ?? []).map((hold) =>
-              lifted.some((each) => each.agent === hold.agent && each.window === hold.window)
-                ? { ...hold, until: Math.min(hold.until, now) }
-                : hold,
-            ),
-          },
+          withLiftedHolds(current, lifted, now),
           undefined,
         ]);
       }
@@ -256,7 +261,7 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
     pauseAtPct: number,
   ) =>
     Effect.gen(function* () {
-      const key = `${workspaceId}/${limit.agent}/${limit.window}`;
+      const key = `${workspaceId}/${limit.agent}/${limit.window}/${limitPoolKey(limit) ?? ""}`;
       const asking = limitAsks.get(key);
       if (asking !== undefined) return yield* Deferred.await(asking);
       const answered = yield* Deferred.make<LimitHold["decision"] | undefined>();
@@ -266,6 +271,7 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
       const input: LimitPauseInput = {
         agent: limit.agent,
         window: limit.window,
+        ...(limit.quota === undefined ? {} : { quota: limit.quota }),
         usedPct: pct,
         pauseAtPct,
         ...(limit.resetsAt === undefined ? {} : { resetsAt: limit.resetsAt }),
@@ -301,23 +307,13 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
       const hold: LimitHold = {
         agent: limit.agent,
         window: limit.window,
+        ...limitScopeFields(limit),
         decision,
         until,
         usedPct: pct,
         at,
       };
-      yield* updateOutbox(workspaceId, (outbox) => [
-        {
-          ...outbox,
-          limitHolds: [
-            ...activeHolds(outbox.limitHolds, at).filter(
-              (each) => each.agent !== hold.agent || each.window !== hold.window,
-            ),
-            hold,
-          ],
-        },
-        undefined,
-      ]);
+      yield* updateOutbox(workspaceId, (outbox) => [withLimitHold(outbox, hold, at), undefined]);
       yield* store.appendOrchestrationEvent(workspaceId, {
         at,
         kind: "limitHold",
@@ -370,6 +366,7 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
         yield* spawnLimits(limitReadings.value),
         new Set([agent]),
         now,
+        picked.value.model.model,
       ).filter((limit) => atThreshold(limit, pauseAtPct));
       for (const limit of reached) {
         const decided = holdOf((yield* readOutbox(workspaceId)).limitHolds, limit, now)?.decision;
@@ -393,7 +390,7 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
           decision === "paused"
             ? refusal(
                 "limit_paused",
-                `${limitName(limit)} is at ${usedPct(limit.utilization)}%, and the user paused new ${limitAgentName(agent)} workers until it resets (${until}). Running workers carry on. Don't retry; a digest follows the reset.`,
+                `${limitName(limit)} is at ${usedPct(limit.utilization)}%, and the user paused new ${limitAgentName(agent, limit.quota)} workers until it resets (${until}). Running workers carry on. Don't retry; a digest follows the reset.`,
               )
             : refusal(
                 "limit_unanswered",
@@ -423,6 +420,7 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
           yield* spawnLimits(limitReadings.value),
           new Set([picked.value.model.agent]),
           now,
+          picked.value.model.model,
         ),
         holdAtPct(state.charter),
       );
@@ -461,6 +459,7 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
         projectName: project.name,
         agent: limit.agent,
         window: limit.window,
+        ...limitScopeFields(limit),
         usedPct: usedPct(limit.utilization),
         until: limitExpiresAt(limit),
         heldAt: now,
@@ -508,37 +507,21 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
       const chosen = picked.value.model;
       const now = yield* Clock.currentTimeMillis;
       const readings = yield* spawnLimits(limitReadings.value);
-      const limitsOf = (agent: string) => subscriptionLimits(readings, new Set([agent]), now);
-      const alternatives = here.roster.flatMap((entry, index): Array<RouteAlternative> => {
-        if (here.unavailable.has(index)) return [];
-        if (!admittedForRole(entry.agent, "worker")) return [];
-        if (
-          entry.agent === chosen.agent &&
-          entry.model === chosen.model &&
-          entry.profileId === chosen.profileId
-        ) {
-          return [];
-        }
-        const gateway = entry.profileId !== undefined;
-        if (!gateway && entry.agent === chosen.agent) return [];
-        if (!gateway && agentStopped(limitsOf(entry.agent), outbox.limitHolds, entry.agent, now)) {
-          return [];
-        }
-        return [
-          {
-            model: rosterName(entry),
-            ...(entry.useFor === undefined || entry.useFor.trim() === ""
-              ? {}
-              : { useFor: entry.useFor.trim() }),
-            ...(gateway ? { gateway: true as const } : {}),
-          },
-        ];
+      const alternatives = routeAlternativesOf({
+        roster: here.roster,
+        unavailable: here.unavailable,
+        chosen,
+        readings,
+        holds: outbox.limitHolds,
+        now,
       });
       if (alternatives.length === 0) return undefined;
       return {
         workspaceId: state.workspace.id,
         model: picked.value.name,
-        reached: limitReached(limitsOf(chosen.agent)),
+        reached: limitReached(
+          subscriptionLimits(readings, new Set([chosen.agent]), now, chosen.model),
+        ),
         alternatives,
       };
     });
@@ -668,17 +651,7 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
             : yield* findThread(state.workspace.orchestratorThreadId);
         const still = caller === undefined ? undefined : yield* heldLimit(caller, state, due.input);
         if (still !== undefined && limitExpiresAt(still.limit) > now) {
-          const { limit } = still;
-          yield* updateHeld(workspaceId, due.id, (brief) => {
-            const { retryAt: _r, waitsForSlot: _w, releasedEarly: _e, ...rest } = brief;
-            return {
-              ...rest,
-              agent: limit.agent,
-              window: limit.window,
-              usedPct: usedPct(limit.utilization),
-              until: limitExpiresAt(limit),
-            };
-          });
+          yield* updateHeld(workspaceId, due.id, (brief) => refreshedHeldBrief(brief, still.limit));
           changed = true;
           continue;
         }
@@ -795,21 +768,9 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
       const now = yield* Clock.currentTimeMillis;
       const nextInput = { ...held.input, model };
       const limit = yield* heldLimit(caller, state, nextInput);
-      yield* updateHeld(workspaceId, input.id, (brief) => {
-        const { retryAt: _r, waitsForSlot: _w, breaker: _b, releasedEarly: _e, ...rest } = brief;
-        return {
-          ...rest,
-          input: nextInput,
-          agent: picked.model.agent,
-          until: limit === undefined ? now : limitExpiresAt(limit.limit),
-          ...(limit === undefined
-            ? { usedPct: 0 }
-            : {
-                window: limit.limit.window,
-                usedPct: usedPct(limit.limit.utilization),
-              }),
-        };
-      });
+      yield* updateHeld(workspaceId, input.id, (brief) =>
+        retargetedHeldBrief(brief, nextInput, picked.model.agent, now, limit?.limit),
+      );
       yield* armLimitResume(workspaceId);
       yield* orchestrationChanged(workspaceId);
       return {

@@ -20,9 +20,14 @@ type IntlOptions = { readonly locale?: string; readonly timeZone?: string };
 export const PROVIDER_SHORT: Readonly<Record<LimitProvider, string>> = {
   claude: "Claude",
   codex: "Codex",
+  antigravity: "Gemini",
   grok: "Grok",
   copilot: "Copilot",
 };
+
+/** The provider name shown on limit sections and tooltips, qualifying pool-scoped limits. */
+export const limitProviderLabel = (provider: LimitProvider): string =>
+  provider === "antigravity" ? "Antigravity (Gemini)" : agentLabel(provider);
 
 const shortName = (agent: string): string => {
   const provider = LIMIT_PROVIDERS.find((known) => known === agent);
@@ -78,7 +83,7 @@ export const meterSourceWord = (why: MeterWhy["why"]): string =>
  * the agent goes on from on credits, since the title bar shows the share alone.
  */
 export const meterSource = ({ provider, window, limit, why }: TightestLimit & MeterWhy): string =>
-  `${meterSourceWord(why)}: ${agentLabel(provider)} ${windowWord(window)} ${limitPercent(limit.utilization)}%${limit.credits === true ? " · on credits" : ""}`;
+  `${meterSourceWord(why)}: ${limitProviderLabel(provider)} ${windowWord(window)} ${limitPercent(limit.utilization)}%${limit.credits === true ? " · on credits" : ""}`;
 
 /**
  * The meter's hover: its source (`meterSource`), then what a click opens, since the title bar's
@@ -166,7 +171,7 @@ export const meterButtonLabel = (shown: TightestLimit & MeterWhy): string => {
  * or the highest of any provider's window), and which window.
  */
 export const meterLabel = (shown: TightestLimit & MeterWhy): string =>
-  `${shown.why === "agent" ? "This thread's agent's subscription usage" : "Highest subscription usage"}: ${agentLabel(shown.provider)} ${windowWord(
+  `${shown.why === "agent" ? "This thread's agent's subscription usage" : "Highest subscription usage"}: ${limitProviderLabel(shown.provider)} ${windowWord(
     shown.window,
   )} limit ${limitPercent(shown.limit.utilization)}% used${
     shown.limit.credits === true ? ", continuing on credits" : ""

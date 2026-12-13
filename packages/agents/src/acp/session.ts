@@ -413,6 +413,7 @@ export const openAcpSession = (
       mapper: current,
       call,
     });
+    current.setModel(controls.model);
 
     identity = { type: "identity", agentSessionId: id, model: controls.model, tools: [], commands };
     Queue.offerUnsafe(events, identity);

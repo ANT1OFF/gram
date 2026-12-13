@@ -39,6 +39,7 @@ import {
   creditsText,
   forecastText,
   limitPercent,
+  limitProviderLabel,
   resetAtText,
   WINDOW_LABEL,
   windowWord,
@@ -123,8 +124,8 @@ export function UsageSettingsPage() {
       )}
       {providers.length === 0 ? (
         <p className="text-reading text-muted-foreground" data-testid="usage-settings-none">
-          Limits appear here once Claude Code, Codex or Grok Build reports one. Gram reads them
-          while a window is open and as your agents work, and keeps 35 days of history.
+          Limits appear here once Claude Code, Codex, Antigravity or Grok Build reports one. Gram
+          reads them while a window is open and as your agents work, and keeps 35 days of history.
         </p>
       ) : (
         <div className={cn("flex flex-col gap-8", query.isPlaceholderData && "opacity-60")}>
@@ -209,7 +210,7 @@ function ProviderUsage({
             className="mr-2 inline-block size-2 rounded-full align-middle"
             style={{ background: PROVIDER_COLOR[provider] }}
           />
-          {agentLabel(provider)}
+          {limitProviderLabel(provider)}
         </h3>
         <span
           data-setting-description=""
@@ -265,7 +266,7 @@ function WindowCard({
   days: LimitHistoryDays;
   now: number;
 }) {
-  const name = `${agentLabel(provider)} ${windowWord(window)} limit`;
+  const name = `${limitProviderLabel(provider)} ${windowWord(window)} limit`;
   const percent = limit === undefined ? undefined : limitPercent(limit.utilization);
   const warns = limit !== undefined && limitWarns(limit);
   const spent = limit !== undefined && limitSpent(limit);
