@@ -25,6 +25,11 @@ export const LIMIT_WAIT_POLL_MS = 5 * 60_000;
  * 243 MB tree), and its quota is monthly.
  */
 export const COPILOT_LIMIT_POLL_MS = 10 * 60_000;
+/**
+ * How often Antigravity's quota is read at most: each read starts `agy usage --json`, which
+ * unpacks a large runtime.
+ */
+export const ANTIGRAVITY_LIMIT_POLL_MS = 5 * 60_000;
 
 /** Polls subscription metadata only. No session, model turn, gateway or helper context. */
 export class UsageLimitPoller extends Context.Service<
@@ -39,21 +44,53 @@ export class UsageLimitPoller extends Context.Service<
       const hosts = yield* AgentHosts;
       const readings = yield* UsageLimitReadings;
       const hub = yield* EventHub;
+      const store = yield* Effect.serviceOption(ThreadStore);
       const lock = yield* Semaphore.make(1);
       let lastAt = -Infinity;
       let copilotAt = -Infinity;
+      let antigravityAt = -Infinity;
+      const antigravityInUse = Effect.gen(function* () {
+        const stored = yield* readings.all ?? readings.current;
+        if (stored.some((each) => each.agent === "antigravity" && each.profileId === undefined))
+          return true;
+        if (Option.isNone(store)) return true;
+        const [threads, settings, workspaces] = yield* Effect.all([
+          store.value.listThreads,
+          store.value.getSettings,
+          store.value.listWorkspaces,
+        ]);
+        if (threads.some((t) => t.model.agent === "antigravity" && t.model.profileId === undefined))
+          return true;
+        const savedDefault = settings.agents.defaultModel;
+        if (
+          savedDefault !== undefined &&
+          savedDefault.agent === "antigravity" &&
+          (!("profileId" in savedDefault) || savedDefault.profileId === undefined)
+        )
+          return true;
+        return workspaces.some((w) =>
+          (w.charter.workerModels ?? []).some(
+            (m) => m.agent === "antigravity" && (!("profileId" in m) || m.profileId === undefined),
+          ),
+        );
+      });
       const refresh = lock.withPermits(1)(
         Effect.gen(function* () {
           const at = yield* Clock.currentTimeMillis;
           if (at - lastAt < LIMIT_REFRESH_QUIET_MS) return;
           lastAt = at;
           yield* Effect.forEach(
-            ["claude", "codex", "grok", "copilot"] as const,
+            ["claude", "codex", "grok", "copilot", "antigravity"] as const,
             (agent) =>
               Effect.gen(function* () {
                 if (agent === "copilot") {
                   if (at - copilotAt < COPILOT_LIMIT_POLL_MS) return;
                   copilotAt = at;
+                }
+                if (agent === "antigravity") {
+                  if (at - antigravityAt < ANTIGRAVITY_LIMIT_POLL_MS) return;
+                  if (!(yield* antigravityInUse)) return;
+                  antigravityAt = at;
                 }
                 const host = yield* hosts.get(agent).pipe(Effect.option);
                 if (host._tag === "None" || host.value.readSubscriptionLimits === undefined) return;
@@ -101,7 +138,6 @@ export class UsageLimitPoller extends Context.Service<
       yield* pollWhileShown(yield* Effect.serviceOption(AppActivity), LIMIT_POLL_MS, refresh).pipe(
         Effect.forkScoped,
       );
-      const store = yield* Effect.serviceOption(ThreadStore);
       if (Option.isSome(store)) {
         yield* Effect.gen(function* () {
           yield* Effect.sleep(Duration.millis(LIMIT_WAIT_POLL_MS));

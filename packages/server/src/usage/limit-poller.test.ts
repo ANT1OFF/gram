@@ -9,7 +9,12 @@ import { AppActivity } from "../git/activity.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { AgentHosts } from "../runtime/agent-hosts.ts";
 import { UsageLimitReadings } from "./limit-readings.ts";
-import { LIMIT_POLL_MS, LIMIT_WAIT_POLL_MS, UsageLimitPoller } from "./limit-poller.ts";
+import {
+  ANTIGRAVITY_LIMIT_POLL_MS,
+  LIMIT_POLL_MS,
+  LIMIT_WAIT_POLL_MS,
+  UsageLimitPoller,
+} from "./limit-poller.ts";
 
 const report = (
   window: "five_hour" | "seven_day",
@@ -38,7 +43,7 @@ const withPoller = <A, E>(
 
 // Only the explicit metadata port is exercised. No native host or ambient auth can be reached.
 const host = (
-  kind: "claude" | "codex",
+  kind: "claude" | "codex" | "antigravity",
   readSubscriptionLimits: NonNullable<AgentHost["readSubscriptionLimits"]>,
 ): AgentHost => ({ kind, readSubscriptionLimits }) as AgentHost;
 
@@ -355,6 +360,88 @@ describe("subscription limit polling", () => {
             yield* readings.replaceSubscription("codex", [], yield* readings.current);
             expect((yield* readings.current).some((x) => x.agent === "codex")).toBe(false);
           }),
+        );
+      }),
+  );
+
+  it.effect(
+    "does not poll Antigravity until it is in use, then throttles and clears on sign-out",
+    () =>
+      Effect.gen(function* () {
+        let calls = 0;
+        let signedOut = false;
+        yield* Effect.gen(function* () {
+          const poller = yield* UsageLimitPoller;
+          const readings = yield* UsageLimitReadings;
+          const store = yield* ThreadStore;
+          // No Antigravity thread, default model, workspace worker model or stored reading: never polled.
+          yield* poller.refresh;
+          expect(calls).toBe(0);
+          const { project } = yield* store.registerProject({ root: "/work/repo", name: "repo" });
+          yield* store.insertThread({
+            id: "agy-1" as ThreadId,
+            projectId: project.id,
+            title: "Gemini thread",
+            userNamed: false,
+            model: { agent: "antigravity", model: "gemini-4-neon" },
+            mode: "default",
+            checkout: { kind: "main", path: "/work/repo" },
+            labels: [],
+            pinned: false,
+            parked: false,
+            unread: false,
+            createdAt: 1,
+            lastActivityAt: 1,
+          });
+          yield* TestClock.adjust(LIMIT_POLL_MS);
+          yield* poller.refresh;
+          expect(calls).toBe(1);
+          expect(
+            (yield* readings.current).map((x) => [x.agent, x.window, x.utilization]).toSorted(),
+          ).toEqual([
+            ["antigravity", "five_hour", 0.25],
+            ["antigravity", "seven_day", 0.1],
+          ]);
+          // Throttled under ANTIGRAVITY_LIMIT_POLL_MS.
+          yield* TestClock.adjust(LIMIT_POLL_MS);
+          yield* poller.refresh;
+          expect(calls).toBe(1);
+          // Once the Antigravity cadence passes, a signed-out response clears its readings.
+          signedOut = true;
+          yield* TestClock.adjust(ANTIGRAVITY_LIMIT_POLL_MS);
+          yield* poller.refresh;
+          expect(calls).toBe(2);
+          expect((yield* readings.current).some((x) => x.agent === "antigravity")).toBe(false);
+        }).pipe(
+          Effect.provide(
+            UsageLimitPoller.layer.pipe(
+              Layer.provideMerge(UsageLimitReadings.layer),
+              Layer.provideMerge(EventHub.layer),
+              Layer.provideMerge(ThreadStore.layerSqlite(":memory:")),
+              Layer.provide(
+                Layer.succeed(AgentHosts)(
+                  AgentHosts.fromHosts([
+                    host(
+                      "antigravity",
+                      Effect.suspend(() => {
+                        calls++;
+                        return signedOut
+                          ? Effect.fail(
+                              new AgentUnavailable({
+                                agent: "antigravity",
+                                reason: "not-logged-in",
+                                message: "synthetic signed out",
+                              }),
+                            )
+                          : Effect.succeed([report("five_hour", 0.25), report("seven_day", 0.1)]);
+                      }),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+          Effect.scoped,
         );
       }),
   );

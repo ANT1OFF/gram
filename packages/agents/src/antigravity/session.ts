@@ -1,5 +1,13 @@
-import type { AgentCapabilities, AgentModel, ReasoningVariant } from "@gram/contracts";
+import {
+  AgentUnavailable,
+  batchFileInvocation,
+  isWindowsBatchFile,
+  type AgentCapabilities,
+  type AgentModel,
+  type ReasoningVariant,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
+import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 
@@ -26,6 +34,12 @@ import {
   promptUsage,
   toolFor,
 } from "./extensions.ts";
+import {
+  antigravitySubscriptionLimits,
+  antigravityUsageEnv,
+  isAntigravitySignedOut,
+  isAntigravityUsageUnsupported,
+} from "./limits.ts";
 import { refuseCustomizations } from "./workspace.ts";
 
 export const ANTIGRAVITY_CAPABILITIES: AgentCapabilities = {
@@ -46,6 +60,72 @@ export const ANTIGRAVITY_CAPABILITIES: AgentCapabilities = {
 
 /** The arguments every Antigravity agent starts with: its ACP server over stdio. */
 export const ANTIGRAVITY_AGENT_ARGS = ["acp"] as const;
+
+/** The arguments used to read Antigravity's subscription quota without starting a session. */
+export const ANTIGRAVITY_USAGE_ARGS = ["usage", "--json"] as const;
+
+const USAGE_TIMEOUT_MS = 30_000;
+const USAGE_MAX_BUFFER = 512 * 1024;
+const USAGE_UNSUPPORTED_MESSAGE =
+  "Update Antigravity to 1.5.22 or newer to read subscription limits.";
+
+export interface AntigravityUsageOutput {
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly exitCode: number | null;
+}
+
+export type RunAntigravityUsage = (
+  binary: string,
+  args: ReadonlyArray<string>,
+  env: Record<string, string>,
+) => Effect.Effect<AntigravityUsageOutput, AgentUnavailable>;
+
+const runAgyUsage: RunAntigravityUsage = (binary, args, env) => {
+  const batch = process.platform === "win32" && isWindowsBatchFile(binary);
+  const invocation = batch ? batchFileInvocation(binary, args) : { file: binary, args };
+  return Effect.callback<AntigravityUsageOutput, AgentUnavailable>((resume, signal) => {
+    execFile(
+      invocation.file,
+      [...invocation.args],
+      {
+        env,
+        ...(batch ? { shell: true } : {}),
+        signal,
+        windowsHide: true,
+        encoding: "utf8",
+        maxBuffer: USAGE_MAX_BUFFER,
+      },
+      (error, stdout, stderr) => {
+        if (error === null) return resume(Effect.succeed({ stdout, stderr, exitCode: 0 }));
+        if (typeof error.code === "number")
+          return resume(Effect.succeed({ stdout, stderr, exitCode: error.code }));
+        if (error.signal) return resume(Effect.succeed({ stdout, stderr, exitCode: null }));
+        resume(
+          Effect.fail(
+            new AgentUnavailable({
+              agent: "antigravity",
+              reason: "startup-failed",
+              message: `Antigravity could not read subscription limits: ${error.message}`,
+            }),
+          ),
+        );
+      },
+    );
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: USAGE_TIMEOUT_MS,
+      orElse: () =>
+        Effect.fail(
+          new AgentUnavailable({
+            agent: "antigravity",
+            reason: "startup-failed",
+            message: "Antigravity subscription limit query timed out.",
+          }),
+        ),
+    }),
+  );
+};
 
 /** What a failed start or session says when the CLI has no usable sign-in. */
 export const SIGN_IN_MESSAGE =
@@ -138,7 +218,7 @@ const ANTIGRAVITY: AcpAgentSpec = {
   }),
   transcriptToolName: (update) => toolFor(antigravityToolName(update), {}, "").name,
   loadAnswersAnyId: true,
-  setUp: ({ connection, sessionId: id, opened, options, mode, gate, call }) =>
+  setUp: ({ connection, sessionId: id, opened, options, mode, gate, mapper, call }) =>
     Effect.gen(function* () {
       const models = antigravityModels(opened);
       yield* call("Antigravity didn't take Gram's mode", "session/set_mode", {
@@ -157,6 +237,7 @@ const ANTIGRAVITY: AcpAgentSpec = {
             });
             model = wanted;
           }
+          mapper.setModel(model);
           const efforts = models.find((each) => each.id === model)?.efforts ?? [];
           if (effort !== undefined && efforts.includes(effort))
             yield* call("Antigravity didn't change thinking level", "session/set_config_option", {
@@ -202,9 +283,19 @@ export const makeAntigravityHost = (
      * its card rather than going through in Bypass or Auto.
      */
     readonly geminiDir?: string;
+    /**
+     * Login-shell environment for `agy usage --json` (which does not use `--gemini-dir` and should
+     * not create or reset Gram's owned config folder on a background poll). Defaults to `env`.
+     */
+    readonly usageEnv?: Effect.Effect<
+      Readonly<Record<string, string | undefined>>,
+      AgentUnavailable
+    >;
+    /** Runs `agy usage --json`; tests stand one in. */
+    readonly runUsage?: RunAntigravityUsage;
   },
 ): Effect.Effect<AgentHost> => {
-  const { geminiDir, ...rest } = given;
+  const { geminiDir, usageEnv, runUsage = runAgyUsage, ...rest } = given;
   const config: AcpHostConfig =
     geminiDir === undefined ? rest : { ...rest, args: Effect.succeed(["--gemini-dir", geminiDir]) };
   const guarded = geminiDir === undefined ? [] : [configFolderName(geminiDir)];
@@ -213,15 +304,70 @@ export const makeAntigravityHost = (
     autoAnswer: (mode, gate, call, roots, server) =>
       autoAnswer(mode, gate, call, roots, server, guarded),
   };
-  return Effect.succeed(
-    makeAcpHost(config, spec, {
-      listModels: withAcpAgent(
-        config,
-        spec,
-        homedir(),
-        "Couldn't list Antigravity's models",
-        listedModels,
-      ),
-    }),
-  );
+  let signedOut = false;
+  let usageUnsupported = false;
+  const clearLatches = () => {
+    signedOut = false;
+    usageUnsupported = false;
+  };
+  const readSubscriptionLimits = Effect.gen(function* () {
+    if (signedOut) {
+      return yield* new AgentUnavailable({
+        agent: "antigravity",
+        reason: "not-logged-in",
+        message: SIGN_IN_MESSAGE,
+      });
+    }
+    if (usageUnsupported) {
+      return yield* new AgentUnavailable({
+        agent: "antigravity",
+        reason: "startup-failed",
+        message: USAGE_UNSUPPORTED_MESSAGE,
+      });
+    }
+    const binary = yield* config.binary;
+    const env = antigravityUsageEnv(yield* usageEnv ?? config.env);
+    const output = yield* runUsage(binary, ANTIGRAVITY_USAGE_ARGS, env);
+    if (output.exitCode === 0) return antigravitySubscriptionLimits(output.stdout);
+    const combined = `${output.stderr}\n${output.stdout}`;
+    if (isAntigravitySignedOut(combined)) {
+      signedOut = true;
+      return yield* new AgentUnavailable({
+        agent: "antigravity",
+        reason: "not-logged-in",
+        message: SIGN_IN_MESSAGE,
+      });
+    }
+    if (isAntigravityUsageUnsupported(combined)) {
+      usageUnsupported = true;
+      return yield* new AgentUnavailable({
+        agent: "antigravity",
+        reason: "startup-failed",
+        message: USAGE_UNSUPPORTED_MESSAGE,
+      });
+    }
+    return yield* new AgentUnavailable({
+      agent: "antigravity",
+      reason: "startup-failed",
+      message: "Antigravity could not read subscription limits.",
+    });
+  });
+  const base = makeAcpHost(config, spec, {
+    listModels: withAcpAgent(
+      config,
+      spec,
+      homedir(),
+      "Couldn't list Antigravity's models",
+      listedModels,
+    ),
+    readSubscriptionLimits,
+  });
+  return Effect.succeed({
+    ...base,
+    open: (options) => base.open(options).pipe(Effect.tap(() => Effect.sync(clearLatches))),
+    listModels: (options) =>
+      base.listModels(options).pipe(Effect.tap(() => Effect.sync(clearLatches))),
+    reloadConfig: (profileId) =>
+      Effect.sync(clearLatches).pipe(Effect.andThen(base.reloadConfig?.(profileId) ?? Effect.void)),
+  });
 };

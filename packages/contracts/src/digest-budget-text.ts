@@ -4,6 +4,7 @@ const LIMIT_AGENT: Readonly<Record<string, string>> = {
   claude: "Claude",
   codex: "Codex",
   copilot: "Copilot",
+  antigravity: "Antigravity",
 };
 const LIMIT_WINDOW: Readonly<Record<LimitUse["window"], string>> = {
   fiveHour: "5-hour",

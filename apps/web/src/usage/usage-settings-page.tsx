@@ -123,8 +123,8 @@ export function UsageSettingsPage() {
       )}
       {providers.length === 0 ? (
         <p className="text-reading text-muted-foreground" data-testid="usage-settings-none">
-          Limits appear here once Claude Code, Codex or Grok Build reports one. Gram reads them
-          while a window is open and as your agents work, and keeps 35 days of history.
+          Limits appear here once Claude Code, Codex, Antigravity or Grok Build reports one. Gram
+          reads them while a window is open and as your agents work, and keeps 35 days of history.
         </p>
       ) : (
         <div className={cn("flex flex-col gap-8", query.isPlaceholderData && "opacity-60")}>

@@ -397,3 +397,59 @@ describe("a Copilot quota that stops only some models", () => {
     expect(agentStopped(limits, undefined, "copilot", NOW)).toBe(true);
   });
 });
+
+describe("Antigravity subscription limits in ledger and budget text", () => {
+  const NOW = Date.UTC(2026, 11, 13, 20);
+  const RESET_5H = NOW + 3 * 3_600_000;
+  const RESET_7D = NOW + 5 * 24 * 3_600_000;
+
+  it("includes Antigravity limits in subscriptionAgents, limitUses, and serialized digest", async () => {
+    const { limitName, limitUses } = await import("./limit-pause.ts");
+    const agents = subscriptionAgents(
+      { workerModels: [{ agent: "antigravity", model: "gemini-4-neon" }] },
+      undefined,
+    );
+    expect([...agents]).toEqual(["antigravity"]);
+    const records: ReadonlyArray<LimitRecord> = [
+      {
+        agent: "antigravity",
+        window: "five_hour",
+        status: "allowed",
+        utilization: 0.42,
+        resetsAt: RESET_5H,
+        at: NOW,
+        samples: [],
+      },
+      {
+        agent: "antigravity",
+        window: "seven_day",
+        status: "allowed",
+        utilization: 0.15,
+        resetsAt: RESET_7D,
+        at: NOW,
+        samples: [],
+      },
+    ];
+    const uses = limitUses(subscriptionLimits(records, agents, NOW), undefined, NOW);
+    expect(uses).toEqual([
+      { agent: "antigravity", window: "fiveHour", usedPct: 42, resetsAt: RESET_5H },
+      { agent: "antigravity", window: "weekly", usedPct: 15, resetsAt: RESET_7D },
+    ]);
+    expect(limitName(records[0]!)).toBe("Antigravity's 5-hour limit");
+    const text = serializeDigest({
+      kind: "orchestration",
+      variant: "boot",
+      generation: 1,
+      workspaceId: "ws-1" as never,
+      workspaceName: "shop",
+      reasons: [],
+      changes: [],
+      reports: [],
+      features: [],
+      budget: { liveWorkers: 1, maxConcurrentWorkers: 4, costUsdToday: 0, limits: uses },
+      notes: [],
+    });
+    expect(text).toContain("limits used: Antigravity 5-hour 42%");
+    expect(text).toContain("Antigravity weekly 15%");
+  });
+});

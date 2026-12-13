@@ -104,6 +104,32 @@ describe("usage limit readings", () => {
     expect(tightestLimit(limits, NOW)).toMatchObject({ provider: "copilot", window: "monthly" });
   });
 
+  it("tracks Antigravity 5-hour and weekly windows and shows them on Antigravity threads", () => {
+    let limits = withReading(
+      {},
+      reading({ agent: "antigravity", window: "five_hour", utilization: 0.35 }),
+      NOW,
+    );
+    limits = withReading(
+      limits,
+      reading({
+        agent: "antigravity",
+        window: "seven_day",
+        utilization: 0.12,
+        resetsAt: NOW + 72 * HOUR,
+      }),
+      NOW,
+    );
+    limits = withReading(limits, reading({ agent: "claude", utilization: 0.6 }), NOW);
+    expect(limits.antigravity?.fiveHour?.utilization).toBe(0.35);
+    expect(limits.antigravity?.weekly?.utilization).toBe(0.12);
+    expect(shownLimit(limits, NOW, "antigravity")).toMatchObject({
+      provider: "antigravity",
+      window: "fiveHour",
+      why: "agent",
+    });
+  });
+
   it("keeps the latest reading per provider and window", () => {
     const { record } = useUsageLimits.getState();
     record(reading());

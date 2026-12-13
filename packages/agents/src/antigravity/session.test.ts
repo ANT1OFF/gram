@@ -23,10 +23,12 @@ import {
   toolFor,
 } from "./extensions.ts";
 import {
+  ANTIGRAVITY_USAGE_ARGS,
   API_KEY_NOTICE,
   makeAntigravityHost,
   SIGN_IN_MESSAGE,
   withHeadlessSignIn,
+  type RunAntigravityUsage,
 } from "./session.ts";
 import { CUSTOMIZATIONS_REFUSAL } from "./workspace.ts";
 
@@ -532,6 +534,158 @@ describe("Antigravity host", () => {
       reason: "error",
       error: "Internal error: quota exhausted (429)",
     });
+  });
+
+  it("stamps the active model onto each turn's start metadata, including after setModel", async () => {
+    const agent = fakeAgent();
+    const starts = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const collected: Array<unknown> = [];
+          const host = yield* hostWith(agent);
+          const session = yield* host.open({
+            threadId: ThreadId.make("t"),
+            cwd: "/work",
+            permissionMode: "bypassPermissions",
+            model: { agent: "antigravity", model: "gemini-4-neon", variant: "high" },
+          });
+          let turnDone = yield* Deferred.make<void>();
+          const fiber = yield* Stream.runForEach(session.events, (event) =>
+            Effect.gen(function* () {
+              if (event.type === "chunk" && event.chunk.type === "start")
+                collected.push(event.chunk.messageMetadata);
+              if (event.type === "turnEnd") yield* Deferred.succeed(turnDone, undefined);
+            }),
+          ).pipe(Effect.forkScoped);
+          yield* session.send({ text: "first" });
+          yield* Deferred.await(turnDone);
+          yield* session.setModel({
+            agent: "antigravity",
+            model: "gemini-3.8-flash",
+            variant: "medium",
+          });
+          turnDone = yield* Deferred.make<void>();
+          yield* session.send({ text: "second" });
+          yield* Deferred.await(turnDone);
+          yield* Fiber.interrupt(fiber);
+          return collected;
+        }),
+      ),
+    );
+    expect(starts).toEqual([
+      { agent: "antigravity", agentSessionId: "new-session", model: "gemini-4-neon" },
+      { agent: "antigravity", agentSessionId: "new-session", model: "gemini-3.8-flash" },
+    ]);
+  });
+
+  it("reads subscription limits through `agy usage --json`, latches signed-out, and clears on reload", async () => {
+    const agent = fakeAgent();
+    let ownedEnvCalls = 0;
+    let usageCalls = 0;
+    let nextOutput = {
+      exitCode: 0,
+      stdout: JSON.stringify({
+        status: "SUCCESS",
+        num_turns: 0,
+        command: {
+          name: "usage",
+          data: {
+            groups: [
+              {
+                name: "Gemini Models",
+                buckets: [
+                  {
+                    id: "gemini-5h",
+                    window: "5h",
+                    remaining_fraction: 0.65,
+                    reset_time: "2026-12-14T01:11:03Z",
+                  },
+                  {
+                    id: "gemini-weekly",
+                    window: "weekly",
+                    remaining_fraction: 0.9,
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      }),
+      stderr: "",
+    };
+    const seen: Array<{
+      binary: string;
+      args: ReadonlyArray<string>;
+      env: Record<string, string>;
+    }> = [];
+    const runUsage: RunAntigravityUsage = (binary, args, env) =>
+      Effect.sync(() => {
+        usageCalls++;
+        seen.push({ binary, args, env });
+        return nextOutput;
+      });
+    const host = await Effect.runPromise(
+      makeAntigravityHost({
+        binary: Effect.succeed("agy"),
+        env: Effect.sync(() => {
+          ownedEnvCalls++;
+          return {};
+        }),
+        usageEnv: Effect.succeed({
+          HOME: "/users/example",
+          ANTIGRAVITY_CONFIG_REL_DIR: ".custom",
+        }),
+        geminiDir: GEMINI_DIR,
+        start: agent.start,
+        newMessageId: () => MessageId.make("m1"),
+        runUsage,
+      }),
+    );
+
+    const first = await Effect.runPromise(host.readSubscriptionLimits!);
+    expect(ownedEnvCalls).toBe(0);
+    expect(seen[0]).toEqual({
+      binary: "agy",
+      args: ANTIGRAVITY_USAGE_ARGS,
+      env: { HOME: "/users/example", AGY_CLI_DISABLE_AUTO_UPDATE: "true" },
+    });
+    expect(first).toEqual([
+      {
+        status: "allowed",
+        window: "five_hour",
+        utilization: expect.closeTo(0.35, 10),
+        resetsAt: Date.parse("2026-12-14T01:11:03Z"),
+      },
+      {
+        status: "allowed",
+        window: "seven_day",
+        utilization: expect.closeTo(0.1, 10),
+      },
+    ]);
+
+    nextOutput = {
+      exitCode: 1,
+      stdout: "",
+      stderr: "Error: Please sign in to view account usage.",
+    };
+    const signedOutErr = await Effect.runPromise(Effect.flip(host.readSubscriptionLimits!));
+    expect(signedOutErr.reason).toBe("not-logged-in");
+    expect(usageCalls).toBe(2);
+
+    // Latched: subsequent read does not spawn `agy` again until reloadConfig.
+    const latchedErr = await Effect.runPromise(Effect.flip(host.readSubscriptionLimits!));
+    expect(latchedErr.reason).toBe("not-logged-in");
+    expect(usageCalls).toBe(2);
+
+    await Effect.runPromise(host.reloadConfig!(undefined));
+    nextOutput = {
+      exitCode: 0,
+      stdout: "Gemini Models\tFive Hour Limit Remaining\t80%\t\n",
+      stderr: "",
+    };
+    const afterReload = await Effect.runPromise(host.readSubscriptionLimits!);
+    expect(usageCalls).toBe(3);
+    expect(afterReload).toEqual([{ status: "allowed", window: "five_hour", utilization: 0.2 }]);
   });
 
   it("says to sign in with agy when a desktop has no sign-in", async () => {

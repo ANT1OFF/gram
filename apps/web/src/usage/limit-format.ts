@@ -20,6 +20,7 @@ type IntlOptions = { readonly locale?: string; readonly timeZone?: string };
 export const PROVIDER_SHORT: Readonly<Record<LimitProvider, string>> = {
   claude: "Claude",
   codex: "Codex",
+  antigravity: "Antigravity",
   grok: "Grok",
   copilot: "Copilot",
 };

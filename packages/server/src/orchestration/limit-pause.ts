@@ -21,6 +21,7 @@ const AGENT_NAME: Readonly<Record<string, string>> = {
   claude: "Claude",
   codex: "Codex",
   copilot: "Copilot",
+  antigravity: "Antigravity",
 };
 const WINDOW_NAME: Readonly<Record<string, string>> = {
   five_hour: "5-hour",
