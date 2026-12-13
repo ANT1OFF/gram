@@ -9,6 +9,7 @@ import { lazyPart } from "@/lib/lazy-part";
 import { cn } from "@/lib/utils";
 import type { TitlebarFolds } from "@/shell/titlebar-fold";
 import { useTitlebarThread } from "@/shell/titlebar-slot";
+import { useViewWorkspace } from "@/views/view-workspace";
 
 const FOCUS_RETURN_MS = 500;
 const titlebarFold = lazyPart(() => import("./titlebar-fold"));
@@ -30,6 +31,7 @@ export function TitlebarOverflow({
   className?: string;
 }) {
   const carried = useTitlebarThread();
+  const workspaceId = useViewWorkspace()?.workspace.id;
   const paletteHint = useShortcutHint("palette.open");
   const [wanted, setWanted] = useState(false);
   const [opening, setOpening] = useState(0);
@@ -45,8 +47,10 @@ export function TitlebarOverflow({
     return unclaimed ? trigger.current : false;
   };
   const warm = () => setWanted(true);
+  const portalScopeKey = `${carried ?? "none"}:${orchestration ? (workspaceId ?? "none") : "off"}`;
   return (
     <Menu.Root
+      key={portalScopeKey}
       onOpenChange={(open) => {
         if (open) {
           setWanted(true);
