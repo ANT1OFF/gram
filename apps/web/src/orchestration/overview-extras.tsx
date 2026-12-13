@@ -52,7 +52,12 @@ import {
 } from "./overview-section";
 import { StatusDot, type DotState } from "./status-dot";
 import { useFinishedWorkerPages } from "./use-finished-workers";
-import { useOrchestratorLedger, useOrchestratorLedgers, useWorkspaces } from "./use-orchestration";
+import {
+  selectQuietLedger,
+  useOrchestratorLedger,
+  useOrchestratorLedgersSelect,
+  useWorkspaces,
+} from "./use-orchestration";
 import { useThreadsListed } from "@/embed/store";
 import {
   EmbedAccount,
@@ -246,7 +251,7 @@ export function useOverviewDone(): { rows: readonly RecentDone[]; now: number } 
   const api = useApi();
   const workspaces = useWorkspaces();
   const ids = useMemo(() => workspaces.map((state) => state.workspace.id), [workspaces]);
-  const ledgers = useOrchestratorLedgers(ids);
+  const ledgers = useOrchestratorLedgersSelect(ids, selectQuietLedger);
   const { finished } = useFinishedWorkerPages(ids);
   const { data: projects } = useQuery({
     queryKey: ["projects"],

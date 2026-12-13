@@ -12,6 +12,7 @@ import { useThreadsStore } from "@/stores/threads";
 
 import { useRailFacts } from "./feature-sheet";
 import { resetDerivedAsks } from "./needs-you-store";
+import { OverviewSidebar } from "./overview-sidebar";
 import { NeedsYouSource, useNeedsYouCounts } from "./use-needs-you";
 import { useWorkspaces } from "./use-orchestration";
 import { useWorkersNow } from "./workers-tab";
@@ -51,6 +52,16 @@ function Board() {
 function WorkersCount() {
   const { workspaceId, count } = useWorkersNow();
   return workspaceId === undefined ? null : <span data-testid="workers-count">{count}</span>;
+}
+
+function SidebarWindow() {
+  useServerEvents();
+  return (
+    <>
+      <NeedsYouSource />
+      {counted("sidebar", <OverviewSidebar />)}
+    </>
+  );
 }
 
 function Window() {
@@ -136,5 +147,41 @@ describe("always-mounted views", () => {
     await waitFor(() => expect(view.getByTestId("board").textContent).toMatch(/^running /));
     api.simulateStatus(worker, "needsApproval");
     await waitFor(() => expect(view.getByTestId("board").textContent).toMatch(/^needsApproval /));
+  });
+
+  it("keeps OverviewSidebar workspace rows still while solo threads stream", async () => {
+    const view = await renderInRouter(<SidebarWindow />, {
+      api,
+      path: `/w/${route.workspaceId}/files`,
+    });
+    await waitFor(() => expect(view.getByTestId("overview-workspace")).toBeTruthy());
+    const [soloId] = api.seedBusyThreads({ streaming: 0, idle: 1 });
+    await waitFor(() => expect(useThreadsStore.getState().byId[soloId!]).toBeTruthy());
+    const baseTime = Date.now() + 60_000;
+    api.simulateStatus(soloId!, "running", "Reading a.ts");
+    api.simulateLastActivity(soloId!, baseTime);
+    await waitFor(() =>
+      expect(useThreadsStore.getState().statusDetail[soloId!]).toBe("Reading a.ts"),
+    );
+    await waitFor(() =>
+      expect(useThreadsStore.getState().byId[soloId!]?.thread.lastActivityAt).toBe(baseTime),
+    );
+    await settled();
+    const before = commits.get("sidebar") ?? 0;
+
+    for (const [i, file] of ["b.ts", "c.ts", "d.ts"].entries()) {
+      api.simulateStatus(soloId!, "running", `Reading ${file}`);
+      api.simulateLastActivity(soloId!, baseTime + i + 1);
+      await waitFor(() =>
+        expect(useThreadsStore.getState().statusDetail[soloId!]).toBe(`Reading ${file}`),
+      );
+      await waitFor(() =>
+        expect(useThreadsStore.getState().byId[soloId!]?.thread.lastActivityAt).toBe(
+          baseTime + i + 1,
+        ),
+      );
+    }
+    await settled();
+    expect(commits.get("sidebar") ?? 0).toBe(before);
   });
 });

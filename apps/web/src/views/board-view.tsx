@@ -1,9 +1,14 @@
-import type { ThreadId, WorkspaceId, WorkspaceState } from "@gram/contracts";
+import {
+  FEATURE_STATIONS,
+  type ThreadId,
+  type WorkspaceId,
+  type WorkspaceState,
+} from "@gram/contracts";
 import { Columns3 } from "lucide-react";
-import { useMemo, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useMemo, useRef, useState, type MouseEvent } from "react";
 
 import { EmptyState } from "@/components/empty-state";
-import { useSubscription } from "@/lib/effects";
+import { useLatest, useSubscription } from "@/lib/effects";
 import { usePhone } from "@/lib/use-phone";
 import { cn } from "@/lib/utils";
 import { VirtualRows, type RowPlace } from "@/lib/virtual-rows";
@@ -57,7 +62,14 @@ export interface ViewProps {
 }
 
 const GRID_LINE_HEIGHT = 56;
-const LINE_OVERSCAN = 3;
+const GRID_SUB_ROW_HEIGHT = 44;
+const LINE_OVERSCAN = 2;
+
+const gridLineEstimate = (row: RailRow): number => {
+  let entries = row.held.length;
+  for (const station of FEATURE_STATIONS) entries += row.cells[station].length;
+  return entries <= 1 ? GRID_LINE_HEIGHT : GRID_LINE_HEIGHT + entries * GRID_SUB_ROW_HEIGHT;
+};
 
 const takesFocusOnOpen = (active: Element | null) =>
   active === null ||
@@ -93,14 +105,19 @@ function RailBoard({ state }: { state: WorkspaceState }) {
     );
   }, [asks]);
   const asking = useMemo(() => new Set(askOf.keys()), [askOf]);
-  const onOpen = (threadId: ThreadId, event: MouseEvent) => {
-    const ask = askOf.get(threadId);
-    if (ask !== undefined && !event.metaKey && !event.ctrlKey && !event.altKey) {
-      showInboxAsk(ask.key);
-      return;
-    }
-    openWorker(threadId, event);
-  };
+  const openState = useLatest({ askOf, openWorker });
+  const onOpen = useCallback(
+    (threadId: ThreadId, event: MouseEvent) => {
+      const { askOf: asksByThread, openWorker: open } = openState.current;
+      const ask = asksByThread.get(threadId);
+      if (ask !== undefined && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        showInboxAsk(ask.key);
+        return;
+      }
+      open(threadId, event);
+    },
+    [openState],
+  );
   const setStage = useSetStage(workspaceId);
   const allRows = useMemo(
     () => boardRows(railRows(cards, facts, finishedShown ? "all" : "shown"), finishedShown),
@@ -231,6 +248,7 @@ function RailBoard({ state }: { state: WorkspaceState }) {
                   items={rows}
                   rowKey={(row) => row.feature}
                   estimate={GRID_LINE_HEIGHT}
+                  estimateItem={gridLineEstimate}
                   overscan={LINE_OVERSCAN}
                 >
                   {(row, index, place) => line(row, placed(place, index))}
