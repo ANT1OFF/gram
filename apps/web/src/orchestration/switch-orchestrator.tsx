@@ -114,9 +114,11 @@ export function SwitchOrchestratorAction({
         disabled={disabled || target.refusal !== undefined}
         aria-description={target.refusal}
         onClick={() =>
-          useThreadDialogs
-            .getState()
-            .open({ kind: "continueIn", threadId: thread.id, to: target.to })
+          useThreadDialogs.getState().open({
+            kind: "continueIn",
+            threadId: thread.id,
+            ...(primary && !target.fresh ? {} : { to: target.to }),
+          })
         }
         data-testid={primary ? "switch-orchestrator-open" : undefined}
       >
