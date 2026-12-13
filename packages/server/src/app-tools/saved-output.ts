@@ -22,7 +22,6 @@ const input = Schema.Struct({
   tail: Schema.optionalKey(count),
 });
 
-// Avoid splitting a newline-heavy file into millions of strings.
 const excerpt = (text: string, { start = 1, limit = 100, search, tail }: typeof input.Type) => {
   let offset = 0;
   let line = 1;
