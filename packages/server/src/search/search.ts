@@ -97,20 +97,43 @@ export const searchThreads = ({
       hidden.length === 0 ? "" : `AND ${column} NOT IN (SELECT value FROM json_each(?))`;
     const orderedRank = threadId === undefined;
 
-    const messageRows = yield* readOffLoop<HitRow>(
-      `SELECT message_search.thread_id AS "threadId", message_search.message_id AS "messageId",
+    // The FTS triggers copy messages.rowid. Give MATCH both bounds, then check
+    // exact membership for interleaved histories without loading the unindexed
+    // thread_id of every candidate. Unary + keeps SQLite from restarting MATCH
+    // once per rowid in the IN list. Retain the thread check on returned hits.
+    const messageRows =
+      threadId === undefined
+        ? yield* readOffLoop<HitRow>(
+            `SELECT message_search.thread_id AS "threadId", message_search.message_id AS "messageId",
           CASE WHEN json_valid(threads.thread_json) THEN json_extract(threads.thread_json, '$.title') END
             AS "title",
           snippet(message_search, -1, char(1), char(2), '…', ${SNIPPET_TOKENS}) AS "marked"
         FROM message_search JOIN threads ON threads.id = message_search.thread_id
         WHERE message_search MATCH ?
-          ${orderedRank ? "AND message_search.rank MATCH 'bm25(0, 0, 1.0, 0.4)'" : ""}
-          ${threadId === undefined ? "" : "AND message_search.thread_id = ?"}
+          AND message_search.rank MATCH 'bm25(0, 0, 1.0, 0.4)'
           ${hide("message_search.thread_id")}
-        ORDER BY ${orderedRank ? "message_search.rank" : "bm25(message_search, 0, 0, 1.0, 0.4)"}
+        ORDER BY message_search.rank
         LIMIT ?`,
-      [match, ...scope, limit + 1],
-    );
+            [match, ...scope, limit + 1],
+          )
+        : yield* readOffLoop<HitRow>(
+            `WITH bounds AS MATERIALIZED (
+        SELECT MIN(rowid) AS lo, MAX(rowid) AS hi,
+          COUNT(*) = MAX(rowid) - MIN(rowid) + 1 AS contiguous
+        FROM messages WHERE thread_id = ?
+      )
+      SELECT message_search.thread_id AS "threadId", message_search.message_id AS "messageId",
+        CASE WHEN json_valid(threads.thread_json) THEN json_extract(threads.thread_json, '$.title') END AS "title",
+        snippet(message_search, -1, char(1), char(2), '…', ${SNIPPET_TOKENS}) AS "marked"
+      FROM message_search JOIN threads ON threads.id = ?
+      WHERE message_search MATCH ?
+        AND message_search.rowid BETWEEN (SELECT lo FROM bounds) AND (SELECT hi FROM bounds)
+        AND ((SELECT contiguous FROM bounds)
+          OR +message_search.rowid IN (SELECT rowid FROM messages WHERE thread_id = ?))
+      ORDER BY bm25(message_search, 0, 0, 1.0, 0.4)
+      LIMIT ?`,
+            [threadId, threadId, match, threadId, limit + 1],
+          ).pipe(Effect.map((rows) => rows.filter((row) => row.threadId === threadId)));
     const titleRows = yield* readOffLoop<HitRow>(
       `SELECT thread_id AS "threadId", title AS "title",
           snippet(thread_title_search, 1, char(1), char(2), '…', ${SNIPPET_TOKENS}) AS "marked"

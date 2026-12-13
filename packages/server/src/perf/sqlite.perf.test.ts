@@ -273,6 +273,13 @@ describe.skipIf(!PERF)("synthetic large SQLite workload", () => {
                 } finally {
                   diagnostic.close();
                 }
+                // Bound SQLite work independently of host load. Attribution used to
+                // build three extra distinct-count trees on every overview.
+                const usagePlan = Object.entries(plans).find(([statement]) =>
+                  statement.includes("WITH period AS MATERIALIZED"),
+                );
+                expect(usagePlan).toBeDefined();
+                expect(JSON.stringify(usagePlan?.[1])).not.toContain("count(DISTINCT)");
                 const [changes] = yield* sql<{ n: number }>`SELECT total_changes() AS n`;
                 const result = {
                   run: run + 1,
