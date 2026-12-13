@@ -1,13 +1,12 @@
 import { PreviewCard } from "@base-ui/react/preview-card";
 import type { ThreadId } from "@gram/contracts";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { GitPullRequestArrow, MessageSquare } from "lucide-react";
-import { useMemo, type ReactElement, type ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 
 import { useApi } from "@/api/context";
 import { openExternalUrl } from "@/api/open-external";
-import type { Api } from "@/api/types";
 import {
   ContextMenu,
   ContextMenuCheckboxItem,
@@ -34,7 +33,9 @@ import { useThreadDialogs } from "@/thread/thread-dialogs-store";
 
 import { prRefText } from "@/components/pr-marks-model";
 
-import { openPrMergeNote, openPrRows, type OpenPrRow } from "./open-prs-model";
+import { openPrMergeNote, type OpenPrRow } from "./open-prs-model";
+import { useOpenPrRows } from "./use-open-prs";
+export { useOpenPrRows } from "./use-open-prs";
 import { groupByRepo, type ReviewRequestGroup } from "./review-request-model";
 import {
   CARD_SURFACE,
@@ -46,27 +47,6 @@ import {
   PrInformationDetails,
   type CardSide,
 } from "./pr-display";
-
-const openPrsQuery = (api: Api) => ({
-  queryKey: ["openPrs"],
-  queryFn: () => api.listOpenPrs(),
-  retry: false,
-});
-
-function useOpenPrs() {
-  return useQuery(openPrsQuery(useApi()));
-}
-
-/**
- * The list's rows, joined to the threads as they are now, so an owner shows the moment a thread
- * binds its PR or a badge says it merged, without waiting for the next poll.
- */
-export function useOpenPrRows(): { rows: OpenPrRow[]; checkedAt: number | undefined } {
-  const { data } = useOpenPrs();
-  const byId = useThreadsStore((s) => s.byId);
-  const rows = useMemo(() => openPrRows(data?.prs ?? [], byId), [data, byId]);
-  return { rows, checkedAt: data?.checkedAt };
-}
 
 /**
  * The same list in the right panel's Reviews tab, under the sidebar's own head, folding with it,
