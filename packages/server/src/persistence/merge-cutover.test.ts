@@ -25,6 +25,14 @@ const previous = Object.fromEntries(
   Object.entries(migrations).filter(([key]) => Number(key.slice(0, 4)) <= 26),
 );
 
+const approval = (toolName: string, input: object) => ({
+  kind: "approval",
+  toolName,
+  input,
+  displayName: "Call",
+  suggestions: [],
+});
+
 describe("merge writer cutover", () => {
   it.effect(
     "question, plan, unrelated approvals and disables leave defaults alone and named merge cards block only their own PR",
@@ -35,13 +43,6 @@ describe("merge writer cutover", () => {
           const sql = yield* SqlClient.SqlClient;
           yield* sql`INSERT INTO projects(id,root,name) VALUES('p','/invented','project')`;
           yield* sql`INSERT INTO threads(id,project_id,created_at,last_activity_at,data) VALUES('owner','p',1,1,'{}')`;
-          const approval = (toolName: string, input: object) => ({
-            kind: "approval",
-            toolName,
-            input,
-            displayName: "Call",
-            suggestions: [],
-          });
           const cards = [
             { kind: "question", questions: [] },
             { kind: "plan", plan: "Plan" },
