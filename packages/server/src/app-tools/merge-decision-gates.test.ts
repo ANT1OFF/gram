@@ -4,7 +4,7 @@
 // card the host asks again after is kept, and a record that can't be written never hides why the
 // call ended. Invented offline tool and repository: no GitHub, CLI account or real merge.
 import { describe, expect, it } from "@effect/vitest";
-import { AppToolError } from "@gram/contracts";
+import { AppToolError, ThreadId } from "@gram/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -71,6 +71,26 @@ const slowSecondHost = (
       };
     }),
   );
+
+/**
+ * A host that asks a person once, then answers `then`, running `probe.during` each time it is
+ * asked, for a test to look at the merge record mid-exchange.
+ */
+const probedHost = (probe: { during: Effect.Effect<void> }, then: "allow" | "refuse") => {
+  let asked = 0;
+  return Layer.succeed(DecisionHook)({
+    enabled: Effect.succeed(true),
+    decide: () =>
+      Effect.gen(function* () {
+        asked++;
+        yield* probe.during;
+        if (asked === 1) return { id: "d1", decision: "ask" as const };
+        return then === "allow"
+          ? { id: `d${asked}`, decision: "allow" as const }
+          : { id: `d${asked}`, decision: "refuse" as const, reason: "Not this one." };
+      }),
+  });
+};
 
 /** The real hook over an endpoint nobody listens on: it can't be asked at all. */
 const unreachableHost = Layer.succeed(DecisionHook)(
@@ -491,6 +511,67 @@ describe("a merge card or host policy ending unapproved", () => {
           });
         }).pipe(Effect.provide(gram.pipe(Layer.provide(hostThat("ask"))))),
     );
+
+  for (const then of ["allow", "refuse"] as const) {
+    const probe: { during: Effect.Effect<void> } = { during: Effect.void };
+    it.effect(
+      `the host's whole exchange keeps the pull request reserved until its outcome is recorded (${then})`,
+      () =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const seen: Array<string> = [];
+          probe.during = Effect.gen(function* () {
+            const [row] = yield* sql<{ kind: string; actor: string }>`SELECT kind, actor
+              FROM pr_merge_decisions WHERE number = 7`;
+            seen.push(`${row?.kind}/${row?.actor} ${yield* openMergeCards}`);
+          }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie);
+          const { store, call, answer } = yield* setup();
+          yield* countDeclines;
+          yield* answer("allow").pipe(Effect.provideService(ActingPerson, "member-2"));
+          if (then === "allow") yield* answer("allow");
+          yield* Fiber.join(call);
+          // Asked first, and again once its card was answered: reserved both times.
+          expect(seen).toEqual(["uncertain/pending 1", "uncertain/pending 1"]);
+          expect(yield* openMergeCards).toBe(0);
+          expect(yield* store.prMergeDecision(pr)).toMatchObject(
+            then === "allow"
+              ? { kind: "uncertain", actor: "pending" }
+              : { kind: "declined", actor: "host" },
+          );
+          expect(yield* declinesWritten).toBe(then === "allow" ? 0 : 1);
+        }).pipe(Effect.provide(gram.pipe(Layer.provide(probedHost(probe, then))))),
+    );
+  }
+
+  it.effect("an exchange whose ending can't be recorded leaves the pull request reserved", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TRIGGER keep_exchange BEFORE DELETE ON pr_merge_requests
+        WHEN OLD.request_id LIKE 'exchange:%'
+        BEGIN SELECT RAISE(ABORT, 'invented failure'); END`;
+      const { call, answer } = yield* setup();
+      yield* answer("deny");
+      yield* Fiber.join(call);
+      expect(yield* openMergeCards).toBe(1);
+    }).pipe(Effect.provide(gram.pipe(Layer.provide(hostThat("ask"))))),
+  );
+
+  it.effect(
+    "a rejection while a merge of the pull request is launched says it may still land",
+    () =>
+      Effect.gen(function* () {
+        const { store, call, answer } = yield* setup();
+        yield* store.putMergeFence({
+          key: "acme/app#main",
+          moved: [],
+          pending: { pr, threadId: ThreadId.make("launcher"), head: "h", at: 1 },
+        });
+        yield* answer("deny");
+        expect(messageOf(yield* Fiber.join(call))).toContain(
+          "acme/app#7 had already been launched",
+        );
+      }).pipe(Effect.provide(gram)),
+  );
 
   it.effect("a rejection the host asks again after is kept, though a later answer allows it", () =>
     Effect.gen(function* () {

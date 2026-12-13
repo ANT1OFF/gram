@@ -16,6 +16,7 @@ import {
   type PrMergeDecision,
 } from "../persistence/pr-merge-decisions.ts";
 import type { ActionRefused } from "../embedding/guard.ts";
+import { MergeVetoNotes, type VetoNotes } from "../persistence/merge-default.ts";
 import type { ThreadEdit } from "../runtime/thread-edit.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 
@@ -227,7 +228,7 @@ export const holdStuck = (
 
 /**
  * The guard's refusal, recorded (`hostDecision`) unless a person's rejection on the host's card
- * ended it, which that card's ending recorded already (`ActionRefused.onCard`).
+ * ended it, or the exchange's ending recorded it already (`ActionRefused.recorded`).
  */
 export const hostRefused = <E>(
   record: RecordDecision | undefined,
@@ -237,7 +238,7 @@ export const hostRefused = <E>(
 ): Effect.Effect<never, E> =>
   recordThenFail(
     record,
-    target === undefined || refused.onCard === true ? undefined : hostDecision(refused, target),
+    target === undefined || refused.recorded === true ? undefined : hostDecision(refused, target),
     errorOf(""),
     errorOf,
   );
@@ -344,7 +345,8 @@ export const vetoUnwritten = (
 
 /**
  * `merge_when_ready`'s write (`writeDeciding`, under `MergeWhenReady.mutate` when there is one):
- * the thread as written, with the decision that didn't commit when only that failed. When neither
+ * the thread as written, with the decision that didn't commit when only that failed, and what to
+ * add to a stop's result when a merge it comes too late for was already launched (`launched`). When neither
  * could be written and the call held its merge, GitHub's own auto-merge is turned off all the same,
  * and the call fails with both causes and what GitHub's side came to.
  */
@@ -377,11 +379,16 @@ export const writeIntent = (
       },
       ...forwarded,
     );
-    const written = yield* mergeWhenReady === undefined
-      ? write
-      : mergeWhenReady.mutate(latest.id, write, pr);
+    const notes: VetoNotes = {};
+    const written = yield* (
+      mergeWhenReady === undefined ? write : mergeWhenReady.mutate(latest.id, write, pr)
+    ).pipe(Effect.provideService(MergeVetoNotes, notes));
     if (written.thread !== undefined)
-      return { thread: written.thread, unrecorded: written.unrecorded };
+      return {
+        thread: written.thread,
+        unrecorded: written.unrecorded,
+        launched: notes.inFlight === undefined ? {} : { mergeInFlight: notes.inFlight },
+      };
     const holding = enabled && written.veto;
     const stuck =
       holding && mergeWhenReady !== undefined

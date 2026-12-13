@@ -37,7 +37,7 @@ import { EventHub } from "../events/event-hub.ts";
 import { ghFolderOf } from "../fs/folders.ts";
 import { mergeDelegationStands } from "../orchestration/rules.ts";
 import { Orchestration } from "../orchestration/service.ts";
-import type { MergeFence, PendingMerge } from "../persistence/merge-fence.ts";
+import { authorizedBy, type MergeFence, type PendingMerge } from "../persistence/merge-fence.ts";
 import { ThreadStore, type ThreadUpdateContext } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import {
@@ -351,11 +351,10 @@ export const MergeWhenReadyLive = Layer.effect(
             authorized,
             authorityCaller,
           );
-          if (reserved) {
-            movedBases.set(key, [...moved]);
-            unsettled.set(key, pending);
-          }
-          return reserved;
+          if (reserved !== true) return reserved;
+          movedBases.set(key, [...moved]);
+          unsettled.set(key, pending);
+          return true;
         }),
       );
 
@@ -551,6 +550,8 @@ export const MergeWhenReadyLive = Layer.effect(
 
     const attempt = (threadId: ThreadId, pr: PrRef, head: string, tries = 0): Effect.Effect<void> =>
       Effect.gen(function* () {
+        const again = (next: number) =>
+          recheck.pipe(Effect.andThen(Effect.suspend(() => attempt(threadId, pr, head, next))));
         const thread = yield* store.getThread(threadId).pipe(Effect.option);
         if (
           Option.isNone(thread) ||
@@ -584,9 +585,7 @@ export const MergeWhenReadyLive = Layer.effect(
             bound,
             `${waiting.map(prName).join(", ")} must merge first`,
           );
-          return yield* recheck.pipe(
-            Effect.andThen(Effect.suspend(() => attempt(threadId, pr, head))),
-          );
+          return yield* again(0);
         }
         let launchedLocalCheck: LocalCheck | undefined;
         let foundMerged = false;
@@ -893,13 +892,14 @@ export const MergeWhenReadyLive = Layer.effect(
                           ...(reservedBranch === undefined ? {} : { branch: reservedBranch }),
                           ...(tip === undefined ? {} : { tip }),
                           at: yield* Clock.currentTimeMillis,
+                          ...authorizedBy(intent),
                         },
                         stillAuthorized,
                         intent.userAuthorization?.reused === true
                           ? intent.userAuthorization.callerId
                           : threadId,
                       );
-                      if (!reserved) return { claimed: true } as const;
+                      if (reserved !== true) return { claimed: reserved } as const;
                       return yield* run(ghCwd, [
                         "pr",
                         "merge",
@@ -977,19 +977,16 @@ export const MergeWhenReadyLive = Layer.effect(
             bound,
             `${launched.waitingAfter.map(prName).join(", ")} must merge first`,
           );
-          return yield* recheck.pipe(
-            Effect.andThen(Effect.suspend(() => attempt(threadId, pr, head))),
-          );
+          return yield* again(0);
         }
         if ("claimed" in launched) {
+          if (launched.claimed === "stale") return;
           yield* noteWait(
             thread.value,
             bound,
             "another thread bound it or its merge's authority changed just before the launch",
           );
-          return yield* recheck.pipe(
-            Effect.andThen(Effect.suspend(() => attempt(threadId, pr, head))),
-          );
+          return yield* again(0);
         }
         if ("frozen" in launched) return yield* noteWait(thread.value, bound, launched.frozen);
         if ("undeclared" in launched) {
@@ -1024,9 +1021,7 @@ export const MergeWhenReadyLive = Layer.effect(
           "blocked" in launched
         ) {
           yield* noteWait(thread.value, bound, launchHeldText(launched, badge.baseRef), true);
-          return yield* recheck.pipe(
-            Effect.andThen(Effect.suspend(() => attempt(threadId, pr, head, tries))),
-          );
+          return yield* again(tries);
         }
         yield* noteWait(thread.value, bound, undefined);
         if ("lost" in launched) {
@@ -1048,9 +1043,7 @@ export const MergeWhenReadyLive = Layer.effect(
               refusedText(bound, head, `gh failed ${LAUNCH_TRIES} times (${launched.lost})`),
             );
           }
-          return yield* recheck.pipe(
-            Effect.andThen(Effect.suspend(() => attempt(threadId, pr, head, tries + 1))),
-          );
+          return yield* again(tries + 1);
         }
         const out = launched.out;
         invalidatePrBadges();

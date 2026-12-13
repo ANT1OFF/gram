@@ -135,13 +135,13 @@ describe.skipIf(!hasGit)("pr.merge's decisions", () => {
       expect(refused.message).toContain("Nothing was sent to GitHub");
       expect(refused.message).toContain("invented failure");
       expect(merges).not.toContain("acme/web#17");
-      // The host's refusal stays what the person reads, with the record's failure beside it.
+      // With a host, it isn't even asked: its exchange is reserved on the record first.
       const hosted = yield* prHandlers.pipe(Effect.provideService(DecisionHook, refusingHost));
-      const declined = yield* hosted["pr.merge"]({ threadId, strategy: "squash" }).pipe(
-        Effect.flip,
-      );
-      expect(declined.message).toContain("Merges are frozen.");
-      expect(declined.message).toContain("couldn't record this on the pull request's merge record");
+      const unasked = yield* hosted["pr.merge"]({ threadId, strategy: "squash" }).pipe(Effect.flip);
+      expect(unasked.message).toContain("Gram didn't ask the host's policy about pr.merge");
+      expect(unasked.message).toContain("invented failure");
+      expect(unasked.message).not.toContain("Merges are frozen.");
+      expect(merges).not.toContain("acme/web#17");
       yield* sql`DROP TRIGGER refuse`;
       expect(yield* store.prMergeDecision({ repo: "acme/web", number: 17 })).toBeUndefined();
     }).pipe(Effect.provide(TestLayer)),

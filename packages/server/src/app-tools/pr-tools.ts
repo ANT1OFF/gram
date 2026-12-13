@@ -1304,7 +1304,11 @@ export const PrAppToolsLive = Layer.effectDiscard(
             };
             return bindAs({ ...rest, mergeWhenReady: intent });
           };
-          const { thread: updated, unrecorded } = yield* decisions.writeIntent(
+          const {
+            thread: updated,
+            unrecorded,
+            launched,
+          } = yield* decisions.writeIntent(
             { runtimes, mergeWhenReady, latest, pr, enabled, hold },
             edit,
             (written) =>
@@ -1336,7 +1340,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
               return yield* decisions.holdStuck(intent, prName(pr), stuck, unrecorded);
           }
           yield* decisions.vetoUnrecorded(unrecorded, MERGE, enabled ? "The hold" : "The stop");
-          if (intent === undefined) return { pr: prName(pr), mergeWhenReady: false };
+          if (intent === undefined) return { pr: prName(pr), mergeWhenReady: false, ...launched };
           const site = yield* checkoutForPr(store, updated, pr);
           const configuration =
             localChecks === undefined || site === undefined

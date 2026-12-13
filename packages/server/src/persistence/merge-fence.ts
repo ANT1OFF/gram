@@ -13,10 +13,21 @@ export const PendingMerge = Schema.Struct({
   branch: Schema.optionalKey(Schema.String),
   tip: Schema.optionalKey(Schema.String),
   at: Schema.Number,
+  /**
+   * The default authorization the launch went under (`MergeIntent.defaultAuthorization`); absent
+   * for a manual intent's launch, which its last check then requires.
+   */
+  authorization: Schema.optionalKey(Schema.String),
   /** Only a definitive provider rejection, never a timeout or an arbitrary nonzero exit. */
   confirmedFailure: Schema.optionalKey(Schema.Literal(true)),
 });
 export type PendingMerge = typeof PendingMerge.Type;
+
+/** What a launch of `intent` records of its authorization (`PendingMerge.authorization`). */
+export const authorizedBy = (intent: {
+  readonly defaultAuthorization?: string | undefined;
+}): { readonly authorization?: string } =>
+  intent.defaultAuthorization === undefined ? {} : { authorization: intent.defaultAuthorization };
 
 /** One base's durable uncertainty and tips already moved by Gram. No expiry. */
 export const MergeFence = Schema.Struct({

@@ -25,6 +25,7 @@ import type { ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
 import { randomUUID } from "node:crypto";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import { type MergeAtStake, MergeDecisionAtStake } from "../persistence/pr-merge-decisions.ts";
+import { MergeVetoNotes, type VetoNotes } from "../persistence/merge-default.ts";
 import type { EventHubShape } from "../events/event-hub.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import type { MessageQueue } from "./message-queue.ts";
@@ -143,6 +144,11 @@ interface Confirmed {
   readonly asked: AskedRequest | undefined;
   readonly card: PendingRequest | undefined;
 }
+
+const told = (message: string | undefined, inFlight: string | undefined) => {
+  const parts = [message, inFlight].filter((part) => part !== undefined);
+  return parts.length === 0 ? {} : { message: parts.join(" ") };
+};
 
 const sameCard = (a: PendingRequest, b: PendingRequest | undefined): boolean =>
   b !== undefined && JSON.stringify(a) === JSON.stringify(b);
@@ -387,6 +393,7 @@ export const makeServerApprovals = ({
               return yield* new InvalidState({ message: refused, threadId, status: rt.status });
             }
             const declines = answer.decision === "allow" ? undefined : pending.merge;
+            const notes: VetoNotes = {};
             const declined =
               declines === undefined
                 ? undefined
@@ -397,6 +404,7 @@ export const makeServerApprovals = ({
                       actor: declines.decliner,
                     })
                     .pipe(
+                      Effect.provideService(MergeVetoNotes, notes),
                       Effect.mapError(
                         (unrecorded) =>
                           new InvalidState({
@@ -436,7 +444,7 @@ export const makeServerApprovals = ({
                     kind: "approval",
                     decision: failed ? "deny" : answer.decision,
                     scope: failed ? "once" : answer.scope,
-                    ...(!failed && answer.message !== undefined ? { message: answer.message } : {}),
+                    ...(failed ? {} : told(answer.message, notes.inFlight)),
                     resolution,
                     ...(failed || answeredBy === undefined ? {} : { answeredBy }),
                   });
