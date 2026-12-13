@@ -70,15 +70,16 @@ export function useWorkerPrChips(
 }
 
 /**
- * The PR numbers a worker's chips show, the first `MAX_PR_CHIPS`; with `foldMerged`, the merged
- * ones its "N merged" count stands for too.
+ * The PR numbers a worker's chips show, the first `max`; with `foldMerged`, the merged ones its
+ * "N merged" count stands for too.
  */
 export const shownPrNumbers = (
   chips: readonly PrChip[],
   foldMerged = false,
+  max = MAX_PR_CHIPS,
 ): readonly { number: number }[] => {
   const folded = foldMerged ? foldMergedChips(chips) : undefined;
-  const drawn = (folded?.chips ?? chips).slice(0, MAX_PR_CHIPS);
+  const drawn = (folded?.chips ?? chips).slice(0, max);
   const counted =
     folded !== undefined && folded.merged > 0 ? chips.filter((chip) => chip.kind === "merged") : [];
   return [...drawn, ...counted].map((chip) => ({ number: chip.entry.number }));
@@ -107,6 +108,7 @@ export function WorkerPrChips({
   onOpenOwn,
   numberless,
   fit,
+  max = MAX_PR_CHIPS,
 }: {
   threadId: ThreadId;
   cardPrs: readonly FeatureCardPr[];
@@ -134,13 +136,14 @@ export function WorkerPrChips({
   numberless?: number | undefined;
   /** How many chips the line they sit over has room for (`useChipsFit`): the rest fold into "+N". */
   fit?: ChipsFit | undefined;
+  /** How many chips it draws at most before the rest fold into "+N". */
+  max?: number;
 }) {
   const own = useWorkerPrChips(threadId, cardPrs);
   const chips = given ?? own;
   if (chips.length === 0 && runs.length === 0) return null;
   const folded = foldMerged ? foldMergedChips(chips) : undefined;
   const open = folded?.chips ?? chips;
-  const max = MAX_PR_CHIPS;
   const shown = open.slice(0, ghost || fit === undefined ? max : Math.min(max, fit.chips));
   const more = open.length - shown.length;
   const mergedCount = folded?.mergedChip !== undefined && (
@@ -162,7 +165,8 @@ export function WorkerPrChips({
     <span
       data-testid={ghost ? undefined : "overview-pr-more"}
       role={ghost ? undefined : "img"}
-      aria-label={ghost ? undefined : `${more} more pull ${more === 1 ? "request" : "requests"}`}
+      aria-label={ghost ? undefined : morePrs(more)}
+      title={ghost ? undefined : morePrs(more)}
       className={cn(PLUS, dense ? "h-4" : "h-5")}
     >
       +{more}
@@ -228,6 +232,8 @@ export function WorkerPrChips({
 }
 
 const NO_RUNS: readonly WatchedRun[] = [];
+
+const morePrs = (more: number) => `${more} more pull ${more === 1 ? "request" : "requests"}`;
 
 const width = (part: Element | null | undefined) => part?.getBoundingClientRect().width ?? 0;
 
@@ -356,7 +362,7 @@ export interface ChipsFit {
 /**
  * How many of a row's chips fit its line, measured on their unseen room (`ghost`, its `ghostRef`
  * this hook's `ghost`): the room draws each chip at its full width, and the real chips have the
- * line it sits in, up to what follows it (the row's age). `roomRef` is set to that ghost too, for
+ * width of the line it sits in. `roomRef` is set to that ghost too, for
  * whoever else measures it.
  */
 export function useChipsFit(roomRef?: RefObject<HTMLSpanElement | null>): {
@@ -378,9 +384,7 @@ export function useChipsFit(roomRef?: RefObject<HTMLSpanElement | null>): {
     const measure = () => {
       const parts = (fold: string) => [...at.querySelectorAll(`:scope > [data-fold="${fold}"]`)];
       const chips = parts("chip");
-      const after = line.nextElementSibling;
-      const room = (after ?? line).getBoundingClientRect()[after ? "left" : "right"];
-      const space = room - line.getBoundingClientRect().left;
+      const space = width(line);
       const chipsFit = chipsThatFit({
         chips: chips.map(width),
         floors: chips.map((chip) => width(chip) - width(chip.querySelector("[data-pr-repo]"))),

@@ -8,6 +8,8 @@ import { MockThumb } from "@/thread/mock-visuals";
 import { useThreadHeadline } from "@/thread/plan-ui";
 
 import { useWorkspaceAsks } from "./ask-stack";
+import { WorkerPrChips } from "./overview-pr-chips";
+import { byAttention } from "./pr-attention";
 import type { WideFootProps, WideParts } from "./worker-row";
 
 function WideFoot({ threadId, done, ghost = false }: WideFootProps) {
@@ -115,4 +117,20 @@ function AskPictures({ askKey }: { askKey: string }) {
 }
 
 /** The wide row's parts, which the pane passes to `WorkerRow`. */
-export const WIDE_ROW_PARTS: WideParts = { Foot: WideFoot, Pictures: AskPictures };
+const CardPrs: WideParts["CardPrs"] = ({ threadId, cardPrs, chips }) => (
+  <WorkerPrChips
+    threadId={threadId}
+    cardPrs={cardPrs}
+    chips={chips}
+    card={false}
+    max={chips.length}
+    className=""
+  />
+);
+
+export const WIDE_ROW_PARTS: WideParts = {
+  Foot: WideFoot,
+  Pictures: AskPictures,
+  order: byAttention,
+  CardPrs,
+};

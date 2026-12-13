@@ -6,6 +6,7 @@ import { prGlyphOf, type PrGlyphSource } from "@/components/pr-glyph-model";
 import type { ReviewGlyphState } from "@/components/review-glyph";
 
 import { chipsThatFit, foldMergedChips, prChipsOf, prChipTone } from "./overview-pr-chips-model";
+import { byAttention } from "./pr-attention";
 
 const entry = (
   number: number,
@@ -220,6 +221,34 @@ describe("foldMergedChips", () => {
     expect(folded.merged).toBe(9);
     expect(folded.mergedChip?.kind).toBe("merged");
     expect(folded.chips.map((chip) => chip.entry.number)).toEqual([656]);
+  });
+});
+
+const firstShown = (entries: readonly PrGlyphEntry[]) =>
+  byAttention(prChipsOf(entries, [])).map((chip) => chip.entry.number);
+
+describe("the chip a row shows first", () => {
+  it("puts failing checks and conflicts before running checks, and green and merged last", () => {
+    expect(
+      firstShown([
+        entry(1, { state: "MERGED" }),
+        entry(2, { state: "OPEN", checks: "passing" }),
+        entry(3, { state: "OPEN", checks: "pending" }),
+        entry(4, { state: "OPEN", checks: "passing", mergeState: "DIRTY" }),
+        entry(5, { state: "OPEN", checks: "failing" }),
+      ]),
+    ).toEqual([5, 4, 3, 2, 1]);
+  });
+
+  it("keeps the worker's own PR first among equals", () => {
+    expect(
+      firstShown([
+        entry(10, { state: "OPEN", checks: "pending" }),
+        entry(11, { state: "OPEN", checks: "pending" }, undefined, false),
+        entry(12, { state: "OPEN", checks: "failing" }, undefined, false),
+        entry(13, { state: "OPEN", checks: "pending" }, undefined, false),
+      ]),
+    ).toEqual([12, 10, 11, 13]);
   });
 });
 
