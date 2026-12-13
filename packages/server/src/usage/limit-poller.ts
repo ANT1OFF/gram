@@ -10,7 +10,7 @@ import { AppActivity, pollWhileShown } from "../git/activity.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { AgentHosts } from "../runtime/agent-hosts.ts";
 import { UsageLimitReadings } from "./limit-readings.ts";
-import { LOCAL_HOST_ID } from "@gram/contracts";
+import { isFolderProject, isLocalHost, LOCAL_HOST_ID, sessionHostOf } from "@gram/contracts";
 import { machineAccountScope } from "../runtime/limit-wait.ts";
 
 export const LIMIT_POLL_MS = 60_000;
@@ -50,16 +50,25 @@ export class UsageLimitPoller extends Context.Service<
       let copilotAt = -Infinity;
       let antigravityAt = -Infinity;
       const antigravityInUse = Effect.gen(function* () {
-        const stored = yield* readings.all ?? readings.current;
-        if (stored.some((each) => each.agent === "antigravity" && each.profileId === undefined))
-          return true;
-        if (Option.isNone(store)) return true;
-        const [threads, settings, workspaces] = yield* Effect.all([
+        if (Option.isNone(store)) return false;
+        const [threads, settings, workspaces, projects] = yield* Effect.all([
           store.value.listThreads,
           store.value.getSettings,
           store.value.listWorkspaces,
+          store.value.listProjects,
         ]);
-        if (threads.some((t) => t.model.agent === "antigravity" && t.model.profileId === undefined))
+        const isLocalThread = (thread: (typeof threads)[number]) =>
+          thread.awaitingMachine === undefined &&
+          isLocalHost(thread.checkout) &&
+          sessionHostOf(thread) === LOCAL_HOST_ID;
+        if (
+          threads.some(
+            (t) =>
+              t.model.agent === "antigravity" &&
+              t.model.profileId === undefined &&
+              isLocalThread(t),
+          )
+        )
           return true;
         const savedDefault = settings.agents.defaultModel;
         if (
@@ -68,11 +77,20 @@ export class UsageLimitPoller extends Context.Service<
           (!("profileId" in savedDefault) || savedDefault.profileId === undefined)
         )
           return true;
-        return workspaces.some((w) =>
-          (w.charter.workerModels ?? []).some(
+        const localProjects = new Set(projects.filter(isFolderProject).map((p) => p.id));
+        const threadsById = new Map(threads.map((t) => [t.id, t]));
+        return workspaces.some((w) => {
+          const hasAntigravity = (w.charter.workerModels ?? []).some(
             (m) => m.agent === "antigravity" && (!("profileId" in m) || m.profileId === undefined),
-          ),
-        );
+          );
+          if (!hasAntigravity) return false;
+          const orchestrator =
+            w.workspace.orchestratorThreadId === undefined
+              ? undefined
+              : threadsById.get(w.workspace.orchestratorThreadId);
+          if (orchestrator !== undefined) return isLocalThread(orchestrator);
+          return w.workspace.projectIds.some((id) => localProjects.has(id));
+        });
       });
       const refresh = lock.withPermits(1)(
         Effect.gen(function* () {

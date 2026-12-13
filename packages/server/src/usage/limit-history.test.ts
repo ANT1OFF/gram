@@ -197,30 +197,52 @@ describe("limit history sampling", () => {
     ),
   );
 
-  it.effect("keeps and serves Antigravity 5-hour and weekly limit history", () =>
-    withReadings(
-      ":memory:",
-      START,
-      Effect.gen(function* () {
-        const readings = yield* UsageLimitReadings;
-        yield* readings.record(
-          reading({ agent: "antigravity", window: "five_hour", utilization: 0.2 }),
-        );
-        yield* readings.record(
-          reading({
-            agent: "antigravity",
-            window: "seven_day",
-            utilization: 0.1,
-            resetsAt: START + 6 * DAY,
-          }),
-        );
-        const history = yield* readings.history(7);
-        expect(history.windows.map((s) => [s.agent, s.window, s.points[0]?.utilization])).toEqual([
-          ["antigravity", "five_hour", 0.2],
-          ["antigravity", "seven_day", 0.1],
-        ]);
-      }),
-    ),
+  it.effect(
+    "keeps and serves Antigravity model-scoped Gemini history while excluding Copilot premium",
+    () =>
+      withReadings(
+        ":memory:",
+        START,
+        Effect.gen(function* () {
+          const readings = yield* UsageLimitReadings;
+          yield* readings.record(
+            reading({
+              agent: "antigravity",
+              window: "five_hour",
+              quota: "gemini",
+              scope: "models",
+              utilization: 0.2,
+            }),
+          );
+          yield* readings.record(
+            reading({
+              agent: "antigravity",
+              window: "seven_day",
+              quota: "gemini",
+              scope: "models",
+              utilization: 0.1,
+              resetsAt: START + 6 * DAY,
+            }),
+          );
+          yield* readings.record(
+            reading({
+              agent: "copilot",
+              window: "monthly",
+              quota: "premium_interactions",
+              scope: "models",
+              utilization: 0.9,
+              resetsAt: START + 20 * DAY,
+            }),
+          );
+          const history = yield* readings.history(7);
+          expect(history.windows.map((s) => [s.agent, s.window, s.points[0]?.utilization])).toEqual(
+            [
+              ["antigravity", "five_hour", 0.2],
+              ["antigravity", "seven_day", 0.1],
+            ],
+          );
+        }),
+      ),
   );
 });
 

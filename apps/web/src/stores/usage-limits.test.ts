@@ -104,10 +104,16 @@ describe("usage limit readings", () => {
     expect(tightestLimit(limits, NOW)).toMatchObject({ provider: "copilot", window: "monthly" });
   });
 
-  it("tracks Antigravity 5-hour and weekly windows and shows them on Antigravity threads", () => {
+  it("tracks Antigravity Gemini pool 5-hour and weekly windows and shows them on Antigravity threads", () => {
     let limits = withReading(
       {},
-      reading({ agent: "antigravity", window: "five_hour", utilization: 0.35 }),
+      reading({
+        agent: "antigravity",
+        window: "five_hour",
+        quota: "gemini",
+        scope: "models",
+        utilization: 0.35,
+      }),
       NOW,
     );
     limits = withReading(
@@ -115,6 +121,8 @@ describe("usage limit readings", () => {
       reading({
         agent: "antigravity",
         window: "seven_day",
+        quota: "gemini",
+        scope: "models",
         utilization: 0.12,
         resetsAt: NOW + 72 * HOUR,
       }),

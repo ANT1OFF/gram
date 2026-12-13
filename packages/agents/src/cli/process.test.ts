@@ -85,3 +85,91 @@ it.skipIf(process.platform === "win32")(
     }
   },
 );
+
+const isProcessRunning = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  if (process.platform !== "linux") return true;
+  try {
+    return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
+  } catch {
+    return false;
+  }
+};
+
+it.skipIf(process.platform === "win32")(
+  "escalates from SIGTERM to SIGKILL and kills both a SIGTERM-trapping launcher and its descendant",
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "gram-probe-tree-"));
+    const launcherPidFile = join(dir, "launcher");
+    const childPidFile = join(dir, "child");
+    const script = [
+      "trap '' TERM",
+      `echo $$ > '${launcherPidFile}'`,
+      `sleep 30 &`,
+      `echo $! > '${childPidFile}'`,
+      "echo 'err-marker' >&2",
+      "while true; do sleep 1; done",
+    ].join("\n");
+    try {
+      const error = await Effect.runPromise(
+        Effect.flip(
+          runCommand("/bin/bash", ["-c", script], {
+            env: { PATH: "/usr/bin:/bin" },
+            timeoutMs: 400,
+            isolateSession: true,
+            captureStderr: true,
+            maxBytes: 512 * 1024,
+            killGraceMs: 150,
+          }),
+        ),
+      );
+      expect(error.message).toMatch(/timed out/);
+      const launcherPid = Number(readFileSync(launcherPidFile, "utf8").trim());
+      const childPid = Number(readFileSync(childPidFile, "utf8").trim());
+      expect(Number.isInteger(launcherPid)).toBe(true);
+      expect(Number.isInteger(childPid)).toBe(true);
+      await vi.waitFor(
+        () => {
+          expect(isProcessRunning(launcherPid)).toBe(false);
+          expect(isProcessRunning(childPid)).toBe(false);
+        },
+        { timeout: 2_000, interval: 10 },
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "captures bounded stderr and rejects streams that exceed maxBytes",
+  async () => {
+    const ok = await Effect.runPromise(
+      runCommand("/bin/sh", ["-c", "printf out; printf err >&2; exit 2"], {
+        env: { PATH: "/usr/bin:/bin" },
+        timeoutMs: 3_000,
+        isolateSession: true,
+        captureStderr: true,
+        maxBytes: 1024,
+      }),
+    );
+    expect(ok).toEqual({ stdout: "out", stderr: "err", exitCode: 2 });
+
+    const overflow = await Effect.runPromise(
+      Effect.flip(
+        runCommand("/bin/sh", ["-c", "head -c 4096 /dev/zero | tr '\\0' 'x' >&2"], {
+          env: { PATH: "/usr/bin:/bin" },
+          timeoutMs: 3_000,
+          isolateSession: true,
+          captureStderr: true,
+          maxBytes: 512,
+        }),
+      ),
+    );
+    expect(overflow.message).toMatch(/stderr exceeded 512 bytes/);
+  },
+);

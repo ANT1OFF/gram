@@ -1,17 +1,15 @@
 import {
   AgentUnavailable,
-  batchFileInvocation,
-  isWindowsBatchFile,
   type AgentCapabilities,
   type AgentModel,
   type ReasoningVariant,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
-import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 
 import type { AgentHost } from "../host.ts";
+import { runCommand } from "../cli/process.ts";
 import {
   baseMessageOf,
   SIGN_IN_PATTERN,
@@ -24,21 +22,23 @@ import { makeAcpHost, withAcpAgent } from "../acp/host.ts";
 import { record, text } from "../acp/json.ts";
 import { makeAcpMapper } from "../acp/mapper.ts";
 import {
+  antigravityCurrentModel,
   antigravityMode,
   antigravityModels,
   antigravityToolName,
   autoAnswer,
   configFolderName,
-  configOption,
   outputText,
   promptUsage,
   toolFor,
 } from "./extensions.ts";
 import {
-  antigravitySubscriptionLimits,
   antigravityUsageEnv,
   isAntigravitySignedOut,
   isAntigravityUsageUnsupported,
+  parseAntigravityUsageOutput,
+  parseAntigravityVersion,
+  supportsAntigravityUsage,
 } from "./limits.ts";
 import { refuseCustomizations } from "./workspace.ts";
 
@@ -61,13 +61,24 @@ export const ANTIGRAVITY_CAPABILITIES: AgentCapabilities = {
 /** The arguments every Antigravity agent starts with: its ACP server over stdio. */
 export const ANTIGRAVITY_AGENT_ARGS = ["acp"] as const;
 
+/** The arguments used to verify `agy` supports `usage --json` before invoking it. */
+export const ANTIGRAVITY_VERSION_ARGS = ["--version"] as const;
+
 /** The arguments used to read Antigravity's subscription quota without starting a session. */
 export const ANTIGRAVITY_USAGE_ARGS = ["usage", "--json"] as const;
 
 const USAGE_TIMEOUT_MS = 30_000;
+const VERSION_TIMEOUT_MS = 10_000;
 const USAGE_MAX_BUFFER = 512 * 1024;
+const USAGE_KILL_GRACE_MS = 1_000;
 const USAGE_UNSUPPORTED_MESSAGE =
   "Update Antigravity to 1.5.22 or newer to read subscription limits.";
+const unsupportedError = () =>
+  new AgentUnavailable({
+    agent: "antigravity",
+    reason: "startup-failed",
+    message: USAGE_UNSUPPORTED_MESSAGE,
+  });
 
 export interface AntigravityUsageOutput {
   readonly stdout: string;
@@ -81,51 +92,29 @@ export type RunAntigravityUsage = (
   env: Record<string, string>,
 ) => Effect.Effect<AntigravityUsageOutput, AgentUnavailable>;
 
-const runAgyUsage: RunAntigravityUsage = (binary, args, env) => {
-  const batch = process.platform === "win32" && isWindowsBatchFile(binary);
-  const invocation = batch ? batchFileInvocation(binary, args) : { file: binary, args };
-  return Effect.callback<AntigravityUsageOutput, AgentUnavailable>((resume, signal) => {
-    execFile(
-      invocation.file,
-      [...invocation.args],
-      {
-        env,
-        ...(batch ? { shell: true } : {}),
-        signal,
-        windowsHide: true,
-        encoding: "utf8",
-        maxBuffer: USAGE_MAX_BUFFER,
-      },
-      (error, stdout, stderr) => {
-        if (error === null) return resume(Effect.succeed({ stdout, stderr, exitCode: 0 }));
-        if (typeof error.code === "number")
-          return resume(Effect.succeed({ stdout, stderr, exitCode: error.code }));
-        if (error.signal) return resume(Effect.succeed({ stdout, stderr, exitCode: null }));
-        resume(
-          Effect.fail(
-            new AgentUnavailable({
-              agent: "antigravity",
-              reason: "startup-failed",
-              message: `Antigravity could not read subscription limits: ${error.message}`,
-            }),
-          ),
-        );
-      },
-    );
+const runAgyUsage: RunAntigravityUsage = (binary, args, env) =>
+  runCommand(binary, args, {
+    env,
+    timeoutMs: args[0] === "--version" ? VERSION_TIMEOUT_MS : USAGE_TIMEOUT_MS,
+    isolateSession: true,
+    captureStderr: true,
+    maxBytes: USAGE_MAX_BUFFER,
+    killGraceMs: USAGE_KILL_GRACE_MS,
   }).pipe(
-    Effect.timeoutOrElse({
-      duration: USAGE_TIMEOUT_MS,
-      orElse: () =>
-        Effect.fail(
-          new AgentUnavailable({
-            agent: "antigravity",
-            reason: "startup-failed",
-            message: "Antigravity subscription limit query timed out.",
-          }),
-        ),
-    }),
+    Effect.map((output) => ({
+      stdout: output.stdout,
+      stderr: output.stderr ?? "",
+      exitCode: output.exitCode,
+    })),
+    Effect.mapError(
+      (error) =>
+        new AgentUnavailable({
+          agent: "antigravity",
+          reason: "startup-failed",
+          message: `Antigravity could not read subscription limits: ${error.message}`,
+        }),
+    ),
   );
-};
 
 /** What a failed start or session says when the CLI has no usable sign-in. */
 export const SIGN_IN_MESSAGE =
@@ -226,7 +215,7 @@ const ANTIGRAVITY: AcpAgentSpec = {
         modeId: antigravityMode(mode, gate),
       });
 
-      let model = text(configOption(opened, "model")["currentValue"]) ?? "";
+      let model = antigravityCurrentModel(opened, models);
       const applyModel = (wanted: string | undefined, effort: ReasoningVariant | undefined) =>
         Effect.gen(function* () {
           if (wanted !== undefined && wanted !== "" && wanted !== "default" && wanted !== model) {
@@ -237,7 +226,7 @@ const ANTIGRAVITY: AcpAgentSpec = {
             });
             model = wanted;
           }
-          mapper.setModel(model);
+          if (model !== "") mapper.setModel(model);
           const efforts = models.find((each) => each.id === model)?.efforts ?? [];
           if (effort !== undefined && efforts.includes(effort))
             yield* call("Antigravity didn't change thinking level", "session/set_config_option", {
@@ -305,10 +294,15 @@ export const makeAntigravityHost = (
       autoAnswer(mode, gate, call, roots, server, guarded),
   };
   let signedOut = false;
-  let usageUnsupported = false;
-  const clearLatches = () => {
+  let usageCapableBinary: string | undefined;
+  let usageUnsupportedBinary: string | undefined;
+  const clearSignedOut = () => {
     signedOut = false;
-    usageUnsupported = false;
+  };
+  const clearAllLatches = () => {
+    signedOut = false;
+    usageCapableBinary = undefined;
+    usageUnsupportedBinary = undefined;
   };
   const readSubscriptionLimits = Effect.gen(function* () {
     if (signedOut) {
@@ -318,19 +312,65 @@ export const makeAntigravityHost = (
         message: SIGN_IN_MESSAGE,
       });
     }
-    if (usageUnsupported) {
+    const binary = yield* config.binary;
+    if (usageUnsupportedBinary === binary) {
+      return yield* unsupportedError();
+    }
+    const env = antigravityUsageEnv(yield* usageEnv ?? config.env);
+    if (usageCapableBinary !== binary) {
+      const version = yield* runUsage(binary, ANTIGRAVITY_VERSION_ARGS, env);
+      const versionText = `${version.stdout}\n${version.stderr}`;
+      if (version.exitCode === 0) {
+        if (!supportsAntigravityUsage(versionText)) {
+          usageUnsupportedBinary = binary;
+          return yield* unsupportedError();
+        }
+        usageCapableBinary = binary;
+      } else {
+        if (
+          (parseAntigravityVersion(versionText) !== undefined &&
+            !supportsAntigravityUsage(versionText)) ||
+          isAntigravityUsageUnsupported(versionText)
+        ) {
+          usageUnsupportedBinary = binary;
+          return yield* unsupportedError();
+        }
+        return yield* new AgentUnavailable({
+          agent: "antigravity",
+          reason: "startup-failed",
+          message: "Antigravity could not verify CLI version before reading subscription limits.",
+        });
+      }
+    }
+    const output = yield* runUsage(binary, ANTIGRAVITY_USAGE_ARGS, env);
+    if (output.exitCode === 0) {
+      const parsed = parseAntigravityUsageOutput(output.stdout);
+      if (parsed.ok) return parsed.reports;
+      if (parsed.reason === "signed-out") {
+        signedOut = true;
+        return yield* new AgentUnavailable({
+          agent: "antigravity",
+          reason: "not-logged-in",
+          message: SIGN_IN_MESSAGE,
+        });
+      }
+      if (parsed.reason === "unsupported" || parsed.reason === "billed-turn") {
+        usageUnsupportedBinary = binary;
+        usageCapableBinary = undefined;
+        return yield* unsupportedError();
+      }
       return yield* new AgentUnavailable({
         agent: "antigravity",
         reason: "startup-failed",
-        message: USAGE_UNSUPPORTED_MESSAGE,
+        message: `Antigravity returned invalid subscription limit output: ${parsed.detail}`,
       });
     }
-    const binary = yield* config.binary;
-    const env = antigravityUsageEnv(yield* usageEnv ?? config.env);
-    const output = yield* runUsage(binary, ANTIGRAVITY_USAGE_ARGS, env);
-    if (output.exitCode === 0) return antigravitySubscriptionLimits(output.stdout);
+    const parsedError = parseAntigravityUsageOutput(output.stdout);
     const combined = `${output.stderr}\n${output.stdout}`;
-    if (isAntigravitySignedOut(combined)) {
+    if (
+      (!parsedError.ok && parsedError.reason === "signed-out") ||
+      isAntigravitySignedOut(combined)
+    ) {
       signedOut = true;
       return yield* new AgentUnavailable({
         agent: "antigravity",
@@ -338,13 +378,14 @@ export const makeAntigravityHost = (
         message: SIGN_IN_MESSAGE,
       });
     }
-    if (isAntigravityUsageUnsupported(combined)) {
-      usageUnsupported = true;
-      return yield* new AgentUnavailable({
-        agent: "antigravity",
-        reason: "startup-failed",
-        message: USAGE_UNSUPPORTED_MESSAGE,
-      });
+    if (
+      (!parsedError.ok &&
+        (parsedError.reason === "unsupported" || parsedError.reason === "billed-turn")) ||
+      isAntigravityUsageUnsupported(combined)
+    ) {
+      usageUnsupportedBinary = binary;
+      usageCapableBinary = undefined;
+      return yield* unsupportedError();
     }
     return yield* new AgentUnavailable({
       agent: "antigravity",
@@ -364,10 +405,12 @@ export const makeAntigravityHost = (
   });
   return Effect.succeed({
     ...base,
-    open: (options) => base.open(options).pipe(Effect.tap(() => Effect.sync(clearLatches))),
+    open: (options) => base.open(options).pipe(Effect.tap(() => Effect.sync(clearSignedOut))),
     listModels: (options) =>
-      base.listModels(options).pipe(Effect.tap(() => Effect.sync(clearLatches))),
+      base.listModels(options).pipe(Effect.tap(() => Effect.sync(clearSignedOut))),
     reloadConfig: (profileId) =>
-      Effect.sync(clearLatches).pipe(Effect.andThen(base.reloadConfig?.(profileId) ?? Effect.void)),
+      Effect.sync(clearAllLatches).pipe(
+        Effect.andThen(base.reloadConfig?.(profileId) ?? Effect.void),
+      ),
   });
 };

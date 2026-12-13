@@ -17,8 +17,13 @@ export const utcMinute = (at: number): string => `${new Date(at).toISOString().s
 const creditBalanceText = (balance: string): string =>
   balance.replace(/^\d+/, (whole) => whole.replace(/\B(?=(\d{3})+(?!\d))/g, ","));
 
+const limitAgentLabel = (limit: Pick<LimitUse, "agent" | "quota">): string =>
+  limit.agent === "antigravity" && limit.quota === "gemini"
+    ? "Antigravity Gemini"
+    : (LIMIT_AGENT[limit.agent] ?? limit.agent);
+
 const limitText = (limit: LimitUse): string =>
-  `${LIMIT_AGENT[limit.agent] ?? limit.agent} ${LIMIT_WINDOW[limit.window]} ${limit.usedPct}%` +
+  `${limitAgentLabel(limit)} ${LIMIT_WINDOW[limit.window]} ${limit.usedPct}%` +
   (limit.creditsUnlimited === true
     ? " (unlimited credits)"
     : limit.credits === true || limit.creditsAvailable === true
@@ -44,11 +49,12 @@ export const budgetLines = (budget: BudgetMeters, full = true): ReadonlyArray<st
   if (pause === undefined) return lines;
   for (const limit of limits) {
     if (limit.usedPct < pause && limit.hold === undefined) continue;
-    const name = `${LIMIT_AGENT[limit.agent] ?? limit.agent}'s ${LIMIT_WINDOW[limit.window]} limit`;
+    const agent = limitAgentLabel(limit);
+    const name = `${agent}'s ${LIMIT_WINDOW[limit.window]} limit`;
     const until = limit.resetsAt === undefined ? "it resets" : utcMinute(limit.resetsAt);
     lines.push(
       limit.hold === "paused"
-        ? `New ${LIMIT_AGENT[limit.agent] ?? limit.agent} workers are paused until ${until}, as the user chose at ${pause}% of ${name}: spawn_worker refuses them, running workers carry on, and a digest follows the reset.`
+        ? `New ${agent} workers are paused until ${until}, as the user chose at ${pause}% of ${name}: spawn_worker refuses them, running workers carry on, and a digest follows the reset.`
         : limit.hold === "keepGoing"
           ? `The user chose to keep spawning past ${pause}% of ${name} until ${until}.`
           : `${name} is at ${limit.usedPct}%: the next spawn_worker on it asks the user whether to pause new workers until ${until}.`,

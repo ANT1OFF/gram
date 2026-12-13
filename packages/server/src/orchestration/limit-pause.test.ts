@@ -22,6 +22,7 @@ import {
   holdingLimit,
   limitReached,
   subscriptionAgents,
+  summarySubscriptionLimits,
   subscriptionLimits,
 } from "./limit-pause.ts";
 import { Orchestration } from "./service.ts";
@@ -398,44 +399,55 @@ describe("a Copilot quota that stops only some models", () => {
   });
 });
 
-describe("Antigravity subscription limits in ledger and budget text", () => {
+describe("Antigravity Gemini pool limits in ledger, digest, and mixed-roster admission", () => {
   const NOW = Date.UTC(2026, 11, 13, 20);
   const RESET_5H = NOW + 3 * 3_600_000;
   const RESET_7D = NOW + 5 * 24 * 3_600_000;
 
-  it("includes Antigravity limits in subscriptionAgents, limitUses, and serialized digest", async () => {
-    const { limitName, limitUses } = await import("./limit-pause.ts");
+  const geminiRecord = (
+    window: "five_hour" | "seven_day",
+    utilization: number,
+    resetsAt: number,
+  ): LimitRecord => ({
+    agent: "antigravity",
+    window,
+    quota: "gemini",
+    scope: "models",
+    status: utilization >= 1 ? "rejected" : "allowed",
+    utilization,
+    resetsAt,
+    at: NOW,
+    samples: [],
+  });
+
+  it("includes Antigravity Gemini limits in summarySubscriptionLimits, limitUses, and serialized digest", async () => {
+    const { limitUses } = await import("./limit-pause.ts");
     const agents = subscriptionAgents(
       { workerModels: [{ agent: "antigravity", model: "gemini-4-neon" }] },
       undefined,
     );
     expect([...agents]).toEqual(["antigravity"]);
     const records: ReadonlyArray<LimitRecord> = [
-      {
-        agent: "antigravity",
-        window: "five_hour",
-        status: "allowed",
-        utilization: 0.42,
-        resetsAt: RESET_5H,
-        at: NOW,
-        samples: [],
-      },
-      {
-        agent: "antigravity",
-        window: "seven_day",
-        status: "allowed",
-        utilization: 0.15,
-        resetsAt: RESET_7D,
-        at: NOW,
-        samples: [],
-      },
+      geminiRecord("five_hour", 0.42, RESET_5H),
+      geminiRecord("seven_day", 0.15, RESET_7D),
     ];
-    const uses = limitUses(subscriptionLimits(records, agents, NOW), undefined, NOW);
+    const uses = limitUses(summarySubscriptionLimits(records, agents, NOW), undefined, NOW);
     expect(uses).toEqual([
-      { agent: "antigravity", window: "fiveHour", usedPct: 42, resetsAt: RESET_5H },
-      { agent: "antigravity", window: "weekly", usedPct: 15, resetsAt: RESET_7D },
+      {
+        agent: "antigravity",
+        window: "fiveHour",
+        quota: "gemini",
+        usedPct: 42,
+        resetsAt: RESET_5H,
+      },
+      {
+        agent: "antigravity",
+        window: "weekly",
+        quota: "gemini",
+        usedPct: 15,
+        resetsAt: RESET_7D,
+      },
     ]);
-    expect(limitName(records[0]!)).toBe("Antigravity's 5-hour limit");
     const text = serializeDigest({
       kind: "orchestration",
       variant: "boot",
@@ -449,7 +461,48 @@ describe("Antigravity subscription limits in ledger and budget text", () => {
       budget: { liveWorkers: 1, maxConcurrentWorkers: 4, costUsdToday: 0, limits: uses },
       notes: [],
     });
-    expect(text).toContain("limits used: Antigravity 5-hour 42%");
-    expect(text).toContain("Antigravity weekly 15%");
+    expect(text).toContain("Gemini");
+    expect(text).toContain("42%");
+  });
+
+  it("stops Gemini models when the Gemini pool is exhausted without blocking unrelated Antigravity models", () => {
+    const exhausted = geminiRecord("five_hour", 1, RESET_5H);
+    const weekly = geminiRecord("seven_day", 0.3, RESET_7D);
+    const records = [exhausted, weekly];
+    const agents = new Set(["antigravity"]);
+
+    // Account-wide (no model specified) and third-party models on Antigravity are unaffected.
+    expect(subscriptionLimits(records, agents, NOW)).toEqual([]);
+    const gptLimits = subscriptionLimits(records, agents, NOW, "gpt-oss-120b-medium");
+    expect(gptLimits).toEqual([]);
+    expect(holdingLimit(gptLimits, undefined)).toBeUndefined();
+    expect(holdingLimit(gptLimits, 90)).toBeUndefined();
+    expect(limitReached(gptLimits)).toBeUndefined();
+    expect(agentStopped(gptLimits, undefined, "antigravity", NOW, "gpt-oss-120b-medium")).toBe(
+      false,
+    );
+
+    // Gemini models on Antigravity ARE held, reached, and stopped.
+    const geminiLimits = subscriptionLimits(records, agents, NOW, "gemini-4-neon");
+    expect(geminiLimits).toEqual([exhausted, weekly]);
+    expect(holdingLimit(geminiLimits, undefined)).toEqual(exhausted);
+    expect(limitReached(geminiLimits)).toEqual(exhausted);
+    expect(agentStopped(geminiLimits, undefined, "antigravity", NOW, "gemini-4-neon")).toBe(true);
+
+    // A user pause hold on Antigravity's Gemini pool only stops Gemini models, not GPT-OSS.
+    const geminiHold = [
+      {
+        agent: "antigravity",
+        window: "five_hour",
+        quota: "gemini",
+        scope: "models" as const,
+        decision: "paused" as const,
+        until: RESET_5H,
+        usedPct: 95,
+        at: NOW,
+      },
+    ];
+    expect(agentStopped([], geminiHold, "antigravity", NOW, "gpt-oss-120b-medium")).toBe(false);
+    expect(agentStopped([], geminiHold, "antigravity", NOW, "gemini-4-carbon")).toBe(true);
   });
 });

@@ -5,7 +5,10 @@ import {
   isAntigravitySignedOut,
   isAntigravityUsageUnsupported,
   parseAntigravityUsageJson,
+  parseAntigravityUsageOutput,
   parseAntigravityUsageText,
+  parseAntigravityVersion,
+  supportsAntigravityUsage,
 } from "./limits.ts";
 
 const JSON_ENVELOPE = {
@@ -64,19 +67,81 @@ const JSON_ENVELOPE = {
 };
 
 describe("Antigravity subscription limit parsing", () => {
-  it("maps Gemini Models 5h and weekly buckets from `agy usage --json` and ignores third-party pools", () => {
+  it("maps Gemini Models 5h and weekly buckets as model-scoped gemini quota and ignores third-party pools", () => {
     expect(antigravitySubscriptionLimits(JSON.stringify(JSON_ENVELOPE))).toEqual([
       {
         status: "allowed",
         window: "seven_day",
+        quota: "gemini",
+        scope: "models",
         utilization: 0.25,
         resetsAt: Date.parse("2026-12-20T20:11:03Z"),
       },
       {
         status: "allowed",
         window: "five_hour",
+        quota: "gemini",
+        scope: "models",
         utilization: 0.6,
         resetsAt: Date.parse("2026-12-14T01:11:03Z"),
+      },
+    ]);
+  });
+
+  it("ignores a lookalike Gemini-prefixed pool placed ahead of Gemini Models in both JSON and TSV", () => {
+    expect(
+      parseAntigravityUsageJson({
+        status: "SUCCESS",
+        num_turns: 0,
+        command: {
+          name: "usage",
+          data: {
+            groups: [
+              {
+                name: "Gemini Business",
+                buckets: [
+                  {
+                    id: "gemini-business-5h",
+                    window: "5h",
+                    remaining_fraction: 0.05,
+                  },
+                ],
+              },
+              {
+                name: "Gemini Models",
+                buckets: [
+                  {
+                    id: "gemini-5h",
+                    window: "5h",
+                    remaining_fraction: 0.7,
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      }),
+    ).toEqual([
+      {
+        status: "allowed",
+        window: "five_hour",
+        quota: "gemini",
+        scope: "models",
+        utilization: expect.closeTo(0.3, 10),
+      },
+    ]);
+
+    const tsv = [
+      "Gemini Business\tFive Hour Limit Remaining\t5%\t",
+      "Gemini Models\tFive Hour Limit Remaining\t70%\t",
+    ].join("\n");
+    expect(parseAntigravityUsageText(tsv)).toEqual([
+      {
+        status: "allowed",
+        window: "five_hour",
+        quota: "gemini",
+        scope: "models",
+        utilization: expect.closeTo(0.3, 10),
       },
     ]);
   });
@@ -133,8 +198,8 @@ describe("Antigravity subscription limit parsing", () => {
         },
       }),
     ).toEqual([
-      { status: "rejected", window: "five_hour", utilization: 1 },
-      { status: "allowed", window: "seven_day", utilization: 0 },
+      { status: "rejected", window: "five_hour", quota: "gemini", scope: "models", utilization: 1 },
+      { status: "allowed", window: "seven_day", quota: "gemini", scope: "models", utilization: 0 },
     ]);
   });
 
@@ -154,46 +219,96 @@ describe("Antigravity subscription limit parsing", () => {
       {
         status: "allowed",
         window: "seven_day",
+        quota: "gemini",
+        scope: "models",
         utilization: 0.12,
         resetsAt: Date.parse("2026-12-20T20:11:03Z"),
       },
       {
         status: "allowed",
         window: "five_hour",
+        quota: "gemini",
+        scope: "models",
         utilization: 0,
       },
     ]);
   });
 
-  it("falls back to TSV response when JSON lacks structured groups, and rejects failed or billed envelopes", () => {
+  it("distinguishes authoritative empty snapshots from invalid, signed-out, and billed-turn output", () => {
     expect(
-      parseAntigravityUsageJson({
-        status: "SUCCESS",
-        num_turns: 0,
-        response:
-          "Gemini Models\tFive Hour Limit Remaining\t0%\t2026-12-14T01:11:03Z\n" +
-          "Claude and GPT models\tFive Hour Limit Remaining\t100%\t\n",
-      }),
-    ).toEqual([
-      {
-        status: "rejected",
-        window: "five_hour",
-        utilization: 1,
-        resetsAt: Date.parse("2026-12-14T01:11:03Z"),
-      },
-    ]);
+      parseAntigravityUsageOutput(
+        JSON.stringify({
+          status: "SUCCESS",
+          num_turns: 0,
+          command: { name: "usage", data: { groups: [] } },
+        }),
+      ),
+    ).toEqual({ ok: true, reports: [] });
 
-    expect(parseAntigravityUsageJson({ ...JSON_ENVELOPE, status: "ERROR" })).toEqual([]);
-    expect(parseAntigravityUsageJson({ ...JSON_ENVELOPE, num_turns: 1 })).toEqual([]);
-    expect(antigravitySubscriptionLimits("{not-json")).toEqual([]);
-    expect(antigravitySubscriptionLimits("")).toEqual([]);
+    expect(
+      parseAntigravityUsageOutput(
+        JSON.stringify({
+          status: "SUCCESS",
+          num_turns: 0,
+          response:
+            "Gemini Models\tFive Hour Limit Remaining\t0%\t2026-12-14T01:11:03Z\n" +
+            "Claude and GPT models\tFive Hour Limit Remaining\t100%\t\n",
+        }),
+      ),
+    ).toEqual({
+      ok: true,
+      reports: [
+        {
+          status: "rejected",
+          window: "five_hour",
+          quota: "gemini",
+          scope: "models",
+          utilization: 1,
+          resetsAt: Date.parse("2026-12-14T01:11:03Z"),
+        },
+      ],
+    });
+
+    expect(parseAntigravityUsageOutput("{truncated-json")).toMatchObject({
+      ok: false,
+      reason: "invalid",
+    });
+    expect(parseAntigravityUsageOutput("")).toMatchObject({ ok: false, reason: "invalid" });
+    expect(parseAntigravityUsageOutput("random diagnostic prose")).toMatchObject({
+      ok: false,
+      reason: "invalid",
+    });
+    expect(
+      parseAntigravityUsageOutput(JSON.stringify({ ...JSON_ENVELOPE, status: "ERROR" })),
+    ).toMatchObject({ ok: false, reason: "invalid" });
+    expect(
+      parseAntigravityUsageOutput(
+        JSON.stringify({
+          status: "ERROR",
+          error: "Please sign in to view account usage.",
+        }),
+      ),
+    ).toMatchObject({ ok: false, reason: "signed-out" });
+    expect(
+      parseAntigravityUsageOutput(JSON.stringify({ ...JSON_ENVELOPE, num_turns: 1 })),
+    ).toMatchObject({ ok: false, reason: "billed-turn" });
   });
 
-  it("strips inherited config overrides and disables auto-update in the usage env", () => {
+  it("builds a minimal allowlisted env that drops API keys, gateway tokens, and config overrides", () => {
     expect(
       antigravityUsageEnv({
         HOME: "/users/example",
         PATH: "/usr/bin",
+        LANG: "en_US.UTF-8",
+        LC_ALL: "en_US.UTF-8",
+        HTTPS_PROXY: "http://proxy.internal:8080",
+        SSL_CERT_FILE: "/etc/ssl/certs/ca.pem",
+        GEMINI_API_KEY: "synthetic-gemini-secret",
+        GOOGLE_API_KEY: "synthetic-google-secret",
+        ANTHROPIC_API_KEY: "synthetic-anthropic-secret",
+        OPENAI_API_KEY: "synthetic-openai-secret",
+        GH_TOKEN: "synthetic-gh-secret",
+        CUSTOM_GATEWAY_TOKEN: "synthetic-gateway-secret",
         ANTIGRAVITY_CONFIG_REL_DIR: ".custom",
         ANTIGRAVITY_PERM_GRANTS: "all",
         ANTIGRAVITY_PLUGIN_SHIM_DIR: "/shims",
@@ -202,11 +317,26 @@ describe("Antigravity subscription limit parsing", () => {
     ).toEqual({
       HOME: "/users/example",
       PATH: "/usr/bin",
+      LANG: "en_US.UTF-8",
+      LC_ALL: "en_US.UTF-8",
+      HTTPS_PROXY: "http://proxy.internal:8080",
+      SSL_CERT_FILE: "/etc/ssl/certs/ca.pem",
       AGY_CLI_DISABLE_AUTO_UPDATE: "true",
     });
   });
 
-  it("classifies signed-out and unsupported-subcommand CLI failures", () => {
+  it("checks CLI version capability against 1.5.22 and classifies signed-out/unsupported diagnostics", () => {
+    expect(parseAntigravityVersion("1.5.30\n")).toEqual([1, 5, 30]);
+    expect(parseAntigravityVersion("agy version 1.5.22 (build 123)")).toEqual([1, 5, 22]);
+    expect(parseAntigravityVersion("unknown")).toBeUndefined();
+    expect(supportsAntigravityUsage("1.5.21")).toBe(false);
+    expect(supportsAntigravityUsage("1.4.99")).toBe(false);
+    expect(supportsAntigravityUsage("1.5.22")).toBe(true);
+    expect(supportsAntigravityUsage("1.5.30")).toBe(true);
+    expect(supportsAntigravityUsage("1.6.0")).toBe(true);
+    expect(supportsAntigravityUsage("2.0.0")).toBe(true);
+    expect(supportsAntigravityUsage("no version here")).toBe(false);
+
     expect(
       isAntigravitySignedOut(
         "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in.",

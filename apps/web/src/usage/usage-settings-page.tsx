@@ -39,6 +39,7 @@ import {
   creditsText,
   forecastText,
   limitPercent,
+  limitProviderLabel,
   resetAtText,
   WINDOW_LABEL,
   windowWord,
@@ -209,7 +210,7 @@ function ProviderUsage({
             className="mr-2 inline-block size-2 rounded-full align-middle"
             style={{ background: PROVIDER_COLOR[provider] }}
           />
-          {agentLabel(provider)}
+          {limitProviderLabel(provider)}
         </h3>
         <span
           data-setting-description=""
@@ -265,7 +266,7 @@ function WindowCard({
   days: LimitHistoryDays;
   now: number;
 }) {
-  const name = `${agentLabel(provider)} ${windowWord(window)} limit`;
+  const name = `${limitProviderLabel(provider)} ${windowWord(window)} limit`;
   const percent = limit === undefined ? undefined : limitPercent(limit.utilization);
   const warns = limit !== undefined && limitWarns(limit);
   const spent = limit !== undefined && limitSpent(limit);

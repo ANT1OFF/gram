@@ -4,7 +4,7 @@ import {
   coarsenLimitPoints,
   creditBalanceNumber,
   isSubscriptionLimitWindow,
-  limitStopsAccount,
+  limitTrackedForSummary,
   sameLimitWindow,
   LIMIT_HISTORY_BUCKET_MS,
   LIMIT_HISTORY_RETENTION_MS,
@@ -154,7 +154,7 @@ export function makeLimitHistory(sql: SqlClient.SqlClient) {
       if (
         record.profileId !== undefined ||
         !isSubscriptionLimitWindow(record.window) ||
-        !limitStopsAccount(record)
+        !limitTrackedForSummary(record)
       )
         return;
       if (at - prunedAt >= LIMIT_HISTORY_PRUNE_EVERY_MS) yield* prune(at);

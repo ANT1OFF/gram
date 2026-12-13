@@ -1,8 +1,17 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { AgentHost } from "@gram/agents";
-import { AgentUnavailable, type SubscriptionLimitReport, type ThreadId } from "@gram/contracts";
+import {
+  AgentUnavailable,
+  DEFAULT_CHARTER,
+  HostId,
+  machineProjectRoot,
+  type SubscriptionLimitReport,
+  type ThreadId,
+  type WorkspaceId,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { EventHub } from "../events/event-hub.ts";
 import { AppActivity } from "../git/activity.ts";
@@ -365,16 +374,16 @@ describe("subscription limit polling", () => {
   );
 
   it.effect(
-    "does not poll Antigravity until it is in use, then throttles and clears on sign-out",
+    "does not poll Antigravity until it is in use, preserves readings on invalid/transient read, throttles, and clears on sign-out",
     () =>
       Effect.gen(function* () {
         let calls = 0;
-        let signedOut = false;
+        let mode: "ok" | "invalid" | "signedOut" = "ok";
         yield* Effect.gen(function* () {
           const poller = yield* UsageLimitPoller;
           const readings = yield* UsageLimitReadings;
           const store = yield* ThreadStore;
-          // No Antigravity thread, default model, workspace worker model or stored reading: never polled.
+          // No Antigravity thread, default model, or local workspace worker model: never polled.
           yield* poller.refresh;
           expect(calls).toBe(0);
           const { project } = yield* store.registerProject({ root: "/work/repo", name: "repo" });
@@ -396,9 +405,8 @@ describe("subscription limit polling", () => {
           yield* TestClock.adjust(LIMIT_POLL_MS);
           yield* poller.refresh;
           expect(calls).toBe(1);
-          expect(
-            (yield* readings.current).map((x) => [x.agent, x.window, x.utilization]).toSorted(),
-          ).toEqual([
+          const healthy = yield* readings.current;
+          expect(healthy.map((x) => [x.agent, x.window, x.utilization]).toSorted()).toEqual([
             ["antigravity", "five_hour", 0.25],
             ["antigravity", "seven_day", 0.1],
           ]);
@@ -406,11 +414,17 @@ describe("subscription limit polling", () => {
           yield* TestClock.adjust(LIMIT_POLL_MS);
           yield* poller.refresh;
           expect(calls).toBe(1);
-          // Once the Antigravity cadence passes, a signed-out response clears its readings.
-          signedOut = true;
+          // A malformed/invalid read fails with startup-failed and preserves healthy readings.
+          mode = "invalid";
           yield* TestClock.adjust(ANTIGRAVITY_LIMIT_POLL_MS);
           yield* poller.refresh;
           expect(calls).toBe(2);
+          expect(yield* readings.current).toEqual(healthy);
+          // Once signed out, its readings are cleared.
+          mode = "signedOut";
+          yield* TestClock.adjust(ANTIGRAVITY_LIMIT_POLL_MS);
+          yield* poller.refresh;
+          expect(calls).toBe(3);
           expect((yield* readings.current).some((x) => x.agent === "antigravity")).toBe(false);
         }).pipe(
           Effect.provide(
@@ -425,15 +439,28 @@ describe("subscription limit polling", () => {
                       "antigravity",
                       Effect.suspend(() => {
                         calls++;
-                        return signedOut
-                          ? Effect.fail(
-                              new AgentUnavailable({
-                                agent: "antigravity",
-                                reason: "not-logged-in",
-                                message: "synthetic signed out",
-                              }),
-                            )
-                          : Effect.succeed([report("five_hour", 0.25), report("seven_day", 0.1)]);
+                        if (mode === "invalid") {
+                          return Effect.fail(
+                            new AgentUnavailable({
+                              agent: "antigravity",
+                              reason: "startup-failed",
+                              message: "synthetic malformed output",
+                            }),
+                          );
+                        }
+                        if (mode === "signedOut") {
+                          return Effect.fail(
+                            new AgentUnavailable({
+                              agent: "antigravity",
+                              reason: "not-logged-in",
+                              message: "synthetic signed out",
+                            }),
+                          );
+                        }
+                        return Effect.succeed([
+                          { ...report("five_hour", 0.25), quota: "gemini", scope: "models" },
+                          { ...report("seven_day", 0.1), quota: "gemini", scope: "models" },
+                        ]);
                       }),
                     ),
                   ]),
@@ -444,5 +471,173 @@ describe("subscription limit polling", () => {
           Effect.scoped,
         );
       }),
+  );
+
+  it.effect(
+    "does not poll local Antigravity for remote threads, pending placement, remote workspaces, or after local removal",
+    () =>
+      Effect.gen(function* () {
+        let calls = 0;
+        const remoteHost = HostId.make("remote-host-1");
+        yield* Effect.gen(function* () {
+          const poller = yield* UsageLimitPoller;
+          const readings = yield* UsageLimitReadings;
+          const store = yield* ThreadStore;
+          const { project: localProject } = yield* store.registerProject({
+            root: "/work/repo",
+            name: "repo",
+          });
+          const { project: remoteProject } = yield* store.registerProject({
+            root: machineProjectRoot(remoteHost),
+            name: "remote",
+          });
+          // Remote checkout thread: must not start local CLI polling.
+          yield* store.insertThread({
+            id: "agy-remote" as ThreadId,
+            projectId: remoteProject.id,
+            title: "Remote Gemini thread",
+            userNamed: false,
+            model: { agent: "antigravity", model: "gemini-4-neon" },
+            mode: "default",
+            checkout: { kind: "main", path: "/remote/repo", hostId: remoteHost },
+            labels: [],
+            pinned: false,
+            parked: false,
+            unread: false,
+            createdAt: 1,
+            lastActivityAt: 1,
+          });
+          // Thread still awaiting machine placement: must not start local CLI polling.
+          yield* store.insertThread({
+            id: "agy-pending" as ThreadId,
+            projectId: localProject.id,
+            title: "Pending placement Gemini thread",
+            userNamed: false,
+            model: { agent: "antigravity", model: "gemini-4-neon" },
+            mode: "default",
+            checkout: { kind: "main", path: "/work/repo" },
+            awaitingMachine: {
+              since: 1,
+            },
+            labels: [],
+            pinned: false,
+            parked: false,
+            unread: false,
+            createdAt: 1,
+            lastActivityAt: 1,
+          });
+          // Workspace whose only project is a remote machine: must not trigger local polling.
+          yield* store.putWorkspace({
+            workspace: {
+              id: "ws-remote" as WorkspaceId,
+              name: "remote-ws",
+              projectIds: [remoteProject.id],
+              homeProjectId: remoteProject.id,
+              createdAt: 1,
+            },
+            charter: {
+              ...DEFAULT_CHARTER,
+              workerModels: [{ agent: "antigravity", model: "gemini-4-neon" }],
+            },
+            groups: {},
+          });
+          yield* poller.refresh;
+          expect(calls).toBe(0);
+
+          // Adding a local Antigravity thread enables polling.
+          yield* store.insertThread({
+            id: "agy-local" as ThreadId,
+            projectId: localProject.id,
+            title: "Local Gemini thread",
+            userNamed: false,
+            model: { agent: "antigravity", model: "gemini-4-neon" },
+            mode: "default",
+            checkout: { kind: "main", path: "/work/repo" },
+            labels: [],
+            pinned: false,
+            parked: false,
+            unread: false,
+            createdAt: 2,
+            lastActivityAt: 2,
+          });
+          yield* TestClock.adjust(LIMIT_POLL_MS);
+          yield* poller.refresh;
+          expect(calls).toBe(1);
+          expect((yield* readings.current).some((x) => x.agent === "antigravity")).toBe(true);
+
+          // Removing the last local thread stops future polls even while prior readings remain stored.
+          yield* store.removeThread("agy-local" as ThreadId);
+          yield* TestClock.adjust(ANTIGRAVITY_LIMIT_POLL_MS);
+          yield* poller.refresh;
+          expect(calls).toBe(1);
+        }).pipe(
+          Effect.provide(
+            UsageLimitPoller.layer.pipe(
+              Layer.provideMerge(UsageLimitReadings.layer),
+              Layer.provideMerge(EventHub.layer),
+              Layer.provideMerge(ThreadStore.layerSqlite(":memory:")),
+              Layer.provide(
+                Layer.succeed(AgentHosts)(
+                  AgentHosts.fromHosts([
+                    host(
+                      "antigravity",
+                      Effect.sync(() => {
+                        calls++;
+                        return [report("five_hour", 0.3), report("seven_day", 0.15)];
+                      }),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+          Effect.scoped,
+        );
+      }),
+  );
+
+  it.effect("fails closed for Antigravity polling when ThreadStore is absent", () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      yield* Effect.gen(function* () {
+        const poller = yield* UsageLimitPoller;
+        yield* poller.refresh;
+        expect(calls).toBe(0);
+      }).pipe(
+        Effect.provide(
+          UsageLimitPoller.layer.pipe(
+            Layer.provide(
+              Layer.succeed(UsageLimitReadings)(
+                UsageLimitReadings.of({
+                  current: Effect.succeed([]),
+                  all: Effect.succeed([]),
+                  replaceSubscription: () => Effect.void,
+                  record: () => Effect.void,
+                  changes: Stream.empty,
+                  admitted: () => Effect.void,
+                  history: () =>
+                    Effect.succeed({ from: 0, to: 0, step: 0, windows: [], credits: [] }),
+                }),
+              ),
+            ),
+            Layer.provideMerge(EventHub.layer),
+            Layer.provide(
+              Layer.succeed(AgentHosts)(
+                AgentHosts.fromHosts([
+                  host(
+                    "antigravity",
+                    Effect.sync(() => {
+                      calls++;
+                      return [report("five_hour", 0.3)];
+                    }),
+                  ),
+                ]),
+              ),
+            ),
+          ),
+        ),
+        Effect.scoped,
+      );
+    }),
   );
 });

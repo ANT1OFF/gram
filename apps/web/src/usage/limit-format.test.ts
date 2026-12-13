@@ -101,9 +101,9 @@ describe("limit formatting", () => {
     };
     expect(meterText(tightest)).toBe("Claude 42% used");
     expect(meterText({ ...tightest, provider: "codex" })).toBe("Codex 42% used");
-    expect(meterText({ ...tightest, provider: "antigravity" })).toBe("Antigravity 42% used");
+    expect(meterText({ ...tightest, provider: "antigravity" })).toBe("Gemini 42% used");
     expect(limitShareText({ agent: "antigravity", usedPct: 80, window: "five_hour" })).toBe(
-      "Antigravity is at 80% of its 5-hour limit",
+      "Gemini is at 80% of its 5-hour limit",
     );
     // The hover names whose number it is first, then what a click opens.
     expect(meterHint({ ...tightest, provider: "codex" })).toBe(
