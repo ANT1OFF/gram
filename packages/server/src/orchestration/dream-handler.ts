@@ -276,7 +276,11 @@ export const dreamHandlers = Effect.gen(function* () {
     "memory.read": ({ workspaceId, path }) =>
       Effect.gen(function* () {
         yield* guard(workspaceId);
-        const content = yield* memory.read(workspaceId, path);
+        const view =
+          path.toLowerCase() === QUESTIONS_FILE
+            ? yield* memoryQuestions.view(workspaceId)
+            : undefined;
+        const content = view ?? (yield* memory.read(workspaceId, path));
         const keptFromWorkers = yield* memory.workerProblem(workspaceId, path);
         return { path, content, ...(keptFromWorkers === undefined ? {} : { keptFromWorkers }) };
       }),

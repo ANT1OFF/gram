@@ -892,7 +892,7 @@ export const findQuestion = (
 };
 
 /** What the server's store of the questions is read and written with (`questions-doc.ts`). */
-export const questionsFileParts = { parse: parseFile, withIds, render, nextId };
+export const questionsFileParts = { parse: parseFile, withIds, render, renderEntry, nextId };
 
 /** The answer as the file keeps it: on one line, clipped. */
 export const keptAnswer = (answer: string): string => clip(oneLine(answer), QUESTION_ANSWER_KEPT);

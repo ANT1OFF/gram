@@ -12,7 +12,6 @@ import {
   FEATURE_STAGE_NOTE_MAX,
   FEATURE_STAGE_MAX,
   MAX_PLAN_STEPS,
-  QUESTIONS_FILE,
   QUESTION_TEXT_MAX,
   QUESTION_CONTEXT_MAX,
   FORWARD_CONTEXT_MAX,
@@ -83,7 +82,7 @@ import {
   WorkerSandbox,
 } from "./tool-inputs.ts";
 import { appendEntry, editPassage, memoryRevision, OrchestrationMemory } from "./memory.ts";
-import { noQuestionsAsked } from "./question-edits.ts";
+import { isQuestionsFile, questionsFileRefusal, readQuestions } from "./question-edits.ts";
 import { prWakeEventOf, prWatchSeenOf, refusal } from "./rules.ts";
 import { MAX_WORKER_REPOS, Orchestration } from "./service.ts";
 import { attachUserWords, USER_MESSAGES_MAX, withBriefFooter } from "./user-words.ts";
@@ -863,13 +862,22 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         name: "memory_read",
         class: "self",
         description:
-          "Use `file` (`path` is an alias), relative to the memory root. Read one memory note's text and its `revision`, which `memory_write` and `memory_delete` take.",
+          "Use `file` (`path` is an alias), relative to the memory root. Read one memory note's text and its `revision`, which `memory_write` and `memory_delete` take. For questions.md, `question` (an id such as Q12, or words) reads matching questions from Gram's whole record, older ones the file has no room for included.",
       },
       audience: ["orchestrator", "worker"],
-      input: inputAliases(Schema.Struct({ path: Schema.NonEmptyString }), { path: ["file"] }),
-      handle: (caller, { path }) =>
+      input: inputAliases(
+        Schema.Struct({
+          path: Schema.NonEmptyString,
+          question: Schema.optionalKey(Schema.NonEmptyString),
+        }),
+        { path: ["file"] },
+      ),
+      handle: (caller, { path, question }) =>
         Effect.gen(function* () {
           const { workspaceId, asWorker } = yield* readableMemoryOf("memory_read", caller);
+          const asked = { asWorker, path, question };
+          const kept = yield* readQuestions(orchestration.memoryQuestions, workspaceId, asked);
+          if (kept !== undefined) return kept;
           const content = asWorker
             ? yield* memory.readForWorker(workspaceId, path)
             : yield* memory.read(workspaceId, path);
@@ -888,6 +896,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
     ) =>
       Effect.gen(function* () {
         const { workspaceId, asWorker } = yield* readableMemoryOf(tool, caller);
+        if (!asWorker && isQuestionsFile(path)) return yield* questionsFileRefusal(tool);
         const { write, revision } = yield* memory.modify(
           workspaceId,
           path,
@@ -898,22 +907,12 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
               : typeof next === "string"
                 ? Effect.succeed(next)
                 : Effect.fail(new AppToolError({ tool, message: next.problem }));
-            return Effect.flatMap(made, (content) =>
-              path === QUESTIONS_FILE
-                ? Effect.as(noQuestionsAsked(tool, current, content), {
-                    content,
-                    result: undefined,
-                  })
-                : Effect.succeed({ content, result: undefined }),
-            );
+            return Effect.map(made, (content) => ({ content, result: undefined }));
           },
           { asWorker },
         );
-        const settled =
-          path === QUESTIONS_FILE && (yield* orchestration.memoryQuestions.settle(workspaceId));
         yield* showWrite(caller, workspaceId, write);
-        const now = settled ? memoryRevision(yield* memory.read(workspaceId, path)) : revision;
-        return { path: write.path, bytes: write.bytes, revision: now };
+        return { path: write.path, bytes: write.bytes, revision };
       }).pipe(Effect.mapError(failed(tool)));
 
     const memoryWrite = defineAppTool({
@@ -1004,6 +1003,9 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
       handle: (caller, { path, revision }) =>
         Effect.gen(function* () {
           const { workspaceId, asWorker } = yield* readableMemoryOf("memory_delete", caller);
+          if (!asWorker && isQuestionsFile(path)) {
+            return yield* questionsFileRefusal("memory_delete");
+          }
           if (asWorker && revision === undefined) {
             return yield* new AppToolError({
               tool: "memory_delete",
@@ -1017,7 +1019,6 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
             asWorker,
             check: (current) => checkRevision("memory_delete", path, revision, current),
           });
-          if (path === QUESTIONS_FILE) yield* orchestration.memoryQuestions.settle(workspaceId);
           yield* showWrite(caller, workspaceId, write);
           return { path: write.path, deleted: true };
         }).pipe(Effect.mapError(failed("memory_delete"))),
@@ -1057,7 +1058,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
               questionEdit("ask_user", askQuestion(current, confined, date)),
             ),
           );
-          yield* showWrite(caller, workspaceId, write);
+          if (write !== undefined) yield* showWrite(caller, workspaceId, write);
           return { id: result.id, updated: result.updated, reopened: result.reopened };
         }).pipe(Effect.mapError(failed("ask_user"))),
     });
@@ -1098,7 +1099,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
             workspaceId,
             (current) => questionEdit("close_question", closeQuestion(current, input, date)),
           );
-          yield* showWrite(caller, workspaceId, write);
+          if (write !== undefined) yield* showWrite(caller, workspaceId, write);
           return { id: result.id, closed: true };
         }).pipe(Effect.mapError(failed("close_question"))),
     });

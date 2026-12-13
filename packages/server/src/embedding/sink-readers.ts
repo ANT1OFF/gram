@@ -1,4 +1,5 @@
 import { parseQuestions, QUESTIONS_FILE } from "@gram/contracts";
+import { storedQuestionList } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import type { OrchestrationMemoryShape } from "../orchestration/memory.ts";
 import { readOutbox as readStoredOutbox } from "../orchestration/outbox.ts";
@@ -57,15 +58,25 @@ export const storeSinkReaders = (
               return none;
             }
             const thread = yield* store.getThread(threadId);
-            const content = yield* memory
-              .read(state.workspace.id, QUESTIONS_FILE)
-              .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
+            const kept = readStoredOutbox(yield* store.getOutbox(state.workspace.id)).state
+              .memoryQuestions;
+            const content =
+              kept !== undefined
+                ? undefined
+                : yield* memory
+                    .read(state.workspace.id, QUESTIONS_FILE)
+                    .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined)));
             const one: SinkOrchestrator[] = [
               {
                 workspaceId: state.workspace.id,
                 thread,
                 paused: state.paused,
-                questions: content === undefined ? [] : parseQuestions(content),
+                questions:
+                  kept !== undefined
+                    ? storedQuestionList(kept)
+                    : content === undefined
+                      ? []
+                      : parseQuestions(content),
               },
             ];
             return one;

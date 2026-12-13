@@ -139,12 +139,12 @@ const memoryShapeLines = (input: DreamPromptInput): ReadonlyArray<string> => [
   `- repos/<name>.md — what was learned about working in one repo${
     input.repos.length === 0 ? "" : ` (${input.repos.join(", ")})`
   }.`,
-  "- questions.md — questions for the user, which Gram shows with an Answer button; this is how you ask, never by waiting. Keep its shape: an entry is `## Q3 · open · 2026-09-25`, then the question on one line, its context, and any choices as an `Options (pick one):` or `Options (pick any):` numbered list, `1. Label — description`, with ` (recommended)` after the one to pick. A settled entry is closed, not deleted: `## Q3 · answered 2026-09-26` (or `decided`, `withdrawn`, `superseded`) and an `Answer:` or `Decided:` line. A closed entry older than a month may be folded into decisions.md instead.",
+  "- questions.md — questions for the user, which Gram shows with an Answer button; this is how you ask, never by waiting. Gram writes it from its own record of the questions, with every open one and the newest closed ones, so copy it from input/memory/ as it is: a change to an entry already there, or dropping one, is not taken. Only an entry you add is: `## Q<next number> · open · 2026-09-25`, then the question on one line, its context, and any choices as an `Options (pick one):` or `Options (pick any):` numbered list, `1. Label — description`, with ` (recommended)` after the one to pick.",
   "- one note per other subject, such as a system, a trap or how the user likes something done, named for it: two notes never hold one subject.",
   `Markdown files only, at most ${kb(MEMORY_FILE_MAX_BYTES)} each and ${MEMORY_MAX_FILES} files in all, no deeper than repos/<name>.md. Every entry carries a date and a source (a session file name, a PR, a thread id): a fact without a date can't be judged stale, and one without a source can't be checked.`,
   "Do not restate CLAUDE.md or AGENTS.md: agents load those anyway. Record only what they don't say.",
   "Store nothing derivable: no lists of current workers, branches or PR states.",
-  "Where two sessions contradict each other and you can't tell which holds, do not pick: add an entry to questions.md naming both.",
+  "Where two sessions contradict each other and you can't tell which holds, do not pick: add an entry to the end of questions.md naming both.",
   "Where an entry a later session will act on (a command, a path, a convention, a ruling and its why) is new or changed, say how you checked it: `(verified 2026-09-25: thread t-123, seq 48)`, `(verified 2026-09-25: PR #12 merged)`, or `(unverified 2026-09-25: no session says so)`.",
 ];
 
