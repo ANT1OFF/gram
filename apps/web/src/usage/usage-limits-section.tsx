@@ -23,6 +23,7 @@ import {
   forecastText,
   CREDITS_TEXT,
   limitPercent,
+  limitProviderLabel,
   PROVIDER_SHORT,
   resetAtText,
   WINDOW_LABEL,
@@ -100,7 +101,7 @@ export function UsageLimitsSection({
       {providers.length === 0 ? (
         <p className="text-reading text-muted-foreground" data-testid="usage-limits-none">
           {provider === undefined
-            ? "Limits appear here once Claude Code, Codex or Grok Build reports one."
+            ? "Limits appear here once Claude Code, Codex, Antigravity or Grok Build reports one."
             : LIMIT_PROVIDERS.some((known) => known === provider)
               ? `Limits appear here once ${agentLabel(provider)} reports one.`
               : `${agentLabel(provider)} reports no plan limits to Gram.`}
@@ -138,7 +139,7 @@ function LimitCard({
   now: number;
   history: readonly UsageLimitObservation[];
 }) {
-  const name = `${agentLabel(provider)} ${windowWord(window)} limit`;
+  const name = `${limitProviderLabel(provider)} ${windowWord(window)} limit`;
   if (limit === undefined)
     return (
       <div
@@ -237,7 +238,7 @@ function LimitCard({
           now={now}
           span={HISTORY_SPAN[window]}
           colour={PROVIDER_COLOR[provider]}
-          label={`${agentLabel(provider)} ${windowWord(window)} limit, ${HISTORY_SPAN_LABEL[window]}, from local history`}
+          label={`${limitProviderLabel(provider)} ${windowWord(window)} limit, ${HISTORY_SPAN_LABEL[window]}, from local history`}
         />
       )}
     </div>

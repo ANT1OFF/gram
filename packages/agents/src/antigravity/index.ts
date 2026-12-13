@@ -1,4 +1,19 @@
 export {
+  ANTIGRAVITY_USAGE_MIN_VERSION,
+  antigravitySubscriptionLimits,
+  antigravityUsageEnv,
+  isAntigravitySignedOut,
+  isAntigravityUsageUnsupported,
+  parseAntigravityUsageJson,
+  parseAntigravityUsageJsonResult,
+  parseAntigravityUsageOutput,
+  parseAntigravityUsageText,
+  parseAntigravityVersion,
+  supportsAntigravityUsage,
+  type AntigravityUsageParseResult,
+} from "./limits.ts";
+export {
+  antigravityCurrentModel,
   antigravityMode,
   antigravityModels,
   antigravityToolName,
@@ -9,11 +24,15 @@ export {
 } from "./extensions.ts";
 export {
   ANTIGRAVITY_AGENT_ARGS,
+  ANTIGRAVITY_USAGE_ARGS,
+  ANTIGRAVITY_VERSION_ARGS,
   API_KEY_NOTICE,
   ANTIGRAVITY_CAPABILITIES,
   makeAntigravityHost,
   SIGN_IN_MESSAGE,
   withHeadlessSignIn,
+  type AntigravityUsageOutput,
+  type RunAntigravityUsage,
 } from "./session.ts";
 export { AntigravityHost, AntigravityHostLive, type AntigravityHostLiveConfig } from "./live.ts";
 export {
