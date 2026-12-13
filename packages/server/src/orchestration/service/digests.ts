@@ -401,7 +401,7 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
               `Worker [thread ${removal.threadId}] was ${removal.action === "moved" ? "moved to another workspace" : removal.action} while live; it is no longer your worker.`,
           ),
           ...(outbox.dueWakes ?? []).map(orchestratorWakeNote),
-          ...mergeGapNotes(found.features),
+          ...mergeGapNotes(features),
           ...(context.note === undefined ? [] : [context.note]),
           ...(limitNote === undefined ? [] : [limitNote]),
           ...(switchNote === undefined ? [] : [switchNote]),

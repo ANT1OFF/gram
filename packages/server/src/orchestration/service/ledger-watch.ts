@@ -186,10 +186,15 @@ export const makeLedgerWatch = (
       );
       const workerIds = new Set<string>(workers.map((worker) => worker.id));
       const known = new Set<string>(threads.map((thread) => thread.id));
-      trackUnarmedReady(readySince, new Set(facts.flatMap(unarmedReadyKeys)), now, (key) => {
-        const id = key.split(" ")[0]!;
-        return workerIds.has(id) || !known.has(id);
-      });
+      trackUnarmedReady(
+        readySince,
+        new Set(facts.flatMap((each) => unarmedReadyKeys(each, threads))),
+        now,
+        (key) => {
+          const id = key.split(" ")[0]!;
+          return workerIds.has(id) || !known.has(id);
+        },
+      );
       const features = featuresOf(
         facts.map((each) => ({ ...each, readySince })),
         state,

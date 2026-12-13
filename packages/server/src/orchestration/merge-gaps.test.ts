@@ -2,12 +2,19 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   IDLE_HOLD_FLAG_MIN,
   serializeDigest,
+  ThreadId,
   UNARMED_READY_FLAG_MIN,
   type MergeIntent,
   type PrStatus,
 } from "@gram/contracts";
 import { featuresOf, type WorkerFacts } from "./ledger.ts";
-import { mergeGapNotes, trackUnarmedReady, unarmedReadyKeys } from "./merge-gaps.ts";
+import {
+  mergeGapNotes,
+  mergeGapsOf,
+  nextMergeGapDue,
+  trackUnarmedReady,
+  unarmedReadyKeys,
+} from "./merge-gaps.ts";
 
 // A worker's PR that is green and mergeable with nothing set to merge or hold it is flagged once it
 // has sat so a while, and a hold waiting on an agent with nothing set to end it likewise.
@@ -127,6 +134,99 @@ const held = (heldAt: number): MergeIntent => ({
   setAt: heldAt,
 });
 
+const followed = { repo: "acme/shop", number: 13, monitor: false };
+const theirs = badge({
+  number: 13,
+  url: "https://github.com/acme/shop/pull/13",
+  author: "someone",
+  headRef: "their-branch",
+});
+const follower = (author: string) =>
+  facts({
+    thread: { ...facts().thread, extraPrs: [followed] },
+    badge: badge({ author: "gram-bot" }),
+    extraBadges: [{ ...theirs, author }],
+  });
+const claimer = {
+  ...facts().thread,
+  id: ThreadId.make("other"),
+  boundPr: {
+    ...followed,
+    mergeWhenReady: {
+      method: "squash",
+      allowedBy: "autonomy",
+      hold: "waits on a review",
+      setAt: 0,
+    },
+  },
+} as WorkerFacts["thread"];
+
+describe("a PR the worker only follows", () => {
+  it("is flagged when it is the worker's own, by who opened it", () => {
+    expect(unarmedReadyKeys(follower("gram-bot"))).toContain("w acme/shop#13");
+  });
+
+  it("is not flagged when someone else opened it, from a branch not the worker's", () => {
+    expect(unarmedReadyKeys(follower("someone"))).not.toContain("w acme/shop#13");
+  });
+
+  it("is not flagged while another thread holds it, which is that thread's decision", () => {
+    expect(unarmedReadyKeys(follower("gram-bot"), [claimer])).not.toContain("w acme/shop#13");
+  });
+});
+
+describe("a PR whose badge went stale", () => {
+  it("does not count as ready, and starts its time over once fresh again", () => {
+    const since = new Map<string, number>();
+    const stale = facts({ badge: badge({ stale: { reason: "rate limited", since: 0 } }) });
+    surveyed(since, facts(), 0);
+    expect(rowOf(surveyed(since, stale, 10 * MIN)).pr?.unarmedReadyMin).toBeUndefined();
+    expect(since.size).toBe(0);
+    surveyed(since, facts(), 20 * MIN);
+    expect(rowOf(surveyed(since, facts(), 30 * MIN)).pr?.unarmedReadyMin).toBeUndefined();
+    const flagged = rowOf(surveyed(since, facts(), (20 + UNARMED_READY_FLAG_MIN) * MIN));
+    expect(flagged.pr?.unarmedReadyMin).toBe(UNARMED_READY_FLAG_MIN);
+  });
+});
+
+describe("a followed PR in a repo the worker has no checkout of", () => {
+  const other = { repo: "acme/infra", number: 7, monitor: false };
+  const worker = (intent?: MergeIntent, extraBadges: ReadonlyArray<PrStatus> = []) =>
+    facts({
+      thread: {
+        ...facts().thread,
+        extraPrs: [{ ...other, ...(intent === undefined ? {} : { mergeWhenReady: intent }) }],
+      },
+      extraBadges,
+    });
+
+  it("keeps its row, with the badge it has", () => {
+    const infra = badge({ number: 7, url: "https://github.com/acme/infra/pull/7" });
+    const row = rowOf(featuresOf([{ ...worker(undefined, [infra]), now: 0 }]));
+    expect(row.morePrs).toEqual([expect.objectContaining({ repo: "acme/infra", number: 7 })]);
+  });
+
+  it("keeps its hold on the row while its badge is not known", () => {
+    const row = rowOf(featuresOf([{ ...worker(held(0)), now: IDLE_HOLD_FLAG_MIN * MIN }]));
+    expect(row.morePrs?.[0]).toMatchObject({
+      repo: "acme/infra",
+      number: 7,
+      mergeWhenReady: { hold: "waits on independent review", heldBy: "orchestrator" },
+    });
+  });
+});
+
+describe("the threshold a merge gap is next due at", () => {
+  it("is the earliest of a ready PR's and an agent hold's, after now", () => {
+    const thread = facts({}, held(0)).thread;
+    const since = new Map([["w acme/shop#13", 5 * MIN]]);
+    expect(nextMergeGapDue([thread], since, 0)).toBe((5 + UNARMED_READY_FLAG_MIN) * MIN);
+    expect(nextMergeGapDue([thread], since, 30 * MIN)).toBe(IDLE_HOLD_FLAG_MIN * MIN);
+    expect(nextMergeGapDue([thread], since, IDLE_HOLD_FLAG_MIN * MIN)).toBeUndefined();
+    expect(nextMergeGapDue([], since, 0)).toBeUndefined();
+  });
+});
+
 describe("a hold waiting on an agent", () => {
   const now = 10_000 * MIN;
   const at = (worker: WorkerFacts) => rowOf(featuresOf([{ ...worker, now }]));
@@ -147,6 +247,31 @@ describe("a hold waiting on an agent", () => {
     expect(at(facts({ wakes: [wake] }, old)).pr?.mergeWhenReady?.holdIdle).toBeUndefined();
   });
 });
+
+describe("the notes on merge gaps", () => {
+  const now = 10_000 * MIN;
+  const flagged = featuresOf([{ ...facts({}, held(now - IDLE_HOLD_FLAG_MIN * MIN)), now }]);
+  const withWorker = (edit: (worker: Worker) => Worker) =>
+    flagged.map((feature) => ({ ...feature, workers: feature.workers.map(edit) }));
+
+  it("leave out an archived worker's holds", () => {
+    expect(mergeGapsOf(flagged)).toHaveLength(1);
+    expect(mergeGapNotes(withWorker((worker) => ({ ...worker, state: "archived" })))).toEqual([]);
+  });
+
+  it("leave out a PR no longer open", () => {
+    const merged = withWorker((worker) => ({ ...worker, pr: { ...worker.pr!, state: "merged" } }));
+    expect(mergeGapNotes(merged)).toEqual([]);
+  });
+
+  it("are not raised for a parked worker's hold", () => {
+    const parked = facts({}, held(now - IDLE_HOLD_FLAG_MIN * MIN));
+    const row = rowOf(featuresOf([{ ...parked, thread: { ...parked.thread, parked: true }, now }]));
+    expect(row.pr?.mergeWhenReady?.holdIdle).toBeUndefined();
+  });
+});
+
+type Worker = ReturnType<typeof featuresOf>[number]["workers"][number];
 
 const digestOf = (features: ReturnType<typeof featuresOf>) => ({
   kind: "orchestration" as const,

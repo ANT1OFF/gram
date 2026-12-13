@@ -34,6 +34,7 @@ import { makeAdoption } from "./service/adoption.ts";
 import { makeFeatures } from "./service/features.ts";
 import { makePauses } from "./service/pauses.ts";
 import { makeDigests } from "./service/digests.ts";
+import { makeMergeGapWatch } from "./service/merge-gap-watch.ts";
 import { runIdleSweep } from "./service/idle-sweep.ts";
 import { makeWakeAlarms, preWakeOrOff } from "./service/wake-alarms.ts";
 import { makeWorkers } from "./service/workers.ts";
@@ -200,7 +201,11 @@ export const OrchestrationLive = Layer.effect(
         case "limitWait":
           return onLimitWait(signal.thread, signal.wait, signal.ended);
         case "gitState":
-          return onGitState(signal.thread, signal.state);
+          return onGitState(signal.thread, signal.state).pipe(
+            Effect.andThen(mergeGaps.poke(signal.thread.id)),
+          );
+        case "mergeGapCheck":
+          return mergeGaps.check(signal.workspaceId);
         case "hub":
           return onHub(signal.event);
         case "wakeDue":
@@ -347,6 +352,7 @@ export const OrchestrationLive = Layer.effect(
       endRecovery: (workspaceId) => endRecovery(workspaceId),
     });
     yield* runIdleSweep(kit, { survey, wake });
+    const mergeGaps = makeMergeGapWatch(kit, { survey, wakeFor });
 
     const {
       keepsWakesOf,
