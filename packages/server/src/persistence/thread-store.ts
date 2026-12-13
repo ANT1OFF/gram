@@ -396,6 +396,14 @@ export interface ActorEventRecord extends ActorEventEntry {
 
 const RESOLVED_WAITS_KEPT_MS = 30 * DAY_MS;
 
+interface LedgerRead {
+  requests: PendingRequest[];
+  lastTurn: TurnRecord | undefined;
+  usage: UsageSummary | undefined;
+  completedReason: CompletedReason | undefined;
+  plan: ThreadPlanRecord;
+}
+
 /** A thread's plan and the agent's latest todo list, as `thread_plans` keeps them. */
 export interface ThreadPlanRecord {
   readonly plan: ThreadPlan | undefined;
@@ -849,6 +857,7 @@ export interface ThreadStoreShape extends PrCreationStore {
     endedAt: number,
     except?: ReadonlySet<ThreadId>,
   ): Effect.Effect<ReadonlyArray<TurnRecord>>;
+  ledgerReads(ids: ReadonlyArray<ThreadId>): Effect.Effect<ReadonlyMap<ThreadId, LedgerRead>>;
   /** The usage of the latest ended turn that reported any; `undefined` without one. */
   lastTurnUsage(threadId: ThreadId): Effect.Effect<UsageSummary | undefined>;
   /**
@@ -1571,6 +1580,13 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         Effect.gen(function* () {
           const [row] = yield* sql<{ plan: string | null; turn_plan: string | null }>`
             SELECT plan, turn_plan FROM thread_plans WHERE thread_id = ${threadId}`;
+          return yield* decodePlan(threadId, row);
+        });
+      const decodePlan = (
+        threadId: string,
+        row: { plan: string | null; turn_plan: string | null } | undefined,
+      ) =>
+        Effect.gen(function* () {
           const plan = row?.plan == null ? undefined : decodeStored(ThreadPlan, row.plan);
           const turnPlan =
             row?.turn_plan == null ? undefined : decodeStored(TurnPlanJson, row.turn_plan);
@@ -1932,6 +1948,14 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         ended_at: number | null;
         reason: string | null;
       }
+
+      const turnRecord = (r: TurnRow): TurnRecord => ({
+        id: TurnId.make(r.id),
+        threadId: ThreadId.make(r.thread_id),
+        startedAt: Number(r.started_at),
+        endedAt: r.ended_at === null ? undefined : Number(r.ended_at),
+        reason: turnEndReasonOf(r.reason),
+      });
 
       const entityStore = <S extends Schema.Top & { Type: { id: string } }>(
         table: "labels" | "palettes" | "profiles",
@@ -3216,6 +3240,72 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
               ),
             ),
           ),
+        ledgerReads: (ids) =>
+          run(
+            Effect.gen(function* () {
+              const result = new Map<ThreadId, LedgerRead>();
+              if (ids.length === 0) return result;
+              const keys = JSON.stringify(ids);
+              // Drive both lookups from the caller's worker set. The latest inserted turn
+              // and latest billed turn can differ even when there is no running turn.
+              const workers = yield* sql<{
+                worker: ThreadId;
+                completed_reason: string | null;
+                plan: string | null;
+                turn_plan: string | null;
+                id: string | null;
+                started_at: number;
+                ended_at: number | null;
+                reason: string | null;
+                usage_id: string | null;
+                usage: string | null;
+              }>`SELECT w.value AS worker, t.completed_reason, p.plan, p.turn_plan,
+            last.id, last.started_at, last.ended_at, last.reason, billed.id AS usage_id, billed.usage
+            FROM json_each(${keys}) w
+            LEFT JOIN threads t ON t.id = w.value
+            LEFT JOIN thread_plans p ON p.thread_id = w.value
+            LEFT JOIN turns last ON last.rowid = (
+              SELECT MAX(rowid) FROM turns WHERE thread_id = w.value)
+            LEFT JOIN turns billed ON billed.rowid = (
+              SELECT rowid FROM turns WHERE thread_id = w.value
+                AND ended_at IS NOT NULL AND usage IS NOT NULL
+              ORDER BY ended_at DESC, rowid DESC LIMIT 1)`;
+              for (const row of workers) {
+                result.set(row.worker, {
+                  requests: [],
+                  lastTurn:
+                    row.id === null
+                      ? undefined
+                      : turnRecord({ ...row, id: row.id, thread_id: row.worker }),
+                  usage:
+                    row.usage === null || row.usage_id === null
+                      ? undefined
+                      : yield* readableRow(
+                          unreadable,
+                          "turns.usage",
+                          row.usage_id,
+                          decodeStored(UsageSummary, row.usage),
+                        ),
+                  completedReason: completedReasonOf(row.completed_reason),
+                  plan: (yield* decodePlan(row.worker, row)).record,
+                });
+              }
+              const requests = yield* sql<{ thread_id: ThreadId; id: string; request: string }>`
+            SELECT thread_id,id,request FROM pending_requests
+            WHERE thread_id IN (SELECT value FROM json_each(${keys}))
+            ORDER BY thread_id, created_at, rowid`;
+              for (const row of requests) {
+                const request = yield* readableRow(
+                  unreadable,
+                  "requests",
+                  row.thread_id + "/" + row.id,
+                  decodeStored(PendingRequest, row.request),
+                );
+                if (request !== undefined) result.get(row.thread_id)!.requests.push(request);
+              }
+              return result;
+            }),
+          ),
         lastTurnUsage: (threadId) =>
           run(
             sql<{ id: string; usage: string }>`SELECT id, usage FROM turns
@@ -3240,13 +3330,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
               Effect.map((rows) => {
                 const r = rows[0];
                 if (r === undefined) return undefined;
-                return {
-                  id: TurnId.make(r.id),
-                  threadId: ThreadId.make(r.thread_id),
-                  startedAt: Number(r.started_at),
-                  endedAt: r.ended_at === null ? undefined : Number(r.ended_at),
-                  reason: turnEndReasonOf(r.reason),
-                } satisfies TurnRecord;
+                return turnRecord(r);
               }),
             ),
           ),
