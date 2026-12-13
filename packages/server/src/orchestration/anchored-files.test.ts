@@ -2,6 +2,8 @@
 import type * as ChildProcess from "node:child_process";
 import { afterEach, expect, it, vi } from "vitest";
 import * as Effect from "effect/Effect";
+import { ThreadId } from "@gram/contracts";
+import { savedOutputTool } from "../app-tools/saved-output.ts";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -67,6 +69,15 @@ it("reports a missing interpreter as unavailable without a pathname fallback", a
     ),
   ).rejects.toThrow("requires /usr/bin/python3");
   expect(fs.readdirSync(dir)).toEqual([]);
+});
+
+it("reports the missing interpreter to the saved-output caller without a path fallback", async () => {
+  processCalls.missing = true;
+  const session = { antigravityConversationId: "12345678-1234-1234-1234-123456789abc" };
+  const tool = savedOutputTool(root(), () => Effect.succeed(session));
+  await expect(
+    Effect.runPromise(tool.handle(ThreadId.make("me"), { step: 24 }, {})),
+  ).rejects.toThrow("Reading saved output requires /usr/bin/python3");
 });
 
 it("refuses unsupported platforms before launching a helper", async () => {

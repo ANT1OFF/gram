@@ -609,6 +609,16 @@ still apply. Auto and stricter review modes keep the approval check for those co
 When a desktop has no keyring sign-in and Gram falls back on the `GEMINI_API_KEY` in its
 environment (below), the thread says so: it runs on that key and is billed to it.
 
+On a local Mac or Linux machine with `/usr/bin/python3`, Antigravity can use Gram's
+`read_saved_output` tool to read a long command result without a shell approval in Auto or
+stricter modes. For example, `{"step":24,"search":"oxlint"}` finds lines containing that literal
+text and `{"step":24,"tail":220}` returns the last 220 lines. Use `start` (one-based) and
+`limit` for a range. Only the current conversation's saved output is available. Files must be at
+most 4 MiB. Each response contains up to 300 lines and 16,384 characters of output, with line
+numbers and a truncation flag. When the character limit cuts a tail short, Gram keeps the end
+of the output. For a range or search it keeps the beginning. Shell commands still follow the
+selected permission mode.
+
 Antigravity keeps the conversation; Gram resumes it by id after a restart. Models and their
 thinking levels are the ones the CLI lists. Each turn reports its tokens, cached and thinking
 tokens and the context it fills; Antigravity reports no price and no plan quota over ACP, so the
