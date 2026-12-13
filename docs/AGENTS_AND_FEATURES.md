@@ -145,6 +145,18 @@ changes into events that wake the thread that cares:
   card names the head and base it covers and whether the PR is from a fork. A user's approval is
   pinned to that base, and on a fork to that exact head: a retarget, or a push to the fork, merges
   and checks nothing until the user approves again.
+- **Merge decisions.** Gram keeps the latest merge decision on each pull request, apart from any
+  thread: armed, held or stopped through `merge_when_ready` or `set_auto_merge`, sent to GitHub
+  from the app's merge button, declined on Gram's card or by the embedding app's policy, or
+  uncertain when a card ended with nobody's answer or the app's policy couldn't be reached. A stop
+  from a thread that never bound the PR is kept all the same, with no owning thread. A refused
+  call keeps nothing, and refusing to turn a merge off is not a decline: it never replaces a stop.
+  When Gram can't write a decision, an arm or merge isn't done and says why. A stop, or a change
+  that leaves the merge held, still takes effect (on GitHub too) and the call says what wasn't
+  recorded or saved. The record is never trimmed or deleted. Pull requests threads already held
+  when it was made are recorded as found then, and a record it couldn't read in Gram's own shape
+  leaves a store-wide mark. Only Gram's own tools, cards and app actions are recorded: a merge,
+  stop or approval made with `gh` in a shell or in another GitHub client is not.
 - **CI reruns.** A worker whose machine may not rerun CI asks its orchestrator, which calls
   `rerun_failed_jobs` with the worker's `threadId` (and `repo` when it has several pull requests).
   Gram finds the pull request from the worker's own bindings, checks it is the workspace's own as

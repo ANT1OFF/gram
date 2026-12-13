@@ -11,6 +11,7 @@ import {
 } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
@@ -65,6 +66,7 @@ import { moveToWorktreeTool } from "./worktree-tools.ts";
 import { forThread } from "../embedding/gh-thread.ts";
 import { type PendingCard, pendingCardsOf } from "./pending-cards.ts";
 import { type ApprovalGate, makeApprovalGate, plainCardText } from "./approval-gate.ts";
+import { cardRefused, hostRefused, rejectionsOf, type RecordDecision } from "./merge-decisions.ts";
 
 export { defineAppTool, type AppToolDefinition } from "./definition.ts";
 export {
@@ -176,6 +178,7 @@ export const bindAppTools = (
   guard?: ActionGuard,
   lineage?: (threadId: ThreadId) => Effect.Effect<string | undefined>,
   foldersOf?: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<string>>,
+  recordDecision?: RecordDecision,
 ): ReadonlyArray<AppTool> =>
   definitions.toSorted(byToolName).map((definition) => {
     const { descriptor } = definition;
@@ -307,7 +310,21 @@ export const bindAppTools = (
                 asking,
                 moot.pipe(
                   Effect.flatMap((message) =>
-                    Effect.fail(new AppToolError({ tool: descriptor.name, message })),
+                    Effect.flatMap(Clock.currentTimeMillis, (resolvedAt) =>
+                      Effect.fail(
+                        new AppToolError({
+                          tool: descriptor.name,
+                          message,
+                          approvalRequired: true,
+                          approvalResolution: {
+                            origin: "runtime",
+                            reason: "approval-moot",
+                            threadId,
+                            resolvedAt,
+                          },
+                        }),
+                      ),
+                    ),
                   ),
                 ),
               );
@@ -438,6 +455,7 @@ export const bindAppTools = (
                 });
             }
             const target = yield* resolve(decoded);
+            const decides = definition.mergeDecisionOf?.(threadId, target);
             const decision =
               guard === undefined ? undefined : definition.decision?.(threadId, target);
             let decidedByHost = false;
@@ -458,13 +476,19 @@ export const bindAppTools = (
                     input: decision.detail,
                   })),
                 ),
+                rejectionsOf(recordDecision, decides),
               ).pipe(
-                Effect.mapError(
-                  (refused) =>
-                    new AppToolError({
-                      tool: descriptor.name,
-                      message: `${refused.message} ${refused.forAgent ?? REFUSAL_FOR_AGENT}`,
-                    }),
+                Effect.catch((refused) =>
+                  hostRefused(
+                    recordDecision,
+                    refused,
+                    decides,
+                    (note) =>
+                      new AppToolError({
+                        tool: descriptor.name,
+                        message: `${refused.message}${note} ${refused.forAgent ?? REFUSAL_FOR_AGENT}`,
+                      }),
+                  ),
                 ),
               );
             }
@@ -473,7 +497,7 @@ export const bindAppTools = (
               target,
               (call) => definition.handle(threadId, target, call).pipe(forThread(threadId)),
               decidedByHost,
-            );
+            ).pipe(Effect.catch((error) => cardRefused(recordDecision, error, decides)));
             if (approved.kind === "joined")
               return askedElsewhere(descriptor.name, approved.askedIn);
             const { result, why } = approved;
@@ -796,6 +820,7 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
             guard,
             lineage,
             foldersOf,
+            store.recordPrMergeDecision,
           ),
         forSession: (threadId, audience = "plain") =>
           bindAppTools(
@@ -805,6 +830,7 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
             guard,
             lineage,
             foldersOf,
+            store.recordPrMergeDecision,
           ),
         audienceOf: runtimes.audienceOf,
       });

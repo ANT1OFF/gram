@@ -19,7 +19,6 @@ import {
   gitFailMsg,
   invalidatePrBadges,
   originOwnerRepo,
-  prHead,
   Proc,
   repoFromPrUrl,
   type ProcOutput,
@@ -91,8 +90,11 @@ import { Orchestration } from "../orchestration/service.ts";
 import { armedByOtherRefusal } from "../persistence/pr-claims.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
+import type { ThreadEdit } from "../runtime/thread-edit.ts";
 import { defineAppTool, failed, OWN_PR_AUDIENCE, refuseOrchestratorPr } from "./definition.ts";
 import { resolveMergeFenceTool } from "./resolve-merge-fence.ts";
+import * as decisions from "./merge-decisions.ts";
+import { approvalScopeOf } from "./merge-approval-scope.ts";
 import { AppToolRegistry } from "./registry.ts";
 
 const REPO = /^[\w.-]+\/[\w.-]+$/;
@@ -511,6 +513,8 @@ export const PrAppToolsLive = Layer.effectDiscard(
           if (!(yield* mergeDelegated(caller, thread))) return false;
           return yield* workerOwnsPr(thread, target.repo, target.number);
         }).pipe(Effect.catchCause(() => Effect.succeed(false))),
+      mergeDecisionOf: (_caller, t: MergeTarget) =>
+        decisions.enablingTarget(t.enabled, t.thread, t),
       decision: (_caller, target: MergeTarget) =>
         target.enabled
           ? {
@@ -658,18 +662,32 @@ export const PrAppToolsLive = Layer.effectDiscard(
             );
           const merge = (pin: string) =>
             run(["pr", "merge", String(number), `--${method}`, "--match-head-commit", pin]);
-          const fail = (out: ProcOutput) =>
-            new AppToolError({ tool, message: gitFailMsg(out, "gh pr merge failed") });
+          const fail = (out: ProcOutput, note = "") =>
+            new AppToolError({ tool, message: `${gitFailMsg(out, "gh pr merge failed")}${note}` });
 
           const go = freezes.fence(
             repo,
             Effect.gen(function* () {
               yield* stillAllowed;
+              const kind = enabled ? ("armed" as const) : ("stopped" as const);
+              const decided = { repo, number, kind, actor: caller };
+              const unrecorded = yield* decisions.recordFirst(
+                store.recordPrMergeDecision({
+                  ...decisions.decisionTarget(thread, decided),
+                  ...decided,
+                }),
+                !enabled,
+                tool,
+              );
               let merged = false;
+              let undone: string | undefined;
               if (!enabled) {
                 const out = yield* run(["pr", "merge", String(number), "--disable-auto"]);
-                if (out.status !== 0) return yield* fail(out);
-                yield* freezes.forget(repo, number);
+                if (out.status !== 0) return yield* fail(out, decisions.unrecordedNote(unrecorded));
+                undone = yield* decisions.leftUndone(
+                  freezes.forget(repo, number),
+                  "A freeze on its base still lists it, and may turn auto-merge back on as it lifts",
+                );
               } else if (mergeState === "CLEAN" && head !== undefined) {
                 const out = yield* merge(head);
                 if (out.status !== 0) return yield* fail(out);
@@ -688,14 +706,15 @@ export const PrAppToolsLive = Layer.effectDiscard(
                   return yield* fail(armed);
                 }
               }
-              return merged;
+              return { merged, unrecorded, undone };
             }),
           );
-          const merged = yield* mergeWhenReady === undefined
+          const { merged, unrecorded, undone } = yield* mergeWhenReady === undefined
             ? go
             : mergeWhenReady.mutate(thread.id, go, { repo, number });
           invalidatePrBadges();
           yield* refreshes.request(cwd, true, { expectChange: true });
+          yield* decisions.vetoUnrecorded(unrecorded, tool, "Turning auto-merge off", undone);
           return {
             ...(other ? { threadId: thread.id } : {}),
             number,
@@ -840,27 +859,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
     const approvalScope = (
       thread: Thread,
       pr: { readonly repo: string; readonly number: number },
-    ) =>
-      Effect.gen(function* () {
-        const cwd = yield* ghFolderOf(thread.checkout);
-        const head = yield* prHead(cwd, pr.number, pr.repo).pipe(
-          Effect.provideService(Proc, proc),
-          Effect.catchCause(() => Effect.succeed(undefined)),
-        );
-        if (
-          head === undefined ||
-          head.headRefOid === undefined ||
-          head.baseRef === undefined ||
-          head.repo.toLowerCase() !== pr.repo.toLowerCase()
-        )
-          return undefined;
-        return {
-          head: head.headRefOid,
-          baseRef: head.baseRef,
-          fork: head.fork,
-          ...(head.headRepo === undefined ? {} : { headRepo: head.headRepo }),
-        } satisfies NonNullable<MergeIntent["approved"]>;
-      }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
+    ) => approvalScopeOf(thread, pr).pipe(Effect.provideService(Proc, proc));
 
     const mergeWhenReadyTool = defineAppTool({
       descriptor: {
@@ -970,6 +969,8 @@ export const PrAppToolsLive = Layer.effectDiscard(
                 : undefined,
           };
         }),
+      mergeDecisionOf: (_caller, { enabled = true, pr, thread }) =>
+        decisions.enablingTarget(enabled, thread, pr),
       decision: (_caller, { enabled = true, pr, method, thread, scope }) =>
         enabled
           ? {
@@ -1164,154 +1165,157 @@ export const PrAppToolsLive = Layer.effectDiscard(
           }
           const now = yield* Clock.currentTimeMillis;
           let refused: string | undefined;
-          const write = runtimes.updateThread(
-            thread.id,
-            (t, context) => {
-              if (
-                reusing &&
-                (!userMergeAuthorizationMatches(caller, t, pr, method ?? reuseApproval.method) ||
-                  !userMergeDelegationIsLive(caller, t, context) ||
-                  JSON.stringify(context?.workspace?.workspace.projectIds) !==
-                    JSON.stringify(reuseWorkspace?.workspace.projectIds) ||
-                  bindingOf(t, pr)?.mergeWhenReady?.userAuthorization?.id !==
-                    reuseApproval.userAuthorization?.id ||
-                  JSON.stringify(bindingOf(t, pr)?.mergeWhenReady) !==
-                    JSON.stringify(reuseApproval) ||
-                  JSON.stringify(t.checkout) !== JSON.stringify(latest.checkout) ||
-                  JSON.stringify(t.extraCheckouts) !== JSON.stringify(latest.extraCheckouts))
-              ) {
-                refused =
-                  "The approved intent or the workspace's delegation changed during the call; call it again.";
-                return t;
-              }
-              if (t.parked || t.babysit?.phase === "watching") {
-                refused =
-                  "This thread is parked or watching its PR; call it again after that changes.";
-                return t;
-              }
-              if (
-                (allowedBy === "autonomy" && context?.prClaimedByOther === true) ||
-                context?.prArmedByOther === true
-              ) {
-                refused =
-                  "Another thread bound this pull request between the check and this write, so it is that thread's to merge now; call again if it should still be yours.";
-                return t;
-              }
-              if (
-                allowedBy === "autonomy" &&
-                enabled &&
-                (!mergeDelegationStands({
-                  callerId: caller,
-                  caller: context?.caller,
-                  target: t,
-                  state: context?.workspace,
-                }) ||
-                  JSON.stringify(context?.workspace?.workspace.projectIds) !== scopeProjects ||
-                  JSON.stringify(t.checkout) !== JSON.stringify(latest.checkout) ||
-                  JSON.stringify(t.extraCheckouts) !== JSON.stringify(latest.extraCheckouts) ||
-                  (caller === thread.id &&
-                    bindingOf(t, pr)?.mergeWhenReady?.heldBy === "orchestrator"))
-              ) {
-                refused =
-                  "The workspace's autonomy, the worker's delegation or its scope changed during the call; call it again.";
-                return t;
-              }
-              const followedBeside = enabled ? armingSite(t, pr, byOrchestrator) : { thread: t };
-              if (followedBeside.refused !== undefined) {
-                refused = followedBeside.refused;
-                return t;
-              }
-              const site = followedBeside.thread;
-              const extra = isMainPr(site, pr) ? undefined : bindingOf(site, pr);
-              const bound: BoundPr =
-                extra ?? (isMainPr(site, pr) ? site.boundPr! : reboundPr(site, pr));
-              const { mergeWhenReady: current, mergeWaiting: _, ...rest } = bound;
-              const bindAs = (next: BoundPr) =>
-                extra === undefined ? bindMainPr(site, next) : editBinding(site, pr, () => next);
-              if (!enabled && current?.heldBy === "orchestrator" && !byOrchestrator) {
-                refused = heldMessage(current);
-                return t;
-              }
-              if (!enabled) return current === undefined ? t : bindAs(rest);
-              const locked = !byOrchestrator && current?.heldBy === "orchestrator";
-              if (locked && (release === true || clearHold)) {
-                refused = "Your orchestrator holds this merge; only it can lift the hold.";
-                return t;
-              }
-              const keptAfter = locked || release !== true ? (current?.after ?? []) : [];
-              const mergedAfter = [
-                ...keptAfter,
-                ...afterRefs.filter(
-                  (ref, i) =>
-                    !keptAfter.some((kept) => samePr(kept, ref)) &&
-                    afterRefs.findIndex((other) => samePr(other, ref)) === i,
-                ),
-              ];
-              if (mergedAfter.length > MERGE_AFTER_MAX) {
-                refused = `A merge waits on ${MERGE_AFTER_MAX} pull requests at most.`;
-                return t;
-              }
-              const nextHold = locked
-                ? (current?.hold ?? hold)
-                : (hold ?? (release === true || clearHold ? undefined : current?.hold));
-              const nextHoldOn =
-                nextHold === undefined
-                  ? undefined
-                  : locked
-                    ? current?.holdWaitsOn
-                    : hold === undefined
-                      ? (holdWaitsOn ?? current?.holdWaitsOn)
-                      : holdWaitsOn;
-              const holding = mergedAfter.length > 0 || nextHold !== undefined;
-              const heldAt = heldAtOf(nextHold, current, now);
-              const intent: MergeIntent = {
-                method: method ?? current?.method ?? "squash",
-                ...(mergedAfter.length === 0 ? {} : { after: mergedAfter }),
-                ...(nextHold === undefined ? {} : { hold: nextHold }),
-                ...(heldAt === undefined ? {} : { heldAt }),
-                ...(nextHoldOn === "agent" ? { holdWaitsOn: nextHoldOn } : {}),
-                ...(!holding
-                  ? {}
-                  : {
-                      heldBy:
-                        locked || byOrchestrator ? ("orchestrator" as const) : ("thread" as const),
-                    }),
-                allowedBy,
-                ...(approvedScope === undefined ? {} : { approved: approvedScope }),
-                ...(reusing
+          const edit: ThreadEdit = (t, context) => {
+            refused = undefined;
+            if (
+              reusing &&
+              (!userMergeAuthorizationMatches(caller, t, pr, method ?? reuseApproval.method) ||
+                !userMergeDelegationIsLive(caller, t, context) ||
+                JSON.stringify(context?.workspace?.workspace.projectIds) !==
+                  JSON.stringify(reuseWorkspace?.workspace.projectIds) ||
+                bindingOf(t, pr)?.mergeWhenReady?.userAuthorization?.id !==
+                  reuseApproval.userAuthorization?.id ||
+                JSON.stringify(bindingOf(t, pr)?.mergeWhenReady) !==
+                  JSON.stringify(reuseApproval) ||
+                JSON.stringify(t.checkout) !== JSON.stringify(latest.checkout) ||
+                JSON.stringify(t.extraCheckouts) !== JSON.stringify(latest.extraCheckouts))
+            ) {
+              refused =
+                "The approved intent or the workspace's delegation changed during the call; call it again.";
+              return t;
+            }
+            if (t.parked || t.babysit?.phase === "watching") {
+              refused =
+                "This thread is parked or watching its PR; call it again after that changes.";
+              return t;
+            }
+            if (
+              (allowedBy === "autonomy" && context?.prClaimedByOther === true) ||
+              context?.prArmedByOther === true
+            ) {
+              refused =
+                "Another thread bound this pull request between the check and this write, so it is that thread's to merge now; call again if it should still be yours.";
+              return t;
+            }
+            if (
+              allowedBy === "autonomy" &&
+              enabled &&
+              (!mergeDelegationStands({
+                callerId: caller,
+                caller: context?.caller,
+                target: t,
+                state: context?.workspace,
+              }) ||
+                JSON.stringify(context?.workspace?.workspace.projectIds) !== scopeProjects ||
+                JSON.stringify(t.checkout) !== JSON.stringify(latest.checkout) ||
+                JSON.stringify(t.extraCheckouts) !== JSON.stringify(latest.extraCheckouts) ||
+                (caller === thread.id &&
+                  bindingOf(t, pr)?.mergeWhenReady?.heldBy === "orchestrator"))
+            ) {
+              refused =
+                "The workspace's autonomy, the worker's delegation or its scope changed during the call; call it again.";
+              return t;
+            }
+            const followedBeside = enabled ? armingSite(t, pr, byOrchestrator) : { thread: t };
+            if (followedBeside.refused !== undefined) {
+              refused = followedBeside.refused;
+              return t;
+            }
+            const site = followedBeside.thread;
+            const extra = isMainPr(site, pr) ? undefined : bindingOf(site, pr);
+            const bound: BoundPr =
+              extra ?? (isMainPr(site, pr) ? site.boundPr! : reboundPr(site, pr));
+            const { mergeWhenReady: current, mergeWaiting: _, ...rest } = bound;
+            const bindAs = (next: BoundPr) =>
+              extra === undefined ? bindMainPr(site, next) : editBinding(site, pr, () => next);
+            if (!enabled && current?.heldBy === "orchestrator" && !byOrchestrator) {
+              refused = heldMessage(current);
+              return t;
+            }
+            if (!enabled) return current === undefined ? t : bindAs(rest);
+            const locked = !byOrchestrator && current?.heldBy === "orchestrator";
+            if (locked && (release === true || clearHold)) {
+              refused = "Your orchestrator holds this merge; only it can lift the hold.";
+              return t;
+            }
+            const keptAfter = locked || release !== true ? (current?.after ?? []) : [];
+            const mergedAfter = [
+              ...keptAfter,
+              ...afterRefs.filter(
+                (ref, i) =>
+                  !keptAfter.some((kept) => samePr(kept, ref)) &&
+                  afterRefs.findIndex((other) => samePr(other, ref)) === i,
+              ),
+            ];
+            if (mergedAfter.length > MERGE_AFTER_MAX) {
+              refused = `A merge waits on ${MERGE_AFTER_MAX} pull requests at most.`;
+              return t;
+            }
+            const nextHold = locked
+              ? (current?.hold ?? hold)
+              : (hold ?? (release === true || clearHold ? undefined : current?.hold));
+            const nextHoldOn =
+              nextHold === undefined
+                ? undefined
+                : locked
+                  ? current?.holdWaitsOn
+                  : hold === undefined
+                    ? (holdWaitsOn ?? current?.holdWaitsOn)
+                    : holdWaitsOn;
+            const holding = mergedAfter.length > 0 || nextHold !== undefined;
+            const heldAt = heldAtOf(nextHold, current, now);
+            const intent: MergeIntent = {
+              method: method ?? current?.method ?? "squash",
+              ...(mergedAfter.length === 0 ? {} : { after: mergedAfter }),
+              ...(nextHold === undefined ? {} : { hold: nextHold }),
+              ...(heldAt === undefined ? {} : { heldAt }),
+              ...(nextHoldOn === "agent" ? { holdWaitsOn: nextHoldOn } : {}),
+              ...(!holding
+                ? {}
+                : {
+                    heldBy:
+                      locked || byOrchestrator ? ("orchestrator" as const) : ("thread" as const),
+                  }),
+              allowedBy,
+              ...(approvedScope === undefined ? {} : { approved: approvedScope }),
+              ...(reusing
+                ? {
+                    userAuthorization: {
+                      ...reuseApproval.userAuthorization!,
+                      reused: true as const,
+                    },
+                  }
+                : call.carded === true &&
+                    t.workspaceId !== undefined &&
+                    userMergeApproverIsOrchestrator(caller, t, context)
                   ? {
                       userAuthorization: {
-                        ...reuseApproval.userAuthorization!,
-                        reused: true as const,
+                        id: randomUUID(),
+                        callerId: caller,
+                        threadId: t.id,
+                        workspaceId: t.workspaceId,
+                        repo: pr.repo,
+                        number: pr.number,
+                        method: method ?? current?.method ?? "squash",
                       },
                     }
-                  : call.carded === true &&
-                      t.workspaceId !== undefined &&
-                      userMergeApproverIsOrchestrator(caller, t, context)
-                    ? {
-                        userAuthorization: {
-                          id: randomUUID(),
-                          callerId: caller,
-                          threadId: t.id,
-                          workspaceId: t.workspaceId,
-                          repo: pr.repo,
-                          number: pr.number,
-                          method: method ?? current?.method ?? "squash",
-                        },
-                      }
-                    : {}),
-                setAt: now,
-              };
-              return bindAs({ ...rest, mergeWhenReady: intent });
-            },
+                  : {}),
+              setAt: now,
+            };
+            return bindAs({ ...rest, mergeWhenReady: intent });
+          };
+          const { thread: updated, unrecorded } = yield* decisions.writeIntent(
+            { runtimes, mergeWhenReady, latest, pr, enabled, hold },
+            edit,
+            (written) =>
+              refused === undefined
+                ? decisions.intentDecision(written, pr, enabled, caller, now)
+                : undefined,
             reusing || (call.carded === true && byOrchestrator) || allowedBy === "autonomy"
               ? caller
               : undefined,
             enabled ? { pr } : undefined,
           );
-          const updated = yield* mergeWhenReady === undefined
-            ? write
-            : mergeWhenReady.mutate(thread.id, write, pr);
           if (refused !== undefined)
             return yield* new AppToolError({ tool: MERGE, message: refused });
           if (
@@ -1322,18 +1326,16 @@ export const PrAppToolsLive = Layer.effectDiscard(
             return yield* new AppToolError({ tool: MERGE, message: reservedRefusal(pr) });
           yield* refreshes.request(updated.checkout.path, true);
           const intent = bindingOf(updated, pr)?.mergeWhenReady;
-          if (intent?.hold !== undefined || (intent?.after ?? []).length > 0) {
+          if (decisions.isHeld(intent)) {
             yield* freezes.forget(pr.repo, pr.number);
             const stuck =
               mergeWhenReady === undefined
                 ? undefined
                 : yield* mergeWhenReady.stopGitHubAutoMerge(thread.id, pr);
             if (stuck !== undefined)
-              return yield* new AppToolError({
-                tool: MERGE,
-                message: `The ${intent?.hold === undefined ? "`after`" : "hold"} on ${prName(pr)} is recorded, but GitHub's own auto-merge may still be armed on it and could merge it past that: ${stuck}. Call merge_when_ready again, or ask the user to turn auto-merge off on GitHub.`,
-              });
+              return yield* decisions.holdStuck(intent, prName(pr), stuck, unrecorded);
           }
+          yield* decisions.vetoUnrecorded(unrecorded, MERGE, enabled ? "The hold" : "The stop");
           if (intent === undefined) return { pr: prName(pr), mergeWhenReady: false };
           const site = yield* checkoutForPr(store, updated, pr);
           const configuration =

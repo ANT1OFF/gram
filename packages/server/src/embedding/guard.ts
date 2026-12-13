@@ -2,6 +2,7 @@ import type { ThreadId } from "@gram/contracts";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import type { MergeDecisionUnrecorded } from "../persistence/pr-merge-decisions.ts";
 import { ThreadStore, type ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
@@ -21,6 +22,13 @@ export class ActionRefused extends Data.TaggedError("ActionRefused")<{
   readonly message: string;
   /** What the agent is told beside `message`; absent, `REFUSAL_FOR_AGENT`. */
   readonly forAgent?: string;
+  /**
+   * Nobody decided: the hook, the thread or the card couldn't be reached, the card was withdrawn,
+   * or only people the hook doesn't take answered it.
+   */
+  readonly undecided?: true;
+  /** A person's rejection the guard couldn't record (`onRejected`), which ended the action. */
+  readonly unrecorded?: MergeDecisionUnrecorded;
 }> {}
 
 /** The card a person sees when the hook answers `ask`. */
@@ -40,6 +48,7 @@ export type ActionGuard = (
   threadId: ThreadId,
   question: Pick<DecisionQuestion, "action" | "initiator" | "detail">,
   card: Effect.Effect<ActionCard>,
+  onRejected?: Effect.Effect<void, MergeDecisionUnrecorded>,
 ) => Effect.Effect<boolean, ActionRefused>;
 
 export interface ActionGuardDeps {
@@ -53,18 +62,22 @@ export { ASKED_TOO_OFTEN, CARDS_PER_ACTION };
 
 export const makeActionGuard =
   ({ hook, store, runtimes }: ActionGuardDeps): ActionGuard =>
-  (threadId, question, card) =>
+  (threadId, question, card, onRejected) =>
     Effect.gen(function* () {
       if (hook === undefined || !(yield* hook.enabled)) return false;
       const unavailable = new ActionRefused({
         message: refusalText(question.action, DECISION_UNAVAILABLE),
         forAgent: UNAVAILABLE_FOR_AGENT,
+        undecided: true,
       });
       const thread = yield* store.getThread(threadId).pipe(Effect.mapError(() => unavailable));
       const first = yield* hook.decide({ ...question, thread });
       if (first.decision === "allow") return true;
       if (first.decision === "refuse") {
-        return yield* new ActionRefused({ message: refusalText(question.action, first.reason) });
+        return yield* new ActionRefused({
+          message: refusalText(question.action, first.reason),
+          ...(first.unavailable === true ? { undecided: true as const } : {}),
+        });
       }
       const shown = yield* card;
       let asking = first;
@@ -103,6 +116,7 @@ export const makeActionGuard =
         const notApproved = new ActionRefused({
           message: `${why} (${question.action})${answer.message === undefined ? "." : `: ${answer.message}`}`,
           forAgent: origin === "runtime" ? "Ask again if needed." : "Nothing was done.",
+          ...(origin === "user" ? {} : { undecided: true as const }),
         });
         if (answer.decision !== "allow" && answer.answeredBy === undefined)
           return yield* notApproved;
@@ -116,6 +130,17 @@ export const makeActionGuard =
           },
         });
         if (second.decision === "ask") {
+          if (answer.decision !== "allow" && origin === "user" && onRejected !== undefined)
+            yield* onRejected.pipe(
+              Effect.mapError(
+                (unrecorded) =>
+                  new ActionRefused({
+                    message: `A person declined (${question.action}).`,
+                    forAgent: "Nothing was done.",
+                    unrecorded,
+                  }),
+              ),
+            );
           asking = second;
           continue;
         }
@@ -126,11 +151,15 @@ export const makeActionGuard =
               question.action,
               second.reason ?? "The approval was not accepted.",
             ),
+            ...(second.unavailable === true ? { undecided: true as const } : {}),
           });
         }
         return true;
       }
-      return yield* new ActionRefused({ message: refusalText(question.action, ASKED_TOO_OFTEN) });
+      return yield* new ActionRefused({
+        message: refusalText(question.action, ASKED_TOO_OFTEN),
+        undecided: true,
+      });
     });
 
 /** The guard over the server's own hook, store and runtimes, for the handlers that act for a person. */

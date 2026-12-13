@@ -74,6 +74,7 @@ import { makeRateLimitGate } from "./rate-limits.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
 import { RETRIES_EXHAUSTED } from "./thread-error.ts";
 import type { CloseThreadOptions, ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
+import type { ThreadEdit, ThreadEditWrite } from "./thread-edit.ts";
 import { bootRecordsHere, closeAtBoot, endCutTurns } from "./cut-at-boot.ts";
 import { detachingOutOfSight, makeNoteOutward, whileRunning } from "./outward-chunks.ts";
 import { browserNotReady } from "./browser-status.ts";
@@ -1139,15 +1140,10 @@ const make = Effect.gen(function* () {
       );
     });
 
-  const updateThread: ThreadRuntimesShape["updateThread"] = (
-    threadId,
-    f,
-    authorityCaller,
-    claimScan,
-  ) =>
+  const afterEdit = <E>(threadId: ThreadId, f: ThreadEdit, write: ThreadEditWrite<E>) =>
     Effect.gen(function* () {
       const [before, edit] = yield* policyMethods.unparking(threadId, f);
-      const thread = yield* store.updateThread(threadId, edit, authorityCaller, claimScan);
+      const thread = yield* write(edit);
       yield* publishUpsert(thread);
       const unarchived = before.parked && !thread.parked;
       if (thread.parked && !before.parked) outwardTurns.forget(threadId);
@@ -1184,6 +1180,8 @@ const make = Effect.gen(function* () {
       }
       return thread;
     });
+  const updateThread: ThreadRuntimesShape["updateThread"] = (threadId, f, ...forwarded) =>
+    afterEdit(threadId, f, (edit) => store.updateThread(threadId, edit, ...forwarded));
 
   const summary = (thread: Thread) =>
     Effect.gen(function* () {
@@ -1818,6 +1816,8 @@ const make = Effect.gen(function* () {
         );
       }),
     updateThread,
+    updateThreadDeciding: (id, f, ...rest) =>
+      afterEdit(id, f, (edit) => store.updateThreadDeciding(id, edit, ...rest)),
     ...closeMethods,
     markCompleted: (threadId, reason) =>
       Effect.gen(function* () {

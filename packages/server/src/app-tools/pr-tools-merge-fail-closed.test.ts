@@ -334,9 +334,9 @@ describe("merge_when_ready fails closed", () => {
             );
             let changed = false;
             if (phase === "arm") {
-              const original = store.updateThread;
-              store.updateThread = ((...args: Parameters<typeof original>) =>
-                args[0] === worker.thread.id && !changed && args[3] !== undefined
+              const original = store.updateThreadDeciding;
+              store.updateThreadDeciding = ((...args: Parameters<typeof original>) =>
+                args[0] === worker.thread.id && !changed && args[4] !== undefined
                   ? Effect.gen(function* () {
                       changed = true;
                       yield* revoke;
@@ -351,7 +351,7 @@ describe("merge_when_ready fails closed", () => {
                 expect(
                   (yield* store.getThread(worker.thread.id)).boundPr?.mergeWhenReady,
                 ).toBeUndefined();
-              }).pipe(Effect.ensuring(Effect.sync(() => (store.updateThread = original))));
+              }).pipe(Effect.ensuring(Effect.sync(() => (store.updateThreadDeciding = original))));
             } else {
               yield* tools
                 .find((t) => t.descriptor.name === "pr_bind")!

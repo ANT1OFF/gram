@@ -87,6 +87,7 @@ describe("migration ordering gate", () => {
         [22, "shared_reads"],
         [23, "shared_log_cause"],
         [24, "usage_every_agent"],
+        [25, "pr_merge_decisions"],
       ]);
     }).pipe(
       Effect.provide(SqliteMigrator.layer(migratorOptions({})).pipe(Layer.provideMerge(memory))),
@@ -220,6 +221,8 @@ describe("the baseline", () => {
         "table orchestration_outbox",
         "table palettes",
         "table person_settings",
+        "table pr_merge_decision_marks",
+        "table pr_merge_decisions",
         "table private_readers",
         "table profiles",
         "table projects",

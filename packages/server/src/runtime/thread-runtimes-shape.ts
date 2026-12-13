@@ -379,6 +379,8 @@ export interface ThreadRuntimesShape {
   ): Effect.Effect<void, ThreadNotFound | AgentUnavailable | InvalidState>;
   /** Persists a thread edit, publishes `thread.upsert`, and applies pin/park side effects. */
   updateThread: ThreadStoreShape["updateThread"];
+  /** `updateThread` that records a merge decision with the edit (`ThreadStore.updateThreadDeciding`). */
+  updateThreadDeciding: ThreadStoreShape["updateThreadDeciding"];
   /**
    * Stops the session, releases the checkout, then removes the thread. A thread has one close at a
    * time: a caller that comes while one runs waits for it and, should it fail, tries its own with

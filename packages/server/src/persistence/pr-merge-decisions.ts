@@ -1,0 +1,296 @@
+import * as Data from "effect/Data";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { SqlClient, type SqlError } from "../platform/unstable.ts";
+
+/**
+ * What someone decided about a pull request's merge, as `pr_merge_decisions` keeps it: `armed`,
+ * `held` or `stopped` through `merge_when_ready` or `set_auto_merge`, `declined` on a card or by
+ * the embedding app's policy, `dispatched` for a merge the app sent to GitHub, `uncertain` for an
+ * approval that ended without anyone's answer, and `preexisting` for a pull request a thread held
+ * when the table was made. The last two are weak: they never replace another kind.
+ */
+export const PrMergeDecisionKind = Schema.Literals([
+  "armed",
+  "held",
+  "stopped",
+  "declined",
+  "dispatched",
+  "uncertain",
+  "preexisting",
+]);
+export type PrMergeDecisionKind = typeof PrMergeDecisionKind.Type;
+
+/** One merge decision, to record. `actor` is a thread id, `user` or `host`; `owner` the thread whose binding it concerns. */
+export interface PrMergeDecision {
+  readonly repo: string;
+  readonly number: number;
+  readonly kind: PrMergeDecisionKind;
+  readonly actor: string;
+  readonly owner?: string | undefined;
+}
+
+/**
+ * A merge decision that didn't commit: the store couldn't write it (busy past its timeout, a full
+ * disk, a failed COMMIT), so nothing of that transaction was kept.
+ */
+export class MergeDecisionUnrecorded extends Data.TaggedError("MergeDecisionUnrecorded")<{
+  readonly message: string;
+}> {}
+
+/** The unrecorded decision for a store write that failed with `error`. */
+export const unrecordedFrom = (error: SqlError): MergeDecisionUnrecorded =>
+  new MergeDecisionUnrecorded({
+    message: `Gram couldn't record the merge decision (${error.reason.cause instanceof Error ? error.reason.cause.message : error.message}), so nothing of it was kept.`,
+  });
+
+/** A decision as stored, with when it was last written. */
+export interface StoredPrMergeDecision extends PrMergeDecision {
+  readonly at: number;
+}
+
+const NOW_MS = "CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)";
+
+const isRepoName = (value: string) => `(typeof(${value}) = 'text' AND ${value} GLOB '?*/?*'
+  AND ${value} NOT GLOB '*/*/*' AND ${value} NOT GLOB '*[^A-Za-z0-9_./-]*')`;
+
+const type = (path: string) => `json_type(data, ${path})`;
+const child = (path: string, key: string) => `${path} || '.${key}'`;
+const isText = (path: string) => `${type(path)} IS 'text'`;
+const isInt = (path: string) => `${type(path)} IS 'integer'`;
+const isNumber = (path: string) => `coalesce(${type(path)} IN ('integer', 'real'), 0)`;
+const isOneOf = (path: string, values: ReadonlyArray<string>) =>
+  `(${isText(path)} AND json_extract(data, ${path}) IN (${values.map((v) => `'${v}'`).join(", ")}))`;
+const optional = (path: string, check: (path: string) => string) =>
+  `(${type(path)} IS NULL OR ${check(path)})`;
+const isBool = (path: string) => `coalesce(${type(path)} IN ('true', 'false'), 0)`;
+const isTrue = (path: string) => `${type(path)} IS 'true'`;
+const isShortText = (max: number) => (path: string) =>
+  `(${isText(path)} AND length(json_extract(data, ${path})) <= ${max})`;
+const isObjectOf =
+  (...checks: ReadonlyArray<(path: string) => string>) =>
+  (path: string) =>
+    `(${type(path)} IS 'object' AND ${checks.map((check) => check(path)).join(" AND ")})`;
+const isArrayOf = (check: (path: string) => string, max?: number) => (path: string) =>
+  `(${type(path)} IS 'array'${max === undefined ? "" : ` AND json_array_length(data, ${path}) <= ${max}`}
+    AND NOT EXISTS (SELECT 1 FROM json_each(data, ${path}) AS item
+      WHERE NOT coalesce(${check("item.fullkey")}, 0)))`;
+const field = (key: string, check: (path: string) => string) => (path: string) =>
+  check(child(path, key));
+const maybe = (key: string, check: (path: string) => string) => (path: string) =>
+  optional(child(path, key), check);
+const METHODS = ["squash", "merge", "rebase"];
+const isBranchName = (path: string) =>
+  `(${isShortText(200)(path)} AND json_extract(data, ${path}) NOT GLOB '-*'
+    AND json_extract(data, ${path}) NOT GLOB '*..*'
+    AND json_extract(data, ${path}) NOT GLOB '*[^A-Za-z0-9_./-]*' AND json_extract(data, ${path}) != '')`;
+
+const isMergeIntent = isObjectOf(
+  field("method", (p) => isOneOf(p, METHODS)),
+  maybe("after", isArrayOf(isObjectOf(field("repo", isText), field("number", isInt)), 8)),
+  maybe("hold", isShortText(200)),
+  maybe("holdWaitsOn", (p) => isOneOf(p, ["agent"])),
+  maybe("heldAt", isNumber),
+  maybe("heldBy", (p) => isOneOf(p, ["orchestrator", "thread"])),
+  field("allowedBy", (p) => isOneOf(p, ["user", "autonomy"])),
+  maybe(
+    "userAuthorization",
+    isObjectOf(
+      ...["id", "callerId", "threadId", "workspaceId", "repo"].map((key) => field(key, isText)),
+      field("number", isInt),
+      field("method", (p) => isOneOf(p, METHODS)),
+      maybe("reused", isTrue),
+    ),
+  ),
+  maybe(
+    "approved",
+    isObjectOf(
+      field("head", isText),
+      field("baseRef", isText),
+      field("fork", isBool),
+      maybe("headRepo", isText),
+    ),
+  ),
+  field("setAt", isNumber),
+  maybe("failedOn", isText),
+);
+
+const isBinding = isObjectOf(
+  field("repo", isText),
+  field("number", isInt),
+  field("monitor", isBool),
+  maybe("reviewMonitor", isBool),
+  maybe("mergeWhenReady", isMergeIntent),
+);
+
+const isPending = isObjectOf(
+  field("pr", isObjectOf(field("repo", isText), field("number", isNumber))),
+  field("threadId", isText),
+  field("head", isText),
+  maybe("branch", isText),
+  maybe("tip", isText),
+  field("at", isNumber),
+  maybe("confirmedFailure", isTrue),
+);
+
+const isDisarmed = isObjectOf(
+  field("number", isInt),
+  field("method", (p) => isOneOf(p, METHODS)),
+  maybe("head", isText),
+);
+
+const isFence = isObjectOf(
+  field("key", isText),
+  field("moved", isArrayOf(isText)),
+  maybe("verifyAfter", isNumber),
+);
+
+const isFreeze = isObjectOf(
+  (p) => isRepoName(`json_extract(data, ${child(p, "repo")})`),
+  field("branch", isBranchName),
+  field("threadId", isText),
+  field("title", isText),
+  maybe("workspaceId", isText),
+  maybe("acrossWorkspaces", isTrue),
+  field("reason", isShortText(200)),
+  maybe("allow", isArrayOf(isInt, 4)),
+  maybe("disarmed", (p) => `${type(p)} IS 'array'`),
+  field("at", isNumber),
+  maybe("since", isNumber),
+  field("until", isNumber),
+);
+
+const isThreadRoot = isObjectOf(
+  field("id", isText),
+  maybe("extraPrs", (p) => `${type(p)} IS 'array'`),
+);
+
+/**
+ * Migration 0025: the table, and a row for every pull request the store already holds an intent or
+ * binding on, from live, archived and closed threads, merge fences and freezes. Each record is
+ * checked against the shape Gram stores it in apart from reading its pull request: what fails
+ * leaves a store-wide `uncertain` mark naming where, never a guess, and any pull request it still
+ * names in Gram's own `owner/name` grammar keeps its row. Nothing in it is ever deleted.
+ */
+export const prMergeDecisions = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE TABLE pr_merge_decisions (
+    repo TEXT NOT NULL COLLATE NOCASE,
+    number INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    actor TEXT,
+    owner TEXT,
+    authorization TEXT,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (repo, number)
+  ) WITHOUT ROWID`;
+  yield* sql`CREATE TABLE pr_merge_decision_marks (
+    key TEXT PRIMARY KEY,
+    at INTEGER NOT NULL,
+    detail TEXT
+  )`;
+  yield* sql.unsafe(`CREATE TEMP TABLE pr_docs AS
+    SELECT source, id, data FROM (
+      SELECT 'thread' AS source, id, data FROM threads
+      UNION ALL SELECT 'closed', thread_id, data FROM closed_threads
+      UNION ALL SELECT 'fence', key, data FROM merge_fences
+      UNION ALL SELECT 'freeze', key, data FROM merge_freezes
+    ) WHERE (CASE WHEN json_valid(data) THEN json_type(data) END) = 'object'`);
+  yield* sql.unsafe(`CREATE TEMP TABLE pr_refs AS
+    WITH spots(source, id, data, path, repo_path, kind) AS (
+      SELECT source, id, data, '$.boundPr', '$.boundPr.repo', 'binding' FROM pr_docs
+        WHERE source IN ('thread', 'closed') AND json_type(data, '$.boundPr') IS NOT NULL
+      UNION ALL
+      SELECT d.source, d.id, d.data, e.fullkey, e.fullkey || '.repo', 'binding'
+        FROM pr_docs AS d, json_each(d.data, '$.extraPrs') AS e
+        WHERE d.source IN ('thread', 'closed')
+          AND json_type(d.data, '$.extraPrs') IN ('array', 'object')
+      UNION ALL
+      SELECT source, id, data, '$.pending', '$.pending.pr.repo', 'pending' FROM pr_docs
+        WHERE source = 'fence' AND json_type(data, '$.pending') IS NOT NULL
+      UNION ALL
+      SELECT d.source, d.id, d.data, e.fullkey, '$.repo', 'disarmed'
+        FROM pr_docs AS d, json_each(d.data, '$.disarmed') AS e
+        WHERE d.source = 'freeze' AND json_type(d.data, '$.disarmed') IN ('array', 'object')
+    ),
+    ids AS (
+      SELECT source, id, data, path, kind,
+        CASE WHEN json_type(data, repo_path) = 'text' THEN json_extract(data, repo_path) END AS repo,
+        CASE WHEN json_type(data, number_path) = 'integer'
+          THEN json_extract(data, number_path) END AS number
+      FROM (SELECT *, CASE kind WHEN 'pending' THEN path || '.pr.number'
+        ELSE path || '.number' END AS number_path FROM spots)
+    )
+    SELECT source || ':' || id AS place, repo, number,
+      CASE WHEN ${isRepoName("repo")} AND number > 0 THEN 1 ELSE 0 END AS identified,
+      coalesce(CASE kind WHEN 'binding' THEN ${isBinding("path")}
+        WHEN 'pending' THEN ${isPending("path")}
+        ELSE ${isDisarmed("path")} END, 0) AS shaped
+    FROM ids`);
+  yield* sql.unsafe(`INSERT OR IGNORE INTO pr_merge_decisions (repo, number, kind, at)
+    SELECT repo, number, 'preexisting', ${NOW_MS} FROM pr_refs WHERE identified = 1`);
+  yield* sql.unsafe(`INSERT INTO pr_merge_decision_marks (key, at, detail)
+    SELECT 'uncertain', ${NOW_MS}, json_group_array(DISTINCT place) FROM (
+      SELECT place FROM pr_refs WHERE identified = 0 OR shaped = 0
+      UNION ALL SELECT 'thread:' || id FROM threads
+        WHERE id NOT IN (SELECT id FROM pr_docs WHERE source = 'thread')
+      UNION ALL SELECT 'closed:' || thread_id FROM closed_threads
+        WHERE thread_id NOT IN (SELECT id FROM pr_docs WHERE source = 'closed')
+      UNION ALL SELECT 'fence:' || key FROM merge_fences
+        WHERE key NOT IN (SELECT id FROM pr_docs WHERE source = 'fence')
+      UNION ALL SELECT 'freeze:' || key FROM merge_freezes
+        WHERE key NOT IN (SELECT id FROM pr_docs WHERE source = 'freeze')
+      UNION ALL SELECT source || ':' || id FROM pr_docs WHERE NOT coalesce(CASE source
+        WHEN 'fence' THEN ${isFence("'$'")}
+        WHEN 'freeze' THEN ${isFreeze("'$'")}
+        ELSE ${isThreadRoot("'$'")} END, 0)
+    )`);
+  yield* sql`DELETE FROM pr_merge_decision_marks WHERE key = 'uncertain' AND detail = '[]'`;
+  yield* sql.unsafe(`INSERT INTO pr_merge_decision_marks (key, at) VALUES ('since', ${NOW_MS})`);
+  yield* sql`DROP TABLE pr_refs`;
+  yield* sql`DROP TABLE pr_docs`;
+});
+
+/**
+ * Records `decision` on its pull request. A strong kind replaces what was there; `preexisting` and
+ * `uncertain` only fill an empty row. The row itself is never removed.
+ */
+export const writePrMergeDecision = (
+  sql: SqlClient.SqlClient,
+  decision: PrMergeDecision,
+  at: number,
+) =>
+  sql`INSERT INTO pr_merge_decisions (repo, number, kind, actor, owner, at)
+    VALUES (${decision.repo}, ${decision.number}, ${decision.kind}, ${decision.actor},
+      ${decision.owner ?? null}, ${at})
+    ON CONFLICT (repo, number) DO UPDATE SET kind = excluded.kind, actor = excluded.actor,
+      owner = excluded.owner, authorization = NULL, at = excluded.at
+    WHERE excluded.kind NOT IN ('preexisting', 'uncertain')`.pipe(Effect.asVoid);
+
+/** The decision recorded on `pr`, if any. */
+export const readPrMergeDecision = (
+  sql: SqlClient.SqlClient,
+  pr: { readonly repo: string; readonly number: number },
+) =>
+  sql<{
+    repo: string;
+    number: number;
+    kind: PrMergeDecisionKind;
+    actor: string | null;
+    owner: string | null;
+    at: number;
+  }>`SELECT repo, number, kind, actor, owner, at FROM pr_merge_decisions
+    WHERE repo = ${pr.repo} AND number = ${pr.number}`.pipe(
+    Effect.map(([row]): StoredPrMergeDecision | undefined =>
+      row === undefined
+        ? undefined
+        : {
+            repo: row.repo,
+            number: row.number,
+            kind: row.kind,
+            actor: row.actor ?? "",
+            ...(row.owner === null ? {} : { owner: row.owner }),
+            at: row.at,
+          },
+    ),
+  );
