@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { expect, test, type CDPSession, type Page } from "@playwright/test";
 
 import { startHarness, type Harness } from "./harness";
+import { openMoreOptions } from "../e2e/new-thread-options";
 import { threadRow } from "../e2e/thread-row";
 
 // What switching threads asks of the real server: the RPCs each switch sends and the
@@ -100,6 +101,9 @@ const subcommand = (line: string) => {
 };
 
 const send = async (prompt: string) => {
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeVisible({
+    timeout: 30_000,
+  });
   const composer = page.getByRole("combobox", { name: "Message" });
   await composer.fill(prompt);
   await composer.press("ControlOrMeta+Enter");
@@ -112,12 +116,16 @@ const send = async (prompt: string) => {
 test("seed threads with finished turns, one with a PR", async () => {
   for (let t = 0; t < THREADS; t++) {
     await h.open(page, "/new");
+    await openMoreOptions(page);
     await page.getByRole("combobox", { name: "Project path" }).fill(h.repo);
-    await expect(page.getByTestId("folder-status")).toBeVisible();
-    await page
+    // On the first thread `More options` starts forced open while the folder is empty and folds as
+    // soon as the path validates; wait for `folder-status` in the DOM and `New worktree` enabled.
+    await expect(page.getByTestId("folder-status")).toBeAttached();
+    const newWorktree = page
       .getByRole("radiogroup", { name: "Checkout" })
-      .getByRole("radio", { name: "New worktree" })
-      .click();
+      .getByRole("radio", { name: "New worktree" });
+    await expect(newWorktree).toBeEnabled();
+    await newWorktree.click();
     await page.getByRole("textbox", { name: "Branch name" }).fill(`perf-${t}`);
     await page.getByRole("combobox", { name: "First prompt" }).fill(`thread ${t} turn 0`);
     await page.getByRole("button", { name: "Start chat" }).click();
@@ -133,12 +141,15 @@ test("seed threads with finished turns, one with a PR", async () => {
   h.git(worktree, "commit", "-qm", "Add a perf note");
   await threadRow(page, threads[0]!).click();
   const panel = page.getByTestId("right-panel");
+  if (!(await panel.isVisible())) await page.keyboard.press("ControlOrMeta+Alt+KeyB");
   await panel.getByRole("tab", { name: "PR", exact: true }).click();
   await panel.getByTestId("push-button").click();
   await expect(panel.getByTestId("push-button")).toBeHidden();
   await panel.getByTestId("create-pr-button").click();
   await page.getByTestId("create-pr-dialog").getByRole("button", { name: "Create PR" }).click();
-  await expect(page.getByTestId("pane-pr-badge")).toContainText("#1");
+  await expect(
+    page.getByTestId("pane").getByRole("button", { name: "#1", exact: true }),
+  ).toBeVisible();
 });
 
 /** Opens `threadId` from the sidebar and returns the time until its transcript has painted. */

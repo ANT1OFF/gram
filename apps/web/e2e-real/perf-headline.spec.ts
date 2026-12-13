@@ -202,10 +202,12 @@ interface Rpc {
   request<A = unknown>(tag: string, payload: unknown): Promise<A>;
   close(): void;
 }
-const openRpc = (origin: string, cookie: string) =>
+const openRpc = (origin: string, cookie: string, key: string) =>
   new Promise<Rpc>((resolve, reject) => {
     const url = `${origin.replace("http", "ws")}/ws`;
-    const ws = new WebSocket(url, { headers: { cookie } } as unknown as string[]);
+    const ws = new WebSocket(url, {
+      headers: { cookie, "x-gram-key": key },
+    } as unknown as string[]);
     const pending = new Map<
       string,
       { resolve: (v: unknown) => void; reject: (e: Error) => void }
@@ -337,6 +339,7 @@ let page: Page;
 let wire: Wire;
 let rpc: Rpc;
 let cookie = "";
+let originKey = "";
 let openThread = "";
 let sendThread = "";
 let smallThread = "";
@@ -362,7 +365,8 @@ test.beforeAll(async ({ browser: given }) => {
   await h.open(page, "/");
   const cookies = await page.context().cookies(h.origin_url());
   cookie = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
-  rpc = await openRpc(h.origin_url(), cookie);
+  originKey = await page.evaluate(() => globalThis.localStorage.getItem("gram-origin-key") ?? "");
+  rpc = await openRpc(h.origin_url(), cookie, originKey);
 
   // Every thread starts with one real echo turn, so the server made it as it makes any thread.
   const create = async (title: string) =>
@@ -418,7 +422,8 @@ test.beforeAll(async ({ browser: given }) => {
   cookie = (await page.context().cookies(h.origin_url()))
     .map((c) => `${c.name}=${c.value}`)
     .join("; ");
-  rpc = await openRpc(h.origin_url(), cookie);
+  originKey = await page.evaluate(() => globalThis.localStorage.getItem("gram-origin-key") ?? "");
+  rpc = await openRpc(h.origin_url(), cookie, originKey);
   link = await startSlowLink(() => h.origin_url());
 });
 
@@ -428,6 +433,9 @@ const openThroughLink = async (on: Page, path: string) => {
   await on
     .context()
     .addCookies([{ name, value, url: link.origin, httpOnly: true, sameSite: "Strict" }]);
+  await on.addInitScript((key) => {
+    globalThis.localStorage.setItem("gram-origin-key", key);
+  }, originKey);
   await on.goto(`${link.origin}${path}`);
 };
 
@@ -744,7 +752,11 @@ test(`send while ${BUSY_THREADS} other threads stream`, async () => {
     await expect(composer).toHaveText(text);
     const start = performance.now();
     await composer.press("ControlOrMeta+Enter");
-    await expect(transcript(page).getByText(`echo: ${text}`)).toBeVisible({ timeout: 60_000 });
+    // The prior scenario interrupted this thread, so the server may prepend a stop note to the
+    // echoed prompt; match the assistant's reply carrying `text` rather than `echo: ${text}`.
+    await expect(transcript(page).getByTestId("message-assistant").getByText(text)).toBeVisible({
+      timeout: 60_000,
+    });
     const ms = performance.now() - start;
     await expect(transcript(page).locator('[data-streaming="true"]')).toHaveCount(0);
     return ms;
@@ -1169,9 +1181,12 @@ test("send a task to a running orchestrator", async () => {
   const fresh = await newPage({ viewport: { width: 1440, height: 900 } });
   const on = fresh.page;
   on.setDefaultTimeout(30_000);
-  await h.open(on, "/new-task");
-  await on.getByLabel("What needs doing").fill("Plan the perf notes");
-  await on.getByRole("button", { name: /Start workspace and send/ }).click();
+  await h.open(on, "/new-workspace");
+  const sheet = on.getByRole("form", { name: "New workspace" });
+  await sheet.getByRole("checkbox", { name: /web/ }).click();
+  await expect(sheet.getByTestId("new-workspace-repo")).toHaveText("web");
+  await sheet.getByLabel("What should it work on?").fill("Plan the perf notes");
+  await sheet.getByRole("button", { name: /^Start/ }).click();
   await expect(on.getByTestId("pane-role")).toHaveText("Orchestrator", { timeout: 60_000 });
   await expect(transcript(on).getByText("echo: Plan the perf notes")).toBeVisible({
     timeout: 60_000,
