@@ -164,7 +164,7 @@ export const readBreakdownNames = (threadIds: readonly string[]) =>
     }>`
       WITH wanted AS MATERIALIZED (SELECT value AS id FROM json_each(${ids})),
       stored AS (
-        SELECT t.id, t.data, 0 AS closed FROM threads t JOIN wanted w ON w.id = t.id
+        SELECT t.id, t.thread_json AS data, 0 AS closed FROM threads t JOIN wanted w ON w.id = t.id
         UNION ALL
         SELECT c.thread_id, c.data, 1 FROM closed_threads c JOIN wanted w ON w.id = c.thread_id
       )

@@ -31,10 +31,12 @@ import { AppToolRegistry } from "./registry.ts";
 const corrupt = (world: World, id: string) => {
   const db = new DatabaseSync(`${world.dir}/gram.db`);
   try {
-    db.prepare("UPDATE threads SET data = json_set(data, '$.title', 42) WHERE id = ?").run(id);
+    db.prepare(
+      "UPDATE threads SET thread_json = json_set(thread_json, '$.title', 42) WHERE id = ?",
+    ).run(id);
     const row = db
       .prepare(
-        "SELECT json_extract(data, '$.boundPr.number') AS number, parked FROM threads WHERE id = ?",
+        "SELECT json_extract(thread_json, '$.boundPr.number') AS number, parked FROM threads WHERE id = ?",
       )
       .get(id) as { number: number; parked: number } | undefined;
     expect(row?.number).toBe(12);

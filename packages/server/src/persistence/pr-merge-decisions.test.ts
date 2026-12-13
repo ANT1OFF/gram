@@ -483,7 +483,7 @@ describe("recording a merge decision", () => {
       const stake = { pr, decliner: "user" } as const;
       const card = RequestId.make("card-1");
       for (const owner of [thread, other]) {
-        yield* sql`INSERT INTO requests (thread_id, id, created_at, request)
+        yield* sql`INSERT INTO pending_requests (thread_id, id, created_at, request)
           VALUES (${owner.id}, ${card}, 1, '{}')`;
         yield* store.reserveMergeRequest(card, owner.id, stake);
       }
@@ -515,14 +515,14 @@ describe("recording a merge decision", () => {
         expect(yield* claim(number)).toContain(kind);
       }
       yield* store.recordPrMergeDecision({ ...pr, number: 24, kind: "uncertain", actor: "freeze" });
-      yield* sql`INSERT INTO pr_merge_requests (thread_id, request_id, repo, number, at)
+      yield* sql`INSERT INTO pr_merge_requests (thread_id, request_id, repo, number, reserved_at)
         VALUES (${thread.id}, 'card', ${pr.repo}, 24, 1)`;
       // A reservation whose card never made it into the store was cut off; with it, it waits.
       expect(yield* claim(24)).toContain("cut off before Gram recorded how it ended");
-      yield* sql`INSERT INTO requests (thread_id, id, created_at, request)
+      yield* sql`INSERT INTO pending_requests (thread_id, id, created_at, request)
         VALUES (${thread.id}, 'card', 1, '{}')`;
       expect(yield* claim(24)).toContain("waiting on an answer");
-      yield* sql`INSERT INTO pr_merge_requests (thread_id, request_id, repo, number, at)
+      yield* sql`INSERT INTO pr_merge_requests (thread_id, request_id, repo, number, reserved_at)
         VALUES (${thread.id}, 'exchange:x', ${pr.repo}, 26, 1)`;
       yield* store.recordPrMergeDecision({ ...pr, number: 26, kind: "uncertain", actor: "freeze" });
       expect(yield* claim(26)).toContain("embedding app's policy is being asked");

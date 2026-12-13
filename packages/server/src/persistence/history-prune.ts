@@ -42,7 +42,7 @@ export const pruneHistory = (sql: SqlClient.SqlClient, now: number) =>
           WHERE at < ${now - SETTINGS_AUDIT_KEPT_MS}
             AND seq NOT IN (SELECT seq FROM settings_audit ORDER BY seq DESC
               LIMIT ${SETTINGS_AUDIT_KEPT_ROWS})
-            AND (request_id IS NULL OR request_id NOT IN (SELECT id FROM requests))`;
+            AND (request_id IS NULL OR request_id NOT IN (SELECT id FROM pending_requests))`;
         yield* sql`DELETE FROM actor_events
           WHERE at < ${now - ACTOR_EVENTS_KEPT_MS}
             AND seq NOT IN (SELECT seq FROM actor_events ORDER BY seq DESC

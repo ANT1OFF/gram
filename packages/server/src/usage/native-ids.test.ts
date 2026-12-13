@@ -33,7 +33,7 @@ it.effect("projects original MAIN IDs on live and closed rows without inventing 
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`INSERT INTO projects (id, root, name) VALUES ('p', '/invented', 'Invented')`;
-      yield* sql`INSERT INTO threads (id, project_id, created_at, last_activity_at, agent_session_id, data) VALUES ('t', 'p', 1, 1, 'current-alias', '{}')`;
+      yield* sql`INSERT INTO threads (id, project_id, created_at, last_activity_at, agent_session_id, thread_json) VALUES ('t', 'p', 1, 1, 'current-alias', '{}')`;
       yield* sql`INSERT INTO closed_threads (thread_id, closed_at, data) VALUES ('closed', ${NOW}, '{}')`;
       const main = JSON.stringify({
         metadata: {

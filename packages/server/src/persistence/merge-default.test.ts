@@ -85,6 +85,56 @@ const gram = Effect.gen(function* () {
 const inMemory = ThreadStore.layerSqlite(":memory:");
 
 describe("arming a merge by default", () => {
+  it.effect(
+    "the store barrier and a missing or invalid cutoff block even the conditional insert",
+    () =>
+      Effect.gen(function* () {
+        const { sql, store } = yield* gram;
+        const arm = () => armDefaultDecision(sql, pr, "owner", 2);
+        yield* sql`INSERT INTO pr_merge_decision_marks (key,at) VALUES ('uncertain',1)`;
+        expect(yield* arm()).toBeUndefined();
+        yield* sql`DELETE FROM pr_merge_decision_marks`;
+        expect(yield* arm()).toBeUndefined();
+        yield* sql`INSERT INTO pr_merge_decision_marks (key,at) VALUES ('since','broken')`;
+        expect(yield* arm()).toBeUndefined();
+        expect(yield* store.prMergeDecision(pr)).toBeUndefined();
+        yield* sql`UPDATE pr_merge_decision_marks SET at=1`;
+        expect(yield* arm()).toEqual(expect.any(String));
+      }).pipe(Effect.provide(inMemory)),
+  );
+
+  it.effect("the grant and its main intent commit together or both roll back", () =>
+    Effect.gen(function* () {
+      const { sql, store, binding, intentOf } = yield* gram;
+      const id = yield* binding("owner");
+      const arm = () =>
+        store.armDefault(id, pr, (owner, context) => context.caller?.id === owner.id);
+      expect(yield* store.armDefault(id, pr, () => false)).toBeUndefined();
+      const other = yield* binding("other");
+      yield* store.updateThread(other, (t) => ({ ...t, parked: true }));
+      expect(yield* arm()).toBeUndefined();
+      yield* store.updateThread(other, ({ boundPr: _, ...t }) => t);
+      yield* sql`CREATE TRIGGER refuse_arm BEFORE UPDATE OF thread_json ON threads BEGIN SELECT RAISE(ABORT,'no intent'); END`;
+      expect((yield* arm().pipe(Effect.flip)).message).toContain("no intent");
+      expect(yield* store.prMergeDecision(pr)).toBeUndefined();
+      expect(yield* intentOf(id)).toBeUndefined();
+      yield* sql`DROP TRIGGER refuse_arm`;
+      yield* sql`CREATE TRIGGER ignore_arm BEFORE UPDATE OF thread_json ON threads BEGIN SELECT RAISE(IGNORE); END`;
+      expect((yield* arm().pipe(Effect.flip))._tag).toBe("MergeDecisionUnrecorded");
+      expect(yield* store.prMergeDecision(pr)).toBeUndefined();
+      yield* sql`DROP TRIGGER ignore_arm`;
+      expect((yield* arm())?.id).toBe(id);
+      const token = (yield* intentOf(id))?.defaultAuthorization;
+      expect(token).toEqual(expect.any(String));
+      expect(yield* store.prMergeDecision(pr)).toMatchObject({
+        kind: "defaultArmed",
+        owner: id,
+        authorization: token,
+      });
+      expect(yield* arm()).toBeUndefined();
+    }).pipe(Effect.provide(inMemory)),
+  );
+
   it.effect("only where the pull request has no decision at all, and no open card", () =>
     Effect.gen(function* () {
       const { store, sql, binding, armDefault } = yield* gram;
@@ -238,7 +288,7 @@ describe("revoking a default merge", () => {
       const owner = yield* binding("owner");
       const authorization = yield* armDefault(owner);
       const asker = yield* binding("asker", 50);
-      yield* sql`INSERT INTO requests (thread_id, id, created_at, request)
+      yield* sql`INSERT INTO pending_requests (thread_id, id, created_at, request)
         VALUES (${asker}, 'card', 1, '{}')`;
       yield* store.reserveMergeRequest("card", asker, { pr, decliner: "user" });
       expect(yield* intentOf(owner)).toBeUndefined();
@@ -353,7 +403,7 @@ describe("the launch fence's last check", () => {
       const third = yield* binding("third", 53);
       const held = yield* armDefault(third, 53);
       yield* sql`UPDATE threads
-        SET data = json_set(data, '$.boundPr.mergeWhenReady.defaultAuthorization', 'another')
+        SET thread_json = json_set(thread_json, '$.boundPr.mergeWhenReady.defaultAuthorization', 'another')
         WHERE id = ${third}`;
       expect(yield* store.prMergeDecision({ ...pr, number: 53 })).toMatchObject({
         kind: "defaultArmed",
@@ -419,7 +469,7 @@ describe("the launch fence's last check", () => {
       const owner = yield* binding("owner");
       const authorization = yield* armDefault(owner);
       // A card's row written by a writer from before revocation on reserving.
-      yield* sql`INSERT INTO pr_merge_requests (thread_id, request_id, repo, number, at)
+      yield* sql`INSERT INTO pr_merge_requests (thread_id, request_id, repo, number, reserved_at)
         VALUES ('asker', 'card', ${pr.repo}, ${pr.number}, 1)`;
       expect(yield* fence(owner, authorization)).toBe("stale");
       expect(yield* intentOf(owner)).toBeUndefined();

@@ -36,7 +36,6 @@ import { forThread } from "../embedding/gh-thread.ts";
 import { EventHub } from "../events/event-hub.ts";
 import { ghFolderOf } from "../fs/folders.ts";
 import { Orchestration } from "../orchestration/service.ts";
-import { MergeVetoNotes } from "../persistence/merge-default.ts";
 import { launchedUnder, type MergeFence, type PendingMerge } from "../persistence/merge-fence.ts";
 import { ThreadStore, type ThreadUpdateContext } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
@@ -312,7 +311,12 @@ export const MergeWhenReadyLive = Layer.effect(
         Effect.orElseSucceed(() => undefined),
       );
 
-    const writeFence = (key: string, pending?: PendingMerge, moved = movedBases.get(key) ?? []) =>
+    const writeFence = (
+      key: string,
+      pending?: PendingMerge,
+      moved = movedBases.get(key) ?? [],
+      landed?: PendingMerge["pr"],
+    ) =>
       Effect.uninterruptible(
         Effect.gen(function* () {
           const cutoff = verificationAfter.get(key);
@@ -322,7 +326,7 @@ export const MergeWhenReadyLive = Layer.effect(
             ...(cutoff === undefined ? {} : { verifyAfter: cutoff }),
             ...(pending === undefined ? {} : { pending }),
           };
-          yield* store.putMergeFence(record);
+          yield* store.putMergeFence(record, landed);
           movedBases.set(key, [...moved]);
           if (pending === undefined) unsettled.delete(key);
           else unsettled.set(key, pending);
@@ -359,7 +363,6 @@ export const MergeWhenReadyLive = Layer.effect(
         }),
       );
 
-    const landed = new Set<string>();
     const observedMerge = Schema.Struct({ state: Schema.String, headRefOid: Schema.String });
     const settle = (key: string, cwd: string) =>
       Effect.gen(function* () {
@@ -393,8 +396,7 @@ export const MergeWhenReadyLive = Layer.effect(
                   ...(movedBases.get(key) ?? []).filter((tip) => tip !== merge.tip),
                   merge.tip,
                 ].slice(-MOVED_BASES_KEPT);
-          yield* writeFence(key, undefined, moved);
-          landed.add(prName(merge.pr).toLowerCase());
+          yield* writeFence(key, undefined, moved, merge.pr);
           yield* clearFenceWait(merge);
           if (merge.tip !== undefined) baseMoved(key, merge.tip);
           return "merged" as const;
@@ -1667,16 +1669,7 @@ export const MergeWhenReadyLive = Layer.effect(
     const mutate: MergeWhenReadyShape["mutate"] = (threadId, change, pr) =>
       serial(
         threadId,
-        Effect.andThen(pr === undefined ? stop(threadId) : stopPr(threadId, pr), change).pipe(
-          Effect.tap(() =>
-            MergeVetoNotes.pipe(
-              Effect.map((notes) => {
-                if (notes !== undefined && pr !== undefined && landed.has(prName(pr).toLowerCase()))
-                  notes.landed = `${prName(pr)} had already merged when this was recorded.`;
-              }),
-            ),
-          ),
-        ),
+        Effect.andThen(pr === undefined ? stop(threadId) : stopPr(threadId, pr), change),
       ).pipe(Effect.ensuring(check(threadId, pr)));
 
     const { stopGitHubAutoMerge, mayChangeAutoMerge } = autoMergeControls({

@@ -73,7 +73,7 @@ for (const mode of modes)
             const stored =
               '{"tokens":{"inputTokens":5,"outputTokens":0},"telemetryVersion":"codex-request-delta-v1"}';
             yield* sql`INSERT INTO projects (id,root,name) VALUES ('p','/invented','Invented')`;
-            yield* sql`INSERT INTO threads (id,project_id,created_at,last_activity_at,data) VALUES ('t','p',1,1,'{}')`;
+            yield* sql`INSERT INTO threads (id,project_id,created_at,last_activity_at,thread_json) VALUES ('t','p',1,1,'{}')`;
             yield* sql`INSERT INTO turns (id,thread_id,started_at,ended_at,reason,usage) VALUES ('gram','t',${time},${time + 1},'completed',${stored})`;
             const message = JSON.stringify({
               metadata: {

@@ -262,7 +262,7 @@ describe("listThreads", () => {
         expect(titles(yield* store.listThreads)).toEqual(["renamed", "two"]);
 
         // A writer that goes around the store is seen as well.
-        yield* sql`UPDATE threads SET data = json_set(data, '$.title', 'raw') WHERE id = 't1'`;
+        yield* sql`UPDATE threads SET thread_json = json_set(thread_json, '$.title', 'raw') WHERE id = 't1'`;
         expect(titles(yield* store.listThreads)).toEqual(["raw", "two"]);
 
         yield* store.removeThread("t2" as ThreadId);
@@ -282,7 +282,7 @@ describe("listThreads", () => {
         const inside = yield* sql
           .withTransaction(
             Effect.gen(function* () {
-              yield* sql`UPDATE threads SET data = json_set(data, '$.title', 'undone')`;
+              yield* sql`UPDATE threads SET thread_json = json_set(thread_json, '$.title', 'undone')`;
               const seen = titles(yield* store.listThreads);
               return yield* Effect.fail(seen);
             }),

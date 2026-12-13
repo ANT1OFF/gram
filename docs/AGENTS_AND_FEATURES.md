@@ -168,8 +168,13 @@ changes into events that wake the thread that cares:
   request's thread why, and nothing retries it: arm it again with `set_auto_merge` once the card is
   answered. A merge's whole exchange with the embedding app's policy, re-asks and cards included,
   keeps its pull request reserved until how it ended is recorded; one cut off, or a card that
-  couldn't be stored, releases it with the decision left uncertain, while a crash in between leaves
-  it reserved and a freeze ending says so. A thread coming into the store with an intent (a reopen, an import) leaves an
+  couldn't be stored, releases it with the decision left uncertain. At startup Gram retires
+  reservations left by a process it can confirm has exited. The interrupted approval still
+  blocks restoration and default arming. A live or inconclusive process check keeps the
+  reservation. Upgrade 0027 changes the stored thread, approval, decision and launch formats
+  together. Close older versions before upgrading. They cannot use the upgraded store.
+  An open request without a matching reservation at upgrade blocks default arming store-wide.
+  A thread coming into the store with an intent (a reopen, an import) leaves an
   uncertain decision where there was none, before any conflict strips that intent. A merge armed by
   default (none is yet; only a write where the pull request has no decision at all, not even a
   weak one, arms one) carries
@@ -182,7 +187,7 @@ changes into events that wake the thread that cares:
   or decline recorded after that says the merge may still land, to whoever recorded it (the
   `merge_when_ready` or `set_auto_merge` call, the call the host's policy refused, and the person
   rejecting a card, as a notification), and a stop after Gram saw the merge land says it had
-  already merged.
+  already merged, even after a restart.
   A thread a revocation changes shows it on its next update. Only Gram's own
   tools, cards and app actions are recorded: a merge, stop or approval made with `gh` in a shell or
   in another GitHub client is not.

@@ -26,7 +26,7 @@ it.effect("projects live and closed attribution for every writer, whatever colum
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`INSERT INTO projects (id, root, name) VALUES ('p', '/synthetic', 'Synthetic')`;
-      yield* sql`INSERT INTO threads (id, project_id, created_at, last_activity_at, data)
+      yield* sql`INSERT INTO threads (id, project_id, created_at, last_activity_at, thread_json)
         VALUES ('t', 'p', 1, 1, '{}')`;
       const large = JSON.stringify({
         metadata: {
@@ -112,7 +112,7 @@ it.effect("rewrites a saved message's attribution only when its agent or model c
       const sql = yield* SqlClient.SqlClient;
       const store = yield* ThreadStore;
       yield* sql`INSERT INTO projects (id, root, name) VALUES ('p', '/synthetic', 'Synthetic')`;
-      yield* sql`INSERT INTO threads (id, project_id, created_at, last_activity_at, data)
+      yield* sql`INSERT INTO threads (id, project_id, created_at, last_activity_at, thread_json)
         VALUES ('t', 'p', 1, 1, '{}')`;
       // Counts the writes of the projection, each of which rewrites the whole row.
       yield* sql`CREATE TABLE projection_writes (n INTEGER NOT NULL)`;

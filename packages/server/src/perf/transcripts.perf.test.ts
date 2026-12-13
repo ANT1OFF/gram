@@ -455,8 +455,8 @@ const bootCookie = (port: number, token: string) =>
 const detachCheckouts = (databaseFile: string, folder: string) => {
   const db = new DatabaseSync(databaseFile);
   db.prepare(
-    `UPDATE threads SET data = json_remove(
-       json_set(data, '$.checkout', json_object('kind', 'main', 'path', ?)),
+    `UPDATE threads SET thread_json = json_remove(
+       json_set(thread_json, '$.checkout', json_object('kind', 'main', 'path', ?)),
        '$.currentCheckout', '$.additionalDirectories', '$.extraCheckouts', '$.boundPr', '$.extraPrs')`,
   ).run(folder);
   db.close();

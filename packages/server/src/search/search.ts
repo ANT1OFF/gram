@@ -99,7 +99,7 @@ export const searchThreads = ({
 
     const messageRows = yield* readOffLoop<HitRow>(
       `SELECT message_search.thread_id AS "threadId", message_search.message_id AS "messageId",
-          CASE WHEN json_valid(threads.data) THEN json_extract(threads.data, '$.title') END
+          CASE WHEN json_valid(threads.thread_json) THEN json_extract(threads.thread_json, '$.title') END
             AS "title",
           snippet(message_search, -1, char(1), char(2), '…', ${SNIPPET_TOKENS}) AS "marked"
         FROM message_search JOIN threads ON threads.id = message_search.thread_id
@@ -193,8 +193,8 @@ export const searchWorkspaceTranscripts = ({
       readonly message: string | null;
     }>(
       `SELECT message_search.thread_id AS "threadId", message_search.message_id AS "messageId",
-          json_extract(threads.data, '$.title') AS "title",
-          json_extract(threads.data, '$.role') AS "role",
+          json_extract(threads.thread_json, '$.title') AS "title",
+          json_extract(threads.thread_json, '$.role') AS "role",
           messages.seq AS "seq", messages.role AS "messageRole",
           snippet(message_search, -1, char(1), char(2), '…', ${TRANSCRIPT_SNIPPET_TOKENS}) AS "marked",
           ${withText ? "message_search.body" : "NULL"} AS "message"
@@ -202,10 +202,10 @@ export const searchWorkspaceTranscripts = ({
           JOIN threads ON threads.id = message_search.thread_id
           JOIN messages ON messages.rowid = message_search.rowid
         WHERE message_search MATCH ?
-          AND json_valid(threads.data)
-          AND json_extract(threads.data, '$.workspaceId') = ?
-          AND (json_extract(threads.data, '$.role') IS NULL
-            ${workersOnly ? "" : "OR json_extract(threads.data, '$.role') = 'orchestrator'"})
+          AND json_valid(threads.thread_json)
+          AND json_extract(threads.thread_json, '$.workspaceId') = ?
+          AND (json_extract(threads.thread_json, '$.role') IS NULL
+            ${workersOnly ? "" : "OR json_extract(threads.thread_json, '$.role') = 'orchestrator'"})
           ${threadId === undefined ? "" : "AND message_search.thread_id = ?"}
         ORDER BY bm25(message_search, 0, 0, 1.0, 0.4)
         LIMIT ?`,
