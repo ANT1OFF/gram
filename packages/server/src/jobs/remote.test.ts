@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { HostId, HostUnavailable, ThreadId } from "@gram/contracts";
 import { HostFailed } from "@gram/contracts/host";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import * as Fiber from "effect/Fiber";
@@ -12,6 +13,7 @@ import { folderGate } from "../host/folders.ts";
 import { jobsOn, type HostJobsConnection } from "../host/jobs.ts";
 import { sessionsOnHost } from "../host/sessions.ts";
 import { scriptedAgent } from "../host/sessions.testing.ts";
+import { exitGate } from "./test-exit-gate.ts";
 import { remoteProcess } from "./remote.ts";
 
 const hostId = HostId.make("m-build");
@@ -137,6 +139,64 @@ describe("a joined machine job", () => {
       );
       expect(yield* job.ended).toEqual({ state: "lost", tail: "" });
     }),
+  );
+  it.live("waits for an in-flight launch without blocking another launch until exit", () =>
+    Effect.gen(function* () {
+      if (process.platform === "win32") return;
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "gram-job-start-")));
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => rmSync(root, { recursive: true, force: true })),
+      );
+      const gate = folderGate({
+        home: root,
+        hostHome: join(root, "host"),
+        hostRepos: join(root, "repos"),
+        agentHomes: [],
+      });
+      const agent = yield* scriptedAgent("claude", "host");
+      const sessions = yield* sessionsOnHost(() => Effect.succeed(agent.host));
+      yield* sessions.open({
+        handle: request.handle,
+        threadId,
+        agent: "claude",
+        cwd: root,
+        audience: "worker",
+      });
+      const entered = yield* Deferred.make<void>();
+      const proceed = yield* Deferred.make<void>();
+      const jobs = yield* jobsOn(
+        sessions,
+        {
+          ...gate,
+          admit: (...args) =>
+            Deferred.succeed(entered, undefined).pipe(
+              Effect.andThen(Deferred.await(proceed)),
+              Effect.andThen(gate.admit(...args)),
+            ),
+        },
+        [],
+      );
+      const exit = yield* exitGate;
+      const script = `require("node:net").connect(${exit.port},"127.0.0.1").on("end",()=>console.log("finished")).resume();`;
+      const run = { ...request, root, command: `exec "${process.execPath}" -e '${script}'` };
+      const start = yield* Effect.forkScoped(jobs.start(run));
+      yield* Deferred.await(entered);
+      const waiting = yield* Effect.forkScoped(jobs.wait(run), { startImmediately: true });
+      expect(waiting.pollUnsafe()).toBeUndefined();
+      yield* Deferred.succeed(proceed, undefined);
+      expect(yield* Fiber.join(start)).toBeGreaterThan(0);
+      const socket = yield* Effect.promise(() => exit.connected);
+      const other = { ...request, root, id: randomUUID() };
+      yield* jobs.start(other);
+      expect(yield* jobs.wait(other)).toMatchObject({ state: "exited", code: 0 });
+      expect(waiting.pollUnsafe()).toBeUndefined();
+      socket.end();
+      expect(yield* Fiber.join(waiting)).toMatchObject({
+        state: "exited",
+        code: 0,
+        tail: "finished",
+      });
+    }).pipe(Effect.scoped),
   );
   it.live(
     "ties launch to the live worker and its checkout and retains only that worker's result",

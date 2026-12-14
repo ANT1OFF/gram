@@ -134,11 +134,11 @@ export const jobsOn = (
           }),
         ),
       wait: ({ id, threadId }) =>
-        Effect.suspend(() => {
-          const entry = entries.get(id);
-          return entry?.threadId === threadId
-            ? Deferred.await(entry.result)
-            : Effect.fail(refused());
+        Effect.gen(function* () {
+          const entry =
+            entries.get(id) ?? (yield* launch.withPermits(1)(Effect.sync(() => entries.get(id))));
+          if (entry?.threadId !== threadId) return yield* refused();
+          return yield* Deferred.await(entry.result);
         }),
     } satisfies HostJobs;
   });
