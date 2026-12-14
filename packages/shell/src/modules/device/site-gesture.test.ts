@@ -55,13 +55,23 @@ describe("a hosted site's turn grant", () => {
     expect(gestures.take()).toBe(true);
   });
 
-  it("comes only from the server's own top page", () => {
+  it("comes only from the server's own top page, its address and its document both of its origin", () => {
     const origin = "https://hosted.example";
-    expect(fromSitePage({ mainFrame: true, url: `${origin}/w/ws_1` }, origin)).toBe(true);
-    expect(fromSitePage({ mainFrame: false, url: `${origin}/w/ws_1` }, origin)).toBe(false);
-    expect(fromSitePage({ mainFrame: true, url: "https://idp.example/login" }, origin)).toBe(false);
-    expect(fromSitePage({ mainFrame: true, url: "not a url" }, origin)).toBe(false);
-    expect(fromSitePage({ mainFrame: true, url: undefined }, origin)).toBe(false);
+    const page = { mainFrame: true, url: `${origin}/w/ws_1`, origin };
+    expect(fromSitePage(page, origin)).toBe(true);
+    for (const other of [
+      { mainFrame: false },
+      { url: "https://idp.example/login" },
+      { url: "not a url" },
+      { url: undefined },
+      // A sandboxed document at the right address has an opaque origin.
+      { origin: "null" },
+      { origin: undefined },
+      { origin: "https://idp.example" },
+      // An address that only names the origin is not a page of it.
+      { url: `blob:${origin}/0b3c4f3a-6e4e-4d4f-9f6b-1d2e3f4a5b6c`, origin },
+    ])
+      expect(fromSitePage({ ...page, ...other }, origin), JSON.stringify(other)).toBe(false);
   });
 
   it("names a thread as Gram does, and keeps the window to web pages", () => {

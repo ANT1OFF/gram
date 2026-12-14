@@ -1,7 +1,13 @@
-import { hostname } from "node:os";
+import { homedir, hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { HostedDevice } from "@gram/shell/modules/device";
-import { makeSiteWindows } from "@gram/shell/modules/device/main";
+import {
+  type AgyPlaces,
+  agyPlaces,
+  makeSiteWindows,
+  readAgyLogin,
+} from "@gram/shell/modules/device/main";
+import { defaultDataDir } from "@gram/server/logging";
 import type { BrowserWindow } from "electron";
 
 /**
@@ -158,21 +164,50 @@ export const devicePlatform = (platform: NodeJS.Platform): "darwin" | "linux" | 
   platform === "darwin" || platform === "win32" ? platform : "linux";
 
 /**
- * Opens a server's site for a workspace in its window (`site-window.ts`), whose one call is
+ * The folder Gram's own server runs Antigravity on (`agy acp --gemini-dir`), in its data folder:
+ * the server's `antigravityGeminiDir`, which keeps a copy of the person's login file where there
+ * is no keyring.
+ */
+export const ownAntigravityDir = (dataDir: string): string =>
+  join(dataDir, "antigravity-owned-home", ".gemini");
+
+/**
+ * Opens a server's site for a workspace in its window (`site-window.ts`), whose calls are
  * answered by the device of the moment: none while there is none. `forget` closes a server's
  * windows and panes and clears what they kept, as the person signs out there; `pane` shows the
- * site in a pane of the main window (`site-pane.ts`).
+ * site in a pane of the main window (`site-pane.ts`). An agent's login the site asks for is read
+ * from `places` (`agent-login-read.ts`): by default where `agy` keeps it for the person running
+ * the app, and in the folder Gram's own server runs it on.
  */
 export const siteOpener = (
   host: Pick<DeviceHost, "device">,
   openLink: (url: string, from: BrowserWindow) => Promise<boolean>,
   preload: string,
+  places: AgyPlaces | undefined = agyPlaces({
+    platform: process.platform,
+    home: homedir(),
+    ownGeminiDir: ownAntigravityDir(defaultDataDir()),
+    env: process.env,
+  }),
 ) => {
   const windows = makeSiteWindows({
     preload,
     turnGrant: (origin, workspace, thread) => host.device()?.turnGrant(origin, workspace, thread),
     signIn: async (origin, workspace) => host.device()?.siteSignIn(origin, workspace),
     openLink: (url, from) => void openLink(url, from),
+    ...(places === undefined
+      ? {}
+      : {
+          agentLogin: async (call) =>
+            (await host.device()?.sendAgentLogin(call.origin, call.workspace, call.agent, {
+              read: () => readAgyLogin(places),
+              confirm: call.confirm,
+              fetch: call.fetch,
+              current: call.current,
+              there: call.there,
+              focused: call.focused,
+            })) ?? { outcome: "refused" },
+        }),
   });
   return Object.assign(windows.open, { forget: windows.forget, pane: windows.pane });
 };

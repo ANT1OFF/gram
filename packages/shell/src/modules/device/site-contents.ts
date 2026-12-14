@@ -42,8 +42,19 @@ export interface SiteShared {
   readonly openLink: (url: string, from: BrowserWindow) => void;
   /** Seals `partition` once: every permission, device and download refused in it. */
   readonly seal: (partition: string) => void;
-  /** `contents` is `origin`'s site for `workspace`: its turn grant is answered, as a window's is. */
-  readonly register: (contents: WebContents, origin: string, workspace: string) => SiteGestures;
+  /**
+   * `contents` is `origin`'s site for `workspace`, drawn in `owner`: its calls are answered, as a
+   * window's are, while `shown` says it is on screen, and a dialog one asks for is drawn over
+   * `owner`. Forgetting through what it returns (`navigated`, as the pane hides) also ends any
+   * call for an agent's login its page has under way, as a new page there would.
+   */
+  readonly register: (
+    contents: WebContents,
+    origin: string,
+    workspace: string,
+    owner: BrowserWindow,
+    shown: () => boolean,
+  ) => SiteGestures;
   /**
    * The one-time sign-in for a new place of `workspace`, asked only when the app's page `from`
    * had the person's own click or Enter just before, which that one gesture spends.
@@ -57,16 +68,36 @@ export interface SiteShared {
 
 const ONE_LINK_PROMPT_IN_MS = 3_000;
 
-/** Gestures in `contents`, for its turn grants: keys, buttons, and a navigation that forgets them. */
-export const watchSiteGestures = (contents: WebContents): SiteGestures => {
-  const gestures = makeSiteGestures();
-  contents.on("before-input-event", (_event, input) => gestures.input(input));
+/**
+ * Gestures in `contents`, for its calls: keys and buttons, taken only while no page is on its way
+ * in and no debugger is attached, and forgotten as a navigation starts or commits, the contents
+ * lose focus, or a debugger leaves, so one made for one page, or dispatched by a debugger, is
+ * never spent by another.
+ */
+export const watchSiteGestures = (contents: WebContents, elapsed?: () => number): SiteGestures => {
+  const gestures = makeSiteGestures(elapsed);
+  let navigating = false;
+  const counts = () => !navigating && !contents.debugger.isAttached();
+  contents.on("before-input-event", (_event, input) => {
+    if (counts()) gestures.input(input);
+  });
   contents.on("input-event", (_event, input) => {
-    if (input.type === "mouseDown") gestures.pointer();
+    if (input.type === "mouseDown" && counts()) gestures.pointer();
   });
   contents.on("did-start-navigation", (event) => {
-    if (event.isMainFrame && !event.isSameDocument) gestures.navigated();
+    if (!event.isMainFrame || event.isSameDocument) return;
+    navigating = true;
+    gestures.navigated();
   });
+  contents.on("did-navigate", () => {
+    navigating = false;
+    gestures.navigated();
+  });
+  contents.on("did-stop-loading", () => {
+    navigating = false;
+  });
+  contents.on("blur", () => gestures.navigated());
+  contents.debugger.on("detach", () => gestures.navigated());
   return gestures;
 };
 

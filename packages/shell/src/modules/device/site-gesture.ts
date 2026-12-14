@@ -25,7 +25,10 @@ export interface SiteGestures {
   readonly input: (input: SiteInput) => void;
   /** A mouse button pressed in the window (`input-event`, `mouseDown`). */
   readonly pointer: () => void;
-  /** The window's page went elsewhere: a gesture made before it is not this page's. */
+  /**
+   * Forgets the gesture: the page went elsewhere, the window lost focus or was hidden, or a
+   * debugger came or went, so a gesture made before is not one for what is there now.
+   */
   readonly navigated: () => void;
   /** Uses the gesture for one grant, or answers false when there is none to use. */
   readonly take: () => boolean;
@@ -66,16 +69,23 @@ export const makeSiteGestures = (elapsed: () => number = () => performance.now()
 };
 
 /**
- * Whether a call came from the site's own top page: its main frame, on the server's origin. A
- * frame of another origin inside it, or the window after it went elsewhere, asks for nothing.
+ * Whether a call came from the site's own top page: its main frame, whose address is a plain page
+ * of the server's origin (not a `blob:` or other address that only names it) and whose document
+ * the browser holds to that origin too, not an opaque one a sandbox gives it. A frame inside it,
+ * or the window after it went elsewhere, asks for nothing.
  */
 export const fromSitePage = (
-  call: { readonly mainFrame: boolean; readonly url: string | undefined },
+  call: {
+    readonly mainFrame: boolean;
+    readonly url: string | undefined;
+    readonly origin: string | undefined;
+  },
   origin: string,
 ): boolean => {
-  if (!call.mainFrame || call.url === undefined) return false;
+  if (!call.mainFrame || call.url === undefined || call.origin !== origin) return false;
   try {
-    return new URL(call.url).origin === origin;
+    const page = new URL(call.url);
+    return page.origin === origin && page.protocol === new URL(origin).protocol;
   } catch {
     return false;
   }
@@ -86,6 +96,13 @@ export const siteThreadIdOf = (arg: unknown): string | undefined => {
   if (typeof arg !== "object" || arg === null) return undefined;
   const id: unknown = "threadId" in arg ? arg.threadId : undefined;
   return typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id) ? id : undefined;
+};
+
+/** The agent a hosted site asks to send the login of: one the app knows, named exactly. */
+export const siteAgentOf = (arg: unknown): "antigravity" | undefined => {
+  if (typeof arg !== "object" || arg === null) return undefined;
+  const agent: unknown = "agent" in arg ? arg.agent : undefined;
+  return agent === "antigravity" ? agent : undefined;
 };
 
 /** The site's own pages, and any `https:` page its sign-in goes through, stay in the window. */

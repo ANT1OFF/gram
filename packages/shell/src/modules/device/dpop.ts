@@ -15,6 +15,11 @@ export interface DpopFor {
   readonly accessToken?: string;
   /** The nonce the server last gave in `DPoP-Nonce`, if it gave one. */
   readonly nonce?: string;
+  /**
+   * The exact bytes of the request's body, which the proof then names by hash (`bdy`), so a proof
+   * made for one body carries no other.
+   */
+  readonly body?: Uint8Array;
   /** Milliseconds since the epoch. */
   readonly now: number;
 }
@@ -45,6 +50,9 @@ export const dpopProof = (key: KeyObject, request: DpopFor): string => {
       ? {}
       : { ath: createHash("sha256").update(request.accessToken).digest("base64url") }),
     ...(request.nonce === undefined ? {} : { nonce: request.nonce }),
+    ...(request.body === undefined
+      ? {}
+      : { bdy: createHash("sha256").update(request.body).digest("base64url") }),
   };
   const signed = `${json64(header)}.${json64(claims)}`;
   return `${signed}.${sign(null, Buffer.from(signed), key).toString("base64url")}`;

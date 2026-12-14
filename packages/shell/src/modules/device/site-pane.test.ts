@@ -7,11 +7,14 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 
 type Listener = (...args: Array<unknown>) => void;
+type Handler = (event: unknown, ...args: Array<unknown>) => unknown;
 const appEvents = new EventEmitter();
+const handlers = new Map<string, Handler>();
 
 class FakeContents extends EventEmitter {
   url = "";
-  readonly mainFrame = {};
+  readonly mainFrame = { url: "", origin: "" };
+  readonly debugger = Object.assign(new EventEmitter(), { isAttached: () => false });
   readonly loads: Array<{ url: string; extraHeaders?: string }> = [];
   closed = false;
   focused = false;
@@ -82,16 +85,26 @@ class FakeWindow extends EventEmitter {
   isDestroyed() {
     return false;
   }
+  isVisible() {
+    return true;
+  }
   getContentSize() {
     return [1200, 800];
   }
 }
 
 vi.mock("electron", () => ({
-  app: { on: (event: string, listener: Listener) => appEvents.on(event, listener) },
+  app: {
+    on: (event: string, listener: Listener) => appEvents.on(event, listener),
+    commandLine: { hasSwitch: () => false },
+  },
+  dialog: { showMessageBox: async () => ({ response: 0 }) },
   BrowserWindow: FakeWindow,
   WebContentsView: FakeView,
-  ipcMain: { removeHandler: () => undefined, handle: () => undefined },
+  ipcMain: {
+    removeHandler: (channel: string) => handlers.delete(channel),
+    handle: (channel: string, handler: Handler) => handlers.set(channel, handler),
+  },
   webContents: { getAllWebContents: () => [] },
   session: {
     fromPartition: () => ({
@@ -106,6 +119,7 @@ vi.mock("electron", () => ({
 }));
 
 const { makeSiteWindows } = await import("./site-window.ts");
+const { HOSTED_SITE_AGENT_LOGIN } = await import("./site-channel.ts");
 const { isDecisionContents } = await import("../../electron/decision-windows.ts");
 
 const ORIGIN = "https://hosted.example";
@@ -270,5 +284,44 @@ describe("a server's site in the main window's pane", () => {
     await windows.forget(ORIGIN);
     expect(view.webContents.closed).toBe(true);
     expect(win.children).toEqual([]);
+  });
+
+  it("ends a call for an agent's login under way in it as it hides", async () => {
+    let call: { current: () => boolean; there: () => boolean } | undefined;
+    let answered: (() => void) | undefined;
+    const windows = makeSiteWindows({
+      preload: "/site-preload.js",
+      turnGrant: () => undefined,
+      openLink: () => undefined,
+      agentLogin: async (taken) => {
+        call = taken;
+        await new Promise<void>((resolve) => {
+          answered = resolve;
+        });
+        return { outcome: taken.current() ? "declined" : "refused" };
+      },
+    });
+    const win = new FakeWindow();
+    appEvents.emit("web-contents-created", {}, win.webContents);
+    windows.pane.show(ORIGIN, "hw-1", PANE, BOX, win.webContents as never);
+    const view = FakeView.made.at(-1)!;
+    await vi.waitFor(() => expect(view.webContents.loads).toHaveLength(1));
+    landed(view, PANE);
+    Object.assign(view.webContents.mainFrame, { url: PANE, origin: ORIGIN });
+    view.webContents.focused = true;
+    view.webContents.fire("input-event", {}, { type: "mouseDown" });
+    const asking = handlers.get(HOSTED_SITE_AGENT_LOGIN)!(
+      { sender: view.webContents, senderFrame: view.webContents.mainFrame },
+      { agent: "antigravity" },
+    );
+    await vi.waitFor(() => expect(call).toBeDefined());
+    expect([call?.current(), call?.there()]).toEqual([true, true]);
+    windows.pane.hide(win.webContents as never);
+    windows.pane.show(ORIGIN, "hw-1", PANE, BOX, win.webContents as never);
+    expect(view.visible).toBe(true);
+    // Shown again, it is not the same call's page: what was under way stays ended.
+    expect([call?.current(), call?.there()]).toEqual([false, false]);
+    answered?.();
+    expect(await asking).toEqual({ outcome: "refused" });
   });
 });

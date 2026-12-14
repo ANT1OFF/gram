@@ -1,14 +1,18 @@
 import {
   app,
   BrowserWindow,
+  dialog,
   ipcMain,
   session as sessions,
   type WebContents,
   webContents as allContents,
 } from "electron";
 import type { SignedTurnGrant } from "@gram/contracts";
+import type { HostedSiteAgent, HostedSiteAgentLogin } from "@gram/contracts/desktop-bridge";
+import { agentLoginDialog } from "./agent-login-dialog.ts";
+import type { AgentLoginFacts, SiteFetch } from "./agent-login.ts";
 import type { SiteSignIn } from "./hosted-site-sign-in.ts";
-import { HOSTED_SITE_TURN_GRANT } from "./site-channel.ts";
+import { HOSTED_SITE_AGENT_LOGIN, HOSTED_SITE_TURN_GRANT } from "./site-channel.ts";
 import {
   guardSite,
   onOrigin,
@@ -17,7 +21,13 @@ import {
   siteWebPreferences,
   watchSiteGestures,
 } from "./site-contents.ts";
-import { fromSitePage, type SiteGestures, siteThreadIdOf, siteTitle } from "./site-gesture.ts";
+import {
+  fromSitePage,
+  type SiteGestures,
+  siteAgentOf,
+  siteThreadIdOf,
+  siteTitle,
+} from "./site-gesture.ts";
 import { makeSitePanes } from "./site-pane.ts";
 
 /**
@@ -27,7 +37,43 @@ import { makeSitePanes } from "./site-pane.ts";
  * call, a turn grant for the message the person is sending, which the main process answers only
  * for the server's own top page, right after the person pressed Enter or clicked in the window,
  * and only while this machine lends to the workspace the window was opened for.
+ *
+ * And one more, `sendAgentLogin`, which sends an agent's login on this computer to the server
+ * (`agent-login.ts`). Main takes it only from the server's own top page, its address and its
+ * document both of the server's origin as main sees them now; only on a click or Enter main itself
+ * saw in that window just before, on that page, one no other call used, a turn grant's included;
+ * only while the window is focused and shown, no debugger is attached to it and the app takes no
+ * remote debugger, so input a CDP client dispatched counts for nothing; at most once a minute a
+ * window, one at a time; and only for an agent the app knows. Any other call is answered
+ * `refused`, with nothing read. A taken call is dropped, before the dialog and again before
+ * anything is sent, once its page is no longer there as it was (`SiteAgentLoginCall.current`).
  */
+
+/** How often one window may ask for an agent's login. */
+export const AGENT_LOGIN_EVERY_MS = 60_000;
+
+/** A taken `sendAgentLogin` call, for the device to answer. */
+export interface SiteAgentLoginCall {
+  readonly origin: string;
+  readonly workspace: string;
+  readonly agent: HostedSiteAgent;
+  /** Shows the app's own dialog over the site's window; true only when the person chose to send. */
+  readonly confirm: (facts: AgentLoginFacts) => Promise<boolean>;
+  /** A request on the site's own session, its cookie and nobody else's. */
+  readonly fetch: SiteFetch;
+  /**
+   * Whether the page that asked is still there as it was: the same document, of the server's
+   * origin, shown, its window open, and no debugger attached.
+   */
+  readonly current: () => boolean;
+  /** Whether the page that asked is still there to be answered: the same document, not closed. */
+  readonly there: () => boolean;
+  /**
+   * Whether its window has the person's focus now: asked before anything on this computer is
+   * read, and not after, since the OS's own prompt for a keyring takes the focus itself.
+   */
+  readonly focused: () => boolean;
+}
 
 export interface SiteWindowsOptions {
   /** The preload that gives the page `window.gramHostedSite`, and nothing else. */
@@ -46,13 +92,38 @@ export interface SiteWindowsOptions {
    * script can make, so a page of the app can't sign a window in by itself.
    */
   readonly signIn?: (origin: string, workspace: string) => Promise<SiteSignIn | undefined>;
+  /** Answers a `sendAgentLogin` call main took. Absent: every one is refused. */
+  readonly agentLogin?: (call: SiteAgentLoginCall) => Promise<HostedSiteAgentLogin>;
+  /** The platform the dialog is worded for. */
+  readonly platform?: NodeJS.Platform;
+  /** A clock that only goes forward, for the once-a-minute rule. */
+  readonly elapsed?: () => number;
+  /** Whether the app takes a remote debugger (`--remote-debugging-port` or `-pipe`). */
+  readonly debuggable?: () => boolean;
 }
 
 interface Site {
   readonly origin: string;
   readonly workspace: string;
   readonly gestures: SiteGestures;
+  readonly owner: BrowserWindow;
+  readonly shown: () => boolean;
 }
+
+const frameOf = (
+  contents: WebContents,
+  frame: { readonly url: string; readonly origin: string } | null | undefined,
+) => ({
+  mainFrame: frame !== null && frame !== undefined && frame === contents.mainFrame,
+  url: frame?.url,
+  origin: frame?.origin,
+});
+
+const takesRemoteDebugger = () =>
+  app.commandLine.hasSwitch("remote-debugging-port") ||
+  app.commandLine.hasSwitch("remote-debugging-pipe");
+
+const REFUSED: HostedSiteAgentLogin = { outcome: "refused" };
 
 const DENY_ALL = () => false;
 
@@ -98,23 +169,107 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
   ipcMain.handle(HOSTED_SITE_TURN_GRANT, (event, arg: unknown) => {
     const site = sites.get(event.sender);
     if (site === undefined) return null;
-    const frame = event.senderFrame;
-    if (
-      !fromSitePage(
-        { mainFrame: frame !== null && frame === event.sender.mainFrame, url: frame?.url },
-        site.origin,
-      )
-    )
-      return null;
+    if (!fromSitePage(frameOf(event.sender, event.senderFrame), site.origin)) return null;
     const threadId = siteThreadIdOf(arg);
     if (threadId === undefined || !site.gestures.take()) return null;
     return options.turnGrant(site.origin, site.workspace, threadId) ?? null;
   });
 
-  const register = (contents: WebContents, origin: string, workspace: string): SiteGestures => {
-    const gestures = watchSiteGestures(contents);
-    sites.set(contents, { origin, workspace, gestures });
-    return gestures;
+  const elapsed = options.elapsed ?? (() => performance.now());
+  const debuggable = options.debuggable ?? takesRemoteDebugger;
+  const askedAt = new WeakMap<WebContents, number>();
+  const documents = new WeakMap<WebContents, number>();
+  let asking = false;
+  ipcMain.removeHandler(HOSTED_SITE_AGENT_LOGIN);
+  ipcMain.handle(HOSTED_SITE_AGENT_LOGIN, async (event, arg: unknown) => {
+    const contents = event.sender;
+    const site = sites.get(contents);
+    const answer = options.agentLogin;
+    if (site === undefined || answer === undefined) return REFUSED;
+    if (!fromSitePage(frameOf(contents, event.senderFrame), site.origin)) return REFUSED;
+    const document = documents.get(contents) ?? 0;
+    const current = () =>
+      !contents.isDestroyed() &&
+      !site.owner.isDestroyed() &&
+      (documents.get(contents) ?? 0) === document &&
+      fromSitePage(frameOf(contents, contents.mainFrame), site.origin) &&
+      !contents.debugger.isAttached() &&
+      !debuggable() &&
+      site.shown();
+    if (!current() || !contents.isFocused()) return REFUSED;
+    const agent = siteAgentOf(arg);
+    if (agent === undefined || asking) return REFUSED;
+    const now = elapsed();
+    const last = askedAt.get(contents);
+    if (last !== undefined && now - last < AGENT_LOGIN_EVERY_MS) return REFUSED;
+    if (!site.gestures.take()) return REFUSED;
+    askedAt.set(contents, now);
+    asking = true;
+    const there = () =>
+      !contents.isDestroyed() &&
+      !site.owner.isDestroyed() &&
+      (documents.get(contents) ?? 0) === document;
+    const gone = new AbortController();
+    const leave = () => gone.abort();
+    contents.once("destroyed", leave);
+    try {
+      return await answer({
+        origin: site.origin,
+        workspace: site.workspace,
+        agent,
+        current,
+        there,
+        focused: () => current() && contents.isFocused(),
+        confirm: async (facts) => {
+          if (!current()) return false;
+          const chosen = await dialog.showMessageBox(
+            site.owner,
+            agentLoginDialog(facts, options.platform ?? process.platform),
+          );
+          return chosen.response === 0 && current();
+        },
+        fetch: async (url, init) => {
+          if (!there() || new URL(url).origin !== site.origin) throw new Error("Not sent.");
+          return contents.session.fetch(url, {
+            method: init.method,
+            headers: init.headers,
+            ...(init.body === undefined ? {} : { body: init.body }),
+            signal: AbortSignal.any([init.signal, gone.signal]),
+            credentials: "include",
+            redirect: "error",
+            cache: "no-store",
+          });
+        },
+      });
+    } catch {
+      return { outcome: "unavailable" } satisfies HostedSiteAgentLogin;
+    } finally {
+      if (!contents.isDestroyed()) contents.removeListener("destroyed", leave);
+      asking = false;
+    }
+  });
+
+  const register = (
+    contents: WebContents,
+    origin: string,
+    workspace: string,
+    owner: BrowserWindow,
+    shown: () => boolean,
+  ): SiteGestures => {
+    const gestures = watchSiteGestures(contents, options.elapsed);
+    const moved = () => documents.set(contents, (documents.get(contents) ?? 0) + 1);
+    contents.on("did-start-navigation", (navigation) => {
+      if (navigation.isMainFrame && !navigation.isSameDocument) moved();
+    });
+    contents.on("did-navigate", moved);
+    sites.set(contents, { origin, workspace, gestures, owner, shown });
+    return {
+      ...gestures,
+      navigated: () => {
+        gestures.navigated();
+        moved();
+      },
+    };
   };
   const signInFor = async (
     from: WebContents,
@@ -158,7 +313,7 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
         webPreferences: siteWebPreferences(partition, options.preload),
       });
       const contents = win.webContents;
-      register(contents, origin, workspace);
+      register(contents, origin, workspace, win, () => win.isVisible() && !win.isMinimized());
       let handingOff = false;
       guardSite(contents, origin, win, options, {
         handingOff: () => handingOff,

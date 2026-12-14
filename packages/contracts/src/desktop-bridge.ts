@@ -833,7 +833,49 @@ export interface DesktopBridge extends DesktopWindows {
  * signed by this machine's device key for that server and workspace, or null: when this machine
  * isn't lending to that workspace, the call didn't come from the server's own page, or no key
  * was pressed or button clicked in the window just before. One gesture gives one grant.
+ *
+ * `sendAgentLogin` sends a named agent's login on this computer to the server, after the person
+ * confirms it in a dialog the app draws itself, and answers only how that ended, never the login.
+ * Absent from shells older than it.
  */
 export interface HostedSiteBridge {
   turnGrant(threadId: string): Promise<SignedTurnGrant | null>;
+  sendAgentLogin?(request: { readonly agent: HostedSiteAgent }): Promise<HostedSiteAgentLogin>;
 }
+
+/** The agents whose local login a hosted site may ask for. */
+export type HostedSiteAgent = "antigravity";
+
+/**
+ * How one `sendAgentLogin` ended, as the page is told it: never the login.
+ *
+ * - `connected`: the server took it; `email` is the account the login is for, as the agent's own
+ *   store names it on this computer and the person confirmed it in the dialog. Always present: a
+ *   login whose store names no address is never sent (`unreadable`).
+ * - `workspace`: the account's plan isn't a personal one the server takes.
+ * - `didnt-work`: the server checked the login and the agent didn't accept it.
+ * - `other-account`: the same login is connected to another account there.
+ * - `not-allowed`: the server or the organisation doesn't allow it.
+ * - `declined`: the person chose Cancel, or the OS didn't let the app read the login.
+ * - `not-found`: no login on this computer.
+ * - `unreadable`: a login is there but the app couldn't read it.
+ * - `unavailable`: the server didn't answer, or not in time.
+ * - `refused`: the app didn't take the call (not the server's own page, no click or Enter just
+ *   before, too soon after the last, or the server names no such agent), and nothing was read; or
+ *   it dropped a call it took, because the page or the sign-in changed before the dialog or before
+ *   sending. Nothing was sent.
+ */
+export type HostedSiteAgentLogin =
+  | { readonly outcome: "connected"; readonly email: string }
+  | {
+      readonly outcome:
+        | "workspace"
+        | "didnt-work"
+        | "other-account"
+        | "not-allowed"
+        | "declined"
+        | "not-found"
+        | "unreadable"
+        | "unavailable"
+        | "refused";
+    };

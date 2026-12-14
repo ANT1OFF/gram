@@ -7,6 +7,7 @@ import {
   type HostedRepositoryReach,
   type SignedTurnGrant,
 } from "@gram/contracts";
+import type { HostedSiteAgent, HostedSiteAgentLogin } from "@gram/contracts/desktop-bridge";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
@@ -48,6 +49,9 @@ import {
 } from "./hosted.ts";
 import { forgetHostedDevice, registerHostedDevice } from "./hosted-registration.ts";
 import { hostedSiteSignIn, type SiteSignIn, signOutOfSite } from "./hosted-site-sign-in.ts";
+import type { AgyRead } from "./agent-login-read.ts";
+import { hostedAccount } from "./hosted-account.ts";
+import { type AgentLoginFacts, importAgentLogin, type SiteFetch } from "./agent-login.ts";
 import { capabilitiesOf, folderId, markTaker } from "./hosted-device-parts.ts";
 import {
   type KeptFolder,
@@ -277,6 +281,25 @@ export interface HostedDevice extends HostedWorkerMachines, HostedAsks, AsksDeci
    * or undefined when the server or the sign-in offers none: the window opens the page then.
    */
   readonly siteSignIn: (origin: string, workspace: string) => Promise<SiteSignIn | undefined>;
+  /**
+   * Sends `agent`'s login on this computer to the server, for its site's call in the window of
+   * `workspace` that main took (`site-window.ts`): `refused`, with nothing read, unless this
+   * machine is signed in there, the workspace is one it lists, and the server names the agent's
+   * addresses (`agent_login_endpoints`). Then `agent-login.ts` reads, asks and sends.
+   */
+  readonly sendAgentLogin: (
+    origin: string,
+    workspace: string,
+    agent: HostedSiteAgent,
+    with_: {
+      readonly read: () => Promise<AgyRead>;
+      readonly confirm: (facts: AgentLoginFacts) => Promise<boolean>;
+      readonly fetch: SiteFetch;
+      readonly current: () => boolean;
+      readonly there: () => boolean;
+      readonly focused: () => boolean;
+    },
+  ) => Promise<HostedSiteAgentLogin>;
   /**
    * Ends every connection and closes the log, as a quit does. A renewal under way is waited for,
    * briefly (`HOSTED_SETTLE_MS`), so the refresh token it rotates is kept; none starts after.
@@ -1166,6 +1189,47 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       if (server === undefined || !server.workspaces.some((each) => each.id === workspace))
         return undefined;
       return hostedSiteSignIn({ ...callsOf(server), origin, workspaceId: workspace });
+    },
+
+    sendAgentLogin: async (origin, workspace, agent, with_) => {
+      const server = known(origin);
+      const listed = server?.workspaces.find((each) => each.id === workspace);
+      const endpoints = server?.discovery.agent_login_endpoints?.[agent];
+      if (
+        server === undefined ||
+        listed === undefined ||
+        endpoints === undefined ||
+        !origin.startsWith("https://") ||
+        server.discovery.account_endpoint === undefined ||
+        closed ||
+        server.keeper.signedOut()
+      )
+        return { outcome: "refused" };
+      const subject = server.keeper.subject;
+      const signedInAsBefore = () =>
+        !closed &&
+        known(origin) === server &&
+        !server.keeper.signedOut() &&
+        server.keeper.subject === subject;
+      return importAgentLogin({
+        origin,
+        endpoints,
+        key: server.key,
+        nonce: server.keeper.nonce,
+        facts: {
+          server: server.discovery.name,
+          host: new URL(origin).host,
+          organisation: listed.organisation,
+        },
+        account: () => hostedAccount(callsOf(server)),
+        read: with_.read,
+        confirm: with_.confirm,
+        fetch: with_.fetch,
+        current: () => signedInAsBefore() && with_.current(),
+        there: () => signedInAsBefore() && with_.there(),
+        focused: with_.focused,
+        elapsed: options.elapsed,
+      });
     },
 
     activity: (most) => {

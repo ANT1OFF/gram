@@ -42,7 +42,7 @@ const WINDOWS_SCRIPT =
 /** Windows PowerShell by full path, so no other `powershell.exe` on PATH or in the cwd runs. */
 export const windowsPowerShell = (env: NodeJS.ProcessEnv): string =>
   win32.join(
-    env["SystemRoot"] ?? "C:\\Windows",
+    env["SystemRoot"] || "C:\\Windows",
     "System32",
     "WindowsPowerShell",
     "v1.0",
