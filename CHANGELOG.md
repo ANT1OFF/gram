@@ -1,5 +1,37 @@
 # Changelog
 
+## [1.60.0](https://github.com/ANT1OFF/gram/compare/v1.59.0...v1.60.0) (2026-12-14)
+
+
+### Features
+
+* show subscription headroom by pool and worker model ([#1377](https://github.com/ANT1OFF/gram/issues/1377)) ([e09a067](https://github.com/ANT1OFF/gram/commit/e09a0675de29dac54126a36654b573a92ecddb2b))
+* switch the workspace orchestrator to Antigravity at Full autonomy ([#1367](https://github.com/ANT1OFF/gram/issues/1367)) ([aba27ec](https://github.com/ANT1OFF/gram/commit/aba27ec50c10731c2ba60181093c737ae501651b))
+* track Antigravity subscription limits and per-model token usage ([#1363](https://github.com/ANT1OFF/gram/issues/1363)) ([4676e5a](https://github.com/ANT1OFF/gram/commit/4676e5ae421ef12ae8e121eaf4b81301cbfec3a9))
+* wake workers on local job exit ([#1380](https://github.com/ANT1OFF/gram/issues/1380)) ([a2b473a](https://github.com/ANT1OFF/gram/commit/a2b473a6a88125d2d9907687189e908241990447))
+
+
+### Bug Fixes
+
+* **agents:** treat empty Antigravity mcp_config.json as absent ([#1381](https://github.com/ANT1OFF/gram/issues/1381)) ([4da8b4d](https://github.com/ANT1OFF/gram/commit/4da8b4dc25477a1c12f08dc660fbbbf104c9553e))
+* keep questions.md within its cap as a bounded view of the question store ([#1368](https://github.com/ANT1OFF/gram/issues/1368)) ([b4a69d2](https://github.com/ANT1OFF/gram/commit/b4a69d25550ad8a2c32cce2c7b9306b3fdc44774))
+* name Antigravity's Claude models and agent teams in the model picker ([#1365](https://github.com/ANT1OFF/gram/issues/1365)) ([4de55be](https://github.com/ANT1OFF/gram/commit/4de55be92cde195be26b6d48eaf5d1c949154b7c))
+* pause and resume Antigravity turns by subscription pool ([#1378](https://github.com/ANT1OFF/gram/issues/1378)) ([3b86741](https://github.com/ANT1OFF/gram/commit/3b8674192ee39883069d986a21b313b83ee66186))
+* read Antigravity saved output through a thread-bound tool ([#1366](https://github.com/ANT1OFF/gram/issues/1366)) ([db1cbd6](https://github.com/ANT1OFF/gram/commit/db1cbd665f64f61214f84ae9408670f614ce3dc8))
+* skip local approval cards in Bypass for Antigravity and Grok ([#1364](https://github.com/ANT1OFF/gram/issues/1364)) ([ac9af7e](https://github.com/ANT1OFF/gram/commit/ac9af7e3f0130d9870cbf53d1176c66a73f330fc))
+* use the normal agy sign-in for Antigravity threads on Linux ([#1379](https://github.com/ANT1OFF/gram/issues/1379)) ([a4d5670](https://github.com/ANT1OFF/gram/commit/a4d5670c8a1aef13caeb779a043eb52bf2e46c3a))
+* **web:** keep More options open while typing a path on /new ([#1376](https://github.com/ANT1OFF/gram/issues/1376)) ([a326c54](https://github.com/ANT1OFF/gram/commit/a326c549274554a3004ec2ba95d3ec19268ee95c))
+
+
+### Performance Improvements
+
+* batch orchestration ledger reads across workers ([#1373](https://github.com/ANT1OFF/gram/issues/1373)) ([22dd357](https://github.com/ANT1OFF/gram/commit/22dd3575584b706430717dac0344191d0bed13bc))
+* hydrate thread metadata in one RPC and coalesce git probes ([#1382](https://github.com/ANT1OFF/gram/issues/1382)) ([b39b650](https://github.com/ANT1OFF/gram/commit/b39b6505df2ffbb86a593de556671f9e8382c568))
+* reuse usage projections and bound scoped FTS scans ([#1374](https://github.com/ANT1OFF/gram/issues/1374)) ([81efd61](https://github.com/ANT1OFF/gram/commit/81efd6124a1c798d2248f3d7e2932ef5fea6e7a3))
+* **web:** isolate streaming transcript renders and incremental derivations ([#1369](https://github.com/ANT1OFF/gram/issues/1369)) ([0cd7704](https://github.com/ANT1OFF/gram/commit/0cd7704cea1674e3835b4b1c9b265f960e3f1631))
+* **web:** narrow sidebar/Board subscriptions and virtualize ⌘J workers ([#1371](https://github.com/ANT1OFF/gram/issues/1371)) ([98f373c](https://github.com/ANT1OFF/gram/commit/98f373cf515366091d684377ade97e8918485945))
+* **web:** trim first-paint bundle and stop off-route preload storm ([#1372](https://github.com/ANT1OFF/gram/issues/1372)) ([e5e20df](https://github.com/ANT1OFF/gram/commit/e5e20dfa5b48d932feca70cf04eaec062c3f3b65))
+
 ## [1.59.0](https://github.com/ANT1OFF/gram/compare/v1.58.0...v1.59.0) (2026-12-13)
 
 
