@@ -1,5 +1,6 @@
 import type {
   CompactionActivity,
+  GitState,
   PlanItem,
   QueuedInput,
   QueueItemId,
@@ -26,6 +27,14 @@ import { useLapsedDismissals } from "./lapsed-connectors";
 import { useMachines } from "./machines";
 import { useSuggestionsStore } from "./suggestions";
 import { useThreadHistory } from "./thread-history";
+import {
+  patchRuntime,
+  reconcileSlicesFromById,
+  runtimeOf,
+  upsertMeta,
+  type ThreadMeta,
+  type ThreadRuntime,
+} from "./thread-slices";
 import { useUsageLimits } from "./usage-limits";
 
 type Notify = Extract<ServerEvent, { type: "notify" }> & { at: number };
@@ -91,6 +100,12 @@ export interface ThreadsState {
   ready: boolean;
   /** Each thread's summary, its `usage` left out: that lives in `usage`. */
   byId: Readonly<Record<string, ThreadSummary>>;
+  /** Stable thread identity/title/workspace fields; unaffected by status, git or activity ticks. */
+  meta: Readonly<Record<string, ThreadMeta>>;
+  /** Volatile runtime fields (status, lastActivityAt, queue, requests, plan, ports, background). */
+  runtime: Readonly<Record<string, ThreadRuntime>>;
+  /** Volatile git & PR state per thread; unaffected by status or metadata events. */
+  git: Readonly<Record<string, GitState>>;
   /**
    * Each thread's latest usage report. It is kept apart from `byId` because a working thread reports
    * every couple of seconds and the sidebar shows none of it: in `byId`, each report re-rendered the
@@ -123,6 +138,14 @@ const sameCompaction = (a: CompactionActivity | undefined, b: CompactionActivity
 
 const BACKGROUND_OUTPUTS_KEPT = 8;
 
+const appendBackgroundOutput = (
+  prev: ThreadSummary["backgroundOutput"],
+  output: NonNullable<ThreadSummary["backgroundOutput"]>[number],
+) =>
+  [...(prev ?? []).filter((each) => each.taskId !== output.taskId), output].slice(
+    -BACKGROUND_OUTPUTS_KEPT,
+  );
+
 const patch = (
   byId: ThreadsState["byId"],
   threadId: string,
@@ -140,6 +163,9 @@ export const createThreadsSlice = (
 ): ThreadsState => ({
   ready: false,
   byId: {},
+  meta: {},
+  runtime: {},
+  git: {},
   usage: {},
   statusDetail: {},
   plans: {},
@@ -155,19 +181,23 @@ export const createThreadsSlice = (
           .reconcile(
             Object.fromEntries(event.threads.map((t) => [t.thread.id, t.lapsedConnectors ?? []])),
           );
-        set(() => ({
-          ready: true,
-          statusDetail: {},
-          byId: Object.fromEntries(
+        set((s) => {
+          const byId = Object.fromEntries(
             event.threads.map(({ usage: _usage, turnPlan: _turnPlan, ...t }) => [t.thread.id, t]),
-          ),
-          usage: Object.fromEntries(
-            event.threads.flatMap((t) => (t.usage ? [[t.thread.id, t.usage]] : [])),
-          ),
-          plans: Object.fromEntries(
-            event.threads.flatMap((t) => (t.turnPlan ? [[t.thread.id, t.turnPlan]] : [])),
-          ),
-        }));
+          );
+          return {
+            ready: true,
+            statusDetail: {},
+            byId,
+            ...reconcileSlicesFromById(s, byId),
+            usage: Object.fromEntries(
+              event.threads.flatMap((t) => (t.usage ? [[t.thread.id, t.usage]] : [])),
+            ),
+            plans: Object.fromEntries(
+              event.threads.flatMap((t) => (t.turnPlan ? [[t.thread.id, t.turnPlan]] : [])),
+            ),
+          };
+        });
         endWebRtcWhereAgentsWork(Object.fromEntries(event.threads.map((t) => [t.thread.id, t])));
         return;
       case "thread.upsert":
@@ -179,7 +209,20 @@ export const createThreadsSlice = (
           const next: ThreadSummary = current
             ? { ...current, thread: event.thread }
             : { thread: event.thread, status: "cold", pendingRequests: [], queue: [] };
-          return { byId: { ...s.byId, [event.thread.id]: next } };
+          const meta = upsertMeta(s.meta, event.thread);
+          const runtime = current
+            ? patchRuntime(s.runtime, event.thread.id, (r) =>
+                r.lastActivityAt === event.thread.lastActivityAt &&
+                r.lastViewedAt === event.thread.lastViewedAt
+                  ? r
+                  : {
+                      ...r,
+                      lastActivityAt: event.thread.lastActivityAt,
+                      lastViewedAt: event.thread.lastViewedAt,
+                    },
+              )
+            : { ...s.runtime, [event.thread.id]: runtimeOf(next) };
+          return { byId: { ...s.byId, [event.thread.id]: next }, meta, runtime };
         });
         return;
       case "thread.removed": {
@@ -188,10 +231,21 @@ export const createThreadsSlice = (
         useLapsedDismissals.getState().prune(event.threadId, []);
         set((s) => {
           const { [event.threadId]: _removed, ...rest } = s.byId;
+          const { [event.threadId]: _meta, ...meta } = s.meta;
+          const { [event.threadId]: _runtime, ...runtime } = s.runtime;
+          const { [event.threadId]: _git, ...git } = s.git;
           const { [event.threadId]: _plan, ...plans } = s.plans;
           const { [event.threadId]: _usage, ...usage } = s.usage;
           const { [event.threadId]: _detail, ...statusDetail } = s.statusDetail;
-          return { byId: rest, plans, usage, statusDetail };
+          return {
+            byId: rest,
+            meta: _meta === undefined ? s.meta : meta,
+            runtime: _runtime === undefined ? s.runtime : runtime,
+            git: _git === undefined ? s.git : git,
+            plans,
+            usage,
+            statusDetail,
+          };
         });
         return;
       }
@@ -213,6 +267,11 @@ export const createThreadsSlice = (
                 ...(event.compaction === undefined ? {} : { compaction: event.compaction }),
               };
             }),
+            runtime: patchRuntime(s.runtime, event.threadId, (r) =>
+              r.status === event.status && sameCompaction(r.compaction, event.compaction)
+                ? r
+                : { ...r, status: event.status, compaction: event.compaction },
+            ),
             statusDetail:
               s.statusDetail[event.threadId] === detail
                 ? s.statusDetail
@@ -222,15 +281,22 @@ export const createThreadsSlice = (
         if (get !== undefined) endWebRtcWhereAgentsWork(get().byId, [event.threadId]);
         return;
       case "thread.request":
-        set((s) => ({
-          byId: patch(s.byId, event.threadId, (t) => ({
-            ...t,
-            pendingRequests: [
-              ...t.pendingRequests.filter((r) => r.id !== event.request.id),
-              event.request,
-            ],
-          })),
-        }));
+        set((s) => {
+          const nextRequests = (prev: ThreadSummary["pendingRequests"]) => [
+            ...prev.filter((r) => r.id !== event.request.id),
+            event.request,
+          ];
+          return {
+            byId: patch(s.byId, event.threadId, (t) => ({
+              ...t,
+              pendingRequests: nextRequests(t.pendingRequests),
+            })),
+            runtime: patchRuntime(s.runtime, event.threadId, (r) => ({
+              ...r,
+              pendingRequests: nextRequests(r.pendingRequests),
+            })),
+          };
+        });
         return;
       case "thread.requestResolved":
         set((s) => ({
@@ -238,17 +304,27 @@ export const createThreadsSlice = (
             ...t,
             pendingRequests: t.pendingRequests.filter((r) => r.id !== event.requestId),
           })),
+          runtime: patchRuntime(s.runtime, event.threadId, (r) => ({
+            ...r,
+            pendingRequests: r.pendingRequests.filter((req) => req.id !== event.requestId),
+          })),
         }));
         return;
       case "thread.queue":
         set((s) => ({
           byId: patch(s.byId, event.threadId, (t) => ({ ...t, queue: event.queue })),
+          runtime: patchRuntime(s.runtime, event.threadId, (r) => ({ ...r, queue: event.queue })),
         }));
         return;
       case "thread.identity":
         set((s) => ({
           byId: patch(s.byId, event.threadId, (t) => ({
             ...t,
+            identity: event.identity,
+            ...(event.capabilities === undefined ? {} : { capabilities: event.capabilities }),
+          })),
+          runtime: patchRuntime(s.runtime, event.threadId, (r) => ({
+            ...r,
             identity: event.identity,
             ...(event.capabilities === undefined ? {} : { capabilities: event.capabilities }),
           })),
@@ -267,6 +343,9 @@ export const createThreadsSlice = (
             const { plan: _old, ...rest } = t;
             return event.plan === undefined ? rest : { ...rest, plan: event.plan };
           }),
+          runtime: patchRuntime(s.runtime, event.threadId, (r) =>
+            samePlan(r.plan, event.plan) ? r : { ...r, plan: event.plan },
+          ),
         }));
         return;
       case "thread.waits":
@@ -281,21 +360,35 @@ export const createThreadsSlice = (
                 : { helperResolved: event.helperResolved }),
             };
           }),
+          runtime: patchRuntime(s.runtime, event.threadId, (r) => ({
+            ...r,
+            waits: event.waits.length === 0 ? undefined : event.waits,
+            helperResolved:
+              event.helperResolved === undefined || event.helperResolved.length === 0
+                ? undefined
+                : event.helperResolved,
+          })),
         }));
         return;
       case "git.state":
         set((s) => ({
           byId: patch(s.byId, event.threadId, (t) => ({ ...t, git: event.state })),
+          git: s.byId[event.threadId] ? { ...s.git, [event.threadId]: event.state } : s.git,
         }));
         return;
       case "thread.ports":
         set((s) => ({
           byId: patch(s.byId, event.threadId, (t) => ({ ...t, ports: event.ports })),
+          runtime: patchRuntime(s.runtime, event.threadId, (r) => ({ ...r, ports: event.ports })),
         }));
         return;
       case "thread.background":
         set((s) => ({
           byId: patch(s.byId, event.threadId, (t) => ({ ...t, background: event.tasks })),
+          runtime: patchRuntime(s.runtime, event.threadId, (r) => ({
+            ...r,
+            background: event.tasks,
+          })),
         }));
         return;
       case "thread.backgroundOutput": {
@@ -303,10 +396,11 @@ export const createThreadsSlice = (
         set((s) => ({
           byId: patch(s.byId, event.threadId, (t) => ({
             ...t,
-            backgroundOutput: [
-              ...(t.backgroundOutput ?? []).filter((each) => each.taskId !== output.taskId),
-              output,
-            ].slice(-BACKGROUND_OUTPUTS_KEPT),
+            backgroundOutput: appendBackgroundOutput(t.backgroundOutput, output),
+          })),
+          runtime: patchRuntime(s.runtime, event.threadId, (r) => ({
+            ...r,
+            backgroundOutput: appendBackgroundOutput(r.backgroundOutput, output),
           })),
         }));
         return;
@@ -317,6 +411,10 @@ export const createThreadsSlice = (
             const { pendingRestart: _, ...rest } = t;
             return event.reason === undefined ? rest : { ...rest, pendingRestart: event.reason };
           }),
+          runtime: patchRuntime(s.runtime, event.threadId, (r) => ({
+            ...r,
+            pendingRestart: event.reason,
+          })),
         }));
         return;
       case "thread.lapsedConnectors": {
@@ -326,6 +424,10 @@ export const createThreadsSlice = (
             const { lapsedConnectors: _, ...rest } = t;
             return event.names.length === 0 ? rest : { ...rest, lapsedConnectors: event.names };
           }),
+          runtime: patchRuntime(s.runtime, event.threadId, (r) => ({
+            ...r,
+            lapsedConnectors: event.names.length === 0 ? undefined : event.names,
+          })),
         }));
         return;
       }
@@ -333,6 +435,10 @@ export const createThreadsSlice = (
         set((s) => ({
           byId: patch(s.byId, event.threadId, (t) => ({
             ...t,
+            terminalProcesses: event.processes,
+          })),
+          runtime: patchRuntime(s.runtime, event.threadId, (r) => ({
+            ...r,
             terminalProcesses: event.processes,
           })),
         }));
@@ -413,25 +519,77 @@ export const createThreadsSlice = (
   },
 
   setQueue(threadId, queue) {
-    set((s) => ({ byId: patch(s.byId, threadId, (t) => ({ ...t, queue })) }));
+    set((s) => ({
+      byId: patch(s.byId, threadId, (t) => ({ ...t, queue })),
+      runtime: patchRuntime(s.runtime, threadId, (r) => ({ ...r, queue })),
+    }));
   },
 
   setSortOrders(orders) {
     set((s) => {
       let byId = s.byId;
+      let meta = s.meta;
       for (const [threadId, sortOrder] of Object.entries(orders)) {
         byId = patch(byId, threadId, (t) => {
           if (t.thread.sortOrder === sortOrder) return t;
           const { sortOrder: _previous, ...rest } = t.thread;
-          return { ...t, thread: sortOrder === undefined ? rest : { ...rest, sortOrder } };
+          const thread = sortOrder === undefined ? rest : { ...rest, sortOrder };
+          meta = upsertMeta(meta, thread);
+          return { ...t, thread };
         });
       }
-      return { byId };
+      return { byId, meta };
     });
   },
 });
 
-export const useThreadsStore = create<ThreadsState>()((set, get) => createThreadsSlice(set, get));
+const withReconciledSlices = <T extends Partial<ThreadsState>>(
+  state: ThreadsState,
+  update: T,
+): T =>
+  update !== state &&
+  "byId" in update &&
+  update.byId !== undefined &&
+  !("meta" in update) &&
+  !("runtime" in update) &&
+  !("git" in update)
+    ? { ...update, ...reconcileSlicesFromById(state, update.byId) }
+    : update;
+
+export const useThreadsStore = create<ThreadsState>()((set, get, api) => {
+  const rawSet = api.setState;
+  function wrappedSet(
+    partial:
+      | ThreadsState
+      | Partial<ThreadsState>
+      | ((state: ThreadsState) => ThreadsState | Partial<ThreadsState>),
+    replace?: false,
+  ): void;
+  function wrappedSet(
+    state: ThreadsState | ((state: ThreadsState) => ThreadsState),
+    replace: true,
+  ): void;
+  function wrappedSet(
+    partial:
+      | ThreadsState
+      | Partial<ThreadsState>
+      | ((state: ThreadsState) => ThreadsState | Partial<ThreadsState>),
+    replace?: boolean,
+  ): void {
+    if (replace === true) {
+      rawSet((state) => {
+        const update = typeof partial === "function" ? partial(state) : partial;
+        return withReconciledSlices(state, { ...state, ...update });
+      }, true);
+      return;
+    }
+    rawSet((state) =>
+      withReconciledSlices(state, typeof partial === "function" ? partial(state) : partial),
+    );
+  }
+  api.setState = wrappedSet;
+  return createThreadsSlice(set, get);
+});
 
 let flushPending: (() => void) | undefined;
 

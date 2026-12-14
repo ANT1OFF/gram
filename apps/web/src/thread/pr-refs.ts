@@ -62,7 +62,7 @@ export function prRefIndexOf({
   git: GitState | undefined;
   boundPr: BoundPr | undefined;
   extraPrs: readonly BoundPr[] | undefined;
-  workers: readonly WorkerLedgerEntry[] | undefined;
+  workers: readonly Pick<WorkerLedgerEntry, "pr" | "morePrs" | "alsoIn">[] | undefined;
   /**
    * How many repositories the thread works in, named or not: a workspace's projects, or a worker's
    * checkouts. Before a PR names each of them, `repos` alone would make several look like one.

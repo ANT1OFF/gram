@@ -7,7 +7,7 @@ import { useHostHome } from "@/embed/store";
 import { ShortcutKbd } from "@/keyboard/use-shortcut-hint";
 import { useLandOnOrchestrator } from "@/orchestration/home";
 import { useWorkspacesQuery } from "@/orchestration/use-orchestration";
-import { useThreadsStore } from "@/stores/threads";
+import { useHasThreads } from "@/stores/thread-selectors";
 import { Welcome } from "@/welcome/welcome";
 import { useFirstRun } from "@/welcome/welcome-state";
 
@@ -36,7 +36,7 @@ function GramHome() {
 function HomeEmpty() {
   const navigate = useNavigate();
   const { workspaces, settled } = useWorkspacesQuery();
-  const noThreads = useThreadsStore((s) => Object.keys(s.byId).length === 0);
+  const noThreads = !useHasThreads();
   if (settled && workspaces.length === 0 && noThreads) {
     return (
       <EmptyState

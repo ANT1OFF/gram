@@ -85,14 +85,24 @@ export const workspaceFactWords = (
   ];
 };
 
+type WorkspaceOwner =
+  | { readonly thread: { readonly workspaceId?: string | undefined } }
+  | { readonly workspaceId?: string | undefined };
+
 /** How many open pull requests each workspace's threads own, by the workspace's id. */
 export const prsByWorkspace = (
   rows: readonly Pick<OpenPrRow, "owner">[],
-  byId: Readonly<Record<string, ThreadSummary | undefined>>,
+  byId: Readonly<Record<string, WorkspaceOwner | undefined>>,
 ): ReadonlyMap<string, number> => {
   const counts = new Map<string, number>();
   for (const row of rows) {
-    const workspaceId = row.owner === undefined ? undefined : byId[row.owner]?.thread.workspaceId;
+    const entry = row.owner === undefined ? undefined : byId[row.owner];
+    const workspaceId =
+      entry === undefined
+        ? undefined
+        : "thread" in entry
+          ? entry.thread.workspaceId
+          : entry.workspaceId;
     if (workspaceId === undefined) continue;
     counts.set(workspaceId, (counts.get(workspaceId) ?? 0) + 1);
   }

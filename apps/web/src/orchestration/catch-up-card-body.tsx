@@ -1,14 +1,14 @@
-import { catchUpDue, type Thread, type ThreadId } from "@gram/contracts";
+import { catchUpDue, type OrchestratorLedger, type Thread, type ThreadId } from "@gram/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { History, X } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import { useApi } from "@/api/context";
 import { ExpandPresence, Shimmer, Swap } from "@/motion";
 
 import { reportLine } from "./board-model";
 import { repeatsReport } from "./catch-up-model";
-import { useOrchestratorLedger } from "./use-orchestration";
+import { useOrchestratorLedgerSelect } from "./use-orchestration";
 import { workerEntryOf } from "./workers-model";
 
 const REPORT_MAX = 220;
@@ -22,8 +22,11 @@ interface Opened {
 
 export function CatchUpCardBody({ thread }: { thread: Thread }) {
   const api = useApi();
-  const { data: ledger } = useOrchestratorLedger(thread.workspaceId);
-  const entry = workerEntryOf(ledger?.features, thread.id);
+  const selectEntry = useCallback(
+    (ledger: OrchestratorLedger) => workerEntryOf(ledger.features, thread.id),
+    [thread.id],
+  );
+  const { data: entry } = useOrchestratorLedgerSelect(thread.workspaceId, selectEntry);
   const [opened, setOpened] = useState<Opened>();
   const [dismissed, setDismissed] = useState<ThreadId>();
   if (entry !== undefined && opened?.threadId !== thread.id) {

@@ -7,9 +7,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createMockApi, type MockApi } from "@/api/mock";
 import { renderInRouter } from "@/panels/test-utils";
 import { useServerSettings } from "@/settings-sync/store";
+import { WorkspaceSwitcher } from "@/shell/workspace-switcher";
 import { useServerEvents } from "@/stores/feeds";
 import { useThreadsStore } from "@/stores/threads";
 
+import { FailuresCard } from "./failures-card";
 import { useRailFacts } from "./feature-sheet";
 import { resetDerivedAsks } from "./needs-you-store";
 import { OverviewSidebar } from "./overview-sidebar";
@@ -71,6 +73,18 @@ function Window() {
       <NeedsYouSource />
       {counted("workers-count", <WorkersCount />)}
       <Board />
+    </>
+  );
+}
+
+function ChromeWindow() {
+  useServerEvents();
+  const workspaceId = useWorkspaces()[0]?.workspace.id;
+  return (
+    <>
+      <NeedsYouSource />
+      {counted("switcher", <WorkspaceSwitcher />)}
+      {workspaceId !== undefined && counted("failures", <FailuresCard workspaceId={workspaceId} />)}
     </>
   );
 }
@@ -183,5 +197,34 @@ describe("always-mounted views", () => {
     }
     await settled();
     expect(commits.get("sidebar") ?? 0).toBe(before);
+  });
+
+  it("keeps closed WorkspaceSwitcher and FailuresCard still while workers stream", async () => {
+    const view = await renderInRouter(<ChromeWindow />, {
+      api,
+      path: `/w/${route.workspaceId}/files`,
+    });
+    await waitFor(() => expect(view.getByTestId("workspace-switcher-button")).toBeTruthy());
+    api.simulateStatus(worker, "running", "Reading a.ts");
+    await waitFor(() =>
+      expect(useThreadsStore.getState().statusDetail[worker]).toBe("Reading a.ts"),
+    );
+    await settled();
+    const beforeSwitcher = commits.get("switcher") ?? 0;
+    const beforeFailures = commits.get("failures") ?? 0;
+
+    for (const [i, file] of ["b.ts", "c.ts", "d.ts"].entries()) {
+      api.simulateStatus(worker, "running", `Reading ${file}`);
+      api.simulateLastActivity(worker, 2_000 + i);
+      await waitFor(() =>
+        expect(useThreadsStore.getState().statusDetail[worker]).toBe(`Reading ${file}`),
+      );
+      await waitFor(() =>
+        expect(useThreadsStore.getState().byId[worker]?.thread.lastActivityAt).toBe(2_000 + i),
+      );
+    }
+    await settled();
+    expect(commits.get("switcher") ?? 0).toBe(beforeSwitcher);
+    expect(commits.get("failures") ?? 0).toBe(beforeFailures);
   });
 });

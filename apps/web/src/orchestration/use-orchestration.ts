@@ -1,6 +1,7 @@
 import { WorkspaceId, type OrchestratorLedger, type WorkspaceState } from "@gram/contracts";
 import {
   queryOptions,
+  replaceEqualDeep,
   skipToken,
   useQueries,
   useQuery,
@@ -46,6 +47,37 @@ export const useWorkspaces = (): readonly WorkspaceState[] => useWorkspacesQuery
  */
 export const stageHolds = createStageHolds();
 
+const ledgerBuiltAt = new Map<WorkspaceId, number>();
+
+/** Freshness timestamp (`builtAt`) of the latest received ledger for `workspaceId` (non-reactive). */
+export const ledgerFreshnessAt = (workspaceId: WorkspaceId): number | undefined =>
+  ledgerBuiltAt.get(workspaceId);
+
+/**
+ * Strips per-snapshot volatile timestamps (`builtAt`, `pendingRequests[].askedAt`) out of reactive
+ * ledger data so TanStack Query's structural sharing preserves references when nothing shown changed.
+ */
+export const normalizeReactiveLedger = (ledger: OrchestratorLedger): OrchestratorLedger => ({
+  ...ledger,
+  builtAt: 0,
+  features: ledger.features.map((feature) => ({
+    ...feature,
+    workers: feature.workers.map((worker) =>
+      worker.pendingRequests.length === 0
+        ? worker
+        : {
+            ...worker,
+            pendingRequests: worker.pendingRequests.map(({ askedAt: _askedAt, ...rest }) => rest),
+          },
+    ),
+  })),
+});
+
+const normalizeIncomingLedger = (raw: OrchestratorLedger): OrchestratorLedger => {
+  ledgerBuiltAt.set(raw.workspaceId, raw.builtAt);
+  return normalizeReactiveLedger(stageHolds.settle(raw));
+};
+
 const ledgerQuery = (api: Api, workspaceId: WorkspaceId | undefined) =>
   queryOptions({
     queryKey: ["orchestratorLedger", workspaceId ?? ""] as const,
@@ -53,9 +85,14 @@ const ledgerQuery = (api: Api, workspaceId: WorkspaceId | undefined) =>
       workspaceId === undefined
         ? skipToken
         : async () => {
-            const ledger = stageHolds.settle(await api.orchestratorLedger(workspaceId));
-            useAttentionStore.getState().setLedger(ledger);
-            return ledger;
+            const normalized = normalizeIncomingLedger(await api.orchestratorLedger(workspaceId));
+            const previous = useAttentionStore.getState().ledgers[workspaceId];
+            useAttentionStore
+              .getState()
+              .setLedger(
+                previous === undefined ? normalized : replaceEqualDeep(previous, normalized),
+              );
+            return normalized;
           },
     retry: false,
   });
@@ -68,9 +105,13 @@ const watchFor = (api: Api, queryClient: QueryClient): LedgerWatch => {
     watch = createLedgerWatch({
       open: (workspaceId, signal) => api.watchLedger(workspaceId, signal),
       publish: (ledger) => {
-        const settled = stageHolds.settle(ledger);
-        useAttentionStore.getState().setLedger(settled);
-        queryClient.setQueryData(["orchestratorLedger", ledger.workspaceId], settled);
+        const normalized = normalizeIncomingLedger(ledger);
+        const stored =
+          queryClient.setQueryData<OrchestratorLedger>(
+            ["orchestratorLedger", ledger.workspaceId],
+            normalized,
+          ) ?? normalized;
+        useAttentionStore.getState().setLedger(stored);
       },
     });
     watches.set(api, watch);
@@ -149,21 +190,7 @@ const identityLedger = (ledger: OrchestratorLedger): OrchestratorLedger => ledge
  * Projects a ledger without volatile per-snapshot timestamps (`builtAt`, `pendingRequests[].askedAt`)
  * so TanStack Query's structural sharing keeps the reference stable when nothing shown changed.
  */
-export const selectQuietLedger = (ledger: OrchestratorLedger): OrchestratorLedger => ({
-  ...ledger,
-  builtAt: 0,
-  features: ledger.features.map((feature) => ({
-    ...feature,
-    workers: feature.workers.map((worker) =>
-      worker.pendingRequests.length === 0
-        ? worker
-        : {
-            ...worker,
-            pendingRequests: worker.pendingRequests.map(({ askedAt: _askedAt, ...rest }) => rest),
-          },
-    ),
-  })),
-});
+export const selectQuietLedger = normalizeReactiveLedger;
 
 /**
  * Each workspace's ledger projected by `select`, reusing the previous `Map` while every selected

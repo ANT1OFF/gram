@@ -1,9 +1,10 @@
 import type { WorkspaceId } from "@gram/contracts";
 import { Info } from "lucide-react";
-import { useMemo } from "react";
 
 import { noCiRepos, noCiText } from "./no-ci-model";
-import { useOrchestratorLedger } from "./use-orchestration";
+import { useOrchestratorLedgerSelect } from "./use-orchestration";
+
+const NO_REPOS: ReturnType<typeof noCiRepos> = [];
 
 /** The workspace's repos with no CI, in one muted line; nothing when every repo has some. */
 export function NoCiNote({
@@ -13,8 +14,7 @@ export function NoCiNote({
   workspaceId: WorkspaceId;
   className?: string;
 }) {
-  const ledger = useOrchestratorLedger(workspaceId).data;
-  const repos = useMemo(() => noCiRepos(ledger), [ledger]);
+  const repos = useOrchestratorLedgerSelect(workspaceId, noCiRepos).data ?? NO_REPOS;
   if (repos.length === 0) return null;
   const text = noCiText(repos);
   return (

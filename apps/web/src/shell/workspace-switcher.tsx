@@ -1,5 +1,5 @@
 import { useSoloWord } from "@/embed/store";
-import type { ThreadId, ThreadSummary, Workspace } from "@gram/contracts";
+import type { ThreadId, Workspace, WorkspaceState } from "@gram/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, ChevronsUpDown } from "lucide-react";
@@ -12,6 +12,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { useApi } from "@/api/context";
 import { Term } from "@/components/term";
@@ -31,6 +32,11 @@ import { useNeedsYouCounts } from "@/orchestration/use-needs-you";
 import { useOpenWorkspace } from "@/orchestration/home";
 import { useWorkspaces } from "@/orchestration/use-orchestration";
 import { useLayoutStore } from "@/stores/layout";
+import {
+  useThreadLastActivityAt,
+  useThreadMetaField,
+  useThreadTitle,
+} from "@/stores/thread-selectors";
 import { useThreadsStore } from "@/stores/threads";
 import { threadDisplayTitle } from "@/thread/thread-title";
 import { soloThreads } from "@/views/solo-threads";
@@ -116,7 +122,6 @@ export function WorkspaceSwitcher({ className }: { className?: string }) {
   const soloWord = useSoloWord();
   const viewed = useViewWorkspace();
   const current = inSolo ? undefined : viewed;
-  const byId = useThreadsStore((s) => s.byId);
   const overrides = useBindingsStore((s) => s.overrides);
   const switchTo = useSwitchWorkspace();
   const [open, setOpen] = useState(false);
@@ -126,16 +131,6 @@ export function WorkspaceSwitcher({ className }: { className?: string }) {
   });
 
   const counts = useNeedsYouCounts().byWorkspace;
-  const settle = useSettleRule();
-  const solo = useMemo(
-    () =>
-      soloThreads(
-        Object.values(byId),
-        new Set(workspaces.map((state) => state.workspace.id as string)),
-        settle,
-      ),
-    [byId, workspaces, settle],
-  );
   const projectNames = useMemo(
     () => new Map(projects.map((project) => [project.id as string, project.name])),
     [projects],
@@ -226,7 +221,7 @@ export function WorkspaceSwitcher({ className }: { className?: string }) {
           );
         })}
         <SoloThreads
-          threads={solo}
+          workspaces={workspaces}
           projectNames={projectNames}
           leading={workspaces.length > 0}
           onOpen={openThread}
@@ -236,17 +231,29 @@ export function WorkspaceSwitcher({ className }: { className?: string }) {
   );
 }
 
+const selectProjectId = (meta: { readonly projectId: string | undefined }) => meta.projectId;
+
 function SoloThreads({
-  threads,
+  workspaces,
   projectNames,
   leading,
   onOpen,
 }: {
-  threads: readonly ThreadSummary[];
+  workspaces: readonly WorkspaceState[];
   projectNames: ReadonlyMap<string, string>;
   leading: boolean;
   onOpen: (threadId: ThreadId) => void;
 }) {
+  const settle = useSettleRule();
+  const workspaceIds = useMemo(
+    () => new Set(workspaces.map((state) => state.workspace.id as string)),
+    [workspaces],
+  );
+  const threadIds = useThreadsStore(
+    useShallow((s) =>
+      soloThreads(Object.values(s.byId), workspaceIds, settle).map((each) => each.thread.id),
+    ),
+  );
   const now = useNow(true, undefined, 60_000);
   return (
     <section aria-label="Solo threads" data-testid="solo-threads" className="flex flex-col">
@@ -257,20 +264,47 @@ function SoloThreads({
         )}
       >
         Solo threads
-        <span className="tabular-nums">{threads.length}</span>
+        <span className="tabular-nums">{threadIds.length}</span>
       </h2>
-      {threads.map(({ thread }) => (
-        <SwitcherItem key={thread.id} onClick={() => onOpen(thread.id)}>
-          <span className="min-w-0 flex-1 truncate">{threadDisplayTitle(thread)}</span>
-          <span className="max-w-20 shrink-0 truncate text-meta text-muted-foreground">
-            {projectNames.get(thread.projectId)}
-          </span>
-          <span className="w-7 shrink-0 text-right text-caption text-muted-foreground tabular-nums">
-            {formatRelative(thread.lastActivityAt, now)}
-          </span>
-        </SwitcherItem>
+      {threadIds.map((id) => (
+        <SoloThreadRow
+          key={id}
+          threadId={id}
+          projectNames={projectNames}
+          now={now}
+          onOpen={onOpen}
+        />
       ))}
     </section>
+  );
+}
+
+function SoloThreadRow({
+  threadId,
+  projectNames,
+  now,
+  onOpen,
+}: {
+  threadId: ThreadId;
+  projectNames: ReadonlyMap<string, string>;
+  now: number;
+  onOpen: (threadId: ThreadId) => void;
+}) {
+  const title = useThreadTitle(threadId);
+  const projectId = useThreadMetaField(threadId, selectProjectId);
+  const lastActivityAt = useThreadLastActivityAt(threadId);
+  return (
+    <SwitcherItem onClick={() => onOpen(threadId)}>
+      <span className="min-w-0 flex-1 truncate">
+        {threadDisplayTitle(title === undefined ? undefined : { title })}
+      </span>
+      <span className="max-w-20 shrink-0 truncate text-meta text-muted-foreground">
+        {projectId === undefined ? undefined : projectNames.get(projectId)}
+      </span>
+      <span className="w-7 shrink-0 text-right text-caption text-muted-foreground tabular-nums">
+        {lastActivityAt === undefined ? "" : formatRelative(lastActivityAt, now)}
+      </span>
+    </SwitcherItem>
   );
 }
 
