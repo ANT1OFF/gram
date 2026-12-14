@@ -285,6 +285,7 @@ export const makeWakeAlarms = (kit: OrchestrationKit, deps: WakeAlarmsDeps) => {
         }
         for (const alarm of dropped) {
           yield* disarmWake(wakeAlarms, alarm.id);
+          if (alarm.conditionState) yield* kit.conditions.nudge(alarm.conditionState.spec.kind);
         }
         if (dropped.length > 0) {
           yield* syncPrWatches(workspaceId);
@@ -323,6 +324,7 @@ export const makeWakeAlarms = (kit: OrchestrationKit, deps: WakeAlarmsDeps) => {
                 ]
               : [outbox, undefined],
           );
+          if (condition && !condition.fired) yield* kit.conditions.nudge(condition.spec.kind);
           yield* syncPrWatches(workspaceId);
           yield* orchestrationChanged(workspaceId);
           return yield* wake(
@@ -360,6 +362,7 @@ export const makeWakeAlarms = (kit: OrchestrationKit, deps: WakeAlarmsDeps) => {
           if (!delivered) return yield* armAlarm(workspaceId, alarm, WAKE_RETRY, fired);
         }
         yield* updateOutbox(workspaceId, (outbox) => [withoutWakes(outbox, [alarm]), undefined]);
+        if (condition && !condition.fired) yield* kit.conditions.nudge(condition.spec.kind);
         yield* syncPrWatches(workspaceId);
         yield* orchestrationChanged(workspaceId);
       }),

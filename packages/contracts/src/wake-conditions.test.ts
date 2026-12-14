@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { HostDigestWake } from "./rpc/host-input.ts";
 import * as Schema from "effect/Schema";
 import {
   isNpmPackageName,
@@ -67,6 +68,37 @@ describe("wake condition words", () => {
     });
     expect(wakeConditionLabel(gh)).toBe("cli release");
     expect(wakeConditionWhen(gh)).toBe("cli/cli on GitHub has a new release or prerelease");
+  });
+
+  it("requires the fields for process, file and lock waits and never renders a marker", () => {
+    for (const input of [
+      { kind: "processExited", pid: 0 },
+      { kind: "processExited", pid: 1.2 },
+      { kind: "fileExists" },
+      { kind: "fileContains", path: "build" },
+      { kind: "lockReleased", name: "" },
+    ])
+      expect(() => decode(input)).toThrow();
+    for (const input of [
+      { kind: "processExited", pid: 123 },
+      { kind: "fileExists", path: "done" },
+      { kind: "fileContains", path: "build", marker: "PRIVATE_MARKER" },
+      { kind: "lockReleased", name: "compile" },
+    ]) {
+      const value = decode(input);
+      expect(wakeConditionWhen(value)).not.toContain("PRIVATE_MARKER");
+      expect(wakeConditionLabel(value)).not.toContain("PRIVATE_MARKER");
+    }
+  });
+
+  it("keeps older host digest cards readable without sending the marker", () => {
+    const encode = Schema.encodeSync(HostDigestWake);
+    const wake = { id: "one", at: 42, note: "read build" };
+    expect(
+      encode({ ...wake, condition: { kind: "fileContains", path: "build", marker: "marker" } }),
+    ).toEqual(wake);
+    const branch = { ...wake, condition: { kind: "branchMoved", repo: "acme/app" } as const };
+    expect(encode(branch)).toEqual(branch);
   });
 
   it("names an installed version's change", () => {

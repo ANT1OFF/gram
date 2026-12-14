@@ -231,6 +231,33 @@ describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
     }),
   );
 
+  it.effect("refuses an unrelated shell's child even when the shell belongs to PID 1", () =>
+    Effect.gen(function* () {
+      const { repo } = yield* makeWorld;
+      const root = realPathSync(repo);
+      const { port, connected } = yield* exitGate;
+      const script = `require("node:net").connect(${port},"127.0.0.1").resume()`;
+      const { stdout } = yield* Effect.tryPromise(() =>
+        promisify(execFile)(
+          "/bin/sh",
+          [
+            "-c",
+            `( "$1" -e "$2" </dev/null >/dev/null 2>&1 & echo $!; exec >/dev/null 2>&1; wait ) </dev/null 2>/dev/null &`,
+            "shell",
+            process.execPath,
+            script,
+          ],
+          { cwd: root },
+        ),
+      );
+      const socket = yield* Effect.promise(() => connected);
+      const pid = Number(stdout.trim());
+      expect(pid).toBeGreaterThan(1);
+      expect(yield* adoptableIdentity(pid, root)).toBeUndefined();
+      socket.end();
+    }),
+  );
+
   it.effect("accepts a detached job only in its own unambiguous checkout", () =>
     Effect.gen(function* () {
       const { repo } = yield* makeWorld;

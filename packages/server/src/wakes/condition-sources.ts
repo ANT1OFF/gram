@@ -23,6 +23,7 @@ import { compareVersions } from "../agent-runtime/policy.ts";
 import { DAY_MS } from "../zone-time.ts";
 import { BranchHeads } from "./branch-heads.ts";
 import { type CiJobs, ciStuckSource } from "./ci-stuck.ts";
+import { workerEventSources, lockReleasedSource } from "./worker-events.ts";
 import { folderOf } from "./condition-folders.ts";
 import { InstalledVersions } from "./installed-versions.ts";
 import { type UpstreamRelease, UpstreamReleases } from "./upstream-releases.ts";
@@ -428,15 +429,19 @@ export const versionChangedSource = Effect.gen(function* () {
 /** Every kind's source, for `WakeConditionsLive`. */
 export const WakeConditionSourcesLive = Layer.effect(
   WakeConditionSources,
-  Effect.all([
-    branchMovedSource,
-    threadFinishedSource,
-    ciStuckSource,
-    machineSource,
-    freezeLiftedSource,
-    releasePublishedSource,
-    versionChangedSource,
-  ]),
+  Effect.gen(function* () {
+    return [
+      ...(yield* workerEventSources),
+      yield* lockReleasedSource,
+      yield* branchMovedSource,
+      yield* threadFinishedSource,
+      yield* ciStuckSource,
+      yield* machineSource,
+      yield* freezeLiftedSource,
+      yield* releasePublishedSource,
+      yield* versionChangedSource,
+    ];
+  }),
 );
 
 /**

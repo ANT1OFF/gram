@@ -64,6 +64,8 @@ export interface WakeConditionSource<K extends WakeConditionKind = WakeCondition
     AppToolError
   >;
   readonly look: (wake: ConditionWake<ConditionOf<K>>) => Effect.Effect<ConditionLook | undefined>;
+  /** A look that subscribes until an event arrives. Keep one per wake, interrupted on removal. */
+  readonly background?: (wake: ConditionWake<ConditionOf<K>>) => boolean;
   readonly changes?: Stream.Stream<unknown> | undefined;
 }
 
@@ -154,6 +156,7 @@ export const WakeConditionsLive = Layer.effect(
     const metSince = new Map<string, { readonly kind: string; readonly at: number }>();
     const debounces = yield* FiberMap.make<string>();
     const idle = new Set<string>();
+    const watching = yield* FiberMap.make<string>();
 
     for (const kind of byKind.keys()) {
       nudges.set(kind, yield* Queue.sliding<void>(1));
@@ -161,6 +164,7 @@ export const WakeConditionsLive = Layer.effect(
 
     const nudge: WakeConditionsShape["nudge"] = (kind) =>
       Effect.sync(() => {
+        idle.delete(kind);
         const queue = nudges.get(kind);
         if (queue !== undefined) Queue.offerUnsafe(queue, undefined);
       });
@@ -195,13 +199,15 @@ export const WakeConditionsLive = Layer.effect(
         yield* host.fire(wake.id, { kind: wake.spec.kind, at: now, facts: { ...look.facts } });
       }).pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning("condition wake look failed").pipe(
-            Effect.annotateLogs({
-              kind: wake.spec.kind,
-              wakeId: wake.id,
-              cause: Cause.pretty(cause),
-            }),
-          ),
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.void
+            : Effect.logWarning("condition wake look failed").pipe(
+                Effect.annotateLogs({
+                  kind: wake.spec.kind,
+                  wakeId: wake.id,
+                  cause: Cause.pretty(cause),
+                }),
+              ),
         ),
       );
 
@@ -213,15 +219,25 @@ export const WakeConditionsLive = Layer.effect(
           kind,
           Effect.gen(function* () {
             const live = new Set<string>();
-            idle.add(kind);
             for (const host of hosts) {
               const pending = yield* host.pending;
               for (const wake of pending) {
                 if (wake.spec.kind !== kind) continue;
-                idle.delete(kind);
                 live.add(wake.id);
-                yield* lookAt(source, host, wake);
+                if (source.background?.(wake)) {
+                  yield* FiberMap.run(watching, kind + ":" + wake.id, lookAt(source, host, wake), {
+                    onlyIfMissing: true,
+                  });
+                } else yield* lookAt(source, host, wake);
               }
+            }
+            if (live.size === 0) idle.add(kind);
+            else idle.delete(kind);
+            if (source.background) {
+              const prefix = kind + ":";
+              for (const [key] of watching)
+                if (key.startsWith(prefix) && !live.has(key.slice(prefix.length)))
+                  yield* FiberMap.remove(watching, key);
             }
             for (const [id, met] of metSince) {
               if (met.kind !== kind || live.has(id)) continue;
@@ -247,7 +263,7 @@ export const WakeConditionsLive = Layer.effect(
       ).pipe(Effect.andThen(sweep(kind)), Effect.forever, Effect.forkScoped);
       if (source.changes !== undefined) {
         yield* source.changes.pipe(
-          Stream.runForEach(() => nudge(kind)),
+          Stream.runForEach(() => (idle.has(kind) ? Effect.void : nudge(kind))),
           Effect.catchCause((cause) =>
             Effect.logWarning("condition wake events stopped").pipe(
               Effect.annotateLogs({ kind, cause: Cause.pretty(cause) }),
@@ -273,6 +289,9 @@ export const WakeConditionsLive = Layer.effect(
     const register: WakeConditionsShape["register"] = (host) =>
       Effect.sync(() => {
         hosts.push(host);
+        for (const [kind, source] of byKind)
+          if (source.background || kind === "lockReleased")
+            Queue.offerUnsafe(nudges.get(kind)!, undefined);
       });
 
     return WakeConditions.of({ arm, register, nudge, sweep });

@@ -2,7 +2,6 @@ import { gateAsks, outwardKind } from "@gram/agents";
 import {
   AppToolError,
   effectiveCheckout,
-  isLocalHost,
   hostOf,
   LOCAL_HOST_ID,
   sessionHostOf,
@@ -10,7 +9,6 @@ import {
   type ThreadId,
   type WorkerJob,
 } from "@gram/contracts";
-import { canonicalizeOrOwned } from "@gram/git";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -26,7 +24,7 @@ import { pausedFeatureOf } from "../orchestration/service/kit.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
 import { remoteProcess } from "./remote.ts";
-import { ProcessRoots } from "../ports/roots.ts";
+import { jobOwnership } from "./ownership.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { withProfile } from "../thread-profiles/policy.ts";
@@ -68,30 +66,12 @@ export const makeStartJob = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const remote = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
   const machines = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
-  const roots = Option.getOrUndefined(yield* Effect.serviceOption(ProcessRoots));
+  const ownership = yield* jobOwnership;
   const store = yield* ThreadStore;
   const runtimes = yield* ThreadRuntimes;
   const guard = yield* actionGuard;
   const orchestration = yield* Orchestration;
   const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
-
-  const adoptionScope = (id: ThreadId) =>
-    Effect.gen(function* () {
-      const own = new Set<number>();
-      const excluded = new Set<number>();
-      const otherCheckouts: string[] = [];
-      const terminals = roots === undefined ? [] : yield* roots.all;
-      for (const [owner, pid] of [...(yield* runtimes.processIds), ...terminals])
-        (owner === id ? own : excluded).add(pid);
-      for (const row of yield* store.listThreads) {
-        const checkout = effectiveCheckout(row);
-        if (!isLocalHost(checkout)) continue;
-        if (row.id !== id) otherCheckouts.push(canonicalizeOrOwned(checkout.path));
-        for (const job of row.jobs ?? [])
-          if (job.state === "running" && job.pid !== undefined) excluded.add(job.pid);
-      }
-      return { own, excluded, otherCheckouts };
-    });
 
   const get = (id: ThreadId) =>
     store.getThread(id).pipe(Effect.mapError(() => refuse("Unknown worker.")));
@@ -280,16 +260,11 @@ export const makeStartJob = Effect.gen(function* () {
               const adoption =
                 args.pid === undefined || hostId !== LOCAL_HOST_ID
                   ? undefined
-                  : yield* adoptionScope(thread);
+                  : yield* ownership.adoptionScope(thread);
               const otherCheckouts =
                 args.pid === undefined || hostId === LOCAL_HOST_ID
                   ? undefined
-                  : (yield* store.listThreads).flatMap((row) => {
-                      const checkout = effectiveCheckout(row);
-                      return row.id !== thread && hostOf(checkout) === hostId
-                        ? [checkout.path]
-                        : [];
-                    });
+                  : yield* ownership.otherCheckouts(thread, hostId);
               yield* runtimes
                 .updateThread(thread, (row) => ({
                   ...row,
