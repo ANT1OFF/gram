@@ -7,6 +7,7 @@ import * as Stream from "effect/Stream";
 import type * as Scope from "effect/Scope";
 import type * as Semaphore from "effect/Semaphore";
 import {
+  accountOf,
   limitTurnedOver,
   loginEvidence,
   windowsOf,
@@ -53,6 +54,11 @@ export interface LimitReleaseDeps {
   readonly releasing: FiberMap.FiberMap<string>;
   readonly releaseLock: Semaphore.Semaphore;
   readonly hitAt: (account: string) => number;
+  readonly limitedUntil: (
+    account: string,
+    now: number,
+    model: string,
+  ) => Effect.Effect<number | undefined>;
   readonly releasable: (account: string, now: number) => Effect.Effect<boolean>;
   readonly storeWait: (rt: Runtime, wait: LimitWait) => Effect.Effect<Thread>;
   readonly armResume: (threadId: ThreadId, at: number, now: number) => Effect.Effect<unknown>;
@@ -84,6 +90,7 @@ export const makeLimitRelease = ({
   releasing,
   releaseLock,
   hitAt,
+  limitedUntil,
   releasable,
   storeWait,
   armResume,
@@ -162,7 +169,12 @@ export const makeLimitRelease = ({
           rt,
           Effect.gen(function* () {
             const wait = rt.limitWait;
-            if (wait === undefined || wait.kind !== "limit" || wait.cancelled === true) {
+            if (
+              wait === undefined ||
+              wait.kind !== "limit" ||
+              wait.cancelled === true ||
+              wait.account !== each.limitWait?.account
+            ) {
               return undefined;
             }
             const next = { ...wait, cleared: wait.cleared ?? now, resumeAt: at };
@@ -293,20 +305,54 @@ export const makeLimitRelease = ({
       { onlyIfMissing: true },
     ).pipe(Effect.asVoid);
 
+  const modelChanged = (rt: Runtime, thread: Thread) =>
+    Effect.gen(function* () {
+      if (thread.model.agent !== "antigravity" || thread.model.profileId !== undefined) return;
+      const wait = rt.limitWait;
+      const account = accountOf({ ...thread.model, accountScope: rt.accountScope });
+      if (rt.quota === account && (!wait || poolAccount(thread, wait.account) === wait.account))
+        return;
+      rt.quota = account;
+      rt.resumedFrom = undefined;
+      rt.earlyFrom = undefined;
+      rt.admitted = false;
+      if (!wait || wait.cancelled || wait.kind !== "limit") return;
+      const target = poolAccount(thread, wait.account);
+      if (target === wait.account) return;
+      const now = yield* Clock.currentTimeMillis;
+      const until = yield* limitedUntil(target, now, thread.model.model);
+      const resumeAt =
+        until === undefined ? now : yield* plannedReset(store, rt.threadId, target, until);
+      const next: LimitWait = {
+        kind: "limit",
+        account: target,
+        attempt: 0,
+        since: wait.since,
+        resumeAt,
+        ...(wait.turnId === undefined ? {} : { turnId: wait.turnId }),
+        ...(until === undefined ? { cleared: now } : { resetsAt: until }),
+      };
+      yield* storeWait(rt, next);
+      yield* armResume(rt.threadId, resumeAt, now);
+    });
+
   const turnWentThrough = (rt: Runtime): Effect.Effect<void> =>
     Effect.gen(function* () {
       retrying.delete(rt.threadId);
       evidenceTried.delete(rt.threadId);
-      const account = rt.quota;
+      const current =
+        rt.agent === "antigravity"
+          ? (yield* store.getThread(rt.threadId).pipe(Effect.orDie)).model
+          : undefined;
+      const account =
+        current === undefined ? rt.quota : accountOf({ ...current, accountScope: rt.accountScope });
       const turn = rt.turn;
       if (account === undefined || turn === undefined) return;
       if (rt.agent !== undefined && Option.isSome(limitReadings)) {
         yield* limitReadings.value.admitted(
           {
             agent: rt.agent,
-            ...(rt.agent === "antigravity"
-              ? { model: (yield* store.getThread(rt.threadId).pipe(Effect.orDie)).model.model }
-              : {}),
+            ...(current === undefined ? {} : { model: current.model }),
             ...(rt.accountScope === undefined ? {} : { accountScope: rt.accountScope }),
             ...(rt.profileId === undefined ? {} : { profileId: rt.profileId }),
           },
@@ -321,7 +367,7 @@ export const makeLimitRelease = ({
       if (own && !onAccount) earlyReleases.delete(account);
       const others = waits.some((wait) => wait.account !== account && wait.since < turn.startedAt);
       if (!onAccount && !others) return;
-      const { model } = (yield* store.getThread(rt.threadId).pipe(Effect.orDie)).model;
+      const { model } = current ?? (yield* store.getThread(rt.threadId).pipe(Effect.orDie)).model;
       if (onAccount) yield* startRelease(account, model);
       if (others) yield* startProbe(account, model, turn.startedAt);
     });
@@ -350,13 +396,21 @@ export const makeLimitRelease = ({
         ),
   );
 
-  return { startRelease, credentialsChanged, tryLimitWait, turnWentThrough, watchReadings };
+  return {
+    modelChanged,
+    startRelease,
+    credentialsChanged,
+    tryLimitWait,
+    turnWentThrough,
+    watchReadings,
+  };
 };
 
 /** Recheck the poller's cached windows under the thread lock before consuming a queued turn. */
 export const extendPoolWait = (
   rt: Runtime,
-  wait: LimitWait,
+  thread: Thread,
+  store: ThreadStoreShape,
   rejectedUntil: (account: string, now: number) => Effect.Effect<number | undefined>,
   storeWait: LimitReleaseDeps["storeWait"],
 ) =>
@@ -368,14 +422,44 @@ export const extendPoolWait = (
         current === undefined ||
         current.cancelled ||
         current.cleared !== undefined ||
-        current.account !== wait.account
+        current.account !== thread.limitWait?.account
       )
         return;
       const now = yield* Clock.currentTimeMillis;
-      const until = yield* rejectedUntil(current.account, now);
+      const account = poolAccount(thread, current.account);
+      const until = yield* rejectedUntil(account, now);
       if (until === undefined) return;
-      const resumeAt = until + LIMIT_RESUME_DELAY_MS;
-      yield* storeWait(rt, { ...current, resetsAt: until, resumeAt });
+      const resumeAt = yield* plannedReset(store, thread.id, account, until);
+      yield* storeWait(rt, { ...current, account, resetsAt: until, resumeAt });
       return resumeAt - now;
     }),
   );
+
+const poolAccount = (thread: Thread, previous: string) => {
+  if (thread.model.agent !== "antigravity" || thread.model.profileId !== undefined) return previous;
+  const scope = previous.indexOf('/"');
+  return accountOf(thread.model) + (scope === -1 ? "" : previous.slice(scope));
+};
+
+const plannedReset = (store: ThreadStoreShape, id: ThreadId, account: string, reset: number) =>
+  Effect.gen(function* () {
+    const waiters = (yield* store.listThreads).flatMap((thread) => {
+      const wait = thread.limitWait;
+      if (!wait || (thread.id !== id && (!holding(thread) || wait.account !== account))) return [];
+      return [{ threadId: thread.id, orchestrator: thread.role === "orchestrator", wait }];
+    });
+    return resumePlan(waiters, reset).get(id)!;
+  });
+
+export const currentQuota = (
+  rt: Runtime,
+  store: ThreadStoreShape,
+  quotaFor: (thread: Thread) => Effect.Effect<string>,
+) =>
+  Effect.gen(function* () {
+    if (rt.quota !== undefined && !rt.quota.startsWith("antigravity//")) return rt.quota;
+    const thread = yield* store.getThread(rt.threadId).pipe(Effect.orDie);
+    return rt.quota === undefined
+      ? yield* quotaFor(thread)
+      : accountOf({ ...thread.model, accountScope: rt.accountScope });
+  });

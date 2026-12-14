@@ -1,3 +1,4 @@
+import { withWorkerResume } from "./held-outbox.ts";
 import { takeBootContinuation } from "../../runtime/continuation-budget.ts";
 import { continueCutWorker } from "../cut-outward.ts";
 import {
@@ -340,17 +341,10 @@ export const makeObservers = (kit: OrchestrationKit, deps: ObserversDeps) => {
       const state = yield* listeningWorkspace(thread);
       if (state === undefined) return;
       if (ended === "resumed") {
-        yield* updateOutbox(state.workspace.id, (outbox) => {
-          const limited = outbox.limited;
-          if (!limited) {
-            const notes =
-              wait.kind === "limit" ? [`Worker ${thread.id} resumed after a usage limit.`] : [];
-            return [withNotes(outbox, notes), undefined];
-          }
-          if (limited.resumed.includes(thread.id)) return [outbox, undefined];
-          const resumed = [...limited.resumed, thread.id];
-          return [{ ...outbox, limited: { ...limited, resumed } }, undefined];
-        });
+        yield* updateOutbox(state.workspace.id, (outbox) => [
+          withWorkerResume(outbox, thread.id, wait),
+          undefined,
+        ]);
       }
       yield* orchestrationChanged(state.workspace.id);
     });

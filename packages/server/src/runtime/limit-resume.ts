@@ -25,7 +25,7 @@ import {
   type ReleaseWave,
 } from "./limit-wait.ts";
 import { type Runtime, locked, makeQueueItemId, type GetRuntime } from "./runtime-state.ts";
-import { extendPoolWait, admissionKey, makeLimitRelease } from "./limit-release.ts";
+import { currentQuota, extendPoolWait, admissionKey, makeLimitRelease } from "./limit-release.ts";
 import type {
   LimitWait,
   LimitCleared,
@@ -258,8 +258,7 @@ export const makeLimitResume = ({
   ) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
-      const account =
-        rt.quota ?? (yield* quotaFor(yield* store.getThread(rt.threadId).pipe(Effect.orDie)));
+      const account = yield* currentQuota(rt, store, quotaFor);
       const before = rt.resumedFrom;
       const ahead = rt.earlyFrom !== undefined && rt.earlyFrom > now ? rt.earlyFrom : undefined;
       const others = waitsUntil(account, now);
@@ -531,7 +530,7 @@ export const makeLimitResume = ({
           wait.account.startsWith("antigravity/")
         ) {
           const rt = yield* getRuntime(threadId);
-          const delay = yield* extendPoolWait(rt, wait, rejectedUntil, storeWait);
+          const delay = yield* extendPoolWait(rt, thread.value, store, rejectedUntil, storeWait);
           if (delay !== undefined) {
             yield* Effect.sleep(Duration.millis(delay));
             continue;
@@ -703,27 +702,27 @@ export const makeLimitResume = ({
       );
     });
 
-  const { startRelease, credentialsChanged, tryLimitWait, turnWentThrough, watchReadings } =
-    makeLimitRelease({
-      store,
-      runtimes,
-      getRuntime,
-      notifyObservers,
-      limitReadings,
-      accountChanged,
-      earlyReleases,
-      admissions,
-      retrying,
-      evidenceTried,
-      askedTries,
-      releasing,
-      releaseLock,
-      hitAt,
-      releasable,
-      storeWait,
-      armResume,
-      reopenNow,
-    });
+  const release = makeLimitRelease({
+    store,
+    runtimes,
+    getRuntime,
+    notifyObservers,
+    limitReadings,
+    accountChanged,
+    earlyReleases,
+    admissions,
+    retrying,
+    evidenceTried,
+    askedTries,
+    releasing,
+    releaseLock,
+    hitAt,
+    limitedUntil,
+    releasable,
+    storeWait,
+    armResume,
+    reopenNow,
+  });
 
   return {
     hitAt,
@@ -732,11 +731,7 @@ export const makeLimitResume = ({
     limitWaitOf,
     enterWait,
     waitWithAccount,
-    startRelease,
-    credentialsChanged,
-    tryLimitWait,
-    turnWentThrough,
-    watchReadings,
+    ...release,
     scheduleAccount,
     queueHeld,
     queueHoldsFor,

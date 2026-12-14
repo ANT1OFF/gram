@@ -65,6 +65,7 @@ export interface AcpMapperOptions {
 interface Turn {
   readonly messageId: MessageId;
   stepOpen: boolean;
+  hasText: boolean;
   part: { readonly id: string; readonly kind: "text" | "reasoning" } | undefined;
   parts: number;
   readonly tools: Map<string, { name: string; done: boolean }>;
@@ -148,6 +149,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     const t: Turn = {
       messageId: options.newMessageId(),
       stepOpen: false,
+      hasText: false,
       part: undefined,
       parts: 0,
       tools: new Map(),
@@ -199,6 +201,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     if (delta === "") return;
     const t = ensureTurn(out);
     startStep(t, out);
+    if (kind === "text") t.hasText = true;
     if (t.part?.kind !== kind) {
       endPart(t, out);
       const id = `${kind}-${++t.parts}`;
@@ -317,6 +320,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
   const update = (input: Json): ReadonlyArray<AgentEvent> => {
     const out: Array<AgentEvent> = [];
     const kind = text(input["sessionUpdate"]) ?? "";
+    if (kind !== "agent_message_chunk" && kind !== "usage_update") drainCandidate(out);
     switch (kind) {
       case "plan":
         plan(input, out);
@@ -330,11 +334,11 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
       if (!CORE_KINDS.has(kind)) drop(kind, "it came outside a turn");
       return out;
     }
-    if (kind === "tool_call" || kind === "agent_thought_chunk") drainCandidate(out);
     switch (kind) {
       case "agent_message_chunk": {
         const value = candidate + (text(record(input["content"])["text"]) ?? "");
-        if (value.length <= 1024 && options.possibleFailureText?.(value)) candidate = value;
+        if (!t.hasText && value.length <= 1024 && options.possibleFailureText?.(value))
+          candidate = value;
         else {
           candidate = "";
           append("text", value, out);
@@ -449,6 +453,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
 
   const permission = (requestId: RequestId, params: Json): ReadonlyArray<AgentEvent> => {
     const out: Array<AgentEvent> = [];
+    drainCandidate(out);
     const call = record(params["toolCall"]);
     const scopes = [
       ...new Set(
@@ -484,6 +489,8 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     toolCallId: string | undefined,
     message?: string,
   ): ReadonlyArray<AgentEvent> => {
+    const out: Array<AgentEvent> = [];
+    drainCandidate(out);
     const request: QuestionRequest = {
       kind: "question",
       id: requestId,
@@ -495,10 +502,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
       questions,
     };
     asked.add(requestId);
-    return [
-      { type: "request", request },
-      { type: "status", status: "awaitingInput" },
-    ];
+    return [...out, { type: "request", request }, { type: "status", status: "awaitingInput" }];
   };
 
   return {

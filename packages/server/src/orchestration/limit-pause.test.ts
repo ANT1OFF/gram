@@ -28,7 +28,12 @@ import {
   subscriptionLimits,
 } from "./limit-pause.ts";
 import { emptyOutbox } from "./outbox.ts";
-import { sameLimitKey, withLiftedHolds, withLimitHold } from "./service/held-outbox.ts";
+import {
+  withWorkerResume,
+  sameLimitKey,
+  withLiftedHolds,
+  withLimitHold,
+} from "./service/held-outbox.ts";
 import { Orchestration } from "./service.ts";
 import {
   makeWorld,
@@ -509,6 +514,15 @@ describe("Antigravity Gemini pool limits in ledger, digest, and mixed-roster adm
     expect(text).toContain("42%");
   });
 
+  it("notes each Antigravity worker wait once and leaves other providers alone", () => {
+    const id = "worker" as ThreadId;
+    const wait = { kind: "limit" as const, account: "antigravity//gemini/", since: NOW };
+    const noted = withWorkerResume(emptyOutbox, id, wait);
+    expect(noted.notes).toEqual(["Worker worker resumed after a usage limit."]);
+    expect(withWorkerResume(noted, id, wait)).toBe(noted);
+    for (const account of ["claude/", "codex/"])
+      expect(withWorkerResume(emptyOutbox, id, { ...wait, account })).toBe(emptyOutbox);
+  });
   it("holds Opus, Sonnet and GPT together on a 3p refusal and leaves Gemini available", () => {
     const rejected = { ...geminiRecord("seven_day", 1, RESET_7D), quota: "3p" };
     const limits = (model: string) =>

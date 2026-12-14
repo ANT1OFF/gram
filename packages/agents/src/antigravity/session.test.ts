@@ -746,6 +746,28 @@ describe("Antigravity host", () => {
       failure: { kind: "rateLimit", retryable: false },
     });
   });
+  it("preserves warning quotations and bare quota phrases as text", async () => {
+    for (const chunks of [
+      [
+        "The agy warning you will see is:",
+        "\n\n",
+        "⚠ Individual",
+        " quota reached. Please upgrade your subscription to increase your limits. Resets in 41m58s.",
+      ],
+      ["Quota exceeded."],
+      ["Usage limit reached."],
+      ["Individual quota reached. Resets in 41m58s."],
+    ]) {
+      const events = await turn(fakeAgent({ chunks, promptResult: { stopReason: "end_turn" } }));
+      expect(events.find((e) => e.type === "turnEnd")?.reason).toBe("completed");
+      expect(
+        events
+          .flatMap((e) => ("chunk" in e && e.chunk.type === "text-delta" ? [e.chunk.delta] : []))
+          .join(""),
+      ).toBe(chunks.join(""));
+    }
+  });
+
   it("keeps ordinary discussion of a quota in the assistant reply", async () => {
     const events = await turn(
       fakeAgent({

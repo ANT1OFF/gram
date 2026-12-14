@@ -111,6 +111,7 @@ export interface AgentEventsDeps {
   readonly finishTurn: TurnLifecycle["finishTurn"];
   readonly publishFailure: TurnLifecycle["publishFailure"];
   readonly turnHeld: LimitResume["turnHeld"];
+  readonly modelChanged: LimitResume["modelChanged"];
   readonly limitWaitOf: LimitResume["limitWaitOf"];
   readonly queueHeld: LimitResume["queueHeld"];
   readonly switchHold: MessageQueue["switchHold"];
@@ -213,6 +214,7 @@ export const makeAgentEvents = ({
   finishTurn,
   publishFailure,
   turnHeld,
+  modelChanged,
   limitWaitOf,
   queueHeld,
   switchHold,
@@ -809,6 +811,7 @@ export const makeAgentEvents = ({
             .pipe(Effect.orDie);
           if (rt.turn !== undefined) rt.turn.model = thread.model;
           yield* publishUpsert(thread);
+          yield* modelChanged(rt, thread);
           if (rt.session?.needsReopenFor?.(event.model) === true) yield* reopenWhenIdle(rt);
           else if (disableFast && rt.session !== undefined)
             yield* rt.session.setModel(thread.model);

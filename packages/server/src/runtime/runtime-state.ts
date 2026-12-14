@@ -155,8 +155,7 @@ export interface Runtime {
   /** Whether `session` was opened with the user's browser (`OpenSessionOptions.browser`). */
   sessionBrowser: boolean;
   /**
-   * Whose quota the session's rate limits count against: its agent and the profile it opened with,
-   * which a model change mid-session doesn't move.
+   * The session’s original login and profile, with the current model’s subscription pool.
    */
   quota: string | undefined;
   /** Machine/login scope captured when this process opened; never reassigned from another CLI. */

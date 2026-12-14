@@ -560,25 +560,7 @@ const make = Effect.gen(function* () {
       );
     });
 
-  const {
-    limitedUntil,
-    dropWaitForSwitch,
-    limitWaitOf,
-    enterWait,
-    waitWithAccount,
-    startRelease,
-    credentialsChanged,
-    tryLimitWait,
-    turnWentThrough,
-    watchReadings,
-    scheduleAccount,
-    queueHeld,
-    queueHoldsFor,
-    resumeWait,
-    endWaitForUser,
-    cancelLimitWait,
-    turnHeld,
-  } = makeLimitResume({
+  const limits = makeLimitResume({
     quotaFor,
     accountChanged: accountScopes.changed,
     store,
@@ -607,6 +589,22 @@ const make = Effect.gen(function* () {
     reopenNow: (rt) => reopenNow(rt),
   });
 
+  const {
+    limitedUntil,
+    dropWaitForSwitch,
+    waitWithAccount,
+    startRelease,
+    credentialsChanged,
+    tryLimitWait,
+    watchReadings,
+    scheduleAccount,
+    queueHeld,
+    queueHoldsFor,
+    resumeWait,
+    endWaitForUser,
+    cancelLimitWait,
+    turnHeld,
+  } = limits;
   yield* watchReadings;
 
   const giveUpRetrying = (rt: Runtime, turnId: TurnId): Effect.Effect<void> =>
@@ -828,11 +826,12 @@ const make = Effect.gen(function* () {
     finishTurn,
     publishFailure,
     turnHeld,
-    limitWaitOf,
+    modelChanged: limits.modelChanged,
+    limitWaitOf: limits.limitWaitOf,
     queueHeld,
     switchHold,
-    turnWentThrough,
-    enterWait,
+    turnWentThrough: limits.turnWentThrough,
+    enterWait: limits.enterWait,
     scheduleAccount,
     setRetrying,
     becomeIdle,
@@ -1809,9 +1808,9 @@ const make = Effect.gen(function* () {
             }));
             yield* publishUpsert(thread);
             const session = rt.session;
-            if (session === undefined) return;
-            if (session.needsReopenFor?.(model.model) === true) yield* reopenWhenIdle(rt);
-            else yield* session.setModel(model);
+            if (session?.needsReopenFor?.(model.model) === true) yield* reopenWhenIdle(rt);
+            else if (session) yield* session.setModel(model);
+            yield* limits.modelChanged(rt, thread);
           }),
         );
       }),

@@ -188,17 +188,9 @@ const ANTIGRAVITY: AcpAgentSpec = {
     makeAcpMapper({
       agent: "antigravity",
       agentName: "Antigravity",
-      possibleFailureText: (value) => {
-        const prefix = value
-          .trimStart()
-          .replace(/^⚠️?\s*/u, "")
-          .toLowerCase();
-        return ["individual quota", "weekly quota", "quota ", "usage limit"].some(
-          (start) => start.startsWith(prefix) || prefix.startsWith(start),
-        );
-      },
+      possibleFailureText: (value) => /^\s*(?:⚠|$)/u.test(value),
       terminalFailureText: (value) =>
-        /^\s*(?:⚠️?\s*)?(?:(?:individual |weekly )?quota (?:reached|exceeded|exhausted)|usage limit reached)\.?\s*(?:Please upgrade your subscription to increase your limits\.\s*)?(?:Resets? (?:in|at) [^\n]{1,100})?\s*$/iu.test(
+        /^\s*⚠️?[ \t]*(?:(?:individual |weekly )?quota (?:reached|exceeded|exhausted)|usage limit reached)\.?[ \t]*(?:Please upgrade your subscription to increase your limits\.[ \t]*)?(?:Resets? (?:in|at|on) [^\n]{1,100})?\s*$/iu.test(
           value,
         ),
       promptFailure: (error) => {

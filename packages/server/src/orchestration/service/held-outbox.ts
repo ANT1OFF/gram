@@ -1,4 +1,6 @@
 import {
+  type LimitWait,
+  type ThreadId,
   isAntigravityGeminiModel,
   limitExpiresAt,
   limitPoolKey,
@@ -15,7 +17,13 @@ import {
   usedPct,
   type RouteAlternative,
 } from "../limit-pause.ts";
-import type { LimitHold, OutboxState, StoredHeldBrief } from "../outbox.ts";
+import {
+  NOTE_KEYS_KEPT,
+  withNotes,
+  type LimitHold,
+  type OutboxState,
+  type StoredHeldBrief,
+} from "../outbox.ts";
 import { admittedForRole } from "../rules.ts";
 
 /**
@@ -213,4 +221,24 @@ export const routeAlternativesOf = (input: {
       },
     ];
   });
+};
+
+export const withWorkerResume = (
+  outbox: OutboxState,
+  id: ThreadId,
+  wait: Pick<LimitWait, "account" | "kind" | "since">,
+): OutboxState => {
+  const limited = outbox.limited;
+  if (limited) {
+    if (limited.resumed.includes(id)) return outbox;
+    return { ...outbox, limited: { ...limited, resumed: [...limited.resumed, id] } };
+  }
+  if (wait.kind !== "limit" || !wait.account.startsWith("antigravity//")) return outbox;
+  const keys = outbox.noteKeys ?? [];
+  const key = `limit-resume:${id}:${wait.since}`;
+  if (keys.includes(key)) return outbox;
+  return {
+    ...withNotes(outbox, [`Worker ${id} resumed after a usage limit.`]),
+    noteKeys: [...keys, key].slice(-NOTE_KEYS_KEPT),
+  };
 };
