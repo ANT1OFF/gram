@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type * as NodeFs from "node:fs";
+import { constants } from "node:os";
 
 /**
  * What a reset keeps at a path: a real folder and all in it, a regular file with no other name, or
@@ -72,7 +73,7 @@ export class ResetFailure extends Error {
     const code =
       typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
     const safeCode =
-      typeof code === "string" && /^E[A-Z0-9_]{1,40}$/.test(code) ? code : "EGRAMRESET";
+      typeof code === "string" && Object.hasOwn(constants.errno, code) ? code : "EGRAMRESET";
     super(`${operation} (${safeCode})`);
     this.operation = operation;
     this.code = safeCode;
@@ -382,7 +383,7 @@ export const walkOwnedHome = (
       return { fd, file };
     };
     const stage = (name: string, size: number) => {
-      const temp = `.${name}.${randomUUID()}.tmp`;
+      const temp = `.${name}.stage-${randomUUID()}.tmp`;
       const fd = fs.openSync(
         temp,
         fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | NOFOLLOW,
@@ -450,7 +451,7 @@ export const walkOwnedHome = (
       const path = `${pinned(directory)}/${entry}`;
       const found = look(path);
       if (found === undefined || !same(found, fs.fstatSync(fd))) return;
-      const retired = `${pinned(directory)}/.rollback-${randomUUID()}`;
+      const retired = `${pinned(directory)}/.${legacy}.rollback-${randomUUID()}`;
       fs.renameSync(path, retired);
       if (!same(fs.lstatSync(retired), found)) fs.linkSync(retired, path);
       fs.unlinkSync(retired);

@@ -1,6 +1,7 @@
 // The reset of Gram's own Antigravity config folder against an agent working on it with its
 // shell: a folder made unreadable, and a folder swapped for a link while the reset runs. No CLI.
 import { describe, expect, it } from "@effect/vitest";
+import { isCredentialPath } from "@gram/contracts";
 import * as fs from "node:fs";
 import {
   chmodSync,
@@ -23,7 +24,7 @@ import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import { antigravityGeminiDir, prepareOwnedAntigravityHome } from "./antigravity-owned-home.ts";
 import { resetTesting } from "./owned-home.ts";
-import { type ResetPlan, walkOwnedHome } from "./owned-walk.ts";
+import { ResetFailure, type ResetPlan, walkOwnedHome } from "./owned-walk.ts";
 
 const plant = (dir: string, path: string, content: string) => {
   mkdirSync(join(dir, dirname(path)), { recursive: true });
@@ -298,6 +299,7 @@ describe.skipIf(process.platform !== "linux")("plain agy's Linux file login", ()
           if (replacing) {
             expect(statSync(join(root, "moved")).size).toBe(0);
             expect(replacement).toBeDefined();
+            expect(isCredentialPath(replacement!)).toBe(true);
             expect(readFileSync(replacement!, "utf8")).toBe(name === marker ? "" : "other");
             rmSync(replacement!);
           }
@@ -329,30 +331,58 @@ describe.skipIf(process.platform !== "linux")("plain agy's Linux file login", ()
       }),
     );
 
-  it.effect("restores a refresh that races rollback after the identity check", () =>
-    Effect.gen(function* () {
-      const { root, owned } = yield* signedIn;
-      try {
-        const moved = join(root, "moved");
-        const observed = {
-          ...fs,
-          renameSync: (from: fs.PathLike, to: fs.PathLike) => {
-            if (basename(String(from)) === unified) {
-              fs.renameSync(from, moved);
-              writeFileSync(from, "refresh", { flag: "wx", mode: 0o600 });
-            }
-            fs.renameSync(from, to);
-          },
-        };
-        expect(() => walkLogin(root, observed, { failAt: "final" })).toThrow(/sign-in snapshot/);
-        expect(statSync(moved).size).toBe(0);
-        expect(readFileSync(join(owned, unified), "utf8")).toBe("refresh");
-        expect(filesUnder(owned)).toEqual([unified, "settings.json"]);
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-      }
-    }),
-  );
+  for (const outcome of ["restored", "collision", "failure"])
+    it.effect(`protects a refresh that races rollback (${outcome})`, () =>
+      Effect.gen(function* () {
+        const { root, owned, native, reset } = yield* signedIn;
+        try {
+          const moved = join(root, "moved");
+          const observed = {
+            ...fs,
+            renameSync: (from: fs.PathLike, to: fs.PathLike) => {
+              if (basename(String(from)) === unified) {
+                fs.renameSync(from, moved);
+                writeFileSync(from, "refresh", { flag: "wx", mode: 0o600 });
+              }
+              fs.renameSync(from, to);
+            },
+            linkSync: (from: fs.PathLike, to: fs.PathLike) => {
+              if (basename(String(to)) === unified && to !== unified) {
+                if (outcome === "collision")
+                  writeFileSync(to, "newer", { flag: "wx", mode: 0o600 });
+                if (outcome === "failure")
+                  throw Object.assign(new Error("simulated"), { code: "EIO" });
+              }
+              linkSync(from, to);
+            },
+          };
+          const failure =
+            outcome === "collision" ? /EEXIST/ : outcome === "failure" ? /EIO/ : /sign-in snapshot/;
+          expect(() => walkLogin(root, observed, { failAt: "final" })).toThrow(failure);
+          expect(statSync(moved).size).toBe(0);
+          if (outcome === "restored") {
+            expect(readFileSync(join(owned, unified), "utf8")).toBe("refresh");
+            expect(filesUnder(owned)).toEqual([unified, "settings.json"]);
+          } else {
+            const recovery = filesUnder(owned).filter((path) => path.includes(".rollback-"));
+            expect(recovery).toHaveLength(1);
+            const path = join(owned, recovery[0]!);
+            expect(isCredentialPath(path)).toBe(true);
+            expect(readFileSync(path, "utf8")).toBe("refresh");
+            if (outcome === "collision")
+              expect(readFileSync(join(owned, unified), "utf8")).toBe("newer");
+            else expect(existsSync(join(owned, unified))).toBe(false);
+            expect(readFileSync(join(native, unified), "utf8")).toBe("first");
+            rmSync(join(native, unified));
+            rmSync(join(native, marker));
+            yield* reset;
+            expect(filesUnder(owned)).toEqual(["settings.json"]);
+          }
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      }),
+    );
 
   for (const fault of ["sync", "close"])
     it.effect(`attempts every release after ${fault} errors and only commits synced files`, () =>
@@ -418,6 +448,11 @@ describe.skipIf(process.platform !== "linux")("plain agy's Linux file login", ()
 });
 
 describe("the reset of Gram's own Antigravity config folder", () => {
+  it("allows only recognized filesystem error codes across the walker boundary", () => {
+    expect(ResetFailure.from({ code: "EACCES" }).code).toBe("EACCES");
+    expect(ResetFailure.from({ code: "EFAKE_CODE" }).code).toBe("EGRAMRESET");
+  });
+
   it.effect("reports a directory swap at entry without the Gram data path", () =>
     Effect.gen(function* () {
       const { root, home, data } = yield* prepared;
