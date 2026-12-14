@@ -6,7 +6,7 @@ import { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { realPathOrOwned } from "@gram/git";
 import { APP_EXECUTABLE_ENV, hostSwitches, OWNED_WALKER_FLAG } from "../host/launch-args.ts";
-import type { ResetPlan } from "./owned-walk.ts";
+import { ResetFailure, type ResetPlan } from "./owned-walk.ts";
 
 export type { Kept, ResetPlan } from "./owned-walk.ts";
 
@@ -115,13 +115,13 @@ const walkAnswer = (
   }
   if (typeof result === "object" && result !== null) {
     if ("ok" in result && result.ok === true) return undefined;
-    if ("error" in result) return new Error(String(result.error));
+    if ("error" in result) return ResetFailure.from(result.error);
   }
-  return new Error(
-    timedOut
-      ? `the reset gave no answer in ${WALK_TIMEOUT_MS / 1000} s`
-      : `the reset gave no answer: its process ended (${ended.signal ?? `code ${ended.code}`})`,
-  );
+  return timedOut
+    ? new ResetFailure("Wait for reset process", { code: "ETIMEDOUT" })
+    : new ResetFailure("the reset gave no answer: its process ended", {
+        code: ended.signal ? "EINTR" : "EPIPE",
+      });
 };
 
 const walkInProcess = (
@@ -140,28 +140,28 @@ const walkInProcess = (
       timedOut = true;
       child.kill("SIGKILL");
     }, WALK_TIMEOUT_MS);
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      reject(new ResetFailure("Start reset process", error));
+    });
     const piped: unknown = child.stdio[3];
     if (!(piped instanceof Duplex)) {
       clearTimeout(timer);
       child.kill("SIGKILL");
-      reject(new Error("the reset's process had no channel"));
+      reject(new ResetFailure("Open reset channel"));
       return;
     }
     let output = "";
     piped.setEncoding("utf8");
     piped.on("data", (chunk: string) => (output += chunk));
     piped.on("error", () => {});
-    child.once("error", (error) => {
-      clearTimeout(timer);
-      reject(new Error(`the reset's process didn't start: ${error.message}`));
-    });
     child.once("close", (code, signal) => {
       clearTimeout(timer);
       const failed = walkAnswer(output, { code, signal }, timedOut);
       if (failed === undefined) resolve();
       else reject(failed);
     });
-    piped.write(`${JSON.stringify(plan)}\n`);
+    piped.write(`${JSON.stringify({ ...plan, deadline: Date.now() + WALK_TIMEOUT_MS })}\n`);
   });
 
 const walkApart = async (plan: ResetPlan, command: WalkerCommand): Promise<void> => {
@@ -197,7 +197,7 @@ export const resetOwnedHome = async (
       await mkdir(plan.data, { recursive: true });
       const owned = join(plan.data, plan.home, plan.config);
       if ((await realPathOrOwned(native)) === (await realPathOrOwned(owned)))
-        throw new Error("Native and owned homes coincide");
+        throw new ResetFailure("Verify reset folder");
       const theirs = await stat(native).catch(() => undefined);
       await walkApart(
         {

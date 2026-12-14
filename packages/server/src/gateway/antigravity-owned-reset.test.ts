@@ -17,13 +17,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import { antigravityGeminiDir, prepareOwnedAntigravityHome } from "./antigravity-owned-home.ts";
 import { resetTesting } from "./owned-home.ts";
-import { walkOwnedHome } from "./owned-walk.ts";
+import { type ResetPlan, walkOwnedHome } from "./owned-walk.ts";
 
 const plant = (dir: string, path: string, content: string) => {
   mkdirSync(join(dir, dirname(path)), { recursive: true });
@@ -69,6 +69,28 @@ const cli = "antigravity-cli";
 const legacy = "antigravity-oauth-token";
 const unified = `${legacy}-unified`;
 const marker = `${unified}-session`;
+
+const walkLogin = (
+  root: string,
+  observed: typeof fs,
+  options: Pick<ResetPlan, "deadline" | "failAt"> = {},
+) => {
+  const cwd = process.cwd();
+  const native = join(root, "home", ".gemini");
+  try {
+    walkOwnedHome(observed, process, {
+      data: join(root, "data"),
+      home: "antigravity-owned-home",
+      config: ".gemini",
+      native: statSync(native),
+      antigravityLogin: native,
+      files: [],
+      ...options,
+    });
+  } finally {
+    process.chdir(cwd);
+  }
+};
 
 describe.skipIf(process.platform !== "linux")("plain agy's Linux file login", () => {
   const signedIn = Effect.gen(function* () {
@@ -233,7 +255,6 @@ describe.skipIf(process.platform !== "linux")("plain agy's Linux file login", ()
     it.effect(`cleans up its own 0600 files after a race: ${race}`, () =>
       Effect.gen(function* () {
         const { root, native, owned } = yield* signedIn;
-        const cwd = process.cwd();
         const modes: number[] = [];
         const replacing = race.startsWith("replace");
         const name = race.endsWith("marker") ? marker : unified;
@@ -258,8 +279,8 @@ describe.skipIf(process.platform !== "linux")("plain agy's Linux file login", ()
               }
               return fd;
             },
-            renameSync: (from: fs.PathLike, to: fs.PathLike) => {
-              fs.renameSync(from, to);
+            linkSync: (from: fs.PathLike, to: fs.PathLike) => {
+              fs.linkSync(from, to);
               if (race === "fill marker" && to === marker) writeFileSync(to, "changed");
             },
             ftruncateSync: (fd: number, len?: number) => {
@@ -271,16 +292,7 @@ describe.skipIf(process.platform !== "linux")("plain agy's Linux file login", ()
               fs.ftruncateSync(fd, len);
             },
           };
-          expect(() =>
-            walkOwnedHome(observed, process, {
-              data: join(root, "data"),
-              home: "antigravity-owned-home",
-              config: ".gemini",
-              native: statSync(dirname(native)),
-              antigravityLogin: dirname(native),
-              files: [],
-            }),
-          ).toThrow(/sign-in snapshot/);
+          expect(() => walkLogin(root, observed)).toThrow(/sign-in snapshot/);
           expect(modes).toEqual([0o600, 0o600]);
           if (name === unified) expect(transferred).toBe("first".length);
           if (replacing) {
@@ -291,14 +303,162 @@ describe.skipIf(process.platform !== "linux")("plain agy's Linux file login", ()
           }
           expect(filesUnder(owned)).toEqual(["settings.json"]);
         } finally {
-          process.chdir(cwd);
           rmSync(root, { recursive: true, force: true });
         }
       }),
     );
+
+  for (const name of [unified, marker])
+    it.effect(`preserves a concurrent ${name} created at publication`, () =>
+      Effect.gen(function* () {
+        const { root, owned } = yield* signedIn;
+        try {
+          const observed = {
+            ...fs,
+            linkSync: (from: fs.PathLike, to: fs.PathLike) => {
+              if (to === name) writeFileSync(to, "concurrent", { flag: "wx", mode: 0o600 });
+              linkSync(from, to);
+            },
+          };
+          expect(() => walkLogin(root, observed)).toThrow(/EEXIST/);
+          expect(filesUnder(owned)).toEqual([name, "settings.json"]);
+          expect(readFileSync(join(owned, name), "utf8")).toBe("concurrent");
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      }),
+    );
+
+  it.effect("restores a refresh that races rollback after the identity check", () =>
+    Effect.gen(function* () {
+      const { root, owned } = yield* signedIn;
+      try {
+        const moved = join(root, "moved");
+        const observed = {
+          ...fs,
+          renameSync: (from: fs.PathLike, to: fs.PathLike) => {
+            if (basename(String(from)) === unified) {
+              fs.renameSync(from, moved);
+              writeFileSync(from, "refresh", { flag: "wx", mode: 0o600 });
+            }
+            fs.renameSync(from, to);
+          },
+        };
+        expect(() => walkLogin(root, observed, { failAt: "final" })).toThrow(/sign-in snapshot/);
+        expect(statSync(moved).size).toBe(0);
+        expect(readFileSync(join(owned, unified), "utf8")).toBe("refresh");
+        expect(filesUnder(owned)).toEqual([unified, "settings.json"]);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }),
+  );
+
+  for (const fault of ["sync", "close"])
+    it.effect(`attempts every release after ${fault} errors and only commits synced files`, () =>
+      Effect.gen(function* () {
+        const { root, owned } = yield* signedIn;
+        const open = new Set<number>();
+        const writers = new Set<number>();
+        let errors = 0;
+        const ioError = () => {
+          errors++;
+          throw Object.assign(new Error("simulated"), { code: "EIO" });
+        };
+        try {
+          const observed = {
+            ...fs,
+            openSync: (path: fs.PathLike, flags: string | number, mode?: fs.Mode | null) => {
+              const fd = fs.openSync(path, flags, mode);
+              open.add(fd);
+              if (String(path).startsWith(`.${legacy}`)) writers.add(fd);
+              return fd;
+            },
+            fsyncSync: (fd: number) => {
+              if (writers.has(fd) && fault === "sync") ioError();
+              fs.fsyncSync(fd);
+            },
+            closeSync: (fd: number) => {
+              fs.closeSync(fd);
+              open.delete(fd);
+              if (writers.has(fd) && fault === "close") ioError();
+            },
+          };
+          if (fault === "sync") {
+            expect(() => walkLogin(root, observed)).toThrow(/EIO/);
+            expect(filesUnder(owned)).toEqual(["settings.json"]);
+            expect(errors).toBe(1);
+          } else {
+            walkLogin(root, observed);
+            expect(errors).toBe(2);
+            expect(readFileSync(join(owned, unified), "utf8")).toBe("first");
+            expect(statSync(join(owned, marker)).size).toBe(0);
+          }
+          expect(open.size).toBe(0);
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      }),
+    );
+
+  it.effect("refuses an oversized source or insufficient time to copy and clean up", () =>
+    Effect.gen(function* () {
+      const { root, native, owned } = yield* signedIn;
+      try {
+        expect(() => walkLogin(root, fs, { deadline: Date.now() })).toThrow(/ETIMEDOUT/);
+        expect(filesUnder(owned)).toEqual(["settings.json"]);
+        fs.truncateSync(join(native, unified), 1024 * 1024 + 1);
+        expect(() => walkLogin(root, fs)).toThrow(/EFBIG/);
+        expect(filesUnder(owned)).toEqual(["settings.json"]);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }),
+  );
 });
 
 describe("the reset of Gram's own Antigravity config folder", () => {
+  it.effect("reports a directory swap at entry without the Gram data path", () =>
+    Effect.gen(function* () {
+      const { root, home, data } = yield* prepared;
+      try {
+        const replacement = join(root, "replacement");
+        mkdirSync(replacement);
+        resetTesting.plan = {
+          swap: {
+            at: "enter",
+            path: join(data, "antigravity-owned-home"),
+            with: replacement,
+            as: "folder",
+          },
+        };
+        const error = yield* Effect.flip(prepareOwnedAntigravityHome(data, home, { HOME: home }));
+        expect(existsSync(`${replacement}.moved`)).toBe(true);
+        expect(error.message).toContain("Verify reset folder (EGRAMRESET)");
+        expect(error.message).not.toContain(root);
+      } finally {
+        resetTesting.plan = {};
+        rmSync(root, { recursive: true, force: true });
+      }
+    }),
+  );
+
+  it.effect("reports a missing reset executable without its path", () =>
+    Effect.gen(function* () {
+      const { root, home, data } = yield* prepared;
+      try {
+        resetTesting.command = { file: join(root, "absent-walker"), args: [] };
+        const error = yield* Effect.flip(prepareOwnedAntigravityHome(data, home, { HOME: home }));
+        expect(error.message).toContain("Start reset process (ENOENT)");
+        expect(error.message).not.toContain(root);
+        expect(error.message).not.toContain("absent-walker");
+      } finally {
+        resetTesting.command = undefined;
+        rmSync(root, { recursive: true, force: true });
+      }
+    }),
+  );
+
   for (const enter of ["handle", "chdir"] as const)
     it.effect.skipIf(
       process.platform === "win32" || (process.platform !== "linux" && enter === "handle"),
@@ -363,7 +523,7 @@ describe("the reset of Gram's own Antigravity config folder", () => {
     it.effect.skipIf(
       process.platform === "win32" || (process.platform !== "linux" && enter === "handle"),
     )(
-      `sweeps a folder it can neither search nor read through a handle, or refuses naming it (${enter})`,
+      `sweeps an inaccessible folder through a handle or reports only the operation and code (${enter})`,
       () =>
         Effect.gen(function* () {
           resetTesting.plan = { enter };
@@ -375,10 +535,13 @@ describe("the reset of Gram's own Antigravity config folder", () => {
               prepareOwnedAntigravityHome(data, home, { HOME: home }),
             );
             if (enter === "handle") expect(Exit.isSuccess(exit)).toBe(true);
-            else
-              expect(Exit.isFailure(exit) && String(Cause.squash(exit.cause))).toMatch(
-                /config\/plugins\/left can't be entered/,
-              );
+            else {
+              expect(Exit.isFailure(exit)).toBe(true);
+              const failure = Exit.isFailure(exit) && String(Cause.squash(exit.cause));
+              expect(failure).toMatch(/Enter reset folder \(EACCES\)/);
+              expect(failure).not.toContain("config/plugins/left");
+              expect(failure).not.toContain(root);
+            }
             if (Exit.isSuccess(exit))
               expect(filesUnder(join(dir, "config"))).toEqual(["mcp_config.json"]);
           } finally {
