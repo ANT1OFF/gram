@@ -1,6 +1,7 @@
 import {
   LIMIT_NO_RESET_TTL_MS,
   limitExpiresAt,
+  limitTrackedForSummary,
   nextLimitReading,
   type LimitRecord,
   type LimitSample,
@@ -75,8 +76,19 @@ export interface UsageLimit {
   readonly samples?: ReadonlyArray<LimitSample>;
 }
 
+export const ADVISORY_POOLS = [
+  { provider: "claude", quota: "opus", label: "Claude Code (Opus)" },
+  { provider: "claude", quota: "sonnet", label: "Claude Code (Sonnet)" },
+  { provider: "antigravity", quota: "3p", label: "Antigravity (Claude/GPT)" },
+] as const;
+export type AdvisoryPool = (typeof ADVISORY_POOLS)[number];
+type Windows = Readonly<Partial<Record<LimitWindow, UsageLimit>>>;
+
+/** Advisory pools have independent readings and never set the account meter or retry time. */
 export type UsageLimits = {
-  readonly [P in LimitProvider]?: { readonly [W in LimitWindow]?: UsageLimit };
+  readonly [P in LimitProvider]?: Windows & {
+    readonly pools?: Partial<Record<AdvisoryPool["quota"], Windows>>;
+  };
 };
 
 /** The agent's window name as the meter's, or `undefined` for one it doesn't show (overage, per-model). */
@@ -97,6 +109,30 @@ export const limitWindowOf = (
 const isProvider = (agent: string): agent is LimitProvider =>
   (LIMIT_PROVIDERS as readonly string[]).includes(agent);
 
+function slotOf(record: Pick<LimitRecord, "agent" | "quota" | "scope" | "window">) {
+  const { agent, scope, quota } = record;
+  if (!isProvider(agent)) return undefined;
+  const window = limitWindowOf(record.window, scope);
+  if (!window) return undefined;
+  const pool = ADVISORY_POOLS.find((p) => p.provider === agent && p.quota === quota);
+  if (pool !== undefined) return { agent, window, pool: pool.quota };
+  if (limitTrackedForSummary(record) || (agent === "copilot" && window === "premium"))
+    return { agent, window, pool: undefined };
+  return undefined;
+}
+
+type Slot = NonNullable<ReturnType<typeof slotOf>>;
+
+function put(limits: UsageLimits, { agent, window, pool }: Slot, reading: UsageLimit): UsageLimits {
+  const existing = limits[agent];
+  if (pool === undefined) return { ...limits, [agent]: { ...existing, [window]: reading } };
+  const pools = existing?.pools;
+  return {
+    ...limits,
+    [agent]: { ...existing, pools: { ...pools, [pool]: { ...pools?.[pool], [window]: reading } } },
+  };
+}
+
 /**
  * `limits` with `event`, read at `now`, in it, or `limits` itself when the reading isn't one the
  * meter shows: a gateway's, another agent's, another window's, one with no share used and not at
@@ -105,9 +141,10 @@ const isProvider = (agent: string): agent is LimitProvider =>
  */
 export function withReading(limits: UsageLimits, event: UsageLimitEvent, now: number): UsageLimits {
   if (event.accountScope !== undefined) return limits;
-  const window = limitWindowOf(event.window, event.scope);
-  if (event.gateway === true || !isProvider(event.agent) || window === undefined) return limits;
-  const before = limits[event.agent]?.[window];
+  const slot = slotOf(event);
+  if (event.gateway === true || event.profileId !== undefined || !slot) return limits;
+  const provider = limits[slot.agent];
+  const before = (slot.pool === undefined ? provider : provider?.pools?.[slot.pool])?.[slot.window];
   const reading = nextLimitReading(
     before === undefined
       ? undefined
@@ -126,7 +163,7 @@ export function withReading(limits: UsageLimits, event: UsageLimitEvent, now: nu
     now - before.at < REPEAT_QUIET_MS
   )
     return limits;
-  return { ...limits, [event.agent]: { ...limits[event.agent], [window]: limitOf(reading) } };
+  return put(limits, slot, limitOf(reading));
 }
 
 const limitOf = (reading: Omit<LimitRecord, "agent" | "window" | "profileId">): UsageLimit => ({
@@ -149,12 +186,11 @@ const limitOf = (reading: Omit<LimitRecord, "agent" | "window" | "profileId">): 
 export function limitsOf(records: ReadonlyArray<LimitRecord>, now: number): UsageLimits {
   let limits: UsageLimits = {};
   for (const record of records) {
-    const window = limitWindowOf(record.window, record.scope);
-    if (record.profileId !== undefined || !isProvider(record.agent) || window === undefined)
-      continue;
+    const slot = slotOf(record);
+    if (record.profileId !== undefined || !slot) continue;
     const limit = limitOf(record);
     if (limit.expiresAt <= now) continue;
-    limits = { ...limits, [record.agent]: { ...limits[record.agent], [window]: limit } };
+    limits = put(limits, slot, limit);
   }
   return limits;
 }
@@ -242,7 +278,9 @@ export function shownLimit(
 
 const allLimits = (limits: UsageLimits): UsageLimit[] =>
   LIMIT_PROVIDERS.flatMap((provider) =>
-    LIMIT_WINDOWS.flatMap((window) => limits[provider]?.[window] ?? []),
+    [limits[provider], ...Object.values(limits[provider]?.pools ?? {})].flatMap((windows) =>
+      LIMIT_WINDOWS.flatMap((window) => windows?.[window] ?? []),
+    ),
   );
 
 const soonestAfter = (

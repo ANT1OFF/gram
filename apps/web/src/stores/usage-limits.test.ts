@@ -386,3 +386,46 @@ describe("missingReading", () => {
     expect(missingReading(noReset, 1_000)).toBe("lapsed");
   });
 });
+
+it("isolates advisory pools on snapshots and live events", () => {
+  const events = [
+    reading({ agent: "claude", window: "seven_day", utilization: 0.12 }),
+    reading({
+      agent: "claude",
+      window: "seven_day",
+      quota: "opus",
+      scope: "models",
+      utilization: 1,
+      status: "rejected",
+    }),
+    reading({
+      agent: "claude",
+      window: "seven_day",
+      quota: "sonnet",
+      scope: "models",
+      utilization: 0.65,
+    }),
+    reading({
+      agent: "antigravity",
+      quota: "gemini",
+      scope: "models",
+      utilization: 1,
+      status: "rejected",
+    }),
+    reading({ agent: "antigravity", quota: "3p", scope: "models", utilization: 0.1 }),
+  ];
+  const snapshot = limitsOf(
+    events.map((event) => ({ ...event, utilization: event.utilization!, at: NOW, samples: [] })),
+    NOW,
+  );
+  const live = events.reduce<UsageLimits>((limits, event) => withReading(limits, event, NOW), {});
+  for (const limits of [snapshot, live]) {
+    expect(limits.claude?.weekly?.utilization).toBe(0.12);
+    expect(limits.claude?.pools?.opus?.weekly?.utilization).toBe(1);
+    expect(limits.claude?.pools?.sonnet?.weekly?.utilization).toBe(0.65);
+    expect(limits.antigravity?.fiveHour?.utilization).toBe(1);
+    expect(limits.antigravity?.pools?.["3p"]?.fiveHour?.utilization).toBe(0.1);
+    expect(shownLimit(limits, NOW, "antigravity")?.limit.utilization).toBe(1);
+    expect(tightestLimit(limits, NOW, ["claude"])?.limit.utilization).toBe(0.12);
+  }
+});

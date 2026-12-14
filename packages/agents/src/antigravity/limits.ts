@@ -337,20 +337,23 @@ export function parseAntigravityUsageJsonResult(
     const seen = new Set<string>();
     const reports: Array<SubscriptionLimitReport> = [];
     for (const entry of groups) {
+      const groupName =
+        Predicate.isObject(entry) && typeof entry["name"] === "string" ? entry["name"].trim() : "";
+      const thirdPartyGroup = /^claude and gpt models$/i.test(groupName);
       if (!Predicate.isObject(entry) || !Array.isArray(entry["buckets"])) {
+        if (thirdPartyGroup) continue;
         return { ok: false, reason: "invalid", detail: "malformed usage group entry" };
       }
-      const groupName = typeof entry["name"] === "string" ? entry["name"].trim() : "";
       for (const item of entry["buckets"]) {
         if (!Predicate.isObject(item)) {
+          if (thirdPartyGroup) continue;
           return { ok: false, reason: "invalid", detail: "malformed usage bucket entry" };
         }
         if (item["disabled"] === true) continue;
         const id = typeof item["id"] === "string" ? item["id"].trim() : "";
         const knownGeminiBucketId = id !== "" && GEMINI_BUCKETS.has(id.toLowerCase());
         const isGemini = id !== "" ? knownGeminiBucketId : GEMINI_GROUP.test(groupName);
-        const thirdParty =
-          id === "" ? /^claude and gpt models$/i.test(groupName) : /^3p-(5h|weekly)$/i.test(id);
+        const thirdParty = id === "" ? thirdPartyGroup : /^3p-(5h|weekly)$/i.test(id);
         if (!isGemini && !(includeThirdParty && thirdParty)) continue;
         const quota = isGemini ? "gemini" : "3p";
         const window =
@@ -369,10 +372,11 @@ export function parseAntigravityUsageJsonResult(
           remaining < 0 ||
           remaining > 1
         ) {
+          if (!isGemini) continue;
           return {
             ok: false,
             reason: "invalid",
-            detail: `malformed remaining_fraction on ${isGemini ? "Gemini" : "3p"} ${window} bucket`,
+            detail: `malformed remaining_fraction on Gemini ${window} bucket`,
           };
         }
         if (seen.has(quota + window)) continue;

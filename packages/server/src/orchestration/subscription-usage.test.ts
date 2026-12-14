@@ -41,7 +41,9 @@ const records = [
 it("orders each pool by its tightest window and names only its workers", () => {
   const windows = usageWindows(records, agents, now, roster);
   const notes = usageNotes(windows);
-  expect(notes).toHaveLength(4);
+  expect(notes).toHaveLength(1);
+  const pools = notes[0]!.split(" · ");
+  expect(pools).toHaveLength(4);
   for (const variant of ["boot", "digest"] as const) {
     const text = serializeDigest({
       kind: "orchestration",
@@ -60,10 +62,10 @@ it("orders each pool by its tightest window and names only its workers", () => {
       notes.map((note) => "- " + note),
     );
   }
-  expect(notes[0]).toMatch(/Gemini.*6% weekly.*19% 5h/);
-  expect(notes[1]).toMatch(/Codex.*50%.*10%.*29300/);
-  expect(notes[2]).toContain("Claude/GPT");
-  expect(notes[3]).toContain("90% opus");
+  expect(pools[0]).toMatch(/Gemini.*6% weekly.*19% 5h/);
+  expect(pools[1]).toMatch(/Codex.*50%.*10%.*29300/);
+  expect(pools[2]).toContain("Claude/GPT");
+  expect(pools[3]).toContain("90% opus");
   expect(windows.find((w) => w.quota === "3p")?.models).toEqual(["antigravity:claude-opus-4"]);
   expect(windows.find((w) => w.quota === "opus")?.models).toEqual(["claude:claude-opus-4"]);
   expect(spawnUsageWarning(records, roster[2], now)).toContain("opus weekly 90%");
@@ -79,6 +81,8 @@ it("never substitutes zero for stale, missing or gateway-only readings", () => {
     now,
   );
   expect(windows.map((w) => w.usedPct)).toEqual([undefined, undefined]);
+  expect(windows[0]).toMatchObject({ lastUsedPct: 30, ageHours: 1, freshness: "stale" });
+  expect(usageNotes(windows)[0]).toContain("30% (1h ago) stale");
   expect(usageNotes(windows)[0]).toMatch(/stale weekly.*unknown 5h/);
   expect(spawnUsageWarning([], roster[4], now)).toMatch(
     /weekly unknown.*reset unknown.*5h unknown/,
@@ -130,4 +134,18 @@ it("maps Antigravity Opus and Sonnet solely to its third-party pool even when Ge
     ]);
     expect(spawnUsageWarning(readings, model, now)).toBeUndefined();
   }
+});
+
+it("never holds workers on advisory family or third-party shares", () => {
+  const spent = [
+    reading("antigravity", "five_hour", 1, "3p"),
+    reading("claude", "seven_day", 1, "opus"),
+    reading("claude", "seven_day", 1, "sonnet"),
+  ];
+  for (const model of roster) {
+    const applicable = subscriptionLimits(spent, new Set([model.agent]), now, model.model);
+    expect(holdingLimit(applicable, 85)).toBeUndefined();
+    expect(holdingLimit(applicable, undefined)).toBeUndefined();
+  }
+  expect(spawnUsageWarning(records, roster[0], now, 70)).toContain("5h 70%");
 });

@@ -434,3 +434,32 @@ it("keeps both pools separate for subscription polling", () => {
     ]);
   }
 });
+
+it("keeps fresh Gemini reports when a Claude/GPT fraction is missing or malformed", () => {
+  const groups = JSON_ENVELOPE.command.data.groups;
+  const result = parseAntigravityUsageOutput(
+    JSON.stringify({
+      ...JSON_ENVELOPE,
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            groups[0],
+            {
+              name: "Claude and GPT models",
+              buckets: [
+                { id: "3p-5h", window: "5h", remaining_fraction: "n/a" },
+                { id: "3p-weekly", window: "weekly" },
+              ],
+            },
+          ],
+        },
+      },
+    }),
+    true,
+  );
+  expect(result).toEqual({
+    ok: true,
+    reports: antigravitySubscriptionLimits(JSON.stringify(JSON_ENVELOPE)),
+  });
+});

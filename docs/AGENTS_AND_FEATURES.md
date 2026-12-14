@@ -1249,13 +1249,13 @@ roster, ordered by the highest percentage used in each pool, with incomplete poo
 and `models` set to `"agent"` for a login-wide limit or an array of worker roster IDs.
 `readAt` and `resetsAt` are epoch milliseconds when known. A reading an hour old is
 `stale` for planning even if its reset is later. Missing or expired readings are
-`unknown`. Only current readings have `usedPct`. A successful `spawn_worker` includes a `usageNote`
-at 85% used or when a relevant reading is missing or stale.
+`unknown`. Current readings have `usedPct`. Stale readings retain `lastUsedPct` and `ageHours`. A successful `spawn_worker` includes a `usageNote`
+at 85% used (or a lower workspace pause threshold) or when a relevant reading is missing or stale.
 
 Claude and Codex can report five-hour and weekly windows. Claude can also report weekly
 Opus and Sonnet shares. Codex credits appear when reported. Antigravity has separate
 `gemini` and `3p` (Claude/GPT) pools. The latter spends no Claude Code or Codex quota.
-The extra family and third-party readings are advisory. Gemini holds apply only to
+The title bar popover lists the extra family and third-party readings separately. They are advisory. Gemini holds apply only to
 Gemini workers on Antigravity. Copilot reports monthly chat and premium quotas. Premium model
 membership is unavailable, so its `models` field says `"unknown"`. Gateway profiles use their
 own accounts.

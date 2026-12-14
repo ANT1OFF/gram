@@ -26,7 +26,7 @@ export function claudeSubscriptionLimits(
   const credits =
     extra.is_enabled === true &&
     !(typeof extra.utilization === "number" && extra.utilization >= 100);
-  return Object.keys(limits).flatMap((window) => {
+  return ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet"].flatMap((window) => {
     const pool = claudeWindow(window);
     if (!pool) return [];
     const value = object(limits[window]);

@@ -8,11 +8,13 @@ import {
   type ModelRef,
   type RosterModel,
 } from "@gram/contracts";
-import { holdOf, limitAgentName, limitUses } from "./limit-pause.ts";
+import { holdOf, limitAgentName, limitUses, usedPct } from "./limit-pause.ts";
 import type { LimitHold } from "./outbox.ts";
 
 export type UsageWindow = Omit<LimitUse, "usedPct"> & {
   readonly usedPct?: number;
+  readonly lastUsedPct?: number;
+  readonly ageHours?: number;
   readonly freshness: "current" | "stale" | "unknown";
   readonly readAt?: number;
   readonly models: "agent" | "unknown" | readonly string[];
@@ -91,13 +93,15 @@ export function usageWindows(
           (agent === "copilot" && !quota ? r.scope !== "models" : r.quota === quota),
       );
       const base = { agent, ...spec, models } as const;
-      if (!record) {
+      if (!record || !limitCurrent(record, now)) {
         result.push({ ...base, freshness: "unknown" });
-      } else if (!limitCurrent(record, now) || now - record.at >= LIMIT_NO_RESET_TTL_MS) {
+      } else if (now - record.at >= LIMIT_NO_RESET_TTL_MS) {
         const hold = holdOf(holds, record, now);
         result.push({
           ...base,
           freshness: "stale",
+          lastUsedPct: usedPct(record.utilization),
+          ageHours: Math.floor((now - record.at) / 3600000),
           readAt: record.at,
           ...(hold === undefined ? {} : { hold: hold.decision }),
           ...(record.resetsAt === undefined ? {} : { resetsAt: record.resetsAt }),
@@ -123,12 +127,17 @@ const name = (w: UsageWindow) =>
     : w.agent === "claude" && w.quota
       ? w.quota + " "
       : "") + (w.window === "fiveHour" ? "5h" : w.window);
-const share = (w: UsageWindow) => (w.usedPct === undefined ? w.freshness : w.usedPct + "%");
+const share = (w: UsageWindow) =>
+  w.freshness === "stale"
+    ? `${w.lastUsedPct}% (${w.ageHours}h ago) stale`
+    : w.usedPct === undefined
+      ? "unknown"
+      : w.usedPct + "%";
 
 export function usageNotes(windows: readonly UsageWindow[]): string[] {
   const groups = Map.groupBy(windows, label);
   const score = (group: UsageWindow[]) => Math.max(...group.map((w) => w.usedPct ?? 101));
-  return [...groups]
+  const partsByPool = [...groups]
     .toSorted((a, b) => score(a[1]) - score(b[1]))
     .map(([pool, group]) => {
       const credits = group.find(
@@ -144,18 +153,22 @@ export function usageNotes(windows: readonly UsageWindow[]): string[] {
               ? "credits " + credits.creditsBalance + " left"
               : "credits available",
         );
-      return "Usage: " + pool + " " + parts.join(", ");
+      return pool + " " + parts.join(", ");
     });
+  return partsByPool.length === 0 ? [] : ["Usage: " + partsByPool.join(" · ")];
 }
 
 export function spawnUsageWarning(
   records: readonly LimitRecord[],
   model: ModelRef,
   now: number,
+  pauseAtPct = 85,
 ): string | undefined {
   if (model.profileId !== undefined) return undefined;
   const warnings = usageWindows(records, new Set([model.agent]), now).filter(
-    (w) => matches(w.agent, w.quota, model) && (w.usedPct === undefined || w.usedPct >= 85),
+    (w) =>
+      matches(w.agent, w.quota, model) &&
+      (w.usedPct === undefined || w.usedPct >= Math.min(85, pauseAtPct)),
   );
   if (!warnings.length) return undefined;
   const details = warnings.map((w) => {

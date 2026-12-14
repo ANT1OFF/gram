@@ -72,11 +72,13 @@ const reviewRoundBody = ({ blockers, unresolved }: ReviewRound["counts"]) =>
  * zone, for tests.
  */
 export const rateLimitTitle = (
-  limit: Pick<RateLimit, "status" | "window" | "utilization" | "resetsAt">,
+  limit: Pick<RateLimit, "status" | "window" | "utilization" | "resetsAt" | "quota">,
   now: number,
   intl: { readonly locale?: string; readonly timeZone?: string } = {},
 ) => {
-  const window = windowWord(limit.window);
+  const window =
+    windowWord(limit.window) +
+    (limit.quota === "opus" || limit.quota === "sonnet" ? " " + limit.quota : "");
   const at = limit.resetsAt;
   const resets = at === undefined || at <= now ? "" : `, resets ${resetText(at, now, intl)}`;
   if (limit.status === "rejected") return `Rate limited (${window}${resets})`;

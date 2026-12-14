@@ -11,6 +11,8 @@ import { agoText } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { PulseOnce } from "@/motion";
 import {
+  ADVISORY_POOLS,
+  type AdvisoryPool,
   currentLimit,
   missingReading,
   LIMIT_PROVIDERS,
@@ -288,6 +290,16 @@ function LimitsPopover({
           shown={shown.provider === provider ? shown.window : undefined}
         />
       ))}
+      {ADVISORY_POOLS.map((pool) => (
+        <ProviderLimits
+          key={pool.quota}
+          provider={pool.provider}
+          pool={pool}
+          now={now}
+          thisThread={false}
+          shown={undefined}
+        />
+      ))}
       <div className="grid gap-2 border-t border-border pt-2.5 text-meta text-muted-foreground">
         <p data-testid="usage-limits-foot">{METER_RULE} Includes your own use outside Gram.</p>
         <Link
@@ -325,17 +337,24 @@ const missingText = (
 };
 
 function ProviderLimits({
+  pool,
   provider,
   now,
   thisThread,
   shown,
 }: {
   provider: LimitProvider;
+  pool?: AdvisoryPool;
   now: number;
   thisThread: boolean;
   shown: LimitWindow | undefined;
 }) {
-  const windows = useUsageLimits((s) => s.limits[provider]);
+  const windows = useUsageLimits((s) =>
+    pool === undefined ? s.limits[provider] : s.limits[provider]?.pools?.[pool.quota],
+  );
+  const label = pool?.label ?? limitProviderLabel(provider);
+  const rows: readonly LimitWindow[] =
+    pool?.provider === "claude" ? ["weekly"] : windowsOf(provider);
   const current = LIMIT_WINDOWS.flatMap((window) => {
     const limit = currentLimit(windows?.[window], now);
     return limit === undefined ? [] : [limit];
@@ -347,13 +366,13 @@ function ProviderLimits({
   const age = agoText(newest.at ?? now, now);
   return (
     <section
-      aria-label={limitProviderLabel(provider)}
+      aria-label={label}
       data-provider={provider}
       className="grid gap-1.5 not-first-of-type:border-t not-first-of-type:border-border not-first-of-type:pt-3"
     >
       <div className={cn(LIMIT_ROW, "items-baseline")}>
         <div className="col-span-2 flex min-w-0 items-baseline gap-2">
-          <h3 className="truncate font-medium whitespace-nowrap">{limitProviderLabel(provider)}</h3>
+          <h3 className="truncate font-medium whitespace-nowrap">{label}</h3>
           {thisThread && (
             <span
               data-testid="usage-limit-this-thread"
@@ -376,7 +395,7 @@ function ProviderLimits({
           {credits}
         </p>
       )}
-      {windowsOf(provider).map((window) => {
+      {rows.map((window) => {
         const limit = currentLimit(windows?.[window], now);
         const forecast =
           limit?.at === undefined || limit.samples === undefined

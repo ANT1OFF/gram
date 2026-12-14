@@ -854,7 +854,12 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
                     Effect.orElseSucceed((): ReadonlyArray<ReasoningVariant> => []),
                   );
           const warnings: Array<string> = [];
-          const usageNote = spawnUsageWarning(found.readings, chosen, found.now);
+          const usageNote = spawnUsageWarning(
+            found.readings,
+            chosen,
+            found.now,
+            found.budget.pauseAtPct,
+          );
           if (picked.instead !== undefined) {
             warnings.push(
               `${picked.instead.of} is unavailable here (${picked.instead.why}), so this worker runs on ${workerModelLabel(chosen)}. Tell the user.`,
