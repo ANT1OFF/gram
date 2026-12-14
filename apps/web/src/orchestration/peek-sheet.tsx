@@ -1,7 +1,7 @@
 import type { ThreadId } from "@gram/contracts";
 import { useId, type KeyboardEvent } from "react";
 
-import { lazyPart } from "@/lib/lazy-part";
+import { lazyPart, useCancelOnEscape } from "@/lib/lazy-part";
 import { returnFocusTo, useOpener } from "@/lib/use-return-focus";
 import { cn } from "@/lib/utils";
 import { useCloseOnNavigate } from "@/settings/workspace-sheet";
@@ -37,6 +37,7 @@ export function PeekSheet() {
   const target = usePeekStore((s) => s.target);
   const container = usePeekStore((s) => s.container);
   const close = usePeekStore((s) => s.close);
+  useCancelOnEscape(requested && body === undefined, close);
   const opener = useOpener(open);
   const titleId = useId();
   const openFull = useOpenFull();

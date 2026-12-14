@@ -5,7 +5,7 @@ import { useId, useState } from "react";
 import { Hint } from "@/components/hint";
 import { Button } from "@/components/ui/button";
 import { parseRepo, withBotRepo } from "@/reviews/review-request-filters";
-import { useBotRepoSuggestions } from "@/reviews/review-requests";
+import { useBotRepoSuggestions } from "@/reviews/use-review-requests";
 
 import { inputCls, WhyDisabled } from "./fields";
 

@@ -1,5 +1,5 @@
 {
-  "firstPaintKb": 2084,
+  "firstPaintKb": 2020,
   "lazyChunkKb": 1000,
   "kitLiteKb": 215,
   "routeKb": {
@@ -7,7 +7,6 @@
     "t/$threadId": 1044,
     "settings.agents": 290,
     "new": 420,
-    "w/$workspaceId.memory": 401,
     "settings.workspaces_.$workspaceId": 336,
     "index": 242,
     "new-task": 200,

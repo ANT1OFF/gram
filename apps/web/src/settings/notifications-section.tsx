@@ -11,7 +11,8 @@ import {
   maxAgePatch,
   useReviewRequestFilters,
 } from "@/reviews/review-request-filters";
-import { PLACEMENT_OPTIONS, useBotRepoSuggestions } from "@/reviews/review-requests";
+import { PLACEMENT_OPTIONS } from "@/reviews/pr-display";
+import { useBotRepoSuggestions } from "@/reviews/use-review-requests";
 import { useServerSettings } from "@/settings-sync/store";
 import { useLayoutStore } from "@/stores/layout";
 
