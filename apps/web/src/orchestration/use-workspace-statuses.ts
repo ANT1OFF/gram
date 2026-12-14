@@ -5,6 +5,7 @@ import { useShallow } from "zustand/react/shallow";
 
 import { createStatusHold } from "@/sidebar/hysteresis";
 import { useThreadsStore } from "@/stores/threads";
+import { useSame } from "@/stores/use-same";
 
 import {
   workingCount,
@@ -12,11 +13,14 @@ import {
   workspaceStatus,
   workspaceTrees,
   type WorkspaceStatus,
-  type WorkspaceTree,
 } from "./tree-model";
 import { useAnsweredWorkers } from "./needs-you-store";
 import { askedQuestions, useWorkspaceAsks } from "./ask-stack";
-import { useOrchestratorLedgers, useWorkspaces } from "./use-orchestration";
+import {
+  selectQuietLedger,
+  useOrchestratorLedgersSelect,
+  useWorkspaces,
+} from "./use-orchestration";
 import { workerTones } from "./workers-model";
 
 /**
@@ -56,14 +60,13 @@ const holdsNot = (from: WorkspaceStatus, to: WorkspaceStatus): boolean =>
  * of Parked, and a workspace's first status apply at once; any other move waits
  * `WORKSPACE_STATUS_HOLD_MS`, so a tree doesn't change lane on every quick turn of a worker.
  */
-export function useWorkspaceStatuses(threads: readonly ThreadSummary[]): {
-  readonly trees: readonly WorkspaceTree[];
+export function useWorkspaceStatuses(): {
   readonly statuses: ReadonlyMap<WorkspaceId, WorkspaceStatus>;
-  readonly ledgers: ReturnType<typeof useOrchestratorLedgers>;
+  readonly ledgers: ReadonlyMap<WorkspaceId, OrchestratorLedger>;
 } {
   const workspaces = useWorkspaces();
   const ids = useMemo(() => workspaces.map((state) => state.workspace.id), [workspaces]);
-  const ledgers = useOrchestratorLedgers(ids);
+  const ledgers = useOrchestratorLedgersSelect(ids, selectQuietLedger);
   const asks = useWorkspaceAsks();
   const questions = useMemo(
     () =>
@@ -75,25 +78,24 @@ export function useWorkspaceStatuses(threads: readonly ThreadSummary[]): {
       ),
     [asks],
   );
-  const trees = useMemo(
-    () => workspaceTrees(workspaces, threads, ledgers),
-    [workspaces, threads, ledgers],
+  const target = useThreadsStore(
+    useSame((s) => {
+      const own: ThreadSummary[] = [];
+      for (const summary of Object.values(s.byId)) {
+        if (summary?.thread.workspaceId !== undefined) own.push(summary);
+      }
+      const trees = workspaceTrees(workspaces, own, ledgers);
+      return new Map(
+        trees.map((tree) => [
+          tree.workspace.id,
+          workspaceStatus(tree, {
+            questions: questions.get(tree.workspace.id) ?? 0,
+            working: workingCount(tree, s.statusDetail),
+          }),
+        ]),
+      );
+    }),
   );
-  const working = useThreadsStore((s) =>
-    trees.map((tree) => workingCount(tree, s.statusDetail)).join(","),
-  );
-  const target = useMemo(() => {
-    const counts = working.split(",").map(Number);
-    return new Map(
-      trees.map((tree, i) => [
-        tree.workspace.id,
-        workspaceStatus(tree, {
-          questions: questions.get(tree.workspace.id) ?? 0,
-          working: counts[i] ?? 0,
-        }),
-      ]),
-    );
-  }, [trees, working, questions]);
 
   const [hold] = useState(() =>
     createStatusHold<WorkspaceId, WorkspaceStatus>(WORKSPACE_STATUS_HOLD_MS, holdsNot),
@@ -106,5 +108,5 @@ export function useWorkspaceStatuses(threads: readonly ThreadSummary[]): {
     [target, held],
   );
 
-  return { trees, statuses: shown, ledgers };
+  return { statuses: shown, ledgers };
 }

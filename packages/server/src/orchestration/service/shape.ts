@@ -405,9 +405,8 @@ export interface OrchestrationShape {
     input: Pick<StartTaskInput, "target" | "autonomy" | "orchestrator">,
   ): Effect.Effect<TaskModelSelection, NotFound | InvalidState | AgentUnavailable>;
   /**
-   * Carries out a task's orchestrator pick before the task starts: a running orchestrator on
-   * another model starts moving to it (`handoff`), and a workspace with none keeps it as its
-   * orchestrator model. A workspace not made yet takes it when the task makes it.
+   * Starts the handoff for a running orchestrator. Without a holder the pick is applied
+   * during task startup, after validating the selection.
    */
   prepareTaskOrchestrator(
     input: Pick<StartTaskInput, "target" | "orchestrator">,
@@ -416,7 +415,7 @@ export interface OrchestrationShape {
   withTaskStartup<A, E>(
     input: Pick<StartTaskInput, "target" | "autonomy" | "orchestrator">,
     selected: TaskModelSelection | undefined,
-    run: (current: TaskModelSelection) => Effect.Effect<A, E>,
+    run: (open: ReturnType<OrchestrationShape["open"]>) => Effect.Effect<A, E>,
   ): Effect.Effect<A, E | NotFound | InvalidState | AgentUnavailable>;
   /**
    * A changed `autonomy` reloads the orchestrator's session and its live workers' once each is
@@ -622,6 +621,7 @@ export interface OrchestrationShape {
     E
   >;
 
+  checkNewCharter(charter: OrchestratorCharter): Effect.Effect<void, InvalidState>;
   /**
    * The model and mode an orchestrator opens on here under `charter`, as `open` decides them for
    * a new one, with a `note` when the charter's own model can't run here and another stands in.

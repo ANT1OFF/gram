@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 
-import { lazyPart } from "@/lib/lazy-part";
+import { lazyPart, useCancelOnEscape } from "@/lib/lazy-part";
 import { returnFocusTo, useOpener } from "@/lib/use-return-focus";
 import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
@@ -22,6 +22,7 @@ export function CommandPalette() {
   const closePalette = useLayoutStore((s) => s.closePalette);
   const body = paletteBody.useModule(requested);
   const open = requested && body !== undefined;
+  useCancelOnEscape(requested && body === undefined, closePalette);
   const opener = useOpener(open);
 
   return (

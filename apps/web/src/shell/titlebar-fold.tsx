@@ -618,33 +618,159 @@ function useFolded(folds: TitlebarFolds | undefined) {
   };
 }
 
-function OverflowMenu({
+function OverflowPortal({
   orchestration,
   thread,
   folds,
-  className,
+  opening,
+  returnFocus,
 }: {
   orchestration: boolean;
   thread?: { id: ThreadId; items: ReactNode } | undefined;
   folds?: TitlebarFolds | undefined;
-  className?: string | undefined;
+  opening: number;
+  returnFocus: () => HTMLButtonElement | false | null;
 }) {
   const state = useViewWorkspace();
   const folded = useFolded(folds);
   const workspace = orchestration && state !== undefined;
-  const paletteHint = useShortcutHint("palette.open");
   const phone = usePhone();
+  const portal = (
+    <Menu.Portal>
+      <Menu.Positioner align="end" sideOffset={4} className="isolate z-50 outline-none">
+        <Menu.Popup
+          data-testid="titlebar-overflow-menu"
+          finalFocus={returnFocus}
+          className={cn(MENU_POPUP, "w-64", phone && PHONE_MENU)}
+        >
+          <div data-testid="titlebar-folded" role="group" aria-label="Title bar">
+            {phone && <PhonePlaces />}
+            {!phone && folded.views && (
+              <>
+                <ViewPlaces />
+                {SEPARATOR}
+              </>
+            )}
+            {thread !== undefined && <ThreadItems threadId={thread.id} items={thread.items} />}
+            {workspace && (
+              <>
+                <WorkersItem />
+                <WorkspaceSubmenu key={state.workspace.id} state={state} opening={opening} />
+              </>
+            )}
+            {(thread !== undefined || workspace) && SEPARATOR}
+            <ViewSubmenu threadId={thread?.id} />
+            {phone && <PhoneWindowItems />}
+            {!phone && (folded.usage || folded.settings) && (
+              <>
+                {SEPARATOR}
+                {folded.usage && <UsageItem />}
+                {folded.settings && <SettingsItem />}
+              </>
+            )}
+          </div>
+        </Menu.Popup>
+      </Menu.Positioner>
+    </Menu.Portal>
+  );
+  return workspace ? (
+    <TidyScope key={state.workspace.id} state={state}>
+      {portal}
+    </TidyScope>
+  ) : (
+    portal
+  );
+}
+
+function ThreadOverflowPortal({
+  threadId,
+  orchestration,
+  folds,
+  opening,
+  returnFocus,
+}: {
+  threadId: ThreadId;
+  orchestration: boolean;
+  folds?: TitlebarFolds | undefined;
+  opening: number;
+  returnFocus: () => HTMLButtonElement | false | null;
+}) {
+  const { items, aside } = useThreadMenu(threadId);
+  return (
+    <>
+      {aside}
+      <OverflowPortal
+        orchestration={orchestration}
+        thread={{ id: threadId, items: items(MENU_ITEM) }}
+        folds={folds}
+        opening={opening}
+        returnFocus={returnFocus}
+      />
+    </>
+  );
+}
+
+/** The lazily loaded popup, thread menu dialogs and tidy scope for `TitlebarOverflow`. */
+export function TitlebarOverflowPortal({
+  orchestration,
+  folds,
+  opening,
+  returnFocus,
+}: {
+  orchestration: boolean;
+  folds?: TitlebarFolds | undefined;
+  opening: number;
+  returnFocus: () => HTMLButtonElement | false | null;
+}) {
+  const carried = useTitlebarThread();
+  return carried === undefined ? (
+    <OverflowPortal
+      orchestration={orchestration}
+      folds={folds}
+      opening={opening}
+      returnFocus={returnFocus}
+    />
+  ) : (
+    <ThreadOverflowPortal
+      key={carried}
+      threadId={carried}
+      orchestration={orchestration}
+      folds={folds}
+      opening={opening}
+      returnFocus={returnFocus}
+    />
+  );
+}
+
+/**
+ * The bar's one "…", before the panel toggle: the carried thread's menu, the workspace's controls
+ * and the window's, each labelled, with its shortcut.
+ */
+export function TitlebarOverflow({
+  orchestration,
+  hostPage = false,
+  folds,
+  className,
+}: {
+  orchestration: boolean;
+  hostPage?: boolean;
+  folds?: TitlebarFolds;
+  className?: string;
+}) {
+  const carried = useTitlebarThread();
+  const paletteHint = useShortcutHint("palette.open");
   const [opening, setOpening] = useState(0);
   const [hint, setHint] = useState(false);
   const closedAt = useRef(0);
   const trigger = useRef<HTMLButtonElement>(null);
+  if (hostPage && carried === undefined) return null;
   const returnFocus = () => {
     const active = document.activeElement;
     const unclaimed =
       active === null || active === document.body || active.closest('[role="menu"]') !== null;
     return unclaimed ? trigger.current : false;
   };
-  const menu = (
+  return (
     <Menu.Root
       onOpenChange={(open) => {
         if (open) {
@@ -688,110 +814,12 @@ function OverflowMenu({
           {`More\nThe thread's, the workspace's and the window's controls${paletteHint === "" ? "" : `\nEvery place and command: ${paletteHint}`}`}
         </TooltipContent>
       </Tooltip>
-      <Menu.Portal>
-        <Menu.Positioner align="end" sideOffset={4} className="isolate z-50 outline-none">
-          <Menu.Popup
-            data-testid="titlebar-overflow-menu"
-            finalFocus={returnFocus}
-            className={cn(MENU_POPUP, "w-64", phone && PHONE_MENU)}
-          >
-            <div data-testid="titlebar-folded" role="group" aria-label="Title bar">
-              {phone && <PhonePlaces />}
-              {!phone && folded.views && (
-                <>
-                  <ViewPlaces />
-                  {SEPARATOR}
-                </>
-              )}
-              {thread !== undefined && <ThreadItems threadId={thread.id} items={thread.items} />}
-              {workspace && (
-                <>
-                  <WorkersItem />
-                  <WorkspaceSubmenu key={state.workspace.id} state={state} opening={opening} />
-                </>
-              )}
-              {(thread !== undefined || workspace) && SEPARATOR}
-              <ViewSubmenu threadId={thread?.id} />
-              {phone && <PhoneWindowItems />}
-              {!phone && (folded.usage || folded.settings) && (
-                <>
-                  {SEPARATOR}
-                  {folded.usage && <UsageItem />}
-                  {folded.settings && <SettingsItem />}
-                </>
-              )}
-            </div>
-          </Menu.Popup>
-        </Menu.Positioner>
-      </Menu.Portal>
-    </Menu.Root>
-  );
-  return workspace ? (
-    <TidyScope key={state.workspace.id} state={state}>
-      {menu}
-    </TidyScope>
-  ) : (
-    menu
-  );
-}
-
-function ThreadOverflow({
-  threadId,
-  orchestration,
-  folds,
-  className,
-}: {
-  threadId: ThreadId;
-  orchestration: boolean;
-  folds?: TitlebarFolds | undefined;
-  className?: string | undefined;
-}) {
-  const { items, aside } = useThreadMenu(threadId);
-  return (
-    <>
-      {aside}
-      <OverflowMenu
+      <TitlebarOverflowPortal
         orchestration={orchestration}
-        thread={{ id: threadId, items: items(MENU_ITEM) }}
         folds={folds}
-        className={className}
+        opening={opening}
+        returnFocus={returnFocus}
       />
-    </>
-  );
-}
-
-/**
- * The bar's one "…", before the panel toggle: the carried thread's menu, the workspace's controls
- * and the window's, each labelled, with its shortcut.
- */
-export function TitlebarOverflow({
-  orchestration,
-  hostPage = false,
-  folds,
-  className,
-}: {
-  /** The bar shows a workspace's work, so its controls (Workers, Tidy up, Pause…) are here. */
-  orchestration: boolean;
-  /**
-   * The page in view is one an app in front of Gram added (its home among them): none of a
-   * workspace's, a thread's or the window's panes, so what this menu holds acts on none of it.
-   */
-  hostPage?: boolean;
-  /** What the desktop bar folds into this as it narrows: see `TitlebarFolds`. */
-  folds?: TitlebarFolds;
-  className?: string;
-}) {
-  const carried = useTitlebarThread();
-  if (hostPage && carried === undefined) return null;
-  return carried === undefined ? (
-    <OverflowMenu orchestration={orchestration} folds={folds} className={className} />
-  ) : (
-    <ThreadOverflow
-      key={carried}
-      threadId={carried}
-      orchestration={orchestration}
-      folds={folds}
-      className={className}
-    />
+    </Menu.Root>
   );
 }

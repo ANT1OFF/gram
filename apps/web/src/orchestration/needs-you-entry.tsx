@@ -1,5 +1,6 @@
 import type { ComponentProps } from "react";
 
+import { inboxBody } from "@/inbox/inbox-view";
 import { withHint } from "@/keyboard/use-shortcut-hint";
 import { cn } from "@/lib/utils";
 
@@ -34,6 +35,10 @@ export const needsYouSpoken = (count: number, kinds: readonly string[]): string 
     ? `${needsYouWords(count)}: ${kinds.join(", ")}`
     : needsYouWords(count);
 
+const warmInbox = () => {
+  inboxBody.preload().catch(() => {});
+};
+
 /**
  * The entry: its dot and words, opening the Inbox at the newest ask in view. `row` is the sidebar's
  * full-width pill; `chip` is its inline form, for Quiet's strip. With nothing waiting a row stays as quiet
@@ -42,6 +47,8 @@ export const needsYouSpoken = (count: number, kinds: readonly string[]): string 
 export function NeedsYouEntry({
   variant,
   className,
+  onPointerEnter,
+  onFocus,
   ...rest
 }: {
   variant: "row" | "chip";
@@ -59,6 +66,8 @@ export function NeedsYouEntry({
         aria-label={host.words}
         title={host.words}
         onClick={host.open}
+        onPointerEnter={onPointerEnter}
+        onFocus={onFocus}
         {...rest}
         className={cn(
           "flex shrink-0 items-center gap-2 border text-left font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -84,6 +93,14 @@ export function NeedsYouEntry({
       aria-label={withHint(needsYouSpoken(count, parts), hint)}
       title={`${withHint(label, hint)}\n${needsYouScope(count, where)}`}
       onClick={openAsks}
+      onPointerEnter={(event) => {
+        warmInbox();
+        onPointerEnter?.(event);
+      }}
+      onFocus={(event) => {
+        warmInbox();
+        onFocus?.(event);
+      }}
       {...rest}
       className={cn(
         "flex shrink-0 items-center gap-2 border text-left outline-none focus-visible:ring-2 focus-visible:ring-ring",

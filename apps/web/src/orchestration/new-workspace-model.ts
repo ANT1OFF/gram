@@ -1,5 +1,6 @@
 import {
   autonomyOf,
+  slotAgent,
   newWorkspaceCharter,
   localSubscriptionDefault,
   type AgentModel,
@@ -160,6 +161,11 @@ export const firstMessageOf = (draft: Pick<NewWorkspaceDraft, "task">): string |
   return text === "" ? undefined : text;
 };
 
+export const workspaceChatDefault = (settings: Settings | undefined) => {
+  const saved = settings?.agents.defaultModel;
+  return slotAgent(saved) === "antigravity" ? undefined : saved;
+};
+
 /** Honor a saved agent/model; otherwise use a discovered local CLI default, without a gateway. */
 export const subscriptionWorkspaceCharter = (
   settings: Settings | undefined,
@@ -172,7 +178,7 @@ export const subscriptionWorkspaceCharter = (
       recommended: true,
     });
   }
-  const selected = settings?.agents.defaultModel ?? localSubscriptionDefault(claude, codex);
+  const selected = workspaceChatDefault(settings) ?? localSubscriptionDefault(claude, codex);
   const { orchestratorModel: _default, ...starting } = newWorkspaceCharter({
     workerModels: settings?.agents.workerModels ?? [],
   });

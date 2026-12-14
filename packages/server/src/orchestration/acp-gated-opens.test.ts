@@ -1,7 +1,7 @@
 // An Antigravity worker or orchestrator never runs under an outward gate, at whichever point its
 // session opens: revival, a lowered charter, the decision hook, a model switch.
 import { describe, expect, it } from "@effect/vitest";
-import { DEFAULT_CHARTER, type ThreadId, type WorkspaceId } from "@gram/contracts";
+import { DEFAULT_CHARTER, ThreadId, WorkspaceId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
@@ -10,6 +10,8 @@ import { hasGit } from "../git/test-repo.ts";
 import { threadHandlers } from "../rpc/handlers/threads.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
+import { ThreadStore } from "../persistence/thread-store.ts";
+import { orchestrationHandlers } from "./handler.ts";
 import { Orchestration } from "./service.ts";
 import { inServer } from "./service-kit.ts";
 import {
@@ -17,11 +19,14 @@ import {
   completeTurn,
   makeWorld,
   openOrchestrator,
+  openProject,
+  outboxOf,
   serverLayer,
   settle,
   spawn,
   stopSilently,
   waitReal,
+  waitSent,
   waitStatus,
 } from "./test-harness.ts";
 
@@ -67,6 +72,245 @@ const fullWorker = (world: Parameters<typeof openOrchestrator>[0]) =>
   });
 
 describe.skipIf(!hasGit)("Antigravity sessions under the outward gate", () => {
+  for (const autonomy of ["publish", "supervised", "full"] as const) {
+    it.effect(
+      `rejects persisted Antigravity picks at ${autonomy}${autonomy === "full" ? " with host policy" : ""} without changing a holderless workspace`,
+      () =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          const hook = Layer.succeed(DecisionHook)({
+            enabled: Effect.succeed(autonomy === "full"),
+            decide: () => Effect.succeed({ id: "", decision: "allow" }),
+          });
+          yield* Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const service = yield* Orchestration;
+            const handlers = yield* orchestrationHandlers;
+            const project = yield* openProject(world);
+            const base = {
+              name: "Shop",
+              projectIds: [project.id],
+              homeProjectId: project.id,
+            } as const;
+            const charter = { ...DEFAULT_CHARTER, autonomy, orchestratorModel: ANTIGRAVITY };
+            const why = autonomy === "full" ? /host's policy/ : /Full autonomy/;
+            expect(
+              (yield* Effect.flip(service.saveWorkspace({ ...base, charter }))).message,
+            ).toMatch(why);
+            expect(
+              (yield* Effect.flip(
+                service.openFromProfile({
+                  workspaceId: WorkspaceId.make("profile"),
+                  name: base.name,
+                  projectRoot: project.root,
+                  charter,
+                  model: ANTIGRAVITY,
+                  create: () => Effect.die("A refused profile must never create a thread"),
+                }),
+              )).message,
+            ).toMatch(why);
+            expect(yield* store.listWorkspaces).toEqual([]);
+            const state = yield* service.saveWorkspace({
+              ...base,
+              charter: { ...DEFAULT_CHARTER, autonomy },
+            });
+            const workspaceId = state.workspace.id;
+            const target = { workspaceId };
+            const audit = {
+              at: 1,
+              threadId: ThreadId.make("tester"),
+              proposerRole: "plain",
+              scope: "workspace",
+              workspaceId,
+              approvedBy: "user",
+              approvedAt: 1,
+              changes: [],
+              shown: [],
+            } as const;
+            const home = { projectId: project.id };
+            expect((yield* Effect.flip(service.setCharter(workspaceId, charter))).message).toMatch(
+              why,
+            );
+            expect(
+              (yield* Effect.flip(
+                service.commitWorkspace({
+                  expected: state,
+                  name: base.name,
+                  home,
+                  projects: [home],
+                  charter,
+                  grant: () => Effect.void,
+                  audit: () => audit,
+                }),
+              )).message,
+            ).toMatch(why);
+            expect(
+              (yield* Effect.flip(
+                service.changeCharter(
+                  workspaceId,
+                  [
+                    {
+                      key: "workspace.orchestratorModel",
+                      path: ["orchestratorModel"],
+                      before: state.charter.orchestratorModel,
+                      after: ANTIGRAVITY,
+                    },
+                  ],
+                  audit,
+                ),
+              )).message,
+            ).toMatch(why);
+            expect(
+              (yield* Effect.flip(
+                handlers["workspace.startTask"]({
+                  target,
+                  orchestrator: ANTIGRAVITY,
+                  input: { text: "test" },
+                }),
+              )).message,
+            ).toMatch(why);
+            expect(yield* store.getWorkspace(workspaceId)).toEqual(state);
+            expect(yield* store.listThreads).toEqual([]);
+            expect((yield* service.open(target)).model.agent).toBe("claude");
+          }).pipe(Effect.provide(serverLayer(world).pipe(Layer.provide(hook))));
+        }),
+    );
+  }
+
+  it.effect(
+    "rejects a stale task selection without saving its Antigravity pick, then saves a successful pick",
+    () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const project = yield* openProject(world);
+          const service = yield* Orchestration;
+          const store = yield* ThreadStore;
+          const handlers = yield* orchestrationHandlers;
+          const state = yield* service.saveWorkspace({
+            name: "Shop",
+            homeProjectId: project.id,
+            projectIds: [project.id],
+            charter: { ...DEFAULT_CHARTER, autonomy: "full" },
+          });
+          const target = { workspaceId: state.workspace.id };
+          const task = { target, orchestrator: ANTIGRAVITY, input: { text: "test" } };
+          const selection = yield* service.taskPreflight({ target });
+          expect(
+            (yield* Effect.flip(handlers["workspace.startTask"]({ ...task, selection }))).message,
+          ).toContain("selected harness changed");
+          expect(yield* store.getWorkspace(target.workspaceId)).toEqual(state);
+          const started = yield* handlers["workspace.startTask"](task);
+          expect(started.model.agent).toBe("antigravity");
+          const saved = yield* store.getWorkspace(target.workspaceId);
+          expect(saved.charter.orchestratorModel).toEqual(ANTIGRAVITY);
+          yield* (yield* ThreadRuntimes).close(started.id);
+          for (const level of ["publish", "supervised"] as const) {
+            expect(
+              (yield* Effect.flip(
+                service.setCharter(target.workspaceId, { ...saved.charter, autonomy: level }),
+              )).message,
+            ).toContain("Full autonomy");
+          }
+        }),
+      ),
+  );
+
+  it.effect("abandons an Antigravity handoff when host policy turns on during checkpoint", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      let on = false;
+      const hook = Layer.succeed(DecisionHook)({
+        enabled: Effect.sync(() => on),
+        decide: () => Effect.succeed({ id: "", decision: "allow" }),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* Orchestration;
+        const store = yield* ThreadStore;
+        const { thread, workspaceId } = yield* openOrchestrator(world);
+        const session = yield* atAutonomy(thread, "full");
+        const before = yield* store.getWorkspace(workspaceId);
+        yield* service.handoff(workspaceId, "user", ANTIGRAVITY, { fresh: true });
+        yield* waitSent(thread.id, 1);
+        on = true;
+        yield* session.completeTurn();
+        yield* waitReal(
+          "handoff abandoned",
+          Effect.map(outboxOf(workspaceId), (out) => out.handoff === undefined),
+        );
+        expect((yield* store.getThread(thread.id)).model).toEqual(thread.model);
+        expect((yield* store.getWorkspace(workspaceId)).charter).toEqual(before.charter);
+        expect(
+          (yield* FakeAgentControl).sessions.some((s) => s.options.model?.agent === "antigravity"),
+        ).toBe(false);
+      }).pipe(Effect.provide(serverLayer(world).pipe(Layer.provide(hook))));
+    }),
+  );
+
+  for (const autonomy of ["publish", "supervised"] as const) {
+    it.effect(`refuses an Antigravity orchestrator at ${autonomy} and refuses lowering to it`, () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const orchestration = yield* Orchestration;
+          const { thread, workspaceId } = yield* openOrchestrator(world);
+          if (autonomy === "supervised") yield* atAutonomy(thread, autonomy);
+          const preview = orchestration.taskPreflight({
+            target: { workspaceId },
+            orchestrator: ANTIGRAVITY,
+          });
+          expect((yield* Effect.flip(preview)).message).toContain("Full autonomy");
+          const move = orchestration.handoff(workspaceId, "user", ANTIGRAVITY, {
+            fresh: true,
+            checkpoint: false,
+          });
+          expect((yield* Effect.flip(move)).message).toMatch(
+            /Full autonomy.*outward approval gate/,
+          );
+          yield* atAutonomy(thread, "full");
+          expect((yield* preview).orchestrator).toEqual(ANTIGRAVITY);
+          if (autonomy === "publish") {
+            yield* orchestration.handoff(workspaceId, "user", ANTIGRAVITY, { fresh: true });
+            expect((yield* Effect.flip(atAutonomy(thread, autonomy))).message).toContain(
+              "Wait for the Antigravity handoff",
+            );
+            const checkpoint = yield* waitSent(thread.id, 1);
+            yield* checkpoint.completeTurn();
+          } else yield* move;
+          const fake = yield* FakeAgentControl;
+          const session = yield* waitReal(
+            "Antigravity boot",
+            Effect.sync(() =>
+              fake.sessions.find(
+                (s) =>
+                  s.options.threadId === thread.id &&
+                  s.options.model?.agent === "antigravity" &&
+                  s.sent.length > 0,
+              ),
+            ),
+          );
+          expect(session.options.audience).toBe("orchestrator");
+          expect(session.options.outwardGate).toBeUndefined();
+          expect(yield* session.callTool("ask_user", { question: "Which release?" })).toMatchObject(
+            { id: "Q1" },
+          );
+          expect(yield* session.callTool("memory_read", { path: "questions.md" })).toMatchObject({
+            content: expect.stringContaining("Which release?"),
+          });
+          expect(
+            yield* session.callTool("close_question", {
+              id: "Q1",
+              answer: "Next release",
+              how: "decided",
+            }),
+          ).toMatchObject({ closed: true });
+          yield* completeTurn(session);
+          expect((yield* Effect.flip(atAutonomy(thread, autonomy))).message).toContain(
+            "Switch the orchestrator",
+          );
+        }),
+      ),
+    );
+  }
+
   it.effect("won't lower autonomy while a Full Antigravity worker rests", () =>
     inServer((world) =>
       Effect.gen(function* () {
@@ -202,8 +446,23 @@ describe.skipIf(!hasGit)("Antigravity sessions under the decision hook", () => {
           const runtimes = yield* ThreadRuntimes;
           const { thread, worker } = yield* fullWorker(world);
 
-          // On before the open: refused there, in the hook's words.
+          // A Full workspace still cannot start a fresh orchestrator under the host hook.
           on = true;
+          const preview = yield* Effect.flip(
+            (yield* Orchestration).taskPreflight({
+              target: { workspaceId: thread.workspaceId! },
+              orchestrator: ANTIGRAVITY,
+            }),
+          );
+          expect(preview.message).toMatch(/its host's policy asks before actions leave/);
+          const move = yield* Effect.flip(
+            (yield* Orchestration).handoff(thread.workspaceId!, "user", ANTIGRAVITY, {
+              fresh: true,
+            }),
+          );
+          expect(move.message).toMatch(/its host's policy asks before actions leave/);
+
+          // On before the open: refused there, in the hook's words.
           expect(yield* runtimes.restSession(worker.thread.id)).toBe("rested");
           const refused = yield* Effect.flip(
             runtimes.send(worker.thread.id, { text: "Under the hook." }),

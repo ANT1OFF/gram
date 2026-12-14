@@ -2,14 +2,15 @@ import { ThreadId, type FeatureCard, type GramUIMessage, type Thread } from "@gr
 import * as Schema from "effect/Schema";
 import { createContext, use, useMemo, type ReactNode } from "react";
 
+import { lazyPart } from "@/lib/lazy-part";
 import { useAllActivity } from "@/stores/all-activity";
 
 import { CardFactsContext } from "./card-tones";
-import { endWordOf, FeatureCardView } from "./feature-card";
 import { useRailFacts } from "./feature-sheet";
-import { cardRows, planRuns, planStream, quietCard, type StreamPlan } from "./stream-model";
-import { UpdateBlock, UpdateRun } from "./update-block";
+import { planRuns, planStream, type StreamPlan } from "./stream-model";
 import { useFeatureCards } from "./use-feature-cards";
+
+const streamExtrasBody = lazyPart(() => import("./stream-extras-body"));
 
 const isThreadId = Schema.is(ThreadId);
 
@@ -117,51 +118,7 @@ export function StreamExtrasView({
 }) {
   const stream = useOrchestratorStreamContext();
   const extras = stream?.plan.extras.get(messageId);
-  if (stream === undefined || extras === undefined) return null;
-  const titleOf = (threadId: ThreadId) =>
-    stream.workers.find((worker) => worker.threadId === threadId)?.title;
-  const endWord = (feature: string) => {
-    const card = stream.cards.get(feature);
-    return card === undefined ? "merged" : endWordOf(card);
-  };
-  const cardOf = (feature: string) => {
-    const card = stream.cards.get(feature);
-    return card === undefined ? null : (
-      <FeatureCardView key={feature} card={card} workerTitle={titleOf} />
-    );
-  };
-  return (
-    <div data-testid="stream-extras" className="mt-3 flex flex-col gap-3 first:mt-0">
-      {extras.run === undefined ? (
-        <UpdateBlock
-          lines={extras.lines}
-          digests={extras.digests}
-          replies={extras.replies}
-          renderReply={renderReply}
-        />
-      ) : (
-        <UpdateRun
-          parts={extras.run}
-          renderMerged={cardOf}
-          renderReply={renderReply}
-          endWord={endWord}
-        />
-      )}
-      {cardRows(extras.cards, (feature) => {
-        const card = stream.cards.get(feature);
-        return stream.quiet === true && card !== undefined && quietCard(card);
-      }).map((row) =>
-        row.kind === "card" ? (
-          cardOf(row.feature)
-        ) : (
-          <UpdateRun
-            key={`run:${row.parts.map((part) => (part.kind === "merged" ? part.feature : "")).join(" ")}`}
-            parts={row.parts}
-            renderMerged={cardOf}
-            endWord={endWord}
-          />
-        ),
-      )}
-    </div>
-  );
+  const mod = streamExtrasBody.useModule(stream !== undefined && extras !== undefined);
+  if (stream === undefined || extras === undefined || mod === undefined) return null;
+  return <mod.StreamExtrasBody stream={stream} extras={extras} renderReply={renderReply} />;
 }

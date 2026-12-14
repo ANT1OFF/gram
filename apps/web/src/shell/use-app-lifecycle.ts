@@ -2,7 +2,10 @@ import { useDraftPresence } from "@/composer/draft-presence";
 import { useDesktopBridge } from "@/desktop/use-desktop-bridge";
 import { useWindowPlacementsSync } from "@/desktop/use-window-placements";
 import { useForgoLandingAway, useRememberOrchestrator } from "@/orchestration/home";
-import { useRefreshReviewRequestsOnFocus, useSeedReviewBotRepos } from "@/reviews/review-requests";
+import {
+  useRefreshReviewRequestsOnFocus,
+  useSeedReviewBotRepos,
+} from "@/reviews/use-review-requests";
 import { useRememberSettingsReturn } from "@/settings/leave-settings";
 import { useSettingsSync } from "@/settings-sync";
 import { useRememberCameFrom } from "@/shell/came-from";

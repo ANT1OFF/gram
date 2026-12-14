@@ -1,6 +1,7 @@
 import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { useState } from "react";
 
+import { preloadRightPanel } from "@/components/right-panel";
 import { InboxButton } from "@/inbox/inbox-button";
 import { LaunchIssuesChip } from "@/launch-checks/banner";
 import { TitlebarOpenBeside } from "@/orchestration/worker-header";
@@ -17,7 +18,7 @@ import { useHostAttention } from "@/embed/attention";
 import { useEmbedShell, useGramSettingKept, useHostPage, useRoomySidebar } from "@/embed/store";
 import { PhoneTitle } from "@/shell/phone-title";
 import { ShellToggle } from "@/shell/shell-toggle";
-import { TitlebarOverflow } from "@/shell/titlebar-fold";
+import { TitlebarOverflow } from "@/shell/titlebar-overflow";
 import {
   FOLD_ALL,
   FOLD_ICONS,
@@ -315,6 +316,12 @@ export function ShellTitlebar({
         role="group"
         aria-label="Panels"
         data-testid="titlebar-panels"
+        onPointerEnter={() => {
+          if (!panelShown) void preloadRightPanel();
+        }}
+        onFocus={() => {
+          if (!panelShown) void preloadRightPanel();
+        }}
         className="ml-1 flex shrink-0 items-center gap-0.5"
       >
         {!settings && <TitlebarOpenBeside threadId={barThreadId} />}

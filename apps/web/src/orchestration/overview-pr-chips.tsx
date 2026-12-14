@@ -1,5 +1,10 @@
 import { PreviewCard } from "@base-ui/react/preview-card";
-import { ledgerPrsOf, type FeatureCardPr, type ThreadId } from "@gram/contracts";
+import {
+  ledgerPrsOf,
+  type FeatureCardPr,
+  type OrchestratorLedger,
+  type ThreadId,
+} from "@gram/contracts";
 import {
   useCallback,
   useLayoutEffect,
@@ -14,23 +19,25 @@ import {
 import { useApi } from "@/api/context";
 import { openExternalUrl } from "@/api/open-external";
 import { openPrPanel } from "@/components/git-badges";
-import { PrGlyphCardEntry, threadPrEntries } from "@/components/pr-glyph";
+import { PrGlyphCardEntry, threadPrEntries, type PrGlyphEntry } from "@/components/pr-glyph";
 import { PrMarkIcon } from "@/components/pr-marks";
 import { cn } from "@/lib/utils";
 import { CARD_SURFACE } from "@/reviews/pr-display";
 import { useThreadsStore } from "@/stores/threads";
+import { useSame } from "@/stores/use-same";
 
 import {
   chipsThatFit,
   foldMergedChips,
   MAX_PR_CHIPS,
   prChipsOf,
+  type ChipLedger,
   type PrChip,
   type PrChipTone,
 } from "./overview-pr-chips-model";
 import { WorkerRunChip } from "./overview-run-chip";
 import type { WatchedRun } from "./overview-run-chip-model";
-import { useOrchestratorLedger } from "./use-orchestration";
+import { useOrchestratorLedgerSelect } from "./use-orchestration";
 
 const TONE: Record<PrChipTone, string> = {
   danger: "bg-transparent text-foreground ring-1 ring-border-strong ring-inset",
@@ -38,6 +45,30 @@ const TONE: Record<PrChipTone, string> = {
   merged: "bg-transparent text-muted-foreground",
   plain: "bg-sidebar-row-hover text-muted-foreground",
 };
+
+type LedgerWorker = OrchestratorLedger["features"][number]["workers"][number];
+
+const ledgerWorkerIndex = new WeakMap<OrchestratorLedger, ReadonlyMap<ThreadId, LedgerWorker>>();
+
+/** O(1) lookup of a worker in a ledger snapshot, indexed once per immutable ledger object. */
+export function ledgerWorkerOf(
+  ledger: OrchestratorLedger | undefined,
+  threadId: ThreadId | undefined,
+): LedgerWorker | undefined {
+  if (ledger === undefined || threadId === undefined) return undefined;
+  let byThread = ledgerWorkerIndex.get(ledger);
+  if (byThread === undefined) {
+    const map = new Map<ThreadId, LedgerWorker>();
+    for (const feature of ledger.features) {
+      for (const worker of feature.workers) map.set(worker.threadId, worker);
+    }
+    ledgerWorkerIndex.set(ledger, map);
+    byThread = map;
+  }
+  return byThread.get(threadId);
+}
+
+const NO_ENTRIES: readonly PrGlyphEntry[] = [];
 
 /**
  * A worker's PR chips in the order its row shows them, from its thread, its card and its ledger
@@ -47,26 +78,26 @@ export function useWorkerPrChips(
   threadId: ThreadId,
   cardPrs: readonly FeatureCardPr[],
 ): readonly PrChip[] {
-  const thread = useThreadsStore((s) => s.byId[threadId]?.thread);
-  const git = useThreadsStore((s) => s.byId[threadId]?.git);
-  const { data: ledger } = useOrchestratorLedger(thread?.workspaceId);
-  const worker = useMemo(
-    () =>
-      ledger?.features
-        .flatMap((feature) => feature.workers)
-        .find((entry) => entry.threadId === threadId),
-    [ledger, threadId],
+  const workspaceId = useThreadsStore((s) => s.byId[threadId]?.thread.workspaceId);
+  const entries = useThreadsStore(
+    useSame((s) => {
+      const summary = s.byId[threadId];
+      return summary === undefined ? NO_ENTRIES : threadPrEntries(summary.thread, summary.git);
+    }),
   );
-  const chips = useMemo(
-    () =>
-      prChipsOf(
-        thread === undefined ? [] : threadPrEntries(thread, git),
-        cardPrs,
-        worker === undefined ? undefined : { prs: ledgerPrsOf(worker), worker },
-      ),
-    [thread, git, cardPrs, worker],
+  const selectChipLedger = useCallback(
+    (ledger: OrchestratorLedger): ChipLedger | undefined => {
+      const worker = ledgerWorkerOf(ledger, threadId);
+      if (worker === undefined) return undefined;
+      return {
+        prs: ledgerPrsOf(worker),
+        worker: { state: worker.state, status: worker.status },
+      };
+    },
+    [threadId],
   );
-  return chips;
+  const { data: chipLedger } = useOrchestratorLedgerSelect(workspaceId, selectChipLedger);
+  return useMemo(() => prChipsOf(entries, cardPrs, chipLedger), [entries, cardPrs, chipLedger]);
 }
 
 /**
@@ -85,31 +116,7 @@ export const shownPrNumbers = (
   return [...drawn, ...counted].map((chip) => ({ number: chip.entry.number }));
 };
 
-/**
- * `card={false}` in the compact rail's flyout, itself a card: a chip's own card would sit outside it
- * and close it, so there the chip's name carries what its card would say. `dense`, on an overview
- * row's status line, 16 px tall, so the line keeps its height. `ghost` draws them unseen and
- * inert, to hold their room inside a row's button while the real ones sit over it; `ghostRef` is
- * that room's, for `useChipsFit`. `foldMerged` folds a run of merged PRs into one "N merged"
- * (`foldMergedChips`). `runs`, the workflow runs it watches while it waits, follow as one chip.
- */
-export function WorkerPrChips({
-  threadId,
-  cardPrs,
-  chips: given,
-  card = true,
-  dense = false,
-  ghost = false,
-  ghostRef,
-  foldMerged = false,
-  runs = NO_RUNS,
-  className = "pr-1.5 pb-1 pl-6",
-  style,
-  onOpenOwn,
-  numberless,
-  fit,
-  max = MAX_PR_CHIPS,
-}: {
+interface WorkerPrChipsProps {
   threadId: ThreadId;
   cardPrs: readonly FeatureCardPr[];
   /** The chips, when the caller already has them (`useWorkerPrChips`). */
@@ -138,9 +145,45 @@ export function WorkerPrChips({
   fit?: ChipsFit | undefined;
   /** How many chips it draws at most before the rest fold into "+N". */
   max?: number;
-}) {
-  const own = useWorkerPrChips(threadId, cardPrs);
-  const chips = given ?? own;
+}
+
+/**
+ * `card={false}` in the compact rail's flyout, itself a card: a chip's own card would sit outside it
+ * and close it, so there the chip's name carries what its card would say. `dense`, on an overview
+ * row's status line, 16 px tall, so the line keeps its height. `ghost` draws them unseen and
+ * inert, to hold their room inside a row's button while the real ones sit over it; `ghostRef` is
+ * that room's, for `useChipsFit`. `foldMerged` folds a run of merged PRs into one "N merged"
+ * (`foldMergedChips`). `runs`, the workflow runs it watches while it waits, follow as one chip.
+ */
+export function WorkerPrChips({ chips: given, ...rest }: WorkerPrChipsProps) {
+  return given !== undefined ? (
+    <WorkerPrChipsView {...rest} chips={given} />
+  ) : (
+    <WorkerPrChipsLoaded {...rest} />
+  );
+}
+
+function WorkerPrChipsLoaded(props: Omit<WorkerPrChipsProps, "chips">) {
+  const chips = useWorkerPrChips(props.threadId, props.cardPrs);
+  return <WorkerPrChipsView {...props} chips={chips} />;
+}
+
+function WorkerPrChipsView({
+  threadId,
+  chips,
+  card = true,
+  dense = false,
+  ghost = false,
+  ghostRef,
+  foldMerged = false,
+  runs = NO_RUNS,
+  className = "pr-1.5 pb-1 pl-6",
+  style,
+  onOpenOwn,
+  numberless,
+  fit,
+  max = MAX_PR_CHIPS,
+}: Omit<WorkerPrChipsProps, "chips"> & { chips: readonly PrChip[] }) {
   if (chips.length === 0 && runs.length === 0) return null;
   const folded = foldMerged ? foldMergedChips(chips) : undefined;
   const open = folded?.chips ?? chips;
