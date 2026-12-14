@@ -22,7 +22,7 @@ import { TitlebarOverflow } from "@/shell/titlebar-overflow";
 import {
   FOLD_ALL,
   FOLD_ICONS,
-  useRouteAgent,
+  useRouteModel,
   useSoloRoute,
   useTitlebarFold,
   useTitlebarSlot,
@@ -91,7 +91,7 @@ export function ShellTitlebar({
   const carried = barThread || board;
   const soloRoute = useSoloRoute();
   const soloBar = barThread && soloRoute;
-  const agent = useRouteAgent();
+  const activeModel = useRouteModel();
   const setTitlebarSlot = useTitlebarSlot((s) => s.setSlot);
   const fold = useTitlebarSlot((s) => s.fold);
   const folded = fold > 0;
@@ -288,7 +288,7 @@ export function ShellTitlebar({
         {!beforeSetup && usageKept && (
           <Foldable level={FOLD_ICONS} gap={2}>
             <UsageMeter
-              agent={settings ? undefined : agent}
+              model={settings ? undefined : activeModel}
               className="[-webkit-app-region:no-drag]"
               iconOnly
             />

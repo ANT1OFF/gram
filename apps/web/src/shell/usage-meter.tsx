@@ -1,4 +1,4 @@
-import { limitForecast } from "@gram/contracts";
+import { limitForecast, type ModelRef } from "@gram/contracts";
 import { Link } from "@tanstack/react-router";
 import { ChartNoAxesCombined, TrendingUp } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState } from "react";
@@ -23,6 +23,7 @@ import {
   limitWarns,
   nextLimitChange,
   shownLimit,
+  meterSection,
   useUsageLimits,
   type LimitProvider,
   type LimitWindow,
@@ -92,12 +93,11 @@ export function useMinuteNow(): number {
  * it, onto an approval card's buttons say.
  */
 export function UsageMeter({
-  agent,
+  model,
   className,
   iconOnly = false,
 }: {
-  /** The agent of the thread in view, whose usage the meter shows. */
-  agent?: string | undefined;
+  model?: ModelRef | undefined;
   className?: string;
   /**
    * The title bar's: usage's glyph alone, as a toolbar icon button, with the state as a dot on it
@@ -107,7 +107,7 @@ export function UsageMeter({
 }) {
   const limits = useUsageLimits((s) => s.limits);
   const now = useLimitsNow(limits);
-  const tightest = shownLimit(limits, now, agent);
+  const tightest = shownLimit(limits, now, model);
   const [open, setOpen] = useState(false);
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   const anchor = useClearAnchor(trigger);
@@ -180,7 +180,7 @@ export function UsageMeter({
           )
         }
       >
-        <LimitsPopover shown={tightest} agent={agent} onLeave={() => setOpen(false)} />
+        <LimitsPopover shown={tightest} onLeave={() => setOpen(false)} />
       </TitlebarPopover>
     </PulseOnce>
   );
@@ -257,15 +257,7 @@ function UsageLink({ className }: { className?: string | undefined }) {
   );
 }
 
-function LimitsPopover({
-  shown,
-  agent,
-  onLeave,
-}: {
-  shown: ShownLimit;
-  agent: string | undefined;
-  onLeave: () => void;
-}) {
+function LimitsPopover({ shown, onLeave }: { shown: ShownLimit; onLeave: () => void }) {
   const now = useMinuteNow();
   return (
     <div className="grid gap-3 text-reading">
@@ -286,8 +278,7 @@ function LimitsPopover({
           key={provider}
           provider={provider}
           now={now}
-          thisThread={agent === provider}
-          shown={shown.provider === provider ? shown.window : undefined}
+          {...meterSection(shown, provider)}
         />
       ))}
       {ADVISORY_POOLS.map((pool) => (
@@ -296,8 +287,7 @@ function LimitsPopover({
           provider={pool.provider}
           pool={pool}
           now={now}
-          thisThread={false}
-          shown={undefined}
+          {...meterSection(shown, pool.provider, pool)}
         />
       ))}
       <div className="grid gap-2 border-t border-border pt-2.5 text-meta text-muted-foreground">
@@ -368,6 +358,7 @@ function ProviderLimits({
     <section
       aria-label={label}
       data-provider={provider}
+      data-pool={pool?.quota}
       className="grid gap-1.5 not-first-of-type:border-t not-first-of-type:border-border not-first-of-type:pt-3"
     >
       <div className={cn(LIMIT_ROW, "items-baseline")}>

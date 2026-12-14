@@ -1,9 +1,12 @@
+import { meterButtonLabel, meterLabel, meterText } from "@/usage/limit-format";
 import type { AgentKind, LimitRecord, ServerEvent, ThreadId } from "@gram/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   currentLimit,
   missingReading,
+  ADVISORY_POOLS,
+  meterSection,
   limitsOf,
   limitStale,
   LIMIT_STALE_MS,
@@ -428,4 +431,103 @@ it("isolates advisory pools on snapshots and live events", () => {
     expect(shownLimit(limits, NOW, "antigravity")?.limit.utilization).toBe(1);
     expect(tightestLimit(limits, NOW, ["claude"])?.limit.utilization).toBe(0.12);
   }
+});
+
+const agy = (model: string) => ({ agent: "antigravity" as const, model });
+const bucket = (quota: string, utilization: number, window: string): LimitRecord => ({
+  agent: "antigravity",
+  scope: "models",
+  quota,
+  window,
+  utilization,
+  status: utilization === 1 ? "rejected" : "allowed",
+  at: NOW,
+  resetsAt: NOW + HOUR,
+  samples: [],
+});
+
+describe("thread meter pool selection", () => {
+  const thirdParty = ADVISORY_POOLS.find((pool) => pool.quota === "3p")!;
+  it.each(["five_hour", "seven_day"])(
+    "uses the active pool for both directions of %s exhaustion",
+    (window) => {
+      const slot = window === "five_hour" ? "fiveHour" : "weekly";
+      for (const [gemini, third] of [
+        [0.1, 1],
+        [1, 0.1],
+      ] as const) {
+        const limits = limitsOf(
+          [bucket("gemini", gemini, window), bucket("3p", third, window)],
+          NOW,
+        );
+        for (const model of [
+          "gemini-4-neon",
+          "claude-opus-5-5",
+          "claude-sonnet-5-5",
+          "gpt-oss-120b-medium",
+        ]) {
+          const isGemini = model.startsWith("gemini");
+          const expected = isGemini ? gemini : third;
+          const label = isGemini ? "Antigravity (Gemini)" : "Antigravity (Claude/GPT)";
+          const shown = shownLimit(limits, NOW, agy(model))!;
+          expect(shown.why).toBe("agent");
+          expect(shown.limit.utilization).toBe(expected);
+          expect(meterButtonLabel(shown)).toContain("This thread: " + label);
+          expect(meterButtonLabel(shown).includes("limit reached")).toBe(expected === 1);
+          expect(meterLabel(shown)).toContain(label);
+          expect(meterText(shown)).toContain(isGemini ? "Gemini" : "Claude/GPT");
+          expect(meterSection(shown, "antigravity")).toEqual({
+            thisThread: isGemini,
+            shown: isGemini ? slot : undefined,
+          });
+          expect(meterSection(shown, "antigravity", thirdParty)).toEqual({
+            thisThread: !isGemini,
+            shown: isGemini ? undefined : slot,
+          });
+        }
+      }
+    },
+  );
+  it("labels Gemini as global when the active Claude/GPT pool has no reading", () => {
+    const shown = shownLimit(
+      limitsOf([bucket("gemini", 1, "five_hour")], NOW),
+      NOW,
+      agy("claude-opus-5-5"),
+    )!;
+    expect(meterButtonLabel(shown)).toContain("Highest: Antigravity (Gemini)");
+    expect(meterSection(shown, "antigravity")).toEqual({ thisThread: false, shown: "fiveHour" });
+  });
+  it("keeps the popover reachable for advisory-only snapshots and past the last account expiry", () => {
+    const account = { ...bucket("gemini", 0.6, "five_hour"), resetsAt: NOW + 1000 };
+    for (const extra of [
+      bucket("3p", 0.4, "five_hour"),
+      { ...bucket("opus", 0.4, "seven_day"), agent: "claude" as const },
+    ]) {
+      const only = limitsOf([extra], NOW);
+      const mixed = limitsOf([account, extra], NOW);
+      expect(shownLimit(only, NOW, undefined)?.pool?.quota).toBe(extra.quota);
+      const model = { agent: extra.agent, model: "claude-opus-5-5" };
+      expect(shownLimit(only, NOW, model)).toMatchObject({
+        why: "agent",
+        pool: { quota: extra.quota },
+      });
+      expect(nextLimitChange(mixed, NOW)).toBe(NOW + 1000);
+      expect(shownLimit(mixed, NOW + 1000, model)).toMatchObject({
+        why: "agent",
+        pool: { quota: extra.quota },
+      });
+      expect(shownLimit(mixed, NOW, undefined)?.limit.utilization).toBe(0.6);
+      expect(shownLimit(mixed, NOW + 1000, undefined)?.pool?.quota).toBe(extra.quota);
+      expect(shownLimit(mixed, NOW + HOUR, undefined)).toBeUndefined();
+    }
+  });
+  it("attributes a Claude family window only to matching local models", () => {
+    const limits = limitsOf([{ ...bucket("opus", 1, "seven_day"), agent: "claude" }], NOW);
+    expect(shownLimit(limits, NOW, { agent: "claude", model: "claude-opus-5-5" })?.why).toBe(
+      "agent",
+    );
+    expect(shownLimit(limits, NOW, { agent: "claude", model: "claude-sonnet-5-5" })?.why).toBe(
+      "highest",
+    );
+  });
 });
