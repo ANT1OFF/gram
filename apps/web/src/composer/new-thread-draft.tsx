@@ -397,16 +397,21 @@ function ConfiguredNewThreadDraft() {
 
   const [optionsAsked, setOptionsAsked] = useState(false);
   const optionsId = useId();
-  const folderNeedsFixing = onMachine
-    ? machineStatus.state === "invalid" || machineStatus.state === "empty"
-    : folderStatus.state === "invalid" || folderStatus.state === "empty";
+  const pathState = (onMachine ? machineStatus : folderStatus).state;
+  const folderNeedsFixing = pathState === "invalid" || pathState === "empty";
   const optionsOpen = optionsAsked || folderNeedsFixing;
   const focusOption = (selector: string) => {
     setOptionsAsked(true);
     setTimeout(() => focusIfConnected(formRef.current?.querySelector(selector)));
   };
-  const browse = () => focusOption('[aria-label="Project path"]');
-  const browseMachine = () => focusOption(`[aria-label="Folder on ${pickedMachine?.name ?? ""}"]`);
+  const browseMachine = () => {
+    if (machinePath === undefined) setMachinePath("~");
+    setTimeout(() => focusOption(`[aria-label="Folder on ${pickedMachine?.name ?? ""}"]`));
+  };
+  const editPath = (next: string) => {
+    setOptionsAsked(true);
+    (onMachine ? setMachinePath : setTypedRoot)(next);
+  };
 
   const soloWord = useSoloWord();
   const newForm = useNewForm();
@@ -462,12 +467,10 @@ function ConfiguredNewThreadDraft() {
                 <WhereStop label={repoPath === "" ? "Folder" : "Repository"}>
                   {pickedMachine === undefined ? (
                     <FolderPicker
-                      folder={
-                        projectRoot || (folderStatus.state === "checking" ? pathValue.trim() : "")
-                      }
+                      folder={projectRoot || (pathState === "checking" ? pathValue.trim() : "")}
                       projects={recents}
                       onPickFolder={setTypedRoot}
-                      onBrowse={browse}
+                      onBrowse={() => focusOption('[aria-label="Project path"]')}
                     />
                   ) : (
                     <MachineFolderChip
@@ -481,10 +484,7 @@ function ConfiguredNewThreadDraft() {
                         setMachinePath(undefined);
                         setCheckout("newWorktree");
                       }}
-                      onBrowse={() => {
-                        if (machinePath === undefined) setMachinePath("~");
-                        setTimeout(browseMachine);
-                      }}
+                      onBrowse={browseMachine}
                     />
                   )}
                 </WhereStop>
@@ -809,11 +809,11 @@ function ConfiguredNewThreadDraft() {
               <MachineFolderField
                 machine={pickedMachine}
                 value={machinePath}
-                onChange={setMachinePath}
+                onChange={editPath}
                 status={machineStatus}
               />
             ) : (
-              <ProjectPicker value={pathValue} onChange={setTypedRoot} status={folderStatus} />
+              <ProjectPicker value={pathValue} onChange={editPath} status={folderStatus} />
             )}
 
             {folder && !onMachine && (
