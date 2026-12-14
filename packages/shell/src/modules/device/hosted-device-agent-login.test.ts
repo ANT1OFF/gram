@@ -20,9 +20,12 @@ let origin: string;
 let base: string;
 const devices: Array<HostedDevice> = [];
 
-/** Sends what is addressed to the named origin to where the fake listens. */
-const toFake = (url: string) =>
-  url.startsWith(NAMED) ? `${fake.local()}${url.slice(NAMED.length)}` : url;
+/** Sends what is addressed to the named origin, and only that origin, to where the fake listens. */
+const toFake = (url: string) => {
+  const target = new URL(url);
+  if (target.origin !== NAMED) return url;
+  return `${fake.local()}${target.pathname}${target.search}`;
+};
 const namedFetch: typeof fetch = (input, init) =>
   fetch(typeof input === "string" ? toFake(input) : input, init);
 const namedBrowser = async (url: string) => {
