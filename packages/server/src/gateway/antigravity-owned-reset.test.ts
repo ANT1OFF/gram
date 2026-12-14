@@ -65,6 +65,138 @@ const PLANTED = [
   "config/plugins/left/plugin.json",
 ];
 
+const cli = "antigravity-cli";
+const legacy = "antigravity-oauth-token";
+const unified = `${legacy}-unified`;
+const marker = `${unified}-session`;
+
+describe.skipIf(process.platform !== "linux")("plain agy's Linux file login", () => {
+  const signedIn = Effect.gen(function* () {
+    const { root, home, data, dir } = yield* prepared;
+    const native = join(home, ".gemini", cli);
+    const owned = join(dir, cli);
+    mkdirSync(native, { recursive: true });
+    writeFileSync(join(native, unified), "first", { mode: 0o600 });
+    writeFileSync(join(native, marker), "", { mode: 0o600 });
+    plant(native, "settings.json", "personal");
+    return { root, native, owned, reset: prepareOwnedAntigravityHome(data, home, { HOME: home }) };
+  });
+
+  it.effect("follows the active login, replacements and logout without sharing writes", () =>
+    Effect.gen(function* () {
+      const { root, native, owned, reset } = yield* signedIn;
+      try {
+        const theirs = join(native, unified);
+        const ours = join(owned, unified);
+        const settings = join(native, "settings.json");
+        // A stale legacy file must not take precedence over a unified session.
+        writeFileSync(join(native, legacy), "old", { mode: 0o600 });
+        symlinkSync(settings, ours);
+        linkSync(settings, join(owned, marker));
+        yield* reset;
+        expect(readFileSync(ours, "utf8")).toBe("first");
+        expect(existsSync(join(owned, legacy))).toBe(false);
+        expect(statSync(join(owned, marker)).size).toBe(0);
+        for (const name of [marker, unified]) {
+          const copy = lstatSync(join(owned, name));
+          expect(copy.isFile()).toBe(true);
+          expect(copy.nlink).toBe(1);
+          expect(copy.mode & 0o777).toBe(0o600);
+          expect(copy.ino).not.toBe(statSync(join(native, name)).ino);
+        }
+        writeFileSync(ours, "local");
+        writeFileSync(join(owned, marker), "local");
+        writeFileSync(join(owned, "settings.json"), "local");
+        expect(readFileSync(theirs, "utf8")).toBe("first");
+        expect(statSync(join(native, marker)).size).toBe(0);
+        expect(readFileSync(settings, "utf8")).toBe("personal");
+        writeFileSync(join(native, "new"), "second", { mode: 0o600 });
+        fs.renameSync(join(native, "new"), theirs);
+        yield* reset;
+        expect(readFileSync(ours, "utf8")).toBe("second");
+        expect(readFileSync(join(owned, "settings.json"), "utf8")).not.toMatch(/personal|local/);
+        rmSync(theirs);
+        yield* reset;
+        expect(existsSync(ours)).toBe(false);
+        expect(existsSync(join(owned, legacy))).toBe(false);
+        rmSync(join(native, marker));
+        yield* reset;
+        expect(existsSync(join(owned, marker))).toBe(false);
+        expect(readFileSync(join(owned, legacy), "utf8")).toBe("old");
+        rmSync(join(native, legacy));
+        yield* reset;
+        expect(existsSync(join(owned, legacy))).toBe(false);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }),
+  );
+
+  it.effect("refuses an exposed source or a nonempty marker", () =>
+    Effect.gen(function* () {
+      const { root, native, owned, reset } = yield* signedIn;
+      try {
+        chmodSync(join(native, unified), 0o644);
+        expect(Exit.isFailure(yield* Effect.exit(reset))).toBe(true);
+        expect(existsSync(join(owned, unified))).toBe(false);
+        chmodSync(join(native, unified), 0o600);
+        writeFileSync(join(native, marker), "unexpected");
+        expect(Exit.isFailure(yield* Effect.exit(reset))).toBe(true);
+        expect(existsSync(join(owned, marker))).toBe(false);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }),
+  );
+
+  for (const name of [unified, marker])
+    it.effect(`refuses symlinks and hard links at the person's ${name}`, () =>
+      Effect.gen(function* () {
+        const { root, native, reset } = yield* signedIn;
+        try {
+          const source = join(native, name);
+          const other = join(root, "other");
+          writeFileSync(other, "", { mode: 0o600 });
+          for (const link of [symlinkSync, linkSync]) {
+            rmSync(source);
+            link(other, source);
+            expect(Exit.isFailure(yield* Effect.exit(reset))).toBe(true);
+          }
+          expect(statSync(other).size).toBe(0);
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      }),
+    );
+
+  for (const swap of ["source", "parent", "copy"])
+    it.effect(`refuses a ${swap} swapped for a link during the snapshot`, () =>
+      Effect.gen(function* () {
+        const { root, native, owned, reset } = yield* signedIn;
+        try {
+          const other = join(root, "other");
+          if (swap === "parent") mkdirSync(other);
+          const target = swap === "parent" ? join(other, unified) : other;
+          writeFileSync(target, "outside", { mode: 0o600 });
+          resetTesting.plan = {
+            swap: {
+              at: swap === "copy" ? "check-login" : "snapshot",
+              path: swap === "parent" ? native : join(swap === "copy" ? owned : native, unified),
+              with: other,
+            },
+          };
+          expect(Exit.isFailure(yield* Effect.exit(reset))).toBe(true);
+          expect(existsSync(`${other}.moved`)).toBe(true);
+          expect(readFileSync(target, "utf8")).toBe("outside");
+          if (swap !== "copy") expect(readFileSync(join(owned, unified), "utf8")).toBe("first");
+        } finally {
+          resetTesting.plan = {};
+          rmSync(root, { recursive: true, force: true });
+        }
+      }),
+    );
+});
+
 describe("the reset of Gram's own Antigravity config folder", () => {
   for (const enter of ["handle", "chdir"] as const)
     it.effect.skipIf(
@@ -99,10 +231,18 @@ describe("the reset of Gram's own Antigravity config folder", () => {
     Effect.gen(function* () {
       const { root, home, data, dir } = yield* prepared;
       try {
-        const token = join(dir, "antigravity-cli", "antigravity-oauth-token");
-        writeFileSync(token, "synthetic-token", { mode: 0o600 });
+        const token = join(dir, cli, legacy);
+        const native = join(home, ".gemini", cli);
+        if (process.platform === "linux") {
+          mkdirSync(native, { recursive: true });
+          writeFileSync(join(native, legacy), "synthetic-token", { mode: 0o600 });
+        }
+        writeFileSync(token, process.platform === "linux" ? "stale" : "synthetic-token", {
+          mode: 0o600,
+        });
         yield* prepareOwnedAntigravityHome(data, home, { HOME: home });
         expect(readFileSync(token, "utf8")).toBe("synthetic-token");
+        if (process.platform === "linux") rmSync(join(native, legacy));
         rmSync(token);
         plant(root, "theirs/token", "theirs");
         symlinkSync(join(root, "theirs", "token"), token);

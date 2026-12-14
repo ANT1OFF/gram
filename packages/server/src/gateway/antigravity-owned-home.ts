@@ -37,12 +37,11 @@ export const ownedAntigravitySettings = () => ({
 /**
  * What Gram's Antigravity config folder keeps from one start to the next, by path inside it: the
  * sessions Gram resumes (each conversation, its artifacts, and the index `session/list` reads); the
- * CLI's sign-in: the method it recorded (whether it signs in with Google or a `GEMINI_API_KEY` in
- * its environment) and, on a machine without an OS keyring, its Google token, which Gram never
- * reads (each kept as a regular file with no other name, never a link); the CLI's installation id;
- * and its logs and crash reports, which it only writes. None of these is read as settings,
- * permission rules, hooks, servers, plugins, skills or rules. A session can swap the token for
- * another account's: the next session then runs as that account, with what it may do unchanged.
+ * CLI's sign-in method (Google or a `GEMINI_API_KEY` in its environment), installation id, logs and
+ * crash reports. None of these is read as settings, permission rules, hooks, servers, plugins,
+ * skills or rules. Off Linux keep the existing legacy file fallback. On Linux always sweep both
+ * token names and the unified session marker so a local refresh or a signed-out user's last
+ * snapshot can never supply the next start.
  */
 export const KEPT_ANTIGRAVITY_STATE: Readonly<Record<string, Kept>> = {
   "antigravity-cli/conversations": "folder",
@@ -52,7 +51,7 @@ export const KEPT_ANTIGRAVITY_STATE: Readonly<Record<string, Kept>> = {
   "antigravity-cli/conversation_summaries.db-shm": "file",
   "antigravity-cli/conversation_summaries.db-journal": "file",
   "antigravity-cli/cache/acp-auth-state.json": "file",
-  "antigravity-cli/antigravity-oauth-token": "file",
+  "antigravity-cli/antigravity-oauth-token": process.platform === "linux" ? "drop" : "file",
   "antigravity-cli/installation_id": "file",
   "antigravity-cli/log": "folder",
   "antigravity-cli/crashes": "folder",
@@ -65,9 +64,9 @@ export const KEPT_ANTIGRAVITY_STATE: Readonly<Record<string, Kept>> = {
  * bookkeeping (`KEPT_ANTIGRAVITY_STATE`) before writing the settings Gram runs it on, so what a
  * session wrote there (a server, a hook, a plugin, a rule, a setting) never reaches the next one;
  * the CLI rebuilds its own state, its built-in skills included, as on a first start. Its sign-in
- * stays in the OS keyring, or without one in the token file it keeps there, neither of which Gram
- * reads. `HOME` stays the person's, so the commands the
- * agent runs see it. Returns the environment to start Antigravity with, or fails
+ * stays in the OS keyring or, on Linux without one, comes from a fresh file-level snapshot of
+ * plain agy's login. Gram never handles the contents or writes back. `HOME` stays the person's,
+ * so the commands the agent runs see it. Returns the environment to start Antigravity with, or fails
  * with Antigravity's own `AgentUnavailable`, which refuses only its start, list or read.
  */
 export const prepareOwnedAntigravityHome = (
@@ -77,13 +76,14 @@ export const prepareOwnedAntigravityHome = (
 ): Effect.Effect<Record<string, string>, AgentUnavailable> =>
   Effect.tryPromise({
     try: async () => {
-      const realHome = env["HOME"] ?? home;
+      const native = resolve(env["HOME"] ?? home, ".gemini");
       await resetOwnedHome(
         {
           data: dataDir,
           home: ANTIGRAVITY_OWNED_HOME,
           config: ".gemini",
           sweep: { in: "config", kept: KEPT_ANTIGRAVITY_STATE },
+          antigravityLogin: process.platform === "linux" ? native : undefined,
           files: [
             {
               rel: "antigravity-cli/settings.json",
@@ -95,7 +95,7 @@ export const prepareOwnedAntigravityHome = (
             },
           ],
         },
-        resolve(realHome, ".gemini"),
+        native,
       );
       return envWithout(env, isInheritedAntigravityConfig);
     },

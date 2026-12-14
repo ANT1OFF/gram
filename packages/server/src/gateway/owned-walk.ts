@@ -22,6 +22,8 @@ export interface ResetPlan {
     | undefined;
   /** Makes `name` in the config folder a link to the person's login `target`. */
   readonly login?: { readonly name: string; readonly target: string } | undefined;
+  /** Linux only. Take a fresh snapshot of plain agy's active file login from this .gemini. */
+  readonly antigravityLogin?: string | undefined;
   /** Files written in the config folder, by path relative to it. */
   readonly files: ReadonlyArray<{ readonly rel: string; readonly content: string }>;
   /** Tests only: how folders are entered, whatever the platform offers. */
@@ -58,7 +60,7 @@ export interface ResetPlan {
 /* oxlint-disable unicorn/consistent-function-scoping -- the walk keeps all it uses inside it, needing only the `fs` and `process` it is given */
 export const walkOwnedHome = (
   fs: typeof NodeFs,
-  proc: Pick<NodeJS.Process, "chdir" | "platform" | "pid">,
+  proc: Pick<NodeJS.Process, "chdir" | "platform" | "pid" | "getuid">,
   plan: ResetPlan,
 ): void => {
   const O_PATH = 0o10000000;
@@ -75,11 +77,11 @@ export const walkOwnedHome = (
   const same = (a: Id, b: Id) => a.dev === b.dev && a.ino === b.ino;
   let here = plan.data;
   let swapped = false;
-  const before = (step: string, name?: string) => {
+  const before = (step: string, name?: string, parent = here) => {
     if (plan.failAt === step) fail(`${step} failed`);
     const swap = plan.swap;
     if (swap === undefined || swapped || step !== swap.at) return;
-    const target = name === undefined ? here : `${here}/${name}`;
+    const target = name === undefined ? parent : `${parent}/${name}`;
     const depth = swap.path.split("/").length;
     if (target.split("/").slice(0, depth).join("/") !== swap.path) return;
     swapped = true;
@@ -293,6 +295,65 @@ export const walkOwnedHome = (
     for (const _ of steps) leave();
     written.push({ rel: steps.join("/"), ids });
   };
+  // Plain agy is authoritative. It replaces files on save, breaking either kind of link.
+  // Google's reusable refresh token lets each process refresh independently. Never export a
+  // session's replacement back into the person's home. Single-use rotation would need CLI support.
+  const loginFiles = new Map<string, Id>();
+  const legacy = "antigravity-oauth-token";
+  const unified = `${legacy}-unified`;
+  const marker = `${unified}-session`;
+  const cli = "antigravity-cli";
+  const privateFile = (file: NodeFs.Stats) =>
+    file.isFile() &&
+    file.nlink === 1 &&
+    file.uid === proc.getuid?.() &&
+    (file.mode & 0o7777) === 0o600;
+  // Pin each source component without opening it for reading. Only copyFile sees the bytes.
+  // Unlike enter(), this never changes the permissions of anything in the person's home.
+  const source = (path: string, use: (pinned: string, found: NodeFs.Stats) => void) => {
+    const found = look(path);
+    if (found === undefined) return;
+    const fd = fs.openSync(path, O_PATH | NOFOLLOW);
+    try {
+      const pinned = fs.fstatSync(fd);
+      if (!same(pinned, found)) fail("Antigravity sign-in changed during reset");
+      use(`/proc/self/fd/${fd}`, pinned);
+      const after = fs.lstatSync(path);
+      if (!same(after, pinned) || (pinned.isFile() && after.ctimeMs !== pinned.ctimeMs))
+        fail("Antigravity sign-in changed during reset");
+    } finally {
+      fs.closeSync(fd);
+    }
+  };
+  const snapshotLogin = (native: string) => {
+    source(native, (gemini, root) => {
+      if (!root.isDirectory() || plan.native === undefined || !same(root, plan.native))
+        fail("Expected a stable ~/.gemini directory with no links");
+      source(`${gemini}/${cli}`, (folder, dir) => {
+        if (!dir.isDirectory()) fail("Expected a real ~/.gemini/antigravity-cli directory");
+        // agy selects the unified login by the existence of an empty file. Recreate just
+        // that signal, even for a keyring-backed login. Never fall back to an inactive slot.
+        const flag = look(`${folder}/${marker}`);
+        if (flag !== undefined) {
+          if (!privateFile(flag) || flag.size !== 0) fail("Invalid Antigravity session marker");
+          fs.writeFileSync(marker, "", { flag: "wx", mode: 0o600 });
+          loginFiles.set(marker, fs.lstatSync(marker));
+        }
+        const name = flag === undefined ? legacy : unified;
+        source(`${folder}/${name}`, (token, file) => {
+          if (!privateFile(file))
+            fail("Expected a private Antigravity sign-in file (0600, no links)");
+          before("snapshot", name, `${native}/${cli}`);
+          // The sweep removed every old name. Refuse a fresh entry raced into place.
+          fs.copyFileSync(token, name, fs.constants.COPYFILE_EXCL);
+          loginFiles.set(name, fs.lstatSync(name));
+        });
+        const after = look(`${folder}/${marker}`);
+        if (flag === undefined ? after !== undefined : after === undefined || !same(flag, after))
+          fail("Antigravity session marker changed during reset");
+      });
+    });
+  };
   const keepLogin = (name: string, target: string) => {
     const found = look(name);
     if (found !== undefined && found.isSymbolicLink() && fs.readlinkSync(name) === target) return;
@@ -323,6 +384,12 @@ export const walkOwnedHome = (
   if (!same(ensure(plan.config), config)) fail(`${here} changed while Gram reset it`);
   if (plan.login !== undefined) keepLogin(plan.login.name, plan.login.target);
   for (const file of plan.files) writeFile(file.rel, file.content);
+  let loginFolder: Id | undefined;
+  if (plan.antigravityLogin !== undefined) {
+    loginFolder = ensure(cli);
+    snapshotLogin(plan.antigravityLogin);
+    leave();
+  }
   leave();
   leave();
   const stillHeld = (name: string, id: Id) => {
@@ -338,6 +405,21 @@ export const walkOwnedHome = (
     const steps = rel === "" ? [] : rel.split("/");
     steps.forEach((step, at) => stillHeld(step, ids[at]!));
     for (const _ of steps) leave();
+  }
+  if (loginFolder !== undefined) {
+    stillHeld(cli, loginFolder);
+    for (const name of [legacy, unified, marker]) {
+      const expected = loginFiles.get(name);
+      before("check-login", name);
+      const found = look(name);
+      if (
+        expected === undefined
+          ? found !== undefined
+          : found === undefined || !same(found, expected) || !privateFile(found)
+      )
+        fail("Antigravity sign-in changed during reset");
+    }
+    leave();
   }
 };
 /* oxlint-enable unicorn/consistent-function-scoping */
