@@ -36,6 +36,9 @@ export interface TurnControls {
 export interface AcpMapperOptions {
   readonly agent: AgentKind;
   /** A provider failure the runtime can back off from or hold until reset. */
+  /** Buffer a bounded candidate provider warning until the prompt settles. */
+  readonly terminalFailureText?: (value: string) => boolean;
+  readonly possibleFailureText?: (value: string) => boolean;
   readonly promptFailure?: (error: string) => AgentFailure | undefined;
   /** The agent's name, which its notices are shown under (`agentNotice`). */
   readonly agentName: string;
@@ -62,6 +65,7 @@ export interface AcpMapperOptions {
 interface Turn {
   readonly messageId: MessageId;
   stepOpen: boolean;
+  hasText: boolean;
   part: { readonly id: string; readonly kind: "text" | "reasoning" } | undefined;
   parts: number;
   readonly tools: Map<string, { name: string; done: boolean }>;
@@ -145,6 +149,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     const t: Turn = {
       messageId: options.newMessageId(),
       stepOpen: false,
+      hasText: false,
       part: undefined,
       parts: 0,
       tools: new Map(),
@@ -196,6 +201,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     if (delta === "") return;
     const t = ensureTurn(out);
     startStep(t, out);
+    if (kind === "text") t.hasText = true;
     if (t.part?.kind !== kind) {
       endPart(t, out);
       const id = `${kind}-${++t.parts}`;
@@ -249,6 +255,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     if (tool === undefined || tool.done) return;
     if (status !== "completed" && status !== "failed") return;
     tool.done = true;
+    t.hasText = false;
     const output = options.outputOf(update);
     out.push(
       chunk(
@@ -305,9 +312,16 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     out.push({ type: "notice", ...shown });
   };
 
+  let candidate = "";
+  const drainCandidate = (out: Array<AgentEvent>) => {
+    if (candidate !== "") append("text", candidate, out);
+    candidate = "";
+  };
+
   const update = (input: Json): ReadonlyArray<AgentEvent> => {
     const out: Array<AgentEvent> = [];
     const kind = text(input["sessionUpdate"]) ?? "";
+    if (kind !== "agent_message_chunk" && kind !== "usage_update") drainCandidate(out);
     switch (kind) {
       case "plan":
         plan(input, out);
@@ -322,9 +336,16 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
       return out;
     }
     switch (kind) {
-      case "agent_message_chunk":
-        append("text", text(record(input["content"])["text"]) ?? "", out);
+      case "agent_message_chunk": {
+        const value = candidate + (text(record(input["content"])["text"]) ?? "");
+        if (!t.hasText && value.length <= 1024 && options.possibleFailureText?.(value))
+          candidate = value;
+        else {
+          candidate = "";
+          append("text", value, out);
+        }
         break;
+      }
       case "agent_thought_chunk":
         append("reasoning", text(record(input["content"])["text"]) ?? "", out);
         break;
@@ -401,6 +422,18 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
   ): ReadonlyArray<AgentEvent> => {
     const out: Array<AgentEvent> = [];
     const interrupted = stopReason === "cancelled";
+    const refusal =
+      stopReason === "refusal"
+        ? (text(result?.["message"]) ?? text(result?.["reason"]))
+        : undefined;
+    if (!interrupted && candidate && options.terminalFailureText?.(candidate)) {
+      if (error === undefined || options.promptFailure?.(error)?.retryable !== false)
+        error = candidate.trim();
+      candidate = "";
+    } else {
+      drainCandidate(out);
+      if (refusal && options.promptFailure?.(refusal)) error = refusal;
+    }
     flush(out, interrupted, result);
     if (error !== undefined) {
       const failure = options.promptFailure?.(error);
@@ -421,6 +454,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
 
   const permission = (requestId: RequestId, params: Json): ReadonlyArray<AgentEvent> => {
     const out: Array<AgentEvent> = [];
+    drainCandidate(out);
     const call = record(params["toolCall"]);
     const scopes = [
       ...new Set(
@@ -456,6 +490,8 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     toolCallId: string | undefined,
     message?: string,
   ): ReadonlyArray<AgentEvent> => {
+    const out: Array<AgentEvent> = [];
+    drainCandidate(out);
     const request: QuestionRequest = {
       kind: "question",
       id: requestId,
@@ -467,10 +503,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
       questions,
     };
     asked.add(requestId);
-    return [
-      { type: "request", request },
-      { type: "status", status: "awaitingInput" },
-    ];
+    return [...out, { type: "request", request }, { type: "status", status: "awaitingInput" }];
   };
 
   return {
@@ -486,6 +519,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     ended,
     exited: () => {
       const out: Array<AgentEvent> = [];
+      drainCandidate(out);
       flush(out, false);
       return out;
     },

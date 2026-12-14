@@ -183,3 +183,16 @@ export const loginLayer = (
 
 /** Past the first batch of an early release: its jitter, at most. */
 export const EARLY_FIRST_BATCH = LIMIT_RESUME_JITTER_MS + 1;
+
+export const antigravityWorker = (model: string) =>
+  ThreadRuntimes.pipe(
+    Effect.flatMap((runtimes) =>
+      runtimes.create({
+        id: nextThreadId(),
+        projectRoot: "/work/repo",
+        checkout: { kind: "main", path: "/work/repo" },
+        model: { agent: "antigravity", model },
+        input: { text: "work" },
+      }),
+    ),
+  );

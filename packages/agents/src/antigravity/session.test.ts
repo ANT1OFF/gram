@@ -388,6 +388,10 @@ const fakeAgent = (
   options: {
     signedOut?: boolean;
     promptFails?: AcpError;
+    chunks?: string[];
+    progressTool?: boolean;
+    rejectModel?: string;
+    promptResult?: Json;
     asksAbout?: Json;
     resumeResult?: Json;
     loadResult?: Json;
@@ -418,9 +422,29 @@ const fakeAgent = (
             return options.resumeResult ?? SESSION_NEW;
           case "session/load":
             return options.loadResult ?? SESSION_NEW;
+          case "session/set_config_option":
+            if (options.rejectModel && options.rejectModel === params["value"])
+              throw new AcpError(-32603, "model unavailable");
+            return {};
           case "session/prompt": {
             if (options.promptFails !== undefined) throw options.promptFails;
             const sessionId = params["sessionId"];
+            if (options.progressTool)
+              for (const update of [
+                {
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "Checking the file." },
+                },
+                { sessionUpdate: "tool_call", toolCallId: "a", ...command("ls") },
+                { sessionUpdate: "tool_call_update", toolCallId: "a", status: "completed" },
+              ])
+                handlers!.notification("session/update", { sessionId, update });
+            for (const text of options.chunks ?? [])
+              handlers!.notification("session/update", {
+                sessionId,
+                update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+              });
+            if (options.promptResult) return options.promptResult;
             handlers!.notification("session/update", {
               sessionId,
               update: { sessionUpdate: "usage_update", used: 9431, size: 1048576 },
@@ -698,6 +722,127 @@ describe("Antigravity host", () => {
     expect(events).toContainEqual({ type: "notice", level: "warning", message: API_KEY_NOTICE });
   });
 
+  it("recognizes split terminal quota warnings, refusals and nested ACP errors", async () => {
+    const message =
+      "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 41m58s.";
+    for (const opts of [
+      { chunks: [message.slice(0, 6), message.slice(6)], promptResult: { stopReason: "end_turn" } },
+      { promptResult: { stopReason: "refusal", message } },
+      { promptFails: new AcpError(-32603, "Internal error", { message }) },
+    ]) {
+      const events = await turn(fakeAgent(opts));
+      expect(events.find((event) => event.type === "turnEnd")).toMatchObject({
+        reason: "error",
+        error: expect.stringContaining(message),
+        failure: { kind: "rateLimit", retryable: false },
+      });
+      expect(JSON.stringify(events.filter((event) => event.type !== "turnEnd"))).not.toContain(
+        "Individual quota",
+      );
+    }
+  });
+
+  it("recognizes split warnings after tools and preserves earlier progress", async () => {
+    for (const message of [
+      "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h29m18s.",
+      "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 41m58s.",
+    ]) {
+      const events = await turn(
+        fakeAgent({
+          progressTool: true,
+          chunks: [message.slice(0, 8), message.slice(8)],
+          promptResult: { stopReason: "end_turn" },
+        }),
+      );
+      expect(events.find((e) => e.type === "turnEnd")).toMatchObject({
+        reason: "error",
+        error: message,
+        failure: { kind: "rateLimit", retryable: false },
+      });
+      expect(
+        events.flatMap((e) =>
+          "chunk" in e && e.chunk.type === "text-delta" ? [e.chunk.delta] : [],
+        ),
+      ).toEqual(["Checking the file."]);
+    }
+  });
+
+  it("recognizes the Opus third-party warning only when it stands alone", async () => {
+    const message =
+      "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h29m18s.";
+    const chunks = [message.slice(0, 12), message.slice(12)];
+    const promptResult = { stopReason: "end_turn" };
+    const events = await turn(fakeAgent({ chunks, promptResult }));
+    expect(events.find((e) => e.type === "turnEnd")).toMatchObject({
+      reason: "error",
+      error: message,
+      failure: { kind: "rateLimit", retryable: false },
+    });
+    expect(JSON.stringify(events.filter((e) => e.type !== "turnEnd"))).not.toContain(
+      "Switch to Gemini",
+    );
+    const quote = await turn(
+      fakeAgent({ chunks: ["The warning reads:\n", ...chunks], promptResult }),
+    );
+    expect(quote.find((e) => e.type === "turnEnd")?.reason).toBe("completed");
+    expect(JSON.stringify(quote)).toContain("Switch to Gemini");
+  });
+
+  it("prefers an agy structured quota error over generic retry advice", async () => {
+    const short_error =
+      "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 37m46s.";
+    const events = await turn(
+      fakeAgent({
+        promptFails: new AcpError(-32603, "Internal error", {
+          short_error,
+          status: "RESOURCE_EXHAUSTED",
+          error_code: 429,
+          code_kind: "http",
+          retryable: true,
+        }),
+      }),
+    );
+    expect(events.find((e) => e.type === "turnEnd")).toMatchObject({
+      reason: "error",
+      error: expect.stringContaining(short_error),
+      failure: { kind: "rateLimit", retryable: false },
+    });
+  });
+  it("preserves warning quotations and bare quota phrases as text", async () => {
+    for (const chunks of [
+      [
+        "The agy warning you will see is:",
+        "\n\n",
+        "⚠ Individual",
+        " quota reached. Please upgrade your subscription to increase your limits. Resets in 41m58s.",
+      ],
+      ["⚠ Usage limit reached. Resets in this example are simulated."],
+      ["⚠ Quota exceeded. Resets in 5 minutes. Check your logs."],
+      ["Quota exceeded."],
+      ["Usage limit reached."],
+      ["Individual quota reached. Resets in 41m58s."],
+    ]) {
+      const events = await turn(fakeAgent({ chunks, promptResult: { stopReason: "end_turn" } }));
+      expect(events.find((e) => e.type === "turnEnd")?.reason).toBe("completed");
+      expect(
+        events
+          .flatMap((e) => ("chunk" in e && e.chunk.type === "text-delta" ? [e.chunk.delta] : []))
+          .join(""),
+      ).toBe(chunks.join(""));
+    }
+  });
+
+  it("keeps ordinary discussion of a quota in the assistant reply", async () => {
+    const events = await turn(
+      fakeAgent({
+        chunks: ["Individual quota reached is the warning to watch for."],
+        promptResult: { stopReason: "end_turn" },
+      }),
+    );
+    expect(events.find((e) => e.type === "turnEnd")?.reason).toBe("completed");
+    expect(JSON.stringify(events)).toContain("warning to watch for");
+  });
+
   it("backs off a provider 429 and leaves unrelated errors alone", async () => {
     for (const message of ["HTTP 429", "Missing file 429"]) {
       const events = await turn(fakeAgent({ promptFails: new AcpError(-32603, message) }));
@@ -717,6 +862,24 @@ describe("Antigravity host", () => {
       error: "Internal error: quota exhausted (429)",
       failure: { kind: "rateLimit", retryable: false },
     });
+  });
+
+  it("keeps the confirmed model when ACP rejects a change", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const host = yield* hostWith(fakeAgent({ rejectModel: "gemini-4-neon" }));
+          const session = yield* host.open({
+            threadId: ThreadId.make("t"),
+            cwd: "/work",
+            permissionMode: "default",
+            model: { agent: "antigravity", model: "claude-opus-5-5" },
+          });
+          yield* session.setModel({ agent: "antigravity", model: "gemini-4-neon" });
+          expect(session.confirmedModel?.()).toBe("claude-opus-5-5");
+        }),
+      ),
+    );
   });
 
   it("stamps the active model onto each turn's start metadata, including after setModel", async () => {

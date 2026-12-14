@@ -20,7 +20,9 @@ const creditBalanceText = (balance: string): string =>
 const limitAgentLabel = (limit: Pick<LimitUse, "agent" | "quota">): string =>
   limit.agent === "antigravity" && limit.quota === "gemini"
     ? "Antigravity Gemini"
-    : (LIMIT_AGENT[limit.agent] ?? limit.agent);
+    : limit.agent === "antigravity" && limit.quota === "3p"
+      ? "Antigravity Claude and GPT"
+      : (LIMIT_AGENT[limit.agent] ?? limit.agent);
 
 const limitText = (limit: LimitUse): string =>
   `${limitAgentLabel(limit)} ${LIMIT_WINDOW[limit.window]} ${limit.usedPct}%` +

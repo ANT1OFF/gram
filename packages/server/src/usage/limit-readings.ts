@@ -1,5 +1,6 @@
 import {
   isSubscriptionLimitWindow,
+  limitAppliesToModel,
   LimitRecord,
   limitCurrent,
   nextLimitReading,
@@ -81,7 +82,7 @@ export interface UsageLimitReadingsShape {
    * kept. A rejection read since stays.
    */
   readonly admitted: (
-    login: Pick<LimitRecord, "agent" | "profileId" | "accountScope">,
+    login: Pick<LimitRecord, "agent" | "profileId" | "accountScope"> & { readonly model?: string },
     since: number,
   ) => Effect.Effect<void>;
   /**
@@ -277,6 +278,8 @@ export class UsageLimitReadings extends Context.Service<
                   for (const [key, before] of records) {
                     if (
                       before.agent !== login.agent ||
+                      (before.agent === "antigravity" &&
+                        !limitAppliesToModel(before, login.model)) ||
                       before.profileId !== login.profileId ||
                       before.accountScope !== login.accountScope ||
                       before.status !== "rejected" ||

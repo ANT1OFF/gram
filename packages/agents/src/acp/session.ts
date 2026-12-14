@@ -685,10 +685,18 @@ export const openAcpSession = (
               message: `${name} didn't change mode: ${messageOf(error)}`,
             }),
         }).pipe(Effect.tap(() => Queue.offer(events, { type: "mode", mode: next }))),
+      ...(spec.kind === "antigravity" ? { confirmedModel: () => controls.model } : {}),
       setModel: (next) =>
         controls.setModel(next).pipe(
           Effect.catch((error) =>
             Queue.offer(events, { type: "notice", level: "error", message: error.message }),
+          ),
+          Effect.tap(() =>
+            Effect.sync(() => {
+              if (spec.kind !== "antigravity" || !identity) return;
+              identity = { ...identity, model: controls.model };
+              Queue.offerUnsafe(events, identity);
+            }),
           ),
           Effect.asVoid,
         ),

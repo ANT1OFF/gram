@@ -190,10 +190,22 @@ const ANTIGRAVITY: AcpAgentSpec = {
     makeAcpMapper({
       agent: "antigravity",
       agentName: "Antigravity",
+      possibleFailureText: (value) => /^\s*(?:⚠|$)/u.test(value),
+      terminalFailureText: (value) =>
+        /^\s*⚠️?[ \t]*(?:5-hour|weekly) third-party usage limit reached\. Switch to Gemini models or wait for your limit to reset\.(?: Resets in (?:\d+[dhms])+\.)?\s*$/iu.test(
+          value,
+        ) ||
+        /^\s*⚠️?[ \t]*(?:(?:individual |weekly )?quota (?:reached|exceeded|exhausted)|usage limit reached)\.?[ \t]*(?:Please upgrade your subscription to increase your limits\.[ \t]*)?(?:Resets? (?:in (?:\d+[dhms])+|at (?:[01]?\d|2[0-3]):[0-5]\d(?: ?[ap]m)?)\.?)?\s*$/iu.test(
+          value,
+        ),
       promptFailure: (error) => {
-        if (/\b(?:quota (?:exhausted|exceeded)|usage limit reached)\b/i.test(error))
+        if (/\b(?:quota (?:reached|exhausted|exceeded)|usage limit reached)\b/i.test(error))
           return { kind: "rateLimit", retryable: false };
-        if (/\b(?:HTTP 429|rate limit exceeded|too many requests)\b/i.test(error))
+        if (
+          /\b(?:HTTP 429|RESOURCE_EXHAUSTED \(code 429|rate limit exceeded|too many requests)\b/i.test(
+            error,
+          )
+        )
           return { kind: "rateLimit", retryable: true };
         return undefined;
       },
@@ -254,7 +266,9 @@ const ANTIGRAVITY: AcpAgentSpec = {
         });
       yield* applyModel(options.model?.model, options.model?.variant);
       return {
-        model,
+        get model() {
+          return model;
+        },
         setMode: async (next) => {
           await connection.request("session/set_mode", {
             sessionId: id,
@@ -395,7 +409,7 @@ export const makeAntigravityHost = (
         message: `Antigravity returned invalid subscription limit output: ${parsed.detail}`,
       });
     }
-    const parsedError = parseAntigravityUsageOutput(output.stdout);
+    const parsedError = parseAntigravityUsageOutput(output.stdout, true);
     const combined = `${output.stderr}\n${output.stdout}`;
     if (
       (!parsedError.ok && parsedError.reason === "signed-out") ||

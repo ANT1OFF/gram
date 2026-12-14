@@ -29,6 +29,16 @@ const unavailable = AgentHosts.of({
 });
 
 describe("last known account scopes", () => {
+  it.effect("restores the reported login from a default session held on its confirmed pool", () =>
+    Effect.gen(function* () {
+      const accountScope = machineAccountScope("local", "A");
+      const model = { agent: "antigravity" as const, model: "claude-opus-5-5" };
+      const account = accountOf({ ...model, accountScope });
+      const old = { ...thread("old", "local", account), model: { ...model, model: "default" } };
+      const scopes = makeAccountScopes(unavailable, [old], machineAccountScope);
+      expect(yield* scopes.quotaFor({ ...thread("peer"), model })).toBe(account);
+    }),
+  );
   it.effect.each(["host-failed", "unsupported", "probe-failed", "unknown"] as const)(
     "isolates unidentified joined scopes from other machines and local legacy recovery: %s",
     (state) =>

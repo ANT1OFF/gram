@@ -136,7 +136,7 @@ it("maps Antigravity Opus and Sonnet solely to its third-party pool even when Ge
   }
 });
 
-it("never holds workers on advisory family or third-party shares", () => {
+it("holds only Antigravity Opus in this roster when the third-party pool is rejected", () => {
   const spent = [
     reading("antigravity", "five_hour", 1, "3p"),
     reading("claude", "seven_day", 1, "opus"),
@@ -144,8 +144,22 @@ it("never holds workers on advisory family or third-party shares", () => {
   ];
   for (const model of roster) {
     const applicable = subscriptionLimits(spent, new Set([model.agent]), now, model.model);
-    expect(holdingLimit(applicable, 85)).toBeUndefined();
-    expect(holdingLimit(applicable, undefined)).toBeUndefined();
+    if (model === roster[0]) {
+      expect(applicable).toEqual([spent[0]]);
+      expect(holdingLimit(applicable, 85)).toBe(spent[0]);
+      expect(holdingLimit(applicable, undefined)).toBe(spent[0]);
+    } else {
+      expect(holdingLimit(applicable, 85)).toBeUndefined();
+      expect(holdingLimit(applicable, undefined)).toBeUndefined();
+    }
+    const advisory = subscriptionLimits(
+      [reading("antigravity", "five_hour", 0.7, "3p"), ...spent.slice(1)],
+      new Set([model.agent]),
+      now,
+      model.model,
+    );
+    expect(holdingLimit(advisory, 85)).toBeUndefined();
+    expect(holdingLimit(advisory, undefined)).toBeUndefined();
   }
   expect(spawnUsageWarning(records, roster[0], now, 70)).toContain("5h 70%");
 });

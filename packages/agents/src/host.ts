@@ -506,6 +506,8 @@ export interface AgentSession {
   respond(requestId: RequestId, answer: RequestAnswer): Effect.Effect<void, AnswerUndelivered>;
   /** Fails when the agent won't take the mode, so the caller never records one it isn't in. */
   setMode(mode: PermissionMode): Effect.Effect<void, ModeRefused>;
+  /** The model the live session confirmed, including when a requested change was declined. */
+  readonly confirmedModel?: () => string;
   setModel(model: ModelRef): Effect.Effect<void>;
   /**
    * Whether running on `model` takes a fresh process rather than a live switch, because what the

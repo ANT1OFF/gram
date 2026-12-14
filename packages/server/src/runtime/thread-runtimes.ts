@@ -122,7 +122,7 @@ import { makeHookedRequests } from "../embedding/hooked-requests.ts";
 import { makeSessionSwitch, makeSwitchMethods } from "./session-switch.ts";
 import { AGENT_NAMES } from "./agent-names.ts";
 import { checkFreshTarget, checkProfileModel, makeAgentSwitch } from "./agent-switch.ts";
-import { selectableModels } from "./model-efforts.ts";
+import { confirmSelection, selectableModels } from "./model-efforts.ts";
 import { makeSessions } from "./session-lifecycle.ts";
 import type { InputUndelivered } from "./undelivered.ts";
 
@@ -560,25 +560,7 @@ const make = Effect.gen(function* () {
       );
     });
 
-  const {
-    limitedUntil,
-    dropWaitForSwitch,
-    limitWaitOf,
-    enterWait,
-    waitWithAccount,
-    startRelease,
-    credentialsChanged,
-    tryLimitWait,
-    turnWentThrough,
-    watchReadings,
-    scheduleAccount,
-    queueHeld,
-    queueHoldsFor,
-    resumeWait,
-    endWaitForUser,
-    cancelLimitWait,
-    turnHeld,
-  } = makeLimitResume({
+  const limits = makeLimitResume({
     quotaFor,
     accountChanged: accountScopes.changed,
     store,
@@ -607,7 +589,22 @@ const make = Effect.gen(function* () {
     reopenNow: (rt) => reopenNow(rt),
   });
 
-  yield* watchReadings;
+  const {
+    limitedUntil,
+    dropWaitForSwitch,
+    waitWithAccount,
+    startRelease,
+    credentialsChanged,
+    tryLimitWait,
+    scheduleAccount,
+    queueHeld,
+    queueHoldsFor,
+    resumeWait,
+    endWaitForUser,
+    cancelLimitWait,
+    turnHeld,
+  } = limits;
+  yield* limits.watchReadings;
 
   const giveUpRetrying = (rt: Runtime, turnId: TurnId): Effect.Effect<void> =>
     Effect.gen(function* () {
@@ -785,6 +782,7 @@ const make = Effect.gen(function* () {
     setPendingRestart: (rt, reason) => setPendingRestart(rt, reason),
     reopenWhenIdle: (rt) => reopenWhenIdle(rt),
     queueHeld,
+    waitWithAccount,
     startIdleTimer,
     startWorktreeWake: (rt, item) => startWorktreeWake(rt, item),
     syncQueue,
@@ -828,11 +826,12 @@ const make = Effect.gen(function* () {
     finishTurn,
     publishFailure,
     turnHeld,
-    limitWaitOf,
+    modelChanged: limits.modelChanged,
+    limitWaitOf: limits.limitWaitOf,
     queueHeld,
     switchHold,
-    turnWentThrough,
-    enterWait,
+    turnWentThrough: limits.turnWentThrough,
+    enterWait: limits.enterWait,
     scheduleAccount,
     setRetrying,
     becomeIdle,
@@ -1802,16 +1801,17 @@ const make = Effect.gen(function* () {
               });
             const movedAgent = otherAgentRefusal(threadId, current.model, model);
             if (movedAgent !== undefined) return yield* movedAgent;
+            const session = rt.session;
+            yield* confirmSelection(session, threadId, model);
             const thread = yield* store.updateThread(threadId, (t) => ({
               ...t,
               model,
               speedState: { speed: "unknown", detail: "Awaiting the CLI speed report." },
             }));
             yield* publishUpsert(thread);
-            const session = rt.session;
-            if (session === undefined) return;
-            if (session.needsReopenFor?.(model.model) === true) yield* reopenWhenIdle(rt);
-            else yield* session.setModel(model);
+            if (session?.needsReopenFor?.(model.model) === true) yield* reopenWhenIdle(rt);
+            else if (session && !session.confirmedModel) yield* session.setModel(model);
+            yield* limits.modelChanged(rt, thread);
           }),
         );
       }),

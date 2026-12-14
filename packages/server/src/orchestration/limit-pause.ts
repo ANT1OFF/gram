@@ -36,7 +36,9 @@ const WINDOW_NAME: Readonly<Record<string, string>> = {
 export const limitAgentName = (agent: string, quota?: string | undefined): string =>
   agent === "antigravity" && quota === "gemini"
     ? "Antigravity Gemini"
-    : (AGENT_NAME[agent] ?? agent);
+    : agent === "antigravity" && quota === "3p"
+      ? "Antigravity Claude and GPT"
+      : (AGENT_NAME[agent] ?? agent);
 
 /** "Claude's 5-hour limit", or "Antigravity Gemini's 5-hour limit". */
 export const limitName = (
@@ -97,7 +99,7 @@ export const subscriptionLimits = (
 
 /**
  * The subscription readings of `agents` shown in the orchestrator ledger and digest, tightest
- * first: includes account-wide limits plus Antigravity's tracked Gemini pool.
+ * first: includes account-wide limits plus Antigravity's tracked model pools.
  */
 export const summarySubscriptionLimits = (
   records: ReadonlyArray<LimitRecord>,

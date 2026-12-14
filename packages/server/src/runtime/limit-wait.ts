@@ -1,6 +1,7 @@
 import {
   LIMIT_SAME_WINDOW_MS,
   limitStopsAccount,
+  antigravityPool,
   type AgentFailure,
   type LimitScope,
   type LimitWait,
@@ -54,7 +55,7 @@ const AT_TIME = new RegExp(
 );
 
 const IN_DURATION =
-  /\b(?:try again|resets?)\s+in\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,]*(?:and\s+)?)+)/i;
+  /\b(?:try again|resets?)\s+in\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?=\b|\d)[\s,]*(?:and\s+)?)+)/i;
 
 const UNIT_MS: ReadonlyArray<readonly [RegExp, number]> = [
   [/^d/i, DAY_MS],
@@ -288,13 +289,23 @@ export const LIMIT_HELD_RECHECK_MS = 60_000;
 /** What a resumed thread is sent, as the user's own "continue" would be. */
 export const LIMIT_RESUME_TEXT = "The usage limit has reset. Continue where you left off.";
 
-/** Provider/profile plus an opaque machine/login scope. Unscoped keys are legacy or synthetic. */
+/** Provider/profile plus its subscription pool and opaque machine/login scope. Unscoped keys are legacy or synthetic. */
 export const accountOf = (model: {
+  readonly model?: string | undefined;
+  readonly scope?: LimitScope | undefined;
+  readonly quota?: string | undefined;
   readonly agent: string;
   readonly profileId?: string | undefined;
   readonly accountScope?: string | undefined;
-}): string =>
-  `${model.agent}/${model.profileId ?? ""}${model.accountScope === undefined ? "" : `/${JSON.stringify(model.accountScope)}`}`;
+}): string => {
+  const pool =
+    model.agent === "antigravity" && model.profileId === undefined
+      ? model.scope === "models"
+        ? model.quota
+        : antigravityPool(model.model)
+      : undefined;
+  return `${model.agent}/${model.profileId ?? ""}${pool === undefined ? "" : "/" + pool + "/"}${model.accountScope === undefined ? "" : `/${JSON.stringify(model.accountScope)}`}`;
+};
 
 /** Machine and login are both required: identical folders on two machines are not one login. */
 export const machineAccountScope = (machine: string, login: string): string =>
@@ -380,7 +391,7 @@ export interface AccountReading {
   readonly window: string;
   /** Which of the window's quotas (Copilot's `chat`); absent where the window has one. */
   readonly quota?: string | undefined;
-  /** Absent is `account`; a `models` quota at its limit holds no thread (`limitStopsAccount`). */
+  /** Absent is `account`; a `models` quota holds only matching pool keys. */
   readonly scope?: LimitScope | undefined;
   readonly status: string;
   readonly utilization: number;
@@ -394,8 +405,12 @@ export interface AccountReading {
 const windowKeyOf = (reading: Pick<AccountReading, "window" | "quota">): string =>
   reading.quota === undefined ? reading.window : JSON.stringify([reading.window, reading.quota]);
 
-const holdsAccount = (reading: AccountReading, account: string): boolean =>
-  accountOf(reading) === account && limitStopsAccount(reading);
+export const holdsAccount = (reading: AccountReading, account: string): boolean =>
+  accountOf(reading) === account &&
+  (limitStopsAccount(reading) ||
+    (reading.agent === "antigravity" &&
+      reading.profileId === undefined &&
+      (reading.quota === "gemini" || reading.quota === "3p")));
 
 /**
  * Whether fresh readings say `account`'s limit no longer applies at `now`, though a thread waits

@@ -28,6 +28,12 @@ import { LIMIT_SAME_WINDOW_MS } from "@gram/contracts";
 const NOW = Date.parse("2026-10-15T09:00:00Z");
 
 describe("limitResetAt", () => {
+  it("reads compact Antigravity durations", () => {
+    expect(limitResetAt("Resets in 41m58s.", NOW)).toBe(NOW + 2518000);
+    expect(limitResetAt("Weekly quota reached. Resets in 6d2h5m.", NOW)).toBe(
+      NOW + ((6 * 24 + 2) * 60 + 5) * 60000,
+    );
+  });
   it("reads Claude Code's session limit in the zone it names", () => {
     expect(
       limitResetAt("You've hit your session limit · resets 12:50pm (Europe/Oslo)", NOW, "UTC"),

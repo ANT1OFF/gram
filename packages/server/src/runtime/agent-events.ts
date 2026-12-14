@@ -111,6 +111,7 @@ export interface AgentEventsDeps {
   readonly finishTurn: TurnLifecycle["finishTurn"];
   readonly publishFailure: TurnLifecycle["publishFailure"];
   readonly turnHeld: LimitResume["turnHeld"];
+  readonly modelChanged: LimitResume["modelChanged"];
   readonly limitWaitOf: LimitResume["limitWaitOf"];
   readonly queueHeld: LimitResume["queueHeld"];
   readonly switchHold: MessageQueue["switchHold"];
@@ -213,6 +214,7 @@ export const makeAgentEvents = ({
   finishTurn,
   publishFailure,
   turnHeld,
+  modelChanged,
   limitWaitOf,
   queueHeld,
   switchHold,
@@ -446,6 +448,7 @@ export const makeAgentEvents = ({
             yield* publishUpsert(next);
           }
           rt.identity = { model: event.model, commands: event.commands };
+          yield* modelChanged(rt, thread, event.model);
           yield* hub.publish({
             type: "thread.identity",
             threadId: rt.threadId,
@@ -531,6 +534,13 @@ export const makeAgentEvents = ({
               );
             }
           }
+          if (
+            rt.turn?.model.agent === "antigravity" &&
+            chunk.type === "start" &&
+            !chunk.messageMetadata?.parentToolUseId &&
+            chunk.messageMetadata?.model
+          )
+            rt.turn.model = { ...rt.turn.model, model: chunk.messageMetadata.model };
           yield* appendChunk(rt, event.messageId, idleCompactionMarker(rt, chunk));
           yield* stampToolTime(rt, event.messageId, chunk);
           yield* noteOutward(rt, chunk);
@@ -807,8 +817,10 @@ export const makeAgentEvents = ({
               };
             })
             .pipe(Effect.orDie);
-          if (rt.turn !== undefined) rt.turn.model = thread.model;
+          if (rt.turn !== undefined && thread.model.agent !== "antigravity")
+            rt.turn.model = thread.model;
           yield* publishUpsert(thread);
+          yield* modelChanged(rt, thread, event.model);
           if (rt.session?.needsReopenFor?.(event.model) === true) yield* reopenWhenIdle(rt);
           else if (disableFast && rt.session !== undefined)
             yield* rt.session.setModel(thread.model);

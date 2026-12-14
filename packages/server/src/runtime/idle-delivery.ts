@@ -23,6 +23,7 @@ export const makeIdleDelivery = ({
   setPendingRestart,
   reopenWhenIdle,
   queueHeld,
+  waitWithAccount,
   startIdleTimer,
   startWorktreeWake,
   syncQueue,
@@ -44,6 +45,7 @@ export const makeIdleDelivery = ({
   readonly setPendingRestart: SessionRestarts["setPendingRestart"];
   readonly reopenWhenIdle: SessionRestarts["reopenWhenIdle"];
   readonly queueHeld: LimitResume["queueHeld"];
+  readonly waitWithAccount: LimitResume["waitWithAccount"];
   readonly startIdleTimer: TurnLifecycle["startIdleTimer"];
   readonly startWorktreeWake: (rt: Runtime, item: QueueItemId) => Effect.Effect<boolean>;
   readonly syncQueue: MessageQueue["syncQueue"];
@@ -60,6 +62,14 @@ export const makeIdleDelivery = ({
       if (isShuttingDown()) return yield* setStatus(rt, "idle");
       const launched = rt.reopenOnIdle ? undefined : rt.launch;
       if (launched !== undefined && rt.session !== undefined) {
+        if (
+          rt.agent === "antigravity" &&
+          (launched.input.origin || launched.input.notice) &&
+          (yield* waitWithAccount(rt, true))
+        ) {
+          yield* setStatus(rt, "idle");
+          return yield* startIdleTimer(rt);
+        }
         const turnId = yield* unusedTurn(rt, launched.turnId);
         rt.launch = undefined;
         rt.inFlight = { ...launched, turnId };
@@ -84,6 +94,15 @@ export const makeIdleDelivery = ({
       if (stopHeld(rt)) return;
       if (rt.limitWait !== undefined) return yield* startIdleTimer(rt);
       if (yield* queueHeld(rt)) return yield* startIdleTimer(rt);
+      const head = rt.queue[0];
+      if (
+        rt.agent === "antigravity" &&
+        (head
+          ? head.input.origin || head.input.notice || rt.noticeKeys.has(head.id)
+          : rt.deliveries.size > 0) &&
+        (yield* waitWithAccount(rt))
+      )
+        return yield* startIdleTimer(rt);
       const archived = (item: QueuedInput | undefined) =>
         item !== undefined && rt.noticeKeys.has(item.id)
           ? store.getThread(rt.threadId).pipe(
