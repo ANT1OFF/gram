@@ -124,24 +124,11 @@ const runAgyUsage: RunAntigravityUsage = (binary, args, env) =>
     ),
   );
 
-/** The account and credential store must be available on the machine running the agent. */
-const signInHelp = () => {
-  switch (process.platform) {
-    case "linux":
-      return "If already signed in, check that Gram uses the same home directory and can reach your unlocked desktop keyring if you use one.";
-    case "darwin":
-      return "If already signed in, unlock your login keychain and allow agy to access it.";
-    case "win32":
-      return "If already signed in, run Gram under the same Windows account and check Credential Manager.";
-    default:
-      return "If already signed in, run Gram under the same account.";
-  }
-};
-
+/** What a failed start or session says when the CLI has no usable sign-in. */
 export const SIGN_IN_MESSAGE =
-  "Not signed in. Run `agy` in a terminal as the user running Gram on this machine and sign in. " +
-  signInHelp() +
-  " Then start the thread again.";
+  process.platform === "linux"
+    ? "Not signed in. Run `agy` as the user running Gram on this machine. If you're already signed in, check that Gram uses the same home directory and can access your unlocked keyring if you use one. Then start the thread again."
+    : "Not signed in. Run `agy` in a terminal and sign in, then start the thread again.";
 
 const SIGNED_OUT = new RegExp(`${SIGN_IN_PATTERN.source}|logged in`, "i");
 

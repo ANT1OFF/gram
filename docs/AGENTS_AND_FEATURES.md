@@ -553,21 +553,24 @@ Source: [Grok Build adapter](../packages/agents/src/grok/index.ts).
 
 ## Antigravity
 
-Antigravity is Google's coding CLI (`agy`). Gram runs the one on your login-shell `PATH`, on the
-sign-in it already has, so a thread on it spends your Google AI plan, not an API key. The sign-in
-lives in your OS keyring, which Gram never reads or touches; sign in by running `agy` in a
-terminal. A thread that starts while the CLI is signed out fails with that instruction in the
-Inbox.
+Antigravity is Google's coding CLI (`agy`). Sign in once by running `agy` in a terminal on the
+machine that runs your thread, under the same account as Gram. Gram uses the CLI on your
+login-shell `PATH` and your Google AI plan. The CLI can use your OS keyring directly.
+
+On Linux without a keyring, Gram takes a private copy of the CLI's active sign-in file each
+time it starts Antigravity. Gram never reads the contents or writes changes back to `~/.gemini`.
+Signing out with `agy` removes Gram's copy on the next start. A running thread may stay signed
+in until it ends. This works with Google's reusable refresh tokens. If a refresh invalidates
+the previous token, restart the thread to pick up your current sign-in. If the original is
+also invalid, run `agy` to sign in again.
 
 Each thread runs its own `agy acp` and drives it over the
 [Agent Client Protocol](https://agentclientprotocol.com), as Grok Build's threads do (both sit on
-one shared ACP harness). It runs on a config folder of Gram's own (`--gemini-dir`, in Gram's data
-folder), holding only the settings Gram writes. So none of your own setup reaches a Gram thread:
-not your `~/.gemini` settings, permission rules, hooks, MCP servers, plugins, skills or global
-rules. Nor does anything a session leaves there: each time `agy` starts, Gram empties that folder
-of all but its conversations (and their index), its sign-in (the method it recorded and, without an OS keyring, its token), its
-installation id and its logs, then writes its settings again, and the CLI rebuilds the rest, its
-built-in skills included, as on a first start. In Bypass, Gram lets
+one shared ACP harness). Gram keeps a separate config folder (`--gemini-dir`, in Gram's data
+folder). Your `~/.gemini` settings, permission rules, hooks, MCP servers, plugins, skills and
+global rules stay separate. At each start Gram resets that folder, keeping conversations and
+their index, the CLI's sign-in method, installation id and logs. Gram writes its settings again
+and the CLI rebuilds the rest, including its built-in skills. In Bypass, Gram lets
 commands and edits there through, including reads of long tool outputs saved under `brain`.
 Leaving Bypass changes how Gram answers new requests immediately. Settings, hooks and MCP
 server definitions changed in Bypass can still affect the running agent until the next

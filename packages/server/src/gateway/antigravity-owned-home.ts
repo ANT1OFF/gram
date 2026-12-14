@@ -1,6 +1,7 @@
 import { join, resolve } from "node:path";
 import { AgentUnavailable } from "@gram/contracts";
 import * as Effect from "effect/Effect";
+import { resetErrorMessage } from "./owned-walk.ts";
 import { envWithout, type Kept, resetOwnedHome } from "./owned-home.ts";
 
 /** The folder in Gram's data folder that Gram's Antigravity keeps its config and sessions in. */
@@ -102,6 +103,6 @@ export const prepareOwnedAntigravityHome = (
     catch: (error) =>
       new AgentUnavailable({
         agent: "antigravity",
-        message: `Gram could not prepare its Antigravity home (${error instanceof Error ? error.message : String(error)}). Check the Gram data directory and ~/.gemini.`,
+        message: `Gram could not prepare its Antigravity home (${resetErrorMessage(error)}). Check the Gram data directory and ~/.gemini.`,
       }),
   });

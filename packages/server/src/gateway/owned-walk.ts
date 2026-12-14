@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import type * as NodeFs from "node:fs";
 
 /**
@@ -22,7 +23,11 @@ export interface ResetPlan {
     | undefined;
   /** Makes `name` in the config folder a link to the person's login `target`. */
   readonly login?: { readonly name: string; readonly target: string } | undefined;
-  /** Linux only. Take a fresh snapshot of plain agy's active file login from this .gemini. */
+  /**
+   * Linux only. Copy plain agy's active login from this .gemini. The empty marker selects the
+   * unified slot. agy replaces files on save, so either kind of link would break. A fresh
+   * snapshot uses Google's reusable refresh token without ever writing a session's changes back.
+   */
   readonly antigravityLogin?: string | undefined;
   /** Files written in the config folder, by path relative to it. */
   readonly files: ReadonlyArray<{ readonly rel: string; readonly content: string }>;
@@ -44,6 +49,14 @@ export interface ResetPlan {
   readonly failAt?: string | undefined;
 }
 
+/** Strip native filesystem paths from errors before crossing the reset process boundary. */
+export const resetErrorMessage = (error: unknown): string => {
+  if (!(error instanceof Error)) return "Reset failed";
+  if ("syscall" in error)
+    return `Filesystem operation failed (${"code" in error ? String(error.code) : "EIO"})`;
+  return error.message;
+};
+
 /**
  * Carries out `plan` with `fs` in this process, whose working folder it moves: run it in a process
  * of its own (`resetOwnedHome`). It walks the tree one name at a time. It enters a folder only
@@ -54,10 +67,12 @@ export interface ResetPlan {
  * once the folder it is in has been checked. Off Linux a folder without search permission is made
  * private through a handle opened without following a link and checked first; one that can't be
  * opened either fails the reset, naming it.
- * Anything that fails but a name gone meanwhile fails the reset. Self-contained: it uses only the
- * `fs` and `process` it is given (`owned-walker.ts` runs it).
+ * Anything that fails but a name gone meanwhile fails the reset. The Linux login transfer runs the system
+ * file copier with pinned descriptors so a source mode change cannot affect the 0600 destination.
+ * Only publish after validation. Hold the descriptors until the final identity checks to allow
+ * rollback through the original directory even if its name changes. No contents pass through JS.
  */
-/* oxlint-disable unicorn/consistent-function-scoping -- the walk keeps all it uses inside it, needing only the `fs` and `process` it is given */
+/* oxlint-disable unicorn/consistent-function-scoping -- the walk shares its filesystem and process with the nested steps */
 export const walkOwnedHome = (
   fs: typeof NodeFs,
   proc: Pick<NodeJS.Process, "chdir" | "platform" | "pid" | "getuid">,
@@ -295,64 +310,133 @@ export const walkOwnedHome = (
     for (const _ of steps) leave();
     written.push({ rel: steps.join("/"), ids });
   };
-  // Plain agy is authoritative. It replaces files on save, breaking either kind of link.
-  // Google's reusable refresh token lets each process refresh independently. Never export a
-  // session's replacement back into the person's home. Single-use rotation would need CLI support.
-  const loginFiles = new Map<string, Id>();
-  const legacy = "antigravity-oauth-token";
-  const unified = `${legacy}-unified`;
-  const marker = `${unified}-session`;
   const cli = "antigravity-cli";
-  const privateFile = (file: NodeFs.Stats) =>
-    file.isFile() &&
-    file.nlink === 1 &&
-    file.uid === proc.getuid?.() &&
-    (file.mode & 0o7777) === 0o600;
-  // Pin each source component without opening it for reading. Only copyFile sees the bytes.
-  // Unlike enter(), this never changes the permissions of anything in the person's home.
-  const source = (path: string, use: (pinned: string, found: NodeFs.Stats) => void) => {
-    const found = look(path);
-    if (found === undefined) return;
-    const fd = fs.openSync(path, O_PATH | NOFOLLOW);
-    try {
-      const pinned = fs.fstatSync(fd);
-      if (!same(pinned, found)) fail("Antigravity sign-in changed during reset");
-      use(`/proc/self/fd/${fd}`, pinned);
-      const after = fs.lstatSync(path);
-      if (!same(after, pinned) || (pinned.isFile() && after.ctimeMs !== pinned.ctimeMs))
-        fail("Antigravity sign-in changed during reset");
-    } finally {
-      fs.closeSync(fd);
-    }
-  };
-  const snapshotLogin = (native: string) => {
-    source(native, (gemini, root) => {
-      if (!root.isDirectory() || plan.native === undefined || !same(root, plan.native))
-        fail("Expected a stable ~/.gemini directory with no links");
-      source(`${gemini}/${cli}`, (folder, dir) => {
-        if (!dir.isDirectory()) fail("Expected a real ~/.gemini/antigravity-cli directory");
-        // agy selects the unified login by the existence of an empty file. Recreate just
-        // that signal, even for a keyring-backed login. Never fall back to an inactive slot.
-        const flag = look(`${folder}/${marker}`);
-        if (flag !== undefined) {
-          if (!privateFile(flag) || flag.size !== 0) fail("Invalid Antigravity session marker");
-          fs.writeFileSync(marker, "", { flag: "wx", mode: 0o600 });
-          loginFiles.set(marker, fs.lstatSync(marker));
-        }
-        const name = flag === undefined ? legacy : unified;
-        source(`${folder}/${name}`, (token, file) => {
-          if (!privateFile(file))
-            fail("Expected a private Antigravity sign-in file (0600, no links)");
-          before("snapshot", name, `${native}/${cli}`);
-          // The sweep removed every old name. Refuse a fresh entry raced into place.
-          fs.copyFileSync(token, name, fs.constants.COPYFILE_EXCL);
-          loginFiles.set(name, fs.lstatSync(name));
+  const snapshotLogin = (native: string, verifyFolders: () => void) => {
+    const legacy = "antigravity-oauth-token";
+    const unified = `${legacy}-unified`;
+    const marker = `${unified}-session`;
+    const privateFile = (file: NodeFs.Stats) =>
+      file.isFile() &&
+      file.nlink === 1 &&
+      file.uid === proc.getuid?.() &&
+      (file.mode & 0o7777) === 0o600;
+    const pinned = (fd: number) => `/proc/self/fd/${fd}`;
+    const descriptors: number[] = [];
+    const checks: Array<() => void> = [];
+    const staged = new Map<string, { fd: number; temp: string; size: number }>();
+    const changed = () => fail("Antigravity sign-in changed during reset");
+    const pinSource = (path: string) => {
+      const found = look(path);
+      if (found === undefined) {
+        checks.push(() => {
+          if (look(path) !== undefined) changed();
         });
-        const after = look(`${folder}/${marker}`);
-        if (flag === undefined ? after !== undefined : after === undefined || !same(flag, after))
-          fail("Antigravity session marker changed during reset");
+        return undefined;
+      }
+      const fd = fs.openSync(path, O_PATH | NOFOLLOW);
+      descriptors.push(fd);
+      const file = fs.fstatSync(fd);
+      if (!same(file, found)) changed();
+      checks.push(() => {
+        const now = fs.lstatSync(path);
+        if (
+          !same(file, now) ||
+          (file.isFile() &&
+            (!privateFile(now) || file.ctimeMs !== now.ctimeMs || file.size !== now.size))
+        )
+          changed();
       });
-    });
+      return { fd, file };
+    };
+    const stage = (name: string, size: number) => {
+      const temp = `.${name}.${proc.pid}.${Math.random().toString(16).slice(2)}.tmp`;
+      const fd = fs.openSync(
+        temp,
+        fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | NOFOLLOW,
+        0o600,
+      );
+      descriptors.push(fd);
+      staged.set(name, { temp, fd, size });
+      if (!privateFile(fs.fstatSync(fd))) changed();
+      return fd;
+    };
+    const validate = (path: string, fd: number, size: number) => {
+      const current = fs.lstatSync(path);
+      if (!same(fs.fstatSync(fd), current) || !privateFile(current) || current.size !== size)
+        changed();
+    };
+    const stageActiveLogin = () => {
+      const root = pinSource(native);
+      if (root === undefined) return;
+      if (!root.file.isDirectory() || plan.native === undefined || !same(root.file, plan.native))
+        changed();
+      const folder = pinSource(`${pinned(root.fd)}/${cli}`);
+      if (folder === undefined) return;
+      if (!folder.file.isDirectory()) changed();
+      const flag = pinSource(`${pinned(folder.fd)}/${marker}`);
+      if (flag !== undefined) {
+        if (!privateFile(flag.file) || flag.file.size !== 0) changed();
+        stage(marker, 0);
+      }
+      const name = flag === undefined ? legacy : unified;
+      const token = pinSource(`${pinned(folder.fd)}/${name}`);
+      if (token === undefined) return;
+      if (!privateFile(token.file)) changed();
+      const dest = stage(name, token.file.size);
+      before("snapshot", name, `${native}/${cli}`);
+      const copy = spawnSync(
+        "/bin/dd",
+        ["if=/proc/self/fd/3", "of=/proc/self/fd/4", "conv=notrunc"],
+        {
+          env: {},
+          stdio: ["ignore", "ignore", "ignore", token.fd, dest],
+        },
+      );
+      if (copy.error) throw copy.error;
+      if (copy.status !== 0)
+        throw Object.assign(new Error("Sign-in transfer failed"), { code: "EIO" });
+    };
+    const directory = fs.openSync(".", O_PATH | DIRECTORY);
+    descriptors.push(directory);
+    try {
+      stageActiveLogin();
+      for (const check of checks) check();
+      for (const { temp, fd, size } of staged.values()) validate(temp, fd, size);
+      for (const [name, { temp }] of staged) {
+        if (look(name) !== undefined) changed();
+        fs.renameSync(temp, name);
+      }
+      verifyFolders();
+      for (const name of [legacy, unified, marker]) {
+        before("check-login", name);
+        const expected = staged.get(name);
+        if (expected !== undefined) validate(name, expected.fd, expected.size);
+        else if (look(name) !== undefined) changed();
+      }
+      for (const check of checks) check();
+    } catch (error) {
+      let failure = error;
+      const attempt = (step: () => void) => {
+        try {
+          step();
+        } catch (cleanupError) {
+          failure = cleanupError;
+        }
+      };
+      for (const [name, { temp, fd }] of staged) {
+        attempt(() => fs.ftruncateSync(fd, 0));
+        for (const entry of [temp, name]) {
+          attempt(() => {
+            const path = `${pinned(directory)}/${entry}`;
+            const found = look(path);
+            if (found !== undefined && same(found, fs.fstatSync(fd))) fs.unlinkSync(path);
+          });
+        }
+      }
+      throw failure;
+    } finally {
+      for (const fd of descriptors) fs.closeSync(fd);
+    }
   };
   const keepLogin = (name: string, target: string) => {
     const found = look(name);
@@ -384,42 +468,37 @@ export const walkOwnedHome = (
   if (!same(ensure(plan.config), config)) fail(`${here} changed while Gram reset it`);
   if (plan.login !== undefined) keepLogin(plan.login.name, plan.login.target);
   for (const file of plan.files) writeFile(file.rel, file.content);
-  let loginFolder: Id | undefined;
-  if (plan.antigravityLogin !== undefined) {
-    loginFolder = ensure(cli);
-    snapshotLogin(plan.antigravityLogin);
-    leave();
-  }
-  leave();
-  leave();
   const stillHeld = (name: string, id: Id) => {
     const found = look(name);
     if (found === undefined || found.isSymbolicLink() || !found.isDirectory() || !same(found, id))
       fail(`${here}/${name} changed while Gram reset it`);
     if (!enter(name)) fail(`${here}/${name} changed while Gram reset it`);
   };
-  before("final", plan.home);
-  stillHeld(plan.home, home);
-  stillHeld(plan.config, config);
-  for (const { rel, ids } of written) {
-    const steps = rel === "" ? [] : rel.split("/");
-    steps.forEach((step, at) => stillHeld(step, ids[at]!));
-    for (const _ of steps) leave();
-  }
-  if (loginFolder !== undefined) {
-    stillHeld(cli, loginFolder);
-    for (const name of [legacy, unified, marker]) {
-      const expected = loginFiles.get(name);
-      before("check-login", name);
-      const found = look(name);
-      if (
-        expected === undefined
-          ? found !== undefined
-          : found === undefined || !same(found, expected) || !privateFile(found)
-      )
-        fail("Antigravity sign-in changed during reset");
-    }
+  const verifyFolders = () => {
     leave();
+    leave();
+    before("final", plan.home);
+    stillHeld(plan.home, home);
+    stillHeld(plan.config, config);
+    for (const { rel, ids } of written) {
+      const steps = rel === "" ? [] : rel.split("/");
+      steps.forEach((step, at) => stillHeld(step, ids[at]!));
+      for (const _ of steps) leave();
+    }
+  };
+  if (plan.antigravityLogin === undefined) {
+    verifyFolders();
+    return;
+  }
+  try {
+    const folder = ensure(cli);
+    snapshotLogin(plan.antigravityLogin, () => {
+      leave();
+      verifyFolders();
+      stillHeld(cli, folder);
+    });
+  } catch (error) {
+    fail(`Antigravity sign-in snapshot failed (${code(error) ?? "EIO"})`);
   }
 };
 /* oxlint-enable unicorn/consistent-function-scoping */

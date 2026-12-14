@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import { Socket } from "node:net";
 
-import { type ResetPlan, walkOwnedHome } from "./owned-walk.ts";
+import { resetErrorMessage, type ResetPlan, walkOwnedHome } from "./owned-walk.ts";
 
 const PLAN_AND_ANSWER_FD = 3;
 
@@ -11,7 +11,7 @@ const answerTo = (planLine: string): string => {
     walkOwnedHome(fs, process, JSON.parse(planLine) as ResetPlan);
     return JSON.stringify({ ok: true });
   } catch (error) {
-    return JSON.stringify({ error: error instanceof Error ? error.message : String(error) });
+    return JSON.stringify({ error: resetErrorMessage(error) });
   }
 };
 

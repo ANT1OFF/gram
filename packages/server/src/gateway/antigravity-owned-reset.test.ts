@@ -188,9 +188,110 @@ describe.skipIf(process.platform !== "linux")("plain agy's Linux file login", ()
           expect(Exit.isFailure(yield* Effect.exit(reset))).toBe(true);
           expect(existsSync(`${other}.moved`)).toBe(true);
           expect(readFileSync(target, "utf8")).toBe("outside");
-          if (swap !== "copy") expect(readFileSync(join(owned, unified), "utf8")).toBe("first");
+          if (swap === "copy") {
+            expect(statSync(`${other}.moved`).size).toBe(0);
+            expect(lstatSync(join(owned, unified)).isSymbolicLink()).toBe(true);
+          } else expect(filesUnder(owned)).toEqual(["settings.json"]);
+          expect(existsSync(join(owned, marker))).toBe(false);
         } finally {
           resetTesting.plan = {};
+          rmSync(root, { recursive: true, force: true });
+        }
+      }),
+    );
+
+  it.effect("reports a filesystem code without disclosing the source path", () =>
+    Effect.gen(function* () {
+      const { root, data } = yield* prepared;
+      try {
+        const home = join(root, "private".repeat(50));
+        const error = yield* Effect.flip(prepareOwnedAntigravityHome(data, home, { HOME: home }));
+        expect(error.message).toContain("ENAMETOOLONG");
+        expect(error.message).not.toContain(root);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }),
+  );
+
+  it.effect("removes both published files if the final folder verification fails", () =>
+    Effect.gen(function* () {
+      const { root, owned, reset } = yield* signedIn;
+      try {
+        resetTesting.plan = { failAt: "final" };
+        expect(Exit.isFailure(yield* Effect.exit(reset))).toBe(true);
+        expect(filesUnder(owned)).toEqual(["settings.json"]);
+      } finally {
+        resetTesting.plan = {};
+        rmSync(root, { recursive: true, force: true });
+      }
+    }),
+  );
+
+  // Interpose on exclusive creation itself, before the walker's first lookup by name.
+  for (const race of ["chmod", "remove", "replace token", "replace marker", "fill marker"])
+    it.effect(`cleans up its own 0600 files after a race: ${race}`, () =>
+      Effect.gen(function* () {
+        const { root, native, owned } = yield* signedIn;
+        const cwd = process.cwd();
+        const modes: number[] = [];
+        const replacing = race.startsWith("replace");
+        const name = race.endsWith("marker") ? marker : unified;
+        let replacement: string | undefined;
+        let staged: number | undefined;
+        let transferred: number | undefined;
+        try {
+          const observed = {
+            ...fs,
+            openSync: (path: fs.PathLike, flags: string | number, mode?: fs.Mode | null) => {
+              const fd = fs.openSync(path, flags, mode);
+              if (typeof path === "string" && path.startsWith(`.${name}.`)) {
+                staged = fd;
+                modes.push(fs.fstatSync(fd).mode & 0o777);
+                if (race === "chmod") chmodSync(join(native, unified), 0o644);
+                if (race === "remove") rmSync(join(native, unified));
+                if (replacing) {
+                  fs.renameSync(path, join(root, "moved"));
+                  writeFileSync(path, name === marker ? "" : "other", { mode: 0o600 });
+                  replacement = join(owned, path);
+                }
+              }
+              return fd;
+            },
+            renameSync: (from: fs.PathLike, to: fs.PathLike) => {
+              fs.renameSync(from, to);
+              if (race === "fill marker" && to === marker) writeFileSync(to, "changed");
+            },
+            ftruncateSync: (fd: number, len?: number) => {
+              if (fd === staged) {
+                const file = fs.fstatSync(fd);
+                modes.push(file.mode & 0o777);
+                transferred = file.size;
+              }
+              fs.ftruncateSync(fd, len);
+            },
+          };
+          expect(() =>
+            walkOwnedHome(observed, process, {
+              data: join(root, "data"),
+              home: "antigravity-owned-home",
+              config: ".gemini",
+              native: statSync(dirname(native)),
+              antigravityLogin: dirname(native),
+              files: [],
+            }),
+          ).toThrow(/sign-in snapshot/);
+          expect(modes).toEqual([0o600, 0o600]);
+          if (name === unified) expect(transferred).toBe("first".length);
+          if (replacing) {
+            expect(statSync(join(root, "moved")).size).toBe(0);
+            expect(replacement).toBeDefined();
+            expect(readFileSync(replacement!, "utf8")).toBe(name === marker ? "" : "other");
+            rmSync(replacement!);
+          }
+          expect(filesUnder(owned)).toEqual(["settings.json"]);
+        } finally {
+          process.chdir(cwd);
           rmSync(root, { recursive: true, force: true });
         }
       }),
