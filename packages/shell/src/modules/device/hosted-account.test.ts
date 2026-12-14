@@ -10,6 +10,7 @@ describe("saysNoStore", () => {
       "private, no-store",
       " NO-STORE ,max-age=0",
       'x="a,b", no-store',
+      "public,\tno-store\t",
     ])
       expect(saysNoStore(header), header).toBe(true);
   });
@@ -25,6 +26,12 @@ describe("saysNoStore", () => {
       'x-note="no-store"',
       'x-note="a\\", no-store',
       'x-note="open, no-store',
+      // Blanks HTTP doesn't take as blanks make another word.
+      "public, \u00a0no-store",
+      "no-store\u00a0",
+      "no-store\u2003",
+      "\u3000no-store",
+      "no-store\n",
     ])
       expect(saysNoStore(header), String(header)).toBe(false);
   });

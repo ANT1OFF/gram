@@ -298,7 +298,10 @@ export interface HostedDevice extends HostedWorkerMachines, HostedAsks, AsksDeci
     agent: HostedSiteAgent,
     with_: {
       readonly read: () => Promise<AgyRead>;
-      readonly confirm: (facts: AgentLoginFacts) => Promise<AgentLoginConfirmed>;
+      readonly confirm: (
+        facts: AgentLoginFacts,
+        still: () => boolean,
+      ) => Promise<AgentLoginConfirmed>;
       readonly fetch: SiteFetch;
       readonly current: () => boolean;
       readonly there: () => boolean;

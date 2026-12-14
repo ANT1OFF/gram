@@ -207,6 +207,27 @@ describe("an agent's login for the server's site", () => {
     expect(ended.seen.map((each) => each.url)).toEqual([`${NAMED}/agent-logins/import`]);
   });
 
+  it("gives the dialog a check that fails once the sign-in ends, so no dialog opens for it", async () => {
+    await onNamed();
+    const device = await setUp(true);
+    await device.signIn(origin);
+    const ended = fakes();
+    const stills: Array<boolean> = [];
+    expect(
+      await device.sendAgentLogin(origin, "w1", "antigravity", {
+        ...ended.with,
+        confirm: async (_facts, still) => {
+          stills.push(still());
+          await device.signOut(origin);
+          stills.push(still());
+          return still() ? true : "refused";
+        },
+      }),
+    ).toEqual({ outcome: "refused" });
+    expect(stills).toEqual([true, false]);
+    expect(ended.seen).toEqual([]);
+  });
+
   it("is refused, with nothing read, from a server not on https, loopback included", async () => {
     fake.state.namesAgentLogins = true;
     fake.state.namesAccount = true;
@@ -306,6 +327,8 @@ describe("an agent's login for the server's site", () => {
       [200, { "cache-control": 'public, max-age=60, x-note="foo, no-store, bar"' }],
       [200, { "cache-control": 'x-note="a\\", no-store' }],
       [200, { "cache-control": "no-store-ish" }],
+      [200, { "cache-control": "public, \u00a0no-store" }],
+      [200, { "cache-control": "no-store\u00a0" }],
       [302, { location: "https://elsewhere.example/account", "cache-control": "no-store" }],
       [500, { "cache-control": "no-store" }],
     ] as const) {

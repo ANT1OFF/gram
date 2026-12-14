@@ -68,6 +68,9 @@ class FakeWindow extends EventEmitter {
   }
   show() {}
   focus() {}
+  isFocused() {
+    return this.webContents.focused;
+  }
   setTitle() {}
 }
 
@@ -109,6 +112,7 @@ const AGENT = { agent: "antigravity" };
 let clock = 0;
 let calls: Array<{ origin: string; workspace: string; agent: string }> = [];
 let afterConfirm: ((call: SiteAgentLoginCall) => Promise<HostedSiteAgentLogin>) | undefined;
+let stillSignedIn = true;
 
 const setUp = (before?: (site: FakeContents) => void) => {
   calls = [];
@@ -123,13 +127,16 @@ const setUp = (before?: (site: FakeContents) => void) => {
     agentLogin: async (call) => {
       calls.push({ origin: call.origin, workspace: call.workspace, agent: call.agent });
       before?.(FakeWindow.made.at(-1)!.webContents);
-      const sending = await call.confirm({
-        server: "Example",
-        host: "hosted.example",
-        organisation: "Acme",
-        email: "someone@example.com",
-        person: { sub: "person-ada", name: "Ada Lovelace", email: "ada@acme.example" },
-      });
+      const sending = await call.confirm(
+        {
+          server: "Example",
+          host: "hosted.example",
+          organisation: "Acme",
+          email: "someone@example.com",
+          person: { sub: "person-ada", name: "Ada Lovelace", email: "ada@acme.example" },
+        },
+        () => stillSignedIn && call.current(),
+      );
       if (sending === "refused") return { outcome: "refused" };
       if (!sending) return { outcome: "declined" };
       if (afterConfirm !== undefined) return afterConfirm(call);
@@ -166,6 +173,7 @@ beforeEach(() => {
   clock += AGENT_LOGIN_EVERY_MS * 10;
   switches.clear();
   afterConfirm = undefined;
+  stillSignedIn = true;
 });
 
 describe("a hosted site's call for an agent's login", () => {
@@ -467,9 +475,59 @@ describe("a hosted site's call for an agent's login", () => {
       });
       click();
       const asking = ask();
+      await vi.advanceTimersByTimeAsync(400);
+      // No dialog while the window is still without focus.
+      expect(dialogs).toEqual([]);
       await vi.advanceTimersByTimeAsync(AGENT_LOGIN_REFOCUS_MS);
       expect(await asking).toEqual({ outcome: "connected", email: "someone@example.com" });
       expect(dialogs).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows no dialog when the focus goes again, the sign-in ends, or the time is up as the focus comes back", async () => {
+    vi.useFakeTimers();
+    try {
+      const cases: Array<[string, (contents: FakeContents) => void]> = [
+        [
+          "focus back, then gone again before the dialog",
+          (contents) => {
+            contents.focused = true;
+            contents.emit("focus");
+            contents.focused = false;
+          },
+        ],
+        [
+          "the sign-in ended while it waited",
+          (contents) => {
+            stillSignedIn = false;
+            contents.focused = true;
+            contents.emit("focus");
+          },
+        ],
+        [
+          "focus back after the wait, on a clock the timer didn't keep",
+          (contents) => {
+            clock += AGENT_LOGIN_REFOCUS_MS + 1;
+            contents.focused = true;
+            contents.emit("focus");
+          },
+        ],
+      ];
+      for (const [why, during] of cases) {
+        const { ask, click, site } = setUp((contents) => {
+          contents.focused = false;
+          setTimeout(() => during(contents), 500);
+        });
+        click();
+        const asking = ask();
+        await vi.advanceTimersByTimeAsync(AGENT_LOGIN_REFOCUS_MS);
+        expect(await asking, why).toEqual({ outcome: "refused" });
+        expect(dialogs, why).toEqual([]);
+        expect(site.fetched, why).toEqual([]);
+        clock += AGENT_LOGIN_EVERY_MS * 10;
+      }
     } finally {
       vi.useRealTimers();
     }

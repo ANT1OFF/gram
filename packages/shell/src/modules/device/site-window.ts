@@ -52,13 +52,21 @@ import { makeSitePanes } from "./site-pane.ts";
 /** How long a window that lost the person's focus while its login was read may take to get it back. */
 export const AGENT_LOGIN_REFOCUS_MS = 3_000;
 
-/** Whether `contents` has the focus, or gets it back within `ms`. */
-export const refocused = (contents: WebContents, ms: number): Promise<boolean> => {
+/**
+ * Whether `contents` has the focus, or gets it back within `ms` as `elapsed` counts it, a focus
+ * that comes later than that counting for nothing.
+ */
+export const refocused = (
+  contents: WebContents,
+  ms: number,
+  elapsed: () => number = () => performance.now(),
+): Promise<boolean> => {
   if (contents.isFocused()) return Promise.resolve(true);
+  const from = elapsed();
   return new Promise((resolve) => {
     const back = () => {
       clearTimeout(timer);
-      resolve(!contents.isDestroyed() && contents.isFocused());
+      resolve(!contents.isDestroyed() && contents.isFocused() && elapsed() - from <= ms);
     };
     const timer = setTimeout(() => {
       contents.removeListener("focus", back);
@@ -79,9 +87,10 @@ export interface SiteAgentLoginCall {
   /**
    * Shows the app's own dialog over the site's window, only while the page is there as it was and
    * its window has the person's focus, or gets it back within `AGENT_LOGIN_REFOCUS_MS`, as it does
-   * once an OS prompt for a keyring closes: true only when the person chose to send.
+   * once an OS prompt for a keyring closes, and only when `still` holds as it is about to open,
+   * with the page and both it and its window focused then: true only when the person chose to send.
    */
-  readonly confirm: (facts: AgentLoginFacts) => Promise<AgentLoginConfirmed>;
+  readonly confirm: (facts: AgentLoginFacts, still: () => boolean) => Promise<AgentLoginConfirmed>;
   /** A request on the site's own session, its cookie and nobody else's. */
   readonly fetch: SiteFetch;
   /**
@@ -243,9 +252,16 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
         current,
         there,
         focused: () => current() && contents.isFocused(),
-        confirm: async (facts) => {
-          if (!current() || !(await refocused(contents, AGENT_LOGIN_REFOCUS_MS)) || !current())
+        confirm: async (facts, still) => {
+          if (!current() || !(await refocused(contents, AGENT_LOGIN_REFOCUS_MS, elapsed)))
             return "refused";
+          const shownNow =
+            still() &&
+            current() &&
+            !contents.isDestroyed() &&
+            contents.isFocused() &&
+            site.owner.isFocused();
+          if (!shownNow) return "refused";
           const chosen = await dialog.showMessageBox(
             site.owner,
             agentLoginDialog(facts, options.platform ?? process.platform),

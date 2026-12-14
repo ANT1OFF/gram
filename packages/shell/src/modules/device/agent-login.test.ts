@@ -210,6 +210,30 @@ describe("sending an agent's login", () => {
     const { options, seen } = setUp([], { confirm: async () => "refused" });
     expect(await importAgentLogin(options)).toEqual({ outcome: "refused" });
     expect(seen).toEqual([]);
+    // A dialog that failed to open is not the person's Cancel.
+    const broken = setUp([], {
+      confirm: async () => {
+        throw new Error("no dialog");
+      },
+    });
+    expect(await importAgentLogin(broken.options)).toEqual({ outcome: "refused" });
+    expect(broken.seen).toEqual([]);
+  });
+
+  it("gives the dialog the sign-in's and page's own check, to ask as it opens", async () => {
+    let current = true;
+    const stills: Array<boolean> = [];
+    const { options } = setUp([], {
+      current: () => current,
+      confirm: async (_facts, still) => {
+        stills.push(still());
+        current = false;
+        stills.push(still());
+        return "refused";
+      },
+    });
+    await importAgentLogin(options);
+    expect(stills).toEqual([true, false]);
   });
 
   it("sends nothing when the person chooses Cancel", async () => {
@@ -255,9 +279,9 @@ describe("sending an agent's login", () => {
     const asking = during.options.confirm;
     during.options = {
       ...during.options,
-      confirm: async (facts) => {
+      confirm: async (facts, still) => {
         there = false;
-        return asking(facts);
+        return asking(facts, still);
       },
     };
     expect(await importAgentLogin(during.options)).toEqual({ outcome: "refused" });

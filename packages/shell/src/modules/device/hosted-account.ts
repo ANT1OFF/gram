@@ -16,10 +16,12 @@ export interface AccountShown {
 
 const ACCOUNT_WAIT_MS = 10_000;
 
+const HTTP_OWS = /^[ \t]+|[ \t]+$/g;
+
 /**
  * Whether a response's `Cache-Control` has `no-store` among its own directives: a quoted argument
  * of another directive, whatever it holds, doesn't count, and neither does a header Gram can't
- * split cleanly.
+ * split cleanly. Around a directive only HTTP's own blanks, space and tab, are passed over.
  */
 export const saysNoStore = (header: string | null): boolean => {
   const directives: Array<string> = [];
@@ -40,7 +42,10 @@ export const saysNoStore = (header: string | null): boolean => {
     } else current += char;
   }
   directives.push(current);
-  return !quoted && directives.some((directive) => directive.trim().toLowerCase() === "no-store");
+  return (
+    !quoted &&
+    directives.some((directive) => directive.replace(HTTP_OWS, "").toLowerCase() === "no-store")
+  );
 };
 
 /**
