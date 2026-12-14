@@ -137,8 +137,6 @@ export const makeLimitResume = ({
   const releasable = (account: string, now: number): Effect.Effect<boolean> =>
     Effect.gen(function* () {
       if (Option.isNone(limitReadings)) return false;
-      // A successful meter read can lag an explicit refusal. Keep its timer even
-      // when the next poll still shows headroom in this pool.
       if (
         account.startsWith("antigravity/") &&
         [...runtimes.values()].some(
@@ -527,7 +525,6 @@ export const makeLimitResume = ({
             continue;
           }
         }
-        // A later poll may have found a weekly rejection while the shorter timer ran.
         if (
           wait.kind === "limit" &&
           wait.cleared === undefined &&
