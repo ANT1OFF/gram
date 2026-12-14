@@ -1,12 +1,11 @@
 import { PreviewCard } from "@base-ui/react/preview-card";
-import type { PrStatus, ReviewRequest, ReviewRequests } from "@gram/contracts";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ReviewRequest, ReviewRequests } from "@gram/contracts";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, type ReactElement, type ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 
 import { useApi } from "@/api/context";
 import { openExternalUrl } from "@/api/open-external";
-import type { Api } from "@/api/types";
 import {
   ContextMenu,
   ContextMenuCheckboxItem,
@@ -20,27 +19,29 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
-import { listen, useSubscription } from "@/lib/effects";
 import { cn } from "@/lib/utils";
 import { ExpandPresence } from "@/motion";
 import { PanelMessage } from "@/panels/panel-message";
 import { SubgroupToggle } from "@/sidebar/section-header";
 import { useServerSettings } from "@/settings-sync/store";
 import { useLayoutStore, type ReviewRequestsPlacement } from "@/stores/layout";
-import { useThreadsStore } from "@/stores/threads";
 import { useThreadDialogs } from "@/thread/thread-dialogs-store";
 
 import {
-  botReviewedRepos,
   heldForMissingBot,
   MAX_AGE_OPTIONS,
   maxAgePatch,
   noBotRepoPatch,
-  suggestedBotRepos,
   useReviewRequestFilters,
-  withBotRepo,
   type MaxAgeChoice,
 } from "./review-request-filters";
+import { currentBotRepoSuggestions, useReviewRequests } from "./use-review-requests";
+export {
+  useBotRepoSuggestions,
+  useRefreshReviewRequestsOnFocus,
+  useReviewRequests,
+  useSeedReviewBotRepos,
+} from "./use-review-requests";
 import {
   groupByRepo,
   reviewRequestWaitingOn,
@@ -61,134 +62,7 @@ import {
 import { usePrList, PrListControls } from "./pr-list-controls";
 import { prRefText } from "@/components/pr-marks-model";
 
-const theNextScheduledPollTriesAgain = (): void => {};
-
 export { PLACEMENT_OPTIONS } from "./pr-display";
-
-const reviewRequestsQuery = (api: Api) => ({
-  queryKey: ["reviewRequests"],
-  queryFn: () => api.listReviewRequests(),
-  retry: false,
-});
-
-/** Open PRs requesting the user's review; refetched when the server says the list changed. */
-export function useReviewRequests() {
-  return useQuery(reviewRequestsQuery(useApi()));
-}
-
-/** Mount once: asks the server to poll again when the window regains focus (it throttles). */
-export function useRefreshReviewRequestsOnFocus() {
-  const api = useApi();
-  useSubscription(() => {
-    const refresh = () => {
-      api.refreshReviewRequests().catch(theNextScheduledPollTriesAgain);
-    };
-    return listen(window, "focus", refresh);
-  }, [api]);
-}
-
-type ThreadsById = ReturnType<typeof useThreadsStore.getState>["byId"];
-
-const threadPrs = (byId: ThreadsById): PrStatus[] =>
-  Object.values(byId).flatMap((summary) => [
-    ...(summary.git?.pr === undefined ? [] : [summary.git.pr]),
-    ...(summary.git?.extraPrs ?? []),
-  ]);
-
-function currentBotRepoSuggestions(requests: ReviewRequests | undefined): string[] {
-  const prRepos = botReviewedRepos(threadPrs(useThreadsStore.getState().byId));
-  return suggestedBotRepos(requests?.requests ?? [], prRepos);
-}
-
-/** The repositories to suggest for the review-bot list, kept current as reviews land. */
-export function useBotRepoSuggestions(): string[] {
-  const { data } = useReviewRequests();
-  const prRepos = useThreadsStore((s) => botReviewedRepos(threadPrs(s.byId)).join("\n"));
-  return useMemo(
-    () => suggestedBotRepos(data?.requests ?? [], prRepos === "" ? [] : prRepos.split("\n")),
-    [data, prRepos],
-  );
-}
-
-const SEED_RETRY_MS = 5 * 60_000;
-
-/**
- * Mount once: fills in the review-bot list while "Wait for review bot" is on and the list has
- * never been set, as for someone who turned it on before the list existed, so the repositories a
- * bot reviews keep holding and the rest notify. Until then every repository holds, so it waits for
- * the threads' PR badges and a poll of its own that succeeds rather than save a list missing what
- * they would add, and tries again later when the poll or the save fails. A badge arrives on its own
- * after the snapshot, so for the rest of the session a bot seen on one of the user's PRs adds its
- * repository too, unless the list has had it before: one the user took off stays off.
- */
-export function useSeedReviewBotRepos() {
-  const api = useApi();
-  const queryClient = useQueryClient();
-  const { apply } = useReviewRequestFilters();
-  const unseeded = useServerSettings(
-    (s) =>
-      s.settings?.notifications.reviewRequestsAwaitBot === true &&
-      s.settings.notifications.reviewBotRepos === undefined,
-  );
-  const threadsReady = useThreadsStore((s) => s.ready);
-  const prRepos = useThreadsStore((s) => botReviewedRepos(threadPrs(s.byId)).join("\n"));
-  const offered = useRef<Set<string>>(undefined);
-  const adding = useRef<Promise<unknown>>(Promise.resolve());
-  useEffect(() => {
-    if (!unseeded || !threadsReady) return;
-    let cancelled = false;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    const later = () => {
-      if (!cancelled) retry = setTimeout(run, SEED_RETRY_MS);
-    };
-    const fresh = () => queryClient.fetchQuery({ ...reviewRequestsQuery(api), staleTime: 0 });
-    const seed = async () => {
-      const before = (await fresh()).checkedAt;
-      await api.refreshReviewRequests({ force: true });
-      const requests = await fresh();
-      if (cancelled) return;
-      if (requests.checkedAt === undefined || requests.checkedAt === before) return later();
-      const reviewBotRepos = currentBotRepoSuggestions(requests);
-      offered.current = new Set(reviewBotRepos.map((repo) => repo.toLowerCase()));
-      const save = adding.current.then(() => apply({ reviewBotRepos }));
-      adding.current = save.catch(() => {});
-      try {
-        await save;
-      } catch (error) {
-        offered.current = undefined;
-        throw error;
-      }
-    };
-    function run() {
-      seed().catch((error: unknown) => {
-        console.error("review requests: seed bot repos", error);
-        later();
-      });
-    }
-    run();
-    return () => {
-      cancelled = true;
-      clearTimeout(retry);
-    };
-  }, [unseeded, threadsReady, api, queryClient, apply]);
-  useEffect(() => {
-    const seen = offered.current;
-    if (seen === undefined || prRepos === "") return;
-    const late = prRepos.split("\n").filter((repo) => !seen.has(repo.toLowerCase()));
-    if (late.length === 0) return;
-    for (const repo of late) seen.add(repo.toLowerCase());
-    adding.current = adding.current
-      .then(async () => {
-        const listed = useServerSettings.getState().settings?.notifications.reviewBotRepos;
-        if (listed !== undefined)
-          await apply({ reviewBotRepos: late.reduce(withBotRepo, [...listed]) });
-      })
-      .catch((error: unknown) => {
-        console.error("review requests: add late bot repos", error);
-        for (const repo of late) seen.delete(repo.toLowerCase());
-      });
-  }, [prRepos, apply]);
-}
 
 /**
  * The same list as the right panel's Reviews tab, for a sidebar kept to threads. The space under

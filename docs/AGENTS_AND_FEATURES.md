@@ -627,7 +627,7 @@ limits or cost for it. Like Grok Build, it can't hand its session to another age
 thread moves to it or from it as a fresh session, under
 [switching a thread's agent](#switching-a-threads-agent)), and runs on no gateway profile.
 
-Antigravity can be a workspace's worker, but only at Full autonomy. Its ACP Auto and Bypass let
+Antigravity can be a workspace's orchestrator or worker only at Full autonomy. Its ACP Auto and Bypass let
 some external connector calls through without a card, so it can't enforce the outward gate that
 Supervised and Publish need. Under those levels, or where a host's decision policy asks before
 actions leave the machine, the worker models list says it needs Full autonomy and a spawn on it
@@ -637,8 +637,13 @@ can open: a revival, a reopen, a restart, an adoption or a model switch. Autonom
 completed one's turn is stopped, and its next open is refused. On the desktop and on joined machines
 alike it runs on Gram's own config folder (above), drops environment variables that would point it
 at another config or hand down permission grants, and refuses a folder's `.agents` customizations. It takes no message mid-turn: one the orchestrator sends while it
-works waits for its next turn, and the orchestrator is told so. A deployment can also make it an
-orchestrator with `GRAM_ROLE_AGENTS=antigravity`, under the same Full-only rule. A role's standing instructions reach
+works waits for its next turn, and the orchestrator is told so. To move an orchestrator,
+choose **Start fresh in Antigravity** in Settings → Workspaces → Models or choose a Gemini
+model from the thread's model picker. The CLI must list a model on a signed-in session.
+Moving to or from Antigravity starts a new session with the workspace handoff.
+Switch the orchestrator to Claude Code or Codex before lowering autonomy. Digests that arrive
+mid-turn wait for the next turn. Claude's idle compaction and automatic plan quota readings
+are unavailable on Antigravity. A role's standing instructions reach
 it through its system prompt: ACP's client system prompt (`append`) where the CLI advertises it,
 else `_meta.antigravity.systemPrompt.append`. A sandbox that holds no
 keyring sign-in runs it on the `GEMINI_API_KEY` in its environment: Gram signs in with that key

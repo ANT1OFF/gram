@@ -7,9 +7,9 @@ import { Hint } from "@/components/hint";
 import { Button } from "@/components/ui/button";
 import { modelDisplayName, useModels } from "@/composer/models";
 import { useThreadsStore } from "@/stores/threads";
-import { continueLabel, leavesLine } from "@/thread/agent-switch-model";
+import { continueLabel, freshLabel, leavesLine } from "@/thread/agent-switch-model";
 import { useThreadDialogs } from "@/thread/thread-dialogs-store";
-import { useSwitchOffer } from "@/thread/use-switch-offer";
+import { useSwitchOffers } from "@/thread/use-switch-offer";
 
 import { HandingOff, SaveFirst } from "./fresh-session";
 import { useHandoff } from "./use-board-actions";
@@ -82,7 +82,8 @@ export function SwitchOrchestratorAction({
 }) {
   const current = useThreadsStore((s) => s.byId[thread.id]?.thread) ?? thread;
   const identity = useThreadsStore((s) => s.byId[thread.id]?.identity);
-  const offer = useSwitchOffer(thread.id);
+  const targets = useSwitchOffers(thread.id);
+  const offer = targets[0]?.offer ?? { offered: false as const };
   const pending =
     saved !== undefined && current.sessionSwitch === undefined && savedDiffers(saved, current.model)
       ? saved
@@ -91,22 +92,47 @@ export function SwitchOrchestratorAction({
     pending !== undefined &&
     offer.offered &&
     offer.refusal === undefined &&
+    offer.fresh === undefined &&
     offer.to === pending.agent &&
     pending.profileId === undefined &&
     current.model.profileId === undefined;
-  const open = () => useThreadDialogs.getState().open({ kind: "continueIn", threadId: thread.id });
-  const button = (refusal: string | undefined) => (
-    <Button
-      size="sm"
-      variant="outline"
-      disabled={disabled || refusal !== undefined}
-      aria-description={refusal}
-      onClick={open}
-      data-testid="switch-orchestrator-open"
-    >
-      {offer.offered ? `${continueLabel(offer.to)}…` : ""}
-    </Button>
-  );
+  const savedAvailable =
+    pending?.agent !== "antigravity" ||
+    current.model.agent === "antigravity" ||
+    targets.some(
+      ({ offer: candidate, models }) =>
+        candidate.to === "antigravity" &&
+        candidate.refusal === undefined &&
+        models?.some((model) => model.id === pending.model),
+    );
+  const button = (target: (typeof targets)[number]["offer"], primary = false) => {
+    const action = (
+      <Button
+        key={target.to}
+        size="sm"
+        variant="outline"
+        disabled={disabled || target.refusal !== undefined}
+        aria-description={target.refusal}
+        onClick={() =>
+          useThreadDialogs.getState().open({
+            kind: "continueIn",
+            threadId: thread.id,
+            ...(primary && !target.fresh ? {} : { to: target.to }),
+          })
+        }
+        data-testid={primary ? "switch-orchestrator-open" : undefined}
+      >
+        {target.fresh ? freshLabel(target.to) : continueLabel(target.to)}…
+      </Button>
+    );
+    return target.refusal === undefined ? (
+      action
+    ) : (
+      <Hint key={target.to} label={target.refusal} side="bottom" render={<span tabIndex={0} />}>
+        {action}
+      </Hint>
+    );
+  };
   return (
     <div
       className="flex flex-wrap items-center justify-between gap-2"
@@ -124,7 +150,15 @@ export function SwitchOrchestratorAction({
           </p>
         )}
       </div>
-      {pending !== undefined && !carries && state !== undefined ? (
+      {pending === undefined &&
+        targets
+          .slice(1)
+          .map(
+            ({ offer: other }) =>
+              (other.to === "antigravity" || current.model.agent === "antigravity") &&
+              button(other),
+          )}
+      {pending !== undefined && savedAvailable && !carries && state !== undefined ? (
         <StartFreshOn
           state={state}
           running={current}
@@ -133,14 +167,7 @@ export function SwitchOrchestratorAction({
           disabled={disabled}
         />
       ) : (
-        offer.offered &&
-        (offer.refusal === undefined ? (
-          button(undefined)
-        ) : (
-          <Hint label={offer.refusal} side="bottom" render={<span tabIndex={0} />}>
-            {button(offer.refusal)}
-          </Hint>
-        ))
+        offer.offered && button(offer, true)
       )}
     </div>
   );

@@ -306,6 +306,7 @@ export const makeMessageQueue = ({
           message:
             "Input is held for the orchestrator switch. Wait for it to finish or cancel it before steering.",
         });
+      if (options?.interrupt !== true && rt.capabilities?.steer !== true) return false;
       const before = rt.noteHeard;
       const input = yield* withWaitNote(rt, sent, turn.id);
       const messageId = randomUUID();

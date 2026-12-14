@@ -76,8 +76,8 @@ export const needsFullLine = (agent: AgentKind, hooked: boolean): string =>
  * reopen, a boot, an adoption, a model switch or a lowered charter can't bring one back under a
  * gate it can't hold. A plain thread, a dream and every other harness are left to their policy.
  */
-export const gatedRoleRefusal = (
-  thread: Pick<Thread, "role" | "spawnedBy" | "model">,
+export const gatedRoleRefusal = <M extends Pick<ModelRef, "agent">>(
+  thread: Pick<Thread, "role" | "spawnedBy"> & { readonly model: M },
   gate: OutwardGate | undefined,
   hooked: boolean,
 ): string | undefined => {
@@ -103,4 +103,16 @@ export const hookedRoleRefusal = (
 ): Effect.Effect<string | undefined> =>
   holdsNoGate(thread.model.agent)
     ? Effect.map(hookOn, (on) => (on ? gatedRoleRefusal(thread, "all", true) : undefined))
+    : Effect.succeed(undefined);
+
+/** A fresh switch and its preview must both refuse before the outgoing checkpoint. */
+export const orchestratorGateRefusal = (
+  model: Pick<ModelRef, "agent">,
+  gate: OutwardGate | undefined,
+  hookOn: Effect.Effect<boolean>,
+) =>
+  holdsNoGate(model.agent)
+    ? Effect.map(hookOn, (hooked) =>
+        gatedRoleRefusal({ role: "orchestrator", model }, hooked ? "all" : gate, hooked),
+      )
     : Effect.succeed(undefined);

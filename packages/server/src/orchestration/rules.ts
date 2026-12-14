@@ -102,8 +102,8 @@ export { gateNeeds } from "./gate-needs.ts";
 export type OrchestrationRole = ThreadRole | "worker";
 
 /**
- * Codex and Claude Code take executable orchestration roles; Antigravity, Grok Build and OpenCode
- * the worker role; and the agents a deployment adds (`ROLE_AGENTS`) the orchestrator's too. Claude
+ * Codex and Claude Code take executable orchestration roles; Antigravity takes orchestrator and worker roles,
+ * Grok Build and OpenCode the worker role, with optional orchestration for Grok Build. Claude
  * uses its outward hook and strict Dream file bridge. Codex requires an isolated gateway home for
  * outward approval enforcement; its Dreams use guided native permissions rather than a file-only
  * guarantee. Antigravity, Grok Build and OpenCode hold no outward gate (`holdsNoGate`), so they
@@ -115,7 +115,12 @@ export type OrchestrationRole = ThreadRole | "worker";
  * ownership and confirmed system delivery remain authoritative.
  */
 export const ADMITTED: Readonly<Record<OrchestrationRole, ReadonlyArray<AgentKind>>> = {
-  orchestrator: ["claude", "codex", ...ROLE_AGENTS],
+  orchestrator: [
+    "claude",
+    "codex",
+    "antigravity",
+    ...ROLE_AGENTS.filter((agent) => agent !== "antigravity"),
+  ],
   worker: ["claude", "codex", "antigravity", "grok", "opencode"],
   dream: AgentKind.literals.filter((agent) => {
     const mode = dreamSupportFor(agent, { kind: "implementation" }).mode;

@@ -26,7 +26,7 @@ import { setWorkspacePaused } from "@/orchestration/pause-workspace";
 import { useNeedsYouCounts } from "@/orchestration/use-needs-you";
 import { useOrchestratorLedgers } from "@/orchestration/use-orchestration";
 import { useWorkerTally } from "@/orchestration/use-workspace-statuses";
-import { useOpenPrRows } from "@/reviews/open-prs";
+import { useOpenPrRows } from "@/reviews/use-open-prs";
 import { openWorkspaceSettings } from "@/settings/workspace-sheet";
 import { useThreadsStore } from "@/stores/threads";
 import { useThreadDialogs } from "@/thread/thread-dialogs-store";

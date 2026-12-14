@@ -33,7 +33,7 @@ import { cn } from "@/lib/utils";
 import { useRouteThreadId } from "@/shell/route-params";
 import { useNotificationHistory, unreadNotifications } from "@/stores/notifications";
 import { PreviewSuggestionNotice } from "@/panels/preview-suggestion";
-import { useReviewRequests } from "@/reviews/review-requests";
+import { useReviewRequests } from "@/reviews/use-review-requests";
 import { useFeature, useServerBrowser } from "@/settings/use-diagnostics";
 import { panelWorkersOnly, useEmbedShell, useRoomySidebar, useWorkersWord } from "@/embed/store";
 import { usePhone } from "@/lib/use-phone";

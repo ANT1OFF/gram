@@ -1,5 +1,6 @@
 import {
   aboveHigh,
+  type Autonomy,
   AgentKind,
   clampEffort,
   effectiveCheckout,
@@ -55,14 +56,17 @@ const AGENTS_TAKING_OVER_A_SESSION: ReadonlySet<AgentKind> = new Set<AgentKind>(
 export const switchTargets = (
   thread: Pick<Thread, "model" | "role" | "spawnedBy" | "sessionSwitch">,
   admitted: readonly AgentKind[],
+  autonomy?: Autonomy,
 ): readonly AgentKind[] => {
   if (thread.role === "orchestrator" && thread.sessionSwitch !== undefined)
     return [thread.sessionSwitch.target.agent];
   const first = otherAgent(thread.model.agent);
   const role = thread.role === "orchestrator" || thread.spawnedBy !== undefined;
-  return [first, ...OFFERED_AGENTS.filter((agent) => agent !== first)].filter(
-    (agent) => agent !== thread.model.agent && (!role || admitted.includes(agent)),
-  );
+  return [first, ...OFFERED_AGENTS.filter((agent) => agent !== first)].filter((agent) => {
+    if (agent === thread.model.agent) return false;
+    if (thread.role === "orchestrator" && agent === "antigravity") return autonomy === "full";
+    return !role || admitted.includes(agent);
+  });
 };
 
 /** The value of another agent's model in the chip's list, so a pick there is told apart. */
