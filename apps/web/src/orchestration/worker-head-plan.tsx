@@ -1,14 +1,15 @@
 import { Popover } from "@base-ui/react/popover";
-import type { ThreadId } from "@gram/contracts";
+import type { OrchestratorLedger, ThreadId } from "@gram/contracts";
 import { ChevronDown, FolderGit2 } from "lucide-react";
-import { useRef, type ReactNode } from "react";
+import { useCallback, useRef, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
+import { useThreadGit } from "@/stores/thread-selectors";
 import { useThreadsStore } from "@/stores/threads";
 import { PlanStrip, stripShown, useStripFacts } from "@/thread/plan-strip";
 
 import { workerHeadRepos, type WorkerHeadRepos } from "./board-model";
-import { useOrchestratorLedger } from "./use-orchestration";
+import { useOrchestratorLedgerSelect } from "./use-orchestration";
 
 /**
  * A live worker's second head line in the right pane, under its state: the step it is on, with its
@@ -42,13 +43,21 @@ export function WorkerHeadPlan({ worker }: { worker: ThreadId }) {
 }
 
 function useHeadRepos(worker: ThreadId): WorkerHeadRepos | undefined {
-  const summary = useThreadsStore((s) => s.byId[worker]);
-  const { data: ledger } = useOrchestratorLedger(summary?.thread.workspaceId ?? undefined);
-  if (summary === undefined || summary.git?.repo === false) return undefined;
-  const entry = ledger?.features
-    .flatMap((feature) => feature.workers)
-    .find((each) => each.threadId === worker);
-  return workerHeadRepos(summary.thread, entry);
+  const thread = useThreadsStore((s) => s.byId[worker]?.thread);
+  const repo = useThreadGit(worker)?.repo;
+  const selectEntry = useCallback(
+    (ledger: OrchestratorLedger) =>
+      ledger.features
+        .flatMap((feature) => feature.workers)
+        .find((each) => each.threadId === worker),
+    [worker],
+  );
+  const { data: entry } = useOrchestratorLedgerSelect(
+    thread?.workspaceId ?? undefined,
+    selectEntry,
+  );
+  if (thread === undefined || repo === false) return undefined;
+  return workerHeadRepos(thread, entry);
 }
 
 const CONTROL =

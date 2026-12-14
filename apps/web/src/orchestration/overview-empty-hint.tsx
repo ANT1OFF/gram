@@ -1,6 +1,6 @@
 import { useRouterState } from "@tanstack/react-router";
 
-import { useThreadsStore } from "@/stores/threads";
+import { useHasThreads } from "@/stores/thread-selectors";
 
 import { useWorkspacesQuery } from "./use-orchestration";
 
@@ -11,7 +11,7 @@ import { useWorkspacesQuery } from "./use-orchestration";
  */
 export function OverviewEmptyHint() {
   const { workspaces, settled } = useWorkspacesQuery();
-  const noThreads = useThreadsStore((s) => Object.keys(s.byId).length === 0);
+  const noThreads = !useHasThreads();
   const home = useRouterState({ select: (state) => state.location.pathname === "/" });
   if (!settled || workspaces.length > 0 || !noThreads || home) return null;
   return (

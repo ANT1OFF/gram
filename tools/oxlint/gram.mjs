@@ -69,6 +69,7 @@ import { noComment } from "./no-comment.mjs";
 import { noRawGit } from "./no-raw-git.mjs";
 import { remoteGitOnly } from "./remote-git-only.mjs";
 import { noTimer } from "./no-timer.mjs";
+import { narrowSubscriptions } from "./narrow-subscriptions.mjs";
 import { linkNotButton } from "./link-not-button.mjs";
 import { buttonPending } from "./button-pending.mjs";
 import { settingsEntry } from "./settings-entry.mjs";
@@ -691,6 +692,7 @@ export default {
     },
     "no-raw-effect": noRawEffect,
     "no-timer": noTimer,
+    "narrow-subscriptions": narrowSubscriptions,
     "no-comment": noComment,
     "no-focused-tests": {
       meta: {

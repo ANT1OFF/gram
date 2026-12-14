@@ -23,6 +23,14 @@ import { Swap } from "@/motion";
 import { CARD_SURFACE } from "@/reviews/pr-display";
 import { useOpenThread } from "@/shell/thread-switcher";
 import { activityLine, SETTLED_AFTER_MS, threadStatusOf } from "@/sidebar/status";
+import {
+  useThreadAgent,
+  useThreadCreatedAt,
+  useThreadLastActivityAt,
+  useThreadPlanUpdatedAt,
+  useThreadStatus,
+  useThreadUnread,
+} from "@/stores/thread-selectors";
 import { useThreadsStore } from "@/stores/threads";
 import { workerPauseHint } from "@/thread/orchestration-model";
 import { useThreadHeadline } from "@/thread/plan-ui";
@@ -110,7 +118,7 @@ export const useWorkLine = (
 ): string | undefined => {
   const { headline } = useThreadHeadline(threadId, plainActivity);
   const running = useThreadsStore((s) => workLineOf(s, threadId));
-  const planAt = useThreadsStore((s) => s.byId[threadId]?.plan?.updatedAt);
+  const planAt = useThreadPlanUpdatedAt(threadId);
   return workLineText(headline, planAt, report, running);
 };
 
@@ -173,10 +181,10 @@ export const WorkerRow = memo(function WorkerRow({
     select: (params) => params.threadId === row.threadId,
   });
   const isCurrent = current ?? viewed;
-  const lastActivity = useThreadsStore((s) => s.byId[row.threadId]?.thread.lastActivityAt);
-  const agent = useThreadsStore((s) => s.byId[row.threadId]?.thread.model?.agent);
-  const status = useThreadsStore((s) => s.byId[row.threadId]?.status);
-  const unread = useThreadsStore((s) => s.byId[row.threadId]?.thread.unread === true);
+  const lastActivity = useThreadLastActivityAt(row.threadId);
+  const agent = useThreadAgent(row.threadId);
+  const status = useThreadStatus(row.threadId);
+  const unread = useThreadUnread(row.threadId);
   const busy = useThreadsStore((s) => busyThread(s, row.threadId));
   const pause = useWorkerPause(row.threadId, status, row.held);
   const asking = row.askKey !== undefined;
@@ -207,7 +215,7 @@ export const WorkerRow = memo(function WorkerRow({
   const cardChips = useWorkerPrChips(row.threadId, row.prs);
   const prChips = parts === undefined ? cardChips : parts.order(cardChips);
   const chipMax = isWide ? WIDE_PR_CHIPS : MAX_PR_CHIPS;
-  const startedAt = useThreadsStore((s) => s.byId[row.threadId]?.thread.createdAt);
+  const startedAt = useThreadCreatedAt(row.threadId);
   const hasChips = prChips.length > 0 || runs.length > 0;
   const room = useRef<HTMLSpanElement>(null);
   const roomAt = useRoomAt(room, isWide && hasChips);

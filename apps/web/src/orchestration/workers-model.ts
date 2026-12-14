@@ -119,6 +119,8 @@ export interface WorkerLiveFacts {
   readonly clock?: WaitClock;
   /** Workers whose question is with their orchestrator (`triagedQuestions`). */
   readonly triage?: ReadonlyMap<ThreadId, TriageHold>;
+  /** Optional stable title lookup for dependent threads, avoiding a full `byId` map subscription. */
+  readonly threadTitle?: ThreadName;
 }
 
 /**
@@ -372,7 +374,17 @@ export const workerTones = (
  */
 export const workerRow = (
   worker: WorkerLedgerEntry,
-  { byId, statusDetail, now, ownedCi, asking, answered, clock, triage }: WorkerLiveFacts,
+  {
+    byId,
+    statusDetail,
+    now,
+    ownedCi,
+    asking,
+    answered,
+    clock,
+    triage,
+    threadTitle,
+  }: WorkerLiveFacts,
 ): WorkerRow => {
   const summary = byId[worker.threadId];
   const live = liveWorkerEntry(worker, summary);
@@ -389,10 +401,12 @@ export const workerRow = (
     ownedCi,
     triage: triage?.has(worker.threadId),
   });
-  const name: ThreadName = (id) => {
-    const other = byId[id];
-    return other === undefined ? undefined : threadDisplayTitle(other.thread);
-  };
+  const name: ThreadName =
+    threadTitle ??
+    ((id) => {
+      const other = byId[id];
+      return other === undefined ? undefined : threadDisplayTitle(other.thread);
+    });
   const hold = triage?.get(worker.threadId);
   const waiting = done
     ? undefined

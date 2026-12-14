@@ -424,6 +424,36 @@ export const ALLOWLISTS = {
     owners: ["packages/server/src/git/keyed-lock.ts"],
     pending: [],
   },
+  "narrow-subscriptions": {
+    owners: [
+      "apps/web/src/orchestration/use-orchestration.ts",
+      "apps/web/src/stores/threads.ts",
+      "apps/web/src/stores/thread-selectors.ts",
+    ],
+    pending: {
+      "apps/web/src/composer/new-task-draft.tsx": 1,
+      "apps/web/src/history/history-body.tsx": 2,
+      "apps/web/src/orchestration/feature-sheet.tsx": 2,
+      "apps/web/src/orchestration/home.ts": 1,
+      "apps/web/src/orchestration/overview-extras.tsx": 1,
+      "apps/web/src/orchestration/peek-sheet-body.tsx": 1,
+      "apps/web/src/orchestration/remove-workspace.tsx": 1,
+      "apps/web/src/orchestration/use-needs-you.ts": 1,
+      "apps/web/src/orchestration/worker-banner.tsx": 1,
+      "apps/web/src/orchestration/workers-panel.tsx": 2,
+      "apps/web/src/orchestration/workers-tab.ts": 1,
+      "apps/web/src/palette/palette-body.tsx": 2,
+      "apps/web/src/palette/scope-commands.ts": 1,
+      "apps/web/src/panels/notifications-panel.tsx": 1,
+      "apps/web/src/settings/workspace-settings.tsx": 1,
+      "apps/web/src/shell/phone-title.tsx": 1,
+      "apps/web/src/thread/close-thread-dialog.tsx": 1,
+      "apps/web/src/thread/empty-thread.tsx": 1,
+      "apps/web/src/threads/threads-page.tsx": 3,
+      "apps/web/src/views/quiet-mode.ts": 1,
+      "apps/web/src/worktrees/worktrees-dialog.tsx": 1,
+    },
+  },
 };
 
 // The ceiling on a file's lines of code (blank and comment-only lines aside) for `gram/max-lines`:

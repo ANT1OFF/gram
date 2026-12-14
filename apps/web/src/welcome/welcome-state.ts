@@ -3,7 +3,7 @@ import { create } from "zustand";
 
 import { useWorkspacesQuery } from "@/orchestration/use-orchestration";
 import { useServerSettings } from "@/settings-sync/store";
-import { useThreadsStore } from "@/stores/threads";
+import { useHasThreads } from "@/stores/thread-selectors";
 import { useHostHome } from "@/embed/store";
 
 /**
@@ -39,6 +39,6 @@ export function useFirstRun(): boolean {
  */
 export function useBeforeSetup(): boolean {
   const firstRun = useFirstRun();
-  const empty = useThreadsStore((s) => Object.keys(s.byId).length === 0);
-  return firstRun && empty;
+  const hasThreads = useHasThreads();
+  return firstRun && !hasThreads;
 }

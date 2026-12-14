@@ -1,7 +1,7 @@
-import type { Thread, ThreadId } from "@gram/contracts";
+import type { OrchestratorLedger, Thread, ThreadId } from "@gram/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Clock, X } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import { useApi } from "@/api/context";
 import { painted } from "@/lib/timers";
@@ -9,13 +9,14 @@ import { useNow } from "@/lib/use-now";
 import { ExpandPresence, Shimmer, Swap } from "@/motion";
 import { useOpenThread } from "@/shell/thread-switcher";
 import { useDraftStore } from "@/stores/drafts";
+import { useThreadStatus } from "@/stores/thread-selectors";
 import { useThreadsStore } from "@/stores/threads";
 
 import { startOrchestratorMessage } from "./ask-about";
 import { factLines, idleFor, nudgesFor, stalledSince, type Nudge } from "./stuck-model";
 import { snoozed, useStuckSnoozes } from "./stuck-snooze";
 import { threadWorking } from "./tree-model";
-import { useOrchestratorLedger } from "./use-orchestration";
+import { useOrchestratorLedgerSelect } from "./use-orchestration";
 import { workerEntryOf } from "./workers-model";
 
 const CHIP =
@@ -36,9 +37,12 @@ function fillWorkerComposer(threadId: ThreadId, text: string, from: HTMLElement)
 
 export function StuckCardBody({ thread }: { thread: Thread }) {
   const api = useApi();
-  const { data: ledger } = useOrchestratorLedger(thread.workspaceId);
-  const entry = workerEntryOf(ledger?.features, thread.id);
-  const status = useThreadsStore((s) => s.byId[thread.id]?.status);
+  const selectEntry = useCallback(
+    (ledger: OrchestratorLedger) => workerEntryOf(ledger.features, thread.id),
+    [thread.id],
+  );
+  const { data: entry } = useOrchestratorLedgerSelect(thread.workspaceId, selectEntry);
+  const status = useThreadStatus(thread.id);
   const working = useThreadsStore((s) => {
     const summary = s.byId[thread.id];
     return summary !== undefined && threadWorking(summary, s.statusDetail[thread.id]);

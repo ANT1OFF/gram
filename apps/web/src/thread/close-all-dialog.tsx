@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useApi } from "@/api/context";
 import { Button } from "@/components/ui/button";
 import { EMPTY_GRID, useLayoutStore } from "@/stores/layout";
+import { useThreadCount } from "@/stores/thread-selectors";
 import { closeThread, useThreadsStore } from "@/stores/threads";
 
 import { Dialog, DialogShell } from "./dialog-shell";
@@ -12,7 +13,7 @@ import { Dialog, DialogShell } from "./dialog-shell";
 export function CloseAllThreadsDialog({ onClose }: { onClose: () => void }) {
   const api = useApi();
   const navigate = useNavigate();
-  const count = useThreadsStore((s) => Object.keys(s.byId).length);
+  const count = useThreadCount();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | undefined>();
 

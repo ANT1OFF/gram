@@ -52,6 +52,7 @@ import { useSwitchWorkspace } from "@/shell/workspace-switcher";
 import { OrderHeld, useHeldOrder, useOrderHold } from "@/sidebar/order-hold";
 import { settledRow, threadStatusOf } from "@/sidebar/status";
 import { fitShell, overviewFoldKey, useLayoutStore, type ShellFit } from "@/stores/layout";
+import { useHasThreads, useThreadLastActivityAt, useThreadTitle } from "@/stores/thread-selectors";
 import { useThreadsStore } from "@/stores/threads";
 import { RowMenuItems, rowMenuKeys, threadDragProps } from "@/thread/row-menu";
 import { threadDisplayTitle } from "@/thread/thread-title";
@@ -492,7 +493,7 @@ function Orchestrators() {
     [asks],
   );
   const hidden = useLayoutStore((s) => s.overviewHidden);
-  const anyThread = useThreadsStore((s) => Object.keys(s.byId).length > 0);
+  const anyThread = useHasThreads();
   const hosted = useHostedRows();
   const count = workspaces.length + hosted.length;
   return (
@@ -772,9 +773,9 @@ const WorkspaceFeatures = memo(function WorkspaceFeatures({
   );
   const snoozed = useThreadsStore(
     useShallow((s) =>
-      Object.values(s.byId)
-        .filter((each) => each.thread.snoozedUntil !== undefined)
-        .map((each) => each.thread.id),
+      Object.values(s.meta)
+        .filter((each) => each.snoozedUntil !== undefined)
+        .map((each) => each.id),
     ),
   );
   const listed = useMemo(() => {
@@ -1039,8 +1040,8 @@ function AtWorkLines({
   className?: string | undefined;
 }) {
   const openThread = useOpenThread();
-  const title = useThreadsStore((s) => s.byId[threadId]?.thread.title) ?? "";
-  const at = useThreadsStore((s) => s.byId[threadId]?.thread.lastActivityAt);
+  const title = useThreadTitle(threadId) ?? "";
+  const at = useThreadLastActivityAt(threadId);
   const onClick = (event: MouseEvent<HTMLElement>) => {
     if (besideKey(event)) keepBeside(threadId, openThread);
     else if (event.altKey) {

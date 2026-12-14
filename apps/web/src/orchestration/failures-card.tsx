@@ -1,26 +1,40 @@
-import type { WorkspaceId } from "@gram/contracts";
+import type { OrchestratorLedger, WorkspaceId } from "@gram/contracts";
 import { useMemo } from "react";
 
 import { lazyPart } from "@/lib/lazy-part";
 import { useThreadsStore } from "@/stores/threads";
+import { useSame } from "@/stores/use-same";
 
 import { hiddenIds, useAskStackStore } from "./ask-stack-store";
 import { useSetAside } from "./inbox-set-aside";
 import { standingFailures, type FailureItem } from "./needs-you-model";
-import { useOrchestratorLedger } from "./use-orchestration";
+import { useOrchestratorLedgerSelect } from "./use-orchestration";
 
 const body = lazyPart(() => import("./failures-card-body"));
 
+const selectFailureSlice = (ledger: OrchestratorLedger): OrchestratorLedger => ({
+  ...ledger,
+  features: ledger.features.map((feature) => ({
+    ...feature,
+    workers: feature.workers.map((worker) => ({
+      ...worker,
+      pendingRequests: [],
+      waits: [],
+    })),
+  })),
+  questions: [],
+});
+
 function useFailures(workspaceId: WorkspaceId): readonly FailureItem[] {
-  const ledger = useOrchestratorLedger(workspaceId).data;
-  const byId = useThreadsStore((s) => s.byId);
+  const ledger = useOrchestratorLedgerSelect(workspaceId, selectFailureSlice).data;
   const held = useAskStackStore((s) => s.held);
   const sent = useAskStackStore((s) => s.sent);
   const setAside = useSetAside();
-  return useMemo(
-    () => standingFailures(ledger, byId, new Set([...hiddenIds({ held, sent }), ...setAside])),
-    [ledger, byId, held, sent, setAside],
+  const hidden = useMemo(
+    () => new Set([...hiddenIds({ held, sent }), ...setAside]),
+    [held, sent, setAside],
   );
+  return useThreadsStore(useSame((s) => standingFailures(ledger, s.byId, hidden)));
 }
 
 /** The workspace's unresolved failures, above everything going well; nothing when there are none. */
