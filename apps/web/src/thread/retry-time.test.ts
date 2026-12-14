@@ -12,6 +12,12 @@ const spent = (resetsAt: number) =>
   ({ utilization: 1, status: "rejected", resetsAt, expiresAt: resetsAt }) as const;
 
 describe("retryTimeOf", () => {
+  it("ignores a later Opus reset when retrying a spent Claude account window", () => {
+    const limits: UsageLimits = {
+      claude: { fiveHour: spent(NOW + 60000), pools: { opus: { weekly: spent(NOW + 3600000) } } },
+    };
+    expect(retryTimeOf(limited, claude, limits, NOW)).toBe(NOW + 60000);
+  });
   it("is the provider's reset of a spent window, the later when both are", () => {
     const limits: UsageLimits = {
       claude: { fiveHour: spent(NOW + 60_000), weekly: spent(NOW + 120_000) },

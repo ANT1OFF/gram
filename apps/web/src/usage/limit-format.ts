@@ -65,8 +65,8 @@ export const limitPercent = (utilization: number): number =>
  * "Claude 42% used", or "Claude 100% used · credits" past a window the agent goes on from on
  * credits: "used", so the share never reads as what is left.
  */
-export const meterText = ({ provider, limit }: TightestLimit): string =>
-  `${PROVIDER_SHORT[provider]} ${limitPercent(limit.utilization)}% used${limit.credits === true ? " · credits" : ""}`;
+export const meterText = ({ provider, pool, limit }: TightestLimit): string =>
+  `${pool?.label ?? PROVIDER_SHORT[provider]} ${limitPercent(limit.utilization)}% used${limit.credits === true ? " · credits" : ""}`;
 
 type MeterWhy = { readonly why?: "agent" | "highest" | undefined };
 
@@ -82,8 +82,14 @@ export const meterSourceWord = (why: MeterWhy["why"]): string =>
  * Code weekly 61%", or off a thread "Highest: Codex 5-hour 85%", and "· on credits" past a window
  * the agent goes on from on credits, since the title bar shows the share alone.
  */
-export const meterSource = ({ provider, window, limit, why }: TightestLimit & MeterWhy): string =>
-  `${meterSourceWord(why)}: ${limitProviderLabel(provider)} ${windowWord(window)} ${limitPercent(limit.utilization)}%${limit.credits === true ? " · on credits" : ""}`;
+export const meterSource = ({
+  provider,
+  pool,
+  window,
+  limit,
+  why,
+}: TightestLimit & MeterWhy): string =>
+  `${meterSourceWord(why)}: ${pool?.label ?? limitProviderLabel(provider)} ${windowWord(window)} ${limitPercent(limit.utilization)}%${limit.credits === true ? " · on credits" : ""}`;
 
 /**
  * The meter's hover: its source (`meterSource`), then what a click opens, since the title bar's
@@ -171,7 +177,7 @@ export const meterButtonLabel = (shown: TightestLimit & MeterWhy): string => {
  * or the highest of any provider's window), and which window.
  */
 export const meterLabel = (shown: TightestLimit & MeterWhy): string =>
-  `${shown.why === "agent" ? "This thread's agent's subscription usage" : "Highest subscription usage"}: ${limitProviderLabel(shown.provider)} ${windowWord(
+  `${shown.why === "agent" ? "This thread's agent's subscription usage" : "Highest subscription usage"}: ${shown.pool?.label ?? limitProviderLabel(shown.provider)} ${windowWord(
     shown.window,
   )} limit ${limitPercent(shown.limit.utilization)}% used${
     shown.limit.credits === true ? ", continuing on credits" : ""

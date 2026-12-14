@@ -1,3 +1,13 @@
+import {
+  completedReasonOf,
+  decodePlan,
+  type LedgerRead,
+  readLedger,
+  turnEndReasonOf,
+  TurnPlanJson,
+  turnRecord,
+  type TurnRow,
+} from "./ledger-reads.ts";
 import { noteWithdrawals } from "./default-period.ts";
 import type { PrCreationStore, DefaultAttempt } from "./pr-creations.ts";
 import { mergeHolder } from "./merge-holder.ts";
@@ -13,7 +23,7 @@ import {
   applySettingsPatch,
   CLOSED_THREADS_LIMIT,
   type ClosedThread,
-  CompletedReason,
+  type CompletedReason,
   DEFAULT_SETTINGS,
   DRAFT_STASH_LIMIT,
   DraftStash,
@@ -40,7 +50,7 @@ import {
   PendingRequest,
   PERSONAL_SETTINGS,
   personalSettingKey,
-  PlanItem,
+  type PlanItem,
   type ProfileId,
   Project,
   ProjectId,
@@ -76,7 +86,6 @@ import {
   type WaitItem,
   type WakeConditionFired,
   type WakeConditionSeen,
-  withoutHelperSteps,
   withoutPersonalSettings,
   WorkerReport,
   WorkspaceId,
@@ -401,8 +410,6 @@ export interface ThreadPlanRecord {
   readonly plan: ThreadPlan | undefined;
   readonly turnPlan: ReadonlyArray<PlanItem> | undefined;
 }
-
-const TurnPlanJson = Schema.Array(PlanItem);
 
 const samePrRef = (
   a: { readonly repo: string; readonly number: number },
@@ -849,6 +856,7 @@ export interface ThreadStoreShape extends PrCreationStore {
     endedAt: number,
     except?: ReadonlySet<ThreadId>,
   ): Effect.Effect<ReadonlyArray<TurnRecord>>;
+  ledgerReads(ids: ReadonlyArray<ThreadId>): Effect.Effect<ReadonlyMap<ThreadId, LedgerRead>>;
   /** The usage of the latest ended turn that reported any; `undefined` without one. */
   lastTurnUsage(threadId: ThreadId): Effect.Effect<UsageSummary | undefined>;
   /**
@@ -1304,13 +1312,6 @@ const alreadyHere = (message: string) => new InvalidState({ message });
 
 const roleOf = (role: string): GramUIMessage["role"] =>
   role === "user" || role === "system" ? role : "assistant";
-const isCompletedReason = Schema.is(CompletedReason);
-const completedReasonOf = (reason: string | null | undefined) =>
-  isCompletedReason(reason) ? reason : undefined;
-const isTurnEndReason = Schema.is(TurnEndReason);
-const turnEndReasonOf = (reason: string | null | undefined) =>
-  isTurnEndReason(reason) ? reason : undefined;
-
 const toJson = <S extends Schema.Top>(schema: S, value: S["Type"]): string =>
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- stored values are JSON, so any stored schema encodes to unknown
   JSON.stringify(Schema.encodeSync(schema as unknown as Schema.Codec<S["Type"], unknown>)(value));
@@ -1571,28 +1572,8 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         Effect.gen(function* () {
           const [row] = yield* sql<{ plan: string | null; turn_plan: string | null }>`
             SELECT plan, turn_plan FROM thread_plans WHERE thread_id = ${threadId}`;
-          const plan = row?.plan == null ? undefined : decodeStored(ThreadPlan, row.plan);
-          const turnPlan =
-            row?.turn_plan == null ? undefined : decodeStored(TurnPlanJson, row.turn_plan);
-          const record: ThreadPlanRecord = {
-            plan:
-              plan === undefined
-                ? undefined
-                : withoutHelperSteps(
-                    yield* readableRow(unreadable, "thread_plans.plan", threadId, plan),
-                  ),
-            turnPlan:
-              turnPlan === undefined
-                ? undefined
-                : yield* readableRow(unreadable, "thread_plans.turn_plan", threadId, turnPlan),
-          };
-          return {
-            record,
-            unreadPlan: plan?.ok === false ? row!.plan! : undefined,
-            unreadTurnPlan: turnPlan?.ok === false ? row!.turn_plan! : undefined,
-          };
+          return yield* decodePlan(unreadable, threadId, row);
         });
-
       interface WakeRow {
         id: string;
         thread_id: string;
@@ -1924,14 +1905,6 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
             return rev;
           }),
         );
-
-      interface TurnRow {
-        id: string;
-        thread_id: string;
-        started_at: number;
-        ended_at: number | null;
-        reason: string | null;
-      }
 
       const entityStore = <S extends Schema.Top & { Type: { id: string } }>(
         table: "labels" | "palettes" | "profiles",
@@ -3216,6 +3189,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
               ),
             ),
           ),
+        ledgerReads: (ids) => run(readLedger(sql, unreadable, ids)),
         lastTurnUsage: (threadId) =>
           run(
             sql<{ id: string; usage: string }>`SELECT id, usage FROM turns
@@ -3240,13 +3214,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
               Effect.map((rows) => {
                 const r = rows[0];
                 if (r === undefined) return undefined;
-                return {
-                  id: TurnId.make(r.id),
-                  threadId: ThreadId.make(r.thread_id),
-                  startedAt: Number(r.started_at),
-                  endedAt: r.ended_at === null ? undefined : Number(r.ended_at),
-                  reason: turnEndReasonOf(r.reason),
-                } satisfies TurnRecord;
+                return turnRecord(r);
               }),
             ),
           ),

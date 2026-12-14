@@ -77,6 +77,18 @@ describe("Antigravity subscription limit parsing", () => {
         ["3p", "five_hour"],
       ]);
     }
+    const depleted = parseAntigravityUsageOutput(
+      JSON_ENVELOPE.response.replace(
+        "Claude and GPT models\tFive Hour Limit Remaining\t100%\t",
+        "Claude and GPT models\tFive Hour Limit Remaining\t0%\t2026-12-14T05:30:00Z",
+      ),
+      true,
+    );
+    expect(
+      depleted.ok && depleted.reports.filter((row) => row.status === "rejected"),
+    ).toMatchObject([
+      { quota: "3p", window: "five_hour", resetsAt: Date.parse("2026-12-14T05:30:00Z") },
+    ]);
   });
   it("maps Gemini Models 5h and weekly buckets as model-scoped gemini quota and ignores third-party pools", () => {
     expect(antigravitySubscriptionLimits(JSON.stringify(JSON_ENVELOPE))).toEqual([
@@ -431,5 +443,46 @@ describe("Antigravity subscription limit parsing", () => {
     expect(isAntigravityUsageUnsupported('unexpected argument "usage"')).toBe(true);
     expect(isAntigravityUsageUnsupported("unknown command usage")).toBe(true);
     expect(isAntigravityUsageUnsupported("network timeout")).toBe(false);
+  });
+});
+
+it("keeps both pools separate for subscription polling", () => {
+  for (const input of [JSON.stringify(JSON_ENVELOPE), JSON_ENVELOPE.response]) {
+    const result = parseAntigravityUsageOutput(input, true);
+    expect(result.ok && result.reports.map((r) => [r.quota, r.window])).toEqual([
+      ["gemini", "seven_day"],
+      ["gemini", "five_hour"],
+      ["3p", "seven_day"],
+      ["3p", "five_hour"],
+    ]);
+  }
+});
+
+it("keeps fresh Gemini reports when a Claude/GPT fraction is missing or malformed", () => {
+  const groups = JSON_ENVELOPE.command.data.groups;
+  const result = parseAntigravityUsageOutput(
+    JSON.stringify({
+      ...JSON_ENVELOPE,
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            groups[0],
+            {
+              name: "Claude and GPT models",
+              buckets: [
+                { id: "3p-5h", window: "5h", remaining_fraction: "n/a" },
+                { id: "3p-weekly", window: "weekly" },
+              ],
+            },
+          ],
+        },
+      },
+    }),
+    true,
+  );
+  expect(result).toEqual({
+    ok: true,
+    reports: antigravitySubscriptionLimits(JSON.stringify(JSON_ENVELOPE)),
   });
 });

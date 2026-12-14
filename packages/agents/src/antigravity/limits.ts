@@ -211,10 +211,10 @@ const parseResetAt = (raw: unknown): number | undefined => {
 };
 
 const reportOf = (
-  quota: string,
   window: SubscriptionLimitWindow,
   utilization: number,
   resetsAt: number | undefined,
+  quota = "gemini",
 ): SubscriptionLimitReport => {
   const clamped = Math.min(1, Math.max(0, utilization));
   const normalized = clamped === 0 ? 0 : clamped;
@@ -230,7 +230,7 @@ const reportOf = (
 
 const parseUsageRows = (
   text: string,
-  allPools = false,
+  includeThirdParty = false,
 ): {
   readonly recognized: boolean;
   readonly malformedKnown: boolean;
@@ -258,11 +258,17 @@ const parseUsageRows = (
     }
     if (!validPercent) continue;
     if (knownPool && window !== undefined) recognized = true;
-    const quota = GEMINI_GROUP.test(pool) ? "gemini" : allPools && knownPool ? "3p" : undefined;
-    if (quota === undefined || window === undefined || seen.has(quota + window)) continue;
+    const quota = GEMINI_GROUP.test(pool) ? "gemini" : "3p";
+    if (
+      !knownPool ||
+      (quota === "3p" && !includeThirdParty) ||
+      window === undefined ||
+      seen.has(quota + window)
+    )
+      continue;
     const resetsAt = parseResetAt(cols[3]);
     seen.add(quota + window);
-    reports.push(reportOf(quota, window, (100 - remaining) / 100, resetsAt));
+    reports.push(reportOf(window, (100 - remaining) / 100, resetsAt, quota));
   }
   return { recognized, malformedKnown, reports };
 };
@@ -304,7 +310,7 @@ export type AntigravityUsageParseResult =
  */
 export function parseAntigravityUsageJsonResult(
   raw: unknown,
-  allPools = false,
+  includeThirdParty = false,
 ): AntigravityUsageParseResult {
   if (!Predicate.isObject(raw)) {
     return { ok: false, reason: "invalid", detail: "non-object JSON envelope" };
@@ -331,21 +337,24 @@ export function parseAntigravityUsageJsonResult(
     const seen = new Set<string>();
     const reports: Array<SubscriptionLimitReport> = [];
     for (const entry of groups) {
+      const groupName =
+        Predicate.isObject(entry) && typeof entry["name"] === "string" ? entry["name"].trim() : "";
+      const thirdPartyGroup = /^claude and gpt models$/i.test(groupName);
       if (!Predicate.isObject(entry) || !Array.isArray(entry["buckets"])) {
+        if (thirdPartyGroup) continue;
         return { ok: false, reason: "invalid", detail: "malformed usage group entry" };
       }
-      const groupName = typeof entry["name"] === "string" ? entry["name"].trim() : "";
       for (const item of entry["buckets"]) {
         if (!Predicate.isObject(item)) {
+          if (thirdPartyGroup) continue;
           return { ok: false, reason: "invalid", detail: "malformed usage bucket entry" };
         }
         if (item["disabled"] === true) continue;
         const id = typeof item["id"] === "string" ? item["id"].trim() : "";
         const knownGeminiBucketId = id !== "" && GEMINI_BUCKETS.has(id.toLowerCase());
         const isGemini = id !== "" ? knownGeminiBucketId : GEMINI_GROUP.test(groupName);
-        const thirdParty =
-          /^claude and gpt models$/i.test(groupName) && /^(?:3p-(?:5h|weekly))?$/i.test(id);
-        if (!isGemini && !(allPools && thirdParty)) continue;
+        const thirdParty = id === "" ? thirdPartyGroup : /^3p-(5h|weekly)$/i.test(id);
+        if (!isGemini && !(includeThirdParty && thirdParty)) continue;
         const quota = isGemini ? "gemini" : "3p";
         const window =
           windowOf(typeof item["window"] === "string" ? item["window"] : undefined) ??
@@ -363,15 +372,16 @@ export function parseAntigravityUsageJsonResult(
           remaining < 0 ||
           remaining > 1
         ) {
+          if (!isGemini) continue;
           return {
             ok: false,
             reason: "invalid",
-            detail: `malformed remaining_fraction on ${isGemini ? "Gemini" : "Claude and GPT"} ${window} bucket`,
+            detail: `malformed remaining_fraction on Gemini ${window} bucket`,
           };
         }
         if (seen.has(quota + window)) continue;
         seen.add(quota + window);
-        reports.push(reportOf(quota, window, 1 - remaining, parseResetAt(item["reset_time"])));
+        reports.push(reportOf(window, 1 - remaining, parseResetAt(item["reset_time"]), quota));
       }
     }
     return { ok: true, reports };
@@ -380,7 +390,7 @@ export function parseAntigravityUsageJsonResult(
     if (isAntigravitySignedOut(envelope["response"])) {
       return { ok: false, reason: "signed-out", detail: envelope["response"].trim() };
     }
-    const parsed = parseUsageRows(envelope["response"], allPools);
+    const parsed = parseUsageRows(envelope["response"], includeThirdParty);
     if (parsed.malformedKnown) {
       return { ok: false, reason: "invalid", detail: "malformed Gemini usage row in response" };
     }
@@ -404,11 +414,10 @@ export function parseAntigravityUsageJson(raw: unknown): ReadonlyArray<Subscript
 /**
  * Parses `agy usage` stdout into a structured result, accepting either the `--json` envelope or
  * tab-separated text rows while distinguishing invalid or signed-out output from authoritative reads.
- * The live poller opts into both pools. Gemini-only parser callers retain their original contract.
  */
 export function parseAntigravityUsageOutput(
   output: string,
-  allPools = false,
+  includeThirdParty = false,
 ): AntigravityUsageParseResult {
   const trimmed = output.trim();
   if (trimmed === "") {
@@ -421,7 +430,7 @@ export function parseAntigravityUsageOutput(
     } catch {
       return { ok: false, reason: "invalid", detail: "malformed JSON usage output" };
     }
-    return parseAntigravityUsageJsonResult(parsed, allPools);
+    return parseAntigravityUsageJsonResult(parsed, includeThirdParty);
   }
   if (isAntigravitySignedOut(trimmed)) {
     return { ok: false, reason: "signed-out", detail: trimmed };
@@ -429,7 +438,7 @@ export function parseAntigravityUsageOutput(
   if (isAntigravityUsageUnsupported(trimmed)) {
     return { ok: false, reason: "unsupported", detail: trimmed };
   }
-  const rows = parseUsageRows(output, allPools);
+  const rows = parseUsageRows(output, includeThirdParty);
   if (rows.malformedKnown) {
     return { ok: false, reason: "invalid", detail: "malformed Gemini usage row" };
   }

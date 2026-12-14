@@ -1,6 +1,9 @@
 import {
   LIMIT_NO_RESET_TTL_MS,
+  isAntigravityGeminiModel,
+  type ModelRef,
   limitExpiresAt,
+  limitTrackedForSummary,
   nextLimitReading,
   type LimitRecord,
   type LimitSample,
@@ -75,8 +78,19 @@ export interface UsageLimit {
   readonly samples?: ReadonlyArray<LimitSample>;
 }
 
+export const ADVISORY_POOLS = [
+  { provider: "claude", quota: "opus", label: "Claude Code (Opus)" },
+  { provider: "claude", quota: "sonnet", label: "Claude Code (Sonnet)" },
+  { provider: "antigravity", quota: "3p", label: "Antigravity (Claude/GPT)" },
+] as const;
+export type AdvisoryPool = (typeof ADVISORY_POOLS)[number];
+type Windows = Readonly<Partial<Record<LimitWindow, UsageLimit>>>;
+
+/** Advisory pools have independent readings and never set the account meter or retry time. */
 export type UsageLimits = {
-  readonly [P in LimitProvider]?: { readonly [W in LimitWindow]?: UsageLimit };
+  readonly [P in LimitProvider]?: Windows & {
+    readonly pools?: Partial<Record<AdvisoryPool["quota"], Windows>>;
+  };
 };
 
 /** The agent's window name as the meter's, or `undefined` for one it doesn't show (overage, per-model). */
@@ -97,6 +111,30 @@ export const limitWindowOf = (
 const isProvider = (agent: string): agent is LimitProvider =>
   (LIMIT_PROVIDERS as readonly string[]).includes(agent);
 
+function slotOf(record: Pick<LimitRecord, "agent" | "quota" | "scope" | "window">) {
+  const { agent, scope, quota } = record;
+  if (!isProvider(agent)) return undefined;
+  const window = limitWindowOf(record.window, scope);
+  if (!window) return undefined;
+  const pool = ADVISORY_POOLS.find((p) => p.provider === agent && p.quota === quota);
+  if (pool !== undefined) return { agent, window, pool: pool.quota };
+  if (limitTrackedForSummary(record) || (agent === "copilot" && window === "premium"))
+    return { agent, window, pool: undefined };
+  return undefined;
+}
+
+type Slot = NonNullable<ReturnType<typeof slotOf>>;
+
+function put(limits: UsageLimits, { agent, window, pool }: Slot, reading: UsageLimit): UsageLimits {
+  const existing = limits[agent];
+  if (pool === undefined) return { ...limits, [agent]: { ...existing, [window]: reading } };
+  const pools = existing?.pools;
+  return {
+    ...limits,
+    [agent]: { ...existing, pools: { ...pools, [pool]: { ...pools?.[pool], [window]: reading } } },
+  };
+}
+
 /**
  * `limits` with `event`, read at `now`, in it, or `limits` itself when the reading isn't one the
  * meter shows: a gateway's, another agent's, another window's, one with no share used and not at
@@ -105,9 +143,10 @@ const isProvider = (agent: string): agent is LimitProvider =>
  */
 export function withReading(limits: UsageLimits, event: UsageLimitEvent, now: number): UsageLimits {
   if (event.accountScope !== undefined) return limits;
-  const window = limitWindowOf(event.window, event.scope);
-  if (event.gateway === true || !isProvider(event.agent) || window === undefined) return limits;
-  const before = limits[event.agent]?.[window];
+  const slot = slotOf(event);
+  if (event.gateway === true || event.profileId !== undefined || !slot) return limits;
+  const provider = limits[slot.agent];
+  const before = (slot.pool === undefined ? provider : provider?.pools?.[slot.pool])?.[slot.window];
   const reading = nextLimitReading(
     before === undefined
       ? undefined
@@ -126,7 +165,7 @@ export function withReading(limits: UsageLimits, event: UsageLimitEvent, now: nu
     now - before.at < REPEAT_QUIET_MS
   )
     return limits;
-  return { ...limits, [event.agent]: { ...limits[event.agent], [window]: limitOf(reading) } };
+  return put(limits, slot, limitOf(reading));
 }
 
 const limitOf = (reading: Omit<LimitRecord, "agent" | "window" | "profileId">): UsageLimit => ({
@@ -149,12 +188,11 @@ const limitOf = (reading: Omit<LimitRecord, "agent" | "window" | "profileId">): 
 export function limitsOf(records: ReadonlyArray<LimitRecord>, now: number): UsageLimits {
   let limits: UsageLimits = {};
   for (const record of records) {
-    const window = limitWindowOf(record.window, record.scope);
-    if (record.profileId !== undefined || !isProvider(record.agent) || window === undefined)
-      continue;
+    const slot = slotOf(record);
+    if (record.profileId !== undefined || !slot) continue;
     const limit = limitOf(record);
     if (limit.expiresAt <= now) continue;
-    limits = { ...limits, [record.agent]: { ...limits[record.agent], [window]: limit } };
+    limits = put(limits, slot, limit);
   }
   return limits;
 }
@@ -182,6 +220,7 @@ export const missingReading = (
 };
 
 export interface TightestLimit {
+  readonly pool?: AdvisoryPool;
   readonly provider: LimitProvider;
   readonly window: LimitWindow;
   readonly limit: UsageLimit;
@@ -197,52 +236,96 @@ export function tightestLimit(
   now: number,
   providers: readonly LimitProvider[] = LIMIT_PROVIDERS,
 ): TightestLimit | undefined {
+  return closest(providers.flatMap((provider) => currentWindows(limits, now, provider)));
+}
+
+function currentWindows(
+  limits: UsageLimits,
+  now: number,
+  provider: LimitProvider,
+  pool?: AdvisoryPool,
+): TightestLimit[] {
+  const account = limits[provider];
+  const windows = pool === undefined ? account : account?.pools?.[pool.quota];
+  return LIMIT_WINDOWS.flatMap((window) => {
+    const limit = currentLimit(windows?.[window], now);
+    return !limit || window === "premium"
+      ? []
+      : [{ provider, window, limit, ...(pool === undefined ? {} : { pool }) }];
+  });
+}
+
+function closest(readings: readonly TightestLimit[]): TightestLimit | undefined {
   let best: TightestLimit | undefined;
-  for (const provider of providers)
-    for (const window of LIMIT_WINDOWS) {
-      const limit =
-        window === "premium" ? undefined : currentLimit(limits[provider]?.[window], now);
-      if (limit === undefined) continue;
-      if (
-        best === undefined ||
-        limit.utilization > best.limit.utilization ||
-        (limit.utilization === best.limit.utilization &&
-          (limit.resetsAt ?? Infinity) < (best.limit.resetsAt ?? Infinity))
-      )
-        best = { provider, window, limit };
-    }
+  for (const reading of readings) {
+    const { limit } = reading;
+    if (
+      !best ||
+      limit.utilization > best.limit.utilization ||
+      (limit.utilization === best.limit.utilization &&
+        (limit.resetsAt ?? Infinity) < (best.limit.resetsAt ?? Infinity))
+    )
+      best = reading;
+  }
   return best;
 }
 
-/** What the title bar's meter shows, and why: the thread's own agent's, or the highest of all. */
 export interface ShownLimit extends TightestLimit {
   readonly why: "agent" | "highest";
+  /** The thread's own pool, also when the title bar warns about a different provider. */
+  readonly thread?: Pick<TightestLimit, "provider" | "pool">;
 }
 
-/**
- * The meter's reading: on a thread, its own agent's closest window, so a Claude thread never shows
- * Codex's number; another provider's only once that one warns (`limitWarns`) and is higher, since a
- * limit about to stop work matters wherever it is. Off a thread, or for an agent with no reading
- * (or none the meter knows), the highest of all.
- */
+function appliesToThread(reading: TightestLimit, active: ModelRef | string | undefined): boolean {
+  if (typeof active === "string") return reading.provider === active && !reading.pool;
+  if (!active || active.profileId !== undefined || reading.provider !== active.agent) return false;
+  if (reading.provider === "antigravity") {
+    return reading.pool === undefined
+      ? isAntigravityGeminiModel(active.model)
+      : /^(claude|gpt)(-|$)/i.test(active.model);
+  }
+  return !reading.pool || active.model.toLowerCase().split("-").includes(reading.pool.quota);
+}
+
+/** Match the active model before considering warnings from other providers. A sibling
+ * pool on the same agent must never displace this thread's own reading. */
 export function shownLimit(
   limits: UsageLimits,
   now: number,
-  agent: string | undefined,
+  active: ModelRef | string | undefined,
 ): ShownLimit | undefined {
-  const highest = tightestLimit(limits, now);
-  if (highest === undefined) return undefined;
-  const own =
-    agent !== undefined && isProvider(agent) ? tightestLimit(limits, now, [agent]) : undefined;
-  if (own === undefined) return { ...highest, why: "highest" };
-  if (highest.provider !== own.provider && limitWarns(highest.limit) && !limitWarns(own.limit))
-    return { ...highest, why: "highest" };
-  return { ...own, why: "agent" };
+  const primary = LIMIT_PROVIDERS.flatMap((provider) => currentWindows(limits, now, provider));
+  const all = [
+    ...primary,
+    ...ADVISORY_POOLS.flatMap((pool) => currentWindows(limits, now, pool.provider, pool)),
+  ];
+  const own = closest(all.filter((reading) => appliesToThread(reading, active)));
+  if (!own) {
+    const premium = currentLimit(limits.copilot?.premium, now);
+    const highest =
+      closest(all) ??
+      (premium && { provider: "copilot" as const, window: "premium" as const, limit: premium });
+    return highest && { ...highest, why: "highest" };
+  }
+  const warning = closest(primary.filter((reading) => reading.provider !== own.provider));
+  if (warning && limitWarns(warning.limit) && !limitWarns(own.limit)) {
+    return { ...warning, why: "highest", thread: own };
+  }
+  return { ...own, why: "agent", thread: own };
+}
+
+/** One section owns the highlighted window, and only the active pool gets the badge. */
+export function meterSection(shown: ShownLimit, provider: LimitProvider, pool?: AdvisoryPool) {
+  const matches = (target: ShownLimit["thread"]) =>
+    target?.provider === provider && target.pool?.quota === pool?.quota;
+  return { thisThread: matches(shown.thread), shown: matches(shown) ? shown.window : undefined };
 }
 
 const allLimits = (limits: UsageLimits): UsageLimit[] =>
   LIMIT_PROVIDERS.flatMap((provider) =>
-    LIMIT_WINDOWS.flatMap((window) => limits[provider]?.[window] ?? []),
+    [limits[provider], ...Object.values(limits[provider]?.pools ?? {})].flatMap((windows) =>
+      LIMIT_WINDOWS.flatMap((window) => windows?.[window] ?? []),
+    ),
   );
 
 const soonestAfter = (

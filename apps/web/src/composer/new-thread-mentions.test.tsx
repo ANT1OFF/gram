@@ -141,4 +141,21 @@ describe("New thread draft @ mentions", () => {
     expect(fsFiles).not.toHaveBeenCalled();
     expect(prompt.value).toBe("@src");
   });
+
+  it("keeps More options open while typing a path after opening with no folder", async () => {
+    useServerSettings.setState({ settings: DEFAULT_SETTINGS });
+    const api = createMockApi({ speed: 0, autoplay: false });
+    vi.spyOn(api, "listProjects").mockResolvedValue([]);
+    await renderInRouter(<NewThreadDraft />, { api });
+
+    const toggle = screen.getByTestId("new-more-options");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const path = screen.getByRole("combobox", { name: "Project path" });
+    fireEvent.change(path, { target: { value: "/Users/dev/code/web" } });
+
+    const status = await screen.findByTestId("folder-status");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(status.closest("[hidden]")).toBeNull();
+    expect(path.closest("[hidden]")).toBeNull();
+  });
 });
