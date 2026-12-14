@@ -79,6 +79,45 @@ describe("a joined machine job", () => {
       });
     }),
   );
+  it.effect.each(["disconnect", "refused", "lost"] as const)(
+    "retains the last scrubbed preview across empty messages and host loss (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const end = yield* Deferred.make<void>();
+        const jobs: HostJobsConnection = {
+          start: () => Effect.succeed(42),
+          wait: () =>
+            Effect.gen(function* () {
+              yield* Deferred.await(end);
+              if (mode === "disconnect") return yield* gone;
+              if (mode === "refused")
+                return yield* Effect.fail(new HostFailed({ message: "unknown" }));
+              return { state: "lost" as const, tail: "" };
+            }),
+          tail: () => Stream.make("early", "TEST_TOKEN=privateValue\nlast output", ""),
+        };
+        const lines: string[] = [];
+        const job = yield* remoteProcess(
+          { get: () => Effect.succeed({ id: hostId, process: hello, jobs }) },
+          hostId,
+          request,
+          () => () => {},
+          (text) =>
+            Effect.sync(() => {
+              lines.push(text);
+            }),
+        );
+        const result = yield* Effect.forkScoped(job.ended);
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.succeed(end, undefined);
+        yield* TestClock.adjust("9 seconds");
+        expect(yield* Fiber.join(result)).toEqual({
+          state: "lost",
+          tail: "[redacted]\nlast output",
+        });
+        expect(lines).toEqual(["early", "[redacted]\nlast output"]);
+      }),
+  );
   it.effect.each([true, false])(
     "reattaches without replay after a disconnect (lost start reply %s)",
     (lostAck) =>

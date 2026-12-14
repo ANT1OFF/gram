@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { liveLog, withLiveTail } from "./live-tail.ts";
+import { adoptedLog, liveLog, withLiveTail } from "./live-tail.ts";
 import { logTail } from "./process.ts";
 
 it.effect("keeps the latest scrubbed burst and stops the preview before publishing exit", () =>
@@ -52,4 +52,38 @@ it.effect("a broken preview leaves the authoritative result intact", () =>
     yield* Deferred.succeed(end, 3);
     expect(yield* Fiber.join(fiber)).toBe(3);
   }),
+);
+
+it.effect(
+  "refreshes an adopted log even when its directory cannot be watched and stops on close",
+  () =>
+    Effect.gen(function* () {
+      let value = "first";
+      let reads = 0;
+      const seen: string[] = [];
+      const updates = adoptedLog(
+        "missing-directory/job.log",
+        Effect.sync(() => {
+          reads++;
+          return value;
+        }),
+      );
+      const fiber = yield* updates.pipe(
+        Stream.runForEach((line) =>
+          Effect.sync(() => {
+            seen.push(line);
+          }),
+        ),
+        Effect.forkScoped,
+      );
+      yield* TestClock.adjust("1 second");
+      expect(seen).toEqual(["first"]);
+      value = "next";
+      yield* TestClock.adjust("10 seconds");
+      expect(seen).toEqual(["first", "next"]);
+      yield* Fiber.interrupt(fiber);
+      const stopped = reads;
+      yield* TestClock.adjust("10 seconds");
+      expect(reads).toBe(stopped);
+    }),
 );

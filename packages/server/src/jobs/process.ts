@@ -58,9 +58,9 @@ const scrubUrl = (value: string) => {
 };
 
 export const scrubLine = (input: string) => {
-  const line = stripVTControlCharacters(input);
-  if (line.length > MAX_LINE || /[\p{Cc}\p{Cf}]/u.test(line)) return CENSOR;
-  const assignment = /^\s*(?:export\s+)?([\w.-]+)\s*[:=]/.exec(line);
+  const line = stripVTControlCharacters(input).replaceAll("\t", "  ");
+  if (line.length > MAX_LINE || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(line)) return CENSOR;
+  const assignment = /^\s*(?:(?:export|(?:declare|typeset)\s+-x)\s+)?([\w.-]+)\s*[:=]/.exec(line);
   if (assignment?.[1] && secretName(assignment[1])) return CENSOR;
   return redactText(
     line

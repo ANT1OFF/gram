@@ -15,7 +15,6 @@ type Machines = {
   get(id: HostId): Effect.Effect<Machine, HostUnavailable>;
 };
 type Watch = RemoteHostsShape["watch"] | undefined;
-const lost: JobEnd = { state: "lost", tail: "" };
 
 const reconnected = (
   hosts: Machines,
@@ -61,19 +60,29 @@ const remoteExit = (
 ): Effect.Effect<JobEnd> =>
   Effect.gen(function* () {
     let host: Machine | undefined = initial;
+    let lastTail = "";
+    const lost = (): JobEnd => ({ state: "lost", tail: lastTail });
     while (host?.jobs) {
       const result = yield* withLiveTail(
         host.jobs.wait(request),
-        host.jobs.tail?.(request).pipe(Stream.map(checkedTail)),
-        publish,
+        host.jobs.tail?.(request).pipe(
+          Stream.map(checkedTail),
+          Stream.filter((tail) => tail.length > 0),
+        ),
+        publish &&
+          ((tail) => {
+            lastTail = tail;
+            return publish(tail);
+          }),
       ).pipe(
         Effect.catch((error) =>
-          Effect.succeed(error._tag === "HostUnavailable" ? undefined : lost),
+          Effect.succeed(error._tag === "HostUnavailable" ? undefined : lost()),
         ),
       );
       if (result !== undefined) {
+        if (result.state === "lost" && !result.tail) return lost();
         if (result.state === "exited" && result.code === undefined && result.signal === undefined)
-          return lost;
+          return lost();
         return {
           state: result.state,
           ...(result.code === undefined ? {} : { code: result.code }),
@@ -90,7 +99,7 @@ const remoteExit = (
         8000,
       );
     }
-    return lost;
+    return lost();
   });
 
 export const remoteProcess = (

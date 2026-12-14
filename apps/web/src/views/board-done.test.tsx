@@ -1,9 +1,14 @@
+// @vitest-environment happy-dom
 import type { FeatureCard, FeatureCardWorker, ThreadId, WorkspaceId } from "@gram/contracts";
-import { describe, expect, it } from "vitest";
+import { cleanup, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { railRows, type RailFacts } from "@/orchestration/rail-model";
+import { renderWithApi } from "@/panels/test-utils";
+import { useThreadsStore } from "@/stores/threads";
 
-import { doneEnded, donePr, doneRows } from "./board-done";
+import { boardJobs } from "./board-jobs.testing";
+import { DoneBand, doneEnded, donePr, doneRows } from "./board-done";
 
 const worker = (id: string, over: Partial<FeatureCardWorker> = {}): FeatureCardWorker => ({
   threadId: id as ThreadId,
@@ -49,6 +54,30 @@ describe("the Board's Done band", () => {
     card("closed", [closed]),
     card("going", [worker("g")]),
   ];
+
+  afterEach(() => {
+    cleanup();
+    useThreadsStore.setState({ byId: {} });
+  });
+
+  it("shows a single worker's job but never attributes it to a whole group", () => {
+    boardJobs("m", { state: "exited", code: 0, tail: "passed" });
+    const rows = doneRows(
+      railRows([card("single", [shipped]), card("group", [shipped, closed])], facts, "all"),
+    );
+    renderWithApi(<DoneBand rows={rows} workspaceId="ws-1" repos={false} onOpen={() => {}} />, {
+      orchestratorLedger: () => new Promise<never>(() => {}),
+      watchLedger: () => ({
+        [Symbol.asyncIterator]: () => ({ next: () => new Promise<never>(() => {}) }),
+      }),
+    });
+    const lines = screen.getAllByTestId("board-done-row");
+    const single = within(lines.find((line) => line.dataset["feature"] === "single")!);
+    const group = within(lines.find((line) => line.dataset["feature"] === "group")!);
+    expect(single.getByTestId("board-job").textContent).toContain("nextest exited (0)");
+    expect(single.getByTestId("board-done-report").textContent).toContain("passed");
+    expect(group.queryByTestId("board-job")).toBeNull();
+  });
 
   it("lists the lines that have left the Board for Done, as the sidebar's rule has it", () => {
     const rows = railRows(cards, facts, "all");

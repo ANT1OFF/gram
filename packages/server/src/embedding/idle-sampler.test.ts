@@ -11,7 +11,7 @@ const ID = "m-worker";
 const THREAD = ThreadId.make("t-worker");
 
 /** A hosted machine away with a queued item, or online with a merged worker's job. */
-const world = (job?: "running" | "exited" | "lost") => {
+const world = (job?: "queued" | "running" | "exited" | "lost") => {
   let now = 1_800_000_000_000;
   let spans: ReadonlyArray<IdleSpan> = [];
   let pauses: ReadonlyArray<PauseRecord> = [];
@@ -90,11 +90,11 @@ const world = (job?: "running" | "exited" | "lost") => {
 
 describe("a sample of the worker machines", () => {
   it("counts a merged worker's job as blocking the online machine until the job ends", async () => {
-    for (const state of ["running", "exited", "lost"] as const) {
+    for (const state of ["queued", "running", "exited", "lost"] as const) {
       const w = world(state);
       await Effect.runPromise(w.sample);
       expect(w.spans()).toMatchObject([
-        state === "running"
+        state === "running" || state === "queued"
           ? { state: "blocked", blockers: ["background"] }
           : { state: "finished", blockers: [] },
       ]);

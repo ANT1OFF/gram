@@ -6,7 +6,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { execFile, spawn as startChild } from "node:child_process";
 import { once } from "node:events";
 import { exitGate } from "./test-exit-gate.ts";
-import { readFileSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { realPathSync } from "@gram/git";
@@ -233,11 +233,47 @@ describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
         adoption: { ...adoption, own: new Set<number>(), excluded: new Set([child.pid!]) },
       }).pipe(Effect.flip);
       yield* startProcess({ root, pid, logPath: "../escape.log", adoption }).pipe(Effect.flip);
+      const path = join(root, logPath);
+      const fd = openSync(path, "a");
+      yield* Effect.addFinalizer(() => Effect.sync(() => closeSync(fd)));
       const adopted = yield* startProcess({ root, pid, logPath, adoption });
-      const preview = yield* adopted.updates.pipe(Stream.take(1), Stream.runCollect);
+      const preview: string[] = [];
+      const live = yield* adopted.updates.pipe(
+        Stream.runForEach((line) =>
+          Effect.sync(() => {
+            preview.push(line);
+          }),
+        ),
+        Effect.forkScoped,
+      );
+      yield* waitReal(
+        "initial preview",
+        Effect.sync(() => preview[0]),
+      );
       expect(preview[0]).toContain("line xxx");
       expect(preview[0]).not.toContain("last line");
       expect(preview[0]!.length).toBeLessThanOrEqual(4096);
+      writeFileSync(fd, "\nlive update\n");
+      yield* TestClock.adjust("6 seconds");
+      yield* waitReal(
+        "open descriptor update",
+        Effect.sync(() => preview[1]),
+      );
+      expect(preview[1]).toContain("live update");
+      renameSync(path, path + ".original");
+      writeFileSync(path, "replacement output\n");
+      yield* TestClock.adjust("10 seconds");
+      expect(preview).toHaveLength(2);
+      writeFileSync(fd, "original restored\n");
+      renameSync(path + ".original", path);
+      yield* TestClock.adjust("6 seconds");
+      yield* waitReal(
+        "original log restored",
+        Effect.sync(() => preview[2]),
+      );
+      yield* Fiber.interrupt(live);
+      expect(preview[2]).toContain("original restored");
+      expect(preview.join("")).not.toContain("replacement output");
       child.stdin.end();
       yield* Effect.promise(() => exited);
       const result = yield* adopted.ended;
@@ -340,12 +376,44 @@ describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
           errors.add(error.message);
           const saved = yield* store.getThread(thread.id);
           expect(saved.jobs?.some((job) => job.state === "running")).not.toBe(true);
+          expect(saved.jobs ?? []).toEqual([]);
           expect(yield* store.listRequests(thread.id)).toHaveLength(0);
         }
         expect(errors.size).toBe(1);
+        const previous = {
+          id: "old",
+          label: "tests",
+          host: "local",
+          startedAt: 1,
+          endedAt: 2,
+          state: "exited" as const,
+          code: 0,
+          tail: "passed",
+        };
+        yield* (yield* ThreadRuntimes).updateThread(thread.id, (row) => ({
+          ...row,
+          jobs: [previous],
+        }));
+        yield* tool
+          .run({ command: "true", label: "refused", logPath: "mine.log" })
+          .pipe(Effect.flip);
+        expect((yield* store.getThread(thread.id)).jobs).toEqual([previous]);
       }),
     ),
   );
+
+  it("keeps tab-indented diagnostics but blocks Unicode separators and shell exports", () => {
+    expect(scrubLine("\tat run (test.ts:2)")).toBe("  at run (test.ts:2)");
+    for (const line of [
+      "line\u2028next",
+      "line\u2029next",
+      'declare -x GH_PAT="privateValue"',
+      "typeset -x MY_COOKIE=privateValue",
+      "\tdeclare -x API_KEY=privateValue",
+    ]) {
+      expect(scrubLine(line)).toBe("[redacted]");
+    }
+  });
 
   it("scrubs credential-bearing URLs, secret assignments and token shapes", () => {
     for (const value of [

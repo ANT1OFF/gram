@@ -1,4 +1,5 @@
 import {
+  activeJob,
   effectiveCheckout,
   hasRunningJob,
   hostOf,
@@ -61,9 +62,7 @@ const facts = (
     subagents: atRest && summary.activity !== undefined,
     queued: summary.queue.length,
     pendingRequests: summary.pendingRequests.length,
-    background:
-      (summary.background?.length ?? 0) +
-      (thread.jobs?.filter((job) => job.state === "running").length ?? 0),
+    background: (summary.background?.length ?? 0) + (thread.jobs?.filter(activeJob).length ?? 0),
     terminalBusy,
     wakes: wakes.map((wake) => ({
       at: wake.at,

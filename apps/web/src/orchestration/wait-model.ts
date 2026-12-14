@@ -321,14 +321,15 @@ const AUTOMATED = new Set([
  * the user holds, which is theirs by choice and idle. A wait on
  * checks is automation while something moves it on: pending CI, the review bot, a dependency, a
  * running local check, a monitor, a wake, a watched run or an armed merge. Conflicts, failing checks
- * and the bot's findings move on only when the worker acts, so they need attention unless a wake or
- * watched run will bring it back. At rest with nothing armed and nothing to wait on, it is idle.
+ * and the bot's findings move on only when the worker acts, so they need attention unless a wake,
+ * watched run or job will bring it back. At rest with nothing armed and nothing to wait on, it is idle.
  */
 export const workerActivity = (
   worker: ActivityInput,
   state: WorkerState = worker.state,
   status: ThreadStatus = worker.status,
   ownedCi: ReadonlySet<string> = new Set(),
+  hasJob = false,
 ): WorkerBusy => {
   const wait = workerWait(worker, state, status, ownedCi);
   if (wait.bucket === "person" && wait.tag === HELD)
@@ -336,6 +337,7 @@ export const workerActivity = (
   if (wait.bucket === "person") return { activity: "attention", reason: wait.tag };
   if (status === "running" || status === "starting" || worker.compacting === true)
     return { activity: "working" };
+  if (hasJob) return { activity: "automation", reason: "job" };
   if (wait.bucket === "done") return { activity: "done", reason: wait.tag };
   const wakes = (worker.wakes?.length ?? 0) > 0;
   const runs = (worker.runWatches?.length ?? 0) > 0;

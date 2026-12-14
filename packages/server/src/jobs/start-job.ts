@@ -10,6 +10,7 @@ import {
   type ThreadId,
   type WorkerJob,
 } from "@gram/contracts";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -176,7 +177,12 @@ export const makeStartJob = Effect.gen(function* () {
 
   const finish = (thread: ThreadId, id: string, result: JobEnd) =>
     Effect.gen(function* () {
-      yield* change(thread, id, { ...result, endedAt: yield* Clock.currentTimeMillis });
+      const { tail, ...status } = result;
+      yield* change(thread, id, {
+        ...status,
+        ...(status.state === "lost" && !tail ? {} : { tail }),
+        endedAt: yield* Clock.currentTimeMillis,
+      });
       yield* deliver(thread, id);
     });
 
@@ -314,12 +320,18 @@ export const makeStartJob = Effect.gen(function* () {
                 Effect.mapError(() =>
                   refuse("Could not launch or adopt job. Check cwd, PID and log path."),
                 ),
-                Effect.tapCause(() =>
-                  change(thread, job.id, {
-                    state: "lost",
-                    endedAt: job.startedAt,
-                    notified: true,
-                  }).pipe(Effect.ignore),
+                Effect.tapCause((cause) =>
+                  (Cause.hasFails(cause)
+                    ? runtimes.updateThread(thread, (row) => ({
+                        ...row,
+                        jobs: (row.jobs ?? []).filter((entry) => entry.id !== job.id),
+                      }))
+                    : change(thread, job.id, {
+                        state: "lost",
+                        endedAt: job.startedAt,
+                        notified: true,
+                      })
+                  ).pipe(Effect.ignore),
                 ),
               );
               yield* change(thread, job.id, {

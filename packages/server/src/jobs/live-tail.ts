@@ -6,7 +6,7 @@ import { basename, dirname } from "node:path";
 
 export type PublishTail = (tail: string) => Effect.Effect<void>;
 
-const snapshots = (listen: (signal: () => void) => () => void, read: Effect.Effect<string>) =>
+const changes = (listen: (signal: () => void) => () => void) =>
   Stream.callback<void>(
     (queue) => {
       const signal = () => {
@@ -22,7 +22,10 @@ const snapshots = (listen: (signal: () => void) => () => void, read: Effect.Effe
       );
     },
     { bufferSize: 1, strategy: "sliding" },
-  ).pipe(
+  );
+
+const snapshots = (signals: Stream.Stream<void>, read: Effect.Effect<string>) =>
+  signals.pipe(
     Stream.throttle({ cost: () => 1, units: 1, duration: "2 seconds" }),
     Stream.mapEffect(() => read),
     Stream.changes,
@@ -36,15 +39,19 @@ export const liveLog = (log: { append(line: string): void; text(): string }) => 
       log.append(line);
       for (const signal of listeners) signal();
     },
-    updates: snapshots((signal) => {
-      listeners.add(signal);
-      return () => listeners.delete(signal);
-    }, Effect.sync(log.text)),
+    updates: snapshots(
+      changes((signal) => {
+        listeners.add(signal);
+        return () => listeners.delete(signal);
+      }),
+      Effect.sync(log.text),
+    ),
   };
 };
 
-export const adoptedLog = (path: string, read: Effect.Effect<string>) =>
-  snapshots((signal) => {
+/** Directory watches can miss writes to an open descriptor. Recheck through the same safe read. */
+export const adoptedLog = (path: string, read: Effect.Effect<string>) => {
+  const events = changes((signal) => {
     try {
       const name = basename(path);
       const watcher = watch(dirname(path), (_event, changed) => {
@@ -55,7 +62,9 @@ export const adoptedLog = (path: string, read: Effect.Effect<string>) =>
     } catch {
       return () => {};
     }
-  }, read);
+  });
+  return snapshots(Stream.merge(events, Stream.fromEffectRepeat(Effect.sleep("5 seconds"))), read);
+};
 
 /** A failed or disconnected preview must never decide the outcome of the job. */
 export const withLiveTail = <A, E>(
