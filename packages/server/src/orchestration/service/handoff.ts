@@ -192,6 +192,7 @@ export const makeHandoff = (kit: OrchestrationKit, deps: HandoffDeps) => {
             : {}),
           budget: found.budget,
           notes: [
+            ...found.usage,
             change?.handoff?.note === "outgoing"
               ? switchCheckpointNote(change.previous.agent, change.target.agent)
               : checkpointNote(marker.reason),

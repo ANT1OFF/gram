@@ -1,3 +1,4 @@
+import { usageWindows } from "../subscription-usage.ts";
 import {
   autonomyOf,
   type HostId,
@@ -229,8 +230,17 @@ export const makeWorkers = (kit: OrchestrationKit, deps: WorkersDeps) => {
         found.features.flatMap((feature) => feature.workers),
         found.workers,
       );
+      const here = yield* rosterFor(thread, state.charter, own);
+      const agents = new Set([
+        ...found.agents,
+        ...here.roster.filter((m) => m.profileId === undefined).map((m) => m.agent),
+      ]);
       return {
         ...ledger,
+        budget: {
+          ...ledger.budget,
+          limits: usageWindows(found.readings, agents, found.now, here.roster, found.holds),
+        },
         features: ledger.features.map((feature) => ({
           ...feature,
           workers: withMachines(feature.workers, machines, sharers),
@@ -253,9 +263,7 @@ export const makeWorkers = (kit: OrchestrationKit, deps: WorkersDeps) => {
           sharers,
         ),
         autonomy: autonomyOf(state.charter),
-        workerModels: yield* rosterFor(thread, state.charter, own).pipe(
-          Effect.map((here) => rosterOf(here.roster, here.unavailable, here.catalogue)),
-        ),
+        workerModels: rosterOf(here.roster, here.unavailable, here.catalogue),
         ...(yield* orchestratorSlot(thread, state)),
       };
     });

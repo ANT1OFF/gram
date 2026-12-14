@@ -393,6 +393,7 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
           : { lastDigestAt: outbox.lastDigestAt }),
         budget: found.budget,
         notes: [
+          ...found.usage,
           ...boot,
           ...diff.notes,
           ...tidy.notes,

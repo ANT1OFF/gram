@@ -372,7 +372,7 @@ export const makeAntigravityHost = (
     }
     const output = yield* runUsage(binary, ANTIGRAVITY_USAGE_ARGS, env);
     if (output.exitCode === 0) {
-      const parsed = parseAntigravityUsageOutput(output.stdout);
+      const parsed = parseAntigravityUsageOutput(output.stdout, true);
       if (parsed.ok) return parsed.reports;
       if (parsed.reason === "signed-out") {
         signedOut = true;

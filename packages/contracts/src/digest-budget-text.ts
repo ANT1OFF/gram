@@ -31,19 +31,21 @@ const limitText = (limit: LimitUse): string =>
       : "") +
   (limit.resetsAt === undefined ? "" : ` (resets ${utcMinute(limit.resetsAt)})`);
 
-/**
- * The budget as the text gives it. A digest after the first gives the limits only while one is at
- * the pause share or held: the model is picked by fit, not by what is left, so a share that moved
- * a few points is nothing to act on. `list_workers` has them all.
- */
-export const budgetLines = (budget: BudgetMeters, full = true): ReadonlyArray<string> => {
+/** Usage notes replace the legacy summary. Keep pause decisions visible in either format. */
+export const budgetLines = (
+  budget: BudgetMeters,
+  full = true,
+  usageInNotes = false,
+): ReadonlyArray<string> => {
   const pause = budget.pauseAtPct;
   const limits = (budget.limits ?? []).filter(
     (limit) => full || limit.hold !== undefined || (pause !== undefined && limit.usedPct >= pause),
   );
   const lines = [
     `Workers: ${budget.liveWorkers}/${budget.maxConcurrentWorkers} live` +
-      (limits.length === 0 ? "" : ` · limits used: ${limits.map(limitText).join(", ")}`) +
+      (usageInNotes || limits.length === 0
+        ? ""
+        : ` · limits used: ${limits.map(limitText).join(", ")}`) +
       (pause === undefined ? "" : ` · new workers pause at ${pause}% of a limit`),
   ];
   if (pause === undefined) return lines;

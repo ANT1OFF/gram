@@ -1,3 +1,4 @@
+import { usageNotes, usageWindows } from "../subscription-usage.ts";
 import {
   currentBaseOf,
   effectiveCheckout,
@@ -226,13 +227,9 @@ export const makeLedgerWatch = (
         ]);
       }
       const holds = activeHolds(outbox.limitHolds, now);
-      const limits = Option.isNone(limitReadings)
-        ? []
-        : summarySubscriptionLimits(
-            yield* limitReadings.value.current,
-            subscriptionAgents(state.charter, own?.model),
-            now,
-          );
+      const readings = Option.isNone(limitReadings) ? [] : yield* limitReadings.value.current;
+      const agents = subscriptionAgents(state.charter, own?.model);
+      const limits = summarySubscriptionLimits(readings, agents, now);
       const budget = metersOf({
         state,
         features,
@@ -249,6 +246,10 @@ export const makeLedgerWatch = (
         budget,
         workers,
         lastActivityAt,
+        readings,
+        agents,
+        holds,
+        usage: usageNotes(usageWindows(readings, agents, now)),
         ownContextPct,
         interfaces,
       };

@@ -708,3 +708,9 @@ describe("queueOps", () => {
     expect(texts(store)).toEqual(["one", "three"]);
   });
 });
+
+it.each(["opus", "sonnet"])("names the %s quota on weekly limit toasts", (quota) => {
+  for (const status of ["warning", "rejected"] as const) {
+    expect(rateLimitTitle({ status, quota, window: "seven_day" }, 0)).toContain("weekly " + quota);
+  }
+});

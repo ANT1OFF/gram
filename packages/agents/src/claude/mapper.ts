@@ -1,3 +1,4 @@
+import { claudeWindow } from "./limits.ts";
 import type {
   SDKControlInitializeResponse,
   SDKMessage,
@@ -1031,13 +1032,13 @@ export const makeMapper = (options: MapperOptions): ClaudeMapper => {
           info.overageInUse === true ||
           (info.status === "rejected" &&
             (info.overageStatus === "allowed" || info.overageStatus === "allowed_warning"));
+        const pool = claudeWindow(info.rateLimitType);
         if (info.status === "rejected" && credits) {
-          const window = info.rateLimitType;
-          if (window !== "five_hour" && window !== "seven_day") break;
+          if (pool === undefined) break;
           out.push({
             type: "rateLimit",
             status: info.overageStatus === "allowed_warning" ? "warning" : "allowed",
-            window,
+            ...pool,
             utilization: info.utilization ?? 1,
             ...(info.resetsAt ? { resetsAt: info.resetsAt * 1000 } : {}),
             credits: true,
@@ -1045,13 +1046,11 @@ export const makeMapper = (options: MapperOptions): ClaudeMapper => {
           break;
         }
         if (info.status === "allowed") {
-          const window = info.rateLimitType;
-          if (info.utilization === undefined || (window !== "five_hour" && window !== "seven_day"))
-            break;
+          if (info.utilization === undefined || pool === undefined) break;
           out.push({
             type: "rateLimit",
             status: "allowed",
-            window,
+            ...pool,
             utilization: info.utilization,
             ...(info.resetsAt ? { resetsAt: info.resetsAt * 1000 } : {}),
             ...(credits ? { credits: true as const } : {}),
@@ -1062,7 +1061,7 @@ export const makeMapper = (options: MapperOptions): ClaudeMapper => {
         out.push({
           type: "rateLimit",
           status: info.status === "rejected" ? "rejected" : "warning",
-          window: info.rateLimitType ?? "usage",
+          ...(pool ?? { window: info.rateLimitType ?? "usage" }),
           ...(info.utilization === undefined ? {} : { utilization: info.utilization }),
           ...(info.resetsAt ? { resetsAt: info.resetsAt * 1000 } : {}),
           ...(credits ? { credits: true as const } : {}),

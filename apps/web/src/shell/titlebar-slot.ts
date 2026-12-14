@@ -1,4 +1,4 @@
-import type { ThreadId } from "@gram/contracts";
+import type { ModelRef, ThreadId } from "@gram/contracts";
 import { useLayoutEffect } from "react";
 import { create } from "zustand";
 
@@ -190,12 +190,10 @@ export function useSoloRoute(): boolean {
   });
 }
 
-/** The agent of the route's thread ("claude", "codex"), whose usage the title bar's meter shows. */
-export function useRouteAgent(): string | undefined {
+/** The active model determines which subscription pool the title bar shows. */
+export function useRouteModel(): ModelRef | undefined {
   const route = useRouteThreadId();
-  return useThreadsStore((s) =>
-    route === undefined ? undefined : s.byId[route]?.thread.model.agent,
-  );
+  return useThreadsStore((s) => (route === undefined ? undefined : s.byId[route]?.thread.model));
 }
 
 let headerSeq = 0;

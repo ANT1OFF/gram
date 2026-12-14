@@ -483,7 +483,13 @@ export const serializeDigest = (digest: OrchestrationDigest, words?: DigestPrWor
     );
   }
   lines.push(...ledgerLines(digest, words));
-  lines.push(...budgetLines(digest.budget, !followsDigest(digest)));
+  lines.push(
+    ...budgetLines(
+      digest.budget,
+      !followsDigest(digest),
+      digest.notes.some((note) => note.startsWith("Usage: ")),
+    ),
+  );
   if (digest.waiting !== undefined && digest.variant !== "digest" && digest.variant !== "away")
     lines.push(...waitingLines(digest.waiting));
   if (digest.notes.length > 0 && digest.variant !== "digest" && digest.variant !== "away") {

@@ -1,3 +1,4 @@
+import type { UsageWindow } from "../subscription-usage.ts";
 import type { MemoryQuestionsShape } from "./memory-questions.ts";
 import type {
   AppToolError,
@@ -299,6 +300,8 @@ export interface SpawnedWorker {
   /** Present when the same `clientRequestId` had already made this worker. */
   readonly existing?: true | undefined;
   readonly warning?: string | undefined;
+  /** Advisory subscription usage for the chosen model, independent of spawn warnings. */
+  readonly usageNote?: string;
   /** Its login is at a usage limit: the brief is queued, and starts at the reset on its own. */
   readonly queued?: string | undefined;
 }
@@ -782,7 +785,10 @@ export interface OrchestrationShape {
       readonly live?: boolean | undefined;
     },
   ): Effect.Effect<
-    OrchestratorLedger & {
+    Omit<OrchestratorLedger, "budget"> & {
+      readonly budget: Omit<OrchestratorLedger["budget"], "limits"> & {
+        readonly limits: readonly UsageWindow[];
+      };
       readonly autonomy: Autonomy;
       readonly workerModels: ReadonlyArray<RosterEntry>;
       /**

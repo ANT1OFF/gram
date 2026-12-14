@@ -108,10 +108,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
     inServer(() =>
       Effect.gen(function* () {
         const registry = yield* AppToolRegistry;
-        const spawnTool = registry
-          .forThread("t" as ThreadId, "orchestrator")
-          .find((t) => t.descriptor.name === "spawn_worker");
-        if (spawnTool === undefined) throw new Error("no spawn_worker tool");
+        const spawnTool = yield* orchestratorTool("t" as ThreadId, "spawn_worker");
         const titleSchema = (
           Schema.toJsonSchemaDocument(spawnTool.input).schema.properties as
             | Record<string, unknown>
@@ -1189,9 +1186,11 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
             ["Control plane", [a.thread.id], 1],
           ]);
           // The orchestrator is told limits, never the day's dollars.
+          const unknown = { agent: "claude", models: "agent", freshness: "unknown" };
           expect(ledger.budget).toEqual({
             liveWorkers: 2,
             maxConcurrentWorkers: DEFAULT_CHARTER.maxConcurrentWorkers,
+            limits: ["weekly", "fiveHour"].map((window) => ({ ...unknown, window })),
           });
 
           // Overlap remains available in detail without waking on an advisory alone.
