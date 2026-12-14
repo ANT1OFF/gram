@@ -60,10 +60,10 @@ export const ledgerFreshnessAt = (workspaceId: WorkspaceId): number | undefined 
 export const normalizeReactiveLedger = (ledger: OrchestratorLedger): OrchestratorLedger => ({
   ...ledger,
   builtAt: 0,
-  features: ledger.features.map((feature) => ({
+  features: (ledger.features ?? []).map((feature) => ({
     ...feature,
-    workers: feature.workers.map((worker) =>
-      worker.pendingRequests.length === 0
+    workers: (feature.workers ?? []).map((worker) =>
+      worker.pendingRequests === undefined || worker.pendingRequests.length === 0
         ? worker
         : {
             ...worker,
