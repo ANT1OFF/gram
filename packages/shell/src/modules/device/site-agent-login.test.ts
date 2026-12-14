@@ -1,8 +1,10 @@
 /* oxlint-disable anti-slop/no-module-mocking -- Electron runs only inside its own binary, so the test stands in for it */
-// A hosted site's `sendAgentLogin` is taken only from the server's own top page, on its origin
-// now, on a click or Enter main saw in that window just before that no other call used, with no
-// debugger attached, at most once a minute, for an agent the app knows. Every other call is
-// answered `refused` and nothing is read: the device's answer is never asked for.
+// A hosted site's `sendAgentLogin` is taken only from the server's own top page, its address and
+// its document both on its origin now, on a click or Enter main saw on that page just before that
+// no other call used, while the window is focused and shown, with no debugger attached and none
+// the app takes, at most once a minute, for an agent the app knows. Every other call is answered
+// `refused` and nothing is read: the device's answer is never asked for. A taken call is dropped
+// when its page goes before the dialog.
 
 import { EventEmitter } from "node:events";
 import type { HostedSiteAgentLogin } from "@gram/contracts/desktop-bridge";
@@ -11,14 +13,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 type Listener = (...args: Array<unknown>) => void;
 type Handler = (event: unknown, arg: unknown) => unknown;
 const handlers = new Map<string, Handler>();
+const switches = new Set<string>();
 const dialogs: Array<{ owner: unknown; options: { buttons?: Array<string> } }> = [];
 let dialogAnswer = 0;
 
 class FakeContents extends EventEmitter {
   url = "";
-  readonly mainFrame = { url: "" };
+  readonly mainFrame = { url: "", origin: "" };
   attached = false;
-  readonly debugger = { isAttached: () => this.attached };
+  focused = true;
+  readonly debugger = Object.assign(new EventEmitter(), { isAttached: () => this.attached });
   readonly fetched: Array<{ url: string; init: Record<string, unknown> }> = [];
   readonly session = {
     fetch: async (url: string, init: Record<string, unknown>) => {
@@ -33,6 +37,9 @@ class FakeContents extends EventEmitter {
   isDestroyed() {
     return false;
   }
+  isFocused() {
+    return this.focused;
+  }
   fire(event: string, ...args: Array<unknown>) {
     for (const listener of this.listeners(event) as Array<Listener>) listener(...args);
   }
@@ -41,6 +48,7 @@ class FakeContents extends EventEmitter {
 class FakeWindow extends EventEmitter {
   static made: Array<FakeWindow> = [];
   readonly webContents = new FakeContents();
+  visible = true;
   constructor() {
     super();
     FakeWindow.made.push(this);
@@ -50,13 +58,22 @@ class FakeWindow extends EventEmitter {
     return false;
   }
   destroy() {}
+  isVisible() {
+    return this.visible;
+  }
+  isMinimized() {
+    return false;
+  }
   show() {}
   focus() {}
   setTitle() {}
 }
 
 vi.mock("electron", () => ({
-  app: { on: () => undefined },
+  app: {
+    on: () => undefined,
+    commandLine: { hasSwitch: (name: string) => switches.has(name) },
+  },
   BrowserWindow: FakeWindow,
   dialog: {
     showMessageBox: async (owner: unknown, options: { buttons?: Array<string> }) => {
@@ -89,7 +106,7 @@ const AGENT = { agent: "antigravity" };
 let clock = 0;
 let calls: Array<{ origin: string; workspace: string; agent: string }> = [];
 
-const setUp = () => {
+const setUp = (before?: (site: FakeContents) => void) => {
   calls = [];
   dialogs.length = 0;
   dialogAnswer = 0;
@@ -101,6 +118,7 @@ const setUp = () => {
     platform: "darwin",
     agentLogin: async (call) => {
       calls.push({ origin: call.origin, workspace: call.workspace, agent: call.agent });
+      before?.(FakeWindow.made.at(-1)!.webContents);
       const sending = await call.confirm({
         server: "Example",
         host: "hosted.example",
@@ -121,6 +139,7 @@ const setUp = () => {
   const win = FakeWindow.made.at(-1)!;
   const site = win.webContents;
   site.mainFrame.url = PAGE;
+  site.mainFrame.origin = ORIGIN;
   const ask = (
     arg: unknown = AGENT,
     from: { sender?: unknown; senderFrame?: unknown } = {},
@@ -138,6 +157,7 @@ const setUp = () => {
 
 beforeEach(() => {
   clock += AGENT_LOGIN_EVERY_MS * 10;
+  switches.clear();
 });
 
 describe("a hosted site's call for an agent's login", () => {
@@ -272,5 +292,83 @@ describe("a hosted site's call for an agent's login", () => {
     release?.({ response: 1 });
     expect(await first).toEqual({ outcome: "declined" });
     shown.mockRestore();
+  });
+
+  it("refuses a document at the server's address whose origin the browser made opaque", async () => {
+    const { ask, click, site } = setUp();
+    site.mainFrame.origin = "null";
+    click();
+    expect(await ask()).toEqual({ outcome: "refused" });
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses while the window is unfocused or hidden, or the app takes a remote debugger", async () => {
+    const unfocused = setUp();
+    unfocused.click();
+    unfocused.site.focused = false;
+    expect(await unfocused.ask()).toEqual({ outcome: "refused" });
+    const hidden = setUp();
+    hidden.click();
+    hidden.win.visible = false;
+    expect(await hidden.ask()).toEqual({ outcome: "refused" });
+    for (const flag of ["remote-debugging-port", "remote-debugging-pipe"]) {
+      switches.add(flag);
+      const debuggable = setUp();
+      debuggable.click();
+      expect(await debuggable.ask(), flag).toEqual({ outcome: "refused" });
+      switches.clear();
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("takes no input while a page is on its way in, and forgets it as the page commits", async () => {
+    const { ask, click, site } = setUp();
+    click();
+    site.fire("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+    click();
+    site.fire("did-navigate");
+    expect(await ask()).toEqual({ outcome: "refused" });
+    clock += AGENT_LOGIN_EVERY_MS;
+    click();
+    expect(await ask()).toMatchObject({ outcome: "connected" });
+  });
+
+  it("forgets a gesture as the window loses focus", async () => {
+    const { ask, click, site } = setUp();
+    click();
+    site.fire("blur");
+    expect(await ask()).toEqual({ outcome: "refused" });
+    expect(calls).toEqual([]);
+  });
+
+  it("takes no input while a debugger is attached, and forgets one as it leaves", async () => {
+    const during = setUp();
+    during.site.attached = true;
+    during.click();
+    during.site.attached = false;
+    expect(await during.ask()).toEqual({ outcome: "refused" });
+    const before = setUp();
+    before.click();
+    before.site.attached = true;
+    before.site.attached = false;
+    before.site.debugger.emit("detach", {}, "target closed");
+    expect(await before.ask()).toEqual({ outcome: "refused" });
+    expect(calls).toEqual([]);
+  });
+
+  it("drops a taken call, with no dialog, when its page went before the dialog", async () => {
+    const { ask, click } = setUp((site) => {
+      site.fire("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+    });
+    click();
+    expect(await ask()).toEqual({ outcome: "declined" });
+    expect(dialogs).toEqual([]);
+  });
+
+  it("lets a call without a gesture spend neither the minute nor a later gesture", async () => {
+    const { ask, click } = setUp();
+    expect(await ask()).toEqual({ outcome: "refused" });
+    click();
+    expect(await ask()).toMatchObject({ outcome: "connected" });
   });
 });

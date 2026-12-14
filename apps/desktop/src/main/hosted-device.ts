@@ -203,6 +203,7 @@ export const siteOpener = (
               read: () => readAgyLogin(places),
               confirm: call.confirm,
               fetch: call.fetch,
+              current: call.current,
             })) ?? { outcome: "refused" },
         }),
   });

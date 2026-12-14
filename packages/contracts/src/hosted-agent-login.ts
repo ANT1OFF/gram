@@ -20,15 +20,18 @@ export const agentLoginAttemptAddress = (template: string, attemptId: string): s
   `${template.slice(0, -AGENT_LOGIN_ATTEMPT_SLOT.length)}${attemptId}`;
 
 /**
- * The endpoints Gram keeps of those the discovery named, as a part of the discovery: an agent's
- * only when `calledOn` takes its import address and its attempt address, with the slot once,
- * last, as its own path segment.
+ * The endpoints Gram keeps of those the discovery named, as a part of the discovery: none from a
+ * server that isn't on `https:`, since a login must never go in the clear, even to loopback;
+ * otherwise an agent's only when `calledOn` takes its import address and its attempt address, with
+ * the slot once, last, as its own path segment.
  */
 export const agentLoginsKept = (
+  origin: string,
   named: HostedAgentLoginEndpoints | undefined,
   calledOn: (address: string) => boolean,
 ): { readonly agent_login_endpoints?: HostedAgentLoginEndpoints } => {
   const antigravity = named?.antigravity;
+  if (!origin.startsWith("https://")) return {};
   if (antigravity === undefined || !calledOn(antigravity.import)) return {};
   const template = antigravity.attempt;
   const slotted =

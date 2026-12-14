@@ -170,18 +170,29 @@ describe("the login agy would load", () => {
     expect(read).toMatchObject({ found: { refreshToken: newer } });
   });
 
-  it("says declined when the OS or the person refused and no file holds one", async () => {
-    expect(await readAgyLogin(places({ keyring: async () => ({ declined: true }) }))).toEqual({
-      missing: "declined",
-    });
-    expect(
-      await readAgyLogin(
+  it("stops at the keyring's no, or a failure it can't tell from one, with no file opened", async () => {
+    for (const [answer, missing] of [
+      [{ declined: true }, "declined"],
+      [{ failed: true }, "unreadable"],
+    ] as const) {
+      const opened: Array<string> = [];
+      const read = await readAgyLogin(
         places({
-          keyring: async () => ({ declined: true }),
-          files: { [personal]: value(store()) },
+          keyring: async () => answer,
+          // Valid logins in both places, which a fallback would find.
+          file: async (path) => {
+            opened.push(`file ${path}`);
+            return value(store());
+          },
+          exists: async (path) => {
+            opened.push(`exists ${path}`);
+            return false;
+          },
         }),
-      ),
-    ).toMatchObject({ found: { refreshToken: REFRESH } });
+      );
+      expect(read).toEqual({ missing });
+      expect(opened).toEqual([]);
+    }
   });
 
   it("says unreadable when something is there that isn't a login, and not found when nothing is", async () => {
@@ -272,10 +283,20 @@ describe("the keyring on each OS, through a fake runner", () => {
     expect(await linuxKeyring(none.run, {})()).toEqual(NONE);
     expect(none.calls).toEqual([]);
     expect(await linuxKeyring(runner({ missing: true }).run, bus)()).toEqual(NONE);
+    // An item not there: secret-tool exits 1 and says nothing.
     expect(await linuxKeyring(runner(ran(1)).run, bus)()).toEqual(NONE);
-    expect(await linuxKeyring(runner(ran(1, "", "Prompt dismissed")).run, bus)()).toEqual({
-      declined: true,
-    });
+    // No Secret Service on the bus, in D-Bus's own words: agy uses its file.
+    for (const said of [
+      "secret-tool: The name org.freedesktop.secrets was not provided by any .service files",
+      "GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name is not activatable",
+    ])
+      expect(await linuxKeyring(runner(ran(1, "", said)).run, bus)(), said).toEqual(NONE);
+    // A dismissed prompt, in any language, and any other failure, are a no.
+    for (const said of ["Prompt dismissed", "Invite rejetée", "secret-tool: Cannot unlock"])
+      expect(await linuxKeyring(runner(ran(1, "", said)).run, bus)(), said).toEqual({
+        declined: true,
+      });
+    expect(await linuxKeyring(runner(ran(null)).run, bus)()).toEqual({ declined: true });
   });
 });
 

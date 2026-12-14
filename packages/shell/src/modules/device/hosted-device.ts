@@ -294,6 +294,7 @@ export interface HostedDevice extends HostedWorkerMachines, HostedAsks, AsksDeci
       readonly read: () => Promise<AgyRead>;
       readonly confirm: (facts: AgentLoginFacts) => Promise<boolean>;
       readonly fetch: SiteFetch;
+      readonly current: () => boolean;
     },
   ) => Promise<HostedSiteAgentLogin>;
   /**
@@ -1195,10 +1196,17 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
         server === undefined ||
         listed === undefined ||
         endpoints === undefined ||
+        !origin.startsWith("https://") ||
         closed ||
         server.keeper.signedOut()
       )
         return { outcome: "refused" };
+      const subject = server.keeper.subject;
+      const signedInAsBefore = () =>
+        !closed &&
+        known(origin) === server &&
+        !server.keeper.signedOut() &&
+        server.keeper.subject === subject;
       return importAgentLogin({
         origin,
         endpoints,
@@ -1212,6 +1220,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
         read: with_.read,
         confirm: with_.confirm,
         fetch: with_.fetch,
+        current: () => signedInAsBefore() && with_.current(),
         elapsed: options.elapsed,
       });
     },

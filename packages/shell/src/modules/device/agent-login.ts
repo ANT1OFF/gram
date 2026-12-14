@@ -5,6 +5,7 @@ import type { HostedSiteAgentLogin } from "@gram/contracts/desktop-bridge";
 import * as Schema from "effect/Schema";
 import type { AgyLogin, AgyRead } from "./agent-login-read.ts";
 import { dpopProof } from "./dpop.ts";
+import { readBounded } from "./hosted.ts";
 
 /**
  * A hosted site's `sendAgentLogin`, after its window's call was taken (`site-window.ts`) and the
@@ -50,12 +51,20 @@ export interface AgentLoginImport {
   /** Shows the dialog; true only when the person chose to send. */
   readonly confirm: (facts: AgentLoginFacts) => Promise<boolean>;
   readonly fetch: SiteFetch;
+  /**
+   * Whether the call may still go on: the page that asked is still there as it was, and the app is
+   * still signed in to the server as the same person. Asked before the dialog and before sending.
+   */
+  readonly current: () => boolean;
   readonly elapsed?: () => number;
   readonly wait?: (ms: number) => Promise<void>;
   readonly attemptId?: () => string;
 }
 
-/** How long Gram follows an attempt, from the import: the server ends one at 140 seconds. */
+/**
+ * How long Gram gives an import, from sending it to its last answer, every wait and retry
+ * included: the server ends an attempt at 140 seconds.
+ */
 export const AGENT_LOGIN_FOLLOW_MS = 150_000;
 /** How often it asks. */
 export const AGENT_LOGIN_POLL_MS = 2_000;
@@ -99,9 +108,11 @@ const refusedBy = (status: number, error: string): HostedSiteAgentLogin => {
 
 const NONCE = /^[\x21-\x7e]{1,256}$/u;
 
+const ANSWER_MOST_BYTES = 16 * 1024;
+
 const readJson = async (response: Response): Promise<unknown> => {
-  const text = await response.text().catch(() => "");
-  if (text.length > 16 * 1024) return undefined;
+  const text = await readBounded(response, ANSWER_MOST_BYTES);
+  if (text === undefined) return undefined;
   try {
     return JSON.parse(text);
   } catch {
@@ -131,10 +142,12 @@ export const importAgentLogin = async (
   if ("missing" in read) return outcome(read.missing);
   let login: AgyLogin | undefined = read.found;
   const email = login.email;
-  if (login.authMethod !== "consumer") return outcome("workspace");
   if (email === undefined) return outcome("unreadable");
+  if (login.authMethod !== "consumer") return outcome("workspace");
+  if (!options.current()) return outcome("refused");
   const sending = await options.confirm({ ...options.facts, email }).catch(() => false);
   if (!sending) return outcome("declined");
+  if (!options.current()) return outcome("refused");
 
   const attemptId = options.attemptId?.() ?? randomBytes(24).toString("base64url");
   let body: Buffer<ArrayBuffer> | undefined = agentLoginBody(attemptId, login);
@@ -144,13 +157,16 @@ export const importAgentLogin = async (
     return outcome("unreadable");
   }
 
+  const deadline = elapsed() + AGENT_LOGIN_FOLLOW_MS;
   const send = async (
     method: "GET" | "POST",
     url: string,
     payload?: Buffer<ArrayBuffer>,
   ): Promise<{ readonly status: number; readonly body: unknown } | undefined> => {
     for (let round = 0; round < 2; round += 1) {
-      const signal = AbortSignal.timeout(REQUEST_WAIT_MS);
+      const left = deadline - elapsed();
+      if (left <= 0) return undefined;
+      const signal = AbortSignal.timeout(Math.min(REQUEST_WAIT_MS, left));
       const headers: Record<string, string> = {
         accept: "application/json",
         "cache-control": "no-store",
@@ -165,6 +181,7 @@ export const importAgentLogin = async (
         ...(payload === undefined ? {} : { "content-type": "application/json" }),
       };
       let response: Response;
+      let answer: unknown;
       try {
         response = await options.fetch(url, {
           method,
@@ -172,13 +189,13 @@ export const importAgentLogin = async (
           ...(payload === undefined ? {} : { body: payload }),
           signal,
         });
+        answer = await readJson(response);
       } catch {
         return undefined;
       }
       const nonce = response.headers.get("dpop-nonce");
       const fresh = nonce !== null && NONCE.test(nonce) ? nonce : undefined;
       if (fresh !== undefined) options.nonce.value = fresh;
-      const answer = await readJson(response);
       if (
         response.status === 401 &&
         errorOf(answer) === "use_dpop_nonce" &&
@@ -191,7 +208,6 @@ export const importAgentLogin = async (
     return undefined;
   };
 
-  const started = elapsed();
   let answer: Awaited<ReturnType<typeof send>>;
   try {
     answer = await send("POST", options.endpoints.import, body);
@@ -219,8 +235,7 @@ export const importAgentLogin = async (
       answer.status !== 429
     )
       return outcome("unavailable");
-    if (elapsed() - started + AGENT_LOGIN_POLL_MS > AGENT_LOGIN_FOLLOW_MS)
-      return outcome("unavailable");
+    if (deadline - elapsed() <= AGENT_LOGIN_POLL_MS) return outcome("unavailable");
     await wait(AGENT_LOGIN_POLL_MS);
     answer = await send("GET", attempt);
   }

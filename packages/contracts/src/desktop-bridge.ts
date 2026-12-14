@@ -861,7 +861,9 @@ export type HostedSiteAgent = "antigravity";
  * - `unreadable`: a login is there but the app couldn't read it.
  * - `unavailable`: the server didn't answer, or not in time.
  * - `refused`: the app didn't take the call (not the server's own page, no click or Enter just
- *   before, too soon after the last, or the server names no such agent). Nothing was read.
+ *   before, too soon after the last, or the server names no such agent), and nothing was read; or
+ *   it dropped a call it took, because the page or the sign-in changed before the dialog or before
+ *   sending. Nothing was sent.
  */
 export type HostedSiteAgentLogin =
   | { readonly outcome: "connected"; readonly email: string }

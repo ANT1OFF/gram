@@ -131,7 +131,7 @@ export const fakeServer = () => {
         token_endpoint: `${origin}/oauth/token`,
         workspaces_endpoint: `${origin}/api/workspaces`,
         devices_endpoint: `${origin}/api/devices`,
-        device_connect: `${origin.replace("http:", "ws:")}/device/connect`,
+        device_connect: `${origin.replace(/^http/, "ws")}/device/connect`,
         ...(state.namesPages ? { workspace_pages: `${origin}/w/` } : {}),
         ...(state.namesPanes ? { workspace_pane_pages: `${origin}/pane/w/` } : {}),
         ...(state.siteSessions ? { site_session_endpoint: `${origin}/api/site-session` } : {}),
@@ -170,7 +170,7 @@ export const fakeServer = () => {
         ...(state.namesWorkerMachines
           ? {
               worker_machines_endpoint: `${origin}/api/workers`,
-              worker_machine_connect: `${origin.replace("http:", "ws:")}/workers/relay`,
+              worker_machine_connect: `${origin.replace(/^http/, "ws")}/workers/relay`,
             }
           : {}),
       });
@@ -398,14 +398,22 @@ export const fakeServer = () => {
   return {
     state,
     server,
-    start: () =>
+    /** Listens on loopback; with `named`, its addresses and proofs are on that origin instead. */
+    start: (named?: string) =>
       new Promise<string>((done) => {
         server.listen(0, "127.0.0.1", () => {
           const address = server.address();
-          origin = `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`;
+          origin =
+            named ??
+            `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`;
           done(origin);
         });
       }),
+    /** Where it listens, whatever origin it names. */
+    local: () => {
+      const address = server.address();
+      return `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`;
+    },
   };
 };
 

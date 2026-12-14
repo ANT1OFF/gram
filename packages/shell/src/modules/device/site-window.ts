@@ -39,11 +39,14 @@ import { makeSitePanes } from "./site-pane.ts";
  * and only while this machine lends to the workspace the window was opened for.
  *
  * And one more, `sendAgentLogin`, which sends an agent's login on this computer to the server
- * (`agent-login.ts`). Main takes it only from the server's own top page, on its origin as main sees
- * it now; only on a click or Enter main itself saw in that window just before, one no other call
- * used, a turn grant's included; only with no debugger attached to the window, so input a CDP
- * client dispatched counts for nothing; at most once a minute a window, one at a time; and only for
- * an agent the app knows. Any other call is answered `refused`, with nothing read.
+ * (`agent-login.ts`). Main takes it only from the server's own top page, its address and its
+ * document both of the server's origin as main sees them now; only on a click or Enter main itself
+ * saw in that window just before, on that page, one no other call used, a turn grant's included;
+ * only while the window is focused and shown, no debugger is attached to it and the app takes no
+ * remote debugger, so input a CDP client dispatched counts for nothing; at most once a minute a
+ * window, one at a time; and only for an agent the app knows. Any other call is answered
+ * `refused`, with nothing read. A taken call is dropped, before the dialog and again before
+ * anything is sent, once its page is no longer there as it was (`SiteAgentLoginCall.current`).
  */
 
 /** How often one window may ask for an agent's login. */
@@ -58,6 +61,11 @@ export interface SiteAgentLoginCall {
   readonly confirm: (facts: AgentLoginFacts) => Promise<boolean>;
   /** A request on the site's own session, its cookie and nobody else's. */
   readonly fetch: SiteFetch;
+  /**
+   * Whether the page that asked is still there as it was: the same document, of the server's
+   * origin, shown, its window open, and no debugger attached.
+   */
+  readonly current: () => boolean;
 }
 
 export interface SiteWindowsOptions {
@@ -83,6 +91,8 @@ export interface SiteWindowsOptions {
   readonly platform?: NodeJS.Platform;
   /** A clock that only goes forward, for the once-a-minute rule. */
   readonly elapsed?: () => number;
+  /** Whether the app takes a remote debugger (`--remote-debugging-port` or `-pipe`). */
+  readonly debuggable?: () => boolean;
 }
 
 interface Site {
@@ -90,7 +100,21 @@ interface Site {
   readonly workspace: string;
   readonly gestures: SiteGestures;
   readonly owner: BrowserWindow;
+  readonly shown: () => boolean;
 }
+
+const frameOf = (
+  contents: WebContents,
+  frame: { readonly url: string; readonly origin: string } | null | undefined,
+) => ({
+  mainFrame: frame !== null && frame !== undefined && frame === contents.mainFrame,
+  url: frame?.url,
+  origin: frame?.origin,
+});
+
+const takesRemoteDebugger = () =>
+  app.commandLine.hasSwitch("remote-debugging-port") ||
+  app.commandLine.hasSwitch("remote-debugging-pipe");
 
 const REFUSED: HostedSiteAgentLogin = { outcome: "refused" };
 
@@ -138,21 +162,16 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
   ipcMain.handle(HOSTED_SITE_TURN_GRANT, (event, arg: unknown) => {
     const site = sites.get(event.sender);
     if (site === undefined) return null;
-    const frame = event.senderFrame;
-    if (
-      !fromSitePage(
-        { mainFrame: frame !== null && frame === event.sender.mainFrame, url: frame?.url },
-        site.origin,
-      )
-    )
-      return null;
+    if (!fromSitePage(frameOf(event.sender, event.senderFrame), site.origin)) return null;
     const threadId = siteThreadIdOf(arg);
     if (threadId === undefined || !site.gestures.take()) return null;
     return options.turnGrant(site.origin, site.workspace, threadId) ?? null;
   });
 
   const elapsed = options.elapsed ?? (() => performance.now());
+  const debuggable = options.debuggable ?? takesRemoteDebugger;
   const askedAt = new WeakMap<WebContents, number>();
+  const documents = new WeakMap<WebContents, number>();
   let asking = false;
   ipcMain.removeHandler(HOSTED_SITE_AGENT_LOGIN);
   ipcMain.handle(HOSTED_SITE_AGENT_LOGIN, async (event, arg: unknown) => {
@@ -160,35 +179,38 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
     const site = sites.get(contents);
     const answer = options.agentLogin;
     if (site === undefined || answer === undefined) return REFUSED;
-    const frame = event.senderFrame;
-    if (
-      !fromSitePage(
-        { mainFrame: frame !== null && frame === contents.mainFrame, url: frame?.url },
-        site.origin,
-      )
-    )
-      return REFUSED;
-    if (contents.debugger.isAttached()) return REFUSED;
+    if (!fromSitePage(frameOf(contents, event.senderFrame), site.origin)) return REFUSED;
+    const document = documents.get(contents) ?? 0;
+    const current = () =>
+      !contents.isDestroyed() &&
+      !site.owner.isDestroyed() &&
+      (documents.get(contents) ?? 0) === document &&
+      fromSitePage(frameOf(contents, contents.mainFrame), site.origin) &&
+      !contents.debugger.isAttached() &&
+      !debuggable() &&
+      site.shown();
+    if (!current() || !contents.isFocused()) return REFUSED;
     const agent = siteAgentOf(arg);
     if (agent === undefined || asking) return REFUSED;
     const now = elapsed();
     const last = askedAt.get(contents);
     if (last !== undefined && now - last < AGENT_LOGIN_EVERY_MS) return REFUSED;
-    askedAt.set(contents, now);
     if (!site.gestures.take()) return REFUSED;
+    askedAt.set(contents, now);
     asking = true;
     try {
       return await answer({
         origin: site.origin,
         workspace: site.workspace,
         agent,
+        current,
         confirm: async (facts) => {
-          if (site.owner.isDestroyed() || contents.isDestroyed()) return false;
+          if (!current()) return false;
           const chosen = await dialog.showMessageBox(
             site.owner,
             agentLoginDialog(facts, options.platform ?? process.platform),
           );
-          return chosen.response === 0;
+          return chosen.response === 0 && current();
         },
         fetch: (url, init) =>
           contents.session.fetch(url, {
@@ -213,9 +235,15 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
     origin: string,
     workspace: string,
     owner: BrowserWindow,
+    shown: () => boolean,
   ): SiteGestures => {
     const gestures = watchSiteGestures(contents, options.elapsed);
-    sites.set(contents, { origin, workspace, gestures, owner });
+    const moved = () => documents.set(contents, (documents.get(contents) ?? 0) + 1);
+    contents.on("did-start-navigation", (navigation) => {
+      if (navigation.isMainFrame && !navigation.isSameDocument) moved();
+    });
+    contents.on("did-navigate", moved);
+    sites.set(contents, { origin, workspace, gestures, owner, shown });
     return gestures;
   };
   const signInFor = async (
@@ -260,7 +288,7 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
         webPreferences: siteWebPreferences(partition, options.preload),
       });
       const contents = win.webContents;
-      register(contents, origin, workspace, win);
+      register(contents, origin, workspace, win, () => win.isVisible() && !win.isMinimized());
       let handingOff = false;
       guardSite(contents, origin, win, options, {
         handingOff: () => handingOff,

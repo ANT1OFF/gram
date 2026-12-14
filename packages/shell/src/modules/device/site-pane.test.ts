@@ -12,6 +12,7 @@ const appEvents = new EventEmitter();
 class FakeContents extends EventEmitter {
   url = "";
   readonly mainFrame = {};
+  readonly debugger = Object.assign(new EventEmitter(), { isAttached: () => false });
   readonly loads: Array<{ url: string; extraHeaders?: string }> = [];
   closed = false;
   focused = false;

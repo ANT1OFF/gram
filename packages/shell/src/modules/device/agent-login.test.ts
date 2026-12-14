@@ -79,6 +79,7 @@ const setUp = (
       return true;
     },
     fetch,
+    current: () => true,
     elapsed: () => clock,
     wait: async (ms) => {
       clock += ms;
@@ -86,7 +87,16 @@ const setUp = (
     attemptId: () => ATTEMPT_ID,
     ...over,
   };
-  return { options, seen, asked, nonce, reads: () => reads };
+  return {
+    options,
+    seen,
+    asked,
+    nonce,
+    reads: () => reads,
+    tick: (ms: number) => {
+      clock += ms;
+    },
+  };
 };
 
 const claimsOf = (proof: string) => {
@@ -181,12 +191,87 @@ describe("sending an agent's login", () => {
     expect(await importAgentLogin(nameless.options)).toEqual({ outcome: "unreadable" });
     expect(nameless.seen).toEqual([]);
     expect(nameless.asked).toEqual([]);
+    // No address answers unreadable whatever the method, so the two never blur.
+    const namelessWork = setUp([], {
+      read: async () => ({ found: { ...unnamed, authMethod: "enterprise" } }),
+    });
+    expect(await importAgentLogin(namelessWork.options)).toEqual({ outcome: "unreadable" });
+    expect(namelessWork.seen).toEqual([]);
     const { options, seen, asked } = setUp([], {
       read: async () => ({ found: { ...LOGIN, authMethod: "enterprise" } }),
     });
     expect(await importAgentLogin(options)).toEqual({ outcome: "workspace" });
     expect(seen).toEqual([]);
     expect(asked).toEqual([]);
+  });
+
+  it("asks nothing once the page or the sign-in changed after the read, and sends nothing once they changed during the dialog", async () => {
+    const before = setUp([], { current: () => false });
+    expect(await importAgentLogin(before.options)).toEqual({ outcome: "refused" });
+    expect(before.asked).toEqual([]);
+    expect(before.seen).toEqual([]);
+    let there = true;
+    const during = setUp([], { current: () => there });
+    const asking = during.options.confirm;
+    during.options = {
+      ...during.options,
+      confirm: async (facts) => {
+        there = false;
+        return asking(facts);
+      },
+    };
+    expect(await importAgentLogin(during.options)).toEqual({ outcome: "refused" });
+    expect(during.asked).toHaveLength(1);
+    expect(during.seen).toEqual([]);
+  });
+
+  it("stops reading an answer past its limit, and holds no more of it", async () => {
+    let pulled = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(4096).fill(0x20);
+    const huge = new ReadableStream<Uint8Array>({
+      pull: (controller) => {
+        pulled += 1;
+        if (pulled > 10_000) controller.close();
+        else controller.enqueue(chunk);
+      },
+      cancel: () => {
+        cancelled = true;
+      },
+    });
+    const { options } = setUp([], { fetch: async () => new Response(huge, { status: 202 }) });
+    expect(await importAgentLogin(options)).toEqual({ outcome: "unavailable" });
+    expect(cancelled).toBe(true);
+    expect(pulled).toBeLessThan(10);
+  });
+
+  it("keeps to one deadline across waits and retries: no request starts past it", async () => {
+    // Every answer asks for a new nonce, and each takes a tenth of the budget.
+    const { options, seen, tick } = setUp([]);
+    const slow: SiteFetch = async (url, init) => {
+      await options.fetch(url, init);
+      tick(AGENT_LOGIN_FOLLOW_MS / 10);
+      return new Response(JSON.stringify({ state: "checking" }), { status: 202 });
+    };
+    expect(await importAgentLogin({ ...options, fetch: slow })).toEqual({
+      outcome: "unavailable",
+    });
+    // The import and as many follows as fit, never one started past the deadline.
+    expect(seen.length).toBeLessThanOrEqual(10);
+    const late = setUp([]);
+    const challenged: SiteFetch = async (url, init) => {
+      await late.options.fetch(url, init);
+      late.tick(AGENT_LOGIN_FOLLOW_MS);
+      return new Response(JSON.stringify({ error: "use_dpop_nonce" }), {
+        status: 401,
+        headers: { "dpop-nonce": "nonce-late" },
+      });
+    };
+    expect(await importAgentLogin({ ...late.options, fetch: challenged })).toEqual({
+      outcome: "unavailable",
+    });
+    // A nonce challenge that comes at the deadline gets no second request.
+    expect(late.seen).toHaveLength(1);
   });
 
   it("makes a new proof with the server's new nonce once, when it asks", async () => {

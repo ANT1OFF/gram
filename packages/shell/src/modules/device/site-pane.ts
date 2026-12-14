@@ -17,6 +17,7 @@ interface Pane {
   panePageLoaded: boolean;
   focusOnShow: boolean;
   readonly stopFollowingAppPage: () => void;
+  forgetGesture: () => void;
 }
 
 /**
@@ -44,6 +45,7 @@ export const makeSitePanes = (shared: SiteShared) => {
     const shown = pane.wanted && pane.panePageLoaded;
     if (pane.view.getVisible() === shown) return;
     if (!shown) pane.focusOnShow = pane.view.webContents.isFocused();
+    if (!shown) pane.forgetGesture();
     pane.view.setVisible(shown);
     if (shown && pane.focusOnShow) pane.view.webContents.focus();
     else if (!shown && pane.focusOnShow && !win.isDestroyed()) win.webContents.focus();
@@ -81,9 +83,17 @@ export const makeSitePanes = (shared: SiteShared) => {
         from.removeListener("did-start-navigation", navigated);
         from.removeListener("render-process-gone", hideAsAppPageGoes);
       },
+      forgetGesture: () => undefined,
     };
     const contents = view.webContents;
-    shared.register(contents, origin, workspace, win);
+    const gestures = shared.register(
+      contents,
+      origin,
+      workspace,
+      win,
+      () => view.getVisible() && !win.isDestroyed() && win.isVisible(),
+    );
+    pane.forgetGesture = () => gestures.navigated();
     let step: "handoff" | "pane page" | "loaded" = "pane page";
     const load = () => {
       step = "pane page";

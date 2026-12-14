@@ -145,25 +145,29 @@ export const agyLoginFile = async (
 
 /**
  * The login `agy` would load on this computer: of the keyring item and the files, the one whose
- * access token ends last, the one `agy` refreshed last. Missing as `declined` when the OS or the
- * person refused the keyring and no file holds one, `unreadable` when something is there but isn't
- * a login, and `not-found` when nothing is.
+ * access token ends last, the one `agy` refreshed last. The keyring is asked first, and only its
+ * plain "nothing here" lets the files be read: when the person or the OS said no, it is `declined`
+ * and when the keyring failed in a way it can't tell apart from a no, `unreadable`, either way with
+ * no file opened. Otherwise `unreadable` when something is there but isn't a login, and
+ * `not-found` when nothing is.
  */
 export const readAgyLogin = async (places: AgyPlaces): Promise<AgyRead> => {
-  const answers: Array<{ readonly answer: AgySource; readonly keyring: boolean }> = [];
-  answers.push({ answer: await places.keyring().catch(() => FAILED), keyring: true });
+  const keyring = await places.keyring().catch(() => FAILED);
+  if ("declined" in keyring) return { missing: "declined" };
+  if ("failed" in keyring) return { missing: "unreadable" };
+  const answers: Array<{ readonly answer: AgySource; readonly keyring: boolean }> = [
+    { answer: keyring, keyring: true },
+  ];
   for (const dir of places.geminiDirs) {
     const path = await agyLoginFile(dir, (at) => places.exists(at).catch(() => false));
     answers.push({ answer: await places.file(path).catch(() => FAILED), keyring: false });
   }
   let best: AgyLogin | undefined;
-  let declined = false;
   let unreadable = false;
-  for (const { answer, keyring } of answers) {
-    if ("declined" in answer) declined = true;
-    if ("failed" in answer) unreadable = true;
+  for (const { answer, keyring: fromKeyring } of answers) {
+    if ("failed" in answer || "declined" in answer) unreadable = true;
     if (!("value" in answer)) continue;
-    const decoded = keyring ? decodeKeyringValue(answer.value) : answer.value;
+    const decoded = fromKeyring ? decodeKeyringValue(answer.value) : answer.value;
     const login = decoded === undefined ? undefined : parseAgyStore(decoded);
     decoded?.fill(0);
     answer.value.fill(0);
@@ -171,7 +175,7 @@ export const readAgyLogin = async (places: AgyPlaces): Promise<AgyRead> => {
     else if (best === undefined || login.expiry > best.expiry) best = login;
   }
   if (best !== undefined) return { found: best };
-  return { missing: declined ? "declined" : unreadable ? "unreadable" : "not-found" };
+  return { missing: unreadable ? "unreadable" : "not-found" };
 };
 
 /** What a tool run answered: its exit code (null when stopped) and output, or that it never ran. */
@@ -217,7 +221,7 @@ const KEYRING_WAIT_MS = 120_000;
  * macOS: the Keychain's generic password through `/usr/bin/security`, the tool `go-keyring`
  * itself reads and writes through, so the item's access list already names it. Exit 44 is
  * `errSecItemNotFound`; 128 (`errSecUserCanceled`) and 51 (`errSecAuthFailed`) are the person or
- * macOS saying no.
+ * macOS saying no. Any other failure stops the read too: it can't be told apart from a no.
  */
 export const macKeyring = (run: RunTool, home: string) => async (): Promise<AgySource> => {
   const ran = await run(
@@ -296,11 +300,15 @@ export const windowsKeyring =
     return { value: Buffer.from(base64, "base64") };
   };
 
+const DBUS_SAYS_NO_SECRET_SERVICE =
+  /org\.freedesktop\.DBus\.Error\.(?:ServiceUnknown|NameHasNoOwner|Spawn\.[A-Za-z]+)|org\.freedesktop\.secrets was not provided/u;
+
 /**
  * Linux: the Secret Service item through `secret-tool lookup`. A locked collection asks the person
- * to unlock it, as it would for `agy`; a dismissed prompt is theirs to say no. Without
- * `secret-tool` or a session bus, or when the service doesn't answer, `agy` uses its file, and so
- * does this.
+ * to unlock it, as it would for `agy`. Without `secret-tool`, a session bus or a Secret Service on
+ * it (told by D-Bus's own error names, which no language changes), `agy` uses its file, and so
+ * does this; an exit with nothing said is an item not there. Any other failure, a dismissed prompt
+ * in whatever language among them, is taken as a no.
  */
 export const linuxKeyring =
   (run: RunTool, env: NodeJS.ProcessEnv) => async (): Promise<AgySource> => {
@@ -311,12 +319,13 @@ export const linuxKeyring =
       { env, timeoutMs: KEYRING_WAIT_MS },
     );
     if ("missing" in ran) return NONE;
-    const said = ran.stderr.toString("utf8");
+    const said = ran.stderr.toString("utf8").trim();
     ran.stderr.fill(0);
     if (ran.code === 0 && ran.stdout.length > 0) return { value: ran.stdout };
     ran.stdout.fill(0);
-    if (/dismiss|cancel/iu.test(said)) return DECLINED;
-    return NONE;
+    if (ran.code === 1 && said === "") return NONE;
+    if (DBUS_SAYS_NO_SECRET_SERVICE.test(said)) return NONE;
+    return DECLINED;
   };
 
 /**

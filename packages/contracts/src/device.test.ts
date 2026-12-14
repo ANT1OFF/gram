@@ -359,6 +359,26 @@ describe("checkHostedDiscovery", () => {
       agent_login_endpoints: { someone: good },
     });
     expect(other.ok && other.discovery.agent_login_endpoints).toBe(undefined);
+    // A login never goes in the clear: a plain loopback server keeps its sign-in, not these.
+    const local = "http://127.0.0.1:4000";
+    const plain = checkHostedDiscovery(local, {
+      ...Object.fromEntries(
+        Object.entries(document).map(([key, value]) => [
+          key,
+          typeof value === "string"
+            ? value.replace("wss://gram.example.com", "ws://127.0.0.1:4000").replace(origin, local)
+            : value,
+        ]),
+      ),
+      agent_login_endpoints: {
+        antigravity: {
+          import: `${local}/agent-logins/import`,
+          attempt: `${local}/agent-logins/imports/{attemptId}`,
+        },
+      },
+    });
+    expect(plain.ok).toBe(true);
+    expect(plain.ok && plain.discovery.agent_login_endpoints).toBe(undefined);
   });
 
   it("keeps a mark on the server's origin or a data: image, and drops any other without refusing", () => {

@@ -574,7 +574,7 @@ export const checkHostedDiscovery = (origin: string, document: unknown): HostedD
   const call = (address: string) => on(address, secure ? "https:" : "http:");
   const logo =
     logo_uri !== undefined && (call(logo_uri) || hostedLogoFromData(logo_uri) !== undefined);
-  const kept = { ...rest, ...(logo ? { logo_uri } : {}), ...agentLoginsKept(logins, call) };
+  const kept = { ...rest, ...(logo ? { logo_uri } : {}), ...agentLoginsKept(origin, logins, call) };
   return { ok: true, discovery: kept };
 };
 

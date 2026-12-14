@@ -77,7 +77,14 @@ export const UNREADABLE = "The server's answer isn't one Gram reads.";
 
 export type Fetch = (input: string, init: RequestInit) => Promise<Response>;
 
-const readBounded = async (response: Response, most: number): Promise<string | undefined> => {
+/**
+ * A response's body as text, read only up to `most` bytes: past that the stream is cancelled and
+ * the answer is undefined, so a server can't make the app hold more than that.
+ */
+export const readBounded = async (
+  response: Response,
+  most: number,
+): Promise<string | undefined> => {
   if (response.body === null) return "";
   const reader = response.body.getReader();
   const parts: Array<Uint8Array> = [];
