@@ -69,6 +69,8 @@ export interface AgentLoginImport {
    * be answered and the app still signed in as the same person. Asked before every look.
    */
   readonly there: () => boolean;
+  /** Whether the page's window has the person's focus: asked once, before anything is read. */
+  readonly focused: () => boolean;
   readonly elapsed?: () => number;
   readonly wait?: (ms: number) => Promise<void>;
   readonly attemptId?: () => string;
@@ -154,7 +156,7 @@ export const importAgentLogin = async (
   const wait = options.wait ?? ((ms: number) => setTimeout(ms));
   const person = await options.account().catch(() => undefined);
   if (person === undefined) return outcome("unavailable");
-  if (!options.current()) return outcome("refused");
+  if (!options.current() || !options.focused()) return outcome("refused");
   const read = await options.read().catch((): AgyRead => ({ missing: "unreadable" }));
   if ("missing" in read) return outcome(read.missing);
   let login: AgyLogin | undefined = read.found;
@@ -178,11 +180,13 @@ export const importAgentLogin = async (
   const send = async (
     method: "GET" | "POST",
     url: string,
+    whileStill: () => boolean,
     payload?: Buffer<ArrayBuffer>,
-  ): Promise<{ readonly status: number; readonly body: unknown } | undefined> => {
+  ): Promise<{ readonly status: number; readonly body: unknown } | "stopped" | undefined> => {
     for (let round = 0; round < 2; round += 1) {
-      const left = deadline - elapsed();
-      if (left <= 0) return undefined;
+      const left = Math.floor(deadline - elapsed());
+      if (left < 1) return undefined;
+      if (!whileStill()) return "stopped";
       const signal = AbortSignal.timeout(Math.min(REQUEST_WAIT_MS, left));
       const headers: Record<string, string> = {
         accept: "application/json",
@@ -227,12 +231,12 @@ export const importAgentLogin = async (
 
   let answer: Awaited<ReturnType<typeof send>>;
   try {
-    answer = await send("POST", options.endpoints.import, body);
+    answer = await send("POST", options.endpoints.import, options.current, body);
   } finally {
     body.fill(0);
     body = undefined;
   }
-  if (answer === undefined) return outcome("unavailable");
+  if (answer === "stopped" || answer === undefined) return outcome("unavailable");
   if (answer.status !== 200 && answer.status !== 202)
     return refusedBy(answer.status, errorOf(answer.body));
 
@@ -252,9 +256,11 @@ export const importAgentLogin = async (
       answer.status !== 429
     )
       return outcome("unavailable");
-    if (deadline - elapsed() <= AGENT_LOGIN_POLL_MS) return outcome("unavailable");
+    if (deadline - elapsed() <= AGENT_LOGIN_POLL_MS || !options.there())
+      return outcome("unavailable");
     await wait(AGENT_LOGIN_POLL_MS);
-    if (!options.there()) return outcome("unavailable");
-    answer = await send("GET", attempt);
+    const looked = await send("GET", attempt, options.there);
+    if (looked === "stopped") return outcome("unavailable");
+    answer = looked;
   }
 };

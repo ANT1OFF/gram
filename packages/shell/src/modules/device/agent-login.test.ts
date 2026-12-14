@@ -73,7 +73,7 @@ const setUp = (
     facts: { server: "Example", host: "hosted.example", organisation: "Acme" },
     account: async () => {
       order.push("account");
-      return { name: "Ada Lovelace", email: "ada@acme.example" };
+      return { sub: "person-ada", name: "Ada Lovelace", email: "ada@acme.example" };
     },
     read: async () => {
       order.push("read");
@@ -87,6 +87,7 @@ const setUp = (
     fetch,
     current: () => true,
     there: () => true,
+    focused: () => true,
     elapsed: () => clock,
     wait: async (ms) => {
       clock += ms;
@@ -139,7 +140,7 @@ describe("sending an agent's login", () => {
         server: "Example",
         host: "hosted.example",
         organisation: "Acme",
-        person: { name: "Ada Lovelace", email: "ada@acme.example" },
+        person: { sub: "person-ada", name: "Ada Lovelace", email: "ada@acme.example" },
         email: "someone@example.com",
       },
     ]);
@@ -197,6 +198,12 @@ describe("sending an agent's login", () => {
     });
     expect(await importAgentLogin(failing.options)).toEqual({ outcome: "unavailable" });
     expect(failing.reads()).toBe(0);
+  });
+
+  it("reads nothing once the window has lost the person's focus while the account was asked", async () => {
+    const unfocused = setUp([], { focused: () => false });
+    expect(await importAgentLogin(unfocused.options)).toEqual({ outcome: "refused" });
+    expect([unfocused.reads(), unfocused.asked, unfocused.seen]).toEqual([0, [], []]);
   });
 
   it("sends nothing when the person chooses Cancel", async () => {
@@ -272,6 +279,48 @@ describe("sending an agent's login", () => {
     expect(pulled).toBeLessThan(10);
   });
 
+  it("sends the login once only when the sign-in or the page goes while the server asks for a nonce", async () => {
+    let current = true;
+    const challenged = setUp([], {
+      current: () => current,
+      fetch: async (url, init) => {
+        challenged.seen.push({
+          url,
+          method: init.method,
+          headers: init.headers,
+          ...(init.body === undefined ? {} : { sentBytes: init.body }),
+        });
+        current = false;
+        return new Response(JSON.stringify({ error: "use_dpop_nonce" }), {
+          status: 401,
+          headers: { "dpop-nonce": "nonce-2" },
+        });
+      },
+    });
+    expect(await importAgentLogin(challenged.options)).toEqual({ outcome: "unavailable" });
+    expect(challenged.seen.map((each) => each.method)).toEqual(["POST"]);
+    expect(challenged.seen[0]?.sentBytes?.every((byte) => byte === 0)).toBe(true);
+  });
+
+  it("asks again before a look's second round, and stops there once the page is gone", async () => {
+    let there = true;
+    const looked = setUp([], {
+      there: () => there,
+      fetch: async (url, init) => {
+        looked.seen.push({ url, method: init.method, headers: init.headers });
+        if (init.method === "POST")
+          return new Response(JSON.stringify({ state: "checking" }), { status: 202 });
+        there = false;
+        return new Response(JSON.stringify({ error: "use_dpop_nonce" }), {
+          status: 401,
+          headers: { "dpop-nonce": "nonce-3" },
+        });
+      },
+    });
+    expect(await importAgentLogin(looked.options)).toEqual({ outcome: "unavailable" });
+    expect(looked.seen.map((each) => each.method)).toEqual(["POST", "GET"]);
+  });
+
   it("stops following an attempt as soon as the page that asked is gone", async () => {
     let there = true;
     const { options, seen, tick } = setUp(
@@ -289,6 +338,26 @@ describe("sending an agent's login", () => {
     );
     expect(await importAgentLogin(options)).toEqual({ outcome: "unavailable" });
     expect(seen.map((each) => each.method)).toEqual(["POST", "GET"]);
+  });
+
+  it("follows an attempt on a clock with fractions to its end, past where a fractional timeout would throw", async () => {
+    let clock = 0.25;
+    const { options } = setUp([], {
+      elapsed: () => clock,
+      wait: async (ms) => {
+        clock += ms + 0.3;
+      },
+      fetch: async () => {
+        const body =
+          clock >= 139_000 ? { state: "done", outcome: "connected" } : { state: "checking" };
+        return new Response(JSON.stringify(body), { status: 202 });
+      },
+    });
+    expect(await importAgentLogin(options)).toEqual({
+      outcome: "connected",
+      email: "someone@example.com",
+    });
+    expect(clock).toBeGreaterThan(139_000);
   });
 
   it("keeps to one deadline across waits and retries: no request starts past it", async () => {

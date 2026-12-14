@@ -205,6 +205,7 @@ export const siteOpener = (
               fetch: call.fetch,
               current: call.current,
               there: call.there,
+              focused: call.focused,
             })) ?? { outcome: "refused" },
         }),
   });

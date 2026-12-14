@@ -95,6 +95,7 @@ const fakes = () => {
     with: {
       current: () => current,
       there: () => current,
+      focused: () => current,
       read: async (): Promise<AgyRead> => {
         reads += 1;
         return {
@@ -145,7 +146,7 @@ describe("an agent's login for the server's site", () => {
         server: "Example",
         host: "hosted.test",
         organisation: "Example",
-        person: { name: "Ada Lovelace", email: "ada@example.com" },
+        person: { sub: "person-ada", name: "Ada Lovelace", email: "ada@example.com" },
         email: "someone@example.com",
       },
     ]);
@@ -183,6 +184,27 @@ describe("an agent's login for the server's site", () => {
       }),
     ).toEqual({ outcome: "refused" });
     expect(signedOut.seen).toEqual([]);
+  });
+
+  it("is sent once only when the sign-in ends while the server asks for a nonce", async () => {
+    await onNamed();
+    const device = await setUp(true);
+    await device.signIn(origin);
+    const ended = fakes();
+    expect(
+      await device.sendAgentLogin(origin, "w1", "antigravity", {
+        ...ended.with,
+        fetch: async (url, init) => {
+          await ended.with.fetch(url, init);
+          await device.signOut(origin);
+          return Response.json(
+            { error: "use_dpop_nonce" },
+            { status: 401, headers: { "dpop-nonce": "nonce-after" } },
+          );
+        },
+      }),
+    ).toEqual({ outcome: "unavailable" });
+    expect(ended.seen.map((each) => each.url)).toEqual([`${NAMED}/agent-logins/import`]);
   });
 
   it("is refused, with nothing read, from a server not on https, loopback included", async () => {
@@ -255,6 +277,9 @@ describe("an agent's login for the server's site", () => {
       { sub: "person-grace", name: "Grace Hopper", email: "grace@example.com" },
       { name: "Ada Lovelace", email: "ada@example.com" },
       { sub: "person-ada", name: "" },
+      // A name that shows as nothing, or an address that isn't one.
+      { sub: "person-ada", name: " \n\t " },
+      { sub: "person-ada", name: "Ada", email: "Ada Lovelace (ada@example.com)" },
       { sub: "person-ada", name: "Ada Lovelace", padding: "x".repeat(17 * 1024) },
     ];
     for (const answer of answers) {
@@ -268,6 +293,47 @@ describe("an agent's login for the server's site", () => {
     expect(fake.state.accountReads).toBe(answers.length);
   });
 
+  it("takes the account only from an answer that may not be kept, and never follows it elsewhere", async () => {
+    await onNamed();
+    const device = await setUp(true);
+    await device.signIn(origin);
+    for (const [status, headers] of [
+      [200, {}],
+      [200, { "cache-control": "max-age=60" }],
+      [200, { "cache-control": "no-cache" }],
+      [302, { location: "https://elsewhere.example/account", "cache-control": "no-store" }],
+      [500, { "cache-control": "no-store" }],
+    ] as const) {
+      fake.state.accountStatus = status;
+      fake.state.accountHeaders = { ...headers };
+      const { seen, reads, asked, with: with_ } = fakes();
+      expect(
+        await device.sendAgentLogin(origin, "w1", "antigravity", with_),
+        JSON.stringify([status, headers]),
+      ).toEqual({ outcome: "unavailable" });
+      expect([reads(), asked, seen]).toEqual([0, [], []]);
+    }
+    fake.state.accountStatus = 200;
+    fake.state.accountHeaders = { "cache-control": "private, no-store" };
+    const kept = fakes();
+    expect(await device.sendAgentLogin(origin, "w1", "antigravity", kept.with)).toMatchObject({
+      outcome: "connected",
+    });
+  });
+
+  it("reads the account over a second round when the server asks for a nonce", async () => {
+    await onNamed();
+    const device = await setUp(true);
+    await device.signIn(origin);
+    fake.state.resourceNonce = "resource-nonce-1";
+    const { asked, with: with_ } = fakes();
+    expect(await device.sendAgentLogin(origin, "w1", "antigravity", with_)).toMatchObject({
+      outcome: "connected",
+    });
+    expect(asked).toHaveLength(1);
+    expect(fake.state.accountReads).toBe(1);
+  });
+
   it("reads the account again for each call, and names the person the server names now", async () => {
     await onNamed();
     const device = await setUp(true);
@@ -278,6 +344,8 @@ describe("an agent's login for the server's site", () => {
     const second = fakes();
     await device.sendAgentLogin(origin, "w1", "antigravity", second.with);
     expect(fake.state.accountReads).toBe(2);
-    expect(second.asked).toEqual([expect.objectContaining({ person: { name: "Ada King" } })]);
+    expect(second.asked).toEqual([
+      expect.objectContaining({ person: { sub: "person-ada", name: "Ada King" } }),
+    ]);
   });
 });

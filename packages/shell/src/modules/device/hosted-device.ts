@@ -297,6 +297,7 @@ export interface HostedDevice extends HostedWorkerMachines, HostedAsks, AsksDeci
       readonly fetch: SiteFetch;
       readonly current: () => boolean;
       readonly there: () => boolean;
+      readonly focused: () => boolean;
     },
   ) => Promise<HostedSiteAgentLogin>;
   /**
@@ -1226,6 +1227,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
         fetch: with_.fetch,
         current: () => signedInAsBefore() && with_.current(),
         there: () => signedInAsBefore() && with_.there(),
+        focused: with_.focused,
         elapsed: options.elapsed,
       });
     },

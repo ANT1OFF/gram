@@ -127,7 +127,7 @@ const setUp = (before?: (site: FakeContents) => void) => {
         host: "hosted.example",
         organisation: "Acme",
         email: "someone@example.com",
-        person: { name: "Ada Lovelace", email: "ada@acme.example" },
+        person: { sub: "person-ada", name: "Ada Lovelace", email: "ada@acme.example" },
       });
       if (!sending) return { outcome: "declined" };
       if (afterConfirm !== undefined) return afterConfirm(call);
@@ -418,5 +418,20 @@ describe("a hosted site's call for an agent's login", () => {
     };
     click();
     expect(await ask()).toEqual({ outcome: "unavailable" });
+  });
+
+  it("asks for the window's focus before anything is read, apart from the page being there", async () => {
+    const { site, ask, click } = setUp();
+    const seen: Array<boolean> = [];
+    afterConfirm = async (call) => {
+      seen.push(call.focused());
+      site.focused = false;
+      seen.push(call.focused(), call.current());
+      return { outcome: "unavailable" };
+    };
+    click();
+    await ask();
+    // Focus lost while it waited is no window to read for; the page itself is still there.
+    expect(seen).toEqual([true, false, true]);
   });
 });

@@ -74,7 +74,8 @@ export const decodeKeyringValue = (raw: Buffer): Buffer | undefined => {
 
 const REFRESH_TOKEN = /^[\x21-\x7e]{20,2048}$/u;
 const WORD = /^[\x21-\x7e]{1,64}$/u;
-const EMAIL =
+/** An address as the hosted site's own form takes one, and so as this app shows one. */
+export const EMAIL =
   /^(?:[A-Za-z0-9_'+-]+\.)*[A-Za-z0-9_'+-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/u;
 
 const field = (record: unknown, name: string): unknown => {
@@ -303,6 +304,8 @@ export const windowsKeyring =
 const DBUS_SAYS_NO_SECRET_SERVICE =
   /org\.freedesktop\.DBus\.Error\.(?:ServiceUnknown|NameHasNoOwner|Spawn\.[A-Za-z]+)|org\.freedesktop\.secrets was not provided/u;
 
+const LINUX_ITEM = ["service", AGY_KEYRING_SERVICE, "username", AGY_KEYRING_ACCOUNT];
+
 const LINUX_SESSION = [
   "HOME",
   "DBUS_SESSION_BUS_ADDRESS",
@@ -316,8 +319,10 @@ const LINUX_SESSION = [
  * Linux: the Secret Service item through `secret-tool lookup`. A locked collection asks the person
  * to unlock it, as it would for `agy`. Without `secret-tool`, a session bus or a Secret Service on
  * it (told by D-Bus's own error names, which no language changes), `agy` uses its file, and so
- * does this; an exit with nothing said is an item not there. Any other failure, a dismissed prompt
- * in whatever language among them, is taken as a no.
+ * does this. An exit with nothing said is either no item or an unlock the person dismissed, which
+ * `secret-tool` reports alike; `secret-tool search --all`, which never unlocks and so never asks,
+ * then tells them apart: no item listed is an item not there, and anything else is taken as a no,
+ * as is any other failure, a dismissed prompt in whatever language among them.
  */
 export const linuxKeyring =
   (run: RunTool, env: NodeJS.ProcessEnv) => async (): Promise<AgySource> => {
@@ -326,22 +331,25 @@ export const linuxKeyring =
       const value = env[name];
       return value === undefined ? [] : [[name, value] as const];
     });
-    const ran = await run(
-      "/usr/bin/secret-tool",
-      ["lookup", "service", AGY_KEYRING_SERVICE, "username", AGY_KEYRING_ACCOUNT],
-      {
+    const secretTool = (args: ReadonlyArray<string>) =>
+      run("/usr/bin/secret-tool", [...args, ...LINUX_ITEM], {
         env: { ...Object.fromEntries(session), PATH: "/usr/bin:/bin" },
         timeoutMs: KEYRING_WAIT_MS,
-      },
-    );
+      });
+    const ran = await secretTool(["lookup"]);
     if ("missing" in ran) return NONE;
     const said = ran.stderr.toString("utf8").trim();
     ran.stderr.fill(0);
     if (ran.code === 0 && ran.stdout.length > 0) return { value: ran.stdout };
     ran.stdout.fill(0);
-    if (ran.code === 1 && said === "") return NONE;
     if (DBUS_SAYS_NO_SECRET_SERVICE.test(said)) return NONE;
-    return DECLINED;
+    if (ran.code !== 1 || said !== "") return DECLINED;
+    const listed = await secretTool(["search", "--all"]);
+    if ("missing" in listed) return DECLINED;
+    const none = listed.code === 0 && listed.stdout.toString("latin1").trim() === "";
+    listed.stdout.fill(0);
+    listed.stderr.fill(0);
+    return none ? NONE : DECLINED;
   };
 
 /**

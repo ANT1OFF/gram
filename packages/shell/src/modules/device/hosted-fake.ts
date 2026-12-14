@@ -112,6 +112,8 @@ export const fakeServer = () => {
     /** Names where the sign-in's own account is read (`account_endpoint`), and how it answers. */
     namesAccount: false,
     account: undefined as Record<string, unknown> | undefined,
+    accountStatus: 200,
+    accountHeaders: { "cache-control": "no-store" } as Record<string, string>,
     accountReads: 0,
     /** Their machine's phase, and the phases a start goes through, one per read after it. */
     machine: "none",
@@ -263,9 +265,9 @@ export const fakeServer = () => {
     if (url.pathname === "/api/account" && held.scope === "workspaces") {
       state.accountReads += 1;
       return json(
-        200,
+        state.accountStatus,
         state.account ?? { sub: state.sub, name: "Ada Lovelace", email: "ada@example.com" },
-        { "cache-control": "no-store" },
+        state.accountHeaders,
       );
     }
     if (url.pathname === "/api/workspaces" && state.workspacesStatus !== 200)

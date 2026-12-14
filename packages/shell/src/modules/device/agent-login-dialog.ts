@@ -31,15 +31,16 @@ export const agentLoginDialog = (
     email.unusual ||
     person.unusual ||
     personEmail?.unusual === true;
-  const receiver =
-    personEmail === undefined ? apart(person) : `${apart(person)} (${apart(personEmail)})`;
   return {
     type: "warning",
     title: "Send your Antigravity login",
     message: `Send your Antigravity login to ${facts.host}?`,
     detail: [
       `Google account: ${apart(email)}, the one agy is signed in to on ${machine}.`,
-      `Account there: ${receiver}, in ${apart(organisation)}, at ${facts.host}.`,
+      `Account there: ${apart(person)}, in ${apart(organisation)}, at ${facts.host}.`,
+      personEmail === undefined
+        ? `Its email there: not available. Its account id there: ${facts.person.sub}`
+        : `Its email there: ${apart(personEmail)}`,
       "If that isn't you, choose Cancel and sign this app in as yourself.",
       `The server names itself: ${apart(name)}`,
       ...(unusual

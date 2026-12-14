@@ -68,6 +68,11 @@ export interface SiteAgentLoginCall {
   readonly current: () => boolean;
   /** Whether the page that asked is still there to be answered: the same document, not closed. */
   readonly there: () => boolean;
+  /**
+   * Whether its window has the person's focus now: asked before anything on this computer is
+   * read, and not after, since the OS's own prompt for a keyring takes the focus itself.
+   */
+  readonly focused: () => boolean;
 }
 
 export interface SiteWindowsOptions {
@@ -214,6 +219,7 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
         agent,
         current,
         there,
+        focused: () => current() && contents.isFocused(),
         confirm: async (facts) => {
           if (!current()) return false;
           const chosen = await dialog.showMessageBox(
@@ -257,7 +263,13 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
     });
     contents.on("did-navigate", moved);
     sites.set(contents, { origin, workspace, gestures, owner, shown });
-    return gestures;
+    return {
+      ...gestures,
+      navigated: () => {
+        gestures.navigated();
+        moved();
+      },
+    };
   };
   const signInFor = async (
     from: WebContents,

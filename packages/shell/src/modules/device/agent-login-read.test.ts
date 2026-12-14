@@ -195,6 +195,28 @@ describe("the login agy would load", () => {
     }
   });
 
+  it("stops at a Linux unlock the person dismissed, which secret-tool reports like no item, with no file opened", async () => {
+    const opened: Array<string> = [];
+    const locked = "[/org/freedesktop/secrets/collection/login/1]\nlabel = gemini\n";
+    const read = await readAgyLogin(
+      places({
+        keyring: linuxKeyring(sequence([ran(1), ran(0, locked)]).run, {
+          DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1/bus",
+        }),
+        file: async (path) => {
+          opened.push(`file ${path}`);
+          return value(store());
+        },
+        exists: async (path) => {
+          opened.push(`exists ${path}`);
+          return false;
+        },
+      }),
+    );
+    expect(read).toEqual({ missing: "declined" });
+    expect(opened).toEqual([]);
+  });
+
   it("says unreadable when something is there that isn't a login, and not found when nothing is", async () => {
     expect(await readAgyLogin(places({ keyring: async () => value("garbage") }))).toEqual({
       missing: "unreadable",
@@ -232,6 +254,15 @@ const runner = (answer: ToolRun) => {
   const run: RunTool = async (file, args, options) => {
     calls.push({ file, args, env: options.env });
     return answer;
+  };
+  return { run, calls };
+};
+
+const sequence = (answers: Array<ToolRun>) => {
+  const calls: Array<{ file: string; args: ReadonlyArray<string> }> = [];
+  const run: RunTool = async (file, args) => {
+    calls.push({ file, args });
+    return answers.shift() ?? { missing: true };
   };
   return { run, calls };
 };
@@ -301,8 +332,24 @@ describe("the keyring on each OS, through a fake runner", () => {
     expect(await linuxKeyring(none.run, {})()).toEqual(NONE);
     expect(none.calls).toEqual([]);
     expect(await linuxKeyring(runner({ missing: true }).run, bus)()).toEqual(NONE);
-    // An item not there: secret-tool exits 1 and says nothing.
-    expect(await linuxKeyring(runner(ran(1)).run, bus)()).toEqual(NONE);
+    // An exit with nothing said is an item not there only when a search, which never unlocks,
+    // lists none; one it lists is locked, and the person dismissed its unlock: a no.
+    const absent = sequence([ran(1), ran(0)]);
+    expect(await linuxKeyring(absent.run, bus)()).toEqual(NONE);
+    expect(absent.calls.map((each) => each.args)).toEqual([
+      ["lookup", "service", "gemini", "username", "antigravity"],
+      ["search", "--all", "service", "gemini", "username", "antigravity"],
+    ]);
+    const locked = "[/org/freedesktop/secrets/collection/login/1]\nlabel = gemini\n";
+    for (const [search, why] of [
+      [ran(0, locked), "a locked item"],
+      [ran(1, "", "secret-tool: error"), "a failed search"],
+      [ran(null), "a search cut short"],
+      [{ missing: true }, "no search"],
+    ] as const)
+      expect(await linuxKeyring(sequence([ran(1), search]).run, bus)(), why).toEqual({
+        declined: true,
+      });
     // No Secret Service on the bus, in D-Bus's own words: agy uses its file.
     for (const said of [
       "secret-tool: The name org.freedesktop.secrets was not provided by any .service files",

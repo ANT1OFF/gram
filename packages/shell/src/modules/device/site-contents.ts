@@ -45,7 +45,8 @@ export interface SiteShared {
   /**
    * `contents` is `origin`'s site for `workspace`, drawn in `owner`: its calls are answered, as a
    * window's are, while `shown` says it is on screen, and a dialog one asks for is drawn over
-   * `owner`.
+   * `owner`. Forgetting through what it returns (`navigated`, as the pane hides) also ends any
+   * call for an agent's login its page has under way, as a new page there would.
    */
   readonly register: (
     contents: WebContents,

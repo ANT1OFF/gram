@@ -492,7 +492,8 @@ export const HostedDiscovery = Schema.Struct({
   site_session_endpoint: Schema.optionalKey(Address),
   /**
    * Where an agent's login on this computer is sent when the server's site asks and the person
-   * confirms (`HostedSiteBridge.sendAgentLogin`). Off the origin, it is dropped, not the sign-in.
+   * confirms (`HostedSiteBridge.sendAgentLogin`). Off the origin, discovery is refused; an attempt
+   * address whose slot can't be filled is dropped, not the sign-in.
    */
   agent_login_endpoints: Schema.optionalKey(AgentLogins.HostedAgentLoginEndpoints),
   /**
