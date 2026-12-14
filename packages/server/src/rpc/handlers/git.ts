@@ -14,6 +14,7 @@ import {
   type StorageWorktree,
 } from "@gram/contracts";
 import {
+  cachedRepoTop,
   Checkpoints,
   currentUpstream,
   fetchOriginBranch,
@@ -198,12 +199,15 @@ export const gitHandlers = Effect.gen(function* () {
   const branchDiff = (cwd: string, ignoreWhitespace: boolean) =>
     provide(
       Effect.gen(function* () {
-        const top = yield* tryRepoTop(cwd).pipe(Effect.mapError(toGitError));
+        const top = yield* cachedRepoTop(cwd).pipe(Effect.mapError(toGitError));
         if (top === undefined) return { repo: false } satisfies Diff;
-        const branch = (yield* git(top, ["rev-parse", "--abbrev-ref", "HEAD"]).pipe(
-          Effect.mapError(toGitError),
-        )).stdout.trim();
-        const base = (yield* publisher.stateFor(cwd))?.base ?? (yield* localBaseRef(top));
+        const cachedState = yield* publisher.stateFor(cwd);
+        const branch =
+          cachedState?.branch ??
+          (yield* git(top, ["rev-parse", "--abbrev-ref", "HEAD"]).pipe(
+            Effect.mapError(toGitError),
+          )).stdout.trim();
+        const base = cachedState?.base ?? (yield* localBaseRef(top));
         const head = { repo: true, worktree: top, ...(branch === "" ? {} : { branch }) };
         if (base === undefined) return { ...head, files: [] } satisfies Diff;
         const out = yield* git(

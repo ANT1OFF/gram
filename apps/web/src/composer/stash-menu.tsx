@@ -7,11 +7,16 @@ import { useApi } from "@/api/context";
 import { Hint } from "@/components/hint";
 import { errorMessage } from "@/api/errors";
 import { formatRelative } from "@/lib/time";
+import {
+  stashesQueryKey,
+  THREAD_HYDRATE_FRESH_MS,
+  useThreadHydration,
+} from "@/thread/hydration-context";
 
 import { useStashMenuStore } from "./stash-store";
 import { PHONE_HIT } from "./styles";
 
-export const stashesQueryKey = (threadId: ThreadId) => ["stashes", threadId] as const;
+export { stashesQueryKey };
 
 /** What a stashed draft shows in the list: its first line, or what it had attached. */
 export function stashPreview(stash: DraftStash): string {
@@ -40,10 +45,13 @@ export function StashMenu({
 }) {
   const api = useApi();
   const queryClient = useQueryClient();
+  const hydration = useThreadHydration(threadId);
   const open = useStashMenuStore((s) => s.openFor === threadId);
   const { data: stashes = [] } = useQuery({
     queryKey: stashesQueryKey(threadId),
     queryFn: () => api.listStashes(threadId),
+    enabled: hydration?.fetching !== true,
+    staleTime: THREAD_HYDRATE_FRESH_MS,
   });
   if (stashes.length === 0 && !open) return null;
 

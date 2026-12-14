@@ -11,18 +11,25 @@ import { useThreadsStore } from "@/stores/threads";
 export const projectScriptsKey = (projectId: ProjectId | undefined) =>
   ["projectScripts", projectId] as const;
 
+const PROJECT_SCRIPTS_FRESH_MS = 60_000;
+
 /**
- * The project's saved scripts and suggestions, read again by each view that shows them as it opens
- * (and the menu as it opens), so a hand edit of the file shows without a reload.
+ * The project's saved scripts and suggestions. Passive mounts (header, shortcuts) share the
+ * project-scoped cache across thread switches; interactive views (the scripts editor, the palette,
+ * and opening the Run script menu) ask for a fresh read so hand edits show without a reload.
  */
-export function useProjectScripts(projectId: ProjectId | undefined, enabled = true) {
+export function useProjectScripts(
+  projectId: ProjectId | undefined,
+  enabled = true,
+  options?: { readonly refreshOnMount?: boolean },
+) {
   const api = useApi();
   return useQuery({
     queryKey: projectScriptsKey(projectId),
     queryFn: () => api.projectScripts(projectId!),
     enabled: projectId !== undefined && enabled,
-    staleTime: 5_000,
-    refetchOnMount: "always",
+    staleTime: PROJECT_SCRIPTS_FRESH_MS,
+    ...(options?.refreshOnMount === true ? { refetchOnMount: "always" as const } : {}),
   });
 }
 

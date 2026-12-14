@@ -283,6 +283,27 @@ export const appendGitConfig = (
 
 const GLOBAL_WITH_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace"]);
 
+const BENIGN_GUARD_CONFIG_KEYS = new Set([
+  "core.quotepath",
+  "diff.mnemonicprefix",
+  "status.showuntrackedfiles",
+  "credential.interactive",
+]);
+
+/** Whether `globals` (the slice before the subcommand) changes nothing the repo config guard reads. */
+export const benignGuardGlobals = (globals: ReadonlyArray<string>): boolean => {
+  for (let i = 0; i < globals.length;) {
+    if (globals[i] !== "-c") return false;
+    const pair = globals[i + 1];
+    if (pair === undefined) return false;
+    const eq = pair.indexOf("=");
+    if (eq <= 0) return false;
+    if (!BENIGN_GUARD_CONFIG_KEYS.has(pair.slice(0, eq).toLowerCase())) return false;
+    i += 2;
+  }
+  return true;
+};
+
 /** How many leading arguments are git's own options, before the subcommand. */
 export const leadingOptions = (args: ReadonlyArray<string>): number => {
   let i = 0;

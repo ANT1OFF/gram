@@ -137,6 +137,15 @@ describe.skipIf(!hasGit)("GitStateRuntime snapshot without the rebase tier", () 
       write(nodePath.join(repo, "h.txt"), "more\n");
       const linked = yield* runtime.snapshot(link, { remote: false, reuseLocal: true });
       expect(linked.changedFiles).toBe(1);
+
+      // Concurrent `local` calls for the same worktree coalesce into one `git status`.
+      const [a, b, c] = yield* Effect.all(
+        [runtime.local(repo), runtime.local(repo), runtime.local(repo)],
+        { concurrency: "unbounded" },
+      );
+      expect(a).toEqual(b);
+      expect(b).toEqual(c);
+      expect(a.changedFiles).toBe(2);
     }),
   );
 });

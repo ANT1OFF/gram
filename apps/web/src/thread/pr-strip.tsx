@@ -41,6 +41,7 @@ import { useThreadsStore } from "@/stores/threads";
 
 import { useMergedCleanup, type MergedCleanup } from "./merged-cleanup-notice";
 import { keepSamePrChecks, prChecksQuery } from "./pr-checks-query";
+import { THREAD_HYDRATE_FRESH_MS } from "./hydration-context";
 import { BranchLink, PrNumberLink, RepoLink } from "./pr-row-links";
 import { usePrStripFold } from "./pr-strip-fold";
 import {
@@ -99,6 +100,7 @@ export function PrStrip({ threadId, focused }: { threadId: ThreadId; focused: bo
   const checks = useQuery({
     ...checksQuery,
     enabled: hasPr && focused,
+    staleTime: THREAD_HYDRATE_FRESH_MS,
     placeholderData: keepSamePrChecks(checksQuery.queryKey),
   });
   const extraPrs = useThreadsStore((s) => s.byId[threadId]?.thread.extraPrs);

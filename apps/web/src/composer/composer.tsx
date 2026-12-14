@@ -138,6 +138,7 @@ import {
   STOP_FILL,
   STOP_QUIET,
 } from "./styles";
+import { useThreadHydration } from "@/thread/hydration-context";
 import { StashMenu, stashesQueryKey } from "./stash-menu";
 import { useComposerDrop } from "./use-composer-drop";
 import { useMentions } from "./use-mentions";
@@ -332,7 +333,12 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
   const looking = focused && attended;
   const lastActivityAt = summary?.thread.lastActivityAt;
   const askedFor = useRef<string | undefined>(undefined);
+  const consumedHydrateAt = useRef<number | undefined>(undefined);
   const generation = useSuggestionsStore((s) => s.generation);
+  const hydration = useThreadHydration(threadId);
+  const hydratingSuggestions = hydration?.fetching === true && hydration.includesSuggestions;
+  const hydratedSuggestions = hydration?.data?.suggestions;
+  const hydratedAt = hydration?.fetchedAt;
   useEffect(() => {
     const key = `${threadId}:${lastActivityAt}:${generation}:${suggestions?.takenBack ?? 0}`;
     const held = suggestions !== undefined && !suggestions.stale;
@@ -340,6 +346,15 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
       return;
     }
     if ((useDraftStore.getState().text[threadId] ?? "") !== "") return;
+    if (hydratingSuggestions) return;
+    if (hydratedSuggestions !== undefined && consumedHydrateAt.current !== hydratedAt) {
+      consumedHydrateAt.current = hydratedAt;
+      askedFor.current = key;
+      if (hydratedSuggestions !== null) {
+        useSuggestionsStore.getState().offer(hydratedSuggestions);
+      }
+      return;
+    }
     askedFor.current = key;
     const turnsAtAsk = turns.current;
     api
@@ -350,7 +365,19 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
         }
       })
       .catch((error: unknown) => console.warn("suggestions", error));
-  }, [api, busy, generation, looking, lastActivityAt, suggestOn, suggestions, threadId]);
+  }, [
+    api,
+    busy,
+    generation,
+    looking,
+    lastActivityAt,
+    suggestOn,
+    suggestions,
+    threadId,
+    hydratingSuggestions,
+    hydratedSuggestions,
+    hydratedAt,
+  ]);
 
   const acceptSuggestion = (current: Ghost, insert: string, whole: boolean) => {
     const field = fieldRef.current;

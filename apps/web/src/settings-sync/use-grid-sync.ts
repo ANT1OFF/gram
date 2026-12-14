@@ -6,7 +6,7 @@ import { useEffect, useRef } from "react";
 import { useApi } from "@/api/context";
 import { isNotImplemented } from "@/api/errors";
 import { currentWindow } from "@/desktop/window-identity";
-import { useHostHome } from "@/embed/store";
+import { useEmbedShell, useHostHome } from "@/embed/store";
 import { useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 
@@ -16,6 +16,7 @@ import { useServerSettings } from "./store";
 const isThreadId = Schema.is(ThreadId);
 
 const PERSIST_DEBOUNCE_MS = 500;
+const SINGLE_PANE_PERSIST_DEBOUNCE_MS = 5_000;
 
 /**
  * Restores the saved pane grid once per launch and saves changes.
@@ -38,8 +39,10 @@ export function useGridSync() {
   const grid = useLayoutStore((s) => s.grid);
   const restored = useRef(false);
   const persisted = useRef<string | undefined>(undefined);
+  const persistedPreset = useRef<string | undefined>(undefined);
   const { primary } = currentWindow();
   const hostHome = useHostHome();
+  const hosted = useEmbedShell((s) => s.hosted);
 
   useEffect(() => {
     if (restored.current || !ready) return;
@@ -61,6 +64,7 @@ export function useGridSync() {
       restored.current = true;
       void window.gram?.windowLayout?.().then((layout) => {
         persisted.current = layout ? JSON.stringify(layout) : undefined;
+        persistedPreset.current = layout?.preset;
         apply(layout ? restoreGrid({ grid: layout }, exists) : undefined);
       });
       return;
@@ -69,6 +73,7 @@ export function useGridSync() {
     restored.current = true;
     const layout = settings.layout;
     persisted.current = layout?.grid ? JSON.stringify(layout.grid) : undefined;
+    persistedPreset.current = layout?.grid?.preset;
     apply(restoreGrid(layout, exists));
   }, [settings, ready, routeThread, pathname, navigate, primary, hostHome]);
 
@@ -77,8 +82,10 @@ export function useGridSync() {
     const layout = gridLayout(grid);
     const key = JSON.stringify(layout);
     if (key === persisted.current) return;
-    const timer = setTimeout(() => {
+    const flush = () => {
+      if (key === persisted.current) return;
       persisted.current = key;
+      persistedPreset.current = layout.preset;
       if (!primary) {
         window.gram?.setWindowLayout?.(layout);
         return;
@@ -86,7 +93,23 @@ export function useGridSync() {
       api.updateSettings({ layout: { grid: layout } }).catch((error: unknown) => {
         if (!isNotImplemented(error)) console.error("settings sync: save grid", error);
       });
-    }, PERSIST_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
-  }, [api, grid, primary]);
+    };
+    const plainSinglePaneSwitch =
+      !hosted &&
+      layout.preset === "1" &&
+      persistedPreset.current === "1" &&
+      layout.panes[0] !== null;
+    const delay = plainSinglePaneSwitch ? SINGLE_PANE_PERSIST_DEBOUNCE_MS : PERSIST_DEBOUNCE_MS;
+    const timer = setTimeout(flush, delay);
+    const onHidden = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    document.addEventListener("visibilitychange", onHidden);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onHidden);
+      window.removeEventListener("pagehide", flush);
+    };
+  }, [api, grid, primary, hosted]);
 }

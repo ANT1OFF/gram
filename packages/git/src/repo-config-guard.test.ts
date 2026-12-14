@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import { git, STRICT_STATUS_ARGS } from "./exec.ts";
 import { Proc, ProcLive } from "./proc.ts";
 import {
+  benignGuardGlobals,
   gitVersionProblem,
   guardFor,
   parseConfigList,
@@ -506,6 +507,19 @@ describe("guardFor", () => {
       ["credential.helper", ""],
       ["credential.helper", "osxkeychain"],
     ]);
+  });
+
+  it("allows caching only benign formatting -c globals, never discovery or program options", () => {
+    expect(benignGuardGlobals([])).toBe(true);
+    expect(benignGuardGlobals(["-c", "core.quotepath=false"])).toBe(true);
+    expect(
+      benignGuardGlobals(["-c", "core.quotepath=false", "-c", "diff.mnemonicPrefix=false"]),
+    ).toBe(true);
+    expect(benignGuardGlobals(["-C", "/other"])).toBe(false);
+    expect(benignGuardGlobals(["--git-dir", "/other/.git"])).toBe(false);
+    expect(benignGuardGlobals(["-c", "core.fsmonitor=evil"])).toBe(false);
+    expect(benignGuardGlobals(["-c", "include.path=/tmp/evil"])).toBe(false);
+    expect(benignGuardGlobals(["-c", "core.quotepath"])).toBe(false);
   });
 
   it("puts --no-ext-diff after a diffing subcommand, past git's own options", () => {

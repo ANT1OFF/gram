@@ -146,7 +146,7 @@ function ThreadPrPanel({ threadId }: { threadId: ThreadId }) {
   const query = useQuery({
     ...prDetailQuery(api, threadId, prStamp),
     placeholderData: keepSamePr(prTargetOf(git, boundPr), git?.origin),
-    staleTime: (q) => (prStamp === null && isNoPr(q.state.data) ? NO_PR_FRESH_MS : 0),
+    staleTime: (q) => (prStamp !== null || isNoPr(q.state.data) ? NO_PR_FRESH_MS : 0),
   });
   const refresh = (
     <RefreshButton

@@ -9,6 +9,12 @@ import { useWorkspaces } from "@/orchestration/use-orchestration";
 import { useServerSettings } from "@/settings-sync/store";
 import { useThreadsStore } from "@/stores/threads";
 
+import {
+  THREAD_HYDRATE_FRESH_MS,
+  threadBrowserQueryKey,
+  useThreadHydration,
+} from "./hydration-context";
+
 const browserName = (thread: Pick<Thread, "model">) =>
   thread.model.agent === "claude" ? "Claude in Chrome" : "Codex computer use";
 
@@ -20,6 +26,7 @@ const browserName = (thread: Pick<Thread, "model">) =>
  */
 export function useThreadBrowser(threadId: ThreadId | undefined): ThreadBrowserStatus | undefined {
   const api = useApi();
+  const hydration = useThreadHydration(threadId);
   const thread = useThreadsStore((s) =>
     threadId === undefined ? undefined : s.byId[threadId]?.thread,
   );
@@ -27,25 +34,15 @@ export function useThreadBrowser(threadId: ThreadId | undefined): ThreadBrowserS
   const workspaces = useWorkspaces();
   const charter = workspaces.find((w) => w.workspace.id === thread?.workspaceId)?.charter;
   const { data } = useQuery({
-    queryKey: [
-      "threadBrowser",
+    queryKey: threadBrowserQueryKey(
       threadId,
-      thread?.browser === true,
-      thread?.role,
-      thread?.model,
-      thread?.codexHome,
-      thread?.agentSessionId,
-      thread?.workspaceId,
-      thread?.spawnedBy?.threadId,
+      thread,
       charter === undefined ? undefined : autonomyOf(charter),
-      settings?.agents.claudeInChrome === true,
-      settings?.agents.codexComputerUse === true,
-      settings?.workspaces?.orchestratorBrowser === true,
-      settings?.workspaces?.workerBrowser === true,
-    ],
+      settings,
+    ),
     queryFn: () => api.threadBrowserStatus(threadId!),
-    enabled: threadId !== undefined && thread !== undefined,
-    staleTime: 0,
+    enabled: threadId !== undefined && thread !== undefined && hydration?.fetching !== true,
+    staleTime: THREAD_HYDRATE_FRESH_MS,
     refetchInterval: (query) => (query.state.data?.state === "on" ? 30_000 : false),
   });
   return data;
