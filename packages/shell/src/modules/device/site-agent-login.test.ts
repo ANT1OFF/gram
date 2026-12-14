@@ -98,7 +98,8 @@ vi.mock("electron", () => ({
   },
 }));
 
-const { makeSiteWindows, AGENT_LOGIN_EVERY_MS } = await import("./site-window.ts");
+const { makeSiteWindows, AGENT_LOGIN_EVERY_MS, AGENT_LOGIN_REFOCUS_MS } =
+  await import("./site-window.ts");
 const { HOSTED_SITE_AGENT_LOGIN, HOSTED_SITE_TURN_GRANT } = await import("./site-channel.ts");
 
 const ORIGIN = "https://hosted.example";
@@ -129,6 +130,7 @@ const setUp = (before?: (site: FakeContents) => void) => {
         email: "someone@example.com",
         person: { sub: "person-ada", name: "Ada Lovelace", email: "ada@acme.example" },
       });
+      if (sending === "refused") return { outcome: "refused" };
       if (!sending) return { outcome: "declined" };
       if (afterConfirm !== undefined) return afterConfirm(call);
       await call.fetch(`${ORIGIN}/agent-logins/import`, {
@@ -367,7 +369,7 @@ describe("a hosted site's call for an agent's login", () => {
       site.fire("did-start-navigation", { isMainFrame: true, isSameDocument: false });
     });
     click();
-    expect(await ask()).toEqual({ outcome: "declined" });
+    expect(await ask()).toEqual({ outcome: "refused" });
     expect(dialogs).toEqual([]);
   });
 
@@ -433,5 +435,43 @@ describe("a hosted site's call for an agent's login", () => {
     await ask();
     // Focus lost while it waited is no window to read for; the page itself is still there.
     expect(seen).toEqual([true, false, true]);
+  });
+
+  it("shows no dialog once its window lost the person's focus while the login was read", async () => {
+    vi.useFakeTimers();
+    try {
+      // A plain read, no OS prompt: the person went to another window meanwhile.
+      const { ask, click, site } = setUp((contents) => {
+        contents.focused = false;
+      });
+      click();
+      const asking = ask();
+      await vi.advanceTimersByTimeAsync(AGENT_LOGIN_REFOCUS_MS);
+      expect(await asking).toEqual({ outcome: "refused" });
+      expect(dialogs).toEqual([]);
+      expect(site.fetched).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows the dialog when the window gets the focus back, as it does once an OS prompt closes", async () => {
+    vi.useFakeTimers();
+    try {
+      const { ask, click } = setUp((contents) => {
+        contents.focused = false;
+        setTimeout(() => {
+          contents.focused = true;
+          contents.emit("focus");
+        }, 500);
+      });
+      click();
+      const asking = ask();
+      await vi.advanceTimersByTimeAsync(AGENT_LOGIN_REFOCUS_MS);
+      expect(await asking).toEqual({ outcome: "connected", email: "someone@example.com" });
+      expect(dialogs).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

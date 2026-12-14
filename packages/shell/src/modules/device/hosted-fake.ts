@@ -115,6 +115,8 @@ export const fakeServer = () => {
     accountStatus: 200,
     accountHeaders: { "cache-control": "no-store" } as Record<string, string>,
     accountReads: 0,
+    /** The `Cache-Control` each request for the account came with, a nonce's refused round included. */
+    accountAsks: [] as Array<string | undefined>,
     /** Their machine's phase, and the phases a start goes through, one per read after it. */
     machine: "none",
     machineStarts: [] as Array<Record<string, unknown>>,
@@ -127,6 +129,10 @@ export const fakeServer = () => {
   const handle = async (request: IncomingMessage) => {
     const url = new URL(request.url ?? "/", origin);
     const full = `${origin}${url.pathname}`;
+    if (url.pathname === "/api/account") {
+      const asked = request.headers["cache-control"];
+      state.accountAsks.push(typeof asked === "string" ? asked : undefined);
+    }
     if (url.pathname === "/.well-known/gram-hosted")
       return json(200, {
         version: 1,

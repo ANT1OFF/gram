@@ -206,6 +206,12 @@ describe("sending an agent's login", () => {
     expect([unfocused.reads(), unfocused.asked, unfocused.seen]).toEqual([0, [], []]);
   });
 
+  it("answers refused, and sends nothing, when the dialog couldn't be shown to the person", async () => {
+    const { options, seen } = setUp([], { confirm: async () => "refused" });
+    expect(await importAgentLogin(options)).toEqual({ outcome: "refused" });
+    expect(seen).toEqual([]);
+  });
+
   it("sends nothing when the person chooses Cancel", async () => {
     const { options, seen } = setUp([], { confirm: async () => false });
     expect(await importAgentLogin(options)).toEqual({ outcome: "declined" });

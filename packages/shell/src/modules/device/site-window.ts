@@ -10,7 +10,7 @@ import {
 import type { SignedTurnGrant } from "@gram/contracts";
 import type { HostedSiteAgent, HostedSiteAgentLogin } from "@gram/contracts/desktop-bridge";
 import { agentLoginDialog } from "./agent-login-dialog.ts";
-import type { AgentLoginFacts, SiteFetch } from "./agent-login.ts";
+import type { AgentLoginConfirmed, AgentLoginFacts, SiteFetch } from "./agent-login.ts";
 import type { SiteSignIn } from "./hosted-site-sign-in.ts";
 import { HOSTED_SITE_AGENT_LOGIN, HOSTED_SITE_TURN_GRANT } from "./site-channel.ts";
 import {
@@ -49,6 +49,25 @@ import { makeSitePanes } from "./site-pane.ts";
  * anything is sent, once its page is no longer there as it was (`SiteAgentLoginCall.current`).
  */
 
+/** How long a window that lost the person's focus while its login was read may take to get it back. */
+export const AGENT_LOGIN_REFOCUS_MS = 3_000;
+
+/** Whether `contents` has the focus, or gets it back within `ms`. */
+export const refocused = (contents: WebContents, ms: number): Promise<boolean> => {
+  if (contents.isFocused()) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const back = () => {
+      clearTimeout(timer);
+      resolve(!contents.isDestroyed() && contents.isFocused());
+    };
+    const timer = setTimeout(() => {
+      contents.removeListener("focus", back);
+      resolve(false);
+    }, ms);
+    contents.once("focus", back);
+  });
+};
+
 /** How often one window may ask for an agent's login. */
 export const AGENT_LOGIN_EVERY_MS = 60_000;
 
@@ -57,8 +76,12 @@ export interface SiteAgentLoginCall {
   readonly origin: string;
   readonly workspace: string;
   readonly agent: HostedSiteAgent;
-  /** Shows the app's own dialog over the site's window; true only when the person chose to send. */
-  readonly confirm: (facts: AgentLoginFacts) => Promise<boolean>;
+  /**
+   * Shows the app's own dialog over the site's window, only while the page is there as it was and
+   * its window has the person's focus, or gets it back within `AGENT_LOGIN_REFOCUS_MS`, as it does
+   * once an OS prompt for a keyring closes: true only when the person chose to send.
+   */
+  readonly confirm: (facts: AgentLoginFacts) => Promise<AgentLoginConfirmed>;
   /** A request on the site's own session, its cookie and nobody else's. */
   readonly fetch: SiteFetch;
   /**
@@ -221,7 +244,8 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
         there,
         focused: () => current() && contents.isFocused(),
         confirm: async (facts) => {
-          if (!current()) return false;
+          if (!current() || !(await refocused(contents, AGENT_LOGIN_REFOCUS_MS)) || !current())
+            return "refused";
           const chosen = await dialog.showMessageBox(
             site.owner,
             agentLoginDialog(facts, options.platform ?? process.platform),

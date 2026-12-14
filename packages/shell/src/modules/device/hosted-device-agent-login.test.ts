@@ -280,6 +280,7 @@ describe("an agent's login for the server's site", () => {
       // A name that shows as nothing, or an address that isn't one.
       { sub: "person-ada", name: " \n\t " },
       { sub: "person-ada", name: "Ada", email: "Ada Lovelace (ada@example.com)" },
+      { sub: "person-ada", name: "Ada", email: "ada@example-.com" },
       { sub: "person-ada", name: "Ada Lovelace", padding: "x".repeat(17 * 1024) },
     ];
     for (const answer of answers) {
@@ -301,6 +302,10 @@ describe("an agent's login for the server's site", () => {
       [200, {}],
       [200, { "cache-control": "max-age=60" }],
       [200, { "cache-control": "no-cache" }],
+      // no-store only inside another directive's quoted argument, or a header that doesn't close.
+      [200, { "cache-control": 'public, max-age=60, x-note="foo, no-store, bar"' }],
+      [200, { "cache-control": 'x-note="a\\", no-store' }],
+      [200, { "cache-control": "no-store-ish" }],
       [302, { location: "https://elsewhere.example/account", "cache-control": "no-store" }],
       [500, { "cache-control": "no-store" }],
     ] as const) {
@@ -332,6 +337,8 @@ describe("an agent's login for the server's site", () => {
     });
     expect(asked).toHaveLength(1);
     expect(fake.state.accountReads).toBe(1);
+    // Both rounds ask that nothing on the way keeps the answer.
+    expect(fake.state.accountAsks).toEqual(["no-store", "no-store"]);
   });
 
   it("reads the account again for each call, and names the person the server names now", async () => {
