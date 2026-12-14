@@ -17,6 +17,11 @@
 
 * deliver Waiting on you news when timestamps tie ([#1391](https://github.com/ANT1OFF/gram/issues/1391)) ([1bcce83](https://github.com/ANT1OFF/gram/commit/1bcce8373e3f83b7b3481d65c05c10959bc952d9))
 
+
+### Performance Improvements
+
+* split thread store slices, strip ledger timestamps, and enforce narrow subscriptions ([#1384](https://github.com/ANT1OFF/gram/issues/1384)) ([bddd255](https://github.com/ANT1OFF/gram/commit/bddd2554e9ae8228cf0ec5a5f1f9d5598ca5a6bf))
+
 ## [1.60.0](https://github.com/ANT1OFF/gram/compare/v1.59.0...v1.60.0) (2026-12-14)
 
 
