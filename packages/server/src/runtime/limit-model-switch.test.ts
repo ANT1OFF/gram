@@ -49,6 +49,34 @@ const poll = (quota: string) =>
     yield* settle;
   });
 describe("Antigravity pool changes", () => {
+  it.effect("holds Opus on the Claude/GPT pool for the exact third-party countdown", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const worker = yield* antigravityWorker(opus);
+      yield* waitSent(worker.id, 1);
+      yield* fail(worker.id, {
+        type: "turnEnd",
+        reason: "error",
+        error:
+          "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h29m18s.",
+        failure: { kind: "rateLimit", retryable: false },
+      });
+      const reset = NOW + ((4 * 60 + 29) * 60 + 18) * 1000;
+      expect(yield* waitOf(worker.id)).toMatchObject({
+        kind: "limit",
+        account: expect.stringContaining("/3p/"),
+        resetsAt: reset,
+      });
+      const other = yield* antigravityWorker(gemini);
+      yield* waitSent(other.id, 1);
+      yield* complete(other.id);
+      yield* TestClock.setTime(reset);
+      expect(yield* sentTo(worker.id)).toEqual(["work"]);
+      yield* TestClock.adjust("31 seconds");
+      yield* waitSent(worker.id, 2);
+      expect(yield* waitOf(worker.id)).toBeUndefined();
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
   for (const source of ["setModel", "agent"])
     it.effect(`charges the current pool after a change from ${source}`, () =>
       Effect.gen(function* () {

@@ -726,6 +726,27 @@ describe("Antigravity host", () => {
     }
   });
 
+  it("recognizes the Opus third-party warning only when it stands alone", async () => {
+    const message =
+      "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h29m18s.";
+    const chunks = [message.slice(0, 12), message.slice(12)];
+    const promptResult = { stopReason: "end_turn" };
+    const events = await turn(fakeAgent({ chunks, promptResult }));
+    expect(events.find((e) => e.type === "turnEnd")).toMatchObject({
+      reason: "error",
+      error: message,
+      failure: { kind: "rateLimit", retryable: false },
+    });
+    expect(JSON.stringify(events.filter((e) => e.type !== "turnEnd"))).not.toContain(
+      "Switch to Gemini",
+    );
+    const quote = await turn(
+      fakeAgent({ chunks: ["The warning reads:\n", ...chunks], promptResult }),
+    );
+    expect(quote.find((e) => e.type === "turnEnd")?.reason).toBe("completed");
+    expect(JSON.stringify(quote)).toContain("Switch to Gemini");
+  });
+
   it("prefers an agy structured quota error over generic retry advice", async () => {
     const short_error =
       "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 37m46s.";

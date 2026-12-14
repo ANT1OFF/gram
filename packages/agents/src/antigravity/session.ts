@@ -190,6 +190,9 @@ const ANTIGRAVITY: AcpAgentSpec = {
       agentName: "Antigravity",
       possibleFailureText: (value) => /^\s*(?:⚠|$)/u.test(value),
       terminalFailureText: (value) =>
+        /^\s*⚠️?[ \t]*(?:5-hour|weekly) third-party usage limit reached\. Switch to Gemini models or wait for your limit to reset\.(?: Resets in (?:\d+[dhms])+\.)?\s*$/iu.test(
+          value,
+        ) ||
         /^\s*⚠️?[ \t]*(?:(?:individual |weekly )?quota (?:reached|exceeded|exhausted)|usage limit reached)\.?[ \t]*(?:Please upgrade your subscription to increase your limits\.[ \t]*)?(?:Resets? (?:in|at|on) [^\n]{1,100})?\s*$/iu.test(
           value,
         ),
