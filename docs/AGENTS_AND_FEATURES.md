@@ -1243,6 +1243,23 @@ brief. Retargeting keeps its brief, plan and retry identity, rechecks provider
 limits and starts through ordinary admission when limits, slots and user pauses
 allow. `stop_thread` and `set_thread_model` operate on threads that have started.
 
+Each session start and digest lists subscription usage for the orchestrator and its worker
+roster, ordered by the highest percentage used in each pool, with incomplete pools last.
+`list_workers` gives the details in `budget.limits`. Each window has an `agent`, a `window`,
+and `models` set to `"agent"` for a login-wide limit or an array of worker roster IDs.
+`readAt` and `resetsAt` are epoch milliseconds when known. A reading an hour old is
+`stale` for planning even if its reset is later. Missing or expired readings are
+`unknown`. Only current readings have `usedPct`. A successful `spawn_worker` warns
+at 85% used or when a relevant reading is missing or stale.
+
+Claude and Codex can report five-hour and weekly windows. Claude can also report weekly
+Opus and Sonnet shares. Codex credits appear when reported. Antigravity has separate
+`gemini` and `3p` (Claude/GPT) pools. The latter spends no Claude Code or Codex quota.
+The extra family and third-party readings are advisory. Gemini holds apply only to
+Gemini workers on Antigravity. Copilot reports monthly chat and premium quotas. Premium model
+membership is unavailable, so its `models` field says `"unknown"`. Gateway profiles use their
+own accounts.
+
 A `priority: "low"` brief is held, not spawned, when its agent refuses turns at a subscription
 limit or the limit stands at the user's pause threshold; a share alone, even a full window, never
 holds it, since credits can carry on past it. A digest tells the orchestrator when a held brief

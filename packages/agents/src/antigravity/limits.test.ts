@@ -422,3 +422,15 @@ describe("Antigravity subscription limit parsing", () => {
     expect(isAntigravityUsageUnsupported("network timeout")).toBe(false);
   });
 });
+
+it("keeps both pools separate for subscription polling", () => {
+  for (const input of [JSON.stringify(JSON_ENVELOPE), JSON_ENVELOPE.response]) {
+    const result = parseAntigravityUsageOutput(input, true);
+    expect(result.ok && result.reports.map((r) => [r.quota, r.window])).toEqual([
+      ["gemini", "seven_day"],
+      ["gemini", "five_hour"],
+      ["3p", "seven_day"],
+      ["3p", "five_hour"],
+    ]);
+  }
+});

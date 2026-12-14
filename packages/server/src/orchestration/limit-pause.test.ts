@@ -306,7 +306,20 @@ describe.skipIf(!hasGit)("pausing new workers near a limit", () => {
           yield* readings.current,
         );
         expect(yield* session.callTool("list_workers", {})).toMatchObject({
-          budget: { limits: [{ agent: "claude", window: "weekly", usedPct: 100, ...credits }] },
+          budget: {
+            limits: [
+              {
+                agent: "claude",
+                window: "weekly",
+                usedPct: 100,
+                ...credits,
+                freshness: "current",
+                readAt: now,
+                models: "agent",
+              },
+              { agent: "claude", window: "fiveHour", freshness: "unknown", models: "agent" },
+            ],
+          },
         });
       }),
     ),
@@ -320,6 +333,7 @@ describe.skipIf(!hasGit)("pausing new workers near a limit", () => {
         yield* report(session, 0.97);
         const spawned = yield* spawn(session, { feature: "free" });
         expect(spawned.thread.spawnedBy?.feature).toBe("free");
+        expect(spawned.result.warning).toMatch(/5h 97% .*reset/);
         expect(yield* pauseCards(thread.id)).toEqual([]);
         const ledger = yield* orchestration.ledger(workspaceId);
         expect(ledger.budget.pauseAtPct).toBeUndefined();

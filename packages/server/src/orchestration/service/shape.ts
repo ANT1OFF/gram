@@ -1,3 +1,4 @@
+import type { UsageWindow } from "../subscription-usage.ts";
 import type { MemoryQuestionsShape } from "./memory-questions.ts";
 import type {
   AppToolError,
@@ -782,7 +783,10 @@ export interface OrchestrationShape {
       readonly live?: boolean | undefined;
     },
   ): Effect.Effect<
-    OrchestratorLedger & {
+    Omit<OrchestratorLedger, "budget"> & {
+      readonly budget: Omit<OrchestratorLedger["budget"], "limits"> & {
+        readonly limits: readonly UsageWindow[];
+      };
       readonly autonomy: Autonomy;
       readonly workerModels: ReadonlyArray<RosterEntry>;
       /**

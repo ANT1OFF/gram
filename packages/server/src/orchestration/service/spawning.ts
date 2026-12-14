@@ -1,3 +1,4 @@
+import { spawnUsageWarning } from "../subscription-usage.ts";
 import { pinRefusal } from "../../embedding/worker-machines.ts";
 import type { makeSpawnBreaker } from "../spawn-breaker.ts";
 import {
@@ -853,6 +854,8 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
                     Effect.orElseSucceed((): ReadonlyArray<ReasoningVariant> => []),
                   );
           const warnings: Array<string> = [];
+          const usage = spawnUsageWarning(found.readings, chosen, found.now);
+          if (usage !== undefined) warnings.push(usage);
           if (picked.instead !== undefined) {
             warnings.push(
               `${picked.instead.of} is unavailable here (${picked.instead.why}), so this worker runs on ${workerModelLabel(chosen)}. Tell the user.`,
