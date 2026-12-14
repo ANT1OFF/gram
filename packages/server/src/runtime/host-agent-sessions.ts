@@ -400,6 +400,7 @@ const openOnHost = (
           };
 
     const session: AgentSession = {
+      ...(machine === undefined ? {} : { joinedSessionHandle: handle }),
       events,
       ...(computeIncident === undefined ? {} : { computeIncident }),
       ...(lateReconnect === undefined

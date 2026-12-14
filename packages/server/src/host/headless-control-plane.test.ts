@@ -73,6 +73,8 @@ import {
 import { HOST_FEATURES, HOST_SERVES, type HostService, serveHost } from "./protocol.ts";
 import { appToolsAt } from "./remote-app-tools.ts";
 import { reposOn } from "./repos.ts";
+import { jobsOn } from "./jobs.ts";
+import { exitGate } from "../jobs/test-exit-gate.ts";
 import { sessionsOnHost } from "./sessions.ts";
 import { terminalsOnHost } from "./terminals.ts";
 import { HOST_THREADS_DIR, threadPlacesOnHost } from "./thread-places.ts";
@@ -209,6 +211,7 @@ const machineService = (
       git: gitOn(proc),
       terminals: yield* terminalsOnHost,
       sessions: gatedSessions(sessions, folders.gate),
+      jobs: yield* jobsOn(sessions, folders.gate, []),
       scan: Effect.succeed({ listening: new Map(), children: new Map() }),
       status: hostStatusOf(
         Effect.succeed("signedIn" as const),
@@ -895,6 +898,57 @@ describe.skipIf(!hasGit)("a headless control plane", () => {
         );
         expect(worker.options.model).toMatchObject({ agent: "codex", model: "fake-opus" });
         expect(worker.options.outwardGate).toBeDefined();
+
+        if (process.platform !== "win32") {
+          yield* eventually(
+            "the worker's first turn",
+            Effect.sync(() => worker.sent.length > 0),
+          );
+          expect(worker.options.permissionMode).toBe("bypassPermissions");
+          const workerTools = tools.at(-1)!;
+          const denied = yield* Effect.promise(() =>
+            workerTools.call("start_job", {
+              label: "wrong machine",
+              command: "true",
+              host: "local",
+            }),
+          );
+          expect(denied.isError).toBe(true);
+          const gate = yield* exitGate;
+          const script = `require("node:net").connect(${gate.port},"127.0.0.1").on("end",()=>{console.log("remote compile failed");process.exitCode=7}).resume();`;
+          const started = yield* Effect.promise(() =>
+            workerTools.call("start_job", {
+              label: "compile",
+              host: "codex box",
+              expectedMinutes: 40,
+              command: `exec "${process.execPath}" -e '${script}'`,
+              logPath: "remote.log",
+            }),
+          );
+          expect(started.isError, JSON.stringify(started.content)).not.toBe(true);
+          const socket = yield* Effect.promise(() => gate.connected);
+          yield* worker.completeTurn("Waiting for the job.");
+          expect(worker.sent).toHaveLength(1);
+          const at = performance.now();
+          socket.end();
+          const notice = yield* eventually(
+            "job exit on the machine",
+            Effect.sync(() =>
+              worker.sent.find((input) => input.text.includes("remote compile failed")),
+            ),
+          );
+          expect(performance.now() - at).toBeLessThan(10000);
+          expect(notice.text).toContain("code 7");
+          expect(worker.sent).toHaveLength(2);
+          expect(readFileSync(join(worker.options.cwd, "remote.log"), "utf8")).toContain(
+            "remote compile failed",
+          );
+          const stored = yield* Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            return (yield* store.listThreads).find((row) => row.id === worker.options.threadId);
+          }).pipe(Effect.provideContext(server));
+          expect(stored?.jobs).toMatchObject([{ hostId, state: "exited", code: 7 }]);
+        }
 
         // Nothing ran here.
         const serverFake = yield* FakeAgentControl.pipe(Effect.provideContext(serverAgents));

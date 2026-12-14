@@ -381,6 +381,27 @@ export const HostTerminalRoot = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("remove"), pid: Schema.Int }),
 ]);
 
+export const HostJobStart = Schema.Struct({
+  id: Schema.String.check(Schema.isUUID()),
+  handle: Schema.String,
+  threadId: ThreadId,
+  root: Schema.NonEmptyString,
+  cwd: Schema.optionalKey(Schema.NonEmptyString),
+  command: Schema.optionalKey(Schema.NonEmptyString.check(Schema.isMaxLength(8192))),
+  pid: Schema.optionalKey(PositiveInt),
+  otherCheckouts: Schema.optionalKey(Schema.Array(Schema.String)),
+  logPath: Schema.optionalKey(Schema.NonEmptyString),
+});
+export type HostJobStart = typeof HostJobStart.Type;
+
+export const HostJobResult = Schema.Struct({
+  state: Schema.Literals(["lost", "exited"]),
+  code: Schema.optionalKey(Schema.Int),
+  signal: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^SIG[A-Z0-9]{1,12}$/))),
+  tail: Schema.String.check(Schema.isMaxLength(4096)),
+});
+export type HostJobResult = typeof HostJobResult.Type;
+
 /**
  * An agent session to open on the host, named by the control plane (`handle`) so it can close one
  * whose open it gave up on. Only what crosses as data: the thread's app tools reach the agent over
@@ -827,6 +848,16 @@ export const HostRpcs = RpcGroup.make(
     payload: { repoPath: Schema.String, worktreeDir: Schema.String },
     success: Schema.Array(Schema.String),
     error: worktreeErrors,
+  }),
+  Rpc.make("host.jobs.start", {
+    payload: HostJobStart,
+    success: PositiveInt,
+    error: HostFailed,
+  }),
+  Rpc.make("host.jobs.wait", {
+    payload: { id: Schema.String, threadId: ThreadId },
+    success: HostJobResult,
+    error: HostFailed,
   }),
   Rpc.make("host.checks.run", {
     payload: {

@@ -1,5 +1,6 @@
 import {
   effectiveCheckout,
+  hasRunningJob,
   hostOf,
   type Thread,
   type ThreadId,
@@ -60,7 +61,9 @@ const facts = (
     subagents: atRest && summary.activity !== undefined,
     queued: summary.queue.length,
     pendingRequests: summary.pendingRequests.length,
-    background: summary.background?.length ?? 0,
+    background:
+      (summary.background?.length ?? 0) +
+      (thread.jobs?.filter((job) => job.state === "running").length ?? 0),
     terminalBusy,
     wakes: wakes.map((wake) => ({
       at: wake.at,
@@ -134,7 +137,9 @@ export const makeSampler = (deps: SamplerDeps) =>
     for (const { machine, kind } of machines) {
       const up = online.has(machine.id);
       const atWork = threads.filter(
-        (thread) => hostOf(effectiveCheckout(thread)) === machine.id && !finished.has(thread.id),
+        (thread) =>
+          hostOf(effectiveCheckout(thread)) === machine.id &&
+          (hasRunningJob(thread) || !finished.has(thread.id)),
       );
       const each: IdleThreadFacts[] = [];
       const read: CandidateThread[] = [];

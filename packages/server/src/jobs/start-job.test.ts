@@ -4,7 +4,7 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import { execFile, spawn as startChild } from "node:child_process";
 import { once } from "node:events";
-import { createServer, type Socket } from "node:net";
+import { exitGate } from "./test-exit-gate.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -27,29 +27,6 @@ import {
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { startProcess, scrubLine } from "./process.ts";
-
-const exitGate = Effect.gen(function* () {
-  const server = createServer();
-  let socket: Socket | undefined;
-  const connected = new Promise<Socket>((resolve) =>
-    server.once("connection", (connection) => {
-      socket = connection;
-      resolve(connection);
-    }),
-  );
-  yield* Effect.promise(
-    () => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve)),
-  );
-  yield* Effect.addFinalizer(() =>
-    Effect.sync(() => {
-      socket?.destroy();
-      server.close();
-    }),
-  );
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("No port");
-  return { port: address.port, connected };
-});
 
 describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
   it.effect(

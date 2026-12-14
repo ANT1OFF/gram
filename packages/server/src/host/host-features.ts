@@ -33,4 +33,5 @@ export const HOST_FEATURES: ReadonlyArray<HostFeature> = [
   "memory-events",
   "session-carry",
   "stop-detached",
+  "worker-jobs",
 ];

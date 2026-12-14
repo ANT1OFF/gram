@@ -438,6 +438,7 @@ export type LateSessionReconnect = Effect.Effect<
 >;
 
 export interface AgentSession {
+  readonly joinedSessionHandle?: string;
   /** Only a local Antigravity session exposes its live ACP id for saved output reads. */
   readonly antigravityConversationId?: string;
   /**

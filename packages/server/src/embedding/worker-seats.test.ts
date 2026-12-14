@@ -246,6 +246,35 @@ const placed = (id: string, machineId: string, seat: string | undefined, more: o
 describe("the upkeep of a machine's seats", () => {
   const machine = { id: "m-1", name: NAME, via: "https://hosted.example.test" };
 
+  it.each([false, true])(
+    "keeps a finished worker's seat until its job ends (parked %s)",
+    (parked) => {
+      const worker = placed("merged", machine.id, "build", { parked });
+      const done = new Set([worker.id]);
+      const claim = { orchestrator: "t-orch", seats: true, picks: {} };
+      const seats = (state: "running" | "exited" | "lost") =>
+        seatsKept(
+          claim,
+          machine,
+          [
+            {
+              ...worker,
+              jobs: [
+                { id: "job", label: "compile", host: machine.name, startedAt: 1, state, tail: "" },
+              ],
+            },
+          ],
+          done,
+          [],
+          done,
+        );
+      expect([...seats("running").live]).toEqual(["build"]);
+      expect(seats("running").owed?.has("build")).toBe(true);
+      expect(seats("exited").live.size).toBe(0);
+      expect(seats("lost").live.size).toBe(0);
+    },
+  );
+
   it("stands behind every open worker's seat while any there is at work, but a resting one's", () => {
     const threads = [
       placed("a", "m-1", "sa"),

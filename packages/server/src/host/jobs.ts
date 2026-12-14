@@ -1,0 +1,144 @@
+import type { HostUnavailable, ThreadId } from "@gram/contracts";
+import { HostFailed, type HostJobResult, type HostJobStart } from "@gram/contracts/host";
+import { canonicalizeOrOwned } from "@gram/git";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Semaphore from "effect/Semaphore";
+import { dirname, resolve } from "node:path";
+import { startProcess } from "../jobs/process.ts";
+import type { FolderGate } from "./folders.ts";
+import type { HostSessionsService } from "./sessions.ts";
+
+interface Jobs<E> {
+  readonly start: (request: HostJobStart) => Effect.Effect<number, E>;
+  readonly wait: (
+    request: Pick<HostJobStart, "id" | "threadId">,
+  ) => Effect.Effect<HostJobResult, E>;
+}
+
+export type HostJobsConnection = Jobs<HostFailed | HostUnavailable>;
+export interface HostJobs extends Jobs<HostFailed> {
+  readonly running: () => number;
+}
+
+const unsupported = new HostFailed({ message: "This machine does not support worker jobs." });
+
+export const jobsServed = (
+  jobs: HostJobs | undefined,
+  gated: <A>(run: Effect.Effect<A, HostFailed>) => Effect.Effect<A, HostFailed>,
+) => ({
+  "host.jobs.start": (request: HostJobStart) =>
+    jobs ? gated(jobs.start(request)) : Effect.fail(unsupported),
+  "host.jobs.wait": (request: Pick<HostJobStart, "id" | "threadId">) =>
+    jobs?.wait(request) ?? Effect.fail(unsupported),
+});
+
+export const jobCalls = <E>(
+  client: { "host.jobs.start": Jobs<E>["start"]; "host.jobs.wait": Jobs<E>["wait"] },
+  through: <A>(call: Effect.Effect<A, E>) => Effect.Effect<A, HostUnavailable | HostFailed>,
+): HostJobsConnection => ({
+  start: (request) => through(client["host.jobs.start"](request)),
+  wait: (request) => through(client["host.jobs.wait"](request)),
+});
+
+const refused = () =>
+  new HostFailed({ message: "This host could not start or adopt the job for this worker." });
+
+export const jobsOn = (
+  sessions: Pick<HostSessionsService, "workerJobScope">,
+  gate: FolderGate,
+  secrets: ReadonlyArray<string>,
+  path: Effect.Effect<string> = Effect.sync(() => process.env["PATH"] ?? ""),
+) =>
+  Effect.gen(function* () {
+    const scope = yield* Effect.scope;
+    const entries = new Map<
+      string,
+      { threadId: ThreadId; result: Deferred.Deferred<HostJobResult> }
+    >();
+    const active = new Set<number>();
+    const completed: string[] = [];
+    const launch = yield* Semaphore.make(1);
+    return {
+      running: () => active.size,
+      start: (request) =>
+        launch.withPermits(1)(
+          Effect.gen(function* () {
+            const { handle, threadId, root, id, pid, command, cwd, logPath } = request;
+            if (
+              entries.has(id) ||
+              !sessions.workerJobScope ||
+              (pid === undefined) === (command === undefined)
+            )
+              return yield* refused();
+            const folder = yield* gate.admit(root, "session").pipe(Effect.mapError(refused));
+            const work =
+              cwd === undefined
+                ? folder
+                : yield* gate
+                    .admit(resolve(folder.path, cwd), "session")
+                    .pipe(Effect.mapError(refused));
+            if (logPath !== undefined) {
+              const parent = dirname(resolve(work.path, logPath));
+              if (parent !== work.path)
+                yield* gate.admit(parent, "session").pipe(Effect.mapError(refused));
+            }
+            const loginPath = yield* path;
+            const adoption = yield* sessions.workerJobScope(
+              handle,
+              threadId,
+              root,
+              pid !== undefined,
+            );
+            for (const other of active) adoption.excluded.add(other);
+            const result = yield* Deferred.make<HostJobResult>();
+            return yield* Effect.uninterruptible(
+              Effect.gen(function* () {
+                const child = yield* startProcess({
+                  root: folder.path,
+                  secrets,
+                  loginPath,
+                  adoption: {
+                    ...adoption,
+                    otherCheckouts: [
+                      ...adoption.otherCheckouts,
+                      ...(request.otherCheckouts ?? []),
+                    ].map(canonicalizeOrOwned),
+                  },
+                  ...(command === undefined ? {} : { command }),
+                  ...(pid === undefined ? {} : { pid }),
+                  cwd: work.path,
+                  ...(logPath === undefined ? {} : { logPath }),
+                }).pipe(Effect.mapError(refused));
+                active.add(child.pid);
+                entries.set(id, { threadId, result });
+                yield* Effect.forkIn(
+                  Effect.interruptible(
+                    child.ended.pipe(
+                      Effect.catchCause(() => Effect.succeed({ state: "lost" as const, tail: "" })),
+                      Effect.flatMap((end) => Deferred.succeed(result, end)),
+                      Effect.ensuring(
+                        Effect.sync(() => {
+                          active.delete(child.pid);
+                          completed.push(id);
+                          if (completed.length > 256) entries.delete(completed.shift()!);
+                        }),
+                      ),
+                    ),
+                  ),
+                  scope,
+                );
+                return child.pid;
+              }),
+            );
+          }),
+        ),
+      wait: ({ id, threadId }) =>
+        Effect.gen(function* () {
+          const entry =
+            entries.get(id) ?? (yield* launch.withPermits(1)(Effect.sync(() => entries.get(id))));
+          if (entry?.threadId !== threadId) return yield* refused();
+          return yield* Deferred.await(entry.result);
+        }),
+    } satisfies HostJobs;
+  });

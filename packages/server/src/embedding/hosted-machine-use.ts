@@ -1,4 +1,11 @@
-import { effectiveCheckout, HostId, hostOf, type Thread, type ThreadId } from "@gram/contracts";
+import {
+  hasRunningJob,
+  effectiveCheckout,
+  HostId,
+  hostOf,
+  type Thread,
+  type ThreadId,
+} from "@gram/contracts";
 import type { StopMarks } from "../host/stop-marks.ts";
 
 /**
@@ -9,7 +16,7 @@ export const WORKER_MACHINE_SETTLE_MS = 30 * 60_000;
 
 export type UseThread = Pick<
   Thread,
-  "id" | "parked" | "checkout" | "currentCheckout" | "extraCheckouts" | "runWatches"
+  "id" | "parked" | "checkout" | "currentCheckout" | "extraCheckouts" | "runWatches" | "jobs"
 >;
 
 /** Whether any of the thread's folders, its moved and added ones included, is on the machine. */
@@ -39,6 +46,7 @@ export const threadsLetGo = (
     (thread) =>
       !placedOn(thread, machine.id) ||
       (thread.parked === true &&
+        !hasRunningJob(thread) &&
         (thread.runWatches?.length ?? 0) === 0 &&
         !waking.has(thread.id) &&
         !busy(thread.id)),

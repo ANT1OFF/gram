@@ -1,9 +1,11 @@
+import { HostId } from "./ids.ts";
 import * as Schema from "effect/Schema";
 
 export const WorkerJob = Schema.Struct({
   id: Schema.String,
   label: Schema.String.check(Schema.isMaxLength(100)),
   host: Schema.String,
+  hostId: Schema.optionalKey(HostId),
   startedAt: Schema.Number,
   expectedMinutes: Schema.optionalKey(Schema.Number),
   pid: Schema.optionalKey(Schema.Int),
