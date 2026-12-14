@@ -3,6 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { useRef, useState } from "react";
 import { useSame } from "@/stores/use-same";
 import { useNow } from "@/lib/use-now";
+import { lockLines } from "./lock-waits";
 import { useThreadsStore } from "@/stores/threads";
 
 const lastLine = (job: WorkerJob) => job.tail.trimEnd().split("\n").at(-1) ?? "";
@@ -30,16 +31,7 @@ export const jobText = (job: WorkerJob, now: number) => {
 };
 
 const useLockLines = (id: ThreadId | undefined) =>
-  useThreadsStore(
-    useSame((s) => {
-      const thread = id ? s.byId[id]?.thread : undefined;
-      return (thread?.lockWaits ?? []).map(({ name, behind }) => {
-        const other = s.byId[behind]?.thread;
-        const title = other && other.workspaceId === thread?.workspaceId ? other.title : undefined;
-        return name + " queued behind " + (title || "another worker");
-      });
-    }),
-  );
+  useThreadsStore(useSame((s) => lockLines(id ? s.byId[id]?.thread : undefined, s.byId)));
 
 export function LockWaits({ threadId }: { threadId: ThreadId }) {
   const lines = useLockLines(threadId);

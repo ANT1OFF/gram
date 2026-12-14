@@ -1,6 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ThreadId, type ResourceLock } from "@gram/contracts";
+import { AgentUnavailable, ThreadId, type ResourceLock } from "@gram/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
+import { vi } from "vitest";
+import { AppToolRegistry } from "../app-tools/registry.ts";
+import { EventHub } from "../events/event-hub.ts";
+import { makeJobTools } from "./start-job.ts";
 import * as TestClock from "effect/testing/TestClock";
 import { hasGit } from "../git/test-repo.ts";
 import { Orchestration } from "../orchestration/service.ts";
@@ -43,12 +49,293 @@ it("grants by priority then arrival, never preempts and preserves a retry's posi
   expect(queuePositions([lock]).get(late)).toEqual([{ name, behind: "tie" }]);
   const granted = release(lock, first);
   expect(granted.holders).toEqual([next]);
-  expect(granted.pending).toEqual([{ threadId: next, id: next }]);
+  expect(granted.pending).toEqual([{ threadId: next, id: next, priority: 5, queuedAtRelease: 0 }]);
   expect(release(granted, late).releases).toBe(1);
   expect(release(granted, next).holders).toEqual(["tie"]);
 });
 
+it("bounds overtaking even with an uninterrupted stream of urgent requests", () => {
+  let lock: ResourceLock = { name, holders: [first], releases: 0 };
+  const enqueue = (threadId: ThreadId, priority: number) => {
+    const result = acquire(lock, { id: threadId, threadId, priority });
+    if (typeof result === "string") throw new Error(result);
+    lock = result;
+  };
+  enqueue(late, -100);
+  for (let i = 0; i <= 5; i++) {
+    enqueue(ThreadId.make("urgent-" + i), 100);
+    lock = release(lock, lock.holders[0]!);
+    if (lock.holders.includes(late)) break;
+  }
+  expect(lock.holders).toEqual([late]);
+});
+
 describe.skipIf(!hasGit)("workspace resource locks", () => {
+  it.effect(
+    "retains a grant across AgentUnavailable and delivers it once when the worker returns",
+    () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const { session, workspaceId } = yield* openOrchestrator(world);
+          const a = yield* spawn(session, { feature: "owner" });
+          const b = yield* spawn(session, { feature: "waiter" });
+          yield* a.session.callTool("acquire_lock", { name });
+          yield* b.session.callTool("acquire_lock", { name });
+          yield* completeTurn(b.session);
+          const runtimes = yield* ThreadRuntimes;
+          const store = yield* ThreadStore;
+          const send = runtimes.sendNotice;
+          let offline = true;
+          let attempts = 0;
+          const notices = vi
+            .spyOn(runtimes, "sendNotice")
+            .mockImplementation((id, key, input, options) => {
+              if (id === b.thread.id && key.startsWith("lock:")) {
+                attempts++;
+                if (offline)
+                  return Effect.fail(new AgentUnavailable({ agent: "codex", message: "offline" }));
+              }
+              return send(id, key, input, options);
+            });
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              notices.mockRestore();
+            }),
+          );
+          yield* a.session.callTool("release_lock", { name });
+          yield* TestClock.adjust("6 seconds");
+          expect(attempts).toBeGreaterThan(0);
+          expect(
+            (yield* store.getWorkspace(workspaceId)).resourceLocks?.[0]?.pending,
+          ).toMatchObject([{ threadId: b.thread.id }]);
+          offline = false;
+          yield* TestClock.adjust("6 seconds");
+          expect((yield* sentCount(b.thread.id, 2))[1]).toContain("granted your queued lock");
+          yield* TestClock.adjust("10 seconds");
+          expect(yield* allSent(b.thread.id)).toHaveLength(2);
+          expect((yield* store.getWorkspace(workspaceId)).resourceLocks?.[0]?.pending).toEqual([]);
+        }),
+      ),
+  );
+
+  it.effect(
+    "passes a missing grantee's slot to the next worker without waiting for a removal event",
+    () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const { session, workspaceId } = yield* openOrchestrator(world);
+          const owner = yield* spawn(session, { feature: "owner" });
+          const waiting = yield* spawn(session, { feature: "waiting" });
+          yield* owner.session.callTool("acquire_lock", { name });
+          yield* waiting.session.callTool("acquire_lock", { name });
+          yield* completeTurn(waiting.session);
+          const store = yield* ThreadStore;
+          yield* store.updateWorkspace(workspaceId, (state) => ({
+            ...state,
+            resourceLocks: state.resourceLocks!.map((lock) => ({
+              ...lock,
+              queue: [
+                { id: "vanished", threadId: ThreadId.make("missing"), priority: 1 },
+                ...(lock.queue ?? []),
+              ],
+            })),
+          }));
+          yield* owner.session.callTool("release_lock", { name });
+          yield* settle;
+          expect((yield* store.getWorkspace(workspaceId)).resourceLocks?.[0]?.holders).toEqual([
+            waiting.thread.id,
+          ]);
+          expect((yield* sentCount(waiting.thread.id, 2))[1]).toContain("granted");
+        }),
+      ),
+  );
+
+  it.effect("hands off an ineligible grantee without a thread event", () =>
+    inServer((world) =>
+      Effect.gen(function* () {
+        const { session, workspaceId } = yield* openOrchestrator(world);
+        const a = yield* spawn(session, { feature: "owner" });
+        const b = yield* spawn(session, { feature: "gone" });
+        const c = yield* spawn(session, { feature: "next" });
+        const store = yield* ThreadStore;
+        yield* a.session.callTool("acquire_lock", { name });
+        yield* b.session.callTool("acquire_lock", { name });
+        yield* completeTurn(b.session);
+        yield* (yield* Orchestration).setFeaturePaused(workspaceId, "gone", true);
+        yield* a.session.callTool("release_lock", { name });
+        yield* settle;
+        yield* c.session.callTool("acquire_lock", { name });
+        yield* completeTurn(c.session);
+        yield* store.updateThread(b.thread.id, (row) => ({ ...row, parked: true }));
+        yield* TestClock.adjust("6 seconds");
+        yield* settle;
+        expect((yield* store.getWorkspace(workspaceId)).resourceLocks?.[0]?.holders).toEqual([
+          c.thread.id,
+        ]);
+        expect((yield* sentCount(c.thread.id, 2))[1]).toContain("granted");
+        expect(yield* allSent(b.thread.id)).toHaveLength(1);
+      }),
+    ),
+  );
+
+  it.effect("keeps the holder's slot on launch refusal and allows an immediate retry", () =>
+    inServer((world) =>
+      Effect.gen(function* () {
+        if (process.platform === "win32") return;
+        const { thread, workspaceId } = yield* openOrchestrator(world);
+        const session = yield* atAutonomy(thread, "full", { workerMode: "bypassPermissions" });
+        const a = yield* spawn(session, { feature: "owner" });
+        const b = yield* spawn(session, { feature: "waiter" });
+        yield* a.session.callTool("acquire_lock", { name });
+        yield* b.session.callTool("acquire_lock", { name });
+        yield* completeTurn(b.session);
+        const job = { command: "true", label: "retry", lock: name };
+        yield* a.session.callTool("start_job", { ...job, cwd: "does-not-exist" }).pipe(Effect.flip);
+        const state = yield* (yield* ThreadStore).getWorkspace(workspaceId);
+        expect(state.resourceLocks?.[0]).toMatchObject({
+          holders: [a.thread.id],
+          bindings: [],
+          releases: 0,
+        });
+        expect(yield* allSent(b.thread.id)).toHaveLength(1);
+        yield* a.session.callTool("start_job", job);
+        expect((yield* sentCount(b.thread.id, 2))[1]).toContain("granted");
+      }),
+    ),
+  );
+
+  it.effect.each([true, false])(
+    "checks a held slot before Auto approval and names it on the card (held %s)",
+    (held) =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const { session } = yield* openOrchestrator(world);
+          const owner = yield* spawn(session, { feature: "owner" });
+          const { thread, session: worker } = yield* spawn(session, { feature: "tester" });
+          if (!held) yield* owner.session.callTool("acquire_lock", { name });
+          yield* worker.callTool("acquire_lock", { name });
+          const runtimes = yield* ThreadRuntimes;
+          const store = yield* ThreadStore;
+          yield* runtimes.updateThread(thread.id, (row) => ({ ...row, mode: "auto" }));
+          const registry = yield* AppToolRegistry;
+          const tool = registry
+            .forTransport(thread.id, "worker")
+            .find((t) => t.descriptor.name === "start_job")!;
+          const asked = yield* tool
+            .run({ command: "true", label: "check", lock: name })
+            .pipe(Effect.flip, Effect.forkScoped);
+          if (!held) {
+            yield* settle;
+            expect(yield* store.listRequests(thread.id)).toEqual([]);
+            expect((yield* Fiber.join(asked)).message).toContain("Acquire this lock");
+            return;
+          }
+          const [card] = yield* waitReal(
+            "approval",
+            store.listRequests(thread.id).pipe(Effect.map((all) => all.length === 1 && all)),
+          );
+          expect(card).toMatchObject({ description: expect.stringContaining("lock build") });
+          yield* runtimes.respond(thread.id, card!.id, {
+            kind: "approval",
+            decision: "deny",
+            scope: "once",
+          });
+          expect((yield* Fiber.join(asked)).approvalRequired).toBe(true);
+          expect(
+            (yield* store.getWorkspace(thread.workspaceId!)).resourceLocks?.[0]?.holders,
+          ).toEqual([thread.id]);
+        }),
+      ),
+  );
+
+  it.effect(
+    "reconciles interrupted jobs at startup even if the event subscription misses every upsert",
+    () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const { session, workspaceId } = yield* openOrchestrator(world);
+          const a = yield* spawn(session, { feature: "owner" });
+          const b = yield* spawn(session, { feature: "waiter" });
+          const store = yield* ThreadStore;
+          const hub = yield* EventHub;
+          const jobId = "interrupted";
+          yield* store.updateThread(a.thread.id, (row) => ({
+            ...row,
+            jobs: [
+              {
+                id: jobId,
+                state: "running",
+                label: "build",
+                host: "local",
+                startedAt: 0,
+                tail: "latest",
+              },
+            ],
+          }));
+          yield* store.updateWorkspace(workspaceId, (state) => ({
+            ...state,
+            resourceLocks: [
+              {
+                name,
+                holders: [a.thread.id],
+                bindings: [{ threadId: a.thread.id, jobId }],
+                releases: 0,
+                queue: [{ id: "queued", threadId: b.thread.id, priority: 0 }],
+              },
+            ],
+          }));
+          yield* makeJobTools.pipe(
+            Effect.provideService(EventHub, { ...hub, internalEvents: () => Stream.empty }),
+          );
+          expect((yield* store.getWorkspace(workspaceId)).resourceLocks?.[0]).toMatchObject({
+            holders: [b.thread.id],
+            releases: 1,
+          });
+          expect((yield* store.getThread(a.thread.id)).jobs?.[0]).toMatchObject({
+            state: "lost",
+            tail: "latest",
+          });
+        }),
+      ),
+  );
+
+  it.effect(
+    "lets an active sibling use an undelivered paused grant and restores the paused waiter",
+    () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const { session, workspaceId } = yield* openOrchestrator(world);
+          const a = yield* spawn(session, { feature: "owner" });
+          const b = yield* spawn(session, { feature: "paused" });
+          const c = yield* spawn(session, { feature: "active" });
+          const orchestration = yield* Orchestration;
+          const store = yield* ThreadStore;
+          yield* a.session.callTool("acquire_lock", { name });
+          yield* b.session.callTool("acquire_lock", { name, priority: 3 });
+          yield* completeTurn(b.session);
+          yield* orchestration.setFeaturePaused(workspaceId, "paused", true);
+          yield* a.session.callTool("release_lock", { name });
+          yield* c.session.callTool("acquire_lock", { name });
+          yield* completeTurn(c.session);
+          yield* TestClock.adjust("6 seconds");
+          expect((yield* store.getWorkspace(workspaceId)).resourceLocks?.[0]?.holders).toEqual([
+            c.thread.id,
+          ]);
+          expect(yield* allSent(b.thread.id)).toHaveLength(1);
+          expect((yield* sentCount(c.thread.id, 2))[1]).toContain("granted");
+          yield* orchestration.setFeaturePaused(workspaceId, "paused", false);
+          yield* c.session.callTool("release_lock", { name });
+          expect((yield* sentCount(b.thread.id, 2))[1]).toContain("granted");
+        }),
+      ),
+  );
+
+  it("treats a repeat acquire of a pending grant as acknowledgement before a feature can pause", () => {
+    const pending = { id: "grant", threadId: first, priority: 0 };
+    const lock: ResourceLock = { name, holders: [first], releases: 1, pending: [pending] };
+    expect(acquire(lock, { ...pending, id: "again" })).toEqual({ ...lock, pending: [] });
+  });
+
   it.effect("withdraws a grant released before the waiting worker ends its turn", () =>
     inServer((world) =>
       Effect.gen(function* () {

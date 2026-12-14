@@ -371,6 +371,28 @@ const everywhere = (tone: string) => ({
 });
 
 describe("one tone for a worker", () => {
+  it.each([{ checks: "failing 1/5" }, { mergeState: "DIRTY" }])(
+    "keeps a queued lock waiting everywhere through %o",
+    (issue) => {
+      const entry = worker("inReview", {
+        pr: pr({ ...issue, monitored: true }),
+        waitingOnAutomation: true,
+      });
+      const base = threadOf(entry, "idle");
+      const summary = {
+        ...base,
+        thread: { ...base.thread, lockWaits: [{ name: "build", behind: "b" as ThreadId }] },
+      };
+      expect(everyTone(entry, summary)).toEqual(everywhere("waiting"));
+      const row = workerRow(entry, {
+        byId: { [entry.threadId]: summary },
+        statusDetail: {},
+        now: NOW,
+      });
+      expect(row.now).toContain("build queued behind another worker");
+    },
+  );
+
   it("waits on the orchestrator everywhere while its question is in triage, and needs you once forwarded", () => {
     const entry = worker("question");
     const asked = {

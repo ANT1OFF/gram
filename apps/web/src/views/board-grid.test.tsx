@@ -112,6 +112,60 @@ afterEach(() => {
 });
 
 describe("a Board grid line", () => {
+  it("does not expose a queue predecessor when workspace membership is unknown", () => {
+    boardJobs("a");
+    const summary = useThreadsStore.getState().byId["a"]!;
+    useThreadsStore.setState({
+      byId: {
+        a: {
+          ...summary,
+          thread: { ...summary.thread, lockWaits: [{ name: "build", behind: "b" as ThreadId }] },
+        },
+        b: {
+          ...summary,
+          thread: { ...summary.thread, id: "b" as ThreadId, title: "Unrelated worker" },
+        },
+      },
+    });
+    draw(row("mail", { working: [worker("a", "waiting")] }));
+    expect(screen.getByTestId("board-job").textContent).toBe("build queued behind another worker");
+  });
+
+  it.each([
+    ["waiting", false, undefined, "running"],
+    ["waiting", false, undefined, "exited"],
+    ["needs", false, "Needs you", "running"],
+    ["error", false, "Failed", "exited"],
+    ["waiting", true, "Waiting", "running"],
+  ] as const)(
+    "shows a lock with %s, asking %s, status %s and a %s job",
+    (tone, asking, label, state) => {
+      boardJobs("a", { state, code: 7 });
+      const summary = useThreadsStore.getState().byId["a"]!;
+      useThreadsStore.setState({
+        byId: {
+          a: {
+            ...summary,
+            thread: {
+              ...summary.thread,
+              workspaceId: "w",
+              lockWaits: [{ name: "build", behind: "b" }],
+            },
+          },
+          b: { thread: { workspaceId: "w", title: "Compile API" } },
+        } as never,
+      });
+      draw(row("mail", { working: [worker("a", tone)] }), {
+        asking: new Set(asking ? ["a" as ThreadId] : []),
+      });
+      const block = screen.getByTestId("board-job");
+      expect(block.firstElementChild?.textContent).toBe("build queued behind Compile API");
+      expect(block.lastElementChild?.textContent).toContain("nextest " + state);
+      expect(screen.getByTestId("rail-worker-open").contains(block)).toBe(!label);
+      expect(screen.queryByTestId("rail-status")?.textContent).toBe(label);
+    },
+  );
+
   it("leads with the newest active job and counts the others", () => {
     boardJobs("a", { label: "compile" }, {}, { state: "exited", code: 0 });
     draw(row("mail", { working: [worker("a", "waiting")] }));

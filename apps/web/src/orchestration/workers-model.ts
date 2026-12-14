@@ -18,6 +18,7 @@ import {
   type WorkerState,
 } from "@gram/contracts";
 
+import { lockLines } from "@/thread/lock-waits";
 import { machineLostLine } from "@/thread/saved-work-words";
 import { dateTimeFormat } from "@/lib/intl";
 import { formatDay } from "@/lib/time";
@@ -259,10 +260,16 @@ const liveWaiting = (
   now: number,
   clock: WaitClock | undefined,
   name: ThreadName,
-): WaitingOn | undefined =>
-  calmTone(tone)
-    ? workerWaitingOn(live, busy, now, { ...(clock === undefined ? {} : { clock }), name })
-    : undefined;
+  byId: WorkerLiveFacts["byId"],
+): WaitingOn | undefined => {
+  if (!calmTone(tone)) return undefined;
+  if (busy.activity === "automation" && !live.limitWait) {
+    const lines = lockLines(byId[live.threadId]?.thread, byId);
+    if (lines.length)
+      return waitingOf(lines.map((line) => ({ kind: "condition", short: line, detail: line })));
+  }
+  return workerWaitingOn(live, busy, now, { ...(clock === undefined ? {} : { clock }), name });
+};
 
 /** What one worker's tone reads beside its ledger entry. */
 export interface LiveToneFacts {
@@ -419,7 +426,7 @@ export const workerRow = (
     ? undefined
     : hold !== undefined && live.state === "question" && calmTone(tone)
       ? waitingOf([triageReason(hold, now, clock ?? waitClock(now))])
-      : liveWaiting(live, busy, tone, now, clock, name);
+      : liveWaiting(live, busy, tone, now, clock, name, byId);
   const running = live.status === "running" || live.status === "starting";
   const activity = running ? (statusDetail[worker.threadId] ?? live.activity) : undefined;
   const report = live.lastReport;

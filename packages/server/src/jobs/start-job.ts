@@ -28,7 +28,7 @@ import { RemoteHosts } from "../host/remote-hosts.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
 import { withLiveTail } from "./live-tail.ts";
 import { remoteProcess } from "./remote.ts";
-import { makeResourceLocks } from "./resource-locks.ts";
+import { makeResourceLocks, slotError } from "./resource-locks.ts";
 import { jobOwnership } from "./ownership.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
@@ -106,6 +106,13 @@ export const makeJobTools = Effect.gen(function* () {
         return yield* refuse("Only an active worker can start a job.");
       if (thread.mode === "plan" || thread.mode === "dontAsk")
         return yield* refuse("The current permission mode does not allow a job.");
+      if (args.lock !== undefined) {
+        const error = slotError(
+          state.resourceLocks?.find((lock) => lock.name === args.lock),
+          id,
+        );
+        if (error) return yield* refuse(error);
+      }
       const checkout = effectiveCheckout(thread);
       const hostId = hostOf(checkout);
       if (sessionHostOf(thread) !== hostId || (config?.headless && hostId === LOCAL_HOST_ID))
@@ -189,17 +196,27 @@ export const makeJobTools = Effect.gen(function* () {
       yield* deliver(thread, id);
     });
 
-  const threads = yield* store.listThreads;
+  const threads: Thread[] = [];
+  const endedAt = yield* Clock.currentTimeMillis;
+  for (const row of yield* store.listThreads) {
+    if (!row.jobs?.some(activeJob)) {
+      threads.push(row);
+      continue;
+    }
+    const recovered = yield* runtimes
+      .updateThread(row.id, (current) => ({
+        ...current,
+        jobs: (current.jobs ?? []).map((job) =>
+          activeJob(job) ? { ...job, state: "lost", endedAt } : job,
+        ),
+      }))
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (recovered) threads.push(recovered);
+  }
   const locks = yield* makeResourceLocks(threads);
   for (const row of threads) {
     for (const job of row.jobs ?? []) {
-      if (job.notified) continue;
-      yield* Effect.forkIn(
-        activeJob(job)
-          ? finish(row.id, job.id, { state: "lost", tail: job.tail })
-          : deliver(row.id, job.id),
-        scope,
-      );
+      if (!job.notified) yield* Effect.forkIn(deliver(row.id, job.id), scope);
     }
   }
 
@@ -208,7 +225,7 @@ export const makeJobTools = Effect.gen(function* () {
       name,
       class: "outwardGated",
       description:
-        "Run a long shell command in this worker’s checkout, or adopt pid and logPath. End your turn. Gram wakes you with status, duration and a scrubbed log tail. Give label, optional cwd, host (defaults to this worker’s local or joined machine, which is the only target), expectedMinutes and optional new .log, .out or .txt logPath for raw output in your checkout. Pass lock to attach a slot you hold until the job exits or is lost. An adopted PID without an exit status reports lost. Keep secrets out of commands and output.",
+        "Run command in your checkout on your host (optional new .log/.out/.txt logPath), or adopt pid + logPath (unknown exit means lost). No secrets. Exit wakes you with status, duration and scrubbed tail. A held lock releases on exit or loss.",
     },
     audience: ["worker"],
     input,
@@ -219,6 +236,7 @@ export const makeJobTools = Effect.gen(function* () {
       Effect.succeed(
         "Start a job on " +
           host +
+          (args.lock === undefined ? "" : " using lock " + args.lock + " until exit or loss") +
           " in " +
           root +
           " (" +
@@ -321,15 +339,19 @@ export const makeJobTools = Effect.gen(function* () {
                         publish,
                       )
                     : Effect.fail(refuse("No remote worker session."));
+              const lock = args.lock;
               const reserve =
-                args.lock === undefined
-                  ? Effect.void
-                  : locks.bind(thread, args.lock, workspaceId, job.id);
+                lock === undefined ? Effect.void : locks.bind(thread, lock, workspaceId, job.id);
               const process = yield* reserve.pipe(
                 Effect.andThen(
                   run.pipe(
                     Effect.mapError(() =>
                       refuse("Could not launch or adopt job. Check cwd, PID and log path."),
+                    ),
+                    Effect.tapError(() =>
+                      lock === undefined
+                        ? Effect.void
+                        : locks.unbind(thread, lock, workspaceId, job.id),
                     ),
                   ),
                 ),

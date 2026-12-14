@@ -743,7 +743,16 @@ export type FeatureGroup = typeof FeatureGroup.Type;
 
 export const LockCapacity = Schema.Int.check(Schema.isGreaterThan(0));
 
-const LockGrant = Schema.Struct({ threadId: ThreadId, id: Schema.String });
+const LockRequest = Schema.Struct({
+  threadId: ThreadId,
+  id: Schema.String,
+  queuedAtRelease: Schema.optionalKey(Schema.Int),
+  priority: Schema.Int,
+});
+const LockGrant = Schema.Struct({
+  ...LockRequest.fields,
+  priority: Schema.optionalKey(Schema.Int),
+});
 
 /** A workspace semaphore. The queue is in grant order. A pending grant still owes a wake. */
 export const ResourceLock = Schema.Struct({
@@ -751,15 +760,7 @@ export const ResourceLock = Schema.Struct({
   capacity: Schema.optionalKey(LockCapacity),
   holders: Schema.Array(ThreadId),
   releases: Schema.Int,
-  queue: Schema.optionalKey(
-    Schema.Array(
-      Schema.Struct({
-        threadId: ThreadId,
-        id: Schema.String,
-        priority: Schema.Int,
-      }),
-    ),
-  ),
+  queue: Schema.optionalKey(Schema.Array(LockRequest)),
   pending: Schema.optionalKey(Schema.Array(LockGrant)),
   bindings: Schema.optionalKey(
     Schema.Array(Schema.Struct({ threadId: ThreadId, jobId: Schema.String })),

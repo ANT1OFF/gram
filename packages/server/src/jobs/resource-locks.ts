@@ -22,7 +22,7 @@ import { toolAudience } from "../orchestration/rules.ts";
 import { pausedFeatureOf } from "../orchestration/service/kit.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
-import { acquire, queuePositions, release } from "./lock-queue.ts";
+import { acquire, deferGrant, queuePositions, release } from "./lock-queue.ts";
 
 type Locks = readonly ResourceLock[];
 type Change = (locks: Locks, state: WorkspaceState) => Locks | string;
@@ -62,6 +62,13 @@ const named = (
   return lock ? locks.map((item) => (item === lock ? next : item)) : [...locks, next];
 };
 
+export const slotError = (lock: ResourceLock | undefined, id: ThreadId) => {
+  if (!lock?.holders.includes(id)) return "Acquire this lock before starting the job.";
+  if (lock.bindings?.some((item) => item.threadId === id))
+    return "A job owns this slot until it ends.";
+  return undefined;
+};
+
 const request = Schema.Struct({
   name: ResourceName,
   capacity: Schema.optionalKey(LockCapacity),
@@ -78,7 +85,7 @@ export const makeResourceLocks = Effect.fnUntraced(function* (threads: readonly 
   const tracked = new Map<ThreadId, { workspaceId: WorkspaceId; jobs: string[] }>();
   const delivering = new Set<string>();
 
-  const deliver = (workspaceId: WorkspaceId, name: string, grant: Grant) =>
+  const deliver = (workspaceId: WorkspaceId, name: string, grant: Grant): Effect.Effect<void> =>
     Effect.gen(function* () {
       const { threadId, id } = grant;
       const attempt = serial(
@@ -87,9 +94,42 @@ export const makeResourceLocks = Effect.fnUntraced(function* (threads: readonly 
           const state = yield* store.getWorkspace(workspaceId);
           const lock = state.resourceLocks?.find((item) => item.name === name);
           if (!lock?.pending?.some((item) => item.id === id)) return true;
-          const thread = yield* store.getThread(threadId);
-          if (!eligible(thread, state)) return true;
-          if (state.paused || pausedFeatureOf(state, thread) !== undefined) return false;
+          const thread = yield* store
+            .getThread(threadId)
+            .pipe(Effect.orElseSucceed(() => undefined));
+          if (!thread || !eligible(thread, state)) {
+            yield* edit(workspaceId, "release_lock", (locks) =>
+              named(locks, name, (current) => release(current, threadId)),
+            );
+            return true;
+          }
+          if (state.paused) return false;
+          if (pausedFeatureOf(state, thread) !== undefined) {
+            for (const waiter of lock.queue ?? []) {
+              const sibling = yield* store
+                .getThread(waiter.threadId)
+                .pipe(Effect.orElseSucceed(() => undefined));
+              if (
+                !sibling ||
+                !eligible(sibling, state) ||
+                pausedFeatureOf(state, sibling) !== undefined
+              )
+                continue;
+              const updated = yield* edit(workspaceId, "acquire_lock", (locks, latest) =>
+                latest.paused ||
+                pausedFeatureOf(latest, thread) === undefined ||
+                pausedFeatureOf(latest, sibling) !== undefined
+                  ? locks
+                  : named(locks, name, (current) =>
+                      deferGrant(current, id, waiter.id, randomUUID()),
+                    ),
+              );
+              return !updated
+                .find((item) => item.name === name)
+                ?.pending?.some((item) => item.id === id);
+            }
+            return false;
+          }
           const sent = yield* runtimes
             .sendNotice(
               threadId,
@@ -104,9 +144,12 @@ export const makeResourceLocks = Effect.fnUntraced(function* (threads: readonly 
             )
             .pipe(
               Effect.as(true),
-              Effect.catch((error) => Effect.succeed(error._tag === "AgentUnavailable")),
+              Effect.orElseSucceed(() => false),
             );
-          if (!sent) return false;
+          if (!sent) {
+            yield* runtimes.dropNotices(threadId, (key) => key === noticeKey(workspaceId, name));
+            return false;
+          }
           yield* store.updateWorkspace(workspaceId, (current) => ({
             ...current,
             resourceLocks: (current.resourceLocks ?? []).map((item) =>
@@ -247,11 +290,10 @@ export const makeResourceLocks = Effect.fnUntraced(function* (threads: readonly 
                   { id: randomUUID(), threadId: id, priority: priority ?? 0 },
                   capacity,
                 );
-              if (lock.bindings?.some((item) => item.threadId === id))
-                return "A job owns this slot until it ends.";
               if (binding !== undefined) {
                 const { jobId } = binding;
-                if (!lock.holders.includes(id)) return "Acquire this lock before starting the job.";
+                const error = slotError(lock, id);
+                if (error) return error;
                 if (!thread.jobs?.some((job) => job.id === jobId && activeJob(job)))
                   return "The job is no longer active.";
                 return {
@@ -260,14 +302,19 @@ export const makeResourceLocks = Effect.fnUntraced(function* (threads: readonly 
                   bindings: [...(lock.bindings ?? []), { threadId: id, jobId }],
                 };
               }
+              if (lock.bindings?.some((item) => item.threadId === id))
+                return "A job owns this slot until it ends.";
               const next = release(lock, id);
               return next === lock ? "You do not hold or wait for this lock." : next;
             });
           });
           const lock = locks.find((item) => item.name === name)!;
           if (action === "release_lock") return { name, released: true };
-          if (lock.holders.includes(id))
+          if (lock.holders.includes(id)) {
+            if (action === "acquire_lock")
+              yield* runtimes.dropNotices(id, (key) => key === noticeKey(workspaceId, name));
             return { name, state: "granted", capacity: lock.capacity ?? 1 };
+          }
           return {
             name,
             state: "queued",
@@ -372,7 +419,7 @@ export const makeResourceLocks = Effect.fnUntraced(function* (threads: readonly 
       name: "acquire_lock",
       class: "self",
       description:
-        "Request one slot on a named resource shared across this workspace's machines. Capacity defaults to one for a new lock. Higher integer priority goes first, FIFO for ties. Repeating the request keeps your place. If queued, end your turn and Gram wakes you when granted.",
+        "One workspace slot across machines. Capacity defaults to 1. Higher priority first, FIFO ties. No overtaking after 5 releases. Paused waiters yield.",
     },
     audience: ["worker"],
     input: request,
@@ -382,8 +429,7 @@ export const makeResourceLocks = Effect.fnUntraced(function* (threads: readonly 
     descriptor: {
       name: "release_lock",
       class: "self",
-      description:
-        "Give back your slot on a named workspace resource or cancel your queued request. A slot attached to a job is released automatically when it ends.",
+      description: "Return your unbound slot or cancel your wait.",
     },
     audience: ["worker"],
     input: Schema.Struct({ name: ResourceName }),
@@ -391,6 +437,18 @@ export const makeResourceLocks = Effect.fnUntraced(function* (threads: readonly 
   });
   return {
     tools: [acquireTool, releaseTool],
+    unbind: (id: ThreadId, name: string, workspaceId: WorkspaceId, jobId: string) =>
+      serial(
+        workspaceId,
+        edit(workspaceId, "start_job", (locks) =>
+          named(locks, name, (lock) => ({
+            ...lock,
+            bindings: (lock.bindings ?? []).filter(
+              (entry) => entry.threadId !== id || entry.jobId !== jobId,
+            ),
+          })),
+        ),
+      ),
     bind: (id: ThreadId, name: string, workspaceId: WorkspaceId, jobId: string) =>
       worker(id, { name }, "start_job", { workspaceId, jobId }),
   };

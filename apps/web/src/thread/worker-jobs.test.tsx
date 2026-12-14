@@ -1,10 +1,43 @@
 // @vitest-environment happy-dom
-import type { WorkerJob } from "@gram/contracts";
+import { ThreadId, type WorkerJob } from "@gram/contracts";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
-import { WorkerJobs, jobText } from "./worker-jobs";
+import { useThreadsStore } from "@/stores/threads";
+import { LockWaits, WorkerJobs, jobText } from "./worker-jobs";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  useThreadsStore.setState({ byId: {} });
+});
+
+it.each(["w", undefined])(
+  "names only predecessors in a known shared workspace (%s)",
+  (workspaceId) => {
+    useThreadsStore.setState({
+      byId: {
+        a: {
+          thread: {
+            workspaceId,
+            lockWaits: [
+              { name: "build", behind: "b" },
+              { name: "test", behind: "c" },
+              { name: "lint", behind: "missing" },
+            ],
+          },
+        },
+        b: { thread: { workspaceId, title: "Compile API" } },
+        c: { thread: { workspaceId: "other", title: "Foreign worker" } },
+      } as never,
+    });
+    render(<LockWaits threadId={ThreadId.make("a")} />);
+    const lines = screen.getByTestId("worker-locks").children;
+    expect(Array.from(lines, (line) => line.textContent)).toEqual([
+      "build queued behind " + (workspaceId ? "Compile API" : "another worker"),
+      "test queued behind another worker",
+      "lint queued behind another worker",
+    ]);
+  },
+);
 
 const job: WorkerJob = {
   id: "test",
