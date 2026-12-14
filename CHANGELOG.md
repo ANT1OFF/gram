@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.61.0](https://github.com/ANT1OFF/gram/compare/v1.60.0...v1.61.0) (2026-12-14)
+
+
+### Features
+
+* let a hosted site import a local agent login on the person's confirmation ([#1385](https://github.com/ANT1OFF/gram/issues/1385)) ([31e809f](https://github.com/ANT1OFF/gram/commit/31e809f0da7cb5782282d43b449a52137a7a324e))
+* queue workers on named workspace locks and semaphores ([#1389](https://github.com/ANT1OFF/gram/issues/1389)) ([d9501ad](https://github.com/ANT1OFF/gram/commit/d9501adcfb0d23df683d4ee43e40cb932fe5a58a))
+* show live worker jobs on the Board and in threads ([#1388](https://github.com/ANT1OFF/gram/issues/1388)) ([2886685](https://github.com/ANT1OFF/gram/commit/2886685bde4f0fd6efc8257d7da797c953809020))
+* tighten the agent login's focus, cache and address checks ([#1390](https://github.com/ANT1OFF/gram/issues/1390)) ([7afc36c](https://github.com/ANT1OFF/gram/commit/7afc36c368b7f9fac0bf0a1a504d2568a66a486c))
+* wake workers on job exit on their joined machine ([#1383](https://github.com/ANT1OFF/gram/issues/1383)) ([cfc7159](https://github.com/ANT1OFF/gram/commit/cfc71595d5212c3c5bdbb24260c9b9ff495b9488))
+* wake workers on process exit, file events and lock release ([#1386](https://github.com/ANT1OFF/gram/issues/1386)) ([7e7085b](https://github.com/ANT1OFF/gram/commit/7e7085b5971475a885e35a242ccaa1ec6cd502f1))
+
+
+### Bug Fixes
+
+* deliver Waiting on you news when timestamps tie ([#1391](https://github.com/ANT1OFF/gram/issues/1391)) ([1bcce83](https://github.com/ANT1OFF/gram/commit/1bcce8373e3f83b7b3481d65c05c10959bc952d9))
+
+
+### Performance Improvements
+
+* split thread store slices, strip ledger timestamps, and enforce narrow subscriptions ([#1384](https://github.com/ANT1OFF/gram/issues/1384)) ([bddd255](https://github.com/ANT1OFF/gram/commit/bddd2554e9ae8228cf0ec5a5f1f9d5598ca5a6bf))
+
 ## [1.60.0](https://github.com/ANT1OFF/gram/compare/v1.59.0...v1.60.0) (2026-12-14)
 
 
