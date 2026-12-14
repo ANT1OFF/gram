@@ -201,13 +201,10 @@ export const gitHandlers = Effect.gen(function* () {
       Effect.gen(function* () {
         const top = yield* cachedRepoTop(cwd).pipe(Effect.mapError(toGitError));
         if (top === undefined) return { repo: false } satisfies Diff;
-        const cachedState = yield* publisher.stateFor(cwd);
-        const branch =
-          cachedState?.branch ??
-          (yield* git(top, ["rev-parse", "--abbrev-ref", "HEAD"]).pipe(
-            Effect.mapError(toGitError),
-          )).stdout.trim();
-        const base = cachedState?.base ?? (yield* localBaseRef(top));
+        const branch = (yield* git(top, ["rev-parse", "--abbrev-ref", "HEAD"]).pipe(
+          Effect.mapError(toGitError),
+        )).stdout.trim();
+        const base = yield* localBaseRef(top);
         const head = { repo: true, worktree: top, ...(branch === "" ? {} : { branch }) };
         if (base === undefined) return { ...head, files: [] } satisfies Diff;
         const out = yield* git(
