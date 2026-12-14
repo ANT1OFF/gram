@@ -13,6 +13,7 @@ import { adoptableIdentity, processIdentity, type AdoptionScope } from "./adopti
 export interface JobRequest {
   readonly adoption?: AdoptionScope;
   readonly root: string;
+  readonly loginPath?: string;
   readonly secrets?: ReadonlyArray<string>;
   readonly cwd?: string;
   readonly command?: string;
@@ -64,7 +65,7 @@ export const scrubLine = (input: string) => {
   );
 };
 
-const logTail = () => {
+export const logTail = () => {
   const lines: string[] = [];
   let key = false;
   const append = (raw: string) => {
@@ -221,7 +222,7 @@ export const startProcess = (request: JobRequest): Effect.Effect<JobProcess, unk
       try {
         const child = spawn("/bin/sh", ["-c", request.command], {
           cwd,
-          env: { HOME, PATH, LANG, TMPDIR, USER },
+          env: { HOME, PATH: request.loginPath ?? PATH, LANG, TMPDIR, USER },
           stdio: ["ignore", "pipe", "pipe"],
         });
         collect(child.stdout, tail.append, fd);

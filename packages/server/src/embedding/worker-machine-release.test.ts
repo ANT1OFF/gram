@@ -46,7 +46,7 @@ const relayed = (id: string, extra: object = {}) =>
   machine(id, { owner: undefined, via: "https://hosted.example.test", ...extra });
 type Placed = Pick<
   Thread,
-  "id" | "checkout" | "currentCheckout" | "spawnedBy" | "parked" | "runWatches"
+  "id" | "checkout" | "currentCheckout" | "spawnedBy" | "parked" | "runWatches" | "jobs"
 >;
 const on = (id: string, hostId: string, extra: Partial<Placed> = {}): Placed =>
   ({
@@ -327,6 +327,15 @@ const recorder = (answer: (machine: ReleaseMachine) => Error | undefined) => {
 };
 
 describe("an archived worker", () => {
+  it("holds its machine until its background job ends", () => {
+    const job = { id: "job", label: "build", host: "aaaa", startedAt: now, tail: "" };
+    expect(
+      decideArchived(on("t1", "aaaa", { parked: true, jobs: [{ ...job, state: "running" }] })),
+    ).toEqual([false]);
+    expect(
+      decideArchived(on("t1", "aaaa", { parked: true, jobs: [{ ...job, state: "lost" }] })),
+    ).toEqual([true]);
+  });
   it("lets its machine go once nothing goes on in it, unless a run is watched for it", () => {
     expect(decideArchived(on("t1", "aaaa"))).toEqual([false]);
     expect(decideArchived(on("t1", "aaaa", { parked: true }))).toEqual([true]);

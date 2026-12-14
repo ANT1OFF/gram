@@ -50,6 +50,19 @@ export type HostAgents = (kind: AgentKind) => Effect.Effect<AgentHost, AgentUnav
  * (`EventLog`), so a subscription that stopped picks up where it was.
  */
 export interface HostSessionsService {
+  readonly workerJobScope?: (
+    handle: string,
+    threadId: string,
+    root: string,
+    adopting: boolean,
+  ) => Effect.Effect<
+    {
+      readonly own: Set<number>;
+      readonly excluded: Set<number>;
+      readonly otherCheckouts: string[];
+    },
+    HostFailed
+  >;
   readonly accountScope?: (agent: AgentKind) => Effect.Effect<string | undefined, AgentUnavailable>;
   readonly open: (
     request: HostSessionOpen,
@@ -132,6 +145,8 @@ type Entry =
       readonly tools: MovableTools | undefined;
       readonly progress: { read: number; confirmed: number };
       readonly threadId: string | undefined;
+      readonly cwd: string;
+      readonly worker: boolean;
       followers: number;
       unfollowedSince: number | undefined;
       readonly deliveries: Map<string, Deferred.Deferred<void>>;
@@ -565,6 +580,9 @@ export const sessionsOnHost = (
             tools: movable,
             progress,
             threadId: request.threadId,
+            cwd: request.cwd,
+            worker:
+              request.audience === "worker" && !request.confineWrites && !request.dreamFilesOnly,
             followers: 0,
             unfollowedSince: Date.now(),
             deliveries: new Map(),
@@ -648,6 +666,28 @@ export const sessionsOnHost = (
             ).pipe(Stream.interruptWhen(Deferred.await(entry.closed)));
           }),
         ),
+      workerJobScope: (handle, threadId, checkout, adopting) =>
+        Effect.gen(function* () {
+          const entry = yield* openEntry(handle);
+          if (!entry.worker || entry.threadId !== threadId || entry.cwd !== checkout)
+            return yield* new HostFailed({ message: "No matching worker session." });
+          const own = new Set<number>();
+          const excluded = new Set<number>();
+          const otherCheckouts: string[] = [];
+          if (!adopting) return { own, excluded, otherCheckouts };
+          for (const current of entries.values()) {
+            if (current.state !== "open") continue;
+            if (current.threadId !== threadId) otherCheckouts.push(current.cwd);
+            const pid =
+              current.session.processId === undefined
+                ? undefined
+                : yield* current.session.processId;
+            if (pid !== undefined) (current === entry ? own : excluded).add(pid);
+          }
+          if (entries.get(handle) !== entry)
+            return yield* new HostFailed({ message: "The session ended." });
+          return { own, excluded, otherCheckouts };
+        }),
       session: (handle) => Effect.map(openEntry(handle), (entry) => entry.session),
       deliver: (handle, deliveryId, deliver) =>
         Effect.flatMap(openEntry(handle), (entry) =>

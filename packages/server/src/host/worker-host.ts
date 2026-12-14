@@ -8,6 +8,7 @@ import {
   type ThreadId,
   ThreadNotFound,
 } from "@gram/contracts";
+import type { HostJobsConnection } from "./jobs.ts";
 import type { HostHello } from "@gram/contracts/host";
 import { GitStateRuntime, Proc, Worktrees } from "@gram/git";
 import * as Context from "effect/Context";
@@ -105,6 +106,7 @@ export interface WorkerHost {
   readonly files: HostMachine["files"];
   readonly terminals: HostMachine["terminals"];
   readonly ports: HostMachine["ports"];
+  readonly jobs?: HostJobsConnection | undefined;
   /** The host process's hello, when this machine's host runs as its own process. */
   readonly process?: HostHello | undefined;
   /** The machine's name as the user gave it; absent for this machine. */

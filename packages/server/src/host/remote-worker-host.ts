@@ -562,6 +562,7 @@ export const machineWorkerHost = (
       terminals,
       ports: { scan: connection.scan, terminalBusy: terminalBusyOn(connection, shells) },
       process: connection.hello,
+      jobs: connection.jobs,
       name: machine.name,
       reads: connection.reads,
       attachments: connection.attachments,

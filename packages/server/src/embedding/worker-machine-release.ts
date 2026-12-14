@@ -1,5 +1,6 @@
 import {
   effectiveCheckout,
+  hasRunningJob,
   fieldsOf,
   type FeatureLedgerEntry,
   hostOf,
@@ -76,7 +77,7 @@ export interface ReleaseMachine {
 /** A thread `releaseDecisions` and `workerMachineWork` read. */
 export type ReleaseThread = Pick<
   Thread,
-  "id" | "checkout" | "currentCheckout" | "spawnedBy" | "parked" | "runWatches"
+  "id" | "checkout" | "currentCheckout" | "spawnedBy" | "parked" | "runWatches" | "jobs"
 >;
 
 /**
@@ -90,12 +91,13 @@ export const atWork = (
   finished: ReadonlySet<ThreadId>,
   busy: ReadonlySet<ThreadId>,
 ): boolean =>
-  !finished.has(thread.id) &&
-  !(
-    thread.parked === true &&
-    (thread.spawnedBy === undefined ||
-      ((thread.runWatches?.length ?? 0) === 0 && !busy.has(thread.id)))
-  );
+  hasRunningJob(thread) ||
+  (!finished.has(thread.id) &&
+    !(
+      thread.parked === true &&
+      (thread.spawnedBy === undefined ||
+        ((thread.runWatches?.length ?? 0) === 0 && !busy.has(thread.id)))
+    ));
 
 /**
  * Each worker machine, and whether its work is over: no thread placed on it is still at work
@@ -103,9 +105,7 @@ export const atWork = (
  */
 export const workerMachineWork = (
   machines: ReadonlyArray<ReleaseMachine>,
-  threads: ReadonlyArray<
-    Pick<Thread, "id" | "checkout" | "currentCheckout" | "spawnedBy" | "parked" | "runWatches">
-  >,
+  threads: ReadonlyArray<ReleaseThread>,
   finished: ReadonlySet<ThreadId>,
   now: number,
   busy: ReadonlySet<ThreadId> = new Set(),
@@ -142,9 +142,7 @@ export const workerMachineWork = (
  */
 export const releaseDecisions = (
   machines: ReadonlyArray<ReleaseMachine>,
-  threads: ReadonlyArray<
-    Pick<Thread, "id" | "checkout" | "currentCheckout" | "spawnedBy" | "parked" | "runWatches">
-  >,
+  threads: ReadonlyArray<ReleaseThread>,
   finished: ReadonlySet<ThreadId>,
   now: number,
   told: ReadonlyMap<string, { readonly released: boolean; readonly at: number }>,

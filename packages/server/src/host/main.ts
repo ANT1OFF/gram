@@ -25,6 +25,7 @@ import { filesOn } from "./files.ts";
 import { foldersOn, gatedSessions } from "./folders.ts";
 import { gitOn } from "./git.ts";
 import { claudeTokenIn } from "./claude-token.ts";
+import { jobsOn } from "./jobs.ts";
 import { checksOn } from "./checks.ts";
 import { attachmentsOnHost, fileReadsOn } from "./file-reads.ts";
 import { secretPathsFrom } from "../fs/secret-paths.ts";
@@ -224,6 +225,15 @@ const hostService = (
       machineMcp.server === undefined ? {} : { mcpServer: machineMcp.server },
     );
     const sessions = hostId === LOCAL_HOST_ID ? opened : gatedSessions(opened, folders.gate);
+    const jobs =
+      hostId === LOCAL_HOST_ID
+        ? undefined
+        : yield* jobsOn(
+            sessions,
+            folders.gate,
+            secretPathsFrom(process.env, hostHome()),
+            loginPath,
+          );
     let clones = 0;
     const checks = yield* checksOn(
       proc,
@@ -258,7 +268,7 @@ const hostService = (
         turns: sessions.busy(),
         terminals: loose + running,
         clones,
-        checks: checks.running?.() ?? 0,
+        checks: (checks.running?.() ?? 0) + (jobs?.running() ?? 0),
       };
     });
     local?.busy(busy);
@@ -308,6 +318,7 @@ const hostService = (
         features: [
           ...HOST_FEATURES.filter(
             (feature) =>
+              (feature !== "worker-jobs" || jobs !== undefined) &&
               (feature !== "agent-codex" || runsCodex) &&
               (feature !== "agent-opencode-sessions" || runsOpenCode) &&
               (feature !== "agent-grok" || runsGrok) &&
@@ -380,6 +391,7 @@ const hostService = (
           : Effect.succeed(undefined),
       ),
       checks,
+      ...(jobs === undefined ? {} : { jobs }),
       admission,
       stop,
       ...(updater === undefined ? {} : { update: updater }),
