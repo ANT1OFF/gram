@@ -2,7 +2,7 @@ import type { Thread, ThreadId } from "@gram/contracts";
 import { Link } from "@tanstack/react-router";
 import { Brain, Columns3, FolderGit2, Pause, Repeat, Settings2 } from "lucide-react";
 
-import { WorkerJobs } from "@/thread/worker-jobs";
+import { lazyPart } from "@/lib/lazy-part";
 import { openWorkspaceSettings } from "@/settings/workspace-sheet";
 import { Hint } from "@/components/hint";
 import { cn } from "@/lib/utils";
@@ -26,6 +26,8 @@ import { midTurnWorkers } from "./tree-model";
 import { useHandoff, useResume } from "./use-board-actions";
 import { useOrchestratorLedger, useWorkspaces } from "./use-orchestration";
 import { useWorkerPause } from "./worker-pause";
+
+const workerJobs = lazyPart(() => import("@/thread/worker-jobs"));
 
 const LINK =
   "shrink-0 rounded-sm px-1 outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
@@ -67,13 +69,15 @@ export function WorkerBanner({
   const held = entry?.userIntervened === true;
   const pause = useWorkerPause(thread.id, status, held);
   const resume = useResume(workspace?.workspace.id);
+  const hasJobs = !!thread.jobs?.length;
+  const jobPanel = workerJobs.useModule(hasJobs);
   if (thread.spawnedBy === undefined) return null;
   const repos = workerRepoNames(thread, entry);
   const routine = thread.spawnedBy.routine;
 
   return (
     <>
-      {!!thread.jobs?.length && <WorkerJobs jobs={thread.jobs} />}
+      {hasJobs && jobPanel && <jobPanel.WorkerJobs jobs={thread.jobs} />}
       {pause !== undefined && (
         <div
           data-testid="worker-banner-workspace-paused"

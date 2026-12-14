@@ -1,5 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
 import {
+  activeJob,
   FEATURE_STATIONS,
   STATION_LABELS,
   workerHasOngoingWork,
@@ -17,7 +18,6 @@ import { ExpandPresence } from "@/motion";
 import { useOpenThread } from "@/shell/thread-switcher";
 import { useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
-import { useActiveJobThreads } from "@/thread/worker-jobs";
 import { useSame } from "@/stores/use-same";
 import { Dialog, DialogShell, SheetHeader } from "@/thread/dialog-shell";
 import { useViewStore } from "@/views/view-store";
@@ -60,7 +60,9 @@ export function useRailFacts(workspaceId: WorkspaceId | undefined): RailFacts {
     () => cards.flatMap((card) => card.workers.map((worker) => worker.threadId)),
     [cards],
   );
-  const jobs = useActiveJobThreads(workers);
+  const jobs = useThreadsStore(
+    useSame((s) => new Set(workers.filter((id) => s.byId[id]?.thread.jobs?.some(activeJob)))),
+  );
   const statuses = useThreadsStore(
     useSame((s) =>
       Object.fromEntries(workers.map((threadId) => [threadId, s.byId[threadId]?.status])),

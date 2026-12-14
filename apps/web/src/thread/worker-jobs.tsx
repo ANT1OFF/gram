@@ -2,7 +2,6 @@ import { activeJob, type ThreadId, type WorkerJob } from "@gram/contracts";
 import { ChevronRight } from "lucide-react";
 import { useRef, useState } from "react";
 import { useNow } from "@/lib/use-now";
-import { useSame } from "@/stores/use-same";
 import { useThreadsStore } from "@/stores/threads";
 
 const lastLine = (job: WorkerJob) => job.tail.trimEnd().split("\n").at(-1) ?? "";
@@ -28,11 +27,6 @@ export const jobText = (job: WorkerJob, now: number) => {
       : `${seconds < 60 ? elapsed : Math.floor(seconds / 60)} of ~${job.expectedMinutes} min`;
   return `${job.label} ${state} on ${job.host} · ${duration}`;
 };
-
-export const useActiveJobThreads = (workers: readonly ThreadId[]) =>
-  useThreadsStore(
-    useSame((s) => new Set(workers.filter((id) => s.byId[id]?.thread.jobs?.some(activeJob)))),
-  );
 
 export function useBoardJob(threadId: ThreadId | undefined) {
   const jobs = useThreadsStore((s) => (threadId ? s.byId[threadId]?.thread.jobs : undefined));
