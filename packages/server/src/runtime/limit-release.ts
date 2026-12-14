@@ -332,7 +332,14 @@ export const makeLimitRelease = ({
       if (rt.quota === account && (!wait || poolAccount(thread, wait.account) === wait.account))
         return;
       rt.quota = account;
-      if (rt.admitted && rt.resumedFrom?.account === account) return;
+      const resumed = rt.resumedFrom?.account;
+      if (
+        rt.admitted &&
+        resumed !== undefined &&
+        (resumed === account ||
+          (retrying.has(rt.threadId) && poolAccount(thread, resumed) === resumed))
+      )
+        return;
       rt.resumedFrom = undefined;
       rt.earlyFrom = undefined;
       rt.admitted = false;

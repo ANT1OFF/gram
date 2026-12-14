@@ -171,15 +171,17 @@ export const makeLimitResume = ({
           ? -Infinity
           : (admissions.get(admissionKey(account, model)) ?? -Infinity);
       if (admittedAt > hitAt(account)) {
-        const newerRejection =
+        const blockingRejection =
           Option.isSome(limitReadings) &&
           (yield* limitReadings.value.all ?? limitReadings.value.current).some(
             (reading) =>
               holdsAccount(reading, account) &&
               reading.status === "rejected" &&
-              reading.at > admittedAt,
+              (reading.agent === "antigravity"
+                ? reading.at >= admittedAt
+                : reading.at > admittedAt),
           );
-        if (!newerRejection) return true;
+        if (!blockingRejection) return true;
       }
       if (account.startsWith("antigravity//") || Option.isNone(limitReadings)) return false;
       const held = [...runtimes.values()].some(

@@ -110,7 +110,86 @@ const automatic = (model: string) =>
       }),
     ),
   );
+const weekly = NOW + 6 * 86400000;
+const rejectPool = (quota: string, login?: string) =>
+  Effect.gen(function* () {
+    const readings = yield* UsageLimitReadings;
+    yield* readings.replaceSubscription(
+      "antigravity",
+      [
+        {
+          window: "seven_day",
+          scope: "models",
+          quota,
+          status: "rejected",
+          utilization: 1,
+          resetsAt: weekly,
+        },
+      ],
+      yield* readings.all!,
+      login === undefined ? undefined : readings.scopeFor!(LOCAL_HOST_ID, login),
+    );
+    yield* settle;
+  });
 describe("Antigravity's confirmed serving model", () => {
+  for (const delay of [0, 1])
+    it.effect(`a rejection ${delay} ms after turn start blocks queued input`, () => {
+      const h = harness();
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        const runtimes = yield* ThreadRuntimes;
+        const { id } = yield* antigravityWorker(gemini);
+        const first = yield* h.prompt(0);
+        yield* runtimes.send(id, { text: "queued", origin });
+        yield* TestClock.adjust(delay);
+        yield* rejectPool("gemini");
+        yield* TestClock.adjust("5 seconds");
+        first.finish("done");
+        yield* settle;
+        yield* TestClock.adjust("31 seconds");
+        expect(h.prompts).toHaveLength(1);
+        expect(yield* waitOf(id)).toMatchObject({
+          account: expect.stringContaining("/gemini/"),
+          resetsAt: weekly,
+        });
+        expect(yield* (yield* UsageLimitReadings).current).toMatchObject([
+          { status: "rejected", at: NOW + delay },
+        ]);
+      }).pipe(Effect.provide(h.layer));
+    });
+
+  it.effect("polling a default Opus session retries only once when its login changes", () => {
+    let login = "A";
+    const h = harness(false, () => login);
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const { id } = yield* antigravityWorker("default");
+      (yield* h.prompt(0)).finish(thirdParty);
+      const initial = yield* waitFor("limit", waitOf(id));
+      expect(initial.account).toContain("/3p/");
+      yield* TestClock.adjust("1 second");
+      for (const pool of ["3p", "gemini", "3p"]) {
+        yield* rejectPool(pool, login);
+        yield* TestClock.adjust("1 minute");
+        expect(h.prompts).toHaveLength(1);
+        expect((yield* waitOf(id))?.account).toBe(initial.account);
+      }
+      login = "B";
+      yield* rejectPool("gemini", login);
+      yield* TestClock.adjust("31 seconds");
+      expect(h.prompts).toHaveLength(2);
+      const retry = yield* h.prompt(1);
+      expect(retry.model).toBe(opus);
+      retry.finish(thirdParty);
+      const refused = yield* waitFor("new login refusal", waitOf(id));
+      expect(refused.account).not.toBe(initial.account);
+      expect(refused.account).toContain("/3p/");
+      expect(refused.refused).toBeDefined();
+      yield* rejectPool("3p", login);
+      yield* TestClock.adjust("1 minute");
+      expect(h.prompts).toHaveLength(2);
+    }).pipe(Effect.provide(h.layer));
+  });
   for (const method of ["restart", "login"])
     it.effect(`${method} sends once and respects a second refusal`, () => {
       let scope = "A";
