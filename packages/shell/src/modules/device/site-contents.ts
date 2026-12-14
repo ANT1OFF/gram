@@ -42,8 +42,16 @@ export interface SiteShared {
   readonly openLink: (url: string, from: BrowserWindow) => void;
   /** Seals `partition` once: every permission, device and download refused in it. */
   readonly seal: (partition: string) => void;
-  /** `contents` is `origin`'s site for `workspace`: its turn grant is answered, as a window's is. */
-  readonly register: (contents: WebContents, origin: string, workspace: string) => SiteGestures;
+  /**
+   * `contents` is `origin`'s site for `workspace`, drawn in `owner`: its calls are answered, as a
+   * window's are, and a dialog one asks for is drawn over `owner`.
+   */
+  readonly register: (
+    contents: WebContents,
+    origin: string,
+    workspace: string,
+    owner: BrowserWindow,
+  ) => SiteGestures;
   /**
    * The one-time sign-in for a new place of `workspace`, asked only when the app's page `from`
    * had the person's own click or Enter just before, which that one gesture spends.
@@ -58,8 +66,8 @@ export interface SiteShared {
 const ONE_LINK_PROMPT_IN_MS = 3_000;
 
 /** Gestures in `contents`, for its turn grants: keys, buttons, and a navigation that forgets them. */
-export const watchSiteGestures = (contents: WebContents): SiteGestures => {
-  const gestures = makeSiteGestures();
+export const watchSiteGestures = (contents: WebContents, elapsed?: () => number): SiteGestures => {
+  const gestures = makeSiteGestures(elapsed);
   contents.on("before-input-event", (_event, input) => gestures.input(input));
   contents.on("input-event", (_event, input) => {
     if (input.type === "mouseDown") gestures.pointer();

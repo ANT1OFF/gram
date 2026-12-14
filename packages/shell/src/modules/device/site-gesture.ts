@@ -88,6 +88,13 @@ export const siteThreadIdOf = (arg: unknown): string | undefined => {
   return typeof id === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(id) ? id : undefined;
 };
 
+/** The agent a hosted site asks to send the login of: one the app knows, named exactly. */
+export const siteAgentOf = (arg: unknown): "antigravity" | undefined => {
+  if (typeof arg !== "object" || arg === null) return undefined;
+  const agent: unknown = "agent" in arg ? arg.agent : undefined;
+  return agent === "antigravity" ? agent : undefined;
+};
+
 /** The site's own pages, and any `https:` page its sign-in goes through, stay in the window. */
 export const staysIn = (url: string, origin: string): boolean => {
   try {

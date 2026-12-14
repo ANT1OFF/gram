@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
+import { agentLoginsKept, HostedAgentLoginEndpoints } from "./hosted-agent-login.ts";
 import { hostedLogoFromData } from "./hosted-logo.ts";
 import { hostedOrigin } from "./hosted-origin.ts";
 import type { WorkerMachineCall } from "./worker-machine-calls.ts";
@@ -489,6 +490,11 @@ export const HostedDiscovery = Schema.Struct({
    * window opens the page as it is.
    */
   site_session_endpoint: Schema.optionalKey(Address),
+  /**
+   * Where an agent's login on this computer is sent when the server's site asks and the person
+   * confirms (`HostedSiteBridge.sendAgentLogin`). Off the origin, it is dropped, not the sign-in.
+   */
+  agent_login_endpoints: Schema.optionalKey(HostedAgentLoginEndpoints),
 });
 export type HostedDiscovery = typeof HostedDiscovery.Type;
 
@@ -564,11 +570,12 @@ export const checkHostedDiscovery = (origin: string, document: unknown): HostedD
     !on(discovery.worker_machine_connect, secure ? "wss:" : "ws:")
   )
     return { ok: false, why: "The server sends Gram to another address." };
-  const { logo_uri, ...rest } = discovery;
+  const { logo_uri, agent_login_endpoints: logins, ...rest } = discovery;
+  const call = (address: string) => on(address, secure ? "https:" : "http:");
   const logo =
-    logo_uri !== undefined &&
-    (on(logo_uri, secure ? "https:" : "http:") || hostedLogoFromData(logo_uri) !== undefined);
-  return { ok: true, discovery: logo ? discovery : rest };
+    logo_uri !== undefined && (call(logo_uri) || hostedLogoFromData(logo_uri) !== undefined);
+  const kept = { ...rest, ...(logo ? { logo_uri } : {}), ...agentLoginsKept(logins, call) };
+  return { ok: true, discovery: kept };
 };
 
 /** An organisation's policy for lending to a workspace, as the server will enforce it. */

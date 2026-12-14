@@ -107,6 +107,8 @@ export const fakeServer = () => {
     /** How the end of the windows' sessions is answered, and how often it was asked. */
     siteEndStatus: 200,
     siteEnds: 0,
+    /** Names where an agent's login on the device is sent (`agent_login_endpoints`). */
+    namesAgentLogins: false,
     /** Their machine's phase, and the phases a start goes through, one per read after it. */
     machine: "none",
     machineStarts: [] as Array<Record<string, unknown>>,
@@ -133,6 +135,16 @@ export const fakeServer = () => {
         ...(state.namesPages ? { workspace_pages: `${origin}/w/` } : {}),
         ...(state.namesPanes ? { workspace_pane_pages: `${origin}/pane/w/` } : {}),
         ...(state.siteSessions ? { site_session_endpoint: `${origin}/api/site-session` } : {}),
+        ...(state.namesAgentLogins
+          ? {
+              agent_login_endpoints: {
+                antigravity: {
+                  import: `${origin}/agent-logins/import`,
+                  attempt: `${origin}/agent-logins/imports/{attemptId}`,
+                },
+              },
+            }
+          : {}),
         ...(state.takesThreads ? { thread_import_endpoint: `${origin}/api/threads/import` } : {}),
         ...(state.givesThreads
           ? {

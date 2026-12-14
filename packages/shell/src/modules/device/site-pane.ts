@@ -83,7 +83,7 @@ export const makeSitePanes = (shared: SiteShared) => {
       },
     };
     const contents = view.webContents;
-    shared.register(contents, origin, workspace);
+    shared.register(contents, origin, workspace, win);
     let step: "handoff" | "pane page" | "loaded" = "pane page";
     const load = () => {
       step = "pane page";

@@ -17,6 +17,7 @@ import {
   lengthPrefixed,
   turnGrantBytes,
 } from "./device.ts";
+import { agentLoginAttemptAddress } from "./hosted-agent-login.ts";
 import { DeviceRpcs } from "./rpc/device.ts";
 import { HostRpcs } from "./rpc/host.ts";
 
@@ -318,6 +319,46 @@ describe("checkHostedDiscovery", () => {
       ).toMatchObject({ ok: false });
     expect(checkHostedDiscovery(origin, "nope")).toMatchObject({ ok: false });
     expect(checkHostedDiscovery("http://gram.example.com", document)).toMatchObject({ ok: false });
+  });
+
+  it("keeps an agent's login addresses only on the server's origin, and drops others without refusing", () => {
+    const good = {
+      import: `${origin}/agent-logins/import`,
+      attempt: `${origin}/agent-logins/imports/{attemptId}`,
+    };
+    const kept = checkHostedDiscovery(origin, {
+      ...document,
+      agent_login_endpoints: { antigravity: good },
+    });
+    expect(kept.ok && kept.discovery.agent_login_endpoints).toEqual({ antigravity: good });
+    expect(agentLoginAttemptAddress(good.attempt, "abcdefghijklmnop")).toBe(
+      `${origin}/agent-logins/imports/abcdefghijklmnop`,
+    );
+    for (const changed of [
+      { import: "https://elsewhere.example.net/import" },
+      { import: "http://gram.example.com/agent-logins/import" },
+      { import: `${origin}/agent-logins/import?as=other` },
+      { attempt: "https://elsewhere.example.net/imports/{attemptId}" },
+      { attempt: `${origin}/agent-logins/imports/` },
+      { attempt: `${origin}/agent-logins/{attemptId}/imports` },
+      { attempt: `${origin}/agent-logins/imports/x{attemptId}` },
+      { attempt: `${origin}/{attemptId}/imports/{attemptId}` },
+      { attempt: `${origin}/agent-logins/imports/{attemptId}?x=1` },
+    ]) {
+      const checked = checkHostedDiscovery(origin, {
+        ...document,
+        agent_login_endpoints: { antigravity: { ...good, ...changed } },
+      });
+      expect(checked.ok, JSON.stringify(changed)).toBe(true);
+      expect(checked.ok && checked.discovery.agent_login_endpoints, JSON.stringify(changed)).toBe(
+        undefined,
+      );
+    }
+    const other = checkHostedDiscovery(origin, {
+      ...document,
+      agent_login_endpoints: { someone: good },
+    });
+    expect(other.ok && other.discovery.agent_login_endpoints).toBe(undefined);
   });
 
   it("keeps a mark on the server's origin or a data: image, and drops any other without refusing", () => {

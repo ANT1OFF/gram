@@ -18,30 +18,17 @@ import {
 import type { ShellIpc } from "../ipc.ts";
 import type { HostedDevice, HostedDeviceState, LendChoice } from "./hosted-device.ts";
 import type { SitePanes } from "./site-pane.ts";
+import { serverWords } from "./server-words.ts";
 import { hostedThreadIdOf, workMessageOf, workToSendOf, workWaitOf } from "./work-input.ts";
 
 export { isDecisionWindow, makeAskWindow } from "./ask-window.ts";
 export { workToSendOf, workWaitOf, workMessageOf } from "./work-input.ts";
 export { makeSiteWindows, type SiteWindows } from "./site-window.ts";
+export { type AgyPlaces, agyPlaces, readAgyLogin } from "./agent-login-read.ts";
 export type { SitePanes } from "./site-pane.ts";
 
-/**
- * A server's own words on one line, as a dialog the shell draws shows them: codes nobody could
- * see (bidirectional, zero-width, control) drawn as their codes and line breaks as spaces, so the
- * words can't reorder or add to the dialog's own. Whether they had such codes, or letters outside
- * ASCII that may be look-alikes, is said beside them.
- */
-export const serverWords = (text: string): { readonly text: string; readonly unusual: boolean } => {
-  const display = displayCommand(text);
-  return {
-    text: display.pieces
-      .map((piece) => (piece.kind === "newline" ? " " : piece.text))
-      .join("")
-      .replace(/\s+/g, " ")
-      .trim(),
-    unusual: display.hidden || display.nonAscii,
-  };
-};
+export { serverWords };
+export { agentLoginDialog } from "./agent-login-dialog.ts";
 
 const UNUSUAL = "Its name has characters you can't see, or letters that may look like others.";
 
