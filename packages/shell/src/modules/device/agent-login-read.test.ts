@@ -107,7 +107,12 @@ describe("agy's store, read down to an import", () => {
   });
 
   it("keeps an account only when it is an address a hosted site takes as one", () => {
-    for (const email of ["someone@example.com", "first.last+tag@sub.example.co.uk"])
+    for (const email of [
+      "someone@example.com",
+      "first.last+tag@sub.example.co.uk",
+      "someone@ex-am-ple.com",
+      "someone@a.io",
+    ])
       expect(parseAgyStore(Buffer.from(store({ email })))?.email, email).toBe(email);
     for (const email of [
       "not an address",
@@ -116,6 +121,8 @@ describe("agy's store, read down to an import", () => {
       "some..one@example.com",
       "someone.@example.com",
       "someone@-example.com",
+      "someone@example-.com",
+      "someone@sub-.example.com",
       "someone@example.c",
       `${"a".repeat(250)}@example.com`,
     ])

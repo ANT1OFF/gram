@@ -74,9 +74,12 @@ export const decodeKeyringValue = (raw: Buffer): Buffer | undefined => {
 
 const REFRESH_TOKEN = /^[\x21-\x7e]{20,2048}$/u;
 const WORD = /^[\x21-\x7e]{1,64}$/u;
-/** An address as the hosted site's own form takes one, and so as this app shows one. */
+/**
+ * An address as the hosted site's own form takes one, and so as this app shows one, with each
+ * label of its domain ending in a letter or digit, as SMTP has it.
+ */
 export const EMAIL =
-  /^(?:[A-Za-z0-9_'+-]+\.)*[A-Za-z0-9_'+-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/u;
+  /^(?:[A-Za-z0-9_'+-]+\.)*[A-Za-z0-9_'+-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}$/u;
 
 const field = (record: unknown, name: string): unknown => {
   if (typeof record !== "object" || record === null) return undefined;

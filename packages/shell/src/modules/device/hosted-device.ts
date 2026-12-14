@@ -51,7 +51,12 @@ import { forgetHostedDevice, registerHostedDevice } from "./hosted-registration.
 import { hostedSiteSignIn, type SiteSignIn, signOutOfSite } from "./hosted-site-sign-in.ts";
 import type { AgyRead } from "./agent-login-read.ts";
 import { hostedAccount } from "./hosted-account.ts";
-import { type AgentLoginFacts, importAgentLogin, type SiteFetch } from "./agent-login.ts";
+import {
+  type AgentLoginConfirmed,
+  type AgentLoginFacts,
+  importAgentLogin,
+  type SiteFetch,
+} from "./agent-login.ts";
 import { capabilitiesOf, folderId, markTaker } from "./hosted-device-parts.ts";
 import {
   type KeptFolder,
@@ -293,7 +298,10 @@ export interface HostedDevice extends HostedWorkerMachines, HostedAsks, AsksDeci
     agent: HostedSiteAgent,
     with_: {
       readonly read: () => Promise<AgyRead>;
-      readonly confirm: (facts: AgentLoginFacts) => Promise<boolean>;
+      readonly confirm: (
+        facts: AgentLoginFacts,
+        still: () => boolean,
+      ) => Promise<AgentLoginConfirmed>;
       readonly fetch: SiteFetch;
       readonly current: () => boolean;
       readonly there: () => boolean;

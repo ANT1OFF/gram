@@ -43,6 +43,9 @@ export type SiteFetch = (
   },
 ) => Promise<Response>;
 
+/** What the person chose in the dialog, or `"refused"` when it couldn't be shown to them. */
+export type AgentLoginConfirmed = boolean | "refused";
+
 export interface AgentLoginImport {
   readonly origin: string;
   readonly endpoints: { readonly import: string; readonly attempt: string };
@@ -56,8 +59,12 @@ export interface AgentLoginImport {
    */
   readonly account: () => Promise<AccountShown | undefined>;
   readonly read: () => Promise<AgyRead>;
-  /** Shows the dialog; true only when the person chose to send. */
-  readonly confirm: (facts: AgentLoginFacts) => Promise<boolean>;
+  /**
+   * Shows the dialog; true only when the person chose to send, and `"refused"` when it wasn't shown
+   * because the page's window no longer had the person's focus, the page was gone, or `still` (the
+   * sign-in and the page as they were) no longer held as the dialog was about to open.
+   */
+  readonly confirm: (facts: AgentLoginFacts, still: () => boolean) => Promise<AgentLoginConfirmed>;
   readonly fetch: SiteFetch;
   /**
    * Whether the call may still go on: the page that asked is still there as it was, and the app is
@@ -164,7 +171,10 @@ export const importAgentLogin = async (
   if (email === undefined) return outcome("unreadable");
   if (login.authMethod !== "consumer") return outcome("workspace");
   if (!options.current()) return outcome("refused");
-  const sending = await options.confirm({ ...options.facts, person, email }).catch(() => false);
+  const sending = await options
+    .confirm({ ...options.facts, person, email }, options.current)
+    .catch((): AgentLoginConfirmed => "refused");
+  if (sending === "refused") return outcome("refused");
   if (!sending) return outcome("declined");
   if (!options.current()) return outcome("refused");
 
