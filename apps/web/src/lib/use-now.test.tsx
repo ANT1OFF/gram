@@ -36,6 +36,17 @@ describe("useNow", () => {
     expect(result.current - start).toBe(4000);
   });
 
+  it("catches up when a previously inactive clock starts", () => {
+    const { result, rerender } = renderHook(
+      (active: boolean) => useNow(active, undefined, 10_000),
+      { initialProps: false },
+    );
+    const start = result.current;
+    act(() => void vi.advanceTimersByTime(65_000));
+    rerender(true);
+    expect(result.current - start).toBe(65_000);
+  });
+
   it("stays still while inactive", () => {
     const { result } = renderHook(() => useNow(false));
     const start = result.current;

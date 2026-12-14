@@ -35,4 +35,5 @@ export const HOST_FEATURES: ReadonlyArray<HostFeature> = [
   "stop-detached",
   "worker-jobs",
   "worker-waits",
+  "job-tails",
 ];

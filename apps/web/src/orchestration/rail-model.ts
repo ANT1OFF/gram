@@ -80,6 +80,7 @@ const DONE = new Set<FeatureCardWorker["state"]>(["merged", "delivered", "archiv
 
 /** What the view knows beside the cards: who has an open ask, and each thread's live status. */
 export interface RailFacts {
+  readonly jobs?: ReadonlySet<ThreadId>;
   readonly asking: ReadonlySet<ThreadId>;
   /** Workers whose asks were answered here, not yet heard from (`useAnsweredWorkers`). */
   readonly answered?: ReadonlySet<ThreadId> | undefined;
@@ -245,6 +246,7 @@ export const railRows = (
     cards.flatMap((card) => card.workers.map((worker) => [worker.threadId, worker.title] as const)),
   );
   const running = new Set(facts.running);
+  for (const id of facts.jobs ?? []) running.add(id);
   for (const card of cards) {
     for (const worker of card.workers) {
       const status = facts.status(worker.threadId);
@@ -263,7 +265,14 @@ export const railRows = (
     let reach = 0;
     for (const worker of drawn) {
       reach = Math.max(reach, FEATURE_STATIONS.indexOf(worker.station));
-      const tone = railTone(worker, facts);
+      const base = railTone(worker, facts);
+      const tone =
+        facts.jobs?.has(worker.threadId) &&
+        base !== "working" &&
+        base !== "needs" &&
+        base !== "error"
+          ? "waiting"
+          : base;
       const waiting = calmTone(tone) ? facts.waiting?.[worker.threadId] : undefined;
       cells[worker.station].push({
         threadId: worker.threadId,
@@ -285,7 +294,10 @@ export const railRows = (
       held.length === 0 &&
       !planGoesOn(card.stage) &&
       workers.every(
-        (worker) => DONE.has(worker.state) && facts.ongoing?.has(worker.threadId) !== true,
+        (worker) =>
+          DONE.has(worker.state) &&
+          !facts.jobs?.has(worker.threadId) &&
+          facts.ongoing?.has(worker.threadId) !== true,
       );
     const named = drawn.length > 0 ? drawn : workers;
     return [

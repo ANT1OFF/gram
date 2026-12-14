@@ -8,6 +8,7 @@ import type { RailRow, RailTone, RailWorker } from "@/orchestration/rail-model";
 import { renderWithApi } from "@/panels/test-utils";
 import { useThreadsStore } from "@/stores/threads";
 
+import { boardJobs } from "./board-jobs.testing";
 import { doneCardLine, PhoneBoard, phoneCardLine, phoneCards, phoneSegmentOf } from "./board-phone";
 
 /** The Board on a phone, with its real PR chips and held briefs: none of them calls the api. */
@@ -80,6 +81,40 @@ const firstLine = () =>
     ?.textContent;
 
 describe("phone board", () => {
+  it("shows the queued job, machine and most recent log line in Waiting", () => {
+    boardJobs("c", { state: "queued" });
+    render(<PhoneBoard rows={rows} done={done} asking={new Set()} onOpen={() => {}} />);
+    fireEvent.click(segment("waiting"));
+    const shown = screen.getByTestId("board-job");
+    expect(shown.textContent).toContain("nextest queued on cachyos");
+    expect(shown.textContent).toContain("of ~40 min");
+    expect(shown.textContent).toContain("latest line");
+    expect(shown.textContent).not.toContain("first line");
+  });
+
+  it.each([
+    ["needs", "Approve command"],
+    ["error", "Build failed"],
+  ] as const)("keeps the %s line visible beside a running job", (tone, now) => {
+    boardJobs("a", {});
+    const line = row("mail", { working: [{ ...worker("a", tone), now }] });
+    render(<PhoneBoard rows={[line]} done={[]} asking={new Set()} onOpen={() => {}} />);
+    expect(screen.getByTestId("phone-board-line").textContent).toBe(now);
+    expect(screen.getByTestId("board-job").textContent).toContain("nextest running");
+  });
+
+  it("keeps the finished card's outcome and job result together", () => {
+    boardJobs("e", { state: "exited", code: 0 });
+    const finished = row(
+      "old",
+      { merged: [{ ...worker("e", "merged"), now: "Merged" }] },
+      { settled: true },
+    );
+    render(<PhoneBoard rows={[]} done={[finished]} asking={new Set()} onOpen={() => {}} />);
+    expect(screen.getByTestId("phone-board-line").textContent).toBe("Merged");
+    expect(screen.getByTestId("board-job").textContent).toContain("nextest exited (0)");
+  });
+
   it("makes a card per worker, in the stations' order, with its station", () => {
     expect(phoneCards(rows).map((card) => [card.worker.threadId, card.station])).toEqual([
       ["a", "working"],

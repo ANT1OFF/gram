@@ -1,5 +1,6 @@
 import {
   activityGist,
+  hasRunningJob,
   ciFixOwnedPrs,
   capWords,
   reportGist,
@@ -238,7 +239,13 @@ const liveActivity = (
   detail: string | undefined,
   ownedCi?: ReadonlySet<string>,
 ): WorkerBusy => {
-  const busy = workerActivity(live, live.state, live.status, ownedCi);
+  const busy = workerActivity(
+    live,
+    live.state,
+    live.status,
+    ownedCi,
+    summary && hasRunningJob(summary.thread),
+  );
   if (busy.activity !== "idle" && busy.activity !== "automation") return busy;
   return summary !== undefined && threadWorking(summary, detail)
     ? { activity: "working", reason: "work running" }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { HostId, HostUnavailable, ThreadId } from "@gram/contracts";
 import { HostFailed } from "@gram/contracts/host";
+import * as Stream from "effect/Stream";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
@@ -31,6 +32,92 @@ const hello = {
 const gone = Effect.fail(new HostUnavailable({ hostId, message: "offline" }));
 
 describe("a joined machine job", () => {
+  it.effect("reopens the live tail after a redial and scrubs before publication", () =>
+    Effect.gen(function* () {
+      const left = yield* Deferred.make<void>();
+      const done = yield* Deferred.make<void>();
+      const first: HostJobsConnection = {
+        start: () => Effect.succeed(42),
+        wait: () => Deferred.await(left).pipe(Effect.andThen(gone)),
+        tail: () => Stream.make("TEST_TOKEN=privateValue\nfirst"),
+      };
+      const next: HostJobsConnection = {
+        start: () => Effect.die("must not replay"),
+        wait: () =>
+          Deferred.await(done).pipe(
+            Effect.as({ state: "exited" as const, code: 0, tail: "complete" }),
+          ),
+        tail: (ref) => {
+          expect(ref).toEqual({ id: request.id, threadId });
+          return Stream.make("second");
+        },
+      };
+      let jobs = first;
+      const lines: string[] = [];
+      const job = yield* remoteProcess(
+        { get: () => Effect.succeed({ id: hostId, process: hello, jobs }) },
+        hostId,
+        request,
+        () => () => {},
+        (text) =>
+          Effect.sync(() => {
+            lines.push(text);
+          }),
+      );
+      const result = yield* Effect.forkScoped(job.ended);
+      yield* TestClock.adjust("1 second");
+      expect(lines).toEqual(["[redacted]\nfirst"]);
+      jobs = next;
+      yield* Deferred.succeed(left, undefined);
+      yield* TestClock.adjust("1 second");
+      expect(lines).toEqual(["[redacted]\nfirst", "second"]);
+      yield* Deferred.succeed(done, undefined);
+      expect(yield* Fiber.join(result)).toMatchObject({
+        state: "exited",
+        code: 0,
+        tail: "complete",
+      });
+    }),
+  );
+  it.effect.each(["disconnect", "refused", "lost"] as const)(
+    "retains the last scrubbed preview across empty messages and host loss (%s)",
+    (mode) =>
+      Effect.gen(function* () {
+        const end = yield* Deferred.make<void>();
+        const jobs: HostJobsConnection = {
+          start: () => Effect.succeed(42),
+          wait: () =>
+            Effect.gen(function* () {
+              yield* Deferred.await(end);
+              if (mode === "disconnect") return yield* gone;
+              if (mode === "refused")
+                return yield* Effect.fail(new HostFailed({ message: "unknown" }));
+              return { state: "lost" as const, tail: "" };
+            }),
+          tail: () => Stream.make("early", "TEST_TOKEN=privateValue\nlast output", ""),
+        };
+        const lines: string[] = [];
+        const job = yield* remoteProcess(
+          { get: () => Effect.succeed({ id: hostId, process: hello, jobs }) },
+          hostId,
+          request,
+          () => () => {},
+          (text) =>
+            Effect.sync(() => {
+              lines.push(text);
+            }),
+        );
+        const result = yield* Effect.forkScoped(job.ended);
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.succeed(end, undefined);
+        yield* TestClock.adjust("9 seconds");
+        expect(yield* Fiber.join(result)).toEqual({
+          state: "lost",
+          tail: "[redacted]\nlast output",
+        });
+        expect(lines).toEqual(["early", "[redacted]\nlast output"]);
+      }),
+  );
   it.effect.each([true, false])(
     "reattaches without replay after a disconnect (lost start reply %s)",
     (lostAck) =>
@@ -185,6 +272,9 @@ describe("a joined machine job", () => {
       expect(waiting.pollUnsafe()).toBeUndefined();
       yield* Deferred.succeed(proceed, undefined);
       expect(yield* Fiber.join(start)).toBeGreaterThan(0);
+      expect(
+        yield* Stream.runCollect(jobs.tail({ ...run, threadId: ThreadId.make("other") })),
+      ).toEqual([]);
       const socket = yield* Effect.promise(() => exit.connected);
       const other = { ...request, root, id: randomUUID() };
       yield* jobs.start(other);

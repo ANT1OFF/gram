@@ -7,6 +7,7 @@ import {
 import { useState, type MouseEvent } from "react";
 
 import { agentLabel } from "@/agents/agent-label";
+import { BoardJob, useBoardJob } from "@/thread/worker-jobs";
 import { cn } from "@/lib/utils";
 import { nowSaysMore, waitShort } from "@/orchestration/overview-model";
 import { WorkerPrChips } from "@/orchestration/overview-pr-chips";
@@ -101,6 +102,8 @@ function TaskCard({
 }) {
   const { worker, station } = card;
   const tone = RAIL_TONES[worker.tone];
+  const job = useBoardJob(worker.threadId);
+  const lead = job?.active && !asking && worker.tone !== "needs" && worker.tone !== "error";
   const agent = useThreadsStore((s) => s.byId[worker.threadId]?.thread.model?.agent);
   const stuck = worker.tone === "needs" || worker.tone === "error";
   const finished = phoneSegmentOf(card) === "done";
@@ -119,7 +122,7 @@ function TaskCard({
         type="button"
         data-testid="phone-board-open"
         onClick={(event) => onOpen(worker.threadId, event)}
-        aria-label={`${worker.title}, ${tone.label}, ${worker.now}`}
+        aria-label={`${worker.title}, ${tone.label}, ${lead ? job.title : worker.now}`}
         className="flex min-h-6 min-w-0 items-center gap-2.5 text-left outline-none after:absolute after:inset-0 after:content-['']"
       >
         <StatusDot state={worker.tone} />
@@ -138,17 +141,20 @@ function TaskCard({
         </span>
       </button>
       {!stuck && !finished && <StageBar station={station} />}
+      {job && <BoardJob job={job} />}
       <span className="flex min-w-0 items-center gap-2 text-meta text-muted-foreground">
-        <span data-testid="phone-board-line" className="min-w-0 truncate first-letter:uppercase">
-          {stuck && worker.now !== "" ? (
-            worker.now
-          ) : (
-            <>
-              {finished ? doneCardLine(worker) : phoneCardLine(worker, station)}
-              {showAgent && agent !== undefined && ` · ${agentLabel(agent)}`}
-            </>
-          )}
-        </span>
+        {!lead && (
+          <span data-testid="phone-board-line" className="min-w-0 truncate first-letter:uppercase">
+            {stuck && worker.now !== "" ? (
+              worker.now
+            ) : (
+              <>
+                {finished ? doneCardLine(worker) : phoneCardLine(worker, station)}
+                {showAgent && agent !== undefined && ` · ${agentLabel(agent)}`}
+              </>
+            )}
+          </span>
+        )}
         <WorkerPrChips
           threadId={worker.threadId}
           cardPrs={worker.prs}

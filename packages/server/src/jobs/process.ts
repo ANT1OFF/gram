@@ -8,6 +8,8 @@ import { basename, dirname, resolve, sep } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { StringDecoder } from "node:string_decoder";
 import * as Effect from "effect/Effect";
+import type * as Stream from "effect/Stream";
+import { adoptedLog, liveLog } from "./live-tail.ts";
 import { waitForPidLoss } from "./pid-exit.ts";
 import { adoptableIdentity, type AdoptionScope } from "./adoption.ts";
 
@@ -32,6 +34,7 @@ export interface JobEnd {
 export interface JobProcess {
   readonly pid: number;
   readonly ended: Effect.Effect<JobEnd>;
+  readonly updates: Stream.Stream<string>;
 }
 
 const MAX_LINE = 1024;
@@ -55,9 +58,9 @@ const scrubUrl = (value: string) => {
 };
 
 export const scrubLine = (input: string) => {
-  const line = stripVTControlCharacters(input);
-  if (line.length > MAX_LINE || /[\p{Cc}\p{Cf}]/u.test(line)) return CENSOR;
-  const assignment = /^\s*(?:export\s+)?([\w.-]+)\s*[:=]/.exec(line);
+  const line = stripVTControlCharacters(input).replaceAll("\t", "  ");
+  if (line.length > MAX_LINE || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(line)) return CENSOR;
+  const assignment = /^\s*(?:(?:export|(?:declare|typeset)\s+-x)\s+)?([\w.-]+)\s*[:=]/.exec(line);
   if (assignment?.[1] && secretName(assignment[1])) return CENSOR;
   return redactText(
     line
@@ -147,12 +150,13 @@ const openLog = (root: string, cwd: string, name: string, secrets: ReadonlyArray
   return fd;
 };
 
-const readLog = (fd: number) => {
+const readLog = (fd: number, live: boolean) => {
   const size = fstatSync(fd).size;
   const offset = Math.max(0, size - 32_768);
   const buf = Buffer.alloc(size - offset);
   const bytes = readSync(fd, buf, 0, buf.length, offset);
   const lines = buf.toString("utf8", 0, bytes).split(/\r?\n/);
+  if (live) lines.pop();
   const tail = logTail();
   for (const line of lines.slice(offset === 0 ? 0 : 1)) tail.append(line);
   return tail.text();
@@ -180,20 +184,22 @@ const adoptJob = (request: JobRequest, pid: number, root: string, cwd: string) =
       return { file, stat };
     });
     const { stat } = yield* Effect.scoped(open);
+    const read = (live: boolean) =>
+      open.pipe(
+        Effect.flatMap(({ file, stat: now }) =>
+          Effect.try(() =>
+            stat.dev === now.dev && stat.ino === now.ino ? readLog(file.fd, live) : "",
+          ),
+        ),
+        Effect.scoped,
+        Effect.orElseSucceed(() => ""),
+      );
     return {
       pid,
+      updates: adoptedLog(path, read(true)),
       ended: Effect.gen(function* () {
         yield* waitForPidLoss(pid, identity);
-        const tail = yield* open.pipe(
-          Effect.flatMap(({ file, stat: now }) =>
-            Effect.try(() =>
-              stat.dev === now.dev && stat.ino === now.ino ? readLog(file.fd) : "",
-            ),
-          ),
-          Effect.scoped,
-          Effect.orElseSucceed(() => ""),
-        );
-        return { state: "lost" as const, tail };
+        return { state: "lost" as const, tail: yield* read(false) };
       }),
     };
   });
@@ -230,8 +236,9 @@ export const startProcess = (request: JobRequest): Effect.Effect<JobProcess, unk
           env: { HOME, PATH: request.loginPath ?? PATH, LANG, TMPDIR, USER },
           stdio: ["ignore", "pipe", "pipe"],
         });
-        collect(child.stdout, tail.append, fd);
-        collect(child.stderr, tail.append, fd);
+        const live = liveLog(tail);
+        collect(child.stdout, live.append, fd);
+        collect(child.stderr, live.append, fd);
         const result = new Promise<JobEnd>((done) => {
           child.once("error", () => done({ state: "lost", tail: tail.text() }));
           let drain: NodeJS.Timeout | undefined;
@@ -253,7 +260,7 @@ export const startProcess = (request: JobRequest): Effect.Effect<JobProcess, unk
           });
         });
         if (child.pid === undefined) throw new Error("No process");
-        return { pid: child.pid, ended: Effect.promise(() => result) };
+        return { pid: child.pid, updates: live.updates, ended: Effect.promise(() => result) };
       } catch (error) {
         close();
         throw error;

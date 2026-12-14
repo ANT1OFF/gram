@@ -10,6 +10,7 @@ import {
 import { canonicalizeOrOwned } from "@gram/git";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 import { dirname, resolve } from "node:path";
 import { observeTarget } from "../jobs/observe.ts";
@@ -17,12 +18,12 @@ import { startProcess } from "../jobs/process.ts";
 import type { FolderGate } from "./folders.ts";
 import type { HostSessionsService } from "./sessions.ts";
 
+type JobRef = Pick<HostJobStart, "id" | "threadId">;
 interface Jobs<E> {
+  readonly tail?: (request: JobRef) => Stream.Stream<string, E>;
   readonly observe?: (request: HostJobObservation) => Effect.Effect<string, E>;
   readonly start: (request: HostJobStart) => Effect.Effect<number, E>;
-  readonly wait: (
-    request: Pick<HostJobStart, "id" | "threadId">,
-  ) => Effect.Effect<HostJobResult, E>;
+  readonly wait: (request: JobRef) => Effect.Effect<HostJobResult, E>;
 }
 
 export type HostJobsConnection = Jobs<HostFailed | HostUnavailable>;
@@ -40,19 +41,25 @@ export const jobsServed = (
     jobs?.observe?.(request) ?? Effect.fail(unsupported),
   "host.jobs.start": (request: HostJobStart) =>
     jobs ? gated(jobs.start(request)) : Effect.fail(unsupported),
-  "host.jobs.wait": (request: Pick<HostJobStart, "id" | "threadId">) =>
-    jobs?.wait(request) ?? Effect.fail(unsupported),
+  "host.jobs.tail": (request: JobRef) =>
+    jobs?.tail?.(request).pipe(Stream.catch(() => Stream.empty)) ?? Stream.empty,
+  "host.jobs.wait": (request: JobRef) => jobs?.wait(request) ?? Effect.fail(unsupported),
 });
 
-export const jobCalls = <E>(
+export const jobCalls = <E, F>(
   hello: HostHello,
   client: {
     "host.jobs.observe": NonNullable<Jobs<E>["observe"]>;
     "host.jobs.start": Jobs<E>["start"];
     "host.jobs.wait": Jobs<E>["wait"];
+    "host.jobs.tail": (request: JobRef) => Stream.Stream<string, F>;
   },
   through: <A>(call: Effect.Effect<A, E>) => Effect.Effect<A, HostUnavailable | HostFailed>,
+  throughStream: (stream: Stream.Stream<string, F>) => Stream.Stream<string, HostUnavailable>,
 ): HostJobsConnection => ({
+  ...(hostServes(hello, "job-tails")
+    ? { tail: (request: JobRef) => throughStream(client["host.jobs.tail"](request)) }
+    : {}),
   ...(hostServes(hello, "worker-waits")
     ? { observe: (request: HostJobObservation) => through(client["host.jobs.observe"](request)) }
     : {}),
@@ -75,9 +82,16 @@ export const jobsOn = (
       string,
       { threadId: ThreadId; result: Deferred.Deferred<HostJobResult> }
     >();
+    const updates = new Map<string, Stream.Stream<string>>();
     const active = new Set<number>();
     const completed: string[] = [];
     const launch = yield* Semaphore.make(1);
+    const entryOf = ({ id, threadId }: JobRef) =>
+      Effect.gen(function* () {
+        const entry =
+          entries.get(id) ?? (yield* launch.withPermits(1)(Effect.sync(() => entries.get(id))));
+        return entry?.threadId === threadId ? entry : undefined;
+      });
     return {
       running: () => active.size,
       observe: ({ root, handle, threadId, target, baseline, otherCheckouts }) =>
@@ -156,6 +170,7 @@ export const jobsOn = (
                 }).pipe(Effect.mapError(refused));
                 active.add(child.pid);
                 entries.set(id, { threadId, result });
+                updates.set(id, child.updates);
                 yield* Effect.forkIn(
                   Effect.interruptible(
                     child.ended.pipe(
@@ -164,6 +179,7 @@ export const jobsOn = (
                       Effect.ensuring(
                         Effect.sync(() => {
                           active.delete(child.pid);
+                          updates.delete(id);
                           completed.push(id);
                           if (completed.length > 256) entries.delete(completed.shift()!);
                         }),
@@ -177,11 +193,20 @@ export const jobsOn = (
             );
           }),
         ),
-      wait: ({ id, threadId }) =>
+      tail: (request) =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const entry = yield* entryOf(request);
+            if (!entry) return Stream.empty;
+            return (updates.get(request.id) ?? Stream.empty).pipe(
+              Stream.interruptWhen(Deferred.await(entry.result)),
+            );
+          }),
+        ),
+      wait: (request) =>
         Effect.gen(function* () {
-          const entry =
-            entries.get(id) ?? (yield* launch.withPermits(1)(Effect.sync(() => entries.get(id))));
-          if (entry?.threadId !== threadId) return yield* refused();
+          const entry = yield* entryOf(request);
+          if (!entry) return yield* refused();
           return yield* Deferred.await(entry.result);
         }),
     } satisfies HostJobs;

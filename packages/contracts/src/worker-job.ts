@@ -9,7 +9,7 @@ export const WorkerJob = Schema.Struct({
   startedAt: Schema.Number,
   expectedMinutes: Schema.optionalKey(Schema.Number),
   pid: Schema.optionalKey(Schema.Int),
-  state: Schema.Literals(["running", "exited", "lost"]),
+  state: Schema.Literals(["queued", "running", "exited", "lost"]),
   endedAt: Schema.optionalKey(Schema.Number),
   code: Schema.optionalKey(Schema.Int),
   signal: Schema.optionalKey(Schema.String),
@@ -18,5 +18,7 @@ export const WorkerJob = Schema.Struct({
 });
 export type WorkerJob = typeof WorkerJob.Type;
 
+export const activeJob = (job: WorkerJob) => job.state === "running" || job.state === "queued";
+
 export const hasRunningJob = (thread: { readonly jobs?: ReadonlyArray<WorkerJob> }) =>
-  thread.jobs?.some((job) => job.state === "running") === true;
+  thread.jobs?.some(activeJob) === true;

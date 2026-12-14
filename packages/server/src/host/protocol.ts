@@ -1586,7 +1586,9 @@ export const connectHost = (
       );
     return {
       hello,
-      ...(hostServes(hello, "worker-jobs") ? { jobs: jobCalls(hello, client, hookCall) } : {}),
+      ...(hostServes(hello, "worker-jobs")
+        ? { jobs: jobCalls(hello, client, hookCall, hostStream) }
+        : {}),
       files,
       claude,
       folders: hello.capabilities.includes("folders") ? folders : undefined,

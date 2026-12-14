@@ -553,6 +553,7 @@ describe.skipIf(!hasGit)("Waiting on you wakes", () => {
           yield* after(3 * 60_000);
           expect(session.sent).toHaveLength(1);
           yield* orchestration.setPaused(workspaceId, false);
+          yield* settle;
           yield* after(3 * 60_000);
           // The pause's own resume message carries the news, and nothing else repeats it.
           const told = fake.sessions

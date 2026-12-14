@@ -1,6 +1,7 @@
 import { gateAsks, outwardKind } from "@gram/agents";
 import {
   AppToolError,
+  activeJob,
   effectiveCheckout,
   hostOf,
   LOCAL_HOST_ID,
@@ -9,6 +10,7 @@ import {
   type ThreadId,
   type WorkerJob,
 } from "@gram/contracts";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -23,6 +25,7 @@ import { Orchestration } from "../orchestration/service.ts";
 import { pausedFeatureOf } from "../orchestration/service/kit.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
+import { withLiveTail } from "./live-tail.ts";
 import { remoteProcess } from "./remote.ts";
 import { jobOwnership } from "./ownership.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -154,7 +157,7 @@ export const makeStartJob = Effect.gen(function* () {
       while (true) {
         const row = yield* get(thread);
         const job = row.jobs?.find((j) => j.id === id);
-        if (!job || job.notified || job.state === "running") return;
+        if (!job || job.notified || activeJob(job)) return;
         const state = yield* workspace(row);
         if (!row.parked && !state.paused && pausedFeatureOf(state, row) === undefined) {
           const accepted = yield* runtimes
@@ -174,7 +177,12 @@ export const makeStartJob = Effect.gen(function* () {
 
   const finish = (thread: ThreadId, id: string, result: JobEnd) =>
     Effect.gen(function* () {
-      yield* change(thread, id, { ...result, endedAt: yield* Clock.currentTimeMillis });
+      const { tail, ...status } = result;
+      yield* change(thread, id, {
+        ...status,
+        ...(status.state === "lost" && !tail ? {} : { tail }),
+        endedAt: yield* Clock.currentTimeMillis,
+      });
       yield* deliver(thread, id);
     });
 
@@ -182,7 +190,7 @@ export const makeStartJob = Effect.gen(function* () {
     for (const job of row.jobs ?? []) {
       if (job.notified) continue;
       yield* Effect.forkIn(
-        job.state === "running"
+        activeJob(job)
           ? finish(row.id, job.id, { state: "lost", tail: job.tail })
           : deliver(row.id, job.id),
         scope,
@@ -236,7 +244,7 @@ export const makeStartJob = Effect.gen(function* () {
         const job: WorkerJob = {
           id: randomUUID(),
           startedAt: yield* Clock.currentTimeMillis,
-          state: "running",
+          state: "queued",
           host: scrubLine(host),
           hostId,
           label: scrubLine(args.label),
@@ -271,6 +279,8 @@ export const makeStartJob = Effect.gen(function* () {
                   jobs: [...(row.jobs ?? []), job],
                 }))
                 .pipe(Effect.mapError(() => refuse("Could not record job.")));
+              const publish = (tail: string) =>
+                change(thread, job.id, { tail }).pipe(Effect.ignore);
               const run: Effect.Effect<
                 { pid: number | undefined; ended: Effect.Effect<JobEnd> },
                 unknown
@@ -281,7 +291,12 @@ export const makeStartJob = Effect.gen(function* () {
                       root,
                       secrets: config?.secretPaths ?? [],
                       ...(adoption === undefined ? {} : { adoption }),
-                    })
+                    }).pipe(
+                      Effect.map((child) => ({
+                        pid: child.pid,
+                        ended: withLiveTail(child.ended, child.updates, publish),
+                      })),
+                    )
                   : machines && handle
                     ? remoteProcess(
                         machines,
@@ -298,20 +313,31 @@ export const makeStartJob = Effect.gen(function* () {
                           ...(args.logPath === undefined ? {} : { logPath: args.logPath }),
                         },
                         remote?.watch,
+                        publish,
                       )
                     : Effect.fail(refuse("No remote worker session."));
               const process = yield* run.pipe(
                 Effect.mapError(() =>
                   refuse("Could not launch or adopt job. Check cwd, PID and log path."),
                 ),
-                Effect.tapCause(() =>
-                  change(thread, job.id, {
-                    state: "lost",
-                    endedAt: job.startedAt,
-                    notified: true,
-                  }).pipe(Effect.ignore),
+                Effect.tapCause((cause) =>
+                  (Cause.hasFails(cause)
+                    ? runtimes.updateThread(thread, (row) => ({
+                        ...row,
+                        jobs: (row.jobs ?? []).filter((entry) => entry.id !== job.id),
+                      }))
+                    : change(thread, job.id, {
+                        state: "lost",
+                        endedAt: job.startedAt,
+                        notified: true,
+                      })
+                  ).pipe(Effect.ignore),
                 ),
               );
+              yield* change(thread, job.id, {
+                state: "running",
+                ...(process.pid === undefined ? {} : { pid: process.pid }),
+              }).pipe(Effect.ignore);
               yield* Effect.forkIn(
                 Effect.interruptible(
                   process.ended.pipe(Effect.flatMap((result) => finish(thread, job.id, result))),
@@ -324,7 +350,6 @@ export const makeStartJob = Effect.gen(function* () {
                   host: job.host,
                   message: "Launch unconfirmed. Gram is checking the job. Do not run it again.",
                 };
-              yield* change(thread, job.id, { pid: process.pid }).pipe(Effect.ignore);
               return { id: job.id, pid: process.pid, host: job.host };
             }),
           ),

@@ -6,7 +6,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Api } from "@/api/types";
 import type { RailRow, RailTone, RailWorker } from "@/orchestration/rail-model";
 import { renderWithApi } from "@/panels/test-utils";
+import { useThreadsStore } from "@/stores/threads";
 
+import { boardJobs } from "./board-jobs.testing";
 import { GridLine, type LineStage } from "./board-grid";
 
 // A Board line as the grid draws it (moved down from e2e/board-rail.spec.ts): each worker on the
@@ -84,16 +86,11 @@ const draw = (
     stage,
     onOpen = () => {},
     with: given = api,
-  }: { stage?: LineStage; onOpen?: () => void; with?: Partial<Api> } = {},
+    asking = new Set<ThreadId>(),
+  }: { stage?: LineStage; onOpen?: () => void; with?: Partial<Api>; asking?: Set<ThreadId> } = {},
 ) =>
   renderWithApi(
-    <GridLine
-      row={line}
-      stage={stage}
-      repos={false}
-      asking={new Set<ThreadId>()}
-      onOpen={onOpen}
-    />,
+    <GridLine row={line} stage={stage} repos={false} asking={asking} onOpen={onOpen} />,
     given,
   );
 
@@ -109,9 +106,50 @@ const workers = () =>
     .getAllByTestId("rail-worker")
     .map((each) => [each.dataset["threadId"], each.dataset["station"], each.dataset["tone"]]);
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  useThreadsStore.setState({ byId: {} });
+});
 
 describe("a Board grid line", () => {
+  it("leads with the newest active job and counts the others", () => {
+    boardJobs("a", { label: "compile" }, {}, { state: "exited", code: 0 });
+    draw(row("mail", { working: [worker("a", "waiting")] }));
+    const open = screen.getByTestId("rail-worker-open");
+    expect(open.textContent).toContain("nextest running on cachyos");
+    expect(open.textContent).toContain("+1 more");
+    expect(open.textContent).toContain("latest line");
+    expect(screen.queryByTestId("rail-status")).toBeNull();
+  });
+
+  it.each([
+    ["needs", false, "Needs you"],
+    ["error", false, "Failed"],
+    ["waiting", true, "Waiting"],
+  ] as const)(
+    "keeps %s status and report beside a job when asking is %s",
+    async (tone, asking, label) => {
+      boardJobs("a", {});
+      draw(row("mail", { working: [worker("a", tone)] }), {
+        with: reported(2000),
+        asking: new Set(asking ? ["a" as ThreadId] : []),
+      });
+      expect((await screen.findByTestId("grid-report")).textContent).toContain("On it");
+      expect(screen.getByTestId("rail-status").textContent).toBe(label);
+      expect(screen.getByTestId("board-job").textContent).toContain("nextest running");
+    },
+  );
+
+  it("puts an exit below the worker status", () => {
+    boardJobs("a", { state: "exited", code: 7, startedAt: 0, endedAt: 60000 });
+    draw(row("mail", { working: [worker("a", "working")] }));
+    expect(screen.getByTestId("rail-status").textContent).toBe("Running");
+    expect(screen.getByTestId("board-job").textContent).toContain(
+      "exited (7) on cachyos · 1 of ~40 min",
+    );
+    expect(screen.getByTestId("rail-worker-open").textContent).not.toContain("exited");
+  });
+
   it("puts each worker on its card's station, in the stations' order, with its tone", () => {
     draw(
       row("mail", {
