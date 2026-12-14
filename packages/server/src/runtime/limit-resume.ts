@@ -29,7 +29,6 @@ import {
   waitsUntil,
   servingThread,
   currentQuota,
-  extendPoolWait,
   admissionKey,
   makeLimitRelease,
 } from "./limit-release.ts";
@@ -182,7 +181,7 @@ export const makeLimitResume = ({
           );
         if (!newerRejection) return true;
       }
-      if (Option.isNone(limitReadings)) return false;
+      if (account.startsWith("antigravity//") || Option.isNone(limitReadings)) return false;
       const held = [...runtimes.values()].some(
         (each) =>
           each.limitWait?.account === account &&
@@ -219,6 +218,7 @@ export const makeLimitResume = ({
     model?: string,
   ): Effect.Effect<number | undefined> =>
     Effect.gen(function* () {
+      if (yield* goesAhead(account, now, model)) return undefined;
       if (account.startsWith("antigravity//")) {
         const deadline = Math.max(
           hitResets.get(account) ?? 0,
@@ -227,7 +227,6 @@ export const makeLimitResume = ({
         );
         return deadline > now ? deadline : undefined;
       }
-      if (yield* goesAhead(account, now, model)) return undefined;
       return (yield* rejectedUntil(account, now)) ?? waitsUntil(runtimes, account, now);
     });
 
@@ -343,13 +342,13 @@ export const makeLimitResume = ({
         yield* release.modelChanged(rt, thread, rt.servingModel);
     });
 
-  const waitWithAccount = (rt: Runtime): Effect.Effect<boolean> =>
+  const waitWithAccount = (rt: Runtime, launching = false): Effect.Effect<boolean> =>
     Effect.gen(function* () {
       if (rt.limitWait !== undefined) return true;
       if (rt.admitted) return false;
       if (
         rt.turn !== undefined ||
-        !(rt.status === "idle" || rt.status === "error" || rt.status === "cold")
+        (!launching && !(rt.status === "idle" || rt.status === "error" || rt.status === "cold"))
       )
         return false;
       const thread = servingThread(rt, yield* store.getThread(rt.threadId).pipe(Effect.orDie));
@@ -532,7 +531,7 @@ export const makeLimitResume = ({
         }
         if (wait.account.startsWith("antigravity//")) {
           const rt = yield* getRuntime(threadId);
-          const delay = yield* extendPoolWait(rt, thread.value, store, limitedUntil, storeWait);
+          const delay = yield* release.extendPoolWait(rt, thread.value);
           if (delay !== undefined) {
             yield* Effect.sleep(Duration.millis(delay));
             continue;
@@ -598,7 +597,7 @@ export const makeLimitResume = ({
           }
           if (!isShuttingDown()) {
             if (rt.reopenOnIdle) yield* reopenWhenIdle(rt);
-            yield* rt.queue.length > 0 ? drainQueue(rt) : pumpDeliveries(rt);
+            yield* rt.queue.length > 0 || rt.launch ? drainQueue(rt) : pumpDeliveries(rt);
           }
           return { thread, wait };
         }),

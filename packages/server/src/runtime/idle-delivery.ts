@@ -62,6 +62,14 @@ export const makeIdleDelivery = ({
       if (isShuttingDown()) return yield* setStatus(rt, "idle");
       const launched = rt.reopenOnIdle ? undefined : rt.launch;
       if (launched !== undefined && rt.session !== undefined) {
+        if (
+          rt.agent === "antigravity" &&
+          (launched.input.origin || launched.input.notice) &&
+          (yield* waitWithAccount(rt, true))
+        ) {
+          yield* setStatus(rt, "idle");
+          return yield* startIdleTimer(rt);
+        }
         const turnId = yield* unusedTurn(rt, launched.turnId);
         rt.launch = undefined;
         rt.inFlight = { ...launched, turnId };
@@ -89,8 +97,9 @@ export const makeIdleDelivery = ({
       const head = rt.queue[0];
       if (
         rt.agent === "antigravity" &&
-        head &&
-        (head.input.origin || head.input.notice || rt.noticeKeys.has(head.id)) &&
+        (head
+          ? head.input.origin || head.input.notice || rt.noticeKeys.has(head.id)
+          : rt.deliveries.size > 0) &&
         (yield* waitWithAccount(rt))
       )
         return yield* startIdleTimer(rt);
