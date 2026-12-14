@@ -122,3 +122,26 @@ test("a worker job shows live progress on the board and its tail and exit in the
   await expect(strip).toContainText("nextest exited (7) on cachyos · 40 of ~40 min");
   await expect(strip.locator("pre")).toContainText("FAIL src/example.test.ts");
 });
+
+test("a queued worker names the worker ahead on the Board and thread until granted", async ({
+  page,
+}, testInfo) => {
+  const { working, pushers } = await start(page);
+  await page.evaluate(
+    ({ id, owner }) => {
+      const mock = window.gramMock!;
+      mock.simulateStatus(id, "idle");
+      mock.world.updateThread(owner, { title: "Build mail" });
+      mock.world.updateThread(id, { lockWaits: [{ name: "build", behind: owner }] });
+    },
+    { id: working, owner: pushers[0] },
+  );
+  const row = chip(page, working);
+  await expect(row.getByTestId("board-job")).toContainText("build queued behind Build mail");
+  await expect(row).toHaveAttribute("data-tone", "waiting");
+  await page.screenshot({ path: testInfo.outputPath("lock-board.png") });
+  await row.getByRole("button").click();
+  await expect(page.getByTestId("worker-locks")).toContainText("build queued behind Build mail");
+  await page.evaluate((id) => window.gramMock!.world.updateThread(id, { lockWaits: [] }), working);
+  await expect(page.getByTestId("worker-locks")).toHaveCount(0);
+});

@@ -439,7 +439,6 @@ export const ALLOWLISTS = {
       "apps/web/src/orchestration/peek-sheet-body.tsx": 1,
       "apps/web/src/orchestration/remove-workspace.tsx": 1,
       "apps/web/src/orchestration/use-needs-you.ts": 1,
-      "apps/web/src/orchestration/worker-banner.tsx": 1,
       "apps/web/src/orchestration/workers-panel.tsx": 2,
       "apps/web/src/orchestration/workers-tab.ts": 1,
       "apps/web/src/palette/palette-body.tsx": 2,

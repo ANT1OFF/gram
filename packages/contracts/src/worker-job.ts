@@ -1,4 +1,5 @@
-import { HostId } from "./ids.ts";
+import { ResourceName } from "./wake-conditions.ts";
+import { HostId, ThreadId } from "./ids.ts";
 import * as Schema from "effect/Schema";
 
 export const WorkerJob = Schema.Struct({
@@ -22,3 +23,13 @@ export const activeJob = (job: WorkerJob) => job.state === "running" || job.stat
 
 export const hasRunningJob = (thread: { readonly jobs?: ReadonlyArray<WorkerJob> }) =>
   thread.jobs?.some(activeJob) === true;
+
+/** The live queue position shown on a worker. Only the workspace can grant a slot. */
+export const LockWait = Schema.Struct({ name: ResourceName, behind: ThreadId });
+export type LockWait = typeof LockWait.Type;
+
+/** A job or a queued request that will bring the worker back without a timer. */
+export const hasJobActivity = (thread?: {
+  readonly jobs?: readonly WorkerJob[];
+  readonly lockWaits?: readonly LockWait[];
+}) => thread !== undefined && (hasRunningJob(thread) || (thread.lockWaits?.length ?? 0) > 0);

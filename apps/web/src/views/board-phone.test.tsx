@@ -81,6 +81,18 @@ const firstLine = () =>
     ?.textContent;
 
 describe("phone board", () => {
+  it("names the worker ahead of a shared resource wait on the phone", () => {
+    useThreadsStore.setState({
+      byId: {
+        c: { thread: { workspaceId: "w", lockWaits: [{ name: "build", behind: "a" }] } },
+        a: { thread: { workspaceId: "w", title: "Compile API" } },
+      } as never,
+    });
+    render(<PhoneBoard rows={rows} done={done} asking={new Set()} onOpen={() => {}} />);
+    fireEvent.click(segment("waiting"));
+    expect(screen.getByTestId("board-job").textContent).toBe("build queued behind Compile API");
+  });
+
   it("shows the queued job, machine and most recent log line in Waiting", () => {
     boardJobs("c", { state: "queued" });
     render(<PhoneBoard rows={rows} done={done} asking={new Set()} onOpen={() => {}} />);
