@@ -80,6 +80,26 @@ const firstLine = () =>
     ?.textContent;
 
 describe("phone board", () => {
+  it("shows the queued job, machine and most recent log line in Waiting", () => {
+    const job = {
+      id: "a",
+      label: "nextest",
+      state: "queued",
+      host: "cachyos",
+      startedAt: Date.now(),
+      expectedMinutes: 40,
+      tail: "first line\nlatest line",
+    };
+    useThreadsStore.setState({ byId: { c: { thread: { jobs: [job] } } } as never });
+    render(<PhoneBoard rows={rows} done={done} asking={new Set()} onOpen={() => {}} />);
+    fireEvent.click(segment("waiting"));
+    const shown = screen.getByTestId("board-job");
+    expect(shown.textContent).toContain("nextest queued on cachyos");
+    expect(shown.textContent).toContain("of ~40 min");
+    expect(shown.textContent).toContain("latest line");
+    expect(shown.textContent).not.toContain("first line");
+  });
+
   it("makes a card per worker, in the stations' order, with its station", () => {
     expect(phoneCards(rows).map((card) => [card.worker.threadId, card.station])).toEqual([
       ["a", "working"],

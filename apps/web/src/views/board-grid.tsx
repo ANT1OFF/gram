@@ -12,6 +12,7 @@ import { memo, useCallback, useRef, type MouseEvent, type ReactNode } from "reac
 import { Hint } from "@/components/hint";
 import { formatStamp } from "@/lib/time";
 import { useNow } from "@/lib/use-now";
+import { BoardJob, useBoardJob } from "@/thread/worker-jobs";
 import { cn } from "@/lib/utils";
 import type { RowPlace } from "@/lib/virtual-rows";
 import { FeatureMenu, PausedBadge } from "@/orchestration/feature-sheet";
@@ -229,10 +230,13 @@ function NowCell({
   onOpen: (threadId: ThreadId, event: MouseEvent) => void;
 }) {
   const tone = RAIL_TONES[worker.tone];
+  const job = useBoardJob(worker.threadId);
+  const lead = job?.active && !asking && worker.tone !== "needs" && worker.tone !== "error";
   const overlap = overlapHint(worker);
   const hint = [
     worker.title,
-    ...(worker.waiting === undefined ? [] : [worker.waiting.hint]),
+    ...(job ? [job.title, job.tail] : []),
+    ...(lead || worker.waiting === undefined ? [] : [worker.waiting.hint]),
     ...(asking ? ["Click to answer in the Inbox"] : []),
   ].join("\n");
   const report = useLatestReport(workspaceId, worker.threadId);
@@ -254,7 +258,7 @@ function NowCell({
               type="button"
               data-testid="rail-worker-open"
               onClick={(event) => onOpen(worker.threadId, event)}
-              aria-label={`${worker.title}, ${tone.label}, ${worker.now}`}
+              aria-label={`${worker.title}, ${tone.label}, ${lead ? job.title : worker.now}`}
               className="flex min-w-0 items-start gap-2 rounded-sm text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
             />
           }
@@ -262,7 +266,11 @@ function NowCell({
           <span className="flex h-lh shrink-0 items-center">
             <StatusDot state={worker.tone} data-testid="rail-dot" />
           </span>
-          <Status tone={worker.tone} now={nowBesidePrs(worker.now, shown)} />
+          {lead ? (
+            <BoardJob job={job} />
+          ) : (
+            <Status tone={worker.tone} now={nowBesidePrs(worker.now, shown)} />
+          )}
         </Hint>
         {overlap !== undefined && (
           <Hint
@@ -279,7 +287,12 @@ function NowCell({
           </Hint>
         )}
       </div>
-      {report !== undefined && (
+      {job && !lead && (
+        <div className="min-w-0 pl-4">
+          <BoardJob job={job} />
+        </div>
+      )}
+      {report !== undefined && !lead && (
         <p
           data-testid="grid-report"
           title={report.summary}

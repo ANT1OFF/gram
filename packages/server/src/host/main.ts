@@ -318,7 +318,10 @@ const hostService = (
         features: [
           ...HOST_FEATURES.filter(
             (feature) =>
-              ((feature !== "worker-jobs" && feature !== "worker-waits") || jobs !== undefined) &&
+              ((feature !== "worker-jobs" &&
+                feature !== "worker-waits" &&
+                feature !== "job-tails") ||
+                jobs !== undefined) &&
               (feature !== "agent-codex" || runsCodex) &&
               (feature !== "agent-opencode-sessions" || runsOpenCode) &&
               (feature !== "agent-grok" || runsGrok) &&

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { execFile, spawn as startChild } from "node:child_process";
 import { once } from "node:events";
@@ -69,7 +70,19 @@ describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
           expect(started).toMatchObject({ pid: expect.any(Number) });
           const socket = yield* Effect.promise(() => connected);
           yield* completeTurn(worker.session);
-          yield* TestClock.adjust("40 minutes");
+          yield* TestClock.adjust("22 minutes");
+          const store = yield* ThreadStore;
+          const active = yield* waitReal(
+            "live tail",
+            store
+              .getThread(id)
+              .pipe(Effect.map((row) => row.jobs?.find((job) => job.tail.includes("a=b")))),
+          );
+          expect(active).toMatchObject({ state: "running", label: "nextest", expectedMinutes: 40 });
+          expect(active.tail).toContain(diagnostics);
+          expect(active.tail).not.toContain("privateValue");
+          expect(yield* allSent(id)).toHaveLength(1);
+          yield* TestClock.adjust("18 minutes");
           const ledger = yield* (yield* Orchestration).ledger(workspaceId);
           const row = ledger.features.flatMap((f) => f.workers).find((w) => w.threadId === id);
           expect(row?.waitingOnAutomation).toBe(true);
@@ -133,42 +146,44 @@ describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
     ),
   );
 
-  it.effect("recovers a running record as lost after restart without rerunning the command", () =>
-    Effect.gen(function* () {
-      const world = yield* makeWorld;
-      const id = yield* withServer(
-        world,
-        Effect.gen(function* () {
-          const { session } = yield* openOrchestrator(world);
-          const worker = yield* spawn(session, { feature: "restart" });
-          yield* completeTurn(worker.session);
-          yield* (yield* ThreadRuntimes).updateThread(worker.thread.id, (row) => ({
-            ...row,
-            jobs: [
-              {
-                id: "interrupted",
-                label: "tests",
-                state: "running",
-                host: "local",
-                startedAt: 0,
-                tail: "partial",
-              },
-            ],
-          }));
-          return worker.thread.id;
-        }),
-      );
-      yield* withServer(
-        world,
-        Effect.gen(function* () {
-          const store = yield* ThreadStore;
-          const session = yield* waitSent(id, 1);
-          expect(session.sent[0]?.text).toContain("interrupted");
-          expect(session.sent[0]?.text).toContain("partial");
-          expect((yield* store.getThread(id)).jobs?.[0]?.state).toBe("lost");
-        }),
-      );
-    }),
+  it.effect.each(["running", "queued"] as const)(
+    "recovers a %s record as lost after restart without rerunning the command",
+    (state) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const id = yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const { session } = yield* openOrchestrator(world);
+            const worker = yield* spawn(session, { feature: "restart" });
+            yield* completeTurn(worker.session);
+            yield* (yield* ThreadRuntimes).updateThread(worker.thread.id, (row) => ({
+              ...row,
+              jobs: [
+                {
+                  id: "interrupted",
+                  label: "tests",
+                  state,
+                  host: "local",
+                  startedAt: 0,
+                  tail: "partial",
+                },
+              ],
+            }));
+            return worker.thread.id;
+          }),
+        );
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const session = yield* waitSent(id, 1);
+            expect(session.sent[0]?.text).toContain("interrupted");
+            expect(session.sent[0]?.text).toContain("partial");
+            expect((yield* store.getThread(id)).jobs?.[0]?.state).toBe("lost");
+          }),
+        );
+      }),
   );
 
   it.effect("reports an adopted process disappearing as lost and bounds the tail", () =>
@@ -219,6 +234,10 @@ describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
       }).pipe(Effect.flip);
       yield* startProcess({ root, pid, logPath: "../escape.log", adoption }).pipe(Effect.flip);
       const adopted = yield* startProcess({ root, pid, logPath, adoption });
+      const preview = yield* adopted.updates.pipe(Stream.take(1), Stream.runCollect);
+      expect(preview[0]).toContain("line xxx");
+      expect(preview[0]).not.toContain("last line");
+      expect(preview[0]!.length).toBeLessThanOrEqual(4096);
       child.stdin.end();
       yield* Effect.promise(() => exited);
       const result = yield* adopted.ended;

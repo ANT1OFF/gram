@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { outOfSight } from "@/motion";
 
@@ -62,8 +62,16 @@ export function useNow(
   intervalMs = 1000,
 ): number {
   const [now, setNow] = useState(() => Date.now());
+  const wasInactive = useRef(false);
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      wasInactive.current = true;
+      return;
+    }
+    if (wasInactive.current) {
+      wasInactive.current = false;
+      setNow(Date.now());
+    }
     return subscribe(intervalMs, () => {
       if (!outOfSight(anchor?.current ?? null)) setNow(Date.now());
     });

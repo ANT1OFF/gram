@@ -919,7 +919,7 @@ describe.skipIf(!hasGit)("a headless control plane", () => {
           );
           expect(denied.isError).toBe(true);
           const gate = yield* exitGate;
-          const script = `require("node:net").connect(${gate.port},"127.0.0.1").on("end",()=>{console.log("remote compile failed");process.exitCode=7}).resume();`;
+          const script = `console.log("TEST_TOKEN=privateValue");console.log("compiling module");require("node:net").connect(${gate.port},"127.0.0.1").on("end",()=>{console.log("remote compile failed");process.exitCode=7}).resume();`;
           const started = yield* Effect.promise(() =>
             workerTools.call("start_job", {
               label: "compile",
@@ -932,6 +932,16 @@ describe.skipIf(!hasGit)("a headless control plane", () => {
           expect(started.isError, JSON.stringify(started.content)).not.toBe(true);
           const socket = yield* Effect.promise(() => gate.connected);
           yield* worker.completeTurn("Waiting for the job.");
+          const active = yield* eventually(
+            "live output on the machine",
+            Effect.gen(function* () {
+              const store = yield* ThreadStore;
+              const row = yield* store.getThread(worker.options.threadId);
+              return row.jobs?.find((job) => job.tail.includes("compiling module"));
+            }).pipe(Effect.provideContext(server)),
+          );
+          expect(active.state).toBe("running");
+          expect(active.tail).not.toContain("privateValue");
           expect(worker.sent).toHaveLength(1);
           const at = performance.now();
           socket.end();

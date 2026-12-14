@@ -38,5 +38,6 @@ export const HostFeature = /* @__PURE__ */ Schema.Literals([
   "stop-detached",
   "worker-jobs",
   "worker-waits",
+  "job-tails",
 ]);
 export type HostFeature = typeof HostFeature.Type;

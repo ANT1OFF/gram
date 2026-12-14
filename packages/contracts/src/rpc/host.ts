@@ -834,6 +834,11 @@ export const HostRpcs = RpcGroup.make(
     success: Schema.String.check(Schema.isMaxLength(128)),
     error: HostFailed,
   }),
+  Rpc.make("host.jobs.tail", {
+    payload: { id: Schema.String, threadId: ThreadId },
+    success: HostJobResult.fields.tail,
+    stream: true,
+  }),
   Rpc.make("host.jobs.wait", {
     payload: { id: Schema.String, threadId: ThreadId },
     success: HostJobResult,

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { formatDay, formatStamp } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import type { RailRow } from "@/orchestration/rail-model";
+import { useBoardJob, BoardJob } from "@/thread/worker-jobs";
 import { useThreadsStore } from "@/stores/threads";
 
 import { GRID_COLUMNS, useLatestReport } from "./board-grid";
@@ -100,6 +101,7 @@ function DoneRow({
     first === undefined ? undefined : s.byId[first.threadId]?.thread.completedAt,
   );
   const report = useLatestReport(row.card.workspaceId, first?.threadId);
+  const job = useBoardJob(row.card.workers.length === 1 ? first?.threadId : undefined);
   const outcome = pr?.state === "merged" ? "Merged" : "Done";
   const where = repos ? row.projects.join(" · ") : undefined;
   return (
@@ -139,9 +141,12 @@ function DoneRow({
       <span
         data-testid="board-done-report"
         title={report?.summary}
-        className="line-clamp-2 min-w-0 break-words text-muted-foreground"
+        className="min-w-0 break-words text-muted-foreground"
       >
-        {[where, report?.summary].filter((part) => part !== undefined && part !== "").join(" · ")}
+        {job && <BoardJob job={job} />}
+        <span className="line-clamp-2">
+          {[where, report?.summary].filter((part) => part !== undefined && part !== "").join(" · ")}
+        </span>
       </span>
       <span className="min-w-0">
         {pr !== undefined && (

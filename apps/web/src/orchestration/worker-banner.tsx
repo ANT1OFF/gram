@@ -2,6 +2,7 @@ import type { Thread, ThreadId } from "@gram/contracts";
 import { Link } from "@tanstack/react-router";
 import { Brain, Columns3, FolderGit2, Pause, Repeat, Settings2 } from "lucide-react";
 
+import { WorkerJobs } from "@/thread/worker-jobs";
 import { openWorkspaceSettings } from "@/settings/workspace-sheet";
 import { Hint } from "@/components/hint";
 import { cn } from "@/lib/utils";
@@ -72,6 +73,7 @@ export function WorkerBanner({
 
   return (
     <>
+      {!!thread.jobs?.length && <WorkerJobs jobs={thread.jobs} />}
       {pause !== undefined && (
         <div
           data-testid="worker-banner-workspace-paused"
