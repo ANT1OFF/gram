@@ -920,8 +920,13 @@ describe.skipIf(!hasGit)("a headless control plane", () => {
           expect(denied.isError).toBe(true);
           const gate = yield* exitGate;
           const script = `console.log("TEST_TOKEN=privateValue");console.log("compiling module");require("node:net").connect(${gate.port},"127.0.0.1").on("end",()=>{console.log("remote compile failed");process.exitCode=7}).resume();`;
+          const acquired = yield* Effect.promise(() =>
+            workerTools.call("acquire_lock", { name: "build" }),
+          );
+          expect(acquired.isError).not.toBe(true);
           const started = yield* Effect.promise(() =>
             workerTools.call("start_job", {
+              lock: "build",
               label: "compile",
               host: "codex box",
               expectedMinutes: 40,
@@ -962,6 +967,15 @@ describe.skipIf(!hasGit)("a headless control plane", () => {
             return (yield* store.listThreads).find((row) => row.id === worker.options.threadId);
           }).pipe(Effect.provideContext(server));
           expect(stored?.jobs).toMatchObject([{ hostId, state: "exited", code: 7 }]);
+          yield* eventually(
+            "the joined job gives back the workspace slot",
+            Effect.gen(function* () {
+              const state = yield* (yield* ThreadStore).getWorkspace(stored!.workspaceId!);
+              return state.resourceLocks?.some(
+                (lock) => lock.name === "build" && lock.releases === 1 && !lock.holders.length,
+              );
+            }).pipe(Effect.provideContext(server)),
+          );
           const armed = yield* Effect.promise(() =>
             workerTools.call("schedule_wake", {
               condition: {

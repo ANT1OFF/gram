@@ -1,6 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
 import {
-  activeJob,
+  hasJobActivity,
   FEATURE_STATIONS,
   STATION_LABELS,
   workerHasOngoingWork,
@@ -61,7 +61,7 @@ export function useRailFacts(workspaceId: WorkspaceId | undefined): RailFacts {
     [cards],
   );
   const jobs = useThreadsStore(
-    useSame((s) => new Set(workers.filter((id) => s.byId[id]?.thread.jobs?.some(activeJob)))),
+    useSame((s) => new Set(workers.filter((id) => hasJobActivity(s.byId[id]?.thread)))),
   );
   const statuses = useThreadsStore(
     useSame((s) =>

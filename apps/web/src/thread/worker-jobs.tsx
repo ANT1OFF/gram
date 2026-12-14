@@ -1,6 +1,7 @@
 import { activeJob, type ThreadId, type WorkerJob } from "@gram/contracts";
 import { ChevronRight } from "lucide-react";
 import { useRef, useState } from "react";
+import { useSame } from "@/stores/use-same";
 import { useNow } from "@/lib/use-now";
 import { useThreadsStore } from "@/stores/threads";
 
@@ -28,11 +29,45 @@ export const jobText = (job: WorkerJob, now: number) => {
   return `${job.label} ${state} on ${job.host} · ${duration}`;
 };
 
+const useLockLines = (id: ThreadId | undefined) =>
+  useThreadsStore(
+    useSame((s) => {
+      const thread = id ? s.byId[id]?.thread : undefined;
+      return (thread?.lockWaits ?? []).map(({ name, behind }) => {
+        const other = s.byId[behind]?.thread;
+        const title = other && other.workspaceId === thread?.workspaceId ? other.title : undefined;
+        return name + " queued behind " + (title || "another worker");
+      });
+    }),
+  );
+
+export function LockWaits({ threadId }: { threadId: ThreadId }) {
+  const lines = useLockLines(threadId);
+  return (
+    <div data-testid="worker-locks" className="shrink-0 border-b border-border px-3 py-1 text-meta">
+      {lines.map((line) => (
+        <div key={line} className="break-words">
+          {line}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function useBoardJob(threadId: ThreadId | undefined) {
+  const waits = useLockLines(threadId);
   const jobs = useThreadsStore((s) => (threadId ? s.byId[threadId]?.thread.jobs : undefined));
   const active = jobs?.filter(activeJob) ?? [];
   const job = jobs && currentJob(jobs);
   const now = useNow(active.length > 0, undefined, 10000);
+  if (waits.length > 0) {
+    return {
+      active: true,
+      title: waits.join(" · "),
+      line: job ? jobText(job, now) : "",
+      tail: job?.tail ?? "",
+    };
+  }
   if (!job) return undefined;
   return {
     active: active.length > 0,

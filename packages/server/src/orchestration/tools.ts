@@ -1,4 +1,4 @@
-import { makeStartJob } from "../jobs/start-job.ts";
+import { makeJobTools } from "../jobs/start-job.ts";
 import { spawnDescription } from "./spawn-description.ts";
 import {
   ANSWER_SOURCE_MAX,
@@ -1118,7 +1118,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
       forwardQuestionTool,
       recordUserAnswerTool,
       report,
-      yield* makeStartJob,
+      ...(yield* makeJobTools),
       scheduleWake,
       cancelWake,
       dependsOn,

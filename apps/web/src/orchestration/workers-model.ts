@@ -1,6 +1,6 @@
 import {
   activityGist,
-  hasRunningJob,
+  hasJobActivity,
   ciFixOwnedPrs,
   capWords,
   reportGist,
@@ -244,7 +244,7 @@ const liveActivity = (
     live.state,
     live.status,
     ownedCi,
-    summary && hasRunningJob(summary.thread),
+    hasJobActivity(summary?.thread),
   );
   if (busy.activity !== "idle" && busy.activity !== "automation") return busy;
   return summary !== undefined && threadWorking(summary, detail)

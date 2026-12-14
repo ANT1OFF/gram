@@ -39,7 +39,7 @@ import {
   HANDOFF_NOTE_MAX_CHARS,
   SwitchNoteMode,
 } from "./orchestration.ts";
-import { WorkerJob } from "./worker-job.ts";
+import { LockWait, WorkerJob } from "./worker-job.ts";
 import { RunWatch } from "./run-watch.ts";
 import { ReviewVerdict } from "./review.ts";
 import { CompactionActivity, ThreadStatus } from "./thread-status.ts";
@@ -1046,6 +1046,7 @@ export const Thread = Schema.Struct({
    */
   extraPrs: Schema.optionalKey(Schema.Array(BoundPr).check(Schema.isMaxLength(MAX_EXTRA_PRS))),
   jobs: Schema.optionalKey(Schema.Array(WorkerJob)),
+  lockWaits: Schema.optionalKey(Schema.Array(LockWait)),
   /** Workflow runs the thread waits on, oldest first; each goes once its run completes. */
   runWatches: Schema.optionalKey(Schema.Array(RunWatch).check(Schema.isMaxLength(MAX_RUN_WATCHES))),
   /** PRs kept out of the PR strip (`pr.hide`), oldest first; bindings are untouched. */

@@ -5,6 +5,7 @@ import {
   effectiveCheckout,
   hostOf,
   LOCAL_HOST_ID,
+  ResourceName,
   sessionHostOf,
   type Thread,
   type ThreadId,
@@ -27,6 +28,7 @@ import { RemoteHosts } from "../host/remote-hosts.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
 import { withLiveTail } from "./live-tail.ts";
 import { remoteProcess } from "./remote.ts";
+import { makeResourceLocks } from "./resource-locks.ts";
 import { jobOwnership } from "./ownership.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
@@ -36,6 +38,7 @@ import { scrubLine, startProcess, type JobEnd } from "./process.ts";
 const name = "start_job";
 const refuse = (message: string) => new AppToolError({ tool: name, message });
 const input = Schema.Struct({
+  lock: Schema.optionalKey(ResourceName),
   command: Schema.optionalKey(Schema.NonEmptyString.check(Schema.isMaxLength(8192))),
   pid: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2147483647 }))),
   cwd: Schema.optionalKey(Schema.NonEmptyString),
@@ -65,7 +68,7 @@ export const jobNotice = (job: WorkerJob) => {
   ].join("\n");
 };
 
-export const makeStartJob = Effect.gen(function* () {
+export const makeJobTools = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const remote = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
   const machines = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
@@ -186,7 +189,9 @@ export const makeStartJob = Effect.gen(function* () {
       yield* deliver(thread, id);
     });
 
-  for (const row of yield* store.listThreads) {
+  const threads = yield* store.listThreads;
+  const locks = yield* makeResourceLocks(threads);
+  for (const row of threads) {
     for (const job of row.jobs ?? []) {
       if (job.notified) continue;
       yield* Effect.forkIn(
@@ -198,12 +203,12 @@ export const makeStartJob = Effect.gen(function* () {
     }
   }
 
-  return defineAppTool({
+  const startJob = defineAppTool({
     descriptor: {
       name,
       class: "outwardGated",
       description:
-        "Run a long shell command in this worker’s checkout, or adopt pid and logPath. End your turn. Gram wakes you with status, duration and a scrubbed log tail. Give label, optional cwd, host (defaults to this worker’s local or joined machine, which is the only target), expectedMinutes and optional new .log, .out or .txt logPath for raw output in your checkout. An adopted PID without an exit status reports lost. Keep secrets out of commands and output.",
+        "Run a long shell command in this worker’s checkout, or adopt pid and logPath. End your turn. Gram wakes you with status, duration and a scrubbed log tail. Give label, optional cwd, host (defaults to this worker’s local or joined machine, which is the only target), expectedMinutes and optional new .log, .out or .txt logPath for raw output in your checkout. Pass lock to attach a slot you hold until the job exits or is lost. An adopted PID without an exit status reports lost. Keep secrets out of commands and output.",
     },
     audience: ["worker"],
     input,
@@ -316,9 +321,17 @@ export const makeStartJob = Effect.gen(function* () {
                         publish,
                       )
                     : Effect.fail(refuse("No remote worker session."));
-              const process = yield* run.pipe(
-                Effect.mapError(() =>
-                  refuse("Could not launch or adopt job. Check cwd, PID and log path."),
+              const reserve =
+                args.lock === undefined
+                  ? Effect.void
+                  : locks.bind(thread, args.lock, workspaceId, job.id);
+              const process = yield* reserve.pipe(
+                Effect.andThen(
+                  run.pipe(
+                    Effect.mapError(() =>
+                      refuse("Could not launch or adopt job. Check cwd, PID and log path."),
+                    ),
+                  ),
                 ),
                 Effect.tapCause((cause) =>
                   (Cause.hasFails(cause)
@@ -358,4 +371,5 @@ export const makeStartJob = Effect.gen(function* () {
         return launched;
       }),
   });
+  return [startJob, ...locks.tools];
 });

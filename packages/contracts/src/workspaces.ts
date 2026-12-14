@@ -741,17 +741,35 @@ export const FeatureGroup = Schema.Struct({
 });
 export type FeatureGroup = typeof FeatureGroup.Type;
 
-/** A workspace with its charter and pause, as it is stored and listed. */
-export const WorkspaceState = Schema.Struct({
-  resourceLocks: Schema.optionalKey(
+export const LockCapacity = Schema.Int.check(Schema.isGreaterThan(0));
+
+const LockGrant = Schema.Struct({ threadId: ThreadId, id: Schema.String });
+
+/** A workspace semaphore. The queue is in grant order. A pending grant still owes a wake. */
+export const ResourceLock = Schema.Struct({
+  name: ResourceName,
+  capacity: Schema.optionalKey(LockCapacity),
+  holders: Schema.Array(ThreadId),
+  releases: Schema.Int,
+  queue: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
-        name: ResourceName,
-        holders: Schema.Array(ThreadId),
-        releases: Schema.Int,
+        threadId: ThreadId,
+        id: Schema.String,
+        priority: Schema.Int,
       }),
     ),
   ),
+  pending: Schema.optionalKey(Schema.Array(LockGrant)),
+  bindings: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ threadId: ThreadId, jobId: Schema.String })),
+  ),
+});
+export type ResourceLock = typeof ResourceLock.Type;
+
+/** A workspace with its charter and pause, as it is stored and listed. */
+export const WorkspaceState = Schema.Struct({
+  resourceLocks: Schema.optionalKey(Schema.Array(ResourceLock)),
   workspace: Workspace,
   charter: OrchestratorCharter,
   /** Each feature's stage by its slug; a feature nobody has staged has no entry. */
