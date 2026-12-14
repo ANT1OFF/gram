@@ -1,0 +1,248 @@
+import { isCredentialPath, CENSOR, redactText } from "@gram/contracts";
+import { realPathSync, relativeInside, isStrictlyInside } from "@gram/git";
+import { openOutside } from "../fs/files.ts";
+import { insideSecret, realSecretPaths, refuseSecretNow } from "../fs/secret-paths.ts";
+import { execFile, spawn } from "node:child_process";
+import { closeSync, constants, fstatSync, openSync, readSync, writeSync } from "node:fs";
+import { basename, dirname, resolve, sep } from "node:path";
+import { promisify, stripVTControlCharacters } from "node:util";
+import * as Effect from "effect/Effect";
+
+export interface JobRequest {
+  readonly root: string;
+  readonly secrets?: ReadonlyArray<string>;
+  readonly cwd?: string;
+  readonly command?: string;
+  readonly pid?: number;
+  readonly logPath?: string;
+}
+
+export interface JobEnd {
+  readonly state: "lost" | "exited";
+  readonly code?: number;
+  readonly signal?: string;
+  readonly tail: string;
+}
+
+export interface JobProcess {
+  readonly pid: number;
+  readonly ended: Effect.Effect<JobEnd>;
+}
+
+const MAX_LINE = 1024;
+const MAX_LINES = 20;
+const MAX_TAIL = 4096;
+
+export const scrubLine = (input: string) => {
+  const line = stripVTControlCharacters(input);
+  if (
+    line.length > MAX_LINE ||
+    /[\p{Cc}\p{Cf}]|:\/\/|\b[A-Za-z_][\w.-]*=|\b(?:token|password|secret|authorization|cookie|credential|api[_-]?key|bearer|basic)\b|-----|[\w+/=-]{32,}/iu.test(
+      line,
+    )
+  )
+    return CENSOR;
+  return redactText(line);
+};
+
+const logTail = (fd?: number) => {
+  const lines: string[] = [];
+  let key = false;
+  let writable = fd !== undefined;
+  const append = (raw: string) => {
+    if (/-----BEGIN /.test(raw)) key = true;
+    const line = key ? CENSOR : scrubLine(raw);
+    if (/-----END /.test(raw)) key = false;
+    lines.push(line);
+    if (lines.length > MAX_LINES) lines.shift();
+    if (writable && fd !== undefined) {
+      try {
+        writeSync(fd, line + "\n");
+      } catch {
+        writable = false;
+      }
+    }
+  };
+  return {
+    append,
+    text: () => lines.join("\n").slice(-MAX_TAIL),
+  };
+};
+
+// Keep partial lines private until a delimiter arrives. Never emit the suffix of an oversized line.
+const collect = (stream: NodeJS.ReadableStream, append: (line: string) => void) => {
+  let pending = "";
+  stream.setEncoding("utf8");
+  stream.on("data", (chunk: string) => {
+    const parts = chunk.split(/\r?\n/);
+    for (const [i, part] of parts.entries()) {
+      if (pending.length <= MAX_LINE) pending += part.slice(0, MAX_LINE + 1);
+      if (i < parts.length - 1) {
+        append(pending);
+        pending = "";
+      }
+    }
+  });
+  stream.once("end", () => {
+    if (pending) append(pending);
+  });
+};
+
+export const inside = (root: string, path: string) => {
+  const rel = relativeInside(root, path);
+  if (rel === undefined || rel.split(sep).includes(".git") || isCredentialPath(path))
+    throw new Error("Outside checkout");
+  return path;
+};
+
+const openLog = (root: string, cwd: string, name: string, secrets: ReadonlyArray<string>) => {
+  const path = resolve(cwd, name);
+  const target = inside(root, resolve(realPathSync(dirname(path)), basename(path)));
+  if (insideSecret(target, secrets)) throw new Error("Invalid log");
+  const fd = openSync(
+    target,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+    0o600,
+  );
+  const stat = fstatSync(fd);
+  if (
+    !stat.isFile() ||
+    stat.nlink !== 1 ||
+    stat.uid !== process.getuid?.() ||
+    realPathSync(target) !== target
+  ) {
+    closeSync(fd);
+    throw new Error("Unsafe log");
+  }
+  return fd;
+};
+
+const readLog = (fd: number) => {
+  const size = fstatSync(fd).size;
+  const offset = Math.max(0, size - 32_768);
+  const buf = Buffer.alloc(size - offset);
+  const bytes = readSync(fd, buf, 0, buf.length, offset);
+  const lines = buf.toString("utf8", 0, bytes).split(/\r?\n/);
+  const tail = logTail();
+  for (const line of lines.slice(offset === 0 ? 0 : 1)) tail.append(line);
+  return tail.text();
+};
+
+// Never infer a successful exit from a missing or reused PID. ps reads no arguments or environment.
+export const processIdentity = (pid: number) =>
+  Effect.tryPromise(() =>
+    promisify(execFile)("/bin/ps", ["-p", String(pid), "-o", "uid=,stat=,lstart="], {
+      env: { LC_ALL: "C" },
+    }),
+  ).pipe(
+    Effect.map(({ stdout }) => {
+      const [uid, state, ...start] = stdout.trim().split(/\s+/);
+      return Number(uid) === process.getuid?.() && state && !state.startsWith("Z") && start.length
+        ? start.join(" ")
+        : undefined;
+    }),
+    Effect.orElseSucceed(() => undefined),
+  );
+
+const adoptJob = (request: JobRequest, pid: number, root: string, cwd: string) =>
+  Effect.gen(function* () {
+    const identity = yield* processIdentity(pid);
+    if (!identity || !request.logPath) return yield* Effect.fail(new Error("Missing PID or log"));
+    const path = inside(root, resolve(cwd, request.logPath));
+    const secrets = request.secrets ?? [];
+    const open = Effect.gen(function* () {
+      const file = yield* openOutside(
+        path,
+        {},
+        (real) => real === path && isStrictlyInside(root, real),
+        { regularFile: true },
+      );
+      yield* refuseSecretNow(file, path, secrets);
+      const stat = yield* Effect.tryPromise(() => file.stat({ bigint: true }));
+      if (stat.nlink !== 1n || Number(stat.uid) !== process.getuid?.())
+        return yield* Effect.fail(new Error("Unsafe log"));
+      return { file, stat };
+    });
+    const { stat } = yield* Effect.scoped(open);
+    return {
+      pid,
+      ended: Effect.gen(function* () {
+        while ((yield* processIdentity(pid)) === identity) yield* Effect.sleep(3000);
+        const tail = yield* open.pipe(
+          Effect.flatMap(({ file, stat: now }) =>
+            Effect.try(() =>
+              stat.dev === now.dev && stat.ino === now.ino ? readLog(file.fd) : "",
+            ),
+          ),
+          Effect.scoped,
+          Effect.orElseSucceed(() => ""),
+        );
+        return { state: "lost" as const, tail };
+      }),
+    };
+  });
+
+export const startProcess = (request: JobRequest): Effect.Effect<JobProcess, unknown> =>
+  Effect.gen(function* () {
+    const root = yield* Effect.try(() => realPathSync(request.root));
+    const secrets = realSecretPaths(request.secrets ?? []);
+    const cwd = yield* Effect.try(() =>
+      inside(root, realPathSync(resolve(root, request.cwd ?? "."))),
+    );
+    if (
+      insideSecret(cwd, secrets) ||
+      (request.logPath !== undefined &&
+        !/^[\w-][\w.-]*\.(log|txt|out)$/i.test(basename(request.logPath)))
+    )
+      return yield* Effect.fail(new Error("Unsafe job path"));
+    if (request.pid !== undefined) return yield* adoptJob(request, request.pid, root, cwd);
+    return yield* Effect.try(() => {
+      if (!request.command?.trim()) throw new Error("Missing command");
+      const fd =
+        request.logPath === undefined ? undefined : openLog(root, cwd, request.logPath, secrets);
+      const tail = logTail(fd);
+      const { HOME, PATH, LANG, TMPDIR, USER } = process.env;
+      let closed = false;
+      const close = () => {
+        if (closed || fd === undefined) return;
+        closed = true;
+        closeSync(fd);
+      };
+      try {
+        const child = spawn("/bin/sh", ["-c", request.command], {
+          cwd,
+          env: { HOME, PATH, LANG, TMPDIR, USER },
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        collect(child.stdout, tail.append);
+        collect(child.stderr, tail.append);
+        const result = new Promise<JobEnd>((done) => {
+          child.once("error", () => done({ state: "lost", tail: tail.text() }));
+          // A grandchild can inherit a pipe. Give the last writes a chance to drain,
+          // but don't wait for that grandchild to exit before reporting the shell.
+          let drain: NodeJS.Timeout | undefined;
+          child.once("exit", () => {
+            drain = setTimeout(() => {
+              child.stdout.destroy();
+              child.stderr.destroy();
+            }, 1000);
+          });
+          child.once("close", (code, signal) => {
+            clearTimeout(drain);
+            close();
+            done({
+              state: "exited",
+              tail: tail.text(),
+              ...(code === null ? {} : { code }),
+              ...(signal === null ? {} : { signal }),
+            });
+          });
+        });
+        if (child.pid === undefined) throw new Error("No process");
+        return { pid: child.pid, ended: Effect.promise(() => result) };
+      } catch (error) {
+        close();
+        throw error;
+      }
+    });
+  });

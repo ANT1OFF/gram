@@ -1,5 +1,6 @@
 import {
   FINISHED_STATES,
+  hasRunningJob,
   openStep,
   type PendingWake,
   type Thread,
@@ -14,6 +15,7 @@ export const waitingOnAutomation = (
   thread: Thread,
   wakes: ReadonlyArray<PendingWake> = [],
 ): boolean =>
+  hasRunningJob(thread) ||
   wakes.length > 0 ||
   (thread.runWatches?.length ?? 0) > 0 ||
   [thread.boundPr, ...(thread.extraPrs ?? [])].some(
@@ -26,6 +28,7 @@ export const quietOfWorker = (facts: WorkerFacts, state: WorkerState): WorkerQui
     (report?.state === "blocked" || report?.state === "question") &&
     (facts.memo?.lastInputAt === undefined || report.at >= facts.memo.lastInputAt);
   if (
+    hasRunningJob(facts.thread) ||
     facts.thread.parked ||
     facts.compacting === true ||
     facts.thread.machineMove !== undefined ||
