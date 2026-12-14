@@ -333,7 +333,7 @@ export const OrchestrationLive = Layer.effect(
 
     const { policyFor, opening, modeAfterSwitch } = makeSessionPolicy(kit);
 
-    const { openModel, taskPreflight, withTaskStartup } = makeTaskStartup(kit);
+    const { openModel, taskPreflight, withTaskStartup, startupKeys } = makeTaskStartup(kit);
 
     const {
       cancelDelivery,
@@ -483,9 +483,7 @@ export const OrchestrationLive = Layer.effect(
         const holderId = state.workspace.orchestratorThreadId;
         const holder = holderId === undefined ? undefined : yield* findThread(holderId);
         if (holder === undefined) {
-          const own = state.charter.orchestratorModel;
-          if (own !== undefined && !("tier" in own) && sameTaskModel(own, picked)) return undefined;
-          yield* setCharter(state.workspace.id, { ...state.charter, orchestratorModel: picked });
+          yield* checkCharter(state, { ...state.charter, orchestratorModel: picked });
           return undefined;
         }
         const switching = holder.sessionSwitch?.target;
@@ -525,11 +523,13 @@ export const OrchestrationLive = Layer.effect(
       whileWorkspaceStays,
       removeWorkspace,
       open,
+      openForTask,
       openFromProfile,
       arrive,
     } = yield* makeWorkspacesHere(kit, {
       forgetReasons,
       openModel,
+      startupKeys,
       endRecovery,
       deliveryFor,
       checkCharter,
@@ -810,6 +810,7 @@ export const OrchestrationLive = Layer.effect(
       userChoseMode: (threadId) =>
         Effect.asVoid(Effect.sync(() => kit.openedInAuto.delete(threadId))),
       reopen,
+      checkNewCharter: (charter) => checkCharter(undefined, charter),
       orchestratorOpening: (charter) =>
         openModel(charter).pipe(
           Effect.catchTag("AgentUnavailable", (error) =>
@@ -857,7 +858,7 @@ export const OrchestrationLive = Layer.effect(
       briefFooter,
       taskPreflight,
       prepareTaskOrchestrator,
-      withTaskStartup,
+      withTaskStartup: withTaskStartup(openForTask),
       addRepoNeedsApproval,
       describeAddRepo,
       addWorkerRepo,

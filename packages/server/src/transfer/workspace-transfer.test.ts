@@ -315,6 +315,33 @@ describe.skipIf(!hasGit)("moving a workspace to another server", () => {
             ).toContain("workspace id");
             yield* nothingHere;
 
+            const { orchestrator: _orchestrator, ...withoutHolder } = bundle;
+            const { orchestratorThreadId: _thread, ...workspaceWithoutHolder } =
+              bundle.workspace.workspace;
+            for (const autonomy of ["publish", "supervised"] as const) {
+              const charter = {
+                ...bundle.workspace.charter,
+                autonomy,
+                orchestratorModel: { agent: "antigravity", model: "gemini-test" } as const,
+              };
+              expect(
+                yield* refused(
+                  overTheWire(
+                    {
+                      ...withoutHolder,
+                      workspace: {
+                        ...bundle.workspace,
+                        workspace: workspaceWithoutHolder,
+                        charter,
+                      },
+                    },
+                    place,
+                  ),
+                ),
+              ).toContain("Full autonomy");
+              yield* nothingHere;
+            }
+
             const first = yield* transfer.importWorkspace(overTheWire(bundle, place));
             expect(first.orchestrator).toBe("restored");
             yield* TestClock.adjust("60 seconds");

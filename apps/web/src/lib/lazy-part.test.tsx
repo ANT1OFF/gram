@@ -2,7 +2,7 @@
 import { renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { lazyPart, lazyParts } from "./lazy-part";
+import { lazyPart, lazyParts, useCancelOnEscape } from "./lazy-part";
 
 describe("lazyPart", () => {
   it("loads only once wanted, then hands every reader the same module", async () => {
@@ -38,5 +38,25 @@ describe("lazyPart", () => {
   it("lists every part for the shell's idle preload", () => {
     const part = lazyPart(async () => 1);
     expect(lazyParts()).toContain(part);
+  });
+
+  it("cancels an opening overlay when Escape fires while its chunk is still loading", () => {
+    const cancel = vi.fn();
+    const { rerender } = renderHook(({ loading }) => useCancelOnEscape(loading, cancel), {
+      initialProps: { loading: false },
+    });
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(cancel).not.toHaveBeenCalled();
+
+    rerender({ loading: true });
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+    expect(cancel).not.toHaveBeenCalled();
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    expect(cancel).toHaveBeenCalledTimes(1);
+
+    rerender({ loading: false });
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,5 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 
+import { useSubscription } from "./effects";
+
 /**
  * A part of the app left out of the first download: a dialog's body, a sheet, a view. The shell
  * preloads it once the window is idle after first paint (`usePreloadAfterPaint`), so it's usually
@@ -62,3 +64,21 @@ export function lazyPart<T>(load: () => Promise<T>): LazyPart<T> {
 
 /** Every part made so far, for the shell's idle preload. */
 export const lazyParts = (): readonly LazyPart<unknown>[] => parts;
+
+/**
+ * Cancels a lazy overlay that has been asked to open while its chunk is still in flight when
+ * Escape is pressed, so a quick Escape before `<Dialog.Root open>` mounts never lets the overlay
+ * appear once the chunk arrives.
+ */
+export function useCancelOnEscape(loading: boolean, cancel: () => void): void {
+  useSubscription(() => {
+    if (!loading) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      cancel();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [loading, cancel]);
+}

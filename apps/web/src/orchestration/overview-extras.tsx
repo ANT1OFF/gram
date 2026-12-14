@@ -18,8 +18,8 @@ import { useShortcutHint, withHint } from "@/keyboard/use-shortcut-hint";
 import { openExternalUrl } from "@/api/open-external";
 import { PrMarkIcon } from "@/components/pr-marks";
 import { prMarksOf, prTooltipOf, worstPrMark } from "@/components/pr-marks-model";
-import { useOpenPrRows } from "@/reviews/open-prs";
-import { useReviewRequests } from "@/reviews/review-requests";
+import { useOpenPrRows } from "@/reviews/use-open-prs";
+import { useReviewRequests } from "@/reviews/use-review-requests";
 import { LimitBar, useLimitsNow } from "@/shell/usage-meter";
 import { cn } from "@/lib/utils";
 import { TopLeftNav } from "@/shell/top-left-nav";
@@ -52,7 +52,12 @@ import {
 } from "./overview-section";
 import { StatusDot, type DotState } from "./status-dot";
 import { useFinishedWorkerPages } from "./use-finished-workers";
-import { useOrchestratorLedger, useOrchestratorLedgers, useWorkspaces } from "./use-orchestration";
+import {
+  selectQuietLedger,
+  useOrchestratorLedger,
+  useOrchestratorLedgersSelect,
+  useWorkspaces,
+} from "./use-orchestration";
 import { useThreadsListed } from "@/embed/store";
 import {
   EmbedAccount,
@@ -246,7 +251,7 @@ export function useOverviewDone(): { rows: readonly RecentDone[]; now: number } 
   const api = useApi();
   const workspaces = useWorkspaces();
   const ids = useMemo(() => workspaces.map((state) => state.workspace.id), [workspaces]);
-  const ledgers = useOrchestratorLedgers(ids);
+  const ledgers = useOrchestratorLedgersSelect(ids, selectQuietLedger);
   const { finished } = useFinishedWorkerPages(ids);
   const { data: projects } = useQuery({
     queryKey: ["projects"],

@@ -112,7 +112,9 @@ export function VirtualRows<T>({
   items,
   rowKey,
   estimate,
+  estimateItem,
   sizeClass,
+  initialMargin = 0,
   gap = 0,
   current = -1,
   retainedKeys,
@@ -127,11 +129,18 @@ export function VirtualRows<T>({
   rowKey: (item: T) => string;
   /** A row's height before it has drawn, in pixels. */
   estimate: number;
+  /** Per-item height estimate before measurement, for rows whose sizes vary predictably. */
+  estimateItem?: (item: T, index: number) => number;
   /**
    * The kind of row an item draws, when the kinds differ in height (a one-line or a two-line
    * row): a row not drawn yet is guessed from the drawn rows of its own kind.
    */
   sizeClass?: (item: T) => string;
+  /**
+   * Approximate pixel offset from the scroll container top on first render before layout
+   * measurement, so lists below the fold avoid mounting offscreen rows on frame 1.
+   */
+  initialMargin?: number;
   /** The space between rows, in pixels, as the list's `gap` would leave it. */
   gap?: number;
   /** The index of the row that counts as current (`aria-current`), for a jump to it; -1 for none. */
@@ -153,7 +162,7 @@ export function VirtualRows<T>({
     root.current = node;
   }, []);
   const scroller = useRef<HTMLElement | null>(null);
-  const [margin, setMargin] = useState(0);
+  const [margin, setMargin] = useState(initialMargin);
   const [focused, setFocused] = useState<string>();
   const [dragged, setDragged] = useState<string>();
   const keep = new Set<number>();
@@ -187,8 +196,13 @@ export function VirtualRows<T>({
     },
     estimateSize: (index) => {
       const item = items[index];
-      if (byClass === undefined || sizeClass === undefined || item === undefined) return typical;
-      return byClass.get(sizeClass(item)) ?? typical;
+      if (item === undefined) return typical;
+      if (byClass !== undefined && sizeClass !== undefined) {
+        const measured = byClass.get(sizeClass(item));
+        if (measured !== undefined) return measured;
+      }
+      if (estimateItem !== undefined) return estimateItem(item, index);
+      return typical;
     },
     getItemKey: (index) => (items[index] === undefined ? index : rowKey(items[index])),
     gap,

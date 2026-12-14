@@ -16,6 +16,7 @@ import {
   overviewState,
   plainActivity,
   plainRunning,
+  reuseOverviewFeatures,
   overviewSummary,
   stateWordShown,
   rowTone,
@@ -616,5 +617,34 @@ describe("plain status lines", () => {
     expect(plainRunning("Running: 2 shells and a subagent")).toBe(
       "Running 2 shells and a subagent",
     );
+  });
+});
+
+describe("reuseOverviewFeatures", () => {
+  it("preserves unchanged worker row references when a sibling worker updates", () => {
+    const first = overviewFeatures(
+      [card("f1", [worker("w1", { now: "reading" }), worker("w2", { now: "testing" })])],
+      new Map(),
+    );
+    const same = reuseOverviewFeatures(
+      first,
+      overviewFeatures(
+        [card("f1", [worker("w1", { now: "reading" }), worker("w2", { now: "testing" })])],
+        new Map(),
+      ),
+    );
+    expect(same).toBe(first);
+
+    const updated = reuseOverviewFeatures(
+      first,
+      overviewFeatures(
+        [card("f1", [worker("w1", { now: "reading" }), worker("w2", { now: "building" })])],
+        new Map(),
+      ),
+    );
+    expect(updated).not.toBe(first);
+    expect(updated[0]!.rows[0]).toBe(first[0]!.rows[0]);
+    expect(updated[0]!.rows[1]).not.toBe(first[0]!.rows[1]);
+    expect(updated[0]!.rows[1]!.now).toBe("building");
   });
 });

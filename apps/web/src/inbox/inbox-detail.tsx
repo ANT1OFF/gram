@@ -31,7 +31,7 @@ import {
 } from "@/orchestration/ask-model";
 import { AskItem } from "@/orchestration/ask-stack";
 import { useAskStackStore } from "@/orchestration/ask-stack-store";
-import { FailureRowView } from "@/orchestration/failures-card";
+import { FailureRowView } from "@/orchestration/failures-card-body";
 import { itemText, type NeedsYouItem } from "@/orchestration/needs-you-items";
 import { useDerivedAsks } from "@/orchestration/needs-you-store";
 import { canDismiss, kindOf, useNeedsYouActions } from "@/orchestration/needs-you-row";
