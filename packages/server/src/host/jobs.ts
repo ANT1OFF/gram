@@ -1,15 +1,24 @@
 import type { HostUnavailable, ThreadId } from "@gram/contracts";
-import { HostFailed, type HostJobResult, type HostJobStart } from "@gram/contracts/host";
+import {
+  HostFailed,
+  hostServes,
+  type HostHello,
+  type HostJobObservation,
+  type HostJobResult,
+  type HostJobStart,
+} from "@gram/contracts/host";
 import { canonicalizeOrOwned } from "@gram/git";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
 import { dirname, resolve } from "node:path";
+import { observeTarget } from "../jobs/observe.ts";
 import { startProcess } from "../jobs/process.ts";
 import type { FolderGate } from "./folders.ts";
 import type { HostSessionsService } from "./sessions.ts";
 
 interface Jobs<E> {
+  readonly observe?: (request: HostJobObservation) => Effect.Effect<string, E>;
   readonly start: (request: HostJobStart) => Effect.Effect<number, E>;
   readonly wait: (
     request: Pick<HostJobStart, "id" | "threadId">,
@@ -27,6 +36,8 @@ export const jobsServed = (
   jobs: HostJobs | undefined,
   gated: <A>(run: Effect.Effect<A, HostFailed>) => Effect.Effect<A, HostFailed>,
 ) => ({
+  "host.jobs.observe": (request: HostJobObservation) =>
+    jobs?.observe?.(request) ?? Effect.fail(unsupported),
   "host.jobs.start": (request: HostJobStart) =>
     jobs ? gated(jobs.start(request)) : Effect.fail(unsupported),
   "host.jobs.wait": (request: Pick<HostJobStart, "id" | "threadId">) =>
@@ -34,9 +45,17 @@ export const jobsServed = (
 });
 
 export const jobCalls = <E>(
-  client: { "host.jobs.start": Jobs<E>["start"]; "host.jobs.wait": Jobs<E>["wait"] },
+  hello: HostHello,
+  client: {
+    "host.jobs.observe": NonNullable<Jobs<E>["observe"]>;
+    "host.jobs.start": Jobs<E>["start"];
+    "host.jobs.wait": Jobs<E>["wait"];
+  },
   through: <A>(call: Effect.Effect<A, E>) => Effect.Effect<A, HostUnavailable | HostFailed>,
 ): HostJobsConnection => ({
+  ...(hostServes(hello, "worker-waits")
+    ? { observe: (request: HostJobObservation) => through(client["host.jobs.observe"](request)) }
+    : {}),
   start: (request) => through(client["host.jobs.start"](request)),
   wait: (request) => through(client["host.jobs.wait"](request)),
 });
@@ -61,6 +80,31 @@ export const jobsOn = (
     const launch = yield* Semaphore.make(1);
     return {
       running: () => active.size,
+      observe: ({ root, handle, threadId, target, baseline, otherCheckouts }) =>
+        Effect.gen(function* () {
+          if (!sessions.workerJobScope) return yield* refused();
+          const folder = yield* gate.admit(root, "session").pipe(Effect.mapError(refused));
+          const ownership = yield* sessions.workerJobScope(
+            handle,
+            threadId,
+            root,
+            target.kind === "processExited" && baseline === undefined,
+          );
+          for (const pid of active) ownership.excluded.add(pid);
+          return yield* observeTarget({
+            root: folder.path,
+            target,
+            secrets,
+            ...(baseline === undefined ? {} : { baseline }),
+            adoption: {
+              ...ownership,
+              otherCheckouts: [...ownership.otherCheckouts, ...(otherCheckouts ?? [])].map(
+                canonicalizeOrOwned,
+              ),
+            },
+            admit: (parent) => gate.admit(parent, "session"),
+          }).pipe(Effect.mapError(refused));
+        }),
       start: (request) =>
         launch.withPermits(1)(
           Effect.gen(function* () {

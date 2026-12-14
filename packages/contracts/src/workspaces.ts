@@ -23,6 +23,7 @@ import {
 } from "./recommended.ts";
 import { FeatureStage, OrchestrationPause } from "./orchestration.ts";
 import { WORKERS_PER_MACHINE_DEFAULT, WORKERS_PER_MACHINE_MAX } from "./worker-packing.ts";
+import { ResourceName } from "./wake-conditions.ts";
 import { WorkspaceRoutines } from "./routines.ts";
 
 /** An embedding app's id for an environment: short, printable, no spaces. */
@@ -742,6 +743,15 @@ export type FeatureGroup = typeof FeatureGroup.Type;
 
 /** A workspace with its charter and pause, as it is stored and listed. */
 export const WorkspaceState = Schema.Struct({
+  resourceLocks: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        name: ResourceName,
+        holders: Schema.Array(ThreadId),
+        releases: Schema.Int,
+      }),
+    ),
+  ),
   workspace: Workspace,
   charter: OrchestratorCharter,
   /** Each feature's stage by its slug; a feature nobody has staged has no entry. */

@@ -3,6 +3,8 @@ import { HostCheckResult, HostCheckRepositorySetup } from "./host-checks.ts";
 export { HostCheckResult, HostCheckFailure } from "./host-checks.ts";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
+import { HostJobObservation, HostJobStart, HostJobResult } from "./host-jobs.ts";
+export { HostJobObservation, HostJobStart, HostJobResult };
 import { AgentEvent } from "../agent.ts";
 import { HostAppToolsAnswer, HostAppToolsRequest } from "./host-app-tools.ts";
 import { Connector } from "../connectors.ts";
@@ -17,16 +19,10 @@ import {
 import { BrowserScope, CodexSurfaces } from "../settings.ts";
 import { CodexHome } from "../codex-home.ts";
 import { SessionMcpServer } from "../session-mcp.ts";
+import { HostUserInput } from "./host-input.ts";
 import { FsFilesResult, FsResolveResult } from "../fs-files.ts";
 import { FsSearchResult } from "../fs-search.ts";
-import {
-  AgentKind,
-  Checkout,
-  ModelRef,
-  PermissionMode,
-  RequestAnswer,
-  UserInput,
-} from "../domain.ts";
+import { AgentKind, Checkout, ModelRef, PermissionMode, RequestAnswer } from "../domain.ts";
 import { FolderListing, FsFile, FsListing, HostFolderChecked } from "../fs.ts";
 import { GitState } from "../git.ts";
 import { ClaudeSignIn } from "../launch-checks.ts";
@@ -380,27 +376,6 @@ export const HostTerminalRoot = Schema.Union([
   }),
   Schema.Struct({ kind: Schema.Literal("remove"), pid: Schema.Int }),
 ]);
-
-export const HostJobStart = Schema.Struct({
-  id: Schema.String.check(Schema.isUUID()),
-  handle: Schema.String,
-  threadId: ThreadId,
-  root: Schema.NonEmptyString,
-  cwd: Schema.optionalKey(Schema.NonEmptyString),
-  command: Schema.optionalKey(Schema.NonEmptyString.check(Schema.isMaxLength(8192))),
-  pid: Schema.optionalKey(PositiveInt),
-  otherCheckouts: Schema.optionalKey(Schema.Array(Schema.String)),
-  logPath: Schema.optionalKey(Schema.NonEmptyString),
-});
-export type HostJobStart = typeof HostJobStart.Type;
-
-export const HostJobResult = Schema.Struct({
-  state: Schema.Literals(["lost", "exited"]),
-  code: Schema.optionalKey(Schema.Int),
-  signal: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^SIG[A-Z0-9]{1,12}$/))),
-  tail: Schema.String.check(Schema.isMaxLength(4096)),
-});
-export type HostJobResult = typeof HostJobResult.Type;
 
 /**
  * An agent session to open on the host, named by the control plane (`handle`) so it can close one
@@ -854,6 +829,11 @@ export const HostRpcs = RpcGroup.make(
     success: PositiveInt,
     error: HostFailed,
   }),
+  Rpc.make("host.jobs.observe", {
+    payload: HostJobObservation,
+    success: Schema.String.check(Schema.isMaxLength(128)),
+    error: HostFailed,
+  }),
   Rpc.make("host.jobs.wait", {
     payload: { id: Schema.String, threadId: ThreadId },
     success: HostJobResult,
@@ -952,7 +932,7 @@ export const HostRpcs = RpcGroup.make(
   Rpc.make("host.sessions.send", {
     payload: {
       ...session,
-      input: UserInput,
+      input: HostUserInput,
       messageId: Schema.optionalKey(Schema.String),
       /** Taken once per session on a host that serves `deliveries`. */
       deliveryId: Schema.optionalKey(Schema.String),
@@ -960,7 +940,7 @@ export const HostRpcs = RpcGroup.make(
     error: HostFailed,
   }),
   Rpc.make("host.sessions.steer", {
-    payload: { ...session, input: UserInput, deliveryId: Schema.optionalKey(Schema.String) },
+    payload: { ...session, input: HostUserInput, deliveryId: Schema.optionalKey(Schema.String) },
     error: HostFailed,
   }),
   Rpc.make("host.sessions.interrupt", {

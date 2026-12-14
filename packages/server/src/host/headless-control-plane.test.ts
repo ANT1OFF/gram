@@ -4,6 +4,7 @@
 // host parts over the fake agent. Nothing runs in the server; an orchestrator and a worker run on
 // the machine.
 
+import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { KEYLESS_ANSWER } from "../rpc/handlers/respond.ts";
 import { execFileSync } from "node:child_process";
@@ -14,6 +15,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  writeFileSync,
   realpathSync,
   rmSync,
 } from "node:fs";
@@ -200,6 +202,8 @@ const machineService = (
         features: HOST_FEATURES,
         platform: process.platform,
         pid: process.pid,
+        diskId: randomUUID(),
+        bootId: randomUUID(),
       },
       files: filesOn(proc),
       folders,
@@ -948,6 +952,35 @@ describe.skipIf(!hasGit)("a headless control plane", () => {
             return (yield* store.listThreads).find((row) => row.id === worker.options.threadId);
           }).pipe(Effect.provideContext(server));
           expect(stored?.jobs).toMatchObject([{ hostId, state: "exited", code: 7 }]);
+          const armed = yield* Effect.promise(() =>
+            workerTools.call("schedule_wake", {
+              condition: {
+                kind: "fileContains",
+                host: "codex box",
+                path: "result.txt",
+                marker: "done",
+              },
+              note: "collect",
+            }),
+          );
+          expect(armed.isError, JSON.stringify(armed.content)).not.toBe(true);
+          yield* worker.completeTurn("Waiting for a file.");
+          yield* eventually(
+            "the joined worker at rest",
+            Effect.gen(function* () {
+              const status = yield* (yield* ThreadRuntimes).status(stored!.id);
+              return status === "idle";
+            }).pipe(Effect.provideContext(server)),
+          );
+          writeFileSync(join(worker.options.cwd, "result.txt"), "done private-output");
+          const fileWake = yield* eventually(
+            "file condition from the joined machine",
+            Effect.sync(() =>
+              worker.sent.find((input) => input.text.includes("condition: fileContains")),
+            ),
+          );
+          expect(fileWake.text).not.toContain("private-output");
+          expect(worker.sent).toHaveLength(3);
         }
 
         // Nothing ran here.

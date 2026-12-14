@@ -8,7 +8,8 @@ import { basename, dirname, resolve, sep } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { StringDecoder } from "node:string_decoder";
 import * as Effect from "effect/Effect";
-import { adoptableIdentity, processIdentity, type AdoptionScope } from "./adoption.ts";
+import { waitForPidLoss } from "./pid-exit.ts";
+import { adoptableIdentity, type AdoptionScope } from "./adoption.ts";
 
 export interface JobRequest {
   readonly adoption?: AdoptionScope;
@@ -178,7 +179,7 @@ const adoptJob = (request: JobRequest, pid: number, root: string, cwd: string) =
     return {
       pid,
       ended: Effect.gen(function* () {
-        while ((yield* processIdentity(pid)) === identity) yield* Effect.sleep(3000);
+        yield* waitForPidLoss(pid, identity);
         const tail = yield* open.pipe(
           Effect.flatMap(({ file, stat: now }) =>
             Effect.try(() =>

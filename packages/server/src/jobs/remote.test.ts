@@ -232,6 +232,22 @@ describe("a joined machine job", () => {
         ]) {
           expect(yield* Effect.flip(jobs.start({ ...run, ...invalid }))).toBeInstanceOf(HostFailed);
         }
+        for (const invalid of [
+          { threadId: other },
+          { handle: "stale" },
+          { root: home },
+          { target: { kind: "fileExists" as const, path: "protected/result.txt" } },
+          { target: { kind: "processExited" as const, pid: process.pid } },
+        ]) {
+          const observation = {
+            root,
+            handle,
+            threadId,
+            target: { kind: "fileExists" as const, path: "waiting" },
+            ...invalid,
+          };
+          expect(yield* Effect.flip(jobs.observe(observation))).toBeInstanceOf(HostFailed);
+        }
         expect(jobs.running()).toBe(0);
         if (process.platform !== "win32") {
           expect(yield* jobs.start(run)).toBeGreaterThan(0);

@@ -1,5 +1,5 @@
 import type { HostId, HostUnavailable } from "@gram/contracts";
-import type { HostJobStart } from "@gram/contracts/host";
+import type { HostJobObservation, HostJobStart } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -17,7 +17,7 @@ const lost: JobEnd = { state: "lost", tail: "" };
 const reconnected = (hosts: Machines, before: Machine, watch: Watch) =>
   Effect.gen(function* () {
     const boot = before.process?.bootId;
-    if (!boot || !watch) return;
+    if (!boot || !before.process?.diskId || !watch) return;
     const changes = yield* Queue.sliding<void>(1);
     const stop = watch(() => Queue.offerUnsafe(changes, undefined));
     yield* Effect.addFinalizer(() => Effect.sync(stop));
@@ -92,4 +92,22 @@ export const remoteProcess = (
       pid,
       ended: remoteExit(hosts, host, watch, { id: request.id, threadId: request.threadId }),
     };
+  });
+
+export const remoteObservation = (
+  hosts: Machines,
+  initial: Machine,
+  watch: Watch,
+  request: HostJobObservation,
+) =>
+  Effect.gen(function* () {
+    let machine: Machine | undefined = initial;
+    while (machine?.jobs?.observe) {
+      const found = yield* machine.jobs
+        .observe(request)
+        .pipe(Effect.catchTag("HostUnavailable", () => Effect.succeed(undefined)));
+      if (found !== undefined) return found;
+      machine = yield* reconnected(hosts, machine, watch);
+    }
+    return yield* Effect.fail(new Error("Observation unavailable"));
   });

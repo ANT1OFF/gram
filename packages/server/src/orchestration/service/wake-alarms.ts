@@ -285,6 +285,7 @@ export const makeWakeAlarms = (kit: OrchestrationKit, deps: WakeAlarmsDeps) => {
         }
         for (const alarm of dropped) {
           yield* disarmWake(wakeAlarms, alarm.id);
+          if (alarm.conditionState) yield* kit.conditions.nudge(alarm.conditionState.spec.kind);
         }
         if (dropped.length > 0) {
           yield* syncPrWatches(workspaceId);

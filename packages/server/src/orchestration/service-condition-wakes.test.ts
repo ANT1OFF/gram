@@ -2,6 +2,13 @@
 // finishing, for a plain thread's own wakes and a workspace's, once each, debounced, over a restart,
 // on their fallback time and under the per-thread cap.
 import { describe, expect, it } from "@effect/vitest";
+import { mkdirSync, writeFileSync, appendFileSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { ThreadStore } from "../persistence/thread-store.ts";
+import { EventHub } from "../events/event-hub.ts";
+import { exitGate } from "../jobs/test-exit-gate.ts";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import { hasGit } from "../git/test-repo.ts";
@@ -40,6 +47,197 @@ const openPlain = (world: World, title: string) =>
   });
 
 describe.skipIf(!hasGit)("condition wakes", () => {
+  it.effect("follows a supervised job by id and reports the actual exit code", () =>
+    inServer((world) =>
+      Effect.gen(function* () {
+        yield* openProject(world);
+        const { thread, session } = yield* openPlain(world, "Job exit");
+        const runtimes = yield* ThreadRuntimes;
+        const job = {
+          id: "original",
+          host: "local",
+          label: "managed",
+          pid: 12345,
+          startedAt: 0,
+          tail: "",
+        };
+        yield* runtimes.updateThread(thread.id, (row) => ({
+          ...row,
+          jobs: [{ ...job, state: "running" }],
+        }));
+        yield* session.callTool("schedule_wake", {
+          condition: { kind: "processExited", pid: job.pid },
+          note: "read status",
+        });
+        yield* settle;
+        yield* runtimes.updateThread(thread.id, (row) => ({
+          ...row,
+          jobs: [
+            { ...job, state: "exited", code: 7 },
+            { ...job, id: "reused", state: "running" },
+          ],
+        }));
+        const woken = yield* waitSent(thread.id, 2);
+        expect(woken.sent[1]?.text).toContain("state: exited");
+        expect(woken.sent[1]?.text).toContain("code: 7");
+      }),
+    ),
+  );
+  it.effect("cancelling a watch leaves another wait on the same file armed", () =>
+    inServer((world) =>
+      Effect.gen(function* () {
+        yield* openProject(world);
+        const { thread, session } = yield* openPlain(world, "Cancel");
+        const condition = { kind: "fileExists", path: "done" };
+        yield* session.callTool("schedule_wake", { condition, note: "cancel me" });
+        const wakes = yield* ThreadWakes;
+        const id = (yield* wakes.list).wakes[0]!.id;
+        yield* session.callTool("schedule_wake", { condition, note: "keep me" });
+        yield* settle;
+        yield* session.callTool("cancel_wake", { id });
+        writeFileSync(join(world.repo, "done"), "");
+        const woken = yield* waitSent(thread.id, 2);
+        expect(woken.sent[1]?.text).toContain("keep me");
+        expect(woken.sent).toHaveLength(2);
+      }),
+    ),
+  );
+  it.effect("wakes on a marker spanning chunks without disclosing contents or advancing time", () =>
+    inServer((world) =>
+      Effect.gen(function* () {
+        yield* openProject(world);
+        const { thread, session } = yield* openPlain(world, "File events");
+        const path = join(world.repo, "build.out");
+        writeFileSync(path, "x".repeat(65535));
+        yield* session.callTool("schedule_wake", {
+          condition: { kind: "fileContains", path: "build.out", marker: "READY" },
+          note: "verify",
+        });
+        yield* settle;
+        appendFileSync(path, "READY private-test-line");
+        const woken = yield* waitSent(thread.id, 2);
+        expect(woken.sent[1]?.text).toContain("condition: fileContains");
+        expect(woken.sent[1]?.text).not.toContain("private-test-line");
+        expect(woken.sent[1]?.text).not.toContain("READY");
+        expect((yield* (yield* ThreadWakes).list).wakes).toHaveLength(0);
+      }),
+    ),
+  );
+  it.effect(
+    "refuses unsafe or satisfied file predicates, foreign processes and another machine",
+    () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          yield* openProject(world);
+          const { session } = yield* openPlain(world, "Unsafe");
+          writeFileSync(join(world.repo, "done"), "complete");
+          if (process.platform !== "win32") symlinkSync("done", join(world.repo, "link"));
+          for (const condition of [
+            { kind: "fileExists", path: "done" },
+            { kind: "fileContains", path: "done", marker: "complete" },
+            { kind: "fileContains", path: "../outside", marker: "x" },
+            { kind: "fileContains", path: "done", marker: "TEST_TOKEN=hidden" },
+            ...(process.platform === "win32"
+              ? []
+              : [{ kind: "fileContains", path: "link", marker: "absent" }]),
+            { kind: "fileExists", path: "missing", host: "elsewhere" },
+            { kind: "processExited", pid: process.pid },
+          ])
+            yield* session.callTool("schedule_wake", { condition, note: "deny" }).pipe(Effect.flip);
+          expect((yield* (yield* ThreadWakes).list).wakes).toHaveLength(0);
+        }),
+      ),
+  );
+  it.effect("recovers a file created while Gram was down without waiting for the fallback", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const id = yield* withServer(
+        world,
+        Effect.gen(function* () {
+          yield* openProject(world);
+          const { session, thread } = yield* openPlain(world, "Restart");
+          yield* session.callTool("schedule_wake", {
+            condition: { kind: "fileExists", path: "artifacts/done" },
+            note: "collect",
+          });
+          return thread.id;
+        }),
+      );
+      mkdirSync(join(world.repo, "artifacts"));
+      writeFileSync(join(world.repo, "artifacts/done"), "complete");
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const woken = yield* waitSent(id, 1);
+          expect(woken.sent[0]?.text).toContain("condition: fileExists");
+        }),
+      );
+    }),
+  );
+  it.effect("observes an owned detached PID vanishing without an exit status", () =>
+    inServer((world) =>
+      Effect.gen(function* () {
+        if (process.platform === "win32") return;
+        yield* openProject(world);
+        const { thread, session } = yield* openPlain(world, "PID loss");
+        const { port, connected } = yield* exitGate;
+        const script = `require("node:net").connect(${port},"127.0.0.1").resume()`;
+        const { stdout } = yield* Effect.tryPromise(() =>
+          promisify(execFile)(
+            "/bin/sh",
+            [
+              "-c",
+              '"$1" -e "$2" </dev/null >/dev/null 2>&1 & echo $!',
+              "detach",
+              process.execPath,
+              script,
+            ],
+            { cwd: world.repo },
+          ),
+        );
+        const socket = yield* Effect.promise(() => connected);
+        yield* session.callTool("schedule_wake", {
+          condition: { kind: "processExited", pid: Number(stdout.trim()), host: "local" },
+          note: "exit",
+        });
+        yield* settle;
+        expect(session.sent).toHaveLength(1);
+        socket.end();
+        const woken = yield* waitSent(thread.id, 2);
+        expect(woken.sent[1]?.text).toContain("state: lost");
+        expect(woken.sent[1]?.text).not.toContain("code:");
+      }),
+    ),
+  );
+  it.effect(
+    "observes a workspace lock release even when a new holder has already acquired it",
+    () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const { workspaceId, session } = yield* openOrchestrator(world);
+          const worker = yield* spawn(session, { feature: "waiter" });
+          const store = yield* ThreadStore;
+          const condition = { kind: "lockReleased", name: "compile" };
+          const update = (releases: number) =>
+            store.updateWorkspace(workspaceId, (state) => ({
+              ...state,
+              resourceLocks: [{ name: "compile", holders: [session.options.threadId], releases }],
+            }));
+          yield* worker.session
+            .callTool("schedule_wake", { condition, note: "build" })
+            .pipe(Effect.flip);
+          yield* update(0);
+          yield* worker.session.callTool("schedule_wake", { condition, note: "build" });
+          yield* completeTurn(worker.session);
+          yield* settle;
+          expect(worker.session.sent).toHaveLength(1);
+          yield* update(1);
+          yield* (yield* EventHub).publish({ type: "orchestration.changed", workspaceId });
+          const woken = yield* waitSent(worker.thread.id, 2);
+          expect(woken.sent[1]?.text).toContain("released: compile");
+        }),
+      ),
+  );
   it.effect(
     "a branch's new head fires a wake once, after its debounce, with the head it settled on",
     () =>

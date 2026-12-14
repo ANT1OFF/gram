@@ -145,8 +145,40 @@ export const VersionChangedCondition = Schema.Struct({
 });
 export type VersionChangedCondition = typeof VersionChangedCondition.Type;
 
-/** Everything a wake can wait on beside its time. Closed: an unknown kind doesn't decode. */
-export const WakeCondition = Schema.Union([
+const onHost = Schema.optionalKey(Schema.NonEmptyString.check(Schema.isMaxLength(128)));
+const filePath = Schema.NonEmptyString.check(Schema.isMaxLength(4096));
+export const ProcessExitedCondition = Schema.Struct({
+  kind: Schema.Literal("processExited"),
+  pid: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2147483647 })),
+  host: onHost,
+});
+export const FileExistsCondition = Schema.Struct({
+  kind: Schema.Literal("fileExists"),
+  path: filePath,
+  host: onHost,
+});
+export const FileContainsCondition = Schema.Struct({
+  kind: Schema.Literal("fileContains"),
+  path: filePath,
+  marker: Schema.NonEmptyString.check(Schema.isMaxLength(256)),
+  host: onHost,
+});
+export const WorkerEvent = Schema.Union([
+  ProcessExitedCondition,
+  FileExistsCondition,
+  FileContainsCondition,
+]);
+export type WorkerEvent = typeof WorkerEvent.Type;
+
+export const ResourceName = Schema.String.check(
+  Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,99}$/),
+);
+export const LockReleasedCondition = Schema.Struct({
+  kind: Schema.Literal("lockReleased"),
+  name: ResourceName,
+});
+
+export const DigestCondition = Schema.Union([
   BranchMovedCondition,
   ThreadFinishedCondition,
   CiStuckCondition,
@@ -155,6 +187,13 @@ export const WakeCondition = Schema.Union([
   FreezeLiftedCondition,
   ReleasePublishedCondition,
   VersionChangedCondition,
+]);
+
+/** Everything a wake can wait on beside its time. Closed: an unknown kind doesn't decode. */
+export const WakeCondition = Schema.Union([
+  ...DigestCondition.members,
+  ...WorkerEvent.members,
+  LockReleasedCondition,
 ]);
 export type WakeCondition = typeof WakeCondition.Type;
 export type WakeConditionKind = WakeCondition["kind"];
@@ -179,7 +218,14 @@ export const WakeConditionInput = Schema.Struct({
     "freezeLifted",
     "releasePublished",
     "versionChanged",
+    "processExited",
+    "fileExists",
+    "fileContains",
+    "lockReleased",
   ]),
+  pid: optionalNumber,
+  host: optionalString,
+  marker: optionalString,
   repo: optionalString,
   branch: optionalString,
   threadId: optionalString,
@@ -251,6 +297,14 @@ const ageWords = (condition: ReleasePublishedCondition, least = "at least "): st
  */
 export const wakeConditionWhen = (condition: WakeCondition, name?: string): string => {
   switch (condition.kind) {
+    case "processExited":
+      return `process ${condition.pid} exits`;
+    case "fileExists":
+      return `${condition.path} appears`;
+    case "fileContains":
+      return `${condition.path} contains the marker`;
+    case "lockReleased":
+      return `the ${condition.name} lock is released`;
     case "branchMoved":
       return `${condition.repo} ${condition.branch ?? "default branch"} gets a new head`;
     case "threadFinished":
@@ -291,6 +345,14 @@ const ciMinutes = (condition: CiStuckCondition) =>
 /** A chip's short label for a condition: the branch, the thread, the CI, the load or the disk. */
 export const wakeConditionLabel = (condition: WakeCondition): string => {
   switch (condition.kind) {
+    case "processExited":
+      return `PID ${condition.pid} exit`;
+    case "fileExists":
+      return `${condition.path} appears`;
+    case "fileContains":
+      return `marker in ${condition.path}`;
+    case "lockReleased":
+      return `${condition.name} release`;
     case "branchMoved":
       return condition.branch ?? condition.repo;
     case "threadFinished":

@@ -434,6 +434,7 @@ export const ThreadWakesLive = Layer.effect(
           for (const wake of dropped) {
             armed.delete(wake.id);
             yield* disarmWake(alarms, wake.id);
+            if (wake.conditionState) yield* conditions.nudge(wake.conditionState.spec.kind);
           }
           if (dropped.length > 0) yield* changed;
           return { cancelled: dropped.length };
