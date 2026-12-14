@@ -40,6 +40,36 @@ const listed = (threadId: ThreadId) =>
   );
 
 describe("Waiting on you endings", () => {
+  it.effect("a Done in the millisecond the agent raised the item is news exactly once", () =>
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const waits = yield* ThreadWaits;
+      const { id: threadId } = yield* createThread;
+      const id = yield* add(threadId, "Review the controls");
+      const { createdAt: at } = yield* store.getWait(threadId, id);
+      yield* waits.resolve(threadId, id, { by: "user", at });
+      expect((yield* waits.draftNote(threadId, []))?.news).toMatchObject([
+        { id, resolvedBy: "user", resolvedAt: at },
+      ]);
+      expect(yield* store.listWaitWakes(threadId)).toHaveLength(1);
+
+      // Undo before delivery leaves the agent with the open item it already knows.
+      yield* waits.resolve(threadId, id, undefined);
+      expect(yield* store.listWaitNews(threadId)).toEqual([]);
+      expect(yield* store.listWaitWakes(threadId)).toEqual([]);
+
+      // Hearing the resolution in that same millisecond counts as delivery.
+      yield* waits.resolve(threadId, id, { by: "user", at });
+      const news = yield* store.listWaitNews(threadId);
+      expect(news).toHaveLength(1);
+      yield* store.markWaitsTold(threadId, news, at);
+      expect(yield* store.listWaitNews(threadId)).toEqual([]);
+      expect(yield* store.listWaitWakes(threadId)).toEqual([]);
+      yield* waits.resolve(threadId, id, undefined);
+      expect(yield* store.listWaitNews(threadId)).toMatchObject([{ id }]);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
   it.effect(
     "the user's Dismiss is recorded as dismissed, not done, and the agent hears which",
     () =>

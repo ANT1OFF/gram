@@ -33,9 +33,11 @@ export const wakesItsThread = (item: WaitItem, resolution: WaitResolution): bool
 
 /**
  * `item` as `resolution` leaves it, an open one resolved or a resolved one reopened with
- * `undefined`, and its `told_at` then: the resolution's time when the item's own agent resolved it,
- * `null` when a reopening undoes what the agent was told, else `undefined` to leave it. `told` is
- * its `told_at` now. Every change but reopening an open item moves its revision on. `wakeAt` is when
+ * `undefined`. `told` is the current `told_at` marker. A returned `undefined` keeps it and `null`
+ * clears it when reopening undoes what the agent heard. A marker for the open item must precede
+ * someone else's resolution even if the clock ties or moves back. Undo before delivery then
+ * restores the open item the agent already knows. The agent's own resolution is heard at once.
+ * Every change but reopening an open item moves its revision on. `wakeAt` is when
  * the thread is to be told of it unprompted (`wakesItsThread`), once the tray's Undo has lapsed;
  * `null` owes nothing, which a reopening leaves too.
  */
@@ -70,6 +72,12 @@ export const resolvedWait = (
       wakeAt: null,
     };
   }
+  const resolvedByOwnAgent = resolution.by === "agent" && resolution.thread === undefined;
+  const toldAt = resolvedByOwnAgent
+    ? resolution.at
+    : told !== null && told >= resolution.at
+      ? resolution.at - 1
+      : undefined;
   return {
     next: {
       ...open,
@@ -81,8 +89,7 @@ export const resolvedWait = (
         : { ending: resolution.ending }),
       ...(resolution.thread === undefined ? {} : { resolverThread: resolution.thread }),
     },
-    toldAt:
-      resolution.by === "agent" && resolution.thread === undefined ? resolution.at : undefined,
+    toldAt,
     wakeAt: wakesItsThread(item, resolution) ? resolution.at + WAIT_RESOLVE_UNDO_MS : null,
   };
 };
