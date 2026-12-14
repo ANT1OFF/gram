@@ -204,7 +204,10 @@ export function mergeHistoryUsage(
       result.push(fromHistory(combined, record));
       continue;
     }
-    const decoded = record.usage === null ? undefined : decodeStored(UsageSummary, record.usage);
+    const decoded =
+      record.usage === null || (record.agent !== "codex" && matched.length === 0)
+        ? undefined
+        : decodeStored(UsageSummary, record.usage);
     const validAmount =
       decoded?.ok === true && validUsageTokens(record.agent, decoded.value.tokens);
     const normalized =

@@ -165,10 +165,19 @@ describe("searchThreads", () => {
           yield* say(one, "tie-one", "user", [text("deploy")]);
           yield* say(two, "tie-two", "user", [text("deploy")]);
           yield* say(two, "prefix", "user", [text("deployment checklist")]);
+          yield* say(one, "interleaved", "user", [text("deploy")]);
+          const empty = yield* addThread("rank-empty", "empty");
+          expect(yield* searchThreads({ query: "deploy", threadId: one, hidden: [one] })).toEqual({
+            hits: [],
+            truncated: false,
+          });
+          expect(yield* searchThreads({ query: "deploy", threadId: one, hidden: [two] })).toEqual(
+            yield* searchThreads({ query: "deploy", threadId: one }),
+          );
           const probe = yield* Effect.acquireRelease(Effect.sync(sqliteProbe), (p) =>
             Effect.sync(p.restore),
           );
-          for (const threadId of [undefined, one, two]) {
+          for (const threadId of [undefined, one, two, empty]) {
             for (const limit of [1, 3, 50]) {
               // The old weighted query is the behavioral oracle, including equal-score rows.
               const rows = yield* sql.unsafe<{
@@ -203,8 +212,20 @@ describe("searchThreads", () => {
                   query.bindings,
                 );
                 const sorts = plan.some((row) => row.detail === "USE TEMP B-TREE FOR ORDER BY");
-                // A scope filters the unindexed thread id before ranking its few matches;
-                // globally ordered rank regressed small-thread searches in the large fixture.
+                if (threadId !== undefined && query.sql.includes("snippet(message_search,")) {
+                  // FTS5 reports MATCH plus both rowid bounds as M<column>><.
+                  expect(
+                    plan.some(({ detail }) =>
+                      /message_search VIRTUAL TABLE INDEX .*M\d+></.test(detail),
+                    ),
+                  ).toBe(true);
+                  expect(
+                    plan.some(({ detail }) =>
+                      detail.includes("SEARCH messages USING COVERING INDEX"),
+                    ),
+                  ).toBe(true);
+                }
+                // Scoped ranking still sorts only the selected thread's matches.
                 expect(sorts).toBe(threadId !== undefined);
               }
             }
