@@ -9,6 +9,7 @@ import type {
   RequestId,
   StashId,
   StuckView,
+  ThreadHydrateResult,
   ThreadId,
   ThreadSuggestions,
 } from "@gram/contracts";
@@ -30,6 +31,17 @@ export interface ComposerApi {
    * can't be previewed, and `NotFound` once the file is gone.
    */
   readAttachment(threadId: ThreadId, path: string): Promise<FileImage>;
+  /**
+   * Per-thread metadata read in one round trip on navigation: browser status, stashed drafts,
+   * prompt history, and optionally the recap and reply suggestions.
+   */
+  threadHydrate(
+    threadId: ThreadId,
+    options?: {
+      readonly includeRecap?: boolean;
+      readonly includeSuggestions?: boolean;
+    },
+  ): Promise<ThreadHydrateResult>;
   /** The prompts ↑ recalls: this thread's stored user messages, then its project's recent threads. */
   promptHistory(threadId: ThreadId, limit?: number): Promise<readonly string[]>;
   /** The thread's stashed drafts (⌘S), newest first. */

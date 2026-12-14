@@ -2,6 +2,9 @@ import type { ThreadId } from "@gram/contracts";
 import { useEffect } from "react";
 
 import { useApi } from "@/api/context";
+import type { Api } from "@/api/types";
+import { resyncGeneration } from "@/stores/query-invalidation";
+import { THREAD_HYDRATE_FRESH_MS, useThreadHydration } from "@/thread/hydration-context";
 
 const recallStillWorksForThisSessionsPrompts = (): void => {};
 
@@ -60,6 +63,10 @@ export function createPromptHistory(limit = 50): PromptHistory {
 }
 
 const histories = new Map<string, PromptHistory>();
+const seededByApi = new WeakMap<
+  Api,
+  Map<ThreadId, { readonly at: number; readonly resync: number }>
+>();
 
 function historyFor(threadId: string): PromptHistory {
   let history = histories.get(threadId);
@@ -70,21 +77,44 @@ function historyFor(threadId: string): PromptHistory {
   return history;
 }
 
+/** Seeds `threadId`'s prompt history from a consolidated `thread.hydrate` response. */
+export function seedPromptHistory(api: Api, threadId: ThreadId, prompts: readonly string[]): void {
+  historyFor(threadId).seed(prompts);
+  let seeded = seededByApi.get(api);
+  if (seeded === undefined) {
+    seeded = new Map();
+    seededByApi.set(api, seeded);
+  }
+  seeded.set(threadId, { at: Date.now(), resync: resyncGeneration() });
+}
+
+const isPromptHistoryFresh = (api: Api, threadId: ThreadId): boolean => {
+  const entry = seededByApi.get(api)?.get(threadId);
+  return (
+    entry !== undefined &&
+    entry.resync === resyncGeneration() &&
+    Date.now() - entry.at < THREAD_HYDRATE_FRESH_MS
+  );
+};
+
 /**
  * `historyFor(threadId)`, seeded from the prompts the server has stored, so ↑ reaches prompts sent
  * before a reload or restart. The server derives them from its messages; nothing is copied here.
  */
 export function usePromptHistory(threadId: ThreadId): PromptHistory {
   const api = useApi();
+  const hydration = useThreadHydration(threadId);
+  const hydrating = hydration?.fetching === true;
   const history = historyFor(threadId);
   useEffect(() => {
+    if (hydrating || isPromptHistoryFresh(api, threadId)) return;
     let cancelled = false;
     api.promptHistory(threadId).then((prompts) => {
-      if (!cancelled) history.seed(prompts);
+      if (!cancelled) seedPromptHistory(api, threadId, prompts);
     }, recallStillWorksForThisSessionsPrompts);
     return () => {
       cancelled = true;
     };
-  }, [api, threadId, history]);
+  }, [api, threadId, history, hydrating]);
   return history;
 }

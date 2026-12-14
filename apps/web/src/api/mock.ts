@@ -379,7 +379,9 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Th
     this.#profiles = createProfilesMock(this.world, agents);
     this.#autoplay = new Map(options.autoplay === false ? [] : Object.entries(AUTOPLAY));
     this.#closed = createMockClosedThreads(options.persist === true);
-    this.#composer = createComposerMock(this.world, options.persist === true);
+    this.#composer = createComposerMock(this.world, options.persist === true, (threadId) =>
+      this.threadBrowserStatus(threadId),
+    );
     const closedEarlier = this.#closed.ids();
     const seeds = mockStartsFresh() ? [] : seedSummaries();
     const calm = mockStartsRealistic();

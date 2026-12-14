@@ -4,10 +4,11 @@ import { DIFF_TOO_LARGE_NOTE } from "@gram/contracts/git";
 import * as Effect from "effect/Effect";
 import { openInside } from "./contained.ts";
 import type { ProcError } from "./errors.ts";
-import { branchExists, git, tryRepoTop } from "./exec.ts";
+import { git } from "./exec.ts";
 import { isInside, realPathSync } from "./paths.ts";
 import { MAX_OUTPUT_BYTES, type Proc } from "./proc.ts";
 import { localBaseRef } from "./refs.ts";
+import { cachedRepoTop } from "./repo-facts.ts";
 
 export const MAX_VIEW_BYTES = MAX_OUTPUT_BYTES;
 export { DIFF_TOO_LARGE_NOTE } from "@gram/contracts/git";
@@ -426,10 +427,17 @@ export const gitDiff = (
   options: DiffOptions = {},
 ): Effect.Effect<DiffResponse, ProcError, Proc> =>
   Effect.gen(function* () {
-    const workTree = yield* tryRepoTop(cwd);
+    const workTree = yield* cachedRepoTop(cwd);
     if (workTree === undefined) return { repo: false };
-    const branch = (yield* git(workTree, ["rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
-    const hasHead = yield* branchExists(workTree, "HEAD");
+    const headInfo = yield* git(workTree, ["rev-parse", "HEAD", "--abbrev-ref", "HEAD"]);
+    const [oidLine = "", branchLine = ""] = headInfo.stdout
+      .split("\n")
+      .map((line) => line.replace(/\r$/, "").trim());
+    const hasHead = headInfo.status === 0 && /^[0-9a-f]{40,64}$/.test(oidLine);
+    const branch = hasHead
+      ? branchLine
+      : (yield* git(workTree, ["rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
+    const headOid = hasHead ? oidLine : "";
     const tracked = yield* git(
       workTree,
       [
@@ -476,7 +484,6 @@ export const gitDiff = (
 
     const chosen = options.baseOverride ?? (yield* localBaseRef(workTree));
     if (chosen === undefined) return { repo: true, branch, files, worktree: workTree };
-    const headOid = (yield* git(workTree, ["rev-parse", "HEAD"])).stdout.trim();
     const baseOid = (yield* git(workTree, ["rev-parse", chosen])).stdout.trim();
     if (headOid === "" || headOid === baseOid)
       return { repo: true, branch, files, worktree: workTree };

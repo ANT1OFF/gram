@@ -1,10 +1,10 @@
 import { GitError, NotFound, type Diff, type ThreadId, type TurnId } from "@gram/contracts";
 import {
+  cachedRepoTop,
   Checkpoints,
   git,
   MAX_DIFF_READ_BYTES,
   parseGitDiffCapped,
-  tryRepoTop,
   withoutWhitespaceChanges,
 } from "@gram/git";
 import * as Effect from "effect/Effect";
@@ -46,7 +46,7 @@ export const turnDiff = (
 ) =>
   Effect.gen(function* () {
     const checkpoints = yield* Checkpoints;
-    const top = yield* tryRepoTop(cwd).pipe(Effect.mapError(toGitError));
+    const top = yield* cachedRepoTop(cwd).pipe(Effect.mapError(toGitError));
     if (top === undefined) return { repo: false } satisfies Diff;
     const resolve = (turn: string) =>
       checkpoints.resolve(top, threadId, turn).pipe(Effect.mapError(toGitError));

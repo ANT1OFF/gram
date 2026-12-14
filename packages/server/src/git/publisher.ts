@@ -60,7 +60,7 @@ import { branchPrOf, completionStep, type CompletionStep } from "./completion.ts
 import { isBadgeOf, markOf, prunedMarks, withMonitorMark, type PrRef } from "./extra-prs.ts";
 import { pushedEventTouches, type PushedRepoEvent } from "./pushed-event-touches.ts";
 import { activityMultiplier, makePollBackoff } from "../github/poll-backoff.ts";
-import { affordsExtras, asBackground, GhBudget, GhPriority } from "../github/budget.ts";
+import { affordsExtras, asBackground, GhBudget } from "../github/budget.ts";
 import { OpenPrs } from "../github/open-prs.ts";
 import { RateLimitMonitor } from "../github/rate-limit-monitor.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
@@ -75,6 +75,7 @@ import { discoverPrsElsewhere, wantsPrElsewhere } from "./pr-elsewhere.ts";
 import { ThreadVisibility } from "./visibility.ts";
 import { makeKeyedLock } from "./keyed-lock.ts";
 import { makePrWatches, type PrWatch } from "./pr-watches.ts";
+import { makeRefreshQueue } from "./refresh-queue.ts";
 import { makeReviewRounds } from "./review-rounds.ts";
 
 export type { PrWatch } from "./pr-watches.ts";
@@ -1034,47 +1035,7 @@ export const GitStatePublisherLive = Layer.effectContext(
     const reconciledAt = new Map<string, number>();
     const expectingUntil = new Map<string, number>();
 
-    const queuedRuns = new Map<string, { dirty: boolean; priority: GhPriority }>();
-
-    const requestRefresh = (spot: Spot, remote: boolean, priority: GhPriority = "interactive") =>
-      Effect.suspend(() => {
-        const checkout = spotKey(spot);
-        if (held.has(checkout)) return Effect.void;
-        const key = refresherKey(checkout, remote);
-        const running = queuedRuns.get(key);
-        if (running !== undefined) {
-          running.dirty = true;
-          if (priority === "interactive") running.priority = priority;
-          return Effect.void;
-        }
-        const run = { dirty: false, priority };
-        queuedRuns.set(key, run);
-        const loop: Effect.Effect<void> = Effect.suspend(() =>
-          refreshIn(spot, { remote }).pipe(Effect.provideService(GhPriority, run.priority)),
-        ).pipe(
-          Effect.andThen(
-            Effect.suspend(() => {
-              if (!run.dirty) {
-                queuedRuns.delete(key);
-                return Effect.void;
-              }
-              run.dirty = false;
-              return loop;
-            }),
-          ),
-        );
-        return FiberMap.run(
-          refreshers,
-          key,
-          loop.pipe(
-            Effect.ensuring(
-              Effect.sync(() => {
-                if (queuedRuns.get(key) === run) queuedRuns.delete(key);
-              }),
-            ),
-          ),
-        ).pipe(Effect.asVoid);
-      });
+    const requestRefresh = makeRefreshQueue({ refreshers, held, run: refreshIn });
 
     const silence = (id: ThreadId) =>
       Effect.gen(function* () {
@@ -1608,7 +1569,10 @@ export const GitStatePublisherLive = Layer.effectContext(
             const age = (yield* Clock.currentTimeMillis) - (lastRemoteAt.get(key) ?? 0);
             if (age < Duration.toMillis(FOCUS_FRESH_FOR)) return;
             skippedSweeps.delete(key);
-            yield* requestRefresh(spotOf(effectiveCheckout(thread)), true);
+            yield* requestRefresh(spotOf(effectiveCheckout(thread)), true, "interactive", {
+              reuseLocal: watched.has(key),
+              scanElsewhere: false,
+            });
           }),
         ),
         Effect.forkScoped,

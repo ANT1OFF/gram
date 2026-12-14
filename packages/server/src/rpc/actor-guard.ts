@@ -315,6 +315,7 @@ export const MEMBER_RPCS: ReadonlySet<string> = new Set([
   "thread.createFromProfile",
   "thread.detach",
   "thread.fork",
+  "thread.hydrate",
   "thread.interrupt",
   "thread.joinTargets",
   "thread.joinWorkspace",
@@ -467,21 +468,20 @@ const isDreamId = Schema.is(DreamId);
 
 const threadsNamed = (payload: unknown): ReadonlyArray<ThreadId> => {
   if (!Predicate.isObject(payload)) return [];
-  const fields = payload;
   const named: Array<ThreadId> = [];
   for (const key of ["threadId", "orchestratorThreadId"])
-    if (typeof fields[key] === "string") named.push(ThreadId.make(fields[key]));
-  if (Array.isArray(fields["threadIds"]))
-    for (const id of fields["threadIds"]) if (typeof id === "string") named.push(ThreadId.make(id));
+    if (typeof payload[key] === "string") named.push(ThreadId.make(payload[key]));
+  if (Array.isArray(payload["threadIds"]))
+    for (const id of payload["threadIds"])
+      if (typeof id === "string") named.push(ThreadId.make(id));
   return named;
 };
 
 const workspacesNamed = (payload: unknown): ReadonlyArray<WorkspaceId> => {
   if (!Predicate.isObject(payload)) return [];
-  const fields = payload;
-  const target = fields["target"];
+  const target = payload["target"];
   return [
-    fields["workspaceId"],
+    payload["workspaceId"],
     Predicate.isObject(target) ? target["workspaceId"] : undefined,
   ].filter((id): id is WorkspaceId => typeof id === "string");
 };

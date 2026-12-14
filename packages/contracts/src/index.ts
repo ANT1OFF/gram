@@ -55,6 +55,7 @@ export * from "./git-push.ts";
 export * from "./pr-create.ts";
 export * from "./pr-elsewhere.ts";
 export * from "./prompt-history.ts";
+export * from "./thread-hydrate.ts";
 export * from "./helper.ts";
 export * from "./git-upstream-sync.ts";
 export * from "./ids.ts";

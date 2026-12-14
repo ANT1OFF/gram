@@ -3,7 +3,8 @@ import * as os from "node:os";
 import * as nodePath from "node:path";
 import * as Effect from "effect/Effect";
 import { CheckpointError } from "./errors.ts";
-import { git, gitFailMsg, tryRepoTop } from "./exec.ts";
+import { git, gitFailMsg } from "./exec.ts";
+import { cachedRepoTop } from "./repo-facts.ts";
 
 export const fail = (message: string) => Effect.fail(new CheckpointError({ message }));
 
@@ -22,7 +23,7 @@ export const run = (
   );
 
 export const repoTopOrFail = (repo: string) =>
-  tryRepoTop(repo).pipe(
+  cachedRepoTop(repo).pipe(
     Effect.mapError((e) => new CheckpointError({ message: e.message })),
     Effect.flatMap((top) =>
       top === undefined ? fail(`${repo} is not a git repository`) : Effect.succeed(top),

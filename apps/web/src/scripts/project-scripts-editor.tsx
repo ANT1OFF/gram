@@ -106,7 +106,7 @@ export function ProjectScriptsEditor({
   /** Whether to say where scripts are saved, left off where a list of several says it once. */
   note?: boolean;
 }) {
-  const { data, isPending, isError } = useProjectScripts(projectId);
+  const { data, isPending, isError } = useProjectScripts(projectId, true, { refreshOnMount: true });
   const { save, saving, error, reset } = useSaveProjectScripts(projectId);
   const [editing, setEditing] = useState<number | "new">();
   const [query, setQuery] = useState("");

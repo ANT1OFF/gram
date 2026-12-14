@@ -45,7 +45,7 @@ function useLabelSwatches(): readonly LabelSwatch[] {
 export function LabelsDialog({ onClose }: { onClose: () => void }) {
   const api = useApi();
   const queryClient = useQueryClient();
-  const labels = useLabels();
+  const labels = useLabels({ refreshOnMount: true });
   const swatches = useLabelSwatches();
   const [error, setError] = useState<string | undefined>();
 

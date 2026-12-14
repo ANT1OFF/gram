@@ -313,6 +313,8 @@ export interface WatchOptions {
   readonly cooldownMs?: number | undefined;
   /** Defaults to {@link defaultBackend} for this platform. */
   readonly backend?: WatchBackend | undefined;
+  /** Called immediately when a watcher event touches `path`, before debounce settles. */
+  readonly onInvalidate?: ((path: string) => void) | undefined;
 }
 
 const fileStamp = (path: string): string => {
@@ -424,6 +426,7 @@ export const watchGitState = (
       };
       const enqueue = (classification: Classification) => {
         for (const path of classification.hit) {
+          options.onInvalidate?.(path);
           pending.set(path, (pending.get(path) ?? false) || classification.internal.has(path));
           resetBackoff(path);
         }

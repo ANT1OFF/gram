@@ -7,6 +7,7 @@ import { batchFileInvocation, isWindowsBatchFile } from "@gram/contracts/shell";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner";
@@ -15,6 +16,7 @@ import { makeCommandWorker } from "./proc-worker-client.ts";
 import { TIER_MILLIS } from "./proc-bounds.ts";
 import {
   appendGitConfig,
+  benignGuardGlobals,
   discoverySignature,
   gitEnvKey,
   gitVersionProblem,
@@ -417,103 +419,158 @@ interface CachedGuard {
 
 const makeRepoConfigGuard = (runner: CommandRunner["Service"]) => {
   const cache = new Map<string, CachedGuard>();
+  const locks = new Map<string, { readonly lock: Semaphore.Semaphore; users: number }>();
+  const withKeyLock = <A, E>(key: string, effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        let entry = locks.get(key);
+        if (entry === undefined) {
+          entry = { lock: Semaphore.makeUnsafe(1), users: 0 };
+          locks.set(key, entry);
+        }
+        entry.users++;
+        return entry;
+      }),
+      (entry) => entry.lock.withPermits(1)(effect),
+      (entry) =>
+        Effect.sync(() => {
+          entry.users--;
+          if (entry.users === 0 && locks.get(key) === entry) locks.delete(key);
+        }),
+    );
+
+  const validHit = (key: string, cwd: string): Guard | undefined => {
+    const hit = cache.get(key);
+    if (
+      hit !== undefined &&
+      discoverySignature(
+        cwd,
+        hit.gitDir,
+        hit.commonDir,
+        undefined,
+        hit.nestedGitDirs,
+        hit.gitlinkDotGits,
+      ) === hit.signature
+    )
+      return hit.guard;
+    return undefined;
+  };
+
   return (
     exe: string,
     args: ReadonlyArray<string>,
     options: Omit<RunOptions, "omitEnv">,
     env: Readonly<Record<string, string>>,
   ): Effect.Effect<Guard, ProcError> =>
-    Effect.gen(function* () {
-      const globals = args.slice(0, leadingOptions(args));
+    Effect.suspend(() => {
+      const rawGlobals = args.slice(0, leadingOptions(args));
+      const cacheable = benignGuardGlobals(rawGlobals);
+      const globals = cacheable ? [] : rawGlobals;
       const key = `${options.cwd}\0${globals.join("\0")}\0${gitEnvKey(env)}`;
-      const hit = cache.get(key);
-      if (
-        hit !== undefined &&
-        discoverySignature(
-          options.cwd,
-          hit.gitDir,
-          hit.commonDir,
-          undefined,
-          hit.nestedGitDirs,
-          hit.gitlinkDotGits,
-        ) === hit.signature
-      )
-        return hit.guard;
-      const listEnv = Object.fromEntries(
-        Object.entries(env).filter(([name]) => name.toUpperCase() !== "GIT_CONFIG"),
-      );
-      const read = (more: ReadonlyArray<string>) =>
-        runner.run(exe, "git", [...globals, ...more], { cwd: options.cwd, tier: "local" }, listEnv);
-      const dirs = yield* read([
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-dir",
-        "--git-common-dir",
-      ]);
-      const listing = yield* read(["config", "--list", "--show-scope", "-z"]);
-      if (listing.status !== 0 || listing.truncated)
-        return yield* Effect.fail(
-          new ProcSpawnError({ bin: "git", message: "couldn't read the repository's git config" }),
+      if (cacheable) {
+        const fast = validHit(key, options.cwd);
+        if (fast !== undefined) return Effect.succeed(fast);
+      }
+      const probe = Effect.gen(function* () {
+        if (cacheable) {
+          const hit = validHit(key, options.cwd);
+          if (hit !== undefined) return hit;
+        }
+        const listEnv = Object.fromEntries(
+          Object.entries(env).filter(([name]) => name.toUpperCase() !== "GIT_CONFIG"),
         );
-      const [gitDir, commonDir] = dirs.stdout.trim().split("\n");
-      const nested: Array<ConfigEntry> = [];
-      const nestedDirs: Array<string> = [];
-      let dotGits: ReadonlyArray<string> = [];
-      if (dirs.status === 0 && commonDir) {
-        const modules = submoduleGitDirs(commonDir);
-        const linked = yield* gitlinkedGitDirs(read);
-        if (modules === undefined || linked === undefined)
-          return yield* Effect.fail(
-            new ProcSpawnError({ bin: "git", message: "the repository has too many submodules" }),
-          );
-        dotGits = linked.dotGits;
-        const seen = new Set(modules.map((dir) => nodePath.resolve(dir)));
-        for (const dir of linked.dirs)
-          if (!seen.has(nodePath.resolve(dir))) {
-            seen.add(nodePath.resolve(dir));
-            nestedDirs.push(dir);
-          }
-        const submodules = [...modules, ...nestedDirs];
-        if (submodules.length > NESTED_LIMIT)
-          return yield* Effect.fail(
-            new ProcSpawnError({ bin: "git", message: "the repository has too many submodules" }),
-          );
-        for (const sub of submodules) {
-          const own = yield* runner.run(
+        const read = (more: ReadonlyArray<string>) =>
+          runner.run(
             exe,
             "git",
-            ["--git-dir", sub, "config", "--list", "--show-scope", "-z"],
+            [...globals, ...more],
             { cwd: options.cwd, tier: "local" },
             listEnv,
           );
-          if (own.status !== 0 || own.truncated)
+        const dirs = yield* read([
+          "rev-parse",
+          "--path-format=absolute",
+          "--git-dir",
+          "--git-common-dir",
+        ]);
+        const listing = yield* read(["config", "--list", "--show-scope", "-z"]);
+        if (listing.status !== 0 || listing.truncated)
+          return yield* Effect.fail(
+            new ProcSpawnError({
+              bin: "git",
+              message: "couldn't read the repository's git config",
+            }),
+          );
+        const [gitDir, commonDir] = dirs.stdout.trim().split("\n");
+        const nested: Array<ConfigEntry> = [];
+        const nestedDirs: Array<string> = [];
+        let dotGits: ReadonlyArray<string> = [];
+        if (dirs.status === 0 && commonDir) {
+          const modules = submoduleGitDirs(commonDir);
+          const linked = yield* gitlinkedGitDirs(read);
+          if (modules === undefined || linked === undefined)
             return yield* Effect.fail(
-              new ProcSpawnError({ bin: "git", message: "couldn't read a submodule's git config" }),
+              new ProcSpawnError({
+                bin: "git",
+                message: "the repository has too many submodules",
+              }),
             );
-          for (const entry of parseConfigList(own.stdout))
-            if (entry.scope === "local" || entry.scope === "worktree") nested.push(entry);
+          dotGits = linked.dotGits;
+          const seen = new Set(modules.map((dir) => nodePath.resolve(dir)));
+          for (const dir of linked.dirs)
+            if (!seen.has(nodePath.resolve(dir))) {
+              seen.add(nodePath.resolve(dir));
+              nestedDirs.push(dir);
+            }
+          const submodules = [...modules, ...nestedDirs];
+          if (submodules.length > NESTED_LIMIT)
+            return yield* Effect.fail(
+              new ProcSpawnError({
+                bin: "git",
+                message: "the repository has too many submodules",
+              }),
+            );
+          for (const sub of submodules) {
+            const own = yield* runner.run(
+              exe,
+              "git",
+              ["--git-dir", sub, "config", "--list", "--show-scope", "-z"],
+              { cwd: options.cwd, tier: "local" },
+              listEnv,
+            );
+            if (own.status !== 0 || own.truncated)
+              return yield* Effect.fail(
+                new ProcSpawnError({
+                  bin: "git",
+                  message: "couldn't read a submodule's git config",
+                }),
+              );
+            for (const entry of parseConfigList(own.stdout))
+              if (entry.scope === "local" || entry.scope === "worktree") nested.push(entry);
+          }
         }
-      }
-      const guard = guardFor(parseConfigList(listing.stdout), nested);
-      if (dirs.status === 0 && gitDir && commonDir && !guard.includes && globals.length === 0) {
-        if (cache.size >= GUARD_CACHE_LIMIT) cache.delete(cache.keys().next().value!);
-        cache.set(key, {
-          signature: discoverySignature(
-            options.cwd,
+        const guard = guardFor(parseConfigList(listing.stdout), nested);
+        if (dirs.status === 0 && gitDir && commonDir && !guard.includes && cacheable) {
+          if (cache.size >= GUARD_CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+          cache.set(key, {
+            signature: discoverySignature(
+              options.cwd,
+              gitDir,
+              commonDir,
+              undefined,
+              nestedDirs,
+              dotGits,
+            ),
             gitDir,
             commonDir,
-            undefined,
-            nestedDirs,
-            dotGits,
-          ),
-          gitDir,
-          commonDir,
-          nestedGitDirs: nestedDirs,
-          gitlinkDotGits: dotGits,
-          guard,
-        });
-      }
-      return guard;
+            nestedGitDirs: nestedDirs,
+            gitlinkDotGits: dotGits,
+            guard,
+          });
+        }
+        return guard;
+      });
+      return cacheable ? withKeyLock(key, probe) : probe;
     });
 };
 

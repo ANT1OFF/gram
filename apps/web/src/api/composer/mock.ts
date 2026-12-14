@@ -6,6 +6,7 @@ import {
   PROMPT_HISTORY_THREADS,
   promptsFromMessages,
   type RequestId,
+  type ThreadBrowserStatus,
   type ThreadId,
   type ThreadSuggestions,
   TurnId,
@@ -24,7 +25,11 @@ import type { ComposerApi } from "./types";
  * because its turns end with suggestions, a new thread adopts a draft's uploads, and its controls
  * script a recap; `api` is what joins the `Api`.
  */
-export function createComposerMock(world: MockWorld, persist: boolean) {
+export function createComposerMock(
+  world: MockWorld,
+  persist: boolean,
+  browserStatus: (threadId: ThreadId) => Promise<ThreadBrowserStatus>,
+) {
   const uploads = new Map<string, string>();
   const stashes = createMockStashes(persist);
   const assist = createMockAssist();
@@ -65,6 +70,22 @@ export function createComposerMock(world: MockWorld, persist: boolean) {
       }
       const stored = path === MOCK_TOOL_IMAGE.path ? MOCK_TOOL_IMAGE.base64 : undefined;
       return readMockAttachment(path, uploads.get(path) ?? stored);
+    },
+    threadHydrate: async (threadId, options = {}) => {
+      const [status, stashesList, history, recap, suggestions] = await Promise.all([
+        browserStatus(threadId),
+        api.listStashes(threadId),
+        api.promptHistory(threadId),
+        options.includeRecap ? api.threadRecap(threadId) : Promise.resolve(undefined),
+        options.includeSuggestions ? api.threadSuggestions(threadId) : Promise.resolve(undefined),
+      ]);
+      return {
+        browserStatus: status,
+        stashes: [...stashesList],
+        promptHistory: [...history],
+        ...(recap === undefined ? {} : { recap }),
+        ...(suggestions === undefined ? {} : { suggestions }),
+      };
     },
     promptHistory: async (threadId, limit = PROMPT_HISTORY_LIMIT) => {
       const current = world.summary(threadId).thread;

@@ -33,6 +33,7 @@ export function useWorkspacesQuery(): {
   const { data, isPending, error } = useQuery({
     queryKey: ["workspaces"],
     queryFn: () => api.listWorkspaces(),
+    staleTime: Infinity,
     retry: false,
   });
   return { workspaces: data ?? NO_WORKSPACES, settled: !isPending, error };

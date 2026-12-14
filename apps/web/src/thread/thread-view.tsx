@@ -95,6 +95,7 @@ import { TranscriptProviders } from "./transcript-row";
 import { ReplyNote } from "./reply-note";
 import { SnoozeChip } from "./snooze-chip";
 import { BrowserChip } from "./browser-chip";
+import { ThreadHydrationProvider } from "./thread-hydration";
 import { HeaderWakeChip } from "./wake-chip";
 
 const SentNotice = lazy(async () => ({
@@ -444,143 +445,151 @@ export function ThreadView({
   );
 
   return (
-    <BesideLinkScope.Provider value={linkScope}>
-      <div
-        ref={trackPaneHeight}
-        data-pane-root
-        data-thread-view={threadId}
-        className="flex min-h-0 flex-1 flex-col"
-        data-testid="thread-view"
-        data-focused={focused}
-      >
-        <HostThreadNotice threadId={threadId} />
-        {inTitlebar ? createPortal(header, titlebarSlot) : header}
-        <ReplyNote threadId={threadId} />
-        {status === "starting" && detail && (
-          <p
-            role="status"
-            aria-live="polite"
-            data-testid="thread-starting-detail"
-            className="shrink-0 px-4 py-2 text-meta wrap-anywhere text-muted-foreground"
-          >
-            {detail}
-          </p>
-        )}
-        {traceShown && (
-          <ThreadTrace
-            TraceView={trace.TraceView}
-            threadId={threadId}
-            turn={tracing.turn}
-            working={status === "running" || status === "needsApproval" || status === "needsInput"}
-            onReveal={reveal}
-          />
-        )}
-        <div className={traceShown ? "hidden" : "contents"}>
-          <PaneStatusHeader thread={thread} store={chromeStore} />
-          <WaitingTray threadId={threadId} />
-          {beside?.ownHead !== true && <PlanStrip threadId={threadId} />}
-          <WorkerBanner thread={thread} repos={beside?.ownHead !== true} />
-          {!conversationOnly && <CatchUpCard thread={thread} />}
-          <StuckCard thread={thread} />
-          <OrchestratorBanner thread={thread} />
-          {thread.role === "orchestrator" && thread.workspaceId !== undefined && (
-            <FailuresCard
-              workspaceId={thread.workspaceId}
-              className="w-full thread-column shrink-0 px-6 pt-2 pb-2"
-            />
-          )}
-          {finding && (
-            <ThreadFindBar
-              threadId={threadId}
-              onReveal={reveal}
-              onClose={(anchor) => {
-                setFinding(false);
-                if (anchor !== undefined) setRestore({ anchor, nonce: Date.now() });
-              }}
-            />
-          )}
-          <ApprovalSlotsProvider threadId={threadId}>
-            <TranscriptProviders threadId={threadId}>
-              <ThreadConversation
-                threadId={threadId}
-                thread={thread}
-                status={status}
-                phase={phase}
-                focused={focused}
-                awaiting={awaiting}
-                carriedByBar={carriedByBar}
-                restore={restore}
-                chromeStore={chromeStore}
-              />
-            </TranscriptProviders>
-            <div className="w-full thread-column shrink-0 px-6">
-              {thread.spawnedBy === undefined && !conversationOnly && (
-                <RecapCard threadId={threadId} focused={focused} />
-              )}
-              <RequestCards
-                threadId={threadId}
-                requests={summary.pendingRequests}
-                focused={focused}
-                thread={thread}
-              />
-              <PaneLimitWaitLine thread={thread} store={chromeStore} />
-              <QueueList threadId={threadId} />
-            </div>
-          </ApprovalSlotsProvider>
-          {thread.transferredTo !== undefined && (
-            <Suspense fallback={null}>
-              <MovedAwayNotice threadId={threadId} />
-            </Suspense>
-          )}
-          {thread.transferredFrom?.leftOpen !== undefined && (
-            <Suspense fallback={null}>
-              <LeftOpenNotice threadId={threadId} />
-            </Suspense>
-          )}
-          <WorktreeHookNotice thread={thread} />
-          <FolderMissingNotice threadId={threadId} />
-          <ArrivedUntrustedNotice threadId={threadId} />
-          <MergedCleanupNotice threadId={threadId} />
-          <LapsedConnectorsNotice threadId={threadId} />
-          <EditBanner threadId={threadId} />
-          <PinnedDocChip threadId={threadId} />
-          {beside?.readOnly !== true && <PrStrip threadId={threadId} focused={focused} />}
-          <PaneSubagentStrip
-            threadId={threadId}
-            background={summary.background}
-            canStop={summary.capabilities?.stopTasks === true}
-            conversationOnly={conversationOnly}
-            store={chromeStore}
-            onJump={jumpToSubagent}
-          />
-          {thread.role === "orchestrator" && <UndoLine />}
-          {beside?.readOnly === true ? (
+    <ThreadHydrationProvider
+      threadId={threadId}
+      focused={focused}
+      conversationOnly={conversationOnly}
+    >
+      <BesideLinkScope.Provider value={linkScope}>
+        <div
+          ref={trackPaneHeight}
+          data-pane-root
+          data-thread-view={threadId}
+          className="flex min-h-0 flex-1 flex-col"
+          data-testid="thread-view"
+          data-focused={focused}
+        >
+          <HostThreadNotice threadId={threadId} />
+          {inTitlebar ? createPortal(header, titlebarSlot) : header}
+          <ReplyNote threadId={threadId} />
+          {status === "starting" && detail && (
             <p
-              data-testid="beside-readonly-note"
-              className="mx-section mb-section shrink-0 rounded-md border border-dashed border-edge px-3 py-2 text-meta text-muted-foreground"
+              role="status"
+              aria-live="polite"
+              data-testid="thread-starting-detail"
+              className="shrink-0 px-4 py-2 text-meta wrap-anywhere text-muted-foreground"
             >
-              Finished, so this is its record: read only.
+              {detail}
             </p>
-          ) : thread.sentTo !== undefined ? (
-            <Suspense fallback={null}>
-              <SentNotice threadId={threadId} />
-            </Suspense>
-          ) : (
-            <TurnCompleteSheen key={threadId} status={status}>
-              <ThreadComposer
-                thread={thread}
-                focused={focused}
-                {...(beside === undefined
-                  ? {}
-                  : {
-                      placeholder: beside.placeholder ?? "Steer this thread…",
-                    })}
-              />
-            </TurnCompleteSheen>
           )}
+          {traceShown && (
+            <ThreadTrace
+              TraceView={trace.TraceView}
+              threadId={threadId}
+              turn={tracing.turn}
+              working={
+                status === "running" || status === "needsApproval" || status === "needsInput"
+              }
+              onReveal={reveal}
+            />
+          )}
+          <div className={traceShown ? "hidden" : "contents"}>
+            <PaneStatusHeader thread={thread} store={chromeStore} />
+            <WaitingTray threadId={threadId} />
+            {beside?.ownHead !== true && <PlanStrip threadId={threadId} />}
+            <WorkerBanner thread={thread} repos={beside?.ownHead !== true} />
+            {!conversationOnly && <CatchUpCard thread={thread} />}
+            <StuckCard thread={thread} />
+            <OrchestratorBanner thread={thread} />
+            {thread.role === "orchestrator" && thread.workspaceId !== undefined && (
+              <FailuresCard
+                workspaceId={thread.workspaceId}
+                className="w-full thread-column shrink-0 px-6 pt-2 pb-2"
+              />
+            )}
+            {finding && (
+              <ThreadFindBar
+                threadId={threadId}
+                onReveal={reveal}
+                onClose={(anchor) => {
+                  setFinding(false);
+                  if (anchor !== undefined) setRestore({ anchor, nonce: Date.now() });
+                }}
+              />
+            )}
+            <ApprovalSlotsProvider threadId={threadId}>
+              <TranscriptProviders threadId={threadId}>
+                <ThreadConversation
+                  threadId={threadId}
+                  thread={thread}
+                  status={status}
+                  phase={phase}
+                  focused={focused}
+                  awaiting={awaiting}
+                  carriedByBar={carriedByBar}
+                  restore={restore}
+                  chromeStore={chromeStore}
+                />
+              </TranscriptProviders>
+              <div className="w-full thread-column shrink-0 px-6">
+                {thread.spawnedBy === undefined && !conversationOnly && (
+                  <RecapCard threadId={threadId} focused={focused} />
+                )}
+                <RequestCards
+                  threadId={threadId}
+                  requests={summary.pendingRequests}
+                  focused={focused}
+                  thread={thread}
+                />
+                <PaneLimitWaitLine thread={thread} store={chromeStore} />
+                <QueueList threadId={threadId} />
+              </div>
+            </ApprovalSlotsProvider>
+            {thread.transferredTo !== undefined && (
+              <Suspense fallback={null}>
+                <MovedAwayNotice threadId={threadId} />
+              </Suspense>
+            )}
+            {thread.transferredFrom?.leftOpen !== undefined && (
+              <Suspense fallback={null}>
+                <LeftOpenNotice threadId={threadId} />
+              </Suspense>
+            )}
+            <WorktreeHookNotice thread={thread} />
+            <FolderMissingNotice threadId={threadId} />
+            <ArrivedUntrustedNotice threadId={threadId} />
+            <MergedCleanupNotice threadId={threadId} />
+            <LapsedConnectorsNotice threadId={threadId} />
+            <EditBanner threadId={threadId} />
+            <PinnedDocChip threadId={threadId} />
+            {beside?.readOnly !== true && <PrStrip threadId={threadId} focused={focused} />}
+            <PaneSubagentStrip
+              threadId={threadId}
+              background={summary.background}
+              canStop={summary.capabilities?.stopTasks === true}
+              conversationOnly={conversationOnly}
+              store={chromeStore}
+              onJump={jumpToSubagent}
+            />
+            {thread.role === "orchestrator" && <UndoLine />}
+            {beside?.readOnly === true ? (
+              <p
+                data-testid="beside-readonly-note"
+                className="mx-section mb-section shrink-0 rounded-md border border-dashed border-edge px-3 py-2 text-meta text-muted-foreground"
+              >
+                Finished, so this is its record: read only.
+              </p>
+            ) : thread.sentTo !== undefined ? (
+              <Suspense fallback={null}>
+                <SentNotice threadId={threadId} />
+              </Suspense>
+            ) : (
+              <TurnCompleteSheen key={threadId} status={status}>
+                <ThreadComposer
+                  thread={thread}
+                  focused={focused}
+                  {...(beside === undefined
+                    ? {}
+                    : {
+                        placeholder: beside.placeholder ?? "Steer this thread…",
+                      })}
+                />
+              </TurnCompleteSheen>
+            )}
+          </div>
         </div>
-      </div>
-    </BesideLinkScope.Provider>
+      </BesideLinkScope.Provider>
+    </ThreadHydrationProvider>
   );
 }
 

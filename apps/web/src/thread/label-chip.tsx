@@ -1,8 +1,12 @@
 import type { Label, Thread } from "@gram/contracts";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRef } from "react";
 
 import { useApi } from "@/api/context";
+import { useExternalSync } from "@/lib/effects";
 import { cn } from "@/lib/utils";
+
+import { LABELS_FRESH_MS } from "./use-thread-actions";
 
 const COLOR = /^(#[0-9a-f]{3,8}|(rgb|hsl|oklch|oklab)a?\([\d\s.,%/-]+\))$/i;
 
@@ -13,9 +17,27 @@ export const labelTint = (color: string): string | undefined =>
 /** The thread's label, resolved against the label list. */
 export function useThreadLabel(thread: Thread | undefined): Label | undefined {
   const api = useApi();
-  const { data: labels } = useQuery({ queryKey: ["labels"], queryFn: () => api.labels() });
+  const queryClient = useQueryClient();
+  const { data: labels } = useQuery({
+    queryKey: ["labels"],
+    queryFn: () => api.labels(),
+    staleTime: LABELS_FRESH_MS,
+  });
   const id = thread?.labels[0];
-  return id === undefined ? undefined : labels?.find((label) => label.id === id);
+  const matched = id === undefined ? undefined : labels?.find((label) => label.id === id);
+  const missedRef = useRef<string | undefined>(undefined);
+  useExternalSync(() => {
+    if (
+      id !== undefined &&
+      labels !== undefined &&
+      matched === undefined &&
+      missedRef.current !== id
+    ) {
+      missedRef.current = id;
+      void queryClient.invalidateQueries({ queryKey: ["labels"] });
+    }
+  }, [id, labels, matched, queryClient]);
+  return matched;
 }
 
 /**
