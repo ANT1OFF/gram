@@ -164,6 +164,7 @@ export const WakeConditionsLive = Layer.effect(
 
     const nudge: WakeConditionsShape["nudge"] = (kind) =>
       Effect.sync(() => {
+        idle.delete(kind);
         const queue = nudges.get(kind);
         if (queue !== undefined) Queue.offerUnsafe(queue, undefined);
       });
@@ -218,12 +219,10 @@ export const WakeConditionsLive = Layer.effect(
           kind,
           Effect.gen(function* () {
             const live = new Set<string>();
-            idle.add(kind);
             for (const host of hosts) {
               const pending = yield* host.pending;
               for (const wake of pending) {
                 if (wake.spec.kind !== kind) continue;
-                idle.delete(kind);
                 live.add(wake.id);
                 if (source.background?.(wake)) {
                   yield* FiberMap.run(watching, kind + ":" + wake.id, lookAt(source, host, wake), {
@@ -232,6 +231,8 @@ export const WakeConditionsLive = Layer.effect(
                 } else yield* lookAt(source, host, wake);
               }
             }
+            if (live.size === 0) idle.add(kind);
+            else idle.delete(kind);
             if (source.background) {
               const prefix = kind + ":";
               for (const [key] of watching)

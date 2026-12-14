@@ -1,7 +1,7 @@
 import { isInside, realPathSync } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { execFile } from "node:child_process";
-import { readlink } from "node:fs/promises";
+import { readFile, readlink } from "node:fs/promises";
 import { promisify } from "node:util";
 
 export interface AdoptionScope {
@@ -23,6 +23,14 @@ export const processIdentity = (pid: number) =>
         ? start.join(" ")
         : undefined;
     }),
+    Effect.flatMap((start) => {
+      if (!start || process.platform !== "linux") return Effect.succeed(start);
+      return Effect.tryPromise(async () => {
+        const stat = await readFile(`/proc/${pid}/stat`, "utf8");
+        const ticks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
+        return ticks && /^\d+$/.test(ticks) ? `${start}@${ticks}` : undefined;
+      });
+    }),
     Effect.orElseSucceed(() => undefined),
   );
 
@@ -43,7 +51,7 @@ const ownership = (pid: number, parents: ReadonlyMap<number, number>, scope?: Ad
     seen.add(p);
     if (p === process.pid || scope?.excluded.has(p)) return "excluded";
     if (scope?.own.has(p)) return p === pid ? "excluded" : "own";
-    if (parents.get(p) === 1) return "detached";
+    if (p === pid && parents.get(p) === 1) return "detached";
   }
   return "excluded";
 };

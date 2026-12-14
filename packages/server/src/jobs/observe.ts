@@ -1,8 +1,10 @@
-import type { WorkerEvent } from "@gram/contracts";
+import { InvalidState, type WorkerEvent } from "@gram/contracts";
 import { isStrictlyInside, realPathSync } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
-import { watch } from "node:fs";
+import * as Option from "effect/Option";
+import { setTimeout as delay } from "node:timers/promises";
+import { watch, type BigIntStats } from "node:fs";
 import { lstat, type FileHandle } from "node:fs/promises";
 import { dirname, relative, resolve, sep } from "node:path";
 import { openOutside } from "../fs/files.ts";
@@ -13,39 +15,53 @@ import { inside } from "./process.ts";
 
 const invalid = () => new Error("Cannot watch this target");
 
-const contains = async (file: FileHandle, size: number, marker: string) => {
+const replaced = new InvalidState({ message: "File replaced while opening" });
+const maxScan = 16 * 1024 * 1024;
+type Cursor = { last?: { id: string; size: number; version: string } };
+
+const contains = async (file: FileHandle, stat: BigIntStats, marker: string, cursor: Cursor) => {
+  const id = [stat.dev, stat.ino].join("/");
+  const size = Number(stat.size);
+  const version = [stat.ctimeNs, stat.mtimeNs].join("/");
+  const last = cursor.last;
+  if (last?.id === id && last.size === size && last.version === version) return false;
   const needle = Buffer.from(marker);
   const buf = Buffer.alloc(65536 + needle.length);
   let overlap = 0;
-  let offset = 0;
+  const resume = last?.id === id && size > last.size ? last.size - needle.length + 1 : 0;
+  let offset = Math.max(0, size - maxScan, resume);
   while (offset < size) {
     const { bytesRead } = await file.read(buf, overlap, Math.min(65536, size - offset), offset);
-    if (!bytesRead) break;
+    if (!bytesRead) return false;
     const block = buf.subarray(0, overlap + bytesRead);
     if (block.includes(needle)) return true;
     overlap = Math.min(needle.length - 1, block.length);
     block.copy(buf, 0, block.length - overlap);
     offset += bytesRead;
   }
+  cursor.last = { id, size, version };
   return false;
 };
 
 const entryAt = (path: string) =>
-  lstat(path).catch((error: unknown) => {
+  lstat(path, { bigint: true }).catch((error: unknown) => {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
     throw error;
   });
 
 const existingParent = async (root: string, path: string) => {
   let parent = root;
+  let entry = await entryAt(root);
+  if (!entry?.isDirectory()) throw invalid();
   for (const part of relative(root, dirname(path)).split(sep).filter(Boolean)) {
     const next = resolve(parent, part);
-    const entry = await entryAt(next);
-    if (!entry) break;
-    if (!entry.isDirectory()) throw invalid();
+    const child = await entryAt(next);
+    if (!child) break;
+    if (!child.isDirectory()) throw invalid();
+    entry = child;
     parent = next;
   }
-  return parent;
+  return { parent, id: [entry.dev, entry.ino].join("/") };
 };
 
 const fileMatches = (
@@ -53,27 +69,37 @@ const fileMatches = (
   path: string,
   marker: string | undefined,
   secrets: readonly string[],
-  checked: { version?: string },
+  cursor: Cursor,
 ) =>
   Effect.gen(function* () {
     const entry = yield* Effect.tryPromise(() => entryAt(path));
-    if (!entry) return false;
-    if (!entry.isFile() || entry.nlink !== 1) return yield* Effect.fail(invalid());
+    if (!entry) {
+      delete cursor.last;
+      return false;
+    }
+    if (!entry.isFile() || entry.nlink !== 1n) return yield* Effect.fail(invalid());
     const file = yield* openOutside(
       path,
       {},
       (real) => real === path && isStrictlyInside(root, real),
-      { regularFile: true },
+      { regularFile: true, changed: replaced },
+    ).pipe(
+      Effect.catch((error) =>
+        error._tag === "NotFound" || error === replaced
+          ? Effect.succeed(undefined)
+          : Effect.fail(error),
+      ),
     );
+    if (!file) {
+      delete cursor.last;
+      return false;
+    }
     yield* refuseSecretNow(file, path, secrets);
     const stat = yield* Effect.tryPromise(() => file.stat({ bigint: true }));
+    if (stat.nlink === 0n) return false;
     if (stat.nlink !== 1n) return yield* Effect.fail(invalid());
     if (marker === undefined) return true;
-    const version = [stat.dev, stat.ino, stat.ctimeNs, stat.mtimeNs, stat.size].join("/");
-    if (version === checked.version) return false;
-    const found = yield* Effect.tryPromise(() => contains(file, Number(stat.size), marker));
-    checked.version = version;
-    return found;
+    return yield* Effect.tryPromise(() => contains(file, stat, marker, cursor));
   }).pipe(Effect.scoped);
 
 type Admit = (parent: string) => Effect.Effect<unknown, unknown>;
@@ -83,14 +109,16 @@ const fileEvent = (
   path: string,
   marker: string | undefined,
   secrets: readonly string[],
-  checked: { version?: string },
+  cursor: Cursor,
   wait: boolean,
   admit?: Admit,
 ) =>
   Effect.gen(function* () {
-    const parent = yield* Effect.tryPromise(() => existingParent(root, path));
+    const parentNow = Effect.tryPromise(() => existingParent(root, path));
+    const { parent, id } = yield* parentNow;
     if (admit) yield* admit(parent);
     const signals = yield* Queue.sliding<void>(1);
+    let broken = false;
     if (wait) {
       const name = relative(parent, path).split(sep)[0];
       const signal = () => Queue.offerUnsafe(signals, undefined);
@@ -98,14 +126,33 @@ const fileEvent = (
         Effect.try(() =>
           watch(parent, (_event, changed) => {
             if (!changed || changed === name) signal();
-          }).on("error", signal),
+          }).on("error", () => {
+            broken = true;
+            signal();
+          }),
         ),
         (watcher) => Effect.sync(() => watcher.close()),
-      ).pipe(Effect.ignore);
+      ).pipe(
+        Effect.catch(() =>
+          Effect.sync(() => {
+            broken = true;
+          }),
+        ),
+      );
     }
-    if (yield* fileMatches(root, path, marker, secrets, checked)) return true;
-    if (wait) yield* Queue.take(signals).pipe(Effect.timeoutOption("6 seconds"));
-    return false;
+    while (true) {
+      const now = yield* parentNow;
+      if (now.parent !== parent || now.id !== id) return false;
+      if (parent === dirname(path) && (yield* fileMatches(root, path, marker, secrets, cursor)))
+        return true;
+      if (!wait) return false;
+      const event = yield* Queue.take(signals).pipe(Effect.timeoutOption("6 seconds"));
+      if (Option.isSome(event)) {
+        yield* Effect.promise((signal) => delay(125, undefined, { signal }));
+        yield* Queue.poll(signals);
+      }
+      if (broken) return false;
+    }
   }).pipe(Effect.scoped);
 
 export const observeTarget = (request: {
@@ -132,18 +179,10 @@ export const observeTarget = (request: {
     if (!isStrictlyInside(root, path) || insideSecret(path, realSecretPaths(secrets)))
       return yield* Effect.fail(invalid());
     const marker = target.kind === "fileContains" ? target.marker : undefined;
-    const checked = {};
+    const cursor: Cursor = {};
     while (true) {
       if (
-        yield* fileEvent(
-          root,
-          path,
-          marker,
-          secrets,
-          checked,
-          baseline !== undefined,
-          request.admit,
-        )
+        yield* fileEvent(root, path, marker, secrets, cursor, baseline !== undefined, request.admit)
       )
         return "matched";
       if (baseline === undefined) return "pending";

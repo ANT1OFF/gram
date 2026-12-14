@@ -3,33 +3,36 @@ import type { HostJobObservation, HostJobStart } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import { CALL_WAIT_MS, REATTACH_WITHIN_MS } from "../host/following-sessions.ts";
 import type { RemoteHostsShape } from "../host/remote-hosts.ts";
 import type { WorkerHost } from "../host/worker-host.ts";
 import { logTail, type JobEnd } from "./process.ts";
 
-type Machine = Pick<WorkerHost, "id" | "process" | "jobs">;
+type Machine = Pick<WorkerHost, "id" | "process" | "jobs" | "name">;
 type Machines = {
   get(id: HostId): Effect.Effect<Machine, HostUnavailable>;
 };
 type Watch = RemoteHostsShape["watch"] | undefined;
 const lost: JobEnd = { state: "lost", tail: "" };
 
-const reconnected = (hosts: Machines, before: Machine, watch: Watch) =>
+const reconnected = (
+  hosts: Machines,
+  before: Pick<Machine, "id" | "jobs">,
+  watch: Watch,
+  boot: string | undefined,
+  disk: string | undefined,
+  timeoutMs: number,
+) =>
   Effect.gen(function* () {
-    const boot = before.process?.bootId;
-    if (!boot || !before.process?.diskId || !watch) return;
+    if (!boot || !disk || !watch) return;
     const changes = yield* Queue.sliding<void>(1);
     const stop = watch(() => Queue.offerUnsafe(changes, undefined));
     yield* Effect.addFinalizer(() => Effect.sync(stop));
     while (true) {
       const found = yield* hosts.get(before.id).pipe(Effect.option);
-      if (Option.isSome(found) && found.value.jobs !== before.jobs) {
+      if (Option.isSome(found) && (!before.jobs || found.value.jobs !== before.jobs)) {
         const next = found.value;
-        if (
-          next.id !== before.id ||
-          next.process?.bootId !== boot ||
-          next.process.diskId !== before.process?.diskId
-        )
+        if (next.id !== before.id || next.process?.bootId !== boot || next.process.diskId !== disk)
           return;
         return next;
       }
@@ -37,7 +40,7 @@ const reconnected = (hosts: Machines, before: Machine, watch: Watch) =>
     }
   }).pipe(
     Effect.scoped,
-    Effect.timeout("8 seconds"),
+    Effect.timeout(timeoutMs),
     Effect.orElseSucceed(() => undefined),
   );
 
@@ -69,7 +72,14 @@ const remoteExit = (
           tail: tail.text(),
         };
       }
-      host = yield* reconnected(hosts, host, watch);
+      host = yield* reconnected(
+        hosts,
+        host,
+        watch,
+        host.process?.bootId,
+        host.process?.diskId,
+        8000,
+      );
     }
     return lost;
   });
@@ -94,20 +104,64 @@ export const remoteProcess = (
     };
   });
 
+const unavailable = () => Effect.fail(new Error("Observation unavailable"));
+
 export const remoteObservation = (
   hosts: Machines,
-  initial: Machine,
+  hostId: HostId,
   watch: Watch,
-  request: HostJobObservation,
+  request: Omit<HostJobObservation, "handle">,
+  session: {
+    current: Effect.Effect<string | undefined>;
+    restored: Effect.Effect<string | undefined>;
+  },
+  seen?: Readonly<Record<string, string>>,
 ) =>
   Effect.gen(function* () {
-    let machine: Machine | undefined = initial;
+    let machine = yield* hosts
+      .get(hostId)
+      .pipe(
+        Effect.catchTag("HostUnavailable", () =>
+          seen
+            ? reconnected(hosts, { id: hostId }, watch, seen.boot, seen.disk, REATTACH_WITHIN_MS)
+            : unavailable(),
+        ),
+      );
+    const boot = machine?.process?.bootId;
+    const disk = machine?.process?.diskId;
+    const alias = request.target.host;
+    if (
+      !machine ||
+      machine.id !== hostId ||
+      !boot ||
+      !disk ||
+      (seen && (seen.boot !== boot || seen.disk !== disk)) ||
+      (alias !== undefined && alias !== hostId && alias !== machine.name)
+    )
+      return yield* unavailable();
     while (machine?.jobs?.observe) {
-      const found = yield* machine.jobs
-        .observe(request)
-        .pipe(Effect.catchTag("HostUnavailable", () => Effect.succeed(undefined)));
-      if (found !== undefined) return found;
-      machine = yield* reconnected(hosts, machine, watch);
+      const live = yield* session.current;
+      let handle = live ?? seen?.handle;
+      if (!handle) return yield* unavailable();
+      const observe = machine.jobs.observe;
+      const baseline = yield* observe({ ...request, handle }).pipe(
+        Effect.catchTag("HostFailed", (error) =>
+          live || !seen
+            ? Effect.fail(error)
+            : session.restored.pipe(
+                Effect.timeout(CALL_WAIT_MS),
+                Effect.flatMap((fresh) => {
+                  if (!fresh || fresh === handle) return Effect.fail(error);
+                  handle = fresh;
+                  return observe({ ...request, handle });
+                }),
+              ),
+        ),
+        Effect.catchTag("HostUnavailable", () => Effect.succeed(undefined)),
+      );
+      if (baseline !== undefined)
+        return { hostId, root: request.root, boot, disk, handle, baseline };
+      machine = yield* reconnected(hosts, machine, watch, boot, disk, REATTACH_WITHIN_MS);
     }
-    return yield* Effect.fail(new Error("Observation unavailable"));
+    return yield* unavailable();
   });

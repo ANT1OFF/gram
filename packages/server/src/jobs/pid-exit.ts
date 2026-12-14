@@ -23,27 +23,28 @@ export const waitForPidLoss = (pid: number, identity: string) =>
     if ((yield* processIdentity(pid)) !== identity) return;
     const ready = Promise.withResolvers<boolean>();
     const ended = Promise.withResolvers<void>();
-    const child = yield* Effect.acquireRelease(
-      Effect.try(() =>
-        spawn("/usr/bin/python3", ["-I", "-S", "-B", "-c", observe, String(pid)], {
+    const done = () => {
+      ready.resolve(false);
+      ended.resolve();
+    };
+    yield* Effect.acquireRelease(
+      Effect.try(() => {
+        const child = spawn("/usr/bin/python3", ["-I", "-S", "-B", "-c", observe, String(pid)], {
           env: {},
           cwd: "/",
           stdio: ["pipe", "pipe", "ignore"],
-        }),
-      ),
+        });
+        child.once("error", done);
+        child.once("exit", done);
+        child.stdout.once("data", () => ready.resolve(true));
+        return child;
+      }),
       (watcher) =>
         Effect.sync(() => {
           watcher.stdin.destroy();
           if (watcher.exitCode === null && watcher.signalCode === null) watcher.kill();
         }),
     );
-    const done = () => {
-      ready.resolve(false);
-      ended.resolve();
-    };
-    child.once("error", done);
-    child.once("exit", done);
-    child.stdout.once("data", () => ready.resolve(true));
     const armed = yield* Effect.promise(() => ready.promise).pipe(
       Effect.timeoutOrElse({ duration: "3 seconds", orElse: () => Effect.succeed(false) }),
     );

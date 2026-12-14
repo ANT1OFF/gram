@@ -10,6 +10,7 @@ import {
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import { ServerConfig } from "../config.ts";
 import { EventHub } from "../events/event-hub.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
@@ -65,28 +66,44 @@ export const workerEventSources = Effect.gen(function* () {
         return { hostId, root, baseline: value };
       }
       if (!hosts) return yield* unavailable();
-      const machine = yield* hosts.get(hostId);
-      if (
-        machine.id !== hostId ||
-        !machine.jobs?.observe ||
-        (target.host !== undefined && target.host !== hostId && target.host !== machine.name)
-      )
-        return yield* unavailable();
-      const boot = machine.process?.bootId;
-      const disk = machine.process?.diskId;
-      if (!boot || !disk || (seen && (seen.boot !== boot || seen.disk !== disk)))
-        return yield* unavailable();
-      const handle = seen?.handle ?? (yield* runtimes.session(threadId)).joinedSessionHandle;
-      if (!handle) return yield* unavailable();
-      const value = yield* remoteObservation(hosts, machine, remote?.watch, {
-        handle,
-        threadId,
-        root,
-        target,
-        ...previous,
-        ...(adopting ? { otherCheckouts: yield* ownership.otherCheckouts(threadId, hostId) } : {}),
-      });
-      return { hostId, root, baseline: value, boot, disk, handle };
+      const currentHandle = Effect.suspend(() => runtimes.session(threadId)).pipe(
+        Effect.map((session) => session.joinedSessionHandle),
+        Effect.orElseSucceed(() => undefined),
+      );
+      const restored = hub
+        .internalEvents(
+          (event) =>
+            (event.type === "thread.status" && event.threadId === threadId) ||
+            (event.type === "thread.upsert" && event.thread.id === threadId),
+          "restored worker observation",
+        )
+        .pipe(
+          Stream.mapEffect(() => currentHandle),
+          Stream.filter((handle): handle is string => !!handle),
+          Stream.runHead,
+          Effect.map(Option.getOrUndefined),
+        );
+      return yield* remoteObservation(
+        hosts,
+        hostId,
+        remote?.watch,
+        {
+          threadId,
+          root,
+          target,
+          ...previous,
+          ...(adopting
+            ? { otherCheckouts: yield* ownership.otherCheckouts(threadId, hostId) }
+            : {}),
+        },
+        {
+          current: currentHandle,
+          restored: currentHandle.pipe(
+            Effect.flatMap((handle) => (handle ? Effect.succeed(handle) : restored)),
+          ),
+        },
+        seen,
+      );
     }).pipe(Effect.mapError(unavailable));
 
   const source = <K extends WorkerEvent["kind"]>(kind: K): WakeConditionSource<K> => ({
@@ -129,7 +146,11 @@ export const workerEventSources = Effect.gen(function* () {
           if (seen.baseline === "matched")
             return yield* refuse("This file condition is already met.");
           if (seen.baseline !== "pending") return yield* unavailable();
-        } else if (!/^[A-Za-z]{3} [A-Za-z]{3} [0-9]{1,2} [0-9:]{8} [0-9]{4}$/.test(seen.baseline))
+        } else if (
+          !/^[A-Za-z]{3} [A-Za-z]{3} [0-9]{1,2} [0-9:]{8} [0-9]{4}(?:@[0-9]{1,20})?$/.test(
+            seen.baseline,
+          )
+        )
           return yield* unavailable();
         return { spec, seen };
       }),
@@ -146,6 +167,7 @@ export const workerEventSources = Effect.gen(function* () {
           if (job.signal) facts.signal = job.signal;
           return { met: true as const, facts };
         }
+        if (caller.value.machineMove) return undefined;
         if (!seen?.baseline) return lost;
         const found = yield* observe(caller.value, spec, seen).pipe(Effect.option);
         if (Option.isNone(found) || found.value.baseline !== "matched") return lost;

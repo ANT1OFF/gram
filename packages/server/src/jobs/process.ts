@@ -116,7 +116,11 @@ const collect = (stream: NodeJS.ReadableStream, append: (line: string) => void, 
 
 export const inside = (root: string, path: string) => {
   const rel = relativeInside(root, path);
-  if (rel === undefined || rel.split(sep).includes(".git") || isCredentialPath(path))
+  if (
+    rel === undefined ||
+    rel.split(sep).some((part) => part.toLowerCase() === ".git") ||
+    isCredentialPath(path)
+  )
     throw new Error("Outside checkout");
   return path;
 };

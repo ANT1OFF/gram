@@ -398,7 +398,7 @@ export const openOutside = (
   target: string,
   race: OpenRace = {},
   allowed: (real: string) => boolean = () => true,
-  options: { readonly regularFile?: boolean } = {},
+  options: { readonly regularFile?: boolean; readonly changed?: InvalidState } = {},
 ): Effect.Effect<FileHandle, NotFound | InvalidState, Scope.Scope> =>
   Effect.gen(function* () {
     const real = yield* attempt(() => realPath(target), target);
@@ -422,7 +422,8 @@ export const openOutside = (
         (options.regularFile ? (constants.O_NONBLOCK ?? 0) : 0),
     );
     if (race.opened) yield* Effect.promise(race.opened);
-    const changed = new InvalidState({ message: `${target} changed while it was opened` });
+    const changed =
+      options.changed ?? new InvalidState({ message: `${target} changed while it was opened` });
     const opened = yield* attempt(() => handle.stat({ bigint: true }), real);
     if (options.regularFile && !opened.isFile()) return yield* changed;
     if (!sameFile(opened, checked)) return yield* changed;
