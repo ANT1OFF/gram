@@ -2,6 +2,20 @@ import { describe, expect, it } from "vitest";
 import { isCredentialFolder, isCredentialPath } from "./credential-paths.ts";
 
 describe("isCredentialPath", () => {
+  it("protects Antigravity sign-ins and snapshots even in a relocated CLI folder", () => {
+    const id = "0ea37110-fdb1-4452-ad53-710b00e9fc6f";
+    for (const slot of ["", "-unified", "-unified-session"]) {
+      const name = `antigravity-oauth-token${slot}`;
+      expect(isCredentialPath(`C:\\relocated\\${name.toUpperCase()}`)).toBe(true);
+      expect(isCredentialPath(`/moved/.${name}.${id}.tmp`)).toBe(true);
+      expect(isCredentialPath(`/moved/.${name}.stage-${id}.tmp`)).toBe(true);
+      expect(isCredentialPath(`/moved/${name}.md`)).toBe(false);
+    }
+    expect(isCredentialPath(`/moved/.antigravity-oauth-token.rollback-${id}`)).toBe(true);
+    expect(isCredentialPath(`C:\\User\\.GEMINI\\Antigravity-CLI\\.rollback-${id}`)).toBe(true);
+    expect(isCredentialPath(`/project/.rollback-${id}`)).toBe(false);
+  });
+
   it("refuses env files, keys and login files wherever they are", () => {
     for (const path of [
       "/repo/.env",

@@ -126,7 +126,9 @@ const runAgyUsage: RunAntigravityUsage = (binary, args, env) =>
 
 /** What a failed start or session says when the CLI has no usable sign-in. */
 export const SIGN_IN_MESSAGE =
-  "Not signed in. Run `agy` in a terminal and sign in, then start the thread again.";
+  process.platform === "linux"
+    ? "Not signed in. Run `agy` as the user running Gram on this machine. If you're already signed in, check that Gram uses the same home directory and can access your unlocked keyring if you use one. Then start the thread again."
+    : "Not signed in. Run `agy` in a terminal and sign in, then start the thread again.";
 
 const SIGNED_OUT = new RegExp(`${SIGN_IN_PATTERN.source}|logged in`, "i");
 
