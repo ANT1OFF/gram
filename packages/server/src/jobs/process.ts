@@ -1,14 +1,17 @@
-import { isCredentialPath, CENSOR, redactText } from "@gram/contracts";
+import { isCredentialPath, CENSOR, redactText, secretName } from "@gram/contracts";
 import { realPathSync, relativeInside, isStrictlyInside } from "@gram/git";
 import { openOutside } from "../fs/files.ts";
 import { insideSecret, realSecretPaths, refuseSecretNow } from "../fs/secret-paths.ts";
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { closeSync, constants, fstatSync, openSync, readSync, writeSync } from "node:fs";
 import { basename, dirname, resolve, sep } from "node:path";
-import { promisify, stripVTControlCharacters } from "node:util";
+import { stripVTControlCharacters } from "node:util";
+import { StringDecoder } from "node:string_decoder";
 import * as Effect from "effect/Effect";
+import { adoptableIdentity, processIdentity, type AdoptionScope } from "./adoption.ts";
 
 export interface JobRequest {
+  readonly adoption?: AdoptionScope;
   readonly root: string;
   readonly secrets?: ReadonlyArray<string>;
   readonly cwd?: string;
@@ -33,35 +36,43 @@ const MAX_LINE = 1024;
 const MAX_LINES = 20;
 const MAX_TAIL = 4096;
 
-export const scrubLine = (input: string) => {
-  const line = stripVTControlCharacters(input);
-  if (
-    line.length > MAX_LINE ||
-    /[\p{Cc}\p{Cf}]|:\/\/|\b[A-Za-z_][\w.-]*=|\b(?:token|password|secret|authorization|cookie|credential|api[_-]?key|bearer|basic)\b|-----|[\w+/=-]{32,}/iu.test(
-      line,
+const scrubUrl = (value: string) => {
+  try {
+    const url = new URL(value);
+    if (
+      url.username ||
+      url.password ||
+      [...url.searchParams.keys()].some((key) => key.toLowerCase() === "boot" || secretName(key)) ||
+      /[?#&](?:boot|token|key)=/i.test(url.hash)
     )
-  )
+      return CENSOR;
+    return value;
+  } catch {
     return CENSOR;
-  return redactText(line);
+  }
 };
 
-const logTail = (fd?: number) => {
+export const scrubLine = (input: string) => {
+  const line = stripVTControlCharacters(input);
+  if (line.length > MAX_LINE || /[\p{Cc}\p{Cf}]/u.test(line)) return CENSOR;
+  const assignment = /^\s*(?:export\s+)?([\w.-]+)\s*[:=]/.exec(line);
+  if (assignment?.[1] && secretName(assignment[1])) return CENSOR;
+  return redactText(
+    line
+      .replace(/[a-z][\w+.-]*:\/\/[^\s<>"']+/gi, scrubUrl)
+      .replace(/\beyJ[\w-]{8,}\.[\w-]+\.[\w-]+/g, CENSOR),
+  );
+};
+
+const logTail = () => {
   const lines: string[] = [];
   let key = false;
-  let writable = fd !== undefined;
   const append = (raw: string) => {
     if (/-----BEGIN /.test(raw)) key = true;
     const line = key ? CENSOR : scrubLine(raw);
     if (/-----END /.test(raw)) key = false;
     lines.push(line);
     if (lines.length > MAX_LINES) lines.shift();
-    if (writable && fd !== undefined) {
-      try {
-        writeSync(fd, line + "\n");
-      } catch {
-        writable = false;
-      }
-    }
   };
   return {
     append,
@@ -69,11 +80,23 @@ const logTail = (fd?: number) => {
   };
 };
 
-// Keep partial lines private until a delimiter arrives. Never emit the suffix of an oversized line.
-const collect = (stream: NodeJS.ReadableStream, append: (line: string) => void) => {
+const collect = (stream: NodeJS.ReadableStream, append: (line: string) => void, fd?: number) => {
   let pending = "";
-  stream.setEncoding("utf8");
-  stream.on("data", (chunk: string) => {
+  const decoder = new StringDecoder("utf8");
+  stream.on("data", (bytes: Buffer) => {
+    if (fd !== undefined) {
+      try {
+        let offset = 0;
+        while (offset < bytes.length) {
+          const written = writeSync(fd, bytes, offset, bytes.length - offset);
+          if (!written) break;
+          offset += written;
+        }
+      } catch {
+        fd = undefined;
+      }
+    }
+    const chunk = decoder.write(bytes);
     const parts = chunk.split(/\r?\n/);
     for (const [i, part] of parts.entries()) {
       if (pending.length <= MAX_LINE) pending += part.slice(0, MAX_LINE + 1);
@@ -84,6 +107,7 @@ const collect = (stream: NodeJS.ReadableStream, append: (line: string) => void) 
     }
   });
   stream.once("end", () => {
+    pending += decoder.end();
     if (pending) append(pending);
   });
 };
@@ -128,27 +152,13 @@ const readLog = (fd: number) => {
   return tail.text();
 };
 
-// Never infer a successful exit from a missing or reused PID. ps reads no arguments or environment.
-export const processIdentity = (pid: number) =>
-  Effect.tryPromise(() =>
-    promisify(execFile)("/bin/ps", ["-p", String(pid), "-o", "uid=,stat=,lstart="], {
-      env: { LC_ALL: "C" },
-    }),
-  ).pipe(
-    Effect.map(({ stdout }) => {
-      const [uid, state, ...start] = stdout.trim().split(/\s+/);
-      return Number(uid) === process.getuid?.() && state && !state.startsWith("Z") && start.length
-        ? start.join(" ")
-        : undefined;
-    }),
-    Effect.orElseSucceed(() => undefined),
-  );
-
 const adoptJob = (request: JobRequest, pid: number, root: string, cwd: string) =>
   Effect.gen(function* () {
-    const identity = yield* processIdentity(pid);
-    if (!identity || !request.logPath) return yield* Effect.fail(new Error("Missing PID or log"));
-    const path = inside(root, resolve(cwd, request.logPath));
+    const name = request.logPath;
+    if (!name) return yield* Effect.fail(new Error("Missing log"));
+    const path = yield* Effect.try(() => inside(root, resolve(cwd, name)));
+    const identity = yield* adoptableIdentity(pid, root, request.adoption);
+    if (!identity) return yield* Effect.fail(new Error("Unavailable PID"));
     const secrets = request.secrets ?? [];
     const open = Effect.gen(function* () {
       const file = yield* openOutside(
@@ -200,7 +210,7 @@ export const startProcess = (request: JobRequest): Effect.Effect<JobProcess, unk
       if (!request.command?.trim()) throw new Error("Missing command");
       const fd =
         request.logPath === undefined ? undefined : openLog(root, cwd, request.logPath, secrets);
-      const tail = logTail(fd);
+      const tail = logTail();
       const { HOME, PATH, LANG, TMPDIR, USER } = process.env;
       let closed = false;
       const close = () => {
@@ -214,12 +224,10 @@ export const startProcess = (request: JobRequest): Effect.Effect<JobProcess, unk
           env: { HOME, PATH, LANG, TMPDIR, USER },
           stdio: ["ignore", "pipe", "pipe"],
         });
-        collect(child.stdout, tail.append);
-        collect(child.stderr, tail.append);
+        collect(child.stdout, tail.append, fd);
+        collect(child.stderr, tail.append, fd);
         const result = new Promise<JobEnd>((done) => {
           child.once("error", () => done({ state: "lost", tail: tail.text() }));
-          // A grandchild can inherit a pipe. Give the last writes a chance to drain,
-          // but don't wait for that grandchild to exit before reporting the shell.
           let drain: NodeJS.Timeout | undefined;
           child.once("exit", () => {
             drain = setTimeout(() => {

@@ -2,11 +2,14 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
-import { spawn as startChild } from "node:child_process";
+import { execFile, spawn as startChild } from "node:child_process";
 import { once } from "node:events";
 import { createServer, type Socket } from "node:net";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { promisify } from "node:util";
+import { realPathSync } from "@gram/git";
+import { adoptableIdentity } from "./adoption.ts";
 import { AppToolRegistry } from "../app-tools/registry.ts";
 import { hasGit } from "../git/test-repo.ts";
 import { Orchestration } from "../orchestration/service.ts";
@@ -23,7 +26,30 @@ import {
 } from "../orchestration/test-harness.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
-import { startProcess } from "./process.ts";
+import { startProcess, scrubLine } from "./process.ts";
+
+const exitGate = Effect.gen(function* () {
+  const server = createServer();
+  let socket: Socket | undefined;
+  const connected = new Promise<Socket>((resolve) =>
+    server.once("connection", (connection) => {
+      socket = connection;
+      resolve(connection);
+    }),
+  );
+  yield* Effect.promise(
+    () => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve)),
+  );
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      socket?.destroy();
+      server.close();
+    }),
+  );
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("No port");
+  return { port: address.port, connected };
+});
 
 describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
   it.effect(
@@ -43,20 +69,20 @@ describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
           const tool = registry
             .forTransport(id, "worker")
             .find((t) => t.descriptor.name === "start_job")!;
-          const server = createServer();
-          const connected = new Promise<Socket>((resolve) => server.once("connection", resolve));
-          yield* Effect.promise(
-            () => new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve)),
-          );
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-              server.close();
-            }),
-          );
-          const address = server.address();
-          if (!address || typeof address === "string") throw new Error("No port");
-          const script = `require("node:net").connect(${address.port},"127.0.0.1").on("end",()=>{console.log("finished");process.exitCode=7}).resume();`;
-          const command = `printf 'FOO=privateValue\\nhttps://localhost/?boot=privateValue\\n'; exec "${process.execPath}" -e '${script}'`;
+          const { port, connected } = yield* exitGate;
+          const script = `require("node:net").connect(${port},"127.0.0.1").on("end",()=>{console.log("finished");process.exitCode=7}).resume();`;
+          const diagnostics = [
+            "FAIL packages/server/src/jobs/start-job.test.ts > waits for an exit",
+            "packages/server/src/jobs/start-job.ts(12,3): error TS2345: Argument of type 'string' is not assignable",
+            "    at run (/Users/someone/code/project/src/index.ts:10:5)",
+            "error: tests failed, see https://example.com/run/1?view=errors",
+            "cargo test -- --test-threads=1",
+            "warning: unused variable token",
+            "a=b",
+          ].join("\n");
+          const raw =
+            "TEST_TOKEN=privateValue\nhttps://localhost/?boot=privateValue\n" + diagnostics + "\n";
+          const command = `printf '%s' "${raw}"; exec "${process.execPath}" -e '${script}'`;
           const started = yield* tool.run({
             command,
             label: "nextest",
@@ -65,11 +91,6 @@ describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
           });
           expect(started).toMatchObject({ pid: expect.any(Number) });
           const socket = yield* Effect.promise(() => connected);
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => {
-              socket.destroy();
-            }),
-          );
           yield* completeTurn(worker.session);
           yield* TestClock.adjust("40 minutes");
           const ledger = yield* (yield* Orchestration).ledger(workspaceId);
@@ -91,7 +112,11 @@ describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
           expect(stored.jobs?.[0]).toMatchObject({ state: "exited", code: 7 });
           const log = readFileSync(join(worker.thread.checkout.path, "test.log"), "utf8");
           expect(log).toContain("finished");
-          expect([JSON.stringify(stored.jobs), log, notice].join("")).not.toContain("privateValue");
+          expect(log).toBe(raw + "finished\n");
+          expect(stored.jobs?.[0]?.tail).toContain(diagnostics);
+          expect(notice).toContain(diagnostics);
+          expect([JSON.stringify(stored.jobs), notice].join("")).not.toContain("privateValue");
+          expect(notice).not.toContain("https://localhost/");
         }),
       ),
   );
@@ -177,14 +202,46 @@ describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
         join(root, logPath),
         "oldest\n" + ("line " + "x".repeat(220) + "\n").repeat(100) + "last line",
       );
-      const child = startChild("/bin/cat", [], { stdio: ["pipe", "ignore", "ignore"] });
+      const child = startChild(
+        "/bin/sh",
+        ["-c", "exec 3<&0; /bin/cat <&3 >/dev/null & echo $!; wait"],
+        { cwd: root, stdio: ["pipe", "pipe", "ignore"] },
+      );
       const exited = once(child, "exit");
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           child.stdin.end();
         }),
       );
-      const adopted = yield* startProcess({ root, pid: child.pid!, logPath });
+      const pid = yield* Effect.promise(
+        () =>
+          new Promise<number>((resolve) =>
+            child.stdout.once("data", (bytes: Buffer) => resolve(Number(bytes.toString()))),
+          ),
+      );
+      expect(pid).toBeGreaterThan(1);
+      const adoption = {
+        own: new Set([child.pid!]),
+        excluded: new Set<number>(),
+        otherCheckouts: [],
+      };
+      for (const blocked of [process.pid, process.ppid, child.pid!, pid]) {
+        yield* startProcess({ root, pid: blocked, logPath }).pipe(Effect.flip);
+      }
+      yield* startProcess({
+        root,
+        pid,
+        logPath,
+        adoption: { ...adoption, excluded: new Set([pid]) },
+      }).pipe(Effect.flip);
+      yield* startProcess({
+        root,
+        pid,
+        logPath,
+        adoption: { ...adoption, own: new Set<number>(), excluded: new Set([child.pid!]) },
+      }).pipe(Effect.flip);
+      yield* startProcess({ root, pid, logPath: "../escape.log", adoption }).pipe(Effect.flip);
+      const adopted = yield* startProcess({ root, pid, logPath, adoption });
       child.stdin.end();
       yield* Effect.promise(() => exited);
       const result = yield* adopted.ended;
@@ -196,6 +253,90 @@ describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
       expect(result.tail.split("\n").length).toBeLessThanOrEqual(20);
     }),
   );
+
+  it.effect("accepts a detached job only in its own unambiguous checkout", () =>
+    Effect.gen(function* () {
+      const { repo } = yield* makeWorld;
+      const root = realPathSync(repo);
+      const { port, connected } = yield* exitGate;
+      const script = `require("node:net").connect(${port},"127.0.0.1").resume()`;
+      const { stdout } = yield* Effect.tryPromise(() =>
+        promisify(execFile)(
+          "/bin/sh",
+          [
+            "-c",
+            '"$1" -e "$2" </dev/null >/dev/null 2>&1 & echo $!',
+            "detach",
+            process.execPath,
+            script,
+          ],
+          { cwd: root },
+        ),
+      );
+      const socket = yield* Effect.promise(() => connected);
+      const pid = Number(stdout.trim());
+      expect(yield* adoptableIdentity(pid, join(root, "other"))).toBeUndefined();
+      expect(
+        yield* adoptableIdentity(pid, root, {
+          own: new Set(),
+          excluded: new Set(),
+          otherCheckouts: [root],
+        }),
+      ).toBeUndefined();
+      expect(
+        yield* adoptableIdentity(pid, root, {
+          own: new Set(),
+          excluded: new Set([pid]),
+          otherCheckouts: [],
+        }),
+      ).toBeUndefined();
+      expect(yield* adoptableIdentity(pid, root)).toBeDefined();
+      socket.end();
+    }),
+  );
+
+  it.effect("does not keep activity on a refused Bypass adoption or reveal foreign PIDs", () =>
+    inServer((world) =>
+      Effect.gen(function* () {
+        const { thread: root } = yield* openOrchestrator(world);
+        const session = yield* atAutonomy(root, "full", { workerMode: "bypassPermissions" });
+        const { thread } = yield* spawn(session, { feature: "refused-adoption" });
+        const tool = (yield* AppToolRegistry)
+          .forTransport(thread.id, "worker")
+          .find((t) => t.descriptor.name === "start_job")!;
+        const store = yield* ThreadStore;
+        writeFileSync(join(thread.checkout.path, "mine.log"), "untouched");
+        const errors = new Set<string>();
+        for (const [pid, logPath] of [
+          [process.pid, "../escape.log"],
+          [process.pid, ".git/escape.log"],
+          [process.pid, "mine.log"],
+          [2147483647, "mine.log"],
+        ] as const) {
+          const error = yield* tool.run({ pid, logPath, label: "watch" }).pipe(Effect.flip);
+          errors.add(error.message);
+          const saved = yield* store.getThread(thread.id);
+          expect(saved.jobs?.some((job) => job.state === "running")).not.toBe(true);
+          expect(yield* store.listRequests(thread.id)).toHaveLength(0);
+        }
+        expect(errors.size).toBe(1);
+      }),
+    ),
+  );
+
+  it("scrubs credential-bearing URLs, secret assignments and token shapes", () => {
+    for (const value of [
+      "https://user:privateValue@example.com/path",
+      "https://example.com/path?api_key=privateValue",
+      "https://example.com/?access_token=privateValue",
+      "https://example.com/?%62oot=privateValue",
+      "export MY_SECRET=privateValue with spaces",
+      "Bearer privateValue",
+      "ghp_privateValue1234567890",
+      "API_KEY=privateValue",
+    ])
+      expect(scrubLine(value)).not.toContain("privateValue");
+  });
 
   it.effect("refuses a missing pid, an escaping cwd and an existing log", () =>
     Effect.gen(function* () {

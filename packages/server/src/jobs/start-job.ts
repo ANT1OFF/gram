@@ -9,6 +9,7 @@ import {
   type ThreadId,
   type WorkerJob,
 } from "@gram/contracts";
+import { canonicalizeOrOwned } from "@gram/git";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -21,6 +22,7 @@ import { requestActions } from "../embedding/hooked-requests.ts";
 import { outwardGateFor, toolAudience } from "../orchestration/rules.ts";
 import { Orchestration } from "../orchestration/service.ts";
 import { pausedFeatureOf } from "../orchestration/service/kit.ts";
+import { ProcessRoots } from "../ports/roots.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { withProfile } from "../thread-profiles/policy.ts";
@@ -59,11 +61,30 @@ export const jobNotice = (job: WorkerJob) => {
 
 export const makeStartJob = Effect.gen(function* () {
   const scope = yield* Effect.scope;
+  const roots = Option.getOrUndefined(yield* Effect.serviceOption(ProcessRoots));
   const store = yield* ThreadStore;
   const runtimes = yield* ThreadRuntimes;
   const guard = yield* actionGuard;
   const orchestration = yield* Orchestration;
   const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
+
+  const adoptionScope = (id: ThreadId) =>
+    Effect.gen(function* () {
+      const own = new Set<number>();
+      const excluded = new Set<number>();
+      const otherCheckouts: string[] = [];
+      const terminals = roots === undefined ? [] : yield* roots.all;
+      for (const [owner, pid] of [...(yield* runtimes.processIds), ...terminals])
+        (owner === id ? own : excluded).add(pid);
+      for (const row of yield* store.listThreads) {
+        const checkout = effectiveCheckout(row);
+        if (!isLocalHost(checkout)) continue;
+        if (row.id !== id) otherCheckouts.push(canonicalizeOrOwned(checkout.path));
+        for (const job of row.jobs ?? [])
+          if (job.state === "running" && job.pid !== undefined) excluded.add(job.pid);
+      }
+      return { own, excluded, otherCheckouts };
+    });
 
   const get = (id: ThreadId) =>
     store.getThread(id).pipe(Effect.mapError(() => refuse("Unknown worker.")));
@@ -120,7 +141,6 @@ export const makeStartJob = Effect.gen(function* () {
       jobs: (row.jobs ?? []).map((job) => (job.id === id ? { ...job, ...fields } : job)),
     }));
 
-  // Only a failed/held delivery needs a retry timer. Running jobs never wake a model on a timer.
   const deliver = (thread: ThreadId, id: string) =>
     Effect.gen(function* () {
       while (true) {
@@ -150,7 +170,6 @@ export const makeStartJob = Effect.gen(function* () {
       yield* deliver(thread, id);
     });
 
-  // A previous server's wait status isn't ours to collect. Never replay the shell command.
   for (const row of yield* store.listThreads) {
     for (const job of row.jobs ?? []) {
       if (job.notified) continue;
@@ -168,7 +187,7 @@ export const makeStartJob = Effect.gen(function* () {
       name,
       class: "outwardGated",
       description:
-        "Run a long shell command in this worker’s checkout, or adopt pid and logPath. End your turn. Gram wakes you with status, duration and a scrubbed log tail. Give label, optional cwd, host (local), expectedMinutes and optional new .log, .out or .txt logPath. An adopted PID without an exit status reports lost. Keep secrets out of commands and output.",
+        "Run a long shell command in this worker’s checkout, or adopt pid and logPath. End your turn. Gram wakes you with status, duration and a scrubbed log tail. Give label, optional cwd, host (local), expectedMinutes and optional new .log, .out or .txt logPath for raw output in your checkout. An adopted PID without an exit status reports lost. Keep secrets out of commands and output.",
     },
     audience: ["worker"],
     input,
@@ -224,6 +243,7 @@ export const makeStartJob = Effect.gen(function* () {
                 (current.ask && call.carded !== true)
               )
                 return yield* refuse("The worker placement or approval changed. Ask again.");
+              const adoption = args.pid === undefined ? undefined : yield* adoptionScope(thread);
               yield* runtimes
                 .updateThread(thread, (row) => ({
                   ...row,
@@ -234,11 +254,12 @@ export const makeStartJob = Effect.gen(function* () {
                 ...args,
                 root,
                 secrets: config?.secretPaths ?? [],
+                ...(adoption === undefined ? {} : { adoption }),
               }).pipe(
                 Effect.mapError(() =>
                   refuse("Could not launch or adopt job. Check cwd, PID and log path."),
                 ),
-                Effect.tapError(() =>
+                Effect.tapCause(() =>
                   change(thread, job.id, {
                     state: "lost",
                     endedAt: job.startedAt,
