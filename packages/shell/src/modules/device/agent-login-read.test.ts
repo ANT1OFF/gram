@@ -106,8 +106,20 @@ describe("agy's store, read down to an import", () => {
     expect(parseAgyStore(Buffer.alloc(AGY_STORE_MOST_BYTES + 1, 0x20))).toBeUndefined();
   });
 
-  it("drops an account name that isn't an address", () => {
-    expect(parseAgyStore(Buffer.from(store({ email: "not an address" })))?.email).toBeUndefined();
+  it("keeps an account only when it is an address a hosted site takes as one", () => {
+    for (const email of ["someone@example.com", "first.last+tag@sub.example.co.uk"])
+      expect(parseAgyStore(Buffer.from(store({ email })))?.email, email).toBe(email);
+    for (const email of [
+      "not an address",
+      "someone@localhost",
+      ".someone@example.com",
+      "some..one@example.com",
+      "someone.@example.com",
+      "someone@-example.com",
+      "someone@example.c",
+      `${"a".repeat(250)}@example.com`,
+    ])
+      expect(parseAgyStore(Buffer.from(store({ email })))?.email, email).toBeUndefined();
   });
 });
 

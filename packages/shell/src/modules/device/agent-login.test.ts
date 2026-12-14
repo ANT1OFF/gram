@@ -175,6 +175,12 @@ describe("sending an agent's login", () => {
       expect(seen).toEqual([]);
       expect(asked).toEqual([]);
     }
+    const { email: _email, ...unnamed } = LOGIN;
+    const nameless = setUp([], { read: async () => ({ found: unnamed }) });
+    // The dialog must name the account, and the page is told it on success: no address, no send.
+    expect(await importAgentLogin(nameless.options)).toEqual({ outcome: "unreadable" });
+    expect(nameless.seen).toEqual([]);
+    expect(nameless.asked).toEqual([]);
     const { options, seen, asked } = setUp([], {
       read: async () => ({ found: { ...LOGIN, authMethod: "enterprise" } }),
     });

@@ -26,11 +26,7 @@ describe("the dialog before an agent's login is sent", () => {
     expect(shown.cancelId).toBe(1);
   });
 
-  it("says when the login names no account, and shows a server's hidden codes as codes", () => {
-    const { email: _email, ...unnamed } = facts;
-    expect(agentLoginDialog(unnamed, "linux").detail).toContain(
-      "the one agy is signed in to on this computer (its login doesn't name it)",
-    );
+  it("shows a server's hidden codes as codes", () => {
     const sly = agentLoginDialog({ ...facts, organisation: "Acme‮\nGoogle" }, "win32");
     expect(sly.detail).not.toContain("‮");
     expect(sly.detail).toContain("characters you can't see");

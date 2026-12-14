@@ -19,7 +19,10 @@ export interface AgyLogin {
   readonly tokenType: "Bearer";
   /** `consumer` for a personal Google account. */
   readonly authMethod: string;
-  /** The account's address, as the store names it: shown to the person, never sent. */
+  /**
+   * The account's address, as the store names it, when it is one: shown to the person and told to
+   * the page on success, never sent. A login without one is never sent either.
+   */
   readonly email?: string;
   /** When its access token ends, in ms since the epoch; -Infinity when the store says not. */
   readonly expiry: number;
@@ -71,7 +74,8 @@ export const decodeKeyringValue = (raw: Buffer): Buffer | undefined => {
 
 const REFRESH_TOKEN = /^[\x21-\x7e]{20,2048}$/u;
 const WORD = /^[\x21-\x7e]{1,64}$/u;
-const EMAIL = /^[^\s@]{1,128}@[^\s@]{1,125}$/u;
+const EMAIL =
+  /^(?:[A-Za-z0-9_'+-]+\.)*[A-Za-z0-9_'+-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/u;
 
 const field = (record: unknown, name: string): unknown => {
   if (typeof record !== "object" || record === null) return undefined;

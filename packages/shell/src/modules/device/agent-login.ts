@@ -25,7 +25,7 @@ export interface AgentLoginFacts {
   /** The organisation of the workspace the window is for, as the server named it. */
   readonly organisation: string;
   /** The Google account, as the login's own store names it. */
-  readonly email?: string;
+  readonly email: string;
 }
 
 /** A request on the site window's own session: its cookie, nobody else's. */
@@ -66,10 +66,10 @@ const REQUEST_WAIT_MS = 15_000;
 const outcome = (value: Exclude<HostedSiteAgentLogin["outcome"], "connected">) =>
   ({ outcome: value }) as const;
 
-const ended = (standing: string, email: string | undefined): HostedSiteAgentLogin => {
+const ended = (standing: string, email: string): HostedSiteAgentLogin => {
   switch (standing) {
     case "connected":
-      return { outcome: "connected", ...(email === undefined ? {} : { email }) };
+      return { outcome: "connected", email };
     case "didnt-work":
     case "other-account":
     case "workspace":
@@ -132,9 +132,8 @@ export const importAgentLogin = async (
   let login: AgyLogin | undefined = read.found;
   const email = login.email;
   if (login.authMethod !== "consumer") return outcome("workspace");
-  const sending = await options
-    .confirm({ ...options.facts, ...(email === undefined ? {} : { email }) })
-    .catch(() => false);
+  if (email === undefined) return outcome("unreadable");
+  const sending = await options.confirm({ ...options.facts, email }).catch(() => false);
   if (!sending) return outcome("declined");
 
   const attemptId = options.attemptId?.() ?? randomBytes(24).toString("base64url");

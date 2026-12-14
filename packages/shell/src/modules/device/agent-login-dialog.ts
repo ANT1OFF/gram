@@ -16,16 +16,14 @@ export const agentLoginDialog = (
   const machine = platform === "darwin" ? "this Mac" : "this computer";
   const name = serverWords(facts.server);
   const organisation = serverWords(facts.organisation);
-  const email = facts.email === undefined ? undefined : serverWords(facts.email);
-  const unusual = name.unusual || organisation.unusual || email?.unusual === true;
+  const email = serverWords(facts.email);
+  const unusual = name.unusual || organisation.unusual || email.unusual;
   return {
     type: "warning",
     title: "Send your Antigravity login",
     message: `Send your Antigravity login to ${facts.host}?`,
     detail: [
-      email === undefined
-        ? `Google account: the one agy is signed in to on ${machine} (its login doesn't name it).`
-        : `Google account: ${email.text}, the one agy is signed in to on ${machine}.`,
+      `Google account: ${email.text}, the one agy is signed in to on ${machine}.`,
       `Account there: yours, in ${organisation.text}, at ${facts.host}.`,
       `The server names itself: ${name.text}`,
       ...(unusual

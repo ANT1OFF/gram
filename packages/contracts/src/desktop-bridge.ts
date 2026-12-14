@@ -850,7 +850,8 @@ export type HostedSiteAgent = "antigravity";
  * How one `sendAgentLogin` ended, as the page is told it: never the login.
  *
  * - `connected`: the server took it; `email` is the account the login is for, as the agent's own
- *   store names it on this computer (absent when it names none).
+ *   store names it on this computer and the person confirmed it in the dialog. Always present: a
+ *   login whose store names no address is never sent (`unreadable`).
  * - `workspace`: the account's plan isn't a personal one the server takes.
  * - `didnt-work`: the server checked the login and the agent didn't accept it.
  * - `other-account`: the same login is connected to another account there.
@@ -863,7 +864,7 @@ export type HostedSiteAgent = "antigravity";
  *   before, too soon after the last, or the server names no such agent). Nothing was read.
  */
 export type HostedSiteAgentLogin =
-  | { readonly outcome: "connected"; readonly email?: string }
+  | { readonly outcome: "connected"; readonly email: string }
   | {
       readonly outcome:
         | "workspace"
