@@ -174,7 +174,7 @@ const serversIn = (text: string): Record<string, unknown> | undefined => {
     return undefined;
   }
   if (!isRecord(root)) return undefined;
-  const servers = root["mcpServers"] ?? {};
+  const servers = root["mcpServers"] === undefined ? {} : root["mcpServers"];
   return isRecord(servers) ? servers : undefined;
 };
 
@@ -188,15 +188,16 @@ const REFUSALS = {
 /**
  * The person's own Antigravity MCP config, read and written in place. A write adds or removes one
  * server's entry and leaves every other character of the file as it was (`editServers`), and its
- * permissions; a new file is the owner's only, as entries can hold keys. It never adds over a
- * server of the same name, never writes a file it can't parse (a blank one included) or a link,
- * and refuses rather than commit over a change made since it read the file: the folder (its real
- * path and identity), the file's identity (agy writes by renaming a new file over the old) and its
- * bytes are checked just before the new file, written beside it, is renamed into place, or linked
- * there when there was none, which fails rather than replace one agy created meanwhile. Left
- * open: a writer that replaces the file between that check and the rename loses its change, as
- * one of two concurrent agy writes does. No error quotes the file. Writes go one at a time, and once started a write finishes its file work before the next
- * begins, interrupted or not.
+ * permissions; a new file is the owner's only, as entries can hold keys. It treats an empty or
+ * whitespace-only file like an absent one (leaving it untouched on remove), never adds over a
+ * server of the same name, never writes a file it can't parse or a link, and refuses rather than
+ * commit over a change made since it read the file: the folder (its real path and identity), the
+ * file's identity (agy writes by renaming a new file over the old) and its bytes are checked just
+ * before the new file, written beside it, is renamed into place, or linked there when there was
+ * none, which fails rather than replace one agy created meanwhile. Left open: a writer that
+ * replaces the file between that check and the rename loses its change, as one of two concurrent
+ * agy writes does. No error quotes the file. Writes go one at a time, and once started a write
+ * finishes its file work before the next begins, interrupted or not.
  */
 export const antigravityMcpConfig = (
   file: string,
@@ -210,10 +211,12 @@ export const antigravityMcpConfig = (
           try: async () => {
             const read = await snapshotOf(file);
             if (read.file.kind === "link") throw unavailable(LINKED);
-            const edited = editServers(
-              read.file.kind === "file" ? read.file.text : undefined,
-              edit,
-            );
+            const text =
+              read.file.kind === "file" && read.file.text.trim() !== ""
+                ? read.file.text
+                : undefined;
+            if (edit.kind === "remove" && text === undefined) return;
+            const edited = editServers(text, edit);
             if ("refused" in edited) throw unavailable(REFUSALS[edited.refused](edit.name));
             await commit(file, read, edited.text, hooks);
           },
