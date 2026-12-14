@@ -51,4 +51,14 @@ describe("the dialog before an agent's login is sent", () => {
     expect(sly.detail).not.toContain("\u202e");
     expect(sly.detail).toContain("characters you can't see");
   });
+
+  it("sets right-to-left words apart, so they can't reorder the dialog's own words", () => {
+    const shown = agentLoginDialog(
+      { ...facts, organisation: "\u05d0\u05d1\u05d2", person: { name: "\u0627\u0628" } },
+      "linux",
+    );
+    expect(shown.detail).toContain(
+      "Account there: \u2068\u0627\u0628\u2069, in \u2068\u05d0\u05d1\u05d2\u2069, at hosted.example.",
+    );
+  });
 });

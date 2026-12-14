@@ -66,6 +66,8 @@ export interface SiteAgentLoginCall {
    * origin, shown, its window open, and no debugger attached.
    */
   readonly current: () => boolean;
+  /** Whether the page that asked is still there to be answered: the same document, not closed. */
+  readonly there: () => boolean;
 }
 
 export interface SiteWindowsOptions {
@@ -198,12 +200,20 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
     if (!site.gestures.take()) return REFUSED;
     askedAt.set(contents, now);
     asking = true;
+    const there = () =>
+      !contents.isDestroyed() &&
+      !site.owner.isDestroyed() &&
+      (documents.get(contents) ?? 0) === document;
+    const gone = new AbortController();
+    const leave = () => gone.abort();
+    contents.once("destroyed", leave);
     try {
       return await answer({
         origin: site.origin,
         workspace: site.workspace,
         agent,
         current,
+        there,
         confirm: async (facts) => {
           if (!current()) return false;
           const chosen = await dialog.showMessageBox(
@@ -212,20 +222,23 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
           );
           return chosen.response === 0 && current();
         },
-        fetch: (url, init) =>
-          contents.session.fetch(url, {
+        fetch: async (url, init) => {
+          if (!there() || new URL(url).origin !== site.origin) throw new Error("Not sent.");
+          return contents.session.fetch(url, {
             method: init.method,
             headers: init.headers,
             ...(init.body === undefined ? {} : { body: init.body }),
-            signal: init.signal,
+            signal: AbortSignal.any([init.signal, gone.signal]),
             credentials: "include",
             redirect: "error",
             cache: "no-store",
-          }),
+          });
+        },
       });
     } catch {
       return { outcome: "unavailable" } satisfies HostedSiteAgentLogin;
     } finally {
+      if (!contents.isDestroyed()) contents.removeListener("destroyed", leave);
       asking = false;
     }
   });

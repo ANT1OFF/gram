@@ -20,6 +20,20 @@ export const agentLoginAttemptAddress = (template: string, attemptId: string): s
   `${template.slice(0, -AGENT_LOGIN_ATTEMPT_SLOT.length)}${attemptId}`;
 
 /**
+ * The addresses an agent's login would be sent to or followed at, the attempt's with its slot
+ * filled, which the discovery must place on the server's own origin like its other calls.
+ */
+export const agentLoginAddresses = (
+  named: HostedAgentLoginEndpoints | undefined,
+): ReadonlyArray<string> =>
+  named?.antigravity === undefined
+    ? []
+    : [
+        named.antigravity.import,
+        named.antigravity.attempt.replaceAll(AGENT_LOGIN_ATTEMPT_SLOT, "a".repeat(16)),
+      ];
+
+/**
  * The endpoints Gram keeps of those the discovery named, as a part of the discovery: none from a
  * server that isn't on `https:`, since a login must never go in the clear, even to loopback;
  * otherwise an agent's only when `calledOn` takes its import address and its attempt address, with

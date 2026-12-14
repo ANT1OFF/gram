@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
-import { agentLoginsKept, HostedAgentLoginEndpoints } from "./hosted-agent-login.ts";
+import * as AgentLogins from "./hosted-agent-login.ts";
 import { hostedLogoFromData } from "./hosted-logo.ts";
 import { hostedOrigin } from "./hosted-origin.ts";
 import type { WorkerMachineCall } from "./worker-machine-calls.ts";
@@ -494,7 +494,7 @@ export const HostedDiscovery = Schema.Struct({
    * Where an agent's login on this computer is sent when the server's site asks and the person
    * confirms (`HostedSiteBridge.sendAgentLogin`). Off the origin, it is dropped, not the sign-in.
    */
-  agent_login_endpoints: Schema.optionalKey(HostedAgentLoginEndpoints),
+  agent_login_endpoints: Schema.optionalKey(AgentLogins.HostedAgentLoginEndpoints),
   /**
    * Where the app reads who its sign-in is for, to name them before it sends anything of theirs
    * there: `GET` with the sign-in (`workspaces`), answered `HostedAccount`. Absent: no agent's
@@ -567,6 +567,7 @@ export const checkHostedDiscovery = (origin: string, document: unknown): HostedD
       discovery.site_session_endpoint,
       discovery.account_endpoint,
     ].filter((address) => address !== undefined),
+    ...AgentLogins.agentLoginAddresses(discovery.agent_login_endpoints),
   ];
   if (!calls.every((address) => on(address, secure ? "https:" : "http:")))
     return { ok: false, why: "The server sends Gram to another address." };
@@ -581,8 +582,8 @@ export const checkHostedDiscovery = (origin: string, document: unknown): HostedD
   const call = (address: string) => on(address, secure ? "https:" : "http:");
   const logo =
     logo_uri !== undefined && (call(logo_uri) || hostedLogoFromData(logo_uri) !== undefined);
-  const kept = { ...rest, ...(logo ? { logo_uri } : {}), ...agentLoginsKept(origin, logins, call) };
-  return { ok: true, discovery: kept };
+  const kept = { ...rest, ...AgentLogins.agentLoginsKept(origin, logins, call) };
+  return { ok: true, discovery: logo ? { ...kept, logo_uri } : kept };
 };
 
 /** An organisation's policy for lending to a workspace, as the server will enforce it. */

@@ -325,7 +325,7 @@ describe("checkHostedDiscovery", () => {
     expect(checkHostedDiscovery("http://gram.example.com", document)).toMatchObject({ ok: false });
   });
 
-  it("keeps an agent's login addresses only on the server's origin, and drops others without refusing", () => {
+  it("keeps an agent's login addresses on the server's origin, refuses one elsewhere, and drops a template it can't fill", () => {
     const good = {
       import: `${origin}/agent-logins/import`,
       attempt: `${origin}/agent-logins/imports/{attemptId}`,
@@ -338,16 +338,27 @@ describe("checkHostedDiscovery", () => {
     expect(agentLoginAttemptAddress(good.attempt, "abcdefghijklmnop")).toBe(
       `${origin}/agent-logins/imports/abcdefghijklmnop`,
     );
+    // A login is sent, and its attempt followed, on the server itself alone.
     for (const changed of [
       { import: "https://elsewhere.example.net/import" },
       { import: "http://gram.example.com/agent-logins/import" },
       { import: `${origin}/agent-logins/import?as=other` },
       { attempt: "https://elsewhere.example.net/imports/{attemptId}" },
+      { attempt: "http://gram.example.com/agent-logins/imports/{attemptId}" },
+      { attempt: `${origin}/agent-logins/imports/{attemptId}?x=1` },
+    ])
+      expect(
+        checkHostedDiscovery(origin, {
+          ...document,
+          agent_login_endpoints: { antigravity: { ...good, ...changed } },
+        }),
+        JSON.stringify(changed),
+      ).toMatchObject({ ok: false });
+    for (const changed of [
       { attempt: `${origin}/agent-logins/imports/` },
       { attempt: `${origin}/agent-logins/{attemptId}/imports` },
       { attempt: `${origin}/agent-logins/imports/x{attemptId}` },
       { attempt: `${origin}/{attemptId}/imports/{attemptId}` },
-      { attempt: `${origin}/agent-logins/imports/{attemptId}?x=1` },
     ]) {
       const checked = checkHostedDiscovery(origin, {
         ...document,

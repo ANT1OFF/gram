@@ -86,6 +86,7 @@ const setUp = (
     },
     fetch,
     current: () => true,
+    there: () => true,
     elapsed: () => clock,
     wait: async (ms) => {
       clock += ms;
@@ -269,6 +270,25 @@ describe("sending an agent's login", () => {
     expect(await importAgentLogin(options)).toEqual({ outcome: "unavailable" });
     expect(cancelled).toBe(true);
     expect(pulled).toBeLessThan(10);
+  });
+
+  it("stops following an attempt as soon as the page that asked is gone", async () => {
+    let there = true;
+    const { options, seen, tick } = setUp(
+      [
+        { status: 202, body: { attemptId: ATTEMPT_ID, state: "checking" } },
+        { status: 200, body: { state: "checking" } },
+      ],
+      {
+        there: () => there,
+        wait: async (ms) => {
+          tick(ms);
+          if (seen.length === 2) there = false;
+        },
+      },
+    );
+    expect(await importAgentLogin(options)).toEqual({ outcome: "unavailable" });
+    expect(seen.map((each) => each.method)).toEqual(["POST", "GET"]);
   });
 
   it("keeps to one deadline across waits and retries: no request starts past it", async () => {

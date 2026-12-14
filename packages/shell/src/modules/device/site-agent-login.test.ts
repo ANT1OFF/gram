@@ -9,6 +9,7 @@
 import { EventEmitter } from "node:events";
 import type { HostedSiteAgentLogin } from "@gram/contracts/desktop-bridge";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { SiteAgentLoginCall } from "./site-window.ts";
 
 type Listener = (...args: Array<unknown>) => void;
 type Handler = (event: unknown, arg: unknown) => unknown;
@@ -22,6 +23,7 @@ class FakeContents extends EventEmitter {
   readonly mainFrame = { url: "", origin: "" };
   attached = false;
   focused = true;
+  destroyed = false;
   readonly debugger = Object.assign(new EventEmitter(), { isAttached: () => this.attached });
   readonly fetched: Array<{ url: string; init: Record<string, unknown> }> = [];
   readonly session = {
@@ -35,7 +37,7 @@ class FakeContents extends EventEmitter {
     return this.url;
   }
   isDestroyed() {
-    return false;
+    return this.destroyed;
   }
   isFocused() {
     return this.focused;
@@ -105,6 +107,7 @@ const AGENT = { agent: "antigravity" };
 
 let clock = 0;
 let calls: Array<{ origin: string; workspace: string; agent: string }> = [];
+let afterConfirm: ((call: SiteAgentLoginCall) => Promise<HostedSiteAgentLogin>) | undefined;
 
 const setUp = (before?: (site: FakeContents) => void) => {
   calls = [];
@@ -127,6 +130,7 @@ const setUp = (before?: (site: FakeContents) => void) => {
         person: { name: "Ada Lovelace", email: "ada@acme.example" },
       });
       if (!sending) return { outcome: "declined" };
+      if (afterConfirm !== undefined) return afterConfirm(call);
       await call.fetch(`${ORIGIN}/agent-logins/import`, {
         method: "POST",
         headers: { origin: ORIGIN },
@@ -159,6 +163,7 @@ const setUp = (before?: (site: FakeContents) => void) => {
 beforeEach(() => {
   clock += AGENT_LOGIN_EVERY_MS * 10;
   switches.clear();
+  afterConfirm = undefined;
 });
 
 describe("a hosted site's call for an agent's login", () => {
@@ -371,5 +376,47 @@ describe("a hosted site's call for an agent's login", () => {
     expect(await ask()).toEqual({ outcome: "refused" });
     click();
     expect(await ask()).toMatchObject({ outcome: "connected" });
+  });
+
+  it("sends only to the server's own origin, and stops at once when the window closes", async () => {
+    const { site, ask, click } = setUp();
+    const seen: Array<unknown> = [];
+    let closing: Promise<unknown> | undefined;
+    afterConfirm = async (call) => {
+      const send = (url: string) =>
+        call.fetch(url, { method: "GET", headers: {}, signal: AbortSignal.timeout(60_000) });
+      seen.push(
+        await send("https://elsewhere.example/agent-logins/import").catch(() => "not sent"),
+      );
+      // A request under way when the window closes is ended, not left to its own timeout.
+      site.session.fetch = (_url, init) =>
+        new Promise((_resolve, reject) => {
+          const signal = init["signal"] as AbortSignal;
+          signal.addEventListener("abort", () => reject(new Error("aborted")));
+        });
+      closing = send(`${ORIGIN}/agent-logins/imports/a`).catch(() => "aborted");
+      expect(call.there()).toBe(true);
+      site.destroyed = true;
+      site.emit("destroyed");
+      seen.push(await closing);
+      expect(call.there()).toBe(false);
+      seen.push(await send(`${ORIGIN}/agent-logins/imports/a`).catch(() => "not sent"));
+      return { outcome: "unavailable" };
+    };
+    click();
+    expect(await ask()).toEqual({ outcome: "unavailable" });
+    expect(seen).toEqual(["not sent", "aborted", "not sent"]);
+    expect(site.fetched).toEqual([]);
+  });
+
+  it("knows the page is gone once it navigates, though the window stays", async () => {
+    const { site, ask, click } = setUp();
+    afterConfirm = async (call) => {
+      site.fire("did-navigate", {}, PAGE);
+      expect(call.there()).toBe(false);
+      return { outcome: "unavailable" };
+    };
+    click();
+    expect(await ask()).toEqual({ outcome: "unavailable" });
   });
 });

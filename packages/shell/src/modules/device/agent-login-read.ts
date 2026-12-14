@@ -265,7 +265,7 @@ public static class GramAgentCredential {
     if (!CredRead(target, 1, 0, out found)) return Marshal.GetLastWin32Error() == 1168 ? "none" : "fail";
     try {
       Credential c = (Credential)Marshal.PtrToStructure(found, typeof(Credential));
-      if (c.CredentialBlobSize > 65536) return "fail";
+      if (c.CredentialBlobSize == 0 || c.CredentialBlob == IntPtr.Zero || c.CredentialBlobSize > 65536) return "fail";
       byte[] blob = new byte[c.CredentialBlobSize];
       Marshal.Copy(c.CredentialBlob, blob, 0, (int)c.CredentialBlobSize);
       string text = "ok:" + Convert.ToBase64String(blob);
@@ -303,6 +303,15 @@ export const windowsKeyring =
 const DBUS_SAYS_NO_SECRET_SERVICE =
   /org\.freedesktop\.DBus\.Error\.(?:ServiceUnknown|NameHasNoOwner|Spawn\.[A-Za-z]+)|org\.freedesktop\.secrets was not provided/u;
 
+const LINUX_SESSION = [
+  "HOME",
+  "DBUS_SESSION_BUS_ADDRESS",
+  "XDG_RUNTIME_DIR",
+  "DISPLAY",
+  "WAYLAND_DISPLAY",
+  "LANG",
+];
+
 /**
  * Linux: the Secret Service item through `secret-tool lookup`. A locked collection asks the person
  * to unlock it, as it would for `agy`. Without `secret-tool`, a session bus or a Secret Service on
@@ -313,10 +322,17 @@ const DBUS_SAYS_NO_SECRET_SERVICE =
 export const linuxKeyring =
   (run: RunTool, env: NodeJS.ProcessEnv) => async (): Promise<AgySource> => {
     if ((env["DBUS_SESSION_BUS_ADDRESS"] ?? "") === "") return NONE;
+    const session = LINUX_SESSION.flatMap((name) => {
+      const value = env[name];
+      return value === undefined ? [] : [[name, value] as const];
+    });
     const ran = await run(
       "/usr/bin/secret-tool",
       ["lookup", "service", AGY_KEYRING_SERVICE, "username", AGY_KEYRING_ACCOUNT],
-      { env, timeoutMs: KEYRING_WAIT_MS },
+      {
+        env: { ...Object.fromEntries(session), PATH: "/usr/bin:/bin" },
+        timeoutMs: KEYRING_WAIT_MS,
+      },
     );
     if ("missing" in ran) return NONE;
     const said = ran.stderr.toString("utf8").trim();

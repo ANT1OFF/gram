@@ -94,6 +94,7 @@ const fakes = () => {
     },
     with: {
       current: () => current,
+      there: () => current,
       read: async (): Promise<AgyRead> => {
         reads += 1;
         return {

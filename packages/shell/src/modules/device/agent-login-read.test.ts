@@ -266,6 +266,14 @@ describe("the keyring on each OS, through a fake runner", () => {
     expect(script).toBe(WINDOWS_CREDENTIAL_SCRIPT);
     expect(script).toContain("Read('gemini:antigravity')");
     expect(script).toContain('EntryPoint = "CredReadW"');
+    // An empty credential is a failure, never a copy from nowhere.
+    expect(script).toContain("c.CredentialBlobSize == 0 || c.CredentialBlob == IntPtr.Zero");
+    // An empty SystemRoot falls back to the default, never to a path relative to the cwd.
+    const blank = runner(ran(0, "none"));
+    await windowsKeyring(blank.run, { SystemRoot: "" })();
+    expect(blank.calls[0]?.file).toBe(
+      "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    );
     expect(await windowsKeyring(runner(ran(0, "none")).run, {})()).toEqual(NONE);
     expect(await windowsKeyring(runner(ran(0, "fail")).run, {})()).toEqual({ failed: true });
     expect(await windowsKeyring(runner(ran(1, "none")).run, {})()).toEqual({ failed: true });
@@ -274,10 +282,20 @@ describe("the keyring on each OS, through a fake runner", () => {
   it("Linux asks secret-tool only on a session bus, and goes to the file without one", async () => {
     const found = runner(ran(0, "{}"));
     const bus = { DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1/bus" };
-    expect(await linuxKeyring(found.run, bus)()).toEqual(value("{}"));
-    expect(found.calls[0]).toMatchObject({
+    expect(
+      await linuxKeyring(found.run, {
+        ...bus,
+        HOME: "/home/someone",
+        PATH: "/home/someone/bin:/usr/bin",
+        LD_PRELOAD: "/tmp/synthetic.so",
+        SOME_TOKEN: "synthetic",
+      })(),
+    ).toEqual(value("{}"));
+    // It runs with the session's own few variables, and a PATH of the system's alone.
+    expect(found.calls[0]).toEqual({
       file: "/usr/bin/secret-tool",
       args: ["lookup", "service", "gemini", "username", "antigravity"],
+      env: { ...bus, HOME: "/home/someone", PATH: "/usr/bin:/bin" },
     });
     const none = runner(ran(0, "{}"));
     expect(await linuxKeyring(none.run, {})()).toEqual(NONE);

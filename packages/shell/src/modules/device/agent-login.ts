@@ -64,6 +64,11 @@ export interface AgentLoginImport {
    * still signed in to the server as the same person. Asked before the dialog and before sending.
    */
   readonly current: () => boolean;
+  /**
+   * Whether the attempt is still worth following once sent: the page that asked is still there to
+   * be answered and the app still signed in as the same person. Asked before every look.
+   */
+  readonly there: () => boolean;
   readonly elapsed?: () => number;
   readonly wait?: (ms: number) => Promise<void>;
   readonly attemptId?: () => string;
@@ -249,6 +254,7 @@ export const importAgentLogin = async (
       return outcome("unavailable");
     if (deadline - elapsed() <= AGENT_LOGIN_POLL_MS) return outcome("unavailable");
     await wait(AGENT_LOGIN_POLL_MS);
+    if (!options.there()) return outcome("unavailable");
     answer = await send("GET", attempt);
   }
 };
