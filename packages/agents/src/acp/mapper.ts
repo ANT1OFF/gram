@@ -255,6 +255,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     if (tool === undefined || tool.done) return;
     if (status !== "completed" && status !== "failed") return;
     tool.done = true;
+    t.hasText = false;
     const output = options.outputOf(update);
     out.push(
       chunk(

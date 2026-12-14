@@ -20,6 +20,7 @@ import {
 } from "./limit-wait.ts";
 import { type Runtime, locked, type GetRuntime } from "./runtime-state.ts";
 import {
+  antigravityPool,
   sessionHostOf,
   type AgentKind,
   type HostId,
@@ -53,6 +54,7 @@ export interface LimitReleaseDeps {
   readonly askedTries: Set<ThreadId>;
   readonly releasing: FiberMap.FiberMap<string>;
   readonly releaseLock: Semaphore.Semaphore;
+  readonly hitResets: Map<string, number>;
   readonly hitAt: (account: string) => number;
   readonly limitedUntil: (
     account: string,
@@ -89,6 +91,7 @@ export const makeLimitRelease = ({
   askedTries,
   releasing,
   releaseLock,
+  hitResets,
   hitAt,
   limitedUntil,
   releasable,
@@ -177,6 +180,13 @@ export const makeLimitRelease = ({
             ) {
               return undefined;
             }
+            if (
+              wait.account.startsWith("antigravity//") &&
+              wait.resetsAt !== undefined &&
+              wait.resetsAt <= now &&
+              wait.resumeAt > now
+            )
+              return undefined;
             const next = { ...wait, cleared: wait.cleared ?? now, resumeAt: at };
             if (
               reopen(each) &&
@@ -305,9 +315,15 @@ export const makeLimitRelease = ({
       { onlyIfMissing: true },
     ).pipe(Effect.asVoid);
 
-  const modelChanged = (rt: Runtime, thread: Thread) =>
+  const modelChanged = (rt: Runtime, selected: Thread, reported?: string) =>
     Effect.gen(function* () {
-      if (thread.model.agent !== "antigravity" || thread.model.profileId !== undefined) return;
+      if (selected.model.agent !== "antigravity" || selected.model.profileId !== undefined) {
+        rt.servingModel = undefined;
+        return;
+      }
+      const confirmed = rt.session?.confirmedModel?.() ?? reported;
+      rt.servingModel = antigravityPool(confirmed) ? confirmed : selected.model.model;
+      const thread = servingThread(rt, selected);
       const wait = rt.limitWait;
       const account = accountOf({ ...thread.model, accountScope: rt.accountScope });
       if (rt.quota === account && (!wait || poolAccount(thread, wait.account) === wait.account))
@@ -316,9 +332,11 @@ export const makeLimitRelease = ({
       rt.resumedFrom = undefined;
       rt.earlyFrom = undefined;
       rt.admitted = false;
-      if (!wait || wait.cancelled || wait.kind !== "limit") return;
+      if (!wait || wait.cancelled) return;
       const target = poolAccount(thread, wait.account);
       if (target === wait.account) return;
+      if (wait.kind === "limit" && wait.cleared === undefined && wait.resetsAt !== undefined)
+        hitResets.set(wait.account, Math.max(hitResets.get(wait.account) ?? 0, wait.resetsAt));
       const now = yield* Clock.currentTimeMillis;
       const until = yield* limitedUntil(target, now, thread.model.model);
       const resumeAt =
@@ -340,10 +358,7 @@ export const makeLimitRelease = ({
     Effect.gen(function* () {
       retrying.delete(rt.threadId);
       evidenceTried.delete(rt.threadId);
-      const current =
-        rt.agent === "antigravity"
-          ? (yield* store.getThread(rt.threadId).pipe(Effect.orDie)).model
-          : undefined;
+      const current = rt.turn?.model.agent === "antigravity" ? rt.turn.model : undefined;
       const account =
         current === undefined ? rt.quota : accountOf({ ...current, accountScope: rt.accountScope });
       const turn = rt.turn;
@@ -411,7 +426,7 @@ export const extendPoolWait = (
   rt: Runtime,
   thread: Thread,
   store: ThreadStoreShape,
-  rejectedUntil: (account: string, now: number) => Effect.Effect<number | undefined>,
+  deadline: (account: string, now: number) => Effect.Effect<number | undefined>,
   storeWait: LimitReleaseDeps["storeWait"],
 ) =>
   locked(
@@ -421,16 +436,16 @@ export const extendPoolWait = (
       if (
         current === undefined ||
         current.cancelled ||
-        current.cleared !== undefined ||
         current.account !== thread.limitWait?.account
       )
         return;
       const now = yield* Clock.currentTimeMillis;
-      const account = poolAccount(thread, current.account);
-      const until = yield* rejectedUntil(account, now);
+      const account = current.account;
+      const until = yield* deadline(account, now);
       if (until === undefined) return;
       const resumeAt = yield* plannedReset(store, thread.id, account, until);
-      yield* storeWait(rt, { ...current, account, resetsAt: until, resumeAt });
+      const { cleared: _, ...rest } = current;
+      yield* storeWait(rt, { ...rest, kind: "limit", account, resetsAt: until, resumeAt });
       return resumeAt - now;
     }),
   );
@@ -455,11 +470,46 @@ export const currentQuota = (
   rt: Runtime,
   store: ThreadStoreShape,
   quotaFor: (thread: Thread) => Effect.Effect<string>,
+  detail: string,
 ) =>
   Effect.gen(function* () {
-    if (rt.quota !== undefined && !rt.quota.startsWith("antigravity//")) return rt.quota;
-    const thread = yield* store.getThread(rt.threadId).pipe(Effect.orDie);
-    return rt.quota === undefined
-      ? yield* quotaFor(thread)
-      : accountOf({ ...thread.model, accountScope: rt.accountScope });
+    const model = rt.turn?.model;
+    if (model?.agent === "antigravity" && model.profileId === undefined) {
+      return accountOf({
+        ...model,
+        accountScope: rt.accountScope,
+        ...(/\bthird-party usage limit reached\b/i.test(detail)
+          ? { scope: "models" as const, quota: "3p" }
+          : {}),
+      });
+    }
+    return rt.quota ?? (yield* quotaFor(yield* store.getThread(rt.threadId).pipe(Effect.orDie)));
   });
+
+export const servingThread = (rt: Runtime, thread: Thread): Thread =>
+  thread.model.agent === "antigravity" && rt.servingModel
+    ? { ...thread, model: { ...thread.model, model: rt.servingModel } }
+    : thread;
+
+export const waitsUntil = (
+  runtimes: LimitReleaseDeps["runtimes"],
+  account: string,
+  now: number,
+): number | undefined => {
+  let until: number | undefined;
+  for (const each of runtimes.values()) {
+    const wait = each.limitWait;
+    if (
+      wait?.kind === "limit" &&
+      wait.cancelled !== true &&
+      wait.cleared === undefined &&
+      wait.account === account &&
+      wait.resetsAt !== undefined &&
+      wait.resetsAt > now &&
+      (until === undefined || wait.resetsAt > until)
+    ) {
+      until = wait.resetsAt;
+    }
+  }
+  return until;
+};

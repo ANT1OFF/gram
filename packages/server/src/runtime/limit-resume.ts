@@ -25,7 +25,14 @@ import {
   type ReleaseWave,
 } from "./limit-wait.ts";
 import { type Runtime, locked, makeQueueItemId, type GetRuntime } from "./runtime-state.ts";
-import { currentQuota, extendPoolWait, admissionKey, makeLimitRelease } from "./limit-release.ts";
+import {
+  waitsUntil,
+  servingThread,
+  currentQuota,
+  extendPoolWait,
+  admissionKey,
+  makeLimitRelease,
+} from "./limit-release.ts";
 import type {
   LimitWait,
   LimitCleared,
@@ -206,33 +213,22 @@ export const makeLimitResume = ({
       return until;
     });
 
-  const waitsUntil = (account: string, now: number): number | undefined => {
-    let until: number | undefined;
-    for (const each of runtimes.values()) {
-      const wait = each.limitWait;
-      if (
-        wait?.kind === "limit" &&
-        wait.cancelled !== true &&
-        wait.cleared === undefined &&
-        wait.account === account &&
-        wait.resetsAt !== undefined &&
-        wait.resetsAt > now &&
-        (until === undefined || wait.resetsAt > until)
-      ) {
-        until = wait.resetsAt;
-      }
-    }
-    return until;
-  };
-
   const limitedUntil = (
     account: string,
     now: number,
     model?: string,
   ): Effect.Effect<number | undefined> =>
     Effect.gen(function* () {
+      if (account.startsWith("antigravity//")) {
+        const deadline = Math.max(
+          hitResets.get(account) ?? 0,
+          waitsUntil(runtimes, account, now) ?? 0,
+          (yield* rejectedUntil(account, now)) ?? 0,
+        );
+        return deadline > now ? deadline : undefined;
+      }
       if (yield* goesAhead(account, now, model)) return undefined;
-      return (yield* rejectedUntil(account, now)) ?? waitsUntil(account, now);
+      return (yield* rejectedUntil(account, now)) ?? waitsUntil(runtimes, account, now);
     });
 
   const storeWait = (rt: Runtime, wait: LimitWait | undefined, cleared?: LimitCleared) =>
@@ -258,15 +254,17 @@ export const makeLimitResume = ({
   ) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
-      const account = yield* currentQuota(rt, store, quotaFor);
+      const account = yield* currentQuota(rt, store, quotaFor, detail);
       const before = rt.resumedFrom;
       const ahead = rt.earlyFrom !== undefined && rt.earlyFrom > now ? rt.earlyFrom : undefined;
-      const others = waitsUntil(account, now);
+      const others = waitsUntil(runtimes, account, now);
       const found = classifyLimit(
         failure,
         detail,
         now,
-        yield* rejectedUntil(account, now),
+        account.startsWith("antigravity//")
+          ? yield* limitedUntil(account, now)
+          : yield* rejectedUntil(account, now),
         undefined,
         before?.resetsAt,
         ahead === undefined || failure.retryable ? others : Math.max(others ?? -Infinity, ahead),
@@ -297,7 +295,8 @@ export const makeLimitResume = ({
       }
       if (rt.earlyFrom !== undefined && retrying.has(rt.threadId)) evidenceTried.add(rt.threadId);
       const resetsAt = found.resetsAt ?? now + LIMIT_UNKNOWN_RESET_MS;
-      if (found.resetsAt !== undefined) hitResets.set(account, found.resetsAt);
+      if (account.startsWith("antigravity//") || found.resetsAt !== undefined)
+        hitResets.set(account, resetsAt);
       else hitResets.delete(account);
       return {
         kind: "limit",
@@ -335,6 +334,13 @@ export const makeLimitResume = ({
       yield* notifyObservers(rt.threadId, "onLimitWait", (observer) =>
         observer.onLimitWait?.(thread, wait),
       );
+      if (
+        hit &&
+        rt.turn?.model.agent === "antigravity" &&
+        rt.servingModel &&
+        rt.turn.model.model !== rt.servingModel
+      )
+        yield* release.modelChanged(rt, thread, rt.servingModel);
     });
 
   const waitWithAccount = (rt: Runtime): Effect.Effect<boolean> =>
@@ -346,7 +352,7 @@ export const makeLimitResume = ({
         !(rt.status === "idle" || rt.status === "error" || rt.status === "cold")
       )
         return false;
-      const thread = yield* store.getThread(rt.threadId).pipe(Effect.orDie);
+      const thread = servingThread(rt, yield* store.getThread(rt.threadId).pipe(Effect.orDie));
       const account = yield* quotaFor(thread);
       if (
         rt.quota !== undefined &&
@@ -524,13 +530,9 @@ export const makeLimitResume = ({
             continue;
           }
         }
-        if (
-          wait.kind === "limit" &&
-          wait.cleared === undefined &&
-          wait.account.startsWith("antigravity/")
-        ) {
+        if (wait.account.startsWith("antigravity//")) {
           const rt = yield* getRuntime(threadId);
-          const delay = yield* extendPoolWait(rt, thread.value, store, rejectedUntil, storeWait);
+          const delay = yield* extendPoolWait(rt, thread.value, store, limitedUntil, storeWait);
           if (delay !== undefined) {
             yield* Effect.sleep(Duration.millis(delay));
             continue;
@@ -716,6 +718,7 @@ export const makeLimitResume = ({
     askedTries,
     releasing,
     releaseLock,
+    hitResets,
     hitAt,
     limitedUntil,
     releasable,

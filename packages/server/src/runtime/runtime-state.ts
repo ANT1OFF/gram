@@ -158,6 +158,7 @@ export interface Runtime {
    * The session’s original login and profile, with the current model’s subscription pool.
    */
   quota: string | undefined;
+  servingModel?: string | undefined;
   /** Machine/login scope captured when this process opened; never reassigned from another CLI. */
   accountScope?: string | undefined;
   /** That profile, a gateway's, whose limits aren't the subscription's; absent on the CLI's own login. */

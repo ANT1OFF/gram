@@ -579,7 +579,10 @@ export const makeTurnLifecycle = ({
         startedAt: adopted?.startedAt ?? now,
         done: yield* Deferred.make<void>(),
         usage: undefined,
-        model: opening.model,
+        model:
+          opening.model.agent === "antigravity" && rt.servingModel
+            ? { ...opening.model, model: rt.servingModel }
+            : opening.model,
         lastInputAt: now,
       };
       rt.turn = turn;

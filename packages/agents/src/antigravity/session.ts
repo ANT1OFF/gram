@@ -193,7 +193,7 @@ const ANTIGRAVITY: AcpAgentSpec = {
         /^\s*⚠️?[ \t]*(?:5-hour|weekly) third-party usage limit reached\. Switch to Gemini models or wait for your limit to reset\.(?: Resets in (?:\d+[dhms])+\.)?\s*$/iu.test(
           value,
         ) ||
-        /^\s*⚠️?[ \t]*(?:(?:individual |weekly )?quota (?:reached|exceeded|exhausted)|usage limit reached)\.?[ \t]*(?:Please upgrade your subscription to increase your limits\.[ \t]*)?(?:Resets? (?:in|at|on) [^\n]{1,100})?\s*$/iu.test(
+        /^\s*⚠️?[ \t]*(?:(?:individual |weekly )?quota (?:reached|exceeded|exhausted)|usage limit reached)\.?[ \t]*(?:Please upgrade your subscription to increase your limits\.[ \t]*)?(?:Resets? (?:in (?:\d+[dhms])+|at (?:[01]?\d|2[0-3]):[0-5]\d(?: ?[ap]m)?)\.?)?\s*$/iu.test(
           value,
         ),
       promptFailure: (error) => {
@@ -264,7 +264,9 @@ const ANTIGRAVITY: AcpAgentSpec = {
         });
       yield* applyModel(options.model?.model, options.model?.variant);
       return {
-        model,
+        get model() {
+          return model;
+        },
         setMode: async (next) => {
           await connection.request("session/set_mode", {
             sessionId: id,

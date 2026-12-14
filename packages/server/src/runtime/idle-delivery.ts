@@ -23,6 +23,7 @@ export const makeIdleDelivery = ({
   setPendingRestart,
   reopenWhenIdle,
   queueHeld,
+  waitWithAccount,
   startIdleTimer,
   startWorktreeWake,
   syncQueue,
@@ -44,6 +45,7 @@ export const makeIdleDelivery = ({
   readonly setPendingRestart: SessionRestarts["setPendingRestart"];
   readonly reopenWhenIdle: SessionRestarts["reopenWhenIdle"];
   readonly queueHeld: LimitResume["queueHeld"];
+  readonly waitWithAccount: LimitResume["waitWithAccount"];
   readonly startIdleTimer: TurnLifecycle["startIdleTimer"];
   readonly startWorktreeWake: (rt: Runtime, item: QueueItemId) => Effect.Effect<boolean>;
   readonly syncQueue: MessageQueue["syncQueue"];
@@ -84,6 +86,14 @@ export const makeIdleDelivery = ({
       if (stopHeld(rt)) return;
       if (rt.limitWait !== undefined) return yield* startIdleTimer(rt);
       if (yield* queueHeld(rt)) return yield* startIdleTimer(rt);
+      const head = rt.queue[0];
+      if (
+        rt.agent === "antigravity" &&
+        head &&
+        (head.input.origin || head.input.notice || rt.noticeKeys.has(head.id)) &&
+        (yield* waitWithAccount(rt))
+      )
+        return yield* startIdleTimer(rt);
       const archived = (item: QueuedInput | undefined) =>
         item !== undefined && rt.noticeKeys.has(item.id)
           ? store.getThread(rt.threadId).pipe(

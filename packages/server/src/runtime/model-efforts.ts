@@ -1,5 +1,9 @@
+import type { AgentSession } from "@gram/agents";
 import {
   AgentUnavailable,
+  InvalidState,
+  type ThreadId,
+  type ModelRef,
   ReasoningVariant,
   customModelsOf,
   gatewayAgentModel,
@@ -59,4 +63,19 @@ const listedModels = (
       });
     }
     return profile.models.map((model) => gatewayAgentModel(model, agent));
+  });
+
+export const confirmSelection = (
+  session: AgentSession | undefined,
+  threadId: ThreadId,
+  model: ModelRef,
+) =>
+  Effect.gen(function* () {
+    if (!session?.confirmedModel) return;
+    yield* session.setModel(model);
+    if (model.model !== "default" && session.confirmedModel() !== model.model)
+      return yield* new InvalidState({
+        threadId,
+        message: "Antigravity did not confirm the requested model.",
+      });
   });

@@ -389,6 +389,8 @@ const fakeAgent = (
     signedOut?: boolean;
     promptFails?: AcpError;
     chunks?: string[];
+    progressTool?: boolean;
+    rejectModel?: string;
     promptResult?: Json;
     asksAbout?: Json;
     resumeResult?: Json;
@@ -420,9 +422,23 @@ const fakeAgent = (
             return options.resumeResult ?? SESSION_NEW;
           case "session/load":
             return options.loadResult ?? SESSION_NEW;
+          case "session/set_config_option":
+            if (options.rejectModel && options.rejectModel === params["value"])
+              throw new AcpError(-32603, "model unavailable");
+            return {};
           case "session/prompt": {
             if (options.promptFails !== undefined) throw options.promptFails;
             const sessionId = params["sessionId"];
+            if (options.progressTool)
+              for (const update of [
+                {
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "Checking the file." },
+                },
+                { sessionUpdate: "tool_call", toolCallId: "a", ...command("ls") },
+                { sessionUpdate: "tool_call_update", toolCallId: "a", status: "completed" },
+              ])
+                handlers!.notification("session/update", { sessionId, update });
             for (const text of options.chunks ?? [])
               handlers!.notification("session/update", {
                 sessionId,
@@ -726,6 +742,31 @@ describe("Antigravity host", () => {
     }
   });
 
+  it("recognizes split warnings after tools and preserves earlier progress", async () => {
+    for (const message of [
+      "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h29m18s.",
+      "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 41m58s.",
+    ]) {
+      const events = await turn(
+        fakeAgent({
+          progressTool: true,
+          chunks: [message.slice(0, 8), message.slice(8)],
+          promptResult: { stopReason: "end_turn" },
+        }),
+      );
+      expect(events.find((e) => e.type === "turnEnd")).toMatchObject({
+        reason: "error",
+        error: message,
+        failure: { kind: "rateLimit", retryable: false },
+      });
+      expect(
+        events.flatMap((e) =>
+          "chunk" in e && e.chunk.type === "text-delta" ? [e.chunk.delta] : [],
+        ),
+      ).toEqual(["Checking the file."]);
+    }
+  });
+
   it("recognizes the Opus third-party warning only when it stands alone", async () => {
     const message =
       "⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 4h29m18s.";
@@ -775,6 +816,8 @@ describe("Antigravity host", () => {
         "⚠ Individual",
         " quota reached. Please upgrade your subscription to increase your limits. Resets in 41m58s.",
       ],
+      ["⚠ Usage limit reached. Resets in this example are simulated."],
+      ["⚠ Quota exceeded. Resets in 5 minutes. Check your logs."],
       ["Quota exceeded."],
       ["Usage limit reached."],
       ["Individual quota reached. Resets in 41m58s."],
@@ -819,6 +862,24 @@ describe("Antigravity host", () => {
       error: "Internal error: quota exhausted (429)",
       failure: { kind: "rateLimit", retryable: false },
     });
+  });
+
+  it("keeps the confirmed model when ACP rejects a change", async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const host = yield* hostWith(fakeAgent({ rejectModel: "gemini-4-neon" }));
+          const session = yield* host.open({
+            threadId: ThreadId.make("t"),
+            cwd: "/work",
+            permissionMode: "default",
+            model: { agent: "antigravity", model: "claude-opus-5-5" },
+          });
+          yield* session.setModel({ agent: "antigravity", model: "gemini-4-neon" });
+          expect(session.confirmedModel?.()).toBe("claude-opus-5-5");
+        }),
+      ),
+    );
   });
 
   it("stamps the active model onto each turn's start metadata, including after setModel", async () => {

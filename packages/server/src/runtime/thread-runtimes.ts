@@ -122,7 +122,7 @@ import { makeHookedRequests } from "../embedding/hooked-requests.ts";
 import { makeSessionSwitch, makeSwitchMethods } from "./session-switch.ts";
 import { AGENT_NAMES } from "./agent-names.ts";
 import { checkFreshTarget, checkProfileModel, makeAgentSwitch } from "./agent-switch.ts";
-import { selectableModels } from "./model-efforts.ts";
+import { confirmSelection, selectableModels } from "./model-efforts.ts";
 import { makeSessions } from "./session-lifecycle.ts";
 import type { InputUndelivered } from "./undelivered.ts";
 
@@ -596,7 +596,6 @@ const make = Effect.gen(function* () {
     startRelease,
     credentialsChanged,
     tryLimitWait,
-    watchReadings,
     scheduleAccount,
     queueHeld,
     queueHoldsFor,
@@ -605,7 +604,7 @@ const make = Effect.gen(function* () {
     cancelLimitWait,
     turnHeld,
   } = limits;
-  yield* watchReadings;
+  yield* limits.watchReadings;
 
   const giveUpRetrying = (rt: Runtime, turnId: TurnId): Effect.Effect<void> =>
     Effect.gen(function* () {
@@ -783,6 +782,7 @@ const make = Effect.gen(function* () {
     setPendingRestart: (rt, reason) => setPendingRestart(rt, reason),
     reopenWhenIdle: (rt) => reopenWhenIdle(rt),
     queueHeld,
+    waitWithAccount,
     startIdleTimer,
     startWorktreeWake: (rt, item) => startWorktreeWake(rt, item),
     syncQueue,
@@ -1801,15 +1801,16 @@ const make = Effect.gen(function* () {
               });
             const movedAgent = otherAgentRefusal(threadId, current.model, model);
             if (movedAgent !== undefined) return yield* movedAgent;
+            const session = rt.session;
+            yield* confirmSelection(session, threadId, model);
             const thread = yield* store.updateThread(threadId, (t) => ({
               ...t,
               model,
               speedState: { speed: "unknown", detail: "Awaiting the CLI speed report." },
             }));
             yield* publishUpsert(thread);
-            const session = rt.session;
             if (session?.needsReopenFor?.(model.model) === true) yield* reopenWhenIdle(rt);
-            else if (session) yield* session.setModel(model);
+            else if (session && !session.confirmedModel) yield* session.setModel(model);
             yield* limits.modelChanged(rt, thread);
           }),
         );
