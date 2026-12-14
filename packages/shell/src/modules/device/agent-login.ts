@@ -5,6 +5,7 @@ import type { HostedSiteAgentLogin } from "@gram/contracts/desktop-bridge";
 import * as Schema from "effect/Schema";
 import type { AgyLogin, AgyRead } from "./agent-login-read.ts";
 import { dpopProof } from "./dpop.ts";
+import type { AccountShown } from "./hosted-account.ts";
 import { readBounded } from "./hosted.ts";
 
 /**
@@ -25,6 +26,8 @@ export interface AgentLoginFacts {
   readonly host: string;
   /** The organisation of the workspace the window is for, as the server named it. */
   readonly organisation: string;
+  /** The person the app's sign-in there is for, as the server answered just now. */
+  readonly person: AccountShown;
   /** The Google account, as the login's own store names it. */
   readonly email: string;
 }
@@ -46,7 +49,12 @@ export interface AgentLoginImport {
   readonly key: KeyObject;
   /** The server's last `DPoP-Nonce`, shared with the device's other calls. */
   readonly nonce: { value?: string };
-  readonly facts: Omit<AgentLoginFacts, "email">;
+  readonly facts: Omit<AgentLoginFacts, "email" | "person">;
+  /**
+   * Who the app's sign-in there is for, read from the server with that sign-in before anything
+   * here is read; undefined when it can't say, and then nothing is.
+   */
+  readonly account: () => Promise<AccountShown | undefined>;
   readonly read: () => Promise<AgyRead>;
   /** Shows the dialog; true only when the person chose to send. */
   readonly confirm: (facts: AgentLoginFacts) => Promise<boolean>;
@@ -108,10 +116,11 @@ const refusedBy = (status: number, error: string): HostedSiteAgentLogin => {
 
 const NONCE = /^[\x21-\x7e]{1,256}$/u;
 
-const ANSWER_MOST_BYTES = 16 * 1024;
+/** The most an answer about an agent login may be, the account it goes to included. */
+export const AGENT_LOGIN_ANSWER_MOST_BYTES = 16 * 1024;
 
 const readJson = async (response: Response): Promise<unknown> => {
-  const text = await readBounded(response, ANSWER_MOST_BYTES);
+  const text = await readBounded(response, AGENT_LOGIN_ANSWER_MOST_BYTES);
   if (text === undefined) return undefined;
   try {
     return JSON.parse(text);
@@ -138,6 +147,9 @@ export const importAgentLogin = async (
 ): Promise<HostedSiteAgentLogin> => {
   const elapsed = options.elapsed ?? (() => performance.now());
   const wait = options.wait ?? ((ms: number) => setTimeout(ms));
+  const person = await options.account().catch(() => undefined);
+  if (person === undefined) return outcome("unavailable");
+  if (!options.current()) return outcome("refused");
   const read = await options.read().catch((): AgyRead => ({ missing: "unreadable" }));
   if ("missing" in read) return outcome(read.missing);
   let login: AgyLogin | undefined = read.found;
@@ -145,7 +157,7 @@ export const importAgentLogin = async (
   if (email === undefined) return outcome("unreadable");
   if (login.authMethod !== "consumer") return outcome("workspace");
   if (!options.current()) return outcome("refused");
-  const sending = await options.confirm({ ...options.facts, email }).catch(() => false);
+  const sending = await options.confirm({ ...options.facts, person, email }).catch(() => false);
   if (!sending) return outcome("declined");
   if (!options.current()) return outcome("refused");
 

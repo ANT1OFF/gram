@@ -48,6 +48,7 @@ const setUp = (
   const asked: Array<AgentLoginFacts> = [];
   let reads = 0;
   let clock = 0;
+  const order: Array<string> = [];
   const fetch: SiteFetch = async (url, init) => {
     seen.push({
       url,
@@ -70,7 +71,12 @@ const setUp = (
     key: KEY,
     nonce,
     facts: { server: "Example", host: "hosted.example", organisation: "Acme" },
+    account: async () => {
+      order.push("account");
+      return { name: "Ada Lovelace", email: "ada@acme.example" };
+    },
     read: async () => {
+      order.push("read");
       reads += 1;
       return { found: LOGIN };
     },
@@ -93,6 +99,7 @@ const setUp = (
     asked,
     nonce,
     reads: () => reads,
+    order,
     tick: (ms: number) => {
       clock += ms;
     },
@@ -131,6 +138,7 @@ describe("sending an agent's login", () => {
         server: "Example",
         host: "hosted.example",
         organisation: "Acme",
+        person: { name: "Ada Lovelace", email: "ada@acme.example" },
         email: "someone@example.com",
       },
     ]);
@@ -170,6 +178,24 @@ describe("sending an agent's login", () => {
     expect(followClaims).toMatchObject({ htm: "GET", nonce: "nonce-2" });
     expect(followClaims["bdy"]).toBeUndefined();
     expect(nonce.value).toBe("nonce-2");
+  });
+
+  it("asks the server who the sign-in is for before anything here is read, and stops when it can't say", async () => {
+    const named = setUp([{ status: 200, body: { state: "done", outcome: "connected" } }]);
+    await importAgentLogin(named.options);
+    expect(named.order).toEqual(["account", "read"]);
+    const unnamed = setUp([], { account: async () => undefined });
+    expect(await importAgentLogin(unnamed.options)).toEqual({ outcome: "unavailable" });
+    expect(unnamed.reads()).toBe(0);
+    expect(unnamed.asked).toEqual([]);
+    expect(unnamed.seen).toEqual([]);
+    const failing = setUp([], {
+      account: async () => {
+        throw new Error("offline");
+      },
+    });
+    expect(await importAgentLogin(failing.options)).toEqual({ outcome: "unavailable" });
+    expect(failing.reads()).toBe(0);
   });
 
   it("sends nothing when the person chooses Cancel", async () => {

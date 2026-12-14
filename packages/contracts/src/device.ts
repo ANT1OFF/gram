@@ -495,6 +495,12 @@ export const HostedDiscovery = Schema.Struct({
    * confirms (`HostedSiteBridge.sendAgentLogin`). Off the origin, it is dropped, not the sign-in.
    */
   agent_login_endpoints: Schema.optionalKey(HostedAgentLoginEndpoints),
+  /**
+   * Where the app reads who its sign-in is for, to name them before it sends anything of theirs
+   * there: `GET` with the sign-in (`workspaces`), answered `HostedAccount`. Absent: no agent's
+   * login is sent.
+   */
+  account_endpoint: Schema.optionalKey(Address),
 });
 export type HostedDiscovery = typeof HostedDiscovery.Type;
 
@@ -559,6 +565,7 @@ export const checkHostedDiscovery = (origin: string, document: unknown): HostedD
       discovery.workspace_pages,
       discovery.workspace_pane_pages,
       discovery.site_session_endpoint,
+      discovery.account_endpoint,
     ].filter((address) => address !== undefined),
   ];
   if (!calls.every((address) => on(address, secure ? "https:" : "http:")))

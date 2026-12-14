@@ -9,6 +9,7 @@ const facts = {
   host: "hosted.example",
   organisation: "Acme",
   email: "someone@example.com",
+  person: { name: "Ada Lovelace", email: "ada@acme.example" },
 };
 
 describe("the dialog before an agent's login is sent", () => {
@@ -18,7 +19,10 @@ describe("the dialog before an agent's login is sent", () => {
     expect(shown.detail).toContain(
       "Google account: someone@example.com, the one agy is signed in to on this Mac.",
     );
-    expect(shown.detail).toContain("Account there: yours, in Acme, at hosted.example.");
+    expect(shown.detail).toContain(
+      "Account there: Ada Lovelace (ada@acme.example), in Acme, at hosted.example.",
+    );
+    expect(shown.detail).toContain("If that isn't you, choose Cancel");
     expect(shown.detail).toContain("The server names itself: Example");
     expect(shown.detail).toContain("remove Antigravity's access at Google");
     expect(shown.buttons).toEqual(["Send login", "Cancel"]);
@@ -29,6 +33,22 @@ describe("the dialog before an agent's login is sent", () => {
   it("shows a server's hidden codes as codes", () => {
     const sly = agentLoginDialog({ ...facts, organisation: "Acme‮\nGoogle" }, "win32");
     expect(sly.detail).not.toContain("‮");
+    expect(sly.detail).toContain("characters you can't see");
+  });
+
+  it("tells two people in one organisation apart, and shows a name the server gave without an address", () => {
+    const ada = agentLoginDialog(facts, "darwin").detail;
+    const grace = agentLoginDialog(
+      { ...facts, person: { name: "Grace Hopper", email: "grace@acme.example" } },
+      "darwin",
+    ).detail;
+    expect(ada).not.toBe(grace);
+    expect(grace).toContain("Account there: Grace Hopper (grace@acme.example), in Acme");
+    expect(
+      agentLoginDialog({ ...facts, person: { name: "Ada Lovelace" } }, "linux").detail,
+    ).toContain("Account there: Ada Lovelace, in Acme, at hosted.example.");
+    const sly = agentLoginDialog({ ...facts, person: { name: "Ada\u202e\nGrace" } }, "linux");
+    expect(sly.detail).not.toContain("\u202e");
     expect(sly.detail).toContain("characters you can't see");
   });
 });

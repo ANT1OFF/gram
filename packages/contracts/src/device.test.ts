@@ -17,7 +17,7 @@ import {
   lengthPrefixed,
   turnGrantBytes,
 } from "./device.ts";
-import { agentLoginAttemptAddress } from "./hosted-agent-login.ts";
+import { agentLoginAttemptAddress, HostedAccount } from "./hosted-agent-login.ts";
 import { DeviceRpcs } from "./rpc/device.ts";
 import { HostRpcs } from "./rpc/host.ts";
 
@@ -259,6 +259,7 @@ describe("checkHostedDiscovery", () => {
         thread_import_endpoint: `${origin}/v1/operations/threads.import`,
         workspace_pages: `${origin}/w/`,
         workspace_pane_pages: `${origin}/pane/w/`,
+        account_endpoint: `${origin}/api/account`,
       }),
     ).toMatchObject({ ok: true });
   });
@@ -310,6 +311,9 @@ describe("checkHostedDiscovery", () => {
       { workspace_pages: "https://pages.example.net/w/" },
       { workspace_pane_pages: "https://pages.example.net/pane/w/" },
       { workspace_pane_pages: "http://gram.example.com/pane/w/" },
+      // Who the sign-in is for is asked of the server itself alone.
+      { account_endpoint: "https://accounts.example.net/api/account" },
+      { account_endpoint: "http://gram.example.com/api/account" },
       { version: 2 },
       { client_id: undefined },
     ])
@@ -532,5 +536,25 @@ describe("what the code review asked to hold", () => {
     expect(entry({ name: "a", kind: "file", size: -1 })._tag).toBe("None");
     const exec = DeviceRpcs.requests.get("device.exec");
     expect(exec).toBeDefined();
+  });
+});
+
+describe("HostedAccount", () => {
+  const decode = Schema.decodeUnknownOption(HostedAccount);
+  it("takes a subject, a name and, if the server has one, an address", () => {
+    expect(decode({ sub: "person-ada", name: "Ada" })._tag).toBe("Some");
+    expect(decode({ sub: "person-ada", name: "Ada", email: "ada@example.com" })._tag).toBe("Some");
+  });
+  it("refuses an answer with no subject, a blank or unprintable one, or no name", () => {
+    for (const answer of [
+      { name: "Ada" },
+      { sub: "", name: "Ada" },
+      { sub: "person ada", name: "Ada" },
+      { sub: "person-ada" },
+      { sub: "person-ada", name: "" },
+      { sub: "person-ada", name: "x".repeat(129) },
+      { sub: "person-ada", name: "Ada", email: 1 },
+    ])
+      expect(decode(answer)._tag, JSON.stringify(answer)).toBe("None");
   });
 });

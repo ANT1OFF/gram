@@ -42,6 +42,18 @@ export const agentLoginsKept = (
   return slotted ? { agent_login_endpoints: { antigravity } } : {};
 };
 
+/**
+ * Who the app's sign-in to a server is for, as its `account_endpoint` answers: the person's id,
+ * which must be the sign-in's own subject, the name the server knows them by, and their address
+ * there if it has one. Shown in the app's own dialog as where a login goes, never taken from a page.
+ */
+export const HostedAccount = Schema.Struct({
+  sub: Schema.String.check(Schema.isPattern(/^[\x21-\x7e]{1,128}$/)),
+  name: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128)),
+  email: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(254))),
+});
+export type HostedAccount = typeof HostedAccount.Type;
+
 /** How an attempt stands, as the server answers its `attempt` address, or the import itself. */
 export const HostedAgentLoginStanding = Schema.Union([
   Schema.Struct({ state: Schema.Literal("checking") }),

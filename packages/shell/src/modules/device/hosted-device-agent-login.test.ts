@@ -34,6 +34,15 @@ const namedBrowser = async (url: string) => {
   if (location !== null) await (await fetch(location)).text();
 };
 
+/** Starts the fake again under the `https:` name, naming agent logins and, unless told, the account. */
+const onNamed = async (account = true) => {
+  fake.server.close();
+  fake = fakeServer();
+  fake.state.namesAgentLogins = true;
+  fake.state.namesAccount = account;
+  origin = await fake.start(NAMED);
+};
+
 const setUp = async (named = false) => {
   const store = new Map<string, string>();
   const device = await makeHostedDevice({
@@ -122,10 +131,7 @@ afterEach(async () => {
 
 describe("an agent's login for the server's site", () => {
   it("is sent to the import address the server names, for a workspace it listed", async () => {
-    fake.server.close();
-    fake = fakeServer();
-    fake.state.namesAgentLogins = true;
-    origin = await fake.start(NAMED);
+    await onNamed();
     const device = await setUp(true);
     expect(await device.signIn(origin)).toEqual({ ok: true });
     const { seen, asked, with: with_ } = fakes();
@@ -138,9 +144,11 @@ describe("an agent's login for the server's site", () => {
         server: "Example",
         host: "hosted.test",
         organisation: "Example",
+        person: { name: "Ada Lovelace", email: "ada@example.com" },
         email: "someone@example.com",
       },
     ]);
+    expect(fake.state.accountReads).toBe(1);
     expect(seen.map((each) => each.url)).toEqual([`${NAMED}/agent-logins/import`]);
     expect(JSON.parse(seen[0]?.body ?? "").auth).toEqual({
       token: { refresh_token: REFRESH, token_type: "Bearer" },
@@ -149,10 +157,7 @@ describe("an agent's login for the server's site", () => {
   });
 
   it("is dropped before anything is sent when the page goes, or the sign-in ends, after the read", async () => {
-    fake.server.close();
-    fake = fakeServer();
-    fake.state.namesAgentLogins = true;
-    origin = await fake.start(NAMED);
+    await onNamed();
     const device = await setUp(true);
     await device.signIn(origin);
     const gone = fakes();
@@ -181,6 +186,7 @@ describe("an agent's login for the server's site", () => {
 
   it("is refused, with nothing read, from a server not on https, loopback included", async () => {
     fake.state.namesAgentLogins = true;
+    fake.state.namesAccount = true;
     const device = await setUp();
     await device.signIn(origin);
     expect(origin.startsWith("http://127.0.0.1:")).toBe(true);
@@ -207,10 +213,7 @@ describe("an agent's login for the server's site", () => {
   });
 
   it("is refused, with nothing read, for a workspace it didn't list or a server it isn't signed in to", async () => {
-    fake.server.close();
-    fake = fakeServer();
-    fake.state.namesAgentLogins = true;
-    origin = await fake.start(NAMED);
+    await onNamed();
     const device = await setUp(true);
     const { seen, reads, with: with_ } = fakes();
     expect(await device.sendAgentLogin(origin, "w1", "antigravity", with_)).toEqual({
@@ -229,5 +232,51 @@ describe("an agent's login for the server's site", () => {
     });
     expect(reads()).toBe(0);
     expect(seen).toEqual([]);
+  });
+
+  it("is refused, with nothing read, from a server that names no address for the sign-in's account", async () => {
+    await onNamed(false);
+    const device = await setUp(true);
+    await device.signIn(origin);
+    const { seen, reads, asked, with: with_ } = fakes();
+    expect(await device.sendAgentLogin(origin, "w1", "antigravity", with_)).toEqual({
+      outcome: "refused",
+    });
+    expect(fake.state.accountReads).toBe(0);
+    expect([reads(), asked, seen]).toEqual([0, [], []]);
+  });
+
+  it("asks nothing and reads nothing when the server says the sign-in is someone else's, or says it unreadably", async () => {
+    await onNamed();
+    const device = await setUp(true);
+    await device.signIn(origin);
+    const answers: Array<Record<string, unknown>> = [
+      { sub: "person-grace", name: "Grace Hopper", email: "grace@example.com" },
+      { name: "Ada Lovelace", email: "ada@example.com" },
+      { sub: "person-ada", name: "" },
+      { sub: "person-ada", name: "Ada Lovelace", padding: "x".repeat(17 * 1024) },
+    ];
+    for (const answer of answers) {
+      fake.state.account = answer;
+      const { seen, reads, asked, with: with_ } = fakes();
+      expect(await device.sendAgentLogin(origin, "w1", "antigravity", with_)).toEqual({
+        outcome: "unavailable",
+      });
+      expect([reads(), asked, seen]).toEqual([0, [], []]);
+    }
+    expect(fake.state.accountReads).toBe(answers.length);
+  });
+
+  it("reads the account again for each call, and names the person the server names now", async () => {
+    await onNamed();
+    const device = await setUp(true);
+    await device.signIn(origin);
+    const first = fakes();
+    await device.sendAgentLogin(origin, "w1", "antigravity", first.with);
+    fake.state.account = { sub: "person-ada", name: "Ada King" };
+    const second = fakes();
+    await device.sendAgentLogin(origin, "w1", "antigravity", second.with);
+    expect(fake.state.accountReads).toBe(2);
+    expect(second.asked).toEqual([expect.objectContaining({ person: { name: "Ada King" } })]);
   });
 });

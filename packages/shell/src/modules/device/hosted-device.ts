@@ -50,6 +50,7 @@ import {
 import { forgetHostedDevice, registerHostedDevice } from "./hosted-registration.ts";
 import { hostedSiteSignIn, type SiteSignIn, signOutOfSite } from "./hosted-site-sign-in.ts";
 import type { AgyRead } from "./agent-login-read.ts";
+import { hostedAccount } from "./hosted-account.ts";
 import { type AgentLoginFacts, importAgentLogin, type SiteFetch } from "./agent-login.ts";
 import { capabilitiesOf, folderId, markTaker } from "./hosted-device-parts.ts";
 import {
@@ -1197,6 +1198,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
         listed === undefined ||
         endpoints === undefined ||
         !origin.startsWith("https://") ||
+        server.discovery.account_endpoint === undefined ||
         closed ||
         server.keeper.signedOut()
       )
@@ -1217,6 +1219,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
           host: new URL(origin).host,
           organisation: listed.organisation,
         },
+        account: () => hostedAccount(callsOf(server)),
         read: with_.read,
         confirm: with_.confirm,
         fetch: with_.fetch,

@@ -109,6 +109,10 @@ export const fakeServer = () => {
     siteEnds: 0,
     /** Names where an agent's login on the device is sent (`agent_login_endpoints`). */
     namesAgentLogins: false,
+    /** Names where the sign-in's own account is read (`account_endpoint`), and how it answers. */
+    namesAccount: false,
+    account: undefined as Record<string, unknown> | undefined,
+    accountReads: 0,
     /** Their machine's phase, and the phases a start goes through, one per read after it. */
     machine: "none",
     machineStarts: [] as Array<Record<string, unknown>>,
@@ -135,6 +139,7 @@ export const fakeServer = () => {
         ...(state.namesPages ? { workspace_pages: `${origin}/w/` } : {}),
         ...(state.namesPanes ? { workspace_pane_pages: `${origin}/pane/w/` } : {}),
         ...(state.siteSessions ? { site_session_endpoint: `${origin}/api/site-session` } : {}),
+        ...(state.namesAccount ? { account_endpoint: `${origin}/api/account` } : {}),
         ...(state.namesAgentLogins
           ? {
               agent_login_endpoints: {
@@ -254,6 +259,14 @@ export const fakeServer = () => {
     if (url.pathname === "/api/site-session/end" && held.scope === "site:session") {
       state.siteEnds += 1;
       return json(state.siteEndStatus, { ended: 1 });
+    }
+    if (url.pathname === "/api/account" && held.scope === "workspaces") {
+      state.accountReads += 1;
+      return json(
+        200,
+        state.account ?? { sub: state.sub, name: "Ada Lovelace", email: "ada@example.com" },
+        { "cache-control": "no-store" },
+      );
     }
     if (url.pathname === "/api/workspaces" && state.workspacesStatus !== 200)
       return json(state.workspacesStatus, { error: "down" });

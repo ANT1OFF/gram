@@ -124,6 +124,7 @@ const setUp = (before?: (site: FakeContents) => void) => {
         host: "hosted.example",
         organisation: "Acme",
         email: "someone@example.com",
+        person: { name: "Ada Lovelace", email: "ada@acme.example" },
       });
       if (!sending) return { outcome: "declined" };
       await call.fetch(`${ORIGIN}/agent-logins/import`, {

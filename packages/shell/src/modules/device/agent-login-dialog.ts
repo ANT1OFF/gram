@@ -4,10 +4,10 @@ import { serverWords } from "./server-words.ts";
 
 /**
  * The dialog the app draws itself before an agent's login leaves this computer: it names the
- * server by its host and its own words, the account there, and the Google account the login is
- * for, as the login read here names it, never as the page says. Cancel is the default and the
- * cancel button, so Enter and Escape as it opens choose it; sending takes moving to Send login.
- * Button 0 sends.
+ * server by its host and its own words, the person the app's sign-in there is for (as the server
+ * answered the app itself), and the Google account the login is for, as the login read here
+ * names it, never as the page says. Cancel is the default and the cancel button, so Enter and
+ * Escape as it opens choose it; sending takes moving to Send login. Button 0 sends.
  */
 export const agentLoginDialog = (
   facts: AgentLoginFacts,
@@ -17,14 +17,24 @@ export const agentLoginDialog = (
   const name = serverWords(facts.server);
   const organisation = serverWords(facts.organisation);
   const email = serverWords(facts.email);
-  const unusual = name.unusual || organisation.unusual || email.unusual;
+  const person = serverWords(facts.person.name);
+  const personEmail =
+    facts.person.email === undefined ? undefined : serverWords(facts.person.email);
+  const unusual =
+    name.unusual ||
+    organisation.unusual ||
+    email.unusual ||
+    person.unusual ||
+    personEmail?.unusual === true;
+  const receiver = personEmail === undefined ? person.text : `${person.text} (${personEmail.text})`;
   return {
     type: "warning",
     title: "Send your Antigravity login",
     message: `Send your Antigravity login to ${facts.host}?`,
     detail: [
       `Google account: ${email.text}, the one agy is signed in to on ${machine}.`,
-      `Account there: yours, in ${organisation.text}, at ${facts.host}.`,
+      `Account there: ${receiver}, in ${organisation.text}, at ${facts.host}.`,
+      "If that isn't you, choose Cancel and sign this app in as yourself.",
       `The server names itself: ${name.text}`,
       ...(unusual
         ? ["These names have characters you can't see, or letters that may look like others."]
