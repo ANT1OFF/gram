@@ -1249,7 +1249,7 @@ roster, ordered by the highest percentage used in each pool, with incomplete poo
 and `models` set to `"agent"` for a login-wide limit or an array of worker roster IDs.
 `readAt` and `resetsAt` are epoch milliseconds when known. A reading an hour old is
 `stale` for planning even if its reset is later. Missing or expired readings are
-`unknown`. Only current readings have `usedPct`. A successful `spawn_worker` warns
+`unknown`. Only current readings have `usedPct`. A successful `spawn_worker` includes a `usageNote`
 at 85% used or when a relevant reading is missing or stale.
 
 Claude and Codex can report five-hour and weekly windows. Claude can also report weekly

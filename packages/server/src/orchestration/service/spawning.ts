@@ -854,8 +854,7 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
                     Effect.orElseSucceed((): ReadonlyArray<ReasoningVariant> => []),
                   );
           const warnings: Array<string> = [];
-          const usage = spawnUsageWarning(found.readings, chosen, found.now);
-          if (usage !== undefined) warnings.push(usage);
+          const usageNote = spawnUsageWarning(found.readings, chosen, found.now);
           if (picked.instead !== undefined) {
             warnings.push(
               `${picked.instead.of} is unavailable here (${picked.instead.why}), so this worker runs on ${workerModelLabel(chosen)}. Tell the user.`,
@@ -1110,6 +1109,7 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
           const limitWait = (yield* findThread(worker.id))?.limitWait;
           return {
             ...spawnedResult(worker, projects),
+            ...(usageNote === undefined ? {} : { usageNote }),
             ...(warnings.length === 0 ? {} : { warning: warnings.join(" ") }),
             ...(limitWait === undefined ? {} : { queued: limitQueuedNote(limitWait, now) }),
           };

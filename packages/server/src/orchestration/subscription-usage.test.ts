@@ -108,3 +108,26 @@ it("reports Grok weekly only and keeps Copilot premium separate from chat", () =
     ["copilot", "monthly", 70, "unknown"],
   ]);
 });
+
+it("maps Antigravity Opus and Sonnet solely to its third-party pool even when Gemini is spent", () => {
+  const models = ["claude-opus-5-5", "claude-sonnet-5-5"].map((model) => ({
+    agent: "antigravity" as const,
+    model,
+  }));
+  const readings = records.map((r) =>
+    r.quota === "3p" ? r : { ...r, utilization: 1, status: "rejected" as const },
+  );
+  const windows = usageWindows(readings, agents, now, models);
+  for (const model of models) {
+    const affected = windows.filter(
+      (w) =>
+        w.agent === model.agent &&
+        (w.models === "agent" || w.models.includes("antigravity:" + model.model)),
+    );
+    expect(affected.map((w) => [w.quota, w.window])).toEqual([
+      ["3p", "weekly"],
+      ["3p", "fiveHour"],
+    ]);
+    expect(spawnUsageWarning(readings, model, now)).toBeUndefined();
+  }
+});

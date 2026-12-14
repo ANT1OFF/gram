@@ -333,7 +333,9 @@ describe.skipIf(!hasGit)("pausing new workers near a limit", () => {
         yield* report(session, 0.97);
         const spawned = yield* spawn(session, { feature: "free" });
         expect(spawned.thread.spawnedBy?.feature).toBe("free");
-        expect(spawned.result.warning).toMatch(/5h 97% .*reset/);
+        expect(spawned.result).toMatchObject({
+          usageNote: expect.stringMatching(/5h 97% .*reset/),
+        });
         expect(yield* pauseCards(thread.id)).toEqual([]);
         const ledger = yield* orchestration.ledger(workspaceId);
         expect(ledger.budget.pauseAtPct).toBeUndefined();
