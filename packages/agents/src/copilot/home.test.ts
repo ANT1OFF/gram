@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { copilotHomeProblem, prepareCopilotHome, removeCopilotCredential } from "./home.ts";
 import { copilotDeviceIdFile, copilotHome } from "./runtime.ts";
@@ -84,10 +84,13 @@ describe("Gram's Copilot home and links", () => {
 });
 
 describe("the device id the runtime keeps outside Gram's home", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   it("is named where the runtime writes it: XDG_CACHE_HOME on Linux when it is set", () => {
     expect(copilotDeviceIdFile("/home/p", "linux", "/home/p/xdg")).toBe(
       "/home/p/xdg/Microsoft/DeveloperTools/deviceid",
     );
+    vi.stubEnv("XDG_CACHE_HOME", undefined);
     expect(copilotDeviceIdFile("/home/p", "linux", undefined)).toBe(
       "/home/p/.cache/Microsoft/DeveloperTools/deviceid",
     );
