@@ -9,7 +9,7 @@ import {
   earlyReleaseDue,
   limitClearedBy,
   limitTurnedOver,
-  accountOf,
+  holdsAccount,
   classifyLimit,
   BACKOFF_MAX_ATTEMPTS,
   backoffDelay,
@@ -25,7 +25,7 @@ import {
   type ReleaseWave,
 } from "./limit-wait.ts";
 import { type Runtime, locked, makeQueueItemId, type GetRuntime } from "./runtime-state.ts";
-import { admissionKey, makeLimitRelease } from "./limit-release.ts";
+import { extendPoolWait, admissionKey, makeLimitRelease } from "./limit-release.ts";
 import type {
   LimitWait,
   LimitCleared,
@@ -37,7 +37,7 @@ import type {
   ThreadStatus,
   ThreadError,
 } from "@gram/contracts";
-import { limitDetail, limitExpiresAt, limitStopsAccount } from "@gram/contracts";
+import { limitDetail, limitExpiresAt } from "@gram/contracts";
 import type { ResumeHold, QueueHold, TurnHold } from "./turn-holds.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { NotifyObservers } from "./runtime-observer.ts";
@@ -137,6 +137,21 @@ export const makeLimitResume = ({
   const releasable = (account: string, now: number): Effect.Effect<boolean> =>
     Effect.gen(function* () {
       if (Option.isNone(limitReadings)) return false;
+      // A successful meter read can lag an explicit refusal. Keep its timer even
+      // when the next poll still shows headroom in this pool.
+      if (
+        account.startsWith("antigravity/") &&
+        [...runtimes.values()].some(
+          ({ limitWait: w }) =>
+            w?.account === account &&
+            w.kind === "limit" &&
+            w.turnId !== undefined &&
+            !w.cancelled &&
+            w.cleared === undefined &&
+            w.resumeAt > now,
+        )
+      )
+        return false;
       const readings = yield* limitReadings.value.all ?? limitReadings.value.current;
       const last = earlyReleases.get(account);
       if (now < earlyReleaseDue(last) && !limitTurnedOver(readings, account, last, now)) {
@@ -156,8 +171,7 @@ export const makeLimitResume = ({
           Option.isSome(limitReadings) &&
           (yield* limitReadings.value.all ?? limitReadings.value.current).some(
             (reading) =>
-              accountOf(reading) === account &&
-              limitStopsAccount(reading) &&
+              holdsAccount(reading, account) &&
               reading.status === "rejected" &&
               reading.at > admittedAt,
           );
@@ -187,12 +201,7 @@ export const makeLimitResume = ({
       for (const record of yield* limitReadings.value.all ?? limitReadings.value.current) {
         const at =
           record.resetsAt ?? (record.quota === undefined ? undefined : limitExpiresAt(record));
-        if (
-          record.status !== "rejected" ||
-          !limitStopsAccount(record) ||
-          accountOf(record) !== account ||
-          at === undefined
-        )
+        if (record.status !== "rejected" || !holdsAccount(record, account) || at === undefined)
           continue;
         if (at > now && (until === undefined || at > until)) until = at;
       }
@@ -515,6 +524,19 @@ export const makeLimitResume = ({
           releaseWaves.set(wait.account, slot.wave);
           if (slot.at > now) {
             yield* Effect.sleep(Duration.millis(slot.at - now));
+            continue;
+          }
+        }
+        // A later poll may have found a weekly rejection while the shorter timer ran.
+        if (
+          wait.kind === "limit" &&
+          wait.cleared === undefined &&
+          wait.account.startsWith("antigravity/")
+        ) {
+          const rt = yield* getRuntime(threadId);
+          const delay = yield* extendPoolWait(rt, wait, rejectedUntil, storeWait);
+          if (delay !== undefined) {
+            yield* Effect.sleep(Duration.millis(delay));
             continue;
           }
         }

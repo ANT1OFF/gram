@@ -142,7 +142,13 @@ const DETAIL_LIMIT = 500;
 
 const detailOf = (error: unknown): string | undefined => {
   if (!(error instanceof AcpError)) return undefined;
-  const raw = typeof error.data === "string" ? error.data : record(error.data)["message"];
+  const data = record(error.data);
+  const exhausted = data["error_code"] === 429 && data["status"] === "RESOURCE_EXHAUSTED";
+  const raw = exhausted
+    ? (data["short_error"] ?? data["message"] ?? "RESOURCE_EXHAUSTED (code 429)")
+    : typeof error.data === "string"
+      ? error.data
+      : data["message"];
   if (typeof raw !== "string") return undefined;
   const detail = raw.trim().slice(0, DETAIL_LIMIT);
   return detail === "" || detail === error.message ? undefined : detail;

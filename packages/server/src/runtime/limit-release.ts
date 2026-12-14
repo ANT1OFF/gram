@@ -304,6 +304,9 @@ export const makeLimitRelease = ({
         yield* limitReadings.value.admitted(
           {
             agent: rt.agent,
+            ...(rt.agent === "antigravity"
+              ? { model: (yield* store.getThread(rt.threadId).pipe(Effect.orDie)).model.model }
+              : {}),
             ...(rt.accountScope === undefined ? {} : { accountScope: rt.accountScope }),
             ...(rt.profileId === undefined ? {} : { profileId: rt.profileId }),
           },
@@ -349,3 +352,30 @@ export const makeLimitRelease = ({
 
   return { startRelease, credentialsChanged, tryLimitWait, turnWentThrough, watchReadings };
 };
+
+/** Recheck the poller's cached windows under the thread lock before consuming a queued turn. */
+export const extendPoolWait = (
+  rt: Runtime,
+  wait: LimitWait,
+  rejectedUntil: (account: string, now: number) => Effect.Effect<number | undefined>,
+  storeWait: LimitReleaseDeps["storeWait"],
+) =>
+  locked(
+    rt,
+    Effect.gen(function* () {
+      const current = rt.limitWait;
+      if (
+        current === undefined ||
+        current.cancelled ||
+        current.cleared !== undefined ||
+        current.account !== wait.account
+      )
+        return;
+      const now = yield* Clock.currentTimeMillis;
+      const until = yield* rejectedUntil(current.account, now);
+      if (until === undefined) return;
+      const resumeAt = until + LIMIT_RESUME_DELAY_MS;
+      yield* storeWait(rt, { ...current, resetsAt: until, resumeAt });
+      return resumeAt - now;
+    }),
+  );

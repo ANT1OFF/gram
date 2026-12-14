@@ -36,6 +36,9 @@ export interface TurnControls {
 export interface AcpMapperOptions {
   readonly agent: AgentKind;
   /** A provider failure the runtime can back off from or hold until reset. */
+  /** Buffer a bounded candidate provider warning until the prompt settles. */
+  readonly terminalFailureText?: (value: string) => boolean;
+  readonly possibleFailureText?: (value: string) => boolean;
   readonly promptFailure?: (error: string) => AgentFailure | undefined;
   /** The agent's name, which its notices are shown under (`agentNotice`). */
   readonly agentName: string;
@@ -305,6 +308,12 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     out.push({ type: "notice", ...shown });
   };
 
+  let candidate = "";
+  const drainCandidate = (out: Array<AgentEvent>) => {
+    if (candidate !== "") append("text", candidate, out);
+    candidate = "";
+  };
+
   const update = (input: Json): ReadonlyArray<AgentEvent> => {
     const out: Array<AgentEvent> = [];
     const kind = text(input["sessionUpdate"]) ?? "";
@@ -321,10 +330,17 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
       if (!CORE_KINDS.has(kind)) drop(kind, "it came outside a turn");
       return out;
     }
+    if (kind === "tool_call" || kind === "agent_thought_chunk") drainCandidate(out);
     switch (kind) {
-      case "agent_message_chunk":
-        append("text", text(record(input["content"])["text"]) ?? "", out);
+      case "agent_message_chunk": {
+        const value = candidate + (text(record(input["content"])["text"]) ?? "");
+        if (value.length <= 1024 && options.possibleFailureText?.(value)) candidate = value;
+        else {
+          candidate = "";
+          append("text", value, out);
+        }
         break;
+      }
       case "agent_thought_chunk":
         append("reasoning", text(record(input["content"])["text"]) ?? "", out);
         break;
@@ -401,6 +417,18 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
   ): ReadonlyArray<AgentEvent> => {
     const out: Array<AgentEvent> = [];
     const interrupted = stopReason === "cancelled";
+    const refusal =
+      stopReason === "refusal"
+        ? (text(result?.["message"]) ?? text(result?.["reason"]))
+        : undefined;
+    if (!interrupted && candidate && options.terminalFailureText?.(candidate)) {
+      if (error === undefined || options.promptFailure?.(error)?.retryable !== false)
+        error = candidate.trim();
+      candidate = "";
+    } else {
+      drainCandidate(out);
+      if (refusal && options.promptFailure?.(refusal)) error = refusal;
+    }
     flush(out, interrupted, result);
     if (error !== undefined) {
       const failure = options.promptFailure?.(error);
@@ -486,6 +514,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
     ended,
     exited: () => {
       const out: Array<AgentEvent> = [];
+      drainCandidate(out);
       flush(out, false);
       return out;
     },

@@ -188,10 +188,27 @@ const ANTIGRAVITY: AcpAgentSpec = {
     makeAcpMapper({
       agent: "antigravity",
       agentName: "Antigravity",
+      possibleFailureText: (value) => {
+        const prefix = value
+          .trimStart()
+          .replace(/^⚠️?\s*/u, "")
+          .toLowerCase();
+        return ["individual quota", "weekly quota", "quota ", "usage limit"].some(
+          (start) => start.startsWith(prefix) || prefix.startsWith(start),
+        );
+      },
+      terminalFailureText: (value) =>
+        /^\s*(?:⚠️?\s*)?(?:(?:individual |weekly )?quota (?:reached|exceeded|exhausted)|usage limit reached)\.?\s*(?:Please upgrade your subscription to increase your limits\.\s*)?(?:Resets? (?:in|at) [^\n]{1,100})?\s*$/iu.test(
+          value,
+        ),
       promptFailure: (error) => {
-        if (/\b(?:quota (?:exhausted|exceeded)|usage limit reached)\b/i.test(error))
+        if (/\b(?:quota (?:reached|exhausted|exceeded)|usage limit reached)\b/i.test(error))
           return { kind: "rateLimit", retryable: false };
-        if (/\b(?:HTTP 429|rate limit exceeded|too many requests)\b/i.test(error))
+        if (
+          /\b(?:HTTP 429|RESOURCE_EXHAUSTED \(code 429|rate limit exceeded|too many requests)\b/i.test(
+            error,
+          )
+        )
           return { kind: "rateLimit", retryable: true };
         return undefined;
       },
@@ -372,7 +389,7 @@ export const makeAntigravityHost = (
     }
     const output = yield* runUsage(binary, ANTIGRAVITY_USAGE_ARGS, env);
     if (output.exitCode === 0) {
-      const parsed = parseAntigravityUsageOutput(output.stdout);
+      const parsed = parseAntigravityUsageOutput(output.stdout, true);
       if (parsed.ok) return parsed.reports;
       if (parsed.reason === "signed-out") {
         signedOut = true;
@@ -393,7 +410,7 @@ export const makeAntigravityHost = (
         message: `Antigravity returned invalid subscription limit output: ${parsed.detail}`,
       });
     }
-    const parsedError = parseAntigravityUsageOutput(output.stdout);
+    const parsedError = parseAntigravityUsageOutput(output.stdout, true);
     const combined = `${output.stderr}\n${output.stdout}`;
     if (
       (!parsedError.ok && parsedError.reason === "signed-out") ||

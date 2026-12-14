@@ -509,6 +509,15 @@ describe("Antigravity Gemini pool limits in ledger, digest, and mixed-roster adm
     expect(text).toContain("42%");
   });
 
+  it("holds Opus, Sonnet and GPT together on a 3p refusal and leaves Gemini available", () => {
+    const rejected = { ...geminiRecord("seven_day", 1, RESET_7D), quota: "3p" };
+    const limits = (model: string) =>
+      subscriptionLimits([rejected], new Set(["antigravity"]), NOW, model);
+    for (const model of ["claude-opus-5-5", "claude-sonnet-5-5", "gpt-oss-120b-medium"])
+      expect(holdingLimit(limits(model), undefined)).toEqual(rejected);
+    expect(limits("gemini-4-neon")).toEqual([]);
+  });
+
   it("stops Gemini models when the Gemini pool is exhausted without blocking unrelated Antigravity models", () => {
     const exhausted = geminiRecord("five_hour", 1, RESET_5H);
     const weekly = geminiRecord("seven_day", 0.3, RESET_7D);

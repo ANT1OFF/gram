@@ -388,6 +388,8 @@ const fakeAgent = (
   options: {
     signedOut?: boolean;
     promptFails?: AcpError;
+    chunks?: string[];
+    promptResult?: Json;
     asksAbout?: Json;
     resumeResult?: Json;
     loadResult?: Json;
@@ -421,6 +423,12 @@ const fakeAgent = (
           case "session/prompt": {
             if (options.promptFails !== undefined) throw options.promptFails;
             const sessionId = params["sessionId"];
+            for (const text of options.chunks ?? [])
+              handlers!.notification("session/update", {
+                sessionId,
+                update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } },
+              });
+            if (options.promptResult) return options.promptResult;
             handlers!.notification("session/update", {
               sessionId,
               update: { sessionUpdate: "usage_update", used: 9431, size: 1048576 },
@@ -696,6 +704,57 @@ describe("Antigravity host", () => {
     const events = await turn(agent, { env: { GEMINI_API_KEY: "placeholder" } });
     expect(agent.calls.map((call) => call.method)).toContain("authenticate");
     expect(events).toContainEqual({ type: "notice", level: "warning", message: API_KEY_NOTICE });
+  });
+
+  it("recognizes split terminal quota warnings, refusals and nested ACP errors", async () => {
+    const message =
+      "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 41m58s.";
+    for (const opts of [
+      { chunks: [message.slice(0, 6), message.slice(6)], promptResult: { stopReason: "end_turn" } },
+      { promptResult: { stopReason: "refusal", message } },
+      { promptFails: new AcpError(-32603, "Internal error", { message }) },
+    ]) {
+      const events = await turn(fakeAgent(opts));
+      expect(events.find((event) => event.type === "turnEnd")).toMatchObject({
+        reason: "error",
+        error: expect.stringContaining(message),
+        failure: { kind: "rateLimit", retryable: false },
+      });
+      expect(JSON.stringify(events.filter((event) => event.type !== "turnEnd"))).not.toContain(
+        "Individual quota",
+      );
+    }
+  });
+
+  it("prefers an agy structured quota error over generic retry advice", async () => {
+    const short_error =
+      "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 37m46s.";
+    const events = await turn(
+      fakeAgent({
+        promptFails: new AcpError(-32603, "Internal error", {
+          short_error,
+          status: "RESOURCE_EXHAUSTED",
+          error_code: 429,
+          code_kind: "http",
+          retryable: true,
+        }),
+      }),
+    );
+    expect(events.find((e) => e.type === "turnEnd")).toMatchObject({
+      reason: "error",
+      error: expect.stringContaining(short_error),
+      failure: { kind: "rateLimit", retryable: false },
+    });
+  });
+  it("keeps ordinary discussion of a quota in the assistant reply", async () => {
+    const events = await turn(
+      fakeAgent({
+        chunks: ["Individual quota reached is the warning to watch for."],
+        promptResult: { stopReason: "end_turn" },
+      }),
+    );
+    expect(events.find((e) => e.type === "turnEnd")?.reason).toBe("completed");
+    expect(JSON.stringify(events)).toContain("warning to watch for");
   });
 
   it("backs off a provider 429 and leaves unrelated errors alone", async () => {

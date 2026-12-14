@@ -65,6 +65,28 @@ const identify = (path: string) =>
   );
 
 describe("kept limit readings", () => {
+  it.effect("a successful Sonnet turn clears only the Antigravity Claude and GPT refusal", () =>
+    withReadings(
+      ":memory:",
+      Effect.gen(function* () {
+        const readings = yield* UsageLimitReadings;
+        for (const quota of ["gemini", "3p"])
+          yield* readings.record(
+            reading({
+              agent: "antigravity",
+              quota,
+              scope: "models",
+              status: "rejected",
+              utilization: 1,
+            }),
+          );
+        yield* readings.admitted({ agent: "antigravity", model: "claude-sonnet-5-5" }, 1000);
+        expect(
+          (yield* readings.current).filter((r) => r.status === "rejected").map((r) => r.quota),
+        ).toEqual(["gemini"]);
+      }),
+    ),
+  );
   it.effect(
     "keys public account pseudonyms per install and keeps them stable across restarts",
     () =>

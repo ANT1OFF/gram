@@ -163,7 +163,7 @@ export const limitsForHeldBrief = (
     readings,
     new Set([brief.agent]),
     now,
-    brief.agent === "antigravity" && brief.quota === "gemini" ? "gemini" : undefined,
+    brief.agent === "antigravity" ? (brief.quota === "3p" ? "claude" : brief.quota) : undefined,
   );
 
 /** Roster alternatives available when `chosen` is stopped by a limit. */

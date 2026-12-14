@@ -48,6 +48,13 @@ export const limitPoolKey = (limit: {
 export const isAntigravityGeminiModel = (model: string | undefined): boolean =>
   model !== undefined && /^gemini(?:-|$)/i.test(model.trim());
 
+export const antigravityPool = (model: string | undefined) =>
+  isAntigravityGeminiModel(model)
+    ? "gemini"
+    : /^(?:claude|gpt)(?:-|$)/i.test(model?.trim() ?? "")
+      ? "3p"
+      : undefined;
+
 /**
  * Whether `limit` restricts turns on `model` (for `limit.agent`): an account-wide limit applies to
  * every model on the login, while Antigravity's `gemini` pool applies only to Gemini models.
@@ -61,18 +68,21 @@ export const limitAppliesToModel = (
   model?: string | undefined,
 ): boolean =>
   limitStopsAccount(limit) ||
-  (limit.agent === "antigravity" && limit.quota === "gemini" && isAntigravityGeminiModel(model));
+  (limit.agent === "antigravity" &&
+    limit.quota !== undefined &&
+    limit.quota === antigravityPool(model));
 
 /**
  * Whether `limit` is kept in limit history and shown in the orchestrator ledger: every account-wide
- * limit, plus Antigravity's `gemini` pool.
+ * limit, plus Antigravity’s Gemini and Claude/GPT pools.
  */
 export const limitTrackedForSummary = (limit: {
   readonly agent: string;
   readonly scope?: LimitScope | undefined;
   readonly quota?: string | undefined;
 }): boolean =>
-  limitStopsAccount(limit) || (limit.agent === "antigravity" && limit.quota === "gemini");
+  limitStopsAccount(limit) ||
+  (limit.agent === "antigravity" && (limit.quota === "gemini" || limit.quota === "3p"));
 
 /** One change in a window's use: when it was read and the share used then. */
 export const LimitSample = Schema.Struct({ at: Schema.Number, utilization: Schema.Number });

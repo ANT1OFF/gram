@@ -67,6 +67,17 @@ const JSON_ENVELOPE = {
 };
 
 describe("Antigravity subscription limit parsing", () => {
+  it("keeps independent 3p and Gemini windows in live reads", () => {
+    for (const output of [JSON.stringify(JSON_ENVELOPE), JSON_ENVELOPE.response]) {
+      const result = parseAntigravityUsageOutput(output, true);
+      expect(result.ok && result.reports.map((r) => [r.quota, r.window])).toEqual([
+        ["gemini", "seven_day"],
+        ["gemini", "five_hour"],
+        ["3p", "seven_day"],
+        ["3p", "five_hour"],
+      ]);
+    }
+  });
   it("maps Gemini Models 5h and weekly buckets as model-scoped gemini quota and ignores third-party pools", () => {
     expect(antigravitySubscriptionLimits(JSON.stringify(JSON_ENVELOPE))).toEqual([
       {

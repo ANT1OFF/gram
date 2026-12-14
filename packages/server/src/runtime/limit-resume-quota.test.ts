@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { UsageLimitReadingsShape } from "../usage/limit-readings.ts";
 import { makeLimitResume, type LimitResumeDeps } from "./limit-resume.ts";
-import { limitTurnedOver, windowsOf, type EarlyReleases } from "./limit-wait.ts";
+import { accountOf, limitTurnedOver, windowsOf, type EarlyReleases } from "./limit-wait.ts";
 import type { Runtime } from "./runtime-state.ts";
 
 const COPILOT = "copilot/";
@@ -87,6 +87,31 @@ describe("an account's retry spacing, with a quota that stops only some models",
     }),
   );
 });
+
+it.effect("only gates models drawing from the rejected Antigravity pool", () =>
+  Effect.gen(function* () {
+    const agent = "antigravity";
+    const key = (model: string) => accountOf({ agent, model });
+    for (const quota of ["3p", "gemini"]) {
+      const resume = resumeOver([
+        record({
+          agent,
+          quota,
+          scope: "models",
+          window: "seven_day",
+          status: "rejected",
+          utilization: 1,
+          resetsAt: PREMIUM_RESET,
+        }),
+      ]);
+      for (const model of ["gemini-4-neon", "claude-opus", "gpt-5"]) {
+        expect(yield* resume.limitedUntil(key(model), 4)).toBe(
+          (quota === "gemini") === model.startsWith("gemini") ? PREMIUM_RESET : undefined,
+        );
+      }
+    }
+  }),
+);
 
 describe("a rejection that names no reset", () => {
   it.effect("holds a Copilot account quota for as long as the reading stands", () =>
