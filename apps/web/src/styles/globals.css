@@ -27,6 +27,8 @@
 @import "./theme.css";
 /* The page's base styles, shared with the kit's light entry. */
 @import "./base.css";
+/* A generated icon's paint (`Identicon`). */
+@import "../components/identicon/identicon.css";
 
 /* The fixture app of the embeddable package's acceptance run builds its own styles. */
 @source not "../../e2e-embed";

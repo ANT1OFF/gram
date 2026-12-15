@@ -13,8 +13,6 @@ import {
   type ProfessionalSpec,
 } from "./spec";
 
-import "./identicon.css";
-
 /** The professional set's tone: a coloured tile with a pale mark, or a pale tile with a deep one. */
 export type IdenticonTone = "deep" | "soft";
 
