@@ -639,6 +639,20 @@ export interface ShellSettingsPage {
 }
 
 /**
+ * A group of the embedding app's own settings on one of Gram's pages, after Gram's own groups:
+ * its title, one sentence on what it is for, then its rows.
+ */
+export interface ShellSettingsSection {
+  /** Lower-case words and dashes, unique on its page. */
+  readonly id: string;
+  readonly label: string;
+  readonly description: string;
+  /** Words Settings search finds it by, beyond its label and description. */
+  readonly keywords?: readonly string[];
+  readonly component: ComponentType;
+}
+
+/**
  * Settings as the embedding app has it: its own pages first, then those of Gram's it keeps. Gram's
  * pages are about the computer it runs on (agent CLIs, machines, the terminal, updates); a hosted
  * app keeps the ones that still mean something to the person in front of it.
@@ -659,6 +673,8 @@ export interface ShellSettings {
   readonly gram?: readonly string[];
   /** The app's own pages, listed before Gram's. */
   readonly pages?: readonly ShellSettingsPage[];
+  /** The app's own groups on Appearance, after Gram's, for how its own things look to a person. */
+  readonly appearance?: readonly ShellSettingsSection[];
 }
 
 /**

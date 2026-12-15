@@ -19,6 +19,23 @@ export {
 export { EmptyState, type EmptyAction, type EmptyIcon } from "@/components/empty-state";
 export { Hint } from "@/components/hint";
 export {
+  drawIdenticon,
+  Identicon,
+  IDENTICON_PARTS,
+  identiconInitials,
+  IdenticonMaker,
+  parseIdenticonSpec,
+  type CompanionSpec,
+  type IdenticonLook,
+  type IdenticonMakerProps,
+  type IdenticonMotion,
+  type IdenticonProps,
+  type IdenticonSpec,
+  type IdenticonState,
+  type IdenticonTone,
+  type ProfessionalSpec,
+} from "@/components/identicon";
+export {
   DataTable,
   type DataTableColumn,
   type DataTableProps,
