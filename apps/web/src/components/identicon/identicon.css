@@ -514,7 +514,7 @@
   .gram-identicon:is(
     [data-turn="always"],
     [data-turn="hover"]:hover,
-    :is(a, button, .group):hover [data-turn="hover"]
+    :is(a, button, .group, [data-identicon-hover]):hover [data-turn="hover"]
   ) {
     & .i-float {
       animation: gram-identicon-sway 6s ease-in-out infinite;

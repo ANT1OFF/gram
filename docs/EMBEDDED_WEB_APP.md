@@ -889,7 +889,7 @@ For people and agents:
   in one of five styles) and its professional icon (a mark, a bot, an orb or its initials on a
   quieter tile); `look` (`companion`, the default, or `professional`) picks which shows, `tone`
   (`deep` or `soft`) the professional tile. `name` gives the initials, `size` its px, `motion`
-  (`off`, `hover`, the default, while it or a link, button or `.group` around it is hovered, or
+  (`off`; `hover`, the default, while it or a link, a button, a `.group` or a `[data-identicon-hover]` around it is hovered; or
   `always`) its optional turn in 3D, and `state` (`working`, `needs`, `failed`) what its face
   shows: it bobs, looks to a pulsing dot, or slumps with crossed eyes. `label` makes it an image
   with that name; left out, it is hidden beside the name. Painted from its own hue in light and
