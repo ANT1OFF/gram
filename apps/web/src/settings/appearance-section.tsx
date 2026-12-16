@@ -44,6 +44,7 @@ import { paletteChoices, type PaletteChoice } from "./palette-choices";
 import { ReadingSection } from "./reading-section";
 import { SearchScope, useSettingSearch } from "./search-scope";
 import { SettingDescription } from "./help-tip";
+import { useEmbedShell } from "@/embed/store";
 import { GROUP_TITLE, SETTINGS_STACK, SettingsGroup } from "./settings-group";
 
 function originOf(event: MouseEvent<HTMLElement>): Point {
@@ -133,8 +134,24 @@ function AppearancePage({ preview }: { preview: boolean }) {
       >
         <FontsSection />
       </SettingsGroup>
+      <HostAppearance />
     </div>
   );
+}
+
+function HostAppearance() {
+  const sections = useEmbedShell((s) => s.settings.appearance) ?? [];
+  return sections.map(({ id, label, description, keywords, component: Section }) => (
+    <SettingsGroup
+      key={id}
+      label={label}
+      description={description}
+      {...(keywords === undefined ? {} : { keywords })}
+      testId={`host-appearance-${id}`}
+    >
+      <Section />
+    </SettingsGroup>
+  ));
 }
 
 const PALETTE_HINT = "Each has a light and a dark version; Mode picks which one shows.";

@@ -1,0 +1,557 @@
+/* A generated icon's paint (identicon.tsx). Every colour comes from the icon's own hue: --h for a
+   companion, --ph and its chroma --pc for the professional set, so light and dark each get tones
+   that read on their ground. Status takes the theme's own colours (the pip). Identity, never
+   status: a hue says which entity it is, not how it is doing. */
+
+.gram-identicon {
+  display: block;
+  flex: none;
+  overflow: visible;
+}
+
+/* ---- The companion. Every style is lit the same way (a radial gradient from the top left, a
+   highlight, a contact shadow); only the material changes. ---- */
+.gram-identicon .i-gl {
+  stop-color: oklch(calc(0.93 + var(--lift, 0) / 3) 0.055 var(--h));
+}
+.gram-identicon .i-gm {
+  stop-color: oklch(calc(0.8 + var(--lift, 0)) calc(0.1 + var(--lift, 0)) var(--h));
+}
+.gram-identicon .i-gd {
+  stop-color: oklch(calc(0.63 + var(--lift, 0) * 1.4) calc(0.12 + var(--lift, 0)) var(--h));
+}
+.gram-identicon .i-lite {
+  fill: oklch(0.92 0.05 var(--h));
+}
+.gram-identicon .i-shade {
+  fill: oklch(0.4 0.08 var(--h));
+}
+.gram-identicon .i-ink {
+  fill: oklch(0.22 0.025 var(--h));
+}
+.gram-identicon .i-inks {
+  stroke: oklch(0.22 0.025 var(--h));
+}
+.gram-identicon .i-glint {
+  fill: oklch(1 0 0);
+}
+.gram-identicon .i-tongue {
+  fill: oklch(0.72 0.13 15);
+}
+.gram-identicon .i-blush {
+  fill: oklch(0.74 0.12 12);
+  opacity: 0.55;
+}
+.gram-identicon .i-cream {
+  fill: oklch(0.96 0.02 85);
+}
+.gram-identicon .i-acc {
+  fill: oklch(0.78 0.12 var(--h2));
+}
+.gram-identicon .i-accd {
+  fill: oklch(0.64 0.13 var(--h2));
+}
+.gram-identicon .i-sun {
+  fill: oklch(0.88 0.15 92);
+}
+.gram-identicon .i-p {
+  fill: var(--grad);
+}
+.gram-identicon .i-ps {
+  stroke: var(--grad);
+}
+.gram-identicon .i-ring {
+  stroke: oklch(0.8 0.1 var(--h2));
+}
+.gram-identicon .i-under {
+  display: none;
+}
+
+.gram-identicon[data-style="clay"] .i-spec {
+  display: none;
+}
+.gram-identicon[data-style="clay"] .i-gl {
+  stop-color: oklch(calc(0.84 + var(--lift, 0)) calc(0.12 + var(--lift, 0)) var(--h));
+}
+.gram-identicon[data-style="clay"] .i-gm {
+  stop-color: oklch(calc(0.76 + var(--lift, 0)) calc(0.14 + var(--lift, 0)) var(--h));
+}
+.gram-identicon[data-style="clay"] .i-gd {
+  stop-color: oklch(calc(0.57 + var(--lift, 0) * 1.4) calc(0.14 + var(--lift, 0)) var(--h));
+}
+.gram-identicon[data-style="clay"] .i-lite {
+  fill: oklch(0.88 0.08 var(--h));
+}
+.gram-identicon[data-style="sticker"] {
+  --under: oklch(1 0 0);
+  --uw: 4.2px;
+}
+.gram-identicon[data-style="sticker"] .i-drop {
+  opacity: 0.45;
+}
+.gram-identicon[data-style="line"] {
+  --under: oklch(0.42 0.1 var(--h));
+  --uw: 2.6px;
+}
+.gram-identicon[data-style="line"] .i-gl {
+  stop-color: oklch(1 0 0);
+}
+.gram-identicon[data-style="line"] .i-gm {
+  stop-color: oklch(0.95 0.035 var(--h));
+}
+.gram-identicon[data-style="line"] .i-gd {
+  stop-color: oklch(0.84 0.07 var(--h));
+}
+.gram-identicon[data-style="line"] .i-lite {
+  fill: oklch(0.86 0.07 var(--h));
+}
+.gram-identicon[data-style="line"] .i-ring {
+  stroke: oklch(0.42 0.1 var(--h));
+}
+.gram-identicon[data-style="mono"] .i-gl {
+  stop-color: oklch(0.62 0.11 var(--h));
+}
+.gram-identicon[data-style="mono"] .i-gm {
+  stop-color: oklch(0.45 0.11 var(--h));
+}
+.gram-identicon[data-style="mono"] .i-gd {
+  stop-color: oklch(0.31 0.08 var(--h));
+}
+.gram-identicon[data-style="mono"] .i-spec {
+  opacity: 0.55;
+}
+.gram-identicon[data-style="mono"] :is(.i-lite, .i-cream) {
+  fill: oklch(0.58 0.1 var(--h));
+}
+.gram-identicon[data-style="mono"] .i-ring {
+  stroke: oklch(0.6 0.1 var(--h));
+}
+.gram-identicon[data-style="mono"] .i-ink {
+  fill: oklch(0.97 0.02 var(--h));
+}
+.gram-identicon[data-style="mono"] .i-inks {
+  stroke: oklch(0.97 0.02 var(--h));
+}
+.gram-identicon[data-style="mono"] .i-feat .i-glint {
+  fill: oklch(0.42 0.1 var(--h));
+}
+.gram-identicon[data-style="mono"] :is(.i-blush, .i-tongue) {
+  display: none;
+}
+.gram-identicon[data-style="mono"] :is(.i-acc, .i-accd, .i-sun) {
+  fill: oklch(0.62 0.1 var(--h));
+}
+[data-mode="dark"] .gram-identicon[data-style="line"] {
+  --under: oklch(0.85 0.08 var(--h));
+}
+[data-mode="dark"] .gram-identicon[data-style="line"] .i-gl {
+  stop-color: oklch(0.5 0.07 var(--h));
+}
+[data-mode="dark"] .gram-identicon[data-style="line"] .i-gm {
+  stop-color: oklch(0.34 0.05 var(--h));
+}
+[data-mode="dark"] .gram-identicon[data-style="line"] .i-gd {
+  stop-color: oklch(0.24 0.04 var(--h));
+}
+[data-mode="dark"] .gram-identicon[data-style="line"] .i-spec {
+  opacity: 0.35;
+}
+[data-mode="dark"] .gram-identicon[data-style="line"] .i-lite {
+  fill: oklch(0.42 0.06 var(--h));
+}
+[data-mode="dark"] .gram-identicon[data-style="line"] .i-ink {
+  fill: oklch(0.94 0.04 var(--h));
+}
+[data-mode="dark"] .gram-identicon[data-style="line"] .i-inks {
+  stroke: oklch(0.94 0.04 var(--h));
+}
+[data-mode="dark"] .gram-identicon[data-style="line"] .i-feat .i-glint {
+  fill: oklch(0.34 0.05 var(--h));
+}
+[data-mode="dark"] .gram-identicon[data-style="line"] .i-ring {
+  stroke: oklch(0.85 0.08 var(--h));
+}
+[data-mode="dark"] .gram-identicon[data-style="mono"] .i-gl {
+  stop-color: oklch(0.97 0.03 var(--h));
+}
+[data-mode="dark"] .gram-identicon[data-style="mono"] .i-gm {
+  stop-color: oklch(0.86 0.07 var(--h));
+}
+[data-mode="dark"] .gram-identicon[data-style="mono"] .i-gd {
+  stop-color: oklch(0.68 0.09 var(--h));
+}
+[data-mode="dark"] .gram-identicon[data-style="mono"] :is(.i-lite, .i-cream) {
+  fill: oklch(0.76 0.09 var(--h));
+}
+[data-mode="dark"] .gram-identicon[data-style="mono"] .i-ring {
+  stroke: oklch(0.76 0.09 var(--h));
+}
+[data-mode="dark"] .gram-identicon[data-style="mono"] .i-ink {
+  fill: oklch(0.24 0.03 var(--h));
+}
+[data-mode="dark"] .gram-identicon[data-style="mono"] .i-inks {
+  stroke: oklch(0.24 0.03 var(--h));
+}
+[data-mode="dark"] .gram-identicon[data-style="mono"] .i-feat .i-glint {
+  fill: oklch(0.9 0.05 var(--h));
+}
+/* line and sticker draw an outline under the parts, stroked wide, so it follows the silhouette. */
+.gram-identicon:is([data-style="line"], [data-style="sticker"]) .i-under {
+  display: inline;
+}
+.gram-identicon .i-under * {
+  fill: var(--under) !important;
+  stroke: var(--under) !important;
+  stroke-width: var(--uw) !important;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  filter: none;
+}
+.gram-identicon .i-under .i-ps {
+  stroke-width: calc(var(--uw) + var(--sw, 1.6px)) !important;
+}
+.gram-identicon .i-under .i-ring {
+  fill: none !important;
+  stroke-width: calc(var(--uw) + 2.2px) !important;
+}
+.gram-identicon[data-style="sticker"] .i-under {
+  filter: drop-shadow(0 0.9px 0.9px oklch(0.3 0.04 var(--h) / 0.4));
+}
+.gram-identicon .i-fit {
+  transform-box: view-box;
+  transform-origin: 20px 21px;
+  transform: scale(1.17);
+}
+.gram-identicon:is([data-style="sticker"], [data-style="line"]) .i-fit {
+  transform: scale(1.08);
+}
+.gram-identicon :is(.i-body, .i-float, .i-feat, .i-spec, .i-drop) {
+  transform-box: view-box;
+  transform-origin: 20px 33px;
+}
+[data-mode="dark"] .gram-identicon .i-drop {
+  fill: oklch(0 0 0);
+  opacity: 0.55;
+}
+.gram-identicon[data-state="failed"] .i-body {
+  transform: rotate(-7deg);
+}
+
+/* ---- The professional set: deep, a coloured tile with a pale mark; soft, a pale tile with a
+   deep mark and a hairline rim. ---- */
+.gram-identicon[data-set="pro"] .i-tt {
+  stop-color: oklch(calc(0.52 + var(--pl, 0)) var(--pc) var(--ph));
+}
+.gram-identicon[data-set="pro"] .i-tb {
+  stop-color: oklch(calc(0.36 + var(--pl, 0)) var(--pc) var(--ph));
+}
+.gram-identicon[data-set="pro"] .i-rim {
+  stroke: oklch(1 0 0 / 0.12);
+}
+.gram-identicon[data-set="pro"] :is(.i-mk, .i-oe) {
+  fill: oklch(0.97 calc(var(--pc) * 0.25) var(--ph));
+}
+.gram-identicon[data-set="pro"] :is(.i-mks, .i-oes) {
+  stroke: oklch(0.97 calc(var(--pc) * 0.25) var(--ph));
+  fill: none;
+}
+.gram-identicon[data-set="pro"] .i-mk2 {
+  fill: oklch(0.8 calc(var(--pc) * 1.3) var(--ph));
+}
+.gram-identicon[data-set="pro"] .i-mk2s {
+  stroke: oklch(0.8 calc(var(--pc) * 1.3) var(--ph));
+  fill: none;
+}
+.gram-identicon[data-set="pro"] .i-vis {
+  fill: oklch(0.24 calc(var(--pc) * 0.6) var(--ph));
+}
+.gram-identicon[data-set="pro"] .i-pe {
+  fill: oklch(0.92 calc(var(--pc) * 1.4) var(--ph));
+}
+.gram-identicon[data-set="pro"] .i-ol {
+  stop-color: oklch(calc(0.7 + var(--pl, 0)) calc(var(--pc) * 1.1) var(--ph));
+}
+.gram-identicon[data-set="pro"] .i-om {
+  stop-color: oklch(calc(0.52 + var(--pl, 0)) var(--pc) var(--ph));
+}
+.gram-identicon[data-set="pro"] .i-od {
+  stop-color: oklch(calc(0.34 + var(--pl, 0)) var(--pc) var(--ph));
+}
+.gram-identicon[data-set="pro"] .i-pshade {
+  fill: oklch(0.3 var(--pc) var(--ph));
+  opacity: 0.32;
+}
+[data-mode="dark"] .gram-identicon[data-set="pro"] .i-pshade {
+  fill: oklch(0 0 0);
+  opacity: 0.6;
+}
+.gram-identicon[data-set="pro"] .i-mono {
+  font: 650 14.5px/1 var(--font-ui, system-ui, sans-serif);
+  letter-spacing: -0.4px;
+}
+.gram-identicon[data-tone="soft"] .i-tt {
+  stop-color: oklch(0.985 calc(var(--pc) * 0.2) var(--ph));
+}
+.gram-identicon[data-tone="soft"] .i-tb {
+  stop-color: oklch(0.92 calc(var(--pc) * 0.45) var(--ph));
+}
+.gram-identicon[data-tone="soft"] .i-rim {
+  stroke: oklch(0.84 calc(var(--pc) * 0.6) var(--ph));
+}
+.gram-identicon[data-tone="soft"] .i-mk {
+  fill: oklch(0.42 var(--pc) var(--ph));
+}
+.gram-identicon[data-tone="soft"] .i-mks {
+  stroke: oklch(0.42 var(--pc) var(--ph));
+}
+.gram-identicon[data-tone="soft"] .i-mk2 {
+  fill: oklch(0.64 calc(var(--pc) * 1.25) var(--ph));
+}
+.gram-identicon[data-tone="soft"] .i-mk2s {
+  stroke: oklch(0.64 calc(var(--pc) * 1.25) var(--ph));
+}
+.gram-identicon[data-tone="soft"] .i-vis {
+  fill: oklch(0.3 calc(var(--pc) * 0.7) var(--ph));
+}
+.gram-identicon[data-tone="soft"] .i-ol {
+  stop-color: oklch(0.99 calc(var(--pc) * 0.2) var(--ph));
+}
+.gram-identicon[data-tone="soft"] .i-om {
+  stop-color: oklch(0.91 calc(var(--pc) * 0.5) var(--ph));
+}
+.gram-identicon[data-tone="soft"] .i-od {
+  stop-color: oklch(0.78 calc(var(--pc) * 0.8) var(--ph));
+}
+.gram-identicon[data-tone="soft"] .i-oe {
+  fill: oklch(0.3 calc(var(--pc) * 0.7) var(--ph));
+}
+.gram-identicon[data-tone="soft"] .i-spec {
+  opacity: 0.4;
+}
+[data-mode="dark"] .gram-identicon[data-tone="soft"] .i-tt {
+  stop-color: oklch(0.4 calc(var(--pc) * 0.5) var(--ph));
+}
+[data-mode="dark"] .gram-identicon[data-tone="soft"] .i-tb {
+  stop-color: oklch(0.3 calc(var(--pc) * 0.4) var(--ph));
+}
+[data-mode="dark"] .gram-identicon[data-tone="soft"] .i-rim {
+  stroke: oklch(0.5 calc(var(--pc) * 0.6) var(--ph));
+}
+[data-mode="dark"] .gram-identicon[data-tone="soft"] .i-mk {
+  fill: oklch(0.94 calc(var(--pc) * 0.4) var(--ph));
+}
+[data-mode="dark"] .gram-identicon[data-tone="soft"] .i-mks {
+  stroke: oklch(0.94 calc(var(--pc) * 0.4) var(--ph));
+}
+[data-mode="dark"] .gram-identicon[data-tone="soft"] .i-mk2 {
+  fill: oklch(0.76 calc(var(--pc) * 1.3) var(--ph));
+}
+[data-mode="dark"] .gram-identicon[data-tone="soft"] .i-mk2s {
+  stroke: oklch(0.76 calc(var(--pc) * 1.3) var(--ph));
+}
+[data-mode="dark"] .gram-identicon[data-tone="soft"] .i-vis {
+  fill: oklch(0.2 calc(var(--pc) * 0.5) var(--ph));
+}
+[data-mode="dark"] .gram-identicon[data-tone="soft"] .i-ol {
+  stop-color: oklch(0.6 calc(var(--pc) * 0.6) var(--ph));
+}
+[data-mode="dark"] .gram-identicon[data-tone="soft"] .i-om {
+  stop-color: oklch(0.42 calc(var(--pc) * 0.5) var(--ph));
+}
+[data-mode="dark"] .gram-identicon[data-tone="soft"] .i-od {
+  stop-color: oklch(0.3 calc(var(--pc) * 0.4) var(--ph));
+}
+[data-mode="dark"] .gram-identicon[data-tone="soft"] .i-oe {
+  fill: oklch(0.95 calc(var(--pc) * 0.4) var(--ph));
+}
+.gram-identicon[data-set="pro"] :is(.i-feat, .i-spec, .i-float, .i-drop, .i-pulse) {
+  transform-box: view-box;
+  transform-origin: 20px 20px;
+}
+.gram-identicon[data-set="pro"] .i-ghost {
+  opacity: 0.24;
+}
+[data-mode="dark"] .gram-identicon[data-set="pro"] .i-ghost {
+  opacity: 0.2;
+}
+.gram-identicon[data-set="pro"] .i-glow {
+  opacity: 0.75;
+}
+.gram-identicon[data-tone="soft"][data-form="orb"] .i-glow {
+  display: none;
+}
+.gram-identicon[data-set="pro"] .i-deyes {
+  transform-box: view-box;
+}
+
+/* The pip a face looks to: the theme's needs-you and failed colours, ringed in the ground. */
+.gram-identicon .i-pip {
+  stroke: var(--mark-ground, var(--background));
+}
+.gram-identicon .i-pip[data-pip="needs"] {
+  fill: var(--status-needs-mark);
+}
+.gram-identicon .i-pip[data-pip="failed"] {
+  fill: var(--danger);
+}
+
+/* ---- Motion: a blink, the state's own motion, and the optional turn in 3D (the face slides
+   across the body and the highlight the other way, so a round body reads as turning in light).
+   None of it when the system or the person asks for less motion. ---- */
+@keyframes gram-identicon-blink {
+  0%,
+  93%,
+  100% {
+    transform: scaleY(1);
+  }
+  96% {
+    transform: scaleY(0.1);
+  }
+}
+@keyframes gram-identicon-bob {
+  0%,
+  100% {
+    transform: translateY(0.5px);
+  }
+  50% {
+    transform: translateY(-1.3px);
+  }
+}
+@keyframes gram-identicon-ask {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes gram-identicon-turn {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  25% {
+    transform: translate(1.7px, -0.2px);
+  }
+  50% {
+    transform: translate(0, 0.25px);
+  }
+  75% {
+    transform: translate(-1.7px, -0.2px);
+  }
+}
+@keyframes gram-identicon-spec {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  25% {
+    transform: translate(-1.1px, 0);
+  }
+  75% {
+    transform: translate(1.1px, 0);
+  }
+}
+@keyframes gram-identicon-sway {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0);
+  }
+  25% {
+    transform: translateY(-1.1px) rotate(2.5deg);
+  }
+  50% {
+    transform: translateY(0) rotate(0);
+  }
+  75% {
+    transform: translateY(-1.1px) rotate(-2.5deg);
+  }
+}
+@keyframes gram-identicon-drop {
+  0%,
+  50%,
+  100% {
+    transform: scaleX(1);
+  }
+  25%,
+  75% {
+    transform: scaleX(0.86);
+  }
+}
+@keyframes gram-identicon-scan {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(calc(var(--pitch) * -1));
+  }
+  50% {
+    transform: translateX(0);
+  }
+  75% {
+    transform: translateX(var(--pitch));
+  }
+}
+@keyframes gram-identicon-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(0.9);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .gram-identicon .i-eyes {
+    animation: gram-identicon-blink 5.5s ease-in-out infinite;
+    animation-delay: var(--d, 0s);
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  .gram-identicon:is(
+    [data-turn="always"],
+    [data-turn="hover"]:hover,
+    :is(a, button, .group, [data-identicon-hover]):hover [data-turn="hover"]
+  ) {
+    & .i-float {
+      animation: gram-identicon-sway 6s ease-in-out infinite;
+    }
+    & .i-feat {
+      animation: gram-identicon-turn 6s ease-in-out infinite;
+    }
+    & .i-spec {
+      animation: gram-identicon-spec 6s ease-in-out infinite;
+    }
+    & .i-drop {
+      animation: gram-identicon-drop 6s ease-in-out infinite;
+    }
+  }
+  /* Always on, each icon starts at its own point of the turn, so a list does not sway in step. */
+  .gram-identicon[data-turn="always"] :is(.i-float, .i-feat, .i-spec, .i-drop) {
+    animation-delay: calc(var(--d, 0s) * -1);
+  }
+  .gram-identicon[data-state="working"] .i-body {
+    animation: gram-identicon-bob 1s ease-in-out infinite;
+  }
+  .gram-identicon[data-state="needs"] .i-pip {
+    animation: gram-identicon-ask 1.4s ease-in-out infinite;
+  }
+  .gram-identicon[data-state="failed"] .i-eyes {
+    animation: none;
+  }
+  .gram-identicon[data-set="pro"][data-state="working"] .i-pulse {
+    animation: gram-identicon-pulse 1.4s ease-in-out infinite;
+  }
+  .gram-identicon[data-set="pro"][data-state="working"] .i-eyes {
+    animation: none;
+  }
+  .gram-identicon[data-set="pro"][data-state="working"] .i-deyes {
+    animation: gram-identicon-scan 2.4s steps(1, end) infinite;
+  }
+}
+:where([data-motion="reduced"], [data-motion="off"]) .gram-identicon * {
+  animation: none !important;
+}

@@ -27,6 +27,9 @@ const EXPORTS = [
   "EmptyState",
   "Field",
   "Hint",
+  "IDENTICON_PARTS",
+  "Identicon",
+  "IdenticonMaker",
   "Input",
   "InputGroup",
   "Menu",
@@ -72,9 +75,12 @@ const EXPORTS = [
   "TreeList",
   "buttonVariants",
   "cn",
+  "drawIdenticon",
+  "identiconInitials",
   "lineDiff",
   "meterTone",
   "parseHex",
+  "parseIdenticonSpec",
 ];
 
 describe("@gram/web/kit", () => {

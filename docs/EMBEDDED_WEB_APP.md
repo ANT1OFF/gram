@@ -176,7 +176,9 @@ Gram's to keep (`["appearance", "keyboard"]`, in Gram's order); a page that open
 such as `terminal` from `appearance`, stays only with it. `settings.pages` adds pages of your own,
 listed first, each at `/settings/<id>` with a `label`, an `icon`, a one-line `description` (under
 its heading, and what Settings search reads with its `keywords`) and a `component`, drawn in
-Settings' column under that heading. An id of Gram's, one that isn't lower-case words and dashes,
+Settings' column under that heading. `settings.appearance` adds groups of your own to Appearance,
+after Gram's (`{ id, label, description, keywords?, component }`), for how your own things look
+to a person, such as whether they see generated icons. An id of Gram's, one that isn't lower-case words and dashes,
 or one given twice is left out. A page that is not kept leaves Settings' list and search, and its
 address opens Settings' first page. Without `usage` the title bar has no usage meter and a phone's
 "…" no Usage; without `general` its Sending setting is on Keyboard. On a hosted server Keyboard
@@ -882,6 +884,24 @@ For people and agents:
   `labelled`, `className` and `style` (on the tile, for a fill of your own) and `testId`. Beside its
   name it is hidden from a screen reader. Its tile is on the neutral fill; the dot is ringed in
   `--mark-ground`, the page's background unless you set it.
+- `Identicon`: a generated icon for anything with an id, drawn from `seed` (its id) unless a
+  `spec` someone picked is given. Every id has two: its companion (a soft toy figure in one hue,
+  in one of five styles) and its professional icon (a mark, a bot, an orb or its initials on a
+  quieter tile); `look` (`companion`, the default, or `professional`) picks which shows, `tone`
+  (`deep` or `soft`) the professional tile. `name` gives the initials, `size` its px, `motion`
+  (`off`; `hover`, the default, while it or a link, a button, a `.group` or a `[data-identicon-hover]` around it is hovered; or
+  `always`) its optional turn in 3D, and `state` (`working`, `needs`, `failed`) what its face
+  shows: it bobs, looks to a pulsing dot, or slumps with crossed eyes. `label` makes it an image
+  with that name; left out, it is hidden beside the name. Painted from its own hue in light and
+  dark, the pip in the theme's status colours, still when the system or `data-motion` asks for
+  less. `drawIdenticon(seed)` gives the spec drawn from an id, `parseIdenticonSpec(json)` a spec
+  from stored JSON (only known part ids, no other keys, else `undefined`), and `IDENTICON_PARTS`
+  every part's ids, for a server that checks a spec before it keeps one.
+- `IdenticonMaker`: the dialog that changes one (a sheet from the bottom on a phone): Randomize,
+  the icon at its sizes and states, a thumbnail per part of the set `look` names, and Save (with
+  the whole spec, the other set as it was), Cancel and, with `onReset`, Reset to random. `open`,
+  `title`, `seed`, `name`, `spec`, `look`, `tone`, `busy`, `error`, `onSave`, `onReset` and
+  `onClose`.
 - `AvatarRow`: a row for a person or an agent: `avatar` (an `Avatar`'s props without `size`, the
   `AvatarMarkProps` type; the row sets the size), `name` (words, or a link of yours), `tags` (after the name: words, or `{ label, look,
   hideOnPhone }` with `look` `quiet`, `badge` for an outlined pill or `code`), `meta` (the line
