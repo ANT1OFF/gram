@@ -884,24 +884,23 @@ For people and agents:
   `labelled`, `className` and `style` (on the tile, for a fill of your own) and `testId`. Beside its
   name it is hidden from a screen reader. Its tile is on the neutral fill; the dot is ringed in
   `--mark-ground`, the page's background unless you set it.
-- `Identicon`: a generated icon for anything with an id, drawn from `seed` (its id) unless a
-  `spec` someone picked is given. Every id has two: its companion (a soft toy figure in one hue,
-  in one of five styles) and its professional icon (a mark, a bot, an orb or its initials on a
-  quieter tile); `look` (`companion`, the default, or `professional`) picks which shows, `tone`
-  (`deep` or `soft`) the professional tile. `name` gives the initials, `size` its px, `motion`
-  (`off`; `hover`, the default, while it or a link, a button, a `.group` or a `[data-identicon-hover]` around it is hovered; or
-  `always`) its optional turn in 3D, and `state` (`working`, `needs`, `failed`) what its face
-  shows: it bobs, looks to a pulsing dot, or slumps with crossed eyes. `label` makes it an image
-  with that name; left out, it is hidden beside the name. Painted from its own hue in light and
-  dark, the pip in the theme's status colours, still when the system or `data-motion` asks for
-  less. `drawIdenticon(seed)` gives the spec drawn from an id, `parseIdenticonSpec(json)` a spec
-  from stored JSON (only known part ids, no other keys, else `undefined`), and `IDENTICON_PARTS`
-  every part's ids, for a server that checks a spec before it keeps one.
-- `IdenticonMaker`: the dialog that changes one (a sheet from the bottom on a phone): Randomize,
-  the icon at its sizes and states, a thumbnail per part of the set `look` names, and Save (with
-  the whole spec, the other set as it was), Cancel and, with `onReset`, Reset to random. `open`,
-  `title`, `seed`, `name`, `spec`, `look`, `tone`, `busy`, `error`, `onSave`, `onReset` and
-  `onClose`.
+- `Identicon`: a generated icon for anything with an id: a pebble, a flat shape in one colour with
+  ink eyes, drawn from `seed` (its id) unless a `spec` someone picked is given; a picked one may
+  also wear something (a cap, a beanie, a hard hat, sunglasses or a mortarboard), which is never
+  drawn. `size` gives its px, `motion` (`off`; `hover`, the default, while it or a link, a button,
+  a `.group` or a `[data-identicon-hover]` around it is hovered; or `always`) its optional sway,
+  and `state` (`working`, `needs`, `failed`) what its face shows: it reads left to right and bobs,
+  blinks twice toward a pulsing dot, or shuts its eyes and frowns. Idle, it blinks and glances
+  around. `label` makes it an image with that name; left out, it is hidden beside the name.
+  Painted from its own hue, a little lighter on dark, the pip in the theme's status colours, still
+  when the system or `data-motion` asks for less. `drawIdenticon(seed)` gives the spec drawn from
+  an id, `parseIdenticonSpec(json)` a spec from stored JSON (only known part ids, no other keys,
+  else `undefined`; a spec saved as `{ companion, professional, pebble }` gives its pebble), and
+  `IDENTICON_PARTS` every part's ids, for a server that checks a spec before it keeps one.
+- `IdenticonMaker`: the dialog that changes one (a sheet from the bottom on a phone): Randomize
+  (which keeps what it wears), the icon at its sizes and states, a thumbnail per part (shape, eyes,
+  eye sizes, colour, wear), and Save, Cancel and, with `onReset`, Reset to random. `open`,
+  `title`, `seed`, `spec`, `busy`, `error`, `onSave`, `onReset` and `onClose`.
 - `AvatarRow`: a row for a person or an agent: `avatar` (an `Avatar`'s props without `size`, the
   `AvatarMarkProps` type; the row sets the size), `name` (words, or a link of yours), `tags` (after the name: words, or `{ label, look,
   hideOnPhone }` with `look` `quiet`, `badge` for an outlined pill or `code`), `meta` (the line

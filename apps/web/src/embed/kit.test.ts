@@ -76,7 +76,6 @@ const EXPORTS = [
   "buttonVariants",
   "cn",
   "drawIdenticon",
-  "identiconInitials",
   "lineDiff",
   "meterTone",
   "parseHex",

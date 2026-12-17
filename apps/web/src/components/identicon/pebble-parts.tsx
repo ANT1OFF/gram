@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
 
-import type { PebbleSpec } from "./spec";
+import type { IdenticonSpec } from "./spec";
 
 /** Where the face sits: the eye centre, half the gap between the eyes, and the mouth line. */
 export type PebbleFace = {
@@ -140,10 +140,10 @@ export const PEBBLES = {
     face: { ...faceTowardPip, x: 21.8, y: 18.4 },
     crown: [17, 9.4],
   },
-} as const satisfies Record<PebbleSpec["shape"], PebbleShape>;
+} as const satisfies Record<IdenticonSpec["shape"], PebbleShape>;
 
 /** Each colour's hue angle, for a flat body (`--h`). */
-export const PEBBLE_HUE_ANGLES: Record<PebbleSpec["hue"], number> = {
+export const PEBBLE_HUE_ANGLES: Record<IdenticonSpec["hue"], number> = {
   red: 22,
   orange: 55,
   yellow: 92,
@@ -159,7 +159,7 @@ export const PEBBLE_HUE_ANGLES: Record<PebbleSpec["hue"], number> = {
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
 function oneEye(
-  shape: PebbleSpec["eyes"],
+  shape: IdenticonSpec["eyes"],
   x: number,
   y: number,
   w: number,
@@ -244,8 +244,8 @@ export function PebbleEyes({
   sizing,
   face: f,
 }: {
-  readonly eyes: PebbleSpec["eyes"];
-  readonly sizing: PebbleSpec["sizing"];
+  readonly eyes: IdenticonSpec["eyes"];
+  readonly sizing: IdenticonSpec["sizing"];
   readonly face: PebbleFace;
 }) {
   const BOLD = 1.2;
@@ -320,7 +320,7 @@ export function PebbleWear({
   wear,
   shape: k,
 }: {
-  readonly wear: PebbleSpec["wear"];
+  readonly wear: IdenticonSpec["wear"];
   readonly shape: PebbleShape;
 }) {
   const f = k.face;
@@ -461,4 +461,4 @@ export function PebbleWear({
 }
 
 /** Wear that covers the eyes, so they are not drawn under it. */
-export const COVERS_EYES: ReadonlySet<PebbleSpec["wear"]> = new Set(["sunglasses"]);
+export const COVERS_EYES: ReadonlySet<IdenticonSpec["wear"]> = new Set(["sunglasses"]);
