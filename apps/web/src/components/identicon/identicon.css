@@ -384,6 +384,80 @@
   transform-box: view-box;
 }
 
+/* ---- The pebble: one flat colour from its hue, no light or shadow, ink eyes. What it wears has
+   its own tones: a main one (wa), a darker one (wb), a light one (wc), and the trim (wt). ---- */
+.gram-identicon[data-set="pebble"] .i-pb {
+  fill: oklch(0.73 0.165 var(--h));
+}
+[data-mode="dark"] .gram-identicon[data-set="pebble"] .i-pb {
+  fill: oklch(0.75 0.155 var(--h));
+}
+.gram-identicon .i-cap .i-wa {
+  fill: oklch(0.34 0.05 255);
+}
+.gram-identicon .i-cap .i-wb {
+  fill: oklch(0.27 0.045 255);
+}
+.gram-identicon .i-cap .i-wc {
+  fill: oklch(0.42 0.06 255);
+}
+.gram-identicon .i-cap .i-wcs {
+  stroke: oklch(0.42 0.06 255);
+}
+.gram-identicon .i-beanie .i-wa {
+  fill: oklch(0.62 0.14 32);
+}
+.gram-identicon .i-beanie .i-wb {
+  fill: oklch(0.54 0.14 30);
+}
+.gram-identicon .i-beanie .i-wc {
+  fill: oklch(0.72 0.11 36);
+}
+.gram-identicon .i-beanie .i-wcs {
+  stroke: oklch(0.72 0.11 36);
+}
+.gram-identicon .i-hardhat .i-wa {
+  fill: oklch(0.85 0.16 86);
+}
+.gram-identicon .i-hardhat .i-wb {
+  fill: oklch(0.76 0.16 76);
+}
+.gram-identicon .i-hardhat .i-wc {
+  fill: oklch(0.92 0.12 92);
+}
+.gram-identicon .i-hardhat .i-wcs {
+  stroke: oklch(0.94 0.09 95);
+}
+.gram-identicon .i-grad .i-wa {
+  fill: oklch(0.3 0.02 260);
+}
+.gram-identicon .i-grad .i-wb {
+  fill: oklch(0.22 0.015 260);
+}
+.gram-identicon .i-grad .i-wt {
+  fill: oklch(0.8 0.14 84);
+}
+.gram-identicon .i-grad .i-wts {
+  stroke: oklch(0.8 0.14 84);
+}
+.gram-identicon .i-grad .i-wt2 {
+  fill: oklch(0.74 0.14 78);
+}
+.gram-identicon .i-sunglasses .i-wa {
+  fill: oklch(0.2 0.02 260);
+}
+.gram-identicon .i-sunglasses .i-was {
+  stroke: oklch(0.2 0.02 260);
+}
+.gram-identicon .i-sunglasses .i-wg {
+  stroke: oklch(1 0 0);
+  opacity: 0.4;
+}
+/* The dark cap and mortarboard get a faint edge where they stand out past the body on dark. */
+[data-mode="dark"] .gram-identicon :is(.i-cap, .i-grad) {
+  filter: drop-shadow(0 0 0.5px oklch(0.6 0.02 260));
+}
+
 /* The pip a face looks to: the theme's needs-you and failed colours, ringed in the ground. */
 .gram-identicon .i-pip {
   stroke: var(--mark-ground, var(--background));

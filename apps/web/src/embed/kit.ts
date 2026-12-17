@@ -34,6 +34,7 @@ export {
   type CompanionSpec,
   type IdenticonLook,
   type IdenticonSpec,
+  type PebbleSpec,
   type ProfessionalSpec,
 } from "@/components/identicon/spec";
 export {

@@ -3,6 +3,15 @@ import { useId, type CSSProperties } from "react";
 import { cn } from "@/lib/utils";
 
 import { Cheeks, Extra, Eyes, HUES, KINDS, Mouth } from "./companion-parts";
+import {
+  COVERS_EYES,
+  PEBBLE_HUE_ANGLES,
+  PEBBLES,
+  PebbleEyes,
+  PebbleSadMouth,
+  PebbleShutEyes,
+  PebbleWear,
+} from "./pebble-parts";
 import { COLOURS, DotEyes, MARKS } from "./professional-parts";
 import {
   drawIdenticon,
@@ -10,6 +19,7 @@ import {
   type CompanionSpec,
   type IdenticonLook,
   type IdenticonSpec,
+  type PebbleSpec,
   type ProfessionalSpec,
 } from "./spec";
 
@@ -146,6 +156,36 @@ function Companion({
         </g>
       </g>
     </>
+  );
+}
+
+function Pebble({ p, state }: { p: PebbleSpec; state: IdenticonState | undefined }) {
+  const k = PEBBLES[p.shape];
+  const f = k.face;
+  const look =
+    state === "needs" ? "translate(.8 -.8)" : state === "working" ? "translate(0 .6)" : undefined;
+  const covered = COVERS_EYES.has(p.wear);
+  return (
+    <g className="i-float">
+      <g className="i-body">
+        <path d={k.d} className="i-pb" />
+        <g className="i-feat">
+          {covered ? null : state === "failed" ? (
+            <>
+              <PebbleShutEyes face={f} />
+              <PebbleSadMouth face={f} />
+            </>
+          ) : (
+            <g transform={look}>
+              <g className="i-eyes">
+                <PebbleEyes eyes={p.eyes} sizing={p.sizing} face={f} />
+              </g>
+            </g>
+          )}
+          <PebbleWear wear={p.wear} shape={k} />
+        </g>
+      </g>
+    </g>
   );
 }
 
@@ -296,7 +336,8 @@ function Professional({
 
 /**
  * A generated icon for an entity: its companion or its professional icon (`look`), drawn from its
- * id unless someone picked one (`spec`). Lit from the top left in every style, painted from its
+ * id unless someone picked one (`spec`). A spec with a pebble shows the pebble in place of the
+ * companion. Lit from the top left in every style, painted from its
  * own hue in light and dark, and still when the person or the system asks for less motion.
  */
 export function Identicon({
@@ -315,9 +356,12 @@ export function Identicon({
   const id = safeId(useId());
   const drawn = spec ?? drawIdenticon(seed);
   const pro = look === "professional";
+  const pebble = pro ? undefined : drawn.pebble;
   const phase = `${phaseOf(seed)}s`;
   let style: CSSProperties;
-  if (pro) {
+  if (pebble !== undefined) {
+    style = { "--d": phase, "--h": PEBBLE_HUE_ANGLES[pebble.hue] };
+  } else if (pro) {
     const [h, c, l] = COLOURS[drawn.professional.colour];
     style = { "--d": phase, "--ph": h, "--pc": c, "--pl": l };
   } else {
@@ -333,8 +377,8 @@ export function Identicon({
   return (
     <svg
       className={cn("gram-identicon", className)}
-      data-set={pro ? "pro" : "companion"}
-      data-style={pro ? undefined : drawn.companion.style}
+      data-set={pro ? "pro" : pebble !== undefined ? "pebble" : "companion"}
+      data-style={pro || pebble !== undefined ? undefined : drawn.companion.style}
       data-form={pro ? drawn.professional.form : undefined}
       data-tone={pro ? tone : undefined}
       data-state={state}
@@ -346,7 +390,9 @@ export function Identicon({
       style={style}
       {...(label === undefined ? { "aria-hidden": true } : { role: "img", "aria-label": label })}
     >
-      {pro ? (
+      {pebble !== undefined ? (
+        <Pebble p={pebble} state={state} />
+      ) : pro ? (
         <Professional
           p={drawn.professional}
           id={id}

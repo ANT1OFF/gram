@@ -2,15 +2,18 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { OptionGroup } from "@/settings/fields";
 import { DialogShell } from "@/thread/dialog-shell";
 
 import { Identicon, type IdenticonState, type IdenticonTone } from "./identicon";
 import {
   drawIdenticon,
+  drawPebble,
   IDENTICON_PARTS,
   type CompanionSpec,
   type IdenticonLook,
   type IdenticonSpec,
+  type PebbleSpec,
   type ProfessionalSpec,
 } from "./spec";
 
@@ -23,7 +26,10 @@ export interface IdenticonMakerProps {
   name: string;
   /** The spec saved for it now, if anyone picked one; left out, the one drawn from `seed`. */
   spec: IdenticonSpec | undefined;
-  /** The set the person sees: the maker changes that one and keeps the other as it is. */
+  /**
+   * The set the person sees: the maker changes that one and keeps the other as it is. On the
+   * companion it also offers a pebble in its place, which everyone who sees companions then sees.
+   */
   look: IdenticonLook;
   tone?: IdenticonTone;
   /** While a save or a reset is under way: its buttons wait. */
@@ -38,7 +44,8 @@ export interface IdenticonMakerProps {
 
 type Group =
   | { set: "companion"; key: keyof CompanionSpec; label: string }
-  | { set: "professional"; key: keyof ProfessionalSpec; label: string };
+  | { set: "professional"; key: keyof ProfessionalSpec; label: string }
+  | { set: "pebble"; key: keyof PebbleSpec; label: string };
 
 const COMPANION_GROUPS: readonly Group[] = [
   { set: "companion", key: "style", label: "Style" },
@@ -48,6 +55,14 @@ const COMPANION_GROUPS: readonly Group[] = [
   { set: "companion", key: "cheeks", label: "Cheeks" },
   { set: "companion", key: "extra", label: "Extra" },
   { set: "companion", key: "hue", label: "Colour" },
+];
+
+const PEBBLE_GROUPS: readonly Group[] = [
+  { set: "pebble", key: "shape", label: "Shape" },
+  { set: "pebble", key: "eyes", label: "Eyes" },
+  { set: "pebble", key: "sizing", label: "Eye sizes" },
+  { set: "pebble", key: "hue", label: "Colour" },
+  { set: "pebble", key: "wear", label: "Wear" },
 ];
 
 const professionalGroups = (form: ProfessionalSpec["form"]): readonly Group[] => [
@@ -62,15 +77,31 @@ const professionalGroups = (form: ProfessionalSpec["form"]): readonly Group[] =>
 const idsOf = (group: Group): readonly string[] =>
   group.set === "companion"
     ? IDENTICON_PARTS.companion[group.key]
-    : IDENTICON_PARTS.professional[group.key];
+    : group.set === "pebble"
+      ? IDENTICON_PARTS.pebble[group.key]
+      : IDENTICON_PARTS.professional[group.key];
 
-const withPart = (spec: IdenticonSpec, group: Group, id: string): IdenticonSpec =>
+const withPart = (spec: IdenticonSpec, group: Group, id: string): IdenticonSpec => {
+  if (group.set === "companion")
+    return { ...spec, companion: { ...spec.companion, [group.key]: id } };
+  if (group.set === "professional")
+    return { ...spec, professional: { ...spec.professional, [group.key]: id } };
+  return spec.pebble === undefined
+    ? spec
+    : { ...spec, pebble: { ...spec.pebble, [group.key]: id } };
+};
+
+const partOf = (spec: IdenticonSpec, group: Group): string | undefined =>
   group.set === "companion"
-    ? { ...spec, companion: { ...spec.companion, [group.key]: id } }
-    : { ...spec, professional: { ...spec.professional, [group.key]: id } };
+    ? spec.companion[group.key]
+    : group.set === "pebble"
+      ? spec.pebble?.[group.key]
+      : spec.professional[group.key];
 
-const partOf = (spec: IdenticonSpec, group: Group): string =>
-  group.set === "companion" ? spec.companion[group.key] : spec.professional[group.key];
+const withoutPebble = ({ companion, professional }: IdenticonSpec): IdenticonSpec => ({
+  companion,
+  professional,
+});
 
 const SIZES = [64, 40, 24, 16];
 const POSES: readonly [IdenticonState | undefined, string][] = [
@@ -89,7 +120,8 @@ const PHONE_BOTTOM_SHEET = cn(
 /**
  * Change an entity's icon: Randomize, then a thumbnail per part, with the icon at its sizes and in
  * its states above. Save keeps both sets (the one changed here and the other as it was); Reset to
- * random goes back to the one drawn from its id. On a phone it is a sheet from the bottom.
+ * random goes back to the one drawn from its id. On the companion, Companion or Pebble chooses
+ * whether a pebble shows in its place. On a phone it is a sheet from the bottom.
  */
 export function IdenticonMaker({
   open,
@@ -107,17 +139,39 @@ export function IdenticonMaker({
 }: IdenticonMakerProps) {
   const [draft, setDraft] = useState<IdenticonSpec>(() => spec ?? drawIdenticon(seed));
   const [draws, setDraws] = useState(0);
+  const [lastPebble, setLastPebble] = useState<PebbleSpec>(() => spec?.pebble ?? drawPebble(seed));
+  const pebble = look === "companion" ? draft.pebble : undefined;
   const randomize = () => {
-    const next = drawIdenticon(`${seed}:${draws + 1}`);
+    const key = `${seed}:${draws + 1}`;
+    const next = drawIdenticon(key);
     setDraws(draws + 1);
+    if (pebble !== undefined) {
+      const drawn = { ...drawPebble(key), wear: pebble.wear };
+      setLastPebble(drawn);
+      setDraft({ ...draft, pebble: drawn });
+      return;
+    }
     setDraft(
       look === "professional"
         ? { ...draft, professional: next.professional }
         : { ...draft, companion: next.companion },
     );
   };
+  const choose = (kind: "companion" | "pebble") => {
+    if (kind === "pebble") setDraft({ ...draft, pebble: lastPebble });
+    else {
+      if (draft.pebble !== undefined) setLastPebble(draft.pebble);
+      setDraft(withoutPebble(draft));
+    }
+  };
   const groups =
-    look === "professional" ? professionalGroups(draft.professional.form) : COMPANION_GROUPS;
+    look === "professional"
+      ? professionalGroups(draft.professional.form)
+      : pebble !== undefined
+        ? PEBBLE_GROUPS
+        : COMPANION_GROUPS;
+  const changes =
+    look === "professional" ? "professional icon" : pebble !== undefined ? "pebble" : "companion";
   const other = look === "professional" ? "companion" : "professional icon";
   return (
     <DialogShell
@@ -132,10 +186,21 @@ export function IdenticonMaker({
           Randomize
         </Button>
         <span className="text-caption text-muted-foreground">
-          Changes the {look === "professional" ? "professional icon" : "companion"}; its {other}{" "}
-          stays.
+          Changes the {changes}; its {other} stays.
         </span>
       </div>
+      {look === "companion" && (
+        <OptionGroup
+          label="Icon"
+          options={[
+            { value: "companion", label: "Companion" },
+            { value: "pebble", label: "Pebble" },
+          ]}
+          value={pebble !== undefined ? "pebble" : "companion"}
+          onChange={choose}
+          disabled={busy}
+        />
+      )}
       <div className="flex flex-wrap items-end justify-center gap-x-7 gap-y-4 rounded-lg bg-muted px-4 pt-4 pb-3">
         <div className="flex items-end gap-3.5">
           {SIZES.map((size) => (

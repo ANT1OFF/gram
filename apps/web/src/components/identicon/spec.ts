@@ -5,6 +5,10 @@
  * - The companion: a soft toy figure in one hue (a style, a kind, eyes, a mouth, cheeks, an extra).
  * - The professional icon: a mark, a bot, an orb or the entity's initials on a quieter tile.
  *
+ * An entity may also have a pebble, never drawn: a flat shape in one colour with ink eyes and
+ * something to wear, which whoever may edit it chooses. Where it has one, it shows in place of
+ * the companion; the professional icon is unchanged.
+ *
  * A spec is only part ids from the lists below, never markup, so an app may store one a person
  * picked and hand it back: `parseIdenticonSpec` takes nothing else.
  */
@@ -70,6 +74,26 @@ export const PROFESSIONAL_COLOURS = [
   "graphite",
 ] as const;
 
+export const PEBBLE_SHAPES = [
+  "pebble",
+  "stone",
+  "bean",
+  "bloom",
+  "tile",
+  "hexa",
+  "egg",
+  "dome",
+  "lens",
+  "clover",
+  "bun",
+  "kite",
+] as const;
+export const PEBBLE_EYES = ["dot", "oval", "pill", "bean", "slit", "block", "lid", "seed"] as const;
+/** Both eyes alike, the far one smaller as the face turns toward the pip, or one big, one small. */
+export const PEBBLE_SIZINGS = ["even", "turn", "odd"] as const;
+export const PEBBLE_HUES = COMPANION_HUES;
+export const PEBBLE_WEAR = ["none", "cap", "beanie", "hardhat", "sunglasses", "grad"] as const;
+
 export interface CompanionSpec {
   style: (typeof COMPANION_STYLES)[number];
   kind: (typeof COMPANION_KINDS)[number];
@@ -87,9 +111,19 @@ export interface ProfessionalSpec {
   colour: (typeof PROFESSIONAL_COLOURS)[number];
 }
 
+export interface PebbleSpec {
+  shape: (typeof PEBBLE_SHAPES)[number];
+  eyes: (typeof PEBBLE_EYES)[number];
+  sizing: (typeof PEBBLE_SIZINGS)[number];
+  hue: (typeof PEBBLE_HUES)[number];
+  wear: (typeof PEBBLE_WEAR)[number];
+}
+
 export interface IdenticonSpec {
   companion: CompanionSpec;
   professional: ProfessionalSpec;
+  /** Chosen, never drawn: shown in place of the companion. */
+  pebble?: PebbleSpec;
 }
 
 /** Which of the two sets a person sees. */
@@ -111,6 +145,13 @@ export const IDENTICON_PARTS = {
     mark: PROFESSIONAL_MARKS,
     eyes: PROFESSIONAL_EYES,
     colour: PROFESSIONAL_COLOURS,
+  },
+  pebble: {
+    shape: PEBBLE_SHAPES,
+    eyes: PEBBLE_EYES,
+    sizing: PEBBLE_SIZINGS,
+    hue: PEBBLE_HUES,
+    wear: PEBBLE_WEAR,
   },
 } as const;
 
@@ -173,6 +214,21 @@ export function drawIdenticon(seed: string): IdenticonSpec {
   return { companion, professional };
 }
 
+/**
+ * A pebble for a seed, to start from when someone gives an entity one. It wears nothing: wear is
+ * only ever chosen. Separate from `drawIdenticon`, so drawn icons stay as they were.
+ */
+export function drawPebble(seed: string): PebbleSpec {
+  const rnd = mulberry32(hash(`pebble:${seed}`));
+  return {
+    shape: weighted(rnd, PEBBLE_SHAPES),
+    eyes: weighted(rnd, PEBBLE_EYES, { dot: 3, oval: 3, pill: 3, bean: 3 }),
+    sizing: weighted(rnd, PEBBLE_SIZINGS, { even: 3, turn: 3, odd: 1 }),
+    hue: weighted(rnd, PEBBLE_HUES),
+    wear: "none",
+  };
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -219,19 +275,39 @@ const professionalOf = (value: unknown): ProfessionalSpec | undefined => {
   return { form, mark, eyes, colour };
 };
 
+const pebbleOf = (value: unknown): PebbleSpec | undefined => {
+  if (!isRecord(value) || !onlyKeys(value, Object.keys(IDENTICON_PARTS.pebble))) return undefined;
+  const parts = IDENTICON_PARTS.pebble;
+  const shape = oneOf(parts.shape, value["shape"]);
+  const eyes = oneOf(parts.eyes, value["eyes"]);
+  const sizing = oneOf(parts.sizing, value["sizing"]);
+  const hue = oneOf(parts.hue, value["hue"]);
+  const wear = oneOf(parts.wear, value["wear"]);
+  if (
+    shape === undefined ||
+    eyes === undefined ||
+    sizing === undefined ||
+    hue === undefined ||
+    wear === undefined
+  )
+    return undefined;
+  return { shape, eyes, sizing, hue, wear };
+};
+
 /**
  * A spec from stored or sent JSON: both sets, every part present and one of its known ids, and
- * nothing else. Anything else is `undefined`, and the icon is drawn from the seed instead.
+ * nothing else. Anything else is `undefined`, and the icon is drawn from the seed instead. A
+ * pebble is optional; one with a part this version does not know is left out, so the entity
+ * shows its companion and keeps the rest of what was picked.
  */
 export function parseIdenticonSpec(value: unknown): IdenticonSpec | undefined {
   if (!isRecord(value)) return undefined;
-  if (Object.keys(value).some((key) => key !== "companion" && key !== "professional"))
-    return undefined;
+  if (!onlyKeys(value, ["companion", "professional", "pebble"])) return undefined;
   const companion = companionOf(value["companion"]);
   const professional = professionalOf(value["professional"]);
-  return companion === undefined || professional === undefined
-    ? undefined
-    : { companion, professional };
+  if (companion === undefined || professional === undefined) return undefined;
+  const pebble = value["pebble"] === undefined ? undefined : pebbleOf(value["pebble"]);
+  return pebble === undefined ? { companion, professional } : { companion, professional, pebble };
 }
 
 /** Up to two letters for a name, for the professional set's monogram. */
