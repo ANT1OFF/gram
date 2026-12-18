@@ -886,6 +886,14 @@ test("the talk is open whenever the chat is, with no button to fold it; a dragge
   await expect(bubble.getByTestId("companion-reply-icon")).toHaveCount(0);
   await expect(bubble.getByRole("button", { name: /fold the talk/iu })).toHaveCount(0);
   const handle = bubble.getByTestId("companion-resize");
+  let last = "";
+  const unchanged = async () => {
+    const now = JSON.stringify(await bubble.boundingBox());
+    const same = now === last;
+    last = now;
+    return same;
+  };
+  await expect.poll(unchanged, { intervals: [200] }).toBe(true);
   await handle.hover();
   const grip = (await handle.boundingBox())!;
   const pressed = (await bubble.boundingBox())!;
