@@ -9,7 +9,7 @@ import { switchChoices } from "./switch-choices";
 const ANTIGRAVITY: AgentModel[] = [
   {
     id: "gemini-4-neon",
-    displayName: "Gemini 4 Neon",
+    displayName: "Gemini Neon",
     supportsEffort: true,
     efforts: ["low", "medium", "high", "xhigh"],
     isDefault: true,
@@ -18,9 +18,15 @@ const ANTIGRAVITY: AgentModel[] = [
   { id: "claude-opus-5-5", displayName: "Claude Opus 5.5", supportsEffort: true, efforts: ["low"] },
   {
     id: "gemini-4-carbon",
-    displayName: "Gemini 4 Carbon",
+    displayName: "Gemini Carbon",
     supportsEffort: true,
-    efforts: ["low", "high"],
+    efforts: ["low", "medium", "high"],
+  },
+  {
+    id: "gemini-helium",
+    displayName: "Gemini Helium",
+    supportsEffort: true,
+    efforts: ["low", "medium", "high", "xhigh"],
   },
   { id: "gemini-pro-orchestrator", displayName: "Orchestrator (Carbon)", supportsEffort: false },
   { id: "claude-sonnet-5-5", displayName: "Claude Sonnet 5.5", supportsEffort: false },
@@ -33,6 +39,7 @@ describe("Antigravity's models as the pickers list them", () => {
     expect(ids(shownModels("antigravity", ANTIGRAVITY))).toEqual([
       "gemini-4-neon",
       "gemini-4-carbon",
+      "gemini-helium",
       "claude-opus-5-5",
       "claude-sonnet-5-5",
       "gemini-pro-orchestrator-neon",
@@ -69,7 +76,7 @@ describe("Antigravity's models as the pickers list them", () => {
   });
 
   it("shows a thread already on a preset or a Claude model as listed, not as unknown", () => {
-    for (const current of ["gemini-pro-orchestrator-neon", "claude-opus-5-5"]) {
+    for (const current of ["gemini-helium", "gemini-pro-orchestrator-neon", "claude-opus-5-5"]) {
       const options = modelOptions(
         shownModels("antigravity", ANTIGRAVITY),
         current,

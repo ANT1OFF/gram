@@ -1,7 +1,7 @@
 import type { AgentKind, AgentModel } from "@gram/contracts";
 
 /**
- * Antigravity's orchestration presets (`gemini-pro-orchestrator`, `…-neon`, `…-argon`): aliases its
+ * Antigravity's orchestration presets (`gemini-pro-orchestrator`, `…-neon`): aliases its
  * CLI makes up for its own multi-agent mode, where the named model leads and hands the work to
  * Antigravity's own subagents on other models. A choice of how to run, not a model of its own.
  */

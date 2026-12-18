@@ -361,7 +361,7 @@ describe("moving a started thread to an agent the launch checks don't look for",
   });
 
   it("puts each agent's rows in the chip under its own value, so a pick names where it goes", () => {
-    const models = [{ id: "gemini-4-hydrogen", displayName: "Gemini 4 Hydrogen" }] as AgentModel[];
+    const models = [{ id: "gemini-4-hydrogen", displayName: "Gemini Hydrogen" }] as AgentModel[];
     const values = switchChoices({
       offer: offer(summary(), checks(), ANTIGRAVITY),
       models,

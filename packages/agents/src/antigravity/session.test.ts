@@ -273,6 +273,8 @@ const SESSION_NEW = {
     availableModels: [
       { modelId: "gemini-4-neon-high" },
       { modelId: "gemini-4-neon-low" },
+      ...["high", "xhigh", "medium", "low"].map((level) => ({ modelId: `gemini-helium-${level}` })),
+      { modelId: "gemini-4-carbon-high" },
       { modelId: "gemini-3.8-flash-medium" },
       { modelId: "gpt-oss-120b-medium" },
     ],
@@ -284,6 +286,8 @@ const SESSION_NEW = {
       currentValue: "gemini-4-neon",
       options: [
         { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+        { value: "gemini-helium", name: "Gemini Helium" },
+        { value: "gemini-4-carbon", name: "Gemini Carbon" },
         { value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" },
         { value: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
       ],
@@ -298,10 +302,22 @@ describe("Antigravity's models and usage", () => {
     expect(antigravityModels(SESSION_NEW)).toEqual([
       {
         id: "gemini-4-neon",
-        displayName: "Gemini 4 Neon",
+        displayName: "Gemini Neon",
         supportsEffort: true,
         efforts: ["high", "low"],
         isDefault: true,
+      },
+      {
+        id: "gemini-helium",
+        displayName: "Gemini Helium",
+        supportsEffort: true,
+        efforts: ["high", "xhigh", "medium", "low"],
+      },
+      {
+        id: "gemini-4-carbon",
+        displayName: "Gemini Carbon",
+        supportsEffort: true,
+        efforts: ["high"],
       },
       {
         id: "gemini-3.8-flash",
@@ -330,7 +346,7 @@ describe("Antigravity's models and usage", () => {
           id: "model",
           currentValue: "gemini-4-neon",
           options: [
-            { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+            { value: "gemini-4-neon", name: "Gemini Neon" },
             { value: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" },
             { value: "gemini-pro-orchestrator", name: "Orchestrator (Carbon)" },
             { value: "claude-opus-5-5", name: "Claude Opus 5.5" },
@@ -529,6 +545,22 @@ const turn = (
   );
 
 describe("Antigravity host", () => {
+  it.each([
+    ["gemini-helium", "gemini-helium", "xhigh"],
+    ["gemini-4-argon", "gemini-4-carbon", "high"],
+  ] as const)("selects %s and its effort separately over ACP", async (model, expected, variant) => {
+    const agent = fakeAgent();
+    await turn(agent, { model: { agent: "antigravity", model, variant } });
+    expect(
+      agent.calls
+        .filter((call) => call.method === "session/set_config_option")
+        .map((call) => call.params),
+    ).toEqual([
+      { sessionId: "new-session", configId: "model", value: expected },
+      { sessionId: "new-session", configId: "thought_level", value: variant },
+    ]);
+  });
+
   it("starts in Gram's mode and model, in its own config folder, and asks before a command", async () => {
     const agent = fakeAgent();
     const events = await turn(agent, {

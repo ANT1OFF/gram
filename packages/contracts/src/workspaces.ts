@@ -3,6 +3,7 @@ import { DraftId } from "./attachments.ts";
 import { type AgentKind, ModelRef, PermissionMode, UserInput } from "./domain.ts";
 import { SupportedTaskModelSelection } from "./task-preflight.ts";
 import { ProjectId, ThreadId, WorkspaceId } from "./ids.ts";
+import { currentAntigravityModel } from "./models.ts";
 import { MergeReviewPolicy, RepoMergeReviewPolicies } from "./merge-policy.ts";
 import {
   type AvailableModels,
@@ -152,7 +153,7 @@ export const rosterModelHere = (
   available: AvailableModels,
   table: RecommendationTable = RECOMMENDED,
 ): { readonly entry: RosterModel; readonly missing?: string } => {
-  if (!("tier" in entry)) return { entry };
+  if (!("tier" in entry)) return { entry: currentAntigravityModel(entry) };
   if (!isTierRef(entry)) {
     const stand = firstChoiceOf({ tier: "lead" }, table);
     const kept = entry.agent === "claude" || entry.agent === "codex" ? entry.agent : undefined;
