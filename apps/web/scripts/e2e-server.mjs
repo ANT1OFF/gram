@@ -90,15 +90,12 @@ export function spawnVite(port, token, env = process.env, dir = webDir, { isolat
   );
 }
 
-/**
- * Builds the mock-API app into `outDir` (`E2E_DIST_DIR` unless given); rejects when the build
- * fails. `VITE_MOCK_*` in `env` beyond the speed reach the build, as Bombadil's modes pass theirs.
- */
-export function buildForPreview(env = process.env, outDir = E2E_DIST_DIR) {
+/** Builds the mock app for the Playwright preview server. */
+export function buildForPreview(env = process.env) {
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
-      [viteBin(), "build", "--outDir", outDir, "--emptyOutDir"],
+      [viteBin(), "build", "--outDir", E2E_DIST_DIR, "--emptyOutDir"],
       { cwd: webDir, env: { ...env, ...MOCK_ENV }, stdio: ["ignore", "ignore", "inherit"] },
     );
     child.once("error", reject);
@@ -110,14 +107,14 @@ export function buildForPreview(env = process.env, outDir = E2E_DIST_DIR) {
 }
 
 /** `vite preview` of the `buildForPreview` bundle on `port` only, answering `/__e2e` with `token`. */
-export function spawnVitePreview(port, token, env = process.env, outDir = E2E_DIST_DIR) {
+export function spawnVitePreview(port, token, env = process.env) {
   return spawn(
     process.execPath,
     [
       viteBin(),
       "preview",
       "--outDir",
-      outDir,
+      E2E_DIST_DIR,
       "--port",
       String(port),
       "--strictPort",

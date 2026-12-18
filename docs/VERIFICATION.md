@@ -158,9 +158,8 @@ belong in a unit test.
 
 [`needs-you-properties.spec.ts`](../apps/web/e2e/needs-you-properties.spec.ts) is the first; its
 header says what it holds and how to replay a failure or try more sequences, which is worth doing
-when changing what needs you. Unlike the
-[random exploration trial](#random-exploration-trial), it explores only the steps it lists, and
-replays them, so it can gate a pull request.
+when changing what needs you. It explores only the steps it lists and can replay them, so it can
+gate a pull request.
 
 ### Isolated UI preview
 
@@ -192,24 +191,6 @@ chart. Run both sides on the same idle machine.
 The web build fails when a chunk or route grows past its budget in `apps/web/bundle-budgets.json`;
 raise a budget in the pull request that means the growth. The server's
 [prompt budget](AGENTS_AND_FEATURES.md#prompt-budget) caps what each role loads.
-
-### Random exploration (trial)
-
-[Bombadil](https://github.com/antithesishq/bombadil) explores the mock app at random and checks the
-properties in [spec.ts](../apps/web/bombadil/spec.ts), or under the fault profile those in
-[faults.ts](../apps/web/bombadil/faults.ts). [bombadil.mjs](../apps/web/scripts/bombadil.mjs) says
-what a run builds, serves and writes, and `bun run --filter @gram/web bombadil -- --help` has the
-flags, the replayable mock and its replays among them. On the ordinary mock a run takes its own path
-each time, so a trace is a trail of screenshots and values to read, not a reproduction.
-
-The spec lists the flickers it allows, each with its reason
-([flicker-observer.ts](../apps/web/e2e/flicker-observer.ts) records them). Remove a known entry with
-its fix.
-
-[bombadil.yml](../.github/workflows/bombadil.yml) runs it nightly and by hand. **It is not a gate**.
-The four-week trial is reviewed around 2026-12-18 for real bugs found, false positives, upgrade churn
-and whether instrumentation works upstream. Pin upgrades are deliberate: each 0.x release can break
-the spec language and the trace format.
 
 ## Protocol, native and live checks
 

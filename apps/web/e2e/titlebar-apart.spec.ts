@@ -4,8 +4,7 @@ import { barOverlap } from "./bar-overlap";
 
 // No two controls drawn in the title bar overlap, at a phone's, a tablet's and a small laptop's
 // width, with the right panel open and as its edge is dragged either way. Narrow, the bar folds the
-// usage meter into "…" and keeps a hidden, inert copy at its end to measure (shell/foldable.tsx):
-// Bombadil's first run counted that copy as over "Hide right panel"; on screen nothing is.
+// usage meter into "…" and keeps a hidden, inert copy at its end to measure (shell/foldable.tsx).
 
 const MOCK_SETTINGS_KEY = "gram.mock.settings";
 

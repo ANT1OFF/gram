@@ -4,7 +4,7 @@ import { installFlickerObserver } from "./flicker-observer";
 import { frames } from "./settled";
 
 // The Inbox held open while a lot goes on: workers asking and being answered, their trees moving.
-// Watched by the flicker observer Bombadil runs (e2e/flicker-observer.ts), and by what each frame
+// Watched by the flicker observer (e2e/flicker-observer.ts), and by what each frame
 // of the Inbox shows: a row that is there for a few frames only, or a summary that goes back to
 // "Reading its changes…" each time its worker edits, is the flicker a person sees.
 
@@ -52,7 +52,7 @@ const seenIn = (page: Page) =>
 
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.addInitScript(installFlickerObserver, {});
+  await page.addInitScript(installFlickerObserver);
   await page.goto("/t/t-flaky");
   await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
   await page.evaluate(async () => {

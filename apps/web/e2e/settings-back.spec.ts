@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 // Opening Settings from the dock adds one history entry, so one Back leaves it, even after the
 // dock's Settings is pressed again in Settings. `/settings` redirects to the tab open last time,
 // the open one by then: pushed, it left two of the same entry, and the first Back seemed to do
-// nothing (found by the Bombadil trial's `backLeavesThePage`).
+// nothing.
 
 test("one Back leaves Settings opened from the dock", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
