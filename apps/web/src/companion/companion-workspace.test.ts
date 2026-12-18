@@ -72,9 +72,9 @@ describe("scopedNeeds", () => {
 
   it("gathers everything in All, and only one workspace's when narrowed", () => {
     expect(scopedNeeds(items, scope({ all: true })).map((i) => i.key)).toEqual(["a", "b", "c"]);
-    expect(scopedNeeds(items, scope({ all: false, linkedId: "ws-atlas" })).map((i) => i.key)).toEqual(
-      ["b"],
-    );
+    expect(
+      scopedNeeds(items, scope({ all: false, linkedId: "ws-atlas" })).map((i) => i.key),
+    ).toEqual(["b"]);
   });
 
   it("keeps each ask on its own thread, so an answer goes back where it came from", () => {

@@ -1,6 +1,7 @@
 import type { GramUIMessage, ThreadId, ThreadSummary, WorkspaceState } from "@gram/contracts";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useMemo, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { useApi } from "@/api/context";
 import { useSubscription } from "@/lib/effects";
@@ -9,7 +10,11 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { newestFirst, type NeedsYouItem } from "@/orchestration/needs-you-items";
 import { useNeedsYouList } from "@/orchestration/use-needs-you";
-import { useOrchestratorLedgers, useWorkspaces } from "@/orchestration/use-orchestration";
+import {
+  selectQuietLedger,
+  useOrchestratorLedgersSelect,
+  useWorkspaces,
+} from "@/orchestration/use-orchestration";
 import { useThreadFeed } from "@/stores/feeds";
 import { useThreadsStore } from "@/stores/threads";
 
@@ -69,47 +74,57 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
   useAwarenessSync();
   const scope = useCompanionScope();
   const workspace = scope.target;
-  const all = useThreadsStore((s) => s.byId);
   const params: { threadId?: ThreadId } = useParams({ strict: false });
   const routeThread = params.threadId;
-  const summaries = useMemo(() => Object.values(all), [all]);
   const focusId = useCompanion((s) => s.focus);
   const source = useCompanion((s) => s.focuses.find((f) => f.id === s.focus));
-  const homeId =
-    workspace?.workspace.orchestratorThreadId ??
-    (workspace === undefined
-      ? routeThread !== undefined && all[routeThread] !== undefined
+  const fallbackHome = useThreadsStore((s) =>
+    workspace !== undefined
+      ? undefined
+      : routeThread !== undefined && s.byId[routeThread] !== undefined
         ? routeThread
-        : latestThread(summaries)
-      : undefined);
-  const focus = useFocusThread(source, homeId === undefined ? undefined : all[homeId]?.thread);
+        : latestThread(Object.values(s.byId)),
+  );
+  const homeId = workspace?.workspace.orchestratorThreadId ?? fallbackHome;
+  const home = useThreadsStore((s) => (homeId === undefined ? undefined : s.byId[homeId]?.thread));
+  const focus = useFocusThread(source, home);
   const threadId = focus === undefined ? homeId : focus.threadId;
   const allNeeds = useNeedsYouList().items;
   const needs = useMemo(() => scopedNeeds(allNeeds, scope), [allNeeds, scope]);
-  const target = threadId === undefined ? undefined : all[threadId];
+  const target = useThreadsStore((s) => (threadId === undefined ? undefined : s.byId[threadId]));
   const followedIds = useMemo(() => scope.followed.map((w) => w.workspace.id), [scope.followed]);
-  const watched = useMemo(
-    () =>
-      summaries.filter(
-        (s) =>
-          s.thread.id === threadId ||
-          (s.thread.workspaceId !== undefined && followedIds.includes(s.thread.workspaceId)) ||
-          (s.thread.conversations?.length ?? 0) > 0,
+  const watched = useThreadsStore(
+    useShallow((s) =>
+      Object.values(s.byId).filter(
+        (t) =>
+          t.thread.id === threadId ||
+          (t.thread.workspaceId !== undefined && followedIds.includes(t.thread.workspaceId)) ||
+          (t.thread.conversations?.length ?? 0) > 0,
       ),
-    [summaries, threadId, followedIds],
+    ),
+  );
+  const hosts = useThreadsStore(useShallow((s) => hostThreads(Object.values(s.byId))));
+  const statuses = useThreadsStore(
+    useShallow((s) =>
+      scope.followed.map(({ workspace: each }) =>
+        each.orchestratorThreadId === undefined
+          ? undefined
+          : s.byId[each.orchestratorThreadId]?.status,
+      ),
+    ),
   );
   const state = avatarState(target, watched);
-  const ledgers = useOrchestratorLedgers(followedIds);
+  const ledgers = useOrchestratorLedgersSelect(followedIds, selectQuietLedger);
   const ledger = workspace === undefined ? undefined : ledgers.get(workspace.workspace.id);
   const dismissed = useCompanion((s) => s.dismissed);
   const tasks = useMemo(() => scopedTasks(ledgers, scope), [ledgers, scope]);
   const others = useMemo(
     () =>
       scope.all
-        ? scope.followed.flatMap(({ workspace: each }) => {
+        ? scope.followed.flatMap(({ workspace: each }, index) => {
             const orchestrator = each.orchestratorThreadId;
             if (orchestrator === undefined) return [];
-            const status = all[orchestrator]?.status;
+            const status = statuses[index];
             return [
               {
                 threadId: orchestrator,
@@ -120,7 +135,7 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
             ];
           })
         : undefined,
-    [scope, all],
+    [scope, statuses],
   );
   const open = useMemo(() => openTasks(tasks, dismissed), [tasks, dismissed]);
   const asks = needsPerson(watched, needs.length) || open.some((task) => task.phase === "needs");
@@ -195,7 +210,7 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
             all={scope.all}
             target={target}
             needs={needs}
-            hosts={hostThreads(summaries)}
+            hosts={hosts}
             tasks={tasks}
             open={open}
             plan={plan}
@@ -245,7 +260,10 @@ function Bubble({
   const sized = useCompanion((s) => s.sizes.chat);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const asked = useMemo(() => newestFirst(needs), [needs]);
-  const byId = useThreadsStore((s) => s.byId);
+  const sheetThreadId = sheet !== undefined && "threadId" in sheet ? sheet.threadId : undefined;
+  const sheetThread = useThreadsStore((s) =>
+    sheetThreadId === undefined ? undefined : s.byId[sheetThreadId],
+  );
   const workspaces = useWorkspaces();
   const openFull = (threadId?: ThreadId) => {
     if (isCompanionWindow()) {
@@ -270,8 +288,10 @@ function Bubble({
       <Sheet
         sheet={sheet}
         talkTo={orchestratorFor(
-          "threadId" in sheet ? sheet.threadId : undefined,
-          byId,
+          sheetThreadId,
+          sheetThreadId === undefined || sheetThread === undefined
+            ? {}
+            : { [sheetThreadId]: sheetThread },
           workspaces,
           target?.thread.id,
         )}

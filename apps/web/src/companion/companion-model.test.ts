@@ -170,7 +170,11 @@ describe("noticeDrops across workspaces", () => {
       loaded: true,
       replies: [reply("g1", "gram"), reply("m2", "atlas")],
     });
-    expect(next.reply).toMatchObject({ tone: "reply", workspace: "atlas", workspaceId: "ws-atlas" });
+    expect(next.reply).toMatchObject({
+      tone: "reply",
+      workspace: "atlas",
+      workspaceId: "ws-atlas",
+    });
     const again = noticeDrops(next.seen, {
       ...quiet,
       loaded: true,
