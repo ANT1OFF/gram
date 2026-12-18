@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import {
   CUSTOM_MODEL_DESCRIPTION,
+  currentAntigravityModel,
   ProfileId,
   withCustomModels,
   type AgentModel,
@@ -39,6 +40,29 @@ const models: AgentModel[] = [
   { id: "opus", displayName: "Opus", supportsEffort: true, isDefault: true },
   { id: "haiku", displayName: "Haiku", supportsEffort: false },
 ];
+
+it("shows an existing Argon thread as Carbon with its listed efforts and no extra row", () => {
+  const rows: AgentModel[] = [
+    {
+      id: "gemini-4-carbon",
+      displayName: "Gemini Carbon",
+      supportsEffort: true,
+      efforts: ["low", "medium", "high"],
+    },
+  ];
+  const saved = { agent: "antigravity", model: "gemini-4-argon", variant: "medium" } as const;
+  const model = currentAntigravityModel(saved);
+  const picked = pickerModelId(rows, model.model);
+  const options = modelOptions(rows, picked);
+  expect(modelDisplayName(rows, saved.agent, saved.model)).toBe("Gemini Carbon");
+  expect(modelSection({ value: picked, options, onChange: () => {} })).toMatchObject({
+    value: "gemini-4-carbon",
+    named: "Gemini Carbon",
+  });
+  expect(options.map((o) => o.value)).toEqual(["gemini-4-carbon"]);
+  expect(effortOptions(rows, picked).map((o) => o.value)).toEqual(["low", "medium", "high"]);
+  expect(model.variant).toBe("medium");
+});
 
 describe("allowedModels", () => {
   it("lists only what a thread's profile lets it run, by the model each alias runs", () => {

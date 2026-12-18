@@ -3,6 +3,7 @@ import {
   type Autonomy,
   AgentKind,
   clampEffort,
+  currentAntigravityModel,
   effectiveCheckout,
   findListed,
   isLocalHost,
@@ -381,8 +382,9 @@ export const modeLine = (input: {
 /** The efforts the sheet offers for `model`: what it lists, up to High. */
 export const sheetEfforts = (
   models: readonly AgentModel[] | undefined,
-  model: string,
+  choice: ModelRef,
 ): ReadonlyArray<ReasoningVariant> => {
+  const { model } = currentAntigravityModel(choice);
   const row = models?.find((m) => m.id === model);
   if (row === undefined || !row.supportsEffort) return [];
   return (row.efforts ?? []).filter((effort) => !aboveHigh(effort));
@@ -418,7 +420,11 @@ export const defaultTarget = (input: {
     tier === undefined || !isTierAgent(to)
       ? undefined
       : resolveTier(RECOMMENDED, { tier, agent: to }, { [to]: models });
-  const chosen = input.picked === undefined ? undefined : models.find((m) => m.id === input.picked);
+  const picked =
+    input.picked === undefined
+      ? undefined
+      : currentAntigravityModel({ agent: to, model: input.picked }).model;
+  const chosen = models.find((m) => m.id === picked);
   const listed =
     chosen ??
     resolved?.listed ??
