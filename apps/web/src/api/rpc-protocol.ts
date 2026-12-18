@@ -21,6 +21,15 @@ export const transportRetryDelay = (attempt: number): number =>
 const FIRST_REDIAL_MS = 50;
 
 /**
+ * The window's heartbeat: a ping every 5 s, and the socket is dropped only after 20 s with no frame
+ * from the server. effect's default drops it after one missed 5 s interval, which a server stalled by
+ * a busy host (event-loop stalls of 1-3 s were logged every ~10 s) plus a late renderer timer
+ * reads as a dead link, and every drop costs a redial with a 10 s open timeout.
+ */
+export const PING_INTERVAL = Duration.seconds(5);
+export const PING_TIMEOUT = Duration.seconds(20);
+
+/**
  * Calls `back` when the window says the network or the person is back: the browser's `online`, or
  * the page shown again as a phone wakes or a tab comes forward. Returns what stops listening.
  */
@@ -77,6 +86,8 @@ export const rpcProtocolLayer = (
       const visible = page === undefined ? undefined : visibleTimeClock(yield* Clock.Clock, page);
       if (visible !== undefined) yield* Scope.addFinalizer(scope, Effect.sync(visible.stop));
       return yield* RpcClient.makeProtocolSocket({
+        pingInterval: PING_INTERVAL,
+        pingTimeout: PING_TIMEOUT,
         retryPolicy: Schedule.fromStep(
           Effect.succeed(() =>
             Effect.suspend(() => {

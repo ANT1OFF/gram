@@ -37,6 +37,8 @@ export interface GitServerConfigShape {
   /**
    * How many checkouts one sweep refreshes at a time. Each refresh runs several `git` and `gh`
    * processes, so an unbounded sweep starts a burst that grows with the number of open threads.
+   * The default is one: Node's spawn blocks the single event loop while each child forks and execs,
+   * and four at once made multi-second stalls that the window's heartbeat read as a dead server.
    */
   readonly sweepConcurrency: number;
   /** Quiet window after a bot round lands before `pr.reviewRound` is published. */
@@ -54,7 +56,7 @@ export class GitServerConfig extends Context.Service<GitServerConfig, GitServerC
 ) {
   static readonly defaults: GitServerConfigShape = {
     sweepInterval: Duration.seconds(15),
-    sweepConcurrency: 4,
+    sweepConcurrency: 1,
     reviewRoundDebounce: Duration.seconds(10),
     monitorSettleDelay: Duration.seconds(30),
     babysitQuietWindow: Duration.minutes(10),
