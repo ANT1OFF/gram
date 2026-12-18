@@ -883,7 +883,8 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
     hint: flash,
   });
 
-  const model = summary === undefined ? undefined : currentAntigravityModel(summary.thread.model);
+  const savedModel = summary?.thread.model;
+  const model = savedModel === undefined ? undefined : currentAntigravityModel(savedModel);
   const models = useModels(model?.agent ?? "claude", model?.profileId);
   const refreshModels = useRefreshModels(model?.agent ?? "claude", model?.profileId);
   const onModelAsked = useCallback(
