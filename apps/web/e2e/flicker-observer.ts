@@ -35,26 +35,27 @@ declare global {
 
 /** Installs the recorder once and returns its report. */
 export function installFlickerObserver(): FlickerReport {
-  if (window.gramFlicker !== undefined) return window.gramFlicker;
+  const win = window;
+  if (win.gramFlicker !== undefined) return win.gramFlicker;
   const windowMs = 300;
   const inputGraceMs = 500;
   const minShift = 0.02;
   const maxTextLength = 120;
   const keep = 5;
-  const doc = window.document;
+  const doc = win.document;
 
   const report = {
     count: 0,
     byKind: { reappeared: 0, "text-flip": 0, "list-refill": 0, "layout-shift": 0 },
     last: [] as FlickerOffender[],
   };
-  window.gramFlicker = report;
+  win.gramFlicker = report;
 
   // Time is the frame's (`document.timeline`) and the event's own `timeStamp`, never
   // `performance.now()`: a mock with a virtual clock replaces that, and its 300 ms would not be 300.
   const clock = () => {
     const time = doc.timeline?.currentTime;
-    return typeof time === "number" ? time : window.performance.now();
+    return typeof time === "number" ? time : win.performance.now();
   };
   let lastInput = -Infinity;
   const onInput = (event: Event) => {
@@ -63,7 +64,7 @@ export function installFlickerObserver(): FlickerReport {
   // Typing may arrive as `input` alone, a scroll re-renders virtual lists, and a resize may swap
   // the layout for another.
   for (const type of ["pointerdown", "keydown", "input", "wheel", "scroll", "popstate", "resize"])
-    window.addEventListener(type, onInput, { capture: true, passive: true });
+    win.addEventListener(type, onInput, { capture: true, passive: true });
   /** Whether input came after `since`: then what followed answered it. */
   const inputSince = (since: number) => lastInput >= since;
 
@@ -90,7 +91,7 @@ export function installFlickerObserver(): FlickerReport {
       selector: describe(element),
       change,
       at: Math.round(clock()),
-      path: window.location.pathname,
+      path: win.location.pathname,
     });
     if (report.last.length > keep) report.last.shift();
   };
@@ -152,16 +153,16 @@ export function installFlickerObserver(): FlickerReport {
     visit: (element: Element, parent?: Element | null) => void,
     parent?: Element | null,
   ) => {
-    if (!(node instanceof window.Element)) return;
+    if (!(node instanceof win.Element)) return;
     visit(node, parent);
     for (const inner of node.querySelectorAll("[data-testid]")) visit(inner);
   };
 
-  new window.MutationObserver((mutations) => {
+  new win.MutationObserver((mutations) => {
     const now = clock();
     for (const mutation of mutations) {
       const target =
-        mutation.target instanceof window.Element ? mutation.target : mutation.target.parentElement;
+        mutation.target instanceof win.Element ? mutation.target : mutation.target.parentElement;
       if (target !== null) {
         const owner = target.closest("[data-testid]");
         if (owner !== null) textDirty.add(owner);
@@ -185,7 +186,7 @@ export function installFlickerObserver(): FlickerReport {
     try {
       settleFrame();
     } finally {
-      window.requestAnimationFrame(settle);
+      win.requestAnimationFrame(settle);
     }
   };
   const settleFrame = () => {
@@ -211,9 +212,7 @@ export function installFlickerObserver(): FlickerReport {
       let keys = inPage.get(testId);
       if (keys === undefined) {
         keys = new Set();
-        for (const element of doc.querySelectorAll(
-          `[data-testid="${window.CSS.escape(testId)}"]`,
-        )) {
+        for (const element of doc.querySelectorAll(`[data-testid="${win.CSS.escape(testId)}"]`)) {
           const found = identity(element);
           if (found !== null) keys.add(found);
         }
@@ -272,11 +271,11 @@ export function installFlickerObserver(): FlickerReport {
     }
     listDirty.clear();
   };
-  window.requestAnimationFrame(settle);
+  win.requestAnimationFrame(settle);
 
   // Layout shifts the page made on its own: not within `inputGraceMs` of input.
   try {
-    new window.PerformanceObserver((list) => {
+    new win.PerformanceObserver((list) => {
       for (const entry of list.getEntries() as (PerformanceEntry & {
         value: number;
         hadRecentInput: boolean;
@@ -285,7 +284,7 @@ export function installFlickerObserver(): FlickerReport {
         if (entry.hadRecentInput || entry.value < minShift) continue;
         if (entry.startTime - lastInput < inputGraceMs) continue;
         const node = entry.sources?.find((source) => source.node)?.node ?? null;
-        const element = node instanceof window.Element ? node : (node?.parentElement ?? null);
+        const element = node instanceof win.Element ? node : (node?.parentElement ?? null);
         record("layout-shift", element, `shifted the layout by ${entry.value.toFixed(3)}`);
       }
     }).observe({ type: "layout-shift", buffered: false });
