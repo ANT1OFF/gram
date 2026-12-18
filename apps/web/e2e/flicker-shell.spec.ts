@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { installFlickerObserver } from "./flicker-observer";
 import { frames } from "./settled";
 
-// What the shell draws as it boots, watched by the flicker observer Bombadil runs
+// What the shell draws as it boots, watched by the flicker observer
 // (e2e/flicker-observer.ts) from the document's start: the welcome screen keeps its place as it
 // loads, and the title bar never shows Chat · Board for a frame with no workspace to switch.
 
@@ -11,7 +11,7 @@ const flickers = (page: Page) => page.evaluate(() => window.gramFlicker!);
 
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.addInitScript(installFlickerObserver, {});
+  await page.addInitScript(installFlickerObserver);
 });
 
 test("the welcome screen keeps its place as it loads", async ({ page }) => {

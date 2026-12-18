@@ -10,7 +10,7 @@ const card = (id: string) =>
 
 const start = async (page: Page, html: string) => {
   await page.setContent(`<main id="feed">${html}</main>`);
-  await page.evaluate(installFlickerObserver, {});
+  await page.evaluate(installFlickerObserver);
   await frames(page, 2);
 };
 

@@ -3,14 +3,14 @@ import { expect, test, type Page } from "@playwright/test";
 import { installFlickerObserver } from "./flicker-observer";
 import { frames } from "./settled";
 
-// Settings, watched by the flicker observer Bombadil runs (e2e/flicker-observer.ts): a page keeps
+// Settings, watched by the flicker observer (e2e/flicker-observer.ts): a page keeps
 // its place as it loads, a search's Enter swaps its results for the page in one frame, and opening
 // Settings while it is open leaves the open page drawn.
 
 const flickers = (page: Page) => page.evaluate(() => window.gramFlicker!);
 
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(installFlickerObserver, {});
+  await page.addInitScript(installFlickerObserver);
 });
 
 // Settings opened at /settings/about, its drawn states recorded from here on.
