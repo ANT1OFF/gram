@@ -162,19 +162,19 @@ describe("noticeDrops across workspaces", () => {
     const loaded = noticeDrops(start, {
       ...quiet,
       loaded: true,
-      replies: [reply("g1", "gram"), reply("m1", "mmz")],
+      replies: [reply("g1", "gram"), reply("m1", "atlas")],
     });
     expect(loaded.reply).toBeUndefined();
     const next = noticeDrops(loaded.seen, {
       ...quiet,
       loaded: true,
-      replies: [reply("g1", "gram"), reply("m2", "mmz")],
+      replies: [reply("g1", "gram"), reply("m2", "atlas")],
     });
-    expect(next.reply).toMatchObject({ tone: "reply", workspace: "mmz", workspaceId: "ws-mmz" });
+    expect(next.reply).toMatchObject({ tone: "reply", workspace: "atlas", workspaceId: "ws-atlas" });
     const again = noticeDrops(next.seen, {
       ...quiet,
       loaded: true,
-      replies: [reply("g1", "gram"), reply("m2", "mmz")],
+      replies: [reply("g1", "gram"), reply("m2", "atlas")],
     });
     expect(again.reply).toBeUndefined();
   });
@@ -187,9 +187,9 @@ describe("noticeDrops across workspaces", () => {
     const asked = noticeDrops(seen, {
       ...quiet,
       loaded: true,
-      needs: [{ key: "q", title: "Pick one", workspace: "mmz", workspaceId: "ws-mmz" }],
+      needs: [{ key: "q", title: "Pick one", workspace: "atlas", workspaceId: "ws-atlas" }],
     });
-    expect(asked.ask).toMatchObject({ tone: "needs", workspace: "mmz", workspaceId: "ws-mmz" });
+    expect(asked.ask).toMatchObject({ tone: "needs", workspace: "atlas", workspaceId: "ws-atlas" });
   });
 });
 

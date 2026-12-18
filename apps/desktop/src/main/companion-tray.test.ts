@@ -20,7 +20,7 @@ describe("the companion's tray menu", () => {
       {
         workspaces: [
           { id: "ws-1", name: "gram" },
-          { id: "ws-2", name: "mmz" },
+          { id: "ws-2", name: "atlas" },
         ],
         current: "ws-2",
       },
@@ -31,7 +31,7 @@ describe("the companion's tray menu", () => {
       ["All workspaces", "radio", false],
       [undefined, "separator", undefined],
       ["gram", "radio", false],
-      ["mmz", "radio", true],
+      ["atlas", "radio", true],
     ]);
     submenu[2]?.click?.(undefined as never, undefined, undefined as never);
     expect(pickWorkspace).toHaveBeenCalledWith("ws-1");
