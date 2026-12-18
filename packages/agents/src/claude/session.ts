@@ -5,6 +5,7 @@ import type {
   ElicitationResult,
   EffortLevel,
   HookCallbackMatcher,
+  HookJSONOutput,
   OnElicitation,
   Options,
   PermissionResult,
@@ -64,7 +65,16 @@ import { offSiteAddress } from "../browser-scope.ts";
 import { narrowsMcp, reportedLists, withoutSharedValues, type McpLists } from "../mcp-lists.ts";
 import { givenCarryValues, givenServers } from "./given-servers.ts";
 import { gateAsks, gateLevel } from "../outward.ts";
-import { PAUSE_STOP_TEXT } from "../pause.ts";
+import { outwardLogFor } from "../outward-log.ts";
+export { TOOL_GATE_REASON } from "./hook-verdicts.ts";
+import {
+  APP_TOOL_ALLOWED,
+  askFirst,
+  GATE_CLOSED,
+  offSiteDenied,
+  PEER_DENIED,
+  SUBAGENT_DENIED,
+} from "./hook-verdicts.ts";
 import { CANCELLED, CLOSED, withInterruptNote } from "./cut-off.ts";
 import {
   APP_TOOL_SERVER,
@@ -397,31 +407,6 @@ export const actsInBrowser = (toolName: string): boolean =>
   toolName.startsWith(CHROME_TOOL_PREFIX) &&
   !CHROME_READ_TOOLS.has(toolName.slice(CHROME_TOOL_PREFIX.length));
 
-const askFirst = (reason: string) => ({
-  hookSpecificOutput: {
-    hookEventName: "PreToolUse" as const,
-    permissionDecision: "ask" as const,
-    permissionDecisionReason: reason,
-  },
-});
-
-const APP_TOOL_ALLOWED = {
-  hookSpecificOutput: {
-    hookEventName: "PreToolUse" as const,
-    permissionDecision: "allow" as const,
-    permissionDecisionReason: "Gram's approval gate decides about its own tools.",
-  },
-};
-
-const SUBAGENT_DENIED = {
-  hookSpecificOutput: {
-    hookEventName: "PreToolUse" as const,
-    permissionDecision: "deny" as const,
-    permissionDecisionReason:
-      "Only the main agent calls this tool. Return your result to the agent that started you.",
-  },
-};
-
 const PEER_ADDRESS = /^(?:uds|bridge|did):/;
 
 const reachesPeer = (toolName: string, toolInput: unknown, switchFailed: boolean): boolean => {
@@ -430,34 +415,6 @@ const reachesPeer = (toolName: string, toolInput: unknown, switchFailed: boolean
   if (switchFailed) return true;
   const to = Predicate.isObject(toolInput) ? toolInput["to"] : undefined;
   return typeof to === "string" && PEER_ADDRESS.test(to.trim());
-};
-
-const offSiteDenied = (address: string, sites: ReadonlyArray<string>) => ({
-  hookSpecificOutput: {
-    hookEventName: "PreToolUse" as const,
-    permissionDecision: "deny" as const,
-    permissionDecisionReason: `The user limits this browser to ${sites.join(", ")}, and ${address} is not on that list. Ask them to add the site in Settings if the task needs it.`,
-  },
-});
-
-const PEER_DENIED = {
-  hookSpecificOutput: {
-    hookEventName: "PreToolUse" as const,
-    permissionDecision: "deny" as const,
-    permissionDecisionReason:
-      "Gram routes messages between sessions. Use its own messaging tools instead.",
-  },
-};
-
-/** Why a call is refused while the tool gate is closed (`AgentSession.closeToolGate`). */
-export const TOOL_GATE_REASON = PAUSE_STOP_TEXT;
-
-const GATE_CLOSED = {
-  hookSpecificOutput: {
-    hookEventName: "PreToolUse" as const,
-    permissionDecision: "deny" as const,
-    permissionDecisionReason: TOOL_GATE_REASON,
-  },
 };
 
 /**
@@ -779,7 +736,29 @@ export const makeClaudeHost = (
           ? o.browserScope.sites
           : undefined;
       const browserAsks = o.browser === true && o.browserAsk === true;
+      const outwardLog = outwardLogFor(o.outwardLog, "claude");
+      outwardLog.opened(true);
       const gateCalls: HookCallbackMatcher["hooks"][number] = async (hookInput, toolUseId) => {
+        const verdict = await decideCall(hookInput, toolUseId);
+        if (
+          hookInput.hook_event_name === "PreToolUse" &&
+          !(
+            "hookSpecificOutput" in verdict &&
+            verdict.hookSpecificOutput?.hookEventName === "PreToolUse" &&
+            verdict.hookSpecificOutput.permissionDecision === "deny"
+          )
+        )
+          outwardLog.starting(
+            toolUseId ?? hookInput.tool_use_id,
+            hookInput.tool_name,
+            hookInput.tool_input,
+          );
+        return verdict;
+      };
+      const decideCall = async (
+        hookInput: Parameters<HookCallbackMatcher["hooks"][number]>[0],
+        toolUseId: string | undefined,
+      ): Promise<HookJSONOutput> => {
         if (hookInput.hook_event_name !== "PreToolUse") return {};
         if (!toolGate.admit(toolUseId ?? hookInput.tool_use_id)) return GATE_CLOSED;
         if (isAppTool(hookInput.tool_name)) {
@@ -821,6 +800,7 @@ export const makeClaudeHost = (
         return {};
       };
       const gated =
+        o.outwardLog !== undefined ||
         level !== undefined ||
         limitedSites !== undefined ||
         browserAsks ||

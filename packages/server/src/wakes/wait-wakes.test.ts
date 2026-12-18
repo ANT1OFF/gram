@@ -19,6 +19,8 @@ import {
   withServer,
   type World,
 } from "../orchestration/test-harness.ts";
+import { sentCount } from "../orchestration/service-kit.ts";
+import { pauseResumePlan } from "../runtime/limit-wait.ts";
 import { Orchestration } from "../orchestration/service.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { threadWaitHandlers } from "../rpc/handlers/thread-waits.ts";
@@ -553,7 +555,12 @@ describe.skipIf(!hasGit)("Waiting on you wakes", () => {
           yield* after(3 * 60_000);
           expect(session.sent).toHaveLength(1);
           yield* orchestration.setPaused(workspaceId, false);
-          yield* after(3 * 60_000);
+          yield* settle;
+          // Let the scheduled resume actually send before the one-minute retry can run.
+          const resumeAfter = pauseResumePlan([worker], 0).get(worker)!;
+          yield* after(resumeAfter);
+          yield* sentCount(worker, 2);
+          yield* after(3 * 60_000 - resumeAfter);
           // The pause's own resume message carries the news, and nothing else repeats it.
           const told = fake.sessions
             .filter((each) => each.options.threadId === worker)

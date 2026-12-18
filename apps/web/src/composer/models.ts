@@ -1,5 +1,6 @@
 import {
   claudeLabel,
+  currentAntigravityModel,
   CUSTOM_MODEL_DESCRIPTION,
   GATEWAY_UNLISTED_WARNING,
   listedRow,
@@ -263,7 +264,7 @@ export const modelDisplayName = (
   agent: AgentKind,
   id: string,
 ): string =>
-  listedRow(models, id)?.displayName ??
+  listedRow(models, currentAntigravityModel({ agent, model: id }).model)?.displayName ??
   (agent === "claude"
     ? (DEFAULT_MODEL_OPTIONS.find((o) => o.value === id)?.label ?? claudeLabel(id))
     : undefined) ??

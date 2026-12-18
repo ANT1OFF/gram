@@ -7,6 +7,7 @@ export * from "./interruption.ts";
 export type * from "./host.ts";
 export * from "./mcp-native.ts";
 export * from "./outward.ts";
+export * from "./outward-log.ts";
 export * from "./pause.ts";
 
 export {

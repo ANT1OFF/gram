@@ -1,7 +1,9 @@
 import {
   aboveHigh,
+  type Autonomy,
   AgentKind,
   clampEffort,
+  currentAntigravityModel,
   effectiveCheckout,
   findListed,
   isLocalHost,
@@ -19,7 +21,7 @@ import {
   isTierAgent,
 } from "@gram/contracts";
 
-import { AGENT_LABEL } from "@/agents/agent-label";
+import { AGENT_LABEL, OFFERED_AGENTS } from "@/agents/agent-label";
 import { OLDER_SERVER } from "@/api/use-serves";
 import { isOlderVersion } from "@/launch-checks/issues";
 import { formatClockTime } from "@/lib/time";
@@ -33,6 +35,7 @@ export const AGENT_SHORT: Readonly<Record<AgentKind, string>> = {
   opencode: "OpenCode",
   grok: "Grok Build",
   antigravity: "Antigravity",
+  copilot: "Copilot",
 };
 
 /** The agent a thread's menu offers to move it to: Claude Code's and Codex's other, else Claude Code. */
@@ -54,14 +57,17 @@ const AGENTS_TAKING_OVER_A_SESSION: ReadonlySet<AgentKind> = new Set<AgentKind>(
 export const switchTargets = (
   thread: Pick<Thread, "model" | "role" | "spawnedBy" | "sessionSwitch">,
   admitted: readonly AgentKind[],
+  autonomy?: Autonomy,
 ): readonly AgentKind[] => {
   if (thread.role === "orchestrator" && thread.sessionSwitch !== undefined)
     return [thread.sessionSwitch.target.agent];
   const first = otherAgent(thread.model.agent);
   const role = thread.role === "orchestrator" || thread.spawnedBy !== undefined;
-  return [first, ...AgentKind.literals.filter((agent) => agent !== first)].filter(
-    (agent) => agent !== thread.model.agent && (!role || admitted.includes(agent)),
-  );
+  return [first, ...OFFERED_AGENTS.filter((agent) => agent !== first)].filter((agent) => {
+    if (agent === thread.model.agent) return false;
+    if (thread.role === "orchestrator" && agent === "antigravity") return autonomy === "full";
+    return !role || admitted.includes(agent);
+  });
 };
 
 /** The value of another agent's model in the chip's list, so a pick there is told apart. */
@@ -376,8 +382,9 @@ export const modeLine = (input: {
 /** The efforts the sheet offers for `model`: what it lists, up to High. */
 export const sheetEfforts = (
   models: readonly AgentModel[] | undefined,
-  model: string,
+  choice: ModelRef,
 ): ReadonlyArray<ReasoningVariant> => {
+  const { model } = currentAntigravityModel(choice);
   const row = models?.find((m) => m.id === model);
   if (row === undefined || !row.supportsEffort) return [];
   return (row.efforts ?? []).filter((effort) => !aboveHigh(effort));
@@ -413,7 +420,11 @@ export const defaultTarget = (input: {
     tier === undefined || !isTierAgent(to)
       ? undefined
       : resolveTier(RECOMMENDED, { tier, agent: to }, { [to]: models });
-  const chosen = input.picked === undefined ? undefined : models.find((m) => m.id === input.picked);
+  const picked =
+    input.picked === undefined
+      ? undefined
+      : currentAntigravityModel({ agent: to, model: input.picked }).model;
+  const chosen = models.find((m) => m.id === picked);
   const listed =
     chosen ??
     resolved?.listed ??

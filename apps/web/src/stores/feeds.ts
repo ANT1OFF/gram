@@ -235,6 +235,17 @@ export function useThreadFeed<T>(threadId: ThreadId, selector: (state: ThreadFee
   return useStore(store, selector);
 }
 
+const selectMessages = (state: ThreadFeedState) => state.messages;
+const selectPhase = (state: ThreadFeedState) => state.phase;
+
+/** Subscribes only to a thread's transcript messages slice. */
+export const useThreadMessages = (threadId: ThreadId): ThreadFeedState["messages"] =>
+  useThreadFeed(threadId, selectMessages);
+
+/** Subscribes only to a thread's transcript feed phase (`loading` / `live` / `gone`). */
+export const useThreadFeedPhase = (threadId: ThreadId): ThreadFeedState["phase"] =>
+  useThreadFeed(threadId, selectPhase);
+
 /**
  * Feeds the global threads store from `events.subscribe` while mounted, and invalidates the queries
  * an event makes stale. Events wait for the next frame and then apply in the order they came, each

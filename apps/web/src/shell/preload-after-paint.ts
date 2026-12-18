@@ -1,31 +1,21 @@
-import { useRouter } from "@tanstack/react-router";
-import { useEffect } from "react";
-
 import { loadMarkdown } from "@/components/ai-elements/markdown-loader";
-import { preloadRightPanel } from "@/components/right-panel";
-import { lazyParts } from "@/lib/lazy-part";
-import { preloadWorkspaceSheet } from "@/settings/workspace-sheet";
+import { useMountEffect } from "@/lib/effects";
 
 import { thisLinkIsConstrained } from "./constrained-link";
 
 const ignore = () => {};
 
 /**
- * Fetches what the shell leaves out of its first download once the first frame is up: markdown
- * first, since an open thread's transcript waits for it, then the right panel's tabs, the
- * workspace sheet and Settings' last page while the window is idle, before anyone opens them. A
- * Settings that has to fetch its code when ⌘, is pressed opens a beat late. Then the dialogs,
- * sheets and views made with `lazyPart`, one per idle moment, so none of them adds a long task to
- * the window's first seconds.
- *
- * Over a slow or metered link nothing is fetched here: the rest is a hundred files and a third of
- * the launch's bytes, and there they hold up the transcript and the feed the person is waiting for.
- * The markdown comes once a transcript's messages are in, and each part when it is first opened.
+ * Warms markdown only after first paint and page load have settled when landing on a thread route
+ * (`/t/…`). Other routes (start, Settings, Usage, Memory) and closed panels, dialogs, sheets and
+ * menus stay free of startup preload traffic and fetch their chunks on demand (or on pointer
+ * approach / focus).
  */
 export function usePreloadAfterPaint() {
-  const router = useRouter();
-  useEffect(() => {
+  useMountEffect(() => {
     let idle: number | undefined;
+    let frame1 = 0;
+    let frame2 = 0;
     let stopped = false;
     const whenIdle = (run: () => void) => {
       idle =
@@ -33,33 +23,30 @@ export function usePreloadAfterPaint() {
           ? requestIdleCallback(run, { timeout: 2000 })
           : window.setTimeout(run, 200);
     };
-    const parts = [...lazyParts()];
-    const next = () => {
-      const part = parts.shift();
-      if (stopped || part === undefined) return;
-      part
-        .preload()
-        .catch(ignore)
-        .finally(() => {
-          if (!stopped) whenIdle(next);
+    const schedule = () => {
+      frame1 = requestAnimationFrame(() => {
+        frame2 = requestAnimationFrame(() => {
+          if (stopped || thisLinkIsConstrained()) return;
+          if (!window.location.pathname.startsWith("/t/")) return;
+          whenIdle(() => {
+            if (!stopped) loadMarkdown().catch(ignore);
+          });
         });
-    };
-    const frame = requestAnimationFrame(() => {
-      if (thisLinkIsConstrained()) return;
-      loadMarkdown().catch(ignore);
-      whenIdle(() => {
-        preloadRightPanel().catch(ignore);
-        preloadWorkspaceSheet().catch(ignore);
-        router.preloadRoute({ to: "/settings" }).catch(ignore);
-        whenIdle(next);
       });
-    });
+    };
+    const onLoad = () => {
+      if (!stopped) schedule();
+    };
+    if (document.readyState === "complete") schedule();
+    else window.addEventListener("load", onLoad, { once: true });
     return () => {
       stopped = true;
-      cancelAnimationFrame(frame);
+      window.removeEventListener("load", onLoad);
+      cancelAnimationFrame(frame1);
+      cancelAnimationFrame(frame2);
       if (idle === undefined) return;
       if (typeof cancelIdleCallback === "function") cancelIdleCallback(idle);
       else clearTimeout(idle);
     };
-  }, [router]);
+  });
 }

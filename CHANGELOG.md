@@ -1,5 +1,156 @@
 # Changelog
 
+## [1.61.0](https://github.com/ANT1OFF/gram/compare/v1.60.0...v1.61.0) (2026-12-14)
+
+
+### Features
+
+* let a hosted site import a local agent login on the person's confirmation ([#1385](https://github.com/ANT1OFF/gram/issues/1385)) ([31e809f](https://github.com/ANT1OFF/gram/commit/31e809f0da7cb5782282d43b449a52137a7a324e))
+* queue workers on named workspace locks and semaphores ([#1389](https://github.com/ANT1OFF/gram/issues/1389)) ([d9501ad](https://github.com/ANT1OFF/gram/commit/d9501adcfb0d23df683d4ee43e40cb932fe5a58a))
+* show live worker jobs on the Board and in threads ([#1388](https://github.com/ANT1OFF/gram/issues/1388)) ([2886685](https://github.com/ANT1OFF/gram/commit/2886685bde4f0fd6efc8257d7da797c953809020))
+* tighten the agent login's focus, cache and address checks ([#1390](https://github.com/ANT1OFF/gram/issues/1390)) ([7afc36c](https://github.com/ANT1OFF/gram/commit/7afc36c368b7f9fac0bf0a1a504d2568a66a486c))
+* wake workers on job exit on their joined machine ([#1383](https://github.com/ANT1OFF/gram/issues/1383)) ([cfc7159](https://github.com/ANT1OFF/gram/commit/cfc71595d5212c3c5bdbb24260c9b9ff495b9488))
+* wake workers on process exit, file events and lock release ([#1386](https://github.com/ANT1OFF/gram/issues/1386)) ([7e7085b](https://github.com/ANT1OFF/gram/commit/7e7085b5971475a885e35a242ccaa1ec6cd502f1))
+
+
+### Bug Fixes
+
+* deliver Waiting on you news when timestamps tie ([#1391](https://github.com/ANT1OFF/gram/issues/1391)) ([1bcce83](https://github.com/ANT1OFF/gram/commit/1bcce8373e3f83b7b3481d65c05c10959bc952d9))
+
+
+### Performance Improvements
+
+* split thread store slices, strip ledger timestamps, and enforce narrow subscriptions ([#1384](https://github.com/ANT1OFF/gram/issues/1384)) ([bddd255](https://github.com/ANT1OFF/gram/commit/bddd2554e9ae8228cf0ec5a5f1f9d5598ca5a6bf))
+
+## [1.60.0](https://github.com/ANT1OFF/gram/compare/v1.59.0...v1.60.0) (2026-12-14)
+
+
+### Features
+
+* show subscription headroom by pool and worker model ([#1377](https://github.com/ANT1OFF/gram/issues/1377)) ([e09a067](https://github.com/ANT1OFF/gram/commit/e09a0675de29dac54126a36654b573a92ecddb2b))
+* switch the workspace orchestrator to Antigravity at Full autonomy ([#1367](https://github.com/ANT1OFF/gram/issues/1367)) ([aba27ec](https://github.com/ANT1OFF/gram/commit/aba27ec50c10731c2ba60181093c737ae501651b))
+* track Antigravity subscription limits and per-model token usage ([#1363](https://github.com/ANT1OFF/gram/issues/1363)) ([4676e5a](https://github.com/ANT1OFF/gram/commit/4676e5ae421ef12ae8e121eaf4b81301cbfec3a9))
+* wake workers on local job exit ([#1380](https://github.com/ANT1OFF/gram/issues/1380)) ([a2b473a](https://github.com/ANT1OFF/gram/commit/a2b473a6a88125d2d9907687189e908241990447))
+
+
+### Bug Fixes
+
+* **agents:** treat empty Antigravity mcp_config.json as absent ([#1381](https://github.com/ANT1OFF/gram/issues/1381)) ([4da8b4d](https://github.com/ANT1OFF/gram/commit/4da8b4dc25477a1c12f08dc660fbbbf104c9553e))
+* keep questions.md within its cap as a bounded view of the question store ([#1368](https://github.com/ANT1OFF/gram/issues/1368)) ([b4a69d2](https://github.com/ANT1OFF/gram/commit/b4a69d25550ad8a2c32cce2c7b9306b3fdc44774))
+* name Antigravity's Claude models and agent teams in the model picker ([#1365](https://github.com/ANT1OFF/gram/issues/1365)) ([4de55be](https://github.com/ANT1OFF/gram/commit/4de55be92cde195be26b6d48eaf5d1c949154b7c))
+* pause and resume Antigravity turns by subscription pool ([#1378](https://github.com/ANT1OFF/gram/issues/1378)) ([3b86741](https://github.com/ANT1OFF/gram/commit/3b8674192ee39883069d986a21b313b83ee66186))
+* read Antigravity saved output through a thread-bound tool ([#1366](https://github.com/ANT1OFF/gram/issues/1366)) ([db1cbd6](https://github.com/ANT1OFF/gram/commit/db1cbd665f64f61214f84ae9408670f614ce3dc8))
+* skip local approval cards in Bypass for Antigravity and Grok ([#1364](https://github.com/ANT1OFF/gram/issues/1364)) ([ac9af7e](https://github.com/ANT1OFF/gram/commit/ac9af7e3f0130d9870cbf53d1176c66a73f330fc))
+* use the normal agy sign-in for Antigravity threads on Linux ([#1379](https://github.com/ANT1OFF/gram/issues/1379)) ([a4d5670](https://github.com/ANT1OFF/gram/commit/a4d5670c8a1aef13caeb779a043eb52bf2e46c3a))
+* **web:** keep More options open while typing a path on /new ([#1376](https://github.com/ANT1OFF/gram/issues/1376)) ([a326c54](https://github.com/ANT1OFF/gram/commit/a326c549274554a3004ec2ba95d3ec19268ee95c))
+
+
+### Performance Improvements
+
+* batch orchestration ledger reads across workers ([#1373](https://github.com/ANT1OFF/gram/issues/1373)) ([22dd357](https://github.com/ANT1OFF/gram/commit/22dd3575584b706430717dac0344191d0bed13bc))
+* hydrate thread metadata in one RPC and coalesce git probes ([#1382](https://github.com/ANT1OFF/gram/issues/1382)) ([b39b650](https://github.com/ANT1OFF/gram/commit/b39b6505df2ffbb86a593de556671f9e8382c568))
+* reuse usage projections and bound scoped FTS scans ([#1374](https://github.com/ANT1OFF/gram/issues/1374)) ([81efd61](https://github.com/ANT1OFF/gram/commit/81efd6124a1c798d2248f3d7e2932ef5fea6e7a3))
+* **web:** isolate streaming transcript renders and incremental derivations ([#1369](https://github.com/ANT1OFF/gram/issues/1369)) ([0cd7704](https://github.com/ANT1OFF/gram/commit/0cd7704cea1674e3835b4b1c9b265f960e3f1631))
+* **web:** narrow sidebar/Board subscriptions and virtualize ⌘J workers ([#1371](https://github.com/ANT1OFF/gram/issues/1371)) ([98f373c](https://github.com/ANT1OFF/gram/commit/98f373cf515366091d684377ade97e8918485945))
+* **web:** trim first-paint bundle and stop off-route preload storm ([#1372](https://github.com/ANT1OFF/gram/issues/1372)) ([e5e20df](https://github.com/ANT1OFF/gram/commit/e5e20dfa5b48d932feca70cf04eaec062c3f3b65))
+
+## [1.59.0](https://github.com/ANT1OFF/gram/compare/v1.58.0...v1.59.0) (2026-12-13)
+
+
+### Features
+
+* let workspaces queue worker-created pull requests when ready ([#1359](https://github.com/ANT1OFF/gram/issues/1359)) ([636332d](https://github.com/ANT1OFF/gram/commit/636332d23829a0ea4db831ef4ed7594c317e6ff6))
+
+
+### Bug Fixes
+
+* report late automatic merges and refresh withdrawn board entries ([#1361](https://github.com/ANT1OFF/gram/issues/1361)) ([56ae8a8](https://github.com/ANT1OFF/gram/commit/56ae8a8ade6a8be52383a78c489ffab9957258be))
+
+## [1.58.0](https://github.com/ANT1OFF/gram/compare/v1.57.0...v1.58.0) (2026-12-13)
+
+
+### Features
+
+* record pull request creation for delegated workers ([#1357](https://github.com/ANT1OFF/gram/issues/1357)) ([7b7ea21](https://github.com/ANT1OFF/gram/commit/7b7ea218314878a688748c62a54ccba5c112a2c5))
+
+## [1.57.0](https://github.com/ANT1OFF/gram/compare/v1.56.0...v1.57.0) (2026-12-13)
+
+
+### Features
+
+* authorize default merges by token, end stale launches for good, and report every late veto ([#1354](https://github.com/ANT1OFF/gram/issues/1354)) ([75a68a9](https://github.com/ANT1OFF/gram/commit/75a68a9de1b5e48addcac9ca9394288e29590008))
+* keep every pull request merge decision in one durable record ([#1349](https://github.com/ANT1OFF/gram/issues/1349)) ([84afb6e](https://github.com/ANT1OFF/gram/commit/84afb6e6ee3507e6ef683701d88ffabd8bc63f71))
+
+
+### Bug Fixes
+
+* arm several PRs on one thread and flag green PRs nobody armed or held ([#1337](https://github.com/ANT1OFF/gram/issues/1337)) ([903144c](https://github.com/ANT1OFF/gram/commit/903144c32e61063081f0d633bb51eb9a169948eb))
+* **copilot:** fail the runtime smoke test, not the server, when the runtime closes its input ([#1347](https://github.com/ANT1OFF/gram/issues/1347)) ([4890336](https://github.com/ANT1OFF/gram/commit/48903361a1b650e0fdd717ceaa211fd07c5ebf05))
+* **deps:** take the advisory fixes inside existing ranges ([#1332](https://github.com/ANT1OFF/gram/issues/1332)) ([ed67724](https://github.com/ANT1OFF/gram/commit/ed67724d7f83237a8cd648ef0d95818fbf424d4e))
+* isolate older merge writers and commit default grants with their intents ([#1355](https://github.com/ANT1OFF/gram/issues/1355)) ([b9a86f6](https://github.com/ANT1OFF/gram/commit/b9a86f62dce938569ba7dfd88f62c77a854570ca))
+* keep merge card refusals at the decision boundary and thaw only over a standing record ([#1353](https://github.com/ANT1OFF/gram/issues/1353)) ([5fb5479](https://github.com/ANT1OFF/gram/commit/5fb5479384a9451f4e89f07132fefd0f074dd6f9))
+* **machines:** a move that hands a branch over names the worker by its id in what it says of a branch left behind ([#1320](https://github.com/ANT1OFF/gram/issues/1320)) ([89e2c10](https://github.com/ANT1OFF/gram/commit/89e2c1004048dd24627d501ef0f3d531d71e7173))
+* **shared:** tell a shared folder's limit once per folder, with a cooldown ([#1330](https://github.com/ANT1OFF/gram/issues/1330)) ([0420a5f](https://github.com/ANT1OFF/gram/commit/0420a5f0c9d8505968dba5bc57b77880223fb853))
+* **web:** a Workers row reads the same whatever its PR count ([#1339](https://github.com/ANT1OFF/gram/issues/1339)) ([52a5e99](https://github.com/ANT1OFF/gram/commit/52a5e993e94da699747fddcd00f1011bf67a667a))
+
+## [1.56.0](https://github.com/ANT1OFF/gram/compare/v1.55.0...v1.56.0) (2026-12-12)
+
+
+### Features
+
+* a worker that stops early with work open is sent on, not told to stop ([#1296](https://github.com/ANT1OFF/gram/issues/1296)) ([9101ae3](https://github.com/ANT1OFF/gram/commit/9101ae3808d91ed4c7ac4e93ad02fc74ddd0b3fa))
+* **agents:** Gram's own Copilot runtime: the pinned SDK, Gram's home, and a runtime Gram holds ([#1298](https://github.com/ANT1OFF/gram/issues/1298)) ([8f9bd18](https://github.com/ANT1OFF/gram/commit/8f9bd18ea6b6cef25a58f323b174b3cb6759a4a2))
+* **copilot:** Copilot's mode list without Auto, off the first paint ([#1306](https://github.com/ANT1OFF/gram/issues/1306)) ([aa4dea9](https://github.com/ANT1OFF/gram/commit/aa4dea9514fdf8dee502364e9da094167038413c))
+* **copilot:** Copilot's questions and plans reach Gram's cards ([#1304](https://github.com/ANT1OFF/gram/issues/1304)) ([b000102](https://github.com/ANT1OFF/gram/commit/b000102cb11e52c012eee60c7da5c97d4d1dd862))
+* **copilot:** list, preview and read back Copilot's past sessions ([#1305](https://github.com/ANT1OFF/gram/issues/1305)) ([cf3166b](https://github.com/ANT1OFF/gram/commit/cf3166b9d744de7ec5c06aba7fc3db3dc2ffaf9e))
+* **copilot:** musl Linux gets Copilot's musl runtime, and an install check for every platform ([#1308](https://github.com/ANT1OFF/gram/issues/1308)) ([7a0ec44](https://github.com/ANT1OFF/gram/commit/7a0ec44e368b6ca2217cf985c5e93ad4d6eef5e4))
+* **copilot:** offer GitHub Copilot for plain threads ([#1317](https://github.com/ANT1OFF/gram/issues/1317)) ([03670bb](https://github.com/ANT1OFF/gram/commit/03670bb45dbf37c5d16b37c38f23ec14c0433f1c))
+* GitHub Copilot as an agent kind, with monthly quotas that say what they stop ([#1293](https://github.com/ANT1OFF/gram/issues/1293)) ([a7eecbe](https://github.com/ANT1OFF/gram/commit/a7eecbeb7245f0b831c03701b58d30d43168f872))
+* GitHub Copilot's host and session on Gram's own runtime, registered but unreachable ([#1301](https://github.com/ANT1OFF/gram/issues/1301)) ([dd248fe](https://github.com/ANT1OFF/gram/commit/dd248fed48ce496fb8c60d904e63db6157ff2ce6))
+* **machines:** a worker moved up names its pull request's branch where the provider takes one ([#1312](https://github.com/ANT1OFF/gram/issues/1312)) ([3789afc](https://github.com/ANT1OFF/gram/commit/3789afcc08207443f23b407cf12c53c140b140a7))
+* **machines:** move_worker says before the move when a worker couldn't push its pull request from there ([#1294](https://github.com/ANT1OFF/gram/issues/1294)) ([44670bb](https://github.com/ANT1OFF/gram/commit/44670bb5bec0521bdd84e455954ab2eab05cffbc))
+* **server:** fetch Copilot's pinned runtime through the person's own npm, verified before use ([#1300](https://github.com/ANT1OFF/gram/issues/1300)) ([8afcba1](https://github.com/ANT1OFF/gram/commit/8afcba14e561ace6c12d78aaf0bddf91aef971a0))
+* sign in to GitHub Copilot from Gram's settings, kept in Gram's own Copilot home ([#1302](https://github.com/ANT1OFF/gram/issues/1302)) ([5b97636](https://github.com/ANT1OFF/gram/commit/5b976364568e2c2736bc7163702f2ed57e346e3c))
+* support GPT-6.3 Astra with Codex 0.177.3 ([#1319](https://github.com/ANT1OFF/gram/issues/1319)) ([713a709](https://github.com/ANT1OFF/gram/commit/713a709717170dea1b935ff8126e1e5fc2cbf5d7))
+* **usage:** Copilot's monthly chat and premium quotas in the meter and on Settings → Usage ([#1303](https://github.com/ANT1OFF/gram/issues/1303)) ([17aff92](https://github.com/ANT1OFF/gram/commit/17aff92cd889a6649569ef0e90250d68c35fa779))
+
+
+### Bug Fixes
+
+* an embedding app's tool card stays in view; mock threads carry tool calls ([#1291](https://github.com/ANT1OFF/gram/issues/1291)) ([63dc198](https://github.com/ANT1OFF/gram/commit/63dc19850dce6253d7710dc3e3041362db1c3130))
+* **copilot:** keep the person's gh login from Copilot's runtime ([#1309](https://github.com/ANT1OFF/gram/issues/1309)) ([030674d](https://github.com/ANT1OFF/gram/commit/030674d73aa216382644f3a9638c303d4a78edd2))
+* **server:** a full worker allowance names what frees it, and releases reach the server ([#1297](https://github.com/ANT1OFF/gram/issues/1297)) ([82e1a0a](https://github.com/ANT1OFF/gram/commit/82e1a0a4b0b8a6f4b42bf0acd590449f46bad01b))
+* **web:** close the phone menu when you pick the current page ([#1318](https://github.com/ANT1OFF/gram/issues/1318)) ([1b7beda](https://github.com/ANT1OFF/gram/commit/1b7beda0a2d66fbfc76faa4ede9a74db4b449e50))
+
+## [1.55.0](https://github.com/ANT1OFF/gram/compare/v1.54.0...v1.55.0) (2026-12-09)
+
+
+### Features
+
+* a done report filed with a newer message unread reads as such, not plain done ([#1281](https://github.com/ANT1OFF/gram/issues/1281)) ([2eabf2b](https://github.com/ANT1OFF/gram/commit/2eabf2b7d1ab3b74a1c3b1f7bcd25993b72437cb))
+* a restart's continuation names what the cut-off turn did outwardly ([#1280](https://github.com/ANT1OFF/gram/issues/1280)) ([ff89d65](https://github.com/ANT1OFF/gram/commit/ff89d65d8265babf34189d781308862956a4e22d))
+* a worker machine's start names the repositories it is started for ([#1283](https://github.com/ANT1OFF/gram/issues/1283)) ([d9546c0](https://github.com/ANT1OFF/gram/commit/d9546c0be24ecf7e8b79d80917642c74b3c7a57f))
+* Grok Build and OpenCode run as workers at Full autonomy ([#1285](https://github.com/ANT1OFF/gram/issues/1285)) ([7f06554](https://github.com/ANT1OFF/gram/commit/7f065541fcbdc7c72e9a0b40657396a78cdfd8a5))
+
+
+### Bug Fixes
+
+* a quit keeps the hosted sign-in, and signed out is not offline ([#1289](https://github.com/ANT1OFF/gram/issues/1289)) ([173f4d5](https://github.com/ANT1OFF/gram/commit/173f4d591274aba876b91da8f459e90ff8846d1d))
+* an OpenCode worker's connector refusal comes up front, with words that fit any list ([#1286](https://github.com/ANT1OFF/gram/issues/1286)) ([a56c3f9](https://github.com/ANT1OFF/gram/commit/a56c3f975dec8ed5bbcbfe8fd1ab8b2c147e5885))
+* the server's own call places a thread on a host started for a run ([#1287](https://github.com/ANT1OFF/gram/issues/1287)) ([390163e](https://github.com/ANT1OFF/gram/commit/390163e08f7acadd6a7c76cd1efc6757aa5f4cd1))
+
+## [1.54.0](https://github.com/ANT1OFF/gram/compare/v1.53.1...v1.54.0) (2026-12-06)
+
+
+### Features
+
+* **theme:** paper and ink palettes ([#1277](https://github.com/ANT1OFF/gram/issues/1277)) ([7a9cdec](https://github.com/ANT1OFF/gram/commit/7a9cdecf6de6c16ec6180886beb7b08978bb23a6))
+
+
+### Bug Fixes
+
+* machines set aside no longer fill the provisioned-host bound ([#1279](https://github.com/ANT1OFF/gram/issues/1279)) ([6d09884](https://github.com/ANT1OFF/gram/commit/6d0988444d64b0ed47eebb9caa626c646645d2ed))
+
 ## [1.53.1](https://github.com/ANT1OFF/gram/compare/v1.53.0...v1.53.1) (2026-12-06)
 
 

@@ -1,11 +1,11 @@
-import {
-  type FeatureCardHeld,
-  type OrchestratorLedger,
-  type Thread,
+import type {
+  FeatureCardHeld,
+  OrchestratorLedger,
+  Thread,
   ThreadId,
-  type ThreadSummary,
-  type WorkspaceId,
-  type WorkspaceState,
+  ThreadSummary,
+  WorkspaceId,
+  WorkspaceState,
 } from "@gram/contracts";
 import { useParams } from "@tanstack/react-router";
 import {
@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import {
   memo,
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -51,8 +52,8 @@ import { useSwitchWorkspace } from "@/shell/workspace-switcher";
 import { OrderHeld, useHeldOrder, useOrderHold } from "@/sidebar/order-hold";
 import { settledRow, threadStatusOf } from "@/sidebar/status";
 import { fitShell, overviewFoldKey, useLayoutStore, type ShellFit } from "@/stores/layout";
+import { useHasThreads, useThreadLastActivityAt, useThreadTitle } from "@/stores/thread-selectors";
 import { useThreadsStore } from "@/stores/threads";
-import { useSame } from "@/stores/use-same";
 import { RowMenuItems, rowMenuKeys, threadDragProps } from "@/thread/row-menu";
 import { threadDisplayTitle } from "@/thread/thread-title";
 import { heldStateText } from "@/usage/limit-format";
@@ -68,7 +69,7 @@ import { useViewSolo, useViewWorkspace } from "@/views/view-workspace";
 import { useBeforeSetup } from "@/welcome/welcome-state";
 
 import { threadNeed } from "./needs-you-items";
-import { useAnsweredWorkers, useDerivedAsks } from "./needs-you-store";
+import { useDerivedAsks } from "./needs-you-store";
 import { askKeysByThread } from "./ask-model";
 import { HostedWorkspaceRows, useHostedRows } from "./hosted-workspace-rows";
 import { NewEntryMenu } from "./new-entry-menu";
@@ -92,7 +93,6 @@ import {
   stateWord,
   orchestratorLine,
   handedOverItems,
-  overviewFeatures,
   overviewItems,
   overviewState,
   type OverviewItem,
@@ -102,8 +102,6 @@ import {
   workspaceWorkersText,
   type OverviewFeature,
   type OverviewState,
-  type ReportNext,
-  type RunningWorker,
 } from "./overview-model";
 import {
   CURRENT_ROW,
@@ -124,16 +122,15 @@ import { peek } from "./peek-store";
 import { focusWorkersPane } from "./workers-tab";
 import { StatusDot } from "./status-dot";
 import { STATUS_WORDS } from "./status-words";
-import { orchestratorOf, threadWorking, workingWorkerThreads } from "./tree-model";
-import { useFeatureCards } from "./use-feature-cards";
+import { orchestratorOf, threadWorking } from "./tree-model";
 import { NeedsYouEntry } from "./needs-you-entry";
 import { useNeedsYouCounts } from "./use-needs-you";
+import { useOverviewFeatures } from "./use-overview-features";
 import { useWorkerTally, useWorkspaceStatuses } from "./use-workspace-statuses";
 import { accentStyle, useWorkspaceAccent } from "./workspace-accent";
 import { WorkspaceMenuItems } from "./workspace-menu-items";
-import { useOrchestratorLedger, useOrchestratorLedgers, useWorkspaces } from "./use-orchestration";
-import { useOrchestratorWaiting, useWorkerWaitings } from "./use-waiting-on";
-import { ledgerWorkersOver, workerActivities, workerTones } from "./workers-model";
+import { useWorkspaces } from "./use-orchestration";
+import { useOrchestratorWaiting } from "./use-waiting-on";
 import {
   besideKey,
   DOT,
@@ -141,77 +138,13 @@ import {
   TWO_LINE_ROW,
   UNREAD_TITLE,
   useWorkLine,
-  WaitingLine,
   WORKER_ROW,
   WORKER_TRAIL,
   WorkerRow,
 } from "./worker-row";
+import { WaitingLine } from "./waiting-line";
 
-/**
- * The live workers of `workspaceId` by feature, from its cards, and the ask each one waits on. Only
- * the workspace the window is on reads its cards.
- */
-export function useOverviewFeatures(workspaceId: WorkspaceId): readonly OverviewFeature[] {
-  const cards = useFeatureCards(workspaceId);
-  const all = useWorkspaceAsks();
-  const asks = all.find((each) => each.workspaceId === workspaceId)?.asks;
-  const ledger = useOrchestratorLedger(workspaceId).data;
-  const over = useThreadsStore(
-    useSame((s) => (ledger === undefined ? undefined : ledgerWorkersOver(ledger, s.byId))),
-  );
-  const activities = useThreadsStore(
-    useSame((s) => workerActivities(ledger, s.byId, s.statusDetail)),
-  );
-  const flat = useThreadsStore(
-    useShallow((s) =>
-      workingWorkerThreads(s.byId, s.statusDetail, workspaceId).flatMap((each) => [
-        each.thread.id,
-        each.thread.title,
-        each.thread.spawnedBy?.feature ?? "",
-      ]),
-    ),
-  );
-  const asking = useMemo(() => new Set(askKeysByThread(asks ?? []).keys()), [asks]);
-  const answered = useAnsweredWorkers();
-  const tones = useThreadsStore(
-    useSame(
-      (s) =>
-        workerTones(
-          ledger,
-          workingWorkerThreads(s.byId, s.statusDetail, workspaceId).map((t) => t.thread.id),
-          { byId: s.byId, statusDetail: s.statusDetail, asking, answered },
-        ).tones,
-    ),
-  );
-  const waits = useWorkerWaitings(ledger, asking);
-  return useMemo(() => {
-    const running: RunningWorker[] = [];
-    for (let i = 0; i + 2 < flat.length; i += 3) {
-      running.push({
-        threadId: ThreadId.make(flat[i]!),
-        title: flat[i + 1]!,
-        feature: flat[i + 2]!,
-      });
-    }
-    const keys = askKeysByThread(asks ?? []);
-    const held = new Set(
-      ledger?.features.flatMap((feature) =>
-        feature.workers.filter((worker) => worker.userIntervened).map((worker) => worker.threadId),
-      ),
-    );
-    const reports = new Map<ThreadId, ReportNext>();
-    for (const worker of ledger?.features.flatMap((feature) => feature.workers) ?? []) {
-      const report = worker.lastReport;
-      if (report !== undefined) {
-        reports.set(worker.threadId, {
-          at: report.at,
-          nextStep: report.evidence?.nextStep,
-        });
-      }
-    }
-    return overviewFeatures(cards, keys, over, running, held, activities, reports, tones, waits);
-  }, [cards, asks, ledger, over, flat, activities, tones, waits]);
-}
+export { useOverviewFeatures } from "./use-overview-features";
 
 /** ⌘/Ctrl-click: beside the chat rather than in its own view. */
 
@@ -553,23 +486,14 @@ function Orchestrators() {
   const viewed = useViewWorkspace();
   const current = solo ? undefined : viewed;
   const asks = useWorkspaceAsks();
-  const own = useThreadsStore(
-    useShallow((s) =>
-      Object.values(s.byId).filter(
-        (summary): summary is ThreadSummary => summary?.thread.workspaceId !== undefined,
-      ),
-    ),
-  );
-  const { statuses } = useWorkspaceStatuses(own);
+  const { statuses, ledgers } = useWorkspaceStatuses();
   const { byWorkspace } = useNeedsYouCounts();
   const asking = useMemo(
     () => new Map(asks.map((each) => [each.workspaceId as string, askingOf(each.asks)] as const)),
     [asks],
   );
-  const workspaceIds = useMemo(() => workspaces.map((state) => state.workspace.id), [workspaces]);
-  const ledgers = useOrchestratorLedgers(workspaceIds);
   const hidden = useLayoutStore((s) => s.overviewHidden);
-  const anyThread = useThreadsStore((s) => Object.keys(s.byId).length > 0);
+  const anyThread = useHasThreads();
   const hosted = useHostedRows();
   const count = workspaces.length + hosted.length;
   return (
@@ -603,7 +527,7 @@ function Orchestrators() {
   );
 }
 
-function AtRest({ prs, done }: { prs: boolean; done: boolean }) {
+const AtRest = memo(function AtRest({ prs, done }: { prs: boolean; done: boolean }) {
   const prRows = useOverviewPrRows();
   const finished = useOverviewDone();
   const prCount = prs ? prRows.length : 0;
@@ -621,7 +545,7 @@ function AtRest({ prs, done }: { prs: boolean; done: boolean }) {
       {doneCount > 0 && <OverviewDone rows={finished.rows} now={finished.now} />}
     </Section>
   );
-}
+});
 
 const NO_ASKING: ReadonlySet<ThreadId> = new Set();
 
@@ -629,7 +553,7 @@ const NO_ASKING: ReadonlySet<ThreadId> = new Set();
 export const askingOf = (asks: Parameters<typeof askKeysByThread>[0]): ReadonlySet<ThreadId> =>
   new Set(askKeysByThread(asks).keys());
 
-function WorkspaceRow({
+const WorkspaceRow = memo(function WorkspaceRow({
   state,
   here,
   asks,
@@ -806,9 +730,9 @@ function WorkspaceRow({
       </div>
     </div>
   );
-}
+});
 
-function WorkspaceBody({
+const WorkspaceBody = memo(function WorkspaceBody({
   workspaceId,
   empty,
   handedOver,
@@ -826,9 +750,9 @@ function WorkspaceBody({
       handedOver={handedOver}
     />
   );
-}
+});
 
-function WorkspaceFeatures({
+const WorkspaceFeatures = memo(function WorkspaceFeatures({
   workspaceId,
   features,
   empty,
@@ -841,14 +765,17 @@ function WorkspaceFeatures({
 }) {
   const paneCurrent = useBesideStore((s) => (besideShown(s) === undefined ? undefined : s.current));
   const openThread = useOpenThread();
-  const openInPane = (threadId: ThreadId, event: Pick<MouseEvent, "metaKey" | "ctrlKey">) => {
-    if (besideKey(event) || !keepBeside(threadId, openThread)) openThread(threadId);
-  };
+  const openInPane = useCallback(
+    (threadId: ThreadId, event: Pick<MouseEvent, "metaKey" | "ctrlKey">) => {
+      if (besideKey(event) || !keepBeside(threadId, openThread)) openThread(threadId);
+    },
+    [openThread],
+  );
   const snoozed = useThreadsStore(
     useShallow((s) =>
-      Object.values(s.byId)
-        .filter((each) => each.thread.snoozedUntil !== undefined)
-        .map((each) => each.thread.id),
+      Object.values(s.meta)
+        .filter((each) => each.snoozedUntil !== undefined)
+        .map((each) => each.id),
     ),
   );
   const listed = useMemo(() => {
@@ -882,7 +809,7 @@ function WorkspaceFeatures({
                 feature={item.feature}
                 updatedAt={item.updatedAt}
                 {...(paneCurrent === item.row.threadId ? { current: true } : {})}
-                {...(handedOver ? { onOpen: (event) => openInPane(item.row.threadId, event) } : {})}
+                {...(handedOver ? { onOpenThread: openInPane } : {})}
               />
             </PresenceItem>
           ) : (
@@ -894,7 +821,7 @@ function WorkspaceFeatures({
       </PresenceList>
     </div>
   );
-}
+});
 
 function HeldRow({ held }: { held: FeatureCardHeld }) {
   const now = useNow(true, undefined, 60_000);
@@ -922,9 +849,36 @@ const SOLO_ROW = 36;
 const SOLO_GAP = 1;
 
 const soloKey = (summary: ThreadSummary) => summary.thread.id;
+const idKey = (id: ThreadId) => id;
 
 const soloAlarm = (display: { tone: string }) =>
   display.tone === "text-status-needs" || display.tone === "text-destructive";
+
+type SoloSummary = Pick<
+  ThreadSummary,
+  "thread" | "status" | "activity" | "background" | "terminalProcesses" | "compaction" | "queue"
+>;
+
+const SoloRowById = memo(function SoloRowById({ threadId }: { threadId: ThreadId }) {
+  const summary = useThreadsStore(
+    useShallow((s): SoloSummary | undefined => {
+      const cur = s.byId[threadId];
+      if (cur === undefined) return undefined;
+      return {
+        thread: cur.thread,
+        status: cur.status,
+        queue: cur.queue,
+        ...(cur.activity === undefined ? {} : { activity: cur.activity }),
+        ...(cur.background === undefined ? {} : { background: cur.background }),
+        ...(cur.terminalProcesses === undefined
+          ? {}
+          : { terminalProcesses: cur.terminalProcesses }),
+        ...(cur.compaction === undefined ? {} : { compaction: cur.compaction }),
+      };
+    }),
+  );
+  return summary === undefined ? null : <SoloRow summary={summary} />;
+});
 
 const SoloThreads = memo(function SoloThreads() {
   const workspaces = useWorkspaces();
@@ -933,56 +887,59 @@ const SoloThreads = memo(function SoloThreads() {
     [workspaces],
   );
   const settle = useSettleRule();
-  const solo = useThreadsStore(useShallow((s) => soloThreads(Object.values(s.byId), ids, settle)));
-  const parked = useThreadsStore(useShallow((s) => parkedSoloThreads(Object.values(s.byId), ids)));
+  const solo = useThreadsStore(
+    useShallow((s) => soloThreads(Object.values(s.byId), ids, settle).map(soloKey)),
+  );
+  const parked = useThreadsStore(
+    useShallow((s) => parkedSoloThreads(Object.values(s.byId), ids).map(soloKey)),
+  );
   const snoozed = useThreadsStore(
-    useShallow((s) => snoozedSoloThreads(Object.values(s.byId), ids)),
+    useShallow((s) => snoozedSoloThreads(Object.values(s.byId), ids).map(soloKey)),
   );
   const viewed = useParams({ strict: false }).threadId;
   if (solo.length + parked.length + snoozed.length === 0) return null;
   return (
     <Section id="solo" title="Solo threads" count={solo.length} hint={EXPLAIN.solo} term="solo">
-      {solo.length > 0 && <SoloList threads={solo} viewed={viewed} />}
-      {snoozed.length > 0 && <FoldedThreads kind="snoozed" threads={snoozed} viewed={viewed} />}
-      {parked.length > 0 && <FoldedThreads kind="parked" threads={parked} viewed={viewed} />}
+      {solo.length > 0 && <SoloList threadIds={solo} viewed={viewed} />}
+      {snoozed.length > 0 && <FoldedThreads kind="snoozed" threadIds={snoozed} viewed={viewed} />}
+      {parked.length > 0 && <FoldedThreads kind="parked" threadIds={parked} viewed={viewed} />}
     </Section>
   );
 });
 
 function SoloList({
-  threads: listed,
+  threadIds: listed,
   viewed,
 }: {
-  threads: readonly ThreadSummary[];
+  threadIds: readonly ThreadId[];
   viewed: string | undefined;
 }) {
-  const threads = useHeldOrder(listed, soloKey);
+  const threadIds = useHeldOrder(listed, idKey);
   const groups = useDerivedAsks((s) => s.needsYou.groups);
   const twoLine = useThreadsStore(
     useShallow((s) =>
-      threads
-        .filter((summary) =>
+      threadIds.filter((id) => {
+        const summary = s.byId[id];
+        return (
+          summary !== undefined &&
           soloAlarm(
-            soloDisplay(
-              threadStatusOf(summary, s.statusDetail[summary.thread.id]),
-              threadNeed(groups, summary.thread.id),
-            ),
-          ),
-        )
-        .map(soloKey),
+            soloDisplay(threadStatusOf(summary, s.statusDetail[id]), threadNeed(groups, id)),
+          )
+        );
+      }),
     ),
   );
   const tall = new Set(twoLine);
   return (
     <VirtualRows
-      items={threads}
-      rowKey={soloKey}
-      sizeClass={(summary) => (tall.has(soloKey(summary)) ? "two-line" : "one-line")}
+      items={threadIds}
+      rowKey={idKey}
+      sizeClass={(id) => (tall.has(id) ? "two-line" : "one-line")}
       estimate={SOLO_ROW}
       gap={SOLO_GAP}
-      current={threads.findIndex((summary) => summary.thread.id === viewed)}
+      current={threadIds.findIndex((id) => id === viewed)}
     >
-      {(summary) => <SoloRow summary={summary} />}
+      {(id) => <SoloRowById threadId={id} />}
     </VirtualRows>
   );
 }
@@ -997,11 +954,11 @@ const FOLDED = {
 
 function FoldedThreads({
   kind,
-  threads,
+  threadIds,
   viewed,
 }: {
   kind: keyof typeof FOLDED;
-  threads: readonly ThreadSummary[];
+  threadIds: readonly ThreadId[];
   viewed: string | undefined;
 }) {
   const [open, setOpen] = useState(false);
@@ -1014,21 +971,21 @@ function FoldedThreads({
         {...{ [STOP]: "" }}
         aria-expanded={open}
         aria-controls={rows}
-        aria-label={`${label}, ${threads.length}`}
+        aria-label={`${label}, ${threadIds.length}`}
         title={
           hint === undefined
-            ? `${label}, ${threads.length}`
-            : `${label}, ${threads.length}. ${hint}`
+            ? `${label}, ${threadIds.length}`
+            : `${label}, ${threadIds.length}. ${hint}`
         }
         onClick={() => setOpen(!open)}
         className={SECTION_TITLE}
       >
         <ChevronDown aria-hidden className={cn(SECTION_CHEVRON, !open && "-rotate-90")} />
         <span className="min-w-0 truncate">{label}</span>
-        <span className="tabular-nums">{threads.length}</span>
+        <span className="tabular-nums">{threadIds.length}</span>
       </button>
       <div id={rows} hidden={!open} className="flex flex-col gap-px">
-        <SoloList threads={threads} viewed={viewed} />
+        <SoloList threadIds={threadIds} viewed={viewed} />
       </div>
     </div>
   );
@@ -1083,8 +1040,8 @@ function AtWorkLines({
   className?: string | undefined;
 }) {
   const openThread = useOpenThread();
-  const title = useThreadsStore((s) => s.byId[threadId]?.thread.title) ?? "";
-  const at = useThreadsStore((s) => s.byId[threadId]?.thread.lastActivityAt);
+  const title = useThreadTitle(threadId) ?? "";
+  const at = useThreadLastActivityAt(threadId);
   const onClick = (event: MouseEvent<HTMLElement>) => {
     if (besideKey(event)) keepBeside(threadId, openThread);
     else if (event.altKey) {
@@ -1124,13 +1081,7 @@ function AtWorkLines({
  * A thread outside any workspace. At work its dot pulses and its last activity goes to its hover; a
  * day at rest, or `settled`, it fades until hovered.
  */
-export function SoloRow({
-  summary,
-  settled = false,
-}: {
-  summary: ThreadSummary;
-  settled?: boolean;
-}) {
+export function SoloRow({ summary, settled = false }: { summary: SoloSummary; settled?: boolean }) {
   const openThread = useOpenThread();
   const viewed = useParams({
     strict: false,
@@ -1138,7 +1089,11 @@ export function SoloRow({
   });
   const now = useNow(true, undefined, 60_000);
   const { thread } = summary;
-  const detail = useThreadsStore((s) => s.statusDetail[thread.id]);
+  const detail = useThreadsStore((s) => {
+    if (summary.status !== "idle") return undefined;
+    const live = s.statusDetail[thread.id];
+    return live === undefined ? undefined : live === "" ? "" : "1";
+  });
   const need = useDerivedAsks((s) => threadNeed(s.needsYou.groups, thread.id));
   const display = soloDisplay(threadStatusOf(summary, detail), need);
   const title = threadDisplayTitle(thread);

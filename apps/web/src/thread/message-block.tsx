@@ -62,7 +62,7 @@ import { ArtifactCard } from "./artifact-card";
 import { PreviewFileCard } from "./preview-file-card";
 import { previewableFiles } from "./preview-files";
 import { publishedArtifacts } from "./published-artifacts";
-import { ToolCard } from "./tool-cards";
+import { ToolCard, useHasHostCard } from "./tool-cards";
 import { ToolGroup, TurnFoldRow } from "./tool-group";
 import { TurnTimelineButton } from "./turn-timeline";
 import { toolImagesOf, toolRuns, type MessageFold } from "./tool-group-model";
@@ -228,6 +228,7 @@ export const MessageBlock = memo(function MessageBlock({
 }: MessageBlockProps) {
   const topLevel = message.metadata?.parentToolUseId === undefined;
   const refPlugins = useRefPlugins();
+  const hasCard = useHasHostCard();
   const toolImages = useMemo(
     () => ({ threadId, byCall: toolImagesOf(message.parts) }),
     [threadId, message.parts],
@@ -352,7 +353,7 @@ export const MessageBlock = memo(function MessageBlock({
     />
   );
 
-  const runs = toolRuns(message.parts, folded ? fold.apart : undefined);
+  const runs = toolRuns(message.parts, folded ? fold.apart : undefined, hasCard);
   const reasoningIndex = message.parts.findLastIndex((part) => part.type === "reasoning");
   const reasoningOpen =
     streaming &&

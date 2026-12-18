@@ -77,6 +77,52 @@ describe("workspace locks", () => {
     ),
   );
 
+  it.effect(
+    "direct opens by workspace and project wait for charter changes under the startup lock",
+    () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const orchestration = yield* Orchestration;
+          const project = yield* openProject(world);
+          const state = yield* orchestration.saveWorkspace({
+            name: "Shop",
+            projectIds: [project.id],
+            homeProjectId: project.id,
+            charter: {
+              maxConcurrentWorkers: 1,
+              autonomy: "full",
+              orchestratorModel: { agent: "antigravity", model: "fake-opus" },
+            },
+          });
+          const target = { workspaceId: state.workspace.id };
+          const held = yield* holding((body) =>
+            orchestration.withTaskStartup({ target }, undefined, () => body),
+          );
+          const change = yield* orchestration
+            .setCharter(target.workspaceId, {
+              maxConcurrentWorkers: 1,
+              autonomy: "publish",
+              orchestratorModel: { agent: "claude", model: "fake-opus" },
+            })
+            .pipe(Effect.forkScoped);
+          yield* realPause(50);
+          const byWorkspace = yield* orchestration.open(target).pipe(Effect.forkScoped);
+          const byProject = yield* orchestration
+            .open({ projectId: project.id })
+            .pipe(Effect.forkScoped);
+          yield* realPause(50);
+          expect(byWorkspace.pollUnsafe()).toBeUndefined();
+          expect(byProject.pollUnsafe()).toBeUndefined();
+          yield* held.release;
+          yield* Fiber.join(held.fiber);
+          yield* Fiber.join(change);
+          const opened = yield* Fiber.join(byWorkspace);
+          expect(opened.model.agent).toBe("claude");
+          expect((yield* Fiber.join(byProject)).id).toBe(opened.id);
+        }),
+      ),
+  );
+
   it.effect("a task starting in one workspace holds up only its own", () =>
     inServer((world) =>
       Effect.gen(function* () {

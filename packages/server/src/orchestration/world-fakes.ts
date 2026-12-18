@@ -55,16 +55,17 @@ export const fakeAutoMerges = (world: World) => {
         }),
       ),
     headOf: (_cwd, repo, number) =>
-      Effect.sync(() => ({ open: true as const, head: headNow(repo, number) })),
+      Effect.sync(() => ({ open: true as const, head: headNow(repo, number) })).pipe(
+        Effect.tap(() => world.autoMergeHeadGate?.(number) ?? Effect.void),
+      ),
     disable: (_cwd, repo, number) =>
       (world.autoMergeDisableGate?.(number) ?? Effect.void).pipe(
-        Effect.andThen(
-          Effect.sync(() => {
-            world.autoMergeCalls.push(`disable ${repo}#${number}`);
-            world.autoMerges.delete(`${repo.toLowerCase()}#${number}`);
-            return undefined;
-          }),
-        ),
+        Effect.map((refused) => {
+          if (typeof refused === "string") return refused;
+          world.autoMergeCalls.push(`disable ${repo}#${number}`);
+          world.autoMerges.delete(`${repo.toLowerCase()}#${number}`);
+          return undefined;
+        }),
       ),
     enable: (_cwd, repo, number, method, head) =>
       Effect.sync(() => {

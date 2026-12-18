@@ -1,6 +1,19 @@
 import * as Schema from "effect/Schema";
 import { AgentKind, ReasoningVariant, SpeedMode, type ModelRef } from "./domain.ts";
 
+/** Resolve retired Antigravity selections without rewriting historical usage or gateway IDs. */
+export const currentAntigravityModel = <T extends ModelRef>(ref: T): T => {
+  if (ref.agent !== "antigravity" || ref.profileId !== undefined) return ref;
+  switch (ref.model) {
+    case "gemini-4-argon":
+      return { ...ref, model: "gemini-4-carbon" };
+    case "gemini-pro-orchestrator-argon":
+      return { ...ref, model: "gemini-pro-orchestrator" };
+    default:
+      return ref;
+  }
+};
+
 /** A model the composer's model picker offers for an agent (and gateway profile). */
 export const AgentModel = Schema.Struct({
   id: Schema.String,
@@ -55,7 +68,7 @@ export const localSubscriptionDefault = (
   ] as const) {
     const current =
       agent === "codex"
-        ? ["gpt-6.2-sol", "gpt-6.2-astra"]
+        ? ["gpt-6.2-sol", "gpt-6.3-astra", "gpt-6.2-astra"]
             .map((id) => models?.find((row) => row.id === id))
             .find(Boolean)
         : undefined;

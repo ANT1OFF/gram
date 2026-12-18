@@ -1,7 +1,4 @@
-// Which two controls in a bar (the titlebar, the navigation dock) overlap on screen. Bombadil's
-// `barControlsApart` (apps/web/bombadil/spec.ts) runs it from an extractor, and a Playwright spec
-// with `locator.evaluate(barOverlap)`. So `barOverlap` is self-contained: it closes over nothing
-// outside its own body, and imports nothing.
+// Playwright runs barOverlap in the page with locator.evaluate, so it must be self-contained.
 //
 // Only what is drawn counts. A narrow titlebar folds its lesser buttons into "…" and keeps each
 // folded copy laid out, unseen and inert, at the bar's end (shell/foldable.tsx), where it measures

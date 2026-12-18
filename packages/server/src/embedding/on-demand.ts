@@ -125,6 +125,12 @@ export interface OnDemandChoices {
      * branch the computer pushed is given to the machine it moved to. Absent: it is told nothing.
      */
     readonly movesUp?: true;
+    /**
+     * With `movesUp`: the branch may name the open pull request it is the head of
+     * (`attach.movedUp.branches[].pullRequest`), which the provider proves on GitHub's own record
+     * before the machine pushes it. Absent: no pull request is ever named to it.
+     */
+    readonly movesUpPullRequests?: true;
     /** How the person's policy lets their workers be packed. Absent: it says nothing. */
     readonly packing?: WorkerPackingAllowance;
   };
@@ -331,6 +337,10 @@ const parseSharing = (value: unknown): OnDemandChoices["sharing"] => {
     ...(packing === undefined ? {} : { packing }),
     ...((value as { moves?: unknown }).moves === true ? { moves: true as const } : {}),
     ...((value as { movesUp?: unknown }).movesUp === true ? { movesUp: true as const } : {}),
+    ...((value as { movesUp?: unknown }).movesUp === true &&
+    (value as { movesUpPullRequests?: unknown }).movesUpPullRequests === true
+      ? { movesUpPullRequests: true as const }
+      : {}),
   };
 };
 

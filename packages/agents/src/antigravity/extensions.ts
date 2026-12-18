@@ -37,7 +37,10 @@ export const antigravityModels = (opened: Json): ReadonlyArray<AgentModel> => {
     return [
       {
         id,
-        displayName: text(option["name"]) ?? id,
+        displayName: (text(option["name"]) ?? id).replace(
+          /^Gemini 4 (Neon|Carbon|Hydrogen)$/,
+          "Gemini $1",
+        ),
         ...(description === undefined ? {} : { description }),
         supportsEffort: efforts.length > 0,
         ...(efforts.length > 0 ? { efforts } : {}),
@@ -45,6 +48,53 @@ export const antigravityModels = (opened: Json): ReadonlyArray<AgentModel> => {
       },
     ];
   });
+};
+
+const stripEffortSuffix = (
+  raw: string,
+): { readonly base: string; readonly effort: string } | undefined => {
+  const dash = raw.lastIndexOf("-");
+  if (dash <= 0) return undefined;
+  const effort = raw.slice(dash + 1);
+  if (!EFFORTS.has(effort)) return undefined;
+  return { base: raw.slice(0, dash), effort };
+};
+
+/**
+ * Resolves the session's active base model id from a `session/new`, `session/resume`, or
+ * `session/load` response. Prefers `configOptions[id="model"].currentValue`, then falls back to
+ * `models.currentModelId`, mapping paired `<model>-<effort>` ids (e.g. `gemini-4-neon-high`) back
+ * to their base model id while preserving literal ids such as `gpt-oss-120b-medium`.
+ */
+export const antigravityCurrentModel = (
+  opened: Json,
+  models: ReadonlyArray<AgentModel>,
+): string => {
+  const fromConfig = text(configOption(opened, "model")["currentValue"]);
+  if (fromConfig !== undefined && fromConfig !== "") return fromConfig;
+  const modelsNode = record(opened["models"]);
+  const raw = text(modelsNode["currentModelId"]);
+  if (raw === undefined || raw === "") return "";
+  if (models.some((each) => each.id === raw)) return raw;
+  for (const candidate of models) {
+    if (!raw.startsWith(`${candidate.id}-`)) continue;
+    const suffix = raw.slice(candidate.id.length + 1);
+    if (EFFORTS.has(suffix)) return candidate.id;
+  }
+  const split = stripEffortSuffix(raw);
+  if (split === undefined) return raw;
+  const available = records(modelsNode["availableModels"]).flatMap((entry) => {
+    const id = text(entry["modelId"]);
+    return id === undefined ? [] : [id];
+  });
+  if (available.length > 0) {
+    const hasEffortSibling = available.some((id) => {
+      if (id === raw || !id.startsWith(`${split.base}-`)) return false;
+      return EFFORTS.has(id.slice(split.base.length + 1));
+    });
+    return hasEffortSibling ? split.base : raw;
+  }
+  return /^gemini-/i.test(split.base) ? split.base : raw;
 };
 
 /**
@@ -87,7 +137,7 @@ export const commandLineOf = (call: Json): string | undefined => {
  * server (`mcp_<server>_<tool>`), which no other server can take; Antigravity's auto mode asks the
  * person about what its classifier won't run. A change under `.agents`, where Antigravity reads a
  * workspace's hooks, MCP servers and plugins from, or under one of `configFolders` (Gram's own
- * config folder for it, by name), always shows its card.
+ * config folder for it, by name), shows its card outside Bypass.
  */
 export const autoAnswer = (
   mode: PermissionMode,

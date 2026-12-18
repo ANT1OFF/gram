@@ -1,11 +1,12 @@
-import type { ThreadId } from "@gram/contracts";
+import type { OrchestratorLedger, ThreadId } from "@gram/contracts";
 import { createContext, use, useMemo, type ReactNode } from "react";
 
 import { useApi } from "@/api/context";
 import { openExternalUrl } from "@/api/open-external";
 import { PR_STATE_DISPLAY, prStateMarkOf } from "@/components/pr-marks-model";
 import { cn } from "@/lib/utils";
-import { useOrchestratorLedger, useWorkspaces } from "@/orchestration/use-orchestration";
+import { useOrchestratorLedgerSelect, useWorkspaces } from "@/orchestration/use-orchestration";
+import { useThreadGit } from "@/stores/thread-selectors";
 import { useThreadsStore } from "@/stores/threads";
 
 import {
@@ -22,6 +23,15 @@ import {
  */
 export const PrRefsContext = createContext<PrRefIndex>(EMPTY_PR_REF_INDEX);
 
+const selectWorkerPrs = (ledger: OrchestratorLedger) =>
+  ledger.features.flatMap((feature) =>
+    feature.workers.map((worker) => ({
+      ...(worker.pr === undefined ? {} : { pr: worker.pr }),
+      ...(worker.morePrs === undefined ? {} : { morePrs: worker.morePrs }),
+      ...(worker.alsoIn === undefined ? {} : { alsoIn: worker.alsoIn }),
+    })),
+  );
+
 /** Provides `threadId`'s PRs, and an orchestrator's workers' PRs from its live ledger. */
 export function PrRefsProvider({
   threadId,
@@ -30,17 +40,17 @@ export function PrRefsProvider({
   threadId: ThreadId;
   children: ReactNode;
 }) {
-  const git = useThreadsStore((s) => s.byId[threadId]?.git);
-  const boundPr = useThreadsStore((s) => s.byId[threadId]?.thread.boundPr);
-  const extraPrs = useThreadsStore((s) => s.byId[threadId]?.thread.extraPrs);
+  const git = useThreadGit(threadId);
+  const boundPr = useThreadsStore((s) => s.meta[threadId]?.boundPr);
+  const extraPrs = useThreadsStore((s) => s.meta[threadId]?.extraPrs);
   const workspaceId = useThreadsStore((s) => {
-    const thread = s.byId[threadId]?.thread;
-    return thread?.role === "orchestrator" ? thread.workspaceId : undefined;
+    const meta = s.meta[threadId];
+    return meta?.role === "orchestrator" ? meta.workspaceId : undefined;
   });
-  const extraCheckouts = useThreadsStore((s) => s.byId[threadId]?.thread.extraCheckouts?.length);
+  const extraCheckouts = useThreadsStore((s) => s.meta[threadId]?.extraCheckouts?.length);
   const projects = useWorkspaces().find((state) => state.workspace.id === workspaceId)?.workspace
     .projectIds.length;
-  const { data: ledger } = useOrchestratorLedger(workspaceId);
+  const { data: workers } = useOrchestratorLedgerSelect(workspaceId, selectWorkerPrs);
   const repoCount =
     workspaceId === undefined ? 1 + (extraCheckouts ?? 0) : (projects ?? Number.POSITIVE_INFINITY);
   const index = useMemo(
@@ -49,10 +59,10 @@ export function PrRefsProvider({
         git,
         boundPr,
         extraPrs,
-        workers: ledger?.features.flatMap((feature) => feature.workers),
+        workers,
         repoCount,
       }),
-    [git, boundPr, extraPrs, ledger, repoCount],
+    [git, boundPr, extraPrs, workers, repoCount],
   );
   return <PrRefsContext value={index}>{children}</PrRefsContext>;
 }

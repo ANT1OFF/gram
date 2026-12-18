@@ -71,6 +71,11 @@ export function invalidateForEvent(
   }
 }
 
+let resyncCount = 0;
+
+/** Monotonic count of event-feed resyncs, read by lightweight non-query caches (e.g. prompt history). */
+export const resyncGeneration = (): number => resyncCount;
+
 /**
  * Everything goes stale after the event feed resubscribes, since the events missed in the gap are
  * gone: but a live ledger stream, which resubscribes and sends its own snapshot.
@@ -79,6 +84,7 @@ export function invalidateAfterResync(
   queryClient: QueryClient,
   ledgerLive: (workspaceId: WorkspaceId) => boolean = () => false,
 ): void {
+  resyncCount++;
   void queryClient.invalidateQueries({
     predicate: (query) =>
       query.queryKey[0] !== "orchestratorLedger" ||

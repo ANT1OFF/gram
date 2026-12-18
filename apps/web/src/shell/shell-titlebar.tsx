@@ -2,6 +2,7 @@ import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from "
 import { useState } from "react";
 
 import { CompanionButton } from "@/companion/companion-button";
+import { preloadRightPanel } from "@/components/right-panel";
 import { InboxButton } from "@/inbox/inbox-button";
 import { LaunchIssuesChip } from "@/launch-checks/banner";
 import { TitlebarOpenBeside } from "@/orchestration/worker-header";
@@ -19,11 +20,11 @@ import { useHostAttention } from "@/embed/attention";
 import { useEmbedShell, useGramSettingKept, useHostPage, useRoomySidebar } from "@/embed/store";
 import { PhoneTitle } from "@/shell/phone-title";
 import { ShellToggle } from "@/shell/shell-toggle";
-import { TitlebarOverflow } from "@/shell/titlebar-fold";
+import { TitlebarOverflow } from "@/shell/titlebar-overflow";
 import {
   FOLD_ALL,
   FOLD_ICONS,
-  useRouteAgent,
+  useRouteModel,
   useSoloRoute,
   useTitlebarFold,
   useTitlebarSlot,
@@ -93,7 +94,7 @@ export function ShellTitlebar({
   const carried = barThread || board;
   const soloRoute = useSoloRoute();
   const soloBar = barThread && soloRoute;
-  const agent = useRouteAgent();
+  const activeModel = useRouteModel();
   const setTitlebarSlot = useTitlebarSlot((s) => s.setSlot);
   const fold = useTitlebarSlot((s) => s.fold);
   const folded = fold > 0;
@@ -296,7 +297,7 @@ export function ShellTitlebar({
         {!beforeSetup && usageKept && (
           <Foldable level={FOLD_ICONS} gap={2}>
             <UsageMeter
-              agent={settings ? undefined : agent}
+              model={settings ? undefined : activeModel}
               className="[-webkit-app-region:no-drag]"
               iconOnly
             />
@@ -324,6 +325,12 @@ export function ShellTitlebar({
         role="group"
         aria-label="Panels"
         data-testid="titlebar-panels"
+        onPointerEnter={() => {
+          if (!panelShown) void preloadRightPanel();
+        }}
+        onFocus={() => {
+          if (!panelShown) void preloadRightPanel();
+        }}
         className="ml-1 flex shrink-0 items-center gap-0.5"
       >
         {!settings && <TitlebarOpenBeside threadId={barThreadId} />}

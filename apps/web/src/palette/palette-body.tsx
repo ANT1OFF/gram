@@ -192,7 +192,9 @@ export function PaletteBody({
   const currentThread = currentId ? byId[currentId]?.thread : undefined;
   const currentProjectId = currentThread?.projectId;
   const scriptThread = currentThread?.role === "orchestrator" ? undefined : currentThread;
-  const { data: projectScripts } = useProjectScripts(scriptThread?.projectId);
+  const { data: projectScripts } = useProjectScripts(scriptThread?.projectId, true, {
+    refreshOnMount: true,
+  });
   const workspaces = useWorkspaces();
   const workspaceIds = useMemo(() => workspaces.map(({ workspace }) => workspace.id), [workspaces]);
   const ledgers = useOrchestratorLedgers(workspaceIds);

@@ -3,6 +3,8 @@ import { HostCheckResult, HostCheckRepositorySetup } from "./host-checks.ts";
 export { HostCheckResult, HostCheckFailure } from "./host-checks.ts";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
+import { HostJobObservation, HostJobStart, HostJobResult } from "./host-jobs.ts";
+export { HostJobObservation, HostJobStart, HostJobResult };
 import { AgentEvent } from "../agent.ts";
 import { HostAppToolsAnswer, HostAppToolsRequest } from "./host-app-tools.ts";
 import { Connector } from "../connectors.ts";
@@ -17,16 +19,10 @@ import {
 import { BrowserScope, CodexSurfaces } from "../settings.ts";
 import { CodexHome } from "../codex-home.ts";
 import { SessionMcpServer } from "../session-mcp.ts";
+import { HostUserInput } from "./host-input.ts";
 import { FsFilesResult, FsResolveResult } from "../fs-files.ts";
 import { FsSearchResult } from "../fs-search.ts";
-import {
-  AgentKind,
-  Checkout,
-  ModelRef,
-  PermissionMode,
-  RequestAnswer,
-  UserInput,
-} from "../domain.ts";
+import { AgentKind, Checkout, ModelRef, PermissionMode, RequestAnswer } from "../domain.ts";
 import { FolderListing, FsFile, FsListing, HostFolderChecked } from "../fs.ts";
 import { GitState } from "../git.ts";
 import { ClaudeSignIn } from "../launch-checks.ts";
@@ -410,6 +406,12 @@ export const HostSessionOpen = Schema.Struct({
     Schema.Union([Schema.Boolean, Schema.Literals(["all", "irreversible"])]),
   ),
   gateConnectors: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Where on the host's machine the session keeps its outward log (`OpenSessionOptions.outwardLog`).
+   * A host built before it drops the field and keeps none, which leaves the cut turns it runs to
+   * the continuation's own check.
+   */
+  outwardLog: Schema.optionalKey(Schema.String),
   confineWrites: Schema.optionalKey(Schema.Boolean),
   /** The folder is someone else's code: none of its own agent settings load. */
   untrustedTree: Schema.optionalKey(Schema.Boolean),
@@ -822,6 +824,26 @@ export const HostRpcs = RpcGroup.make(
     success: Schema.Array(Schema.String),
     error: worktreeErrors,
   }),
+  Rpc.make("host.jobs.start", {
+    payload: HostJobStart,
+    success: PositiveInt,
+    error: HostFailed,
+  }),
+  Rpc.make("host.jobs.observe", {
+    payload: HostJobObservation,
+    success: Schema.String.check(Schema.isMaxLength(128)),
+    error: HostFailed,
+  }),
+  Rpc.make("host.jobs.tail", {
+    payload: { id: Schema.String, threadId: ThreadId },
+    success: HostJobResult.fields.tail,
+    stream: true,
+  }),
+  Rpc.make("host.jobs.wait", {
+    payload: { id: Schema.String, threadId: ThreadId },
+    success: HostJobResult,
+    error: HostFailed,
+  }),
   Rpc.make("host.checks.run", {
     payload: {
       id: Schema.String,
@@ -915,7 +937,7 @@ export const HostRpcs = RpcGroup.make(
   Rpc.make("host.sessions.send", {
     payload: {
       ...session,
-      input: UserInput,
+      input: HostUserInput,
       messageId: Schema.optionalKey(Schema.String),
       /** Taken once per session on a host that serves `deliveries`. */
       deliveryId: Schema.optionalKey(Schema.String),
@@ -923,7 +945,7 @@ export const HostRpcs = RpcGroup.make(
     error: HostFailed,
   }),
   Rpc.make("host.sessions.steer", {
-    payload: { ...session, input: UserInput, deliveryId: Schema.optionalKey(Schema.String) },
+    payload: { ...session, input: HostUserInput, deliveryId: Schema.optionalKey(Schema.String) },
     error: HostFailed,
   }),
   Rpc.make("host.sessions.interrupt", {

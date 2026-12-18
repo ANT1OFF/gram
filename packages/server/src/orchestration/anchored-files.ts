@@ -257,6 +257,9 @@ class AnchoredSession extends Context.Service<AnchoredSession, Session>()(
   "@gram/server/AnchoredSession",
 ) {}
 
+export const ANCHORED_HELPER_UNAVAILABLE =
+  "Memory updates' anchored file helper requires /usr/bin/python3 with POSIX directory-handle support";
+
 const launch = Effect.gen(function* () {
   if (process.platform !== "darwin" && process.platform !== "linux")
     return yield* new InvalidState({
@@ -311,7 +314,7 @@ const launch = Effect.gen(function* () {
           if (next.done)
             return yield* new InvalidState({
               message: spawnError
-                ? "Memory updates' anchored file helper requires /usr/bin/python3 with POSIX directory-handle support"
+                ? ANCHORED_HELPER_UNAVAILABLE
                 : "Anchored file helper ended without a result",
             });
           const response = yield* decodeResponse(next.value).pipe(

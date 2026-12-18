@@ -2,7 +2,7 @@
 // HTTP endpoint on loopback: a refusal stops it, an ask raises a card that carries the decision, and
 // an answer the hook doesn't take raises a new card rather than ending the action.
 import { describe, expect, it } from "@effect/vitest";
-import type { Thread, ThreadId } from "@gram/contracts";
+import { ThreadNotFound, type Thread, type ThreadId } from "@gram/contracts";
 import type { DecisionRequest } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,7 +11,7 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { TEST_CONFIG } from "../runtime/test-harness.ts";
 import { endpoint, setHosted } from "./acceptance-harness.ts";
 import { DecisionHook } from "./decision-hook.ts";
-import { makeActionGuard } from "./guard.ts";
+import { CARDS_PER_ACTION, makeActionGuard } from "./guard.ts";
 import { ActingPerson } from "./person.ts";
 
 describe("decision hook: an action the server takes", () => {
@@ -180,5 +180,81 @@ describe("decision hook: an action the server takes", () => {
           ]);
         }).pipe(Effect.provide(layer));
       }),
+  );
+
+  it.live("a thread it can't read or a card it can't raise is undecided, never a decline", () =>
+    Effect.gen(function* () {
+      const hook = yield* endpoint<DecisionRequest>(() => ({ json: { decision: "ask" } }));
+      const layer = DecisionHook.layer.pipe(
+        Layer.provideMerge(ThreadStore.layerSqlite(":memory:")),
+        Layer.provideMerge(ServerConfig.layer({ ...TEST_CONFIG, decisionHook: { url: hook.url } })),
+        Layer.orDie,
+      );
+      yield* Effect.gen(function* () {
+        yield* setHosted(true);
+        const missing = new ThreadNotFound({ threadId: thread.id });
+        for (const broken of ["thread", "card"] as const) {
+          const guard = makeActionGuard({
+            hook: yield* DecisionHook,
+            store: {
+              getThread: () =>
+                broken === "thread" ? Effect.fail(missing) : Effect.succeed(thread),
+            },
+            runtimes: { requestApproval: () => Effect.fail(missing) },
+          });
+          const refused = yield* Effect.flip(guard(thread.id, question, card));
+          // `merge-decisions.ts` records an undecided refusal as `uncertain`, which never replaces
+          // a stop; a decline would.
+          expect(refused.undecided).toBe(true);
+        }
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.live("an answer the hook can't give after a card, or asking too often, is undecided", () =>
+    Effect.gen(function* () {
+      for (const after of ["unavailable", "ask"] as const) {
+        let calls = 0;
+        const hook = yield* endpoint<DecisionRequest>(() => {
+          calls++;
+          if (calls === 1 || after === "ask") return { json: { decision: "ask" } };
+          return { status: 500, json: {} };
+        });
+        const layer = DecisionHook.layer.pipe(
+          Layer.provideMerge(ThreadStore.layerSqlite(":memory:")),
+          Layer.provideMerge(
+            ServerConfig.layer({ ...TEST_CONFIG, decisionHook: { url: hook.url } }),
+          ),
+          Layer.orDie,
+        );
+        yield* Effect.gen(function* () {
+          yield* setHosted(true);
+          const guard = makeActionGuard({
+            hook: yield* DecisionHook,
+            store: { getThread: () => Effect.succeed(thread) },
+            runtimes: {
+              requestApproval: () =>
+                Effect.succeed({
+                  kind: "approval" as const,
+                  decision: "allow" as const,
+                  scope: "once" as const,
+                  answeredBy: "person-2",
+                  resolution: {
+                    threadId: thread.id,
+                    requestId: "card-1" as never,
+                    origin: "user" as const,
+                    reason: "approved",
+                    resolvedAt: 0,
+                  },
+                }),
+            },
+          });
+          const refused = yield* Effect.flip(guard(thread.id, question, card));
+          // Nobody declined: `merge-decisions.ts` records it `uncertain`, never `declined`.
+          expect(refused.undecided).toBe(true);
+          expect(calls).toBe(after === "ask" ? CARDS_PER_ACTION + 1 : 2);
+        }).pipe(Effect.provide(layer));
+      }
+    }),
   );
 });

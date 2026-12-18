@@ -59,6 +59,7 @@ import {
   withoutSharedValues,
 } from "../mcp-lists.ts";
 import { gateLevel } from "../outward.ts";
+import { outwardLogFor } from "../outward-log.ts";
 import { acquireHeld } from "../servers-hold.ts";
 import { startupDiagnostic } from "./startup-diagnostic.ts";
 import { makeCodexMapper } from "./mapper.ts";
@@ -1015,8 +1016,19 @@ export const makeCodexHost = (
       let completedTurnId: string | undefined;
       let policyChanged = o.resumeId !== undefined && o.fork !== true;
       let planned = false;
+      const outwardLog = outwardLogFor(o.outwardLog, "codex");
+      let seesFirst: boolean | undefined;
+      const noteSeesFirst = (approvalPolicy: AskForApproval) => {
+        const sees = approvalPolicy === "untrusted";
+        if (sees === seesFirst) return;
+        seesFirst = sees;
+        outwardLog.opened(sees);
+      };
+      noteSeesFirst(policyFor(mode, gated, autoReviewer).approvalPolicy);
 
       const handleRequest = (request: ServerRequest) => {
+        if (request.method === "item/commandExecution/requestApproval")
+          outwardLog.starting(request.params.itemId, "Bash", { command: request.params.command });
         if (gated && gateVerdict(request, gateAnswersInMode(mode), level) === "accept") {
           run(
             rpc
@@ -1189,6 +1201,7 @@ export const makeCodexHost = (
         const currentModel =
           model === undefined || model.model === "default" ? started.model : model.model;
         const policy = policyFor(mode, gated, autoReviewer);
+        if (policyChanged) noteSeesFirst(policy.approvalPolicy);
         const plan = mode === "plan";
         const collaboration =
           plan || planned

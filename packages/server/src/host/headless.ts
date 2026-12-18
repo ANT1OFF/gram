@@ -23,7 +23,7 @@ import { ServerConfig } from "../config.ts";
 import { Embedding } from "../embedding/embedding.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { AgentHosts } from "../runtime/agent-hosts.ts";
-import { callerPerson, NOT_YOUR_MACHINE, ownersOf } from "./ownership.ts";
+import { callerPerson, mayPlaceOn, NOT_YOUR_MACHINE, ownersOf } from "./ownership.ts";
 import { RemoteHosts, type RemoteHostsShape } from "./remote-hosts.ts";
 import type { WorkerHost } from "./worker-host.ts";
 
@@ -206,7 +206,8 @@ export { NOT_YOUR_MACHINE };
 /**
  * `request` as a headless Gram places it: on the machine it names, else on the default one. An
  * existing worktree is a folder of this machine, where nothing runs, so it is refused. A machine
- * started on demand for one person takes only that person's work.
+ * started on demand for someone takes only its owner's work and the server's own (`mayPlaceOn`),
+ * such as a thread an embedder's service starts on the host it registered for one run.
  */
 export const placeRequest = (
   placement: HeadlessPlacement,
@@ -217,8 +218,7 @@ export const placeRequest = (
       return yield* Effect.fail(new InvalidState({ message: RUNS_NOTHING_HERE }));
     const named = checkoutRequestHost(request);
     if (named !== undefined) {
-      const owner = placement.ownerOf(named);
-      if (owner !== undefined && owner !== (yield* callerPerson))
+      if (!(yield* mayPlaceOn(placement.ownerOf, named)))
         return yield* Effect.fail(new InvalidState({ message: NOT_YOUR_MACHINE }));
       return request;
     }

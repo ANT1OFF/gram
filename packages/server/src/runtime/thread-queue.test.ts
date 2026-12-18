@@ -516,6 +516,11 @@ describe("ThreadRuntimes queue", () => {
         "the first send",
         fake.latest(thread.id).pipe(Effect.map((s) => s.sent.length === 1 && s)),
       );
+      const direct = yield* runtimes
+        .steer(thread.id, { text: "do not interrupt" })
+        .pipe(Effect.flip);
+      expect(direct).toBeInstanceOf(InvalidState);
+      expect(session.interrupts).toBe(0);
       yield* runtimes.send(thread.id, { text: "two" });
       const [before] = yield* runtimes.snapshot;
       const error = yield* runtimes.steerQueued(thread.id, before!.queue[0]!.id).pipe(Effect.flip);

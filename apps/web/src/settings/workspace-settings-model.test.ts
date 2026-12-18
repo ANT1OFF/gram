@@ -270,32 +270,18 @@ describe("worker models", () => {
     ]);
   });
 
-  it("admits an Antigravity worker at Full alone, and Grok Build nowhere unless the host adds it", () => {
+  it("admits Antigravity, Grok Build and OpenCode workers at Full alone", () => {
     const antigravity = { agent: "antigravity", model: "gemini-synthetic" } as const;
     const grok = { agent: "grok", model: "grok-synthetic" } as const;
-    const workerModels = [claude, antigravity, grok];
-    const issues = (autonomy: "supervised" | "publish" | "full") =>
-      workerModelIssues({ workerModels, autonomy }).map(({ index, message, unavailable }) => ({
-        index,
-        why: message.split(":")[0],
-        unavailable,
-      }));
-    expect(issues("full")).toEqual([
-      {
-        index: 2,
-        why: "This agent can't run as a worker, so a spawn on it is refused.",
-        unavailable: undefined,
-      },
-    ]);
+    const opencode = { agent: "opencode", model: "synthetic/model" } as const;
+    const workerModels = [claude, antigravity, grok, opencode];
+    expect(workerModelIssues({ workerModels, autonomy: "full" })).toEqual([]);
     for (const autonomy of ["supervised", "publish"] as const) {
-      expect(issues(autonomy)[0]).toEqual({
-        index: 1,
-        why: "Unavailable",
-        unavailable: { fix: "workspaces" },
-      });
-      expect(workerModelIssues({ workerModels, autonomy })[0]?.message).toContain(
-        "Antigravity workers need Full autonomy",
+      const issues = workerModelIssues({ workerModels, autonomy });
+      expect(issues.map(({ index, unavailable }) => ({ index, unavailable }))).toEqual(
+        [1, 2, 3].map((index) => ({ index, unavailable: { fix: "workspaces" } })),
       );
+      expect(issues[0]?.message).toContain("Antigravity workers need Full autonomy");
     }
   });
 

@@ -28,7 +28,7 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 
 import { useApi } from "@/api/context";
 import { Hint } from "@/components/hint";
@@ -381,8 +381,17 @@ export function useStripFacts(threadId: ThreadId) {
   const turnPlan = useThreadsStore((s) => s.plans[threadId]);
   const { headline, planned } = useThreadHeadline(threadId);
   const stoppedAt = useStopStore((s) => s.stoppedAt[threadId]);
-  const messages = useThreadFeed(threadId, (state) => state.messages);
-  const stopped = useMemo(() => stopOf(messages, stoppedAt) !== undefined, [messages, stoppedAt]);
+  const checkStopped =
+    summary !== undefined &&
+    planned &&
+    summary.thread.role === undefined &&
+    !inTurn(summary.status) &&
+    (summary.background?.length ?? 0) === 0 &&
+    summary.status !== "error";
+  const stopped = useThreadFeed(
+    threadId,
+    (state) => checkStopped && stopOf(state.messages, stoppedAt) !== undefined,
+  );
   if (summary === undefined || !planned || summary.thread.role !== undefined) return undefined;
   const turn: StripTurn =
     inTurn(summary.status) || (summary.background?.length ?? 0) > 0

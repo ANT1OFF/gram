@@ -7,4 +7,5 @@ export const AGENT_NAMES: Readonly<Record<AgentKind, string>> = {
   opencode: "OpenCode",
   grok: "Grok Build",
   antigravity: "Antigravity",
+  copilot: "GitHub Copilot",
 };

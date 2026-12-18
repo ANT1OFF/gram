@@ -55,7 +55,7 @@ declare global {
 }
 
 function Policies() {
-  const { pathname, navigate } = useShellLocation();
+  const { pathname, search, navigate } = useShellLocation();
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-section px-5 py-6">
       <header className="flex items-center gap-2">
@@ -69,7 +69,10 @@ function Policies() {
         data-testid="fixture-themed"
         className="rounded-md bg-surface-3 p-inset text-meta text-muted-foreground"
       >
-        This page is at <span data-testid="fixture-pathname">{pathname}</span>
+        This page is at{" "}
+        <span data-testid="fixture-pathname" data-search={search}>
+          {pathname}
+        </span>
       </p>
       <div className="flex items-center gap-2">
         <Hint

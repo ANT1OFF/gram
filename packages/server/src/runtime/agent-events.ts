@@ -41,6 +41,7 @@ import {
 } from "@gram/contracts";
 import { BACKGROUND_SETTLE } from "./session-restarts.ts";
 import { touchesRemote } from "./remote-commands.ts";
+import type { NoteOutward } from "./outward-chunks.ts";
 import { captureToolImageSource } from "../attachments/tool-image-source.ts";
 import { attachmentsDir } from "../attachments/attachments.ts";
 import { storeToolImage } from "../attachments/tool-images.ts";
@@ -110,6 +111,7 @@ export interface AgentEventsDeps {
   readonly finishTurn: TurnLifecycle["finishTurn"];
   readonly publishFailure: TurnLifecycle["publishFailure"];
   readonly turnHeld: LimitResume["turnHeld"];
+  readonly modelChanged: LimitResume["modelChanged"];
   readonly limitWaitOf: LimitResume["limitWaitOf"];
   readonly queueHeld: LimitResume["queueHeld"];
   readonly switchHold: MessageQueue["switchHold"];
@@ -128,6 +130,8 @@ export interface AgentEventsDeps {
     turn: Turn,
   ) => Effect.Effect<void>;
   readonly setCurrentCheckout: ThreadRuntimesShape["setCurrentCheckout"];
+  /** Keeps what the open turn's tool calls do outwardly, for a continuation after a restart. */
+  readonly noteOutward: NoteOutward;
 }
 
 /**
@@ -210,6 +214,7 @@ export const makeAgentEvents = ({
   finishTurn,
   publishFailure,
   turnHeld,
+  modelChanged,
   limitWaitOf,
   queueHeld,
   switchHold,
@@ -224,6 +229,7 @@ export const makeAgentEvents = ({
   reopenNow,
   beginBoundaryStop,
   setCurrentCheckout,
+  noteOutward,
 }: AgentEventsDeps) => {
   const healQueue = (rt: Runtime) =>
     Effect.gen(function* () {
@@ -353,6 +359,7 @@ export const makeAgentEvents = ({
             !(event.chunk.type === "tool-output-available" && event.chunk.preliminary === true)
           ) {
             rt.runningTools.delete(event.chunk.toolCallId);
+            rt.unreadSteers = undefined;
             if (rt.turn !== undefined) rt.turn.lastInputAt = rt.lastProgressAt;
           }
         }
@@ -441,6 +448,7 @@ export const makeAgentEvents = ({
             yield* publishUpsert(next);
           }
           rt.identity = { model: event.model, commands: event.commands };
+          yield* modelChanged(rt, thread, event.model);
           yield* hub.publish({
             type: "thread.identity",
             threadId: rt.threadId,
@@ -526,8 +534,16 @@ export const makeAgentEvents = ({
               );
             }
           }
+          if (
+            rt.turn?.model.agent === "antigravity" &&
+            chunk.type === "start" &&
+            !chunk.messageMetadata?.parentToolUseId &&
+            chunk.messageMetadata?.model
+          )
+            rt.turn.model = { ...rt.turn.model, model: chunk.messageMetadata.model };
           yield* appendChunk(rt, event.messageId, idleCompactionMarker(rt, chunk));
           yield* stampToolTime(rt, event.messageId, chunk);
+          yield* noteOutward(rt, chunk);
           if (
             rt.turn !== undefined &&
             rt.open.get(event.messageId)?.nested === false &&
@@ -801,8 +817,10 @@ export const makeAgentEvents = ({
               };
             })
             .pipe(Effect.orDie);
-          if (rt.turn !== undefined) rt.turn.model = thread.model;
+          if (rt.turn !== undefined && thread.model.agent !== "antigravity")
+            rt.turn.model = thread.model;
           yield* publishUpsert(thread);
+          yield* modelChanged(rt, thread, event.model);
           if (rt.session?.needsReopenFor?.(event.model) === true) yield* reopenWhenIdle(rt);
           else if (disableFast && rt.session !== undefined)
             yield* rt.session.setModel(thread.model);

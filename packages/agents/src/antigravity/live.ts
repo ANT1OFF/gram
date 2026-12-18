@@ -26,7 +26,7 @@ export interface AntigravityHostLiveConfig {
   ) => Effect.Effect<Record<string, string>, AgentUnavailable>;
   /**
    * Antigravity's config folder (`--gemini-dir`), of Gram's own, in a folder whose name is its own:
-   * a change the agent makes there always shows its card.
+   * a change the agent makes there shows its card outside Bypass.
    */
   readonly geminiDir: string;
   /** Login shell for the PATH probe; defaults to `$SHELL`, then the platform's. */
@@ -60,6 +60,7 @@ export const AntigravityHostLive = (
       const host = yield* makeAntigravityHost({
         binary: cli.binary,
         env: cli.env.pipe(Effect.flatMap(config.ownedHome)),
+        usageEnv: cli.env,
         geminiDir: config.geminiDir,
         start: startAcpAgent,
         newMessageId: () => MessageId.make(randomUUID()),

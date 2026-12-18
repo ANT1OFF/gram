@@ -1,9 +1,12 @@
 import * as Schema from "effect/Schema";
-import { rateLimitFields } from "./agent.ts";
+import { rateLimitFields, type LimitScope } from "./agent.ts";
 import { AgentKind } from "./domain.ts";
 
-/** The agents' names for the windows the meter shows; overage and per-model windows are left out. */
-export const SUBSCRIPTION_LIMIT_WINDOWS = ["five_hour", "seven_day"] as const;
+/**
+ * The agents' names for the windows the meter shows; overage and per-model windows are left out.
+ * `monthly` is GitHub Copilot's, a calendar month with more than one quota in it (`LimitRecord.quota`).
+ */
+export const SUBSCRIPTION_LIMIT_WINDOWS = ["five_hour", "seven_day", "monthly"] as const;
 export type SubscriptionLimitWindow = (typeof SUBSCRIPTION_LIMIT_WINDOWS)[number];
 
 export const isSubscriptionLimitWindow = (window: string): window is SubscriptionLimitWindow =>
@@ -26,6 +29,60 @@ export const LIMIT_SAMPLES_MAX = 120;
 export const LIMIT_SAME_WINDOW_MS = 10 * 60 * 1000;
 
 const LIMIT_DROP = 0.1;
+
+/** Whether reaching `limit` stops its whole login; absent `scope` is `account`. */
+export const limitStopsAccount = (limit: { readonly scope?: LimitScope | undefined }): boolean =>
+  limit.scope !== "models";
+
+/**
+ * Canonical pool key for matching limits, holds, and held briefs: account-wide limits (including
+ * Copilot's `chat` and pre-upgrade holds with no `quota`) normalize to `undefined`, while
+ * model-scoped pools (such as Antigravity's `gemini`) retain their `quota` id.
+ */
+export const limitPoolKey = (limit: {
+  readonly scope?: LimitScope | undefined;
+  readonly quota?: string | undefined;
+}): string | undefined => (limitStopsAccount(limit) ? undefined : limit.quota);
+
+/** Whether a model on Antigravity draws from the Gemini pool rather than the third-party pool. */
+export const isAntigravityGeminiModel = (model: string | undefined): boolean =>
+  model !== undefined && /^gemini(?:-|$)/i.test(model.trim());
+
+export const antigravityPool = (model: string | undefined) =>
+  isAntigravityGeminiModel(model)
+    ? "gemini"
+    : /^(?:claude|gpt)(?:-|$)/i.test(model?.trim() ?? "")
+      ? "3p"
+      : undefined;
+
+/**
+ * Whether `limit` restricts turns on `model` (for `limit.agent`): an account-wide limit applies to
+ * every model on the login, while Antigravity's `gemini` pool applies only to Gemini models.
+ */
+export const limitAppliesToModel = (
+  limit: {
+    readonly agent: string;
+    readonly scope?: LimitScope | undefined;
+    readonly quota?: string | undefined;
+  },
+  model?: string | undefined,
+): boolean =>
+  limitStopsAccount(limit) ||
+  (limit.agent === "antigravity" &&
+    limit.quota !== undefined &&
+    limit.quota === antigravityPool(model));
+
+/**
+ * Whether `limit` is kept in limit history and shown in the orchestrator ledger: every account-wide
+ * limit, plus Antigravity’s Gemini and Claude/GPT pools.
+ */
+export const limitTrackedForSummary = (limit: {
+  readonly agent: string;
+  readonly scope?: LimitScope | undefined;
+  readonly quota?: string | undefined;
+}): boolean =>
+  limitStopsAccount(limit) ||
+  (limit.agent === "antigravity" && (limit.quota === "gemini" || limit.quota === "3p"));
 
 /** One change in a window's use: when it was read and the share used then. */
 export const LimitSample = Schema.Struct({ at: Schema.Number, utilization: Schema.Number });
@@ -59,6 +116,8 @@ export const LimitRecord = Schema.Struct({
   profileId: Schema.optionalKey(Schema.String),
   /** The agent's name for it, one of `SUBSCRIPTION_LIMIT_WINDOWS`. */
   window: Schema.String,
+  quota: rateLimitFields.quota,
+  scope: rateLimitFields.scope,
   ...LimitReading.fields,
 });
 export type LimitRecord = typeof LimitRecord.Type;
@@ -66,6 +125,8 @@ export type LimitRecord = typeof LimitRecord.Type;
 /** What one report of a limit says, as `usageLimit` carries it. */
 export interface LimitReport {
   readonly status: LimitReading["status"];
+  readonly quota?: string | undefined;
+  readonly scope?: LimitScope | undefined;
   readonly utilization?: number | undefined;
   readonly resetsAt?: number | undefined;
   readonly credits?: true | undefined;
@@ -77,6 +138,8 @@ export interface LimitReport {
 /** A CLI-owned account query's normalized subscription window. */
 export interface SubscriptionLimitReport extends LimitReport {
   readonly window: SubscriptionLimitWindow;
+  readonly quota?: string;
+  readonly scope?: LimitScope;
   readonly utilization: number;
   readonly resetsAt?: number;
   readonly credits?: true;
@@ -203,6 +266,8 @@ export const LIMIT_PAUSE_TOOL = "mcp__gram__limit_pause";
 export const LimitPauseInput = Schema.Struct({
   agent: AgentKind,
   window: Schema.String,
+  /** The specific model pool when the limit is model-scoped (e.g. Antigravity's `gemini`). */
+  quota: Schema.optionalKey(Schema.String),
   /** The share used, as a whole percent. */
   usedPct: Schema.Int,
   /** The workspace's threshold (`OrchestratorCharter.pauseAtLimitPct`). */

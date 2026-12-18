@@ -87,6 +87,13 @@ describe("migration ordering gate", () => {
         [22, "shared_reads"],
         [23, "shared_log_cause"],
         [24, "usage_every_agent"],
+        [25, "pr_merge_decisions"],
+        [26, "pr_merge_requests"],
+        [27, "merge_writer_cutover"],
+        [28, "pr_creations"],
+        [29, "default_attempts"],
+        [30, "default_periods"],
+        [31, "withdrawal_outcomes"],
       ]);
     }).pipe(
       Effect.provide(SqliteMigrator.layer(migratorOptions({})).pipe(Layer.provideMerge(memory))),
@@ -177,6 +184,8 @@ describe("the baseline", () => {
         "index messages_thread_user",
         "index messages_turn",
         "index orchestration_events_workspace",
+        "index pr_creations_withdrawn",
+        "index pr_merge_requests_pr",
         "index session_leases_host",
         "index shared_log_body",
         "index shared_log_path",
@@ -219,12 +228,17 @@ describe("the baseline", () => {
         "table orchestration_events",
         "table orchestration_outbox",
         "table palettes",
+        "table pending_requests",
         "table person_settings",
+        "table pr_creations",
+        "table pr_merge_decision_marks",
+        "table pr_merge_decisions",
+        "table pr_merge_landed",
+        "table pr_merge_requests",
         "table private_readers",
         "table profiles",
         "table projects",
         "table queue_items",
-        "table requests",
         "table schema_migrations",
         "table session_leases",
         "table settings",
@@ -258,12 +272,18 @@ describe("the baseline", () => {
         "trigger messages_search_update",
         "trigger messages_usage_insert",
         "trigger messages_usage_update",
+        "trigger pr_default_withdraw",
+        "trigger pr_default_withdrawn",
+        "trigger pr_merge_requests_end",
+        "trigger pr_withdrawal_landed",
         "trigger threads_search_delete",
         "trigger threads_search_insert",
         "trigger threads_search_update",
         "trigger threads_version_delete",
         "trigger threads_version_insert",
         "trigger threads_version_update",
+        "trigger workspace_merge_off",
+        "trigger workspace_merge_period",
       ]);
       expect((yield* applied).map((row) => [row.migration_id, row.name])).toEqual(everyMigration);
       const sql = yield* SqlClient.SqlClient;
@@ -494,7 +514,7 @@ describe("the baseline", () => {
               retired: 1,
             },
           ]);
-          expect(yield* sql`SELECT key, data FROM merge_fences`).toEqual([
+          expect(yield* sql`SELECT key, launch AS data FROM merge_fences`).toEqual([
             { key: "synthetic-base", data: '{"synthetic":true}' },
           ]);
           if (reopen === 0) {

@@ -32,6 +32,11 @@ export const prioritizeDigestReports = (
   return reports.toSorted((a, b) => rank[a.state] - rank[b.state] || b.at - a.at);
 };
 
+const unreadLine = (from: NonNullable<DigestReport["unreadFrom"]>): string => {
+  const who = from.map((sender) => (sender === "user" ? "the user" : "you")).join(" and ");
+  return `unread (Gram's check): it reported done with a newer message from ${who} not yet read; it reads that next, so this is done with a newer message unread, not finished. Wait for its next report.`;
+};
+
 export const reportBlock = (report: DigestReport): ReadonlyArray<string> => [
   `<worker-report thread="${report.threadId}" feature="${inline(report.feature)}" title="${inline(report.title)}" state="${report.state}"${
     report.prUrl === undefined ? "" : ` pr="${inline(report.prUrl, 200)}"`
@@ -53,6 +58,7 @@ export const reportBlock = (report: DigestReport): ReadonlyArray<string> => [
       : ["interface:", quoted(report.interface, DIGEST_REPORT_INTERFACE_MAX)]),
   ...(report.verify === undefined ? [] : [verifyReportLine(report.verify)]),
   ...(report.shared === undefined ? [] : [`shared folder (Gram's check): ${report.shared}`]),
+  ...(report.unreadFrom === undefined ? [] : [unreadLine(report.unreadFrom)]),
   ...(report.learned === undefined
     ? []
     : [

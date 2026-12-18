@@ -75,13 +75,21 @@ const exists = (path: string) => {
   }
 };
 
-const landing = (path: string): string | undefined => {
+/**
+ * Where `path` really is: its nearest existing ancestor with links followed, and the rest of it
+ * under that, so a file not made yet lands where it would be made. `undefined` when it can't be
+ * told, when `path` itself is a link (its target could change before it is used), or when it is a
+ * file with other hard links, any of which may sit outside the folder.
+ */
+export const landing = (path: string): string | undefined => {
   let at = path;
   while (exists(at) === undefined) {
     if (dirname(at) === at) return undefined;
     at = dirname(at);
   }
-  if (at === path && exists(at)?.isSymbolicLink() === true) return undefined;
+  const found = exists(at);
+  if (at === path && found?.isSymbolicLink() === true) return undefined;
+  if (at === path && found !== undefined && found.isFile() && found.nlink > 1) return undefined;
   try {
     return join(realpathSync(at), relative(at, path));
   } catch {
@@ -184,13 +192,34 @@ const globsGuarded = (line: string, guarded: ReadonlySet<string>) =>
       );
     });
 
+const guardedLanding = (path: string): string | undefined => {
+  const real = landing(path);
+  if (real !== undefined || !exists(path)?.isSymbolicLink()) return real;
+  try {
+    const target = realpathSync(path);
+    const found = lstatSync(target);
+    if (found.isSymbolicLink() || (found.isFile() && found.nlink > 1)) return undefined;
+    return target;
+  } catch {
+    return undefined;
+  }
+};
+
+const namedPaths = (call: Json, keys: ReadonlyArray<string>) => {
+  const input = record(call["rawInput"]);
+  return [
+    ...records(call["locations"]).map((at) => at["path"]),
+    ...keys.map((key) => input[key]),
+  ].filter((path): path is string => typeof path === "string" && path !== "");
+};
+
 /**
  * Whether a call that may change files touches one of the `guarded` folders, whose contents the
  * agent loads as its own config: its `command` line mentions one, or has a shell glob step that
  * would match one (`antigravity-own*`, `.agen?s`; a step of wildcards alone names nothing in
  * particular and, as in the shell, only a step starting with a dot matches a name that does), a
  * path it names (its `locations`
- * and its input's `keys`) runs through one, as written or once links are followed, or a writing
+ * and its input's `keys`) runs through one, cannot be resolved safely, or a writing
  * call, or one of kind `other` with no command line, names no path at all.
  */
 export const touchesGuarded = (
@@ -207,21 +236,18 @@ export const touchesGuarded = (
   if (line !== undefined && globsGuarded(line, names)) return true;
   const kind = text(call["kind"]) ?? "other";
   if (kind === "execute" || READING_KINDS.has(kind)) return false;
-  const input = record(call["rawInput"]);
-  const named = [
-    ...records(call["locations"]).map((at) => at["path"]),
-    ...keys.map((key) => input[key]),
-  ].filter((path): path is string => typeof path === "string" && path !== "");
+  const named = namedPaths(call, keys);
   if (named.length === 0)
     return WRITING_KINDS.has(kind) || (kind === "other" && line === undefined);
   const cwd = roots[0] ?? "/";
   return named.some((path) => {
     const absolute = resolve(cwd, path);
-    const real = landing(absolute);
+    const real = guardedLanding(absolute);
     return (
       inGuarded(path, names) ||
       inGuarded(absolute, names) ||
-      (real !== undefined && inGuarded(real, names))
+      real === undefined ||
+      inGuarded(real, names)
     );
   });
 };
@@ -236,7 +262,7 @@ export interface CallFacts {
   readonly editKeys?: ReadonlyArray<string>;
   /** The agent's own auto mode asks the person about what it won't run, so Gram shows that. */
   readonly autoAsks?: boolean;
-  /** Folders the agent loads its own config from, so a change in one always shows its card. */
+  /** Folders the agent loads its own config from, so a change in one shows its card outside Bypass. */
   readonly guarded?: ReadonlyArray<string>;
 }
 
@@ -246,7 +272,7 @@ export interface CallFacts {
  * inside the thread's folders (`roots`, `editWithin`) go through in `acceptEdits`, and a mode that
  * would have run the call unasked lets it through when the outward gate doesn't ask about it, any
  * call carrying a command line being a command whatever its kind. A change to a `guarded` folder
- * always shows its card.
+ * shows its card outside Bypass.
  * `undefined` shows the card.
  */
 export const answerItself = (
@@ -259,12 +285,22 @@ export const answerItself = (
   if (facts.appTool) return "allow";
   if (mode === "dontAsk") return "deny";
   const keys = [...EDIT_PATH_KEYS, ...(facts.editKeys ?? [])];
-  if (touchesGuarded(call, roots, keys, facts.guarded ?? [], facts.command)) return undefined;
-  const kind = text(call["kind"]);
+  if (
+    mode !== "bypassPermissions" &&
+    touchesGuarded(call, roots, keys, facts.guarded ?? [], facts.command)
+  )
+    return undefined;
+  const kind = text(call["kind"]) ?? "other";
   if (mode === "acceptEdits" && kind === "edit" && editWithin(call, roots, facts.editKeys))
     return "allow";
   if (mode !== "bypassPermissions" && mode !== "auto") return undefined;
   if (gate === undefined) return mode === "auto" && facts.autoAsks === true ? undefined : "allow";
-  if (facts.command === undefined) return kind === "execute" ? undefined : "allow";
+  if (facts.command === undefined) {
+    const opaque =
+      (facts.guarded?.length ?? 0) > 0 &&
+      (kind === "other" || WRITING_KINDS.has(kind)) &&
+      namedPaths(call, keys).length === 0;
+    return kind === "execute" || opaque ? undefined : "allow";
+  }
   return gateAsks(gate, outwardKind(facts.command)) ? undefined : "allow";
 };

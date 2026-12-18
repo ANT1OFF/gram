@@ -22,7 +22,7 @@ export type CatalogEntry = Readonly<Record<string, unknown>> & { readonly slug: 
  */
 export const GATEWAY_CONTEXT_WINDOW = 272_000;
 
-const DROPPED_EFFORTS: ReadonlySet<string> = new Set(["ultra"]);
+const DROPPED_EFFORTS: ReadonlySet<string> = new Set(["ultra", "persistent"]);
 
 const ALIASES: Readonly<Record<string, string>> = {
   "gpt-latest": "gpt-6.1-sol",

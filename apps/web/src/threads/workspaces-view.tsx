@@ -24,9 +24,9 @@ import { useOpenBoard } from "@/orchestration/open-board";
 import { askingOf } from "@/orchestration/overview-sidebar";
 import { setWorkspacePaused } from "@/orchestration/pause-workspace";
 import { useNeedsYouCounts } from "@/orchestration/use-needs-you";
-import { useOrchestratorLedgers } from "@/orchestration/use-orchestration";
+import { selectQuietLedger, useOrchestratorLedgersSelect } from "@/orchestration/use-orchestration";
 import { useWorkerTally } from "@/orchestration/use-workspace-statuses";
-import { useOpenPrRows } from "@/reviews/open-prs";
+import { useOpenPrRows } from "@/reviews/use-open-prs";
 import { openWorkspaceSettings } from "@/settings/workspace-sheet";
 import { useThreadsStore } from "@/stores/threads";
 import { useThreadDialogs } from "@/thread/thread-dialogs-store";
@@ -81,10 +81,10 @@ export function WorkspacesList({
     [asks],
   );
   const ids = useMemo(() => workspaces.map((state) => state.workspace.id), [workspaces]);
-  const ledgers = useOrchestratorLedgers(ids);
+  const ledgers = useOrchestratorLedgersSelect(ids, selectQuietLedger);
   const { rows: prRows } = useOpenPrRows();
-  const byId = useThreadsStore((s) => s.byId);
-  const prs = useMemo(() => prsByWorkspace(prRows, byId), [prRows, byId]);
+  const meta = useThreadsStore((s) => s.meta);
+  const prs = useMemo(() => prsByWorkspace(prRows, meta), [prRows, meta]);
   const own = useThreadsStore(
     useShallow((s) =>
       Object.values(s.byId).filter(

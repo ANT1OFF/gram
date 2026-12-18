@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { installFlickerObserver } from "./flicker-observer";
 import { frames } from "./settled";
 
-// The right panel, watched by the flicker observer Bombadil runs (e2e/flicker-observer.ts): the
+// The right panel, watched by the flicker observer (e2e/flicker-observer.ts): the
 // diff stays on screen while a newer one is fetched after the tree moves.
 
 const flickers = (page: Page) => page.evaluate(() => window.gramFlicker!);
@@ -12,7 +12,7 @@ const MOCK_SETTINGS_KEY = "gram.mock.settings";
 
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.addInitScript(installFlickerObserver, {});
+  await page.addInitScript(installFlickerObserver);
 });
 
 test("an edit to the tree keeps the diff on screen until the newer one comes", async ({ page }) => {

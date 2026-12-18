@@ -112,7 +112,7 @@ export const permissionParams = (permission: "ask" | "auto" | "always-approve"):
 /**
  * The answer Gram gives a permission request itself, without a card (`answerItself`): Gram's own
  * app tools are the calls Grok names `gram__…`. A change under one of `guarded` (Gram's home for
- * Grok, by name, and `GROK_HOME`) always shows its card.
+ * Grok, by name, and `GROK_HOME`) shows its card outside Bypass.
  */
 export const autoAnswer = (
   mode: PermissionMode,

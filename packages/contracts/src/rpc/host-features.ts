@@ -23,6 +23,7 @@ export const HostFeature = /* @__PURE__ */ Schema.Literals([
   "agent-opencode-sessions",
   "agent-grok",
   "agent-antigravity",
+  "agent-copilot",
   "account-scope",
   "shared-folders",
   "shared-lazy",
@@ -35,5 +36,8 @@ export const HostFeature = /* @__PURE__ */ Schema.Literals([
   "memory-events",
   "session-carry",
   "stop-detached",
+  "worker-jobs",
+  "worker-waits",
+  "job-tails",
 ]);
 export type HostFeature = typeof HostFeature.Type;

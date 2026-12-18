@@ -21,18 +21,19 @@ export interface GateNeedsInput {
   readonly codexHome?: "user" | "owned" | "gateway" | undefined;
 }
 
-const HOLDS_NO_GATE: ReadonlyArray<AgentKind> = ["antigravity", "grok"];
+const HOLDS_NO_GATE: ReadonlyArray<AgentKind> = ["antigravity", "grok", "opencode"];
 
 /**
  * Whether `agent`'s sessions can't hold an outward gate in any mode: its outward approval has
  * harness-wide gaps. In Antigravity's and Grok Build's Auto and Bypass some external connector
- * calls run without reaching Gram.
+ * calls run without reaching Gram; under a gate OpenCode's session turns only its shell into an
+ * ask (`sessionRules`), so in Bypass every other tool, a connector's included, runs unasked.
  */
 export const holdsNoGate = (agent: AgentKind): boolean => HOLDS_NO_GATE.includes(agent);
 
 /**
  * What a gated thread lacks, shared by worker spawn, model changes and lowering autonomy.
- * The native Codex gate needs a prepared home. Antigravity and Grok Build have harness-wide gaps
+ * The native Codex gate needs a prepared home. Antigravity, Grok Build and OpenCode have harness-wide gaps
  * in outward approval coverage (`holdsNoGate`), so changing the thread's mode cannot qualify either.
  */
 export const gateNeeds = (input: GateNeedsInput): GateNeed | undefined => {
@@ -75,8 +76,8 @@ export const needsFullLine = (agent: AgentKind, hooked: boolean): string =>
  * reopen, a boot, an adoption, a model switch or a lowered charter can't bring one back under a
  * gate it can't hold. A plain thread, a dream and every other harness are left to their policy.
  */
-export const gatedRoleRefusal = (
-  thread: Pick<Thread, "role" | "spawnedBy" | "model">,
+export const gatedRoleRefusal = <M extends Pick<ModelRef, "agent">>(
+  thread: Pick<Thread, "role" | "spawnedBy"> & { readonly model: M },
   gate: OutwardGate | undefined,
   hooked: boolean,
 ): string | undefined => {
@@ -102,4 +103,16 @@ export const hookedRoleRefusal = (
 ): Effect.Effect<string | undefined> =>
   holdsNoGate(thread.model.agent)
     ? Effect.map(hookOn, (on) => (on ? gatedRoleRefusal(thread, "all", true) : undefined))
+    : Effect.succeed(undefined);
+
+/** A fresh switch and its preview must both refuse before the outgoing checkpoint. */
+export const orchestratorGateRefusal = (
+  model: Pick<ModelRef, "agent">,
+  gate: OutwardGate | undefined,
+  hookOn: Effect.Effect<boolean>,
+) =>
+  holdsNoGate(model.agent)
+    ? Effect.map(hookOn, (hooked) =>
+        gatedRoleRefusal({ role: "orchestrator", model }, hooked ? "all" : gate, hooked),
+      )
     : Effect.succeed(undefined);

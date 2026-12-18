@@ -209,12 +209,13 @@ describe("merge_when_ready", () => {
               ).toBe(true);
               const other = yield* otherRepoProject(world);
               const original = store.updateThread;
+              const arming = store.updateThreadDeciding;
               // Inject the change at the persistence boundary, after handler lookups and merge lock.
               // The actual transaction must see it, rather than trusting the gate's earlier snapshot.
               let inject = true;
-              store.updateThread = (id, f, authorityCaller) => {
+              store.updateThreadDeciding = (id, f, decision, authorityCaller, claimScan) => {
                 if (!inject || id !== worker.thread.id || authorityCaller === undefined)
-                  return original(id, f, authorityCaller);
+                  return arming(id, f, decision, authorityCaller, claimScan);
                 inject = false;
                 const mutation: Effect.Effect<unknown, ThreadNotFound | NotFound> =
                   change === "autonomy" || change === "pause" || change === "project"
@@ -270,7 +271,7 @@ describe("merge_when_ready", () => {
                       });
                 return mutation.pipe(
                   Effect.orDie,
-                  Effect.andThen(original(id, f, authorityCaller)),
+                  Effect.andThen(arming(id, f, decision, authorityCaller, claimScan)),
                 );
               };
               const error = yield* definition
@@ -279,7 +280,7 @@ describe("merge_when_ready", () => {
                   Effect.flip,
                   Effect.ensuring(
                     Effect.sync(() => {
-                      store.updateThread = original;
+                      store.updateThreadDeciding = arming;
                     }),
                   ),
                 );

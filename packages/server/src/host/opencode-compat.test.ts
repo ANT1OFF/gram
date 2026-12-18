@@ -8,7 +8,11 @@ const worker = (agent: "claude" | "opencode") => ({ threadId: `t-${agent}`, agen
 const digest = (workers: ReadonlyArray<ReturnType<typeof worker>>) =>
   ({
     text: "digest",
-    notice: { kind: "orchestration", features: [{ feature: "f", workers }] },
+    notice: {
+      kind: "orchestration",
+      budget: { liveWorkers: 0, maxConcurrentWorkers: 4, costUsdToday: 0 },
+      features: [{ feature: "f", workers }],
+    },
   }) as unknown as UserInput;
 
 describe("a digest for a host that doesn't know OpenCode", () => {

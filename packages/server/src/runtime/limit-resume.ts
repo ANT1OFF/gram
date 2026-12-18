@@ -9,7 +9,7 @@ import {
   earlyReleaseDue,
   limitClearedBy,
   limitTurnedOver,
-  accountOf,
+  holdsAccount,
   classifyLimit,
   BACKOFF_MAX_ATTEMPTS,
   backoffDelay,
@@ -25,7 +25,13 @@ import {
   type ReleaseWave,
 } from "./limit-wait.ts";
 import { type Runtime, locked, makeQueueItemId, type GetRuntime } from "./runtime-state.ts";
-import { admissionKey, makeLimitRelease } from "./limit-release.ts";
+import {
+  waitsUntil,
+  servingThread,
+  currentQuota,
+  admissionKey,
+  makeLimitRelease,
+} from "./limit-release.ts";
 import type {
   LimitWait,
   LimitCleared,
@@ -37,7 +43,7 @@ import type {
   ThreadStatus,
   ThreadError,
 } from "@gram/contracts";
-import { limitDetail } from "@gram/contracts";
+import { limitDetail, limitExpiresAt } from "@gram/contracts";
 import type { ResumeHold, QueueHold, TurnHold } from "./turn-holds.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { NotifyObservers } from "./runtime-observer.ts";
@@ -137,6 +143,19 @@ export const makeLimitResume = ({
   const releasable = (account: string, now: number): Effect.Effect<boolean> =>
     Effect.gen(function* () {
       if (Option.isNone(limitReadings)) return false;
+      if (
+        account.startsWith("antigravity/") &&
+        [...runtimes.values()].some(
+          ({ limitWait: w }) =>
+            w?.account === account &&
+            w.kind === "limit" &&
+            w.turnId !== undefined &&
+            !w.cancelled &&
+            w.cleared === undefined &&
+            w.resumeAt > now,
+        )
+      )
+        return false;
       const readings = yield* limitReadings.value.all ?? limitReadings.value.current;
       const last = earlyReleases.get(account);
       if (now < earlyReleaseDue(last) && !limitTurnedOver(readings, account, last, now)) {
@@ -152,17 +171,19 @@ export const makeLimitResume = ({
           ? -Infinity
           : (admissions.get(admissionKey(account, model)) ?? -Infinity);
       if (admittedAt > hitAt(account)) {
-        const newerRejection =
+        const blockingRejection =
           Option.isSome(limitReadings) &&
           (yield* limitReadings.value.all ?? limitReadings.value.current).some(
             (reading) =>
-              accountOf(reading) === account &&
+              holdsAccount(reading, account) &&
               reading.status === "rejected" &&
-              reading.at > admittedAt,
+              (reading.agent === "antigravity"
+                ? reading.at >= admittedAt
+                : reading.at > admittedAt),
           );
-        if (!newerRejection) return true;
+        if (!blockingRejection) return true;
       }
-      if (Option.isNone(limitReadings)) return false;
+      if (account.startsWith("antigravity//") || Option.isNone(limitReadings)) return false;
       const held = [...runtimes.values()].some(
         (each) =>
           each.limitWait?.account === account &&
@@ -184,32 +205,14 @@ export const makeLimitResume = ({
       if (Option.isNone(limitReadings)) return undefined;
       let until: number | undefined;
       for (const record of yield* limitReadings.value.all ?? limitReadings.value.current) {
-        const at = record.resetsAt;
-        if (record.status !== "rejected" || accountOf(record) !== account || at === undefined)
+        const at =
+          record.resetsAt ?? (record.quota === undefined ? undefined : limitExpiresAt(record));
+        if (record.status !== "rejected" || !holdsAccount(record, account) || at === undefined)
           continue;
         if (at > now && (until === undefined || at > until)) until = at;
       }
       return until;
     });
-
-  const waitsUntil = (account: string, now: number): number | undefined => {
-    let until: number | undefined;
-    for (const each of runtimes.values()) {
-      const wait = each.limitWait;
-      if (
-        wait?.kind === "limit" &&
-        wait.cancelled !== true &&
-        wait.cleared === undefined &&
-        wait.account === account &&
-        wait.resetsAt !== undefined &&
-        wait.resetsAt > now &&
-        (until === undefined || wait.resetsAt > until)
-      ) {
-        until = wait.resetsAt;
-      }
-    }
-    return until;
-  };
 
   const limitedUntil = (
     account: string,
@@ -218,7 +221,15 @@ export const makeLimitResume = ({
   ): Effect.Effect<number | undefined> =>
     Effect.gen(function* () {
       if (yield* goesAhead(account, now, model)) return undefined;
-      return (yield* rejectedUntil(account, now)) ?? waitsUntil(account, now);
+      if (account.startsWith("antigravity//")) {
+        const deadline = Math.max(
+          hitResets.get(account) ?? 0,
+          waitsUntil(runtimes, account, now) ?? 0,
+          (yield* rejectedUntil(account, now)) ?? 0,
+        );
+        return deadline > now ? deadline : undefined;
+      }
+      return (yield* rejectedUntil(account, now)) ?? waitsUntil(runtimes, account, now);
     });
 
   const storeWait = (rt: Runtime, wait: LimitWait | undefined, cleared?: LimitCleared) =>
@@ -244,16 +255,17 @@ export const makeLimitResume = ({
   ) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
-      const account =
-        rt.quota ?? (yield* quotaFor(yield* store.getThread(rt.threadId).pipe(Effect.orDie)));
+      const account = yield* currentQuota(rt, store, quotaFor, detail);
       const before = rt.resumedFrom;
       const ahead = rt.earlyFrom !== undefined && rt.earlyFrom > now ? rt.earlyFrom : undefined;
-      const others = waitsUntil(account, now);
+      const others = waitsUntil(runtimes, account, now);
       const found = classifyLimit(
         failure,
         detail,
         now,
-        yield* rejectedUntil(account, now),
+        account.startsWith("antigravity//")
+          ? yield* limitedUntil(account, now)
+          : yield* rejectedUntil(account, now),
         undefined,
         before?.resetsAt,
         ahead === undefined || failure.retryable ? others : Math.max(others ?? -Infinity, ahead),
@@ -284,7 +296,8 @@ export const makeLimitResume = ({
       }
       if (rt.earlyFrom !== undefined && retrying.has(rt.threadId)) evidenceTried.add(rt.threadId);
       const resetsAt = found.resetsAt ?? now + LIMIT_UNKNOWN_RESET_MS;
-      if (found.resetsAt !== undefined) hitResets.set(account, found.resetsAt);
+      if (account.startsWith("antigravity//") || found.resetsAt !== undefined)
+        hitResets.set(account, resetsAt);
       else hitResets.delete(account);
       return {
         kind: "limit",
@@ -322,18 +335,25 @@ export const makeLimitResume = ({
       yield* notifyObservers(rt.threadId, "onLimitWait", (observer) =>
         observer.onLimitWait?.(thread, wait),
       );
+      if (
+        hit &&
+        rt.turn?.model.agent === "antigravity" &&
+        rt.servingModel &&
+        rt.turn.model.model !== rt.servingModel
+      )
+        yield* release.modelChanged(rt, thread, rt.servingModel);
     });
 
-  const waitWithAccount = (rt: Runtime): Effect.Effect<boolean> =>
+  const waitWithAccount = (rt: Runtime, launching = false): Effect.Effect<boolean> =>
     Effect.gen(function* () {
       if (rt.limitWait !== undefined) return true;
       if (rt.admitted) return false;
       if (
         rt.turn !== undefined ||
-        !(rt.status === "idle" || rt.status === "error" || rt.status === "cold")
+        (!launching && !(rt.status === "idle" || rt.status === "error" || rt.status === "cold"))
       )
         return false;
-      const thread = yield* store.getThread(rt.threadId).pipe(Effect.orDie);
+      const thread = servingThread(rt, yield* store.getThread(rt.threadId).pipe(Effect.orDie));
       const account = yield* quotaFor(thread);
       if (
         rt.quota !== undefined &&
@@ -511,6 +531,14 @@ export const makeLimitResume = ({
             continue;
           }
         }
+        if (wait.account.startsWith("antigravity//")) {
+          const rt = yield* getRuntime(threadId);
+          const delay = yield* release.extendPoolWait(rt, thread.value);
+          if (delay !== undefined) {
+            yield* Effect.sleep(Duration.millis(delay));
+            continue;
+          }
+        }
         return yield* resumeWait(threadId);
       }
     }).pipe(
@@ -571,7 +599,7 @@ export const makeLimitResume = ({
           }
           if (!isShuttingDown()) {
             if (rt.reopenOnIdle) yield* reopenWhenIdle(rt);
-            yield* rt.queue.length > 0 ? drainQueue(rt) : pumpDeliveries(rt);
+            yield* rt.queue.length > 0 || rt.launch ? drainQueue(rt) : pumpDeliveries(rt);
           }
           return { thread, wait };
         }),
@@ -677,27 +705,28 @@ export const makeLimitResume = ({
       );
     });
 
-  const { startRelease, credentialsChanged, tryLimitWait, turnWentThrough, watchReadings } =
-    makeLimitRelease({
-      store,
-      runtimes,
-      getRuntime,
-      notifyObservers,
-      limitReadings,
-      accountChanged,
-      earlyReleases,
-      admissions,
-      retrying,
-      evidenceTried,
-      askedTries,
-      releasing,
-      releaseLock,
-      hitAt,
-      releasable,
-      storeWait,
-      armResume,
-      reopenNow,
-    });
+  const release = makeLimitRelease({
+    store,
+    runtimes,
+    getRuntime,
+    notifyObservers,
+    limitReadings,
+    accountChanged,
+    earlyReleases,
+    admissions,
+    retrying,
+    evidenceTried,
+    askedTries,
+    releasing,
+    releaseLock,
+    hitResets,
+    hitAt,
+    limitedUntil,
+    releasable,
+    storeWait,
+    armResume,
+    reopenNow,
+  });
 
   return {
     hitAt,
@@ -706,11 +735,7 @@ export const makeLimitResume = ({
     limitWaitOf,
     enterWait,
     waitWithAccount,
-    startRelease,
-    credentialsChanged,
-    tryLimitWait,
-    turnWentThrough,
-    watchReadings,
+    ...release,
     scheduleAccount,
     queueHeld,
     queueHoldsFor,

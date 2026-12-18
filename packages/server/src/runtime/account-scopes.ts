@@ -4,6 +4,17 @@ import { LOCAL_HOST_ID, type Thread, type HostUnavailable, sessionHostOf } from 
 import * as Effect from "effect/Effect";
 const keyOf = (thread: Thread) => JSON.stringify([sessionHostOf(thread), thread.model.agent]);
 
+const subscriptionKey = (thread: Thread, account: string) => {
+  if (
+    thread.model.agent !== "antigravity" ||
+    thread.model.profileId !== undefined ||
+    !account.startsWith("antigravity//")
+  )
+    return accountOf(thread.model);
+  const scope = account.indexOf('/"');
+  return scope === -1 ? account : account.slice(0, scope);
+};
+
 /** Remember successful observations. Missing metadata and probe failures are never a switch. */
 export const makeAccountScopes = (
   hosts: AgentHosts["Service"],
@@ -24,7 +35,7 @@ export const makeAccountScopes = (
       thread.model.profileId !== undefined
     )
       continue;
-    const prefix = accountOf(thread.model);
+    const prefix = subscriptionKey(thread, wait.account);
     if (wait.account === prefix && sessionHostOf(thread) === LOCAL_HOST_ID)
       known.set(keyOf(thread), undefined);
     else if (wait.account.startsWith(`${prefix}/"`)) {
@@ -91,7 +102,7 @@ export const makeAccountScopes = (
         Effect.map(
           (result) =>
             result.confirmed &&
-            accountOf({ ...thread.model, accountScope: result.scope }) !== previous,
+            subscriptionKey(thread, previous) + "/" + JSON.stringify(result.scope) !== previous,
         ),
       ),
     remember: (thread: Thread, login: string, previous: string | undefined) => {

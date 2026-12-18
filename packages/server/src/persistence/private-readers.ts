@@ -44,7 +44,7 @@ export const rememberPrivateIn = (
     Effect.gen(function* () {
       const rows =
         table === "threads"
-          ? yield* sql<{ data: string }>`SELECT data FROM threads WHERE id = ${id}`
+          ? yield* sql<{ data: string }>`SELECT thread_json AS data FROM threads WHERE id = ${id}`
           : yield* sql<{ data: string }>`SELECT data FROM closed_threads WHERE thread_id = ${id}`;
       const kept = rows[0] === undefined ? undefined : privateFieldsOf(rows[0].data);
       if (kept === undefined) return;
@@ -70,7 +70,7 @@ const checkoutAtOf = (value: unknown) => (isCheckoutAt(value) ? value : undefine
 export const notePrivateThreads = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
     for (const row of yield* sql<{ id: string; data: string }>`
-      SELECT id, data FROM threads WHERE json_extract(data, '$.readableBy') IS NOT NULL
+      SELECT id, thread_json AS data FROM threads WHERE json_extract(thread_json, '$.readableBy') IS NOT NULL
       UNION ALL
       SELECT thread_id AS id, data FROM closed_threads
         WHERE json_extract(data, '$.readableBy') IS NOT NULL
@@ -120,7 +120,7 @@ const MACHINE_FIELDS = [
 export const rememberHolderIn = (sql: SqlClient.SqlClient, threadId: string) =>
   Effect.gen(function* () {
     const rows = yield* sql<{ workspace_id: string; data: string }>`
-      SELECT w.id AS workspace_id, t.data FROM workspaces w JOIN threads t
+      SELECT w.id AS workspace_id, t.thread_json AS data FROM workspaces w JOIN threads t
         ON t.id = w.orchestrator_thread_id WHERE w.orchestrator_thread_id = ${threadId}`;
     for (const row of rows) {
       let stored: unknown;

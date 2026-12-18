@@ -1,6 +1,6 @@
 # Releasing Gram
 
-[Up: docs map](README.md) · [Updates](UPDATES.md)
+Up: docs map · [Updates](UPDATES.md)
 
 Releases, the update feed and issues all live in `ANT1OFF/gram`. A release is built and signed
 once on an Apple silicon Mac, with its Linux x64 files built on GitHub from the same commit, then
@@ -207,9 +207,10 @@ goes ahead with the Mac files, `release.json` records the run under `linuxPendin
 step is `release:stable linux`. A `--dry-run` still stops on a failed Linux build.
 
 It leaves a draft on `ANT1OFF/gram` (not a prerelease, not latest, with build notes that
-publication replaces) with eleven assets (seven while the Linux files are pending): the signed
-ZIP, `BUILD-INFO.json`, `BUNDLE-INVENTORY.json`, the bundle and web manifests, `SHA256SUMS.txt`
-and electron-updater's `latest-mac.yml`, then the Linux AppImage, .deb, `LINUX-BUILD.json` and
+publication replaces) with twelve assets. Eight are present while the Linux files are pending:
+the signed ZIP, `BUILD-INFO.json`, `BUNDLE-INVENTORY.json`, the bundle and web manifests,
+`SHA256SUMS.txt`, its signature `SHA256SUMS.txt.sig` and electron-updater's `latest-mac.yml`.
+The four Linux assets are the AppImage, .deb, `LINUX-BUILD.json` and
 `latest-linux.yml` (see [Linux files](#linux-files)). `release.json` in the work dir carries the version,
 source, draft ID, asset table and minimum macOS for the next phases. Without `--stable`,
 `release:rc` cuts a prerelease, which it publishes straight through and only from a private

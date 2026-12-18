@@ -268,7 +268,7 @@ export interface ShellMachines {
  * is offered; the deployment still has to refuse a model it does not allow.
  */
 /** The agents whose models the prompt box lists. */
-export type ShellAgent = "claude" | "codex" | "opencode" | "grok" | "antigravity";
+export type ShellAgent = "claude" | "codex" | "opencode" | "grok" | "antigravity" | "copilot";
 
 /** One model the prompt box lists, as the embedding app's `ShellModels.offered` is given it. */
 export interface ShellModelChoice {
@@ -639,6 +639,20 @@ export interface ShellSettingsPage {
 }
 
 /**
+ * A group of the embedding app's own settings on one of Gram's pages, after Gram's own groups:
+ * its title, one sentence on what it is for, then its rows.
+ */
+export interface ShellSettingsSection {
+  /** Lower-case words and dashes, unique on its page. */
+  readonly id: string;
+  readonly label: string;
+  readonly description: string;
+  /** Words Settings search finds it by, beyond its label and description. */
+  readonly keywords?: readonly string[];
+  readonly component: ComponentType;
+}
+
+/**
  * Settings as the embedding app has it: its own pages first, then those of Gram's it keeps. Gram's
  * pages are about the computer it runs on (agent CLIs, machines, the terminal, updates); a hosted
  * app keeps the ones that still mean something to the person in front of it.
@@ -659,6 +673,8 @@ export interface ShellSettings {
   readonly gram?: readonly string[];
   /** The app's own pages, listed before Gram's. */
   readonly pages?: readonly ShellSettingsPage[];
+  /** The app's own groups on Appearance, after Gram's, for how its own things look to a person. */
+  readonly appearance?: readonly ShellSettingsSection[];
 }
 
 /**
@@ -829,9 +845,9 @@ export interface ShellContributions {
    */
   readonly messages?: ShellMessages;
   /**
-   * Agents beyond Claude Code and Codex the pickers offer for the orchestrator and worker roles,
-   * where the server admits them too (`GRAM_ROLE_AGENTS`): only `grok` and `antigravity` are taken.
-   * Antigravity is offered for workers without it; naming it adds the orchestrator role. Read
+   * Agents beyond Claude Code and Codex the pickers offer for the orchestrator role, where the
+   * server admits them too. Only `grok` and `antigravity` are taken. Grok Build requires
+   * `GRAM_ROLE_AGENTS`. Antigravity switches are available without this option. Read
    * once, when the app mounts.
    */
   readonly roleAgents?: readonly ShellAgent[];
@@ -871,14 +887,28 @@ export interface GramServer {
  * A thread the in-memory server starts with, beside its own: a conversation of the embedding
  * app's, for previews and tests of the pages around the app, at an id the app chooses.
  */
+/** A finished tool call in a mock thread's message: its name as the agent called it, and its answer. */
+export interface MockToolCall {
+  readonly name: string;
+  readonly input?: unknown;
+  readonly output: unknown;
+}
+
 export interface MockThread {
   readonly id: string;
   readonly title: string;
-  /** Its conversation so far, as plain text, oldest first. */
+  /**
+   * Its conversation so far, oldest first. An assistant message's `tools` are calls it made before
+   * its text, each with its answer, drawn as any call is (and by `shell.toolCards` where one
+   * matches its name), so a fixture shows what a tool card looks like in its thread.
+   */
   readonly messages?: readonly {
     readonly role: "user" | "assistant";
     readonly text: string;
+    readonly tools?: readonly MockToolCall[];
   }[];
+  /** It is mid-turn: working on its last message, as a thread whose agent hasn't answered yet. */
+  readonly working?: boolean;
   /**
    * Makes it a worker of the named workspace's orchestrator, started with `brief` for `feature`,
    * when the mock has that workspace. `askedBy` is the id of another of these threads whose message
@@ -1234,6 +1264,8 @@ export type ShellThreadPanelComponent = ComponentType<{
 export type UseShellLocation = () => {
   /** The path under the app, without `basePath`. */
   readonly pathname: string;
+  /** The query string with its leading question mark, or an empty string. */
+  readonly search: string;
   /**
    * Moves the window to `to`, a path under the app. `replace` takes the place of the current entry
    * in the history instead of adding one: for a page that sends the window on (a redirect), so

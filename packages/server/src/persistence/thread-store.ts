@@ -1,3 +1,16 @@
+import {
+  completedReasonOf,
+  decodePlan,
+  type LedgerRead,
+  readLedger,
+  turnEndReasonOf,
+  TurnPlanJson,
+  turnRecord,
+  type TurnRow,
+} from "./ledger-reads.ts";
+import { noteWithdrawals } from "./default-period.ts";
+import type { PrCreationStore, DefaultAttempt } from "./pr-creations.ts";
+import { mergeHolder } from "./merge-holder.ts";
 import type { StoredActor } from "../host/ownership.ts";
 import {
   advanceDreamCursor,
@@ -10,7 +23,7 @@ import {
   applySettingsPatch,
   CLOSED_THREADS_LIMIT,
   type ClosedThread,
-  CompletedReason,
+  type CompletedReason,
   DEFAULT_SETTINGS,
   DRAFT_STASH_LIMIT,
   DraftStash,
@@ -37,7 +50,7 @@ import {
   PendingRequest,
   PERSONAL_SETTINGS,
   personalSettingKey,
-  PlanItem,
+  type PlanItem,
   type ProfileId,
   Project,
   ProjectId,
@@ -73,7 +86,6 @@ import {
   type WaitItem,
   type WakeConditionFired,
   type WakeConditionSeen,
-  withoutHelperSteps,
   withoutPersonalSettings,
   WorkerReport,
   WorkspaceId,
@@ -121,7 +133,23 @@ import {
   readableRow,
   readableRows,
 } from "./stored.ts";
-import { durableCommit, durableSqliteLayer } from "./durable-commit.ts";
+import { durableCommit, durableRecord, durableSqliteLayer } from "./durable-commit.ts";
+import {
+  admitted,
+  checkedDefaults,
+  decideRevoking,
+  invalidateCarried,
+  type StoredThreads,
+} from "./merge-default.ts";
+import { mergeRecordWrites } from "./merge-record-store.ts";
+import {
+  type MergeAtStake,
+  type MergeDecisionUnrecorded,
+  readPrMergeDecision,
+  unrecordedFrom,
+  type PrMergeDecision,
+  type StoredPrMergeDecision,
+} from "./pr-merge-decisions.ts";
 import { makeMessageReceipts } from "./message-receipts.ts";
 import { makeWaitRows } from "./wait-rows.ts";
 import { MergeFence, type PendingMerge } from "./merge-fence.ts";
@@ -383,8 +411,6 @@ export interface ThreadPlanRecord {
   readonly turnPlan: ReadonlyArray<PlanItem> | undefined;
 }
 
-const TurnPlanJson = Schema.Array(PlanItem);
-
 const samePrRef = (
   a: { readonly repo: string; readonly number: number },
   b: { readonly repo: string; readonly number: number },
@@ -433,7 +459,7 @@ const StoredActorJson = Schema.Union([
   Schema.Struct({ person: Schema.optionalKey(Schema.String) }),
 ]);
 
-export interface ThreadStoreShape {
+export interface ThreadStoreShape extends PrCreationStore {
   readonly messageReceipt: ReturnType<typeof makeMessageReceipts>;
   usageOverview(
     query: UsageOverviewQuery,
@@ -484,13 +510,20 @@ export interface ThreadStoreShape {
     { readonly thread: Thread; readonly context: ThreadUpdateContext },
     ThreadNotFound
   >;
+  armDefault(
+    id: ThreadId,
+    pr: PendingMerge["pr"],
+    eligible: DefaultAttempt | ((owner: Thread, context: ThreadUpdateContext) => boolean),
+  ): Effect.Effect<Thread | undefined, MergeDecisionUnrecorded>;
   listMergeFences: Effect.Effect<ReadonlyArray<MergeFence>>;
-  putMergeFence(fence: MergeFence): Effect.Effect<void>;
+  putMergeFence(fence: MergeFence, landed?: PendingMerge["pr"]): Effect.Effect<void>;
   /**
    * Writes the launch-reservation `fence` only while no thread other than `excluding` binds `pr`,
    * scanned in the same transaction; `false` (nothing written) when one does. Closes the bind race
    * at the launch fence: a competing `pr_bind` committed since the launch's last conflict scan is
-   * seen here, where a separate final scan would still race the commit.
+   * seen here, where a separate final scan would still race the commit. `stale` (nothing written)
+   * when the merge record says the launch may never go (`launchStillAllowed`), decided before any
+   * contention, so a stale launch never reads as one to retry.
    */
   reserveMergeFence(
     fence: MergeFence,
@@ -498,7 +531,7 @@ export interface ThreadStoreShape {
     excluding: ThreadId,
     authorized?: (thread: Thread | undefined, context: ThreadUpdateContext | undefined) => boolean,
     authorityCaller?: ThreadId,
-  ): Effect.Effect<boolean>;
+  ): Effect.Effect<boolean | "stale">;
   /** Re-check authority and exact pending attempt atomically with its FULL commit. */
   reconcileMergeFence(
     fence: MergeFence,
@@ -523,6 +556,69 @@ export interface ThreadStoreShape {
     authorityCaller?: ThreadId,
     claimScan?: { readonly pr: { readonly repo: string; readonly number: number } },
   ): Effect.Effect<Thread, ThreadNotFound>;
+  /**
+   * `updateThread` that also records a merge decision (`pr_merge_decisions`) in the same durable
+   * transaction. `decision` is asked with the thread as it will be written, after normalizing and
+   * the store's own guards, so it sees what the edit actually did; `undefined` (a refusal, or an
+   * edit the guards undid) records nothing. Nothing commits when the write fails.
+   */
+  updateThreadDeciding(
+    id: ThreadId,
+    f: (thread: Thread, context?: ThreadUpdateContext) => Thread,
+    decision: (written: Thread) => PrMergeDecision | undefined,
+    authorityCaller?: ThreadId,
+    claimScan?: { readonly pr: { readonly repo: string; readonly number: number } },
+  ): Effect.Effect<Thread, ThreadNotFound | MergeDecisionUnrecorded>;
+  /**
+   * Records a merge decision with no thread edit, durably (`pr_merge_decisions`). A stop or decline
+   * on a default arm revokes it in the same transaction (`decideRevoking`).
+   */
+  recordPrMergeDecision(decision: PrMergeDecision): Effect.Effect<void, MergeDecisionUnrecorded>;
+  /**
+   * Reserves a merge card's pull request before it is shown, durably, revoking a default armed on
+   * it (`reserveRevoking`).
+   */
+  reserveMergeRequest(
+    requestId: string,
+    threadId: ThreadId,
+    stake: MergeAtStake,
+  ): Effect.Effect<void, MergeDecisionUnrecorded>;
+  /**
+   * Ends an open merge card with `decision`, durably and together (`resolveMergeRequest`): `false`,
+   * with nothing written, when the card was no longer open.
+   */
+  resolveMergeRequest(
+    threadId: ThreadId,
+    requestId: RequestId,
+    decision: PrMergeDecision,
+  ): Effect.Effect<boolean, MergeDecisionUnrecorded>;
+  /**
+   * Ends an exchange with the embedding app's hook reserved as `exchangeId`, with how it ended
+   * when that decided anything, durably and together (`endMergeExchange`).
+   */
+  endMergeExchange(
+    threadId: ThreadId,
+    exchangeId: string,
+    decision: PrMergeDecision | undefined,
+  ): Effect.Effect<boolean, MergeDecisionUnrecorded>;
+  /**
+   * Releases card `requestId`'s reservation when the card itself never made it into the store
+   * (`releaseUnshownRequest`), leaving its uncertain decision.
+   */
+  releaseUnshownRequest(
+    threadId: ThreadId,
+    requestId: string,
+  ): Effect.Effect<void, MergeDecisionUnrecorded>;
+  /** Claims a freeze's restoring of `pr`'s auto-merge, durably (`claimRestoration`). */
+  claimRestoration(pr: {
+    readonly repo: string;
+    readonly number: number;
+  }): Effect.Effect<string | undefined, MergeDecisionUnrecorded>;
+  /** The merge decision recorded on `pr`, if any. */
+  prMergeDecision(pr: {
+    readonly repo: string;
+    readonly number: number;
+  }): Effect.Effect<StoredPrMergeDecision | undefined>;
   /** Sets `completedAt` with its reason, or clears both. */
   setCompletion(
     id: ThreadId,
@@ -760,6 +856,7 @@ export interface ThreadStoreShape {
     endedAt: number,
     except?: ReadonlySet<ThreadId>,
   ): Effect.Effect<ReadonlyArray<TurnRecord>>;
+  ledgerReads(ids: ReadonlyArray<ThreadId>): Effect.Effect<ReadonlyMap<ThreadId, LedgerRead>>;
   /** The usage of the latest ended turn that reported any; `undefined` without one. */
   lastTurnUsage(threadId: ThreadId): Effect.Effect<UsageSummary | undefined>;
   /**
@@ -1215,13 +1312,6 @@ const alreadyHere = (message: string) => new InvalidState({ message });
 
 const roleOf = (role: string): GramUIMessage["role"] =>
   role === "user" || role === "system" ? role : "assistant";
-const isCompletedReason = Schema.is(CompletedReason);
-const completedReasonOf = (reason: string | null | undefined) =>
-  isCompletedReason(reason) ? reason : undefined;
-const isTurnEndReason = Schema.is(TurnEndReason);
-const turnEndReasonOf = (reason: string | null | undefined) =>
-  isTurnEndReason(reason) ? reason : undefined;
-
 const toJson = <S extends Schema.Top>(schema: S, value: S["Type"]): string =>
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- stored values are JSON, so any stored schema encodes to unknown
   JSON.stringify(Schema.encodeSync(schema as unknown as Schema.Codec<S["Type"], unknown>)(value));
@@ -1301,12 +1391,10 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
       const commitReservation = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         durableCommit(sql, effect);
 
-      const durableFence = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-        run(durableCommit(sql, effect));
       const writeMergeFence = (fence: MergeFence) =>
-        sql`INSERT INTO merge_fences (key, data)
+        sql`INSERT INTO merge_fences (key, launch)
         VALUES (${fence.key}, ${toJson(MergeFence, fence)})
-        ON CONFLICT (key) DO UPDATE SET data = excluded.data`.pipe(Effect.asVoid);
+        ON CONFLICT (key) DO UPDATE SET launch = excluded.launch`.pipe(Effect.asVoid);
 
       const insertSettingsAudit = (entry: SettingsAuditEntry) =>
         Effect.gen(function* () {
@@ -1484,28 +1572,8 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         Effect.gen(function* () {
           const [row] = yield* sql<{ plan: string | null; turn_plan: string | null }>`
             SELECT plan, turn_plan FROM thread_plans WHERE thread_id = ${threadId}`;
-          const plan = row?.plan == null ? undefined : decodeStored(ThreadPlan, row.plan);
-          const turnPlan =
-            row?.turn_plan == null ? undefined : decodeStored(TurnPlanJson, row.turn_plan);
-          const record: ThreadPlanRecord = {
-            plan:
-              plan === undefined
-                ? undefined
-                : withoutHelperSteps(
-                    yield* readableRow(unreadable, "thread_plans.plan", threadId, plan),
-                  ),
-            turnPlan:
-              turnPlan === undefined
-                ? undefined
-                : yield* readableRow(unreadable, "thread_plans.turn_plan", threadId, turnPlan),
-          };
-          return {
-            record,
-            unreadPlan: plan?.ok === false ? row!.plan! : undefined,
-            unreadTurnPlan: turnPlan?.ok === false ? row!.turn_plan! : undefined,
-          };
+          return yield* decodePlan(unreadable, threadId, row);
         });
-
       interface WakeRow {
         id: string;
         thread_id: string;
@@ -1697,7 +1765,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
           notePrivacy(thread);
           noteReaders(thread);
           yield* sql`INSERT INTO threads
-            (id, project_id, agent_session_id, pinned, parked, created_at, last_activity_at, data,
+            (id, project_id, agent_session_id, pinned, parked, created_at, last_activity_at, thread_json,
               host_id)
           VALUES (${thread.id}, ${thread.projectId}, ${thread.agentSessionId ?? null},
             ${thread.pinned ? 1 : 0}, ${thread.parked ? 1 : 0}, ${thread.createdAt},
@@ -1708,14 +1776,14 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
             pinned = excluded.pinned,
             parked = excluded.parked,
             last_activity_at = excluded.last_activity_at,
-            data = excluded.data`;
+            thread_json = excluded.thread_json`;
           return thread;
         });
 
       let listedThreads: { token: string; threads: ReadonlyArray<Thread> } | undefined;
 
       const readThread = (id: ThreadId) =>
-        sql<{ data: string }>`SELECT data FROM threads WHERE id = ${id}`.pipe(
+        sql<{ data: string }>`SELECT thread_json AS data FROM threads WHERE id = ${id}`.pipe(
           Effect.flatMap((rows) =>
             rows[0] === undefined
               ? Effect.succeed(undefined)
@@ -1735,28 +1803,57 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
           ),
         );
 
+      const storedThreads: StoredThreads = {
+        read: (id) =>
+          readThread(id).pipe(Effect.catchTag("ThreadNotFound", () => Effect.succeed(undefined))),
+        write: writeThread,
+      };
+
+      const editThread = (
+        id: ThreadId,
+        f: Parameters<ThreadStoreShape["updateThread"]>[1],
+        authorityCaller: ThreadId | undefined,
+        claimScan: Parameters<ThreadStoreShape["updateThread"]>[3],
+        decision?: Parameters<ThreadStoreShape["updateThreadDeciding"]>[2],
+      ) =>
+        Effect.gen(function* () {
+          const thread = yield* readThread(id);
+          const base =
+            authorityCaller === undefined && claimScan === undefined
+              ? undefined
+              : yield* readThreadAuthority(thread, authorityCaller ?? id);
+          const context =
+            claimScan === undefined
+              ? base
+              : {
+                  ...base!,
+                  prClaimedByOther: yield* otherThreadBindsPr(id, claimScan.pr),
+                  prArmedByOther: armedByOther((yield* claimRows).threads, id, claimScan.pr),
+                };
+          const next = yield* holdForReservations(
+            thread,
+            keepReader(thread, normalizeThreadPrs(f(thread, context))),
+          ).pipe(Effect.flatMap((held) => holdForArmedFollowers(thread, held)));
+          const stamped = stampParked(thread, next, Date.now());
+          const decided = decision?.(stamped);
+          const written =
+            decided === undefined
+              ? stamped
+              : ((yield* decideRevoking(sql, decided, Date.now(), storedThreads, stamped)) ??
+                stamped);
+          return yield* writeThread(yield* checkedDefaults(sql, thread, written, Date.now()));
+        });
       const updateThread: ThreadStoreShape["updateThread"] = (id, f, authorityCaller, claimScan) =>
-        tx(
-          Effect.gen(function* () {
-            const thread = yield* readThread(id);
-            const base =
-              authorityCaller === undefined && claimScan === undefined
-                ? undefined
-                : yield* readThreadAuthority(thread, authorityCaller ?? id);
-            const context =
-              claimScan === undefined
-                ? base
-                : {
-                    ...base!,
-                    prClaimedByOther: yield* otherThreadBindsPr(id, claimScan.pr),
-                    prArmedByOther: armedByOther((yield* claimRows).threads, id, claimScan.pr),
-                  };
-            const next = yield* holdForReservations(
-              thread,
-              keepReader(thread, normalizeThreadPrs(f(thread, context))),
-            ).pipe(Effect.flatMap((held) => holdForArmedFollowers(thread, held)));
-            return yield* writeThread(stampParked(thread, next, Date.now()));
-          }),
+        tx(editThread(id, f, authorityCaller, claimScan));
+      const updateThreadDeciding: ThreadStoreShape["updateThreadDeciding"] = (
+        id,
+        f,
+        decision,
+        authorityCaller,
+        claimScan,
+      ) =>
+        durableRecord(sql, editThread(id, f, authorityCaller, claimScan, decision)).pipe(
+          Effect.catch((e) => Effect.fail(e instanceof SqlError ? unrecordedFrom(e) : e)),
         );
 
       const takeRev = (threadId: string, reset = false) =>
@@ -1808,14 +1905,6 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
             return rev;
           }),
         );
-
-      interface TurnRow {
-        id: string;
-        thread_id: string;
-        started_at: number;
-        ended_at: number | null;
-        reason: string | null;
-      }
 
       const entityStore = <S extends Schema.Top & { Type: { id: string } }>(
         table: "labels" | "palettes" | "profiles",
@@ -2016,6 +2105,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
       const writeWorkspace = (state: WorkspaceState) =>
         Effect.gen(function* () {
           const id = state.workspace.id;
+          yield* noteWithdrawals(sql, state);
           yield* sql`INSERT INTO workspaces (id, orchestrator_thread_id, created_at, data)
           VALUES (${id}, ${state.workspace.orchestratorThreadId ?? null},
             ${state.workspace.createdAt}, ${toJson(WorkspaceState, state)})
@@ -2067,7 +2157,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         id: string;
         data: string;
         parked: number;
-      }>`SELECT id, data, parked FROM threads`.pipe(
+      }>`SELECT id, thread_json AS data, parked FROM threads`.pipe(
         Effect.flatMap((rows) =>
           Effect.gen(function* () {
             const threads: Array<Thread> = [];
@@ -2101,7 +2191,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         );
 
       const reservationsOfOthers = (excludeId: ThreadId) =>
-        sql<{ data: string }>`SELECT data FROM merge_fences`.pipe(
+        sql<{ data: string }>`SELECT launch AS data FROM merge_fences`.pipe(
           Effect.map((rows) =>
             rows.flatMap((row) => {
               const pending = Schema.decodeUnknownSync(MergeFence)(JSON.parse(row.data)).pending;
@@ -2440,11 +2530,17 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
               const before = Option.getOrUndefined(
                 yield* readThread(thread.id).pipe(Effect.option),
               );
+              const incoming = yield* admitted(sql, before, thread, Date.now());
               return yield* writeThread(
                 yield* holdForReservations(
                   before,
-                  before === undefined ? thread : keepReader(before, thread),
-                ).pipe(Effect.flatMap((held) => holdForArmedFollowers(before, held))),
+                  before === undefined ? incoming : keepReader(before, incoming),
+                ).pipe(
+                  Effect.flatMap((held) => holdForArmedFollowers(before, held)),
+                  Effect.flatMap((held) =>
+                    checkedDefaults(sql, [before, incoming], held, Date.now()),
+                  ),
+                ),
               );
             }),
           ),
@@ -2488,52 +2584,24 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
               return { thread, context: yield* readThreadAuthority(thread, callerId) };
             }),
           ),
+        updateThreadDeciding,
+        ...mergeRecordWrites(
+          sql,
+          yield* mergeHolder(sql),
+          storedThreads,
+          readThreadAuthority,
+          claimRows,
+          otherThreadBindsPr,
+          writeMergeFence,
+        ),
+        prMergeDecision: (pr) => run(readPrMergeDecision(sql, pr)),
         listMergeFences: run(
-          sql<{ data: string }>`SELECT data FROM merge_fences`.pipe(
+          sql<{ data: string }>`SELECT launch AS data FROM merge_fences`.pipe(
             Effect.map((rows) =>
               rows.map((row) => Schema.decodeUnknownSync(MergeFence)(JSON.parse(row.data))),
             ),
           ),
         ),
-        putMergeFence: (fence) => durableFence(writeMergeFence(fence)),
-        reserveMergeFence: (fence, pr, excluding, authorized, authorityCaller) =>
-          durableFence(
-            Effect.gen(function* () {
-              if (yield* otherThreadBindsPr(excluding, pr)) return false;
-              if (authorized !== undefined) {
-                const owner = Option.getOrUndefined(
-                  yield* readThread(excluding).pipe(Effect.option),
-                );
-                const context =
-                  owner === undefined
-                    ? undefined
-                    : yield* readThreadAuthority(owner, authorityCaller ?? excluding);
-                if (!authorized(owner, context)) return false;
-              }
-              yield* writeMergeFence(fence);
-              return true;
-            }),
-          ),
-        reconcileMergeFence: (fence, expected, caller, authorized) =>
-          durableFence(
-            Effect.gen(function* () {
-              const rows = yield* sql<{
-                data: string;
-              }>`SELECT data FROM merge_fences WHERE key = ${fence.key}`;
-              const current =
-                rows[0] === undefined
-                  ? undefined
-                  : Schema.decodeUnknownSync(MergeFence)(JSON.parse(rows[0].data));
-              if (JSON.stringify(current?.pending) !== JSON.stringify(expected)) return false;
-              const owner = yield* readThread(expected.threadId).pipe(Effect.option);
-              const thread = Option.getOrUndefined(owner);
-              const context =
-                thread === undefined ? undefined : yield* readThreadAuthority(thread, caller);
-              if (!authorized(thread, context)) return false;
-              yield* writeMergeFence(fence);
-              return true;
-            }),
-          ),
         listThreads: run(
           Effect.gen(function* () {
             const [version] = yield* sql<{
@@ -2545,7 +2613,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
             const rows = yield* sql<{
               id: string;
               data: string;
-            }>`SELECT id, data FROM threads ORDER BY sort_order, created_at`;
+            }>`SELECT id, thread_json AS data FROM threads ORDER BY sort_order, created_at`;
             const threads = yield* readableRows(
               unreadable,
               "threads",
@@ -2566,9 +2634,11 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         removeThread: (id) =>
           tx(
             Effect.gen(function* () {
+              const gone = yield* storedThreads.read(id);
+              if (gone !== undefined) yield* invalidateCarried(sql, gone, Date.now());
               for (const table of [
                 "queue_items",
-                "requests",
+                "pending_requests",
                 "tasks",
                 "messages",
                 "turns",
@@ -2592,11 +2662,15 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         closeThread: (id, closedAt) =>
           tx(
             Effect.gen(function* () {
-              const live = yield* sql<{ data: string }>`SELECT data FROM threads WHERE id = ${id}`;
+              const live = yield* sql<{
+                data: string;
+              }>`SELECT thread_json AS data FROM threads WHERE id = ${id}`;
               if (live.length === 0) return;
-              const linked = yield* sql<{ data: string }>`SELECT data FROM threads
-                WHERE CASE WHEN json_valid(data)
-                  THEN json_extract(data, '$.spawnedBy.threadId') = ${id} ELSE 0 END`;
+              const closing = yield* storedThreads.read(id);
+              if (closing !== undefined) yield* invalidateCarried(sql, closing, Date.now());
+              const linked = yield* sql<{ data: string }>`SELECT thread_json AS data FROM threads
+                WHERE CASE WHEN json_valid(thread_json)
+                  THEN json_extract(thread_json, '$.spawnedBy.threadId') = ${id} ELSE 0 END`;
               const workers = linked.flatMap((row): Array<ClosedWorker> => {
                 const decoded = decodeStored(Thread, row.data);
                 return decoded.ok && decoded.value.spawnedBy !== undefined
@@ -2614,7 +2688,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                 FROM turns WHERE thread_id = ${id}`;
               for (const table of [
                 "queue_items",
-                "requests",
+                "pending_requests",
                 "tasks",
                 "messages",
                 "turns",
@@ -3115,6 +3189,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
               ),
             ),
           ),
+        ledgerReads: (ids) => run(readLedger(sql, unreadable, ids)),
         lastTurnUsage: (threadId) =>
           run(
             sql<{ id: string; usage: string }>`SELECT id, usage FROM turns
@@ -3139,13 +3214,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
               Effect.map((rows) => {
                 const r = rows[0];
                 if (r === undefined) return undefined;
-                return {
-                  id: TurnId.make(r.id),
-                  threadId: ThreadId.make(r.thread_id),
-                  startedAt: Number(r.started_at),
-                  endedAt: r.ended_at === null ? undefined : Number(r.ended_at),
-                  reason: turnEndReasonOf(r.reason),
-                } satisfies TurnRecord;
+                return turnRecord(r);
               }),
             ),
           ),
@@ -3167,23 +3236,23 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
 
         putRequest: (threadId, request, createdAt) =>
           run(
-            sql`INSERT INTO requests (thread_id, id, created_at, request)
+            sql`INSERT INTO pending_requests (thread_id, id, created_at, request)
               VALUES (${threadId}, ${request.id}, ${createdAt}, ${toJson(PendingRequest, request)})
               ON CONFLICT (thread_id, id) DO UPDATE SET request = excluded.request`,
           ),
         removeRequest: (threadId, requestId) =>
           tx(
             Effect.gen(function* () {
-              const rows = yield* sql<{ id: string }>`SELECT id FROM requests
+              const rows = yield* sql<{ id: string }>`SELECT id FROM pending_requests
                 WHERE thread_id = ${threadId} AND id = ${requestId}`;
               if (rows.length === 0) return false;
-              yield* sql`DELETE FROM requests WHERE thread_id = ${threadId} AND id = ${requestId}`;
+              yield* sql`DELETE FROM pending_requests WHERE thread_id = ${threadId} AND id = ${requestId}`;
               return true;
             }),
           ),
         listRequests: (threadId) =>
           run(
-            sql<{ id: string; request: string }>`SELECT id, request FROM requests
+            sql<{ id: string; request: string }>`SELECT id, request FROM pending_requests
               WHERE thread_id = ${threadId} ORDER BY created_at, rowid`.pipe(
               Effect.flatMap((rows) =>
                 readableRows(
@@ -3196,13 +3265,6 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
               ),
             ),
           ),
-        clearRequests: (threadId) =>
-          run(
-            threadId === undefined
-              ? sql`DELETE FROM requests`
-              : sql`DELETE FROM requests WHERE thread_id = ${threadId}`,
-          ),
-
         listThreadWakes: run(
           sql<WakeRow>`SELECT id, thread_id, at, set_at, note, pr FROM thread_wakes
             ORDER BY at, rowid`.pipe(Effect.flatMap((rows) => wakeRows(rows))),
@@ -3923,8 +3985,8 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                 holder === undefined
                   ? []
                   : yield* sql<{ id: string }>`SELECT id FROM threads
-                      WHERE json_extract(data, '$.spawnedBy.threadId') = ${holder}
-                        AND json_extract(data, '$.spawnedBy.feature') = ${from}`;
+                      WHERE json_extract(thread_json, '$.spawnedBy.threadId') = ${holder}
+                        AND json_extract(thread_json, '$.spawnedBy.feature') = ${from}`;
               const renamed: Array<Thread> = [];
               for (const row of rows) {
                 const thread = yield* readThread(ThreadId.make(row.id)).pipe(

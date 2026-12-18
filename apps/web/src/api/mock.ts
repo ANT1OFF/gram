@@ -121,6 +121,7 @@ import type { MockWorkersSimulation } from "./mock-workers";
 
 import { createMockClosedThreads } from "./mock-closed";
 import { createMockDreams } from "./mock-dreams";
+import { type SeededMessage, seededMessages } from "./mock-seeded";
 import { createAgentRuntimeMock } from "./agent-runtime/mock";
 import { agentSupportMock } from "./agent-support/mock";
 import { createAppMock } from "./app/mock";
@@ -379,7 +380,9 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Th
     this.#profiles = createProfilesMock(this.world, agents);
     this.#autoplay = new Map(options.autoplay === false ? [] : Object.entries(AUTOPLAY));
     this.#closed = createMockClosedThreads(options.persist === true);
-    this.#composer = createComposerMock(this.world, options.persist === true);
+    this.#composer = createComposerMock(this.world, options.persist === true, (threadId) =>
+      this.threadBrowserStatus(threadId),
+    );
     const closedEarlier = this.#closed.ids();
     const seeds = mockStartsFresh() ? [] : seedSummaries();
     const calm = mockStartsRealistic();
@@ -1539,7 +1542,8 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Th
   async simulateThread(seed: {
     readonly id: string;
     readonly title: string;
-    readonly messages?: readonly { readonly role: "user" | "assistant"; readonly text: string }[];
+    readonly messages?: readonly SeededMessage[];
+    readonly working?: boolean;
     readonly worker?: {
       readonly workspace: string;
       readonly feature: string;
@@ -1624,7 +1628,7 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Th
     const said = awaiting === undefined ? (seed.messages ?? []) : [];
     const runtime = this.#add({
       thread,
-      status: awaiting === undefined ? "idle" : "cold",
+      status: awaiting !== undefined ? "cold" : seed.working === true ? "running" : "idle",
       pendingRequests: [],
       queue:
         awaiting === undefined
@@ -1637,41 +1641,9 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Th
               })),
       capabilities: MOCK_CAPABILITIES,
     });
-    const brief: readonly GramUIMessage[] =
-      worker === undefined
-        ? []
-        : [
-            {
-              id: `${seed.id}-brief`,
-              role: "user",
-              metadata: { createdAt: at },
-              parts: [
-                {
-                  type: "data-thread-origin",
-                  data: {
-                    threadId: worker.orchestrator.id,
-                    title: worker.orchestrator.title,
-                    depth: 1,
-                    role: "orchestrator",
-                    mode: "queue",
-                    ...(askedBy === undefined ? {} : { askedBy }),
-                  },
-                },
-                { type: "text", text: worker.brief },
-              ],
-            },
-          ];
     runtime.fold.apply({
       type: "messages",
-      messages: [
-        ...brief,
-        ...said.map((message, index): GramUIMessage => ({
-          id: `${seed.id}-m${index}`,
-          role: message.role,
-          metadata: { createdAt: at },
-          parts: [{ type: "text", text: message.text }],
-        })),
-      ],
+      messages: seededMessages(seed.id, at, said, worker && { ...worker, askedBy }),
     });
     runtime.fold.apply({ type: "caughtUp", rev: this.#rev });
     this.#emit({ type: "thread.upsert", thread });

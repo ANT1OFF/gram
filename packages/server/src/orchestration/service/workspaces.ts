@@ -1,3 +1,4 @@
+import { publishWithdrawals } from "./withdrawals.ts";
 import {
   admitThread,
   callerPerson,
@@ -22,7 +23,6 @@ import {
   type Thread,
   type ThreadId,
   type WorkspaceState,
-  slotAgent,
   withWorkspaceEnvironment,
 } from "@gram/contracts";
 import { samePath } from "@gram/git";
@@ -36,14 +36,7 @@ import { randomUUID } from "node:crypto";
 import { subscriptionTaskCharter } from "../task-models.ts";
 import { sameTaskModel } from "../task-selection.ts";
 import { outboxForNewOrchestrator, withNotes } from "../outbox.ts";
-import { admittedForRole, kindName } from "../rules.ts";
-import {
-  OUTBOX_UNREADABLE_DETAIL,
-  DIGEST_KEY,
-  refuseConnectorEntries,
-  underKeysOf,
-  type OrchestrationKit,
-} from "./kit.ts";
+import { OUTBOX_UNREADABLE_DETAIL, DIGEST_KEY, underKeysOf, type OrchestrationKit } from "./kit.ts";
 import type { Charter } from "./charter.ts";
 import { makeKeyedLock } from "../../git/keyed-lock.ts";
 import { admitWorkspaceReader, projectWorkspaceOf } from "./reader-workspaces.ts";
@@ -61,6 +54,7 @@ export interface WorkspacesDeps {
   ) => Effect.Effect<HostId | undefined, InvalidState>;
   readonly forgetReasons: Digests["forgetReasons"];
   readonly openModel: TaskStartup["openModel"];
+  readonly startupKeys: TaskStartup["startupKeys"];
   readonly endRecovery: Pauses["endRecovery"];
   readonly deliveryFor: Digests["deliveryFor"];
   readonly checkCharter: Charter["checkCharter"];
@@ -224,22 +218,13 @@ export const makeWorkspaces = (kit: OrchestrationKit, deps: WorkspacesDeps) => {
             }
             yield* projectsOf(projectIds);
             const given = input.charter;
-            if (given !== undefined) {
-              if (input.id !== undefined) {
-                return yield* new InvalidState({
-                  message: "A saved workspace's charter changes through orchestrator.setCharter.",
-                });
-              }
-              yield* refuseConnectorEntries(given);
-              const own = slotAgent(given.orchestratorModel);
-              if (own !== undefined && !admittedForRole(own, "orchestrator")) {
-                return yield* new InvalidState({
-                  message: `${kindName(own)} threads can't be orchestrators yet.`,
-                });
-              }
-            }
+            if (given !== undefined && input.id !== undefined)
+              return yield* new InvalidState({
+                message: "A saved workspace's charter changes through orchestrator.setCharter.",
+              });
             if (input.id === undefined) {
               const charter = given ?? subscriptionTaskCharter((yield* store.getSettings).agents);
+              yield* checkCharter(undefined, charter);
               const state: WorkspaceState = {
                 workspace: {
                   id: Schema.decodeSync(WorkspaceId)(randomUUID()),
@@ -401,6 +386,7 @@ export const makeWorkspaces = (kit: OrchestrationKit, deps: WorkspacesDeps) => {
               spawnLock.withLocks([id], registryLock.withPermits(1)(write)),
             )
         ).pipe(
+          publishWithdrawals(kit),
           Effect.tap((committed) => (committed === undefined ? Effect.void : follow(committed))),
         ),
       );
@@ -484,66 +470,78 @@ export const makeWorkspaces = (kit: OrchestrationKit, deps: WorkspacesDeps) => {
       }),
     );
 
-  const open: OrchestrationShape["open"] = (target, selected, requireNew = false) =>
-    Effect.gen(function* () {
-      const state =
-        "projectId" in target
-          ? yield* workspaceOfProject(target.projectId, target.autonomy, selected)
-          : yield* store.getWorkspace(target.workspaceId);
-      yield* admitWorkspaceReader(state);
-      const { workspace } = state;
-      const holder =
-        workspace.orchestratorThreadId === undefined
-          ? undefined
-          : yield* findThread(workspace.orchestratorThreadId);
-      if (holder !== undefined) {
-        if (requireNew)
-          return yield* new InvalidState({
-            message: "Workspace already has an orchestrator; explicit linking is required.",
-          });
-        if (selected !== undefined && !sameTaskModel(holder.model, selected))
-          return yield* new InvalidState({
-            message: "The task's orchestrator changed. Check the task preview and start again.",
-          });
-        return holder;
-      }
+  const open: OrchestrationShape["open"] = (target, selected, requireNew) =>
+    underKeysOf(
+      taskStartupLock,
+      deps.startupKeys({ target }),
+      openForTask()(target, selected, requireNew),
+    );
 
-      const projects = yield* projectsOf(workspace.projectIds);
-      const home = projects.find((project) => project.id === workspace.homeProjectId);
-      if (home === undefined) {
-        return yield* new NotFound({ entity: "project", id: workspace.homeProjectId });
-      }
-      const { model, mode, note } = yield* openModel(state.charter, selected);
-      const others = projects.filter((project) => project.id !== home.id);
-      const hostId = yield* deps.workspaceHost(workspace);
-      const thread = yield* creator
-        .prepare({ kind: "current", ...(hostId === undefined ? {} : { hostId }) }, home.root)
-        .pipe(
-          Effect.flatMap((checkout) =>
-            Effect.gen(function* () {
-              const additionalDirectories = yield* foldersFor(checkout.hostId, others);
-              return yield* runtimes.create({
-                projectRoot: home.root,
-                checkout,
-                title: `Orchestrator · ${workspace.name}`,
-                model,
-                mode,
-                role: "orchestrator",
-                workspaceId: workspace.id,
-                additionalDirectories,
-                deferOpen: true,
-              });
+  const openForTask =
+    (pick?: ModelRef): OrchestrationShape["open"] =>
+    (target, selected, requireNew = false) =>
+      Effect.gen(function* () {
+        const state =
+          "projectId" in target
+            ? yield* workspaceOfProject(target.projectId, target.autonomy, selected)
+            : yield* store.getWorkspace(target.workspaceId);
+        yield* admitWorkspaceReader(state);
+        const { workspace } = state;
+        const holder =
+          workspace.orchestratorThreadId === undefined
+            ? undefined
+            : yield* findThread(workspace.orchestratorThreadId);
+        if (holder !== undefined) {
+          if (requireNew)
+            return yield* new InvalidState({
+              message: "Workspace already has an orchestrator; explicit linking is required.",
+            });
+          if (selected !== undefined && !sameTaskModel(holder.model, selected))
+            return yield* new InvalidState({
+              message: "The task's orchestrator changed. Check the task preview and start again.",
+            });
+          return holder;
+        }
+
+        const projects = yield* projectsOf(workspace.projectIds);
+        const home = projects.find((project) => project.id === workspace.homeProjectId);
+        if (home === undefined) {
+          return yield* new NotFound({ entity: "project", id: workspace.homeProjectId });
+        }
+        const charter =
+          pick === undefined ? state.charter : { ...state.charter, orchestratorModel: pick };
+        if (pick !== undefined) yield* checkCharter(state, charter);
+        const { model, mode, note } = yield* openModel(charter, selected);
+        const others = projects.filter((project) => project.id !== home.id);
+        const hostId = yield* deps.workspaceHost(workspace);
+        const thread = yield* creator
+          .prepare({ kind: "current", ...(hostId === undefined ? {} : { hostId }) }, home.root)
+          .pipe(
+            Effect.flatMap((checkout) =>
+              Effect.gen(function* () {
+                const additionalDirectories = yield* foldersFor(checkout.hostId, others);
+                return yield* runtimes.create({
+                  projectRoot: home.root,
+                  checkout,
+                  title: `Orchestrator · ${workspace.name}`,
+                  model,
+                  mode,
+                  role: "orchestrator",
+                  workspaceId: workspace.id,
+                  additionalDirectories,
+                  deferOpen: true,
+                });
+              }),
+            ),
+          )
+          .pipe(
+            Effect.catchTags({
+              CheckoutInUse: (e) => Effect.fail(new InvalidState({ message: e.message })),
+              GitError: (e) => Effect.fail(new InvalidState({ message: e.message })),
             }),
-          ),
-        )
-        .pipe(
-          Effect.catchTags({
-            CheckoutInUse: (e) => Effect.fail(new InvalidState({ message: e.message })),
-            GitError: (e) => Effect.fail(new InvalidState({ message: e.message })),
-          }),
-        );
-      return yield* seat(workspace.id, thread, mode, note, requireNew);
-    });
+          );
+        return yield* seat(workspace.id, thread, mode, note, requireNew);
+      });
 
   const seat = (
     workspaceId: WorkspaceId,
@@ -603,13 +601,20 @@ export const makeWorkspaces = (kit: OrchestrationKit, deps: WorkspacesDeps) => {
     });
 
   const openFromProfile: OrchestrationShape["openFromProfile"] = (input) =>
+    underKeysOf(
+      taskStartupLock,
+      workspaceStartupKeys(input.workspaceId),
+      openProfileUnderLock(input),
+    );
+
+  const openProfileUnderLock: OrchestrationShape["openFromProfile"] = (input) =>
     Effect.gen(function* () {
       const id = input.workspaceId;
       const made = yield* registryLock.withPermits(1)(
         Effect.gen(function* () {
           const existing = yield* store.getWorkspace(id).pipe(Effect.option);
           if (Option.isSome(existing)) return { state: existing.value, created: false };
-          yield* refuseConnectorEntries(input.charter);
+          yield* checkCharter(undefined, input.charter);
           const project = yield* store.ensureProject({ root: input.projectRoot, name: input.name });
           const taken = (yield* store.listWorkspaces).map(({ workspace }) => workspace.name);
           const state: WorkspaceState = {
@@ -666,6 +671,7 @@ export const makeWorkspaces = (kit: OrchestrationKit, deps: WorkspacesDeps) => {
     whileWorkspaceStays,
     removeWorkspace,
     open,
+    openForTask,
     openFromProfile,
     arrive,
   };

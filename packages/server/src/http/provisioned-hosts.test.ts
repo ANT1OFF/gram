@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, expect, it as test, layer } from "@effect/vitest";
 import { applySettingsPatch } from "@gram/contracts";
+import { PROFILE_START_PATH } from "@gram/contracts/server";
 import { captureLogs } from "@gram/agents/testing/logs";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -31,6 +32,7 @@ import {
   signedConnectHeaders,
 } from "../host/machine-keys.ts";
 import { readHostKey } from "../host/host-config.ts";
+import { NOT_YOUR_MACHINE } from "../host/ownership.ts";
 import type { ProvisionedHost } from "../host/cli.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { HttpServer } from "../platform/unstable.ts";
@@ -114,7 +116,12 @@ execFileSync(
 );
 const ca = readFileSync(certFile);
 
-const serverWith = (dataDir: string, port: number, fronted?: FrontedIdentityConfig) =>
+const serverWith = (
+  dataDir: string,
+  port: number,
+  fronted?: FrontedIdentityConfig,
+  headless = false,
+) =>
   ServerLayer.pipe(
     Layer.provide(FakeAgentAdapter),
     Layer.provide(TurnHooks.layerNoop),
@@ -131,6 +138,7 @@ const serverWith = (dataDir: string, port: number, fronted?: FrontedIdentityConf
           keyFile,
         },
         ...(fronted === undefined ? {} : { frontedIdentity: fronted, embedding: true }),
+        ...(headless ? { headless: true } : {}),
       }),
     ),
     Layer.orDie,
@@ -251,11 +259,14 @@ const hostEnv = (home: string) => ({
 });
 
 /** `gram-host provision` in a folder of its own: the key it made, as a control plane reads it. */
-const provisionHost = (name: string): ProvisionedHost & { readonly home: string } => {
+const provisionHost = (
+  name: string,
+  origin = ORIGIN,
+): ProvisionedHost & { readonly home: string } => {
   const home = join(temp, `host-${name}`);
   const printed = execFileSync(
     process.execPath,
-    [HOST_ENTRY, "provision", "--origin", ORIGIN, "--name", name],
+    [HOST_ENTRY, "provision", "--origin", origin, "--name", name],
     { env: hostEnv(home), encoding: "utf8" },
   );
   return { ...(JSON.parse(printed) as ProvisionedHost), home };
@@ -322,18 +333,21 @@ const hostedFeatures = (embedding: boolean) =>
     );
   });
 
+/** Whether anything listens on `port` now. */
+const listeningOn = (port: number) =>
+  Effect.promise(
+    () =>
+      new Promise<boolean>((resolve) => {
+        const socket = connect(port, "127.0.0.1");
+        socket.once("connect", () => {
+          socket.destroy();
+          resolve(true);
+        });
+        socket.once("error", () => resolve(false));
+      }),
+  );
 /** Whether anything listens on the provisioned-host port now. */
-const listening = Effect.promise(
-  () =>
-    new Promise<boolean>((resolve) => {
-      const socket = connect(freePort, "127.0.0.1");
-      socket.once("connect", () => {
-        socket.destroy();
-        resolve(true);
-      });
-      socket.once("error", () => resolve(false));
-    }),
-);
+const listening = listeningOn(freePort);
 
 /** One request to the app's loopback listener claiming the provisioned-host name. */
 const loopbackAs = (headers: Record<string, string>) =>
@@ -631,6 +645,7 @@ const fronted = (
   path: string,
   body: unknown = {},
   header: Record<string, unknown> = {},
+  key?: KeyObject,
 ) =>
   Effect.gen(function* () {
     const port = serverPort(yield* HttpServer.HttpServer);
@@ -646,7 +661,10 @@ const fronted = (
               method: "POST",
               agent: false,
               headers: {
-                [IDENTITY_HEADER]: proxy.statement(claims, { header }),
+                [IDENTITY_HEADER]: proxy.statement(claims, {
+                  header,
+                  ...(key === undefined ? {} : { key }),
+                }),
                 origin: proxy.config.origin,
                 "content-type": "application/json",
                 "content-length": Buffer.byteLength(text),
@@ -742,5 +760,86 @@ layer(serverWith(join(temp, "data-fronted"), frontedPort, proxy.config), {
         ]);
       }),
     60_000,
+  );
+});
+
+const runPort = await unusedPort();
+
+// A host an embedder starts for one run is owned by the run, a subject no person signs in with,
+// and names the person the run acts for. The platform's service starts the run's thread on it by
+// name, in a call that carries no person: the server's own work.
+layer(serverWith(join(temp, "data-run"), runPort, proxy.config, true), {
+  excludeTestServices: true,
+})("a run's host on a headless server behind a fronting proxy", (it) => {
+  it.effect(
+    "takes the platform's own start of a thread in a repository, and no person's",
+    () =>
+      Effect.gen(function* () {
+        const service = { sub: "platform", name: "Platform", role: "service" };
+        const platform = (path: string, body?: unknown, madeFor = path, key?: KeyObject) =>
+          fronted({ ...service, path: madeFor }, path, body, { typ: SERVICE_TYP }, key);
+        yield* until(listeningOn(runPort), 15, "the listener to open");
+
+        const forRun = provisionHost("run-2", `https://localhost:${runPort}`);
+        const registered = yield* platform(MACHINES_PROVISION_PATH, {
+          name: forRun.name,
+          publicKey: forRun.publicKey,
+          platform: process.platform,
+          onDemand: "thread",
+          owner: "run/2",
+          person: "user-ada",
+        });
+        expect(registered.status, registered.body).toBe(200);
+        const running = yield* runHost(forRun.home);
+        yield* until(
+          Effect.map(platform(MACHINES_LIST_PATH), (answer) =>
+            (JSON.parse(answer.body) as { machines: Listed[] }).machines.some(
+              (one) => one.id === forRun.hostId && one.onlineSince !== undefined,
+            ),
+          ),
+          45,
+          "the run's host to come online",
+        ).pipe(
+          Effect.catchDefect((defect) =>
+            Effect.die(new Error(`${String(defect)}\ngram-host said:\n${running.output()}`)),
+          ),
+        );
+
+        // Names no host that answers: the run's machine is asked to clone it, and can't.
+        const start = {
+          profile: {
+            version: 1,
+            agent: "claude",
+            charter: "Synthetic charter.",
+            model: { model: "fake-model" },
+            connectors: {},
+            workplace: {
+              kind: "repositories",
+              repositories: [{ url: "https://git.example.test/acme/widgets.git" }],
+            },
+          },
+          threadId: "6b1d2a90-3c4e-4f5a-8b6c-7d8e9f0a1b3a",
+          hostId: forRun.hostId,
+        };
+        // The service's start is placed on the run's machine: what stops it is that machine's
+        // own clone, never whose machine it is.
+        const started = yield* platform(PROFILE_START_PATH, start);
+        expect(started.status, started.body).toBe(409);
+        expect(started.body).not.toContain(NOT_YOUR_MACHINE);
+        expect(started.body).toContain("Couldn't clone https://git.example.test/acme/widgets.git");
+
+        // One signed with another key, one made for another path, and a person's (another's, or
+        // the one the run acts for) each stop before the route.
+        const stranger = generateKeyPairSync("ed25519").privateKey;
+        expect(
+          (yield* platform(PROFILE_START_PATH, start, PROFILE_START_PATH, stranger)).status,
+        ).toBe(401);
+        expect((yield* platform(PROFILE_START_PATH, start, MACHINES_LIST_PATH)).status).toBe(403);
+        for (const sub of ["user-grace", "user-ada"])
+          expect(
+            (yield* fronted({ sub, name: sub, role: "member" }, PROFILE_START_PATH, start)).status,
+          ).toBe(403);
+      }).pipe(Effect.scoped),
+    180_000,
   );
 });

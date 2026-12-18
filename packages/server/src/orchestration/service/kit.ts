@@ -103,6 +103,7 @@ import {
   hasAuthority,
   isDelegated,
   kindName,
+  narrowsConnectors,
   refusal,
   workerModelUnavailable,
   hasAuto,
@@ -370,6 +371,7 @@ export type Signal =
   | { readonly type: "limitReset"; readonly workspaceId: WorkspaceId }
   | { readonly type: "limitHeadroom" }
   | { readonly type: "dragCheck"; readonly threadId: ThreadId }
+  | { readonly type: "mergeGapCheck"; readonly workspaceId: WorkspaceId }
   | {
       readonly type: "handoffFailed";
       readonly workspaceId: WorkspaceId;
@@ -389,7 +391,7 @@ export const toolError = (tool: string, message: string) => new AppToolError({ t
 
 /** The model catalog the joined machine reports for this agent. */
 export const placedModelsOf = (machine: ListedMachine | undefined, agent: AgentKind) =>
-  agent === "claude" ? machine?.models : machine?.[agent]?.models;
+  agent === "claude" ? machine?.models : agent === "copilot" ? undefined : machine?.[agent]?.models;
 
 /** The adapter's word on whether `kind`'s outward gate holds in `mode`; Claude's hook asks in every mode. */
 export const gateHoldsIn = (kind: AgentKind, mode: PermissionMode): boolean =>
@@ -441,6 +443,7 @@ export const SIGNAL_COALESCING: Coalescing<Signal> = {
       case "limitReset":
       case "outboxUnreadable":
       case "questionDue":
+      case "mergeGapCheck":
         return workspaceSubject(signal.workspaceId);
       case "hub": {
         const { event } = signal;
@@ -645,6 +648,7 @@ export const makeOrchestrationKit = Effect.gen(function* () {
             customModels: customModelsOf(settings, model.agent).map((each) => each.id),
             gated: gateOfAutonomy(autonomyOf(charter)) !== undefined,
             gateReady: yield* nativeGateReady(model.agent),
+            connectorsNarrowed: narrowsConnectors(charter),
           };
           const mode = startModeFor(
             model.agent,
@@ -867,8 +871,11 @@ export const makeOrchestrationKit = Effect.gen(function* () {
   const extraFacts = new Map<string, ExtraCheckoutFacts>();
   const extraBadges = new Map<ThreadId, ReadonlyArray<PrStatus>>();
   const conflictedSince = new Map<ThreadId, number>();
+  const readySince = new Map<string, number>();
   const dragsTold = new Set<string>();
   const dragTimers = yield* FiberMap.make<ThreadId>();
+  const mergeGapsTold = new Set<string>();
+  const mergeGapTimers = yield* FiberMap.make<string>();
   const baseRechecks = yield* FiberMap.make<string>();
   const worktreesGone = new Set<ThreadId>();
   const bootWhilePaused = new Set<WorkspaceId>();
@@ -1310,8 +1317,11 @@ export const makeOrchestrationKit = Effect.gen(function* () {
     extraFacts,
     extraBadges,
     conflictedSince,
+    readySince,
     dragsTold,
     dragTimers,
+    mergeGapsTold,
+    mergeGapTimers,
     baseRechecks,
     worktreesGone,
     bootWhilePaused,

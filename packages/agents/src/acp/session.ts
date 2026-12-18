@@ -236,6 +236,11 @@ export const openAcpSession = (
     let sessionId: string | undefined;
     let mapper: AcpMapper | undefined;
     let mode: PermissionMode = options.permissionMode ?? "default";
+    const pendingModes: PermissionMode[] = [];
+    const approvalMode = () =>
+      mode === "bypassPermissions"
+        ? (pendingModes.find((requested) => requested !== "bypassPermissions") ?? mode)
+        : mode;
     const gate = gateLevel(options.outwardGate);
     const roots = [options.cwd, ...(options.additionalDirectories ?? [])];
     const appToolsServer = spec.appToolsServer();
@@ -326,7 +331,7 @@ export const openAcpSession = (
         const params = withinScopes(asked, spec.capabilities.approvalScopes);
         const call = record(params["toolCall"]);
         const offered = offeredOptions(params);
-        const own = spec.autoAnswer(mode, gate, call, roots, appToolsServer);
+        const own = spec.autoAnswer(approvalMode(), gate, call, roots, appToolsServer);
         if (own !== undefined) {
           const option = optionFor(offered, own, "once");
           return Promise.resolve(
@@ -408,6 +413,7 @@ export const openAcpSession = (
       mapper: current,
       call,
     });
+    current.setModel(controls.model);
 
     identity = { type: "identity", agentSessionId: id, model: controls.model, tools: [], commands };
     Queue.offerUnsafe(events, identity);
@@ -589,6 +595,7 @@ export const openAcpSession = (
 
     const interject = controls.interject;
     const agentSession: AgentSession = {
+      ...(spec.kind === "antigravity" ? { antigravityConversationId: id } : {}),
       events: Stream.fromQueue(events),
       send: (input) =>
         Effect.sync(() => {
@@ -653,8 +660,9 @@ export const openAcpSession = (
       },
       setMode: (next) =>
         Effect.tryPromise({
-          try: () =>
-            inMode(async () => {
+          try: () => {
+            pendingModes.push(next);
+            return inMode(async () => {
               switchingTo = next;
               const before = reports;
               try {
@@ -664,21 +672,31 @@ export const openAcpSession = (
                 throw error;
               } finally {
                 switchingTo = undefined;
+                pendingModes.shift();
               }
               mode = next;
               if (reports === before) agentModeId = spec.modeIdFor(next, gate);
               else if (agentModeId !== spec.modeIdFor(next, gate)) void putBack();
-            }),
+            });
+          },
           catch: (error) =>
             new ModeRefused({
               mode: next,
               message: `${name} didn't change mode: ${messageOf(error)}`,
             }),
         }).pipe(Effect.tap(() => Queue.offer(events, { type: "mode", mode: next }))),
+      ...(spec.kind === "antigravity" ? { confirmedModel: () => controls.model } : {}),
       setModel: (next) =>
         controls.setModel(next).pipe(
           Effect.catch((error) =>
             Queue.offer(events, { type: "notice", level: "error", message: error.message }),
+          ),
+          Effect.tap(() =>
+            Effect.sync(() => {
+              if (spec.kind !== "antigravity" || !identity) return;
+              identity = { ...identity, model: controls.model };
+              Queue.offerUnsafe(events, identity);
+            }),
           ),
           Effect.asVoid,
         ),

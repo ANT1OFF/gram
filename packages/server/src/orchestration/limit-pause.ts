@@ -1,6 +1,9 @@
 import {
+  limitAppliesToModel,
   limitCurrent,
   limitExpiresAt,
+  limitPoolKey,
+  limitTrackedForSummary,
   type HeldBrief,
   type LimitRecord,
   type LimitUse,
@@ -13,19 +16,35 @@ import { featureSlug } from "./rules.ts";
 const WINDOW_OF: Readonly<Record<string, LimitUse["window"]>> = {
   five_hour: "fiveHour",
   seven_day: "weekly",
+  monthly: "monthly",
 };
 
-const AGENT_NAME: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex" };
-const WINDOW_NAME: Readonly<Record<string, string>> = { five_hour: "5-hour", seven_day: "weekly" };
+const AGENT_NAME: Readonly<Record<string, string>> = {
+  claude: "Claude",
+  codex: "Codex",
+  copilot: "Copilot",
+  grok: "Grok",
+  antigravity: "Antigravity",
+};
+const WINDOW_NAME: Readonly<Record<string, string>> = {
+  five_hour: "5-hour",
+  seven_day: "weekly",
+  monthly: "monthly",
+};
 
-/** "Claude's 5-hour limit". */
+/** "Claude", or "Antigravity Gemini" for Antigravity's Gemini pool. */
+export const limitAgentName = (agent: string, quota?: string | undefined): string =>
+  agent === "antigravity" && quota === "gemini"
+    ? "Antigravity Gemini"
+    : agent === "antigravity" && quota === "3p"
+      ? "Antigravity Claude and GPT"
+      : (AGENT_NAME[agent] ?? agent);
+
+/** "Claude's 5-hour limit", or "Antigravity Gemini's 5-hour limit". */
 export const limitName = (
-  limit: Pick<LimitRecord | LimitHold | StoredHeldBrief, "agent" | "window">,
+  limit: Pick<LimitRecord | LimitHold | StoredHeldBrief, "agent" | "window" | "quota">,
 ): string =>
-  `${AGENT_NAME[limit.agent] ?? limit.agent}'s ${WINDOW_NAME[limit.window] ?? limit.window} limit`;
-
-/** "Claude". */
-export const limitAgentName = (agent: string): string => AGENT_NAME[agent] ?? agent;
+  `${limitAgentName(limit.agent, limit.quota)}'s ${WINDOW_NAME[limit.window] ?? limit.window} limit`;
 
 /** A share as the meter shows it: a whole percent, and 100 only once it is all used. */
 export const usedPct = (utilization: number): number =>
@@ -48,29 +67,55 @@ export const subscriptionAgents = (
       ),
   );
 
+const sortLimits = (records: ReadonlyArray<LimitRecord>): ReadonlyArray<LimitRecord> =>
+  records.toSorted(
+    (a, b) =>
+      b.utilization - a.utilization ||
+      (a.resetsAt ?? Infinity) - (b.resetsAt ?? Infinity) ||
+      a.window.localeCompare(b.window),
+  );
+
 /**
- * The subscription readings of `agents` still current at `now`, of the windows the meter shows,
- * tightest first: the higher share, then the sooner reset.
+ * The subscription readings of `agents` still current at `now` that apply to `model` (or to the
+ * whole account when `model` is omitted), tightest first: the higher share, then the sooner reset.
+ * A model-scoped quota only applies to models in its pool (`limitAppliesToModel`).
  */
 export const subscriptionLimits = (
   records: ReadonlyArray<LimitRecord>,
   agents: ReadonlySet<string>,
   now: number,
+  model?: string | undefined,
 ): ReadonlyArray<LimitRecord> =>
-  records
-    .filter(
+  sortLimits(
+    records.filter(
       (record) =>
         record.profileId === undefined &&
         agents.has(record.agent) &&
         WINDOW_OF[record.window] !== undefined &&
+        limitAppliesToModel(record, model) &&
         limitCurrent(record, now),
-    )
-    .toSorted(
-      (a, b) =>
-        b.utilization - a.utilization ||
-        (a.resetsAt ?? Infinity) - (b.resetsAt ?? Infinity) ||
-        a.window.localeCompare(b.window),
-    );
+    ),
+  );
+
+/**
+ * The subscription readings of `agents` shown in the orchestrator ledger and digest, tightest
+ * first: includes account-wide limits plus Antigravity's tracked model pools.
+ */
+export const summarySubscriptionLimits = (
+  records: ReadonlyArray<LimitRecord>,
+  agents: ReadonlySet<string>,
+  now: number,
+): ReadonlyArray<LimitRecord> =>
+  sortLimits(
+    records.filter(
+      (record) =>
+        record.profileId === undefined &&
+        agents.has(record.agent) &&
+        WINDOW_OF[record.window] !== undefined &&
+        limitTrackedForSummary(record) &&
+        limitCurrent(record, now),
+    ),
+  );
 
 /** Whether `record` stands at `pauseAtPct` or past it: a rejection always does. */
 export const atThreshold = (record: LimitRecord, pauseAtPct: number): boolean =>
@@ -85,11 +130,14 @@ export const activeHolds = (
 /** What the user chose about `record`'s window, while that window lasts. */
 export const holdOf = (
   holds: ReadonlyArray<LimitHold> | undefined,
-  record: Pick<LimitRecord, "agent" | "window">,
+  record: Pick<LimitRecord, "agent" | "window" | "quota" | "scope">,
   now: number,
 ): LimitHold | undefined =>
   activeHolds(holds, now).find(
-    (hold) => hold.agent === record.agent && hold.window === record.window,
+    (hold) =>
+      hold.agent === record.agent &&
+      hold.window === record.window &&
+      limitPoolKey(hold) === limitPoolKey(record),
   );
 
 /** The limits as the ledger and the digest carry them, tightest first. */
@@ -106,6 +154,7 @@ export const limitUses = (
       {
         agent: record.agent,
         window,
+        ...(record.quota === undefined ? {} : { quota: record.quota }),
         usedPct: usedPct(record.utilization),
         ...(record.credits === true ? { credits: true as const } : {}),
         ...(record.creditsAvailable === true ? { creditsAvailable: true as const } : {}),
@@ -119,7 +168,7 @@ export const limitUses = (
 
 /** The note the digest after a paused window's reset carries. */
 export const resumeNote = (hold: LimitHold): string =>
-  `${limitName(hold)} has reset, so new ${limitAgentName(hold.agent)} workers can be spawned again. Pick up the briefs you held back.`;
+  `${limitName(hold)} has reset, so new ${limitAgentName(hold.agent, hold.quota)} workers can be spawned again. Pick up the briefs you held back.`;
 
 /**
  * The share at which a workspace holds low-priority briefs: its pause threshold, which the user
@@ -193,7 +242,7 @@ const utcMinute = (at: number): string => `${new Date(at).toISOString().slice(0,
 export const heldWords = (stored: StoredHeldBrief): string =>
   stored.breaker !== undefined
     ? `Held, not spawned: ${stored.breaker.model.agent}:${stored.breaker.model.model} failed with ${stored.breaker.kind} without output at ${new Date(stored.breaker.at).toISOString()}. A turn producing output clears this hold; after ${utcMinute(stored.until)} one held worker probes recovery. Manage this brief with manage_held_spawn; don't spawn it again.`
-    : `Held, not spawned: ${limitName(stored)} is at ${stored.usedPct}% and this brief is low priority. It starts on its own when the limit resets (${utcMinute(stored.until)}) or a turn on ${limitAgentName(stored.agent)} goes through, or sooner if the user releases it; a digest says when it does. Don't spawn it again.`;
+    : `Held, not spawned: ${limitName(stored)} is at ${stored.usedPct}% and this brief is low priority. It starts on its own when the limit resets (${utcMinute(stored.until)}) or a turn on ${limitAgentName(stored.agent, stored.quota)} goes through, or sooner if the user releases it; a digest says when it does. Don't spawn it again.`;
 
 /** The digest's note once a held brief started. */
 export const releasedNote = (stored: StoredHeldBrief, threadId: string, byUser: boolean): string =>
@@ -219,17 +268,21 @@ export const limitReached = (limits: ReadonlyArray<LimitRecord>): LimitRecord | 
   limits.filter(atItsLimit).toSorted((a, b) => limitExpiresAt(b) - limitExpiresAt(a))[0];
 
 /**
- * Whether new workers of `agent`'s own login are stopped now: it is at its limit, or the user
- * paused new workers on one of its windows. What a route offer leaves out.
+ * Whether new workers of `agent`'s own login (and `model`, when given) are stopped now: it is at
+ * its limit, or the user paused new workers on a window that applies to it.
  */
 export const agentStopped = (
   limits: ReadonlyArray<LimitRecord>,
   holds: ReadonlyArray<LimitHold> | undefined,
   agent: string,
   now: number,
+  model?: string | undefined,
 ): boolean =>
   limitReached(limits) !== undefined ||
-  activeHolds(holds, now).some((hold) => hold.agent === agent && hold.decision === "paused");
+  activeHolds(holds, now).some(
+    (hold) =>
+      hold.agent === agent && hold.decision === "paused" && limitAppliesToModel(hold, model),
+  );
 
 /** A worker model the route offer lists, with the user's note on it. */
 export interface RouteAlternative {

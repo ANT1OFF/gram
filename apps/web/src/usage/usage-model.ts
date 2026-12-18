@@ -20,6 +20,7 @@ export const FAMILIES = [
   "antigravity",
   "grok",
   "opencode",
+  "copilot",
   "other",
 ] as const;
 export type Family = (typeof FAMILIES)[number];
@@ -32,6 +33,7 @@ export const FAMILY_LABEL: Readonly<Record<Family, string>> = {
   antigravity: "Antigravity",
   grok: "Grok Build",
   opencode: "OpenCode",
+  copilot: "GitHub Copilot",
   other: "Other",
 };
 
@@ -46,6 +48,7 @@ export const PROVIDER_COLOR: Readonly<Record<UsageProvider, string>> = {
   antigravity: "var(--provider-google)",
   grok: "var(--fg)",
   opencode: "var(--fg-muted)",
+  copilot: "color-mix(in oklch, var(--fg) 60%, var(--provider-openai))",
 };
 
 /**
@@ -61,6 +64,7 @@ export const FAMILY_COLOR: Readonly<Record<Family, string>> = {
   antigravity: PROVIDER_COLOR.antigravity,
   grok: PROVIDER_COLOR.grok,
   opencode: PROVIDER_COLOR.opencode,
+  copilot: PROVIDER_COLOR.copilot,
   other: "color-mix(in oklch, var(--provider-anthropic) 40%, var(--fg-muted))",
 };
 
@@ -83,6 +87,7 @@ const noFamilies = (): Record<Family, number> => ({
   antigravity: 0,
   grok: 0,
   opencode: 0,
+  copilot: 0,
   other: 0,
 });
 

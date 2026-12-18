@@ -196,6 +196,7 @@ function showcaseRows(to: number, from: number, provider: UsageProvider | undefi
     ["claude", "claude-haiku-5-5", 0.06],
     ["codex", "gpt-5.5-codex", 0.42],
     ["antigravity", "gemini-4-neon", 0.2],
+    ["antigravity", "gemini-helium", 0.1],
   ] as const;
   for (let age = 89; age >= 0; age--) {
     const at = to - age * 86_400_000 - 3_600_000;

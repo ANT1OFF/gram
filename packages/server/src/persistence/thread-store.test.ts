@@ -40,7 +40,8 @@ const TABLES = [
   "palettes",
   "profiles",
   "projects",
-  "requests",
+  "pending_requests",
+  "pr_merge_landed",
   "settings",
   "tasks",
   "threads",
@@ -100,8 +101,7 @@ describe("migrations", () => {
 
       // A second boot against the same file must not re-run or fail.
       const second = yield* Effect.gen(function* () {
-        const store = yield* ThreadStore;
-        yield* store.putSettings(DEFAULT_SETTINGS);
+        yield* (yield* ThreadStore).putSettings(DEFAULT_SETTINGS);
         return yield* listTables;
       }).pipe(Effect.provide(ThreadStore.layerSqlite(file)));
       expect(second.toSorted()).toEqual(first.toSorted());
@@ -1119,7 +1119,7 @@ const rawThread = (id: string, data: string) =>
     const sql = yield* SqlClient.SqlClient;
     yield* sql`INSERT OR IGNORE INTO projects (id, root, name, bookmarked)
       VALUES ('p1', '/work/p1', 'p1', 0)`;
-    yield* sql`INSERT INTO threads (id, project_id, created_at, last_activity_at, data)
+    yield* sql`INSERT INTO threads (id, project_id, created_at, last_activity_at, thread_json)
       VALUES (${id}, 'p1', 1, 1, ${data})`;
   }).pipe(Effect.orDie);
 
@@ -1128,7 +1128,7 @@ const storedValue = (query: "thread" | "settings", key: string) =>
     const sql = yield* SqlClient.SqlClient;
     const rows =
       query === "thread"
-        ? yield* sql<{ value: string }>`SELECT data AS value FROM threads WHERE id = ${key}`
+        ? yield* sql<{ value: string }>`SELECT thread_json AS value FROM threads WHERE id = ${key}`
         : yield* sql<{ value: string }>`SELECT value FROM settings WHERE key = ${key}`;
     return rows[0]?.value;
   }).pipe(Effect.orDie);

@@ -1,5 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
 import {
+  hasJobActivity,
   FEATURE_STATIONS,
   STATION_LABELS,
   workerHasOngoingWork,
@@ -59,6 +60,9 @@ export function useRailFacts(workspaceId: WorkspaceId | undefined): RailFacts {
     () => cards.flatMap((card) => card.workers.map((worker) => worker.threadId)),
     [cards],
   );
+  const jobs = useThreadsStore(
+    useSame((s) => new Set(workers.filter((id) => hasJobActivity(s.byId[id]?.thread)))),
+  );
   const statuses = useThreadsStore(
     useSame((s) =>
       Object.fromEntries(workers.map((threadId) => [threadId, s.byId[threadId]?.status])),
@@ -117,6 +121,7 @@ export function useRailFacts(workspaceId: WorkspaceId | undefined): RailFacts {
     () => ({
       asking,
       answered,
+      jobs,
       ongoing,
       activity,
       tones,
@@ -128,7 +133,7 @@ export function useRailFacts(workspaceId: WorkspaceId | undefined): RailFacts {
           ? statuses[threadId]
           : useThreadsStore.getState().byId[threadId]?.status,
     }),
-    [asking, answered, ongoing, activity, tones, over, running, waiting, statuses],
+    [asking, answered, jobs, ongoing, activity, tones, over, running, waiting, statuses],
   );
 }
 

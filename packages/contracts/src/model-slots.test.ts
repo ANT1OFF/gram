@@ -106,6 +106,19 @@ describe("model slots", () => {
 });
 
 describe("rosterModelHere", () => {
+  it("resolves retired Antigravity defaults and workers without changing other agents", () => {
+    const saved = { agent: "antigravity", model: "gemini-4-argon", variant: "high" } as const;
+    const carbon = { ...saved, model: "gemini-4-carbon" };
+    expect(slotHere(saved, {})).toEqual({ model: carbon });
+    expect(rosterModelHere({ ...saved, default: true }, {})).toEqual({
+      entry: { ...carbon, default: true },
+    });
+    expect(slotHere({ ...saved, model: "gemini-pro-orchestrator-argon" }, {}).model?.model).toBe(
+      "gemini-pro-orchestrator",
+    );
+    expect(slotHere({ ...saved, agent: "opencode" }, {}).model?.model).toBe(saved.model);
+  });
+
   it("leaves a pinned entry as saved", () => {
     const pinned = { agent: "claude" as const, model: "opus", useFor: "mine" };
     expect(rosterModelHere(pinned, {})).toEqual({ entry: pinned });
@@ -130,7 +143,7 @@ describe("rosterModelHere", () => {
 
   it("says why a tier nothing here fills can't run, naming its first choice", () => {
     const here = rosterModelHere({ tier: "top" }, { codex: [sol] });
-    expect(here.entry).toMatchObject({ agent: "codex", model: "gpt-6.2-astra", tier: "top" });
+    expect(here.entry).toMatchObject({ agent: "codex", model: "gpt-6.3-astra", tier: "top" });
     expect(here.missing).toContain("fills the Top tier");
   });
 });
@@ -244,7 +257,7 @@ describe("slotHere", () => {
   it("says why a known tier can't run here", () => {
     expect(slotHere({ tier: "top" }, { codex: [sol] })).toEqual({
       missing: expect.stringContaining(
-        "nothing here fills the Top tier: Codex (gpt-6.2-astra, gpt-6-astra)",
+        "nothing here fills the Top tier: Codex (gpt-6.3-astra, gpt-6.2-astra, gpt-6-astra)",
       ),
     });
     expect(slotHere({ tier: "scoped" }, { codex: [sol] }).model).toMatchObject({

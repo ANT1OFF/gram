@@ -20,6 +20,7 @@ import {
   connectorOf,
   grokCommands,
   grokPermission,
+  guardedHome,
   type Json,
   permissionParams,
   promptOf,
@@ -54,6 +55,35 @@ describe("Grok Build permissions", () => {
       autoAnswer("bypassPermissions", "irreversible", command("gh pr merge 12"), ROOTS),
     ).toBeUndefined();
     expect(autoAnswer("auto", "all", { kind: "edit", rawInput: {} }, ROOTS)).toBe("allow");
+  });
+
+  it("keeps outward review and gated Auto protection on a configured Grok home", () => {
+    const guarded = guardedHome("/data/grok-owned-home");
+    const list = command("ls /data/grok-owned-home");
+    const external = { kind: "other", rawInput: { tool_name: "github__merge_pr", tool_input: {} } };
+    for (const gate of ["all", "irreversible"] as const) {
+      expect(autoAnswer("auto", gate, list, ROOTS, guarded)).toBeUndefined();
+      expect(autoAnswer("bypassPermissions", gate, list, ROOTS, guarded)).toBe("allow");
+      expect(autoAnswer("bypassPermissions", gate, external, ROOTS, guarded)).toBeUndefined();
+      expect(
+        autoAnswer(
+          "bypassPermissions",
+          gate,
+          command("gh pr merge 12 # grok-owned-home"),
+          ROOTS,
+          guarded,
+        ),
+      ).toBeUndefined();
+    }
+    expect(
+      autoAnswer(
+        "bypassPermissions",
+        "all",
+        command("git push origin main # grok-owned-home"),
+        ROOTS,
+        guarded,
+      ),
+    ).toBeUndefined();
   });
 
   it("lets Gram's own app tools through in every mode, and no other server's", () => {
@@ -443,13 +473,15 @@ describe("Grok Build host", () => {
     });
   });
 
-  it("shows a card for a change in Gram's home for it or through GROK_HOME, even in Bypass", async () => {
+  it("asks about Gram's home and GROK_HOME outside Bypass", async () => {
     for (const asksAbout of [
       runs(`echo '{}' > ${HOME_FOLDER}/.grok/hooks/left.json`),
       runs("cd $GROK_HOME && echo '{}' > hooks/left.json"),
     ]) {
-      const events = await turnIn(fakeAgent({ asksAbout }), "bypassPermissions");
-      expect(events.some((event) => event.type === "request")).toBe(true);
+      for (const mode of ["bypassPermissions", "auto", "default"] as const) {
+        const events = await turnIn(fakeAgent({ asksAbout }), mode);
+        expect(events.some((event) => event.type === "request")).toBe(mode !== "bypassPermissions");
+      }
     }
     const events = await turnIn(fakeAgent(), "bypassPermissions");
     expect(events.some((event) => event.type === "request")).toBe(false);
@@ -581,6 +613,53 @@ describe("Grok Build host", () => {
       sessionId: "old-session",
       cwd: "/work",
     });
+  });
+
+  it("attributes the initial model and updated model after mid-session setModel switches", async () => {
+    const agent = fakeAgent();
+    const starts: Array<unknown> = [];
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const host = yield* hostWith(agent);
+          const session = yield* host.open({
+            threadId: ThreadId.make("t-grok-model"),
+            cwd: "/work",
+            permissionMode: "default",
+          });
+          let turnEnded = yield* Deferred.make<void>();
+          const fiber = yield* Stream.runForEach(session.events, (event) =>
+            Effect.gen(function* () {
+              if (event.type === "chunk" && event.chunk.type === "start") {
+                starts.push(event.chunk.messageMetadata);
+              }
+              if (event.type === "request") {
+                yield* session.respond(event.request.id, {
+                  kind: "approval",
+                  decision: "allow",
+                  scope: "once",
+                });
+              }
+              if (event.type === "turnEnd") yield* Deferred.succeed(turnEnded, undefined);
+            }),
+          ).pipe(Effect.forkScoped);
+
+          yield* session.send({ text: "first turn" });
+          yield* Deferred.await(turnEnded);
+
+          turnEnded = yield* Deferred.make<void>();
+          yield* session.setModel({ agent: "grok", model: "grok-4.8" });
+          yield* session.send({ text: "second turn" });
+          yield* Deferred.await(turnEnded);
+          yield* Fiber.interrupt(fiber);
+        }),
+      ),
+    );
+
+    expect(starts).toEqual([
+      { agent: "grok", agentSessionId: "new-session", model: "grok-4.7" },
+      { agent: "grok", agentSessionId: "new-session", model: "grok-4.8" },
+    ]);
   });
 });
 

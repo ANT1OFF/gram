@@ -1,4 +1,10 @@
-import { effectiveCheckout, hostOf, type Thread, type ThreadId } from "@gram/contracts";
+import {
+  effectiveCheckout,
+  hasRunningJob,
+  hostOf,
+  type Thread,
+  type ThreadId,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import type { OnDemandHosts } from "./on-demand.ts";
 import type { WorkerMachinePortShape } from "./signed-in-port.ts";
@@ -26,7 +32,7 @@ export interface SeatedMachine {
   readonly viaAccount?: string | undefined;
 }
 
-type Placed = Pick<Thread, "id" | "checkout" | "currentCheckout" | "spawnedBy" | "parked">;
+type Placed = Pick<Thread, "id" | "checkout" | "currentCheckout" | "spawnedBy" | "parked" | "jobs">;
 
 /** Who a seat is taken for again, should its provider no longer hold it. */
 export interface SeatOwed {
@@ -35,13 +41,10 @@ export interface SeatOwed {
 }
 
 /**
- * The seats on a machine this Gram stands behind, and whether any worker placed there has one at
- * all. While any worker there is at work, every open worker's seat is live but a resting one's
- * (`resting`: done with nothing pending), which holds no place against the cap
- * (`countedOnMachine`). Once all of them are finished none is, so the seats are given up and the
- * machine can be released; when one of them works again, its seat is taken again (`owed`, by
- * `claim`'s orchestrator, the one the machine was asked for), where the machine has room. A parked
- * worker's seat is never live.
+ * Running jobs keep their workers' seats live, even after a merge or archive. While anyone
+ * is at work we also keep the seats of other open workers unless they are resting. Once all
+ * work ends, the provider can release the machine. If work resumes, the original orchestrator
+ * can claim the seats again where the machine has room.
  */
 export const seatsHere = (
   machine: Pick<SeatedMachine, "id">,
@@ -60,13 +63,15 @@ export const seatsHere = (
   let any = false;
   let atWork = false;
   for (const thread of threads) {
-    if (hostOf(effectiveCheckout(thread)) !== machine.id || thread.parked === true) continue;
-    if (thread.spawnedBy === undefined) continue;
-    if (!finished.has(thread.id)) atWork = true;
+    if (hostOf(effectiveCheckout(thread)) !== machine.id || thread.spawnedBy === undefined)
+      continue;
+    const running = hasRunningJob(thread);
+    if (thread.parked === true && !running) continue;
+    if (running || !finished.has(thread.id)) atWork = true;
     const seat = thread.spawnedBy.placement?.seat;
     if (seat === undefined) continue;
     any = true;
-    if (resting.has(thread.id)) continue;
+    if (!running && resting.has(thread.id)) continue;
     open.set(seat, {
       orchestrator: claim?.orchestrator ?? thread.spawnedBy.threadId,
       environment:

@@ -40,6 +40,7 @@ import {
   HANDOFF_NOTE_MAX_CHARS,
   SwitchNoteMode,
 } from "./orchestration.ts";
+import { LockWait, WorkerJob } from "./worker-job.ts";
 import { RunWatch } from "./run-watch.ts";
 import { ReviewVerdict } from "./review.ts";
 import { CompactionActivity, ThreadStatus } from "./thread-status.ts";
@@ -424,6 +425,8 @@ export const MergeIntent = Schema.Struct({
    * change). Absent: it waits on a person.
    */
   holdWaitsOn: Schema.optionalKey(Schema.Literal("agent")),
+  /** Epoch ms `hold` was set to what it says now; absent on holds set before this was kept. */
+  heldAt: Schema.optionalKey(Schema.Number),
   /** Who set `after` and `hold`: a worker can't lift what its orchestrator set. */
   heldBy: Schema.optionalKey(Schema.Literals(["orchestrator", "thread"])),
   /**
@@ -467,6 +470,12 @@ export const MergeIntent = Schema.Struct({
   setAt: Schema.Number,
   /** The head a merge was refused on; it is tried again once the head moves. */
   failedOn: Schema.optionalKey(Schema.String),
+  /**
+   * Set only on an intent Gram armed by default (stage 3 of merge-by-default): the id of the
+   * `defaultArmed` merge decision that allows it. A launch needs that decision still standing, and
+   * a stop or decline on the pull request takes the intent away.
+   */
+  defaultAuthorization: Schema.optionalKey(Schema.String),
 });
 export type MergeIntent = typeof MergeIntent.Type;
 
@@ -1037,6 +1046,8 @@ export const Thread = Schema.Struct({
    * schema too, so a stored or imported thread can't widen every GitHub sweep past `MAX_EXTRA_PRS`.
    */
   extraPrs: Schema.optionalKey(Schema.Array(BoundPr).check(Schema.isMaxLength(MAX_EXTRA_PRS))),
+  jobs: Schema.optionalKey(Schema.Array(WorkerJob)),
+  lockWaits: Schema.optionalKey(Schema.Array(LockWait)),
   /** Workflow runs the thread waits on, oldest first; each goes once its run completes. */
   runWatches: Schema.optionalKey(Schema.Array(RunWatch).check(Schema.isMaxLength(MAX_RUN_WATCHES))),
   /** PRs kept out of the PR strip (`pr.hide`), oldest first; bindings are untouched. */

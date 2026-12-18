@@ -2,7 +2,9 @@ import { currentBaseOf, type GitState, type PrStatus } from "@gram/contracts";
 import * as fs from "node:fs";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import type { ProcError } from "./errors.ts";
@@ -14,7 +16,7 @@ import { isBranchName } from "./ref-format.ts";
 import { localBaseRef, originTips } from "./refs.ts";
 import { remoteGit } from "./remote-git.ts";
 import { cachedRepoRoots } from "./repo-facts.ts";
-import { watchGitState, type GitStateChange, type WatchOptions } from "./watch.ts";
+import { gitDirStamp, watchGitState, type GitStateChange, type WatchOptions } from "./watch.ts";
 import { workElsewhere } from "./work-elsewhere.ts";
 
 /** A repo is eligible for the background fetch at most this often. */
@@ -138,6 +140,18 @@ const maybeFetch = (
     return true;
   }).pipe(Effect.orElseSucceed(() => false));
 
+interface LocalCacheEntry {
+  readonly state: GitState;
+  readonly stamp: string | undefined;
+  readonly dirty: boolean;
+}
+
+const currentStamp = (cwd: string) =>
+  cachedRepoRoots(cwd).pipe(
+    Effect.orElseSucceed(() => undefined),
+    Effect.map((roots) => (roots === undefined ? undefined : gitDirStamp(roots))),
+  );
+
 export const GitStateRuntimeLive = Layer.effect(
   GitStateRuntime,
   Effect.gen(function* () {
@@ -145,19 +159,76 @@ export const GitStateRuntimeLive = Layer.effect(
     const pr = yield* Pr;
     const provide = Effect.provideService(Proc, proc);
     const lastFetch = new Map<string, number>();
-    const lastLocal = new Map<string, GitState>();
+    const lastLocal = new Map<string, LocalCacheEntry>();
+    const inFlightLocal = new Map<string, Deferred.Deferred<GitState, ProcError>>();
 
-    const readLocal = (cwd: string) =>
-      localGitState(cwd).pipe(
-        Effect.tap((state) => Effect.sync(() => lastLocal.set(samePathKey(cwd), state))),
+    const recordLocal = (cwd: string, state: GitState) =>
+      currentStamp(cwd).pipe(
+        Effect.tap((stamp) =>
+          Effect.sync(() => {
+            lastLocal.set(samePathKey(cwd), { state, stamp, dirty: false });
+          }),
+        ),
+        Effect.as(state),
       );
+
+    const invalidateLocal = (cwd: string) => {
+      const key = samePathKey(cwd);
+      inFlightLocal.delete(key);
+      const existing = lastLocal.get(key);
+      if (existing !== undefined && !existing.dirty) {
+        lastLocal.set(key, { ...existing, dirty: true });
+      }
+    };
+
+    const reusableLocal = (cwd: string) =>
+      Effect.gen(function* () {
+        const entry = lastLocal.get(samePathKey(cwd));
+        if (entry === undefined || entry.dirty) return undefined;
+        if (entry.stamp !== undefined) {
+          const stamp = yield* currentStamp(cwd);
+          if (stamp !== entry.stamp) return undefined;
+        }
+        return entry.state;
+      });
+
+    const readLocal = (cwd: string): Effect.Effect<GitState, ProcError, Proc> =>
+      Effect.suspend(() => {
+        const key = samePathKey(cwd);
+        const existing = inFlightLocal.get(key);
+        if (existing !== undefined) return Deferred.await(existing);
+        const deferred = Deferred.makeUnsafe<GitState, ProcError>();
+        inFlightLocal.set(key, deferred);
+        return Effect.uninterruptibleMask((restore) =>
+          restore(
+            localGitState(cwd).pipe(
+              Effect.flatMap((state) =>
+                inFlightLocal.get(key) === deferred
+                  ? recordLocal(cwd, state)
+                  : Effect.succeed(state),
+              ),
+            ),
+          ).pipe(
+            Effect.exit,
+            Effect.flatMap((exit) =>
+              Effect.sync(() => {
+                if (inFlightLocal.get(key) === deferred) inFlightLocal.delete(key);
+              }).pipe(
+                Effect.andThen(Deferred.done(deferred, exit)),
+                Effect.andThen(
+                  Exit.isSuccess(exit) ? Effect.succeed(exit.value) : Effect.failCause(exit.cause),
+                ),
+              ),
+            ),
+          ),
+        );
+      });
 
     const snapshot = (cwd: string, options: SnapshotOptions) =>
       provide(
         Effect.gen(function* () {
           const kept =
-            options.local ??
-            (options.reuseLocal === true ? lastLocal.get(samePathKey(cwd)) : undefined);
+            options.local ?? (options.reuseLocal === true ? yield* reusableLocal(cwd) : undefined);
           const local = kept ?? (yield* readLocal(cwd));
           if (!local.repo) return local;
           const origin = yield* originOwnerRepo(cwd);
@@ -208,10 +279,14 @@ export const GitStateRuntimeLive = Layer.effect(
       snapshot,
       present: checkoutPresent,
       watch: (paths, options) =>
-        watchGitState(paths, options).pipe(
-          Stream.tap((change) =>
-            Effect.sync(() => lastLocal.set(samePathKey(change.path), change.state)),
-          ),
+        watchGitState(paths, {
+          ...options,
+          onInvalidate: (path) => {
+            invalidateLocal(path);
+            options?.onInvalidate?.(path);
+          },
+        }).pipe(
+          Stream.tap((change) => recordLocal(change.path, change.state)),
           Stream.provideService(Proc, proc),
         ),
     };

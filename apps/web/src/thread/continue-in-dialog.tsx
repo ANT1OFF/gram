@@ -22,6 +22,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { ModelsAllowedBy, useModels } from "@/composer/models";
 import { EFFORT_OPTIONS } from "@/composer/options";
+import { shownModels } from "@/composer/shown-models";
 import { useLaunchChecks } from "@/launch-checks/use-launch-checks";
 import { cn } from "@/lib/utils";
 import { switchStatusText } from "@/orchestration/switch-orchestrator";
@@ -132,7 +133,7 @@ function ContinueInSheet({ threadId, model: picked, to: asked, onClose }: Contin
     () => workspaceId !== undefined && thread?.sessionSwitch !== undefined,
   );
 
-  const listed = models ?? [];
+  const listed = shownModels(to, models) ?? [];
   const target = (model: string | undefined) =>
     thread === undefined
       ? undefined
@@ -163,13 +164,23 @@ function ContinueInSheet({ threadId, model: picked, to: asked, onClose }: Contin
     (worker || orchestrator) && workspace !== undefined && autonomyOf(workspace.charter) !== "full";
   const codexVersion = checks?.tools.find((tool) => tool.tool === "codex")?.version;
   const mode = modeLine({ mode: thread.mode, to, worker, orchestrator, gated, codexVersion });
-  const efforts = choice === undefined ? [] : sheetEfforts(models, choice.model);
+  const efforts = choice === undefined ? [] : sheetEfforts(models, choice);
   const effortItems = EFFORT_OPTIONS.filter((option) => efforts.includes(option.value)).map(
     (option) => ({ value: option.value, label: option.short ?? option.label }),
   );
   const modelItems = listed.map((m) => ({ value: m.id, label: m.displayName }));
-  const refusal = offer.offered ? offer.refusal : undefined;
-  const fresh = offer.offered && !sent ? offer.fresh : undefined;
+  const refusal = offer.offered
+    ? offer.refusal
+    : orchestrator && to === "antigravity"
+      ? "Antigravity is unavailable. Check Full autonomy, host policy and sign-in."
+      : undefined;
+  const fresh = sent
+    ? undefined
+    : offer.offered
+      ? offer.fresh
+      : orchestrator && to === "antigravity"
+        ? "Antigravity can't take over another agent's session."
+        : undefined;
   const title = fresh === undefined ? continueLabel(to) : freshLabel(to);
 
   const pickModel = (id: string) => setChoice(target(id) ?? choice);

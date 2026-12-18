@@ -109,8 +109,9 @@ describe("shared folder notices", () => {
         yield* folders.flush(REMOTE);
         count.files = SHARED_FILES_MAX;
         yield* folders.flush(REMOTE);
+        // The control plane's copy holds none of them, so the limit is the machine's copy's alone.
         expect(files().map((notice) => [notice.level, notice.hostId])).toEqual([
-          ["near", REMOTE],
+          ["near", undefined],
           ["limit", REMOTE],
         ]);
       }),
@@ -130,6 +131,53 @@ describe("shared folder notices", () => {
       }),
     );
     expect(files().map((notice) => notice.level)).toEqual(["near", "limit", "near"]);
+  });
+
+  it("tells of the folder once, not once for each machine's copy", async () => {
+    const machines = [HostId.make("machine-a"), HostId.make("machine-b"), HostId.make("machine-c")];
+    const counts = new Map(machines.map((id, n) => [id, { files: 4002 + n * 2 }]));
+    const told: SharedNotice[] = [];
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const folders = yield* makeSharedFolders(
+            join(dir, "data"),
+            {
+              get: (id: HostId) =>
+                Effect.succeed({
+                  id,
+                  name: `named ${id}`,
+                  shared: machineListing(counts.get(id)!),
+                } as unknown as WorkerHost),
+            },
+            "1 hour",
+            { round: "10 seconds", firstCopy: "10 seconds" },
+          );
+          yield* Effect.forkScoped(
+            folders.notices.pipe(
+              Stream.runForEach((notice) => Effect.sync(() => told.push(notice))),
+            ),
+            { startImmediately: true },
+          );
+          yield* Effect.yieldNow;
+          for (const id of machines) yield* folders.forSession(threadOn(id));
+          for (const id of machines) yield* folders.flush(id);
+          counts.get(machines[0]!)!.files -= 3;
+          for (const id of machines) yield* folders.flush(id);
+          expect(told.map((notice) => [notice.kind, notice.level, notice.hostId])).toEqual([
+            ["files", "near", undefined],
+          ]);
+
+          counts.get(machines[1]!)!.files = SHARED_FILES_MAX;
+          for (const id of machines) yield* folders.flush(id);
+          expect(told.map((notice) => [notice.kind, notice.level, notice.hostId])).toEqual([
+            ["files", "near", undefined],
+            ["files", "limit", machines[1]],
+          ]);
+          expect(told[1]!.text).toContain(`named ${machines[1]}`);
+        }),
+      ),
+    );
   });
 });
 

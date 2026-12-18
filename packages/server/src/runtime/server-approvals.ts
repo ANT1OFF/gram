@@ -24,6 +24,8 @@ import { type Runtime, locked, type GetRuntime } from "./runtime-state.ts";
 import type { ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
 import { randomUUID } from "node:crypto";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
+import { type MergeAtStake, MergeDecisionAtStake } from "../persistence/pr-merge-decisions.ts";
+import { MergeVetoNotes, type VetoNotes } from "../persistence/merge-default.ts";
 import type { EventHubShape } from "../events/event-hub.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import type { MessageQueue } from "./message-queue.ts";
@@ -66,6 +68,8 @@ export type ServerApprovalAnswer = ApprovalAnswer & {
   readonly resolution?: AppToolApprovalResolution;
   /** The signed-in person who answered, where the server knows one (`embedding/person.ts`). */
   readonly answeredBy?: string;
+  /** A merge of the pull request this rejection declined was already launched when it was recorded. */
+  readonly mergeInFlight?: string;
 };
 
 export interface ServerApprovalRequest {
@@ -77,6 +81,8 @@ export interface ServerApprovalRequest {
   readonly reach: ApprovalReach;
   readonly shown?: string;
   readonly answer: Deferred.Deferred<ServerApprovalAnswer>;
+  /** The merge it decides, reserved before it was shown (`MergeDecisionAtStake`). */
+  readonly merge?: MergeAtStake;
 }
 
 export const approvalResolution = (
@@ -140,6 +146,11 @@ interface Confirmed {
   readonly asked: AskedRequest | undefined;
   readonly card: PendingRequest | undefined;
 }
+
+const told = (message: string | undefined, inFlight: string | undefined) => {
+  const parts = [message, inFlight].filter((part) => part !== undefined);
+  return parts.length === 0 ? {} : { message: parts.join(" ") };
+};
 
 const sameCard = (a: PendingRequest, b: PendingRequest | undefined): boolean =>
   b !== undefined && JSON.stringify(a) === JSON.stringify(b);
@@ -237,6 +248,28 @@ export const makeServerApprovals = ({
         ...fields,
       };
       const answer = yield* Deferred.make<ServerApprovalAnswer>();
+      const merge = yield* MergeDecisionAtStake;
+      const unreserved =
+        merge === undefined
+          ? undefined
+          : yield* store
+              .reserveMergeRequest(request.id, threadId, merge)
+              .pipe(Effect.match({ onSuccess: () => undefined, onFailure: (failed) => failed }));
+      if (unreserved !== undefined)
+        return {
+          kind: "approval" as const,
+          decision: "deny" as const,
+          scope: "once" as const,
+          message: `Gram didn't ask: ${unreserved.message}`,
+          resolution: yield* approvalResolution(
+            threadId,
+            request.id,
+            fields.toolName,
+            "runtime",
+            "merge-reservation-failed",
+            undefined,
+          ),
+        };
       return yield* locked(
         rt,
         Effect.gen(function* () {
@@ -250,6 +283,7 @@ export const makeServerApprovals = ({
             reach,
             ...(request.shown === undefined ? {} : { shown: request.shown }),
             ...(thread === undefined ? {} : { permissionMode: thread.mode }),
+            ...(merge === undefined ? {} : { merge }),
           });
           serverApprovalOrigins.set(request.id, threadId);
           yield* store.putRequest(threadId, request, yield* Clock.currentTimeMillis);
@@ -296,6 +330,11 @@ export const makeServerApprovals = ({
               yield* restoreStatusAfterRequest(rt);
             }),
           ),
+        ),
+        Effect.onExit((exit) =>
+          merge === undefined || Exit.isSuccess(exit)
+            ? Effect.void
+            : store.releaseUnshownRequest(threadId, request.id).pipe(Effect.ignore),
         ),
       );
     });
@@ -360,16 +399,45 @@ export const makeServerApprovals = ({
             if (refused !== undefined) {
               return yield* new InvalidState({ message: refused, threadId, status: rt.status });
             }
+            const declines = answer.decision === "allow" ? undefined : pending.merge;
+            const notes: VetoNotes = {};
+            const declined =
+              declines === undefined
+                ? undefined
+                : yield* store
+                    .resolveMergeRequest(threadId, requestId, {
+                      ...declines.pr,
+                      kind: "declined",
+                      actor: declines.decliner,
+                    })
+                    .pipe(
+                      Effect.provideService(MergeVetoNotes, notes),
+                      Effect.mapError(
+                        (unrecorded) =>
+                          new InvalidState({
+                            message: `Gram couldn't record this rejection on the pull request's merge record, so the card is still open: ${unrecorded.message} Answer it again.`,
+                            threadId,
+                            status: rt.status,
+                          }),
+                      ),
+                    );
             serverRequests.delete(requestId);
             const answeredBy = yield* ActingPerson;
             yield* noteAnswer(threadId, requestId, answer);
             yield* Effect.gen(function* () {
-              if (!(yield* store.removeRequest(threadId, requestId))) {
+              if (!(declined ?? (yield* store.removeRequest(threadId, requestId)))) {
                 yield* unnoteAnswer(threadId, requestId);
                 return yield* new RequestNotFound({ threadId, requestId });
               }
               serverApprovalOrigins.delete(requestId);
               yield* hub.publish({ type: "thread.requestResolved", threadId, requestId });
+              if (notes.inFlight !== undefined)
+                yield* hub.publish({
+                  type: "notify",
+                  kind: "info",
+                  title: notes.inFlight,
+                  threadId,
+                });
             }).pipe(
               Effect.onExit((exit) =>
                 Effect.gen(function* () {
@@ -390,7 +458,10 @@ export const makeServerApprovals = ({
                     kind: "approval",
                     decision: failed ? "deny" : answer.decision,
                     scope: failed ? "once" : answer.scope,
-                    ...(!failed && answer.message !== undefined ? { message: answer.message } : {}),
+                    ...(failed ? {} : told(answer.message, notes.inFlight)),
+                    ...(failed || notes.inFlight === undefined
+                      ? {}
+                      : { mergeInFlight: notes.inFlight }),
                     resolution,
                     ...(failed || answeredBy === undefined ? {} : { answeredBy }),
                   });

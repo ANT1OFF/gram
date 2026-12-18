@@ -41,7 +41,6 @@ import { renderClosedThread, ThreadArchive } from "../orchestration/archive.ts";
 import { checkMemorySet, OrchestrationMemory } from "../orchestration/memory.ts";
 import { decodeOutbox, emptyOutbox, encodeOutbox } from "../orchestration/outbox.ts";
 import { Orchestration } from "../orchestration/service.ts";
-import { refuseConnectorEntries } from "../orchestration/service/kit.ts";
 import { migrations } from "../persistence/migrations.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { recordedOriginUrl, shareableRemote } from "./recorded-remote.ts";
@@ -536,7 +535,7 @@ export class WorkspaceTransfer extends Context.Service<WorkspaceTransfer, Worksp
           if (problem !== undefined) return yield* refuse(problem);
           const source = bundle.workspace;
           const workspaceId = source.workspace.id;
-          yield* refuseConnectorEntries(source.charter);
+          yield* orchestration.checkNewCharter(source.charter);
           const conflict = yield* store.movedConflict(
             workspaceId,
             bundle.orchestrator?.thread.id,

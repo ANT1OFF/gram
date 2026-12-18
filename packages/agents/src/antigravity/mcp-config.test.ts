@@ -58,6 +58,7 @@ const AGY_WRITTEN = {
 const seed = async (content: string, mode = 0o640) => {
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, content, { mode });
+  await chmod(file, mode);
 };
 
 const configDir = () => readdir(dirname(file));
@@ -141,12 +142,58 @@ describe("Antigravity's own MCP config", () => {
     expect(await readFile(file, "utf8")).toBe(
       '{"theme":"dark","mcpServers":{"a":{"command":"a"},"b":{"command":"b"}}}',
     );
-    await seed('{\n  "theme": "dark"\n}\n');
+    await seed('{\n  "theme": "dark"\n}\n', 0o644);
+    expect(await run(config.list({ checkSignIn: false }))).toEqual([]);
     await run(config.add(place("b"), stdio("b")));
     expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
       theme: "dark",
       mcpServers: { b: { command: "b" } },
     });
+    expect((await stat(file)).mode & 0o777).toBe(0o644);
+  });
+
+  it("treats an empty or whitespace-only file like an absent one, keeping mode and CAS", async () => {
+    for (const [blank, mode] of [
+      ["", 0o640],
+      ["  \n\t ", 0o644],
+    ] as const) {
+      await seed(blank, mode);
+      const config = antigravityMcpConfig(file);
+      expect(await run(config.list({ checkSignIn: false }))).toEqual([]);
+      await run(config.add(place("kb"), stdio("kb-mcp")));
+      expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
+        mcpServers: { kb: { command: "kb-mcp" } },
+      });
+      expect((await stat(file)).mode & 0o777).toBe(mode);
+      expect(await configDir()).toEqual(["mcp_config.json"]);
+    }
+
+    await seed("", 0o640);
+    const theirs = '{"mcpServers":{"theirs":{"command":"t"}}}';
+    const raced = antigravityMcpConfig(file, {
+      beforeCommit: async () => {
+        await writeFile(`${file}.agy`, theirs);
+        await rename(`${file}.agy`, file);
+      },
+    });
+    expect((await fail(raced.add(place("b"), stdio("b")))).message).toContain(
+      "changed while Gram was writing it",
+    );
+    expect(await readFile(file, "utf8")).toBe(theirs);
+    expect(await configDir()).toEqual(["mcp_config.json"]);
+  });
+
+  it("treats removing a server from an absent, empty, or whitespace-only file as a no-op", async () => {
+    const config = antigravityMcpConfig(file);
+    await run(config.remove(place("missing")));
+    await expect(lstat(file)).rejects.toMatchObject({ code: "ENOENT" });
+
+    for (const blank of ["", " \n\t "]) {
+      await seed(blank, 0o640);
+      await run(config.remove(place("missing")));
+      expect(await readFile(file, "utf8")).toBe(blank);
+      expect((await stat(file)).mode & 0o777).toBe(0o640);
+    }
   });
 
   it("creates the file owner-only when agy has none yet", async () => {
@@ -330,20 +377,20 @@ describe("Antigravity's own MCP config", () => {
     }
   });
 
-  it("never writes over a file it can't parse, blank included, and says so without its content", async () => {
+  it("never writes over a file it can't parse, and says so without its content", async () => {
     for (const broken of [
-      "",
-      "  \n",
       '{"mcpServers": {"docs": {"serverUrl": "https://x.example.test", "headers": {"K": "synthetic-secret"',
       '["not", "an", "object"]',
       '{"mcpServers": ["synthetic-secret"]}',
+      '{"mcpServers": null}',
+      '{"mcpServers": "synthetic-secret"}',
     ]) {
       await seed(broken);
       const config = antigravityMcpConfig(file);
       const errors = [
         await fail(config.add(place("kb"), stdio("kb"))),
         await fail(config.remove(place("docs"))),
-        ...(broken.trim() === "" ? [] : [await fail(config.list({ checkSignIn: false }))]),
+        await fail(config.list({ checkSignIn: false })),
       ];
       for (const error of errors) expect(error.message).not.toContain("synthetic-secret");
       expect(await readFile(file, "utf8")).toBe(broken);

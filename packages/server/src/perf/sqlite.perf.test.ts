@@ -162,6 +162,9 @@ describe.skipIf(!PERF)("synthetic large SQLite workload", () => {
                 yield* measure("threadListInvalidated", store.listThreads);
                 const ledger = yield* measure("ledger", orchestration.ledger(workspaceId(0)));
                 expect(ledger.features.flatMap((f) => f.workers)).toHaveLength(29);
+                expect(
+                  new Set(ledger.features.flatMap((f) => f.workers.map((w) => w.threadId))),
+                ).toEqual(new Set(Array.from({ length: 29 }, (_, i) => threadId(i + 1))));
                 yield* measure(
                   "listWorkersFormat",
                   Effect.sync(() =>
@@ -258,6 +261,10 @@ describe.skipIf(!PERF)("synthetic large SQLite workload", () => {
                 yield* Effect.sleep("50 millis");
                 const trace = probe.stop();
                 expect(trace.summary.messageUpserts).toBeGreaterThan(0);
+                // The board and digest each fetch all 29 workers’ plans in one read.
+                expect(
+                  trace.calls.filter((call) => call.sql.includes("thread_plans")),
+                ).toHaveLength(2);
                 loop.disable();
                 const plans: Record<string, unknown> = {};
                 const diagnostic = new DatabaseSync(database, { readOnly: true });
@@ -273,6 +280,13 @@ describe.skipIf(!PERF)("synthetic large SQLite workload", () => {
                 } finally {
                   diagnostic.close();
                 }
+                // Bound SQLite work independently of host load. Attribution used to
+                // build three extra distinct-count trees on every overview.
+                const usagePlan = Object.entries(plans).find(([statement]) =>
+                  statement.includes("WITH period AS MATERIALIZED"),
+                );
+                expect(usagePlan).toBeDefined();
+                expect(JSON.stringify(usagePlan?.[1])).not.toContain("count(DISTINCT)");
                 const [changes] = yield* sql<{ n: number }>`SELECT total_changes() AS n`;
                 const result = {
                   run: run + 1,

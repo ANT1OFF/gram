@@ -3,6 +3,7 @@ import {
   DEFAULT_CHARTER,
   LIMIT_PAUSE_TOOL,
   serializeDigest,
+  type LimitRecord,
   type OrchestrationDigest,
   type ThreadId,
 } from "@gram/contracts";
@@ -16,7 +17,23 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl, type FakeSession } from "../runtime/fake-agent.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
-import { subscriptionAgents } from "./limit-pause.ts";
+import {
+  agentStopped,
+  holdOf,
+  holdingLimit,
+  limitReached,
+  limitUses,
+  subscriptionAgents,
+  summarySubscriptionLimits,
+  subscriptionLimits,
+} from "./limit-pause.ts";
+import { emptyOutbox } from "./outbox.ts";
+import {
+  withWorkerResume,
+  sameLimitKey,
+  withLiftedHolds,
+  withLimitHold,
+} from "./service/held-outbox.ts";
 import { Orchestration } from "./service.ts";
 import {
   makeWorld,
@@ -294,7 +311,20 @@ describe.skipIf(!hasGit)("pausing new workers near a limit", () => {
           yield* readings.current,
         );
         expect(yield* session.callTool("list_workers", {})).toMatchObject({
-          budget: { limits: [{ agent: "claude", window: "weekly", usedPct: 100, ...credits }] },
+          budget: {
+            limits: [
+              {
+                agent: "claude",
+                window: "weekly",
+                usedPct: 100,
+                ...credits,
+                freshness: "current",
+                readAt: now,
+                models: "agent",
+              },
+              { agent: "claude", window: "fiveHour", freshness: "unknown", models: "agent" },
+            ],
+          },
         });
       }),
     ),
@@ -308,6 +338,9 @@ describe.skipIf(!hasGit)("pausing new workers near a limit", () => {
         yield* report(session, 0.97);
         const spawned = yield* spawn(session, { feature: "free" });
         expect(spawned.thread.spawnedBy?.feature).toBe("free");
+        expect(spawned.result).toMatchObject({
+          usageNote: expect.stringMatching(/5h 97% .*reset/),
+        });
         expect(yield* pauseCards(thread.id)).toEqual([]);
         const ledger = yield* orchestration.ledger(workspaceId);
         expect(ledger.budget.pauseAtPct).toBeUndefined();
@@ -350,5 +383,209 @@ describe("subscriptionAgents", () => {
     expect([
       ...subscriptionAgents({ workerModels: [{ tier: "top", agent: "claude" }] }, undefined),
     ]).toEqual(["claude"]);
+  });
+});
+
+describe("a Copilot quota that stops only some models", () => {
+  const NOW = Date.UTC(2026, 11, 10);
+  const RESET = Date.UTC(2027, 0, 1);
+  const copilot = (quota: string, extra: Partial<LimitRecord>): LimitRecord => ({
+    agent: "copilot",
+    window: "monthly",
+    quota,
+    status: "allowed",
+    utilization: 0,
+    resetsAt: RESET,
+    at: NOW,
+    samples: [],
+    ...extra,
+  });
+  const chat = copilot("chat", {});
+  const premium = copilot("premium_interactions", {
+    scope: "models",
+    status: "rejected",
+    utilization: 1,
+  });
+
+  it("holds no brief and stops no worker, while its account's own quota has room", () => {
+    const limits = subscriptionLimits([chat, premium], new Set(["copilot"]), NOW);
+    expect(limits).toEqual([chat]);
+    expect(holdingLimit(limits, undefined)).toBeUndefined();
+    expect(holdingLimit(limits, 90)).toBeUndefined();
+    expect(limitReached(limits)).toBeUndefined();
+    expect(agentStopped(limits, undefined, "copilot", NOW)).toBe(false);
+  });
+
+  it("the account's own monthly quota at its limit still holds and stops", () => {
+    const full = { ...chat, status: "rejected" as const, utilization: 1 };
+    const limits = subscriptionLimits([full, premium], new Set(["copilot"]), NOW);
+    expect(holdingLimit(limits, undefined)).toEqual(full);
+    expect(agentStopped(limits, undefined, "copilot", NOW)).toBe(true);
+  });
+
+  it("matches pre-upgrade Copilot holds (without quota) against live chat readings without duplicating or colliding with premium", () => {
+    const legacyHold = {
+      agent: "copilot",
+      window: "monthly",
+      decision: "keepGoing" as const,
+      until: RESET,
+      usedPct: 92,
+      at: NOW - 10_000,
+    };
+    const highChat = { ...chat, utilization: 0.95 };
+    expect(holdOf([legacyHold], highChat, NOW)).toEqual(legacyHold);
+    expect(holdOf([legacyHold], premium, NOW)).toBeUndefined();
+    expect(sameLimitKey(legacyHold, highChat)).toBe(true);
+    expect(sameLimitKey(legacyHold, premium)).toBe(false);
+    expect(limitUses([highChat], [legacyHold], NOW)).toEqual([
+      {
+        agent: "copilot",
+        window: "monthly",
+        quota: "chat",
+        usedPct: 95,
+        resetsAt: RESET,
+        hold: "keepGoing",
+      },
+    ]);
+
+    const replaced = withLimitHold(
+      {
+        ...emptyOutbox,
+        limitHolds: [legacyHold],
+      },
+      { ...legacyHold, decision: "paused", usedPct: 96, at: NOW },
+      NOW,
+    );
+    expect(replaced.limitHolds).toHaveLength(1);
+    expect(replaced.limitHolds?.[0]?.decision).toBe("paused");
+    expect(agentStopped([], replaced.limitHolds, "copilot", NOW)).toBe(true);
+
+    const lifted = withLiftedHolds(replaced, [replaced.limitHolds![0]!], NOW);
+    expect(lifted.limitHolds?.[0]?.until).toBe(NOW);
+  });
+});
+
+describe("Antigravity Gemini pool limits in ledger, digest, and mixed-roster admission", () => {
+  const NOW = Date.UTC(2026, 11, 13, 20);
+  const RESET_5H = NOW + 3 * 3_600_000;
+  const RESET_7D = NOW + 5 * 24 * 3_600_000;
+
+  const geminiRecord = (
+    window: "five_hour" | "seven_day",
+    utilization: number,
+    resetsAt: number,
+  ): LimitRecord => ({
+    agent: "antigravity",
+    window,
+    quota: "gemini",
+    scope: "models",
+    status: utilization >= 1 ? "rejected" : "allowed",
+    utilization,
+    resetsAt,
+    at: NOW,
+    samples: [],
+  });
+
+  it("includes Antigravity Gemini limits in summarySubscriptionLimits, limitUses, and serialized digest", () => {
+    const agents = subscriptionAgents(
+      { workerModels: [{ agent: "antigravity", model: "gemini-4-neon" }] },
+      undefined,
+    );
+    expect([...agents]).toEqual(["antigravity"]);
+    const records: ReadonlyArray<LimitRecord> = [
+      geminiRecord("five_hour", 0.42, RESET_5H),
+      geminiRecord("seven_day", 0.15, RESET_7D),
+    ];
+    const uses = limitUses(summarySubscriptionLimits(records, agents, NOW), undefined, NOW);
+    expect(uses).toEqual([
+      {
+        agent: "antigravity",
+        window: "fiveHour",
+        quota: "gemini",
+        usedPct: 42,
+        resetsAt: RESET_5H,
+      },
+      {
+        agent: "antigravity",
+        window: "weekly",
+        quota: "gemini",
+        usedPct: 15,
+        resetsAt: RESET_7D,
+      },
+    ]);
+    const text = serializeDigest({
+      kind: "orchestration",
+      variant: "boot",
+      generation: 1,
+      workspaceId: "ws-1" as never,
+      workspaceName: "shop",
+      reasons: [],
+      changes: [],
+      reports: [],
+      features: [],
+      budget: { liveWorkers: 1, maxConcurrentWorkers: 4, costUsdToday: 0, limits: uses },
+      notes: [],
+    });
+    expect(text).toContain("Gemini");
+    expect(text).toContain("42%");
+  });
+
+  it("notes each Antigravity worker wait once and leaves other providers alone", () => {
+    const id = "worker" as ThreadId;
+    const wait = { kind: "limit" as const, account: "antigravity//gemini/", since: NOW };
+    const noted = withWorkerResume(emptyOutbox, id, wait);
+    expect(noted.notes).toEqual(["Worker worker resumed after a usage limit."]);
+    expect(withWorkerResume(noted, id, wait)).toBe(noted);
+    for (const account of ["claude/", "codex/"])
+      expect(withWorkerResume(emptyOutbox, id, { ...wait, account })).toBe(emptyOutbox);
+  });
+  it("holds Opus, Sonnet and GPT together on a 3p refusal and leaves Gemini available", () => {
+    const rejected = { ...geminiRecord("seven_day", 1, RESET_7D), quota: "3p" };
+    const limits = (model: string) =>
+      subscriptionLimits([rejected], new Set(["antigravity"]), NOW, model);
+    for (const model of ["claude-opus-5-5", "claude-sonnet-5-5", "gpt-oss-120b-medium"])
+      expect(holdingLimit(limits(model), undefined)).toEqual(rejected);
+    expect(limits("gemini-4-neon")).toEqual([]);
+  });
+
+  it("stops Gemini models when the Gemini pool is exhausted without blocking unrelated Antigravity models", () => {
+    const exhausted = geminiRecord("five_hour", 1, RESET_5H);
+    const weekly = geminiRecord("seven_day", 0.3, RESET_7D);
+    const records = [exhausted, weekly];
+    const agents = new Set(["antigravity"]);
+
+    // Account-wide (no model specified) and third-party models on Antigravity are unaffected.
+    expect(subscriptionLimits(records, agents, NOW)).toEqual([]);
+    const gptLimits = subscriptionLimits(records, agents, NOW, "gpt-oss-120b-medium");
+    expect(gptLimits).toEqual([]);
+    expect(holdingLimit(gptLimits, undefined)).toBeUndefined();
+    expect(holdingLimit(gptLimits, 90)).toBeUndefined();
+    expect(limitReached(gptLimits)).toBeUndefined();
+    expect(agentStopped(gptLimits, undefined, "antigravity", NOW, "gpt-oss-120b-medium")).toBe(
+      false,
+    );
+
+    // Gemini models on Antigravity ARE held, reached, and stopped.
+    const geminiLimits = subscriptionLimits(records, agents, NOW, "gemini-4-neon");
+    expect(geminiLimits).toEqual([exhausted, weekly]);
+    expect(holdingLimit(geminiLimits, undefined)).toEqual(exhausted);
+    expect(limitReached(geminiLimits)).toEqual(exhausted);
+    expect(agentStopped(geminiLimits, undefined, "antigravity", NOW, "gemini-4-neon")).toBe(true);
+
+    // A user pause hold on Antigravity's Gemini pool only stops Gemini models, not GPT-OSS.
+    const geminiHold = [
+      {
+        agent: "antigravity",
+        window: "five_hour",
+        quota: "gemini",
+        scope: "models" as const,
+        decision: "paused" as const,
+        until: RESET_5H,
+        usedPct: 95,
+        at: NOW,
+      },
+    ];
+    expect(agentStopped([], geminiHold, "antigravity", NOW, "gpt-oss-120b-medium")).toBe(false);
+    expect(agentStopped([], geminiHold, "antigravity", NOW, "gemini-4-carbon")).toBe(true);
   });
 });

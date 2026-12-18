@@ -1,0 +1,29 @@
+diff --git a/dist/NodeChildProcessSpawner.js b/dist/NodeChildProcessSpawner.js
+index 3f8f1f1d151de7f87f23afebe74ca017d13e2fe9..7d3dec5b61b189858f67c8a70c8d847b1d6a2f2a 100644
+--- a/dist/NodeChildProcessSpawner.js
++++ b/dist/NodeChildProcessSpawner.js
+@@ -429,7 +429,13 @@ const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn, support
+     }
+     return Effect.try({
+       try: () => {
+-        globalThis.process.kill(-childProcess.pid, signal);
++        try {
++          globalThis.process.kill(-childProcess.pid, signal);
++        } catch (error) {
++          // Patched (Gram): the group can exit between the liveness check and the signal.
++          // ESRCH means it is already gone; still await exitSignal so the leader is reaped.
++          if (error?.code !== "ESRCH") throw error;
++        }
+       },
+       catch: error => toPlatformError("kill", toError(error), command)
+     });
+@@ -443,7 +449,8 @@ const makeWith = /*#__PURE__*/Effect.fnUntraced(function* (prepareSpawn, support
+   };
+   const killProcess = (command, childProcess, signal) => Effect.try({
+     try: () => {
+-      if (!childProcess.kill(signal)) {
++      // Patched (Gram): a child that already exited can't be signalled, and needs no signal.
++      if (!childProcess.kill(signal) && childProcess.exitCode === null && childProcess.signalCode === null) {
+         throw new globalThis.Error("Failed to kill child process");
+       }
+     },

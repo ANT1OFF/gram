@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { switchValue, type SwitchOffer } from "@/thread/agent-switch-model";
 
 import type { PickerOption } from "./picker";
+import { shownDescription, shownModels } from "./shown-models";
 
 /**
  * Another agent's rows in the chip, listed under the current agent's as a move whenever the thread
@@ -17,12 +18,14 @@ export const switchChoices = (input: {
   readonly group: string;
   readonly icon: ReactNode;
 }): PickerOption<string>[] => {
-  const { offer, models, group, icon } = input;
+  const { offer, group, icon } = input;
   if (!offer.offered) return [];
   const to: AgentKind = offer.to;
+  const models = shownModels(to, input.models);
   const superseded = supersededModels(models ?? []);
-  const row = (id: string, label: string): PickerOption<string> => ({
+  const row = (id: string, label: string, description?: string): PickerOption<string> => ({
     ...(superseded.has(id) ? { legacy: true } : {}),
+    ...(description === undefined ? {} : { description }),
     value: switchValue(to, id),
     label: `${label}…`,
     group,
@@ -31,6 +34,6 @@ export const switchChoices = (input: {
     disabled: offer.refusal !== undefined,
   });
   return models !== undefined && models.length > 0
-    ? models.map((m) => row(m.id, m.displayName))
+    ? models.map((m) => row(m.id, m.displayName, shownDescription(to, m)))
     : [{ ...row("", group), headingOnly: true }];
 };

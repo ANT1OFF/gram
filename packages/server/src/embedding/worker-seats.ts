@@ -76,7 +76,8 @@ export interface WorkerSeatsAsk {
         readonly movedFrom?: WorkerMoved | undefined;
         /**
          * The worker moved here from the person's own computer, for a provider that says
-         * `sharing.movesUp`: its one branch, and the commit the computer last knew it at.
+         * `sharing.movesUp`: its one branch, and the commit the computer last knew it at, with
+         * the pull request it is the head of where the provider says `movesUpPullRequests`.
          */
         readonly movedUp?: WorkerMovedUp | undefined;
       }
@@ -102,6 +103,12 @@ export interface WorkerMovedUp {
     readonly repository: string;
     readonly branch: string;
     readonly head: string;
+    /**
+     * The open pull request whose head the branch is, at `head`, as GitHub had it: the provider
+     * proves the branch on GitHub's own record before the machine pushes it. Absent: the branch
+     * alone, on this computer's own proof, as before.
+     */
+    readonly pullRequest?: number | undefined;
   }>;
 }
 
@@ -234,7 +241,12 @@ const seatsAreWellFormed = (ask: WorkerSeatsAsk) =>
         (ask.attach.movedFrom === undefined &&
           ask.attach.movedUp.branches.length === 1 &&
           movedIsWellFormed({ name: ask.name, branches: ask.attach.movedUp.branches }) &&
-          ask.attach.movedUp.branches.every((each) => /^[0-9a-f]{40}$/.test(each.head)))))) &&
+          ask.attach.movedUp.branches.every(
+            (each) =>
+              /^[0-9a-f]{40}$/.test(each.head) &&
+              (each.pullRequest === undefined ||
+                (Number.isSafeInteger(each.pullRequest) && each.pullRequest > 0)),
+          ))))) &&
   (ask.detach ?? []).every(isSeat) &&
   (ask.detach ?? []).length <= MAX_SEATS;
 
@@ -266,11 +278,14 @@ export const seatsBody = (ask: WorkerSeatsAsk): Record<string, unknown> => ({
             ? {}
             : {
                 movedUp: {
-                  branches: ask.attach.movedUp.branches.map(({ repository, branch, head }) => ({
-                    repository,
-                    branch,
-                    head,
-                  })),
+                  branches: ask.attach.movedUp.branches.map(
+                    ({ repository, branch, head, pullRequest }) => ({
+                      repository,
+                      branch,
+                      head,
+                      ...(pullRequest === undefined ? {} : { pullRequest }),
+                    }),
+                  ),
                 },
               }),
         },
@@ -341,6 +356,8 @@ export interface ProvidedWorkerMachine {
   readonly workers: ReadonlyArray<string>;
   /** What it uses now, where the provider measures it: absent, it was not measured. */
   readonly usage?: MachineUsage;
+  /** Its work was said to be over there, where the provider says so. */
+  readonly released?: true;
 }
 
 /**
@@ -453,6 +470,7 @@ export const parseProvidedMachines = (
       ...(cap === undefined ? {} : { cap }),
       workers: seatsIn(entry["workers"]) ?? [],
       ...(usage === undefined ? {} : { usage }),
+      ...(entry["released"] === true ? { released: true as const } : {}),
     });
   }
   return machines;

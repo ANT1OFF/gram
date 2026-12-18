@@ -55,6 +55,11 @@
 //
 // And a Button's pending words go through its `pending` and `pendingLabel` (`gram/button-pending`),
 // never a label swapped by hand in its children; see `button-pending.mjs`.
+//
+// And every Electron window and view keeps its sandbox (`gram/web-preferences`): its
+// `webPreferences` set `sandbox: true`, `contextIsolation: true` and `nodeIntegration: false` as
+// literals, so a page reaches Node only through its preload and main's validated IPC; see
+// `web-preferences.mjs`.
 
 import { dirname, relative, resolve } from "node:path";
 import { ALLOWLISTS, MAX_LINES } from "./allowlists.mjs";
@@ -64,9 +69,11 @@ import { noComment } from "./no-comment.mjs";
 import { noRawGit } from "./no-raw-git.mjs";
 import { remoteGitOnly } from "./remote-git-only.mjs";
 import { noTimer } from "./no-timer.mjs";
+import { narrowSubscriptions } from "./narrow-subscriptions.mjs";
 import { linkNotButton } from "./link-not-button.mjs";
 import { buttonPending } from "./button-pending.mjs";
 import { settingsEntry } from "./settings-entry.mjs";
+import { webPreferences } from "./web-preferences.mjs";
 
 const BARE_FORKS = new Set([
   "fork",
@@ -512,6 +519,7 @@ export default {
     "no-raw-git": noRawGit,
     "remote-git-only": remoteGitOnly,
     "settings-entry": settingsEntry,
+    "web-preferences": webPreferences,
     "no-adhoc-lock": {
       meta: {
         type: "problem",
@@ -684,6 +692,7 @@ export default {
     },
     "no-raw-effect": noRawEffect,
     "no-timer": noTimer,
+    "narrow-subscriptions": narrowSubscriptions,
     "no-comment": noComment,
     "no-focused-tests": {
       meta: {

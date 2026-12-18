@@ -7,6 +7,7 @@ import {
   type HostedRepositoryReach,
   type SignedTurnGrant,
 } from "@gram/contracts";
+import type { HostedSiteAgent, HostedSiteAgentLogin } from "@gram/contracts/desktop-bridge";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
@@ -48,6 +49,14 @@ import {
 } from "./hosted.ts";
 import { forgetHostedDevice, registerHostedDevice } from "./hosted-registration.ts";
 import { hostedSiteSignIn, type SiteSignIn, signOutOfSite } from "./hosted-site-sign-in.ts";
+import type { AgyRead } from "./agent-login-read.ts";
+import { hostedAccount } from "./hosted-account.ts";
+import {
+  type AgentLoginConfirmed,
+  type AgentLoginFacts,
+  importAgentLogin,
+  type SiteFetch,
+} from "./agent-login.ts";
 import { capabilitiesOf, folderId, markTaker } from "./hosted-device-parts.ts";
 import {
   type KeptFolder,
@@ -146,6 +155,12 @@ export interface HostedDeviceOptions {
   readonly connect?: Connect;
   /** Something changed that the windows show. */
   readonly changed?: () => void;
+  /**
+   * Aborted when the app quits, or the device is no longer wanted, while it is still being made:
+   * no more servers are restored, and each sign-in restored so far settles
+   * (`TokenKeeper.settle`), so a renewal its restore started keeps the refresh token it rotates.
+   */
+  readonly stopping?: AbortSignal;
 }
 
 export * from "./hosted-device-state.ts";
@@ -271,7 +286,32 @@ export interface HostedDevice extends HostedWorkerMachines, HostedAsks, AsksDeci
    * or undefined when the server or the sign-in offers none: the window opens the page then.
    */
   readonly siteSignIn: (origin: string, workspace: string) => Promise<SiteSignIn | undefined>;
-  /** Ends every connection and closes the log, as a quit does. */
+  /**
+   * Sends `agent`'s login on this computer to the server, for its site's call in the window of
+   * `workspace` that main took (`site-window.ts`): `refused`, with nothing read, unless this
+   * machine is signed in there, the workspace is one it lists, and the server names the agent's
+   * addresses (`agent_login_endpoints`). Then `agent-login.ts` reads, asks and sends.
+   */
+  readonly sendAgentLogin: (
+    origin: string,
+    workspace: string,
+    agent: HostedSiteAgent,
+    with_: {
+      readonly read: () => Promise<AgyRead>;
+      readonly confirm: (
+        facts: AgentLoginFacts,
+        still: () => boolean,
+      ) => Promise<AgentLoginConfirmed>;
+      readonly fetch: SiteFetch;
+      readonly current: () => boolean;
+      readonly there: () => boolean;
+      readonly focused: () => boolean;
+    },
+  ) => Promise<HostedSiteAgentLogin>;
+  /**
+   * Ends every connection and closes the log, as a quit does. A renewal under way is waited for,
+   * briefly (`HOSTED_SETTLE_MS`), so the refresh token it rotates is kept; none starts after.
+   */
   readonly close: () => Promise<void>;
 }
 
@@ -338,6 +378,20 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
   let fileKeys: { settings: Buffer; log: Buffer } | undefined;
   let closed = false;
   let secrets: Store = options.secrets;
+  const settleAll = () =>
+    Promise.all([...servers.values()].map((server) => server.keeper.settle()));
+  const stopMaking = () => {
+    closed = true;
+    closing.abort();
+    void settleAll();
+  };
+  if (options.stopping?.aborted === true) stopMaking();
+  else options.stopping?.addEventListener("abort", stopMaking, { once: true });
+  const untilClosing: Fetch = (input, init) =>
+    options.fetch(input, {
+      ...init,
+      signal: init.signal == null ? closing.signal : AbortSignal.any([init.signal, closing.signal]),
+    });
 
   let strong = false;
   try {
@@ -583,7 +637,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       fetch: options.fetch,
     });
     if (!listed.ok) {
-      server.problem = listed.why;
+      if (!server.keeper.signedOut()) server.problem = listed.why;
       changed();
       return listed;
     }
@@ -610,17 +664,17 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
     if (signingIn.has(saved.origin)) return { ok: false, why: "Signing in there already." };
     signingIn.add(saved.origin);
     const still = () => retained.get(saved.origin)?.saved === saved;
-    const keep = (why: string): Done => {
-      if (still()) retained.set(saved.origin, { saved, problem: why });
+    const keep = (why: string, ended?: true): Done => {
+      if (still()) retained.set(saved.origin, { saved, problem: why, ...(ended ? { ended } : {}) });
       return { ok: false, why };
     };
     try {
       const signIn = parseSignIn(await secrets.get(signInName(saved.origin)));
       const pem = await secrets.get(keyName(saved.origin));
       if (signIn === undefined || pem === undefined) {
-        return keep("Signed out. Sign in again.");
+        return keep("Signed out. Sign in again.", true);
       }
-      const found = await discoverHosted(saved.origin, options.fetch);
+      const found = await discoverHosted(saved.origin, untilClosing);
       if (!found.ok || found.origin !== saved.origin) {
         return keep("Gram couldn't reach this server.");
       }
@@ -647,7 +701,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
 
   for (const saved of settings.servers)
     retained.set(saved.origin, { saved, problem: "Connecting to the server." });
-  for (const saved of settings.servers) await restore(saved);
+  for (const saved of settings.servers) if (!closed) await restore(saved);
 
   const known = (origin: string) => servers.get(origin);
 
@@ -940,6 +994,10 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       servers: () => servers.values(),
       known,
       callsOf,
+      unrestored: (origin) => {
+        const kept = retained.get(origin);
+        return kept === undefined ? undefined : { ended: kept.ended === true, why: kept.problem };
+      },
     }),
     ...hostedAsks({ servers: () => servers.values(), callsOf }),
     ...asksDecisions({ known, save, changed }),
@@ -1141,6 +1199,47 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       return hostedSiteSignIn({ ...callsOf(server), origin, workspaceId: workspace });
     },
 
+    sendAgentLogin: async (origin, workspace, agent, with_) => {
+      const server = known(origin);
+      const listed = server?.workspaces.find((each) => each.id === workspace);
+      const endpoints = server?.discovery.agent_login_endpoints?.[agent];
+      if (
+        server === undefined ||
+        listed === undefined ||
+        endpoints === undefined ||
+        !origin.startsWith("https://") ||
+        server.discovery.account_endpoint === undefined ||
+        closed ||
+        server.keeper.signedOut()
+      )
+        return { outcome: "refused" };
+      const subject = server.keeper.subject;
+      const signedInAsBefore = () =>
+        !closed &&
+        known(origin) === server &&
+        !server.keeper.signedOut() &&
+        server.keeper.subject === subject;
+      return importAgentLogin({
+        origin,
+        endpoints,
+        key: server.key,
+        nonce: server.keeper.nonce,
+        facts: {
+          server: server.discovery.name,
+          host: new URL(origin).host,
+          organisation: listed.organisation,
+        },
+        account: () => hostedAccount(callsOf(server)),
+        read: with_.read,
+        confirm: with_.confirm,
+        fetch: with_.fetch,
+        current: () => signedInAsBefore() && with_.current(),
+        there: () => signedInAsBefore() && with_.there(),
+        focused: with_.focused,
+        elapsed: options.elapsed,
+      });
+    },
+
     activity: (most) => {
       const lines = log?.head().count ?? -1;
       if (reading?.most !== most || reading.lines !== lines) {
@@ -1155,10 +1254,15 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
     close: async () => {
       closed = true;
       closing.abort();
-      unwatch();
-      await Promise.all([...servers.values()].map(stopLending));
-      await writing.catch(() => undefined);
-      await log?.close();
+      const settled = settleAll();
+      try {
+        unwatch();
+        await Promise.all([...servers.values()].map(stopLending));
+        await writing.catch(() => undefined);
+        await log?.close();
+      } finally {
+        await settled;
+      }
     },
   } satisfies HostedDevice;
 };

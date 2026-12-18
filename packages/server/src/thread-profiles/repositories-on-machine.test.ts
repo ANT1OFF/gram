@@ -3,11 +3,15 @@
 // holds only the remote's address, and hands the ref to the machine to resolve.
 import { describe, expect, it } from "@effect/vitest";
 import {
+  applySettingsPatch,
   type Checkout,
   type CheckoutRequest,
+  DEFAULT_SETTINGS,
   HostId,
   InvalidState,
+  type Thread,
   ThreadId,
+  ThreadNotFound,
 } from "@gram/contracts";
 import { Proc, ProcLive, type ProcShape } from "@gram/git";
 import * as Effect from "effect/Effect";
@@ -15,7 +19,12 @@ import type * as Scope from "effect/Scope";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
+import { ActingPerson } from "../embedding/person.ts";
 import { hasGit, removeDir, tempDir } from "../git/test-repo.ts";
+import { headlessPlacement, placeRequest } from "../host/headless.ts";
+import { NOT_YOUR_MACHINE, ownedMachines, RoutedFor, ServerWork } from "../host/ownership.ts";
+import type { WorkerHost } from "../host/worker-host.ts";
+import { makeThreadCreator } from "../runtime/create-in-checkout.ts";
 import {
   fileOrigin,
   makeProfileRepositories,
@@ -23,6 +32,7 @@ import {
   PROFILE_REPOS_DIR,
   profileBranchOf,
 } from "./repositories.ts";
+import { makeProfileStarter } from "./start.ts";
 
 const MACHINE = HostId.make("machine-1");
 const THREAD = ThreadId.make("0b6c1d1e-6a39-4c8a-9a4e-6f2b8c1d2e3f");
@@ -187,6 +197,150 @@ describe.skipIf(!hasGit)("a profile's repositories on a joined machine", () => {
           expect(args.some((arg) => ["clone", "fetch", "ls-remote", "pull"].includes(arg))).toBe(
             false,
           );
+      }),
+    ),
+  );
+});
+
+// A host an embedder starts for one run: owned by the run, a subject no person signs in with, and
+// naming the person the run acts for. The embedder's service starts the run's thread on it by
+// name (`POST /threads/from-profile`), a call that carries no person. Wired as the server wires
+// it (`thread-profiles/service.ts`, `host/placed.ts`), over a stub of the machine's host.
+describe.skipIf(!hasGit)("a profile's repositories on a machine started for a run", () => {
+  const RUN = HostId.make("machine-run");
+  const run = {
+    id: RUN,
+    name: "run box",
+    confirmed: true,
+    joinedAt: 1,
+    onlineSince: 10,
+    owner: "run/3f9c",
+    person: "ada",
+    onDemand: "thread",
+  };
+  const profile = {
+    version: 1,
+    agent: "claude",
+    charter: "Synthetic charter.",
+    files: [{ path: "AGENTS.md", content: "# House rules\n" }],
+    model: { model: "fake-model" },
+    connectors: {},
+    workplace: { kind: "repositories", repositories: [{ url: APP }] },
+  };
+
+  const starterOn = (proc: ProcShape) => {
+    const dataDir = tempDir();
+    const prepared: Array<CheckoutRequest> = [];
+    const created: Array<Checkout> = [];
+    const placement = headlessPlacement({ list: () => [run] as never }, true);
+    const host = {
+      id: RUN,
+      name: run.name,
+      threadPlaces: {
+        make: () => Effect.die("a repository workplace makes no folder of its own"),
+        lay: (_checkout: string, files: ReadonlyArray<{ readonly path: string }>) =>
+          Effect.succeed({ laid: files.map((file) => file.path) }),
+        remove: () => Effect.void,
+      },
+    } as unknown as WorkerHost;
+    const creator = makeThreadCreator({
+      store: { listThreads: Effect.succeed([]) },
+      checkouts: {
+        place: (request) => placeRequest(placement, request),
+        prepare: (request) =>
+          Effect.sync((): Checkout => {
+            prepared.push(request);
+            return {
+              kind: "worktree",
+              path: "/machine/repos/app/.worktrees/t",
+              hostId: RUN,
+              ...(request.kind === "newWorktree" ? { branch: request.branch } : {}),
+            };
+          }),
+      },
+      runtimes: { create: () => Effect.die("the starter creates the thread") },
+    });
+    const starter = makeProfileStarter({
+      store: {
+        getSettings: Effect.succeed(
+          applySettingsPatch(DEFAULT_SETTINGS, { hosting: { enabled: true } }),
+        ),
+        listProfiles: Effect.succeed([]),
+        ensureProject: () => Effect.void as never,
+        getThread: (threadId) => Effect.fail(new ThreadNotFound({ threadId })),
+        listClosed: Effect.succeed([]),
+      },
+      runtimes: {
+        create: (input) =>
+          Effect.sync(() => {
+            created.push(input.checkout);
+            return { id: input.id, checkout: input.checkout } as Thread;
+          }),
+        close: () => Effect.void,
+      },
+      dataDir,
+      repositories: makeProfileRepositories({
+        proc,
+        dataDir,
+        ensureProject: () => Effect.void,
+        prepare: creator.prepare,
+        discard: () => Effect.void,
+      }),
+      hosts: {
+        headless: placement,
+        get: ownedMachines(placement.ownerOf, () => Effect.succeed(host)),
+      },
+    });
+    return { dataDir, prepared, created, starter };
+  };
+
+  const withStarter = <A, E>(
+    body: (made: ReturnType<typeof starterOn>) => Effect.Effect<A, E, Scope.Scope>,
+  ) =>
+    Effect.gen(function* () {
+      const made = starterOn(yield* Proc);
+      yield* Effect.addFinalizer(() => Effect.sync(() => removeDir(made.dataDir)));
+      return yield* body(made);
+    }).pipe(Effect.scoped, Effect.provide(ProcLive));
+
+  it.live("are placed there for the embedder's service, whose call carries no person", () =>
+    withStarter(({ prepared, created, starter }) =>
+      Effect.gen(function* () {
+        // As a route of the server's runs it (`http/server.ts`): the server's own work.
+        const started = yield* starter
+          .startOne(profile, { threadId: THREAD, on: RUN })
+          .pipe(Effect.provideService(ServerWork, true));
+        expect(started.created).toBe(true);
+        expect(prepared).toEqual([
+          { kind: "newWorktree", branch: profileBranchOf(THREAD), hostId: RUN },
+        ]);
+        expect(created).toMatchObject([{ kind: "worktree", hostId: RUN }]);
+      }),
+    ),
+  );
+
+  it.live("are refused, with nothing made, for anyone else who names the machine", () =>
+    withStarter(({ prepared, created, starter }) =>
+      Effect.gen(function* () {
+        const start = starter.startOne(profile, { threadId: THREAD, on: RUN }).pipe(Effect.flip);
+        const callers = {
+          "another person": Effect.provideService(RoutedFor, { person: "grace" }),
+          "another person, signed in on the server's fiber": (effect: typeof start): typeof start =>
+            effect.pipe(
+              Effect.provideService(ActingPerson, "grace"),
+              Effect.provideService(ServerWork, true),
+            ),
+          "a call with no signed-in person": (effect: typeof start): typeof start =>
+            effect.pipe(
+              Effect.provideService(RoutedFor, { person: undefined }),
+              Effect.provideService(ServerWork, true),
+            ),
+          "a fiber that says nothing": (effect: typeof start) => effect,
+        };
+        for (const [who, as] of Object.entries(callers))
+          expect([who, (yield* as(start)).message]).toEqual([who, NOT_YOUR_MACHINE]);
+        expect(prepared).toEqual([]);
+        expect(created).toEqual([]);
       }),
     ),
   );

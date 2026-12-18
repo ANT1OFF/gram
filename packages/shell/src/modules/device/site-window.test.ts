@@ -14,6 +14,7 @@ const cleared: Array<string> = [];
 class FakeContents extends EventEmitter {
   url = "";
   readonly mainFrame = {};
+  readonly debugger = Object.assign(new EventEmitter(), { isAttached: () => false });
   setWindowOpenHandler() {}
   getURL() {
     return this.url;

@@ -261,6 +261,59 @@ test("the switcher can be kept to the title bar, out of the navigation", async (
   expect(errors).toEqual([]);
 });
 
+test("the phone menu closes on a pick even at the current address", async ({ page }) => {
+  await page.setViewportSize({ width: 387, height: 844 });
+  const errors = await mounted(page, "/w/acme/govern/policies?view=active");
+  const location = page.getByTestId("fixture-pathname");
+  await expect(location).toHaveAttribute("data-search", "?view=active");
+  await page.evaluate(() => {
+    window.embed?.update({
+      sidebar: { look: "roomy" },
+      navigation: [
+        {
+          id: "places",
+          placement: "main",
+          label: "Places",
+          collapsible: true,
+          items: [{ id: "policies", label: "Policies", to: "/govern/policies" }],
+        },
+      ],
+    });
+  });
+  const menu = page.getByTestId("phone-menu");
+  const drawer = page.getByTestId("phone-drawer");
+  const item = drawer.getByRole("link", { name: "Policies" });
+  await menu.click();
+  const toggle = drawer.getByTestId("embed-navigation-toggle");
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await item.evaluate((link) =>
+    link.addEventListener("click", (event) => event.preventDefault(), { once: true }),
+  );
+  await item.click();
+  await expect(drawer).toBeVisible();
+  await expect(page).toHaveURL(/view=active$/);
+  await item.click({ modifiers: ["ControlOrMeta"] });
+  await expect(page).toHaveURL(/view=active$/);
+  await expect(drawer).toBeVisible();
+  await item.click();
+  await expect(page).toHaveURL(/\/w\/acme\/govern\/policies$/);
+  await expect(drawer).toBeHidden();
+  await expect(location).toHaveAttribute("data-search", "");
+
+  await page.goBack();
+  await expect(location).toHaveAttribute("data-search", "?view=active");
+  await page.goForward();
+  await expect(location).toHaveAttribute("data-search", "");
+
+  // Enter on the same URL is still a pick, even with no query left to clear.
+  await menu.click();
+  await item.press("Enter");
+  await expect(drawer).toBeHidden();
+  await expect(page).toHaveURL(/\/w\/acme\/govern\/policies$/);
+  expect(errors).toEqual([]);
+});
+
 test("a window narrowed to a phone's width folds the open sidebar into its menu", async ({
   page,
 }) => {

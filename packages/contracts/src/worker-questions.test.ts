@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ThreadId, WorkspaceId } from "./ids.ts";
-import { serializeDigest, type OrchestrationDigest } from "./orchestration.ts";
+import { serializeDigest } from "./digest-text.ts";
+import type { OrchestrationDigest } from "./orchestration.ts";
 import {
   askQuestionProblem,
   forwardContextProblem,

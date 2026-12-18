@@ -140,6 +140,21 @@ describe("the chip's other-agent rows", () => {
 });
 
 describe("switchOffer", () => {
+  it("offers a fresh Antigravity orchestrator only at Full with a signed-in model listing", () => {
+    const s = orchestrator();
+    for (const autonomy of ["publish", "supervised", undefined] as const)
+      expect(switchTargets(s.thread, [...ADMITTED, "antigravity"], autonomy)).not.toContain(
+        "antigravity",
+      );
+    expect(switchTargets(s.thread, ADMITTED, "full")).toEqual(["codex", "antigravity"]);
+    expect(
+      offer(s, checks(), { to: "antigravity", listed: false, unlisted: "Not signed in" }),
+    ).toEqual({ offered: false });
+    expect(offer(s, checks(), { to: "antigravity" })).toMatchObject({
+      offered: true,
+      fresh: expect.any(String),
+    });
+  });
   it("offers the other agent on an idle plain thread", () => {
     expect(offer(summary())).toEqual({ offered: true, to: "codex" });
     expect(offer(summary({}, { model: { agent: "codex", model: "gpt-5.5" } }))).toEqual({
@@ -304,10 +319,16 @@ describe("moving a started thread to an agent the launch checks don't look for",
   const ANTIGRAVITY = { to: "antigravity" as const };
 
   it("lists every other agent as a target, the menu's own first", () => {
-    expect(switchTargets(thread(), ADMITTED)).toEqual(["codex", "opencode", "grok", "antigravity"]);
+    expect(switchTargets(thread(), ADMITTED)).toEqual([
+      "codex",
+      "opencode",
+      "grok",
+      "antigravity",
+      "copilot",
+    ]);
     expect(
       switchTargets(thread({ model: { agent: "antigravity", model: "g" } }), ADMITTED),
-    ).toEqual(["claude", "codex", "opencode", "grok"]);
+    ).toEqual(["claude", "codex", "opencode", "grok", "copilot"]);
   });
 
   it("keeps an orchestrator and a worker to the agents admitted to their role", () => {
@@ -340,7 +361,7 @@ describe("moving a started thread to an agent the launch checks don't look for",
   });
 
   it("puts each agent's rows in the chip under its own value, so a pick names where it goes", () => {
-    const models = [{ id: "gemini-4-hydrogen", displayName: "Gemini 4 Hydrogen" }] as AgentModel[];
+    const models = [{ id: "gemini-4-hydrogen", displayName: "Gemini Hydrogen" }] as AgentModel[];
     const values = switchChoices({
       offer: offer(summary(), checks(), ANTIGRAVITY),
       models,
@@ -351,6 +372,63 @@ describe("moving a started thread to an agent the launch checks don't look for",
     expect(parseSwitchValue(values[0]!)).toEqual({ to: "antigravity", model: "gemini-4-hydrogen" });
     expect(parseSwitchValue("continue-in:codex:")).toEqual({ to: "codex", model: "" });
     expect(parseSwitchValue("gemini-4-hydrogen")).toBeUndefined();
+  });
+
+  it("moves a worker between Claude Code, Codex and Antigravity in every direction", () => {
+    const WORKERS: readonly AgentKind[] = ["claude", "codex", "antigravity", "grok", "opencode"];
+    const worker = { spawnedBy: { threadId: "t-o" as ThreadId, feature: "f" } };
+    const onAgent = (agent: AgentKind) =>
+      summary({}, { ...worker, model: { agent, model: "m" }, agentSessionId: "s" });
+    const offered = (agent: AgentKind) =>
+      switchTargets(onAgent(agent).thread, WORKERS)
+        .filter((to) => to === "claude" || to === "codex" || to === "antigravity")
+        .map((to) => offer(onAgent(agent), checks(), { to }))
+        .filter((each) => each.offered)
+        .map((each) => (each.offered ? [each.to, each.fresh === undefined] : []));
+    // A carried-over session between Claude Code and Codex; a fresh one to or from Antigravity,
+    // which can't hand its session over nor take another's.
+    expect(offered("claude")).toEqual([
+      ["codex", true],
+      ["antigravity", false],
+    ]);
+    expect(offered("codex")).toEqual([
+      ["claude", true],
+      ["antigravity", false],
+    ]);
+    expect(offered("antigravity")).toEqual([
+      ["claude", false],
+      ["codex", false],
+    ]);
+    for (const agent of ["claude", "codex", "antigravity"] as const)
+      for (const to of switchTargets(onAgent(agent).thread, WORKERS))
+        if (to === "claude" || to === "codex" || to === "antigravity")
+          expect(offer(onAgent(agent), checks(), { to })).not.toHaveProperty("refusal");
+  });
+
+  it("offers Codex to an Antigravity worker only while its CLI is found", () => {
+    const s = summary(
+      {},
+      {
+        spawnedBy: { threadId: "t-o" as ThreadId, feature: "f" },
+        model: { agent: "antigravity", model: "gemini-4-neon" },
+      },
+    );
+    const noCodex = checks({ tools: [{ tool: "claude", found: true }] });
+    expect(offer(s, noCodex, { to: "codex" }).offered).toBe(false);
+    expect(offer(s, noCodex, { to: "claude" }).offered).toBe(true);
+    expect(offer(s, checks({ codexSignIn: "notSignedIn" }), { to: "codex" })).toMatchObject({
+      refusal: "Sign in to Codex in Settings → Agents.",
+    });
+  });
+
+  it("never offers an orchestrator an agent its role doesn't admit, Antigravity included", () => {
+    expect(switchTargets(orchestrator().thread, ADMITTED)).toEqual(["codex"]);
+    expect(
+      switchTargets(orchestrator({}, { model: { agent: "codex", model: "m" } }).thread, ADMITTED),
+    ).toEqual(["claude"]);
+    const enabled = [...ADMITTED, "antigravity"] as const;
+    expect(switchTargets(orchestrator().thread, enabled)).toEqual(["codex"]);
+    expect(switchTargets(orchestrator().thread, enabled, "full")).toEqual(["codex", "antigravity"]);
   });
 
   it("names the agent a fresh session opened on in the divider", () => {
@@ -437,7 +515,35 @@ describe("defaultTarget", () => {
         picked: "gpt-6-luna",
       }),
     ).toEqual({ agent: "codex", model: "gpt-6-luna", variant: "low" });
-    expect(sheetEfforts(CODEX_MODELS, "gpt-6.1-sol")).toEqual(["low", "medium", "high"]);
+    expect(sheetEfforts(CODEX_MODELS, { agent: "codex", model: "gpt-6.1-sol" })).toEqual([
+      "low",
+      "medium",
+      "high",
+    ]);
+  });
+
+  it("uses Carbon for a saved Argon pick and lists Carbon's efforts", () => {
+    const models: AgentModel[] = [
+      {
+        id: "gemini-helium",
+        displayName: "Gemini Helium",
+        isDefault: true,
+        supportsEffort: true,
+        efforts: ["xhigh"],
+      },
+      {
+        id: "gemini-4-carbon",
+        displayName: "Gemini Carbon",
+        supportsEffort: true,
+        efforts: ["low", "medium", "high"],
+      },
+    ];
+    const saved = { agent: "antigravity", model: "gemini-4-argon" } as const;
+    expect(sheetEfforts(models, saved)).toEqual(["low", "medium", "high"]);
+    expect(
+      defaultTarget({ current: CLAUDE, to: saved.agent, models, picked: saved.model })?.model,
+    ).toBe("gemini-4-carbon");
+    expect(sheetEfforts(models, { ...saved, agent: "opencode" })).toEqual([]);
   });
 
   it("falls back to the target's default outside the table", () => {

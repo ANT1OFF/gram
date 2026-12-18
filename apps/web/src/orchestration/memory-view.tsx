@@ -9,7 +9,7 @@ import type {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronRight, BookOpenText, MessageCircleQuestion } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 
 import { useApi } from "@/api/context";
 import { errorMessage } from "@/api/errors";
@@ -30,10 +30,13 @@ import { usePathBar, useWorkspacePlaces } from "@/shell/titlebar-path";
 import { useThreadsStore } from "@/stores/threads";
 import { formatBytes } from "@/thread/orchestration-model";
 
-import { DreamsSection } from "./dreams-section";
 import { InlineConfirm } from "./inline-confirm";
 import { MemoryOverview } from "./memory-overview";
 import { UpdateTabMark } from "./memory-update-mark";
+
+const DreamsSection = lazy(() =>
+  import("./dreams-section").then((m) => ({ default: m.DreamsSection })),
+);
 import {
   memoryCapFor,
   memoryIsEmpty,
@@ -786,12 +789,14 @@ export function MemoryView({
             <Versions workspaceId={workspaceId} />
           </TabsContent>
           <TabsContent value="update">
-            <DreamsSection
-              state={state}
-              reviewing={reviewing}
-              starting={starting}
-              onStartingChange={setStarting}
-            />
+            <Suspense fallback={null}>
+              <DreamsSection
+                state={state}
+                reviewing={reviewing}
+                starting={starting}
+                onStartingChange={setStarting}
+              />
+            </Suspense>
           </TabsContent>
         </div>
       </Tabs>

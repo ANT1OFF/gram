@@ -79,7 +79,7 @@ const ASKING = new Set<ThreadStatus>(["needsApproval", "needsInput"]);
 
 /**
  * The gates a thread fails and what it waits for. `machine` conditions (load, disk free) are read
- * on the machine itself, so a wake on one is local; every other wake is this server's.
+ * on the machine itself, as are process and file observations.
  */
 export const classifyThread = (
   facts: IdleThreadFacts,
@@ -95,7 +95,16 @@ export const classifyThread = (
   if (facts.background > 0) blockers.add("background");
   if (facts.terminalBusy === true) blockers.add("terminal");
   if (facts.terminalBusy === undefined) blockers.add("localUnknown");
-  if (facts.wakes.some((wake) => wake.condition === "machine")) blockers.add("localWake");
+  if (
+    facts.wakes.some(
+      ({ condition }) =>
+        condition === "machine" ||
+        condition === "processExited" ||
+        condition === "fileExists" ||
+        condition === "fileContains",
+    )
+  )
+    blockers.add("localWake");
   if (facts.saveFailed) blockers.add("unsaved");
 
   const triggers = new Set<WaitTrigger>();

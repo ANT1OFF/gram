@@ -54,7 +54,13 @@ export const hostedRowsOf = (view: HostedDeviceView | null | undefined): HostedR
     if (server.sidebar !== true) return [];
     const workspaces = server.workspaces.length > 0 ? server.workspaces : (server.listed ?? []);
     const state =
-      server.problem !== undefined ? "unreachable" : server.signedIn ? undefined : "signed out";
+      server.ended === true
+        ? "signed out"
+        : server.problem !== undefined
+          ? "unreachable"
+          : server.signedIn
+            ? undefined
+            : "signed out";
     return workspaces.map((workspace) => ({
       origin: server.origin,
       server: server.name,

@@ -689,6 +689,22 @@ describe("the approval gate", () => {
 });
 
 describe("tool audiences", () => {
+  it.effect("lists saved output only for local Antigravity over HTTP outside Dreams", () =>
+    Effect.gen(function* () {
+      const registry = yield* AppToolRegistry;
+      const id = "t1" as ThreadId;
+      const listed = (tools: ReturnType<typeof registry.forTransport>) =>
+        tools.some((tool) => tool.descriptor.name === "read_saved_output");
+      const supported = process.platform === "darwin" || process.platform === "linux";
+      for (const audience of ["plain", "worker", "orchestrator"] as const) {
+        expect(listed(registry.forTransport(id, audience, true))).toBe(supported);
+        expect(listed(registry.forTransport(id, audience))).toBe(false);
+        expect(listed(registry.forSession(id, audience))).toBe(false);
+      }
+      expect(listed(registry.forTransport(id, "dream", true))).toBe(false);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
   it.effect("binds a tool only for the threads it names, on both bindings", () =>
     Effect.gen(function* () {
       const registry = yield* AppToolRegistry;

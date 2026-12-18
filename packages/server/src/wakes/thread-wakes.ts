@@ -166,7 +166,7 @@ export const ThreadWakesLive = Layer.effect(
     const timers = yield* Timers;
     const preWake = yield* preWakeOrOff;
     const alarms = yield* FiberMap.make<string>();
-    const armed = new Map<string, ThreadId>();
+    const armed = new Map<string, ThreadWake>();
     const lock = yield* Semaphore.make(1);
     const waitWakes = yield* makeWaitWakes({ store, runtimes, hub, timers });
 
@@ -186,7 +186,7 @@ export const ThreadWakesLive = Layer.effect(
     ): Effect.Effect<void> =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        armed.set(wake.id, wake.threadId);
+        armed.set(wake.id, wake);
         if (after === undefined && fired === undefined)
           yield* armWakeAhead({ alarms, timers, preWake }, wake, findWake(wake.id));
         yield* FiberMap.run(
@@ -247,6 +247,7 @@ export const ThreadWakesLive = Layer.effect(
           }
           yield* store.removeThreadWakes(wake.threadId, wake.id);
           armed.delete(wake.id);
+          if (wake.conditionState && !met) yield* conditions.nudge(wake.conditionState.spec.kind);
           yield* changed;
         }),
       );
@@ -318,7 +319,7 @@ export const ThreadWakesLive = Layer.effect(
             continue;
           }
           yield* store.updateThreadWakePr(wake.id, { fired });
-          armed.set(wake.id, wake.threadId);
+          armed.set(wake.id, wake);
           yield* FiberMap.run(alarms, wake.id, fire(wake.id, fired));
         }
       });
@@ -384,11 +385,12 @@ export const ThreadWakesLive = Layer.effect(
       Stream.runForEach(({ threadId }) =>
         Effect.gen(function* () {
           yield* FiberMap.remove(alarms, snoozeKey(threadId));
-          const ids = [...armed].flatMap(([id, owner]) => (owner === threadId ? [id] : []));
-          if (ids.length === 0) return;
-          for (const id of ids) {
-            armed.delete(id);
-            yield* disarmWake(alarms, id);
+          const removed = [...armed.values()].filter((wake) => wake.threadId === threadId);
+          if (removed.length === 0) return;
+          for (const wake of removed) {
+            armed.delete(wake.id);
+            yield* disarmWake(alarms, wake.id);
+            if (wake.conditionState) yield* conditions.nudge(wake.conditionState.spec.kind);
           }
           yield* changed;
         }),
@@ -434,6 +436,7 @@ export const ThreadWakesLive = Layer.effect(
           for (const wake of dropped) {
             armed.delete(wake.id);
             yield* disarmWake(alarms, wake.id);
+            if (wake.conditionState) yield* conditions.nudge(wake.conditionState.spec.kind);
           }
           if (dropped.length > 0) yield* changed;
           return { cancelled: dropped.length };

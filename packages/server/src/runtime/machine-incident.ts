@@ -1,0 +1,61 @@
+import type { MachineIncident, Thread, ThreadError } from "@gram/contracts";
+
+/** A session a joined machine took with it (`EndedEvent.lostMachine`): which, and what ran. */
+export interface MachineLostNote {
+  readonly machine: string;
+  readonly during?: string;
+}
+
+/**
+ * The thread's machine incident after a failure at `at`: `lost` when the failure was a session the
+ * machine took with it, `away` when the machine is offline now, and otherwise the one it had,
+ * which only a completed turn or a resume clears. Never goes back from `lost` to `away`.
+ */
+export const incidentAfter = (
+  thread: Pick<Thread, "machineIncident" | "savedWork" | "lastError">,
+  at: number,
+  lost: MachineLostNote | undefined,
+  away: string | undefined,
+): MachineIncident | undefined => {
+  const legacy = thread.lastError?.machineLost;
+  const kept: MachineIncident | undefined =
+    thread.machineIncident ??
+    (legacy === undefined
+      ? undefined
+      : {
+          at: legacy.at ?? thread.lastError!.at,
+          machine: legacy.machine,
+          state: "lost",
+          ...(legacy.during === undefined ? {} : { during: legacy.during }),
+        });
+  const machine = lost?.machine ?? away;
+  if (machine === undefined) return kept;
+  const state = lost !== undefined || kept?.state === "lost" ? "lost" : "away";
+  if (kept !== undefined && kept.machine === machine) {
+    const during = kept.during ?? lost?.during;
+    return { ...kept, state, ...(during === undefined ? {} : { during }) };
+  }
+  return {
+    at,
+    machine,
+    state,
+    ...(thread.savedWork === undefined ? {} : { saved: thread.savedWork.at }),
+    ...(lost?.during === undefined ? {} : { during: lost.during }),
+  };
+};
+
+/** `error` as kept while `incident` lasts: it says the machine was lost, and since when. */
+export const withIncident = (
+  error: ThreadError,
+  incident: MachineIncident | undefined,
+): ThreadError =>
+  incident === undefined
+    ? error
+    : {
+        ...error,
+        machineLost: {
+          machine: incident.machine,
+          ...(incident.during === undefined ? {} : { during: incident.during }),
+          at: incident.at,
+        },
+      };

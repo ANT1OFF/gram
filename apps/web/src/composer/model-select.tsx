@@ -37,6 +37,7 @@ import {
   useRefreshModels,
 } from "./models";
 import type { PickerOption } from "./picker";
+import { shownModels } from "./shown-models";
 import { modelSection } from "./choice-sections";
 import type { ChoiceSection } from "./choices";
 
@@ -96,17 +97,20 @@ function useModelsAcross(
     const listed = onAccount
       ? currentOptions
       : modelOptions(
-          offeredModels(
-            allowedModels(
-              listings[index]?.data?.models ??
-                (listings[index]?.isError === true ? servedRows(served?.[agent]) : undefined),
-              agent,
-              limit,
-            ),
+          shownModels(
             agent,
-            offered,
-            undefined,
-            paidBy,
+            offeredModels(
+              allowedModels(
+                listings[index]?.data?.models ??
+                  (listings[index]?.isError === true ? servedRows(served?.[agent]) : undefined),
+                agent,
+                limit,
+              ),
+              agent,
+              offered,
+              undefined,
+              paidBy,
+            ),
           ),
           undefined,
           [],
@@ -169,7 +173,7 @@ function useModelListing(
     !listed.some((model) => model.id === value || model.resolvedId === value);
   const shown = pickerModelId(listed, value) ?? value;
   const options = modelOptions(
-    listed,
+    shownModels(agent, listed),
     !keep && notOffered ? undefined : shown,
     agent === "claude" && profileId === undefined ? undefined : [],
     unlistedWarning(agent, profileId),

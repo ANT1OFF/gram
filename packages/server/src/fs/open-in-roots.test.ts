@@ -16,6 +16,42 @@ const tree = Effect.acquireRelease(
 const refused = { allows: Effect.succeed(false), refusal: "is outside" };
 
 describe("a read in a thread's folders", () => {
+  it.effect("an allowed outside preview still refuses native and owned Antigravity logins", () =>
+    Effect.gen(function* () {
+      const root = yield* tree;
+      const checkout = join(root, "checkout");
+      mkdirSync(checkout);
+      const allowed = { allows: Effect.succeed(true), refusal: "is outside" };
+      const read = (path: string) =>
+        readPreview(path, [checkout], allowed, (target, opened) =>
+          readFilePreview(target, 1024, opened),
+        );
+      const id = "0ea37110-fdb1-4452-ad53-710b00e9fc6f";
+      for (const home of ["home", "data/antigravity-owned-home"]) {
+        const dir = join(root, home, ".gemini", "antigravity-cli");
+        mkdirSync(dir, { recursive: true });
+        for (const name of [
+          "antigravity-oauth-token",
+          "antigravity-oauth-token-unified",
+          "antigravity-oauth-token-unified-session",
+          `.antigravity-oauth-token.stage-${id}.tmp`,
+          `.antigravity-oauth-token-unified.stage-${id}.tmp`,
+          `.antigravity-oauth-token.rollback-${id}`,
+          `.rollback-${id}`,
+        ]) {
+          const path = join(dir, name);
+          writeFileSync(path, "synthetic", { mode: 0o600 });
+          expect((yield* Effect.flip(read(path))).message).toContain("may hold credentials");
+        }
+        for (const name of ["settings.json", "antigravity-oauth-token.md", ".rollback-notes"]) {
+          const path = join(dir, name);
+          writeFileSync(path, "ordinary");
+          expect((yield* read(path)).content).toBe("ordinary");
+        }
+      }
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("refuses a plain name linked to a credential file in the checkout", () =>
     Effect.gen(function* () {
       const root = yield* tree;

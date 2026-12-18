@@ -8,6 +8,7 @@ import { useLayoutStore } from "@/stores/layout";
 
 import { useWindowPlacementsSync } from "./use-window-placements";
 import { currentWindow } from "./window-identity";
+import { useWindowPlacements } from "./window-placements";
 
 function Harness() {
   useWindowPlacementsSync();
@@ -75,6 +76,9 @@ describe("useWindowPlacementsSync", () => {
     await waitFor(() =>
       expect(reportWindow).toHaveBeenCalledWith(self.id, ["t-a"], expect.any(Object)),
     );
+    await waitFor(() =>
+      expect(useWindowPlacements.getState().windows[0]?.threadIds).toEqual(["t-a"]),
+    );
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(reportWindow.mock.calls.length).toBeLessThanOrEqual(2);
 
@@ -83,6 +87,9 @@ describe("useWindowPlacementsSync", () => {
       expect(reportWindow).toHaveBeenLastCalledWith(self.id, ["t-b"], expect.any(Object)),
     );
     const settled = reportWindow.mock.calls.length;
+    await waitFor(() =>
+      expect(useWindowPlacements.getState().windows[0]?.threadIds).toEqual(["t-b"]),
+    );
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(reportWindow.mock.calls.length).toBe(settled);
   });

@@ -1,4 +1,4 @@
-import type { MessageId } from "@gram/contracts";
+import type { AgentEvent, MessageId } from "@gram/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
@@ -325,3 +325,136 @@ for (const telemetry of ["absent", "malformed", "reset-unproven"] as const) {
       }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 }
+
+it.effect(
+  "records Antigravity per-model token usage through runtime, projection and usageOverview",
+  () =>
+    Effect.gen(function* () {
+      const { makeAntigravityHost } = yield* Effect.promise(
+        () => import("@gram/agents/antigravity"),
+      );
+      const { MessageId } = yield* Effect.promise(() => import("@gram/contracts"));
+      yield* TestClock.setTime(Date.parse("2026-10-12T12:00:00Z"));
+      const store = yield* ThreadStore;
+      const runtimes = yield* ThreadRuntimes;
+      const fake = yield* FakeAgentControl;
+      const thread = yield* runtimes.create({
+        projectRoot: "/invented/antigravity",
+        checkout: { kind: "main", path: "/invented/antigravity" },
+        model: { agent: "antigravity", model: "gemini-4-neon" },
+        input: { text: "First Gemini turn" },
+      });
+      const session = yield* waitFor(
+        "first antigravity send",
+        fake.latest(thread.id).pipe(Effect.map((s) => s.sent.length === 1 && s)),
+      );
+      let msgSeq = 0;
+      let turnIndex = 0;
+      const usageByTurn = [
+        { inputTokens: 1000, outputTokens: 200, cachedReadTokens: 3000, thoughtTokens: 50 },
+        { inputTokens: 400, outputTokens: 100, cachedReadTokens: 600 },
+      ];
+      const antigravityHost = yield* makeAntigravityHost({
+        binary: Effect.succeed("agy"),
+        env: Effect.succeed({}),
+        newMessageId: () => MessageId.make(`agy-msg-${++msgSeq}`),
+        start: (input) => ({
+          request: async (method, params) => {
+            if (method === "initialize") return { agentCapabilities: {} };
+            if (method === "session/new")
+              return {
+                sessionId: "agy-s1",
+                configOptions: [
+                  {
+                    id: "model",
+                    currentValue: "gemini-4-neon",
+                    options: [
+                      { value: "gemini-4-neon", name: "Gemini Neon" },
+                      { value: "gemini-4-carbon", name: "Gemini Carbon" },
+                    ],
+                  },
+                ],
+              };
+            if (method === "session/prompt") {
+              input.handlers.notification("session/update", {
+                sessionId: params["sessionId"],
+                update: {
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "Synthetic Gemini reply" },
+                },
+              });
+              return { stopReason: "end_turn", usage: usageByTurn[turnIndex++] };
+            }
+            return {};
+          },
+          notify: () => {},
+          ended: new Promise(() => {}),
+          pid: 1,
+          stop: async () => {},
+        }),
+      });
+      // Drive the real Antigravity ACP adapter to produce the events emitted into the runtime.
+      const captured: Array<AgentEvent> = [];
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const Stream = yield* Effect.promise(() => import("effect/Stream"));
+          const Deferred = yield* Effect.promise(() => import("effect/Deferred"));
+          const Fiber = yield* Effect.promise(() => import("effect/Fiber"));
+          const agySession = yield* antigravityHost.open({
+            threadId: thread.id,
+            cwd: "/invented/antigravity",
+            permissionMode: "bypassPermissions",
+            model: { agent: "antigravity", model: "gemini-4-neon" },
+          });
+          let done = yield* Deferred.make<void>();
+          const fiber = yield* Stream.runForEach(agySession.events, (ev) =>
+            Effect.gen(function* () {
+              if (ev.type === "chunk" || ev.type === "usage" || ev.type === "turnEnd")
+                captured.push(ev);
+              if (ev.type === "turnEnd") yield* Deferred.succeed(done, undefined);
+            }),
+          ).pipe(Effect.forkScoped);
+          yield* agySession.send({ text: "First Gemini turn" });
+          yield* Deferred.await(done);
+          yield* agySession.setModel({ agent: "antigravity", model: "gemini-4-carbon" });
+          done = yield* Deferred.make<void>();
+          yield* agySession.send({ text: "Second Gemini turn" });
+          yield* Deferred.await(done);
+          yield* Fiber.interrupt(fiber);
+        }),
+      );
+      const firstEnd = captured.findIndex((e) => e.type === "turnEnd");
+      yield* session.emit(...captured.slice(0, firstEnd + 1));
+      yield* waitFor(
+        "first antigravity turn persisted",
+        store.lastTurnUsage(thread.id).pipe(Effect.map((u) => u?.tokens.inputTokens === 1000)),
+      );
+      yield* TestClock.adjust(1000);
+      yield* runtimes.send(thread.id, { text: "Second Gemini turn" });
+      yield* waitFor(
+        "second antigravity send",
+        fake.latest(thread.id).pipe(Effect.map((s) => s.sent.length === 2 && s)),
+      );
+      yield* session.emit(...captured.slice(firstEnd + 1));
+      yield* waitFor(
+        "second antigravity turn persisted",
+        store.lastTurnUsage(thread.id).pipe(Effect.map((u) => u?.tokens.inputTokens === 400)),
+      );
+      yield* TestClock.adjust(1000);
+      const data = yield* store.usageOverview({ days: 1, provider: "antigravity" });
+      expect(data).toMatchObject({
+        recordedTurns: 2,
+        unknownModelTurns: 0,
+        totals: {
+          totalTokens: 5300,
+          uncachedInputTokens: 1400,
+          cacheReadTokens: 3600,
+          outputTokens: 300,
+        },
+      });
+      expect(data.rows.map((r) => [r.provider, r.model, r.totals.totalTokens])).toEqual([
+        ["antigravity", "gemini-4-carbon", 1100],
+        ["antigravity", "gemini-4-neon", 4200],
+      ]);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+);

@@ -20,12 +20,14 @@ import {
   WorkerQuestion,
   WorkerQuiet,
   type WorkspaceId,
+  MergeHoldAtSpawn,
 } from "@gram/contracts";
 import { StoredMemoryQuestions } from "@gram/contracts/server";
 import * as Schema from "effect/Schema";
 import { createHash } from "node:crypto";
 import { decodeStored, type FieldPath } from "../persistence/stored.ts";
 import type { ObservedTurnEnd } from "../runtime/runtime-observer.ts";
+import { EarlyStopNudge } from "./early-stop.ts";
 import type { DigestSnapshot } from "./rules.ts";
 
 const SnapshotEntry = Schema.Struct({
@@ -155,6 +157,8 @@ export const WorkerMemo = Schema.Struct({
    * calling the stop silent; the next turn end takes it off, and gets no wrap-up of its own.
    */
   wrapUp: Schema.optionalKey(Schema.Boolean),
+  /** Gram's turns to it since its last report or outside input (`earlyStopStep`); a report drops it. */
+  nudge: Schema.optionalKey(EarlyStopNudge),
   /** The advisory `spawn_worker.scope` claim. */
   scope: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Its background work as last reported; absent when it has none. A restart stops all of it. */
@@ -163,6 +167,13 @@ export const WorkerMemo = Schema.Struct({
   stoppedTurn: Schema.optionalKey(Schema.String),
   /** Epoch ms its orchestrator was last told it sits idle with open work (`idleWithOpenWork`). */
   idleToldAt: Schema.optionalKey(Schema.Number),
+  /**
+   * `turnEnds` as its latest report, a `done` with a newer message unread (`WorkerReport.unreadFrom`),
+   * was filed: the row reads "done, with a newer message unread" until a turn ends with nothing
+   * queued behind it, the one that read the message, and then as any turn that ended without a
+   * report. Any other report drops it.
+   */
+  unreadAtTurnEnds: Schema.optionalKey(Schema.Int),
 });
 export type WorkerMemo = typeof WorkerMemo.Type;
 
@@ -179,8 +190,10 @@ export const memoAtTurnEnd = (
   const { reportInTurn, turnEndsAtReport: _, quiet: _quiet, wrapUp: _wrapUp, ...kept } = memo;
   const rest = end.stopAsked === true ? { ...kept, stoppedTurn: end.turnId } : kept;
   const turnEnds = end.queueEmpty ? memo.turnEnds + 1 : memo.turnEnds;
-  if (reportInTurn === true)
-    return { ...rest, turnEnds, ...(end.queueEmpty ? { turnEndsAtReport: turnEnds } : {}) };
+  if (reportInTurn === true) {
+    const { nudge: _nudge, ...reported } = rest;
+    return { ...reported, turnEnds, ...(end.queueEmpty ? { turnEndsAtReport: turnEnds } : {}) };
+  }
   if (!end.queueEmpty || facts.deliberateWait) return { ...rest, turnEnds };
   const quiet: WorkerQuiet = {
     kind: "turnEnded",
@@ -346,6 +359,9 @@ export const LimitHold = Schema.Struct({
   agent: Schema.String,
   /** The agent's name for the window: `five_hour` or `seven_day`. */
   window: Schema.String,
+  /** The specific model pool when the limit is model-scoped (e.g. Antigravity's `gemini`). */
+  quota: Schema.optionalKey(Schema.String),
+  scope: Schema.optionalKey(Schema.Literals(["account", "models"])),
   decision: Schema.Literals(["paused", "keepGoing"]),
   /** Epoch ms the window resets, when the hold ends and paused workers resume. */
   until: Schema.Number,
@@ -408,6 +424,7 @@ export const StoredHeldBrief = Schema.Struct({
     identities: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
     plan: Schema.optionalKey(Schema.Array(Schema.String)),
     browser: Schema.optionalKey(Schema.Boolean),
+    mergeHold: Schema.optionalKey(MergeHoldAtSpawn),
     /** The routine whose run it is, which the worker carries once it starts. */
     routine: Schema.optionalKey(
       Schema.Struct({
@@ -431,6 +448,9 @@ export const StoredHeldBrief = Schema.Struct({
   agent: Schema.String,
   /** The agent's name for the window it waits on: `five_hour` or `seven_day`. */
   window: Schema.String,
+  /** The specific model pool when the limit is model-scoped (e.g. Antigravity's `gemini`). */
+  quota: Schema.optionalKey(Schema.String),
+  scope: Schema.optionalKey(Schema.Literals(["account", "models"])),
   usedPct: Schema.Int,
   /** Epoch ms the window resets, when it is released. */
   until: Schema.Number,

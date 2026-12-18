@@ -2,11 +2,12 @@ import {
   isOpenQuestion,
   questionStatusLine,
   questionTime,
+  type OrchestratorLedger,
   type ThreadId,
   type WorkerQuestion,
 } from "@gram/contracts";
 import { MessageCircleQuestion } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -22,7 +23,7 @@ import {
   QuestionHolder,
   useWorkerQuestionActions,
 } from "@/orchestration/question-entry";
-import { useOrchestratorLedger } from "@/orchestration/use-orchestration";
+import { useOrchestratorLedgerSelect } from "@/orchestration/use-orchestration";
 
 import { choiceOf } from "./choice-model";
 import { CARD, ThreadLink, WorkerText } from "./orchestration-cards";
@@ -37,11 +38,17 @@ export function useLiveQuestion(card: WorkerQuestion): {
   readonly question: WorkerQuestion;
   readonly gone: boolean;
 } {
-  const { data: ledger } = useOrchestratorLedger(card.workspaceId);
-  const held = ledger?.questions?.find((each) => each.id === card.id);
+  const selectQuestion = useCallback(
+    (ledger: OrchestratorLedger) => ({
+      loaded: true as const,
+      held: ledger.questions?.find((each) => each.id === card.id),
+    }),
+    [card.id],
+  );
+  const { data } = useOrchestratorLedgerSelect(card.workspaceId, selectQuestion);
   return {
-    question: newerQuestion(card, held),
-    gone: ledger !== undefined && held === undefined,
+    question: newerQuestion(card, data?.held),
+    gone: data?.loaded === true && data.held === undefined,
   };
 }
 

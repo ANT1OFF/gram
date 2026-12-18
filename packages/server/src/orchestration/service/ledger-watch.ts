@@ -1,3 +1,4 @@
+import { usageNotes, usageWindows } from "../subscription-usage.ts";
 import {
   currentBaseOf,
   effectiveCheckout,
@@ -33,7 +34,13 @@ import {
   type ExtraRepoFacts,
   type WorkerFacts,
 } from "../ledger.ts";
-import { activeHolds, limitUses, subscriptionAgents, subscriptionLimits } from "../limit-pause.ts";
+import {
+  activeHolds,
+  limitUses,
+  subscriptionAgents,
+  summarySubscriptionLimits,
+} from "../limit-pause.ts";
+import { trackUnarmedReady, unarmedReadyKeys } from "../merge-gaps.ts";
 import { wakesOf } from "../outbox.ts";
 import { pendingKind } from "../rules.ts";
 import { ledgerQuestions } from "../worker-questions.ts";
@@ -84,6 +91,7 @@ export const makeLedgerWatch = (
     changedFiles,
     extraBadges,
     conflictedSince,
+    readySince,
     findThread,
     updateOutbox,
     limitReadings,
@@ -98,7 +106,8 @@ export const makeLedgerWatch = (
     Effect.gen(function* () {
       yield* deps.reconcileQuestions(state.workspace.id);
       const now = yield* Clock.currentTimeMillis;
-      const workers = workersOf(yield* store.listThreads, state);
+      const threads = yield* store.listThreads;
+      const workers = workersOf(threads, state);
       const projects = new Map((yield* store.listProjects).map((p) => [p.id, p]));
       const extrasOf = (thread: Thread): ReadonlyArray<ExtraRepoFacts> =>
         (thread.extraCheckouts ?? []).map((checkout) =>
@@ -115,9 +124,10 @@ export const makeLedgerWatch = (
         if (stated !== undefined) interfaces[report.threadId] = stated;
       }
       const outbox = yield* readOutbox(state.workspace.id);
+      const reads = yield* store.ledgerReads(workers.map((worker) => worker.id));
       const facts = yield* Effect.forEach(workers, (thread): Effect.Effect<WorkerFacts> =>
         Effect.gen(function* () {
-          const requests = yield* store.listRequests(thread.id);
+          const { requests, lastTurn, usage, completedReason, plan } = reads.get(thread.id)!;
           const pendingRequests = requests.map((request): WorkerPendingRequest => {
             const askedAt = requestSeen.get(request.id)?.at;
             return {
@@ -142,7 +152,6 @@ export const makeLedgerWatch = (
           const status = yield* runtimes
             .status(thread.id)
             .pipe(Effect.orElseSucceed((): WorkerFacts["status"] => "cold"));
-          const lastTurn = yield* store.lastTurn(thread.id);
           const reopeningAfterTurn =
             status === "starting" &&
             endedTurn !== undefined &&
@@ -153,10 +162,10 @@ export const makeLedgerWatch = (
             wakes: wakesOf(outbox, thread.id),
             project: projects.get(thread.projectId),
             status: reopeningAfterTurn ? "idle" : status,
-            usage: yield* store.lastTurnUsage(thread.id),
+            usage,
             lastTurn,
             pendingRequests,
-            completedReason: yield* store.getCompletedReason(thread.id),
+            completedReason,
             git: yield* publisher.stateFor(effectiveCheckout(thread).path),
             badge,
             ...(localCheck === undefined ? {} : { localCheck: localCheckRow(localCheck) }),
@@ -171,7 +180,7 @@ export const makeLedgerWatch = (
             ...(yield* publisher
               .stateForThread(thread)
               .pipe(Effect.map((threadGit) => ({ missingPrs: threadGit?.missingPrs, threadGit })))),
-            plan: yield* store.getPlan(thread.id),
+            plan,
             requests,
             now,
             quiet: yield* runtimes.quiet(thread.id).pipe(Effect.orElseSucceed(() => undefined)),
@@ -181,7 +190,21 @@ export const makeLedgerWatch = (
           };
         }),
       );
-      const features = featuresOf(facts, state);
+      const workerIds = new Set<string>(workers.map((worker) => worker.id));
+      const known = new Set<string>(threads.map((thread) => thread.id));
+      trackUnarmedReady(
+        readySince,
+        new Set(facts.flatMap((each) => unarmedReadyKeys(each, threads))),
+        now,
+        (key) => {
+          const id = key.split(" ")[0]!;
+          return workerIds.has(id) || !known.has(id);
+        },
+      );
+      const features = featuresOf(
+        facts.map((each) => ({ ...each, readySince })),
+        state,
+      );
       const groups = groupsOf(features, state.groups);
       const holder = state.workspace.orchestratorThreadId;
       const own = holder === undefined ? undefined : yield* findThread(holder);
@@ -204,13 +227,9 @@ export const makeLedgerWatch = (
         ]);
       }
       const holds = activeHolds(outbox.limitHolds, now);
-      const limits = Option.isNone(limitReadings)
-        ? []
-        : subscriptionLimits(
-            yield* limitReadings.value.current,
-            subscriptionAgents(state.charter, own?.model),
-            now,
-          );
+      const readings = Option.isNone(limitReadings) ? [] : yield* limitReadings.value.current;
+      const agents = subscriptionAgents(state.charter, own?.model);
+      const limits = summarySubscriptionLimits(readings, agents, now);
       const budget = metersOf({
         state,
         features,
@@ -227,6 +246,10 @@ export const makeLedgerWatch = (
         budget,
         workers,
         lastActivityAt,
+        readings,
+        agents,
+        holds,
+        usage: usageNotes(usageWindows(readings, agents, now)),
         ownContextPct,
         interfaces,
       };

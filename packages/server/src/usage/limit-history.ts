@@ -1,14 +1,15 @@
 import {
+  AgentKind,
   coarsenCreditPoints,
   coarsenLimitPoints,
   creditBalanceNumber,
   isSubscriptionLimitWindow,
+  limitTrackedForSummary,
   sameLimitWindow,
   LIMIT_HISTORY_BUCKET_MS,
   LIMIT_HISTORY_RETENTION_MS,
   limitHistoryBucket,
   limitHistoryStep,
-  type AgentKind,
   type CreditHistoryPoint,
   type CreditHistorySeries,
   type LimitHistoryDays,
@@ -18,6 +19,7 @@ import {
   type UsageLimitHistory,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import type { SqlClient, SqlError } from "../platform/unstable.ts";
 import { DAY_MS as DAY } from "../zone-time.ts";
 
@@ -79,7 +81,8 @@ export interface LimitHistoryStore {
  * (`0005_usage_limit_history`): one row per agent, window and quarter hour, two where the window
  * reset inside the quarter hour (`window_id` tells them apart), at most
  * `LIMIT_HISTORY_RETENTION_MS / LIMIT_HISTORY_BUCKET_MS` per series, the oldest pruned as they age.
- * It holds the shares, resets and balances the meter already shows, nothing else.
+ * It holds the shares, resets and balances the meter already shows, nothing else: of a window with
+ * several quotas, only the one that stops the account (`limitStopsAccount`), Copilot's `chat`.
  */
 export function makeLimitHistory(sql: SqlClient.SqlClient) {
   const lastWindow = new Map<string, WindowState>();
@@ -148,7 +151,12 @@ export function makeLimitHistory(sql: SqlClient.SqlClient) {
 
   const sample: LimitHistoryStore["sample"] = (record, at) =>
     Effect.gen(function* () {
-      if (record.profileId !== undefined || !isSubscriptionLimitWindow(record.window)) return;
+      if (
+        record.profileId !== undefined ||
+        !isSubscriptionLimitWindow(record.window) ||
+        !limitTrackedForSummary(record)
+      )
+        return;
       if (at - prunedAt >= LIMIT_HISTORY_PRUNE_EVERY_MS) yield* prune(at);
       const bucket = limitHistoryBucket(at);
       const key = `${record.agent}/${record.window}`;
@@ -280,4 +288,4 @@ export function makeLimitHistory(sql: SqlClient.SqlClient) {
   return { sample, prune, read } satisfies LimitHistoryStore;
 }
 
-const isAgent = (agent: string): agent is AgentKind => agent === "claude" || agent === "codex";
+const isAgent = Schema.is(AgentKind);

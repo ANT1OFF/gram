@@ -1,0 +1,266 @@
+/* A generated icon's paint (identicon.tsx): a flat body in the icon's own hue (--h), a little
+   lighter on dark, solid ink eyes, and what it wears in its own tones: a main one (wa), a darker
+   one (wb), a light one (wc), and the trim (wt). Status takes the theme's own colours (the pip).
+   Identity, never status: a hue says which entity it is, not how it is doing. */
+
+.gram-identicon {
+  display: block;
+  flex: none;
+  overflow: visible;
+}
+.gram-identicon .i-pb {
+  fill: oklch(0.73 0.165 var(--h));
+}
+[data-mode="dark"] .gram-identicon .i-pb {
+  fill: oklch(0.75 0.155 var(--h));
+}
+.gram-identicon .i-ink {
+  fill: oklch(0.2 0.02 var(--h));
+}
+.gram-identicon .i-inks {
+  stroke: oklch(0.2 0.02 var(--h));
+}
+.gram-identicon .i-cap .i-wa {
+  fill: oklch(0.34 0.05 255);
+}
+.gram-identicon .i-cap .i-wb {
+  fill: oklch(0.27 0.045 255);
+}
+.gram-identicon .i-cap .i-wc {
+  fill: oklch(0.42 0.06 255);
+}
+.gram-identicon .i-cap .i-wcs {
+  stroke: oklch(0.42 0.06 255);
+}
+.gram-identicon .i-beanie .i-wa {
+  fill: oklch(0.62 0.14 32);
+}
+.gram-identicon .i-beanie .i-wb {
+  fill: oklch(0.54 0.14 30);
+}
+.gram-identicon .i-beanie .i-wc {
+  fill: oklch(0.72 0.11 36);
+}
+.gram-identicon .i-beanie .i-wcs {
+  stroke: oklch(0.72 0.11 36);
+}
+.gram-identicon .i-hardhat .i-wa {
+  fill: oklch(0.85 0.16 86);
+}
+.gram-identicon .i-hardhat .i-wb {
+  fill: oklch(0.76 0.16 76);
+}
+.gram-identicon .i-hardhat .i-wc {
+  fill: oklch(0.92 0.12 92);
+}
+.gram-identicon .i-hardhat .i-wcs {
+  stroke: oklch(0.94 0.09 95);
+}
+.gram-identicon .i-grad .i-wa {
+  fill: oklch(0.3 0.02 260);
+}
+.gram-identicon .i-grad .i-wb {
+  fill: oklch(0.22 0.015 260);
+}
+.gram-identicon .i-grad .i-wt {
+  fill: oklch(0.8 0.14 84);
+}
+.gram-identicon .i-grad .i-wts {
+  stroke: oklch(0.8 0.14 84);
+}
+.gram-identicon .i-grad .i-wt2 {
+  fill: oklch(0.74 0.14 78);
+}
+.gram-identicon .i-sunglasses .i-wa {
+  fill: oklch(0.2 0.02 260);
+}
+.gram-identicon .i-sunglasses .i-was {
+  stroke: oklch(0.2 0.02 260);
+}
+.gram-identicon .i-sunglasses .i-wg {
+  stroke: oklch(1 0 0);
+  opacity: 0.4;
+}
+/* The dark cap and mortarboard get a faint edge where they stand out past the body on dark. */
+[data-mode="dark"] .gram-identicon :is(.i-cap, .i-grad) {
+  filter: drop-shadow(0 0 0.5px oklch(0.6 0.02 260));
+}
+
+/* The pip a face looks to: the theme's needs-you and failed colours, ringed in the ground. */
+.gram-identicon .i-pip {
+  stroke: var(--mark-ground, var(--background));
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.gram-identicon .i-pip[data-pip="needs"] {
+  fill: var(--status-needs-mark);
+}
+.gram-identicon .i-pip[data-pip="failed"] {
+  fill: var(--danger);
+}
+
+.gram-identicon :is(.i-body, .i-float, .i-feat, .i-gaze) {
+  transform-box: view-box;
+  transform-origin: 20px 33px;
+}
+.gram-identicon .i-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.gram-identicon[data-state="needs"] .i-gaze {
+  transform: translate(0.8px, -0.8px);
+}
+.gram-identicon[data-state="failed"] .i-body {
+  transform: translateY(0.6px) rotate(-5deg);
+}
+
+/* ---- Motion: idle, a blink and a glance around; working, the eyes read left to right and the
+   body bobs; needing someone, a double blink toward the pulsing pip. The optional turn sways the
+   body and slides the face across it. None of it when the system or the person asks for less. */
+@keyframes gram-identicon-blink {
+  0%,
+  93%,
+  100% {
+    transform: scaleY(1);
+  }
+  96% {
+    transform: scaleY(0.1);
+  }
+}
+@keyframes gram-identicon-blink-twice {
+  0%,
+  80%,
+  86%,
+  91%,
+  100% {
+    transform: scaleY(1);
+  }
+  83%,
+  88.5% {
+    transform: scaleY(0.1);
+  }
+}
+@keyframes gram-identicon-glance {
+  0%,
+  16% {
+    transform: translate(0, 0);
+  }
+  21%,
+  38% {
+    transform: translate(-1.5px, 0.3px);
+  }
+  43%,
+  58% {
+    transform: translate(0, 0);
+  }
+  63%,
+  78% {
+    transform: translate(1.3px, -0.9px);
+  }
+  83%,
+  100% {
+    transform: translate(0, 0);
+  }
+}
+@keyframes gram-identicon-read {
+  0%,
+  100% {
+    transform: translate(-1.2px, 1px);
+  }
+  46% {
+    transform: translate(1.1px, 1px);
+  }
+  52% {
+    transform: translate(1.1px, 1.2px);
+  }
+}
+@keyframes gram-identicon-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-0.8px);
+  }
+}
+@keyframes gram-identicon-ask {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.18);
+  }
+}
+@keyframes gram-identicon-turn {
+  0%,
+  100% {
+    transform: translate(0, 0);
+  }
+  25% {
+    transform: translate(1.7px, -0.2px);
+  }
+  50% {
+    transform: translate(0, 0.25px);
+  }
+  75% {
+    transform: translate(-1.7px, -0.2px);
+  }
+}
+@keyframes gram-identicon-sway {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0);
+  }
+  25% {
+    transform: translateY(-1.1px) rotate(2.5deg);
+  }
+  50% {
+    transform: translateY(0) rotate(0);
+  }
+  75% {
+    transform: translateY(-1.1px) rotate(-2.5deg);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .gram-identicon .i-eyes {
+    animation: gram-identicon-blink 5.5s ease-in-out infinite;
+    animation-delay: calc(var(--d, 0s) * -1);
+  }
+  .gram-identicon:not([data-state]) .i-gaze {
+    animation: gram-identicon-glance 9s cubic-bezier(0.3, 1.4, 0.5, 1) infinite;
+    animation-delay: calc(var(--d, 0s) * -1.7);
+  }
+  .gram-identicon[data-state="working"] .i-gaze {
+    animation: gram-identicon-read 1.8s ease-in-out infinite;
+  }
+  .gram-identicon[data-state="working"] .i-body {
+    animation: gram-identicon-bob 1.8s ease-in-out infinite;
+  }
+  .gram-identicon[data-state="needs"] .i-eyes {
+    animation: gram-identicon-blink-twice 3.2s ease-in-out infinite;
+  }
+  .gram-identicon[data-state="needs"] .i-pip {
+    animation: gram-identicon-ask 1.4s ease-in-out infinite;
+  }
+  .gram-identicon:is(
+    [data-turn="always"],
+    [data-turn="hover"]:hover,
+    :is(a, button, .group, [data-identicon-hover]):hover [data-turn="hover"]
+  ) {
+    & .i-float {
+      animation: gram-identicon-sway 6s ease-in-out infinite;
+    }
+    & .i-feat {
+      animation: gram-identicon-turn 6s ease-in-out infinite;
+    }
+  }
+  /* Always on, each icon starts at its own point of the turn, so a list does not sway in step. */
+  .gram-identicon[data-turn="always"] :is(.i-float, .i-feat) {
+    animation-delay: calc(var(--d, 0s) * -1);
+  }
+}
+:where([data-motion="reduced"], [data-motion="off"]) .gram-identicon * {
+  animation: none !important;
+}

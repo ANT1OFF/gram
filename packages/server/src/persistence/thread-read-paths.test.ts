@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { Thread, ThreadId, TurnId } from "@gram/contracts";
+import type { RequestId, Thread, ThreadId, TurnId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { SqlClient } from "../platform/unstable.ts";
@@ -262,7 +262,7 @@ describe("listThreads", () => {
         expect(titles(yield* store.listThreads)).toEqual(["renamed", "two"]);
 
         // A writer that goes around the store is seen as well.
-        yield* sql`UPDATE threads SET data = json_set(data, '$.title', 'raw') WHERE id = 't1'`;
+        yield* sql`UPDATE threads SET thread_json = json_set(thread_json, '$.title', 'raw') WHERE id = 't1'`;
         expect(titles(yield* store.listThreads)).toEqual(["raw", "two"]);
 
         yield* store.removeThread("t2" as ThreadId);
@@ -282,7 +282,7 @@ describe("listThreads", () => {
         const inside = yield* sql
           .withTransaction(
             Effect.gen(function* () {
-              yield* sql`UPDATE threads SET data = json_set(data, '$.title', 'undone')`;
+              yield* sql`UPDATE threads SET thread_json = json_set(thread_json, '$.title', 'undone')`;
               const seen = titles(yield* store.listThreads);
               return yield* Effect.fail(seen);
             }),
@@ -314,6 +314,59 @@ describe("lastTurnUsage", () => {
           "SEARCH turns USING INDEX turns_thread_usage (thread_id=? AND ended_at>?)",
         ]);
       }),
+    ),
+  );
+});
+
+describe("ledgerReads", () => {
+  it.effect("matches individual reads for the selected workers in two statements", () =>
+    withStore(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const sql = yield* SqlClient.SqlClient;
+          expect(yield* store.ledgerReads([])).toEqual(new Map());
+          const active = yield* addThread("active", "active");
+          const empty = yield* addThread("empty", "empty");
+          const outside = yield* addThread("outside", "another workspace");
+          for (const id of [active, outside]) {
+            const turn = (id + "-billed") as TurnId;
+            yield* store.startTurn(id, turn, 20);
+            yield* store.endTurn(turn, {
+              endedAt: 30,
+              reason: "completed",
+              usage: { tokens: { inputTokens: 2, outputTokens: 1 } },
+            });
+            yield* store.startTurn(id, (id + "-open") as TurnId, 10);
+            for (const suffix of ["b", "a"])
+              yield* store.putRequest(
+                id,
+                { kind: "question", id: (id + suffix) as RequestId, questions: [] },
+                40,
+              );
+            yield* store.updatePlan(id, (record) => ({
+              ...record,
+              turnPlan: [{ content: id, status: "pending" }],
+            }));
+            yield* sql`UPDATE threads SET completed_reason='agent' WHERE id=${id}`;
+          }
+          const probe = yield* Effect.acquireRelease(Effect.sync(sqliteProbe), (p) =>
+            Effect.sync(p.restore),
+          );
+          probe.start();
+          const rows = yield* store.ledgerReads([active, empty]);
+          expect(probe.stop().calls).toHaveLength(2);
+          expect([...rows.keys()]).toEqual([active, empty]);
+          for (const id of [active, empty])
+            expect(rows.get(id)).toStrictEqual({
+              requests: yield* store.listRequests(id),
+              lastTurn: yield* store.lastTurn(id),
+              usage: yield* store.lastTurnUsage(id),
+              completedReason: yield* store.getCompletedReason(id),
+              plan: yield* store.getPlan(id),
+            });
+        }),
+      ),
     ),
   );
 });

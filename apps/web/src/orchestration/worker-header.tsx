@@ -1,6 +1,7 @@
-import type { Thread, ThreadId } from "@gram/contracts";
+import type { OrchestratorLedger, Thread, ThreadId } from "@gram/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronRight, SquareSplitHorizontal } from "lucide-react";
+import { useCallback, useMemo } from "react";
 
 import { Hint } from "@/components/hint";
 import { buttonVariants } from "@/components/ui/button";
@@ -13,14 +14,21 @@ import { useNow } from "@/lib/use-now";
 import { useTouch } from "@/lib/use-phone";
 import { cn } from "@/lib/utils";
 import { Swap } from "@/motion";
+import {
+  useThreadExists,
+  useThreadSpawnedBy,
+  useThreadStatusDetail,
+  useThreadTitle,
+} from "@/stores/thread-selectors";
 import { useThreadsStore } from "@/stores/threads";
 import { RoleGlyph } from "@/thread/role-chip";
+import { threadDisplayTitle } from "@/thread/thread-title";
 import { useOpenThread } from "@/shell/thread-switcher";
 
 import { keepBeside, useBesideStore } from "./beside-store";
 import { openFeatureSheet } from "./feature-sheet-store";
 import { orchestratorRowTitle } from "./tree-model";
-import { useOrchestratorLedger, useWorkspaces } from "./use-orchestration";
+import { useOrchestratorLedgerSelect, useWorkspaces } from "./use-orchestration";
 import { prWaitWords } from "./waiting-on";
 import { goToThread } from "./worker-banner";
 import { showWorkersTab } from "./workers-tab";
@@ -33,7 +41,7 @@ const denyTakesEsc = (): boolean => {
 
 export function useBackToOrchestrator(threadId: ThreadId, focused: boolean): void {
   const navigate = useNavigate();
-  const orchestrator = useThreadsStore((s) => s.byId[threadId]?.thread.spawnedBy?.threadId);
+  const orchestrator = useThreadSpawnedBy(threadId)?.threadId;
   useShortcut(
     {
       id: "worker.back",
@@ -62,18 +70,41 @@ const CRUMB =
   "min-w-0 truncate rounded-sm px-0.5 outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
 
 function useWorkerFacts(thread: Thread | undefined) {
-  const { data: ledger } = useOrchestratorLedger(thread?.workspaceId);
-  const byId = useThreadsStore((s) => s.byId);
-  const statusDetail = useThreadsStore((s) => s.statusDetail);
+  const threadId = thread?.id;
+  const selectWorker = useCallback(
+    (ledger: OrchestratorLedger) => {
+      if (threadId === undefined) return undefined;
+      const entry = workerEntryOf(ledger.features, threadId);
+      if (entry === undefined) return undefined;
+      const hold = triagedQuestions(ledger).get(threadId);
+      return { entry, hold };
+    },
+    [threadId],
+  );
+  const selected = useOrchestratorLedgerSelect(thread?.workspaceId, selectWorker).data;
+  const summary = useThreadsStore((s) => (threadId === undefined ? undefined : s.byId[threadId]));
+  const detail = useThreadStatusDetail(threadId);
+  const meta = useThreadsStore((s) => s.meta);
   const now = useNow(true, undefined, 60_000);
-  const entry = thread === undefined ? undefined : workerEntryOf(ledger?.features, thread.id);
-  return {
-    entry,
-    row:
-      entry === undefined
-        ? undefined
-        : workerRow(entry, { byId, statusDetail, now, triage: triagedQuestions(ledger) }),
-  };
+  const entry = selected?.entry;
+  const hold = selected?.hold;
+  const row = useMemo(() => {
+    if (entry === undefined || threadId === undefined) return undefined;
+    const byId = summary === undefined ? {} : { [threadId]: summary };
+    const statusDetail = detail === undefined ? {} : { [threadId]: detail };
+    const triage = hold === undefined ? undefined : new Map([[threadId, hold]]);
+    return workerRow(entry, {
+      byId,
+      statusDetail,
+      now,
+      ...(triage === undefined ? {} : { triage }),
+      threadTitle: (id) => {
+        const other = meta[id];
+        return other === undefined ? undefined : threadDisplayTitle(other);
+      },
+    });
+  }, [entry, threadId, summary, detail, hold, meta, now]);
+  return { entry, row };
 }
 
 const crumbSeparator = (drop?: string) => (
@@ -98,14 +129,12 @@ export function WorkerCrumbs({
 }) {
   const workspaces = useWorkspaces();
   const spawnedBy = thread.spawnedBy;
-  const orchestrator = useThreadsStore((s) =>
-    spawnedBy === undefined ? undefined : s.byId[spawnedBy.threadId]?.thread,
-  );
+  const orchestratorTitle = useThreadTitle(spawnedBy?.threadId);
   if (spawnedBy === undefined) return null;
   const workspace = workspaces.find((state) => state.workspace.id === thread.workspaceId);
   const workspaceName =
     workspace?.workspace.name ??
-    (orchestrator === undefined ? "Orchestrator" : orchestratorRowTitle(orchestrator.title));
+    (orchestratorTitle === undefined ? "Orchestrator" : orchestratorRowTitle(orchestratorTitle));
   const dropWorkspace = inTitlebar ? "hidden" : undefined;
   const dropFeature = inTitlebar ? "shrink-0 @max-md:hidden" : undefined;
 
@@ -254,14 +283,12 @@ function useWorkerActions(thread: Thread) {
   const open = useOpenThread();
   const docked = useBesideStore((s) => s.worker === thread.id);
   const touch = useTouch();
-  const orchestrator = useThreadsStore((s) =>
-    thread.spawnedBy === undefined ? undefined : s.byId[thread.spawnedBy.threadId],
-  );
+  const hasOrchestrator = useThreadExists(thread.spawnedBy?.threadId);
   const worker = thread.spawnedBy !== undefined;
   return {
     worker,
     keepBeside:
-      worker && orchestrator !== undefined && !docked && !touch
+      worker && hasOrchestrator && !docked && !touch
         ? () => keepBeside(thread.id, open)
         : undefined,
   };

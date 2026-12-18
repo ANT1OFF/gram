@@ -4,6 +4,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   fenceThreadMessage,
   type AgentEvent,
+  type LimitRecord,
   type OrchestrationDigest,
   type ThreadId,
   type HostId,
@@ -32,6 +33,7 @@ import {
   LIMIT_RESUME_JITTER_MS,
   LIMIT_CLEARED_TEXT,
   LIMIT_EARLY_GAP_MS,
+  LIMIT_UNKNOWN_RESET_MS,
   LIMIT_RESUME_TEXT,
 } from "./limit-wait.ts";
 import { recordingDelivery, RuntimeTestLayer, TEST_CONFIG, waitFor } from "./test-harness.ts";
@@ -49,6 +51,7 @@ import {
   waitSent,
   waitStatus,
   nextThreadId,
+  antigravityWorker,
   running,
   fail,
   complete,
@@ -362,6 +365,60 @@ const digest = (text: string) => ({
 });
 
 describe("limit wait", () => {
+  it.effect("uses the shared unknown-reset delay for an Antigravity refusal without a timer", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const { id } = yield* antigravityWorker("claude-sonnet-5-5");
+      yield* waitSent(id, 1);
+      yield* fail(id, {
+        type: "turnEnd",
+        reason: "error",
+        error: "Individual quota reached.",
+        failure: { kind: "rateLimit", retryable: false },
+      });
+      expect(yield* waitOf(id)).toMatchObject({
+        kind: "limit",
+        resetsAt: NOW + LIMIT_UNKNOWN_RESET_MS,
+      });
+      yield* TestClock.adjust(LIMIT_UNKNOWN_RESET_MS + 31000);
+      yield* waitSent(id, 2);
+      expect(yield* sentTo(id)).toEqual(["work", LIMIT_RESUME_TEXT]);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+  it.effect("holds Gemini across other pool activity and delivers a queued message once", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const runtimes = yield* ThreadRuntimes;
+      const { id } = yield* antigravityWorker("gemini-4-neon");
+      yield* waitSent(id, 1);
+      yield* fail(id, {
+        type: "turnEnd",
+        reason: "error",
+        error: "⚠ Individual quota reached. Resets in 41m58s.",
+        failure: { kind: "rateLimit", retryable: false },
+      });
+      const reset = NOW + 2518000;
+      expect(yield* waitOf(id)).toMatchObject({ kind: "limit", resetsAt: reset });
+      const origin = { threadId: "orch" as ThreadId, title: "Orchestrator", depth: 1 };
+      expect((yield* runtimes.send(id, { text: "follow up", origin })).queued).toBe(true);
+      yield* TestClock.adjust("1 minute");
+      const other = yield* antigravityWorker("claude-opus-5-5");
+      yield* waitSent(other.id, 1);
+      yield* complete(other.id);
+      yield* TestClock.setTime(reset);
+      expect(yield* sentTo(id)).toEqual(["work"]);
+      yield* TestClock.adjust("31 seconds");
+      yield* waitSent(id, 2);
+      yield* complete(id);
+      yield* waitSent(id, 3);
+      yield* complete(id);
+      expect(yield* sentTo(id)).toEqual([
+        "work",
+        LIMIT_RESUME_TEXT,
+        fenceThreadMessage(origin, "follow up"),
+      ]);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
   it.effect("waits out Claude's session limit and resumes once, after the reset", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
@@ -1302,6 +1359,72 @@ const databaseFile = Effect.gen(function* () {
 });
 
 describe("limit wait across a restart", () => {
+  it.effect(
+    "restores a Gemini quota wait and preserves deliveries through a later weekly reset",
+    () =>
+      Effect.gen(function* () {
+        const file = yield* databaseFile;
+        yield* TestClock.setTime(NOW);
+        const origin = { threadId: "orch" as ThreadId, title: "Orchestrator", depth: 1 };
+        const id = yield* Effect.gen(function* () {
+          const runtimes = yield* ThreadRuntimes;
+          const worker = yield* antigravityWorker("gemini-4-neon");
+          yield* waitSent(worker.id, 1);
+          yield* fail(worker.id, {
+            type: "turnEnd",
+            reason: "error",
+            error: "Individual quota reached. Resets in 41m58s.",
+            failure: { kind: "rateLimit", retryable: false },
+          });
+          yield* runtimes.send(worker.id, { text: "follow up", origin });
+          return worker.id;
+        }).pipe(Effect.provide(layerOnFile(file)));
+        yield* Effect.gen(function* () {
+          const runtimes = yield* ThreadRuntimes;
+          yield* runtimes.sendQueuedAtBoot;
+          const wake = recordingDelivery({ text: "queued wake" });
+          const answer = recordingDelivery({ text: "user answer" });
+          yield* runtimes.requestSystemDelivery(id, "wake", wake.delivery);
+          yield* runtimes.requestSystemDelivery(id, "answer", answer.delivery);
+          const readings = yield* UsageLimitReadings;
+          yield* TestClock.adjust("1 minute");
+          const weekly = NOW + 6 * 86400000;
+          const poll = (remaining: boolean, before: readonly LimitRecord[]) =>
+            readings.replaceSubscription(
+              "antigravity",
+              [
+                {
+                  window: "seven_day",
+                  scope: "models",
+                  quota: "gemini",
+                  status: remaining ? "allowed" : "rejected",
+                  utilization: remaining ? 0.25 : 1,
+                  resetsAt: weekly,
+                },
+              ],
+              before,
+            );
+          yield* poll(true, yield* readings.current);
+          yield* TestClock.adjust("10 minutes");
+          expect(yield* sentTo(id)).toEqual([]);
+          yield* poll(false, yield* readings.current);
+          yield* TestClock.adjust("1 hour");
+          expect(yield* waitOf(id)).toMatchObject({ resetsAt: weekly });
+          expect(yield* sentTo(id)).toEqual([]);
+          yield* TestClock.setTime(weekly + 31000);
+          for (let count = 1; count <= 3; count++) {
+            yield* waitSent(id, count);
+            yield* complete(id);
+          }
+          yield* settle;
+          expect((yield* sentTo(id)).toSorted()).toEqual(
+            [fenceThreadMessage(origin, "follow up"), "queued wake", "user answer"].toSorted(),
+          );
+          expect(answer.calls).toEqual(["build", "accepted"]);
+          expect(wake.calls).toEqual(["build", "accepted"]);
+        }).pipe(Effect.provide(layerOnFile(file)));
+      }).pipe(Effect.scoped),
+  );
   it.effect("keeps the batches when the app opens again after the reset", () =>
     Effect.gen(function* () {
       const file = yield* databaseFile;

@@ -63,6 +63,9 @@ describe("classifyThread", () => {
   });
 
   it("holds a wake that reads the machine itself, and passes one this server fires", () => {
+    for (const condition of ["processExited", "fileExists", "fileContains"])
+      expect(blockersOf({ wakes: [{ condition }] })).toEqual(["localWake"]);
+    expect(blockersOf({ wakes: [{ condition: "lockReleased" }] })).toEqual([]);
     expect(classifyThread(idle({ wakes: [{ condition: "machine" }] }))).toEqual({
       blockers: ["localWake"],
       triggers: ["scheduleWake"],

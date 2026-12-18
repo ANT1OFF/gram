@@ -51,6 +51,7 @@ const sections = ({
     shortcut: { id: "composer.effort", keys: "mod+shift+e" },
   }),
   modeSection({
+    agent,
     value: mode,
     onChange: on.mode ?? (() => {}),
     shortcut: { id: "composer.mode", keys: "mod+shift+a" },

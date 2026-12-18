@@ -7,7 +7,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { hasGit } from "../git/test-repo.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
-import { type WrapUpFacts, wrapUpDue, wrapUpText } from "./rules.ts";
+import { type WrapUpFacts, wrapUpDue, wrapUpText } from "./early-stop.ts";
 import { Orchestration } from "./service.ts";
 import { inServer } from "./service-kit.ts";
 import {
@@ -79,15 +79,16 @@ describe("wrapUpDue", () => {
     });
   }
 
-  it("asks for what is done, what was ruled out and what remains, and no new work", () => {
+  it("asks for what is done, what was ruled out and what remains; no new work only once stopped", () => {
     for (const why of ["ended", "stopped"] as const) {
       const text = wrapUpText(why);
-      expect(text).toContain("Don't start new work");
       expect(text).toContain("what you tried and ruled out");
       expect(text).toContain("what remains");
       expect(text).toContain("`report`");
     }
     expect(wrapUpText("stopped")).toContain("Your orchestrator stopped you");
+    expect(wrapUpText("stopped")).toContain("Don't start new work");
+    expect(wrapUpText("ended")).not.toContain("Don't start new work");
   });
 });
 
@@ -102,7 +103,13 @@ const sentTo = (threadId: ThreadId) =>
 
 const wrapUpsTo = (threadId: ThreadId) =>
   sentTo(threadId).pipe(
-    Effect.map((texts) => texts.filter((text) => text.includes("Don't start new work")).length),
+    Effect.map(
+      (texts) =>
+        texts.filter(
+          (text) =>
+            text.startsWith("Your turn ended") || text.startsWith("Your orchestrator stopped you"),
+        ).length,
+    ),
   );
 
 describe.skipIf(!hasGit)("the wrap-up turn", () => {

@@ -10,20 +10,36 @@ import { type Machine, makeSampler, type SamplerDeps } from "./idle-sampler.ts";
 const ID = "m-worker";
 const THREAD = ThreadId.make("t-worker");
 
-/** A hosted worker's machine, away, its one worker owing it one queued item. */
-const world = () => {
+/** A hosted machine away with a queued item, or online with a merged worker's job. */
+const world = (job?: "queued" | "running" | "exited" | "lost") => {
   let now = 1_800_000_000_000;
   let spans: ReadonlyArray<IdleSpan> = [];
   let pauses: ReadonlyArray<PauseRecord> = [];
   const askedBack: string[] = [];
   const machine = {
     id: ID,
+    ...(job ? { onlineSince: now } : {}),
     name: "worker-0123456789",
     owner: "person_ada",
     onDemand: "worker",
   } as unknown as Machine;
   const thread = {
     id: THREAD,
+    ...(job
+      ? {
+          workspaceId: "workspace",
+          jobs: [
+            {
+              id: "job",
+              label: "compile",
+              host: machine.name,
+              startedAt: now,
+              state: job,
+              tail: "",
+            },
+          ],
+        }
+      : {}),
     checkout: { kind: "worktree", hostId: HostId.make(ID), path: "/work/t" },
     spawnedBy: { threadId: ThreadId.make("t-orch"), feature: "f" },
   } as unknown as Thread;
@@ -38,16 +54,23 @@ const world = () => {
   const deps = {
     remote: { connection: () => Effect.fail(new Error("away")) },
     store: { listThreads: Effect.succeed([thread]), listThreadWakes: Effect.succeed([]) },
-    orchestration: { ledger: () => Effect.fail(new Error("no ledger")) },
+    orchestration: {
+      ledger: () =>
+        job
+          ? Effect.succeed({
+              features: [{ workers: [{ threadId: THREAD, state: "merged", status: "idle" }] }],
+            })
+          : Effect.fail(new Error("no ledger")),
+    },
     runtimes: {
       summaryOf: () =>
         Effect.succeed({
           status: "idle",
-          queue: [{ id: "q-1", input: { text: "CI finished" } }],
+          queue: job ? [] : [{ id: "q-1", input: { text: "CI finished" } }],
           pendingRequests: [],
         }),
     },
-    ports: undefined,
+    ports: job ? { terminalBusyNow: () => Effect.succeed(false) } : undefined,
     spans: {
       get: () => spans,
       set: (next: ReadonlyArray<IdleSpan>) => Effect.sync(() => void (spans = next)),
@@ -57,10 +80,27 @@ const world = () => {
     measured: () => [{ machine, kind: "hosted" as const }],
     now: () => now,
   } as unknown as SamplerDeps;
-  return { sample: makeSampler(deps), askedBack, advance: (ms: number) => (now += ms) };
+  return {
+    sample: makeSampler(deps),
+    spans: () => spans,
+    askedBack,
+    advance: (ms: number) => (now += ms),
+  };
 };
 
 describe("a sample of the worker machines", () => {
+  it("counts a merged worker's job as blocking the online machine until the job ends", async () => {
+    for (const state of ["queued", "running", "exited", "lost"] as const) {
+      const w = world(state);
+      await Effect.runPromise(w.sample);
+      expect(w.spans()).toMatchObject([
+        state === "running" || state === "queued"
+          ? { state: "blocked", blockers: ["background"] }
+          : { state: "finished", blockers: [] },
+      ]);
+    }
+  });
+
   it("asks an away machine back once a queued item has waited on it, counted from when first seen", async () => {
     const w = world();
     await Effect.runPromise(w.sample);

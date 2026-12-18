@@ -45,6 +45,38 @@ describe("sendQueuedOnJoin", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("sends a machine's queues once this computer is signed in to its server again", () =>
+    Effect.gen(function* () {
+      const signedOut = (id: string): MachineState => ({ ...machine(id, false), signedOut: 1 });
+      let states: ReadonlyArray<MachineState> = [signedOut("a")];
+      const listeners = new Set<() => void>();
+      const sent: Array<string> = [];
+      yield* sendQueuedOnJoin(
+        { sendQueuedOn: (id) => Effect.sync(() => void sent.push(id)) },
+        {
+          states: () => states,
+          watch: (listener) => {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+          },
+        },
+      );
+      const change = (next: ReadonlyArray<MachineState>) =>
+        Effect.gen(function* () {
+          states = next;
+          for (const listener of listeners) listener();
+          yield* Effect.yieldNow;
+        });
+      yield* change([signedOut("a")]);
+      expect(sent).toEqual([]);
+      // Signed in again: its session is opened, which asks for the machine to be started.
+      yield* change([machine("a", false)]);
+      expect(sent).toEqual(["a"]);
+      yield* change([machine("a", false)]);
+      expect(sent).toEqual(["a"]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("sends a machine's queues when its resume says threads may open", () =>
     Effect.gen(function* () {
       const ready = new Set<(id: HostId) => void>();

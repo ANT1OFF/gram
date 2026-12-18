@@ -33,6 +33,7 @@ import {
   withNotesAcked,
   type OutboxState,
 } from "../outbox.ts";
+import { mergeGapNotes } from "../merge-gaps.ts";
 import { digestQuestions, withCopiesTold } from "../worker-questions.ts";
 import { bootContext } from "../prompt.ts";
 import { switchBootNote } from "./switch-boot.ts";
@@ -70,6 +71,8 @@ import type { LedgerWatch } from "./ledger-watch.ts";
 import type { Pauses } from "./pauses.ts";
 import { digestReports } from "./digest-reports.ts";
 import { makeCoalesce } from "./coalesce.ts";
+import { nudgeNote } from "../early-stop.ts";
+import { mergeIntentText } from "../merge-intent-text.ts";
 
 /** How long after a failed delivery the same digest is tried again: the first retry, then the second. */
 export const DELIVERY_RETRY_DELAYS: ReadonlyArray<Duration.Duration> = [
@@ -210,6 +213,12 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
           Object.entries(outbox.workers).flatMap(([threadId, memo]) =>
             memo.wrapUp === true ? [threadId] : [],
           ),
+        ),
+        nudged: Object.fromEntries(
+          Object.entries(outbox.workers).flatMap(([threadId, memo]) => {
+            const note = nudgeNote(memo.nudge);
+            return note === undefined ? [] : [[threadId, note]];
+          }),
         ),
         autonomy: autonomyOf(state.charter),
         paused: new Set(state.pausedFeatures ?? []),
@@ -384,6 +393,7 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
           : { lastDigestAt: outbox.lastDigestAt }),
         budget: found.budget,
         notes: [
+          ...found.usage,
           ...boot,
           ...diff.notes,
           ...tidy.notes,
@@ -393,6 +403,7 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
               `Worker [thread ${removal.threadId}] was ${removal.action === "moved" ? "moved to another workspace" : removal.action} while live; it is no longer your worker.`,
           ),
           ...(outbox.dueWakes ?? []).map(orchestratorWakeNote),
+          ...mergeGapNotes(features),
           ...(context.note === undefined ? [] : [context.note]),
           ...(limitNote === undefined ? [] : [limitNote]),
           ...(switchNote === undefined ? [] : [switchNote]),
@@ -432,7 +443,7 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
         undefined,
       ]);
       carried.set(turnId, taken);
-      const input: UserInput = { text: serializeDigest(digest), notice: digest };
+      const input: UserInput = { text: serializeDigest(digest, mergeIntentText), notice: digest };
       return input;
     });
 

@@ -1,4 +1,5 @@
 import type { CutTurn } from "./cut-at-boot.ts";
+import type { OutwardTurn } from "./outward-turns.ts";
 import type { ContinuationBudgetShape } from "./continuation-budget.ts";
 import type { AskNote } from "../embedding/event-sink.ts";
 import type {
@@ -378,6 +379,8 @@ export interface ThreadRuntimesShape {
   ): Effect.Effect<void, ThreadNotFound | AgentUnavailable | InvalidState>;
   /** Persists a thread edit, publishes `thread.upsert`, and applies pin/park side effects. */
   updateThread: ThreadStoreShape["updateThread"];
+  /** `updateThread` that records a merge decision with the edit (`ThreadStore.updateThreadDeciding`). */
+  updateThreadDeciding: ThreadStoreShape["updateThreadDeciding"];
   /**
    * Stops the session, releases the checkout, then removes the thread. A thread has one close at a
    * time: a caller that comes while one runs waits for it and, should it fail, tries its own with
@@ -471,11 +474,23 @@ export interface ThreadRuntimesShape {
   /** One thread's entry in `snapshot`, without building the others'; `undefined` when not found. */
   summaryOf(threadId: ThreadId): Effect.Effect<ThreadSummary | undefined>;
   /**
+   * The input written for the thread that its agent hasn't read yet: what waits in its queue, and
+   * what was steered into the open turn since its last tool result, which the agent reads only
+   * once the tool calls under way return. Notices count as much as anyone's words; the caller
+   * picks by `author` and `origin`. Empty for an unknown thread.
+   */
+  unreadInput(threadId: ThreadId): Effect.Effect<ReadonlyArray<UserInput>>;
+  /**
    * The turns this server closed at boot because the previous run was cut off in them, with those
    * an earlier boot closed but stopped before telling of (`CutAtBootRecord`) while each is still
    * its thread's last turn.
    */
   readonly cutAtBoot: ReadonlyArray<CutTurn>;
+  /**
+   * What the record kept of what `threadId`'s turn in `cutAtBoot` did outwardly (`OutwardTurns`);
+   * `undefined` when it has no cut turn, or no record covers that turn.
+   */
+  readonly cutOutward?: (threadId: ThreadId) => OutwardTurn | undefined;
   /** Forgets the earlier boots' cut turns, once this boot has told of `cutAtBoot`. */
   readonly settleCutAtBoot?: Effect.Effect<void>;
   /** The one budget for every continuation Gram makes on its own, kept across its restarts. */

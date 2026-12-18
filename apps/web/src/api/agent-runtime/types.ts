@@ -1,5 +1,6 @@
 import type {
   AgentRuntimes,
+  CopilotAccount,
   CliUpdateState,
   RuntimeAgent,
   RuntimeInstallState,
@@ -36,4 +37,16 @@ export interface AgentRuntimeApi {
   watchCliUpdate(agent: RuntimeAgent, signal: AbortSignal): AsyncIterable<CliUpdateState>;
   /** Stops a running update, or clears a finished one's outcome. */
   cancelCliUpdate(agent: RuntimeAgent): Promise<CliUpdateState>;
+  /** Copilot's sign-in in Gram, and where it is kept. */
+  copilotAccount(): Promise<CopilotAccount>;
+  watchCopilotAccount(signal: AbortSignal): AsyncIterable<CopilotAccount>;
+  /**
+   * Starts Copilot's device-code sign-in. `download` is the person's yes to fetching the runtime
+   * first; without it, a missing runtime rejects with `CopilotSignInRefused`.
+   */
+  copilotSignIn(download: boolean): Promise<CopilotAccount>;
+  /** The person's answer to keeping the sign-in in a plain-text file in Gram's Copilot home. */
+  copilotConsent(allowPlaintext: boolean): Promise<CopilotAccount>;
+  copilotCancelSignIn(): Promise<CopilotAccount>;
+  copilotSignOut(): Promise<CopilotAccount>;
 }

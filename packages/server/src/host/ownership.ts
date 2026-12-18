@@ -38,7 +38,9 @@ export const RoutedFor = Context.Reference<Caller | undefined>("@gram/server/Rou
 /**
  * The capability the server's own work runs with: granted where the server starts (`main.ts`),
  * and to kept work the server wrote (`asRecorded`). Without it, and with no caller said, a fiber
- * is no one's: it reaches only machines open to every caller, never one started for someone.
+ * is no one's: it reaches only machines open to every caller, never one started for someone. A
+ * route or loop that takes a machine's id from a caller names that caller (`RoutedFor`), or it
+ * reaches and places as the server.
  */
 export const ServerWork = Context.Reference<boolean>("@gram/server/ServerWork", {
   defaultValue: () => false,
@@ -161,6 +163,17 @@ export const mayReach = (ownerOf: OwnerOf, hostId: HostId): Effect.Effect<boolea
       caller === undefined ||
       (caller.person !== undefined && (caller.person === owner || caller.person === person)),
   );
+};
+
+/**
+ * Whether this fiber's caller may place new work on `hostId` by naming it: a machine open to every
+ * caller, the server's own work (`ServerWork`), or its owner's call. Narrower than `mayReach`: the
+ * person who reaches a machine beside its owner (`PairedMachine.person`) never places on it.
+ */
+export const mayPlaceOn = (ownerOf: OwnerOf, hostId: HostId): Effect.Effect<boolean> => {
+  const owner = ownerOf(hostId);
+  if (owner === undefined) return Effect.succeed(true);
+  return Effect.map(currentCaller, (caller) => caller === undefined || caller.person === owner);
 };
 
 /**

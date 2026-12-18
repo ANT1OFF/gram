@@ -43,7 +43,7 @@ export interface Downloader {
    * the fetch.
    */
   readonly fetch: (
-    artifact: RuntimeArtifact,
+    artifact: Pick<RuntimeArtifact, "npm">,
     dir: string,
   ) => Effect.Effect<
     { readonly path: string; readonly integrity: string },

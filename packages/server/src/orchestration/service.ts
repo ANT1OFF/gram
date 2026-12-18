@@ -34,6 +34,7 @@ import { makeAdoption } from "./service/adoption.ts";
 import { makeFeatures } from "./service/features.ts";
 import { makePauses } from "./service/pauses.ts";
 import { makeDigests } from "./service/digests.ts";
+import { makeMergeGapWatch } from "./service/merge-gap-watch.ts";
 import { runIdleSweep } from "./service/idle-sweep.ts";
 import { makeWakeAlarms, preWakeOrOff } from "./service/wake-alarms.ts";
 import { makeWorkers } from "./service/workers.ts";
@@ -200,7 +201,11 @@ export const OrchestrationLive = Layer.effect(
         case "limitWait":
           return onLimitWait(signal.thread, signal.wait, signal.ended);
         case "gitState":
-          return onGitState(signal.thread, signal.state);
+          return onGitState(signal.thread, signal.state).pipe(
+            Effect.andThen(mergeGaps.poke(signal.thread.id)),
+          );
+        case "mergeGapCheck":
+          return mergeGaps.check(signal.workspaceId);
         case "hub":
           return onHub(signal.event);
         case "wakeDue":
@@ -328,7 +333,7 @@ export const OrchestrationLive = Layer.effect(
 
     const { policyFor, opening, modeAfterSwitch } = makeSessionPolicy(kit);
 
-    const { openModel, taskPreflight, withTaskStartup } = makeTaskStartup(kit);
+    const { openModel, taskPreflight, withTaskStartup, startupKeys } = makeTaskStartup(kit);
 
     const {
       cancelDelivery,
@@ -347,6 +352,7 @@ export const OrchestrationLive = Layer.effect(
       endRecovery: (workspaceId) => endRecovery(workspaceId),
     });
     yield* runIdleSweep(kit, { survey, wake });
+    const mergeGaps = makeMergeGapWatch(kit, { survey, wakeFor });
 
     const {
       keepsWakesOf,
@@ -477,9 +483,7 @@ export const OrchestrationLive = Layer.effect(
         const holderId = state.workspace.orchestratorThreadId;
         const holder = holderId === undefined ? undefined : yield* findThread(holderId);
         if (holder === undefined) {
-          const own = state.charter.orchestratorModel;
-          if (own !== undefined && !("tier" in own) && sameTaskModel(own, picked)) return undefined;
-          yield* setCharter(state.workspace.id, { ...state.charter, orchestratorModel: picked });
+          yield* checkCharter(state, { ...state.charter, orchestratorModel: picked });
           return undefined;
         }
         const switching = holder.sessionSwitch?.target;
@@ -519,11 +523,13 @@ export const OrchestrationLive = Layer.effect(
       whileWorkspaceStays,
       removeWorkspace,
       open,
+      openForTask,
       openFromProfile,
       arrive,
     } = yield* makeWorkspacesHere(kit, {
       forgetReasons,
       openModel,
+      startupKeys,
       endRecovery,
       deliveryFor,
       checkCharter,
@@ -804,6 +810,7 @@ export const OrchestrationLive = Layer.effect(
       userChoseMode: (threadId) =>
         Effect.asVoid(Effect.sync(() => kit.openedInAuto.delete(threadId))),
       reopen,
+      checkNewCharter: (charter) => checkCharter(undefined, charter),
       orchestratorOpening: (charter) =>
         openModel(charter).pipe(
           Effect.catchTag("AgentUnavailable", (error) =>
@@ -851,7 +858,7 @@ export const OrchestrationLive = Layer.effect(
       briefFooter,
       taskPreflight,
       prepareTaskOrchestrator,
-      withTaskStartup,
+      withTaskStartup: withTaskStartup(openForTask),
       addRepoNeedsApproval,
       describeAddRepo,
       addWorkerRepo,

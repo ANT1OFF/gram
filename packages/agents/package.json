@@ -14,15 +14,17 @@
     "./opencode": "./src/opencode/index.ts",
     "./grok": "./src/grok/index.ts",
     "./antigravity": "./src/antigravity/index.ts",
+    "./copilot": "./src/copilot/index.ts",
     "./testing/logs": "./src/testing/logs.ts"
   },
   "scripts": {
     "build": "tsc -b"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "0.3.330",
-    "@anthropic-ai/sdk": "1.12.0",
+    "@anthropic-ai/claude-agent-sdk": "0.3.346",
+    "@anthropic-ai/sdk": "1.20.0",
     "@gram/contracts": "workspace:*",
+    "@microsoft/copilot-sdk": "2.0.12",
     "@modelcontextprotocol/sdk": "catalog:",
     "effect": "catalog:",
     "zod": "4.6.7"

@@ -3,6 +3,7 @@ import { DraftId } from "./attachments.ts";
 import { type AgentKind, ModelRef, PermissionMode, UserInput } from "./domain.ts";
 import { SupportedTaskModelSelection } from "./task-preflight.ts";
 import { ProjectId, ThreadId, WorkspaceId } from "./ids.ts";
+import { currentAntigravityModel } from "./models.ts";
 import { MergeReviewPolicy, RepoMergeReviewPolicies } from "./merge-policy.ts";
 import {
   type AvailableModels,
@@ -23,6 +24,7 @@ import {
 } from "./recommended.ts";
 import { FeatureStage, OrchestrationPause } from "./orchestration.ts";
 import { WORKERS_PER_MACHINE_DEFAULT, WORKERS_PER_MACHINE_MAX } from "./worker-packing.ts";
+import { ResourceName } from "./wake-conditions.ts";
 import { WorkspaceRoutines } from "./routines.ts";
 
 /** An embedding app's id for an environment: short, printable, no spaces. */
@@ -151,7 +153,7 @@ export const rosterModelHere = (
   available: AvailableModels,
   table: RecommendationTable = RECOMMENDED,
 ): { readonly entry: RosterModel; readonly missing?: string } => {
-  if (!("tier" in entry)) return { entry };
+  if (!("tier" in entry)) return { entry: currentAntigravityModel(entry) };
   if (!isTierRef(entry)) {
     const stand = firstChoiceOf({ tier: "lead" }, table);
     const kept = entry.agent === "claude" || entry.agent === "codex" ? entry.agent : undefined;
@@ -503,6 +505,8 @@ export const OrchestratorCharter = Schema.Struct({
   browserApps: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Absent in migrated workspaces keeps the bot approval gate. */
   mergeReviewPolicy: Schema.optionalKey(MergeReviewPolicy),
+  /** Only an explicit choice can opt new worker pull requests into default arming. */
+  mergeDefault: Schema.optionalKey(Schema.Literals(["whenReady", "orchestrator"])),
   /** Advisory overlap exclusions: exact repo-relative paths, or basenames at any depth.
    * Absent uses lockfiles only; an empty array disables exclusions. */
   overlapIgnorePaths: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
@@ -728,6 +732,9 @@ export const newWorkspaceCharter = (saved: NewWorkspaceModels): OrchestratorChar
 export const autonomyOf = (charter: Pick<OrchestratorCharter, "autonomy">): Autonomy =>
   charter.autonomy ?? DEFAULT_AUTONOMY;
 
+export const mergesWhenReadyByDefault = (charter: OrchestratorCharter): boolean =>
+  charter.mergeDefault === "whenReady" && autonomyOf(charter) === "full";
+
 /** A group of features as it is stored: its members, and the stage somebody set for the whole. */
 export const FeatureGroup = Schema.Struct({
   features: Schema.Array(Schema.String),
@@ -735,8 +742,36 @@ export const FeatureGroup = Schema.Struct({
 });
 export type FeatureGroup = typeof FeatureGroup.Type;
 
+export const LockCapacity = Schema.Int.check(Schema.isGreaterThan(0));
+
+const LockRequest = Schema.Struct({
+  threadId: ThreadId,
+  id: Schema.String,
+  queuedAtRelease: Schema.optionalKey(Schema.Int),
+  priority: Schema.Int,
+});
+const LockGrant = Schema.Struct({
+  ...LockRequest.fields,
+  priority: Schema.optionalKey(Schema.Int),
+});
+
+/** A workspace semaphore. The queue is in grant order. A pending grant still owes a wake. */
+export const ResourceLock = Schema.Struct({
+  name: ResourceName,
+  capacity: Schema.optionalKey(LockCapacity),
+  holders: Schema.Array(ThreadId),
+  releases: Schema.Int,
+  queue: Schema.optionalKey(Schema.Array(LockRequest)),
+  pending: Schema.optionalKey(Schema.Array(LockGrant)),
+  bindings: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ threadId: ThreadId, jobId: Schema.String })),
+  ),
+});
+export type ResourceLock = typeof ResourceLock.Type;
+
 /** A workspace with its charter and pause, as it is stored and listed. */
 export const WorkspaceState = Schema.Struct({
+  resourceLocks: Schema.optionalKey(Schema.Array(ResourceLock)),
   workspace: Workspace,
   charter: OrchestratorCharter,
   /** Each feature's stage by its slug; a feature nobody has staged has no entry. */

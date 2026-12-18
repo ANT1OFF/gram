@@ -70,6 +70,40 @@ describe("a provider's answer about a machine's seats", () => {
     }),
   );
 
+  it.effect("sends a move up's pull request only as a whole number above zero", () =>
+    Effect.gen(function* () {
+      let sent = 0;
+      const send = Effect.sync(() => {
+        sent += 1;
+        return { status: 200, body: { workers: [] } };
+      });
+      const branch = {
+        repository: "github.com/acme/shop",
+        branch: "feat/cart",
+        head: "c".repeat(40),
+      };
+      const up = (pullRequest?: number): WorkerSeatsAsk => ({
+        name: NAME,
+        attach: {
+          worker: "s1",
+          movedUp: {
+            branches: [{ ...branch, ...(pullRequest === undefined ? {} : { pullRequest }) }],
+          },
+        },
+      });
+      for (const bad of [0, -1, 1.5, Number.NaN])
+        expect((yield* askSeats(up(bad), send)).kind).toBe("refused");
+      expect(sent).toBe(0);
+      expect((yield* askSeats(up(412), send)).kind).toBe("seats");
+      expect(seatsBody(up(412)).attach).toEqual({
+        worker: "s1",
+        movedUp: { branches: [{ ...branch, pullRequest: 412 }] },
+      });
+      // Without one, the branch alone, as before.
+      expect(seatsBody(up()).attach).toEqual({ worker: "s1", movedUp: { branches: [branch] } });
+    }),
+  );
+
   it("reads a provider's machines, dropping what isn't one", () => {
     expect(
       parseProvidedMachines(200, {
@@ -211,6 +245,35 @@ const placed = (id: string, machineId: string, seat: string | undefined, more: o
 
 describe("the upkeep of a machine's seats", () => {
   const machine = { id: "m-1", name: NAME, via: "https://hosted.example.test" };
+
+  it.each([false, true])(
+    "keeps a finished worker's seat until its job ends (parked %s)",
+    (parked) => {
+      const worker = placed("merged", machine.id, "build", { parked });
+      const done = new Set([worker.id]);
+      const claim = { orchestrator: "t-orch", seats: true, picks: {} };
+      const seats = (state: "running" | "exited" | "lost") =>
+        seatsKept(
+          claim,
+          machine,
+          [
+            {
+              ...worker,
+              jobs: [
+                { id: "job", label: "compile", host: machine.name, startedAt: 1, state, tail: "" },
+              ],
+            },
+          ],
+          done,
+          [],
+          done,
+        );
+      expect([...seats("running").live]).toEqual(["build"]);
+      expect(seats("running").owed?.has("build")).toBe(true);
+      expect(seats("exited").live.size).toBe(0);
+      expect(seats("lost").live.size).toBe(0);
+    },
+  );
 
   it("stands behind every open worker's seat while any there is at work, but a resting one's", () => {
     const threads = [

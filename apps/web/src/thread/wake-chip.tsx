@@ -24,6 +24,7 @@ const NO_WAKES: readonly ThreadWake[] = [];
 const threadWakesQuery = (api: Api) => ({
   queryKey: ["threadWakes"],
   queryFn: () => api.listThreadWakes(),
+  staleTime: Infinity,
   retry: false,
 });
 

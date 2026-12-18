@@ -1,11 +1,12 @@
+import { withWorkerResume } from "./held-outbox.ts";
 import { takeBootContinuation } from "../../runtime/continuation-budget.ts";
+import { continueCutWorker } from "../cut-outward.ts";
 import {
   type BackgroundTask,
   DEPENDENCY_DRAG_CONFLICT_MIN,
   effectiveCheckout,
   type GitState,
   isLocalHost,
-  isOpenQuestion,
   type LimitWait,
   type Project,
   prRefText,
@@ -41,13 +42,10 @@ import {
   wakesOf,
   withNotes,
   type BackgroundWork,
-  type OutboxState,
   type StoredHeldBrief,
 } from "../outbox.ts";
-import { questionsOf } from "../worker-questions.ts";
 import {
   contextNote,
-  restartContinuation,
   restartNote,
   type RestartCost,
   modeAfterDowngrade,
@@ -59,10 +57,8 @@ import {
   userHoldLapsesAt,
   dependencyDragWhy,
   type WorkerFiles,
-  wrapUpDue,
-  wrapUpText,
-  type WrapUpFacts,
 } from "../rules.ts";
+import { makeEarlyStop } from "./early-stop.ts";
 import {
   projectOfCheckout,
   workersOf,
@@ -79,8 +75,6 @@ import type { Adoption } from "./adoption.ts";
 import type { OrchestrationShape } from "./shape.ts";
 
 const LIMIT_REASON = "your usage limit has reset";
-const RESTART_CONTINUE_KEY = "restart-continue";
-const WRAP_UP_KEY = "wrap-up";
 
 /** What the observers take from the rest of the service. */
 export interface ObserversDeps {
@@ -160,6 +154,7 @@ export const makeObservers = (kit: OrchestrationKit, deps: ObserversDeps) => {
     forgetReasons,
     withdrawQuestionsOf,
   } = deps;
+  const wrapUp = makeEarlyStop(kit, survey);
 
   const rootsOf = (state: WorkspaceState) =>
     store.listProjects.pipe(
@@ -261,74 +256,6 @@ export const makeObservers = (kit: OrchestrationKit, deps: ObserversDeps) => {
       }
     });
 
-  const wrapUp = (
-    state: WorkspaceState,
-    thread: Thread,
-    end: ObservedTurnEnd,
-    facts: { readonly stopAsked: boolean; readonly outbox: OutboxState },
-  ) =>
-    Effect.gen(function* () {
-      const workspaceId = state.workspace.id;
-      const memo = facts.outbox.workers[thread.id];
-      const due = (pending: WrapUpFacts["pending"], ledgerQuiet: boolean) =>
-        wrapUpDue({
-          reason: end.reason,
-          synthesized: end.synthesized,
-          queueEmpty: end.queueEmpty,
-          stopAsked: facts.stopAsked,
-          reported: memo?.reportInTurn === true,
-          idleCompaction: end.idleCompaction !== undefined,
-          limitWait: thread.limitWait !== undefined,
-          parked: thread.parked === true || thread.completedAt !== undefined,
-          paused: state.paused !== undefined || pausedFeatureOf(state, thread) !== undefined,
-          userIntervened: memo?.userIntervened === true,
-          pending,
-          afterWrapUp: memo?.wrapUp === true,
-          ledgerQuiet,
-        });
-      if (due([], true) === undefined) return false;
-      const live = yield* runtimes.summaryOf(thread.id);
-      const pending: Array<WrapUpFacts["pending"][number]> = [];
-      if (waitingOnAutomation(thread, wakesOf(facts.outbox, thread.id))) pending.push("automation");
-      if (
-        [thread.boundPr, ...(thread.extraPrs ?? [])].some((pr) => (pr?.dependsOn?.length ?? 0) > 0)
-      )
-        pending.push("dependency");
-      if ((live?.background?.length ?? 0) > 0 || (memo?.background?.length ?? 0) > 0)
-        pending.push("background");
-      if (
-        questionsOf(facts.outbox).some(
-          (question) => question.threadId === thread.id && isOpenQuestion(question),
-        )
-      )
-        pending.push("question");
-      if ((live?.pendingRequests.length ?? 0) > 0) pending.push("request");
-      if (due(pending, true) === undefined) return false;
-      const row = (yield* survey(state, false, end.turnId)).features
-        .flatMap((feature) => feature.workers)
-        .find((worker) => worker.threadId === thread.id);
-      const why = due(pending, row?.quiet?.kind === "turnEnded");
-      if (why === undefined) return false;
-      const sent = yield* runtimes
-        .sendNotice(thread.id, WRAP_UP_KEY, { text: wrapUpText(why) })
-        .pipe(
-          Effect.as(true),
-          Effect.catch((e) =>
-            Effect.logWarning("couldn't send a worker its wrap-up turn").pipe(
-              Effect.annotateLogs({ threadId: thread.id, error: e.message }),
-              Effect.as(false),
-            ),
-          ),
-        );
-      if (!sent) return false;
-      yield* updateMemo(workspaceId, thread.id, (current) => {
-        const { quiet: _, ...rest } = current;
-        return { ...rest, wrapUp: true };
-      });
-      yield* orchestrationChanged(workspaceId);
-      return true;
-    });
-
   const onQuiet = (thread: Thread, active: boolean) =>
     Effect.gen(function* () {
       const state = yield* listeningWorkspace(thread);
@@ -414,17 +341,10 @@ export const makeObservers = (kit: OrchestrationKit, deps: ObserversDeps) => {
       const state = yield* listeningWorkspace(thread);
       if (state === undefined) return;
       if (ended === "resumed") {
-        yield* updateOutbox(state.workspace.id, (outbox) =>
-          outbox.limited === undefined || outbox.limited.resumed.includes(thread.id)
-            ? [outbox, undefined]
-            : [
-                {
-                  ...outbox,
-                  limited: { ...outbox.limited, resumed: [...outbox.limited.resumed, thread.id] },
-                },
-                undefined,
-              ],
-        );
+        yield* updateOutbox(state.workspace.id, (outbox) => [
+          withWorkerResume(outbox, thread.id, wait),
+          undefined,
+        ]);
       }
       yield* orchestrationChanged(state.workspace.id);
     });
@@ -898,18 +818,7 @@ export const makeObservers = (kit: OrchestrationKit, deps: ObserversDeps) => {
           (yield* store.listQueue(worker.id)).length === 0 &&
           (yield* takeBootContinuation(runtimes, worker.id));
         const continued =
-          eligible &&
-          (yield* runtimes
-            .sendNotice(worker.id, RESTART_CONTINUE_KEY, { text: restartContinuation(lost) })
-            .pipe(
-              Effect.as(true),
-              Effect.catch((e) =>
-                Effect.logWarning("couldn't continue a worker the restart cut off").pipe(
-                  Effect.annotateLogs({ threadId: worker.id, error: e.message }),
-                  Effect.as(false),
-                ),
-              ),
-            ));
+          eligible && (yield* continueCutWorker(runtimes, publisher.stateFor, worker, lost));
         costs.push({ title: worker.title, threadId: worker.id, cutOff: cut, lost, continued });
       }
       const note = restartNote(costs);

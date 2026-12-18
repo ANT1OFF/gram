@@ -1,4 +1,4 @@
-import { limitForecast } from "@gram/contracts";
+import { limitForecast, type ModelRef } from "@gram/contracts";
 import { Link } from "@tanstack/react-router";
 import { ChartNoAxesCombined, TrendingUp } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState } from "react";
@@ -11,6 +11,8 @@ import { agoText } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { PulseOnce } from "@/motion";
 import {
+  ADVISORY_POOLS,
+  type AdvisoryPool,
   currentLimit,
   missingReading,
   LIMIT_PROVIDERS,
@@ -21,6 +23,7 @@ import {
   limitWarns,
   nextLimitChange,
   shownLimit,
+  meterSection,
   useUsageLimits,
   type LimitProvider,
   type LimitWindow,
@@ -33,6 +36,7 @@ import {
   creditsText,
   forecastText,
   limitPercent,
+  limitProviderLabel,
   meterHint,
   meterButtonLabel,
   meterLabel,
@@ -89,12 +93,11 @@ export function useMinuteNow(): number {
  * it, onto an approval card's buttons say.
  */
 export function UsageMeter({
-  agent,
+  model,
   className,
   iconOnly = false,
 }: {
-  /** The agent of the thread in view, whose usage the meter shows. */
-  agent?: string | undefined;
+  model?: ModelRef | undefined;
   className?: string;
   /**
    * The title bar's: usage's glyph alone, as a toolbar icon button, with the state as a dot on it
@@ -104,7 +107,7 @@ export function UsageMeter({
 }) {
   const limits = useUsageLimits((s) => s.limits);
   const now = useLimitsNow(limits);
-  const tightest = shownLimit(limits, now, agent);
+  const tightest = shownLimit(limits, now, model);
   const [open, setOpen] = useState(false);
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
   const anchor = useClearAnchor(trigger);
@@ -177,7 +180,7 @@ export function UsageMeter({
           )
         }
       >
-        <LimitsPopover shown={tightest} agent={agent} onLeave={() => setOpen(false)} />
+        <LimitsPopover shown={tightest} onLeave={() => setOpen(false)} />
       </TitlebarPopover>
     </PulseOnce>
   );
@@ -254,15 +257,7 @@ function UsageLink({ className }: { className?: string | undefined }) {
   );
 }
 
-function LimitsPopover({
-  shown,
-  agent,
-  onLeave,
-}: {
-  shown: ShownLimit;
-  agent: string | undefined;
-  onLeave: () => void;
-}) {
+function LimitsPopover({ shown, onLeave }: { shown: ShownLimit; onLeave: () => void }) {
   const now = useMinuteNow();
   return (
     <div className="grid gap-3 text-reading">
@@ -283,8 +278,16 @@ function LimitsPopover({
           key={provider}
           provider={provider}
           now={now}
-          thisThread={agent === provider}
-          shown={shown.provider === provider ? shown.window : undefined}
+          {...meterSection(shown, provider)}
+        />
+      ))}
+      {ADVISORY_POOLS.map((pool) => (
+        <ProviderLimits
+          key={pool.quota}
+          provider={pool.provider}
+          pool={pool}
+          now={now}
+          {...meterSection(shown, pool.provider, pool)}
         />
       ))}
       <div className="grid gap-2 border-t border-border pt-2.5 text-meta text-muted-foreground">
@@ -324,17 +327,24 @@ const missingText = (
 };
 
 function ProviderLimits({
+  pool,
   provider,
   now,
   thisThread,
   shown,
 }: {
   provider: LimitProvider;
+  pool?: AdvisoryPool;
   now: number;
   thisThread: boolean;
   shown: LimitWindow | undefined;
 }) {
-  const windows = useUsageLimits((s) => s.limits[provider]);
+  const windows = useUsageLimits((s) =>
+    pool === undefined ? s.limits[provider] : s.limits[provider]?.pools?.[pool.quota],
+  );
+  const label = pool?.label ?? limitProviderLabel(provider);
+  const rows: readonly LimitWindow[] =
+    pool?.provider === "claude" ? ["weekly"] : windowsOf(provider);
   const current = LIMIT_WINDOWS.flatMap((window) => {
     const limit = currentLimit(windows?.[window], now);
     return limit === undefined ? [] : [limit];
@@ -346,13 +356,14 @@ function ProviderLimits({
   const age = agoText(newest.at ?? now, now);
   return (
     <section
-      aria-label={agentLabel(provider)}
+      aria-label={label}
       data-provider={provider}
+      data-pool={pool?.quota}
       className="grid gap-1.5 not-first-of-type:border-t not-first-of-type:border-border not-first-of-type:pt-3"
     >
       <div className={cn(LIMIT_ROW, "items-baseline")}>
         <div className="col-span-2 flex min-w-0 items-baseline gap-2">
-          <h3 className="truncate font-medium whitespace-nowrap">{agentLabel(provider)}</h3>
+          <h3 className="truncate font-medium whitespace-nowrap">{label}</h3>
           {thisThread && (
             <span
               data-testid="usage-limit-this-thread"
@@ -375,7 +386,7 @@ function ProviderLimits({
           {credits}
         </p>
       )}
-      {windowsOf(provider).map((window) => {
+      {rows.map((window) => {
         const limit = currentLimit(windows?.[window], now);
         const forecast =
           limit?.at === undefined || limit.samples === undefined

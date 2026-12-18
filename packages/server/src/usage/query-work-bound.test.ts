@@ -7,6 +7,7 @@ import {
   USAGE_MESSAGE_BYTES,
   USAGE_PAYLOAD_BYTES,
   USAGE_MODEL_BYTES,
+  USAGE_INLINE_BYTES,
   USAGE_SNAPSHOT_BYTES,
 } from "./query.ts";
 
@@ -26,13 +27,18 @@ const bindings: Record<string, number> = {
   USAGE_MESSAGE_BYTES,
   USAGE_PAYLOAD_BYTES,
   USAGE_MODEL_BYTES,
+  USAGE_INLINE_BYTES,
   USAGE_SNAPSHOT_BYTES,
 };
-const query = statement.replace(/\$\{([^}]+)\}/g, (_placeholder, expression: string) => {
-  const value = bindings[expression];
-  if (value === undefined) throw new Error(`Unknown SQL binding: ${expression}`);
-  return String(value);
-});
+const bind = (template: string) =>
+  template.replace(/\$\{([^}]+)\}/g, (_placeholder, expression: string) => {
+    const value = bindings[expression];
+    if (value === undefined) throw new Error(`Unknown SQL binding: ${expression}`);
+    return String(value);
+  });
+
+const query = bind(statement);
+const legacyQuery = bind(readFileSync(new URL("./query-reference.sql", import.meta.url), "utf8"));
 
 const fixture = () => {
   const db = new DatabaseSync(":memory:");
@@ -48,6 +54,7 @@ const fixture = () => {
       CREATE INDEX ${table}_turn ON ${table}(turn_id, thread_id)`);
   let jsonCalls = 0;
   let transcriptCalls = 0;
+  let validations = 0;
   for (const [name, arity] of [
     ["json_valid", 1],
     ["json_extract", 2],
@@ -56,6 +63,7 @@ const fixture = () => {
     const fn = native.prepare(`SELECT ${name}(${Array(arity).fill("?").join(",")}) AS value`);
     db.function(name, { deterministic: true, varargs: true }, (...args) => {
       jsonCalls++;
+      if (name === "json_valid") validations++;
       if (args.some((a) => typeof a === "string" && a.includes("TRANSCRIPT_SENTINEL")))
         transcriptCalls++;
       return fn.get(...args)?.["value"] ?? null;
@@ -64,6 +72,7 @@ const fixture = () => {
   return {
     db,
     calls: () => jsonCalls,
+    validations: () => validations,
     transcriptCalls: () => transcriptCalls,
     close: () => {
       db.close();
@@ -76,7 +85,7 @@ describe("Usage SQL work admission", () => {
   it.each(["", "closed_"])(
     "reads only %sprojections despite large selected transcripts",
     (prefix) => {
-      const { db, calls, transcriptCalls, close } = fixture();
+      const { db, calls, transcriptCalls, validations, close } = fixture();
       try {
         db.exec(
           `INSERT INTO ${prefix}turns VALUES ('in', 'thread', ${NOW - 1000}, ${NOW - 500}, 'completed', NULL)`,
@@ -93,6 +102,7 @@ describe("Usage SQL work admission", () => {
         ]);
         expect(calls()).toBeGreaterThan(0);
         expect(transcriptCalls()).toBe(0);
+        expect(validations()).toBe(40);
       } finally {
         close();
       }
@@ -294,4 +304,44 @@ describe("Usage SQL work admission", () => {
       close();
     }
   });
+});
+
+const projection = (model: string, pad = 0) =>
+  JSON.stringify({
+    metadata: { agent: "claude", model, agentSessionId: "session", agentMessageIds: [model] },
+    padding: "x".repeat(pad),
+  });
+
+it("matches the previous usage rows at both day boundaries, including mixed projections", () => {
+  const { db, close } = fixture();
+  try {
+    const compare = () =>
+      expect(JSON.stringify(db.prepare(query).all())).toBe(
+        JSON.stringify(db.prepare(legacyQuery).all()),
+      );
+    compare();
+    for (const prefix of ["", "closed_"]) {
+      const turn = db.prepare(`INSERT INTO ${prefix}turns VALUES (?, 'own', ?, NULL, NULL, NULL)`);
+      for (const [id, at] of [
+        ["before", NOW - 86400001],
+        ["first", NOW - 86400000],
+        ["last", NOW - 1],
+        ["excluded", NOW],
+      ] as const)
+        turn.run(id, at);
+      const message = db.prepare(
+        `INSERT INTO ${prefix}messages VALUES (?, ?, ?, 'assistant', ?, '{}', ?)`,
+      );
+      message.run("own", "a", 1, "first", projection("a"));
+      message.run("own", "b", 2, "first", projection("b", 600));
+      message.run("own", "c", 3, "first", '{"metadata":{"parentToolUseId":1}}');
+      message.run("other", "d", 4, "first", projection("unrelated"));
+      message.run("own", "e", 5, "last", "malformed");
+      message.run("own", "f", 6, "last", projection("last"));
+      message.run("own", "g", 7, "excluded", projection("excluded"));
+      compare();
+    }
+  } finally {
+    close();
+  }
 });

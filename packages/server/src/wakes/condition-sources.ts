@@ -23,6 +23,7 @@ import { compareVersions } from "../agent-runtime/policy.ts";
 import { DAY_MS } from "../zone-time.ts";
 import { BranchHeads } from "./branch-heads.ts";
 import { type CiJobs, ciStuckSource } from "./ci-stuck.ts";
+import { workerEventSources, lockReleasedSource } from "./worker-events.ts";
 import { folderOf } from "./condition-folders.ts";
 import { InstalledVersions } from "./installed-versions.ts";
 import { type UpstreamRelease, UpstreamReleases } from "./upstream-releases.ts";
@@ -110,7 +111,8 @@ const AT_REST: ReadonlyArray<ThreadStatus> = ["idle", "cold", "ended"];
 
 /**
  * `threadFinished`: another thread is done with its work. It reports `done`, or is marked completed,
- * or is at rest after a report of any kind; each counts only after the wake was set. A thread that
+ * or is at rest after a report of any kind; each counts only after the wake was set. A `done` filed
+ * with a newer message unread (`WorkerReport.unreadFrom`) counts only once it is at rest. A thread that
  * is archived or closed ends the wait too, and says so. Set on one that is archived, or at rest with
  * `done` as its latest report, it is refused as finished already. Its thread's upserts and the
  * workspace's reports ask for a look; the debounce lets a thread that reported and kept going show
@@ -147,7 +149,11 @@ export const threadFinishedSource = Effect.gen(function* () {
         const title = target.value.title;
         if (target.value.parked) return yield* refuse(`"${title}" is archived already.`);
         const report = yield* lastReport(target.value);
-        if (report?.state === "done" && (yield* atRest(target.value.id))) {
+        if (
+          report?.state === "done" &&
+          report.unreadFrom === undefined &&
+          (yield* atRest(target.value.id))
+        ) {
           return yield* refuse(`"${title}" reported done already and is at rest.`);
         }
         targets.add(spec.threadId);
@@ -171,11 +177,15 @@ export const threadFinishedSource = Effect.gen(function* () {
         }
         const report = yield* lastReport(target);
         if (report === undefined || report.at < wake.setAt) return notMet();
-        if (report.state === "done") {
+        if (report.state === "done" && report.unreadFrom === undefined) {
           return met(facts("reported done", target.title));
         }
         if (yield* atRest(threadId)) {
-          return met(facts(`at rest after a ${report.state} report`, target.title));
+          const which =
+            report.state === "done"
+              ? "done report filed with a newer message unread"
+              : report.state;
+          return met(facts(`at rest after a ${which} report`, target.title));
         }
         return notMet();
       }),
@@ -419,15 +429,19 @@ export const versionChangedSource = Effect.gen(function* () {
 /** Every kind's source, for `WakeConditionsLive`. */
 export const WakeConditionSourcesLive = Layer.effect(
   WakeConditionSources,
-  Effect.all([
-    branchMovedSource,
-    threadFinishedSource,
-    ciStuckSource,
-    machineSource,
-    freezeLiftedSource,
-    releasePublishedSource,
-    versionChangedSource,
-  ]),
+  Effect.gen(function* () {
+    return [
+      ...(yield* workerEventSources),
+      yield* lockReleasedSource,
+      yield* branchMovedSource,
+      yield* threadFinishedSource,
+      yield* ciStuckSource,
+      yield* machineSource,
+      yield* freezeLiftedSource,
+      yield* releasePublishedSource,
+      yield* versionChangedSource,
+    ];
+  }),
 );
 
 /**

@@ -234,9 +234,11 @@ export const useShellLocation: UseShellLocation = () => {
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   });
+  const search = useRouterState({ select: (state) => state.location.searchStr });
   const navigate = useNavigate();
   return {
     pathname,
+    search,
     navigate: (to, options) =>
       navigate({
         to,

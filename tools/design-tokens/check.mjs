@@ -5,13 +5,17 @@
 // and arbitrary `text-[13px]`), raw arbitrary spacing (`p-[7px]`, `gap-[2px]`), raw radii
 // (`rounded-[6px]`, Tailwind's literal `rounded`, `rounded-2xl` and up), Tailwind's own shadows
 // (`shadow-md`), secondary text faded with opacity (`text-muted-foreground/70`), and colours that
-// skip the palette (`#hex`, `bg-[rgb(…)]`, `bg-black/75`).
+// skip the palette (`#hex`, `bg-[rgb(…)]`, `bg-black/75`). It also holds three of Voice and Not
+// Gram: three dots that end a word (`Loading...`, where `…` belongs), the `uppercase` class on
+// headings and labels, and a left border in a status or accent colour (`border-l-2
+// border-destructive`, a stripe on a card).
 // Arbitrary values built from tokens (`p-[max(--spacing(2),var(--x))]`) pass.
 //
 // Existing violations are counted per file and token in `allowlist.json`; only what goes beyond
 // those counts is reported. The allowlist only shrinks: when a file has fewer than its count, the
 // check says so, and `--write` records the current counts. Its `mode` is `warn` (report, exit 0)
-// or `error` (exit 1 on anything new or stale).
+// or `error` (exit 1 on anything new or stale). `reasons` says, per file, why its entries are a
+// deliberate exception (product code takes no comments); `--write` keeps them.
 //
 //   node tools/design-tokens/check.mjs          check
 //   node tools/design-tokens/check.mjs --write  record the current counts (review the diff)
@@ -37,6 +41,11 @@ const COLOR_UTILS =
   "(?:text|bg|border(?:-[trblxyse])?|ring|ring-offset|outline|fill|stroke|from|via|to|decoration|divide|accent|caret|placeholder|shadow)";
 const TW_PALETTE =
   "(?:white|black|(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\\d{2,3})";
+// Colours that carry a status or the accent, as opposed to the neutral edges (border, edge, input).
+const SIGNAL_COLORS = `(?:accent|primary|destructive(?:-tint)?|danger(?:-text)?|warning(?:-text)?|success(?:-text)?|info(?:-text)?|status-[\\w-]+|merged|orchestrator|highlight|link|ring|diff-(?:add|del)|provider-[\\w-]+|${TW_PALETTE})`;
+// The rest of one class string, or of the strings beside it in one `cn(…)` call.
+const SAME_CLASSES = String.raw`[^"'\x60]*(?:["'\x60]\s*,\s*["'\x60][^"'\x60]*)*?`;
+const SIGNAL_BORDER = String.raw`${B}border(?:-[lsx])?-${SIGNAL_COLORS}${E}`;
 
 /** Each rule: an id, what it matches in a class string, and what to use instead. */
 export const RULES = [
@@ -88,6 +97,28 @@ export const RULES = [
       "g",
     ),
     hint: () => "a palette token (fg, fg-muted, surface-*, accent, status colours)",
+  },
+  {
+    // Three dots that end a word, in a string or JSX text; spread syntax (`...rest`) has none before.
+    id: "ellipsis",
+    pattern: /(?<![\p{L}\p{N}])[\p{L}\p{N}]+\.{3}(?!\.)/gu,
+    hint: () => "… (U+2026), not three dots",
+  },
+  {
+    // `first-letter:uppercase` capitalises a sentence's first letter, which is sentence case.
+    id: "uppercase",
+    pattern: new RegExp(String.raw`(?<!first-letter:)${B}uppercase${E}`, "g"),
+    hint: () => "sentence case written in the text itself, not the uppercase class",
+  },
+  {
+    // A coloured left border on an element: a card with a status stripe.
+    id: "left-border",
+    pattern: new RegExp(
+      String.raw`(?<=${SIGNAL_BORDER}${SAME_CLASSES})${B}border-[ls]-(?:[1-9]\d*|\[[^\]\s]+\])${E}|${B}border-[ls]-(?:[1-9]\d*|\[[^\]\s]+\])${E}(?=${SAME_CLASSES}${SIGNAL_BORDER})`,
+      "g",
+    ),
+    hint: () =>
+      "a whole neutral edge or a tinted surface, with the status in a glyph or badge; never a coloured left border",
   },
 ];
 

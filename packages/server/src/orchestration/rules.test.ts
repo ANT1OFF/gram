@@ -6,7 +6,6 @@ import {
   DEFAULT_CHARTER,
   DEFAULT_SETTINGS,
   WAKE_MAX_MINUTES,
-  WorkerState as WorkerStateSchema,
   type AgentKind,
   type Autonomy,
   type FeatureGroup,
@@ -102,7 +101,6 @@ import {
   userHoldLapsesAt,
   wakesWithoutDiff,
   wakeWorthy,
-  WORKER_STATE_ORDER,
   workerModelLabel,
   workerModelUnavailable,
   workerModelVerdict,
@@ -167,13 +165,14 @@ const workspace = (overrides: Partial<RuleWorkspace> = {}): RuleWorkspace => ({
 });
 
 describe("admission", () => {
-  const kinds: ReadonlyArray<AgentKind> = ["claude", "codex", "antigravity", "grok", UNADMITTED];
+  const additionalWorkers: ReadonlyArray<AgentKind> = ["antigravity", "grok", "opencode"];
+  const kinds: ReadonlyArray<AgentKind> = ["claude", "codex", ...additionalWorkers, UNADMITTED];
   const roles = ["orchestrator", "worker", "dream"] as const;
 
-  it("admits Claude and Codex for every role, and Antigravity as a worker", () => {
+  it("admits Claude and Codex for every role, Antigravity for both interactive roles and Grok and OpenCode as workers", () => {
     expect(ADMITTED).toEqual({
-      orchestrator: ["claude", "codex"],
-      worker: ["claude", "codex", "antigravity"],
+      orchestrator: ["claude", "codex", "antigravity"],
+      worker: ["claude", "codex", "antigravity", "grok", "opencode"],
       dream: ["claude", "codex"],
     });
   });
@@ -181,8 +180,13 @@ describe("admission", () => {
   it.each(roles.flatMap((role) => kinds.map((kind) => [role, kind] as const)))(
     "as %s: %s",
     (role, kind) => {
-      const asWorker = kind === "antigravity" && role === "worker";
-      expect(admittedForRole(kind, role)).toBe(kind === "claude" || kind === "codex" || asWorker);
+      const asWorker = additionalWorkers.includes(kind) && role === "worker";
+      expect(admittedForRole(kind, role)).toBe(
+        kind === "claude" ||
+          kind === "codex" ||
+          asWorker ||
+          (kind === "antigravity" && role === "orchestrator"),
+      );
     },
   );
 });
@@ -893,11 +897,6 @@ describe("workerState after a failed turn", () => {
 });
 
 describe("featureState", () => {
-  it("orders every worker state exactly once", () => {
-    expect(new Set(WORKER_STATE_ORDER).size).toBe(WorkerStateSchema.literals.length);
-    expect(WORKER_STATE_ORDER).toHaveLength(WorkerStateSchema.literals.length);
-  });
-
   it.each<readonly [ReadonlyArray<WorkerState>, WorkerState]>([
     [["inReview", "working"], "working"],
     [["inReview", "inReview"], "inReview"],

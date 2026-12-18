@@ -147,6 +147,7 @@ const WINDOW_OPEN = new Set([
   "thread.detach",
   "thread.fork",
   "thread.hideDoc",
+  "thread.hydrate",
   "thread.interrupt",
   "thread.joinTargets",
   "thread.joinWorkspace",

@@ -2,15 +2,17 @@ import {
   FEATURE_STATIONS,
   STATION_LABELS,
   type FeatureStation,
+  type OrchestratorLedger,
   type ThreadId,
   type WorkspaceId,
 } from "@gram/contracts";
 import { Hand, Layers } from "lucide-react";
-import { useMemo, useRef, type MouseEvent, type ReactNode } from "react";
+import { memo, useCallback, useRef, type MouseEvent, type ReactNode } from "react";
 
 import { Hint } from "@/components/hint";
 import { formatStamp } from "@/lib/time";
 import { useNow } from "@/lib/use-now";
+import { BoardJob, useBoardJob } from "@/thread/worker-jobs";
 import { cn } from "@/lib/utils";
 import type { RowPlace } from "@/lib/virtual-rows";
 import { FeatureMenu, PausedBadge } from "@/orchestration/feature-sheet";
@@ -18,7 +20,13 @@ import { RAIL_TONES } from "@/orchestration/rail-tones";
 import { openFeatureSheet } from "@/orchestration/feature-sheet-store";
 import { HeldBriefChip } from "@/orchestration/held-brief";
 import { reportOrOutcome } from "@/orchestration/question-card-model";
-import { shownPrNumbers, useWorkerPrChips, WorkerPrChips } from "@/orchestration/overview-pr-chips";
+import {
+  ledgerWorkerOf,
+  shownPrNumbers,
+  useWorkerPrChips,
+  WorkerPrChips,
+} from "@/orchestration/overview-pr-chips";
+import type { PrChip as RowPrChip } from "@/orchestration/overview-pr-chips-model";
 import {
   nowBesidePrs,
   overlapHint,
@@ -32,7 +40,7 @@ import { StageStepper } from "@/orchestration/stage-stepper";
 import type { useSetStage } from "@/orchestration/use-board-actions";
 import { OwnerMark } from "./board-people";
 import { StatusDot } from "@/orchestration/status-dot";
-import { useOrchestratorLedger } from "@/orchestration/use-orchestration";
+import { useOrchestratorLedgerSelect } from "@/orchestration/use-orchestration";
 import { useFeatureSummary } from "@/orchestration/use-feature-cards";
 import {
   MachineMarker,
@@ -129,8 +137,7 @@ export function StationSteps({ station }: { station: FeatureStation }) {
   );
 }
 
-function PrCell({ worker }: { worker: RailWorker }) {
-  const chips = useWorkerPrChips(worker.threadId, worker.prs);
+function PrCell({ worker, chips }: { worker: RailWorker; chips: readonly RowPrChip[] }) {
   const first = chips[0];
   if (first === undefined) {
     return (
@@ -154,7 +161,12 @@ function PrCell({ worker }: { worker: RailWorker }) {
   ];
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <WorkerPrChips threadId={worker.threadId} cardPrs={worker.prs} className="min-w-0" />
+      <WorkerPrChips
+        threadId={worker.threadId}
+        cardPrs={worker.prs}
+        chips={chips}
+        className="min-w-0"
+      />
       {words.length > 0 && (
         <span
           data-testid="grid-pr-state"
@@ -218,10 +230,13 @@ function NowCell({
   onOpen: (threadId: ThreadId, event: MouseEvent) => void;
 }) {
   const tone = RAIL_TONES[worker.tone];
+  const job = useBoardJob(worker.threadId);
+  const lead = job?.active && !asking && worker.tone !== "needs" && worker.tone !== "error";
   const overlap = overlapHint(worker);
   const hint = [
     worker.title,
-    ...(worker.waiting === undefined ? [] : [worker.waiting.hint]),
+    ...(job ? [job.title, job.tail] : []),
+    ...(lead || worker.waiting === undefined ? [] : [worker.waiting.hint]),
     ...(asking ? ["Click to answer in the Inbox"] : []),
   ].join("\n");
   const report = useLatestReport(workspaceId, worker.threadId);
@@ -243,7 +258,7 @@ function NowCell({
               type="button"
               data-testid="rail-worker-open"
               onClick={(event) => onOpen(worker.threadId, event)}
-              aria-label={`${worker.title}, ${tone.label}, ${worker.now}`}
+              aria-label={`${worker.title}, ${tone.label}, ${lead ? job.title : worker.now}`}
               className="flex min-w-0 items-start gap-2 rounded-sm text-left outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
             />
           }
@@ -251,7 +266,11 @@ function NowCell({
           <span className="flex h-lh shrink-0 items-center">
             <StatusDot state={worker.tone} data-testid="rail-dot" />
           </span>
-          <Status tone={worker.tone} now={nowBesidePrs(worker.now, shown)} />
+          {lead ? (
+            <BoardJob job={job} />
+          ) : (
+            <Status tone={worker.tone} now={nowBesidePrs(worker.now, shown)} />
+          )}
         </Hint>
         {overlap !== undefined && (
           <Hint
@@ -268,7 +287,12 @@ function NowCell({
           </Hint>
         )}
       </div>
-      {report !== undefined && (
+      {job && !lead && (
+        <div className="min-w-0 pl-4">
+          <BoardJob job={job} />
+        </div>
+      )}
+      {report !== undefined && !lead && (
         <p
           data-testid="grid-report"
           title={report.summary}
@@ -290,15 +314,16 @@ export function useLatestReport(
   workspaceId: WorkspaceId,
   threadId: ThreadId | undefined,
 ): { readonly summary: string; readonly at: number } | undefined {
-  const { data: ledger } = useOrchestratorLedger(workspaceId);
-  return useMemo(() => {
-    const report = ledger?.features
-      .flatMap((feature) => feature.workers)
-      .find((worker) => worker.threadId === threadId)?.lastReport;
-    return report === undefined || report.summary.trim() === ""
-      ? undefined
-      : reportOrOutcome({ summary: report.summary, at: report.at }, ledger?.questions ?? []);
-  }, [ledger, threadId]);
+  const select = useCallback(
+    (ledger: OrchestratorLedger) => {
+      const report = ledgerWorkerOf(ledger, threadId)?.lastReport;
+      return report === undefined || report.summary.trim() === ""
+        ? undefined
+        : reportOrOutcome({ summary: report.summary, at: report.at }, ledger.questions ?? []);
+    },
+    [threadId],
+  );
+  return useOrchestratorLedgerSelect(workspaceId, select).data;
 }
 
 function WorkerCells({
@@ -328,7 +353,7 @@ function WorkerCells({
         shown={shownPrNumbers(chips)}
         onOpen={onOpen}
       />
-      <PrCell worker={worker} />
+      <PrCell worker={worker} chips={chips} />
     </>
   );
 }
@@ -366,18 +391,19 @@ export type LineStage = NonNullable<ReturnType<typeof lineStage>>;
 type SetStage = ReturnType<typeof useSetStage>;
 
 function useLineReportAt(workspaceId: WorkspaceId, row: RailRow): number | undefined {
-  const { data: ledger } = useOrchestratorLedger(workspaceId);
-  return useMemo(() => {
-    const threads = new Set(row.card.workers.map((worker) => worker.threadId));
-    const times = (ledger?.features ?? [])
-      .flatMap((feature) => feature.workers)
-      .flatMap((worker) =>
-        threads.has(worker.threadId) && worker.lastReport !== undefined
-          ? [worker.lastReport.at]
-          : [],
-      );
-    return times.length === 0 ? undefined : Math.max(...times);
-  }, [ledger, row.card.workers]);
+  const workers = row.card.workers;
+  const select = useCallback(
+    (ledger: OrchestratorLedger) => {
+      let latest: number | undefined;
+      for (const worker of workers) {
+        const at = ledgerWorkerOf(ledger, worker.threadId)?.lastReport?.at;
+        if (at !== undefined && (latest === undefined || at > latest)) latest = at;
+      }
+      return latest;
+    },
+    [workers],
+  );
+  return useOrchestratorLedgerSelect(workspaceId, select).data;
 }
 
 function PlanCell({
@@ -440,7 +466,7 @@ function PlanCell({
  * A feature in the grid. With one worker, or one held brief, it is one row; with more, a row for
  * the feature, then one for each.
  */
-export function GridLine({
+export const GridLine = memo(function GridLine({
   row,
   owners,
   ownerOf,
@@ -636,4 +662,4 @@ export function GridLine({
       )}
     </li>
   );
-}
+});

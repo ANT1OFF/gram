@@ -1,4 +1,5 @@
 import {
+  currentAntigravityModel,
   modelSpeeds,
   type SpeedMode,
   effectiveCheckout,
@@ -110,6 +111,7 @@ import { effortSection, modelSection, modeSection, speedSection } from "./choice
 import { ComposerChoices, type ChoiceSection } from "./choices";
 import { DEFAULT_EFFORT, DEFAULT_EFFORT_OPTION, MODE_OPTIONS, pickedVariant } from "./options";
 import type { PickerOption } from "./picker";
+import { shownModels } from "./shown-models";
 import { useSwitchGroups } from "./switch-groups";
 import { inOpenFence } from "./mention";
 import { sendAction, type SendAction } from "./send-action";
@@ -137,6 +139,7 @@ import {
   STOP_FILL,
   STOP_QUIET,
 } from "./styles";
+import { useThreadHydration } from "@/thread/hydration-context";
 import { StashMenu, stashesQueryKey } from "./stash-menu";
 import { useComposerDrop } from "./use-composer-drop";
 import { useMentions } from "./use-mentions";
@@ -331,7 +334,12 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
   const looking = focused && attended;
   const lastActivityAt = summary?.thread.lastActivityAt;
   const askedFor = useRef<string | undefined>(undefined);
+  const consumedHydrateAt = useRef<number | undefined>(undefined);
   const generation = useSuggestionsStore((s) => s.generation);
+  const hydration = useThreadHydration(threadId);
+  const hydratingSuggestions = hydration?.fetching === true && hydration.includesSuggestions;
+  const hydratedSuggestions = hydration?.data?.suggestions;
+  const hydratedAt = hydration?.fetchedAt;
   useEffect(() => {
     const key = `${threadId}:${lastActivityAt}:${generation}:${suggestions?.takenBack ?? 0}`;
     const held = suggestions !== undefined && !suggestions.stale;
@@ -339,6 +347,15 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
       return;
     }
     if ((useDraftStore.getState().text[threadId] ?? "") !== "") return;
+    if (hydratingSuggestions) return;
+    if (hydratedSuggestions !== undefined && consumedHydrateAt.current !== hydratedAt) {
+      consumedHydrateAt.current = hydratedAt;
+      askedFor.current = key;
+      if (hydratedSuggestions !== null) {
+        useSuggestionsStore.getState().offer(hydratedSuggestions);
+      }
+      return;
+    }
     askedFor.current = key;
     const turnsAtAsk = turns.current;
     api
@@ -349,7 +366,19 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
         }
       })
       .catch((error: unknown) => console.warn("suggestions", error));
-  }, [api, busy, generation, looking, lastActivityAt, suggestOn, suggestions, threadId]);
+  }, [
+    api,
+    busy,
+    generation,
+    looking,
+    lastActivityAt,
+    suggestOn,
+    suggestions,
+    threadId,
+    hydratingSuggestions,
+    hydratedSuggestions,
+    hydratedAt,
+  ]);
 
   const acceptSuggestion = (current: Ghost, insert: string, whole: boolean) => {
     const field = fieldRef.current;
@@ -854,7 +883,8 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
     hint: flash,
   });
 
-  const model = summary?.thread.model;
+  const savedModel = summary?.thread.model;
+  const model = savedModel === undefined ? undefined : currentAntigravityModel(savedModel);
   const models = useModels(model?.agent ?? "claude", model?.profileId);
   const refreshModels = useRefreshModels(model?.agent ?? "claude", model?.profileId);
   const onModelAsked = useCallback(
@@ -864,7 +894,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
   const provider = useProviderLabel(model?.agent ?? "claude", model?.profileId);
   const pickedModel = pickerModelId(models, model?.model);
   const modelChoices = modelOptions(
-    models,
+    shownModels(model?.agent ?? "claude", models),
     pickedModel ?? summary?.identity?.model,
     model && model.agent !== "claude" ? [] : undefined,
     unlistedWarning(model?.agent ?? "claude", model?.profileId),
@@ -1081,6 +1111,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
       shortcut: { id: "composer.effort", keys: "mod+shift+e" },
     }),
     modeSection({
+      agent: model?.agent,
       value: summary?.thread.mode,
       onChange: onMode,
       shortcut: { id: "composer.mode", keys: "mod+shift+a" },

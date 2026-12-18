@@ -1,3 +1,4 @@
+import type { UsageWindow } from "../subscription-usage.ts";
 import type { MemoryQuestionsShape } from "./memory-questions.ts";
 import type {
   AppToolError,
@@ -38,6 +39,7 @@ import type {
   SettingsWrite,
   WorkerPlacement,
   UserInput,
+  MergeHoldAtSpawn,
 } from "@gram/contracts";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
@@ -119,6 +121,8 @@ export interface SpawnWorkerInput {
    * its agent's consent allow when it spawns; otherwise it starts without, with a warning.
    */
   readonly browser?: boolean | undefined;
+  /** Every merge of its pull requests starts held for this, by its orchestrator (`spawnedBy`). */
+  readonly mergeHold?: MergeHoldAtSpawn | undefined;
   /**
    * The routine whose due run this is (`routines/routines.ts`), kept on the worker's `spawnedBy`;
    * set by the routines engine alone, never by the agent's tool.
@@ -296,6 +300,8 @@ export interface SpawnedWorker {
   /** Present when the same `clientRequestId` had already made this worker. */
   readonly existing?: true | undefined;
   readonly warning?: string | undefined;
+  /** Advisory subscription usage for the chosen model, independent of spawn warnings. */
+  readonly usageNote?: string;
   /** Its login is at a usage limit: the brief is queued, and starts at the reset on its own. */
   readonly queued?: string | undefined;
 }
@@ -402,9 +408,8 @@ export interface OrchestrationShape {
     input: Pick<StartTaskInput, "target" | "autonomy" | "orchestrator">,
   ): Effect.Effect<TaskModelSelection, NotFound | InvalidState | AgentUnavailable>;
   /**
-   * Carries out a task's orchestrator pick before the task starts: a running orchestrator on
-   * another model starts moving to it (`handoff`), and a workspace with none keeps it as its
-   * orchestrator model. A workspace not made yet takes it when the task makes it.
+   * Starts the handoff for a running orchestrator. Without a holder the pick is applied
+   * during task startup, after validating the selection.
    */
   prepareTaskOrchestrator(
     input: Pick<StartTaskInput, "target" | "orchestrator">,
@@ -413,7 +418,7 @@ export interface OrchestrationShape {
   withTaskStartup<A, E>(
     input: Pick<StartTaskInput, "target" | "autonomy" | "orchestrator">,
     selected: TaskModelSelection | undefined,
-    run: (current: TaskModelSelection) => Effect.Effect<A, E>,
+    run: (open: ReturnType<OrchestrationShape["open"]>) => Effect.Effect<A, E>,
   ): Effect.Effect<A, E | NotFound | InvalidState | AgentUnavailable>;
   /**
    * A changed `autonomy` reloads the orchestrator's session and its live workers' once each is
@@ -619,6 +624,7 @@ export interface OrchestrationShape {
     E
   >;
 
+  checkNewCharter(charter: OrchestratorCharter): Effect.Effect<void, InvalidState>;
   /**
    * The model and mode an orchestrator opens on here under `charter`, as `open` decides them for
    * a new one, with a `note` when the charter's own model can't run here and another stands in.
@@ -779,7 +785,10 @@ export interface OrchestrationShape {
       readonly live?: boolean | undefined;
     },
   ): Effect.Effect<
-    OrchestratorLedger & {
+    Omit<OrchestratorLedger, "budget"> & {
+      readonly budget: Omit<OrchestratorLedger["budget"], "limits"> & {
+        readonly limits: readonly UsageWindow[];
+      };
       readonly autonomy: Autonomy;
       readonly workerModels: ReadonlyArray<RosterEntry>;
       /**

@@ -20,6 +20,7 @@ import { isUntrustedWorktree, markUntrustedWorktree, trustWorktree } from "@gram
 import * as Effect from "effect/Effect";
 import { hasGit, machineRewrites, removeDir, run, tempDir, write } from "../git/test-repo.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
+import { relocatedText } from "../runtime/relocated-note.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { trustArrived } from "./move-end.ts";
 import { RemoteHosts } from "./remote-hosts.ts";
@@ -128,6 +129,69 @@ describe.skipIf(!hasGit)("moving a worker to and from this computer", () => {
         up: true,
         branches: [{ repository: "git.example.test/acme/widgets", branch: BRANCH, head: tip }],
       });
+    }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+
+  it.live(
+    "moved up with a pull request's branch the card approved, it moves nothing once that changed",
+    () =>
+      Effect.gen(function* () {
+        const { remote, here, hostB, mover } = yield* world();
+        const { thread } = yield* workedThread(here, remote.bare, undefined);
+        const approvedUp = {
+          repository: "github.com/acme/widgets",
+          branch: BRANCH,
+          head: "c".repeat(40),
+          pullRequest: 7,
+        };
+        // The provider stopped taking a pull request's branch between the card and the move.
+        const refused = yield* mover
+          .move({
+            threadId: thread.id,
+            to: hostB.hostId,
+            approvedUp,
+            place: Effect.succeed({ movedUp: true, giveUp: Effect.void }),
+          })
+          .pipe(Effect.flip);
+        expect(refused.message).toBe(
+          "Nothing was moved: its machines' provider no longer takes a pull request's branch with a move up. Move it again to approve what it is now.",
+        );
+        // It still takes one, but the branch read again isn't what the card approved (here, no
+        // pull request's branch can be named at all): refused the same way, saying so.
+        const changed = yield* mover
+          .move({
+            threadId: thread.id,
+            to: hostB.hostId,
+            approvedUp,
+            place: Effect.succeed({
+              movedUp: true,
+              movedUpPullRequests: true,
+              giveUp: Effect.void,
+            }),
+          })
+          .pipe(Effect.flip);
+        expect(changed.message).toBe(
+          "Nothing was moved: its pull request's branch can no longer be handed over. Move it again to approve what it is now.",
+        );
+        const after = yield* (yield* ThreadStore).getThread(thread.id);
+        expect(after.checkout.path).toBe(thread.checkout.path);
+        expect(after.relocated).toBeUndefined();
+        // Refused before its work was kept: nothing of it went to the remote.
+        expect(run(remote.bare, "for-each-ref", "refs/gram").trim()).toBe("");
+      }).pipe(Effect.scoped, Effect.provide(testLayer())),
+  );
+
+  it.live("moved up without its branch, its agent reads why it can't push from there", () =>
+    Effect.gen(function* () {
+      const { remote, here, hostB, mover } = yield* world();
+      const { thread } = yield* workedThread(here, remote.bare, undefined);
+      const stays = `You can't push ${BRANCH} (acme/widgets#7) from here: ask to be moved back.`;
+
+      yield* mover.move({ threadId: thread.id, to: hostB.hostId, pushStays: stays });
+
+      const relocated = (yield* (yield* ThreadStore).getThread(thread.id)).relocated!;
+      expect(relocated.omitted).toContain(stays);
+      expect(relocatedText(relocated, relocated.fromPath)).toContain(stays);
     }).pipe(Effect.scoped, Effect.provide(testLayer())),
   );
 

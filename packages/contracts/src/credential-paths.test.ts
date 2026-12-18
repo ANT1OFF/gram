@@ -2,6 +2,20 @@ import { describe, expect, it } from "vitest";
 import { isCredentialFolder, isCredentialPath } from "./credential-paths.ts";
 
 describe("isCredentialPath", () => {
+  it("protects Antigravity sign-ins and snapshots even in a relocated CLI folder", () => {
+    const id = "0ea37110-fdb1-4452-ad53-710b00e9fc6f";
+    for (const slot of ["", "-unified", "-unified-session"]) {
+      const name = `antigravity-oauth-token${slot}`;
+      expect(isCredentialPath(`C:\\relocated\\${name.toUpperCase()}`)).toBe(true);
+      expect(isCredentialPath(`/moved/.${name}.${id}.tmp`)).toBe(true);
+      expect(isCredentialPath(`/moved/.${name}.stage-${id}.tmp`)).toBe(true);
+      expect(isCredentialPath(`/moved/${name}.md`)).toBe(false);
+    }
+    expect(isCredentialPath(`/moved/.antigravity-oauth-token.rollback-${id}`)).toBe(true);
+    expect(isCredentialPath(`C:\\User\\.GEMINI\\Antigravity-CLI\\.rollback-${id}`)).toBe(true);
+    expect(isCredentialPath(`/project/.rollback-${id}`)).toBe(false);
+  });
+
   it("refuses env files, keys and login files wherever they are", () => {
     for (const path of [
       "/repo/.env",
@@ -31,6 +45,9 @@ describe("isCredentialPath", () => {
       "/home/me/.gemini/antigravity-cli/mcp_oauth_tokens.json",
       "C:\\Users\\me\\.codex\\auth.json",
       "/Users/me/.local/share/opencode/auth.json",
+      "/Users/me/.copilot/config.json",
+      "C:\\Users\\me\\.COPILOT\\config.json",
+      "/Users/me/Library/Application Support/Gram/copilot-owned-home/config.json",
       "/tmp/report/secrets.yaml",
     ]) {
       expect(isCredentialPath(path), path).toBe(true);
@@ -80,6 +97,8 @@ describe("isCredentialPath", () => {
       "/repo/src/auth.json",
       "/repo/.codex/config.toml",
       "/repo/opencode/auth.json",
+      "/repo/config.json",
+      "/repo/.github/copilot/config.json",
       "",
       "/",
     ]) {
@@ -100,7 +119,12 @@ describe("isCredentialFolder", () => {
   });
 
   it("is an agent's login folder, while a file there is judged as any other file", () => {
-    for (const path of ["/home/dev/.claude", "/home/dev/.codex/sessions", "/Users/dev/.CLAUDE"])
+    for (const path of [
+      "/home/dev/.claude",
+      "/home/dev/.codex/sessions",
+      "/Users/dev/.CLAUDE",
+      "/home/dev/.copilot",
+    ])
       expect(isCredentialFolder(path), path).toBe(true);
     // Previewing an agent's settings file stays as it was: only its login files are refused.
     expect(isCredentialPath("/home/dev/.claude/settings.json")).toBe(false);

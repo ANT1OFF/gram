@@ -1,7 +1,13 @@
+import { withdrawalOutcomes } from "./withdrawal-outcomes.ts";
+import { defaultPeriods } from "./default-period.ts";
+import { defaultAttempts } from "./default-attempt.ts";
+import { prCreations } from "./pr-creations.ts";
+import { mergeWriterCutover } from "./merge-cutover.ts";
 import { SqliteMigrator } from "@effect/sql-sqlite-node";
 import * as Effect from "effect/Effect";
 import { SqlClient } from "../platform/unstable.ts";
 import { moveGraduatedSettings } from "./graduated-settings.ts";
+import { prMergeDecisions, prMergeRequests } from "./pr-merge-decisions.ts";
 import { searchSchema } from "../search/schema.ts";
 import { usageEveryAgent, usageSchema } from "../usage/schema.ts";
 
@@ -585,6 +591,13 @@ export const migrations = {
   "0022_shared_reads": sharedReads,
   "0023_shared_log_cause": sharedLogCause,
   "0024_usage_every_agent": usageEveryAgent,
+  "0025_pr_merge_decisions": prMergeDecisions,
+  "0026_pr_merge_requests": prMergeRequests,
+  "0027_merge_writer_cutover": mergeWriterCutover,
+  "0028_pr_creations": prCreations,
+  "0029_default_attempts": defaultAttempts,
+  "0030_default_periods": defaultPeriods,
+  "0031_withdrawal_outcomes": withdrawalOutcomes,
 };
 
 const MOVED: ReadonlyArray<{ readonly from: number; readonly name: string }> = [

@@ -107,6 +107,16 @@ export const fakeServer = () => {
     /** How the end of the windows' sessions is answered, and how often it was asked. */
     siteEndStatus: 200,
     siteEnds: 0,
+    /** Names where an agent's login on the device is sent (`agent_login_endpoints`). */
+    namesAgentLogins: false,
+    /** Names where the sign-in's own account is read (`account_endpoint`), and how it answers. */
+    namesAccount: false,
+    account: undefined as Record<string, unknown> | undefined,
+    accountStatus: 200,
+    accountHeaders: { "cache-control": "no-store" } as Record<string, string>,
+    accountReads: 0,
+    /** The `Cache-Control` each request for the account came with, a nonce's refused round included. */
+    accountAsks: [] as Array<string | undefined>,
     /** Their machine's phase, and the phases a start goes through, one per read after it. */
     machine: "none",
     machineStarts: [] as Array<Record<string, unknown>>,
@@ -119,6 +129,10 @@ export const fakeServer = () => {
   const handle = async (request: IncomingMessage) => {
     const url = new URL(request.url ?? "/", origin);
     const full = `${origin}${url.pathname}`;
+    if (url.pathname === "/api/account") {
+      const asked = request.headers["cache-control"];
+      state.accountAsks.push(typeof asked === "string" ? asked : undefined);
+    }
     if (url.pathname === "/.well-known/gram-hosted")
       return json(200, {
         version: 1,
@@ -129,10 +143,21 @@ export const fakeServer = () => {
         token_endpoint: `${origin}/oauth/token`,
         workspaces_endpoint: `${origin}/api/workspaces`,
         devices_endpoint: `${origin}/api/devices`,
-        device_connect: `${origin.replace("http:", "ws:")}/device/connect`,
+        device_connect: `${origin.replace(/^http/, "ws")}/device/connect`,
         ...(state.namesPages ? { workspace_pages: `${origin}/w/` } : {}),
         ...(state.namesPanes ? { workspace_pane_pages: `${origin}/pane/w/` } : {}),
         ...(state.siteSessions ? { site_session_endpoint: `${origin}/api/site-session` } : {}),
+        ...(state.namesAccount ? { account_endpoint: `${origin}/api/account` } : {}),
+        ...(state.namesAgentLogins
+          ? {
+              agent_login_endpoints: {
+                antigravity: {
+                  import: `${origin}/agent-logins/import`,
+                  attempt: `${origin}/agent-logins/imports/{attemptId}`,
+                },
+              },
+            }
+          : {}),
         ...(state.takesThreads ? { thread_import_endpoint: `${origin}/api/threads/import` } : {}),
         ...(state.givesThreads
           ? {
@@ -158,7 +183,7 @@ export const fakeServer = () => {
         ...(state.namesWorkerMachines
           ? {
               worker_machines_endpoint: `${origin}/api/workers`,
-              worker_machine_connect: `${origin.replace("http:", "ws:")}/workers/relay`,
+              worker_machine_connect: `${origin.replace(/^http/, "ws")}/workers/relay`,
             }
           : {}),
       });
@@ -242,6 +267,14 @@ export const fakeServer = () => {
     if (url.pathname === "/api/site-session/end" && held.scope === "site:session") {
       state.siteEnds += 1;
       return json(state.siteEndStatus, { ended: 1 });
+    }
+    if (url.pathname === "/api/account" && held.scope === "workspaces") {
+      state.accountReads += 1;
+      return json(
+        state.accountStatus,
+        state.account ?? { sub: state.sub, name: "Ada Lovelace", email: "ada@example.com" },
+        state.accountHeaders,
+      );
     }
     if (url.pathname === "/api/workspaces" && state.workspacesStatus !== 200)
       return json(state.workspacesStatus, { error: "down" });
@@ -386,14 +419,22 @@ export const fakeServer = () => {
   return {
     state,
     server,
-    start: () =>
+    /** Listens on loopback; with `named`, its addresses and proofs are on that origin instead. */
+    start: (named?: string) =>
       new Promise<string>((done) => {
         server.listen(0, "127.0.0.1", () => {
           const address = server.address();
-          origin = `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`;
+          origin =
+            named ??
+            `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`;
           done(origin);
         });
       }),
+    /** Where it listens, whatever origin it names. */
+    local: () => {
+      const address = server.address();
+      return `http://127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`;
+    },
   };
 };
 

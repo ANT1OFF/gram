@@ -1,10 +1,15 @@
-import { ledgerPrsOf, type ThreadId, type WorkerPr } from "@gram/contracts";
-import { useMemo } from "react";
+import {
+  ledgerPrsOf,
+  type OrchestratorLedger,
+  type ThreadId,
+  type WorkerPr,
+} from "@gram/contracts";
+import { useCallback, useMemo } from "react";
 
 import { useThreadsStore } from "@/stores/threads";
 
 import { workerHeadRepos, type WorkerHeadRepos } from "./board-model";
-import { useOrchestratorLedger } from "./use-orchestration";
+import { useOrchestratorLedgerSelect } from "./use-orchestration";
 
 /** The repositories a thread works in, as its other surfaces name them, and its worker's PR rows. */
 export interface ThreadRepos {
@@ -22,15 +27,16 @@ const NONE: readonly WorkerPr[] = [];
  */
 export function useThreadRepos(threadId: ThreadId): ThreadRepos {
   const thread = useThreadsStore((s) => s.byId[threadId]?.thread);
-  const { data: ledger } = useOrchestratorLedger(
-    thread?.spawnedBy === undefined ? undefined : thread.workspaceId,
-  );
-  const entry = useMemo(
-    () =>
-      ledger?.features
+  const selectEntry = useCallback(
+    (ledger: OrchestratorLedger) =>
+      ledger.features
         .flatMap((feature) => feature.workers)
         .find((worker) => worker.threadId === threadId),
-    [ledger, threadId],
+    [threadId],
+  );
+  const { data: entry } = useOrchestratorLedgerSelect(
+    thread?.spawnedBy === undefined ? undefined : thread.workspaceId,
+    selectEntry,
   );
   return useMemo(
     () => ({

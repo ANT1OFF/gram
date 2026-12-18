@@ -1,8 +1,9 @@
 import type { GramUIMessage, TurnEnd, TurnId } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 
-import type { AnyToolPart, MessagePart } from "./parts";
+import { toolNameOf, type AnyToolPart, type MessagePart } from "./parts";
 import {
+  incrementalTurnFolds,
   missingToolImageLabel,
   reuseFolds,
   runState,
@@ -534,5 +535,93 @@ describe("turnFoldLabel", () => {
     expect(turnFoldLabel(turn({ state: "failed", endedAt: undefined }), 0)).toBe(
       "Failed · 5 tools",
     );
+  });
+});
+
+const carded = (part: AnyToolPart) => toolNameOf(part) === "mcp__app__report";
+
+describe("a call the embedding app draws a card for", () => {
+  it("stands alone among other calls, so its card is not folded into a run", () => {
+    const parts = [tool("Read"), tool("Grep"), tool("mcp__app__report"), tool("Read")];
+    const { starts, absorbed } = toolRuns(parts, undefined, carded);
+    expect([...starts.keys()]).toEqual([0]);
+    expect(starts.get(0)).toEqual([parts[0], parts[1]]);
+    expect(absorbed.has(2)).toBe(false);
+    // Without a card, the four are one run.
+    expect(toolRuns(parts).starts.get(0)).toHaveLength(4);
+  });
+
+  it("stays in view when its finished turn folds", () => {
+    const parts = [text("a"), tool("Read"), tool("mcp__app__report"), text("final")];
+    const fold = turnFolds([user("u"), reply("r", parts, worked)], false, undefined, carded).get(
+      "r",
+    )!;
+    expect([...fold.hidden]).toEqual([0, 1]);
+    expect(
+      turnFolds([user("u"), reply("r", parts, worked)], false)
+        .get("r")!
+        .hidden.has(2),
+    ).toBe(true);
+  });
+});
+
+const streamingText = (value: string): MessagePart => ({
+  type: "text",
+  text: value,
+  state: "streaming",
+});
+
+describe("incrementalTurnFolds", () => {
+  it("keeps the fold map identity on no-op streamed deltas and matches turnFolds on transitions", () => {
+    const firstTurn = [
+      user("u1", 1_000),
+      reply("a1", [text("checking"), tool("Read"), tool("Grep"), text("done")], worked),
+    ];
+    const t2User = user("u2", 2_000);
+    const streaming = [
+      ...firstTurn,
+      t2User,
+      reply("a2", [tool("Read"), tool("Grep"), streamingText("Hello")]),
+    ];
+    const initial = incrementalTurnFolds(undefined, streaming, true);
+    expect(initial.folds).toEqual(turnFolds(streaming, true));
+
+    const grown = [
+      ...firstTurn,
+      t2User,
+      reply("a2", [tool("Read"), tool("Grep"), streamingText("Hello world")]),
+    ];
+    const afterDelta = incrementalTurnFolds(initial, grown, true);
+    expect(afterDelta.folds).toBe(initial.folds);
+    expect(afterDelta.folds).toEqual(turnFolds(grown, true));
+
+    const withAnotherTool = [
+      ...firstTurn,
+      t2User,
+      reply("a2", [
+        tool("Read"),
+        tool("Grep"),
+        text("Hello world"),
+        tool("Bash"),
+        streamingText("next"),
+      ]),
+    ];
+    const afterTool = incrementalTurnFolds(afterDelta, withAnotherTool, true);
+    expect(afterTool.folds).not.toBe(afterDelta.folds);
+    expect(afterTool.folds.get("a1")).toBe(initial.folds.get("a1"));
+    expect(afterTool.folds).toEqual(turnFolds(withAnotherTool, true));
+
+    const finished = [
+      ...firstTurn,
+      t2User,
+      reply(
+        "a2",
+        [tool("Read"), tool("Grep"), text("Hello world"), tool("Bash"), text("next")],
+        worked,
+      ),
+    ];
+    const afterEnd = incrementalTurnFolds(afterTool, finished, false);
+    expect(afterEnd.folds.get("a1")).toBe(initial.folds.get("a1"));
+    expect(afterEnd.folds).toEqual(turnFolds(finished, false));
   });
 });

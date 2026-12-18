@@ -35,6 +35,7 @@ import { useSuggestionsStore } from "@/stores/suggestions";
 import { useThreadsStore } from "@/stores/threads";
 
 import { useTallerThanPaneShare } from "./pane-height";
+import { useThreadHydration } from "./hydration-context";
 
 const RECAP_SHARE = 0.25;
 
@@ -105,6 +106,7 @@ export function RecapCard({
   focused: boolean;
 }) {
   const api = useApi();
+  const hydration = useThreadHydration(threadId);
   const attended = useWindowAttended();
   const focused = paneFocused && attended;
   const summary = useThreadsStore((s) => s.byId[threadId]);
@@ -123,47 +125,62 @@ export function RecapCard({
   const asked = useRef<{ readonly id: number; readonly threadId: ThreadId } | undefined>(undefined);
   const requests = useRef(0);
   const turns = useRef(0);
+  const hydratedRecap = hydration?.data?.recap;
+  const hydratingRecap = hydration?.fetching === true && hydration.includesRecap;
 
   useEffect(() => {
     if (!focused) {
       asked.current = undefined;
       return;
     }
-    if (asked.current?.threadId === threadId) return;
+    if (!hydratingRecap && asked.current?.threadId === threadId) return;
     const request = { id: ++requests.current, threadId };
-    asked.current = request;
+    const latest = () => (hydratingRecap ? true : asked.current?.id === request.id);
+    if (!hydratingRecap) asked.current = request;
     const turnsAtAsk = turns.current;
     const sentAtAsk = feedLoaded(threadId) ? lastSentAt(feedMessages(threadId)) : undefined;
-    const latest = () => asked.current?.id === request.id;
+    const apply = (next: RecapView | null) => {
+      const status = useThreadsStore.getState().byId[threadId]?.status;
+      const moved = turns.current !== turnsAtAsk || (status !== undefined && BUSY.has(status));
+      setCard(
+        next === null
+          ? undefined
+          : {
+              view: next,
+              since: Math.max(next.lastActiveAt, sentAtAsk ?? lastSentAt(feedMessages(threadId))),
+              gone: moved,
+            },
+      );
+      const settings = useServerSettings.getState().settings;
+      const suggestOn = settings !== undefined && helperOn(settings, "suggest");
+      if (next?.turnId !== undefined && !moved && suggestOn && next.recap.replies.length > 0) {
+        const { turnId, recap } = next;
+        useSuggestionsStore.getState().offer({ threadId, turnId, replies: recap.replies });
+      }
+    };
+    if (!hydratingRecap && hydratedRecap !== undefined) {
+      apply(hydratedRecap);
+      return;
+    }
     const skeleton = setTimeout(() => latest() && setWaiting(request.id), SKELETON_AFTER_MS);
+    if (hydratingRecap) {
+      return () => {
+        clearTimeout(skeleton);
+        setWaiting((w) => (w !== undefined && w <= request.id ? undefined : w));
+      };
+    }
     api
       .threadRecap(threadId)
       .then((next) => {
         if (!latest()) return;
-        const status = useThreadsStore.getState().byId[threadId]?.status;
-        const moved = turns.current !== turnsAtAsk || (status !== undefined && BUSY.has(status));
-        setCard(
-          next === null
-            ? undefined
-            : {
-                view: next,
-                since: Math.max(next.lastActiveAt, sentAtAsk ?? lastSentAt(feedMessages(threadId))),
-                gone: moved,
-              },
-        );
-        const settings = useServerSettings.getState().settings;
-        const suggestOn = settings !== undefined && helperOn(settings, "suggest");
-        if (next?.turnId !== undefined && !moved && suggestOn && next.recap.replies.length > 0) {
-          const { turnId, recap } = next;
-          useSuggestionsStore.getState().offer({ threadId, turnId, replies: recap.replies });
-        }
+        apply(next);
       })
       .catch((error: unknown) => console.warn("recap", error))
       .finally(() => {
         clearTimeout(skeleton);
         setWaiting((w) => (w !== undefined && w <= request.id ? undefined : w));
       });
-  }, [api, focused, threadId]);
+  }, [api, focused, threadId, hydratingRecap, hydratedRecap]);
 
   useSubscription(
     () =>

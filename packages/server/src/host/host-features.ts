@@ -1,6 +1,10 @@
 import type { HostFeature } from "@gram/contracts/host";
 
-/** The features this build's host names in its hello, beside its capabilities. */
+/**
+ * The features this build's host names in its hello, beside its capabilities. Not `agent-copilot`:
+ * `gram-host` has no Copilot host yet, so GitHub Copilot runs only on the person's own computer, and
+ * the release whose `gram-host` runs it will name the feature.
+ */
 export const HOST_FEATURES: ReadonlyArray<HostFeature> = [
   "app-tools-tunnel",
   "account-scope",
@@ -29,4 +33,7 @@ export const HOST_FEATURES: ReadonlyArray<HostFeature> = [
   "memory-events",
   "session-carry",
   "stop-detached",
+  "worker-jobs",
+  "worker-waits",
+  "job-tails",
 ];

@@ -1,3 +1,5 @@
+import { makeJobTools } from "../jobs/start-job.ts";
+import { spawnDescription } from "./spawn-description.ts";
 import {
   ANSWER_SOURCE_MAX,
   AppToolError,
@@ -11,7 +13,6 @@ import {
   FEATURE_STAGE_NOTE_MAX,
   FEATURE_STAGE_MAX,
   MAX_PLAN_STEPS,
-  QUESTIONS_FILE,
   QUESTION_TEXT_MAX,
   QUESTION_CONTEXT_MAX,
   FORWARD_CONTEXT_MAX,
@@ -82,16 +83,18 @@ import {
   WorkerSandbox,
 } from "./tool-inputs.ts";
 import { appendEntry, editPassage, memoryRevision, OrchestrationMemory } from "./memory.ts";
-import { noQuestionsAsked } from "./question-edits.ts";
+import { isQuestionsFile, questionsFileRefusal, readQuestions } from "./question-edits.ts";
 import { prWakeEventOf, prWatchSeenOf, refusal } from "./rules.ts";
 import { MAX_WORKER_REPOS, Orchestration } from "./service.ts";
 import { attachUserWords, USER_MESSAGES_MAX, withBriefFooter } from "./user-words.ts";
 import { makeWorkerMachineTools } from "./worker-machines-tool.ts";
 import { waitingWorkerWakes } from "./waiting-worker-wakes.ts";
 import { givingBack, makeWorkerSandbox, type SandboxPrepared } from "./worker-sandbox.ts";
+import { spawnRepositories } from "./worker-repositories.ts";
 import { machineClaimsFor } from "../embedding/worker-machine-claims.ts";
 import { ServerConfig } from "../config.ts";
 import { listWorkersTool } from "./list-workers-tool.ts";
+import { mergeHoldOf } from "../git/merge-default.ts";
 
 /**
  * The tools only an orchestrator or a worker is bound, and the wake
@@ -150,8 +153,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
       descriptor: {
         name: "spawn_worker",
         class: "crossThread",
-        description:
-          "Start a worker thread on a brief, in a new git worktree of one of this workspace's projects. This, not `spawn_task`, is how work for this workspace starts. `alsoIn` names the other repos a change spans (most of the work goes in `project`): a worktree in each on the same branch, one pull request per repo; if any can't give it a worktree, no worker starts. Workers sharing a `feature` are one group in the ledger and share its branch (feat/<feature>) unless `branch` says otherwise. The worker sees only `brief`, so make it stand alone. `title` is a concise, task-specific sidebar name of 2–5 words. `group` puts the feature in a group run as one effort, making it if need be. `model` names one of the charter's worker models as `list_workers` lists them (`agent:model`, or the bare id when only one entry has it); without it, the default one, else your model. `scope` is an advisory list of paths it will touch (overlaps with a live worker come back as a warning); `readAlso` lists your own workers whose worktrees it may read (on its machine: `shareWith` puts it there); `clientRequestId` makes a retried call return the worker or held brief it already made (a retry without one holds a second copy). `machine` puts it on a joined machine (list_workers' `machines`; `local` means here); only when the user asks. Where offered, `sandbox` says where it runs: `{own: true, size, architecture, isolation, environment}` a machine of its own (each by the option's id or name as offered; `environment`: what it installs and may reach; a pick not offered is refused with the ones that are), with `exclusive: true` never shared; `{dedicated: true, …}` one worker at a time; `{shared: true}` one of your shared machines with room, or a new one; `{shareWith}` a machine your workers have (its name, or a worker's threadId on it); `{own: false}` yours. Left out: the workspace's default. Give `reason` with it, one sentence the user reads on the worker's row. `plan` is the brief's checklist as the worker's first plan, which the board counts. `userMessages` (1–5) appends the user's latest messages after the brief, word for word. Inside the charter this needs no approval; a project outside the workspace (in `project` or `alsoIn`), or one worker more than the charter allows at once, asks the user. `priority: \"low\"` marks a brief that can wait, never what the user is waiting on. A subscription limit, or a recent failure on the model, can hold the brief (`held: true`; `manage_held_spawn` cancels or retargets it), offer other models (`routeOffer: true`; `atLimit: \"stay\"` keeps yours) or, at the user's pause threshold, ask them once and refuse while they pause: the result says which. `browser: true` lends it the user's signed-in browser, if Settings allow. `conversations` hands it ones you own; they come back when it closes.",
+        description: spawnDescription(true),
       },
       audience: ["orchestrator"],
       input: Schema.Struct({
@@ -180,6 +182,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         priority: Schema.optionalKey(BriefPriority),
         atLimit: Schema.optionalKey(Schema.Literal("stay")),
         browser: Schema.optionalKey(Schema.Boolean),
+        holdMerge: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
         sandbox: Schema.optionalKey(WorkerSandbox),
         conversations: Schema.optionalKey(
           Schema.Array(Schema.NonEmptyString).check(
@@ -187,14 +190,19 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
           ),
         ),
       }),
-      resolve: (caller, { userMessages, sandbox, ...asked }) =>
+      resolve: (caller, { userMessages, sandbox, holdMerge, ...rest }) =>
         Effect.gen(function* () {
+          const asked = { ...rest, ...mergeHoldOf(holdMerge) };
           if (sandbox !== undefined && asked.machine !== undefined)
             return yield* new AppToolError({
               tool: "spawn_worker",
               message: "Give machine or sandbox, not both.",
             });
-          const placed = yield* workerSandbox(caller, asked, sandbox);
+          const repositories = spawnRepositories({ orchestration, store }, caller, [
+            asked.project,
+            ...(asked.alsoIn ?? []),
+          ]);
+          const placed = yield* workerSandbox(caller, { ...asked, repositories }, sandbox);
           const input =
             placed === undefined
               ? asked
@@ -470,7 +478,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
       descriptor: {
         name: "schedule_wake",
         class: "self",
-        description: `Have Gram wake you later, then end your turn: to wait out a time or for something nothing else would tell you of. Give \`inMinutes\` or \`at\` (ISO 8601 with its zone), at most ${WAKE_MAX_MINUTES / 1440} days ahead, and a \`note\` telling yourself what to do then. \`onPr\` (owner/repo#N or URL) fires on the first of \`on\` to happen to it (default ${DEFAULT_PR_WAKE_EVENTS.join(", ")}); \`headChanged\` is a push, \`verdict\` the review bot's on its head. Or a \`condition\` by \`kind\`: \`branchMoved\` (\`repo\`'s \`branch\` gets a new head), \`threadFinished\` (\`threadId\` is done, rests after reporting, or closes), \`ciStuck\` (a job of \`repo\`'s \`pr\`, else yours, or of \`runId\` sits queued \`queuedMinutes\` with no runner, or a run awaits approval), \`machine\` (\`metric\` \`load\` stays under \`below\` for \`forMinutes\`, or \`diskFree\` at \`path\`, else your repo, drops under \`belowGB\`), \`freezeLifted\` (a merge_freeze on \`repo\`'s \`branch\` ends), \`releasePublished\` (\`source\`'s \`name\` releases past \`after\`, \`minAgeDays\` old) or \`versionChanged\` (installed \`target\` leaves \`from\`). Either way the time is a fallback (default ${WAKE_MAX_MINUTES / 1440} days). One already merged, closed or met is refused. A thread gets a message, an orchestrator its next digest. It survives a restart; a parked thread or paused workspace holds it; closing the thread drops it. Up to ${WAKES_PER_THREAD_MAX} pending, shown to the user. Not for your own PR's CI, review or runs (their monitors wake you), nor a PR yours depends on (depends_on).`,
+        description: `Have Gram wake you later, then end your turn: to wait out a time or for something nothing else would tell you of. Give \`inMinutes\` or \`at\` (ISO 8601 with its zone), at most ${WAKE_MAX_MINUTES / 1440} days ahead, and a \`note\` telling yourself what to do then. \`onPr\` (owner/repo#N or URL) fires on the first of \`on\` to happen to it (default ${DEFAULT_PR_WAKE_EVENTS.join(", ")}); \`headChanged\` is a push, \`verdict\` the review bot's on its head. Or a \`condition\` by \`kind\`: \`processExited\` (\`pid\`, lost if no exit status), \`fileExists\` or \`fileContains\` (checkout \`path\`, plus literal \`marker\` in the last 16 MiB for contains). These use your own \`host\` by default. \`lockReleased\` (workspace lock \`name\`), \`branchMoved\` (\`repo\`'s \`branch\` gets a new head), \`threadFinished\` (\`threadId\` is done, rests after reporting, or closes), \`ciStuck\` (a job of \`repo\`'s \`pr\`, else yours, or of \`runId\` sits queued \`queuedMinutes\` with no runner, or a run awaits approval), \`machine\` (\`metric\` \`load\` stays under \`below\` for \`forMinutes\`, or \`diskFree\` at \`path\`, else your repo, drops under \`belowGB\`), \`freezeLifted\` (a merge_freeze on \`repo\`'s \`branch\` ends), \`releasePublished\` (\`source\`'s \`name\` releases past \`after\`, \`minAgeDays\` old) or \`versionChanged\` (installed \`target\` leaves \`from\`). Either way the time is a fallback (default ${WAKE_MAX_MINUTES / 1440} days). One already merged, closed or met is refused. A thread gets a message, an orchestrator its next digest. It survives a restart; a parked thread or paused workspace holds it; closing the thread drops it. Up to ${WAKES_PER_THREAD_MAX} pending, shown to the user. Not for your own PR's CI, review or runs (their monitors wake you), nor a PR yours depends on (depends_on).`,
       },
       input: Schema.Struct({
         at: Schema.optionalKey(Schema.String),
@@ -855,13 +863,22 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         name: "memory_read",
         class: "self",
         description:
-          "Use `file` (`path` is an alias), relative to the memory root. Read one memory note's text and its `revision`, which `memory_write` and `memory_delete` take.",
+          "Use `file` (`path` is an alias), relative to the memory root. Read one memory note's text and its `revision`, which `memory_write` and `memory_delete` take. For questions.md, `question` (an id such as Q12, or words) reads matching questions from Gram's whole record, older ones the file has no room for included.",
       },
       audience: ["orchestrator", "worker"],
-      input: inputAliases(Schema.Struct({ path: Schema.NonEmptyString }), { path: ["file"] }),
-      handle: (caller, { path }) =>
+      input: inputAliases(
+        Schema.Struct({
+          path: Schema.NonEmptyString,
+          question: Schema.optionalKey(Schema.NonEmptyString),
+        }),
+        { path: ["file"] },
+      ),
+      handle: (caller, { path, question }) =>
         Effect.gen(function* () {
           const { workspaceId, asWorker } = yield* readableMemoryOf("memory_read", caller);
+          const asked = { asWorker, path, question };
+          const kept = yield* readQuestions(orchestration.memoryQuestions, workspaceId, asked);
+          if (kept !== undefined) return kept;
           const content = asWorker
             ? yield* memory.readForWorker(workspaceId, path)
             : yield* memory.read(workspaceId, path);
@@ -880,6 +897,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
     ) =>
       Effect.gen(function* () {
         const { workspaceId, asWorker } = yield* readableMemoryOf(tool, caller);
+        if (!asWorker && isQuestionsFile(path)) return yield* questionsFileRefusal(tool);
         const { write, revision } = yield* memory.modify(
           workspaceId,
           path,
@@ -890,22 +908,12 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
               : typeof next === "string"
                 ? Effect.succeed(next)
                 : Effect.fail(new AppToolError({ tool, message: next.problem }));
-            return Effect.flatMap(made, (content) =>
-              path === QUESTIONS_FILE
-                ? Effect.as(noQuestionsAsked(tool, current, content), {
-                    content,
-                    result: undefined,
-                  })
-                : Effect.succeed({ content, result: undefined }),
-            );
+            return Effect.map(made, (content) => ({ content, result: undefined }));
           },
           { asWorker },
         );
-        const settled =
-          path === QUESTIONS_FILE && (yield* orchestration.memoryQuestions.settle(workspaceId));
         yield* showWrite(caller, workspaceId, write);
-        const now = settled ? memoryRevision(yield* memory.read(workspaceId, path)) : revision;
-        return { path: write.path, bytes: write.bytes, revision: now };
+        return { path: write.path, bytes: write.bytes, revision };
       }).pipe(Effect.mapError(failed(tool)));
 
     const memoryWrite = defineAppTool({
@@ -996,6 +1004,9 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
       handle: (caller, { path, revision }) =>
         Effect.gen(function* () {
           const { workspaceId, asWorker } = yield* readableMemoryOf("memory_delete", caller);
+          if (!asWorker && isQuestionsFile(path)) {
+            return yield* questionsFileRefusal("memory_delete");
+          }
           if (asWorker && revision === undefined) {
             return yield* new AppToolError({
               tool: "memory_delete",
@@ -1009,7 +1020,6 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
             asWorker,
             check: (current) => checkRevision("memory_delete", path, revision, current),
           });
-          if (path === QUESTIONS_FILE) yield* orchestration.memoryQuestions.settle(workspaceId);
           yield* showWrite(caller, workspaceId, write);
           return { path: write.path, deleted: true };
         }).pipe(Effect.mapError(failed("memory_delete"))),
@@ -1049,7 +1059,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
               questionEdit("ask_user", askQuestion(current, confined, date)),
             ),
           );
-          yield* showWrite(caller, workspaceId, write);
+          if (write !== undefined) yield* showWrite(caller, workspaceId, write);
           return { id: result.id, updated: result.updated, reopened: result.reopened };
         }).pipe(Effect.mapError(failed("ask_user"))),
     });
@@ -1090,7 +1100,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
             workspaceId,
             (current) => questionEdit("close_question", closeQuestion(current, input, date)),
           );
-          yield* showWrite(caller, workspaceId, write);
+          if (write !== undefined) yield* showWrite(caller, workspaceId, write);
           return { id: result.id, closed: true };
         }).pipe(Effect.mapError(failed("close_question"))),
     });
@@ -1108,6 +1118,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
       forwardQuestionTool,
       recordUserAnswerTool,
       report,
+      ...(yield* makeJobTools),
       scheduleWake,
       cancelWake,
       dependsOn,

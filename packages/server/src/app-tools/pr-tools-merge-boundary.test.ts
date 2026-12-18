@@ -42,11 +42,11 @@ describe("merge_when_ready ownership boundary", () => {
             const merge = registry
               .forTransport(worker.thread.id, "worker")
               .find((t) => t.descriptor.name === "merge_when_ready")!;
-            const original = store.updateThread;
+            const original = store.updateThreadDeciding;
             let inject = true;
             // Place the sibling's real pr_bind immediately before the worker's arming write, in the
             // legal interleaving the review scheduled. The write's own scan must see it.
-            store.updateThread = ((...args: Parameters<typeof original>) =>
+            store.updateThreadDeciding = ((...args: Parameters<typeof original>) =>
               args[0] === worker.thread.id && inject
                 ? Effect.gen(function* () {
                     inject = false;
@@ -66,7 +66,7 @@ describe("merge_when_ready ownership boundary", () => {
                 (yield* store.getThread(worker.thread.id)).boundPr?.mergeWhenReady,
               ).toBeUndefined();
               expect(yield* store.listRequests(worker.thread.id)).toEqual([]);
-            }).pipe(Effect.ensuring(Effect.sync(() => (store.updateThread = original))));
+            }).pipe(Effect.ensuring(Effect.sync(() => (store.updateThreadDeciding = original))));
           }),
         );
       }).pipe(Effect.scoped),

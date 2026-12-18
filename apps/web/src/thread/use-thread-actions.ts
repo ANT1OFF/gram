@@ -15,9 +15,16 @@ import { useThreadDialogs } from "./thread-dialogs-store";
 export const JOIN_NEEDS_WORKTREE =
   "Only a thread in a worktree of its own can be a workspace's worker";
 
-export function useLabels() {
+export const LABELS_FRESH_MS = 5 * 60_000;
+
+export function useLabels(options?: { readonly refreshOnMount?: boolean }) {
   const api = useApi();
-  const { data = [] } = useQuery({ queryKey: ["labels"], queryFn: () => api.labels() });
+  const { data = [] } = useQuery({
+    queryKey: ["labels"],
+    queryFn: () => api.labels(),
+    staleTime: LABELS_FRESH_MS,
+    ...(options?.refreshOnMount === true ? { refetchOnMount: "always" as const } : {}),
+  });
   return data;
 }
 

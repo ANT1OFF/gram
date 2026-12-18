@@ -14,6 +14,7 @@ import {
   cutOffByInterrupt,
   isToolPart,
   partEdits,
+  singleMessageChange,
   toolNameOf,
   toolPhase,
   basename,
@@ -32,8 +33,17 @@ export type MemoryWritePart = Extract<MessagePart, { type: "data-memory-write" }
 /** What a run folds: tool calls, and the memory changes they made. */
 export type RunPart = AnyToolPart | MemoryWritePart;
 
-const groupable = (part: MessagePart): part is RunPart =>
-  (isToolPart(part) && !UNGROUPED.has(toolNameOf(part))) || part.type === "data-memory-write";
+/**
+ * Whether a tool call shows a card the embedding app draws for it (`shell.toolCards`): such a
+ * call is something to see, so it stays out of runs and of a finished turn's fold.
+ */
+export type HasCard = (part: AnyToolPart) => boolean;
+
+const NO_CARDS: HasCard = () => false;
+
+const groupable = (part: MessagePart, hasCard: HasCard): part is RunPart =>
+  (isToolPart(part) && !UNGROUPED.has(toolNameOf(part)) && !hasCard(part)) ||
+  part.type === "data-memory-write";
 
 /** A run's tool calls, without the memory changes between them. */
 export const runCalls = (run: readonly RunPart[]): AnyToolPart[] => run.filter(isToolPart);
@@ -58,7 +68,11 @@ const invisible = (part: MessagePart) =>
  * calls ends a run; invisible markers don't. So do the parts in `apart`, which a closed turn fold
  * holds out of any run.
  */
-export function toolRuns(parts: readonly MessagePart[], apart?: ReadonlySet<number>): ToolRuns {
+export function toolRuns(
+  parts: readonly MessagePart[],
+  apart?: ReadonlySet<number>,
+  hasCard: HasCard = NO_CARDS,
+): ToolRuns {
   const starts = new Map<number, readonly RunPart[]>();
   const absorbed = new Set<number>();
   let run: RunPart[] = [];
@@ -74,7 +88,7 @@ export function toolRuns(parts: readonly MessagePart[], apart?: ReadonlySet<numb
   parts.forEach((part, index) => {
     if (apart?.has(index)) return close();
     if (invisible(part)) return;
-    if (!groupable(part)) return close();
+    if (!groupable(part, hasCard)) return close();
     run.push(part);
     indexes.push(index);
   });
@@ -399,6 +413,7 @@ function foldTurn(
   live: boolean,
   working: ReadonlySet<string>,
   folds: Map<string, MessageFold>,
+  hasCard: HasCard,
 ) {
   const ended = replies.findLast((reply) => reply.metadata?.turnEnd)?.metadata?.turnEnd;
   const running = live && ended === undefined;
@@ -426,7 +441,7 @@ function foldTurn(
         if (phase === "error" || phase === "awaiting") apart.add(i);
       }
       if (part.type === "data-task-chip") under.add(i);
-      const held = isToolPart(part) && working.has(part.toolCallId);
+      const held = isToolPart(part) && (working.has(part.toolCallId) || hasCard(part));
       if (foldable(part) && !held && !current(r, i)) {
         hidden.add(i);
         apart.add(i);
@@ -455,17 +470,26 @@ function foldTurn(
   });
 }
 
-/**
- * How each finished turn folds to one row, keyed by reply: everything between the prompt and the
- * reply's last words, leaving out what must stay in view (`foldable`). `inProgress` says the
- * thread's latest turn is still going, when only what's finished folds: the step under way stays.
- * `working` names tool calls that returned but go on, a subagent running in the background say.
- */
-export function turnFolds(
-  messages: readonly GramUIMessage[],
-  inProgress: boolean,
-  working: ReadonlySet<string> = NOTHING_WORKING,
-): ReadonlyMap<string, MessageFold> {
+interface TurnFoldsEntry {
+  readonly id: string;
+  readonly startedAt: number | undefined;
+  readonly replies: readonly GramUIMessage[];
+}
+
+/** Snapshot kept across frames so `incrementalTurnFolds` only refolds a streaming reply's turn. */
+export interface TurnFoldsCache {
+  readonly messages: readonly GramUIMessage[];
+  readonly inProgress: boolean;
+  readonly working: ReadonlySet<string>;
+  readonly hasCard: HasCard;
+  readonly folds: ReadonlyMap<string, MessageFold>;
+  readonly lastTurn: TurnFoldsEntry | undefined;
+}
+
+const sameOptionalFold = (a: MessageFold | undefined, b: MessageFold | undefined) =>
+  a === b || (a !== undefined && b !== undefined && sameFold(a, b));
+
+function groupTurns(messages: readonly GramUIMessage[]) {
   const turns = new Map<string, { replies: GramUIMessage[]; startedAt: number | undefined }>();
   let current: string | undefined;
   const turnOf = (id: string) => {
@@ -490,14 +514,113 @@ export function turnFolds(
     if (id === undefined) continue;
     turnOf(id).replies.push(message);
   }
+  return turns;
+}
+
+function foldAllTurns(
+  messages: readonly GramUIMessage[],
+  inProgress: boolean,
+  working: ReadonlySet<string>,
+  hasCard: HasCard,
+): { folds: ReadonlyMap<string, MessageFold>; lastTurn: TurnFoldsEntry | undefined } {
+  const turns = groupTurns(messages);
   const latest = [...turns.keys()].at(-1);
   const folds = new Map<string, MessageFold>();
   for (const [id, { replies, startedAt }] of turns) {
     if (replies.length === 0) continue;
     const start = startedAt ?? replies[0]!.metadata?.createdAt;
-    foldTurn(id, replies, start, inProgress && id === latest, working, folds);
+    foldTurn(id, replies, start, inProgress && id === latest, working, folds, hasCard);
   }
-  return folds;
+  const latestEntry = latest === undefined ? undefined : turns.get(latest);
+  const lastTurn =
+    latest !== undefined && latestEntry !== undefined && latestEntry.replies.length > 0
+      ? { id: latest, startedAt: latestEntry.startedAt, replies: latestEntry.replies }
+      : undefined;
+  return { folds, lastTurn };
+}
+
+/**
+ * How each finished turn folds to one row, keyed by reply: everything between the prompt and the
+ * reply's last words, leaving out what must stay in view (`foldable`). `inProgress` says the
+ * thread's latest turn is still going, when only what's finished folds: the step under way stays.
+ * `working` names tool calls that returned but go on, a subagent running in the background say.
+ */
+export const turnFolds = (
+  messages: readonly GramUIMessage[],
+  inProgress: boolean,
+  working: ReadonlySet<string> = NOTHING_WORKING,
+  hasCard: HasCard = NO_CARDS,
+): ReadonlyMap<string, MessageFold> => foldAllTurns(messages, inProgress, working, hasCard).folds;
+
+/**
+ * Like `turnFolds` followed by `reuseFolds`, but when only the latest reply of the last turn
+ * changed in place (a streamed text or part delta) only that turn is refolded, leaving earlier
+ * turns untouched and keeping the fold map's identity when nothing in the last turn changed.
+ */
+export function incrementalTurnFolds(
+  cache: TurnFoldsCache | undefined,
+  messages: readonly GramUIMessage[],
+  inProgress: boolean,
+  working: ReadonlySet<string> = NOTHING_WORKING,
+  hasCard: HasCard = NO_CARDS,
+): TurnFoldsCache {
+  if (
+    cache !== undefined &&
+    cache.inProgress === inProgress &&
+    cache.working === working &&
+    cache.hasCard === hasCard
+  ) {
+    if (cache.messages === messages) return cache;
+    const change = singleMessageChange(cache.messages, messages);
+    if (
+      change !== undefined &&
+      change.index === messages.length - 1 &&
+      cache.lastTurn !== undefined &&
+      cache.lastTurn.replies.at(-1) === change.before &&
+      change.before.role === "assistant" &&
+      change.after.role === "assistant" &&
+      change.before.metadata?.parentToolUseId === undefined &&
+      change.after.metadata?.parentToolUseId === undefined &&
+      change.before.metadata?.turnId === change.after.metadata?.turnId &&
+      change.before.metadata?.initiator === change.after.metadata?.initiator &&
+      change.before.metadata?.createdAt === change.after.metadata?.createdAt &&
+      change.before.metadata?.turnEnd === change.after.metadata?.turnEnd
+    ) {
+      const nextReplies = cache.lastTurn.replies.with(
+        cache.lastTurn.replies.length - 1,
+        change.after,
+      );
+      const start = cache.lastTurn.startedAt ?? nextReplies[0]!.metadata?.createdAt;
+      const tailFolds = new Map<string, MessageFold>();
+      foldTurn(cache.lastTurn.id, nextReplies, start, inProgress, working, tailFolds, hasCard);
+      let folds = cache.folds;
+      if (
+        nextReplies.some(
+          (reply) => !sameOptionalFold(cache.folds.get(reply.id), tailFolds.get(reply.id)),
+        )
+      ) {
+        const updated = new Map(cache.folds);
+        for (const reply of nextReplies) {
+          const prevFold = cache.folds.get(reply.id);
+          const nextFold = tailFolds.get(reply.id);
+          if (nextFold === undefined) updated.delete(reply.id);
+          else updated.set(reply.id, sameOptionalFold(prevFold, nextFold) ? prevFold! : nextFold);
+        }
+        folds = updated;
+      }
+      return {
+        messages,
+        inProgress,
+        working,
+        hasCard,
+        folds,
+        lastTurn: { ...cache.lastTurn, replies: nextReplies },
+      };
+    }
+  }
+  const { folds: built, lastTurn } = foldAllTurns(messages, inProgress, working, hasCard);
+  const folds = cache === undefined ? built : reuseFolds(cache.folds, built);
+  return { messages, inProgress, working, hasCard, folds, lastTurn };
 }
 
 const sameParts = (a: ReadonlySet<number>, b: ReadonlySet<number>) =>
@@ -529,12 +652,18 @@ export function reuseFolds(
   previous: ReadonlyMap<string, MessageFold>,
   next: ReadonlyMap<string, MessageFold>,
 ): ReadonlyMap<string, MessageFold> {
-  return new Map(
-    [...next].map(([id, fold]) => {
-      const kept = previous.get(id);
-      return [id, kept !== undefined && sameFold(kept, fold) ? kept : fold];
-    }),
-  );
+  let reusedAll = previous.size === next.size;
+  const entries: Array<[string, MessageFold]> = [];
+  for (const [id, fold] of next) {
+    const kept = previous.get(id);
+    if (kept !== undefined && sameFold(kept, fold)) {
+      entries.push([id, kept]);
+    } else {
+      reusedAll = false;
+      entries.push([id, fold]);
+    }
+  }
+  return reusedAll ? previous : new Map(entries);
 }
 
 const FOLD_VERB: Record<TurnFoldState, readonly [word: string, joined: string]> = {

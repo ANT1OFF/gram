@@ -1,5 +1,10 @@
 import { PreviewCard } from "@base-ui/react/preview-card";
-import { ledgerPrsOf, type FeatureCardPr, type ThreadId } from "@gram/contracts";
+import {
+  ledgerPrsOf,
+  type FeatureCardPr,
+  type OrchestratorLedger,
+  type ThreadId,
+} from "@gram/contracts";
 import {
   useCallback,
   useLayoutEffect,
@@ -14,23 +19,25 @@ import {
 import { useApi } from "@/api/context";
 import { openExternalUrl } from "@/api/open-external";
 import { openPrPanel } from "@/components/git-badges";
-import { PrGlyphCardEntry, threadPrEntries } from "@/components/pr-glyph";
+import { PrGlyphCardEntry, threadPrEntries, type PrGlyphEntry } from "@/components/pr-glyph";
 import { PrMarkIcon } from "@/components/pr-marks";
 import { cn } from "@/lib/utils";
 import { CARD_SURFACE } from "@/reviews/pr-display";
 import { useThreadsStore } from "@/stores/threads";
+import { useSame } from "@/stores/use-same";
 
 import {
   chipsThatFit,
   foldMergedChips,
   MAX_PR_CHIPS,
   prChipsOf,
+  type ChipLedger,
   type PrChip,
   type PrChipTone,
 } from "./overview-pr-chips-model";
 import { WorkerRunChip } from "./overview-run-chip";
 import type { WatchedRun } from "./overview-run-chip-model";
-import { useOrchestratorLedger } from "./use-orchestration";
+import { useOrchestratorLedgerSelect } from "./use-orchestration";
 
 const TONE: Record<PrChipTone, string> = {
   danger: "bg-transparent text-foreground ring-1 ring-border-strong ring-inset",
@@ -38,6 +45,30 @@ const TONE: Record<PrChipTone, string> = {
   merged: "bg-transparent text-muted-foreground",
   plain: "bg-sidebar-row-hover text-muted-foreground",
 };
+
+type LedgerWorker = OrchestratorLedger["features"][number]["workers"][number];
+
+const ledgerWorkerIndex = new WeakMap<OrchestratorLedger, ReadonlyMap<ThreadId, LedgerWorker>>();
+
+/** O(1) lookup of a worker in a ledger snapshot, indexed once per immutable ledger object. */
+export function ledgerWorkerOf(
+  ledger: OrchestratorLedger | undefined,
+  threadId: ThreadId | undefined,
+): LedgerWorker | undefined {
+  if (ledger === undefined || threadId === undefined) return undefined;
+  let byThread = ledgerWorkerIndex.get(ledger);
+  if (byThread === undefined) {
+    const map = new Map<ThreadId, LedgerWorker>();
+    for (const feature of ledger.features) {
+      for (const worker of feature.workers) map.set(worker.threadId, worker);
+    }
+    ledgerWorkerIndex.set(ledger, map);
+    byThread = map;
+  }
+  return byThread.get(threadId);
+}
+
+const NO_ENTRIES: readonly PrGlyphEntry[] = [];
 
 /**
  * A worker's PR chips in the order its row shows them, from its thread, its card and its ledger
@@ -47,67 +78,45 @@ export function useWorkerPrChips(
   threadId: ThreadId,
   cardPrs: readonly FeatureCardPr[],
 ): readonly PrChip[] {
-  const thread = useThreadsStore((s) => s.byId[threadId]?.thread);
-  const git = useThreadsStore((s) => s.byId[threadId]?.git);
-  const { data: ledger } = useOrchestratorLedger(thread?.workspaceId);
-  const worker = useMemo(
-    () =>
-      ledger?.features
-        .flatMap((feature) => feature.workers)
-        .find((entry) => entry.threadId === threadId),
-    [ledger, threadId],
+  const workspaceId = useThreadsStore((s) => s.byId[threadId]?.thread.workspaceId);
+  const entries = useThreadsStore(
+    useSame((s) => {
+      const summary = s.byId[threadId];
+      return summary === undefined ? NO_ENTRIES : threadPrEntries(summary.thread, summary.git);
+    }),
   );
-  const chips = useMemo(
-    () =>
-      prChipsOf(
-        thread === undefined ? [] : threadPrEntries(thread, git),
-        cardPrs,
-        worker === undefined ? undefined : { prs: ledgerPrsOf(worker), worker },
-      ),
-    [thread, git, cardPrs, worker],
+  const selectChipLedger = useCallback(
+    (ledger: OrchestratorLedger): ChipLedger | undefined => {
+      const worker = ledgerWorkerOf(ledger, threadId);
+      if (worker === undefined) return undefined;
+      return {
+        prs: ledgerPrsOf(worker),
+        worker: { state: worker.state, status: worker.status },
+      };
+    },
+    [threadId],
   );
-  return chips;
+  const { data: chipLedger } = useOrchestratorLedgerSelect(workspaceId, selectChipLedger);
+  return useMemo(() => prChipsOf(entries, cardPrs, chipLedger), [entries, cardPrs, chipLedger]);
 }
 
 /**
- * The PR numbers a worker's chips show, the first `MAX_PR_CHIPS`; with `foldMerged`, the merged
- * ones its "N merged" count stands for too.
+ * The PR numbers a worker's chips show, the first `max`; with `foldMerged`, the merged ones its
+ * "N merged" count stands for too.
  */
 export const shownPrNumbers = (
   chips: readonly PrChip[],
   foldMerged = false,
+  max = MAX_PR_CHIPS,
 ): readonly { number: number }[] => {
   const folded = foldMerged ? foldMergedChips(chips) : undefined;
-  const drawn = (folded?.chips ?? chips).slice(0, MAX_PR_CHIPS);
+  const drawn = (folded?.chips ?? chips).slice(0, max);
   const counted =
     folded !== undefined && folded.merged > 0 ? chips.filter((chip) => chip.kind === "merged") : [];
   return [...drawn, ...counted].map((chip) => ({ number: chip.entry.number }));
 };
 
-/**
- * `card={false}` in the compact rail's flyout, itself a card: a chip's own card would sit outside it
- * and close it, so there the chip's name carries what its card would say. `dense`, on an overview
- * row's status line, 16 px tall, so the line keeps its height. `ghost` draws them unseen and
- * inert, to hold their room inside a row's button while the real ones sit over it; `ghostRef` is
- * that room's, for `useChipsFit`. `foldMerged` folds a run of merged PRs into one "N merged"
- * (`foldMergedChips`). `runs`, the workflow runs it watches while it waits, follow as one chip.
- */
-export function WorkerPrChips({
-  threadId,
-  cardPrs,
-  chips: given,
-  card = true,
-  dense = false,
-  ghost = false,
-  ghostRef,
-  foldMerged = false,
-  runs = NO_RUNS,
-  className = "pr-1.5 pb-1 pl-6",
-  style,
-  onOpenOwn,
-  numberless,
-  fit,
-}: {
+interface WorkerPrChipsProps {
   threadId: ThreadId;
   cardPrs: readonly FeatureCardPr[];
   /** The chips, when the caller already has them (`useWorkerPrChips`). */
@@ -134,13 +143,50 @@ export function WorkerPrChips({
   numberless?: number | undefined;
   /** How many chips the line they sit over has room for (`useChipsFit`): the rest fold into "+N". */
   fit?: ChipsFit | undefined;
-}) {
-  const own = useWorkerPrChips(threadId, cardPrs);
-  const chips = given ?? own;
+  /** How many chips it draws at most before the rest fold into "+N". */
+  max?: number;
+}
+
+/**
+ * `card={false}` in the compact rail's flyout, itself a card: a chip's own card would sit outside it
+ * and close it, so there the chip's name carries what its card would say. `dense`, on an overview
+ * row's status line, 16 px tall, so the line keeps its height. `ghost` draws them unseen and
+ * inert, to hold their room inside a row's button while the real ones sit over it; `ghostRef` is
+ * that room's, for `useChipsFit`. `foldMerged` folds a run of merged PRs into one "N merged"
+ * (`foldMergedChips`). `runs`, the workflow runs it watches while it waits, follow as one chip.
+ */
+export function WorkerPrChips({ chips: given, ...rest }: WorkerPrChipsProps) {
+  return given !== undefined ? (
+    <WorkerPrChipsView {...rest} chips={given} />
+  ) : (
+    <WorkerPrChipsLoaded {...rest} />
+  );
+}
+
+function WorkerPrChipsLoaded(props: Omit<WorkerPrChipsProps, "chips">) {
+  const chips = useWorkerPrChips(props.threadId, props.cardPrs);
+  return <WorkerPrChipsView {...props} chips={chips} />;
+}
+
+function WorkerPrChipsView({
+  threadId,
+  chips,
+  card = true,
+  dense = false,
+  ghost = false,
+  ghostRef,
+  foldMerged = false,
+  runs = NO_RUNS,
+  className = "pr-1.5 pb-1 pl-6",
+  style,
+  onOpenOwn,
+  numberless,
+  fit,
+  max = MAX_PR_CHIPS,
+}: Omit<WorkerPrChipsProps, "chips"> & { chips: readonly PrChip[] }) {
   if (chips.length === 0 && runs.length === 0) return null;
   const folded = foldMerged ? foldMergedChips(chips) : undefined;
   const open = folded?.chips ?? chips;
-  const max = MAX_PR_CHIPS;
   const shown = open.slice(0, ghost || fit === undefined ? max : Math.min(max, fit.chips));
   const more = open.length - shown.length;
   const mergedCount = folded?.mergedChip !== undefined && (
@@ -162,7 +208,8 @@ export function WorkerPrChips({
     <span
       data-testid={ghost ? undefined : "overview-pr-more"}
       role={ghost ? undefined : "img"}
-      aria-label={ghost ? undefined : `${more} more pull ${more === 1 ? "request" : "requests"}`}
+      aria-label={ghost ? undefined : morePrs(more)}
+      title={ghost ? undefined : morePrs(more)}
       className={cn(PLUS, dense ? "h-4" : "h-5")}
     >
       +{more}
@@ -228,6 +275,8 @@ export function WorkerPrChips({
 }
 
 const NO_RUNS: readonly WatchedRun[] = [];
+
+const morePrs = (more: number) => `${more} more pull ${more === 1 ? "request" : "requests"}`;
 
 const width = (part: Element | null | undefined) => part?.getBoundingClientRect().width ?? 0;
 
@@ -356,7 +405,7 @@ export interface ChipsFit {
 /**
  * How many of a row's chips fit its line, measured on their unseen room (`ghost`, its `ghostRef`
  * this hook's `ghost`): the room draws each chip at its full width, and the real chips have the
- * line it sits in, up to what follows it (the row's age). `roomRef` is set to that ghost too, for
+ * width of the line it sits in. `roomRef` is set to that ghost too, for
  * whoever else measures it.
  */
 export function useChipsFit(roomRef?: RefObject<HTMLSpanElement | null>): {
@@ -378,9 +427,7 @@ export function useChipsFit(roomRef?: RefObject<HTMLSpanElement | null>): {
     const measure = () => {
       const parts = (fold: string) => [...at.querySelectorAll(`:scope > [data-fold="${fold}"]`)];
       const chips = parts("chip");
-      const after = line.nextElementSibling;
-      const room = (after ?? line).getBoundingClientRect()[after ? "left" : "right"];
-      const space = room - line.getBoundingClientRect().left;
+      const space = width(line);
       const chipsFit = chipsThatFit({
         chips: chips.map(width),
         floors: chips.map((chip) => width(chip) - width(chip.querySelector("[data-pr-repo]"))),

@@ -114,4 +114,26 @@ describe("useGridSync", () => {
       layout: { grid: expect.objectContaining({ panes: ["t-mine"] }) },
     });
   });
+
+  it("coalesces rapid standalone single-pane switches and flushes on pagehide", async () => {
+    await launch();
+    vi.useFakeTimers();
+    act(() => useLayoutStore.getState().openThread("t-one" as ThreadId));
+    act(() => {
+      vi.advanceTimersByTime(1_500);
+    });
+    act(() => useLayoutStore.getState().openThread("t-two" as ThreadId));
+    act(() => {
+      vi.advanceTimersByTime(1_500);
+    });
+    expect(updateSettings).not.toHaveBeenCalled();
+
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    expect(updateSettings).toHaveBeenCalledTimes(1);
+    expect(updateSettings).toHaveBeenCalledWith({
+      layout: { grid: expect.objectContaining({ panes: ["t-two"] }) },
+    });
+  });
 });

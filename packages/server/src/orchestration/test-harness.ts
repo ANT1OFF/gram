@@ -55,7 +55,7 @@ import { NO_SENT_WORK, SentWorkPort, type SentWorkPortShape } from "../embedding
 import { OrchestrationMemory } from "./memory.ts";
 import { SentWorkersLive } from "./sent-workers.ts";
 import { decodeOutbox } from "./outbox.ts";
-import { wrapUpText } from "./rules.ts";
+import { wrapUpText } from "./early-stop.ts";
 import { Orchestration, OrchestrationLive } from "./service.ts";
 import type { EventLook, EventLookContext } from "../routines/events.ts";
 import { RoutinesLive } from "../routines/routines.ts";
@@ -69,6 +69,7 @@ import { PlaybookAppToolsLive } from "../playbooks/tools.ts";
 import { PrDependenciesLive } from "../wakes/pr-dependencies.ts";
 import { ThreadWakesLive } from "../wakes/thread-wakes.ts";
 import { CutAtBootRecord } from "../runtime/cut-at-boot.ts";
+import { OutwardTurns } from "../runtime/outward-turns.ts";
 import { ContinuationBudget } from "../runtime/continuation-budget.ts";
 import type { CiState } from "../wakes/ci-stuck.ts";
 import type { DiskSpace } from "../wakes/machine.ts";
@@ -113,6 +114,7 @@ export interface World {
   /** The origin URL every checkout's git reports to the PR tools; acme/app on GitHub when unset. */
   origin?: string | undefined;
   /** The host `gh pr view` puts in a PR's URL; `github.com` when unset. */
+  createdPrAt?: string;
   prHost?: string | undefined;
   /** The login `gh api user` answers; `TEST_GH_LOGIN` when unset, and none when `null`. */
   ghLogin?: string | null | undefined;
@@ -217,8 +219,13 @@ export interface World {
   readonly autoMergePrHeads: Map<string, string>;
   /** What a freeze did to them, in order: `disable acme/app#7`, `enable acme/app#7 squash`. */
   readonly autoMergeCalls: Array<string>;
-  /** Runs before a PR's auto-merge is turned off, for a test to hold the freeze there. */
-  autoMergeDisableGate?: ((number: number) => Effect.Effect<void>) | undefined;
+  /**
+   * Runs before a PR's auto-merge is turned off, for a test to hold the freeze there, or to fail
+   * the call with what GitHub answered (a string).
+   */
+  autoMergeDisableGate?: ((number: number) => Effect.Effect<void | string>) | undefined;
+  /** Runs once a PR's head has been read for an auto-merge, for a test to hold the read there. */
+  autoMergeHeadGate?: ((number: number) => Effect.Effect<void>) | undefined;
   /**
    * What npm or GitHub lists of a package's releases, by `npm:name` or `github:owner/repo`: the
    * releases, `null` for no such package; absent, it can't be read. Each read is in `releaseReads`.
@@ -586,6 +593,7 @@ export const serverLayer = (
           ServerConfig.layer({ ...TEST_CONFIG, ...config, dataDir: world.dir }),
           CutAtBootRecord.layer(world.dir),
           ContinuationBudget.layer(world.dir),
+          OutwardTurns.layer(world.dir),
         ),
       ),
       Layer.orDie,
@@ -614,7 +622,11 @@ export const withRuntimesOnly = <A, E>(
           ThreadStore.layerSqlite(nodePath.join(world.dir, "gram.db")),
         ).pipe(
           Layer.provideMerge(
-            Layer.merge(CutAtBootRecord.layer(world.dir), ContinuationBudget.layer(world.dir)),
+            Layer.mergeAll(
+              CutAtBootRecord.layer(world.dir),
+              ContinuationBudget.layer(world.dir),
+              OutwardTurns.layer(world.dir),
+            ),
           ),
         ),
       );

@@ -242,6 +242,34 @@ describe("Quiet, the Board and the sidebar", () => {
     expect(TONE_DOT.waiting).toContain("border-status-working");
   });
 
+  it.each(["running", "queued"] as const)(
+    "keeps a %s job waiting through PR failures, even with a monitor",
+    (state) => {
+      for (const issue of [{ checks: "failing 1/5" }, { mergeState: "DIRTY" }]) {
+        const entry = worker("inReview", {
+          pr: pr({ ...issue, monitored: true }),
+          waitingOnAutomation: true,
+        });
+        const summary = {
+          thread: { id: entry.threadId, title: entry.title, jobs: [{ id: "job", state }] },
+          status: "idle",
+          pendingRequests: [],
+        } as unknown as ThreadSummary;
+        const byId = { [entry.threadId]: summary };
+        const shared = workerActivities(
+          { features: [{ feature: "quiet", state: entry.state, workers: [entry] }] },
+          byId,
+        );
+        expect(shared[entry.threadId]).toBe("automation");
+        expect(sidebarTone(entry, shared)).toBe("waiting");
+        expect(dotTone(workerRow(entry, { byId, statusDetail: {}, now: NOW }))).toBe("waiting");
+        expect(
+          railTone(card(entry), { asking: new Set(), status: () => "idle", activity: shared }),
+        ).toBe("waiting");
+      }
+    },
+  );
+
   it("reads work still running under a thread at rest as working, everywhere", () => {
     const entry = worker("inReview", { pr: pr({ checks: "pending" }) });
     const summary = {
@@ -343,6 +371,28 @@ const everywhere = (tone: string) => ({
 });
 
 describe("one tone for a worker", () => {
+  it.each([{ checks: "failing 1/5" }, { mergeState: "DIRTY" }])(
+    "keeps a queued lock waiting everywhere through %o",
+    (issue) => {
+      const entry = worker("inReview", {
+        pr: pr({ ...issue, monitored: true }),
+        waitingOnAutomation: true,
+      });
+      const base = threadOf(entry, "idle");
+      const summary = {
+        ...base,
+        thread: { ...base.thread, lockWaits: [{ name: "build", behind: "b" as ThreadId }] },
+      };
+      expect(everyTone(entry, summary)).toEqual(everywhere("waiting"));
+      const row = workerRow(entry, {
+        byId: { [entry.threadId]: summary },
+        statusDetail: {},
+        now: NOW,
+      });
+      expect(row.now).toContain("build queued behind another worker");
+    },
+  );
+
   it("waits on the orchestrator everywhere while its question is in triage, and needs you once forwarded", () => {
     const entry = worker("question");
     const asked = {

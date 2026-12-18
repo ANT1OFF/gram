@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { useServerSettings } from "@/settings-sync/store";
 
-import { Field, inputCls, OptionGroup } from "./fields";
+import { Toggle, Field, inputCls, OptionGroup } from "./fields";
 
 const isPolicy = Schema.is(MergeReviewPolicy);
 
@@ -72,6 +72,23 @@ export function MergeReviewPolicyField({
   const overrides = charter.repoMergeReviewPolicies ?? [];
   return (
     <div className="flex flex-col gap-4" data-testid="merge-review-policy">
+      <Toggle
+        label="Merge worker pull requests"
+        description="At full autonomy, Gram queues new pull requests. Turning this off clears the automatic queue."
+        learnMore={
+          <p>
+            Only main pull requests opened with Create PR on a worker’s own local branch qualify.
+            Reviews, checks, holds and dependencies still apply. Drafts wait until ready for review.
+            Pull requests opened from the shell still need someone to queue them. Manual merges stay
+            queued. Turning this back on only applies to new pull requests.
+          </p>
+        }
+        checked={charter.mergeDefault === "whenReady"}
+        disabled={disabled}
+        onChange={(enabled) =>
+          onChange({ ...charter, mergeDefault: enabled ? "whenReady" : "orchestrator" })
+        }
+      />
       <Field
         label="Merge review policy"
         description={POLICY_LINE[policy]}

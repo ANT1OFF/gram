@@ -23,8 +23,6 @@ import {
   isLocalHost,
   type WorkerQuestion,
   type LimitUse,
-  type MergeIntent,
-  type MergeWaiting,
   type OrchestratorLedger,
   type PendingWake,
   type PendingRequest,
@@ -55,8 +53,10 @@ import type { CostBucket, WorkerMemo } from "./outbox.ts";
 import { localDayOf } from "../zone-time.ts";
 import { workerErrorOf } from "./worker-error.ts";
 import { openWorkOf, quietOfWorker, waitingOnAutomation } from "./ledger-attention.ts";
+import { withMergeGaps } from "./merge-gaps.ts";
+import { intentFields, prRow } from "./ledger-pr-row.ts";
 
-export { openWorkOf, waitingOnAutomation, workerErrorOf };
+export { openWorkOf, prRow, waitingOnAutomation, workerErrorOf };
 import {
   featureState,
   groupOf,
@@ -140,6 +140,8 @@ export interface WorkerFacts {
   readonly conflictedSince?: number | undefined;
   /** Gram's own check of `badge`'s head on its base, where one ran or runs (`LocalChecks.latest`). */
   readonly localCheck?: WorkerPr["localCheck"] | undefined;
+  /** Epoch ms each of its PRs was first seen ready with nothing set to merge it, by `mergeGapKey`. */
+  readonly readySince?: ReadonlyMap<string, number> | undefined;
 }
 
 type WorkspacePrs = ReadonlyMap<string, { readonly threadId: ThreadId; readonly badge: PrStatus }>;
@@ -229,64 +231,6 @@ export const finishedWorkers = (
       .map((worker) => worker.threadId),
   );
 
-const checksText = (badge: PrStatus): string => {
-  const required = requiredChecksOf(badge);
-  return required === badge.checks ? required : `${required} (not required: ${badge.checks})`;
-};
-
-const botOnHead = (review: PrStatus["review"]): WorkerPr["botOnHead"] =>
-  review?.roundInFlight === true
-    ? "reviewing"
-    : review?.reviewedHead === true || review?.verdictOnHead !== undefined
-      ? "reviewed"
-      : undefined;
-
-/** One PR as a ledger row, with the merge intent its binding carries. */
-export const prRow = (
-  repo: string,
-  badge: PrStatus,
-  intent?: MergeIntent | undefined,
-  monitored = false,
-  waiting?: MergeWaiting | undefined,
-): WorkerPr => {
-  const verdict = badge.review?.verdictOnHead;
-  const bot = botOnHead(badge.review);
-  const changesBy = (badge.review?.humanReviews ?? [])
-    .filter((review) => review.verdict === "changesRequested")
-    .map((review) => review.author);
-  return {
-    repo,
-    number: badge.number,
-    state: prFactsOf(badge).state,
-    checks: checksText(badge),
-    ...(monitored ? { monitored: true as const } : {}),
-    ...(verdict === undefined ? {} : { verdictOnHead: verdict }),
-    ...(badge.mergeState === undefined ? {} : { mergeState: badge.mergeState }),
-    url: badge.url,
-    ...(badge.reviewDecision === undefined ? {} : { reviewDecision: badge.reviewDecision }),
-    ...(badge.reviewRequests === undefined || badge.reviewRequests.length === 0
-      ? {}
-      : { reviewRequests: badge.reviewRequests }),
-    ...(changesBy.length === 0 ? {} : { changesRequestedBy: changesBy }),
-    ...(bot === undefined ? {} : { botOnHead: bot }),
-    ...(badge.reviewUnread === true ? { reviewUnread: true as const } : {}),
-    ...(intent === undefined && waiting === undefined
-      ? {}
-      : {
-          mergeWhenReady: {
-            ...(intent?.hold === undefined ? {} : { hold: redactText(intent?.hold) }),
-            ...(intent?.holdWaitsOn === undefined ? {} : { holdWaitsOn: intent?.holdWaitsOn }),
-            ...(intent?.heldBy === undefined ? {} : { heldBy: intent?.heldBy }),
-            ...(intent?.after?.length ? { after: intent?.after } : {}),
-            ...(intent?.failedOn !== undefined && intent?.failedOn === badge.headRefOid
-              ? { refused: true as const }
-              : {}),
-            ...(waiting === undefined ? {} : { waiting: redactText(waiting.why) }),
-          },
-        }),
-  };
-};
-
 const prOf = (
   facts: WorkerFacts,
   badge: PrStatus | undefined,
@@ -295,12 +239,12 @@ const prOf = (
   const { thread } = facts;
   if (badge === undefined) {
     const bound = thread.boundPr;
-    return bound?.mergeWaiting === undefined
+    return bound?.mergeWaiting === undefined && bound?.mergeWhenReady === undefined
       ? undefined
       : {
           repo: bound.repo,
           number: bound.number,
-          mergeWhenReady: { waiting: redactText(bound.mergeWaiting.why) },
+          ...intentFields(bound.mergeWhenReady, bound.mergeWaiting),
         };
   }
   const repo = thread.boundPr?.repo ?? repoFromPrUrl(badge.url);
@@ -348,7 +292,11 @@ const extraRow = (facts: WorkerFacts, bound: BoundPr): WorkerPr => {
   const badge = extraBadge(facts.extraBadges, bound);
   const monitored = bound.monitor || bound.reviewMonitor === true;
   return badge === undefined
-    ? { repo: bound.repo, number: bound.number }
+    ? {
+        repo: bound.repo,
+        number: bound.number,
+        ...intentFields(bound.mergeWhenReady, bound.mergeWaiting),
+      }
     : prRow(bound.repo, badge, bound.mergeWhenReady, monitored, bound.mergeWaiting);
 };
 
@@ -364,7 +312,11 @@ const alsoInOf = (facts: WorkerFacts, workspacePrs: WorkspacePrs): ReadonlyArray
       return boundRow(
         facts,
         badge === undefined
-          ? { repo: pr.repo, number: pr.number }
+          ? {
+              repo: pr.repo,
+              number: pr.number,
+              ...intentFields(pr.mergeWhenReady, pr.mergeWaiting),
+            }
           : prRow(
               pr.repo,
               badge,
@@ -437,7 +389,15 @@ const stateInputOf = (facts: WorkerFacts): WorkerStateInput => {
     status: facts.status,
     parked: thread.parked,
     completedReason: facts.completedReason,
-    ...(report === undefined ? {} : { lastReport: { state: report.state, at: report.at } }),
+    ...(report === undefined
+      ? {}
+      : {
+          lastReport: {
+            state: report.state,
+            at: report.at,
+            ...(report.unreadFrom === undefined ? {} : { unread: true }),
+          },
+        }),
     lastInputAt: memo?.lastInputAt,
     hasStartedTurn:
       memo?.started === true || facts.usage !== undefined || thread.sentTo !== undefined,
@@ -477,7 +437,9 @@ const entryOf = (
     (extra) =>
       sameRepo(extra.repo, thread.boundPr?.repo) && !sameRepo(facts.git?.origin, extra.repo),
   );
-  const pr = elsewhere ? undefined : prOf(facts, primaryBadge(facts), workspacePrs);
+  const gaps = (row: WorkerPr) => withMergeGaps(facts, row);
+  const primary = elsewhere ? undefined : prOf(facts, primaryBadge(facts), workspacePrs);
+  const pr = primary === undefined ? undefined : gaps(primary);
   const ownRepo = pr?.repo ?? facts.git?.origin;
   const branchPr = branchPrOf(facts.thread, facts.git);
   const branchRepo =
@@ -485,10 +447,20 @@ const entryOf = (
   const morePrs = [
     ...(branchPr === undefined || branchRepo === undefined ? [] : [prRow(branchRepo, branchPr)]),
     ...(thread.extraPrs ?? [])
-      .filter((extra) => sameRepo(extra.repo, ownRepo))
+      .filter(
+        (extra) =>
+          sameRepo(extra.repo, ownRepo) ||
+          !facts.extras.some(
+            (each) => each.project !== undefined && sameRepo(each.repo, extra.repo),
+          ),
+      )
       .map((extra) => extraRow(facts, extra)),
-  ];
-  const alsoIn = alsoInOf(facts, workspacePrs);
+  ].map(gaps);
+  const alsoIn = alsoInOf(facts, workspacePrs).map((repo) => ({
+    ...repo,
+    ...(repo.pr === undefined ? {} : { pr: gaps(repo.pr) }),
+    ...(repo.morePrs === undefined ? {} : { morePrs: repo.morePrs.map(gaps) }),
+  }));
   const pct = contextPct(facts.usage);
   const lastError = workerErrorOf(thread);
   const plan = planOfWorker(facts);
@@ -525,6 +497,12 @@ const entryOf = (
       : { limitWait: workerLimitWait(thread.limitWait) }),
     ...(report === undefined ? {} : { lastReport: report }),
     ...(stands ? { reportStands: true as const } : {}),
+    ...(report?.state === "done" &&
+    report.unreadFrom !== undefined &&
+    memo?.unreadAtTurnEnds !== undefined &&
+    memo.unreadAtTurnEnds === memo.turnEnds
+      ? { doneWithUnread: true as const }
+      : {}),
     pendingRequests: facts.pendingRequests,
     ...(pr === undefined ? {} : { pr }),
     ...(morePrs.length === 0 ? {} : { morePrs }),
@@ -816,11 +794,15 @@ export type CompactWorkerRow = Pick<WorkerLedgerEntry, "threadId" | "title" | "s
       | "compacting"
       | "moving"
       | "waitingOnAutomation"
+      | "doneWithUnread"
       | "machine"
       | "limitWait"
     >
   > & {
-    readonly lastReport?: Pick<WorkerReport, "state" | "at" | "summary" | "evidence"> & {
+    readonly lastReport?: Pick<
+      WorkerReport,
+      "state" | "at" | "summary" | "evidence" | "unreadFrom"
+    > & {
       /** The report states an interface, which `detail` quotes. */
       readonly hasInterface?: true;
     };
@@ -853,12 +835,14 @@ export const compactWorkerRow = (worker: WorkerLedgerEntry): CompactWorkerRow =>
       ? {}
       : { morePrs: worker.morePrs }),
     ...(worker.alsoIn === undefined || worker.alsoIn.length === 0 ? {} : { alsoIn: worker.alsoIn }),
+    ...(worker.doneWithUnread === true ? { doneWithUnread: true as const } : {}),
     ...(report === undefined
       ? {}
       : {
           lastReport: {
             state: report.state,
             at: report.at,
+            ...(report.unreadFrom === undefined ? {} : { unreadFrom: report.unreadFrom }),
             summary: clipped(report.summary, COMPACT_SUMMARY_MAX),
             ...(report.evidence === undefined ? {} : { evidence: report.evidence }),
             ...(report.interface === undefined ? {} : { hasInterface: true as const }),

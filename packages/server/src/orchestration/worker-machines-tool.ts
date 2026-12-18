@@ -372,7 +372,13 @@ export const makeWorkerMachineTools = ({
     const moveWorker = makeMoveWorker({
       orchestration: sandbox.orchestration,
       store,
-      runtimes: { relocate, startSession, updateThread, status: runtimes.status },
+      runtimes: {
+        relocate,
+        startSession,
+        updateThread,
+        status: runtimes.status,
+        sendNotice: runtimes.sendNotice,
+      },
       joined,
       ownerOf: sandbox.workerHosts?.ownerOf ?? (() => undefined),
       headless,

@@ -1,6 +1,6 @@
 # Mounting Gram in another app
 
-[Up: documentation map](README.md) · the server side is [running Gram behind another service](EMBEDDING.md)
+Up: documentation map · the server side is [running Gram behind another service](EMBEDDING.md)
 
 Gram's web app can be mounted whole inside a web app of your own: a service that runs Gram behind
 it and has pages of its own to show beside Gram's. Your app supplies the page and a little of the
@@ -89,7 +89,10 @@ title and a plain-text conversation so far: `{ id, title, messages: [{ role, tex
 yours that shows one of your threads then has something to show in a preview. With
 `awaitingMachine: {}` the thread is one [started before its machine](#a-thread-started-before-its-machine):
 its `user` messages wait in its queue, and `awaitingMachine: { failed: "…" }` is one no machine
-came for, saying that sentence. It is ignored with a real server.
+came for, saying that sentence. An assistant message may carry `tools: [{ name, input, output }]`,
+calls it made before its text, drawn as finished calls and by your `toolCards` where one matches,
+so a preview shows a tool card in its thread; `working: true` leaves the thread mid-turn. It is
+ignored with a real server.
 
 The answer is a handle: `shell` says `"on"` or `"off"` (whether the server took your additions),
 `update` replaces what it names of the navigation, the switcher, `threads`, `panel`, `threadsPage`, `newEntry` and `document` and keeps the rest
@@ -173,7 +176,9 @@ Gram's to keep (`["appearance", "keyboard"]`, in Gram's order); a page that open
 such as `terminal` from `appearance`, stays only with it. `settings.pages` adds pages of your own,
 listed first, each at `/settings/<id>` with a `label`, an `icon`, a one-line `description` (under
 its heading, and what Settings search reads with its `keywords`) and a `component`, drawn in
-Settings' column under that heading. An id of Gram's, one that isn't lower-case words and dashes,
+Settings' column under that heading. `settings.appearance` adds groups of your own to Appearance,
+after Gram's (`{ id, label, description, keywords?, component }`), for how your own things look
+to a person, such as whether they see generated icons. An id of Gram's, one that isn't lower-case words and dashes,
 or one given twice is left out. A page that is not kept leaves Settings' list and search, and its
 address opens Settings' first page. Without `usage` the title bar has no usage meter and a phone's
 "…" no Usage; without `general` its Sending setting is on Keyboard. On a hosted server Keyboard
@@ -297,14 +302,19 @@ thread](EMBEDDING.md#a-persons-message-for-a-thread) and [a fresh orchestrator
 session](EMBEDDING.md#a-fresh-orchestrator-session-for-a-person). Leave one out and Gram's server
 takes it as before.
 
-**More agents for the roles.** Antigravity is offered for workers without any option.
-`roleAgents: ["grok", "antigravity"]` offers Grok Build and Antigravity beside Claude Code and Codex
-where a workspace's orchestrator and workers are picked; list either or both. The server decides:
-it admits each to those roles only when it runs with it in `GRAM_ROLE_AGENTS` (`grok`,
-`antigravity`, or `grok,antigravity`), and refuses a pick otherwise. Either works only at Full
+**More agents for the roles.** Antigravity, Grok Build and OpenCode are offered for workers
+without any option. `roleAgents: ["grok", "antigravity"]` offers Grok Build and Antigravity beside
+Claude Code and Codex where a workspace's orchestrator is picked; list either or both. The server
+requires `GRAM_ROLE_AGENTS=grok` for Grok Build. Antigravity is available for orchestrator
+switches without either option. Servers still accept `antigravity` in `GRAM_ROLE_AGENTS`. Either works only at Full
 autonomy and never under your decision hook, which gates every session: neither can enforce the
 outward gate. Both run in a config home of Gram's own wherever they run, so no allow rule of the
-person's clears their calls. Read once, at mount.
+person's clears their calls. OpenCode doesn't: wherever it runs it loads the account's own OpenCode
+config, with its providers, MCP servers and their sign-ins, plugins and rules; only a repository's
+`opencode.json` is kept out. So an OpenCode worker is refused in a workspace whose Connectors
+list leaves servers out, which that config would ignore, and it starts in Bypass, having no Auto.
+To keep these three off as workers, turn your decision hook on, or list no models for them where
+your machines' models are listed. Read once, at mount.
 
 **The compact sidebar.** Mounted on a server with hosted features on, the compact sidebar is a
 quiet strip of what the open one holds, in its order: your switcher, Needs you (a dot while
@@ -375,8 +385,9 @@ Draw it there as a short label of the current workspace that leads to a page of 
 `settings.pages`, where the full switcher is.
 
 Inside your pages and switcher, `ShellLink` is a link to a path under the app that doesn't load
-the page again, and `useShellLocation()` gives the path the window is on (without `basePath`) and
-a `navigate`. A page that sends the window on by itself (a redirect, or dropping a query it has
+the page again. `useShellLocation()` gives you `pathname` (without `basePath`), `search` (including
+the leading `?`, or empty) and `navigate`. A change to the query alone updates `search`, including
+on Back and Forward. A page that sends the window on by itself (a redirect, or dropping a query it has
 read) calls `navigate(to, { replace: true })`, so the browser's Back skips it instead of landing
 on it and being sent on again.
 
@@ -918,6 +929,23 @@ For people and agents:
   `labelled`, `className` and `style` (on the tile, for a fill of your own) and `testId`. Beside its
   name it is hidden from a screen reader. Its tile is on the neutral fill; the dot is ringed in
   `--mark-ground`, the page's background unless you set it.
+- `Identicon`: a generated icon for anything with an id: a pebble, a flat shape in one colour with
+  ink eyes, drawn from `seed` (its id) unless a `spec` someone picked is given; a picked one may
+  also wear something (a cap, a beanie, a hard hat, sunglasses or a mortarboard), which is never
+  drawn. `size` gives its px, `motion` (`off`; `hover`, the default, while it or a link, a button,
+  a `.group` or a `[data-identicon-hover]` around it is hovered; or `always`) its optional sway,
+  and `state` (`working`, `needs`, `failed`) what its face shows: it reads left to right and bobs,
+  blinks twice toward a pulsing dot, or shuts its eyes and frowns. Idle, it blinks and glances
+  around. `label` makes it an image with that name; left out, it is hidden beside the name.
+  Painted from its own hue, a little lighter on dark, the pip in the theme's status colours, still
+  when the system or `data-motion` asks for less. `drawIdenticon(seed)` gives the spec drawn from
+  an id, `parseIdenticonSpec(json)` a spec from stored JSON (only known part ids, no other keys,
+  else `undefined`; a spec saved as `{ companion, professional, pebble }` gives its pebble), and
+  `IDENTICON_PARTS` every part's ids, for a server that checks a spec before it keeps one.
+- `IdenticonMaker`: the dialog that changes one (a sheet from the bottom on a phone): Randomize
+  (which keeps what it wears), the icon at its sizes and states, a thumbnail per part (shape, eyes,
+  eye sizes, colour, wear), and Save, Cancel and, with `onReset`, Reset to random. `open`,
+  `title`, `seed`, `spec`, `busy`, `error`, `onSave`, `onReset` and `onClose`.
 - `AvatarRow`: a row for a person or an agent: `avatar` (an `Avatar`'s props without `size`, the
   `AvatarMarkProps` type; the row sets the size), `name` (words, or a link of yours), `tags` (after the name: words, or `{ label, look,
   hideOnPhone }` with `look` `quiet`, `badge` for an outlined pill or `code`), `meta` (the line

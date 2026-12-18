@@ -1,7 +1,8 @@
 import type { Thread, ThreadId } from "@gram/contracts";
 import { Link } from "@tanstack/react-router";
-import { Brain, Columns3, FolderGit2, Pause, Repeat, Settings2 } from "lucide-react";
+import { Brain, Columns3, Pause, Settings2 } from "lucide-react";
 
+import { lazyPart } from "@/lib/lazy-part";
 import { openWorkspaceSettings } from "@/settings/workspace-sheet";
 import { Hint } from "@/components/hint";
 import { cn } from "@/lib/utils";
@@ -15,16 +16,13 @@ import {
   pauseLeavesRunning,
   pausedOnErrorText,
   pauseText,
-  workerPauseLine,
 } from "@/thread/orchestration-model";
 
-import { workerRepoNames } from "./board-model";
 import { FreshSessionChip, HandingOff } from "./fresh-session";
 import { useOpenBoard } from "./open-board";
 import { midTurnWorkers } from "./tree-model";
 import { useHandoff, useResume } from "./use-board-actions";
-import { useOrchestratorLedger, useWorkspaces } from "./use-orchestration";
-import { useWorkerPause } from "./worker-pause";
+import { useWorkspaces } from "./use-orchestration";
 
 const LINK =
   "shrink-0 rounded-sm px-1 outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
@@ -41,103 +39,12 @@ export const goToThread = (threadId: ThreadId, event?: { preventDefault: () => v
 /** A worker's end states. */
 export const FINISHED_WORKER: ReadonlySet<string> = new Set(["merged", "delivered", "archived"]);
 
-const BANNER =
-  "flex min-w-0 items-center gap-2 border-b border-border px-3 py-1 text-meta text-foreground";
+const workerDetails = lazyPart(() => import("./worker-details"));
 
-/**
- * What a worker's crumbs can't say, under the header and only while it applies: the repos a
- * multi-repo worker works in, the routine that started it, and its workspace's pause: a filled
- * band that names the workspace and resumes all of it.
- */
-export function WorkerBanner({
-  thread,
-  repos: showRepos = true,
-}: {
-  thread: Thread;
-  /** Its multi-repo note; off where the worker pane's head names the repositories instead. */
-  repos?: boolean;
-}) {
-  const workspace = useWorkspaces().find((state) => state.workspace.id === thread.workspaceId);
-  const { data: ledger } = useOrchestratorLedger(workspace?.workspace.id);
-  const status = useThreadsStore((s) => s.byId[thread.id]?.status);
-  const entry = ledger?.features
-    .flatMap((feature) => feature.workers)
-    .find((worker) => worker.threadId === thread.id);
-  const held = entry?.userIntervened === true;
-  const pause = useWorkerPause(thread.id, status, held);
-  const resume = useResume(workspace?.workspace.id);
-  if (thread.spawnedBy === undefined) return null;
-  const repos = workerRepoNames(thread, entry);
-  const routine = thread.spawnedBy.routine;
-
-  return (
-    <>
-      {pause !== undefined && (
-        <div
-          data-testid="worker-banner-workspace-paused"
-          data-pause={pause.state}
-          role="status"
-          className={`${BANNER} bg-muted/60`}
-        >
-          <Pause aria-hidden className="size-icon-row shrink-0 text-muted-foreground" />
-          <span className="shrink-0 font-medium">Workspace paused</span>
-          <span
-            className="min-w-0 flex-1 truncate text-muted-foreground"
-            title={workerPauseLine(pause.state, pause.at)}
-          >
-            {workerPauseLine(pause.state, pause.at)}
-          </span>
-          <button
-            type="button"
-            data-testid="worker-banner-resume"
-            className={`${ACTION} font-medium text-foreground`}
-            onClick={() => void resume()}
-          >
-            Resume workspace
-          </button>
-        </div>
-      )}
-      {routine !== undefined && (
-        <p
-          data-testid="worker-banner-routine"
-          className="flex min-w-0 items-center gap-2 border-b border-edge px-3 py-1 text-meta text-muted-foreground"
-        >
-          <Repeat aria-hidden className="size-icon-row shrink-0" />
-          <span className="min-w-0 truncate" title={`From routine ${routine.name}`}>
-            From routine <span className="text-foreground/80">{routine.name}</span>
-          </span>
-          {workspace !== undefined && (
-            <Link
-              to="/settings/routines"
-              search={{ highlight: workspace.workspace.name }}
-              data-testid="worker-banner-routines"
-              className={ACTION}
-            >
-              Routines
-            </Link>
-          )}
-        </p>
-      )}
-      {showRepos && repos !== undefined && (
-        <p
-          data-testid="worker-banner-repos"
-          className="flex min-w-0 items-start gap-1.5 border-b border-edge bg-card/40 px-3 py-1 text-meta text-muted-foreground"
-        >
-          <FolderGit2 aria-hidden className="mt-0.5 size-icon-row shrink-0" />
-          <span className="min-w-0">
-            Works in <span className="text-foreground/80">{repos.primary}</span>
-            {repos.others.map((name, index) => (
-              <span key={name}>
-                {index === repos.others.length - 1 ? " and " : ", "}
-                <span className="text-foreground/80">{name}</span>
-              </span>
-            ))}
-            . Undo and rewind put back {repos.primary} only, for now.
-          </span>
-        </p>
-      )}
-    </>
-  );
+export function WorkerBanner({ thread, repos = true }: { thread: Thread; repos?: boolean }) {
+  const body = workerDetails.useModule(thread.spawnedBy !== undefined);
+  if (!thread.spawnedBy || !body) return null;
+  return <body.WorkerDetails thread={thread} repos={repos} action={ACTION} />;
 }
 
 function useOrchestratorWorkspace(thread: Thread) {

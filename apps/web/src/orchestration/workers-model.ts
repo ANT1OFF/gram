@@ -1,5 +1,6 @@
 import {
   activityGist,
+  hasJobActivity,
   ciFixOwnedPrs,
   capWords,
   reportGist,
@@ -17,6 +18,7 @@ import {
   type WorkerState,
 } from "@gram/contracts";
 
+import { lockLines } from "@/thread/lock-waits";
 import { machineLostLine } from "@/thread/saved-work-words";
 import { dateTimeFormat } from "@/lib/intl";
 import { formatDay } from "@/lib/time";
@@ -119,6 +121,8 @@ export interface WorkerLiveFacts {
   readonly clock?: WaitClock;
   /** Workers whose question is with their orchestrator (`triagedQuestions`). */
   readonly triage?: ReadonlyMap<ThreadId, TriageHold>;
+  /** Optional stable title lookup for dependent threads, avoiding a full `byId` map subscription. */
+  readonly threadTitle?: ThreadName;
 }
 
 /**
@@ -236,7 +240,13 @@ const liveActivity = (
   detail: string | undefined,
   ownedCi?: ReadonlySet<string>,
 ): WorkerBusy => {
-  const busy = workerActivity(live, live.state, live.status, ownedCi);
+  const busy = workerActivity(
+    live,
+    live.state,
+    live.status,
+    ownedCi,
+    hasJobActivity(summary?.thread),
+  );
   if (busy.activity !== "idle" && busy.activity !== "automation") return busy;
   return summary !== undefined && threadWorking(summary, detail)
     ? { activity: "working", reason: "work running" }
@@ -250,10 +260,16 @@ const liveWaiting = (
   now: number,
   clock: WaitClock | undefined,
   name: ThreadName,
-): WaitingOn | undefined =>
-  calmTone(tone)
-    ? workerWaitingOn(live, busy, now, { ...(clock === undefined ? {} : { clock }), name })
-    : undefined;
+  byId: WorkerLiveFacts["byId"],
+): WaitingOn | undefined => {
+  if (!calmTone(tone)) return undefined;
+  if (busy.activity === "automation" && !live.limitWait) {
+    const lines = lockLines(byId[live.threadId]?.thread, byId);
+    if (lines.length)
+      return waitingOf(lines.map((line) => ({ kind: "condition", short: line, detail: line })));
+  }
+  return workerWaitingOn(live, busy, now, { ...(clock === undefined ? {} : { clock }), name });
+};
 
 /** What one worker's tone reads beside its ledger entry. */
 export interface LiveToneFacts {
@@ -372,7 +388,17 @@ export const workerTones = (
  */
 export const workerRow = (
   worker: WorkerLedgerEntry,
-  { byId, statusDetail, now, ownedCi, asking, answered, clock, triage }: WorkerLiveFacts,
+  {
+    byId,
+    statusDetail,
+    now,
+    ownedCi,
+    asking,
+    answered,
+    clock,
+    triage,
+    threadTitle,
+  }: WorkerLiveFacts,
 ): WorkerRow => {
   const summary = byId[worker.threadId];
   const live = liveWorkerEntry(worker, summary);
@@ -389,16 +415,18 @@ export const workerRow = (
     ownedCi,
     triage: triage?.has(worker.threadId),
   });
-  const name: ThreadName = (id) => {
-    const other = byId[id];
-    return other === undefined ? undefined : threadDisplayTitle(other.thread);
-  };
+  const name: ThreadName =
+    threadTitle ??
+    ((id) => {
+      const other = byId[id];
+      return other === undefined ? undefined : threadDisplayTitle(other.thread);
+    });
   const hold = triage?.get(worker.threadId);
   const waiting = done
     ? undefined
     : hold !== undefined && live.state === "question" && calmTone(tone)
       ? waitingOf([triageReason(hold, now, clock ?? waitClock(now))])
-      : liveWaiting(live, busy, tone, now, clock, name);
+      : liveWaiting(live, busy, tone, now, clock, name, byId);
   const running = live.status === "running" || live.status === "starting";
   const activity = running ? (statusDetail[worker.threadId] ?? live.activity) : undefined;
   const report = live.lastReport;

@@ -1,6 +1,9 @@
 import {
   LIMIT_SAME_WINDOW_MS,
+  limitStopsAccount,
+  antigravityPool,
   type AgentFailure,
+  type LimitScope,
   type LimitWait,
   type ThreadId,
 } from "@gram/contracts";
@@ -52,7 +55,7 @@ const AT_TIME = new RegExp(
 );
 
 const IN_DURATION =
-  /\b(?:try again|resets?)\s+in\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b[\s,]*(?:and\s+)?)+)/i;
+  /\b(?:try again|resets?)\s+in\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?=\b|\d)[\s,]*(?:and\s+)?)+)/i;
 
 const UNIT_MS: ReadonlyArray<readonly [RegExp, number]> = [
   [/^d/i, DAY_MS],
@@ -286,13 +289,23 @@ export const LIMIT_HELD_RECHECK_MS = 60_000;
 /** What a resumed thread is sent, as the user's own "continue" would be. */
 export const LIMIT_RESUME_TEXT = "The usage limit has reset. Continue where you left off.";
 
-/** Provider/profile plus an opaque machine/login scope. Unscoped keys are legacy or synthetic. */
+/** Provider/profile plus its subscription pool and opaque machine/login scope. Unscoped keys are legacy or synthetic. */
 export const accountOf = (model: {
+  readonly model?: string | undefined;
+  readonly scope?: LimitScope | undefined;
+  readonly quota?: string | undefined;
   readonly agent: string;
   readonly profileId?: string | undefined;
   readonly accountScope?: string | undefined;
-}): string =>
-  `${model.agent}/${model.profileId ?? ""}${model.accountScope === undefined ? "" : `/${JSON.stringify(model.accountScope)}`}`;
+}): string => {
+  const pool =
+    model.agent === "antigravity" && model.profileId === undefined
+      ? model.scope === "models"
+        ? model.quota
+        : antigravityPool(model.model)
+      : undefined;
+  return `${model.agent}/${model.profileId ?? ""}${pool === undefined ? "" : "/" + pool + "/"}${model.accountScope === undefined ? "" : `/${JSON.stringify(model.accountScope)}`}`;
+};
 
 /** Machine and login are both required: identical folders on two machines are not one login. */
 export const machineAccountScope = (machine: string, login: string): string =>
@@ -376,6 +389,10 @@ export interface AccountReading {
   readonly accountScope?: string | undefined;
   readonly profileId?: string | undefined;
   readonly window: string;
+  /** Which of the window's quotas (Copilot's `chat`); absent where the window has one. */
+  readonly quota?: string | undefined;
+  /** Absent is `account`; a `models` quota holds only matching pool keys. */
+  readonly scope?: LimitScope | undefined;
   readonly status: string;
   readonly utilization: number;
   readonly credits?: true | undefined;
@@ -385,12 +402,22 @@ export interface AccountReading {
   readonly at: number;
 }
 
+const windowKeyOf = (reading: Pick<AccountReading, "window" | "quota">): string =>
+  reading.quota === undefined ? reading.window : JSON.stringify([reading.window, reading.quota]);
+
+export const holdsAccount = (reading: AccountReading, account: string): boolean =>
+  accountOf(reading) === account &&
+  (limitStopsAccount(reading) ||
+    (reading.agent === "antigravity" &&
+      reading.profileId === undefined &&
+      (reading.quota === "gemini" || reading.quota === "3p")));
+
 /**
  * Whether fresh readings say `account`'s limit no longer applies at `now`, though a thread waits
  * on it: at least one of its windows was read since its latest limit (`hitAt`) and within
  * `LIMIT_FRESH_MS`, and none of its windows is rejected, or full with no credits to go on with. No
  * reading, or only old ones, is never a release; neither is any window at its limit, however fresh
- * the others are.
+ * the others are. A quota that stops only some models says nothing either way.
  */
 export const limitClearedBy = (
   readings: ReadonlyArray<AccountReading>,
@@ -398,7 +425,7 @@ export const limitClearedBy = (
   hitAt: number,
   now: number,
 ): boolean => {
-  const own = readings.filter((reading) => accountOf(reading) === account);
+  const own = readings.filter((reading) => holdsAccount(reading, account));
   return (
     own.some((reading) => reading.at > hitAt && now - reading.at <= LIMIT_FRESH_MS) &&
     own.every(
@@ -415,18 +442,22 @@ export const limitClearedBy = (
 export interface EarlyReleases {
   readonly at: number;
   readonly count: number;
+  /** By window, and by quota within a window that has several (Copilot's `monthly`). */
   readonly windows: ReadonlyMap<string, number>;
 }
 
-/** The reset each of `account`'s windows names in `readings`, for `limitTurnedOver` to compare. */
+/**
+ * The reset each of `account`'s windows names in `readings`, for `limitTurnedOver` to compare: each
+ * quota that stops the account apart, and none that stops only some models.
+ */
 export const windowsOf = (
   readings: ReadonlyArray<AccountReading>,
   account: string,
 ): ReadonlyMap<string, number> =>
   new Map(
     readings.flatMap((reading) =>
-      accountOf(reading) === account && reading.resetsAt !== undefined
-        ? [[reading.window, reading.resetsAt] as const]
+      holdsAccount(reading, account) && reading.resetsAt !== undefined
+        ? [[windowKeyOf(reading), reading.resetsAt] as const]
         : [],
     ),
   );
@@ -437,7 +468,8 @@ export const windowsOf = (
  * `LIMIT_SAME_WINDOW_MS` from the one it named then. The window reset early, or the CLI was signed
  * in to another login, whose windows are its own: the release that met the limit again said nothing
  * of these, so its spacing (`earlyReleaseDue`) doesn't hold them back. A window with no reset then
- * or now, or one not read then, is no evidence either way.
+ * or now, or one not read then, is no evidence either way, and so is a quota that stops only some
+ * models: its reset says nothing of the account's.
  */
 export const limitTurnedOver = (
   readings: ReadonlyArray<AccountReading>,
@@ -447,9 +479,9 @@ export const limitTurnedOver = (
 ): boolean =>
   last !== undefined &&
   readings.some((reading) => {
-    if (accountOf(reading) !== account || reading.resetsAt === undefined) return false;
+    if (!holdsAccount(reading, account) || reading.resetsAt === undefined) return false;
     if (reading.at <= last.at || now - reading.at > LIMIT_FRESH_MS) return false;
-    const before = last.windows.get(reading.window);
+    const before = last.windows.get(windowKeyOf(reading));
     return before !== undefined && Math.abs(reading.resetsAt - before) > LIMIT_SAME_WINDOW_MS;
   });
 

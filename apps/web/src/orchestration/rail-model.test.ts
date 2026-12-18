@@ -310,6 +310,16 @@ describe("the Board's groups", () => {
 describe("a line still going", () => {
   const merged = worker("a", { state: "merged", station: "merged" });
 
+  it("keeps a finished worker with a live job in view without masking an ask", () => {
+    const jobs = new Set([merged.threadId]);
+    const rows = railRows([card("f", [merged])], { ...facts(), jobs });
+    expect(boardRows(rows, false)).toHaveLength(1);
+    expect(rows[0]?.finished).toBe(false);
+    expect(rows[0]?.cells.merged[0]?.tone).toBe("waiting");
+    const asked = railRows([card("f", [merged])], { ...facts(["a"]), jobs });
+    expect(asked[0]?.cells.merged[0]?.tone).toBe("needs");
+  });
+
   it("isn't finished while the ledger sees its merged worker at work", () => {
     const ongoing = { ...facts(), ongoing: new Set(["a" as ThreadId]) };
     expect(railRows([card("f", [merged])], ongoing)[0]?.finished).toBe(false);

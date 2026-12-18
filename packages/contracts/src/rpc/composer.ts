@@ -27,6 +27,7 @@ import {
 } from "../draft-stash.ts";
 import { InvalidState, NotFound, ThreadNotFound } from "../errors.ts";
 import { PromptHistory, PromptHistoryFields } from "../prompt-history.ts";
+import { ThreadHydrateFields, ThreadHydrateResult } from "../thread-hydrate.ts";
 import { StuckView } from "../reaching-workers.ts";
 import { FileImage } from "../thread-ui.ts";
 import { errors, threadRef } from "./shared.ts";
@@ -47,6 +48,11 @@ export const ComposerRpcs = RpcGroup.make(
     payload: { ...threadRef, path: Schema.String },
     success: FileImage,
     error: errors(NotFound, InvalidState),
+  }),
+  Rpc.make("thread.hydrate", {
+    payload: ThreadHydrateFields,
+    success: ThreadHydrateResult,
+    error: errors(ThreadNotFound),
   }),
   Rpc.make("thread.promptHistory", {
     payload: PromptHistoryFields,

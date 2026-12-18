@@ -43,6 +43,11 @@ export interface Decided {
   readonly reason?: string;
   readonly assignees?: ReadonlyArray<DecisionAssignee>;
   readonly title?: string;
+  /**
+   * Nobody decided: the endpoint couldn't be asked, was slow or answered something unreadable, or
+   * can't be used at all. The action is refused, but no policy refused it.
+   */
+  readonly unavailable?: true;
 }
 
 export interface DecisionHookShape {
@@ -144,6 +149,7 @@ export const makeDecisionHook = (
           id: request.id,
           decision: "refuse" as const,
           reason: DECISION_UNAVAILABLE,
+          unavailable: true as const,
         }),
         onSome: (response) => ({
           id: request.id,
@@ -182,7 +188,12 @@ export class DecisionHook extends Context.Service<DecisionHook, DecisionHookShap
           return {
             enabled: store.getSettings.pipe(Effect.map(embeddingOn)),
             decide: () =>
-              Effect.succeed({ id: "", decision: "refuse", reason: DECISION_UNAVAILABLE }),
+              Effect.succeed({
+                id: "",
+                decision: "refuse",
+                reason: DECISION_UNAVAILABLE,
+                unavailable: true,
+              }),
           } satisfies DecisionHookShape;
         }
         const sink = yield* Effect.serviceOption(EventSink);

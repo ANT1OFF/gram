@@ -1,7 +1,7 @@
 # Copy a folder from this Mac to a hosted workspace
 
 The options, the trust model and the threat model behind this mock are in
-[the design note](../../mac-folder-mount.md). The mock draws what a person sees in the desktop app.
+the design note. The mock draws what a person sees in the desktop app.
 
 ## Problem
 

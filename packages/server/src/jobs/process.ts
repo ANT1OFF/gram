@@ -1,0 +1,269 @@
+import { isCredentialPath, CENSOR, redactText, secretName } from "@gram/contracts";
+import { realPathSync, relativeInside, isStrictlyInside } from "@gram/git";
+import { openOutside } from "../fs/files.ts";
+import { insideSecret, realSecretPaths, refuseSecretNow } from "../fs/secret-paths.ts";
+import { spawn } from "node:child_process";
+import { closeSync, constants, fstatSync, openSync, readSync, writeSync } from "node:fs";
+import { basename, dirname, resolve, sep } from "node:path";
+import { stripVTControlCharacters } from "node:util";
+import { StringDecoder } from "node:string_decoder";
+import * as Effect from "effect/Effect";
+import type * as Stream from "effect/Stream";
+import { adoptedLog, liveLog } from "./live-tail.ts";
+import { waitForPidLoss } from "./pid-exit.ts";
+import { adoptableIdentity, type AdoptionScope } from "./adoption.ts";
+
+export interface JobRequest {
+  readonly adoption?: AdoptionScope;
+  readonly root: string;
+  readonly loginPath?: string;
+  readonly secrets?: ReadonlyArray<string>;
+  readonly cwd?: string;
+  readonly command?: string;
+  readonly pid?: number;
+  readonly logPath?: string;
+}
+
+export interface JobEnd {
+  readonly state: "lost" | "exited";
+  readonly code?: number;
+  readonly signal?: string;
+  readonly tail: string;
+}
+
+export interface JobProcess {
+  readonly pid: number;
+  readonly ended: Effect.Effect<JobEnd>;
+  readonly updates: Stream.Stream<string>;
+}
+
+const MAX_LINE = 1024;
+const MAX_LINES = 20;
+const MAX_TAIL = 4096;
+
+const scrubUrl = (value: string) => {
+  try {
+    const url = new URL(value);
+    if (
+      url.username ||
+      url.password ||
+      [...url.searchParams.keys()].some((key) => key.toLowerCase() === "boot" || secretName(key)) ||
+      /[?#&](?:boot|token|key)=/i.test(url.hash)
+    )
+      return CENSOR;
+    return value;
+  } catch {
+    return CENSOR;
+  }
+};
+
+export const scrubLine = (input: string) => {
+  const line = stripVTControlCharacters(input).replaceAll("\t", "  ");
+  if (line.length > MAX_LINE || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(line)) return CENSOR;
+  const assignment = /^\s*(?:(?:export|(?:declare|typeset)\s+-x)\s+)?([\w.-]+)\s*[:=]/.exec(line);
+  if (assignment?.[1] && secretName(assignment[1])) return CENSOR;
+  return redactText(
+    line
+      .replace(/[a-z][\w+.-]*:\/\/[^\s<>"']+/gi, scrubUrl)
+      .replace(/\beyJ[\w-]{8,}\.[\w-]+\.[\w-]+/g, CENSOR),
+  );
+};
+
+export const logTail = () => {
+  const lines: string[] = [];
+  let key = false;
+  const append = (raw: string) => {
+    if (/-----BEGIN /.test(raw)) key = true;
+    const line = key ? CENSOR : scrubLine(raw);
+    if (/-----END /.test(raw)) key = false;
+    lines.push(line);
+    if (lines.length > MAX_LINES) lines.shift();
+  };
+  return {
+    append,
+    text: () => lines.join("\n").slice(-MAX_TAIL),
+  };
+};
+
+const collect = (stream: NodeJS.ReadableStream, append: (line: string) => void, fd?: number) => {
+  let pending = "";
+  const decoder = new StringDecoder("utf8");
+  stream.on("data", (bytes: Buffer) => {
+    if (fd !== undefined) {
+      try {
+        let offset = 0;
+        while (offset < bytes.length) {
+          const written = writeSync(fd, bytes, offset, bytes.length - offset);
+          if (!written) break;
+          offset += written;
+        }
+      } catch {
+        fd = undefined;
+      }
+    }
+    const chunk = decoder.write(bytes);
+    const parts = chunk.split(/\r?\n/);
+    for (const [i, part] of parts.entries()) {
+      if (pending.length <= MAX_LINE) pending += part.slice(0, MAX_LINE + 1);
+      if (i < parts.length - 1) {
+        append(pending);
+        pending = "";
+      }
+    }
+  });
+  stream.once("end", () => {
+    pending += decoder.end();
+    if (pending) append(pending);
+  });
+};
+
+export const inside = (root: string, path: string) => {
+  const rel = relativeInside(root, path);
+  if (
+    rel === undefined ||
+    rel.split(sep).some((part) => part.toLowerCase() === ".git") ||
+    isCredentialPath(path)
+  )
+    throw new Error("Outside checkout");
+  return path;
+};
+
+const openLog = (root: string, cwd: string, name: string, secrets: ReadonlyArray<string>) => {
+  const path = resolve(cwd, name);
+  const target = inside(root, resolve(realPathSync(dirname(path)), basename(path)));
+  if (insideSecret(target, secrets)) throw new Error("Invalid log");
+  const fd = openSync(
+    target,
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+    0o600,
+  );
+  const stat = fstatSync(fd);
+  if (
+    !stat.isFile() ||
+    stat.nlink !== 1 ||
+    stat.uid !== process.getuid?.() ||
+    realPathSync(target) !== target
+  ) {
+    closeSync(fd);
+    throw new Error("Unsafe log");
+  }
+  return fd;
+};
+
+const readLog = (fd: number, live: boolean) => {
+  const size = fstatSync(fd).size;
+  const offset = Math.max(0, size - 32_768);
+  const buf = Buffer.alloc(size - offset);
+  const bytes = readSync(fd, buf, 0, buf.length, offset);
+  const lines = buf.toString("utf8", 0, bytes).split(/\r?\n/);
+  if (live) lines.pop();
+  const tail = logTail();
+  for (const line of lines.slice(offset === 0 ? 0 : 1)) tail.append(line);
+  return tail.text();
+};
+
+const adoptJob = (request: JobRequest, pid: number, root: string, cwd: string) =>
+  Effect.gen(function* () {
+    const name = request.logPath;
+    if (!name) return yield* Effect.fail(new Error("Missing log"));
+    const path = yield* Effect.try(() => inside(root, resolve(cwd, name)));
+    const identity = yield* adoptableIdentity(pid, root, request.adoption);
+    if (!identity) return yield* Effect.fail(new Error("Unavailable PID"));
+    const secrets = request.secrets ?? [];
+    const open = Effect.gen(function* () {
+      const file = yield* openOutside(
+        path,
+        {},
+        (real) => real === path && isStrictlyInside(root, real),
+        { regularFile: true },
+      );
+      yield* refuseSecretNow(file, path, secrets);
+      const stat = yield* Effect.tryPromise(() => file.stat({ bigint: true }));
+      if (stat.nlink !== 1n || Number(stat.uid) !== process.getuid?.())
+        return yield* Effect.fail(new Error("Unsafe log"));
+      return { file, stat };
+    });
+    const { stat } = yield* Effect.scoped(open);
+    const read = (live: boolean) =>
+      open.pipe(
+        Effect.flatMap(({ file, stat: now }) =>
+          Effect.try(() =>
+            stat.dev === now.dev && stat.ino === now.ino ? readLog(file.fd, live) : "",
+          ),
+        ),
+        Effect.scoped,
+        Effect.orElseSucceed(() => ""),
+      );
+    return {
+      pid,
+      updates: adoptedLog(path, read(true)),
+      ended: Effect.gen(function* () {
+        yield* waitForPidLoss(pid, identity);
+        return { state: "lost" as const, tail: yield* read(false) };
+      }),
+    };
+  });
+
+export const startProcess = (request: JobRequest): Effect.Effect<JobProcess, unknown> =>
+  Effect.gen(function* () {
+    const root = yield* Effect.try(() => realPathSync(request.root));
+    const secrets = realSecretPaths(request.secrets ?? []);
+    const cwd = yield* Effect.try(() =>
+      inside(root, realPathSync(resolve(root, request.cwd ?? "."))),
+    );
+    if (
+      insideSecret(cwd, secrets) ||
+      (request.logPath !== undefined &&
+        !/^[\w-][\w.-]*\.(log|txt|out)$/i.test(basename(request.logPath)))
+    )
+      return yield* Effect.fail(new Error("Unsafe job path"));
+    if (request.pid !== undefined) return yield* adoptJob(request, request.pid, root, cwd);
+    return yield* Effect.try(() => {
+      if (!request.command?.trim()) throw new Error("Missing command");
+      const fd =
+        request.logPath === undefined ? undefined : openLog(root, cwd, request.logPath, secrets);
+      const tail = logTail();
+      const { HOME, PATH, LANG, TMPDIR, USER } = process.env;
+      let closed = false;
+      const close = () => {
+        if (closed || fd === undefined) return;
+        closed = true;
+        closeSync(fd);
+      };
+      try {
+        const child = spawn("/bin/sh", ["-c", request.command], {
+          cwd,
+          env: { HOME, PATH: request.loginPath ?? PATH, LANG, TMPDIR, USER },
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        const live = liveLog(tail);
+        collect(child.stdout, live.append, fd);
+        collect(child.stderr, live.append, fd);
+        const result = new Promise<JobEnd>((done) => {
+          child.once("error", () => done({ state: "lost", tail: tail.text() }));
+          let drain: NodeJS.Timeout | undefined;
+          child.once("exit", () => {
+            drain = setTimeout(() => {
+              child.stdout.destroy();
+              child.stderr.destroy();
+            }, 1000);
+          });
+          child.once("close", (code, signal) => {
+            clearTimeout(drain);
+            close();
+            done({
+              state: "exited",
+              tail: tail.text(),
+              ...(code === null ? {} : { code }),
+              ...(signal === null ? {} : { signal }),
+            });
+          });
+        });
+        if (child.pid === undefined) throw new Error("No process");
+        return { pid: child.pid, updates: live.updates, ended: Effect.promise(() => result) };
+      } catch (error) {
+        close();
+        throw error;
+      }
+    });
+  });

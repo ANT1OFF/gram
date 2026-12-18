@@ -20,7 +20,6 @@ import {
   browserUseAllowed,
   type CatalogueRow,
   checksOf,
-  type ChecksRollup,
   ciFixOwnedPrs,
   ciFixPrKey,
   closestName,
@@ -51,7 +50,6 @@ import {
   orchestrationMode,
   orchestratorBrowserOn,
   type OrchestratorCharter,
-  type PauseReason,
   type PermissionMode,
   type ProjectId,
   type PrRef,
@@ -80,15 +78,11 @@ import {
   WAKE_MAX_MINUTES,
   wakeConditionWhen,
   workerBrowserOn,
-  type WorkerError,
   workerFallback,
   workerHasOngoingWork,
   type WorkerReport,
-  type WorkerReportState,
   type WorkerState,
   type WorkspaceId,
-  isSpendCap,
-  type PendingRequest,
 } from "@gram/contracts";
 import { createHash } from "node:crypto";
 import { SENDS_PER_MINUTE, WINDOW_MS as SEND_WINDOW_MS } from "../app-tools/loop-guard.ts";
@@ -108,20 +102,26 @@ export { gateNeeds } from "./gate-needs.ts";
 export type OrchestrationRole = ThreadRole | "worker";
 
 /**
- * Codex and Claude Code take executable orchestration roles, Antigravity the worker role, and the
- * agents a deployment adds (`ROLE_AGENTS`). Claude uses its outward hook and strict Dream file
- * bridge. Codex requires an isolated gateway home for outward approval enforcement; its Dreams use
- * guided native permissions rather than a file-only guarantee. Antigravity holds no outward gate
- * (`holdsNoGate`), so it works only where none applies: at Full autonomy, with no decision hook on
- * (`workerModelVerdict`, and `gatedRoleRefusal` at every session open). It runs on Gram's own
- * config folder with inherited overrides stripped, and refuses a folder's runnable
- * customizations. Grok Build stays opt-in: an approval it is given for always outlives the
- * worker's session in the config every Gram Grok session shares. Server app-tool approval, thread
- * audience, ownership and confirmed system delivery remain authoritative.
+ * Codex and Claude Code take executable orchestration roles; Antigravity takes orchestrator and worker roles,
+ * Grok Build and OpenCode the worker role, with optional orchestration for Grok Build. Claude
+ * uses its outward hook and strict Dream file bridge. Codex requires an isolated gateway home for
+ * outward approval enforcement; its Dreams use guided native permissions rather than a file-only
+ * guarantee. Antigravity, Grok Build and OpenCode hold no outward gate (`holdsNoGate`), so they
+ * work only where none applies: at Full autonomy, with no decision hook on (`workerModelVerdict`,
+ * and `gatedRoleRefusal` at every session open). Antigravity and Grok Build run on a config folder
+ * of Gram's own, reset at each start, so no grant or rule from one session reaches the next:
+ * Grok's cards offer no grant past its session (`GROK_CAPABILITIES.approvalScopes`). OpenCode
+ * runs on the person's own config, as Claude Code does. Server app-tool approval, thread audience,
+ * ownership and confirmed system delivery remain authoritative.
  */
 export const ADMITTED: Readonly<Record<OrchestrationRole, ReadonlyArray<AgentKind>>> = {
-  orchestrator: ["claude", "codex", ...ROLE_AGENTS],
-  worker: [...new Set<AgentKind>(["claude", "codex", "antigravity", ...ROLE_AGENTS])],
+  orchestrator: [
+    "claude",
+    "codex",
+    "antigravity",
+    ...ROLE_AGENTS.filter((agent) => agent !== "antigravity"),
+  ],
+  worker: ["claude", "codex", "antigravity", "grok", "opencode"],
   dream: AgentKind.literals.filter((agent) => {
     const mode = dreamSupportFor(agent, { kind: "implementation" }).mode;
     return mode === "confined" || mode === "guided";
@@ -136,7 +136,7 @@ export const ADMITTED: Readonly<Record<OrchestrationRole, ReadonlyArray<AgentKin
  * would answer a push in the user's place. Nor does a gateway profile's (`gateway`), where nobody has
  * checked that the reviewer's own model resolves; if it didn't, every request would be denied.
  * Anywhere else Codex's `auto` would be its sandboxed on-request policy, where every network need
- * is a card.
+ * is a card. OpenCode has no Auto at all: its `auto` asks before every act, as its `default` does.
  */
 export const hasAuto = (
   kind: AgentKind,
@@ -146,7 +146,9 @@ export const hasAuto = (
     readonly gateway?: boolean;
   },
 ): boolean =>
-  kind !== "codex" || (input.gate === undefined && input.autoReviewReady && input.gateway !== true);
+  kind !== "opencode" &&
+  (kind !== "codex" ||
+    (input.gate === undefined && input.autoReviewReady && input.gateway !== true));
 
 const DREAM_NEEDS_NO_GATE: ReadonlyArray<AgentKind> = [];
 
@@ -296,6 +298,25 @@ export const mcpListsFor = (input: {
 };
 
 /**
+ * Whether a workspace's connector set leaves any server out. An OpenCode session loads the MCP
+ * servers of the person's own OpenCode config, which no list of Gram's can narrow, so a worker on
+ * it can't be held to such a set and isn't started under one (`openCodeUnderConnectorSet`).
+ */
+export const narrowsConnectors = (charter: Pick<OrchestratorCharter, "connectors">): boolean => {
+  const set = connectorSetOf(charter);
+  return set !== undefined && ("allow" in set || set.deny.length > 0);
+};
+
+/** Why a worker on `agent` can't run under a connector set that narrows, as a line ending in its fix. */
+export const openCodeUnderConnectorSet = (
+  agent: AgentKind,
+  narrowed: boolean,
+): string | undefined =>
+  agent === "opencode" && narrowed
+    ? "OpenCode loads the MCP servers of your own OpenCode config, which this workspace's Connectors list can't narrow; clear that list in Settings → Workspaces, or choose another agent"
+    : undefined;
+
+/**
  * What an orchestrator does to a worker it spawned itself without a card, at every level of
  * autonomy, because it moves nothing off the machine: restarting its session. It is `isDelegated`,
  * and a pause takes it away like everything else an orchestrator does on its own.
@@ -426,7 +447,7 @@ export const startModeFor = (
   kind: AgentKind,
   settings: Settings,
   charter: Pick<OrchestratorCharter, "workerMode"> = {},
-  auto: boolean = kind !== "codex",
+  auto: boolean = kind !== "codex" && kind !== "opencode",
 ): PermissionMode => {
   const mode = startMode(settings, charter);
   return !auto && mode === "auto" ? "bypassPermissions" : mode;
@@ -647,6 +668,8 @@ export interface RosterContext {
   readonly gated?: boolean | undefined;
   /** The adapter can prepare a native login home with Gram's prompt rules. */
   readonly gateReady?: boolean | undefined;
+  /** The workspace's connector set leaves servers out (`narrowsConnectors`). */
+  readonly connectorsNarrowed?: boolean | undefined;
 }
 
 const isGatewayKind = (agent: AgentKind): boolean => agent === "codex";
@@ -669,7 +692,9 @@ export const workerModelUnavailable = (
 ): string | undefined => {
   const { model } = input;
   if (!admittedForRole(model.agent, "worker"))
-    return `${kindName(model.agent)} can't run as a worker; choose Codex, Claude Code or Antigravity in Settings → Workspaces`;
+    return `${kindName(model.agent)} can't run as a worker; choose another agent in Settings → Workspaces`;
+  const unheld = openCodeUnderConnectorSet(model.agent, input.connectorsNarrowed === true);
+  if (unheld !== undefined) return unheld;
   if (model.profileId !== undefined) {
     const profile = input.profiles.find((each) => each.id === model.profileId);
     if (profile === undefined) {
@@ -788,6 +813,8 @@ export const workerModelVerdict = (
     readonly autonomy: Autonomy;
     /** The decision hook is on: every session it opens is gated (`gatedRoleRefusal`). */
     readonly hooked?: boolean | undefined;
+    /** The workspace's connector set leaves servers out (`narrowsConnectors`). */
+    readonly connectorsNarrowed?: boolean | undefined;
   },
 ): WorkerModelVerdict => {
   const { model, autonomy } = input;
@@ -798,6 +825,8 @@ export const workerModelVerdict = (
       reason: `${kindName(model.agent)} threads can't be workers yet.`,
     };
   }
+  const unheld = openCodeUnderConnectorSet(model.agent, input.connectorsNarrowed === true);
+  if (unheld !== undefined) return { ok: false, code: "not_admitted", reason: `${unheld}.` };
   const hooked = input.hooked === true && holdsNoGate(model.agent);
   const needs = hooked ? "harness" : gateNeeds({ ...input, gate: gateOfAutonomy(autonomy) });
   if (needs === "harness")
@@ -1314,6 +1343,8 @@ export const digestDiff = (input: {
   readonly turnEndsAtReport?: Readonly<Record<string, number>> | undefined;
   /** Workers sent a wrap-up turn at their last stop, whose report is still to come (`wrapUpDue`). */
   readonly wrappingUp?: ReadonlySet<string> | undefined;
+  /** By thread id, what Gram did about its silent stops since its last report (`nudgeNote`). */
+  readonly nudged?: Readonly<Record<string, string>> | undefined;
   /** The workspace's level, which decides whose a merge is. */
   readonly autonomy?: Autonomy | undefined;
   /** Epoch ms from the service clock, for quiet ages. */
@@ -1411,7 +1442,10 @@ export const digestDiff = (input: {
         worker.quiet === undefined
           ? WENT_QUIET
           : `went quiet mid-turn: last tool ${workText(worker.quiet.lastTool ?? "none")}, ${Math.max(0, Math.floor(((input.now ?? worker.quiet.at) - worker.quiet.at) / 60_000))} min ago (${worker.quiet.kind === "toolStalled" ? "tool still running with no streamed progress" : "ended its turn without reporting"}); read its last messages with get_thread`;
-      const remarks: Array<string> = wentQuiet ? [quietNote] : [];
+      const nudged = input.nudged?.[worker.threadId];
+      const remarks: Array<string> = wentQuiet
+        ? [nudged === undefined ? quietNote : `${quietNote}; ${nudged}`]
+        : [];
       const newOverlaps = worker.overlapsWith.filter(
         (id) => before === undefined || !before.overlapsWith.includes(id),
       );
@@ -1636,240 +1670,21 @@ export const digestGroups = (
     }));
 };
 
-/** How long a worker's request waits on the user before its orchestrator hears of it. */
-export const REQUEST_PENDING_WAKE_MS = 600_000;
-/** How long a worker's question waits before its orchestrator, which may answer it, hears of it. */
-export const QUESTION_WAKE_MS = 60_000;
+import { titleLabel as label } from "./wake-events.ts";
 
-/**
- * How long a request of `kind` waits before it is a wake reason. A question is the orchestrator's
- * to answer (`answer_worker`) at every level of autonomy, so it hears within a minute, which still
- * leaves the user the first go at it; everything else is the user's alone and keeps the ten minutes.
- */
-export const requestWakeMs = (kind: string): number =>
-  kind === "question" ? QUESTION_WAKE_MS : REQUEST_PENDING_WAKE_MS;
-
-/**
- * The kind a worker's pending request is listed and woken under: an agent's form
- * (`QuestionRequest.personOnly`) as `form`, which only the person answers, so the ledger and its
- * wakes never offer it to `answer_worker` and it waits as long as the user's other requests.
- */
-export const pendingKind = (request: PendingRequest): string =>
-  request.kind === "question" && request.personOnly === true ? "form" : request.kind;
-
-/** A PR badge reduced to what a wake turns on. */
-export interface PrMark {
-  /** The PR's number, so a worker moving to another PR reads as that one opening. */
-  readonly number?: number | undefined;
-  readonly state: "open" | "merged" | "closed";
-  readonly checks: ChecksRollup;
-  readonly verdictOnHead?: "approved" | "changesRequested" | undefined;
-  readonly mergeState?: string | undefined;
-}
-
-/** Something the service saw happen to a worker, or to the workspace. `worker` is the thread's title. */
-export type WakeEvent =
-  | { readonly type: "turnEnded"; readonly worker: string; readonly queueEmpty: boolean }
-  | { readonly type: "report"; readonly worker: string; readonly state: WorkerReportState }
-  | { readonly type: "completed"; readonly worker: string }
-  | {
-      readonly type: "workerRemoved";
-      readonly worker: string;
-      readonly action: "closed" | "detached" | "moved";
-      readonly parked: boolean;
-    }
-  | {
-      readonly type: "requestPending";
-      readonly worker: string;
-      /** `approval`, `question`, `plan` or `form` (`pendingKind`). */
-      readonly kind: string;
-      readonly pendingMs: number;
-    }
-  | {
-      readonly type: "workerError";
-      readonly worker: string;
-      /** How it failed (`Thread.lastError`); absent when the thread recorded nothing. */
-      readonly error?: WorkerError | undefined;
-    }
-  | {
-      readonly type: "pr";
-      readonly worker: string;
-      readonly previous: PrMark | undefined;
-      readonly current: PrMark | undefined;
-    }
-  | {
-      readonly type: "overlap";
-      readonly worker: string;
-      readonly other: string;
-      /** The paths they share, sorted. */
-      readonly files?: ReadonlyArray<string> | undefined;
-    }
-  | { readonly type: "worktreeMissing"; readonly worker: string }
-  | {
-      readonly type: "dependencyDrags";
-      readonly worker: string;
-      /** `owner/repo#N` of the PR the worker's depends on. */
-      readonly dependency: string;
-      /** What drags, in the ledger's words. */
-      readonly why: string;
-    }
-  | { readonly type: "paused"; readonly reason: PauseReason };
-
-const flatten = (text: string): string =>
-  text.replaceAll(/\s+/g, " ").trim().replaceAll("<", "‹").replaceAll(">", "›");
-
-const label = (title: string): string => {
-  const flat = flatten(title);
-  return `"${flat.length <= 60 ? flat : `${flat.slice(0, 60)}…`}"`;
-};
-
-const prReason = (
-  previous: PrMark | undefined,
-  current: PrMark | undefined,
-): string | undefined => {
-  if (current === undefined) return undefined;
-  const pr = current.number === undefined ? "pull request" : `pull request #${current.number}`;
-  const another =
-    previous !== undefined && current.number !== undefined && previous.number !== current.number;
-  if (previous === undefined || another || current.state !== previous.state) {
-    if (current.state === "merged") return `${pr} merged`;
-    if (current.state === "closed") return `${pr} closed`;
-    return previous === undefined || another ? `${pr} opened` : `${pr} reopened`;
-  }
-  if (current.state !== "open") return undefined;
-  if (current.mergeState === "DIRTY" && previous.mergeState !== "DIRTY")
-    return "verified git conflict with base; worker must resolve it";
-  if (current.verdictOnHead !== undefined && current.verdictOnHead !== previous.verdictOnHead) {
-    return current.verdictOnHead === "approved"
-      ? "review approved the head commit"
-      : "review requested changes on the head commit";
-  }
-  if (previous.checks === "pending" && current.checks !== "pending") {
-    return current.checks === "failing" ? "checks failed" : "checks passed";
-  }
-  return undefined;
-};
-
-/**
- * The reason an observation wakes the orchestrator, as `OrchestrationDigest.reasons` words it, or
- * `undefined` when it doesn't: a turn ending with input still queued, a request pending
- * no longer than `requestWakeMs`, and a PR badge that moved in no way the orchestrator acts on. Status flips,
- * streaming, queue changes and a worker's review rounds are not events at all.
- */
-export const wakeWorthy = (event: WakeEvent): string | undefined => {
-  switch (event.type) {
-    case "turnEnded":
-      return event.queueEmpty ? `${label(event.worker)} finished a turn` : undefined;
-    case "report":
-      return `${label(event.worker)} reported ${event.state}`;
-    case "completed":
-      return `${label(event.worker)} was marked completed`;
-    case "workerRemoved":
-      return event.parked ? undefined : `a worker was ${event.action}`;
-    case "requestPending": {
-      if (event.pendingMs <= requestWakeMs(event.kind)) return undefined;
-      const minutes = Math.floor(event.pendingMs / 60_000);
-      return event.kind === "question"
-        ? `${label(event.worker)} has had a question open for ${minutes} min; answer_worker can answer it`
-        : `${label(event.worker)} has waited ${minutes} min on the user (${event.kind.replaceAll(/[^a-z]/gi, "")})`;
-    }
-    case "workerError": {
-      if (event.error === undefined) return `${label(event.worker)} is in error`;
-      if (isSpendCap(event.error))
-        return `${label(event.worker)} is paused at its spend cap: "${flatten(event.error.text)}"; only a person raising the cap moves it`;
-      if (event.error.refused === true)
-        return `${label(event.worker)} was refused by its provider's safety policy: "${flatten(event.error.text)}"; its session still takes messages, but the same request sent again is refused again: give the task to a worker on another agent, or ask the user`;
-      const status =
-        event.error.httpStatus === undefined ? "" : ` (HTTP ${event.error.httpStatus})`;
-      return `${label(event.worker)} is in error, ${event.error.kind}${status}: "${flatten(event.error.text)}"`;
-    }
-    case "pr": {
-      const reason = prReason(event.previous, event.current);
-      return reason === undefined ? undefined : `${label(event.worker)}: ${reason}`;
-    }
-    case "overlap":
-      return undefined;
-    case "worktreeMissing":
-      return `${label(event.worker)} lost its worktree, deleted outside Gram`;
-    case "dependencyDrags":
-      return `${label(event.worker)}: ${flatten(event.dependency)}, which its PR depends on, drags on (${flatten(event.why)}); stacking on its branch may beat waiting`;
-    case "paused":
-      return `orchestration paused (${event.reason})`;
-  }
-};
-
-/** The most of one `Woken by:` entry `serializeDigest` keeps; the rest is clipped. */
-export const WAKE_ENTRY_MAX = 200;
-
-/** A wake reason as the service keeps it until a digest carries it. */
-export interface PendingReason {
-  /** `wakeWorthy`'s words, or the service's own. */
-  readonly reason: string;
-  /** `WakeEvent.worker`, for a reason about one worker. */
-  readonly worker?: string | undefined;
-  readonly type?: WakeEvent["type"] | undefined;
-}
-
-/**
- * `Woken by:` as the orchestrator reads it: one entry per worker, its reasons after its name in the
- * order they came (`"Mail": reported progress; finished a turn`), and no "was marked completed"
- * beside the "pull request merged" that marked it. A reason about no one stands alone.
- */
-export const coalesceReasons = (pending: ReadonlyArray<PendingReason>): ReadonlyArray<string> => {
-  const merged = new Set(
-    pending
-      .filter((each) => each.type === "pr" && /: pull request (#\d+ )?merged$/.test(each.reason))
-      .map((each) => each.worker),
-  );
-  const kept = pending.filter(
-    (each) => !(each.type === "completed" && each.worker !== undefined && merged.has(each.worker)),
-  );
-  const byWorker = new Map<string, Array<string>>();
-  const order: Array<{ readonly worker?: string; readonly reason?: string }> = [];
-  for (const each of kept) {
-    if (each.worker === undefined) {
-      order.push({ reason: each.reason });
-      continue;
-    }
-    const said = byWorker.get(each.worker);
-    if (said === undefined) {
-      byWorker.set(each.worker, [each.reason]);
-      order.push({ worker: each.worker });
-    } else said.push(each.reason);
-  }
-  return order.flatMap(({ worker, reason }) => {
-    if (worker === undefined) return [reason!];
-    const said = byWorker.get(worker)!;
-    if (said.length === 1) return said;
-    const name = label(worker);
-    const rest = said.map((each) =>
-      each.startsWith(name) ? each.slice(name.length).replace(/^:? /, "") : each,
-    );
-    const entries: Array<string> = [];
-    let entry = `${name}:`;
-    for (const each of rest) {
-      const longer = `${entry}${entry.endsWith(":") ? " " : "; "}${each}`;
-      if (longer.length > WAKE_ENTRY_MAX && !entry.endsWith(":")) {
-        entries.push(entry);
-        entry = `${name}: ${each}`;
-      } else entry = longer;
-    }
-    entries.push(entry);
-    return entries;
-  });
-};
-
-/**
- * Wake events whose cause a ledger diff may not show, so the service wakes on them even when
- * `digestDiff` alone says `worthWaking: false`: a request that has merely grown old and a pause
- * change no worker's state. A live worker removed before the snapshot knew it was live still
- * needs attention, even if it was spawned or unparked since that snapshot.
- */
-export const wakesWithoutDiff = (event: WakeEvent): boolean =>
-  event.type === "requestPending" ||
-  event.type === "dependencyDrags" ||
-  event.type === "paused" ||
-  (event.type === "workerRemoved" && !event.parked);
+export {
+  coalesceReasons,
+  pendingKind,
+  QUESTION_WAKE_MS,
+  REQUEST_PENDING_WAKE_MS,
+  requestWakeMs,
+  WAKE_ENTRY_MAX,
+  wakesWithoutDiff,
+  wakeWorthy,
+  type PendingReason,
+  type PrMark,
+  type WakeEvent,
+} from "./wake-events.ts";
 
 const TIDY_NAMED = 5;
 
@@ -2064,78 +1879,17 @@ export const restartNote = (costs: ReadonlyArray<RestartCost>): string | undefin
   return parts.join(" ");
 };
 
-/** What a worker the restart cut off is sent to pick up again, when the user has that on. */
-export const restartContinuation = (lost: ReadonlyArray<BackgroundWork>): string =>
-  `Gram restarted while your turn was running, and that cut it off. Continue where you left off, after checking your worktree, git history and GitHub: don't repeat a push, a pull request or a comment that already went through. The PR monitors you turned on are still on, and tell you of anything that settled while it was down.${
+/**
+ * What a worker the restart cut off is sent to pick up again, when the user has that on. `told`
+ * says what the cut-off turn did outwardly (`cutOutwardText`); without it, a record that doesn't
+ * cover the turn, the worker is asked to check before it repeats anything.
+ */
+export const restartContinuation = (lost: ReadonlyArray<BackgroundWork>, told?: string): string =>
+  `Gram restarted while your turn was running, and that cut it off. ${told === undefined ? "Continue where you left off, after checking your worktree, git history and GitHub: don't repeat a push, a pull request or a comment that already went through." : `${told} Continue where you left off.`} The PR monitors you turned on are still on, and tell you of anything that settled while it was down.${
     lost.length === 0
       ? ""
       : ` The restart also stopped your background work (${workList(lost)}); start again what you still need.`
   }`;
-
-/** What a worker's turn end says about whether it gets a wrap-up turn (`wrapUpDue`). */
-export interface WrapUpFacts {
-  readonly reason: "completed" | "interrupted" | "error" | "maxTurns";
-  /** The host ended the turn itself: a crash, a closed session, the interrupt watchdog. */
-  readonly synthesized: boolean;
-  /** Nothing was queued behind it. */
-  readonly queueEmpty: boolean;
-  /** Its orchestrator stopped it with `stop_thread`. */
-  readonly stopAsked: boolean;
-  /** It called `report` in the turn that ended. */
-  readonly reported: boolean;
-  /** Gram opened the turn to compact the idle thread. */
-  readonly idleCompaction: boolean;
-  /** It is waiting out a usage limit, which resumes it on its own. */
-  readonly limitWait: boolean;
-  /** Archived or marked completed. */
-  readonly parked: boolean;
-  /** The user paused the workspace or its feature. */
-  readonly paused: boolean;
-  /** The user typed into it since its last report and still holds it. */
-  readonly userIntervened: boolean;
-  /**
-   * Something it started is still to come back to it, so the stop is a wait, not silence: a
-   * scheduled wake, a run or PR monitor, a merge when ready, a PR dependency, a background shell,
-   * subagent or workflow, its open `ask_question`, or a request waiting on the user.
-   */
-  readonly pending: ReadonlyArray<
-    "automation" | "dependency" | "background" | "question" | "request"
-  >;
-  /** The turn that ended was itself a wrap-up, so this stop gets none. */
-  readonly afterWrapUp: boolean;
-  /** The ledger reads it as having ended its turn without reporting. */
-  readonly ledgerQuiet: boolean;
-}
-
-/**
- * Whether a worker's stop earns one wrap-up turn, and why: it ended a turn without a `report`
- * (`ended`), or its orchestrator stopped it (`stopped`). Never for a stop that isn't silent: one
- * the user paused, holds or archived, one waiting on a limit or on anything else still to come
- * back to it (`pending`), one that errored or that a restart cut off, or the stop that ends a
- * wrap-up turn itself.
- */
-export const wrapUpDue = (facts: WrapUpFacts): "ended" | "stopped" | undefined => {
-  if (
-    !facts.queueEmpty ||
-    facts.reported ||
-    facts.idleCompaction ||
-    facts.limitWait ||
-    facts.parked ||
-    facts.paused ||
-    facts.userIntervened ||
-    facts.pending.length > 0 ||
-    facts.afterWrapUp ||
-    !facts.ledgerQuiet ||
-    facts.reason === "error"
-  )
-    return undefined;
-  if (facts.stopAsked) return "stopped";
-  return facts.reason === "interrupted" || facts.synthesized ? undefined : "ended";
-};
-
-/** The one turn a worker is sent when it stops without a word (`wrapUpDue`). */
-export const wrapUpText = (why: "ended" | "stopped"): string =>
-  `${why === "stopped" ? "Your orchestrator stopped you." : "Your turn ended without a `report`."} Don't start new work. Call \`report\` once, saying what is done, what you tried and ruled out, and what remains, then end your turn.`;
 
 const ZONED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
 

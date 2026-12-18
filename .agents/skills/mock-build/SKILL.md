@@ -49,7 +49,7 @@ put mocks elsewhere.
    `"directions": [{ "name": "C Hybrid", "board": "c-hybrid-popover", "shots": { "dark": "shots/c-popover-dark.png", "light": "shots/c-popover-light.png" } }]`.
    A board's id is its `data-name` slugged (`C Hybrid · popover` is `c-hybrid-popover`).
    Screenshots stay local: `.gitignore` keeps `shots/` out of commits, and a committed image that
-   no Markdown file embeds fails `bun run check:scaffold`. Pictures for a pull request go in its
+   no Markdown file embeds fails `bun run check:docs`. Pictures for a pull request go in its
    body.
 5. **Show it as pictures, never as a bare path.** Call `show_mock` with the mock's folder (or its
    `mock.json`): the reply gets a card with the title, the version, a thumbnail per direction with
@@ -69,25 +69,12 @@ version, and Write the next file whole. The bar links every version, so the user
 
 ## The page contract
 
-- Link `kit/tokens.css`, `kit/kit.css` and `kit/kit.js` (deferred), in that order, and nothing
-  from the network except the font import tokens.css already has. No frameworks, no CDN scripts.
-- `<body class="mock">` holding one `<main class="mock-canvas">` of boards. An optional
-  `<p class="mock-note">` first says what to look at.
-- A board is `<section class="board" data-name="Name" data-size="1280x800">` with one
-  `<div class="board-frame">` inside. `data-size="fill"` makes it page-wide. Names are stable
-  across versions: the review refers to them.
-- States: `data-states="full,empty,loading,error"` on the board, and `data-when="empty"` (or a
-  comma list) on what each state shows. The board strip gets a button per state.
-- Links between boards: `<a href="#" data-goto="Board name@state">`. Clicking a board's name opens
-  it full window, so a flow can be clicked through; Esc returns.
-- Tweaks are levers, not copy: declare at most three in
-  `<script type="application/json" id="mock-tweaks">` (`enum`, `boolean`, `color`, `range`). Enums
-  and booleans land as `data-tweak-<name>` on `<html>`, colours and ranges as `--tweak-<name>`;
-  style against those. The kit already reacts to `density` (`compact`, `comfortable`).
-- Icons: `<i data-icon="name"></i>`; the list is `ICONS` in `kit/kit.js`. Add none of your own
-  unless the product has them.
-- Colour comes only from tokens (`var(--accent)`, `var(--fg-muted)`, the `*-tint` the kit
-  derives). A hex value in a mock is a bug.
+Start from the template `new-mock.mjs` names: it shows the kit links, the boards, states
+(`data-states`, `data-when`), board links (`data-goto`) and tweaks, and `kit/kit.js` documents each
+at its top. `bun run test tools/mock-kit` holds every committed mock's current page to the
+contract (kit links, structure, declared states, kit icons, colour from tokens only, at most three
+tweaks) and says what to change. What it can't see: a tweak is a lever the user is weighing, never
+copy, and a mock adds no icon the product doesn't have.
 
 ## Craft
 

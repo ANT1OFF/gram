@@ -48,6 +48,8 @@ const ask = {
   environment: "6f0c7a4e-2d1b-4c3a-9e8f-1a2b3c4d5e6f",
 };
 
+const name = (index: number) => `worker-${index.toString(16).padStart(10, "0")}`;
+
 const answered = (status: number, body: unknown) =>
   askWorkerMachine(ask, Effect.succeed({ status, body }));
 
@@ -127,6 +129,67 @@ describe("a worker's own machine", () => {
       expect(words).toContain("shareWith");
     }),
   );
+
+  it.effect(
+    "leads a full total with the machines that hold room idle, and puts stopped ones in a line",
+    () =>
+      Effect.gen(function* () {
+        // As a full allowance was once answered: 30 stopped machines, most released, listed
+        // before the ones that held the room.
+        const stopped = Array.from({ length: 30 }, (_, index) => ({
+          name: name(index),
+          size: "large",
+          running: false,
+          holds: false,
+          ...(index < 28 ? { released: true } : {}),
+        }));
+        const fake = yield* Effect.promise(() =>
+          provider(409, {
+            code: "over_total",
+            message: "The organisation is at its limit of 64 vCPUs (63 in use, this needs 4).",
+            asked: { cpu: 4, memoryGb: 8 },
+            inUse: { cpu: 56, memoryGb: 112 },
+            total: { cpu: 64, memoryGb: 128 },
+            machines: [
+              ...stopped,
+              { name: name(100), size: "large", running: true, holds: true, workers: 0 },
+              { name: name(101), size: "large", running: true, holds: true, workers: 2 },
+              { name: name(102), size: "large", running: true, holds: true, workers: 0 },
+            ],
+          }),
+        );
+        const over = yield* startWorkerMachine(fake.hosts, ask);
+        yield* Effect.promise(fake.close);
+        if (over.kind !== "over-total") throw new Error(`expected over-total, got ${over.kind}`);
+        const words = overTotalWords(over, () => []);
+        const [lead] = words.split("\n");
+        expect(lead).toBe(
+          `2 machines hold room with no worker on them: ${name(100)}, ${name(102)}. Put this worker on one (sandbox: {"shareWith": "${name(100)}"}), or release them on the server, then spawn again.`,
+        );
+        expect(words).toContain(`- ${name(101)}: large, running, 2 workers seated`);
+        expect(words).toContain("30 stopped machines hold no room (28 released");
+        expect(words).not.toContain(name(0));
+        expect(words).not.toContain("paused");
+      }),
+  );
+
+  it("reads an older provider's stopped machines as stopped, and its running ones as holding room", () => {
+    const words = overTotalWords(
+      parseOverTotal({
+        message: "Over your total.",
+        machines: [
+          { name: "worker-aaaaaaaaaa", size: "large", running: false },
+          { name: "worker-bbbbbbbbbb", size: "large", running: true },
+        ],
+      }),
+      (machine) => (machine === "worker-bbbbbbbbbb" ? ["Build the installer [thread t-1]"] : []),
+    );
+    expect(words.split("\n")[0]).toMatch(/^Every machine that holds room has a worker on it\./);
+    expect(words).toContain(
+      "- worker-bbbbbbbbbb: large, running, Build the installer [thread t-1]",
+    );
+    expect(words).toContain("1 stopped machine.");
+  });
 
   it.effect("reads any 409 an embedder's provider gives as over the total, as it always has", () =>
     Effect.gen(function* () {

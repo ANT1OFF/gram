@@ -79,8 +79,8 @@ are much slower across that boundary.
 | `CODEX_VERSION`       | unset                         | Codex from npm, when set                            |
 | `GH_VERSION`          | `2.104.0`                     | The GitHub CLI's release; empty leaves it out       |
 | `CHROMIUM`            | `1`                           | Chromium for the agent browser; empty leaves it out |
-| `NODE_IMAGE`          | `node:26.13.1-bookworm-slim`  | The image it runs on                                |
-| `BUILD_IMAGE`         | `node:26.13.1-bookworm`       | The image it builds in                              |
+| `NODE_IMAGE`          | `node:26.15.0-bookworm-slim`  | The image it runs on                                |
+| `BUILD_IMAGE`         | `node:26.15.0-bookworm`       | The image it builds in                              |
 
 ## The agent browser
 
@@ -218,7 +218,7 @@ A statement whose header has `typ` `gram-device+jwt` is for a person's lent devi
 path only: `/device/connect`, where the front forwards a device's dial once it has checked the
 device is registered to that person. It carries `device_key`, `workspace` and `path` beside the
 person's claims, and no other statement reaches that path. See
-[the control plane's dial](design/personal-device.md#the-control-planes-dial-as-built).
+the control plane's dial.
 
 The server holds public keys only, so it can't sign a statement itself. What you have to keep
 true around it:

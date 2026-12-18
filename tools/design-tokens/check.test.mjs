@@ -86,6 +86,30 @@ describe("design-token drift check", () => {
     ]);
   });
 
+  it("flags three dots that end a word, not spread syntax", () => {
+    expect(
+      tokens(
+        `const a = [...rest, ...more]; f({ ...props }); "Loading..."; <p>Saving…</p>; <span>Wait for it...</span>`,
+      ),
+    ).toEqual(["ellipsis Loading...", "ellipsis it..."]);
+  });
+
+  it("flags the uppercase class, not a first letter capitalised", () => {
+    expect(
+      tokens(
+        `"text-caption uppercase" 'md:uppercase' "first-letter:uppercase normal-case" s.toUpperCase()`,
+      ),
+    ).toEqual(["uppercase uppercase", "uppercase uppercase"]);
+  });
+
+  it("flags a left border in a status or accent colour, not a neutral one", () => {
+    expect(
+      tokens(
+        `<div className="border-l-2 border-destructive" /> <div className="border-accent/40 pl-2 border-l-4" /> cn("border-l-2", "border-l-warning") <ul className="border-l-2 border-border pl-2" /> <div className="border-l-2 border-edge" /> "border-l-0 border-accent" "border-l-2" "border-success"`,
+      ),
+    ).toEqual(["left-border border-l-2", "left-border border-l-4", "left-border border-l-2"]);
+  });
+
   it("ignores comments, though a bare word in prose can still match", () => {
     expect(
       tokens(
@@ -121,5 +145,10 @@ describe("design-token drift check", () => {
     const list = JSON.parse(readFileSync(join(root, "tools/design-tokens/allowlist.json"), "utf8"));
     expect(["warn", "error"]).toContain(list.mode);
     expect(Object.keys(list.files)).toEqual(Object.keys(list.files).toSorted());
+  });
+
+  it("gives every allowlisted file a reason, and no reason outlives its file", () => {
+    const list = JSON.parse(readFileSync(join(root, "tools/design-tokens/allowlist.json"), "utf8"));
+    expect(Object.keys(list.reasons ?? {}).toSorted()).toEqual(Object.keys(list.files));
   });
 });

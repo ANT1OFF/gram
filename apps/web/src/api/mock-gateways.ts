@@ -329,13 +329,52 @@ export function createMockGateways(
         return {
           models: [
             {
-              id: "gemini-4-hydrogen",
-              displayName: "Gemini 4 Hydrogen",
+              id: "gemini-4-neon",
+              displayName: "Gemini Neon",
               supportsEffort: true,
-              efforts: ["low", "high"],
+              efforts: ["low", "medium", "high", "xhigh"],
               isDefault: true,
             },
-            { id: "gemini-3.8-flash", displayName: "Gemini 3.8 Flash", supportsEffort: false },
+            {
+              id: "gemini-4-carbon",
+              displayName: "Gemini Carbon",
+              supportsEffort: true,
+              efforts: ["low", "medium", "high"],
+            },
+            {
+              id: "gemini-helium",
+              displayName: "Gemini Helium",
+              supportsEffort: true,
+              efforts: ["low", "medium", "high", "xhigh"],
+            },
+            {
+              id: "gemini-4-hydrogen",
+              displayName: "Gemini Hydrogen",
+              supportsEffort: true,
+              efforts: ["low", "medium", "high", "xhigh"],
+            },
+            {
+              id: "gemini-pro-orchestrator-neon",
+              displayName: "Orchestrator (Neon)",
+              supportsEffort: false,
+            },
+            {
+              id: "gemini-pro-orchestrator",
+              displayName: "Orchestrator (Carbon)",
+              supportsEffort: false,
+            },
+            {
+              id: "claude-opus-5-5",
+              displayName: "Claude Opus 5.5",
+              supportsEffort: true,
+              efforts: ["low", "medium", "high"],
+            },
+            {
+              id: "claude-sonnet-5-5",
+              displayName: "Claude Sonnet 5.5",
+              supportsEffort: true,
+              efforts: ["low", "medium", "high"],
+            },
           ],
         };
       if (profileId === undefined && agent === "opencode")

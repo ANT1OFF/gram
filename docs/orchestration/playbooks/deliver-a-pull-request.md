@@ -62,7 +62,8 @@ and briefs the worker for the rest.
   GitHub would merge it, pinned to the head it checked. It squash-merges unless `method` says otherwise.
   The thread is told when it merges, or why GitHub refused.
 - `pr` names a pull request other than the bound one, stacked ones included: a number in the checkout's
-  repo, `owner/repo#N` or its URL. Arming binds it, and is refused while another of the thread's is armed.
+  repo, `owner/repo#N` or its URL. Arming one the thread doesn't follow makes it the main one, or
+  follows it beside the main one while that is armed, so a thread can have several armed at once.
 - A hold keeps the intent armed but waiting: `hold: "<why>"`, with `holdWaitsOn: "person"` (the
   default: the user or a reviewer) or `"agent"` (a review bot's re-review, another worker's change).
   Lift it with `hold: null`, or `release: true`, which also drops the `after` list. A worker can't lift
@@ -124,5 +125,11 @@ fix what is yours:
 - **GitHub refused**: the thread is told why. Fix it, then arm again.
 - **A fenced merge in the ledger** (Gram can't tell whether it merged): only the user or the owning
   orchestrator resolves it, with `resolve_merge_fence`.
-- **After a restart or a turn that was cut off**: check `pr_status`, your worktree and git log before
-  you push, open a pull request or arm a merge again. It may have gone through.
+- **After a restart or a turn that was cut off**: when Gram continues a turn its restart cut off,
+  its note names each push, pull request, comment and merge Gram saw that turn start, and whether
+  it went through, failed or has no known result. Repeat none it says went through; for one with no
+  known result, look at `pr_status` or GitHub first. Gram doesn't see every outward action (`gh api`,
+  scripts, other connectors), so check anything you did by other means before repeating it. When
+  the note can't say (a harness or subagent Gram can't follow, a session on another machine) or the
+  turn was cut off another way, check `pr_status`, your worktree and git log before you push, open a
+  pull request or arm a merge again.

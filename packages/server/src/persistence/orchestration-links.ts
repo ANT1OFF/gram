@@ -19,9 +19,9 @@ export const unlinkOrchestrationIn = (
         data = CASE WHEN json_valid(data)
           THEN json_remove(data, '$.workspace.orchestratorThreadId') ELSE data END
       WHERE orchestrator_thread_id = ${id}`;
-    yield* sql`UPDATE threads SET data = json_remove(data, '$.spawnedBy')
-      WHERE CASE WHEN json_valid(data)
-        THEN json_extract(data, '$.spawnedBy.threadId') = ${id} ELSE 0 END`;
+    yield* sql`UPDATE threads SET thread_json = json_remove(thread_json, '$.spawnedBy')
+      WHERE CASE WHEN json_valid(thread_json)
+        THEN json_extract(thread_json, '$.spawnedBy.threadId') = ${id} ELSE 0 END`;
     if (!keepReports) yield* sql`DELETE FROM worker_reports WHERE thread_id = ${id}`;
     yield* sql`UPDATE dreams SET thread_id = NULL,
         data = CASE WHEN json_valid(data) THEN json_remove(data, '$.threadId') ELSE data END

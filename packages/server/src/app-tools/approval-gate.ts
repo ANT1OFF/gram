@@ -181,9 +181,11 @@ export const makeApprovalGate = (
             tool: name,
             message: userRejected
               ? `${otherAnswerer(answer.answeredBy, thread?.startedBy) ?? "The user"} declined ${name}${answer.message === undefined ? "" : `: ${answer.message}`}.${because}`
-              : withdrawn
-                ? `Gram did not run ${name}: its approval card was withdrawn unanswered (${resolution.reason}); nobody denied it. Call it again if still needed.${because}`
-                : `Gram did not run ${name}: ${resolution.origin === "runtime" ? "Gram couldn't record the answer to its approval card" : "its approval was denied, and Gram can't tell by whom"} (${resolution.reason}).${request} Check the thread before retrying.${because}`,
+              : resolution.reason === "merge-reservation-failed"
+                ? `Gram did not run ${name}: ${answer.message ?? "Gram didn't ask"}. Nobody was asked; call it again if still needed.${because}`
+                : withdrawn
+                  ? `Gram did not run ${name}: its approval card was withdrawn unanswered (${resolution.reason}); nobody denied it. Call it again if still needed.${because}`
+                  : `Gram did not run ${name}: ${resolution.origin === "runtime" ? "Gram couldn't record the answer to its approval card" : "its approval was denied, and Gram can't tell by whom"} (${resolution.reason}).${request} Check the thread before retrying.${because}`,
             approvalRequired: true,
             approvalResolution: resolution,
           });

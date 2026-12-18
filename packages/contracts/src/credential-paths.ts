@@ -14,6 +14,9 @@ const CREDENTIAL_NAMES = new Set([
   ".terraformrc",
   "credentials.tfrc.json",
   ".credentials.json",
+  "antigravity-oauth-token",
+  "antigravity-oauth-token-unified",
+  "antigravity-oauth-token-unified-session",
   "credentials",
   "credentials.json",
   "secret.json",
@@ -60,9 +63,14 @@ const CREDENTIAL_FILES = [
   [".gemini", "antigravity", "mcp_oauth_tokens.json"],
   [".gemini", "antigravity-cli", "mcp_oauth_tokens.json"],
   [".local", "share", "opencode", "auth.json"],
+  [".copilot", "config.json"],
+  ["copilot-owned-home", "config.json"],
 ] as const;
 
 const SSH_KEY = /^id_(?:rsa|dsa|ecdsa|ed25519|ecdsa_sk|ed25519_sk|xmss)(?:\.pub)?$/;
+const ANTIGRAVITY_LOGIN_COPY =
+  /^\.antigravity-oauth-token(?:-unified(?:-session)?)?\.(?:.+\.tmp|rollback-.+)$/;
+const OLD_ANTIGRAVITY_ROLLBACK = /^\.rollback-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 
 const contains = (segments: readonly string[], folder: readonly string[]) =>
   segments.some((_, start) =>
@@ -72,7 +80,10 @@ const contains = (segments: readonly string[], folder: readonly string[]) =>
 /**
  * Whether `path` looks like it holds a secret: `.env*`, keys and certificates (`*.pem`, `*.key`,
  * `id_*` SSH keys), registry and login files (`.npmrc`, `.netrc`, …), the coding agents' logins
- * (Claude's `.credentials.json`, Codex's and OpenCode's `auth.json`), keychains, and anything in
+ * (Antigravity's OAuth files including staged and recovery copies, Claude's `.credentials.json`,
+ * Codex's and OpenCode's `auth.json`, the `config.json` GitHub
+ * Copilot keeps its sign-in in when the keychain is off, in `~/.copilot` and in Gram's own
+ * `copilot-owned-home`), keychains, and anything in
  * a credential folder such as `~/.aws` or `~/.ssh`. Judged on the path alone, with either
  * separator; a file it misses is no more exposed than any other file the user can read.
  */
@@ -82,6 +93,12 @@ export function isCredentialPath(path: string): boolean {
   if (name === undefined) return false;
   const lower = name.toLowerCase();
   if (lower.startsWith(".env") || CREDENTIAL_NAMES.has(lower) || SSH_KEY.test(lower)) return true;
+  if (ANTIGRAVITY_LOGIN_COPY.test(lower)) return true;
+  if (
+    OLD_ANTIGRAVITY_ROLLBACK.test(lower) &&
+    contains(segments.slice(-3, -1), [".gemini", "antigravity-cli"])
+  )
+    return true;
   const dot = lower.lastIndexOf(".");
   if (dot > 0 && CREDENTIAL_EXTENSIONS.has(lower.slice(dot + 1))) return true;
   const folders = segments.slice(0, -1);
@@ -91,7 +108,7 @@ export function isCredentialPath(path: string): boolean {
   );
 }
 
-const AGENT_LOGIN_FOLDERS = [[".claude"], [".codex"]] as const;
+const AGENT_LOGIN_FOLDERS = [[".claude"], [".codex"], [".copilot"]] as const;
 
 /**
  * The folders no session runs in, as they sit in a home: the credential folders and the agents'
@@ -105,7 +122,7 @@ export const CREDENTIAL_FOLDERS_IN_HOME: ReadonlyArray<ReadonlyArray<string>> = 
 
 /**
  * Whether `path` is a credential folder (`~/.ssh`, `~/.aws`, …), an agent's login folder
- * (`~/.claude`, `~/.codex`) or inside one, judged on the path's names alone. A session never runs
+ * (`~/.claude`, `~/.codex`, `~/.copilot`) or inside one, judged on the path's names alone. A session never runs
  * there, and a folder picker never offers one. The name is only the first test: a host also
  * compares where the folder really is with where those folders really are.
  */

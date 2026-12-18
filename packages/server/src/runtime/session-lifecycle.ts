@@ -144,6 +144,8 @@ export interface SessionLifecycleDeps {
   readonly isShuttingDown: () => boolean;
   readonly markShutdownFailed: () => void;
   readonly currentAppTools: () => AppToolRegistryPort | undefined;
+  /** Where a session of a thread on this machine keeps its outward log (`OutwardTurns.logFor`). */
+  readonly outwardLogFor: (threadId: ThreadId) => string | undefined;
   /**
    * The workspace's shared folder on the thread's machine, for its session, and the state of that
    * copy for its note; none without one.
@@ -211,6 +213,7 @@ const sessionLifecycle = ({
   isShuttingDown,
   markShutdownFailed,
   currentAppTools,
+  outwardLogFor,
   sharedFolder,
   namedShared,
   workerHosts,
@@ -605,6 +608,8 @@ const sessionLifecycle = ({
               ]
                 .filter((part) => part !== undefined && part !== "")
                 .join("\n\n");
+        const outwardLog =
+          sessionHostOf(thread) === LOCAL_HOST_ID ? outwardLogFor(rt.threadId) : undefined;
         const open = (options: ResumeOptions) =>
           host.open({
             threadId: rt.threadId,
@@ -645,6 +650,7 @@ const sessionLifecycle = ({
               ? {}
               : { outwardGate: policy.outwardGate }),
             ...(hooked ? hookedSessionOptions : {}),
+            ...(outwardLog === undefined ? {} : { outwardLog }),
             ...(policy.confineWrites === true ? { confineWrites: true } : {}),
             ...(untrustedTree ? { untrustedTree: true } : {}),
             ...(policy.pinCwd === true ? { pinCwd: true } : {}),

@@ -11,41 +11,46 @@ import {
   type VirtualItem,
   type Virtualizer,
 } from "@tanstack/react-virtual";
-import { ArrowDown } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { useMarkdown } from "@/components/ai-elements/markdown-loader";
 import { agentLabel } from "@/agents/agent-label";
-import { Button } from "@/components/ui/button";
 import { useShortcut } from "@/keyboard/registry";
+import { useLayoutSync } from "@/lib/effects";
 import { useStable } from "@/lib/use-stable";
 import { heldReadingPlace, holdReadingPlace, releaseReadingPlace } from "@/settings/leave-settings";
 import { cn } from "@/lib/utils";
-import { StreamExtrasView, useOrchestratorStreamContext } from "@/orchestration/stream-context";
-import { digestOf } from "@/orchestration/stream-model";
+import { useOrchestratorStreamContext } from "@/orchestration/stream-context";
 import { useThreadsStore } from "@/stores/threads";
 import { useConversationOnly } from "@/stores/conversation-only";
 import { isFoldOpen, useTurnFolds } from "@/stores/turn-folds";
 
-import { AwaitingToolsProvider } from "./awaiting-tools";
 import { CompactingLine } from "./compaction-marker";
 import { StartingProgress } from "./starting-progress";
 import { StopReceiptLine, useStopReceipt } from "./stop-receipt";
 import { startingSteps } from "./starting-progress-model";
 import { EmptyThread } from "./empty-thread";
 import { HOLD_UNDER_POINTER } from "./hold-under-pointer";
-import { retryHiddenOf } from "./attempt-model";
-import { MessageBlock } from "./message-block";
+import { incrementalRetryHidden } from "./attempt-model";
 import { isToolPart, type Chapter } from "./parts";
-import { runningSubagents } from "./subagent-strip-model";
+import {
+  EarlierRow,
+  FollowingLive,
+  JUMP_PILL,
+  JumpLabel,
+  Row,
+  TranscriptProviders,
+  UnreadDivider,
+  useTranscriptProvided,
+} from "./transcript-row";
+import { runningSubagents, type RunningSubagent } from "./subagent-strip-model";
 import type { ScrollAnchor } from "./find-bar";
 import { ConversationRail } from "./table-of-contents";
 import { showsInConversation } from "./conversation-only";
-import { reuseFolds, turnFolds, type MessageFold } from "./tool-group-model";
+import { incrementalTurnFolds, type MessageFold, type TurnFoldsCache } from "./tool-group-model";
+import { useHasHostCard } from "./tool-cards";
 import { useWaitLine, WaitLine } from "./wait-line";
 import { WorkingLine } from "./working-line";
-import { FileRefsProvider } from "./file-ref-link";
-import { PrRefsProvider } from "./pr-ref-link";
 import {
   beginScrollGesture,
   consumeScrollGesture,
@@ -169,6 +174,7 @@ export function Transcript({
   messages: loadedMessages,
   subagents,
   subagentUsage,
+  runningSubagentRuns,
   streamingIds,
   turnEnds,
   turnUndos = NO_TURN_UNDOS,
@@ -194,6 +200,8 @@ export function Transcript({
   subagents: ReadonlyMap<string, readonly GramUIMessage[]>;
   /** The latest counts for each subagent run, keyed by its tool call id. */
   subagentUsage: ReadonlyMap<string, SubagentUsageData>;
+  /** Precomputed running subagents when the caller already derived them for the strip. */
+  runningSubagentRuns?: readonly RunningSubagent[] | undefined;
   streamingIds: ReadonlySet<string>;
   /** Each finished turn's last reply, by message id; see `turnEndMessages`. */
   turnEnds: ReadonlyMap<string, TurnId>;
@@ -292,36 +300,49 @@ export function Transcript({
   const endRoom = FADE_PX + (tailLine ? compactingRow : 0);
   const orchestrated = useOrchestratorStreamContext() !== undefined;
   const background = useThreadsStore((s) => s.byId[threadId]?.background);
+  const hasCard = useHasHostCard();
   const workingCalls = useStable(
-    useMemo(
-      () =>
-        new Set([
-          ...runningSubagents({
-            top: messages,
-            children: subagents,
-            usage: subagentUsage,
-            streamingIds,
-          }).map((run) => run.toolCallId),
-          ...(background ?? []).flatMap((task) => task.toolCallId ?? []),
-        ]),
-      [messages, subagents, subagentUsage, streamingIds, background],
-    ),
+    useMemo(() => {
+      const runs =
+        runningSubagentRuns ??
+        runningSubagents({
+          top: messages,
+          children: subagents,
+          usage: subagentUsage,
+          streamingIds,
+        });
+      const ids = new Set<string>();
+      for (const run of runs) ids.add(run.toolCallId);
+      if (background !== undefined) {
+        for (const task of background) {
+          if (task.toolCallId !== undefined) ids.add(task.toolCallId);
+        }
+      }
+      return ids;
+    }, [runningSubagentRuns, messages, subagents, subagentUsage, streamingIds, background]),
     sameIds,
   );
-  const builtFolds = useMemo(
+  const foldCacheRef = useRef<TurnFoldsCache | undefined>(undefined);
+  const foldCache = useMemo(
     () =>
-      orchestrated || conversationOnly ? NO_FOLDS : turnFolds(messages, inProgress, workingCalls),
-    [messages, inProgress, orchestrated, conversationOnly, workingCalls],
+      orchestrated || conversationOnly
+        ? undefined
+        : incrementalTurnFolds(foldCacheRef.current, messages, inProgress, workingCalls, hasCard),
+    [messages, inProgress, orchestrated, conversationOnly, workingCalls, hasCard],
   );
+  const folds = foldCache?.folds ?? NO_FOLDS;
+  const retryCacheRef = useRef<
+    { readonly messages: readonly GramUIMessage[]; readonly value: ReadonlySet<string> } | undefined
+  >(undefined);
   const retryHidden = useMemo(
-    () => (orchestrated ? NO_RETRY_HIDDEN : retryHiddenOf(messages)),
+    () =>
+      orchestrated ? NO_RETRY_HIDDEN : incrementalRetryHidden(retryCacheRef.current, messages),
     [messages, orchestrated],
   );
-  const keptFolds = useRef(NO_FOLDS);
-  const folds = useMemo(() => reuseFolds(keptFolds.current, builtFolds), [builtFolds]);
-  useLayoutEffect(() => {
-    keptFolds.current = folds;
-  }, [folds]);
+  useLayoutSync(() => {
+    foldCacheRef.current = foldCache;
+    retryCacheRef.current = orchestrated ? undefined : { messages, value: retryHidden };
+  }, [foldCache, orchestrated, messages, retryHidden]);
   const openFolds = useTurnFolds((s) => s.open);
   const closedFold = (messageId: string) => {
     const fold = folds.get(messageId);
@@ -329,7 +350,7 @@ export function Transcript({
   };
   const revealFold = useCallback(
     (messageId: string | undefined) => {
-      const fold = messageId === undefined ? undefined : keptFolds.current.get(messageId);
+      const fold = messageId === undefined ? undefined : foldCacheRef.current?.folds.get(messageId);
       if (fold === undefined || fold.hidden.size === 0) return false;
       const store = useTurnFolds.getState();
       if (isFoldOpen(store.open, threadId, fold.turn)) return false;
@@ -448,11 +469,12 @@ export function Transcript({
   }, [earlier, loading, loadingEarlier, earlierFailed, count, onLoadEarlier]);
 
   const compactingSince = compaction?.startedAt;
+  const lastMessageId = messages.at(-1)?.id;
   useEffect(() => {
-    if (following.current && held.current === undefined && messages.length > 0) {
-      virtualizer.scrollToIndex(messages.length - 1, { align: "end" });
+    if (following.current && held.current === undefined && count > 0) {
+      virtualizer.scrollToIndex(count - 1, { align: "end" });
     }
-  }, [messages, compactingSince, compactingRow, tailLine, virtualizer]);
+  }, [count, lastMessageId, compactingSince, compactingRow, tailLine, virtualizer]);
 
   const appliedJump = useRef<JumpRequest>(undefined);
   const jumpIndex =
@@ -693,7 +715,7 @@ export function Transcript({
 
   const totalSize = virtualizer.getTotalSize();
   useLayoutEffect(() => {
-    setScrolledEnd(scrolledToEnd(scrollRef.current));
+    if (!isFollowing) setScrolledEnd(scrolledToEnd(scrollRef.current));
   }, [totalSize, isFollowing]);
 
   const interruptJump = (reader = true) => {
@@ -748,6 +770,82 @@ export function Transcript({
       ? undefined
       : chapters.findLast((chapter) => chapter.index <= firstVisible)?.id;
 
+  const retryLoadEarlier = useCallback(() => onLoadEarlier?.(true), [onLoadEarlier]);
+  const providersMounted = useTranscriptProvided();
+  const rowsBody = (
+    <div className="relative w-full thread-column" style={{ height: virtualizer.getTotalSize() }}>
+      {earlier ? (
+        <EarlierRow
+          height={EARLIER_ROW}
+          loading={loadingEarlier}
+          failed={earlierFailed}
+          onLoad={retryLoadEarlier}
+        />
+      ) : null}
+      {virtualizer.getVirtualItems().map((item) => {
+        const message = messages[item.index]!;
+        const id = message.id;
+        const closed = closedFold(id);
+        const retried = retryHidden.has(id);
+        const workOnly = conversationOnly && !showsInConversation(message);
+        const hasTask = hasSubagentTool(message);
+        const rowTurnEnd = turnEndOf(id);
+        return (
+          <div
+            key={item.key}
+            data-index={item.index}
+            data-message-id={id}
+            data-flash={flashId === id ? "true" : undefined}
+            ref={virtualizer.measureElement}
+            tabIndex={-1}
+            className={cn(
+              "absolute top-0 left-0 w-full rounded-(--radius-md) px-6 outline-none transition-[background-color,box-shadow] duration-(--dur-fast) [contain:content] [overflow-clip-margin:1rem] focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset data-[flash=true]:bg-highlight/10 data-[flash=true]:ring-2 data-[flash=true]:ring-highlight/50 data-[flash=true]:ring-inset",
+              closed?.empty !== true && !retried && !workOnly && "py-1.5",
+            )}
+            style={{ transform: `translateY(${item.start}px)` }}
+          >
+            {id === unreadFrom && <UnreadDivider />}
+            {!retried && (
+              <Row
+                threadId={threadId}
+                message={message}
+                streamingIds={
+                  hasTask || orchestrated || streamingIds.has(id) ? streamingIds : NOT_STREAMING
+                }
+                subagents={hasTask ? subagents : NO_SUBAGENTS}
+                subagentUsage={hasTask ? subagentUsage : NO_SUBAGENT_USAGE}
+                animate={animate}
+                turnEnd={rowTurnEnd}
+                turnUndo={rowTurnEnd === undefined ? undefined : turnUndos.get(rowTurnEnd)}
+                fold={folds.get(id)}
+                foldOpen={closed === undefined}
+              />
+            )}
+          </div>
+        );
+      })}
+      {tailLine && (
+        <div
+          ref={measureCompacting}
+          className="absolute left-0 flow-root w-full px-6"
+          style={{ top: virtualizer.getTotalSize() - endRoom }}
+        >
+          {compactingLine !== undefined ? (
+            <CompactingLine compaction={compactingLine} />
+          ) : startLine !== undefined ? (
+            <StartingProgress threadId={threadId} steps={startLine} />
+          ) : stopLine !== undefined ? (
+            <StopReceiptLine threadId={threadId} receipt={stopLine} />
+          ) : workingSince !== undefined && !waitLine ? (
+            <WorkingLine since={workingSince} />
+          ) : (
+            waitLine && <WaitLine threadId={threadId} />
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="@container relative min-h-0 flex-1">
       {live && inProgress && messages.length > 0 ? (
@@ -779,7 +877,7 @@ export function Transcript({
           earlier={earlier}
           loadingEarlier={loadingEarlier}
           earlierFailed={earlierFailed}
-          onLoadEarlier={() => onLoadEarlier?.(true)}
+          onLoadEarlier={retryLoadEarlier}
         />
       )}
       <div
@@ -912,7 +1010,7 @@ export function Transcript({
             setFollowing(false);
           else if (!following.current && input.resume) setFollowing(true);
           lastScrollTop.current = el.scrollTop;
-          setScrolledEnd(bottom <= 0);
+          if (!following.current) setScrolledEnd(bottom <= 0);
           el.toggleAttribute("data-under", el.scrollTop > 0);
           if (!following.current) wantEarlier(el);
         }}
@@ -925,109 +1023,12 @@ export function Transcript({
           </p>
         ) : messages.length === 0 ? (
           <EmptyThread threadId={threadId} />
+        ) : providersMounted ? (
+          rowsBody
         ) : (
-          <PrRefsProvider threadId={threadId}>
-            <FileRefsProvider threadId={threadId}>
-              <AwaitingToolsProvider threadId={threadId}>
-                <div
-                  className="relative w-full thread-column"
-                  style={{ height: virtualizer.getTotalSize() }}
-                >
-                  {earlier ? (
-                    <div
-                      className="absolute top-0 left-0 flex w-full items-center justify-center"
-                      style={{ height: EARLIER_ROW }}
-                    >
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        pending={loadingEarlier}
-                        pendingLabel="Loading earlier messages…"
-                        onClick={() => onLoadEarlier?.(true)}
-                      >
-                        {earlierFailed
-                          ? "Couldn't load earlier messages. Try again"
-                          : "Show earlier messages"}
-                      </Button>
-                    </div>
-                  ) : null}
-                  {virtualizer.getVirtualItems().map((item) => {
-                    const id = messages[item.index]!.id;
-                    const closed = closedFold(id);
-                    const retried = retryHidden.has(id);
-                    const workOnly =
-                      conversationOnly && !showsInConversation(messages[item.index]!);
-                    return (
-                      <div
-                        key={item.key}
-                        data-index={item.index}
-                        data-message-id={id}
-                        data-flash={flashId === id ? "true" : undefined}
-                        ref={virtualizer.measureElement}
-                        tabIndex={-1}
-                        className={cn(
-                          "absolute top-0 left-0 w-full rounded-(--radius-md) px-6 outline-none transition-[background-color,box-shadow] duration-(--dur-fast) [contain:content] [overflow-clip-margin:1rem] focus-visible:ring-2 focus-visible:ring-ring/60 focus-visible:ring-inset data-[flash=true]:bg-highlight/10 data-[flash=true]:ring-2 data-[flash=true]:ring-highlight/50 data-[flash=true]:ring-inset",
-                          closed?.empty !== true && !retried && !workOnly && "py-1.5",
-                        )}
-                        style={{ transform: `translateY(${item.start}px)` }}
-                      >
-                        {id === unreadFrom && <UnreadDivider />}
-                        {!retried && (
-                          <Row
-                            threadId={threadId}
-                            message={messages[item.index]!}
-                            streamingIds={streamingIds}
-                            subagents={subagents}
-                            subagentUsage={subagentUsage}
-                            animate={animate}
-                            turnEnd={turnEndOf(id)}
-                            turnUndos={turnUndos}
-                            fold={folds.get(id)}
-                            foldOpen={closed === undefined}
-                          />
-                        )}
-                      </div>
-                    );
-                  })}
-                  {tailLine && (
-                    <div
-                      ref={measureCompacting}
-                      className="absolute left-0 flow-root w-full px-6"
-                      style={{ top: virtualizer.getTotalSize() - endRoom }}
-                    >
-                      {compactingLine !== undefined ? (
-                        <CompactingLine compaction={compactingLine} />
-                      ) : startLine !== undefined ? (
-                        <StartingProgress threadId={threadId} steps={startLine} />
-                      ) : stopLine !== undefined ? (
-                        <StopReceiptLine threadId={threadId} receipt={stopLine} />
-                      ) : workingSince !== undefined && !waitLine ? (
-                        <WorkingLine since={workingSince} />
-                      ) : (
-                        waitLine && <WaitLine threadId={threadId} />
-                      )}
-                    </div>
-                  )}
-                </div>
-              </AwaitingToolsProvider>
-            </FileRefsProvider>
-          </PrRefsProvider>
+          <TranscriptProviders threadId={threadId}>{rowsBody}</TranscriptProviders>
         )}
       </div>
-    </div>
-  );
-}
-
-function UnreadDivider() {
-  return (
-    <div
-      role="separator"
-      aria-label="New since you last looked"
-      data-testid="unread-divider"
-      className="flex items-center gap-2 pb-2 text-meta font-medium text-link"
-    >
-      New
-      <span aria-hidden className="h-px flex-1 bg-primary/50" />
     </div>
   );
 }
@@ -1037,131 +1038,5 @@ const scrolledToEnd = (el: HTMLElement | null) =>
 
 const canScroll = (el: HTMLElement) => el.scrollHeight - el.clientHeight > 1;
 
-const ARRIVAL_MS = 3000;
-
 const NO_TURN_UNDOS: ReadonlyMap<TurnId, TurnUndoData> = new Map();
 const NO_RETRY_HIDDEN: ReadonlySet<string> = new Set();
-
-function Row({
-  threadId,
-  message,
-  streamingIds,
-  subagents,
-  subagentUsage,
-  animate,
-  turnEnd,
-  turnUndos,
-  fold,
-  foldOpen,
-}: {
-  threadId: ThreadId;
-  message: GramUIMessage;
-  streamingIds: ReadonlySet<string>;
-  subagents: ReadonlyMap<string, readonly GramUIMessage[]>;
-  subagentUsage: ReadonlyMap<string, SubagentUsageData>;
-  animate: boolean;
-  turnEnd: TurnId | undefined;
-  turnUndos: ReadonlyMap<TurnId, TurnUndoData>;
-  fold: MessageFold | undefined;
-  foldOpen: boolean;
-}) {
-  const live = hasSubagentTool(message);
-  const [arriving] = useState(
-    () =>
-      animate &&
-      message.role === "user" &&
-      Date.now() - (message.metadata?.createdAt ?? 0) < ARRIVAL_MS,
-  );
-  const stream = useOrchestratorStreamContext();
-  const streamed = stream !== undefined && digestOf(message) !== undefined;
-  return (
-    <div className={arriving ? "gram-arrive" : undefined}>
-      {!streamed && (
-        <MessageBlock
-          threadId={threadId}
-          message={message}
-          streamingIds={live || streamingIds.has(message.id) ? streamingIds : NOT_STREAMING}
-          subagents={live ? subagents : NO_SUBAGENTS}
-          subagentUsage={live ? subagentUsage : NO_SUBAGENT_USAGE}
-          animate={animate}
-          turnEnd={turnEnd}
-          turnUndo={turnEnd === undefined ? undefined : turnUndos.get(turnEnd)}
-          fold={fold}
-          foldOpen={foldOpen}
-        />
-      )}
-      <StreamExtrasView
-        messageId={message.id}
-        renderReply={(reply) => (
-          <MessageBlock
-            threadId={threadId}
-            message={reply}
-            streamingIds={streamingIds.has(reply.id) ? streamingIds : NOT_STREAMING}
-            subagents={NO_SUBAGENTS}
-            subagentUsage={NO_SUBAGENT_USAGE}
-            animate={false}
-            turnEnd={undefined}
-            turnUndo={undefined}
-            fold={undefined}
-            foldOpen={false}
-          />
-        )}
-      />
-    </div>
-  );
-}
-
-const PILL =
-  "absolute bottom-6 thread-column-center z-10 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-edge bg-popover px-2.5 py-1 text-meta shadow-raised";
-
-const JUMP_PILL = cn(
-  PILL,
-  "text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
-  "phone:right-4 phone:left-auto phone:size-11 phone:translate-x-0 phone:justify-center phone:px-0",
-);
-
-function JumpLabel({ children }: { children: string }) {
-  return (
-    <>
-      <ArrowDown aria-hidden className="hidden size-icon-bar phone:block" />
-      <span className="phone:sr-only">{children}</span>
-    </>
-  );
-}
-
-function FollowingLive({
-  following,
-  streaming,
-  pressing,
-  onJump,
-}: {
-  following: boolean;
-  streaming: boolean;
-  pressing: boolean;
-  onJump: () => void;
-}) {
-  const dot = (
-    <span
-      aria-hidden
-      data-testid="following-live-dot"
-      data-streaming={streaming}
-      className={cn("size-1.5 rounded-full bg-status-working", streaming && "gram-breathe")}
-    />
-  );
-  return following ? (
-    <span role="status" data-testid="following-live" className={cn(PILL, "text-muted-foreground")}>
-      {dot}
-      Following live
-    </span>
-  ) : (
-    <button
-      type="button"
-      data-testid="jump-to-live"
-      className={cn(JUMP_PILL, pressing && "pointer-events-none")}
-      onClick={onJump}
-    >
-      <span className="contents phone:hidden">{dot}</span>
-      <JumpLabel>Jump to live</JumpLabel>
-    </button>
-  );
-}

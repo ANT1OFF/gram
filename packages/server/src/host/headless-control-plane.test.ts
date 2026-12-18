@@ -4,6 +4,7 @@
 // host parts over the fake agent. Nothing runs in the server; an orchestrator and a worker run on
 // the machine.
 
+import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { KEYLESS_ANSWER } from "../rpc/handlers/respond.ts";
 import { execFileSync } from "node:child_process";
@@ -14,6 +15,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  writeFileSync,
   realpathSync,
   rmSync,
 } from "node:fs";
@@ -73,6 +75,8 @@ import {
 import { HOST_FEATURES, HOST_SERVES, type HostService, serveHost } from "./protocol.ts";
 import { appToolsAt } from "./remote-app-tools.ts";
 import { reposOn } from "./repos.ts";
+import { jobsOn } from "./jobs.ts";
+import { exitGate } from "../jobs/test-exit-gate.ts";
 import { sessionsOnHost } from "./sessions.ts";
 import { terminalsOnHost } from "./terminals.ts";
 import { HOST_THREADS_DIR, threadPlacesOnHost } from "./thread-places.ts";
@@ -198,6 +202,8 @@ const machineService = (
         features: HOST_FEATURES,
         platform: process.platform,
         pid: process.pid,
+        diskId: randomUUID(),
+        bootId: randomUUID(),
       },
       files: filesOn(proc),
       folders,
@@ -209,6 +215,7 @@ const machineService = (
       git: gitOn(proc),
       terminals: yield* terminalsOnHost,
       sessions: gatedSessions(sessions, folders.gate),
+      jobs: yield* jobsOn(sessions, folders.gate, []),
       scan: Effect.succeed({ listening: new Map(), children: new Map() }),
       status: hostStatusOf(
         Effect.succeed("signedIn" as const),
@@ -895,6 +902,110 @@ describe.skipIf(!hasGit)("a headless control plane", () => {
         );
         expect(worker.options.model).toMatchObject({ agent: "codex", model: "fake-opus" });
         expect(worker.options.outwardGate).toBeDefined();
+
+        if (process.platform !== "win32") {
+          yield* eventually(
+            "the worker's first turn",
+            Effect.sync(() => worker.sent.length > 0),
+          );
+          expect(worker.options.permissionMode).toBe("bypassPermissions");
+          const workerTools = tools.at(-1)!;
+          const denied = yield* Effect.promise(() =>
+            workerTools.call("start_job", {
+              label: "wrong machine",
+              command: "true",
+              host: "local",
+            }),
+          );
+          expect(denied.isError).toBe(true);
+          const gate = yield* exitGate;
+          const script = `console.log("TEST_TOKEN=privateValue");console.log("compiling module");require("node:net").connect(${gate.port},"127.0.0.1").on("end",()=>{console.log("remote compile failed");process.exitCode=7}).resume();`;
+          const acquired = yield* Effect.promise(() =>
+            workerTools.call("acquire_lock", { name: "build" }),
+          );
+          expect(acquired.isError).not.toBe(true);
+          const started = yield* Effect.promise(() =>
+            workerTools.call("start_job", {
+              lock: "build",
+              label: "compile",
+              host: "codex box",
+              expectedMinutes: 40,
+              command: `exec "${process.execPath}" -e '${script}'`,
+              logPath: "remote.log",
+            }),
+          );
+          expect(started.isError, JSON.stringify(started.content)).not.toBe(true);
+          const socket = yield* Effect.promise(() => gate.connected);
+          yield* worker.completeTurn("Waiting for the job.");
+          const active = yield* eventually(
+            "live output on the machine",
+            Effect.gen(function* () {
+              const store = yield* ThreadStore;
+              const row = yield* store.getThread(worker.options.threadId);
+              return row.jobs?.find((job) => job.tail.includes("compiling module"));
+            }).pipe(Effect.provideContext(server)),
+          );
+          expect(active.state).toBe("running");
+          expect(active.tail).not.toContain("privateValue");
+          expect(worker.sent).toHaveLength(1);
+          const at = performance.now();
+          socket.end();
+          const notice = yield* eventually(
+            "job exit on the machine",
+            Effect.sync(() =>
+              worker.sent.find((input) => input.text.includes("remote compile failed")),
+            ),
+          );
+          expect(performance.now() - at).toBeLessThan(10000);
+          expect(notice.text).toContain("code 7");
+          expect(worker.sent).toHaveLength(2);
+          expect(readFileSync(join(worker.options.cwd, "remote.log"), "utf8")).toContain(
+            "remote compile failed",
+          );
+          const stored = yield* Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            return (yield* store.listThreads).find((row) => row.id === worker.options.threadId);
+          }).pipe(Effect.provideContext(server));
+          expect(stored?.jobs).toMatchObject([{ hostId, state: "exited", code: 7 }]);
+          yield* eventually(
+            "the joined job gives back the workspace slot",
+            Effect.gen(function* () {
+              const state = yield* (yield* ThreadStore).getWorkspace(stored!.workspaceId!);
+              return state.resourceLocks?.some(
+                (lock) => lock.name === "build" && lock.releases === 1 && !lock.holders.length,
+              );
+            }).pipe(Effect.provideContext(server)),
+          );
+          const armed = yield* Effect.promise(() =>
+            workerTools.call("schedule_wake", {
+              condition: {
+                kind: "fileContains",
+                host: "codex box",
+                path: "result.txt",
+                marker: "done",
+              },
+              note: "collect",
+            }),
+          );
+          expect(armed.isError, JSON.stringify(armed.content)).not.toBe(true);
+          yield* worker.completeTurn("Waiting for a file.");
+          yield* eventually(
+            "the joined worker at rest",
+            Effect.gen(function* () {
+              const status = yield* (yield* ThreadRuntimes).status(stored!.id);
+              return status === "idle";
+            }).pipe(Effect.provideContext(server)),
+          );
+          writeFileSync(join(worker.options.cwd, "result.txt"), "done private-output");
+          const fileWake = yield* eventually(
+            "file condition from the joined machine",
+            Effect.sync(() =>
+              worker.sent.find((input) => input.text.includes("condition: fileContains")),
+            ),
+          );
+          expect(fileWake.text).not.toContain("private-output");
+          expect(worker.sent).toHaveLength(3);
+        }
 
         // Nothing ran here.
         const serverFake = yield* FakeAgentControl.pipe(Effect.provideContext(serverAgents));

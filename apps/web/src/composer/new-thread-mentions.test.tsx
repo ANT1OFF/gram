@@ -12,13 +12,21 @@ import { NewThreadDraft } from "./new-thread-draft";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   useServerSettings.setState({ settings: undefined });
 });
 
 /** The draft over the mock, with `folder` typed as the project path. */
-const setup = async (folder: string) => {
+const setup = async (folder: string, projectsReady?: Promise<void>) => {
   useServerSettings.setState({ settings: DEFAULT_SETTINGS });
   const api = createMockApi({ speed: 0, autoplay: false });
+  if (projectsReady) {
+    const projects = api.listProjects();
+    vi.spyOn(api, "listProjects").mockImplementation(async () => {
+      await projectsReady;
+      return projects;
+    });
+  }
   const fsFiles = vi.spyOn(api, "fsFiles");
   await renderInRouter(<NewThreadDraft />, { api });
   // The path field is under More options, folded once a folder resolves.
@@ -114,17 +122,40 @@ describe("New thread draft @ mentions", () => {
   });
 
   it("offers nothing while no folder is chosen", async () => {
-    const { fsFiles, prompt, user } = await setup("");
+    const projects = Promise.withResolvers<void>();
+    const { fsFiles, prompt, user } = await setup("", projects.promise);
     await user.click(prompt);
     await user.type(prompt, "@src");
-    // Past the folder check's debounce and the projects query, which is when an untyped field used
-    // to fall back to a recent project and open the list.
-    await new Promise((resolve) => setTimeout(resolve, 900));
+    // Let recent projects arrive after the field was cleared, then run past the folder debounce.
+    // An untyped path used to fall back to a recent project and open the list here.
+    vi.useFakeTimers();
+    await act(async () => {
+      projects.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(() => vi.advanceTimersByTimeAsync(900));
     expect(
       screen.getByRole<HTMLInputElement>("combobox", { name: "Project path", hidden: true }).value,
     ).toBe("");
     expect(files()).toBeNull();
     expect(fsFiles).not.toHaveBeenCalled();
     expect(prompt.value).toBe("@src");
+  });
+
+  it("keeps More options open while typing a path after opening with no folder", async () => {
+    useServerSettings.setState({ settings: DEFAULT_SETTINGS });
+    const api = createMockApi({ speed: 0, autoplay: false });
+    vi.spyOn(api, "listProjects").mockResolvedValue([]);
+    await renderInRouter(<NewThreadDraft />, { api });
+
+    const toggle = screen.getByTestId("new-more-options");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const path = screen.getByRole("combobox", { name: "Project path" });
+    fireEvent.change(path, { target: { value: "/Users/dev/code/web" } });
+
+    const status = await screen.findByTestId("folder-status");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(status.closest("[hidden]")).toBeNull();
+    expect(path.closest("[hidden]")).toBeNull();
   });
 });

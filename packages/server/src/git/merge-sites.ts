@@ -1,5 +1,10 @@
+import { prName } from "./check-texts.ts";
+import { ASK_AGAIN, approvalBlocker } from "./merge-blockers.ts";
+import { explainOwnershipBlocker, workerPrBlocker, OWNERSHIP_BLOCKERS } from "./worker-pr.ts";
 import {
   type Checkout,
+  type BoundPr,
+  type MergeIntent,
   currentBaseOf,
   isLocalHost,
   mergeReviewPolicyOf,
@@ -8,10 +13,10 @@ import {
   reviewBotsOf,
   type Thread,
 } from "@gram/contracts";
-import { samePath } from "@gram/git";
+import { Proc, samePath } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { folderExists } from "../fs/folders.ts";
-import type { ThreadStoreShape } from "../persistence/thread-store.ts";
+import { ThreadStore, type ThreadStoreShape } from "../persistence/thread-store.ts";
 import { type CheckSite, checkSiteOf } from "./check-site.ts";
 import { isMainPr, type PrRef } from "./extra-prs.ts";
 import type { LocalChecksShape } from "./local-checks.ts";
@@ -165,3 +170,29 @@ export const makeMergeChecks = (
 
   return { siteOf, declaredCiOnlyFor, laneDirFor, localCheckFor, policyFor };
 };
+
+export const checkProvenanceFor =
+  (store: ThreadStoreShape, proc: Proc["Service"]) =>
+  (
+    thread: Thread,
+    bound: BoundPr,
+    badge: PrStatus,
+    head: string,
+    intent: MergeIntent | undefined,
+  ): Effect.Effect<string | undefined> =>
+    Effect.gen(function* () {
+      if (
+        intent?.allowedBy === "user" &&
+        intent.approved?.head === head &&
+        approvalBlocker(intent, badge) === undefined
+      )
+        return undefined;
+      return yield* workerPrBlocker(thread, bound.repo, bound.number, head).pipe(
+        Effect.provideService(ThreadStore, store),
+        Effect.provideService(Proc, proc),
+        Effect.orElseSucceed(() => OWNERSHIP_BLOCKERS.unverified),
+      );
+    });
+
+export const checkOwnershipWait = (bound: PrRef, head: string, provenance: string) =>
+  `Gram doesn't run its own check of ${head.slice(0, 7)} on this machine, since ${prName(bound)} isn't this thread's own (${explainOwnershipBlocker(provenance).reason}) and the user didn't approve merging this head; CI on the head can still satisfy the merge, or ${ASK_AGAIN}`;

@@ -132,6 +132,8 @@ export function LinkQuestion() {
   );
 }
 
+const SHELL_ASKS: LinkSafetyConfig = { enabled: false };
+
 const PAGE_ASKS: LinkSafetyConfig = {
   enabled: true,
   onLinkCheck: (url) => isTrustedLink(url, usePageTrustedLinks.getState().hosts),
@@ -143,4 +145,4 @@ const PAGE_ASKS: LinkSafetyConfig = {
  * the page hands every link straight to it; in a browser the page asks itself.
  */
 export const messageLinkSafety = (): LinkSafetyConfig =>
-  shellAsksAboutLinks() ? { enabled: false } : PAGE_ASKS;
+  shellAsksAboutLinks() ? SHELL_ASKS : PAGE_ASKS;

@@ -80,6 +80,7 @@ import {
 } from "../platform/unstable.ts";
 import type { HostAttachments, HostFileReads } from "./file-reads.ts";
 import type { HostThreadPlaces } from "./thread-places.ts";
+import { jobCalls, jobsServed, type HostJobs, type HostJobsConnection } from "./jobs.ts";
 import type { HostCheckRequest, HostChecks } from "./checks.ts";
 import type { HostFiles } from "./files.ts";
 import type { HostFolders } from "./folders.ts";
@@ -172,6 +173,7 @@ export interface HostService {
   readonly claude?: HostClaudeToken;
   /** What it can run, checked afresh: its Claude sign-in and its tools. */
   readonly status?: Effect.Effect<HostStatus>;
+  readonly jobs?: HostJobs;
   /** Project checks of pull requests, on a host that serves `checks`. */
   readonly checks?: HostChecks;
   /** Its own update, on a joined machine that runs as its service (`self-update.ts`). */
@@ -374,6 +376,7 @@ const handlersFor = (host: HostService) => {
         host.worktrees
           .pendingPermissions(repoPath, worktreeDir)
           .pipe(Effect.mapError(worktreeToWire)),
+      ...jobsServed(host.jobs, gated),
       "host.checks.run": (request) =>
         host.checks === undefined
           ? Effect.fail(new HostFailed({ message: "This machine's host runs no local checks." }))
@@ -816,6 +819,7 @@ export interface HostConnection {
    */
   readonly status?: Effect.Effect<HostStatus>;
   readonly memoryEvents?: Effect.Effect<HostMemorySample | undefined>;
+  readonly jobs?: HostJobsConnection;
   /** Its project checks; absent on a host that doesn't serve `checks`, an older one say. */
   readonly checks?: HostChecksConnection;
   /** Its own update, when it serves `update`. */
@@ -1582,6 +1586,9 @@ export const connectHost = (
       );
     return {
       hello,
+      ...(hostServes(hello, "worker-jobs")
+        ? { jobs: jobCalls(hello, client, hookCall, hostStream) }
+        : {}),
       files,
       claude,
       folders: hello.capabilities.includes("folders") ? folders : undefined,

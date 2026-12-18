@@ -2,7 +2,6 @@ import type { HostId, ThreadId, WorkspaceId } from "@gram/contracts";
 import {
   isSharedHeldName,
   isSharedPath,
-  SHARED_CLEAR_SHARE,
   SHARED_FILE_MAX_BYTES,
   SHARED_FILES_MAX,
   SHARED_FOLDER_MAX_BYTES,
@@ -10,7 +9,18 @@ import {
   SHARED_STORE_MAX_BYTES,
   type SharedListing,
 } from "@gram/contracts/server";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Semaphore from "effect/Semaphore";
+import {
+  COPY_FRESH_MS,
+  decodeTold,
+  encodeTold,
+  folderKey,
+  lastInListOrder,
+  type LimitLevel,
+  nextTold,
+} from "./limit-levels.ts";
 import { standingFor } from "./stand-in.ts";
 import type { SharedStoreTrouble } from "./shared-store.ts";
 import type { SharedRefusal, SharedSide } from "./sync.ts";
@@ -19,7 +29,10 @@ import { SHARED_FOLDER_FULL } from "./tree.ts";
 /** Something about a workspace's shared folder its orchestrator and the person are told once. */
 export interface SharedNotice {
   readonly workspaceId: WorkspaceId;
-  /** The machine whose copy it is about; absent for the control plane's own copy. */
+  /**
+   * The machine whose copy it is about; absent for the control plane's own copy, and for a limit
+   * said of the folder as a whole.
+   */
   readonly hostId?: HostId;
   readonly kind: "files" | "bytes" | "held" | "refused" | "store" | "tidy" | "replaced";
   /**
@@ -34,25 +47,7 @@ export interface SharedNotice {
   readonly toThread?: string;
 }
 
-const LEVELS = ["ok", "near", "limit"] as const;
-type Level = (typeof LEVELS)[number];
-const rank = (level: string | undefined) =>
-  Math.max(
-    0,
-    LEVELS.findIndex((known) => known === level),
-  );
 const NAMED_MOST = 10;
-
-const highestLevelSinceClear = (
-  used: number,
-  max: number,
-  hit: boolean,
-  told: string | undefined,
-) => {
-  const now: Level = hit || used >= max ? "limit" : used >= max * SHARED_NEAR_SHARE ? "near" : "ok";
-  if (now === "ok" && used < max * SHARED_CLEAR_SHARE) return now;
-  return LEVELS[Math.max(rank(now), rank(told))]!;
-};
 
 const heldToTell = (listing: SharedListing) => {
   const secret = new Set<string>();
@@ -144,91 +139,140 @@ export type SharedTell = (
   notice: SharedNotice | undefined,
 ) => Effect.Effect<void>;
 
+interface CopyCount {
+  readonly hostId: HostId | undefined;
+  readonly machine: string | undefined;
+  readonly files: number;
+  readonly bytes: number;
+  readonly full: boolean;
+  readonly lastCarried: string | undefined;
+  readonly seenAt: number;
+}
+
+const LIMITS = { files: SHARED_FILES_MAX, bytes: SHARED_FOLDER_MAX_BYTES } as const;
+
+const count = (n: number) => n.toLocaleString("en-US");
+
+const limitNotice = (
+  workspaceId: WorkspaceId,
+  kind: "files" | "bytes",
+  level: LimitLevel,
+  used: number,
+  alone: ReadonlyArray<CopyCount>,
+): SharedNotice => {
+  const where =
+    alone.length === 0
+      ? ""
+      : ` in the ${alone.length === 1 ? "copy" : "copies"} on ${alone.map((copy) => copy.machine).join(" and ")}`;
+  const on =
+    alone.length === 1 && alone[0]!.hostId !== undefined ? { hostId: alone[0]!.hostId } : {};
+  const last = alone.find((copy) => copy.lastCarried !== undefined)?.lastCarried;
+  if (kind === "files")
+    return {
+      workspaceId,
+      ...on,
+      kind,
+      level,
+      title:
+        level === "limit"
+          ? "Shared folder: at its file limit"
+          : "Shared folder: nearing its file limit",
+      text:
+        level === "limit"
+          ? `The shared folder is at its limit of ${count(SHARED_FILES_MAX)} files${where}: ${last === undefined ? "files later in name order" : `files after ${last} in name order`} aren't carried between machines. Remove what is no longer needed, a few at a time.`
+          : `The shared folder holds ${count(used)} files, past ${SHARED_NEAR_SHARE * 100}% of the ${count(SHARED_FILES_MAX)} it carries. Past the limit, files later in name order stop syncing. Remove what is no longer needed, a few at a time.`,
+    };
+  return {
+    workspaceId,
+    ...on,
+    kind,
+    level,
+    title: level === "limit" ? "Shared folder: full" : "Shared folder: nearly full",
+    text:
+      level === "limit"
+        ? `The shared folder is full${where} (${mib(SHARED_FOLDER_MAX_BYTES)} MiB): it takes in nothing more until a delete makes room.`
+        : `The shared folder holds ${mib(used)} MiB, past ${SHARED_NEAR_SHARE * 100}% of the ${mib(SHARED_FOLDER_MAX_BYTES)} MiB a copy takes in. Remove what is no longer needed.`,
+  };
+};
+
 /**
- * What a round says of its two copies: a limit near or hit, files held back, deletes refused, each
- * through `tell` once per change of state, as `told` last had it.
+ * What a round says of its two copies, through `tell`, as `told` last had it. A limit near or hit
+ * is said of the workspace's folder, once for all its copies (the highest count among the copies
+ * seen in the last `COPY_FRESH_MS`), as `nextTold` decides; a machine is named only when its copy
+ * alone is at the limit. Files held back and deletes refused are said once per change of state.
  */
-export const speakOf =
-  (tell: SharedTell, told: ReadonlyMap<string, string>) =>
-  (
+export const speakOf = (tell: SharedTell, told: ReadonlyMap<string, string>) => {
+  const counts = new Map<WorkspaceId, Map<string, CopyCount>>();
+  const deciding = Semaphore.makeUnsafe(1);
+
+  const sayLimits = (workspaceId: WorkspaceId, now: number) =>
+    Effect.gen(function* () {
+      const copies = counts.get(workspaceId) ?? new Map<string, CopyCount>();
+      for (const [key, copy] of copies) if (now - copy.seenAt > COPY_FRESH_MS) copies.delete(key);
+      const fresh = [...copies.values()];
+      for (const kind of ["files", "bytes"] as const) {
+        const max = LIMITS[kind];
+        const full = (copy: CopyCount) => kind === "bytes" && copy.full;
+        const atLimit = fresh.filter((copy) => copy[kind] >= max || full(copy));
+        const used = Math.max(0, ...fresh.map((copy) => copy[kind]));
+        const key = folderKey(kind, workspaceId);
+        const before = told.get(key);
+        const next = nextTold(decodeTold(before), used, max, fresh.some(full), now);
+        const state = encodeTold(next.told);
+        if (state === (before ?? "ok")) continue;
+        const alone = atLimit.some((copy) => copy.hostId === undefined) ? [] : atLimit;
+        yield* tell(
+          key,
+          state,
+          next.tell === undefined
+            ? undefined
+            : limitNotice(workspaceId, kind, next.tell, used, next.tell === "limit" ? alone : []),
+        );
+      }
+    });
+
+  return (
     hostId: HostId,
     workspaceId: WorkspaceId,
     server: SeenSide,
     host: SeenSide,
     refused: ReadonlyArray<SharedRefusal>,
+    machineName?: string,
   ) =>
     Effect.gen(function* () {
+      const machine = machineName ?? hostId;
       const machineHex = Buffer.from(hostId).toString("hex");
+      const now = yield* Clock.currentTimeMillis;
       const copies = [
         { key: "server", seen: server, where: "the control plane's copy", hostId: undefined },
-        { key: machineHex, seen: host, where: `the copy on ${hostId}`, hostId },
+        { key: machineHex, seen: host, where: `the copy on ${machine}`, hostId },
       ] as const;
+      const known = counts.get(workspaceId) ?? new Map<string, CopyCount>();
+      counts.set(workspaceId, known);
       for (const copy of copies) {
         const listing = copy.seen.listing;
         if (listing === undefined) continue;
-        const about = (kind: SharedNotice["kind"]) => `${kind} ${copy.key} ${workspaceId}`;
-        const on = copy.hostId === undefined ? {} : { hostId: copy.hostId };
-
-        const filesKey = about("files");
         const files = listing.entries.length;
-        const filesLevel = highestLevelSinceClear(
+        known.set(copy.key, {
+          hostId: copy.hostId,
+          machine: copy.hostId === undefined ? undefined : machine,
           files,
-          SHARED_FILES_MAX,
-          false,
-          told.get(filesKey),
-        );
-        if (rank(filesLevel) > rank(told.get(filesKey)) || filesLevel === "ok")
-          yield* tell(
-            filesKey,
-            filesLevel,
-            filesLevel === "ok"
-              ? undefined
-              : {
-                  workspaceId,
-                  ...on,
-                  kind: "files",
-                  level: filesLevel,
-                  title:
-                    filesLevel === "limit"
-                      ? "Shared folder: at its file limit"
-                      : "Shared folder: nearing its file limit",
-                  text:
-                    filesLevel === "limit"
-                      ? `The shared folder is at its limit of ${SHARED_FILES_MAX.toLocaleString("en-US")} files in ${copy.where}: files later in name order aren't carried between machines. Remove what is no longer needed, a few at a time.`
-                      : `The shared folder holds ${files.toLocaleString("en-US")} files in ${copy.where}, past ${SHARED_NEAR_SHARE * 100}% of the ${SHARED_FILES_MAX.toLocaleString("en-US")} it carries. Past the limit, files later in name order stop syncing. Remove what is no longer needed, a few at a time.`,
-                },
-          );
+          bytes: listing.entries.reduce((sum, entry) => sum + entry.size, 0),
+          full: copy.seen.full || (known.get(copy.key)?.full === true && !copy.seen.placed),
+          lastCarried:
+            files >= SHARED_FILES_MAX
+              ? lastInListOrder(listing.entries.map((entry) => entry.path))
+              : undefined,
+          seenAt: now,
+        });
+      }
+      yield* deciding.withPermits(1)(sayLimits(workspaceId, now));
 
-        const bytesKey = about("bytes");
-        const bytes = listing.entries.reduce((sum, entry) => sum + entry.size, 0);
-        const stillFull = told.get(bytesKey) === "limit" && !copy.seen.placed;
-        const bytesLevel = highestLevelSinceClear(
-          bytes,
-          SHARED_FOLDER_MAX_BYTES,
-          copy.seen.full || stillFull,
-          told.get(bytesKey),
-        );
-        if (rank(bytesLevel) > rank(told.get(bytesKey)) || bytesLevel === "ok")
-          yield* tell(
-            bytesKey,
-            bytesLevel,
-            bytesLevel === "ok"
-              ? undefined
-              : {
-                  workspaceId,
-                  ...on,
-                  kind: "bytes",
-                  level: bytesLevel,
-                  title:
-                    bytesLevel === "limit" ? "Shared folder: full" : "Shared folder: nearly full",
-                  text:
-                    bytesLevel === "limit"
-                      ? `The shared folder is full in ${copy.where} (${mib(SHARED_FOLDER_MAX_BYTES)} MiB): it takes in nothing more until a delete makes room.`
-                      : `The shared folder holds ${mib(bytes)} MiB in ${copy.where}, past ${SHARED_NEAR_SHARE * 100}% of the ${mib(SHARED_FOLDER_MAX_BYTES)} MiB a copy takes in. Remove what is no longer needed.`,
-                },
-          );
-
-        const heldKey = about("held");
+      for (const copy of copies) {
+        const listing = copy.seen.listing;
+        if (listing === undefined) continue;
+        const on = copy.hostId === undefined ? {} : { hostId: copy.hostId };
+        const heldKey = `held ${copy.key} ${workspaceId}`;
         const { secret, large, standIns } = heldToTell(listing);
         const state = [
           ...[...secret].map((p) => `s:${p}`),
@@ -289,9 +333,10 @@ export const speakOf =
               text: refused
                 .map(
                   (r) =>
-                    `A sync with ${hostId} would have deleted ${r.why} in ${r.on === "server" ? "the control plane's copy" : `the copy on ${hostId}`}, so it copied them back instead (${namedFew(r.paths.slice(0, NAMED_MOST))}). To remove that many, delete a few at a time.`,
+                    `A sync with ${machine} would have deleted ${r.why} in ${r.on === "server" ? "the control plane's copy" : `the copy on ${machine}`}, so it copied them back instead (${namedFew(r.paths.slice(0, NAMED_MOST))}). To remove that many, delete a few at a time.`,
                 )
                 .join(" "),
             },
       );
     });
+};

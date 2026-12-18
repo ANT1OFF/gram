@@ -131,6 +131,13 @@ export interface OpenSessionOptions {
    */
   readonly outwardGate?: boolean | OutwardGate;
   /**
+   * A file on this machine the session keeps its outward log in (`OutwardLogLine`): a line when it
+   * opens saying whether it sees each outward command before it runs, and, where it does, a line
+   * per such call (`outwardStarts`), flushed to disk before the call may run. A harness that can't
+   * see a call first says so, or writes nothing.
+   */
+  readonly outwardLog?: string;
+  /**
    * Ask before every call to an MCP server that isn't Gram's own, whatever rules and mode say, as
    * the outward gate asks about a push: for a server that puts each such call to a decision
    * endpoint. A host that can't ask about them ignores it.
@@ -431,6 +438,9 @@ export type LateSessionReconnect = Effect.Effect<
 >;
 
 export interface AgentSession {
+  readonly joinedSessionHandle?: string;
+  /** Only a local Antigravity session exposes its live ACP id for saved output reads. */
+  readonly antigravityConversationId?: string;
   /**
    * Workspace-switch only. Requests graceful relinquishment and succeeds only after the actual
    * owning child exits. Must refuse held siblings and must never escalate on timeout/cancel.
@@ -497,6 +507,8 @@ export interface AgentSession {
   respond(requestId: RequestId, answer: RequestAnswer): Effect.Effect<void, AnswerUndelivered>;
   /** Fails when the agent won't take the mode, so the caller never records one it isn't in. */
   setMode(mode: PermissionMode): Effect.Effect<void, ModeRefused>;
+  /** The model the live session confirmed, including when a requested change was declined. */
+  readonly confirmedModel?: () => string;
   setModel(model: ModelRef): Effect.Effect<void>;
   /**
    * Whether running on `model` takes a fresh process rather than a live switch, because what the

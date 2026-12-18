@@ -59,3 +59,89 @@ test("the Board's chip opens the Inbox, an answer there clears it everywhere, an
   await expect(page).toHaveURL(new RegExp(`/t/${made.working}$`));
   await expect(page.getByTestId("view-board")).toBeHidden();
 });
+
+test("a worker job shows live progress on the board and its tail and exit in the thread", async ({
+  page,
+}, testInfo) => {
+  const made = await start(page);
+  const workerId = made.working;
+  const seedJob = {
+    id: "tests",
+    label: "nextest",
+    host: "cachyos",
+    startedAt: Date.now() - 22 * 60_000,
+    expectedMinutes: 40,
+    state: "running" as const,
+    tail: "Building tests\n31 of 48 passed",
+  };
+  await page.evaluate(
+    ({ id, job }) => {
+      const mock = window.gramMock!;
+      mock.simulateStatus(id, "idle");
+      mock.world.updateThread(id, { jobs: [job] });
+    },
+    { id: workerId, job: seedJob },
+  );
+  const row = chip(page, workerId);
+  await expect(row.getByTestId("board-job")).toContainText(
+    "nextest running on cachyos · 22 of ~40 min",
+  );
+  await expect(row).toContainText("31 of 48 passed");
+  await page.screenshot({ path: testInfo.outputPath("job-board.png") });
+  await row.getByRole("button").click();
+  await expect(page).toHaveURL(new RegExp(`/t/${workerId}$`));
+  const strip = page.getByTestId("worker-jobs");
+  await expect(strip).toContainText("22 of ~40 min");
+  await expect(strip).toContainText("31 of 48 passed");
+  await strip.locator("summary").click();
+  await expect(strip.locator("pre")).toContainText("Building tests");
+  await page.evaluate(
+    ({ id, job }) =>
+      window.gramMock!.world.updateThread(id, {
+        jobs: [{ ...job, tail: "Building tests\n42 of 48 passed" }],
+      }),
+    { id: workerId, job: seedJob },
+  );
+  await expect(strip.locator("pre")).toContainText("42 of 48 passed");
+  await page.screenshot({ path: testInfo.outputPath("job-thread.png") });
+  await page.evaluate(
+    ({ id, job }) =>
+      window.gramMock!.world.updateThread(id, {
+        jobs: [
+          {
+            ...job,
+            state: "exited",
+            code: 7,
+            endedAt: job.startedAt + 40 * 60_000,
+            tail: "FAIL src/example.test.ts",
+          },
+        ],
+      }),
+    { id: workerId, job: seedJob },
+  );
+  await expect(strip).toContainText("nextest exited (7) on cachyos · 40 of ~40 min");
+  await expect(strip.locator("pre")).toContainText("FAIL src/example.test.ts");
+});
+
+test("a queued worker names the worker ahead on the Board and thread until granted", async ({
+  page,
+}, testInfo) => {
+  const { working, pushers } = await start(page);
+  await page.evaluate(
+    ({ id, owner }) => {
+      const mock = window.gramMock!;
+      mock.simulateStatus(id, "idle");
+      mock.world.updateThread(owner, { title: "Build mail" });
+      mock.world.updateThread(id, { lockWaits: [{ name: "build", behind: owner }] });
+    },
+    { id: working, owner: pushers[0] },
+  );
+  const row = chip(page, working);
+  await expect(row.getByTestId("board-job")).toContainText("build queued behind Build mail");
+  await expect(row).toHaveAttribute("data-tone", "waiting");
+  await page.screenshot({ path: testInfo.outputPath("lock-board.png") });
+  await row.getByRole("button").click();
+  await expect(page.getByTestId("worker-locks")).toContainText("build queued behind Build mail");
+  await page.evaluate((id) => window.gramMock!.world.updateThread(id, { lockWaits: [] }), working);
+  await expect(page.getByTestId("worker-locks")).toHaveCount(0);
+});

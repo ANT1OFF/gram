@@ -1,6 +1,6 @@
 # Agents and features
 
-[Up: Gram](../README.md) · [Architecture](ARCHITECTURE.md)
+[Up: Gram](../README.md) · Architecture
 
 Gram's primary workflow is your own installed Claude Code or Codex CLI using its
 existing subscription login. This guide owns feature and permission distinctions;
@@ -145,6 +145,56 @@ changes into events that wake the thread that cares:
   card names the head and base it covers and whether the PR is from a fork. A user's approval is
   pinned to that base, and on a fork to that exact head: a retarget, or a push to the fork, merges
   and checks nothing until the user approves again.
+- **Merge decisions.** Gram keeps the latest merge decision on each pull request, apart from any
+  thread: armed, held or stopped through `merge_when_ready` or `set_auto_merge`, sent to GitHub
+  from the app's merge button, declined on Gram's card or by the embedding app's policy, or
+  uncertain when a card ended with nobody's answer or the app's policy couldn't be reached. A stop
+  from a thread that never bound the PR is kept all the same, with no owning thread. A refused
+  call keeps nothing, and refusing to turn a merge off is not a decline: it never replaces a stop.
+  When Gram can't write a decision, an arm or merge isn't done and says why. A stop, or a change
+  that leaves the merge held, still takes effect (on GitHub too) and the call says what wasn't
+  recorded or saved. The record is never trimmed or deleted. Pull requests threads already held
+  when it was made are recorded as found then, and a record it couldn't read in Gram's own shape
+  leaves a store-wide mark. A merge card is reserved on its pull request before it is shown (and
+  not shown when that can't be written). A person's rejection on it is recorded once, together with
+  the card's ending, before anyone hears of it; when that can't be written the card stays open to
+  be answered again. A merge freeze records each auto-merge it takes. One it can't record it still
+  turns off, says so, and never turns back on. As the freeze ends it reads GitHub's head, then
+  records arming again (`armed` by `freeze`) only while its record stands with no stop, decline or
+  hold and no merge card open, and only then arms it. That record is the last point a stop or
+  decline holds it back: one recorded after it leaves GitHub's auto-merge armed until someone turns
+  it off (`set_auto_merge`) or holds the merge. A freeze ending that leaves an auto-merge off (a
+  stop, decline or hold, a card still open or cut off, a record it can't write) tells the pull
+  request's thread why, and nothing retries it: arm it again with `set_auto_merge` once the card is
+  answered. A merge's whole exchange with the embedding app's policy, re-asks and cards included,
+  keeps its pull request reserved until how it ended is recorded; one cut off, or a card that
+  couldn't be stored, releases it with the decision left uncertain. At startup Gram retires
+  reservations whose store session has ended. Each session holds its own SQLite lock
+  beside the database from its first merge approval until shutdown. A busy lock or an
+  inconclusive check keeps the reservation. An interrupted approval still blocks restoration
+  and default arming. Upgrade 0027 changes the stored thread, approval, decision and launch formats
+  together. Close older versions before upgrading. They cannot use the upgraded store.
+  A pending merge approval at upgrade blocks default arming permanently for the pull
+  request it identifies. If Gram cannot identify that pull request or read a card, it
+  blocks defaults across the store. Questions, plans, unrelated approvals and requests
+  to disable merging leave defaults alone.
+  A thread coming into the store with an intent (a reopen, an import) leaves an
+  uncertain decision where there was none, before any conflict strips that intent. A merge armed by
+  default (none is yet; only a write where the pull request has no decision at all, not even a
+  weak one, arms one) carries
+  its own authorization. It stands only on its thread's main pull request under its own decision,
+  checked on every write of the thread. A stop, a decline, a merge card raised on the pull
+  request or any other decision that replaces its own revokes it, and an unbind, a move, closing the thread or any other write that drops it
+  invalidates it for good. Its launch goes only under that exact authorization, its owner and main
+  binding, with no merge card open; otherwise the launch ends for good, never retried, even when a
+  fresh intent has taken its place. A merge's last safe stop is its launch's reservation: a stop
+  or decline recorded after that says the merge may still land, to whoever recorded it (the
+  `merge_when_ready` or `set_auto_merge` call, the call the host's policy refused, and the person
+  rejecting a card, as a notification), and a stop after Gram saw the merge land says it had
+  already merged, even after a restart.
+  A thread a revocation changes shows it on its next update. Only Gram's own
+  tools, cards and app actions are recorded: a merge, stop or approval made with `gh` in a shell or
+  in another GitHub client is not.
 - **CI reruns.** A worker whose machine may not rerun CI asks its orchestrator, which calls
   `rerun_failed_jobs` with the worker's `threadId` (and `repo` when it has several pull requests).
   Gram finds the pull request from the worker's own bindings, checks it is the workspace's own as
@@ -231,7 +281,7 @@ has a name of its own in the workspace, a brief of up to 4,000 characters, and e
 time (for `week` a `day` from 0 for Sunday to 6, Monday when absent), or `every` `hours` with
 `hours` from 1 to 168, counted from its last run. An event is one of a closed list, seen by polling
 through the user's own `gh` and npm (no webhook, no public endpoint), why these four in
-[the survey](design/event-routines-sources.md):
+the survey:
 
 - `reviewRequested` (optional `repo`, `owner/name`): a review is requested from the user, as
   Notifications' review requests list it, once the review holds there let it through. It reads that
@@ -382,8 +432,11 @@ at every armed merge in the repo, and fires `freezeLifted` wakes.
 
 ## Accounts, models and speed
 
-Claude Code and Codex run every role; OpenCode, Grok Build and Antigravity run chat threads (see
-[Grok Build](#grok-build) and [Antigravity](#antigravity)). Select one when starting a thread. Signed-out agents remain selectable and
+Claude Code and Codex run every role; OpenCode, Grok Build and Antigravity run chat threads and,
+where the workspace is at Full autonomy, workers (see
+[Grok Build](#grok-build) and [Antigravity](#antigravity)); GitHub Copilot runs chat threads on
+your own computer (see
+[GitHub Copilot](#github-copilot)). Select one when starting a thread. Signed-out agents remain selectable and
 explain login/retry. New defaults come from CLI discovery: Claude Code, then Codex, and only when
 neither lists a model, Antigravity, then Grok Build, each on the model its CLI starts on. An
 explicit saved model, effort, speed or gateway profile remains authoritative. **Retry models** and
@@ -452,11 +505,15 @@ each time `grok` starts, Gram empties it of all but its sessions (and their inde
 your login, the worktrees its subagents work in, its agent id, logs and lock files, then writes its
 config again. A session's scheduled loops (its `resume_status.json`) aren't kept either. Grok
 refuses its agent's own edits to that config, and commands that name a config path there, in every
-mode; its subagents' worktrees stay open to it. A command that builds the path at run time (say
-with `printf`), or a process left running, can still write there, and that lasts only until the
-next start: the reset at each start is the boundary. Concurrent Gram Grok threads share the home,
-so such a write can reach another running thread before its next start. Commands it runs still see your `HOME`. The session takes the thread's permission
-mode, as Claude Code and Codex do, never a default of Grok's own. How the composer's modes map:
+mode. Bypass removes Gram's own card for those paths. Grok's native refusals still apply.
+In Grok Auto, with or without an outward gate, Gram checks shell command text. A symlink
+outside the home or a path computed at run time can hide the target from that check.
+Grok can still write to its subagents' worktrees.
+Leaving Bypass does not undo configuration changes. Gram resets the configuration the next
+time Grok starts. Grok threads share that home, so a change by a Bypass thread can also affect
+another running thread, even one in Auto or Ask. Commands still see your `HOME`.
+The session takes the thread's permission mode, as Claude Code and Codex do. Here's how
+the composer's modes map to Grok Build.
 
 | Mode         | Grok Build                                                                      |
 | ------------ | ------------------------------------------------------------------------------- |
@@ -476,10 +533,13 @@ from one session reaches the next.
 Grok keeps the conversation; Gram resumes it by id after a restart. Models and their efforts are
 the ones the CLI lists. Each turn reports its tokens, reasoning tokens and context, and a price
 Grok works out, which Gram adds up as it does Claude Code's. On the desktop Grok Build runs plain
-threads only: it takes no orchestrator, worker or memory-update role, can't hand its session to
-another agent, and runs on no gateway profile. A deployment can admit it as orchestrator and worker with `GRAM_ROLE_AGENTS=grok`; see
-[the embedded web app](EMBEDDED_WEB_APP.md). It isn't a worker by default as Antigravity is. Admitted,
-it works only at Full autonomy, as Antigravity does. A role's standing instructions reach it through its
+threads and workers: it takes no orchestrator or memory-update role, can't hand its session to
+another agent, and runs on no gateway profile. A deployment can admit it as orchestrator too with `GRAM_ROLE_AGENTS=grok`; see
+[the embedded web app](EMBEDDED_WEB_APP.md). As a worker it runs only at Full autonomy, as Antigravity
+does and for the same reason, and OpenCode workers are held to the same rule: under a gate
+OpenCode asks before a shell command, but in Bypass a connector's call runs unasked. An OpenCode
+worker runs on your own OpenCode config, MCP servers included, so it starts in Bypass (OpenCode has
+no Auto) and isn't started in a workspace with a Connectors list, which can't narrow that config. A role's standing instructions reach it through its
 system prompt (ACP's client system prompt where the CLI advertises it, else `_meta.rules`), and
 Gram's app tools, the thread's MCP server lists, its slash commands, attachments (images inline)
 and its past sessions all work as for the other agents. What the shared ACP harness shows besides
@@ -493,21 +553,35 @@ Source: [Grok Build adapter](../packages/agents/src/grok/index.ts).
 
 ## Antigravity
 
-Antigravity is Google's coding CLI (`agy`). Gram runs the one on your login-shell `PATH`, on the
-sign-in it already has, so a thread on it spends your Google AI plan, not an API key. The sign-in
-lives in your OS keyring, which Gram never reads or touches; sign in by running `agy` in a
-terminal. A thread that starts while the CLI is signed out fails with that instruction in the
-Inbox.
+Antigravity is Google's coding CLI (`agy`). Sign in once by running `agy` in a terminal on the
+machine that runs your thread, under the same account as Gram. Gram uses the CLI on your
+login-shell `PATH` and your Google AI plan. The CLI can use your OS keyring directly.
+
+On Linux without a keyring, Gram takes a private copy of the CLI's active sign-in file each
+time it starts Antigravity. Gram never reads the contents or writes changes back to `~/.gemini`.
+Signing out with `agy` removes Gram's copy on the next start. A running thread may stay signed
+in until it ends. This works with Google's reusable refresh tokens. If a refresh invalidates
+the previous token, restart the thread to pick up your current sign-in. If the original is
+also invalid, run `agy` to sign in again.
 
 Each thread runs its own `agy acp` and drives it over the
 [Agent Client Protocol](https://agentclientprotocol.com), as Grok Build's threads do (both sit on
-one shared ACP harness). It runs on a config folder of Gram's own (`--gemini-dir`, in Gram's data
-folder), holding only the settings Gram writes. So none of your own setup reaches a Gram thread:
-not your `~/.gemini` settings, permission rules, hooks, MCP servers, plugins, skills or global
-rules. Nor does anything a session leaves there: each time `agy` starts, Gram empties that folder
-of all but its conversations (and their index), its sign-in (the method it recorded and, without an OS keyring, its token), its
-installation id and its logs, then writes its settings again, and the CLI rebuilds the rest, its
-built-in skills included, as on a first start. A write or edit there always comes to you as a card.
+one shared ACP harness). Gram keeps a separate config folder (`--gemini-dir`, in Gram's data
+folder). Your `~/.gemini` settings, permission rules, hooks, MCP servers, plugins, skills and
+global rules stay separate. At each start Gram resets that folder, keeping conversations and
+their index, the CLI's sign-in method, installation id and logs. Gram writes its settings again
+and the CLI rebuilds the rest, including its built-in skills. In Bypass, Gram lets
+commands and edits there through, including reads of long tool outputs saved under `brain`.
+Leaving Bypass changes how Gram answers new requests immediately. Settings, hooks and MCP
+server definitions changed in Bypass can still affect the running agent until the next
+Antigravity start, when Gram resets the configuration.
+
+Other modes keep the folder check for commands and edits sent to Gram. In Auto, Gram asks about
+structured edits through symlinks that lead into a guarded folder or cannot be resolved. It also
+asks about files with multiple hard links because a different name may be in a guarded folder.
+In Auto without an outward gate, Gram shows requests Antigravity escalates. With a gate, Gram
+checks command text and targeted globs. A symlink outside the folder or a path computed at run time can hide the
+target of a shell command from that check.
 `HOME` stays yours, so the commands it runs see your home as usual. Settings →
 Connectors still shows and changes your own `agy`'s MCP servers, for use outside Gram. The session is always
 put in the thread's mode, never a default of Antigravity's own:
@@ -532,21 +606,36 @@ its models or past sessions, where the folder, a parent up to its repository's r
 thread's extra folders holds one of them: the thread fails with that reason in the Inbox. Move
 them aside or use another agent for that folder. Gram looks again before every turn, and a file
 that appeared during the session (from a command, say) ends the turn unprompted with the same
-reason. A write or edit to anything under `.agents` always comes to you as a card, in Bypass and
-under the outward gate too.
+reason. Bypass lets commands and edits under `.agents` through. The startup and turn checks
+still apply. Auto and stricter review modes keep the approval check for those commands and edits.
 
 When a desktop has no keyring sign-in and Gram falls back on the `GEMINI_API_KEY` in its
 environment (below), the thread says so: it runs on that key and is billed to it.
 
+On a local Mac or Linux machine with `/usr/bin/python3`, Antigravity can use Gram's
+`read_saved_output` tool to read a long command result without a shell approval in Auto or
+stricter modes. For example, `{"step":24,"search":"oxlint"}` finds lines containing that literal
+text and `{"step":24,"tail":220}` returns the last 220 lines. Use `start` (one-based) and
+`limit` for a range. Only the current conversation's saved output is available. Files must be at
+most 4 MiB. Each response contains up to 300 lines and 16,384 characters of output, with line
+numbers and a truncation flag. When the character limit cuts a tail short, Gram keeps the end
+of the output. For a range or search it keeps the beginning. Shell commands still follow the
+selected permission mode.
+
 Antigravity keeps the conversation; Gram resumes it by id after a restart. Models and their
-thinking levels are the ones the CLI lists. Each turn reports its tokens, cached and thinking
+thinking levels come from the CLI, including its default. Check `agy models` for your account.
+Choose **Gemini Helium** with `antigravity:gemini-helium` and set effort separately. Gemini Neon,
+Gemini Carbon and Gemini Hydrogen keep `gemini-4-neon`, `gemini-4-carbon` and `gemini-4-hydrogen`.
+Saved Argon choices use Carbon and the former Argon team uses the Carbon team.
+
+Each turn reports its tokens, cached and thinking
 tokens and the context it fills; Antigravity reports no price and no plan quota over ACP, so the
 Usage page counts its tokens under its own name (Grok Build's and OpenCode's too) but shows no
 limits or cost for it. Like Grok Build, it can't hand its session to another agent (a
 thread moves to it or from it as a fresh session, under
 [switching a thread's agent](#switching-a-threads-agent)), and runs on no gateway profile.
 
-Antigravity can be a workspace's worker, but only at Full autonomy. Its ACP Auto and Bypass let
+Antigravity can be a workspace's orchestrator or worker only at Full autonomy. Its ACP Auto and Bypass let
 some external connector calls through without a card, so it can't enforce the outward gate that
 Supervised and Publish need. Under those levels, or where a host's decision policy asks before
 actions leave the machine, the worker models list says it needs Full autonomy and a spawn on it
@@ -556,8 +645,13 @@ can open: a revival, a reopen, a restart, an adoption or a model switch. Autonom
 completed one's turn is stopped, and its next open is refused. On the desktop and on joined machines
 alike it runs on Gram's own config folder (above), drops environment variables that would point it
 at another config or hand down permission grants, and refuses a folder's `.agents` customizations. It takes no message mid-turn: one the orchestrator sends while it
-works waits for its next turn, and the orchestrator is told so. A deployment can also make it an
-orchestrator with `GRAM_ROLE_AGENTS=antigravity`, under the same Full-only rule. A role's standing instructions reach
+works waits for its next turn, and the orchestrator is told so. To move an orchestrator,
+choose **Start fresh in Antigravity** in Settings → Workspaces → Models or choose a Gemini
+model from the thread's model picker. The CLI must list a model on a signed-in session.
+Moving to or from Antigravity starts a new session with the workspace handoff.
+Switch the orchestrator to Claude Code or Codex before lowering autonomy. Digests that arrive
+mid-turn wait for the next turn. Claude's idle compaction and automatic plan quota readings
+are unavailable on Antigravity. A role's standing instructions reach
 it through its system prompt: ACP's client system prompt (`append`) where the CLI advertises it,
 else `_meta.antigravity.systemPrompt.append`. A sandbox that holds no
 keyring sign-in runs it on the `GEMINI_API_KEY` in its environment: Gram signs in with that key
@@ -605,6 +699,87 @@ forms, or to one that mustn't wait on you; links (URL elicitation) are never off
 
 Source: [Antigravity adapter](../packages/agents/src/antigravity/index.ts),
 [shared ACP harness](../packages/agents/src/acp/session.ts).
+
+## GitHub Copilot
+
+GitHub Copilot runs plain threads, and only in Gram on your own computer, on macOS or Linux. It
+takes no orchestrator, worker or memory-update role yet, joined machines don't run it yet (their
+`gram-host` has no Copilot host, so it doesn't name `agent-copilot`, and a Copilot thread placed on
+one is refused, saying so), and Windows doesn't run it (see below). A Gram server embedded in
+another app (headless) runs no Copilot either: its Settings row says so. Its agent picker and
+move menu still list GitHub Copilot, and an embedder can't hide it yet; picking it there shows
+that the server runs none, with Retry, and `ShellModels.none` for `copilot` adds the embedder's
+words beside that. On Linux, sign-in has been
+run offline only; a live sign-in has been run on macOS.
+
+Gram doesn't run a `copilot` you installed. It runs its own copy of GitHub's Copilot runtime
+(1.0.125, the one the pinned Copilot SDK 2.0.12 names) as a child process over stdio, which exits
+when Gram does. The runtime is downloaded only when you ask for it in Settings → Agents, which
+first says its size (about 100 MB, 243 MB unpacked) and that it is closed-source software from
+GitHub, used under GitHub's terms for Copilot. The download is your own `npm pack` (your registry
+and proxy, no GitHub or Copilot sign-in), checked against the pinned integrity, and never taken
+within a day of its publication. Gram records a digest of every file before anything runs and
+checks it at each start. Moving to a newer runtime is its own reviewed change.
+
+It runs on a sign-in made in Gram and nothing else. The runtime's home is
+`copilot-owned-home` in Gram's data folder, its cache is inside it (`COPILOT_CACHE_HOME`), its
+`gh` config folder is an empty one of Gram's, and the keychain is off. Its environment drops your
+tokens, the `COPILOT_*`, `GH_*`, `GITHUB_COPILOT_*`, `GITHUB_MCP_*` and `GITHUB_ENTERPRISE_*`
+names, any `GITHUB_*TOKEN`, the GitHub endpoint and host names, and the shell startup names
+`BASH_ENV`, `ENV` and `ZDOTDIR`; your proxy and certificate settings pass. The same environment is
+what the session's commands get: the runtime doesn't load your login profile again for them
+(`COPILOT_DISABLE_LOGIN_SHELL_ENV`), and a `!command` runs in bash, not your own shell, so neither
+your profile's `PATH` nor its `GH_TOKEN` comes back. So a Copilot session's shell doesn't load your
+login profile: what you add to `PATH` or export there after Gram started isn't in it. The runtime falls back to `gh auth token`, and `gh` keeps its token in the keychain
+whatever its config folder, so a `gh` of Gram's own comes first on the runtime's `PATH`, and it
+refuses every call. Gram starts no runtime unless that `gh` is in place as Gram wrote it, runnable
+by you alone and first on the `PATH`, and on Windows, which has no such `gh` yet, none at all. So
+the runtime never uses your `~/.copilot`, your `gh` login or an editor's Copilot sign-in.
+
+That has a cost for now: in a Copilot thread, neither Copilot nor the commands its agent runs can
+use `gh` by name (`gh pr view` says `gh` isn't available to Copilot in Gram). `git` still works,
+with your own git credential helpers, unless one of them calls `gh` by name (`!gh auth
+git-credential`; the full path `gh auth setup-git` writes works): a `git push` the agent runs,
+through Gram's approvals (a card, or the mode you picked), pushes as you, as it would in a terminal.
+A command can still reach your own `gh` by its full path, which also runs as you.
+
+You sign in with GitHub's device code in Settings → Agents; the runtime keeps the sign-in only
+once you agree to it being stored as plain text, which
+[the security model](SECURITY_MODEL.md#subscription-credentials) covers. Sign-out removes it from
+Gram, with the runtime's cache of who was signed in and on which plan. Your Copilot threads' history
+(`session-state`) and the runtime's logs stay in Gram's Copilot home, so past threads can still be
+read back; they hold neither the sign-in nor the login. GitHub keeps the authorisation until you
+revoke it in [GitHub's settings, under Applications](https://github.com/settings/applications).
+
+Nothing from the folder or your own setup runs: repository and host hooks, extensions and config
+discovery are off for every session, so a folder's MCP servers, agents, skills, plugins and `.env`
+aren't loaded. The runtime reads instruction files into the prompt as text, those of the thread's folder and of
+its repository's root: `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.claude/CLAUDE.md`,
+`.github/copilot-instructions.md`, and everything under `.github/instructions/`. Nothing in them
+runs, and none from your home folder, a parent of the repository, `.github/agents` or
+`.github/skills` is read. Someone else's code (an untrusted tree) is refused. Every built-in tool is decided
+in `COPILOT_TOOLS`: a tool either comes to Gram's cards or is excluded, as `lsp` (it would start a
+folder's language servers) and the code-search tools (they call GitHub with no card) are. A test on
+the real runtime fails when it gains a tool Gram hasn't decided, in Ask and in Plan.
+
+| Mode         | GitHub Copilot                                                                                                                |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| Ask          | Every tool request comes to you, apart from reads inside the thread's folders                                                 |
+| Accept edits | Ask, with Gram also allowing writes inside the thread's folders                                                               |
+| Plan         | Copilot's plan mode; leaving it is a plan card, and approving goes on in your pick                                            |
+| Auto         | Not offered: Copilot has none in Gram, and a thread set to it runs as Ask                                                     |
+| Bypass       | Gram allows each request, except a command the outward gate holds, or one an organisation's Copilot policy keeps for a person |
+
+A read or write is allowed by itself only when its real path, links followed, lands inside the
+thread's folders and the file has no second hard link; otherwise it asks. Read and write cards
+offer once only, and the runtime's own "always" answers are never offered, as they would pass
+Gram's gate. `ask_user` becomes a question card. Forms, shell passwords and Copilot's switch to
+autopilot stay off. Copilot's monthly chat and premium quotas show in the usage meter and on
+Settings → Usage, read at most every 10 minutes, and its past sessions are listed and read back
+like the other agents'.
+
+Source: [GitHub Copilot adapter](../packages/agents/src/copilot/index.ts),
+[its runtime](../packages/server/src/agent-runtime/copilot-runtime.ts).
 
 ## Orchestration context
 
@@ -661,6 +836,21 @@ A tool's listed input schema leaves out what its `run` never takes: the `"Infini
 bounds, and `additionalProperties: true`, which is JSON Schema's default. Run still
 decodes each call with the tool's full schema.
 
+### Prompt budget
+
+What a role costs at open is held by `packages/server/src/orchestration/prompt-budget.test.ts`,
+measured as sessions load it. Claude Code loads the core tools (`CORE_APP_TOOLS`) in full and
+lists every other Gram tool by name, fetching it through tool search; Codex keeps every MCP tool
+behind its `tool_search`. So each role has an **up-front** cap: its longest prompt, the core
+tools and one name line per deferred tool. That cap holds the cost of opening a session, which
+role prompt lines and core tools share. A **per-tool** cap holds any one tool's definition, which
+a session pays when it fetches it, so a deferred tool's description can grow without cutting a
+role prompt. A **tool-count** cap and a **core** cap (how many tools load up front, and their
+size) keep the core set from growing unnoticed or at the prompt's expense. Where nothing is
+deferred (OpenCode, Grok, Antigravity, and Claude with tool search off), a loose **full** ceiling
+holds the prompt and every tool in full. A failure names the role, the measure, how far over it
+is and what counts toward it. Raise a cap only on purpose, in the change that needs the room.
+
 Workers may add `evidence: { headSha, gate, pr?, nextStep }` to `report`. These
 bounded, worker-authored claims appear in full before the prose excerpt and in
 compact ledger rows; they do not qualify a server merge gate. The SHA accepts
@@ -684,8 +874,14 @@ its repositories; no project-specific files are excluded by default.
 
 The composer's modes mean the same thing on both harnesses: **Ask** asks before each edit and
 command, **Accept edits** asks only before commands, **Plan** reads and plans, **Auto** lets the
-agent's own reviewer decide and asks you only when it can't, and **Bypass** never asks. How each
-CLI holds them differs:
+agent's own reviewer decide and asks you only when it can't, and **Bypass** lets local commands and edits run
+without Gram's approval cards on your own machine and on remote machines. This includes agent
+settings and credential paths. Workspace outward gates, Gram tool approvals, questions, plan
+review and organisation policy still apply. Each CLI can also enforce its own restrictions.
+
+Leaving Bypass does not roll back changes the agent made. In particular, changes to
+Antigravity or Grok configuration can affect the running agent until its next start.
+Grok threads share a configuration folder, so changes can affect other running threads too.
 
 | Mode                    | Claude Code                                                            | Codex                                                                                                                              |
 | ----------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
@@ -750,7 +946,7 @@ session, so the move is a fresh session instead: **Start fresh in Antigravity…
 session on it in the same thread, which reads the thread's recent turns (about 12k tokens, tool
 calls one line each, as a switch's) before your next message. There is no note from the old agent
 and no facts block. The thread keeps its mode, title, worktree, branch, plan, waits and wakes, and a
-divider such as **Continued in Antigravity · Gemini 4 Hydrogen · 14:02** marks the move; its hover
+divider such as **Continued in Antigravity · Gemini Hydrogen · 14:02** marks the move; its hover
 names the agent and model before. A worker or orchestrator is offered only the agents admitted to
 its role, and the server refuses any other.
 
@@ -984,7 +1180,7 @@ shows both. A remote server that needs a sign-in is signed in from the agent:
 
 Settings → Connectors starts with the servers Gram gives every agent it runs on this computer:
 Claude Code, Codex, Antigravity, Grok Build and OpenCode, without writing any agent's own config
-([design](design/shared-mcp-servers.md)). Paste a server's URL or command and press Enter: what
+(design). Paste a server's URL or command and press Enter: what
 it adds, a program's whole command line included, shows under the field first. Each server's
 row says which agents get it, and its menu switches agents off one by one or all at once. A
 server that needs a key or a sign-in can't be shared yet: the field says so and offers the
@@ -1020,7 +1216,7 @@ it. An approved change is applied whole or not at all: if the workspace changed,
 folder stopped being a repository, while the card waited, nothing changes. These cards are never answered by Full Auto, Bypass
 or an earlier approval. An orchestrator may propose changes only to its own
 workspace; workers get none of these tools. See
-[settings by chat](design/settings-by-chat.md).
+settings by chat.
 
 ## Orchestration tool inputs
 
@@ -1054,6 +1250,23 @@ Only its current owning orchestrator can act. Cancellation removes the pending
 brief. Retargeting keeps its brief, plan and retry identity, rechecks provider
 limits and starts through ordinary admission when limits, slots and user pauses
 allow. `stop_thread` and `set_thread_model` operate on threads that have started.
+
+Each session start and digest lists subscription usage for the orchestrator and its worker
+roster, ordered by the highest percentage used in each pool, with incomplete pools last.
+`list_workers` gives the details in `budget.limits`. Each window has an `agent`, a `window`,
+and `models` set to `"agent"` for a login-wide limit or an array of worker roster IDs.
+`readAt` and `resetsAt` are epoch milliseconds when known. A reading an hour old is
+`stale` for planning even if its reset is later. Missing or expired readings are
+`unknown`. Current readings have `usedPct`. Stale readings retain `lastUsedPct` and `ageHours`. A successful `spawn_worker` includes a `usageNote`
+at 85% used (or a lower workspace pause threshold) or when a relevant reading is missing or stale.
+
+Claude and Codex can report five-hour and weekly windows. Claude can also report weekly
+Opus and Sonnet shares. Codex credits appear when reported. Antigravity has separate
+`gemini` and `3p` (Claude/GPT) pools. The latter spends no Claude Code or Codex quota.
+The title bar popover lists the extra family and third-party readings separately. They are advisory. Gemini holds apply only to
+Gemini workers on Antigravity. Copilot reports monthly chat and premium quotas. Premium model
+membership is unavailable, so its `models` field says `"unknown"`. Gateway profiles use their
+own accounts.
 
 A `priority: "low"` brief is held, not spawned, when its agent refuses turns at a subscription
 limit or the limit stands at the user's pause threshold; a share alone, even a full window, never
@@ -1582,7 +1795,7 @@ threads, which have no workspace, and memory updates get no shared folder.
     removed at once. So a restore that races a writer is
     refused and the writer's file stays. The path is absent while the old file is hashed. What
     always holds, each step's order and what a stop at each leaves are in
-    [the shared folder's tools that write](design/shared-folder-lazy.md#tools-that-write).
+    the shared folder's tools that write.
   - A round deletes from a machine the version a tool removed, however many there are, and an
     old copy a machine that was away still holds as the two last agreed it, when the store holds
     that version. Anything else a machine holds for that path is an edit and goes up. If the round can't read
@@ -1619,7 +1832,7 @@ Source: [shared folders](../packages/server/src/shared/shared-folders.ts),
 [sync](../packages/server/src/shared/sync.ts), [one copy on a machine](../packages/server/src/shared/tree.ts).
 [The store and its log](../packages/server/src/shared/shared-store.ts).
 What is weak in it and what is being built instead:
-[the shared folder rethink](design/shared-folder-rethink.md).
+the shared folder rethink.
 
 ## Pausing a workspace
 
@@ -1692,7 +1905,7 @@ chat can change both with the usual approval card.
   machine) is started for it; one held when the server was asked to stop isn't, since what clears
   the hold starts the server anyway. A server that starts plans again what its threads' last
   turns left owed: what fell due while it was stopped goes at once, and a last turn that was the
-  compaction plans none. [Design note](design/wake-to-compact.md).
+  compaction plans none. Design note.
 - **Afterwards.** The transcript shows Gram's request and a marker with the outcome and a link
   to the setting. A compaction that didn't complete is retried only after the context has grown
   by a tenth. After an orchestrator's compaction, its next digest carries its boot context again.
@@ -1949,7 +2162,7 @@ the local Gram app. Paired browsers can view the request. On a hosted machine, t
 provider's environment policy decides. The thread shows the latest result and its log.
 An unsuccessful hook leaves the worktree available so the worker can diagnose it.
 The worker's brief includes the setup failure and identifies missing prerequisites when Gram
-can distinguish them. [Worktree hook design](design/worktree-hooks.md)
+can distinguish them. Worktree hook design
 
 ## Project scripts
 
@@ -2197,6 +2410,54 @@ are shown. Gram keeps it in its data folder (`kept-terminals`, readable by your 
 the terminal is open, a second after new output, and deletes it when the terminal closes, its
 program ends, or its thread closes. A terminal whose thread or folder is gone stays gone, and so
 does one opened outside a thread. A joined machine keeps its own in its host folder.
+
+## Workers after a restart
+
+With **Resume workers on restart** on (Settings → Workspaces), a worker whose turn Gram's quit,
+crash or update cut off is asked once to carry on when Gram starts again. That note lists the
+outward steps Gram saw the cut-off turn start, so the worker doesn't push or comment twice:
+
+> In the cut-off turn, Gram saw: pushed feat/mail (went through). `gh pr create` started at 10:44
+> with no result: look at GitHub before repeating it. Other outward actions may have run that Gram
+> doesn't see (`gh api` and other `gh` commands, scripts, other connectors and tools): check
+> anything you did by other means before repeating it.
+
+When it saw none, it says "Gram saw no push, pull request or reply in the cut-off turn", with the
+same caveat: it never says nothing outward ran.
+
+What Gram sees: each push, pull request create, merge or close, release, workflow run and other
+`gh pr` command GitHub reacts to, by the outward gate's reading of a shell command, and each call
+of Gram's own `merge_when_ready`, `set_auto_merge`, `pr_reply_to_thread`, `pr_resolve_thread`,
+`pr_request_rereview`, `rerun_failed_jobs`, `report_issue` and `reply`. Each has when it started
+and whether it went through, failed, was refused or got no result. Its result is "started; result
+unknown" when the call's clean exit can't speak for it: a line that runs more than one command
+(`git push 2>&1 | tail`, `git push; gh pr create`), a command the harness moved to the background
+(which the restart then stopped), or a dry run (`--dry-run`, `git push -n`). A `gh pr merge` that
+exits cleanly is never called merged, since it may only have queued the merge, and `gh pr merge
+--auto` is named as asking GitHub to merge when ready. A push names its branch only when the
+command does.
+
+Claude Code, and Codex while it asks Gram about every command (Bypass under the outward gate),
+write each such shell command to a log on this machine and flush it to disk before letting it run:
+one small append and fsync per outward command, a few milliseconds on an SSD. Claude does the same
+for Gram's own outward tools; on Codex those are recorded as they stream, not before. So a crash
+between the start of a push and its first output still leaves it named, as started with no result.
+Once a write to the log fails, the session writes no more to it, and its turns fall back. Gram
+keeps the rest in `outward-turns.json`, also flushed at each change. Both live in its data folder,
+readable by your user only, and keep a command's program, subcommand and named branch but never the
+rest of its line. A turn's entry in `outward-turns.json` goes when the turn ends while Gram runs;
+the log grows by a line per outward command until the next start reads and removes it. Archiving
+the thread removes both.
+
+The note falls back to asking the worker to check its worktree, git history and GitHub when Gram
+can't vouch for the turn: no record (lost, unreadable or from an older Gram), a session on another
+machine, a session that didn't log each outward command before running it (Codex outside Bypass
+under the gate, OpenCode), Antigravity or Grok Build, a turn that handed work to a subagent whose
+calls its harness doesn't stream to Gram, or a session Gram left running in its host when it quit.
+
+Source: [the record](../packages/server/src/runtime/outward-turns.ts),
+[the log before a command runs](../packages/agents/src/outward-log.ts),
+[the note](../packages/server/src/orchestration/cut-outward.ts).
 
 ## Worktree storage and cleanup
 

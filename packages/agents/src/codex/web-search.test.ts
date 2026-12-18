@@ -148,6 +148,7 @@ describe("Codex native web metadata", () => {
     });
     const failedTurn = {
       id: "turn",
+      clientTurnId: null,
       rootTurnId: null,
       status: "failed" as const,
       items: [],

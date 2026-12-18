@@ -11,6 +11,7 @@ import {
 } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
@@ -50,6 +51,7 @@ import {
 } from "../embedding/readable-by.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
 import { makeActionGuard, type ActionGuard } from "../embedding/guard.ts";
+import { savedOutputTool } from "./saved-output.ts";
 import { dreamFileTools } from "./dream-tools.ts";
 import { SharedFolders } from "../shared/shared-folders.ts";
 import { sendFileTool, sharedFolderTools, sharedManageTools } from "./file-tools.ts";
@@ -65,6 +67,13 @@ import { moveToWorktreeTool } from "./worktree-tools.ts";
 import { forThread } from "../embedding/gh-thread.ts";
 import { type PendingCard, pendingCardsOf } from "./pending-cards.ts";
 import { type ApprovalGate, makeApprovalGate, plainCardText } from "./approval-gate.ts";
+import {
+  atStake,
+  cardRefused,
+  hostRefused,
+  offStake,
+  type RecordDecision,
+} from "./merge-decisions.ts";
 
 export { defineAppTool, type AppToolDefinition } from "./definition.ts";
 export {
@@ -176,6 +185,7 @@ export const bindAppTools = (
   guard?: ActionGuard,
   lineage?: (threadId: ThreadId) => Effect.Effect<string | undefined>,
   foldersOf?: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<string>>,
+  recordDecision?: RecordDecision,
 ): ReadonlyArray<AppTool> =>
   definitions.toSorted(byToolName).map((definition) => {
     const { descriptor } = definition;
@@ -307,7 +317,21 @@ export const bindAppTools = (
                 asking,
                 moot.pipe(
                   Effect.flatMap((message) =>
-                    Effect.fail(new AppToolError({ tool: descriptor.name, message })),
+                    Effect.flatMap(Clock.currentTimeMillis, (resolvedAt) =>
+                      Effect.fail(
+                        new AppToolError({
+                          tool: descriptor.name,
+                          message,
+                          approvalRequired: true,
+                          approvalResolution: {
+                            origin: "runtime",
+                            reason: "approval-moot",
+                            threadId,
+                            resolvedAt,
+                          },
+                        }),
+                      ),
+                    ),
                   ),
                 ),
               );
@@ -438,6 +462,7 @@ export const bindAppTools = (
                 });
             }
             const target = yield* resolve(decoded);
+            const decides = definition.mergeDecisionOf?.(threadId, target);
             const decision =
               guard === undefined ? undefined : definition.decision?.(threadId, target);
             let decidedByHost = false;
@@ -459,20 +484,30 @@ export const bindAppTools = (
                   })),
                 ),
               ).pipe(
-                Effect.mapError(
-                  (refused) =>
-                    new AppToolError({
-                      tool: descriptor.name,
-                      message: `${refused.message} ${refused.forAgent ?? REFUSAL_FOR_AGENT}`,
-                    }),
+                atStake(decides, "host"),
+                Effect.catch((refused) =>
+                  hostRefused(
+                    recordDecision,
+                    refused,
+                    decides,
+                    (note) =>
+                      new AppToolError({
+                        tool: descriptor.name,
+                        message: `${refused.message}${note} ${refused.forAgent ?? REFUSAL_FOR_AGENT}`,
+                      }),
+                  ),
                 ),
               );
             }
             const approved = yield* approve(
               decoded,
               target,
-              (call) => definition.handle(threadId, target, call).pipe(forThread(threadId)),
+              (call) =>
+                definition.handle(threadId, target, call).pipe(forThread(threadId), offStake),
               decidedByHost,
+            ).pipe(
+              atStake(decides, "user"),
+              Effect.catch((error) => cardRefused(recordDecision, error, decides)),
             );
             if (approved.kind === "joined")
               return askedElsewhere(descriptor.name, approved.askedIn);
@@ -499,7 +534,11 @@ export interface AppToolRegistryShape extends AppToolRegistryPort {
   /** Adds another subsystem's tools (git, review bots). A duplicate name is a defect. */
   register(definitions: ReadonlyArray<AppToolDefinition>): Effect.Effect<void>;
   /** The tools for the HTTP MCP server (Codex), with the registry's gate in `run`. */
-  forTransport(threadId: ThreadId, audience?: ToolAudience): ReadonlyArray<AppTool>;
+  forTransport(
+    threadId: ThreadId,
+    audience?: ToolAudience,
+    localAntigravity?: boolean,
+  ): ReadonlyArray<AppTool>;
   /** Who `threadId` is to the tools, for a transport that has only the thread id to go on. */
   audienceOf(threadId: ThreadId): Effect.Effect<ToolAudience>;
 }
@@ -758,6 +797,10 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
         showWidgetTool(runtimes),
         ...waitAppTools(waits, runtimes, store),
       ];
+      const savedOutput =
+        config && (process.platform === "darwin" || process.platform === "linux")
+          ? savedOutputTool(config.dataDir, runtimes.session)
+          : undefined;
       const gate = makeApprovalGate(runtimes, store);
       const guard = makeActionGuard({
         hook: Option.getOrUndefined(yield* Effect.serviceOption(DecisionHook)),
@@ -788,14 +831,17 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
             lineage,
             foldersOf,
           ),
-        forTransport: (threadId, audience = "plain") =>
+        forTransport: (threadId, audience = "plain", localAntigravity = false) =>
           bindAppTools(
-            definitions.filter((d) => boundFor(d, audience)),
+            (localAntigravity && savedOutput ? [...definitions, savedOutput] : definitions).filter(
+              (d) => boundFor(d, audience),
+            ),
             threadId,
             gate,
             guard,
             lineage,
             foldersOf,
+            store.recordPrMergeDecision,
           ),
         forSession: (threadId, audience = "plain") =>
           bindAppTools(
@@ -805,6 +851,7 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
             guard,
             lineage,
             foldersOf,
+            store.recordPrMergeDecision,
           ),
         audienceOf: runtimes.audienceOf,
       });
