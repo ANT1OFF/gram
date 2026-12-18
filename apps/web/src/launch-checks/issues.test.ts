@@ -108,7 +108,7 @@ describe("launchIssues", () => {
       tools: [
         { tool: "claude", found: false },
         codex({ found: false }),
-        { tool: "antigravity", found: true, path: "/opt/bin/agy", version: "1.5.23" },
+        { tool: "antigravity", found: true, path: "/opt/bin/agy", version: "1.6.0" },
         { tool: "git", found: true },
         { tool: "gh", found: true },
       ],
@@ -206,11 +206,11 @@ describe("agentStatuses", () => {
 
   it("shows Antigravity's version with its sign-in unknown, and says it's missing only when in use", () => {
     const found = checks({
-      tools: [...checks().tools, { tool: "antigravity", found: true, version: "1.5.23" }],
+      tools: [...checks().tools, { tool: "antigravity", found: true, version: "1.6.0" }],
     });
     expect(statusOf(found, "antigravity")).toEqual({
       agent: "antigravity",
-      version: "1.5.23",
+      version: "1.6.0",
       note: "sign-in unknown",
     });
     const missing = checks({ tools: [...checks().tools, { tool: "antigravity", found: false }] });

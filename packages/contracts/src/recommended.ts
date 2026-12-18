@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import { type AgentKind, ModelRef, type ReasoningVariant } from "./domain.ts";
 import { claudeLabel } from "./model-catalogue.ts";
-import type { AgentModel } from "./models.ts";
+import { currentAntigravityModel, type AgentModel } from "./models.ts";
 import v2026_11 from "./recommended/history/2026.11.json" with { type: "json" };
 import v2026_11_18 from "./recommended/history/2026.11.18.json" with { type: "json" };
 import v2026_12_12 from "./recommended/history/2026.12.12.json" with { type: "json" };
@@ -296,7 +296,7 @@ export const slotModel = (
   table: RecommendationTable = RECOMMENDED,
 ): ModelRef | undefined => {
   if (slot === undefined) return undefined;
-  if (isPinned(slot)) return slot;
+  if (isPinned(slot)) return currentAntigravityModel(slot);
   return isTierRef(slot) ? resolveTier(table, slot, available)?.ref : undefined;
 };
 
@@ -329,7 +329,7 @@ export const slotHere = (
   table: RecommendationTable = RECOMMENDED,
 ): { readonly model?: ModelRef; readonly missing?: string } => {
   if (slot === undefined) return {};
-  if (isPinned(slot)) return { model: slot };
+  if (isPinned(slot)) return { model: currentAntigravityModel(slot) };
   if (!isTierRef(slot)) return { missing: unknownTierWhy(slot.tier) };
   const resolved = resolveTier(table, slot, available);
   return resolved === undefined
@@ -345,7 +345,7 @@ export const firstChoiceOf = (
   slot: ModelSlot,
   table: RecommendationTable = RECOMMENDED,
 ): ModelRef => {
-  if (isPinned(slot)) return slot;
+  if (isPinned(slot)) return currentAntigravityModel(slot);
   if (!isTierRef(slot)) return firstChoiceOf({ tier: "lead" }, table);
   const agent = slot.agent ?? table.both[slot.tier];
   return {

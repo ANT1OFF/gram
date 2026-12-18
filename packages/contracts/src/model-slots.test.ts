@@ -106,6 +106,19 @@ describe("model slots", () => {
 });
 
 describe("rosterModelHere", () => {
+  it("resolves retired Antigravity defaults and workers without changing other agents", () => {
+    const saved = { agent: "antigravity", model: "gemini-4-argon", variant: "high" } as const;
+    const carbon = { ...saved, model: "gemini-4-carbon" };
+    expect(slotHere(saved, {})).toEqual({ model: carbon });
+    expect(rosterModelHere({ ...saved, default: true }, {})).toEqual({
+      entry: { ...carbon, default: true },
+    });
+    expect(slotHere({ ...saved, model: "gemini-pro-orchestrator-argon" }, {}).model?.model).toBe(
+      "gemini-pro-orchestrator",
+    );
+    expect(slotHere({ ...saved, agent: "opencode" }, {}).model?.model).toBe(saved.model);
+  });
+
   it("leaves a pinned entry as saved", () => {
     const pinned = { agent: "claude" as const, model: "opus", useFor: "mine" };
     expect(rosterModelHere(pinned, {})).toEqual({ entry: pinned });

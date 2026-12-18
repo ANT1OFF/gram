@@ -361,7 +361,7 @@ describe("moving a started thread to an agent the launch checks don't look for",
   });
 
   it("puts each agent's rows in the chip under its own value, so a pick names where it goes", () => {
-    const models = [{ id: "gemini-4-hydrogen", displayName: "Gemini 4 Hydrogen" }] as AgentModel[];
+    const models = [{ id: "gemini-4-hydrogen", displayName: "Gemini Hydrogen" }] as AgentModel[];
     const values = switchChoices({
       offer: offer(summary(), checks(), ANTIGRAVITY),
       models,
@@ -515,7 +515,35 @@ describe("defaultTarget", () => {
         picked: "gpt-6-luna",
       }),
     ).toEqual({ agent: "codex", model: "gpt-6-luna", variant: "low" });
-    expect(sheetEfforts(CODEX_MODELS, "gpt-6.1-sol")).toEqual(["low", "medium", "high"]);
+    expect(sheetEfforts(CODEX_MODELS, { agent: "codex", model: "gpt-6.1-sol" })).toEqual([
+      "low",
+      "medium",
+      "high",
+    ]);
+  });
+
+  it("uses Carbon for a saved Argon pick and lists Carbon's efforts", () => {
+    const models: AgentModel[] = [
+      {
+        id: "gemini-helium",
+        displayName: "Gemini Helium",
+        isDefault: true,
+        supportsEffort: true,
+        efforts: ["xhigh"],
+      },
+      {
+        id: "gemini-4-carbon",
+        displayName: "Gemini Carbon",
+        supportsEffort: true,
+        efforts: ["low", "medium", "high"],
+      },
+    ];
+    const saved = { agent: "antigravity", model: "gemini-4-argon" } as const;
+    expect(sheetEfforts(models, saved)).toEqual(["low", "medium", "high"]);
+    expect(
+      defaultTarget({ current: CLAUDE, to: saved.agent, models, picked: saved.model })?.model,
+    ).toBe("gemini-4-carbon");
+    expect(sheetEfforts(models, { ...saved, agent: "opencode" })).toEqual([]);
   });
 
   it("falls back to the target's default outside the table", () => {

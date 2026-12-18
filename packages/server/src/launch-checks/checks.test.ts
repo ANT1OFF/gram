@@ -101,7 +101,7 @@ describe("runLaunchChecks", () => {
       const { probe, runs } = fakeProbe(
         { agy: "/opt/bin/agy", git: "/usr/bin/git" },
         {
-          "/opt/bin/agy --version": { status: 0, stdout: "agy 1.5.23\n" },
+          "/opt/bin/agy --version": { status: 0, stdout: "agy 1.6.0\n" },
           "/usr/bin/git --version": { status: 0, stdout: "git version 2.47.1\n" },
         },
       );
@@ -110,7 +110,7 @@ describe("runLaunchChecks", () => {
         tool: "antigravity",
         found: true,
         path: "/opt/bin/agy",
-        version: "1.5.23",
+        version: "1.6.0",
       });
       expect(runs.filter((run) => run.startsWith("/opt/bin/agy"))).toEqual([
         "/opt/bin/agy --version",

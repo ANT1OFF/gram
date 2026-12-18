@@ -164,7 +164,7 @@ function ContinueInSheet({ threadId, model: picked, to: asked, onClose }: Contin
     (worker || orchestrator) && workspace !== undefined && autonomyOf(workspace.charter) !== "full";
   const codexVersion = checks?.tools.find((tool) => tool.tool === "codex")?.version;
   const mode = modeLine({ mode: thread.mode, to, worker, orchestrator, gated, codexVersion });
-  const efforts = choice === undefined ? [] : sheetEfforts(models, choice.model);
+  const efforts = choice === undefined ? [] : sheetEfforts(models, choice);
   const effortItems = EFFORT_OPTIONS.filter((option) => efforts.includes(option.value)).map(
     (option) => ({ value: option.value, label: option.short ?? option.label }),
   );

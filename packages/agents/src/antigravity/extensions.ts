@@ -37,7 +37,10 @@ export const antigravityModels = (opened: Json): ReadonlyArray<AgentModel> => {
     return [
       {
         id,
-        displayName: text(option["name"]) ?? id,
+        displayName: (text(option["name"]) ?? id).replace(
+          /^Gemini 4 (Neon|Carbon|Hydrogen)$/,
+          "Gemini $1",
+        ),
         ...(description === undefined ? {} : { description }),
         supportsEffort: efforts.length > 0,
         ...(efforts.length > 0 ? { efforts } : {}),

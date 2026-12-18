@@ -10,12 +10,12 @@ import type { Shot } from "./shots";
 // here, so the base, whose mock lists other Antigravity models, shows the same list.
 
 const ANTIGRAVITY_MODELS = [
-  ["gemini-4-neon", "Gemini 4 Neon", ["low", "medium", "high", "xhigh"]],
-  ["gemini-4-carbon", "Gemini 4 Carbon", ["low", "medium", "high", "xhigh"]],
-  ["gemini-4-hydrogen", "Gemini 4 Hydrogen", ["low", "medium", "high", "xhigh"]],
+  ["gemini-4-neon", "Gemini Neon", ["low", "medium", "high", "xhigh"]],
+  ["gemini-4-carbon", "Gemini Carbon", ["low", "medium", "high"]],
+  ["gemini-helium", "Gemini Helium", ["low", "medium", "high", "xhigh"]],
+  ["gemini-4-hydrogen", "Gemini Hydrogen", ["low", "medium", "high", "xhigh"]],
   ["gemini-pro-orchestrator-neon", "Orchestrator (Neon)", []],
   ["gemini-pro-orchestrator", "Orchestrator (Carbon)", []],
-  ["gemini-pro-orchestrator-argon", "Orchestrator (Argon)", []],
   ["claude-opus-5-5", "Claude Opus 5.5", ["low", "medium", "high"]],
   ["claude-sonnet-5-5", "Claude Sonnet 5.5", ["low", "medium", "high"]],
 ].map(([id, displayName, efforts], index) => ({

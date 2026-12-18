@@ -623,7 +623,12 @@ of the output. For a range or search it keeps the beginning. Shell commands stil
 selected permission mode.
 
 Antigravity keeps the conversation; Gram resumes it by id after a restart. Models and their
-thinking levels are the ones the CLI lists. Each turn reports its tokens, cached and thinking
+thinking levels come from the CLI, including its default. Check `agy models` for your account.
+Choose **Gemini Helium** with `antigravity:gemini-helium` and set effort separately. Gemini Neon,
+Gemini Carbon and Gemini Hydrogen keep `gemini-4-neon`, `gemini-4-carbon` and `gemini-4-hydrogen`.
+Saved Argon choices use Carbon and the former Argon team uses the Carbon team.
+
+Each turn reports its tokens, cached and thinking
 tokens and the context it fills; Antigravity reports no price and no plan quota over ACP, so the
 Usage page counts its tokens under its own name (Grok Build's and OpenCode's too) but shows no
 limits or cost for it. Like Grok Build, it can't hand its session to another agent (a
@@ -941,7 +946,7 @@ session, so the move is a fresh session instead: **Start fresh in Antigravity…
 session on it in the same thread, which reads the thread's recent turns (about 12k tokens, tool
 calls one line each, as a switch's) before your next message. There is no note from the old agent
 and no facts block. The thread keeps its mode, title, worktree, branch, plan, waits and wakes, and a
-divider such as **Continued in Antigravity · Gemini 4 Hydrogen · 14:02** marks the move; its hover
+divider such as **Continued in Antigravity · Gemini Hydrogen · 14:02** marks the move; its hover
 names the agent and model before. A worker or orchestrator is offered only the agents admitted to
 its role, and the server refuses any other.
 

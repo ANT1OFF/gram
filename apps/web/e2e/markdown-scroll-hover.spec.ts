@@ -27,7 +27,12 @@ test("scrolling a Markdown preview under a resting pointer doesn't flash its blo
   await tree.getByRole("treeitem", { name: "docs", exact: true }).click();
   await tree.getByRole("treeitem", { name: "guide.md", exact: true }).click();
   const markdown = panel.getByTestId("markdown-preview");
-  await expect(markdown.locator('[data-streamdown="code-block"]')).toHaveCount(16);
+  const codeBlocks = markdown.locator('[data-streamdown="code-block"]');
+  await expect(codeBlocks).toHaveCount(16);
+  // Highlighting replaces the plain code under the pointer. Start the wheel sequence
+  // once every block has its tokens so the preview stays put between wheel events.
+  const token = page.locator('code [style*="--shiki-dark:"]');
+  await expect(codeBlocks.filter({ has: token })).toHaveCount(16);
 
   // Every frame, how many of the preview's block buttons are showing at all; and where the last
   // scroll event the preview's scroller fired left it.

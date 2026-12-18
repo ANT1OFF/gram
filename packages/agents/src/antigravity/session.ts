@@ -1,8 +1,9 @@
 import {
   AgentUnavailable,
+  currentAntigravityModel,
+  type ModelRef,
   type AgentCapabilities,
   type AgentModel,
-  type ReasoningVariant,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { randomBytes } from "node:crypto";
@@ -245,8 +246,10 @@ const ANTIGRAVITY: AcpAgentSpec = {
       });
 
       let model = antigravityCurrentModel(opened, models);
-      const applyModel = (wanted: string | undefined, effort: ReasoningVariant | undefined) =>
+      const applyModel = (ref: ModelRef | undefined) =>
         Effect.gen(function* () {
+          const { model: wanted, variant: effort } =
+            ref === undefined ? {} : currentAntigravityModel(ref);
           if (wanted !== undefined && wanted !== "" && wanted !== "default" && wanted !== model) {
             yield* call("Antigravity didn't change model", "session/set_config_option", {
               sessionId: id,
@@ -264,7 +267,7 @@ const ANTIGRAVITY: AcpAgentSpec = {
               value: effort,
             });
         });
-      yield* applyModel(options.model?.model, options.model?.variant);
+      yield* applyModel(options.model);
       return {
         get model() {
           return model;
@@ -275,7 +278,7 @@ const ANTIGRAVITY: AcpAgentSpec = {
             modeId: antigravityMode(next, gate),
           });
         },
-        setModel: (next) => applyModel(next.model, next.variant),
+        setModel: applyModel,
       };
     }),
 };

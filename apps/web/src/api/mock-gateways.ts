@@ -330,22 +330,28 @@ export function createMockGateways(
           models: [
             {
               id: "gemini-4-neon",
-              displayName: "Gemini 4 Neon",
+              displayName: "Gemini Neon",
               supportsEffort: true,
               efforts: ["low", "medium", "high", "xhigh"],
               isDefault: true,
             },
             {
               id: "gemini-4-carbon",
-              displayName: "Gemini 4 Carbon",
+              displayName: "Gemini Carbon",
               supportsEffort: true,
               efforts: ["low", "medium", "high"],
             },
             {
-              id: "gemini-4-hydrogen",
-              displayName: "Gemini 4 Hydrogen",
+              id: "gemini-helium",
+              displayName: "Gemini Helium",
               supportsEffort: true,
-              efforts: ["low", "high"],
+              efforts: ["low", "medium", "high", "xhigh"],
+            },
+            {
+              id: "gemini-4-hydrogen",
+              displayName: "Gemini Hydrogen",
+              supportsEffort: true,
+              efforts: ["low", "medium", "high", "xhigh"],
             },
             {
               id: "gemini-pro-orchestrator-neon",

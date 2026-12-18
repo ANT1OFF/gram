@@ -369,8 +369,8 @@ it.effect(
                     id: "model",
                     currentValue: "gemini-4-neon",
                     options: [
-                      { value: "gemini-4-neon", name: "Gemini 4 Neon" },
-                      { value: "gemini-4-carbon", name: "Gemini 4 Carbon" },
+                      { value: "gemini-4-neon", name: "Gemini Neon" },
+                      { value: "gemini-4-carbon", name: "Gemini Carbon" },
                     ],
                   },
                 ],
