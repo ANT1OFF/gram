@@ -422,6 +422,30 @@ describe("RPC transport recovery", () => {
     }
   });
 
+  it.each([8_000, 15_000])(
+    "keeps feeds open through a %i ms stall from child-process spawns",
+    async (stallMs) => {
+      vi.useFakeTimers();
+      const server = await stalledServer();
+      try {
+        const states: string[] = [];
+        server.connection.subscribe(() => states.push(server.connection.get().status));
+        await vi.advanceTimersByTimeAsync(4998);
+        server.stall();
+        await vi.advanceTimersByTimeAsync(stallMs);
+        server.resume();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(server.sockets).toHaveLength(1);
+        expect(server.connection.get().status).toBe("open");
+        expect(states).toEqual([]);
+        expect(server.drops()).toEqual([]);
+      } finally {
+        await server.close();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("reports a silent server within 25 s and restores feeds within 500 ms of its return", async () => {
     vi.useFakeTimers();
     const server = await stalledServer();
