@@ -1071,9 +1071,9 @@ export interface LookDefaults {
    */
   readonly navigation?: NavigationDefaults;
   /**
-   * The companion avatar, by its skin id: a built-in (`pebble`, `gram`, `sprout`, `beacon`) or
-   * one of `shell.companionSkins`. Left out, or an id no skin has, it is Pebble. Settings →
-   * Appearance → Companion wins over it.
+   * The companion avatar, by its skin id: a built-in (`mote`, `pebble`, `gram`, `sprout`,
+   * `beacon`, `pip`, `prism`, `spark`, `mochi`) or one of `shell.companionSkins`. Left out, or an
+   * id no skin has, it is Mote. Settings → Appearance → Companion wins over it.
    */
   readonly companion?: string;
 }

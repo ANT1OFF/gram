@@ -647,7 +647,7 @@ Leave `defaults.navigation` out and the navigation is Gram's own sidebar, always
 
 `defaults.companion` names the skin the companion avatar draws, as your app's default, and
 `shell.companionSkins` adds skins of your own beside the set Gram ships (`companion-presets.json`).
-Both are off unless you set them: left out, the avatar is Pebble and the companion button offers
+Both are off unless you set them: left out, the avatar is Mote and the companion button offers
 only Gram's. Companion mode is not offered inside an embedding app, so these apply where Gram runs
 as itself.
 

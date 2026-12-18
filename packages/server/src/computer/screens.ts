@@ -2,6 +2,7 @@ import type { ComputerViewEvent, ThreadId } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
 import { hyprlandScreenDriver, type LiveScreen, type ScreenDriver } from "./private-screen.ts";
 
@@ -204,6 +205,14 @@ export const createComputerScreens = (
   };
 };
 
+/**
+ * What starts a private screen. Unprovided, it is this machine's Hyprland; a test provides one so
+ * what a session is given doesn't depend on the machine the test runs on.
+ */
+export class ScreenDriverChoice extends Context.Service<ScreenDriverChoice, ScreenDriver>()(
+  "@gram/server/ScreenDriverChoice",
+) {}
+
 /** The private screen this server runs for one thread at a time, and who watches it. */
 export class ComputerScreens extends Context.Service<ComputerScreens, ComputerScreensShape>()(
   "@gram/server/ComputerScreens",
@@ -211,8 +220,9 @@ export class ComputerScreens extends Context.Service<ComputerScreens, ComputerSc
   static readonly layer: Layer.Layer<ComputerScreens> = Layer.effect(
     ComputerScreens,
     Effect.acquireRelease(
-      Effect.sync(() => {
-        const driver = hyprlandScreenDriver();
+      Effect.gen(function* () {
+        const chosen = yield* Effect.serviceOption(ScreenDriverChoice);
+        const driver = Option.getOrElse(chosen, () => hyprlandScreenDriver());
         void driver.reap().catch(() => undefined);
         return createComputerScreens(driver);
       }),

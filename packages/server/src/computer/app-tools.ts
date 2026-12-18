@@ -10,9 +10,11 @@ import { computerTools } from "./tools.ts";
 const ComputerToolsLive = Layer.effectDiscard(
   Effect.gen(function* () {
     const registry = yield* AppToolRegistry;
+    const screens = yield* ComputerScreens;
+    if (screens.unavailable() !== undefined) return;
     yield* registry.register(
       computerTools({
-        screens: yield* ComputerScreens,
+        screens,
         store: yield* ThreadStore,
         runtimes: yield* ThreadRuntimes,
       }),
@@ -22,7 +24,8 @@ const ComputerToolsLive = Layer.effectDiscard(
 
 /**
  * The `computer` tool, merged with the screens it drives so the handlers that show the screen to
- * a client reach the same ones.
+ * a client reach the same ones. Only where a private screen can run here: elsewhere a session is
+ * never given a tool that can't work. The setting (`agents.privateScreen`) still turns it off.
  */
 export const ComputerAppToolsLive = ComputerToolsLive.pipe(
   Layer.provideMerge(ComputerScreens.layer),

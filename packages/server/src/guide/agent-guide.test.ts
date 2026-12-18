@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 
 import { AppToolRegistry } from "../app-tools/registry.ts";
 import { ServerConfig } from "../config.ts";
+import { ScreenDriverChoice } from "../computer/screens.ts";
 import { gitPlatformTest } from "../git/platform.ts";
 import { ServerLayer } from "../http/server.ts";
 import { KEYBINDINGS_ERROR_FILE, KEYBINDINGS_LAST_GOOD_FILE } from "../keybindings/keybindings.ts";
@@ -29,8 +30,16 @@ afterAll(() => rmSync(dataDir, { recursive: true, force: true }));
 
 const AUDIENCES: ReadonlyArray<ToolAudience> = ["plain", "orchestrator", "worker", "dream"];
 
+/** A machine where a private screen can run, so the lists below hold wherever the test runs. */
+const screenHere = Layer.succeed(ScreenDriverChoice, {
+  unavailable: () => undefined,
+  start: () => Promise.reject(new Error("no private screen in tests")),
+  reap: () => Promise.resolve(),
+});
+
 /** The whole server, as `main.ts` runs it: every subsystem has registered its tools once it is up. */
 const server = ServerLayer.pipe(
+  Layer.provide(screenHere),
   Layer.provide(FakeAgentAdapter),
   Layer.provide(TurnHooks.layerNoop),
   Layer.provide(gitPlatformTest()),
