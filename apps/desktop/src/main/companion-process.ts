@@ -11,7 +11,11 @@ import {
   permissionCheckAsk,
   permissionRequestAsk,
 } from "@gram/shell/core";
-import { installCompanion, installCompanionGlobalKeys } from "@gram/shell/modules/companion";
+import {
+  installCompanion,
+  installCompanionGlobalKeys,
+  readSetupEntry,
+} from "@gram/shell/modules/companion";
 import { notify, withdrawNotification } from "@gram/shell/electron";
 import { createShellIpc } from "@gram/shell/modules/ipc";
 
@@ -180,7 +184,10 @@ void app.whenReady().then(async () => {
       });
     }
     if (message.type === "command") companion.command(message.command);
-    if (message.type === "setup") companion.takeSetup({ key: message.key, value: message.value });
+    if (message.type === "setup") {
+      const entry = readSetupEntry(message);
+      if (entry !== undefined) companion.takeSetup(entry);
+    }
   });
   companion.open();
 });

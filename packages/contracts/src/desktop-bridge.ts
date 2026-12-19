@@ -561,19 +561,6 @@ export interface CompanionSetupEntry {
   readonly value: string;
 }
 
-/** The longest setup text the shell carries, enough for a person's own skins. */
-export const COMPANION_SETUP_MAX = 4 * 1024 * 1024;
-
-/** `input` as a setup entry the shell carries, or `undefined` for anything else. */
-export const readCompanionSetupEntry = (input: unknown): CompanionSetupEntry | undefined => {
-  if (typeof input !== "object" || input === null) return undefined;
-  const { key, value } = input as { key?: unknown; value?: unknown };
-  const known = COMPANION_SETUP_KEYS.find((each) => each === key);
-  return known !== undefined && typeof value === "string" && value.length <= COMPANION_SETUP_MAX
-    ? { key: known, value }
-    : undefined;
-};
-
 /**
  * How the shell took `setGlobalKeys`: `unsupported` where the desktop gives apps no global keys
  * (Wayland), so the person binds `gram --companion=<command>` in their compositor instead.

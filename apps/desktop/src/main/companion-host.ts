@@ -5,11 +5,11 @@ import { dirname, join } from "node:path";
 
 import { app, type BrowserWindow } from "electron";
 
-import { readCompanionSetupEntry, type CompanionCommand } from "@gram/contracts/desktop-bridge";
+import type { CompanionCommand } from "@gram/contracts/desktop-bridge";
 
 import { appWindows } from "@gram/shell/electron";
 import { Channels } from "@gram/shell/channels";
-import { createSetupRelay } from "@gram/shell/modules/companion";
+import { createSetupRelay, readSetupEntry } from "@gram/shell/modules/companion";
 import type { ShellIpc } from "@gram/shell/modules/ipc";
 
 import { appIconDir } from "./app-icon.ts";
@@ -141,7 +141,7 @@ export function installCompanionHost(
     },
   });
   ipc.on(Channels.companionSetup, (_event, input) => {
-    const entry = readCompanionSetupEntry(input);
+    const entry = readSetupEntry(input);
     if (entry !== undefined) setup.fromApps(entry);
   });
   ipc.handle(Channels.companionSetupLatest, () => setup.latest());
@@ -208,8 +208,10 @@ export function installCompanionHost(
         else if (message.type === "openLink") options.openLink(message.url, appWindows()[0]);
         else if (message.type === "quitApp") app.quit();
         else if (message.type === "closed") tellClosed();
-        else if (message.type === "setup")
-          setup.fromPage({ key: message.key, value: message.value });
+        else if (message.type === "setup") {
+          const entry = readSetupEntry(message);
+          if (entry !== undefined) setup.fromPage(entry);
+        }
       }),
     );
     started.on("exit", () => {

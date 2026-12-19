@@ -6,7 +6,6 @@ import type {
   CompanionSetupEntry,
   CompanionWorkspaces,
 } from "@gram/contracts/desktop-bridge";
-import { readCompanionSetupEntry } from "@gram/contracts/desktop-bridge";
 import { readFileSync, writeFileSync } from "node:fs";
 
 import { app, powerMonitor, screen, type BrowserWindow, type WebContents } from "electron";
@@ -30,7 +29,7 @@ import { watchAmbient } from "./ambient.ts";
 import { overlaps, stepAside } from "./aside.ts";
 import { FOLLOW_MS, followPointer, type Point } from "./follow.ts";
 import { latestOnly } from "./latest.ts";
-import { createSetupRelay } from "./setup-relay.ts";
+import { createSetupRelay, readSetupEntry } from "./setup-relay.ts";
 import { installAwareness } from "./awareness-ipc.ts";
 import {
   activeAddress,
@@ -703,7 +702,7 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
       }),
   });
   ipc.on(Channels.companionSetup, (event, input) => {
-    const entry = readCompanionSetupEntry(input);
+    const entry = readSetupEntry(input);
     if (entry === undefined) return;
     if (own(event.sender)) setup.fromPage(entry);
     else setup.fromApps(entry);
@@ -770,4 +769,4 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
 }
 
 export { installCompanionGlobalKeys, watchCompanionKeys } from "./keys.ts";
-export { createSetupRelay } from "./setup-relay.ts";
+export { createSetupRelay, readSetupEntry } from "./setup-relay.ts";

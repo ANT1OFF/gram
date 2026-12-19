@@ -1,9 +1,4 @@
-import {
-  isCompanionCommand,
-  readCompanionSetupEntry,
-  type CompanionCommand,
-  type CompanionSetupEntry,
-} from "@gram/contracts/desktop-bridge";
+import { isCompanionCommand, type CompanionCommand } from "@gram/contracts/desktop-bridge";
 
 /**
  * The companion process and the app talk in JSON lines over the child's stdin and stdout. The boot
@@ -12,12 +7,19 @@ import {
  * to load it, since its token is good once and briefly; the app sends a new one after the server
  * restarts.
  */
+/** A change to the companion's setup on its way across; each side reads it with `readSetupEntry`. */
+export interface CarriedSetup {
+  readonly type: "setup";
+  readonly key: string;
+  readonly value: string;
+}
+
 export type ToCompanion =
   | { readonly type: "boot"; readonly url: string; readonly storePath: string }
   | { readonly type: "show" }
   | { readonly type: "close" }
   | { readonly type: "command"; readonly command: CompanionCommand }
-  | ({ readonly type: "setup" } & CompanionSetupEntry);
+  | CarriedSetup;
 
 export type FromCompanion =
   | { readonly type: "signIn" }
@@ -26,7 +28,7 @@ export type FromCompanion =
   | { readonly type: "showApp"; readonly threadId?: string }
   | { readonly type: "openLink"; readonly url: string }
   | { readonly type: "quitApp" }
-  | ({ readonly type: "setup" } & CompanionSetupEntry);
+  | CarriedSetup;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -40,10 +42,10 @@ const record = (line: string): Record<string, unknown> | undefined => {
   }
 };
 
-const setupOf = (value: Record<string, unknown>) => {
-  const entry = readCompanionSetupEntry(value);
-  return entry === undefined ? undefined : ({ type: "setup", ...entry } as const);
-};
+const setupOf = (value: Record<string, unknown>): CarriedSetup | undefined =>
+  typeof value["key"] === "string" && typeof value["value"] === "string"
+    ? { type: "setup", key: value["key"], value: value["value"] }
+    : undefined;
 
 /** A line the app sent the companion, or `undefined` for anything else. */
 export function readToCompanion(line: string): ToCompanion | undefined {

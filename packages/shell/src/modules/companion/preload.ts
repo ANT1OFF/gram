@@ -7,10 +7,10 @@ import type {
   CompanionSurroundings,
   DesktopBridge,
 } from "@gram/contracts/desktop-bridge";
-import { readCompanionSetupEntry } from "@gram/contracts/desktop-bridge";
 
 import { Channels } from "../../channels.ts";
 import type { PreloadIpc } from "../../preload.ts";
+import { readSetupEntry } from "./setup-relay.ts";
 
 const COMMANDS: Readonly<Record<CompanionCommand, true>> = {
   summon: true,
@@ -78,16 +78,14 @@ export const companionPreload = (
     shareSetup: (entry) => ipc.send(Channels.companionSetup, entry),
     onSetup: (callback) =>
       ipc.subscribe<CompanionSetupEntry>(Channels.companionSetup, (input) => {
-        const entry = readCompanionSetupEntry(input);
+        const entry = readSetupEntry(input);
         if (entry !== undefined) callback(entry);
       }),
     latestSetup: () =>
       ipc
         .invoke<unknown>(Channels.companionSetupLatest)
         .then((list) =>
-          Array.isArray(list)
-            ? list.flatMap((each: unknown) => readCompanionSetupEntry(each) ?? [])
-            : [],
+          Array.isArray(list) ? list.flatMap((each: unknown) => readSetupEntry(each) ?? []) : [],
         ),
     onOpenThread: (callback) =>
       ipc.subscribe<string>(Channels.companionOpenThread, (threadId) => {
