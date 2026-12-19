@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { vi } from "vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
@@ -30,6 +31,49 @@ import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { startProcess, scrubLine } from "./process.ts";
 
 describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
+  it.effect(
+    "passes only the host-provided egress proxy and CA settings and hides their values",
+    () =>
+      Effect.gen(function* () {
+        const { repo: root } = yield* makeWorld;
+        const names = [
+          "HTTP_PROXY",
+          "HTTPS_PROXY",
+          "ALL_PROXY",
+          "NO_PROXY",
+          "http_proxy",
+          "https_proxy",
+          "all_proxy",
+          "no_proxy",
+          "SSL_CERT_FILE",
+          "SSL_CERT_DIR",
+          "NODE_EXTRA_CA_CERTS",
+          "REQUESTS_CA_BUNDLE",
+        ];
+        try {
+          for (const name of names) vi.stubEnv(name, "http://user:privateValue@" + name + ".test");
+          vi.stubEnv("UNLISTED_PROXY", "privateValue");
+          const command = [
+            'test -z "$UNLISTED_PROXY" || exit 1',
+            ...names.map(
+              (name) =>
+                `test "$${name}" = "http://user:privateValue@${name}.test" || exit 2; echo "$${name}"`,
+            ),
+            "echo done",
+          ].join("\n");
+          const child = yield* startProcess({ root, command, logPath: "network.log" });
+          const result = yield* child.ended;
+          expect(result.code).toBe(0);
+          for (const output of [result.tail, readFileSync(join(root, "network.log"), "utf8")]) {
+            expect(output).toContain("done");
+            expect(output).not.toContain("privateValue");
+          }
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      }),
+  );
+
   it.effect(
     "runs a Codex transport job for 40 simulated minutes with no polling turns and wakes promptly on exit",
     () =>
