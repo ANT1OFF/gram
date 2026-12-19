@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import { closeSync, constants, fstatSync, openSync, readSync, writeSync } from "node:fs";
 import { basename, dirname, resolve, sep } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import { unescape as decodeUserinfo } from "node:querystring";
 import { StringDecoder } from "node:string_decoder";
 import * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
@@ -36,6 +37,59 @@ export interface JobProcess {
   readonly ended: Effect.Effect<JobEnd>;
   readonly updates: Stream.Stream<string>;
 }
+
+const proxyNames = [
+  "HTTP_PROXY",
+  "HTTPS_PROXY",
+  "ALL_PROXY",
+  "http_proxy",
+  "https_proxy",
+  "all_proxy",
+];
+
+const networkEnvironment = () => {
+  const env: Record<string, string> = {};
+  for (const name of [
+    ...proxyNames,
+    "NO_PROXY",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "NODE_EXTRA_CA_CERTS",
+    "REQUESTS_CA_BUNDLE",
+  ]) {
+    const value = process.env[name];
+    if (value !== undefined) env[name] = value;
+  }
+  return env;
+};
+
+const MIN_PROXY_MATCH = 4;
+
+const proxyPatterns = (env: NodeJS.ProcessEnv) => {
+  const values = new Set<string>();
+  for (const name of proxyNames) {
+    const value = env[name];
+    if (!value) continue;
+    values.add(value);
+    const address = value.includes("://") ? value : "http://" + value;
+    const url = URL.parse(address);
+    if (url && value.length >= MIN_PROXY_MATCH) values.add(url.href);
+    const authority = address.slice(address.indexOf("://") + 3).split(/[/?#]/, 1)[0]!;
+    const at = authority.lastIndexOf("@");
+    if (at < 1) continue;
+    const raw = authority.slice(0, at);
+    const forms = new Set([raw]);
+    if (url) forms.add(url.username + ":" + url.password);
+    forms.add(decodeUserinfo(raw));
+    for (const form of forms) {
+      values.add(form);
+      const pair = form.includes(":") ? form : form + ":";
+      values.add(Buffer.from(pair).toString("base64"));
+    }
+  }
+  return [...values].filter((value) => value.length >= MIN_PROXY_MATCH);
+};
 
 const MAX_LINE = 1024;
 const MAX_LINES = 20;
@@ -70,11 +124,12 @@ export const scrubLine = (input: string) => {
 };
 
 export const logTail = () => {
+  const hidden = proxyPatterns(process.env);
   const lines: string[] = [];
   let key = false;
   const append = (raw: string) => {
     if (/-----BEGIN /.test(raw)) key = true;
-    const line = key ? CENSOR : scrubLine(raw);
+    const line = key || hidden.some((value) => raw.includes(value)) ? CENSOR : scrubLine(raw);
     if (/-----END /.test(raw)) key = false;
     lines.push(line);
     if (lines.length > MAX_LINES) lines.shift();
@@ -85,10 +140,47 @@ export const logTail = () => {
   };
 };
 
-const collect = (stream: NodeJS.ReadableStream, append: (line: string) => void, fd?: number) => {
+export const filterOutput = (env: NodeJS.ProcessEnv, emit: (bytes: Buffer) => void) => {
+  const patterns = proxyPatterns(env)
+    .map((value) => Buffer.from(value))
+    .toSorted((a, b) => b.length - a.length);
+  const censor = Buffer.from(CENSOR);
+  let held = Buffer.alloc(0);
+  return (chunk: Buffer, final = false) => {
+    const data = held.length ? Buffer.concat([held, chunk]) : chunk;
+    let limit = data.length;
+    if (!final && patterns.length) {
+      limit = Math.max(0, data.length - patterns[0]!.length + 1);
+      if (patterns.every((p) => !p.includes(10))) limit = Math.max(limit, data.lastIndexOf(10) + 1);
+    }
+    let start = 0;
+    while (start < limit) {
+      let next = limit;
+      let length = 0;
+      for (const pattern of patterns) {
+        const index = data.indexOf(pattern, start);
+        if (index >= 0 && index < next) {
+          next = index;
+          length = pattern.length;
+        }
+      }
+      if (next > start) emit(data.subarray(start, next));
+      if (length) emit(censor);
+      start = next + length;
+    }
+    held = Buffer.from(data.subarray(start));
+  };
+};
+
+const collect = (
+  stream: NodeJS.ReadableStream,
+  append: (line: string) => void,
+  network: NodeJS.ProcessEnv,
+  fd?: number,
+) => {
   let pending = "";
   const decoder = new StringDecoder("utf8");
-  stream.on("data", (bytes: Buffer) => {
+  const write = filterOutput(network, (bytes) => {
     if (fd !== undefined) {
       try {
         let offset = 0;
@@ -111,10 +203,17 @@ const collect = (stream: NodeJS.ReadableStream, append: (line: string) => void, 
       }
     }
   });
-  stream.once("end", () => {
+  stream.on("data", (chunk: Buffer) => write(chunk));
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    write(Buffer.alloc(0), true);
     pending += decoder.end();
     if (pending) append(pending);
-  });
+  };
+  stream.once("end", finish);
+  return finish;
 };
 
 export const inside = (root: string, path: string) => {
@@ -223,6 +322,7 @@ export const startProcess = (request: JobRequest): Effect.Effect<JobProcess, unk
       const fd =
         request.logPath === undefined ? undefined : openLog(root, cwd, request.logPath, secrets);
       const tail = logTail();
+      const network = networkEnvironment();
       const { HOME, PATH, LANG, TMPDIR, USER } = process.env;
       let closed = false;
       const close = () => {
@@ -233,12 +333,12 @@ export const startProcess = (request: JobRequest): Effect.Effect<JobProcess, unk
       try {
         const child = spawn("/bin/sh", ["-c", request.command], {
           cwd,
-          env: { HOME, PATH: request.loginPath ?? PATH, LANG, TMPDIR, USER },
+          env: { ...network, HOME, PATH: request.loginPath ?? PATH, LANG, TMPDIR, USER },
           stdio: ["ignore", "pipe", "pipe"],
         });
         const live = liveLog(tail);
-        collect(child.stdout, live.append, fd);
-        collect(child.stderr, live.append, fd);
+        const flushOut = collect(child.stdout, live.append, network, fd);
+        const flushErr = collect(child.stderr, live.append, network, fd);
         const result = new Promise<JobEnd>((done) => {
           child.once("error", () => done({ state: "lost", tail: tail.text() }));
           let drain: NodeJS.Timeout | undefined;
@@ -250,6 +350,8 @@ export const startProcess = (request: JobRequest): Effect.Effect<JobProcess, unk
           });
           child.once("close", (code, signal) => {
             clearTimeout(drain);
+            flushOut();
+            flushErr();
             close();
             done({
               state: "exited",

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import { vi } from "vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
@@ -27,9 +28,92 @@ import {
 } from "../orchestration/test-harness.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
-import { startProcess, scrubLine } from "./process.ts";
+import { filterOutput, startProcess, scrubLine } from "./process.ts";
 
 describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
+  it("filters proxy credentials at every chunk boundary without hiding ordinary output", () => {
+    const env = {
+      HTTPS_PROXY: "http://user:p%40ss@EXAMPLE.test:80",
+      HTTP_PROXY: "*",
+      ALL_PROXY: "abc",
+      NO_PROXY: "localhost",
+      no_proxy: "*",
+      SSL_CERT_FILE: "/ca.pem",
+    };
+    const basic = Buffer.from("user:p@ss").toString("base64");
+    const safe = "abc * http://localhost:3000 /ca.pem";
+    const text = [
+      env.HTTPS_PROXY,
+      "http://user:p%40ss@example.test/",
+      "user:p%40ss",
+      "user:p@ss",
+      "Proxy-Authorization: Basic " + basic,
+      safe,
+    ].join("\n");
+    const bytes = Buffer.from(text);
+    for (let split = 0; split <= bytes.length; split++) {
+      const out: Buffer[] = [];
+      const write = filterOutput(env, (chunk) => out.push(chunk));
+      write(bytes.subarray(0, split));
+      write(bytes.subarray(split), true);
+      expect(Buffer.concat(out).toString()).toBe(
+        "[redacted]\n[redacted]\n[redacted]\n[redacted]\nProxy-Authorization: Basic [redacted]\n" +
+          safe,
+      );
+    }
+  });
+
+  it.effect(
+    "passes only the host-provided egress proxy and CA settings and hides credentials",
+    () =>
+      Effect.gen(function* () {
+        const { repo: root } = yield* makeWorld;
+        const settings = {
+          HTTP_PROXY: "http://plain.test:8000",
+          HTTPS_PROXY: "http://user:private%21Value@secure.test",
+          ALL_PROXY: "socks5://all.test",
+          NO_PROXY: "localhost",
+          http_proxy: "http://lower.test",
+          https_proxy: "http://secure.test",
+          all_proxy: "socks5://lower.test",
+          no_proxy: "*",
+          SSL_CERT_FILE: "/ca.pem",
+          SSL_CERT_DIR: "/certs",
+          NODE_EXTRA_CA_CERTS: "/extra.pem",
+          REQUESTS_CA_BUNDLE: "/bundle.pem",
+        };
+        const excluded = [
+          "UNLISTED_PROXY",
+          "HTTPS_PROXY_TOKEN",
+          "NODE_EXTRA_CA_CERTS_FILE",
+          "ssl_cert_file",
+        ];
+        try {
+          for (const [name, value] of Object.entries(settings)) vi.stubEnv(name, value);
+          for (const name of excluded) vi.stubEnv(name, "unlisted");
+          const command = [
+            ...excluded.map((name) => `test -z "$${name}" || exit 1`),
+            ...Object.entries(settings).map(
+              ([name, value]) => `test "$${name}" = '${value}' || exit 2; echo "$${name}"`,
+            ),
+            "echo 'user:private!Value'",
+            "echo 'http://localhost:3000'",
+          ].join("\n");
+          const child = yield* startProcess({ root, command, logPath: "network.log" });
+          const result = yield* child.ended;
+          expect(result.code).toBe(0);
+          for (const output of [result.tail, readFileSync(join(root, "network.log"), "utf8")]) {
+            expect(output).toContain("http://localhost:3000");
+            expect(output).toContain("/ca.pem");
+            expect(output).not.toContain("private");
+            expect(output).not.toContain("plain.test");
+          }
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      }),
+  );
+
   it.effect(
     "runs a Codex transport job for 40 simulated minutes with no polling turns and wakes promptly on exit",
     () =>
@@ -253,13 +337,16 @@ describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
       expect(preview[0]).toContain("line xxx");
       expect(preview[0]).not.toContain("last line");
       expect(preview[0]!.length).toBeLessThanOrEqual(4096);
-      writeFileSync(fd, "\nlive update\n");
+      vi.stubEnv("HTTPS_PROXY", "http://worker:adopted%21secret@proxy.test");
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+      writeFileSync(fd, "\nworker:adopted!secret\nlive update\n");
       yield* TestClock.adjust("6 seconds");
       yield* waitReal(
         "open descriptor update",
         Effect.sync(() => preview[1]),
       );
       expect(preview[1]).toContain("live update");
+      expect(preview[1]).not.toContain("adopted!secret");
       renameSync(path, path + ".original");
       writeFileSync(path, "replacement output\n");
       yield* TestClock.adjust("10 seconds");
@@ -280,6 +367,7 @@ describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
       expect(result.state).toBe("lost");
       expect(result.code).toBeUndefined();
       expect(result.tail).toContain("last line");
+      expect(result.tail).not.toContain("adopted!secret");
       expect(result.tail).not.toContain("oldest");
       expect(result.tail.length).toBeLessThanOrEqual(4096);
       expect(result.tail.split("\n").length).toBeLessThanOrEqual(20);
