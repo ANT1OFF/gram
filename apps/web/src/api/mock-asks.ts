@@ -77,6 +77,7 @@ const push = (id: string): PendingRequest => ({
 
 export async function seedAsks(host: MockAsksHost): Promise<MockAsksSimulation> {
   const board = await host.board();
+  host.updateThread(board.working, { jobs: [] });
   const [web, docs] = board.waiting;
   await host.respond(board.waitingApart, `r-push-${board.waitingApart}` as RequestId, {
     kind: "approval",

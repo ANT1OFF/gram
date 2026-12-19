@@ -15,7 +15,7 @@ import {
   Minimize2,
   Plug,
   SquareChevronRight,
-  ListChecks,
+  Logs,
   SquareTerminal,
   MessagesSquare,
   Workflow,
@@ -67,7 +67,7 @@ interface PanelTab {
 
 const TABS: PanelTab[] = [
   { value: "workers", label: "Workers", icon: Workflow, primary: true },
-  { value: "jobs", label: "Jobs", icon: ListChecks, primary: true },
+  { value: "jobs", label: "Jobs", icon: Logs, primary: true },
   { value: "diff", label: "Diff", icon: FileDiff, primary: true },
   { value: "pr", label: "PR", icon: GitPullRequest, primary: true },
   { value: "files", label: "Files", icon: FolderTree, primary: true },

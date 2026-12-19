@@ -2,6 +2,7 @@ import type { ThreadId, WorkerJob } from "@gram/contracts";
 import { ChevronRight } from "lucide-react";
 import { useRef, useState } from "react";
 import { useLayoutSync } from "@/lib/effects";
+import { useFollowBottom } from "@/lib/use-follow-bottom";
 import { formatClockTime } from "@/lib/time";
 import { useThreadsStore } from "@/stores/threads";
 import { JobSummary, useJobRequest } from "./job-card";
@@ -36,7 +37,7 @@ export function WorkerJobs({
           <details
             key={job.id}
             open={open}
-            className="group/job shrink-0 rounded-md border border-border bg-background open:border-primary"
+            className="group/job shrink-0 rounded-md border border-edge bg-card open:border-primary"
           >
             <summary
               ref={request?.id === job.id ? target : null}
@@ -58,14 +59,38 @@ export function WorkerJobs({
                 <div className="mb-2 wrap-anywhere">
                   {job.host} · Started {formatClockTime(job.startedAt)}
                 </div>
-                <pre className="rounded-sm bg-muted p-2 font-mono text-meta wrap-anywhere whitespace-pre-wrap text-foreground">
-                  {job.tail || "No output"}
-                </pre>
+                {job.tail ? <JobOutput output={job.tail} /> : <p>No output</p>}
               </div>
             )}
           </details>
         );
       })}
     </div>
+  );
+}
+
+function JobOutput({ output }: { output: string }) {
+  const { ref, onScroll, behind, follow } = useFollowBottom<HTMLPreElement>(output);
+  return (
+    <>
+      <pre
+        ref={ref}
+        aria-label="Job output"
+        tabIndex={0}
+        onScroll={onScroll}
+        className="max-h-48 overflow-auto rounded-sm border border-edge bg-muted p-2 font-mono text-meta leading-relaxed whitespace-pre-wrap text-foreground outline-none focus-visible:focus-ring-inset"
+      >
+        {output}
+      </pre>
+      {behind && (
+        <button
+          type="button"
+          className="mt-1 rounded-sm px-2 py-1 text-meta text-foreground hover:bg-muted focus-visible:focus-ring-inset"
+          onClick={follow}
+        >
+          Jump to end
+        </button>
+      )}
+    </>
   );
 }

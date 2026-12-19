@@ -12,6 +12,7 @@ import { useThreadsStore } from "@/stores/threads";
 
 /** The panels the row names, in the panel's own order; the rarer ones are in the open panel's strip. */
 export const PHONE_PANELS: readonly { readonly tab: RightPanelTab; readonly label: string }[] = [
+  { tab: "jobs", label: "Jobs" },
   { tab: "diff", label: "Diff" },
   { tab: "pr", label: "PR" },
   { tab: "files", label: "Files" },
@@ -36,6 +37,9 @@ export function PhonePanelRow() {
   const changed = useThreadsStore((s) =>
     threadId === undefined ? 0 : (s.byId[threadId]?.git?.changedFiles ?? 0),
   );
+  const hasJobs = useThreadsStore(
+    (s) => threadId !== undefined && !!s.byId[threadId]?.thread.jobs?.length,
+  );
   const prs = usePrTally(threadId);
   if (threadId === undefined) return null;
   return (
@@ -51,7 +55,7 @@ export function PhonePanelRow() {
       >
         Chat
       </span>
-      {PHONE_PANELS.map(({ tab, label }) => (
+      {PHONE_PANELS.filter(({ tab }) => tab !== "jobs" || hasJobs).map(({ tab, label }) => (
         <button
           key={tab}
           type="button"

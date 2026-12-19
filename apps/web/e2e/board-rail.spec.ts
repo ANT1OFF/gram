@@ -111,11 +111,22 @@ test("a worker job shows live progress on the board and its tail and exit in the
   await page.evaluate(
     ({ id, job }) =>
       window.gramMock!.world.updateThread(id, {
-        jobs: [{ ...job, tail: "Building tests\n42 of 48 passed" }],
+        jobs: [{ ...job, tail: "Building tests\n".repeat(60) + "42 of 48 passed" }],
       }),
     { id: workerId, job: seedJob },
   );
   await expect(panel.locator("pre")).toContainText("42 of 48 passed");
+  await expect
+    .poll(() =>
+      panel
+        .locator("pre")
+        .evaluate(
+          (el) =>
+            el.scrollHeight > el.clientHeight &&
+            el.scrollHeight - el.clientHeight - el.scrollTop < 1,
+        ),
+    )
+    .toBe(true);
   await page.screenshot({ path: testInfo.outputPath("job-thread.png") });
   await page.evaluate(
     ({ id, job }) =>

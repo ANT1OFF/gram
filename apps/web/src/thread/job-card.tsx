@@ -1,5 +1,5 @@
 import { activeJob, type GramUIMessage, type ThreadId, type WorkerJob } from "@gram/contracts";
-import { ChevronRight } from "lucide-react";
+import { Logs } from "lucide-react";
 import { create } from "zustand";
 import { openThreadPanel } from "@/components/git-badges";
 import { useNow } from "@/lib/use-now";
@@ -25,7 +25,7 @@ export function jobsByMessage(
 
 export const useJobRequest = create<{ threadId: ThreadId; id: string } | null>(() => null);
 
-export function JobSummary({ job }: { job: WorkerJob }) {
+export function JobSummary({ job, compact = false }: { job: WorkerJob; compact?: boolean }) {
   const now = useNow(activeJob(job), undefined, 1000);
   const passed = job.state === "exited" && job.code === 0 && !job.signal;
   const state =
@@ -39,12 +39,32 @@ export function JobSummary({ job }: { job: WorkerJob }) {
           ? "Queued"
           : "Lost";
   return (
-    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-      <span className="text-reading font-medium wrap-anywhere">{job.label}</span>
+    <span
+      className={
+        compact
+          ? "flex min-w-0 flex-1 flex-col gap-0.5 @sm/job:flex-row @sm/job:items-baseline @sm/job:gap-3"
+          : "flex min-w-0 flex-1 flex-col gap-0.5"
+      }
+    >
+      <span
+        className={
+          compact
+            ? "min-w-0 flex-1 truncate text-reading font-medium"
+            : "text-reading font-medium wrap-anywhere"
+        }
+      >
+        {job.label}
+      </span>
       <span className="text-meta text-muted-foreground tabular-nums">
         <span
           className={
-            passed ? "text-success" : activeJob(job) ? "text-status-working" : "text-danger-text"
+            passed
+              ? "text-success"
+              : job.state === "running"
+                ? "text-status-working"
+                : job.state === "exited"
+                  ? "text-danger-text"
+                  : "text-muted-foreground"
           }
         >
           {state}
@@ -60,7 +80,7 @@ export function JobCard({ threadId, job }: { threadId: ThreadId; job: WorkerJob 
     <button
       type="button"
       data-job-id={job.id}
-      className="my-2 flex w-full items-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-left hover:bg-muted outline-none focus-visible:focus-ring-inset"
+      className="@container/job my-1 flex w-full items-center gap-2 rounded-md border border-edge-action bg-card px-3 py-1.5 text-left hover:bg-muted outline-none focus-visible:focus-ring-inset"
       onClick={() => {
         useCommandViewStore.getState().setShown(false);
         useBesideStore.getState().setShown(false);
@@ -68,8 +88,8 @@ export function JobCard({ threadId, job }: { threadId: ThreadId; job: WorkerJob 
         openThreadPanel(threadId, "jobs");
       }}
     >
-      <JobSummary job={job} />
-      <ChevronRight aria-hidden className="size-icon-row shrink-0 text-muted-foreground" />
+      <Logs aria-hidden className="size-icon-row shrink-0 text-muted-foreground" />
+      <JobSummary job={job} compact />
     </button>
   );
 }
