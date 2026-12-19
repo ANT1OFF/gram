@@ -16,6 +16,7 @@ import { PreviewPane } from "@/panels/preview-pane";
 import { TerminalPanel } from "@/panels/terminal/terminal-panel";
 import { WorktreeBanner } from "@/panels/worktree-banner";
 import { OpenPrsPanel } from "@/reviews/open-prs";
+import { JobsPanel } from "@/thread/jobs-panel";
 import { CommandPanel } from "@/thread/command-panel";
 import { FilePreviewPlace } from "@/thread/preview-file-card";
 import type { OpenCommand } from "@/thread/command-view-model";
@@ -104,6 +105,11 @@ export function RightPanelTabs({
             key={`${command.threadId}:${command.taskId ?? command.toolCallId}`}
             open={command}
           />
+        </TabsContent>
+      )}
+      {threadId && (
+        <TabsContent value="jobs" className="flex min-h-0 flex-col">
+          <JobsPanel key={threadId} threadId={threadId} />
         </TabsContent>
       )}
       <TabsContent value="diff" className="flex min-h-0 flex-col">

@@ -3,7 +3,9 @@ import { ThreadId, type WorkerJob } from "@gram/contracts";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import { useThreadsStore } from "@/stores/threads";
-import { LockWaits, WorkerJobs, jobText } from "./worker-jobs";
+import { jobsByMessage } from "./job-card";
+import { WorkerJobs } from "./jobs-panel";
+import { LockWaits, jobText } from "./worker-jobs";
 
 afterEach(() => {
   cleanup();
@@ -48,6 +50,21 @@ const job: WorkerJob = {
   expectedMinutes: 40,
   tail: "start\n31 passed",
 };
+const message = (createdAt: number) => ({
+  id: String(createdAt),
+  role: "assistant" as const,
+  parts: [],
+  metadata: { createdAt },
+});
+
+it("keeps a job at its launch point as earlier and later messages arrive", () => {
+  const started = { ...job, startedAt: 20 };
+  expect(jobsByMessage([message(30)], [started])?.get(-1)).toEqual([started]);
+  expect(jobsByMessage([message(10), message(30), message(40)], [started])?.get(0)).toEqual([
+    started,
+  ]);
+});
+
 it("freezes the elapsed time at the recorded end even without an exit code", () => {
   expect(jobText({ ...job, state: "lost", endedAt: 22000 }, 9999999)).toBe(
     "nextest lost on cachyos · 22 s of ~40 min",
@@ -66,16 +83,17 @@ it("keeps a running job visible over a newer result and shows every tail as plai
     endedAt: 60000,
     tail: "<button>output</button>",
   };
-  const { container, rerender } = render(<WorkerJobs jobs={[job, later]} />);
-  const summary = container.querySelector("summary")!;
-  expect(summary.textContent).toContain("nextest running on cachyos");
-  expect(summary.textContent).toContain("31 passed");
-  expect(summary.textContent).toContain("2 jobs");
-  const details = screen.getByTestId<HTMLDetailsElement>("worker-jobs");
-  details.open = true;
-  fireEvent(details, new Event("toggle"));
+  const { container, rerender } = render(<WorkerJobs request={null} jobs={[job, later]} />);
+  const [laterSummary, summary] = container.querySelectorAll("summary");
+  expect(summary!.parentElement!.hasAttribute("open")).toBe(true);
+  expect(summary!.textContent).toContain("nextest");
+  expect(screen.getByTestId("worker-jobs").textContent).toContain("cachyos");
+  expect(screen.getByTestId("worker-jobs").textContent).toContain("31 passed");
+  expect(container.querySelectorAll("details")).toHaveLength(2);
+  fireEvent.click(laterSummary!);
   expect(await screen.findByText("<button>output</button>")).toBeTruthy();
-  expect(screen.queryByRole("button")).toBeNull();
-  rerender(<WorkerJobs jobs={[{ ...job, state: "lost", endedAt: 90000 }, later]} />);
-  expect(summary.textContent).toContain("nextest lost on cachyos");
+  expect(container.querySelector("pre button")).toBeNull();
+  rerender(<WorkerJobs request={null} jobs={[{ ...job, state: "lost", endedAt: 90000 }, later]} />);
+  expect(summary!.textContent).toContain("Lost");
+  expect(laterSummary!.parentElement!.hasAttribute("open")).toBe(true);
 });

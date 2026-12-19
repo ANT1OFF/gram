@@ -97,6 +97,7 @@ const PANEL_TABS: readonly RightPanelTab[] = [
   "reviews",
   "notifications",
   "workers",
+  "jobs",
   "docs",
   "pages",
 ];

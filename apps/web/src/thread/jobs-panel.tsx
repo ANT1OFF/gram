@@ -1,0 +1,71 @@
+import type { ThreadId, WorkerJob } from "@gram/contracts";
+import { ChevronRight } from "lucide-react";
+import { useRef, useState } from "react";
+import { useLayoutSync } from "@/lib/effects";
+import { formatClockTime } from "@/lib/time";
+import { useThreadsStore } from "@/stores/threads";
+import { JobSummary, useJobRequest } from "./job-card";
+import { currentJob } from "./worker-jobs";
+
+export function JobsPanel({ threadId }: { threadId: ThreadId }) {
+  const jobs = useThreadsStore((s) => s.byId[threadId]?.thread.jobs);
+  const request = useJobRequest((s) => (s?.threadId === threadId ? s : null));
+  return jobs?.length ? <WorkerJobs jobs={jobs} request={request} /> : null;
+}
+
+export function WorkerJobs({
+  jobs,
+  request,
+}: {
+  jobs: readonly WorkerJob[];
+  request: { id: string } | null;
+}) {
+  const [manual, setManual] = useState<{ id: string | undefined }>();
+  const selected = request?.id ?? (manual ? manual.id : currentJob(jobs)?.id);
+  const target = useRef<HTMLElement>(null);
+  useLayoutSync(() => {
+    if (!request) return;
+    target.current?.focus();
+    target.current?.scrollIntoView?.({ block: "nearest" });
+  }, [request]);
+  return (
+    <div data-testid="worker-jobs" className="flex min-h-0 flex-col gap-2 overflow-y-auto p-3">
+      {jobs.toReversed().map((job) => {
+        const open = selected === job.id;
+        return (
+          <details
+            key={job.id}
+            open={open}
+            className="group/job shrink-0 rounded-md border border-border bg-background open:border-primary"
+          >
+            <summary
+              ref={request?.id === job.id ? target : null}
+              className="flex cursor-pointer list-none items-center gap-2 rounded-md px-3 py-2 hover:bg-muted outline-none focus-visible:focus-ring-inset"
+              onClick={(event) => {
+                event.preventDefault();
+                if (request) useJobRequest.setState(null, true);
+                setManual({ id: open ? undefined : job.id });
+              }}
+            >
+              <ChevronRight
+                aria-hidden
+                className="size-icon-chip shrink-0 text-muted-foreground group-open/job:rotate-90"
+              />
+              <JobSummary job={job} />
+            </summary>
+            {open && (
+              <div className="px-3 pb-3 text-meta text-muted-foreground">
+                <div className="mb-2 wrap-anywhere">
+                  {job.host} · Started {formatClockTime(job.startedAt)}
+                </div>
+                <pre className="rounded-sm bg-muted p-2 font-mono text-meta wrap-anywhere whitespace-pre-wrap text-foreground">
+                  {job.tail || "No output"}
+                </pre>
+              </div>
+            )}
+          </details>
+        );
+      })}
+    </div>
+  );
+}

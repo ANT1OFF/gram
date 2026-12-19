@@ -15,6 +15,7 @@ import {
   Minimize2,
   Plug,
   SquareChevronRight,
+  ListChecks,
   SquareTerminal,
   MessagesSquare,
   Workflow,
@@ -26,7 +27,7 @@ import { lazy, Suspense, useEffect, useRef } from "react";
 import { Hint } from "@/components/hint";
 import { Button } from "@/components/ui/button";
 import { loadMarkdown } from "@/components/ai-elements/markdown-loader";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useShortcutHint, withHint } from "@/keyboard/use-shortcut-hint";
 import { useSubscription } from "@/lib/effects";
 import { cn } from "@/lib/utils";
@@ -66,6 +67,7 @@ interface PanelTab {
 
 const TABS: PanelTab[] = [
   { value: "workers", label: "Workers", icon: Workflow, primary: true },
+  { value: "jobs", label: "Jobs", icon: ListChecks, primary: true },
   { value: "diff", label: "Diff", icon: FileDiff, primary: true },
   { value: "pr", label: "PR", icon: GitPullRequest, primary: true },
   { value: "files", label: "Files", icon: FolderTree, primary: true },
@@ -157,6 +159,9 @@ export function RightPanel() {
   const notificationCount = useNotificationHistory(unreadNotifications);
   const reviewCount = useReviewRequests().data?.requests.length ?? 0;
   const routeThreadId = useRouteThreadId();
+  const jobsHere = useThreadsStore(
+    (s) => routeThreadId !== undefined && !!s.byId[routeThreadId]?.thread.jobs?.length,
+  );
   const routeIsOrchestrator = useThreadsStore(
     (s) => routeThreadId === undefined || s.byId[routeThreadId]?.thread.spawnedBy === undefined,
   );
@@ -173,7 +178,8 @@ export function RightPanel() {
   const panelTab =
     workersOnly && workersHere
       ? "workers"
-      : (storedTab === "reviews" && !reviewsHere) ||
+      : (storedTab === "jobs" && !jobsHere) ||
+          (storedTab === "reviews" && !reviewsHere) ||
           (storedTab === "preview" && !previewHere) ||
           (storedTab === "workers" && !workersHere) ||
           (storedTab === "pages" && !pagesHere) ||
@@ -213,6 +219,7 @@ export function RightPanel() {
   ]
     .filter(
       (t) =>
+        (t.value !== "jobs" || jobsHere) &&
         (t.value !== "reviews" || reviewsHere) &&
         (t.value !== "preview" || previewHere) &&
         (t.value !== "workers" || workersHere) &&
@@ -421,7 +428,11 @@ export function RightPanel() {
             !phoneHeader && <ExpandToggle />
           )}
         </div>
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={
+            <TabsContent key={tab} value={tab} aria-busy="true" className="flex min-h-0 flex-col" />
+          }
+        >
           <RightPanelTabs
             threadId={threadId}
             workspaceId={workspaceId}

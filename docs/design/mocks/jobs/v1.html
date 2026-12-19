@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Thread jobs · v1</title>
+    <link rel="stylesheet" href="kit/tokens.css" />
+    <link rel="stylesheet" href="kit/kit.css" />
+    <script src="kit/kit.js" defer></script>
+    <style>
+      .split {
+        display: grid;
+        grid-template-columns: 1fr 352px;
+        min-height: 462px;
+        font-size: 14px;
+        line-height: 1.5;
+      }
+      .chat {
+        background: var(--surface-3);
+      }
+      header {
+        padding: 13px 20px;
+        font-weight: 600;
+        border-bottom: 1px solid var(--border-subtle);
+      }
+      header b,
+      .running {
+        color: var(--accent-text);
+      }
+      header b {
+        border-bottom: 2px solid;
+        padding-bottom: 12px;
+      }
+      .conversation {
+        padding: 28px;
+        display: grid;
+        gap: 22px;
+      }
+      .prompt {
+        background: var(--surface-2);
+        border-radius: var(--radius-md);
+        padding: 10px 14px;
+        justify-self: end;
+        max-width: 85%;
+      }
+      .job,
+      details {
+        background: var(--surface-3);
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-sm);
+        padding: 10px 14px;
+        text-align: left;
+        font: inherit;
+        color: inherit;
+      }
+      .job {
+        width: 100%;
+        cursor: pointer;
+      }
+      .job:hover,
+      details:first-child {
+        border-color: var(--accent);
+      }
+      .job span {
+        float: right;
+        font-size: 22px;
+        color: var(--fg-muted);
+      }
+      .stack {
+        display: grid;
+        gap: 10px;
+        padding: 12px;
+      }
+      summary {
+        cursor: pointer;
+      }
+      summary::marker {
+        color: var(--fg-muted);
+      }
+      small {
+        font-size: 13px;
+        color: var(--fg-muted);
+      }
+      .failed {
+        color: var(--danger-text);
+      }
+      .passed {
+        color: var(--success-text);
+      }
+      pre {
+        font: 12px/1.5 var(--font-mono);
+        background: var(--surface-2);
+        border-radius: var(--radius-xs);
+        padding: 6px 10px;
+        margin: 6px 0 0;
+        white-space: pre-wrap;
+      }
+      @container (max-width:690px) {
+        .split {
+          grid-template-columns: 1fr;
+        }
+        .conversation {
+          padding: 16px;
+        }
+      }
+    </style>
+  </head>
+  <body class="mock">
+    <main class="mock-canvas">
+      <p class="mock-note">
+        Choose how much output to show by default in the conversation and Jobs tab.
+      </p>
+      <section class="board" data-name="A Compact" data-size="850x462">
+        <div class="board-frame">
+          <div class="split">
+            <div class="chat">
+              <header>Mail trigger queue worker</header>
+              <div class="conversation">
+                <div class="prompt">Check the retry policy and run the queue tests.</div>
+                <p>The queue consumer retries with backoff. I’ll rerun the suite now.</p>
+                <button type="button" class="job">
+                  <strong>Run queue tests <span>›</span></strong>
+                  <div class="running">Running <small> · 2 min</small></div>
+                </button>
+              </div>
+            </div>
+            <aside>
+              <header>Files　 Changes　 <b>Jobs</b></header>
+              <div class="stack">
+                <details open>
+                  <summary>
+                    <strong>Run queue tests</strong>
+                    <div class="running">Running <small> · 2 min of ~5 min</small></div>
+                  </summary>
+                  <small>worker-01 · Started 14:26</small>
+                  <pre>
+uv run pytest tests/queue
+31 passed</pre>
+                </details>
+                <details>
+                  <summary>
+                    <strong>Test retry policy</strong>
+                    <div class="failed">Failed (1) <small> · 35 s</small></div>
+                  </summary>
+                  <small>worker-01 · Started 14:22</small>
+                  <pre>
+FAILED test_retry_backoff
+1 failed, 12 passed</pre>
+                </details>
+                <details>
+                  <summary>
+                    <strong>Lint queue consumer</strong>
+                    <div class="passed">Passed <small> · 22 s</small></div>
+                  </summary>
+                  <small>worker-01 · Started 14:21</small>
+                  <pre>All checks passed!</pre>
+                </details>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </section>
+      <section class="board" data-name="B Live output" data-size="850x462">
+        <div class="board-frame">
+          <div class="split">
+            <div class="chat">
+              <header>Mail trigger queue worker</header>
+              <div class="conversation">
+                <div class="prompt">Check the retry policy and run the queue tests.</div>
+                <p>The queue consumer retries with backoff. I’ll rerun the suite now.</p>
+                <button type="button" class="job">
+                  <strong>Run queue tests <span>›</span></strong>
+                  <div class="running">Running <small> · 2 min of ~5 min · worker-01</small></div>
+                  <pre>31 passed</pre>
+                </button>
+              </div>
+            </div>
+            <aside>
+              <header>Files　 Changes　 <b>Jobs</b></header>
+              <div class="stack">
+                <details open>
+                  <summary>
+                    <strong>Run queue tests</strong>
+                    <div class="running">Running <small> · 2 min of ~5 min</small></div>
+                  </summary>
+                  <small>worker-01 · Started 14:26</small>
+                  <pre>
+uv run pytest tests/queue
+31 passed</pre>
+                </details>
+                <details open>
+                  <summary>
+                    <strong>Test retry policy</strong>
+                    <div class="failed">Failed (1) <small> · 35 s</small></div>
+                  </summary>
+                  <small>worker-01 · Started 14:22</small>
+                  <pre>
+FAILED test_retry_backoff
+1 failed, 12 passed</pre>
+                </details>
+                <details open>
+                  <summary>
+                    <strong>Lint queue consumer</strong>
+                    <div class="passed">Passed <small> · 22 s</small></div>
+                  </summary>
+                  <small>worker-01 · Started 14:21</small>
+                  <pre>All checks passed!</pre>
+                </details>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

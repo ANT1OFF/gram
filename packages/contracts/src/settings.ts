@@ -180,6 +180,7 @@ export const PanelTab = Schema.Literals([
   "preview",
   "needsYou",
   "workers",
+  "jobs",
   "docs",
   "pages",
 ]);

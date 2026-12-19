@@ -21,6 +21,7 @@ import { useStable } from "@/lib/use-stable";
 import { heldReadingPlace, holdReadingPlace, releaseReadingPlace } from "@/settings/leave-settings";
 import { cn } from "@/lib/utils";
 import { useOrchestratorStreamContext } from "@/orchestration/stream-context";
+import { JobCard, jobsByMessage } from "./job-card";
 import { useThreadsStore } from "@/stores/threads";
 import { useConversationOnly } from "@/stores/conversation-only";
 import { isFoldOpen, useTurnFolds } from "@/stores/turn-folds";
@@ -250,6 +251,8 @@ export function Transcript({
   const [readerPaused, setReaderPaused] = useState(false);
   const [scrolledEnd, setScrolledEnd] = useState(true);
   const held = useRef<string>(undefined);
+  const jobs = useThreadsStore((s) => s.byId[threadId]?.thread.jobs);
+  const placements = useMemo(() => jobsByMessage(messages, jobs), [messages, jobs]);
   const inProgress = useThreadsStore((s) => TURN_IN_PROGRESS.has(s.byId[threadId]?.status ?? ""));
   const compaction = useThreadsStore((s) => s.byId[threadId]?.compaction);
   const orchestratedStream = useOrchestratorStreamContext() !== undefined;
@@ -804,6 +807,10 @@ export function Transcript({
             )}
             style={{ transform: `translateY(${item.start}px)` }}
           >
+            {item.index === 0 &&
+              placements
+                ?.get(-1)
+                ?.map((job) => <JobCard key={job.id} job={job} threadId={threadId} />)}
             {id === unreadFrom && <UnreadDivider />}
             {!retried && (
               <Row
@@ -821,6 +828,9 @@ export function Transcript({
                 foldOpen={closed === undefined}
               />
             )}
+            {placements?.get(item.index)?.map((job) => (
+              <JobCard key={job.id} job={job} threadId={threadId} />
+            ))}
           </div>
         );
       })}
@@ -1022,7 +1032,16 @@ export function Transcript({
               : "Loading conversation…"}
           </p>
         ) : messages.length === 0 ? (
-          <EmptyThread threadId={threadId} />
+          <>
+            <EmptyThread threadId={threadId} />
+            {!!jobs?.length && (
+              <div className="px-6">
+                {jobs.map((job) => (
+                  <JobCard key={job.id} job={job} threadId={threadId} />
+                ))}
+              </div>
+            )}
+          </>
         ) : providersMounted ? (
           rowsBody
         ) : (
