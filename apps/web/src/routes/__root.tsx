@@ -9,6 +9,7 @@ import {
   useDesktopCompanionSync,
 } from "@/companion/desktop-companion";
 import { useCompanionGlobalKeys } from "@/companion/companion-global-keys";
+import { useCompanionSetupRelay } from "@/companion/companion-setup-relay";
 import { ThemeRoot } from "@/components/theme-root";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { NeedsYouSource } from "@/orchestration/use-needs-you";
@@ -55,6 +56,7 @@ function AppRoot() {
   const companion = useCompanion((s) => s.on);
   useDesktopCompanionSync();
   useCompanionGlobalKeys();
+  useCompanionSetupRelay();
   const inPlace = companion && desktopCompanion() === undefined;
 
   return (

@@ -5,10 +5,11 @@ import { dirname, join } from "node:path";
 
 import { app, type BrowserWindow } from "electron";
 
-import type { CompanionCommand } from "@gram/contracts/desktop-bridge";
+import { readCompanionSetupEntry, type CompanionCommand } from "@gram/contracts/desktop-bridge";
 
 import { appWindows } from "@gram/shell/electron";
 import { Channels } from "@gram/shell/channels";
+import { createSetupRelay } from "@gram/shell/modules/companion";
 import type { ShellIpc } from "@gram/shell/modules/ipc";
 
 import { appIconDir } from "./app-icon.ts";
@@ -123,14 +124,8 @@ export function installCompanionHost(
     readonly openAppWindow: () => void;
     readonly openLink: (url: string, window: BrowserWindow | undefined) => void;
     readonly log: (message: string, error?: unknown) => void;
-    /** The companion opened or closed. */
-    readonly onChange?: (open: boolean) => void;
   },
 ) {
-  const closed = () => {
-    tellClosed();
-    options.onChange?.(false);
-  };
   const storePath = join(app.getPath("userData"), "companion.json");
   let child: ChildProcess | undefined;
   let quitting = false;
@@ -138,6 +133,18 @@ export function installCompanionHost(
   const tell = (message: ToCompanion) => {
     if (child?.stdin?.writable === true) child.stdin.write(`${JSON.stringify(message)}\n`);
   };
+  const setup = createSetupRelay({
+    toPage: (entry) => tell({ type: "setup", ...entry }),
+    toApps: (entry) => {
+      for (const each of appWindows())
+        if (!each.webContents.isDestroyed()) each.webContents.send(Channels.companionSetup, entry);
+    },
+  });
+  ipc.on(Channels.companionSetup, (_event, input) => {
+    const entry = readCompanionSetupEntry(input);
+    if (entry !== undefined) setup.fromApps(entry);
+  });
+  ipc.handle(Channels.companionSetupLatest, () => setup.latest());
   const showApp = (threadId?: string) => {
     const target = appWindows().find((each) => !each.isDestroyed());
     if (target === undefined) {
@@ -163,14 +170,12 @@ export function installCompanionHost(
   const open = async (command?: CompanionCommand) => {
     if (child !== undefined) {
       tell(command === undefined ? { type: "show" } : { type: "command", command });
-      options.onChange?.(true);
       return;
     }
     await options.serverUp();
     if (quitting) return;
     if (child !== undefined) {
       if (command !== undefined) tell({ type: "command", command });
-      options.onChange?.(true);
       return;
     }
     const env = { ...process.env };
@@ -187,7 +192,7 @@ export function installCompanionHost(
       { env, stdio: ["pipe", "pipe", "pipe"] },
     );
     child = started;
-    options.onChange?.(true);
+    for (const entry of setup.latest()) tell({ type: "setup", ...entry });
     started.stdin?.on("error", (error) => options.log("companion: stdin", error));
     started.stderr?.on(
       "data",
@@ -202,13 +207,15 @@ export function installCompanionHost(
         else if (message.type === "showApp") showApp(message.threadId);
         else if (message.type === "openLink") options.openLink(message.url, appWindows()[0]);
         else if (message.type === "quitApp") app.quit();
-        else if (message.type === "closed") closed();
+        else if (message.type === "closed") tellClosed();
+        else if (message.type === "setup")
+          setup.fromPage({ key: message.key, value: message.value });
       }),
     );
     started.on("exit", () => {
       if (child === started) child = undefined;
       options.signIn.signOut();
-      if (!quitting) closed();
+      if (!quitting) tellClosed();
     });
     started.on("error", (error) => options.log("companion: process", error));
     if (command !== undefined) tell({ type: "command", command });
@@ -217,7 +224,7 @@ export function installCompanionHost(
 
   const close = () => {
     if (child === undefined) {
-      closed();
+      tellClosed();
       return;
     }
     tell({ type: "close" });

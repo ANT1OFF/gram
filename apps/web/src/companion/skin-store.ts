@@ -1,8 +1,9 @@
 import { decodeCompanionSkin } from "@gram/contracts";
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { persist } from "zustand/middleware";
 
 import { BUILT_IN_SKINS, DEFAULT_SKIN_ID, MOTE, type CompanionSkin } from "./companion-skin";
+import { setupStorage } from "./companion-setup-storage";
 import { useCompanion } from "./companion-store";
 import { importSkinValue } from "./skin-import";
 
@@ -51,8 +52,18 @@ export const useCompanionSkins = create<CompanionSkinsState>()(
     {
       name: "gram.companion-skins",
       version: 2,
-      storage: createJSONStorage(() => globalThis.localStorage),
+      storage: setupStorage(),
       partialize: ({ own }) => ({ own }),
+      migrate: (stored, version) => {
+        const { chosen, own } = (stored ?? {}) as { chosen?: unknown; own?: unknown };
+        if (
+          version < 2 &&
+          typeof chosen === "string" &&
+          useCompanion.getState().skin === DEFAULT_SKIN_ID
+        )
+          useCompanion.getState().setSkin(chosen);
+        return { own };
+      },
       merge: (stored, current) => {
         const { own } = (stored ?? {}) as { own?: unknown };
         return { ...current, own: readOwn(own) };

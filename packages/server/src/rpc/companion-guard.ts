@@ -11,6 +11,7 @@ import { attachmentsDir } from "../attachments/attachments.ts";
 import { ServerConfig } from "../config.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ActorGuard } from "./actor-guard.ts";
+import { CompanionReach } from "./companion-reach.ts";
 import { companionThreads } from "./companion-threads.ts";
 
 /**
@@ -20,14 +21,15 @@ import { companionThreads } from "./companion-threads.ts";
  * a thread's tools). Everything else is refused, so an RPC added later is closed to the companion
  * until it is named here. Before naming one, find the companion window's call to it: the
  * companion renders content from more sources than any other window (imported skins, thread
- * text), so its reach is kept to what it uses. Settings, connectors, git, pull requests, files
- * beyond images, terminals, memory writes and everything a workspace is set up with stay with the
- * app's own windows.
+ * text), so its reach is kept to what it uses. Settings (but the two awareness switches its own
+ * Customize shows), connectors, git, pull requests, files beyond images, terminals, memory writes
+ * and everything a workspace is set up with stay with the app's own windows.
  */
 export const COMPANION_RPCS: ReadonlySet<string> = new Set([
   "app.handshake",
   "events.subscribe",
   "settings.get",
+  "settings.set",
   "palettes.list",
   "keybindings.get",
   "workspace.list",
@@ -83,6 +85,24 @@ const createRefused = (fields: Record<string, unknown>): boolean => {
   );
 };
 
+const AWARENESS_SWITCHES: ReadonlySet<string> = new Set(["ambient", "look"]);
+const LOOK_MODES: ReadonlySet<unknown> = new Set(["ask", "allow", "off"]);
+
+const settingsRefused = (fields: Record<string, unknown>): boolean => {
+  const patch = fields["patch"];
+  const companion = fieldsOf(fieldsOf(patch)["companion"]);
+  const keys = Object.keys(companion);
+  return (
+    Object.keys(fields).length !== 1 ||
+    !Predicate.isObject(patch) ||
+    Object.keys(patch).length !== 1 ||
+    keys.length === 0 ||
+    !keys.every((key) => AWARENESS_SWITCHES.has(key)) ||
+    ("ambient" in companion && typeof companion["ambient"] !== "boolean") ||
+    ("look" in companion && !LOOK_MODES.has(companion["look"]))
+  );
+};
+
 const answerAllowed = (answer: unknown): boolean => {
   const fields = fieldsOf(answer);
   if (fields["kind"] === "approval") return fields["scope"] === "once";
@@ -113,6 +133,8 @@ const companionRefusesPayload = (action: string, payload: unknown): boolean => {
       return "projectId" in fields || typeof fields["workspaceId"] !== "string";
     case "thread.create":
       return createRefused(fields);
+    case "settings.set":
+      return settingsRefused(fields);
     case "memory.read":
       return fields["path"] !== QUESTIONS_FILE;
     case "attachment.upload":
@@ -185,6 +207,10 @@ export class CompanionGuard extends RpcMiddleware.Service<CompanionGuard>()(
               Effect.map((thread) => thread.workspaceId !== undefined),
               Effect.orElseSucceed(() => true),
             );
+      const reach = CompanionReach.of({
+        reaches: reachable,
+        reachesThread: (thread) => thread.workspaceId !== undefined || started.has(thread.id),
+      });
       const knownProject = (root: unknown) =>
         store.listProjects.pipe(
           Effect.map((projects) =>
@@ -192,7 +218,8 @@ export class CompanionGuard extends RpcMiddleware.Service<CompanionGuard>()(
           ),
         );
       const refuse = Effect.die(new Error(COMPANION_REFUSAL));
-      return CompanionGuard.of((call, options) => {
+      return CompanionGuard.of((unscoped, options) => {
+        const call = unscoped.pipe(Effect.provideService(CompanionReach, reach));
         const action = options.rpc._tag;
         const payload = options.payload;
         if (!companionMay(action, payload)) return refuse;

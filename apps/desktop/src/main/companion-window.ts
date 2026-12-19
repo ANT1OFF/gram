@@ -154,7 +154,6 @@ export function installCompanionWindow(
 ) {
   const warn = (message: string, error?: unknown) => log.warn({ err: error }, message);
   if (PLATFORM.ownProcess) {
-    const keys = installCompanionGlobalKeys(ipc, (command) => host.command(command), warn);
     const host = installCompanionHost(ipc, {
       serverUp: () => urlOnceServerAnswers(appUrl),
       signIn,
@@ -163,7 +162,6 @@ export function installCompanionWindow(
         if (win !== undefined) void context.openLink(url, win);
       },
       log: warn,
-      onChange: (open) => keys.companionOpen(open),
     });
     return {
       ...withKeys(host.command, host.open),

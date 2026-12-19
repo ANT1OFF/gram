@@ -23,6 +23,7 @@ import { PanePort } from "../../browser/pane-port.ts";
 import { ThreadPorts, type ThreadPortsShape } from "../../ports/service.ts";
 import { ThreadRuntimes } from "../../runtime/thread-runtimes.ts";
 import { UsageLimitReadings } from "../../usage/limit-readings.ts";
+import { CompanionReach, companionEvents } from "../companion-reach.ts";
 import type { Handlers } from "./common.ts";
 
 const LIVE_STATUSES: ReadonlySet<ThreadStatus> = new Set([
@@ -152,7 +153,11 @@ export const appHandlers = Effect.gen(function* () {
       Stream.unwrap(
         Effect.gen(function* () {
           const person = personKey(yield* ActingPerson);
-          return hub.serverEvents(snapshot, person);
+          const reach = yield* Effect.serviceOption(CompanionReach);
+          const events = hub.serverEvents(snapshot, person);
+          return Option.isNone(reach)
+            ? events
+            : events.pipe(Stream.mapEffect(companionEvents(reach.value)), Stream.flattenIterable);
         }),
       ),
   } satisfies Partial<Handlers>;

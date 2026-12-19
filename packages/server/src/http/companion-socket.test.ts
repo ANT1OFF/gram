@@ -160,6 +160,23 @@ describe("the companion's sign-in", () => {
         expect(
           yield* outcome(rpc["thread.setMode"]({ threadId: THREAD, mode: "acceptEdits" })),
         ).toBe("refused");
+        expect(
+          yield* outcome(
+            rpc["settings.set"]({ patch: { companion: { ambient: false, hiddenApps: [] } } }),
+          ),
+        ).toBe("refused");
+        expect(
+          yield* outcome(
+            rpc["settings.set"]({
+              patch: { companion: { look: "ask" }, editor: { command: "sh" } },
+            }),
+          ),
+        ).toBe("refused");
+        expect(
+          yield* outcome(
+            rpc["settings.set"]({ patch: { companion: { ambient: false, look: "ask" } } }),
+          ),
+        ).toBe("not refused");
         expect(yield* outcome(rpc["workspace.list"](undefined, forged))).toBe("not refused");
         expect(
           yield* outcome(

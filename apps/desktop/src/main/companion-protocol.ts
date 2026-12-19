@@ -1,4 +1,9 @@
-import { isCompanionCommand, type CompanionCommand } from "@gram/contracts/desktop-bridge";
+import {
+  isCompanionCommand,
+  readCompanionSetupEntry,
+  type CompanionCommand,
+  type CompanionSetupEntry,
+} from "@gram/contracts/desktop-bridge";
 
 /**
  * The companion process and the app talk in JSON lines over the child's stdin and stdout. The boot
@@ -11,7 +16,8 @@ export type ToCompanion =
   | { readonly type: "boot"; readonly url: string; readonly storePath: string }
   | { readonly type: "show" }
   | { readonly type: "close" }
-  | { readonly type: "command"; readonly command: CompanionCommand };
+  | { readonly type: "command"; readonly command: CompanionCommand }
+  | ({ readonly type: "setup" } & CompanionSetupEntry);
 
 export type FromCompanion =
   | { readonly type: "signIn" }
@@ -19,7 +25,8 @@ export type FromCompanion =
   | { readonly type: "closed" }
   | { readonly type: "showApp"; readonly threadId?: string }
   | { readonly type: "openLink"; readonly url: string }
-  | { readonly type: "quitApp" };
+  | { readonly type: "quitApp" }
+  | ({ readonly type: "setup" } & CompanionSetupEntry);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -33,11 +40,17 @@ const record = (line: string): Record<string, unknown> | undefined => {
   }
 };
 
+const setupOf = (value: Record<string, unknown>) => {
+  const entry = readCompanionSetupEntry(value);
+  return entry === undefined ? undefined : ({ type: "setup", ...entry } as const);
+};
+
 /** A line the app sent the companion, or `undefined` for anything else. */
 export function readToCompanion(line: string): ToCompanion | undefined {
   const value = record(line);
   if (value === undefined) return undefined;
   if (value["type"] === "show" || value["type"] === "close") return { type: value["type"] };
+  if (value["type"] === "setup") return setupOf(value);
   if (value["type"] === "command")
     return isCompanionCommand(value["command"])
       ? { type: "command", command: value["command"] }
@@ -76,6 +89,8 @@ export function readFromCompanion(line: string): FromCompanion | undefined {
         : { type: "showApp" };
     case "openLink":
       return typeof value["url"] === "string" ? { type: "openLink", url: value["url"] } : undefined;
+    case "setup":
+      return setupOf(value);
     default:
       return undefined;
   }

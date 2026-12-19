@@ -157,6 +157,7 @@ describe("the settings the shell holds", () => {
       undefined,
     );
     expect(loosening(held, { ...held, ambient: false })).toBeUndefined();
+    expect(loosening({ ...held, ambient: false }, held)).toContain("window you're in");
     expect(loosening(held, { ...held, look: "allow" })).toContain("without asking");
     expect(loosening(held, { ...held, hidden: ["1password"] })).toContain("Nettbank");
     expect(loosening(held, { ...held, hidden: ["1password"] })).not.toContain("1Password");
@@ -168,6 +169,10 @@ describe("the settings the shell holds", () => {
       look: "ask",
       hidden: ["1Password", "Nettbank", "Bank"],
     });
+  });
+
+  it("keeps what the person is in to itself until both sides send it", () => {
+    expect(strictest({ ...held, ambient: false }, held).ambient).toBe(false);
   });
 
   it("starts from the defaults when nothing was kept", () => {

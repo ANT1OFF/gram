@@ -7,10 +7,11 @@ import type {
   WorkspaceId,
 } from "@gram/contracts";
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { persist } from "zustand/middleware";
 
 import { readFocuses, type FocusSource } from "./companion-focus";
 import { DEFAULT_DOCK, readDock, type Dock } from "./companion-position";
+import { setupStorage } from "./companion-setup-storage";
 
 /** What the companion's sheet holds: a doc to read, a mock to look at and pick from, or a question's pictures. */
 export type CompanionSheet =
@@ -308,7 +309,7 @@ export const useCompanion = create<CompanionState>()(
         stored.skin === "pebble"
           ? { ...stored, skin: "mote" }
           : stored,
-      storage: createJSONStorage(() => globalThis.localStorage),
+      storage: setupStorage(),
       partialize: ({
         on,
         dock,

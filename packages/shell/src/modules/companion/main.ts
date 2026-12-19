@@ -3,8 +3,10 @@ import type {
   CompanionCorner,
   CompanionDndChoice,
   CompanionQuiet,
+  CompanionSetupEntry,
   CompanionWorkspaces,
 } from "@gram/contracts/desktop-bridge";
+import { readCompanionSetupEntry } from "@gram/contracts/desktop-bridge";
 import { readFileSync, writeFileSync } from "node:fs";
 
 import { app, powerMonitor, screen, type BrowserWindow, type WebContents } from "electron";
@@ -28,6 +30,7 @@ import { watchAmbient } from "./ambient.ts";
 import { overlaps, stepAside } from "./aside.ts";
 import { FOLLOW_MS, followPointer, type Point } from "./follow.ts";
 import { latestOnly } from "./latest.ts";
+import { createSetupRelay } from "./setup-relay.ts";
 import { installAwareness } from "./awareness-ipc.ts";
 import {
   activeAddress,
@@ -84,6 +87,11 @@ export interface CompanionDeps {
   readonly onWorkspaces?: (list: CompanionWorkspaces) => void;
   /** Told the companion's quiet, as the tray's Do not disturb menu shows it. */
   readonly onQuiet?: (quiet: CompanionQuiet) => void;
+  /**
+   * Hands a change the companion's page made to its setup to the app's windows, when they are
+   * another process's; absent, the app's windows here are sent it.
+   */
+  readonly shareSetup?: (entry: CompanionSetupEntry) => void;
   readonly log?: (message: string, error?: unknown) => void;
 }
 
@@ -684,6 +692,23 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     corner = cornerIn(landed, area);
     remember(true);
   };
+  const setup = createSetupRelay({
+    toPage: (entry) => tellPage(Channels.companionSetup, entry),
+    toApps:
+      deps.shareSetup ??
+      ((entry) => {
+        for (const each of appWindows())
+          if (!each.webContents.isDestroyed())
+            each.webContents.send(Channels.companionSetup, entry);
+      }),
+  });
+  ipc.on(Channels.companionSetup, (event, input) => {
+    const entry = readCompanionSetupEntry(input);
+    if (entry === undefined) return;
+    if (own(event.sender)) setup.fromPage(entry);
+    else setup.fromApps(entry);
+  });
+  ipc.handle(Channels.companionSetupLatest, () => setup.latest());
   ipc.on(Channels.companionWorkspaces, (event, input) => {
     const list = readWorkspaces(input);
     if (list !== undefined && own(event.sender)) deps.onWorkspaces?.(list);
@@ -735,6 +760,8 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     doNotDisturb: (choice: CompanionDndChoice) => {
       if (isDndChoice(choice)) tellPage(Channels.companionDoNotDisturb, choice);
     },
+    /** A change to the companion's setup from the app's windows in another process. */
+    takeSetup: (entry: CompanionSetupEntry) => setup.fromApps(entry),
     /** Opens the companion again when it was open as Gram last quit. */
     reopen: () => {
       if (readStored(deps.storePath).openAtLastQuit) open();
@@ -743,3 +770,4 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
 }
 
 export { installCompanionGlobalKeys, watchCompanionKeys } from "./keys.ts";
+export { createSetupRelay } from "./setup-relay.ts";

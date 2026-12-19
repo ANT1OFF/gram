@@ -35,8 +35,8 @@ const folded = (entry: string) => entry.toLowerCase().replace(/[^\p{L}\p{N}]+/gu
 
 /**
  * What `next` would loosen of `held`, in words for a confirmation the shell draws itself, or
- * `undefined` when it loosens nothing: looks asked less often, or entries gone from the hidden
- * list. Ambient context isn't held to this, as the server applies it to every message.
+ * `undefined` when it loosens nothing: what the person is in sent with each message again, looks
+ * asked less often, or entries gone from the hidden list.
  */
 export const loosening = (
   held: CompanionAwareness,
@@ -45,6 +45,9 @@ export const loosening = (
   const kept = new Set(next.hidden.map(folded));
   const dropped = held.hidden.filter((entry) => folded(entry) !== "" && !kept.has(folded(entry)));
   const lines = [
+    ...(next.ambient && !held.ambient
+      ? ["The app and window you're in are sent with each message to the companion."]
+      : []),
     ...(STRICTNESS[next.look] < STRICTNESS[held.look]
       ? [
           next.look === "allow"
@@ -59,11 +62,11 @@ export const loosening = (
   return lines.length === 0 ? undefined : lines.join("\n");
 };
 
-/** The stricter of `a` and `b`: the stricter look mode and both hidden lists. */
+/** The stricter of `a` and `b`: ambient only if both have it, the stricter look mode, both hidden lists. */
 export const strictest = (a: CompanionAwareness, b: CompanionAwareness): CompanionAwareness => {
   const seen = new Set(a.hidden.map(folded));
   return {
-    ambient: b.ambient,
+    ambient: a.ambient && b.ambient,
     look: STRICTNESS[a.look] >= STRICTNESS[b.look] ? a.look : b.look,
     hidden: [...a.hidden, ...b.hidden.filter((entry) => !seen.has(folded(entry)))],
   };

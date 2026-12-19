@@ -147,4 +147,6 @@ export const Channels = {
   companionCommandPending: "gram:companion-command-pending",
   companionDismiss: "gram:companion-dismiss",
   companionGlobalKeys: "gram:companion-global-keys",
+  companionSetup: "gram:companion-setup",
+  companionSetupLatest: "gram:companion-setup-latest",
 } as const;

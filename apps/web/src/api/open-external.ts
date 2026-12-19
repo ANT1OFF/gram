@@ -7,6 +7,8 @@ import type { Api } from "./types";
 
 const opensHere = (): boolean => useEmbedShell.getState().hosted;
 
+const inCompanionWindow = (): boolean => window.gram?.companion?.isWindow === true;
+
 const openInTab = (url: string): void => {
   if (isExternalUrl(url)) window.open(url, "_blank", "noopener,noreferrer");
 };
@@ -17,7 +19,8 @@ const openInTab = (url: string): void => {
  */
 export const openExternalUrl = async (api: Api, url: string): Promise<void> => {
   const bridge = window.gram;
-  if (bridge?.openExternal) await bridge.openExternal(url);
+  if (inCompanionWindow()) openInTab(url);
+  else if (bridge?.openExternal) await bridge.openExternal(url);
   else if (opensHere()) openInTab(url);
   else await api.openExternal(url);
 };
@@ -28,7 +31,8 @@ export const openExternalUrl = async (api: Api, url: string): Promise<void> => {
  */
 export const openContentUrl = async (api: Api, url: string): Promise<void> => {
   const bridge = window.gram;
-  if (bridge?.openExternal) await bridge.openExternal(url);
+  if (inCompanionWindow()) openInTab(url);
+  else if (bridge?.openExternal) await bridge.openExternal(url);
   else if (await askToOpen(url)) {
     if (opensHere()) openInTab(url);
     else await api.openExternal(url);

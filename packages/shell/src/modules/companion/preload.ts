@@ -3,9 +3,11 @@ import type {
   CompanionDndChoice,
   CompanionGlobalKeysResult,
   CompanionPointer,
+  CompanionSetupEntry,
   CompanionSurroundings,
   DesktopBridge,
 } from "@gram/contracts/desktop-bridge";
+import { readCompanionSetupEntry } from "@gram/contracts/desktop-bridge";
 
 import { Channels } from "../../channels.ts";
 import type { PreloadIpc } from "../../preload.ts";
@@ -73,6 +75,20 @@ export const companionPreload = (
     dismiss: () => ipc.send(Channels.companionDismiss),
     setGlobalKeys: (keys) =>
       ipc.invoke<CompanionGlobalKeysResult>(Channels.companionGlobalKeys, keys),
+    shareSetup: (entry) => ipc.send(Channels.companionSetup, entry),
+    onSetup: (callback) =>
+      ipc.subscribe<CompanionSetupEntry>(Channels.companionSetup, (input) => {
+        const entry = readCompanionSetupEntry(input);
+        if (entry !== undefined) callback(entry);
+      }),
+    latestSetup: () =>
+      ipc
+        .invoke<unknown>(Channels.companionSetupLatest)
+        .then((list) =>
+          Array.isArray(list)
+            ? list.flatMap((each: unknown) => readCompanionSetupEntry(each) ?? [])
+            : [],
+        ),
     onOpenThread: (callback) =>
       ipc.subscribe<string>(Channels.companionOpenThread, (threadId) => {
         if (typeof threadId === "string") callback(threadId);

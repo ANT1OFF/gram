@@ -11,7 +11,7 @@ import {
   permissionCheckAsk,
   permissionRequestAsk,
 } from "@gram/shell/core";
-import { installCompanion } from "@gram/shell/modules/companion";
+import { installCompanion, installCompanionGlobalKeys } from "@gram/shell/modules/companion";
 import { notify, withdrawNotification } from "@gram/shell/electron";
 import { createShellIpc } from "@gram/shell/modules/ipc";
 
@@ -94,6 +94,7 @@ void app.whenReady().then(async () => {
   const speech = installCompanionSpeech(ipc, (message) => process.stderr.write(`${message}\n`));
   app.on("will-quit", () => void speech.shutdown());
   let tray: ReturnType<typeof createCompanionTray> | undefined;
+  let keys: ReturnType<typeof installCompanionGlobalKeys> | undefined;
   let quitting = false;
   let shown: BrowserWindow | undefined;
   let unused: string | undefined = url;
@@ -125,7 +126,9 @@ void app.whenReady().then(async () => {
       send(threadId === undefined ? { type: "showApp" } : { type: "showApp", threadId }),
     onWorkspaces: (list) => tray?.setWorkspaces(list),
     onQuiet: (quiet) => tray?.setQuiet(quiet),
+    shareSetup: (entry) => send({ type: "setup", ...entry }),
     onChange: (open) => {
+      keys?.companionOpen(open);
       if (open) {
         tray?.show();
         send({ type: "opened" });
@@ -136,6 +139,16 @@ void app.whenReady().then(async () => {
       app.quit();
     },
   });
+  keys = installCompanionGlobalKeys(
+    ipc,
+    (command) => companion.command(command),
+    (message, error) =>
+      process.stderr.write(
+        error === undefined
+          ? `${message}\n`
+          : `${message}: ${error instanceof Error ? error.message : String(error)}\n`,
+      ),
+  );
   tray = createCompanionTray({
     icon: companionTrayIcon,
     toggleShown: () => companion.toggleShown(),
@@ -167,6 +180,7 @@ void app.whenReady().then(async () => {
       });
     }
     if (message.type === "command") companion.command(message.command);
+    if (message.type === "setup") companion.takeSetup({ key: message.key, value: message.value });
   });
   companion.open();
 });

@@ -56,10 +56,14 @@ every ask without reading it. Gram can make each decision legible; it can't make
   once and never for every later session, and declining a plan but never approving one, since that
   sets the thread's permission mode; start a workspace's orchestrator; start a focus's thread (the
   current checkout of a project Gram knows, the default mode) and reach the threads it started;
-  watch and stop the private screen; and reconnect a thread's tools after its turn. Any other
-  thread outside every workspace, settings, connectors, git, pull
-  requests, terminals, memory beyond the open questions, other new threads, permission modes,
-  interrupts and everything a workspace is set up with stay with the app's own windows.
+  watch and stop the private screen while a thread it reaches uses it; turn its own "Send what
+  I'm in" and "Look at this" settings, which the desktop shell asks you to confirm before either
+  lets it see more; and reconnect a thread's tools after its turn. The app's events and the private
+  screen reach it only for the threads it reaches: another thread's screen shows to it as no
+  screen, without frames, summaries or status. Any other thread outside every workspace, other
+  settings, connectors, git, pull requests, terminals, memory beyond the open questions, other new
+  threads, permission modes, interrupts and everything a workspace is set up with stay with the
+  app's own windows.
 - On Linux the companion runs as a process of its own, with a profile of its own, whose IPC has
   only what the companion uses. On macOS and Windows its window lives in the app's process, in a
   session partition of its own, so it never holds the main window's key either way; the app's IPC

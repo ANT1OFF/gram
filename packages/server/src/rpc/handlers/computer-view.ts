@@ -5,6 +5,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import { ComputerScreens, type ComputerScreensShape } from "../../computer/screens.ts";
+import { CompanionReach, companionScreen } from "../companion-reach.ts";
 import { logDefects, type Handlers } from "./common.ts";
 
 const BUFFERED = 8;
@@ -21,23 +22,30 @@ const computerViewHandlers = Effect.gen(function* () {
   return {
     "computerView.subscribe": ({ frames }) =>
       Stream.unwrap(
-        live.pipe(
-          Effect.map((watched) =>
-            Stream.callback<ComputerViewEvent>(
-              (queue) =>
-                Effect.acquireRelease(
-                  Effect.sync(() =>
-                    watched.watch(
-                      (event) => void Queue.offerUnsafe(queue, event),
-                      frames !== false,
-                    ),
-                  ),
-                  (end) => Effect.sync(end),
+        Effect.gen(function* () {
+          const watched = yield* live;
+          const reach = yield* Effect.serviceOption(CompanionReach);
+          let lastOwner: string | undefined;
+          const events = Stream.callback<{
+            readonly event: ComputerViewEvent;
+            readonly owner: string | undefined;
+          }>(
+            (queue) =>
+              Effect.acquireRelease(
+                Effect.sync(() =>
+                  watched.watch((event) => {
+                    lastOwner = watched.owner() ?? lastOwner;
+                    Queue.offerUnsafe(queue, { event, owner: lastOwner });
+                  }, frames !== false),
                 ),
-              { bufferSize: BUFFERED, strategy: "sliding" },
-            ),
-          ),
-        ),
+                (end) => Effect.sync(end),
+              ),
+            { bufferSize: BUFFERED, strategy: "sliding" },
+          );
+          return Option.isNone(reach)
+            ? Stream.map(events, (seen) => seen.event)
+            : events.pipe(Stream.mapEffect(companionScreen(reach.value)), Stream.flattenIterable);
+        }),
       ),
     "computerView.stop": ({ threadId }) =>
       live.pipe(

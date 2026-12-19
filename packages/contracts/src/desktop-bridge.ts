@@ -548,6 +548,33 @@ export interface CompanionGlobalKeys {
 }
 
 /**
+ * What the app's windows and the companion's own keep of the companion's setup, by storage key.
+ * The companion window keeps its storage apart from the app's (its own session, or its own process
+ * on Linux), so the shell carries each change across.
+ */
+export const COMPANION_SETUP_KEYS = ["gram.companion", "gram.companion-skins"] as const;
+export type CompanionSetupKey = (typeof COMPANION_SETUP_KEYS)[number];
+
+/** One kept piece of the companion's setup: the stored text under its key. */
+export interface CompanionSetupEntry {
+  readonly key: CompanionSetupKey;
+  readonly value: string;
+}
+
+/** The longest setup text the shell carries, enough for a person's own skins. */
+export const COMPANION_SETUP_MAX = 4 * 1024 * 1024;
+
+/** `input` as a setup entry the shell carries, or `undefined` for anything else. */
+export const readCompanionSetupEntry = (input: unknown): CompanionSetupEntry | undefined => {
+  if (typeof input !== "object" || input === null) return undefined;
+  const { key, value } = input as { key?: unknown; value?: unknown };
+  const known = COMPANION_SETUP_KEYS.find((each) => each === key);
+  return known !== undefined && typeof value === "string" && value.length <= COMPANION_SETUP_MAX
+    ? { key: known, value }
+    : undefined;
+};
+
+/**
  * How the shell took `setGlobalKeys`: `unsupported` where the desktop gives apps no global keys
  * (Wayland), so the person binds `gram --companion=<command>` in their compositor instead.
  */
@@ -745,10 +772,16 @@ export interface DesktopCompanion {
    */
   dismiss?(): void;
   /**
-   * From the app's windows: the companion's keys that answer from any app. Replaces the keys set
-   * before; empty keys release them.
+   * From the companion's window: its keys that answer from any app, held while it is open.
+   * Replaces the keys set before; empty keys release them.
    */
   setGlobalKeys?(keys: CompanionGlobalKeys): Promise<CompanionGlobalKeysResult>;
+  /** Hands a change to the companion's setup to its other windows. */
+  shareSetup?(entry: CompanionSetupEntry): void;
+  /** A change to the companion's setup another window made. */
+  onSetup?(callback: (entry: CompanionSetupEntry) => void): () => void;
+  /** The latest setup the shell carried this session, for a window that just opened. */
+  latestSetup?(): Promise<readonly CompanionSetupEntry[]>;
 }
 
 export interface DesktopBridge extends DesktopWindows {
