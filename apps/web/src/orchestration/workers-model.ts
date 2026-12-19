@@ -291,25 +291,28 @@ export interface LiveToneFacts {
  * thread's live status laid over (`liveWorkerEntry`), so a thread that errored is an error before
  * the ledger catches up; working is `threadWorking`, so work running under a resting thread counts;
  * its activity is `liveActivity`. A thread at work that the ledger no longer has (`entry`
- * undefined) has only its live facts.
+ * undefined) has only its live facts. A finished state still at it (a turn, a job, plan steps left
+ * after its merge) takes its tone from what it does; one that only waits on a watched run or a wake
+ * keeps the merged tone.
  */
 export const liveWorkerTone = (
   entry: WorkerLedgerEntry | undefined,
   { summary, detail, asking, answered, ownedCi, triage }: LiveToneFacts,
 ): RailTone => {
   const live = entry === undefined ? undefined : liveWorkerEntry(entry, summary);
-  const finished =
+  const working = summary !== undefined && threadWorking(summary, detail);
+  const stillAtIt =
     live !== undefined &&
     OVER_STATES.has(live.state) &&
-    !workerOver(live, summary, detail, ownedCi);
+    (working || hasJobActivity(summary?.thread) || live.openWork !== undefined);
   return workerTone({
     asking,
     answered,
     triage,
-    state: finished ? undefined : live?.state,
+    state: stillAtIt ? undefined : live?.state,
     failed: live?.state === "error",
     status: summary?.status,
-    working: summary !== undefined && threadWorking(summary, detail),
+    working,
     activity:
       live === undefined ? undefined : liveActivity(live, summary, detail, ownedCi).activity,
   });
