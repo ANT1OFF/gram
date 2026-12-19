@@ -15,7 +15,7 @@ ARG BUILD_IMAGE=node:26.15.0-bookworm
 ARG NODE_IMAGE=node:26.15.0-bookworm-slim
 
 FROM ${BUILD_IMAGE} AS build
-RUN npm install -g bun@1.4.5
+RUN npm install -g bun@1.5.0
 WORKDIR /opt/gram
 COPY . .
 RUN bun install --frozen-lockfile
