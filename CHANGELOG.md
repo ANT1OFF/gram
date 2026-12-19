@@ -1,5 +1,27 @@
 # Changelog
 
+## [2.0.0](https://github.com/ANT1OFF/gram/compare/v1.61.0...v2.0.0) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **kit:** one icon set: the pebble ([#1397](https://github.com/ANT1OFF/gram/issues/1397))
+
+### Features
+
+* companion mode ([#1273](https://github.com/ANT1OFF/gram/issues/1273)) ([05ec8ed](https://github.com/ANT1OFF/gram/commit/05ec8eddfbdd8237b1af79ab9ab99b790f773961))
+* **kit:** a pebble an entity's editor can choose in place of its companion ([#1395](https://github.com/ANT1OFF/gram/issues/1395)) ([607ee21](https://github.com/ANT1OFF/gram/commit/607ee21c9285d53b99bec3d54cb4b2ab3e98565d))
+* **kit:** generated icons and an Appearance slot for an embedding app ([#1394](https://github.com/ANT1OFF/gram/issues/1394)) ([d4285e2](https://github.com/ANT1OFF/gram/commit/d4285e271e8e7e9cd803362f0cc76824dda37c64))
+* **kit:** one icon set: the pebble ([#1397](https://github.com/ANT1OFF/gram/issues/1397)) ([58dad50](https://github.com/ANT1OFF/gram/commit/58dad507cea700b9b30cd04a73aa1a4efdbd1d70))
+* show worker jobs inline and open details in the Jobs tab ([#1404](https://github.com/ANT1OFF/gram/issues/1404)) ([941b520](https://github.com/ANT1OFF/gram/commit/941b52060f8cf561be241d6f3081ae18ea423098))
+* update Antigravity model names and support Gemini Helium ([#1400](https://github.com/ANT1OFF/gram/issues/1400)) ([398510f](https://github.com/ANT1OFF/gram/commit/398510fe4770467fedae52410487477402502ce6))
+
+
+### Bug Fixes
+
+* jobs inherit the host's proxy settings ([#1403](https://github.com/ANT1OFF/gram/issues/1403)) ([1cbceda](https://github.com/ANT1OFF/gram/commit/1cbceda4845199aa80bd8a6c98bb31ba6628e345))
+* the window tolerates a server stalled by child-process spawns ([#1401](https://github.com/ANT1OFF/gram/issues/1401)) ([66020df](https://github.com/ANT1OFF/gram/commit/66020df9faf0598e77e979978769c861c9dd79eb))
+
 ## [1.61.0](https://github.com/ANT1OFF/gram/compare/v1.60.0...v1.61.0) (2026-12-14)
 
 
