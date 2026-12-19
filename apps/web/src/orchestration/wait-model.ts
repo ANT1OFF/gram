@@ -49,7 +49,7 @@ export type WaitInput = Pick<
   | "wakes"
   | "runWatches"
 > &
-  Partial<Pick<WorkerLedgerEntry, "userIntervened" | "quiet" | "limitWait">>;
+  Partial<Pick<WorkerLedgerEntry, "userIntervened" | "quiet" | "limitWait" | "openWork">>;
 
 const REQUEST_TAGS: Readonly<Record<string, string>> = {
   approval: "you: approve",
@@ -171,6 +171,12 @@ export const prWait = (pr: WorkerPr): WorkerWait => {
   return checks("checking", `GitHub hasn't said yet whether ${name} can merge.`);
 };
 
+const FINISHED_STATES: ReadonlySet<WorkerState> = new Set<WorkerState>([
+  "merged",
+  "delivered",
+  "done",
+]);
+
 const RANK: Readonly<Record<WaitBucket, number>> = { person: 0, checks: 1, working: 2, done: 3 };
 
 /** Its PRs still open, its own repo's and every other's. */
@@ -192,7 +198,9 @@ export const openPrs = (worker: WaitInput, state: WorkerState): WorkerPr[] =>
  * running agent is working, whatever else holds; an error, or a blocked or question report nobody
  * has answered, waits on a person; and a worker with open PRs waits on what its slowest PR does, a
  * person over checks. Monitors supplement an open PR's reason; without an open PR, they keep
- * delivered/merged work pending. A report of done with no wait is done; otherwise it is working.
+ * delivered/merged work pending. Work its state doesn't show (`openWork`: plan steps left after
+ * its merge, a cut turn) keeps finished work working. A report of done with no wait is done;
+ * otherwise it is working.
  */
 export const workerWait = (
   worker: WaitInput,
@@ -270,6 +278,7 @@ export const workerWait = (
       (worker.runWatches?.length ?? 0) > 0 ? "run monitored" : "wake scheduled",
       monitoring.join(" "),
     );
+  if (worker.openWork !== undefined && FINISHED_STATES.has(state)) return { bucket: "working" };
   if (state === "merged") return { bucket: "done", tag: "merged" };
   if (state === "delivered") return { bucket: "done", tag: "delivered" };
   if (state === "done") return { bucket: "done", tag: "reported done" };

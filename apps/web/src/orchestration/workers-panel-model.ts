@@ -14,7 +14,7 @@ import type { OnDemandChoice } from "@/api/on-demand";
 
 import { formatRelative, formatStamp } from "@/lib/time";
 
-import { ASKS_YOU, type OverviewWorkerRow } from "./overview-model";
+import { ASKS_YOU, finishedByCard, type OverviewWorkerRow } from "./overview-model";
 import type { RailTone } from "./rail-model";
 import { glyphState, STARTING, STATUS_WORDS, type DotState } from "./status-words";
 import { searchRows, type WorkerRow, type WorkersByTab } from "./workers-model";
@@ -232,6 +232,13 @@ export const overviewRowOf = (row: PanelRow, askKey: string | undefined): Overvi
     waiting: askKey === undefined && !done ? worker.waiting : undefined,
   };
 };
+
+/**
+ * The row a worker's feature card draws in the list: the card's, except that a card which has it
+ * finished while its work goes on (`workerOver`) says what it does now, its ⌘J row's line.
+ */
+export const listedCardRow = (card: OverviewWorkerRow, row: PanelRow): OverviewWorkerRow =>
+  row.source.tab !== "done" && finishedByCard(card) ? { ...card, now: row.source.now } : card;
 
 /** Every row of `groups` in their order, the one ↑ ↓ and the switcher step through. */
 export const rowsInOrder = (groups: readonly StatusGroup[]): readonly PanelRow[] =>

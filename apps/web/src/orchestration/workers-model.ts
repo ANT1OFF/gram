@@ -291,31 +291,54 @@ export interface LiveToneFacts {
  * thread's live status laid over (`liveWorkerEntry`), so a thread that errored is an error before
  * the ledger catches up; working is `threadWorking`, so work running under a resting thread counts;
  * its activity is `liveActivity`. A thread at work that the ledger no longer has (`entry`
- * undefined) has only its live facts.
+ * undefined) has only its live facts. A finished state still at it (a turn, a job, plan steps left
+ * after its merge) takes its tone from what it does; one that only waits on a watched run or a wake
+ * keeps the merged tone.
  */
 export const liveWorkerTone = (
   entry: WorkerLedgerEntry | undefined,
   { summary, detail, asking, answered, ownedCi, triage }: LiveToneFacts,
 ): RailTone => {
   const live = entry === undefined ? undefined : liveWorkerEntry(entry, summary);
+  const working = summary !== undefined && threadWorking(summary, detail);
+  const stillAtIt =
+    live !== undefined &&
+    OVER_STATES.has(live.state) &&
+    (working || hasJobActivity(summary?.thread) || live.openWork !== undefined);
   return workerTone({
     asking,
     answered,
     triage,
-    state: live?.state,
+    state: stillAtIt ? undefined : live?.state,
     failed: live?.state === "error",
     status: summary?.status,
-    working: summary !== undefined && threadWorking(summary, detail),
+    working,
     activity:
       live === undefined ? undefined : liveActivity(live, summary, detail, ownedCi).activity,
   });
 };
 
 /**
- * Every worker the ledger has, and whether its work is over: what puts it in Done (`workerRow`'s
- * tab, by `workerWait`) and takes it out of the sidebar and the Board (`workerShown`). Over is
- * merged, delivered or reported done with no open PR, request, standing report, wake or monitored
- * run left, and not at work.
+ * Whether a worker's work is over: the one rule that files it under Done in the Workers list and
+ * its count, and takes it off the sidebar and the Board (`ledgerWorkersOver`, `workerShown`). Over
+ * is its wait done (`workerWait`: merged, delivered, reported done or archived, with no open PR,
+ * request, standing report, wake, monitored run or plan steps left) and nothing running under it:
+ * no turn, job or background work. A merged PR alone doesn't end the work. `live` is its ledger
+ * entry with the thread's status laid over (`liveWorkerEntry`).
+ */
+export const workerOver = (
+  live: WorkerLedgerEntry,
+  summary: ThreadSummary | undefined,
+  detail?: string | undefined,
+  ownedCi?: ReadonlySet<string> | undefined,
+): boolean =>
+  workerWait(live, live.state, live.status, ownedCi).bucket === "done" &&
+  !hasJobActivity(summary?.thread) &&
+  !(summary !== undefined && threadWorking(summary, detail));
+
+/**
+ * Every worker the ledger has, and whether its work is over (`workerOver`): what puts it in Done
+ * and takes it out of the sidebar and the Board (`workerShown`).
  */
 export const ledgerWorkersOver = (
   ledger: Pick<OrchestratorLedger, "features"> | undefined,
@@ -328,7 +351,7 @@ export const ledgerWorkersOver = (
   return new Map(
     entries.map((live) => [
       live.threadId,
-      workerWait(live, live.state, live.status, ownedCi).bucket === "done",
+      workerOver(live, byId[live.threadId], undefined, ownedCi),
     ]),
   );
 };
@@ -381,6 +404,11 @@ export const workerTones = (
   return { tones, live: entries.size, working };
 };
 
+const planStepsLeftLine = (plan: WorkerLedgerEntry["plan"]): string => {
+  const left = plan === undefined ? 0 : plan.total - plan.done;
+  return left > 0 ? `${left} plan ${left === 1 ? "step" : "steps"} left` : "plan steps left";
+};
+
 /**
  * One worker as a row: its live state (the thread's status laid over the ledger's, as the board
  * does), the tab it belongs in, and its now line. A pending request comes first, then a failure,
@@ -404,7 +432,7 @@ export const workerRow = (
   const live = liveWorkerEntry(worker, summary);
   const wait = workerWait(live, live.state, live.status, ownedCi);
   const busy = liveActivity(live, summary, statusDetail[worker.threadId], ownedCi);
-  const done = wait.bucket === "done";
+  const done = workerOver(live, summary, statusDetail[worker.threadId], ownedCi);
   const at = done ? finishedAt(live, summary) : undefined;
   const tab: WorkersTab = done ? "done" : "now";
   const tone = liveWorkerTone(worker, {
@@ -498,6 +526,7 @@ export const workerRow = (
   if (busy.activity === "working") return row(undefined, busy.reason ?? "compacting");
   if (busy.activity === "automation") return row(undefined, busy.reason ?? "waits on checks");
   if (busy.activity === "attention") return row(undefined, busy.reason ?? "needs attention");
+  if (live.openWork === "planLeft") return row(undefined, planStepsLeftLine(live.plan));
   if (report !== undefined) return row(undefined, reportLine(report));
   if (live.quiet?.lastTool !== undefined)
     return row(undefined, `stopped after ${live.quiet.lastTool}`);

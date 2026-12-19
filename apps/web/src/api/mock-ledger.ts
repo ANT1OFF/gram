@@ -5,6 +5,7 @@ import {
   requiredChecksOf,
   workerState,
   workerStateBase,
+  planProgress,
   type FeatureLedgerEntry,
   WORKER_REQUEST_SUMMARY_MAX,
   type MergeIntent,
@@ -149,6 +150,10 @@ export const ledgerEntry = (
   }: WorkerExtras,
 ): WorkerLedgerEntry => {
   const { thread, git, usage } = summary;
+  const state = workerState(mockStateInput(summary, lastReport, started, lastInputAt));
+  const plan = summary.plan === undefined ? undefined : planProgress(summary.plan);
+  const planLeft =
+    plan !== undefined && plan.done < plan.total && (state === "merged" || state === "delivered");
   return {
     ...(localGate === undefined ? {} : { localGate }),
     feature,
@@ -157,7 +162,7 @@ export const ledgerEntry = (
     threadId: thread.id,
     title: thread.title,
     ...(thread.checkout.branch === undefined ? {} : { branch: thread.checkout.branch }),
-    state: workerState(mockStateInput(summary, lastReport, started, lastInputAt)),
+    state,
     stateBase: workerStateBase(mockStateInput(summary, lastReport, started, lastInputAt)),
     status: summary.status,
     ...(summary.activity === undefined ? {} : { activity: summary.activity }),
@@ -216,6 +221,8 @@ export const ledgerEntry = (
     userIntervened,
     messagesFromOrchestrator: 0,
     ...(wakes?.length ? { wakes } : {}),
+    ...(plan === undefined || plan.total === 0 ? {} : { plan }),
+    ...(planLeft ? { openWork: "planLeft" as const } : {}),
     ...(thread.runWatches?.length ? { runWatches: thread.runWatches } : {}),
   };
 };
