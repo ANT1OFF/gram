@@ -37,7 +37,6 @@ export interface JobProcess {
   readonly updates: Stream.Stream<string>;
 }
 
-// Only the settings needed for a host-provided egress proxy and its trust roots.
 const networkEnvironment = () => {
   const env: Record<string, string> = {};
   for (const name of [
@@ -109,8 +108,6 @@ export const logTail = () => {
   };
 };
 
-// Keep a possible partial match across writes. Filter before both the optional
-// file and the live tail, preserving unrelated bytes even in non-UTF8 logs.
 const filterOutput = (values: string[], emit: (bytes: Buffer) => void) => {
   const patterns = [...new Set(values.filter(Boolean))]
     .map((value) => Buffer.from(value))
