@@ -3113,6 +3113,25 @@ const WORKER_HEAD_SHOTS: readonly Shot[] = [
 ];
 
 export const SHOTS: readonly Shot[] = [
+  {
+    name: "worker-jobs",
+    title: "Worker thread with queue tests in progress",
+    open: async (page) => {
+      const { working } = await openBoardSidebar(page);
+      await openBoardView(page);
+      await page
+        .locator(`[data-testid="rail-worker"][data-thread-id="${working}"]`)
+        .getByRole("button")
+        .click();
+      await page.waitForURL(`**/t/${working}`);
+      const card = page.locator('[data-job-id="suite"]');
+      await card.or(page.getByTestId("worker-jobs")).first().waitFor();
+      if (await card.isVisible()) {
+        await card.click();
+        await page.getByTestId("worker-jobs").locator("pre").first().waitFor();
+      }
+    },
+  },
   ...QUESTION_REFS_SHOTS,
   {
     name: "new-workspace-refused",

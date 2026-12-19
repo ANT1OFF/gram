@@ -4,7 +4,7 @@ import { FolderGit2, Pause, Repeat } from "lucide-react";
 
 import { useThreadsStore } from "@/stores/threads";
 import { workerPauseLine } from "@/thread/orchestration-model";
-import { LockWaits, WorkerJobs } from "@/thread/worker-jobs";
+import { LockWaits } from "@/thread/worker-jobs";
 
 import { workerRepoNames } from "./board-model";
 import { useResume } from "./use-board-actions";
@@ -38,7 +38,6 @@ export function WorkerDetails({
   const held = entry?.userIntervened === true;
   const pause = useWorkerPause(thread.id, status, held);
   const resume = useResume(workspace?.workspace.id);
-  const hasJobs = !!thread.jobs?.length;
   const waiting = !!thread.lockWaits?.length;
   if (thread.spawnedBy === undefined) return null;
   const repos = workerRepoNames(thread, entry);
@@ -47,7 +46,6 @@ export function WorkerDetails({
   return (
     <>
       {waiting && <LockWaits threadId={thread.id} />}
-      {hasJobs && <WorkerJobs jobs={thread.jobs} />}
       {pause !== undefined && (
         <div
           data-testid="worker-banner-workspace-paused"

@@ -63,13 +63,15 @@ test("the Board's chip opens the Inbox, an answer there clears it everywhere, an
 test("a worker job shows live progress on the board and its tail and exit in the thread", async ({
   page,
 }, testInfo) => {
+  const now = Date.now();
+  await page.clock.setFixedTime(new Date(now));
   const made = await start(page);
   const workerId = made.working;
   const seedJob = {
     id: "tests",
     label: "nextest",
     host: "cachyos",
-    startedAt: Date.now() - 22 * 60_000,
+    startedAt: now - 22 * 60_000,
     expectedMinutes: 40,
     state: "running" as const,
     tail: "Building tests\n31 of 48 passed",
@@ -78,7 +80,12 @@ test("a worker job shows live progress on the board and its tail and exit in the
     ({ id, job }) => {
       const mock = window.gramMock!;
       mock.simulateStatus(id, "idle");
-      mock.world.updateThread(id, { jobs: [job] });
+      mock.world.updateThread(id, {
+        jobs: [
+          { ...job, id: "setup", state: "exited", code: 0, endedAt: job.startedAt, tail: "Ready" },
+          job,
+        ],
+      });
     },
     { id: workerId, job: seedJob },
   );
@@ -90,19 +97,36 @@ test("a worker job shows live progress on the board and its tail and exit in the
   await page.screenshot({ path: testInfo.outputPath("job-board.png") });
   await row.getByRole("button").click();
   await expect(page).toHaveURL(new RegExp(`/t/${workerId}$`));
-  const strip = page.getByTestId("worker-jobs");
-  await expect(strip).toContainText("22 of ~40 min");
-  await expect(strip).toContainText("31 of 48 passed");
-  await strip.locator("summary").click();
-  await expect(strip.locator("pre")).toContainText("Building tests");
+  const card = page.locator('[data-job-id="tests"]');
+  await expect(card).toContainText("22 of ~40 min");
+  await page.locator('[data-job-id="setup"]').click();
+  const panel = page.getByTestId("worker-jobs");
+  await expect(panel.locator("pre")).toHaveText("Ready");
+  await card.press("Enter");
+  await expect(page.locator('[data-panel-tab="jobs"]')).toHaveAttribute("aria-selected", "true");
+  await expect(panel).toContainText("22 of ~40 min");
+  await expect(panel).toContainText("31 of 48 passed");
+  await expect(panel.locator("details[open] summary")).toBeFocused();
+  await expect(panel.locator("pre")).toContainText("Building tests");
   await page.evaluate(
     ({ id, job }) =>
       window.gramMock!.world.updateThread(id, {
-        jobs: [{ ...job, tail: "Building tests\n42 of 48 passed" }],
+        jobs: [{ ...job, tail: "Building tests\n".repeat(60) + "42 of 48 passed" }],
       }),
     { id: workerId, job: seedJob },
   );
-  await expect(strip.locator("pre")).toContainText("42 of 48 passed");
+  await expect(panel.locator("pre")).toContainText("42 of 48 passed");
+  await expect
+    .poll(() =>
+      panel
+        .locator("pre")
+        .evaluate(
+          (el) =>
+            el.scrollHeight > el.clientHeight &&
+            el.scrollHeight - el.clientHeight - el.scrollTop < 1,
+        ),
+    )
+    .toBe(true);
   await page.screenshot({ path: testInfo.outputPath("job-thread.png") });
   await page.evaluate(
     ({ id, job }) =>
@@ -119,8 +143,12 @@ test("a worker job shows live progress on the board and its tail and exit in the
       }),
     { id: workerId, job: seedJob },
   );
-  await expect(strip).toContainText("nextest exited (7) on cachyos · 40 of ~40 min");
-  await expect(strip.locator("pre")).toContainText("FAIL src/example.test.ts");
+  await expect(panel).toContainText("nextest");
+  await expect(panel).toContainText("cachyos");
+  await expect(panel).toContainText("Failed (7)");
+  await expect(card).toContainText("Failed (7)");
+  await expect(panel).toContainText("40 of ~40 min");
+  await expect(panel.locator("pre")).toContainText("FAIL src/example.test.ts");
 });
 
 test("a queued worker names the worker ahead on the Board and thread until granted", async ({

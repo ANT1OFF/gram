@@ -21,6 +21,7 @@ import { useStable } from "@/lib/use-stable";
 import { heldReadingPlace, holdReadingPlace, releaseReadingPlace } from "@/settings/leave-settings";
 import { cn } from "@/lib/utils";
 import { useOrchestratorStreamContext } from "@/orchestration/stream-context";
+import { lazyPart } from "@/lib/lazy-part";
 import { useThreadsStore } from "@/stores/threads";
 import { useConversationOnly } from "@/stores/conversation-only";
 import { isFoldOpen, useTurnFolds } from "@/stores/turn-folds";
@@ -156,6 +157,8 @@ export interface ScrollRestore {
   readonly nonce: number;
 }
 
+const jobCards = lazyPart(() => import("./job-card"));
+
 /** The scroller of `threadId`'s transcript, in the focused pane if it is in two. */
 export function transcriptScroller(threadId: string): HTMLElement | undefined {
   const views = [
@@ -250,6 +253,9 @@ export function Transcript({
   const [readerPaused, setReaderPaused] = useState(false);
   const [scrolledEnd, setScrolledEnd] = useState(true);
   const held = useRef<string>(undefined);
+  const jobs = useThreadsStore((s) => s.byId[threadId]?.thread.jobs);
+  const cards = jobCards.useModule(!!jobs?.length);
+  const placements = useMemo(() => cards?.jobsByMessage(messages, jobs), [cards, messages, jobs]);
   const inProgress = useThreadsStore((s) => TURN_IN_PROGRESS.has(s.byId[threadId]?.status ?? ""));
   const compaction = useThreadsStore((s) => s.byId[threadId]?.compaction);
   const orchestratedStream = useOrchestratorStreamContext() !== undefined;
@@ -804,6 +810,11 @@ export function Transcript({
             )}
             style={{ transform: `translateY(${item.start}px)` }}
           >
+            {cards &&
+              item.index === 0 &&
+              placements
+                ?.get(-1)
+                ?.map((job) => <cards.JobCard key={job.id} job={job} threadId={threadId} />)}
             {id === unreadFrom && <UnreadDivider />}
             {!retried && (
               <Row
@@ -821,6 +832,10 @@ export function Transcript({
                 foldOpen={closed === undefined}
               />
             )}
+            {cards &&
+              placements
+                ?.get(item.index)
+                ?.map((job) => <cards.JobCard key={job.id} job={job} threadId={threadId} />)}
           </div>
         );
       })}
@@ -1022,7 +1037,16 @@ export function Transcript({
               : "Loading conversation…"}
           </p>
         ) : messages.length === 0 ? (
-          <EmptyThread threadId={threadId} />
+          <>
+            <EmptyThread threadId={threadId} />
+            {cards && !!jobs?.length && (
+              <div className="px-6">
+                {jobs.map((job) => (
+                  <cards.JobCard key={job.id} job={job} threadId={threadId} />
+                ))}
+              </div>
+            )}
+          </>
         ) : providersMounted ? (
           rowsBody
         ) : (

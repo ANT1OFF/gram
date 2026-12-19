@@ -11,7 +11,7 @@ import {
   WORKER_QUESTION_TRIAGE_MS,
 } from "@gram/contracts";
 
-import { seedCommittedBranches, setupGuideQuestion } from "./mock-board-fixtures";
+import { seedQueueJobs, seedCommittedBranches, setupGuideQuestion } from "./mock-board-fixtures";
 import type { MockBoardSimulation, MockFinishedSimulation, MockScenes } from "./mock-orchestration";
 import { showForwardCards } from "./mock-worker-questions";
 
@@ -252,6 +252,7 @@ export async function simulateBoard(
     at: Date.now() - 25 * 60_000,
   });
 
+  seedQueueJobs(scenes, working);
   host.setStatus(working.id, "running", "uv run pytest tests/queue");
   cost(working.id, 3.1);
   progress(working, "The queue consumer retries with backoff; running the suite now.", 6);

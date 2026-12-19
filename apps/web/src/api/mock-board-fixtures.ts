@@ -1,4 +1,4 @@
-import type { DiffFile, PendingRequest, RequestId, ThreadId } from "@gram/contracts";
+import type { DiffFile, PendingRequest, RequestId, Thread, ThreadId } from "@gram/contracts";
 
 import { seedMockBranch } from "./mock-git";
 import type { MockScenes } from "./mock-orchestration";
@@ -104,3 +104,51 @@ export const setupGuideQuestion = (threadId: ThreadId): PendingRequest => ({
     },
   ],
 });
+
+export function seedQueueJobs({ host, assistantMessage }: MockScenes, working: Thread) {
+  const now = Date.now();
+  host.replace({
+    ...working,
+    jobs: [
+      {
+        id: "lint",
+        label: "Lint queue consumer",
+        host: "worker-01",
+        state: "exited",
+        code: 0,
+        startedAt: now - 420000,
+        endedAt: now - 398000,
+        tail: "All checks passed!",
+      },
+      {
+        id: "retry",
+        label: "Test retry policy",
+        host: "worker-01",
+        state: "exited",
+        code: 1,
+        startedAt: now - 380000,
+        endedAt: now - 345000,
+        tail: "FAILED test_retry_backoff\n1 failed, 12 passed",
+      },
+      {
+        id: "suite",
+        label: "Run queue tests",
+        host: "worker-01",
+        state: "running",
+        startedAt: now - 120000,
+        expectedMinutes: 5,
+        tail: "uv run pytest tests/queue\n31 passed",
+      },
+    ],
+  });
+  for (const [minutes, text] of [
+    [8, "I’ll check the queue consumer and test the retry policy."],
+    [5, "The retry delay was constant. I’ve added backoff and will rerun the queue suite."],
+  ] as const) {
+    const message = assistantMessage([{ type: "text", text }]);
+    host.putMessage(working.id, {
+      ...message,
+      metadata: { ...message.metadata, createdAt: now - minutes * 60_000 },
+    });
+  }
+}

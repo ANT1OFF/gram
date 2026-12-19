@@ -1,0 +1,33 @@
+{
+  "title": "Thread jobs",
+  "slug": "jobs",
+  "status": "approved",
+  "template": "options",
+  "current": 1,
+  "approved": 1,
+  "directions": [
+    {
+      "name": "A Compact",
+      "board": "a-compact",
+      "shots": {
+        "light": "shots/a-compact-light.png",
+        "dark": "shots/a-compact-dark.png"
+      }
+    },
+    {
+      "name": "B Live output",
+      "board": "b-live-output",
+      "shots": {
+        "light": "shots/b-live-output-light.png",
+        "dark": "shots/b-live-output-dark.png"
+      }
+    }
+  ],
+  "versions": [
+    {
+      "n": 1,
+      "file": "v1.html",
+      "created": "2026-12-19"
+    }
+  ]
+}
