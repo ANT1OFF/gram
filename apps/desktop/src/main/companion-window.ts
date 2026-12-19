@@ -154,6 +154,7 @@ export function installCompanionWindow(
 ) {
   const warn = (message: string, error?: unknown) => log.warn({ err: error }, message);
   if (PLATFORM.ownProcess) {
+    const keys = installCompanionGlobalKeys(ipc, (command) => host.command(command), warn);
     const host = installCompanionHost(ipc, {
       serverUp: () => urlOnceServerAnswers(appUrl),
       signIn,
@@ -162,9 +163,10 @@ export function installCompanionWindow(
         if (win !== undefined) void context.openLink(url, win);
       },
       log: warn,
+      onChange: (open) => keys.companionOpen(open),
     });
     return {
-      ...withKeys(ipc, host.command, host.open, warn),
+      ...withKeys(host.command, host.open),
       serverRestarted: host.serverRestarted,
     };
   }
@@ -209,13 +211,18 @@ export function installCompanionWindow(
     return win;
   };
   let tray: ReturnType<typeof createCompanionTray> | undefined;
+  let keys: ReturnType<typeof installCompanionGlobalKeys> | undefined;
   const companion = installCompanion(ipc, {
     create,
     title: TITLE,
     storePath: join(app.getPath("userData"), "companion.json"),
     log: (message, error) => log.warn({ err: error }, message),
     openAppWindow,
-    onChange: (open) => (open ? tray?.show() : tray?.hide()),
+    onChange: (open) => {
+      keys?.companionOpen(open);
+      if (open) tray?.show();
+      else tray?.hide();
+    },
     onWorkspaces: (list) => tray?.setWorkspaces(list),
     onQuiet: (quiet) => tray?.setQuiet(quiet),
   });
@@ -228,6 +235,7 @@ export function installCompanionWindow(
     pickWorkspace: (workspaceId) => companion.pickWorkspace(workspaceId),
     doNotDisturb: (choice) => companion.doNotDisturb(choice),
   });
+  keys = installCompanionGlobalKeys(ipc, (command) => companion.command(command), warn);
   const launch = companionLaunch(process.argv);
   void urlOnceServerAnswers(appUrl).then(() => {
     if (launch?.command !== undefined) companion.command(launch.command);
@@ -235,7 +243,7 @@ export function installCompanionWindow(
     else companion.reopen();
   });
   return {
-    ...withKeys(ipc, companion.command, () => companion.open(), warn),
+    ...withKeys(companion.command, () => companion.open()),
     /** The server restarted, ending the companion's sign-in: sign it in again. */
     serverRestarted: () => {
       const win = shown;
@@ -247,14 +255,8 @@ export function installCompanionWindow(
   };
 }
 
-function withKeys(
-  ipc: ShellIpc,
-  command: (command: CompanionCommand) => void,
-  open: () => void,
-  log: (message: string, error?: unknown) => void,
-) {
+function withKeys(command: (command: CompanionCommand) => void, open: () => void) {
   watchCompanionKeys(command);
-  installCompanionGlobalKeys(ipc, command, log);
   return {
     openFor: (argv: readonly string[]): boolean => {
       const launch = companionLaunch(argv);

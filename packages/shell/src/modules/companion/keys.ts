@@ -41,9 +41,13 @@ const readGlobalKeys = (input: unknown): CompanionGlobalKeys | undefined => {
 };
 
 /**
- * The companion's keys that answer from any app, which the app's pages set from the keyboard
- * settings. Wayland gives apps no global keys, so there the person binds `gram --companion=…`
- * or a Hyprland `event` in their compositor instead, and this answers `unsupported`.
+ * The companion's keys that answer from any app. The app's pages set which keys from the keyboard
+ * settings; this process holds them only while the companion is open, as `companionOpen` reports,
+ * so closing it from its tray with no app window left still lets the keys go, and a person who
+ * never opens it loses no key to it (AltGr is Control+Alt on Windows, and Control+Option+Space
+ * switches input sources on macOS). Wayland gives apps no global keys, so there the person binds
+ * `gram --companion=…` or a Hyprland `event` in their compositor instead, and this answers
+ * `unsupported`.
  */
 export function installCompanionGlobalKeys(
   ipc: ShellIpc,
@@ -53,17 +57,23 @@ export function installCompanionGlobalKeys(
   const supported = !(
     process.platform === "linux" && process.env["XDG_SESSION_TYPE"] === "wayland"
   );
+  let chosen: CompanionGlobalKeys | undefined;
+  let open = false;
   let held: string[] = [];
   const release = () => {
     for (const accelerator of held) globalShortcut.unregister(accelerator);
     held = [];
   };
-  ipc.handle(Channels.companionGlobalKeys, async (input): Promise<CompanionGlobalKeysResult> => {
-    if (!supported) return { kind: "unsupported" };
-    const keys = readGlobalKeys(input);
-    release();
-    if (keys === undefined) return { kind: "registered", failed: [] };
+  const hold = async (): Promise<(keyof CompanionGlobalKeys)[]> => {
+    if (!supported) return [];
+    if (!open || chosen === undefined) {
+      release();
+      return [];
+    }
     await app.whenReady();
+    release();
+    const keys = chosen;
+    if (!open || keys === undefined) return [];
     const failed: (keyof CompanionGlobalKeys)[] = [];
     const take = (name: keyof CompanionGlobalKeys, command: CompanionCommand) => {
       const accelerator = keys[name];
@@ -78,7 +88,23 @@ export function installCompanionGlobalKeys(
     };
     take("summon", "summon");
     take("talk", "talk");
-    return { kind: "registered", failed };
+    return failed;
+  };
+  ipc.handle(Channels.companionGlobalKeys, async (input): Promise<CompanionGlobalKeysResult> => {
+    if (!supported) return { kind: "unsupported" };
+    chosen = readGlobalKeys(input);
+    return { kind: "registered", failed: await hold() };
   });
   app.on("will-quit", release);
+  return {
+    /** The companion opened or closed: hold its keys while it is open, and only then. */
+    companionOpen: (value: boolean) => {
+      if (value === open) return;
+      open = value;
+      void hold().then((failed) => {
+        if (failed.length > 0)
+          log(`companion: global keys another app holds: ${failed.join(", ")}`);
+      });
+    },
+  };
 }

@@ -123,8 +123,14 @@ export function installCompanionHost(
     readonly openAppWindow: () => void;
     readonly openLink: (url: string, window: BrowserWindow | undefined) => void;
     readonly log: (message: string, error?: unknown) => void;
+    /** The companion opened or closed. */
+    readonly onChange?: (open: boolean) => void;
   },
 ) {
+  const closed = () => {
+    tellClosed();
+    options.onChange?.(false);
+  };
   const storePath = join(app.getPath("userData"), "companion.json");
   let child: ChildProcess | undefined;
   let quitting = false;
@@ -157,12 +163,14 @@ export function installCompanionHost(
   const open = async (command?: CompanionCommand) => {
     if (child !== undefined) {
       tell(command === undefined ? { type: "show" } : { type: "command", command });
+      options.onChange?.(true);
       return;
     }
     await options.serverUp();
     if (quitting) return;
     if (child !== undefined) {
       if (command !== undefined) tell({ type: "command", command });
+      options.onChange?.(true);
       return;
     }
     const env = { ...process.env };
@@ -179,6 +187,7 @@ export function installCompanionHost(
       { env, stdio: ["pipe", "pipe", "pipe"] },
     );
     child = started;
+    options.onChange?.(true);
     started.stdin?.on("error", (error) => options.log("companion: stdin", error));
     started.stderr?.on(
       "data",
@@ -193,13 +202,13 @@ export function installCompanionHost(
         else if (message.type === "showApp") showApp(message.threadId);
         else if (message.type === "openLink") options.openLink(message.url, appWindows()[0]);
         else if (message.type === "quitApp") app.quit();
-        else if (message.type === "closed") tellClosed();
+        else if (message.type === "closed") closed();
       }),
     );
     started.on("exit", () => {
       if (child === started) child = undefined;
       options.signIn.signOut();
-      if (!quitting) tellClosed();
+      if (!quitting) closed();
     });
     started.on("error", (error) => options.log("companion: process", error));
     if (command !== undefined) tell({ type: "command", command });
@@ -208,7 +217,7 @@ export function installCompanionHost(
 
   const close = () => {
     if (child === undefined) {
-      tellClosed();
+      closed();
       return;
     }
     tell({ type: "close" });
