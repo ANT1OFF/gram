@@ -1,6 +1,7 @@
 import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { useState } from "react";
 
+import { CompanionButton } from "@/companion/companion-button";
 import { preloadRightPanel } from "@/components/right-panel";
 import { InboxButton } from "@/inbox/inbox-button";
 import { LaunchIssuesChip } from "@/launch-checks/banner";
@@ -11,6 +12,7 @@ import { useHostedRowShown } from "@/orchestration/hosted-workspace-rows";
 import { TitlebarPause } from "@/orchestration/workspace-pause-button";
 import { HostedMark } from "@/thread/machine-marker";
 import { FakeAgentBadge } from "@/shell/fake-agent-badge";
+import { PrivateScreenChip } from "@/shell/private-screen-chip";
 import { Foldable } from "@/shell/foldable";
 import { PhoneMenuButton } from "@/shell/phone-drawer";
 import { ROUND } from "@/shell/phone-button-style";
@@ -83,6 +85,7 @@ export function ShellTitlebar({
   panelLeft: boolean;
 }) {
   const switcherInTitlebar = useEmbedShell((s) => s.sidebar.switcher === "titlebar");
+  const mountedElsewhere = useEmbedShell((s) => s.mounted);
   const togglePanel = useLayoutStore((s) => s.togglePanel);
   const beforeSetup = useBeforeSetup();
   const barThreadId = useTitlebarThread();
@@ -282,8 +285,14 @@ export function ShellTitlebar({
       >
         {(!needsYouPill || beforeSetup) && <InboxButton />}
         <LaunchIssuesChip className="[-webkit-app-region:no-drag]" />
+        <PrivateScreenChip className="[-webkit-app-region:no-drag]" />
         {!soloBar && !settings && hostedShown === undefined && (
           <TitlebarPause className="[-webkit-app-region:no-drag]" />
+        )}
+        {!settings && !beforeSetup && !mountedElsewhere && (
+          <Foldable level={FOLD_ICONS} gap={2}>
+            <CompanionButton className="[-webkit-app-region:no-drag]" />
+          </Foldable>
         )}
         {!beforeSetup && usageKept && (
           <Foldable level={FOLD_ICONS} gap={2}>

@@ -6,6 +6,7 @@ import { AppHandlersLive } from "./app-layer.ts";
 import { BrowserViewHandlersLive } from "./browser-view.ts";
 import { ConnectorHandlersLive } from "./connectors.ts";
 import { ComposerHandlersLive } from "./composer-layer.ts";
+import { ComputerViewHandlersLive } from "./computer-view.ts";
 import { FileHandlersLive } from "./fs.ts";
 import { GitHandlersLive } from "./git.ts";
 import { PageHandlersLive } from "./pages.ts";
@@ -24,6 +25,7 @@ export const RpcHandlersLayer = Layer.mergeAll(
   AppHandlersLive,
   BrowserViewHandlersLive,
   ComposerHandlersLive,
+  ComputerViewHandlersLive,
   ConnectorHandlersLive,
   DreamHandlersLive,
   FileHandlersLive,

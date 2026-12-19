@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Companion side panel directions · v1</title>
+    <link rel="stylesheet" href="kit/tokens.css" />
+    <link rel="stylesheet" href="kit/kit.css" />
+    <script src="kit/kit.js" defer></script>
+    <style>
+      .desk {
+        position: relative;
+        min-height: 640px;
+        background: var(--surface-1);
+        display: flex;
+        align-items: flex-start;
+        justify-content: flex-end;
+        gap: 12px;
+        padding: 16px;
+        overflow: hidden;
+      }
+      .desk.left {
+        justify-content: space-between;
+      }
+      .col {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 8px;
+        flex: 0 0 auto;
+      }
+      .pebble {
+        position: relative;
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        border: 1px solid var(--border-strong);
+        background: var(--surface-3);
+        box-shadow: var(--shadow-raised, none);
+      }
+      .pebble i.mark {
+        width: 12px;
+        height: 12px;
+        border-radius: 3px;
+        background: var(--accent);
+      }
+      .pebble .live {
+        position: absolute;
+        right: -2px;
+        bottom: -2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        background: var(--surface-3);
+        border: 1px solid var(--border-strong);
+        color: var(--accent);
+      }
+      .pebble .live .icon {
+        width: 10px;
+        height: 10px;
+      }
+      .glass {
+        border-radius: 16px;
+        border: 1px solid var(--border-subtle);
+        background: color-mix(in oklab, var(--surface-3) 86%, transparent);
+        backdrop-filter: blur(22px) saturate(1.8);
+        box-shadow: 0 12px 32px color-mix(in oklab, var(--fg) 14%, transparent);
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .chat {
+        width: 340px;
+        max-width: 100%;
+        padding: 12px;
+        gap: 12px;
+      }
+      .say {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        border-radius: 22px;
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-2);
+        padding: 6px 6px 6px 14px;
+        color: var(--fg-subtle);
+        font-size: 14px;
+      }
+      .say span {
+        flex: 1;
+      }
+      .mine {
+        align-self: flex-end;
+        max-width: 85%;
+        background: var(--surface-2);
+        border-radius: 14px;
+        padding: 6px 10px;
+        font-size: 14px;
+      }
+      .reply {
+        font-size: 14px;
+        line-height: 20px;
+      }
+      .step {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+        font-size: 13px;
+        color: var(--fg-muted);
+      }
+      .chip {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        padding: 6px 6px 6px 8px;
+        border-radius: 12px;
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-2);
+        color: var(--fg);
+        font: inherit;
+        font-size: 13px;
+        text-align: left;
+        cursor: pointer;
+      }
+      .chip .thumb {
+        flex: 0 0 56px;
+        height: 36px;
+        border-radius: 4px;
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-1);
+        display: grid;
+        place-items: center;
+        color: var(--fg-subtle);
+      }
+      .chip .words {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .chip .words span {
+        color: var(--fg-muted);
+      }
+      .livedot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--accent);
+        flex: 0 0 auto;
+      }
+      .panel {
+        width: 560px;
+        max-width: 100%;
+        overflow: hidden;
+      }
+      .panel-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 8px 8px 12px;
+        border-bottom: 1px solid var(--border-subtle);
+      }
+      .panel-head .tabs {
+        flex: 1;
+        border: 0;
+        margin: 0;
+      }
+      .status {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 12px;
+        font-size: 13px;
+        color: var(--fg-muted);
+        border-top: 1px solid var(--border-subtle);
+      }
+      .status .grow {
+        min-width: 0;
+      }
+      .screen {
+        position: relative;
+        aspect-ratio: 16 / 10;
+        background: var(--surface-1);
+        display: grid;
+        place-items: center;
+        padding: 20px;
+      }
+      .screen .term {
+        width: 78%;
+        border-radius: 8px;
+        border: 1px solid var(--border-strong);
+        background: var(--surface-2);
+        font-family: var(--font-mono, monospace);
+        font-size: 12px;
+        line-height: 18px;
+        padding: 10px 12px;
+        color: var(--fg-muted);
+      }
+      .screen .term b {
+        color: var(--fg);
+        font-weight: 400;
+      }
+      .screen .cursor {
+        position: absolute;
+        left: 58%;
+        top: 62%;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        border: 2px solid var(--accent);
+      }
+      .page {
+        aspect-ratio: 16 / 10;
+        background: var(--surface-2);
+        display: flex;
+        flex-direction: column;
+      }
+      .addr {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 12px;
+        font-family: var(--font-mono, monospace);
+        font-size: 12px;
+        color: var(--fg-muted);
+        border-bottom: 1px solid var(--border-subtle);
+      }
+      .shots {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        padding: 12px;
+      }
+      .shot {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 8px;
+        border-radius: 12px;
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-2);
+      }
+      .ask {
+        border-radius: 12px;
+        border: 1px solid var(--status-needs-mark);
+        background: var(--surface-2);
+        padding: 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        font-size: 14px;
+      }
+      .ask .who {
+        color: var(--status-needs);
+        font-size: 13px;
+      }
+      .floatwin {
+        width: 640px;
+        max-width: 100%;
+      }
+      .floatwin .titlebar {
+        border-radius: 16px 16px 0 0;
+      }
+    </style>
+  </head>
+  <body class="mock">
+    <main class="mock-canvas">
+      <p class="mock-note">
+        Where the agent's shared screen lives beside the companion's chat, and how it folds away.
+        A's states show the whole loop: screen, the card before an app starts, minimised, preview,
+        mock. Pick one by name.
+      </p>
+
+      <section
+        class="board"
+        data-name="A Beside the chat"
+        data-size="980x640"
+        data-states="screen,asks,minimised,preview,mock"
+      >
+        <div class="board-frame">
+          <div class="desk">
+            <div class="glass panel" data-when="screen,asks,preview,mock">
+              <div class="panel-head">
+                <div class="tabs" role="tablist">
+                  <button
+                    class="tab"
+                    role="tab"
+                    type="button"
+                    data-when="screen,asks"
+                    aria-selected="true"
+                  >
+                    Screen
+                  </button>
+                  <button class="tab" role="tab" type="button" data-when="preview,mock">
+                    Screen
+                  </button>
+                  <button
+                    class="tab"
+                    role="tab"
+                    type="button"
+                    data-when="preview"
+                    aria-selected="true"
+                  >
+                    Preview
+                  </button>
+                  <button class="tab" role="tab" type="button" data-when="screen,asks,mock">
+                    Preview
+                  </button>
+                  <button
+                    class="tab"
+                    role="tab"
+                    type="button"
+                    data-when="mock"
+                    aria-selected="true"
+                  >
+                    Mock
+                  </button>
+                  <button class="tab" role="tab" type="button" data-when="screen,asks,preview">
+                    Mock
+                  </button>
+                </div>
+                <button class="btn sm ghost" type="button" data-goto="A Beside the chat@minimised">
+                  Minimise
+                </button>
+                <button class="btn sm" type="button">Stop</button>
+              </div>
+
+              <div class="screen" data-when="screen,asks">
+                <div class="term">
+                  <b>$ bun run dev:mock</b><br />
+                  [Dev server output]<br />
+                  <b>$ </b>▍
+                </div>
+                <span class="cursor" aria-hidden="true"></span>
+              </div>
+              <div class="status" data-when="screen">
+                <span class="livedot" aria-hidden="true"></span>
+                <span class="grow truncate">Screen · live · Typing in the terminal</span>
+                <span class="mono">1280 × 800</span>
+              </div>
+              <div class="status" data-when="asks">
+                <span class="livedot" aria-hidden="true"></span>
+                <span class="grow truncate">Screen · live · Waiting for you</span>
+                <span class="mono">1280 × 800</span>
+              </div>
+
+              <div class="page" data-when="preview">
+                <div class="addr"><i data-icon="globe"></i>localhost:[port]/</div>
+                <div class="placeholder" style="flex: 1; margin: 12px">
+                  [The preview server's page]
+                </div>
+              </div>
+              <div class="status" data-when="preview">
+                <span class="grow truncate">Preview · [Server name]</span>
+                <button class="btn sm ghost" type="button">Open in Gram</button>
+              </div>
+
+              <div class="shots" data-when="mock">
+                <div class="shot">
+                  <div class="placeholder" style="min-height: 150px">
+                    [Direction A's screenshot]
+                  </div>
+                  <div class="row between">
+                    <span>A [Name]</span><button class="btn sm" type="button">Pick this</button>
+                  </div>
+                </div>
+                <div class="shot">
+                  <div class="placeholder" style="min-height: 150px">
+                    [Direction B's screenshot]
+                  </div>
+                  <div class="row between">
+                    <span>B [Name]</span><button class="btn sm" type="button">Pick this</button>
+                  </div>
+                </div>
+              </div>
+              <div class="status" data-when="mock">
+                <span class="grow truncate">Mock · [Mock title] · v1</span>
+                <button class="btn sm ghost" type="button">Open in Gram</button>
+              </div>
+            </div>
+
+            <div class="col">
+              <div class="pebble" title="Sharing a screen">
+                <i class="mark"></i><span class="live"><i data-icon="eye"></i></span>
+              </div>
+              <div class="glass chat">
+                <button
+                  class="chip"
+                  type="button"
+                  data-when="minimised"
+                  data-goto="A Beside the chat@screen"
+                >
+                  <span class="thumb"><i data-icon="terminal"></i></span>
+                  <span class="words">
+                    <strong>Screen · live</strong
+                    ><span class="truncate">Typing in the terminal</span>
+                  </span>
+                  <span class="btn sm ghost">Show</span>
+                </button>
+                <div class="mine">Start the mock UI and check the companion opens</div>
+                <div class="reply" data-when="screen,minimised,preview,mock">
+                  Starting it on my own screen. You can keep working.
+                </div>
+                <div class="step" data-when="screen,minimised">
+                  <span class="spinner" aria-hidden="true"></span>Typing in the terminal
+                </div>
+                <div class="ask" data-when="asks">
+                  <span class="who">Needs you</span>
+                  <span>Open [App name] on the agent's screen?</span>
+                  <div class="row">
+                    <button class="btn sm primary" type="button">Allow once</button>
+                    <button class="btn sm" type="button">Always allow this rule…</button>
+                    <button class="btn sm ghost" type="button">Deny</button>
+                  </div>
+                </div>
+                <div class="say">
+                  <span>Message…</span
+                  ><button class="btn sm icon primary" type="button" aria-label="Send">
+                    <i data-icon="up"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section
+        class="board"
+        data-name="B Over the chat"
+        data-size="620x640"
+        data-states="screen,minimised"
+      >
+        <div class="board-frame">
+          <div class="desk">
+            <div class="col" style="width: 100%; max-width: 560px">
+              <div class="pebble">
+                <i class="mark"></i><span class="live"><i data-icon="eye"></i></span>
+              </div>
+              <div class="glass panel" data-when="screen" style="width: 100%">
+                <div class="panel-head">
+                  <button class="btn sm ghost icon" type="button" aria-label="Back to chat">
+                    <i data-icon="left"></i>
+                  </button>
+                  <div class="tabs" role="tablist">
+                    <button class="tab" role="tab" type="button" aria-selected="true">
+                      Screen
+                    </button>
+                    <button class="tab" role="tab" type="button">Preview</button>
+                    <button class="tab" role="tab" type="button">Mock</button>
+                  </div>
+                  <button class="btn sm" type="button">Stop</button>
+                </div>
+                <div class="screen">
+                  <div class="term">
+                    <b>$ bun run dev:mock</b><br />
+                    [Dev server output]<br />
+                    <b>$ </b>▍
+                  </div>
+                  <span class="cursor" aria-hidden="true"></span>
+                </div>
+                <div class="status">
+                  <span class="livedot" aria-hidden="true"></span>
+                  <span class="grow truncate">Screen · live · Typing in the terminal</span>
+                </div>
+                <div style="padding: 8px 12px 12px">
+                  <div class="say">
+                    <span>Message…</span
+                    ><button class="btn sm icon primary" type="button" aria-label="Send">
+                      <i data-icon="up"></i>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div class="glass chat" data-when="minimised">
+                <button class="chip" type="button" data-goto="B Over the chat@screen">
+                  <span class="thumb"><i data-icon="terminal"></i></span>
+                  <span class="words">
+                    <strong>Screen · live</strong
+                    ><span class="truncate">Typing in the terminal</span>
+                  </span>
+                  <span class="btn sm ghost">Show</span>
+                </button>
+                <div class="mine">Start the mock UI and check the companion opens</div>
+                <div class="reply">Starting it on my own screen. You can keep working.</div>
+                <div class="say">
+                  <span>Message…</span
+                  ><button class="btn sm icon primary" type="button" aria-label="Send">
+                    <i data-icon="up"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section
+        class="board"
+        data-name="C Own window"
+        data-size="1100x640"
+        data-states="screen,minimised"
+      >
+        <div class="board-frame">
+          <div class="desk left">
+            <div class="glass floatwin" data-when="screen">
+              <div class="titlebar">
+                <span class="grow">Agent screen</span>
+                <button class="btn sm ghost" type="button">Minimise</button>
+                <button class="btn sm" type="button">Stop</button>
+              </div>
+              <div class="panel-head">
+                <div class="tabs" role="tablist">
+                  <button class="tab" role="tab" type="button" aria-selected="true">Screen</button>
+                  <button class="tab" role="tab" type="button">Preview</button>
+                  <button class="tab" role="tab" type="button">Mock</button>
+                </div>
+              </div>
+              <div class="screen">
+                <div class="term">
+                  <b>$ bun run dev:mock</b><br />
+                  [Dev server output]<br />
+                  <b>$ </b>▍
+                </div>
+                <span class="cursor" aria-hidden="true"></span>
+              </div>
+              <div class="status">
+                <span class="livedot" aria-hidden="true"></span>
+                <span class="grow truncate">Screen · live · Typing in the terminal</span>
+                <span class="mono">1280 × 800</span>
+              </div>
+            </div>
+            <span data-when="minimised"></span>
+            <div class="col">
+              <div class="pebble">
+                <i class="mark"></i><span class="live"><i data-icon="eye"></i></span>
+              </div>
+              <div class="glass chat">
+                <button
+                  class="chip"
+                  type="button"
+                  data-goto="C Own window@screen"
+                  data-when="minimised"
+                >
+                  <span class="thumb"><i data-icon="terminal"></i></span>
+                  <span class="words">
+                    <strong>Screen · live</strong
+                    ><span class="truncate">Typing in the terminal</span>
+                  </span>
+                  <span class="btn sm ghost">Show</span>
+                </button>
+                <div class="mine">Start the mock UI and check the companion opens</div>
+                <div class="reply">Starting it on my own screen. You can keep working.</div>
+                <div class="step">
+                  <span class="spinner" aria-hidden="true"></span>Typing in the terminal
+                </div>
+                <div class="say">
+                  <span>Message…</span
+                  ><button class="btn sm icon primary" type="button" aria-label="Send">
+                    <i data-icon="up"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

@@ -3,6 +3,7 @@ import { FindMyWay } from "../platform/unstable.ts";
 const protectedPaths = [
   "/",
   "/ws",
+  "/ws/companion",
   "/mcp",
   "/remote/pair",
   "/remote/connect",

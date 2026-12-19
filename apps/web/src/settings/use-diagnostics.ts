@@ -4,12 +4,15 @@ import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { useApi } from "@/api/context";
 
 /** `app.diagnostics`, fetched once per session and shared by the settings sections. */
-export function useDiagnostics(): UseQueryResult<Diagnostics> {
+export function useDiagnostics(
+  options: { readonly enabled?: boolean } = {},
+): UseQueryResult<Diagnostics> {
   const api = useApi();
   return useQuery({
     queryKey: ["app.diagnostics"],
     queryFn: () => api.diagnostics(),
     staleTime: Number.POSITIVE_INFINITY,
+    enabled: options.enabled ?? true,
   });
 }
 
@@ -19,7 +22,7 @@ export function useDiagnostics(): UseQueryResult<Diagnostics> {
  */
 export function useServerBrowser(): boolean {
   const shell = typeof window === "undefined" ? null : (window.gram ?? window.gramMock?.shell);
-  const { data } = useDiagnostics();
+  const { data } = useDiagnostics({ enabled: shell?.preview === undefined });
   return shell?.preview === undefined && data?.serverBrowser === true;
 }
 

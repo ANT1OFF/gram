@@ -19,7 +19,12 @@ const encodeFsError = Schema.encodeSync(FsError);
 export * from "./host.ts";
 export * from "./microphone.ts";
 export * from "./model.ts";
-export { speechModelBase, openSpeechModelStore, type SpeechModelStore } from "./models.ts";
+export {
+  speechModelBase,
+  openSpeechModelStore,
+  readOnlySpeechModels,
+  type SpeechModelStore,
+} from "./models.ts";
 export { electronFetch, type ElectronNet } from "./net.ts";
 
 const speechSender = (contents: WebContents): SpeechSender => ({

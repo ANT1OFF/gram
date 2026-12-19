@@ -47,6 +47,7 @@ import type { SettingsApi } from "./settings/types";
 import type { SpeechApi } from "./speech/types";
 import type { TerminalApi } from "./terminal/types";
 import type { BrowserViewApi } from "./browser-view/types";
+import type { ComputerViewApi } from "./computer-view/types";
 import type { ThreadsApi } from "./threads/types";
 import type { WaitsApi } from "./waits/types";
 import type { WorktreesApi } from "./worktrees/types";
@@ -238,6 +239,8 @@ export interface UploadFile {
   readonly mediaType: string;
   /** The bytes, base64-encoded. */
   readonly data: string;
+  /** A companion "look at this" picture, which the server keeps apart and deletes after its turn. */
+  readonly capture?: boolean;
 }
 
 /** Where an upload goes: an existing thread, or staged for a `/new` draft until `createThread`. */
@@ -270,6 +273,7 @@ export interface Api
     SpeechApi,
     StartFromApi,
     BrowserViewApi,
+    ComputerViewApi,
     TerminalApi,
     ThreadsApi,
     ThreadWakesApi,

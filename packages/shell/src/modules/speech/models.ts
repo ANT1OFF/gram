@@ -16,8 +16,8 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import type { ShellLog } from "../../core/log.ts";
-import type { SpeechFetch } from "./download.ts";
-import { DEFAULT_HF_BASE } from "./manifest.ts";
+import { readInstalled, type SpeechFetch } from "./download.ts";
+import { DEFAULT_HF_BASE, speechManifest } from "./manifest.ts";
 import { makeSpeechStore } from "./store.ts";
 
 /**
@@ -73,7 +73,11 @@ const decodeFailure = Schema.decodeUnknownOption(
       reason: SpeechRefusal,
       message: Schema.String,
     }),
-    Schema.Struct({ _tag: Schema.Literal("FsError"), path: Schema.String, message: Schema.String }),
+    Schema.Struct({
+      _tag: Schema.Literal("FsError"),
+      path: Schema.String,
+      message: Schema.String,
+    }),
   ]),
 );
 
@@ -131,5 +135,51 @@ export async function openSpeechModelStore(
       });
     },
     close: () => Effect.runPromise(Scope.close(scope, Exit.void)),
+  };
+}
+
+const refused = (model: unknown, message: string): SpeechModelAnswer => ({
+  ok: false,
+  error: {
+    _tag: "SpeechRefused",
+    model: idOf(model),
+    reason: "unavailable",
+    message,
+  },
+});
+
+const elsewhere = (model: unknown) =>
+  Promise.resolve(refused(model, "Fetch speech models in Gram, under Settings › Voice input."));
+
+/**
+ * The installed models under `<dataDir>/speech`, read and never written: for a second process (the
+ * companion's own) that dictates on what the app installed. Fetching and removing stay the app's,
+ * so this never races the app's store moving a model into place; asked to, it refuses with
+ * `unavailable` and says where to do it.
+ */
+export function readOnlySpeechModels(dataDir: string): SpeechModelStore {
+  const root = join(dataDir, "speech");
+  const status = async (model: unknown): Promise<SpeechModelAnswer> => {
+    const manifest = speechManifest(idOf(model));
+    if (manifest === undefined) return refused(model, "No such speech model.");
+    const installed = await readInstalled(root, manifest).catch(() => undefined);
+    return {
+      ok: true,
+      status: {
+        model: manifest,
+        ...(installed === undefined ? {} : { installed: { id: manifest.id, ...installed } }),
+        install: { state: "idle" },
+      },
+    };
+  };
+  return {
+    status,
+    install: elsewhere,
+    cancel: status,
+    remove: elsewhere,
+    watch: (model, onAnswer, signal) => {
+      if (!signal.aborted) void status(model).then((answer) => signal.aborted || onAnswer(answer));
+    },
+    close: () => Promise.resolve(),
   };
 }

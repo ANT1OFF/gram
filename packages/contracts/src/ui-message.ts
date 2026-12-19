@@ -11,6 +11,7 @@ import {
   UsageSummary,
 } from "./domain.ts";
 import type { ConversationRef } from "./conversations.ts";
+import type { ScreenContext } from "./companion-awareness.ts";
 import type { DreamReport } from "./dreams.ts";
 import { TaskId, TurnId, WorkspaceId } from "./ids.ts";
 import type {
@@ -275,6 +276,8 @@ export type DataParts = {
   wait: WaitData;
   /** On a user message: what Gram told the agent about Waiting on you with it. */
   "wait-note": WaitNoteData;
+  /** On a user message sent from the companion: what the person was in on their screen. */
+  screen: ScreenContext;
   widget: WidgetData;
   /** Id'd by tool call and content, so an image reported twice is one part. */
   "tool-image": ToolImageData;

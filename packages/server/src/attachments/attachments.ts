@@ -34,6 +34,77 @@ import { DAY_MS } from "../zone-time.ts";
 export const attachmentsDir = (dataDir: string): string => resolve(dataDir, "attachments");
 
 const DRAFTS_DIR = "_drafts";
+const CAPTURES_DIR = "captures";
+
+/** Whether `path` is a companion capture: a file in a thread's `captures` folder. */
+export const isCaptureFile = (path: string): boolean => {
+  const parts = resolve(path).split(sep);
+  return parts.length >= 4 && parts.at(-2) === CAPTURES_DIR && parts.at(-4) === "attachments";
+};
+
+/** A capture no message or queued input names is left this long, as its send may be on its way. */
+export const CAPTURE_ORPHAN_MS = 10 * 60_000;
+
+/** What a thread's stored messages say of its captures: every one named, and those whose turn ended. */
+export const capturesByTurn = (
+  messages: ReadonlyArray<GramUIMessage>,
+  ended: ReadonlySet<string>,
+): { readonly named: ReadonlySet<string>; readonly finished: ReadonlySet<string> } => {
+  const named = new Set<string>();
+  const finished = new Set<string>();
+  for (const message of messages) {
+    const turnId = message.metadata?.turnId;
+    for (const path of referencedAttachments([message])) {
+      if (!isCaptureFile(path)) continue;
+      named.add(path);
+      if (turnId !== undefined && ended.has(turnId)) finished.add(path);
+    }
+  }
+  return { named, finished };
+};
+
+/** The captures folder's files, or none when there is no folder. */
+export const captureFiles = (dir: string, threadId: ThreadId): Promise<readonly string[]> => {
+  const folder = join(dir, threadId, CAPTURES_DIR);
+  return readdir(folder).then(
+    (names) => names.map((name) => resolve(folder, name)),
+    (): string[] => [],
+  );
+};
+
+/**
+ * Deletes the companion captures whose turn has finished (`finished`). One still queued, or named
+ * by a message whose turn hasn't ended, stays; one nothing names goes once `CAPTURE_ORPHAN_MS` old,
+ * as a send that failed left it.
+ */
+export const sweepCaptures = (
+  files: readonly string[],
+  keep: {
+    readonly queued: ReadonlySet<string>;
+    readonly named: ReadonlySet<string>;
+    readonly finished: ReadonlySet<string>;
+  },
+  now: number,
+): Effect.Effect<number> =>
+  Effect.promise(async () => {
+    let removed = 0;
+    for (const path of files) {
+      if (keep.queued.has(path)) continue;
+      if (!keep.finished.has(path)) {
+        if (keep.named.has(path)) continue;
+        const young = await stat(path).then(
+          (info) => now - info.mtimeMs < CAPTURE_ORPHAN_MS,
+          () => true,
+        );
+        if (young) continue;
+      }
+      await rm(path, { force: true }).then(
+        () => void (removed += 1),
+        () => undefined,
+      );
+    }
+    return removed;
+  });
 
 const TEXT_MEDIA_TYPES: ReadonlySet<string> = new Set([
   "application/json",
@@ -185,6 +256,7 @@ export const readThreadAttachment = (
  * Returns the messages that now name the fork's copies, for the caller to store. A part is
  * repointed even when its file couldn't be copied: it then reads as a missing attachment at once,
  * which the transcript already shows for one, rather than working until the source happens to close.
+ * A companion capture is never copied: the fork names a file it doesn't have.
  */
 export const copyForkedAttachments = (
   dir: string,
@@ -203,6 +275,7 @@ export const copyForkedAttachments = (
       if (known !== undefined) return known;
       const copy = join(target, resolve(path).slice(source.length));
       copies.set(path, copy);
+      if (isCaptureFile(path)) return copy;
       await mkdir(dirname(copy), { recursive: true })
         .then(() => copyFile(path, copy))
         .catch(() => void failed.push(path));
@@ -401,6 +474,7 @@ export const makeAttachments = (
         if (request.threadId !== undefined) {
           yield* deps.threadExists(request.threadId);
           dir = threadDir(request.threadId);
+          if (request.capture === true) dir = join(dir, CAPTURES_DIR);
         } else if (request.draftId !== undefined) {
           dir = join(deps.dir, DRAFTS_DIR, request.draftId);
         } else {

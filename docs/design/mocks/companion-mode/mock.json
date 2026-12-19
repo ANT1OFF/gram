@@ -1,0 +1,59 @@
+{
+  "title": "Companion mode",
+  "slug": "companion-mode",
+  "status": "approved",
+  "template": "options",
+  "current": 3,
+  "approved": 3,
+  "versions": [
+    {
+      "n": 1,
+      "file": "v1.html",
+      "created": "2026-11-27"
+    },
+    {
+      "n": 2,
+      "file": "v2.html",
+      "created": "2026-11-27"
+    },
+    {
+      "n": 3,
+      "file": "v3.html",
+      "created": "2026-11-27"
+    }
+  ],
+  "directions": [
+    {
+      "name": "Hover hint",
+      "board": "hover-hint",
+      "shots": {
+        "dark": "shots/v3-hover-hint-dark.png",
+        "light": "shots/v3-hover-hint-light.png"
+      }
+    },
+    {
+      "name": "Drag and snap",
+      "board": "drag-and-snap",
+      "shots": {
+        "dark": "shots/v3-drag-and-snap-dark.png",
+        "light": "shots/v3-drag-and-snap-light.png"
+      }
+    },
+    {
+      "name": "Opens toward room",
+      "board": "opens-toward-room",
+      "shots": {
+        "dark": "shots/v3-opens-toward-room-dark.png",
+        "light": "shots/v3-opens-toward-room-light.png"
+      }
+    },
+    {
+      "name": "Glass dropdown",
+      "board": "glass-dropdown",
+      "shots": {
+        "dark": "shots/v3-glass-dropdown-dark.png",
+        "light": "shots/v3-glass-dropdown-light.png"
+      }
+    }
+  ]
+}

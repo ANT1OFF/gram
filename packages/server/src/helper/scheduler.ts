@@ -74,7 +74,7 @@ export type HelperLane = "interactive" | "background";
 export interface HelperJob<A, I> {
   readonly kind: HelperKind;
   /** Separate queue and output slot for a consumer sharing a kind's consent and ledger policy. */
-  readonly namespace?: "paletteFilters";
+  readonly namespace?: "paletteFilters" | "companionSkin";
   readonly threadId: ThreadId;
   /** Isolates an ask's queue/cache from turns and other asks; still uses the kind's consent/ledger. */
   readonly requestId?: RequestId | undefined;

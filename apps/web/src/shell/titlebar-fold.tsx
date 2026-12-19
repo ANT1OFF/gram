@@ -30,6 +30,7 @@ import { useHistoryStore } from "@/history/history-view";
 import { useShortcutHint } from "@/keyboard/use-shortcut-hint";
 import { MENU_ITEM, MENU_LABEL, MENU_POPUP } from "@/lib/selection";
 import { useGramSettingKept, useThreadsWorkspaceNoun } from "@/embed/store";
+import { CompanionMenuItem } from "@/companion/companion-menu-item";
 import { EXPLAIN } from "@/lib/explain";
 import { seeTerm } from "@/lib/first-use";
 import { usePhone, useTouch } from "@/lib/use-phone";
@@ -429,6 +430,7 @@ function ViewSubmenu({ threadId }: { threadId: ThreadId | undefined }) {
         History
         <Keys id="history.open" />
       </Menu.Item>
+      <CompanionMenuItem keys={<Keys id="view.companion" />} />
       {!touch && SEPARATOR}
       {!touch && (
         <Menu.RadioGroup

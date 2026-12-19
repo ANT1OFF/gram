@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useState } from "react";
 
 /** `value`, once it has held still for `ms` (at once when `ms` is 0): a search box's query. */
 export function useDebounced<T>(value: T, ms: number): T {
@@ -46,3 +46,49 @@ export function useFlash<T = true>(ms: number): [T | undefined, (value: T) => vo
 /** Resolves once the browser has drawn the next frame, for work that awaits a paint in a loop. */
 export const painted = (): Promise<void> =>
   new Promise((resolve) => requestAnimationFrame(() => resolve()));
+
+/**
+ * Calls `fire` again and again while `enabled`, waiting `delay()` before each call, so every wait
+ * can differ: the companion's blink every few seconds.
+ */
+export function useRepeatingTimeout(enabled: boolean, delay: () => number, fire: () => void): void {
+  const wait = useEffectEvent(delay);
+  const call = useEffectEvent(fire);
+  useEffect(() => {
+    if (!enabled) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const arm = () => {
+      timer = setTimeout(() => {
+        call();
+        arm();
+      }, wait());
+    };
+    arm();
+    return () => clearTimeout(timer);
+  }, [enabled]);
+}
+
+/**
+ * Runs `run` at most once per animation frame, with the latest value pushed since the last frame:
+ * pointer moves turned into one style write a frame. `cancel` drops a pending call.
+ */
+export function createFrameCoalescer<T>(run: (value: T) => void): {
+  push(value: T): void;
+  cancel(): void;
+} {
+  let frame: number | undefined;
+  let latest: T;
+  return {
+    push(value) {
+      latest = value;
+      frame ??= requestAnimationFrame(() => {
+        frame = undefined;
+        run(latest);
+      });
+    },
+    cancel() {
+      if (frame !== undefined) cancelAnimationFrame(frame);
+      frame = undefined;
+    },
+  };
+}

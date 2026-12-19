@@ -61,6 +61,15 @@ describe("what a member may call", () => {
     expect([...MEMBER_RPCS, ...DEPLOYMENT_RPCS].filter((tag) => !known.includes(tag))).toEqual([]);
   });
 
+  test("keeps the agents' private screen from members and windows, and records who watches it", () => {
+    for (const tag of ["computerView.subscribe", "computerView.stop"]) {
+      for (const headless of [false, true])
+        expect(memberMay(tag, { threadId: "t" }, headless)).toBe(false);
+      expect(MEMBER_RPCS.has(tag)).toBe(false);
+      expect(UNRECORDED_RPCS.has(tag)).toBe(false);
+    }
+  });
+
   test("leaves the server's own setup to its deployment", () => {
     for (const tag of [
       "agentRuntime.install",

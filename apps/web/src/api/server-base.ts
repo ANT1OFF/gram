@@ -24,9 +24,15 @@ export const setServerBase = (input: string | undefined): void => {
 export const serverUrl = (path: string): string =>
   base === "/" ? path : `${base}${path.replace(/^\//, "")}`;
 
-/** The RPC socket's URL, for a page at `location`. */
-export const socketUrl = (location: { protocol: string; host: string }): string => {
-  const path = serverUrl("/ws");
+/**
+ * The RPC socket's URL, for a page at `location`. The desktop companion window has a socket of its
+ * own (`/ws/companion`), the only one its sign-in reaches.
+ */
+export const socketUrl = (
+  location: { protocol: string; host: string },
+  companion = false,
+): string => {
+  const path = serverUrl(companion ? "/ws/companion" : "/ws");
   if (/^https?:\/\//i.test(path)) return path.replace(/^http/i, "ws");
   return `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}${path}`;
 };

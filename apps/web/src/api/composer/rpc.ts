@@ -5,6 +5,8 @@ import type { ComposerApi } from "./types";
 /** `ComposerApi` over the RPC client. */
 export const composerRpc = ({ client }: RpcContext): ComposerApi => ({
   paletteFilters: (threadId, query) => run(client["palette.filters"]({ threadId, query })),
+  describeCompanionSkin: (threadId, description) =>
+    run(client["companion.describeSkin"]({ threadId, description })),
   uploadAttachment: (target, file) => run(client["attachment.upload"]({ ...target, ...file })),
   readAttachment: (threadId, path) => run(client["attachment.read"]({ threadId, path })),
   threadHydrate: async (threadId, options = {}) => {

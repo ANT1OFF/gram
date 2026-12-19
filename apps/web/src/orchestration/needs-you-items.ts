@@ -163,7 +163,8 @@ const failureItem = (failure: FailureItem, live: (id: ThreadId) => boolean): Nee
   failure,
 });
 
-const newestFirst = (items: readonly NeedsYouItem[]): NeedsYouItem[] =>
+/** Items newest first; those that keep no time count as oldest, ties keep the list's order. */
+export const newestFirst = (items: readonly NeedsYouItem[]): NeedsYouItem[] =>
   items
     .map((item, index) => ({ item, index }))
     .toSorted((a, b) => (b.item.at ?? -1) - (a.item.at ?? -1) || a.index - b.index)

@@ -25,6 +25,9 @@ export default defineConfig(() => ({
         input: {
           entry: fileURLToPath(new URL("./src/main/entry.ts", import.meta.url)),
           index: fileURLToPath(new URL("./src/main/index.ts", import.meta.url)),
+          "companion-process": fileURLToPath(
+            new URL("./src/main/companion-process.ts", import.meta.url),
+          ),
         },
         output: shippedOutput,
       },

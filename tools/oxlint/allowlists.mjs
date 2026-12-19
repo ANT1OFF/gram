@@ -562,7 +562,6 @@ export const MAX_LINES = {
     "packages/server/src/persistence/thread-store.test.ts": 1377,
     "packages/server/src/persistence/thread-store.ts": 3743,
     "packages/server/src/routines/routines.ts": 1166,
-    "packages/server/src/rpc/actor-guard.ts": 756,
     "packages/server/src/rpc/handlers/connectors.ts": 768,
     "packages/server/src/runtime/agent-events.test.ts": 1278,
     "packages/server/src/runtime/agent-events.ts": 954,

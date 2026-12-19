@@ -8,6 +8,7 @@ import { networkInterfaces } from "node:os";
 import type { AddressInfo } from "node:net";
 import { ServerConfig } from "../config.ts";
 import { McpTokens } from "../app-tools/mcp-tokens.ts";
+import { CompanionSignIn } from "../http/companion-sign-in.ts";
 import { RemoteControl } from "../http/remote-control.ts";
 import { AuthMiddleware, LaunchToken, serverPort } from "../http/server.ts";
 import { HttpRouter, HttpServer } from "../platform/unstable.ts";
@@ -90,6 +91,7 @@ const ProxyServer = HttpRouter.serve(Layer.mergeAll(SharedProxyRoute, AuthMiddle
   Layer.provideMerge(SharedProxyTokens.layer),
   Layer.provideMerge(McpTokens.layer),
   Layer.provideMerge(LaunchToken.layer),
+  Layer.provideMerge(CompanionSignIn.layer),
   Layer.provide(RemoteControl.layer),
   Layer.provideMerge(ServerConfig.layer(TEST_CONFIG)),
   Layer.provideMerge(NodeHttpServer.layer(createServer, { host: "0.0.0.0", port: 0 })),

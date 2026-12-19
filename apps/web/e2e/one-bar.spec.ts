@@ -153,9 +153,11 @@ test("an orchestrator, a worker, Board and a solo thread each have one bar with 
     0,
   );
   await expect(bar.getByRole("button", { name: /^More/ })).toHaveCount(1);
-  // Right of the title: usage (the sidebar's pill is the Inbox's one way in beside it), then the
-  // "…", told apart by the room between them, and the panels' group at the end.
-  await expect(bar.getByTestId("titlebar-attention").getByRole("button")).toHaveCount(1);
+  // Right of the title: companion mode and usage (the sidebar's pill is the Inbox's one way in
+  // beside them), then the "…", told apart by the room between them, and the panels' group at the end.
+  const attentionButtons = bar.getByTestId("titlebar-attention").getByRole("button");
+  await expect(attentionButtons).toHaveCount(2);
+  await expect(attentionButtons.first()).toHaveAttribute("data-testid", "companion-enter");
   await expect(bar.getByTestId("titlebar-view").getByRole("button")).toHaveCount(1);
   await expect(bar.getByTestId("titlebar-panels").getByRole("button")).toHaveCount(1);
   const box = async (testId: string) => (await bar.getByTestId(testId).boundingBox())!;

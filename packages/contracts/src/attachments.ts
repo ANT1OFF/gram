@@ -26,11 +26,21 @@ export const AttachmentUpload = Schema.Struct({
   mediaType: Schema.String,
   /** The file's bytes, base64-encoded. */
   data: Schema.String,
+  /**
+   * A companion "look at this" picture: kept apart from the thread's other files, left out of forks
+   * and of workers' briefs, and deleted when the turn that carried it ends unless the person keeps
+   * captures. Only for a thread.
+   */
+  capture: Schema.optionalKey(Schema.Boolean),
 }).check(
   Schema.makeFilter(
     (upload) =>
       (upload.threadId === undefined) !== (upload.draftId === undefined) ||
       "an upload needs exactly one of threadId and draftId",
+  ),
+  Schema.makeFilter(
+    (upload) =>
+      upload.capture !== true || upload.threadId !== undefined || "a capture needs a thread",
   ),
 );
 export type AttachmentUpload = typeof AttachmentUpload.Type;

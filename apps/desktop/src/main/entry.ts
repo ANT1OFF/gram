@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { app } from "electron";
 
 import { LINUX_HOST_SWITCHES } from "@gram/server/host/launch-args";
+import { installBootRedaction } from "./boot-redaction.ts";
 import { launchOf } from "./shipped-target.ts";
+
+installBootRedaction(process.stderr);
 
 const shipped = (name: string) => join(app.getAppPath(), "out", "server", name);
 
@@ -34,6 +37,8 @@ const launch = launchOf(process.argv, {
 if (launch.run === "refuse") {
   process.stderr.write(`Gram: ${launch.why}.\n`);
   process.exit(1);
+} else if (launch.run === "app" && process.argv.includes("--gram-companion-process")) {
+  require(join(__dirname, "companion-process.js"));
 } else if (launch.run === "app") {
   require(join(__dirname, "index.js"));
 } else {

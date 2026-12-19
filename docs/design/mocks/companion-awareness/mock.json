@@ -1,0 +1,41 @@
+{
+  "title": "Companion awareness: what you're in, look at this",
+  "slug": "companion-awareness",
+  "status": "approved",
+  "template": "options",
+  "current": 1,
+  "approved": 1,
+  "versions": [
+    {
+      "n": 1,
+      "file": "v1.html",
+      "created": "2026-12-02"
+    }
+  ],
+  "directions": [
+    {
+      "name": "A Chip",
+      "board": "a-chip",
+      "shots": {
+        "dark": "shots/a-chip-dark.png",
+        "light": "shots/a-chip-light.png"
+      }
+    },
+    {
+      "name": "B Footnote",
+      "board": "b-footnote",
+      "shots": {
+        "dark": "shots/b-footnote-dark.png",
+        "light": "shots/b-footnote-light.png"
+      }
+    },
+    {
+      "name": "C Strip",
+      "board": "c-strip",
+      "shots": {
+        "dark": "shots/c-strip-dark.png",
+        "light": "shots/c-strip-light.png"
+      }
+    }
+  ]
+}

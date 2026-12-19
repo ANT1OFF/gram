@@ -1,0 +1,41 @@
+{
+  "title": "Companion side panel",
+  "slug": "companion-side-panel",
+  "status": "draft",
+  "template": "options",
+  "current": 1,
+  "approved": null,
+  "versions": [
+    {
+      "n": 1,
+      "file": "v1.html",
+      "created": "2026-12-02"
+    }
+  ],
+  "directions": [
+    {
+      "name": "A Beside the chat",
+      "board": "a-beside-the-chat",
+      "shots": {
+        "dark": "shots/a-beside-dark.png",
+        "light": "shots/a-beside-light.png"
+      }
+    },
+    {
+      "name": "B Over the chat",
+      "board": "b-over-the-chat",
+      "shots": {
+        "dark": "shots/b-over-dark.png",
+        "light": "shots/b-over-light.png"
+      }
+    },
+    {
+      "name": "C Own window",
+      "board": "c-own-window",
+      "shots": {
+        "dark": "shots/c-window-dark.png",
+        "light": "shots/c-window-light.png"
+      }
+    }
+  ]
+}

@@ -1,0 +1,174 @@
+import type { CompanionPointer, CompanionSurroundings } from "@gram/contracts/desktop-bridge";
+
+import { distanceTo } from "./aside.ts";
+import type { Point } from "./follow.ts";
+import type { Box } from "./geometry.ts";
+import {
+  isSurroundingsEvent,
+  readActiveWindow,
+  sameSurroundings,
+  screencastOf,
+  visibleClasses,
+  type ActiveWindow,
+} from "./surroundings.ts";
+
+/** The pointer this close to the icon is near it. */
+export const NEAR_PX = 48;
+/** Resting on the icon this long means it. */
+export const REST_MS = 700;
+/** Polled this often while the pointer is within `CLOSE_PX`, and `FAR_MS` otherwise. */
+export const NEAR_POLL_MS = 100;
+export const FAR_POLL_MS = 500;
+const CLOSE_PX = 240;
+const REFRESH_MS = 120;
+/** How often the focused window is looked at for one dropped on the icon: a drag sends no events. */
+export const ACTIVE_POLL_MS = 1000;
+
+export interface AmbientDeps {
+  /** Hyprland's request and event sockets, under Hyprland; absent elsewhere. */
+  readonly hyprland?: {
+    readonly request: (command: string) => Promise<string>;
+    readonly events: (onLine: (line: string) => void) => () => void;
+  };
+  /** Starts telling idle and active; returns its stop. */
+  readonly idle: (handlers: {
+    readonly onIdle: (since: number) => void;
+    readonly onActive: () => void;
+  }) => () => void;
+  readonly cursor: () => Promise<Point | undefined>;
+  /** Where the icon is now, or nothing while it isn't shown. */
+  readonly icon: () => Box | undefined;
+  /** The focused window is the companion itself. */
+  readonly isSelf: (active: ActiveWindow) => boolean;
+  readonly onSurroundings: (surroundings: CompanionSurroundings) => void;
+  readonly onPointer: (pointer: CompanionPointer) => void;
+  /** Told the focused window after each look, for stepping aside from one dropped on the icon. */
+  readonly onActive?: (active: ActiveWindow | undefined) => void;
+  readonly now?: () => number;
+  readonly log?: (message: string, error?: unknown) => void;
+}
+
+/**
+ * Watches what goes on around the companion: a fullscreen window, a screen share, the windows on
+ * show, idle and back, and the pointer against the icon. Each is told only when it changes.
+ */
+export function watchAmbient(deps: AmbientDeps): () => void {
+  const now = deps.now ?? Date.now;
+  let stopped = false;
+  let told: CompanionSurroundings = { fullscreen: false, sharing: false, classes: [] };
+  let state: CompanionSurroundings = told;
+  let pointer: CompanionPointer = { near: false, rested: false };
+  let restingSince: number | undefined;
+  let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  let pollTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const tell = () => {
+    if (sameSurroundings(told, state)) return;
+    told = state;
+    deps.onSurroundings(state);
+  };
+
+  const refresh = async () => {
+    const hyprland = deps.hyprland;
+    if (hyprland === undefined || stopped) return;
+    try {
+      const [activeJson, clientsJson, monitorsJson] = await Promise.all([
+        hyprland.request("j/activewindow"),
+        hyprland.request("j/clients"),
+        hyprland.request("j/monitors"),
+      ]);
+      const active = readActiveWindow(activeJson);
+      const fullscreen = active !== undefined && active.fullscreen && !deps.isSelf(active);
+      state = { ...state, fullscreen, classes: visibleClasses(clientsJson, monitorsJson) };
+      tell();
+      deps.onActive?.(active);
+    } catch (error) {
+      deps.log?.("companion: surroundings", error);
+    }
+  };
+
+  const soon = () => {
+    if (refreshTimer !== undefined) clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => {
+      refreshTimer = undefined;
+      void refresh();
+    }, REFRESH_MS);
+  };
+
+  const stopEvents = deps.hyprland?.events((line) => {
+    const sharing = screencastOf(line);
+    if (sharing !== undefined) {
+      state = { ...state, sharing };
+      tell();
+      return;
+    }
+    if (isSurroundingsEvent(line)) soon();
+  });
+
+  const stopIdle = deps.idle({
+    onIdle: (since) => {
+      state = { ...state, idleSince: since };
+      tell();
+    },
+    onActive: () => {
+      const { idleSince: _gone, ...rest } = state;
+      state = rest;
+      tell();
+    },
+  });
+
+  const poll = async () => {
+    if (stopped) return;
+    let wait = FAR_POLL_MS;
+    try {
+      const icon = deps.icon();
+      const at = icon === undefined ? undefined : await deps.cursor();
+      if (icon !== undefined && at !== undefined) {
+        const distance = distanceTo(at, icon);
+        const near = distance <= NEAR_PX;
+        const over = distance === 0;
+        if (!over) restingSince = undefined;
+        else restingSince ??= now();
+        const rested = restingSince !== undefined && now() - restingSince >= REST_MS;
+        if (near !== pointer.near || rested !== pointer.rested) {
+          pointer = { near, rested };
+          deps.onPointer(pointer);
+        }
+        if (distance <= CLOSE_PX) wait = NEAR_POLL_MS;
+      } else if (pointer.near || pointer.rested) {
+        pointer = { near: false, rested: false };
+        restingSince = undefined;
+        deps.onPointer(pointer);
+      }
+    } catch (error) {
+      deps.log?.("companion: pointer", error);
+    }
+    if (!stopped) pollTimer = setTimeout(() => void poll(), wait);
+  };
+
+  const hyprland = deps.hyprland;
+  const onActive = deps.onActive;
+  const activeTimer =
+    hyprland === undefined || onActive === undefined
+      ? undefined
+      : setInterval(() => {
+          if (deps.icon() === undefined) return;
+          hyprland.request("j/activewindow").then(
+            (json) => {
+              if (!stopped) onActive(readActiveWindow(json));
+            },
+            (error: unknown) => deps.log?.("companion: active window", error),
+          );
+        }, ACTIVE_POLL_MS);
+
+  void refresh();
+  void poll();
+  return () => {
+    if (activeTimer !== undefined) clearInterval(activeTimer);
+    stopped = true;
+    stopEvents?.();
+    stopIdle();
+    if (refreshTimer !== undefined) clearTimeout(refreshTimer);
+    if (pollTimer !== undefined) clearTimeout(pollTimer);
+  };
+}

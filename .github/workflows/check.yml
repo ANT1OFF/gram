@@ -429,6 +429,19 @@ jobs:
         working-directory: apps/desktop
       - run: bun run verify:package
         working-directory: apps/desktop
+      # Kept a day, for a person to try a pull request's app on a Mac (unsigned: it needs an ad-hoc
+      # signature before it opens). ditto keeps the frameworks' symlinks, which a plain upload
+      # would turn into copies.
+      - name: Zip the unsigned app
+        run: ditto -c -k --keepParent release/mac-arm64/Gram.app release/gram-mac-arm64.zip
+        working-directory: apps/desktop
+      - name: Upload the unsigned app
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gram-mac-arm64-${{ github.run_attempt }}
+          path: apps/desktop/release/gram-mac-arm64.zip
+          retention-days: 1
+          if-no-files-found: error
 
   # The Linux x64 AppImage and .deb, on the `package` lane beside `macos package`. node-pty has no
   # Linux prebuilds, so the job compiles it against Electron's headers before packaging. The verifier
