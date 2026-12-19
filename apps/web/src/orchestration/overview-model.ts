@@ -106,7 +106,8 @@ export interface OverviewFeature {
   readonly updatedAt: number;
 }
 
-const finishedByCard = (worker: FeatureCardWorker): boolean =>
+/** Its card has it finished: merged, delivered, reported done or archived. */
+export const finishedByCard = (worker: Pick<FeatureCardWorker, "state" | "station">): boolean =>
   OVER_STATES.has(worker.state) || worker.station === "merged";
 
 /** A worker whose thread is at work right now, as the threads the window has show it. */

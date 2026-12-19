@@ -50,6 +50,7 @@ import {
   filteredGroups,
   filterLabel,
   FOLDED_BY_DEFAULT,
+  listedCardRow,
   overviewRowOf,
   rowsInOrder,
   STATUS_GROUPS,
@@ -322,7 +323,11 @@ export function WorkersPanel({
                   return (
                     <WorkerRow
                       key={row.threadId}
-                      row={card?.row ?? overviewRowOf(row, askKeys.get(row.threadId))}
+                      row={
+                        card === undefined
+                          ? overviewRowOf(row, askKeys.get(row.threadId))
+                          : listedCardRow(card.row, row)
+                      }
                       feature={card?.feature ?? row.source.feature}
                       updatedAt={card?.at ?? row.atMs ?? 0}
                       wide={WIDE_ROW_PARTS}

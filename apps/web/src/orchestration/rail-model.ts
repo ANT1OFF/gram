@@ -55,7 +55,7 @@ export interface RailRow {
   readonly reach: number;
   /** Whether any of its workers waits on you. */
   readonly needs: boolean;
-  /** Every worker merged or delivered: the line is done. */
+  /** Every worker merged or delivered and its work over (`workerOver`): the line is done. */
   readonly finished: boolean;
   /**
    * Its work is over and it has left the Board for Done: none of its workers shows by the
@@ -297,7 +297,8 @@ export const railRows = (
         (worker) =>
           DONE.has(worker.state) &&
           !facts.jobs?.has(worker.threadId) &&
-          facts.ongoing?.has(worker.threadId) !== true,
+          facts.ongoing?.has(worker.threadId) !== true &&
+          facts.over?.get(worker.threadId) !== false,
       );
     const named = drawn.length > 0 ? drawn : workers;
     return [

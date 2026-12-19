@@ -22,6 +22,7 @@ import { SELECTION_NOTE_SHOTS } from "./selection-note-shots";
 import { SENT_WORKER_SHOTS } from "./sent-worker-shots";
 import { START_FROM_SHOTS } from "./start-from-shots";
 import { WORKSPACE_SETTINGS_SHOTS } from "./workspace-settings-shots";
+import { WORKERS_AFTER_MERGE_SHOTS } from "./workers-after-merge-shots";
 import { WORKERS_PRS_SHOTS } from "./workers-prs-shots";
 
 // The screens `bun run --filter @gram/web pr:shots` can capture for a PR's before/after images.
@@ -3145,6 +3146,7 @@ export const SHOTS: readonly Shot[] = [
   ...MACHINE_SHOTS,
   ...MACHINE_MARKER_SHOTS,
   ...WORKERS_PRS_SHOTS,
+  ...WORKERS_AFTER_MERGE_SHOTS,
   ...SENT_WORKER_SHOTS,
   ...START_FROM_SHOTS,
   ...WORKSPACE_SETTINGS_SHOTS,

@@ -33,6 +33,7 @@ import {
   startOfDay,
   startOfMonth,
   tabCount,
+  workerOver,
   workerRow,
   workersByTab,
   type WorkerLiveFacts,
@@ -225,6 +226,45 @@ describe("the now line", () => {
       expect(words(row.now)).toBeLessThanOrEqual(NOW_LINE_WORDS);
       expect(workerRow(entry, live)).toEqual(row);
     }
+  });
+});
+
+const mergedWorker = (extra: Partial<WorkerLedgerEntry> = {}) =>
+  worker("rel", "release", "merged", extra);
+const at = (status: ThreadStatus, thread: Partial<Thread> = {}) => summary("rel", status, thread);
+
+describe("work after a merge", () => {
+  it("is over only once no turn, job or plan step is left and nothing is pending", () => {
+    expect(workerOver(mergedWorker(), at("idle"))).toBe(true);
+    expect(workerOver(mergedWorker({ status: "running" }), at("running"))).toBe(false);
+    expect(workerOver(mergedWorker({ openWork: "planLeft" }), at("idle"))).toBe(false);
+    const job = {
+      id: "j",
+      label: "Sign",
+      host: "h",
+      startedAt: NOW,
+      state: "running" as const,
+      tail: "",
+    };
+    expect(workerOver(mergedWorker(), at("idle", { jobs: [job] }))).toBe(false);
+  });
+
+  it("lists a merged worker still at work under Now with its live line, not under Done", () => {
+    const running = workerRow(
+      mergedWorker({ openWork: "planLeft" }),
+      facts({ rel: at("running") }, { rel: "Signing the macOS build" }),
+    );
+    expect([running.tab, running.tone, running.now]).toEqual([
+      "now",
+      "working",
+      "signing the macOS build",
+    ]);
+    const resting = workerRow(
+      mergedWorker({ openWork: "planLeft", plan: { done: 1, total: 5 } }),
+      facts({ rel: at("idle") }),
+    );
+    expect([resting.tab, resting.now]).toEqual(["now", "4 plan steps left"]);
+    expect(workerRow(mergedWorker(), facts({ rel: at("idle") })).tab).toBe("done");
   });
 });
 
