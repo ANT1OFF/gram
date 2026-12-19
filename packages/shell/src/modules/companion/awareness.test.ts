@@ -195,10 +195,11 @@ describe("what a companion page may ask for", () => {
     expect(readHidden(Array.from({ length: 201 }, () => "a"))).toBeUndefined();
     expect(readLookRequest(undefined)).toBeUndefined();
     expect(readLookRequest({ expect: "Firefox — PR" })).toBeUndefined();
-    expect(readLookRequest({ trigger: "message" })).toEqual({ trigger: "message" });
-    expect(readLookRequest({ trigger: "control", expect: "Firefox — PR" })).toEqual({
+    expect(readLookRequest({ trigger: "message" })).toEqual({ trigger: "message", unasked: false });
+    expect(readLookRequest({ trigger: "control", expect: "Firefox — PR", unasked: true })).toEqual({
       trigger: "control",
       expect: "Firefox — PR",
+      unasked: true,
     });
     expect(readLookRequest({ trigger: "control", expect: 1 })).toBeUndefined();
     expect(readAwareness({ ambient: true, look: "ask", hidden: [] })).toEqual({

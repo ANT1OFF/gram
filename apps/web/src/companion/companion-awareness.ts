@@ -165,12 +165,17 @@ export async function screenNow(forLook = false): Promise<ScreenContext | undefi
 export async function lookNow(
   trigger: "control" | "message",
   expect?: string,
+  unasked = false,
 ): Promise<CompanionLook> {
   const look = desktopCompanion()?.look;
   if (look === undefined || !canLook()) return { ok: false, reason: "unsupported" };
   useAwareness.getState().setLooking(true);
   try {
-    return await look(expect === undefined ? { trigger } : { trigger, expect });
+    return await look({
+      trigger,
+      ...(expect === undefined ? {} : { expect }),
+      ...(unasked ? { unasked: true as const } : {}),
+    });
   } catch (error) {
     console.error("companion: look", error);
     return { ok: false, reason: "failed" };
@@ -187,6 +192,7 @@ const NOT_LOOKING: Record<Exclude<CompanionLook, { ok: true }>["reason"], string
   unsupported: "Looking isn't available on this desktop yet.",
   off: "Look at this is off in Settings.",
   unasked: "Press Look at this to take a picture.",
+  ask: "Look at this asks first in each thread.",
   changed: "You switched windows, so no picture was taken. Ask again.",
   failed: "Couldn't take the picture.",
 };

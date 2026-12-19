@@ -103,8 +103,9 @@ export function installAwareness(ipc: ShellIpc, deps: AwarenessDeps) {
   ipc.handle(Channels.companionLook, async (input, event): Promise<CompanionLook> => {
     const request = readLookRequest(input);
     if (request === undefined || !deps.own(event.sender)) return { ok: false, reason: "failed" };
-    if (awareness === undefined) return { ok: false, reason: "unsupported" };
     if (settings.look === "off") return { ok: false, reason: "off" };
+    if (request.unasked && settings.look !== "allow") return { ok: false, reason: "ask" };
+    if (awareness === undefined) return { ok: false, reason: "unsupported" };
     if (!gesture.take(request.trigger)) return { ok: false, reason: "unasked" };
     if (looking) return { ok: false, reason: "failed" };
     looking = true;

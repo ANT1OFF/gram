@@ -208,8 +208,10 @@ export function Say({
   const take = async (
     trigger: "control" | "message",
     expect?: string,
-  ): Promise<File | undefined> => {
-    const look = await lookNow(trigger, expect);
+    unasked = false,
+  ): Promise<File | "ask" | undefined> => {
+    const look = await lookNow(trigger, expect, unasked);
+    if (!look.ok && look.reason === "ask") return "ask";
     if (!look.ok) {
       setNote(notLookingWords(look));
       return undefined;
@@ -217,20 +219,27 @@ export function Say({
     setNote(undefined);
     return captureFile(look);
   };
-  const hold = (picture: File | undefined, worded: string | undefined) => {
-    if (picture !== undefined) holdCapture(picture);
-    if (worded !== undefined && picture !== undefined)
+  const hold = (picture: File | "ask" | undefined, worded: string | undefined) => {
+    if (picture === undefined || picture === "ask") return;
+    holdCapture(picture);
+    if (worded !== undefined)
       setNote("Check the picture, then press Enter to send it with your message.");
+  };
+  const askFirst = async (worded: string | undefined) => {
+    const screen = await screenNow(true);
+    setAsking({ label: screen === undefined ? undefined : screenLabel(screen), worded });
   };
   const look = async (worded?: string) => {
     const decision = lookDecision(awareness.look, allowedHere);
     if (decision === "off") return;
-    if (decision === "ask") {
-      const screen = await screenNow(true);
-      setAsking({ label: screen === undefined ? undefined : screenLabel(screen), worded });
-      return;
-    }
-    hold(await take(worded === undefined ? "control" : "message"), worded);
+    if (decision === "ask") return askFirst(worded);
+    const picture = await take(
+      worded === undefined ? "control" : "message",
+      undefined,
+      !allowedHere,
+    );
+    if (picture === "ask") return askFirst(worded);
+    hold(picture, worded);
   };
   const answer = async (choice: "thread" | "once" | "no") => {
     const waiting = asking;

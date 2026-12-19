@@ -272,12 +272,21 @@ export const readHidden = (input: unknown): readonly string[] | undefined => {
 /** A "look at this" request a companion page passed, or `undefined` when it isn't one. */
 export const readLookRequest = (
   input: unknown,
-): { readonly trigger: "control" | "message"; readonly expect?: string } | undefined => {
+):
+  | {
+      readonly trigger: "control" | "message";
+      readonly expect?: string;
+      readonly unasked: boolean;
+    }
+  | undefined => {
   if (!isRecord(input)) return undefined;
   const { trigger, expect } = input;
+  const unasked = input["unasked"] === true;
   if (trigger !== "control" && trigger !== "message") return undefined;
-  if (expect === undefined) return { trigger };
-  return typeof expect === "string" && expect.length <= 400 ? { trigger, expect } : undefined;
+  if (expect === undefined) return { trigger, unasked };
+  return typeof expect === "string" && expect.length <= 400
+    ? { trigger, expect, unasked }
+    : undefined;
 };
 
 /** The awareness settings a companion page passed, or `undefined` when they aren't. */

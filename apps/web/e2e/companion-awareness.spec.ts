@@ -361,7 +361,7 @@ test("words that ask for a look hold the picture for review, and send only on th
     "Firefox — PR #1188.png",
   );
   await expect(capture).toHaveCount(0);
-  expect(await requests(page)).toEqual([{ trigger: "message" }]);
+  expect(await requests(page)).toEqual([{ trigger: "message", unasked: true }]);
 
   await input.fill("look at this");
   await input.press("Enter");

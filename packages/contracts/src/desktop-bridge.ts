@@ -605,8 +605,8 @@ export interface CompanionWorkspaces {
 /**
  * One "look at this" picture, or why there is none: no window to look at, one on the person's hidden
  * list, one not on screen, no permission to capture the screen, no way to on this desktop, looks
- * turned off, no press or Enter from the person just before, a window other than the one they were
- * shown, or the capture failed.
+ * turned off, no press or Enter from the person just before, a card the shell still asks for, a
+ * window other than the one they were shown, or the capture failed.
  */
 export type CompanionLook =
   | {
@@ -625,6 +625,7 @@ export type CompanionLook =
         | "unsupported"
         | "off"
         | "unasked"
+        | "ask"
         | "changed"
         | "failed";
     };
@@ -732,11 +733,14 @@ export interface DesktopCompanion {
    * the window they were last in, never with the companion or another window in it. `trigger` is
    * what asked: the Look button or card (`control`) or a message sent with Enter (`message`); the
    * shell refuses unless the person's latest press was that. `expect` is the label they were
-   * shown, refused when the window changed. Kept nowhere by the shell.
+   * shown, refused when the window changed. `unasked` says no card was shown because the look mode
+   * is Allow: the shell refuses it (`ask`) unless the mode it holds, after its own dialog, is Allow
+   * too. Kept nowhere by the shell.
    */
   look?(request: {
     readonly trigger: "control" | "message";
     readonly expect?: string;
+    readonly unasked?: true;
   }): Promise<CompanionLook>;
   /** In the companion window: what the desktop around it is doing. Absent from older shells. */
   onSurroundings?(callback: (surroundings: CompanionSurroundings) => void): () => void;
