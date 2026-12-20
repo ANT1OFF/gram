@@ -10,7 +10,6 @@ import {
   CirclePause,
   CirclePlay,
   Ellipsis,
-  Focus,
   History,
   LayoutDashboard,
   MessageSquare,
@@ -388,7 +387,6 @@ function WorkspaceSubmenu({ state, opening }: { state: WorkspaceState; opening: 
 function ViewSubmenu({ threadId }: { threadId: ThreadId | undefined }) {
   const preset = useLayoutStore((s) => s.grid.preset);
   const touch = useTouch();
-  const focusMode = useLayoutStore((s) => s.focusMode);
   return (
     <Submenu
       label="View"
@@ -411,15 +409,6 @@ function ViewSubmenu({ threadId }: { threadId: ThreadId | undefined }) {
         <Moon aria-hidden className="mt-0.5" />
         <Described label="Focus" line={EXPLAIN.quiet} />
         <Keys id="view.quiet" />
-      </Menu.Item>
-      <Menu.Item
-        data-testid="folded-focus"
-        className={MENU_ITEM}
-        onClick={() => useLayoutStore.getState().toggleFocusMode()}
-      >
-        <Focus aria-hidden />
-        {focusMode ? "Show side panels" : "Hide side panels"}
-        <Keys id="focus.toggle" />
       </Menu.Item>
       <Menu.Item
         data-testid="menu-history"
