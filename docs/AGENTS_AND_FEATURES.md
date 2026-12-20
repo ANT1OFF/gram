@@ -723,7 +723,7 @@ words beside that. On Linux, sign-in has been
 run offline only; a live sign-in has been run on macOS.
 
 Gram doesn't run a `copilot` you installed. It runs its own copy of GitHub's Copilot runtime
-(1.0.125, the one the pinned Copilot SDK 2.0.12 names) as a child process over stdio, which exits
+(1.0.129, the one the pinned Copilot SDK 2.0.16 names) as a child process over stdio, which exits
 when Gram does. The runtime is downloaded only when you ask for it in Settings → Agents, which
 first says its size (about 100 MB, 243 MB unpacked) and that it is closed-source software from
 GitHub, used under GitHub's terms for Copilot. The download is your own `npm pack` (your registry

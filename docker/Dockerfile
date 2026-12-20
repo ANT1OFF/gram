@@ -11,8 +11,8 @@
 # (docs/PACKAGES.md#images).
 
 # The full image builds: it has the compilers node-pty needs. The slim one runs.
-ARG BUILD_IMAGE=node:26.15.0-bookworm
-ARG NODE_IMAGE=node:26.15.0-bookworm-slim
+ARG BUILD_IMAGE=node:26.15.1-bookworm
+ARG NODE_IMAGE=node:26.15.1-bookworm-slim
 
 FROM ${BUILD_IMAGE} AS build
 RUN npm install -g bun@1.5.0
@@ -40,7 +40,7 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 # The GitHub CLI, for Clone from GitHub, pull requests and their checks: its release tarball for
 # this architecture, checked against the release's checksums. An empty GH_VERSION leaves it out.
-ARG GH_VERSION=2.104.0
+ARG GH_VERSION=2.108.0
 RUN if [ -n "${GH_VERSION}" ]; then \
     set -e; \
     arch="$(dpkg --print-architecture)"; \
@@ -53,7 +53,7 @@ RUN if [ -n "${GH_VERSION}" ]; then \
     rm "${name}.tar.gz"; \
   fi
 # The agents Gram runs, from npm. Codex only when CODEX_VERSION is set.
-ARG CLAUDE_CODE_VERSION=2.1.319
+ARG CLAUDE_CODE_VERSION=2.1.353
 ARG CODEX_VERSION=
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
   && if [ -n "${CODEX_VERSION}" ]; then npm install -g "@openai/codex@${CODEX_VERSION}"; fi \

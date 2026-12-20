@@ -6,10 +6,10 @@ import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { record } from "../acp/json.ts";
 
 /** The Copilot SDK Gram drives, exactly as `package.json` pins it. */
-export const COPILOT_SDK_VERSION = "2.0.12";
+export const COPILOT_SDK_VERSION = "2.0.16";
 
 /** The runtime that SDK ships, as the runtime reports its own version (`status.get`). */
-export const COPILOT_RUNTIME_VERSION = "1.0.125";
+export const COPILOT_RUNTIME_VERSION = "1.0.129";
 
 /**
  * Credentials the runtime would pick up from its environment before the sign-in Gram's home holds
