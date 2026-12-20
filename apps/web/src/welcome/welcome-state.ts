@@ -4,6 +4,7 @@ import { create } from "zustand";
 import { useWorkspacesQuery } from "@/orchestration/use-orchestration";
 import { useServerSettings } from "@/settings-sync/store";
 import { useHasThreads } from "@/stores/thread-selectors";
+import { useThreadsStore } from "@/stores/threads";
 import { useHostHome } from "@/embed/store";
 
 /**
@@ -36,9 +37,14 @@ export function useFirstRun(): boolean {
  * Before any setup: the first run, with no thread yet. What only means something once there is
  * work (pull requests, usage, what needs you) stays away, so the welcome is the one thing to look
  * at.
+ *
+ * "No thread yet" waits for the first thread snapshot. Until then there are no threads only
+ * because none have loaded, and saying "before setup" then would hide what it guards (the companion
+ * button, the usage meter) between the shell's first frame and the snapshot, as the app boots.
  */
 export function useBeforeSetup(): boolean {
   const firstRun = useFirstRun();
   const hasThreads = useHasThreads();
-  return firstRun && !hasThreads;
+  const threadsLoaded = useThreadsStore((s) => s.ready);
+  return firstRun && threadsLoaded && !hasThreads;
 }
