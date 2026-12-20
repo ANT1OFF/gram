@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 
 import { matchesModel } from "@/composer/models";
 import { switchChoices } from "@/composer/switch-choices";
+import { orchestratorsAt } from "@/orchestration/admitted";
 
 import {
   carriesLine,
@@ -146,7 +147,11 @@ describe("switchOffer", () => {
       expect(switchTargets(s.thread, [...ADMITTED, "antigravity"], autonomy)).not.toContain(
         "antigravity",
       );
-    expect(switchTargets(s.thread, ADMITTED, "full")).toEqual(["codex", "antigravity"]);
+    expect(switchTargets(s.thread, orchestratorsAt("full"), "full")).toEqual([
+      "codex",
+      "grok",
+      "antigravity",
+    ]);
     expect(
       offer(s, checks(), { to: "antigravity", listed: false, unlisted: "Not signed in" }),
     ).toEqual({ offered: false });
@@ -154,6 +159,24 @@ describe("switchOffer", () => {
       offered: true,
       fresh: expect.any(String),
     });
+  });
+  it("requires Full and a model listing to hand off to Grok, and starts fresh going back", () => {
+    const s = orchestrator();
+    for (const autonomy of ["publish", "supervised", undefined] as const)
+      expect(switchTargets(s.thread, [...ADMITTED, "grok"], autonomy)).not.toContain("grok");
+    expect(offer(s, checks(), { to: "grok", listed: false, unlisted: "Signed out" })).toEqual({
+      offered: false,
+    });
+    expect(offer(s, checks(), { to: "grok" })).toMatchObject({
+      offered: true,
+      fresh: expect.any(String),
+    });
+    const grok = orchestrator({}, { model: { agent: "grok", model: "grok-test" } });
+    for (const to of ["claude", "codex", "antigravity"] as const)
+      expect(offer(grok, checks(), { to })).toMatchObject({
+        offered: true,
+        fresh: expect.any(String),
+      });
   });
   it("offers the other agent on an idle plain thread", () => {
     expect(offer(summary())).toEqual({ offered: true, to: "codex" });

@@ -325,6 +325,12 @@ export function createMockGateways(
             "Codex isn't signed in. Run `codex login` with your ChatGPT account, then retry model discovery.",
         });
       }
+      if (profileId === undefined && agent === "grok")
+        return {
+          models: [
+            { id: "grok-4.6", displayName: "Grok 4.6", supportsEffort: false, isDefault: true },
+          ],
+        };
       if (profileId === undefined && agent === "antigravity")
         return {
           models: [

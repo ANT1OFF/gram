@@ -1,11 +1,18 @@
-import { autonomyOf, type AgentKind, type AgentModel, type ThreadId } from "@gram/contracts";
-import { useQuery } from "@tanstack/react-query";
+import {
+  autonomyOf,
+  FULL_ONLY_ORCHESTRATORS,
+  fullOnlyOrchestrator,
+  type AgentKind,
+  type AgentModel,
+  type ThreadId,
+} from "@gram/contracts";
+import { useQueries } from "@tanstack/react-query";
 
 import { useApi } from "@/api/context";
 import { useServes } from "@/api/use-serves";
 import { useModelsQuery } from "@/composer/models";
 import { useLaunchChecks } from "@/launch-checks/use-launch-checks";
-import { useAdmittedAgents } from "@/orchestration/admitted";
+import { orchestratorsAt, WORKER_AGENTS } from "@/orchestration/admitted";
 import { useWorkspaces } from "@/orchestration/use-orchestration";
 import { useThreadsStore } from "@/stores/threads";
 
@@ -32,16 +39,12 @@ export interface SwitchTarget {
 export function useSwitchOffers(threadId: ThreadId): readonly SwitchTarget[] {
   const summary = useThreadsStore((s) => s.byId[threadId]);
   const { checks } = useLaunchChecks();
-  const orchestrators = useAdmittedAgents("orchestrator");
-  const workers = useAdmittedAgents("worker");
   const servesFresh = useServes("thread.startFreshOn");
   const thread = summary?.thread;
-  const admitted = thread?.role === "orchestrator" ? orchestrators : workers;
   const workspace = useWorkspaces().find((each) => each.workspace.id === thread?.workspaceId);
-  const targets =
-    thread?.model === undefined
-      ? []
-      : switchTargets(thread, admitted, workspace && autonomyOf(workspace.charter));
+  const autonomy = workspace && autonomyOf(workspace.charter);
+  const admitted = thread?.role === "orchestrator" ? orchestratorsAt(autonomy) : WORKER_AGENTS;
+  const targets = thread?.model === undefined ? [] : switchTargets(thread, admitted, autonomy);
   const wanted = (agent: AgentKind) =>
     targets.includes(agent) &&
     (agent === "claude" || agent === "codex" ? installed(checks, agent) : true);
@@ -54,31 +57,39 @@ export function useSwitchOffers(threadId: ThreadId): readonly SwitchTarget[] {
     copilot: useModelsQuery("copilot", undefined, wanted("copilot")),
   };
   const api = useApi();
-  const first = listings.antigravity.isSuccess ? listings.antigravity.data.models[0] : undefined;
-  const preview =
-    thread?.role === "orchestrator" && workspace && targets.includes("antigravity") && first
-      ? {
-          target: { workspaceId: workspace.workspace.id },
-          orchestrator: { agent: "antigravity" as const, model: first.id },
-        }
-      : undefined;
-  const admission = useQuery({
-    queryKey: ["orchestrator-switch-preview", threadId, thread?.model, preview],
-    queryFn: () => api.taskPreflight(preview!),
-    enabled: preview !== undefined,
-    retry: false,
-    staleTime: 30_000,
+  const previews = FULL_ONLY_ORCHESTRATORS.flatMap((agent) => {
+    const listing = listings[agent];
+    const first = listing.isSuccess ? listing.data.models[0] : undefined;
+    if (thread?.role !== "orchestrator" || !workspace || !targets.includes(agent) || !first)
+      return [];
+    return [
+      {
+        target: { workspaceId: workspace.workspace.id },
+        orchestrator: { agent, model: first.id },
+      },
+    ];
+  });
+  const admissions = useQueries({
+    queries: previews.map((preview) => ({
+      queryKey: ["orchestrator-switch-preview", threadId, thread?.model, preview],
+      queryFn: () => api.taskPreflight(preview),
+      retry: false,
+      staleTime: 30_000,
+    })),
   });
   if (summary === undefined || thread?.model === undefined) return [];
   return targets.flatMap((to): SwitchTarget[] => {
-    if (
-      thread.role === "orchestrator" &&
-      to === "antigravity" &&
-      (preview === undefined ||
-        !admission.isSuccess ||
-        admission.data.orchestratorThreadId !== threadId)
-    )
-      return [];
+    if (thread.role === "orchestrator" && fullOnlyOrchestrator(to)) {
+      const index = previews.findIndex((p) => p.orchestrator.agent === to);
+      const admission = admissions[index];
+      if (
+        !admission?.isSuccess ||
+        admission.data.orchestratorThreadId !== threadId ||
+        admission.data.orchestrator.agent !== to ||
+        admission.data.orchestrator.model !== previews[index]?.orchestrator.model
+      )
+        return [];
+    }
     const listing = listings[to];
     const models = listing.isError ? undefined : listing.data?.models;
     const offer = switchOffer({

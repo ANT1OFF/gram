@@ -143,9 +143,6 @@ export const mountGram: MountGram = async (options) => {
       environments: shell.environments,
       settings: shell.settings ?? {},
       chrome: options.chrome === "pane" ? "pane" : "window",
-      roleAgents: (shell.roleAgents ?? []).filter(
-        (agent) => agent === "grok" || agent === "antigravity",
-      ),
       titles: Object.fromEntries([
         ...(shell.routes ?? []).flatMap((route) =>
           route.title === undefined ? [] : [[route.path, route.title] as const],

@@ -6,6 +6,7 @@ import {
   currentAntigravityModel,
   effectiveCheckout,
   findListed,
+  fullOnlyOrchestrator,
   isLocalHost,
   RECOMMENDED,
   resolveTier,
@@ -65,7 +66,8 @@ export const switchTargets = (
   const role = thread.role === "orchestrator" || thread.spawnedBy !== undefined;
   return [first, ...OFFERED_AGENTS.filter((agent) => agent !== first)].filter((agent) => {
     if (agent === thread.model.agent) return false;
-    if (thread.role === "orchestrator" && agent === "antigravity") return autonomy === "full";
+    if (thread.role === "orchestrator" && fullOnlyOrchestrator(agent) && autonomy !== "full")
+      return false;
     return !role || admitted.includes(agent);
   });
 };

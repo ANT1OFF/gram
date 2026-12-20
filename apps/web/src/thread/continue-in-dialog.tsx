@@ -1,5 +1,6 @@
 import {
   autonomyOf,
+  fullOnlyOrchestrator,
   type AgentKind,
   type ModelRef,
   type ReasoningVariant,
@@ -171,15 +172,15 @@ function ContinueInSheet({ threadId, model: picked, to: asked, onClose }: Contin
   const modelItems = listed.map((m) => ({ value: m.id, label: m.displayName }));
   const refusal = offer.offered
     ? offer.refusal
-    : orchestrator && to === "antigravity"
-      ? "Antigravity is unavailable. Check Full autonomy, host policy and sign-in."
+    : orchestrator && fullOnlyOrchestrator(to)
+      ? `${AGENT_SHORT[to]} is unavailable. Check Full autonomy, host policy and sign-in.`
       : undefined;
   const fresh = sent
     ? undefined
     : offer.offered
       ? offer.fresh
-      : orchestrator && to === "antigravity"
-        ? "Antigravity can't take over another agent's session."
+      : orchestrator && fullOnlyOrchestrator(to)
+        ? `${AGENT_SHORT[to]} can't take over another agent's session.`
         : undefined;
   const title = fresh === undefined ? continueLabel(to) : freshLabel(to);
 

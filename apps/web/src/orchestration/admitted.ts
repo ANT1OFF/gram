@@ -1,43 +1,15 @@
-import type { AgentKind } from "@gram/contracts";
+import { FULL_ONLY_ORCHESTRATORS, type AgentKind, type Autonomy } from "@gram/contracts";
 
-import { useEmbedShell } from "@/embed/store";
-
-/**
- * The agent kinds that may orchestrate, and run memory updates. Mirrors the server's `ADMITTED` in
- * `packages/server/src/orchestration/rules.ts`, which is the authority: a pick outside it is
- * refused there. Kept here, and only here, so the pickers don't offer what would be refused.
- */
+/** Agents that may orchestrate at every autonomy level and run memory updates. */
 export const ADMITTED_AGENTS: readonly AgentKind[] = ["claude", "codex"];
 
-/** The agent kinds that may work, as the server's `ADMITTED.worker` has them. */
-export const WORKER_AGENTS: readonly AgentKind[] = [
-  ...ADMITTED_AGENTS,
-  "antigravity",
-  "grok",
-  "opencode",
-];
+const ORCHESTRATORS: readonly AgentKind[] = [...ADMITTED_AGENTS, ...FULL_ONLY_ORCHESTRATORS];
 
-/**
- * Agents whose outward approval gate has harness-wide gaps (the server's `holdsNoGate`): a worker
- * on one runs only at Full autonomy.
- */
-export const FULL_ONLY_AGENTS: readonly AgentKind[] = ["antigravity", "grok", "opencode"];
+/** The server still checks host policy and the current charter before each open. */
+export const orchestratorsAt = (autonomy: Autonomy | undefined): readonly AgentKind[] =>
+  autonomy === "full" ? ORCHESTRATORS : ADMITTED_AGENTS;
 
-/** A role's agents, with the ones an embedding app adds where its server admits them. */
-export const admittedAgents = (
-  roleAgents: readonly AgentKind[],
-  role: "orchestrator" | "worker" = "orchestrator",
-): readonly AgentKind[] => {
-  const own = role === "worker" ? WORKER_AGENTS : ADMITTED_AGENTS;
-  const added = roleAgents.filter((agent) => !own.includes(agent));
-  return added.length === 0 ? own : [...own, ...added];
-};
+export const WORKER_AGENTS: readonly AgentKind[] = [...ORCHESTRATORS, "opencode"];
 
-/** The agents the pickers offer for the role here. */
-export const useAdmittedAgents = (
-  role: "orchestrator" | "worker" = "orchestrator",
-): readonly AgentKind[] =>
-  admittedAgents(
-    useEmbedShell((s) => s.roleAgents),
-    role,
-  );
+/** Agents whose outward approval gate has harness-wide gaps (the server's holdsNoGate). */
+export const FULL_ONLY_AGENTS: readonly AgentKind[] = [...FULL_ONLY_ORCHESTRATORS, "opencode"];

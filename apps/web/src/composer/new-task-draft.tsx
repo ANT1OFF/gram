@@ -643,6 +643,7 @@ export function NewTaskDraft({
                         </span>
                         <Suspense fallback={null}>
                           <TaskOrchestratorFields
+                            autonomy={autonomy}
                             value={shownOrchestrator}
                             onChange={(choice) => {
                               if (target !== undefined)

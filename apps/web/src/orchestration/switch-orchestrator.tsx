@@ -1,4 +1,10 @@
-import type { ModelRef, SessionSwitch, Thread, WorkspaceState } from "@gram/contracts";
+import {
+  fullOnlyOrchestrator,
+  type ModelRef,
+  type SessionSwitch,
+  type Thread,
+  type WorkspaceState,
+} from "@gram/contracts";
 import { Check, Layers, TriangleAlert, X } from "lucide-react";
 import { useState } from "react";
 
@@ -97,11 +103,12 @@ export function SwitchOrchestratorAction({
     pending.profileId === undefined &&
     current.model.profileId === undefined;
   const savedAvailable =
-    pending?.agent !== "antigravity" ||
-    current.model.agent === "antigravity" ||
+    pending === undefined ||
+    !fullOnlyOrchestrator(pending.agent) ||
+    current.model.agent === pending.agent ||
     targets.some(
       ({ offer: candidate, models }) =>
-        candidate.to === "antigravity" &&
+        candidate.to === pending.agent &&
         candidate.refusal === undefined &&
         models?.some((model) => model.id === pending.model),
     );
@@ -155,7 +162,7 @@ export function SwitchOrchestratorAction({
           .slice(1)
           .map(
             ({ offer: other }) =>
-              (other.to === "antigravity" || current.model.agent === "antigravity") &&
+              (fullOnlyOrchestrator(other.to) || fullOnlyOrchestrator(current.model.agent)) &&
               button(other),
           )}
       {pending !== undefined && savedAvailable && !carries && state !== undefined ? (

@@ -1,6 +1,11 @@
 import * as Schema from "effect/Schema";
 import { AgentKind, ReasoningVariant, SpeedMode, type ModelRef } from "./domain.ts";
 
+/** These orchestrators need an explicit selection, Full autonomy and no host decision hook. */
+export const FULL_ONLY_ORCHESTRATORS = ["antigravity", "grok"] as const;
+export const fullOnlyOrchestrator = (agent: AgentKind | undefined): boolean =>
+  FULL_ONLY_ORCHESTRATORS.some((kind) => kind === agent);
+
 /** Resolve retired Antigravity selections without rewriting historical usage or gateway IDs. */
 export const currentAntigravityModel = <T extends ModelRef>(ref: T): T => {
   if (ref.agent !== "antigravity" || ref.profileId !== undefined) return ref;

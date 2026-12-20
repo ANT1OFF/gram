@@ -432,9 +432,10 @@ at every armed merge in the repo, and fires `freezeLifted` wakes.
 
 ## Accounts, models and speed
 
-Claude Code and Codex run every role; OpenCode, Grok Build and Antigravity run chat threads and,
-where the workspace is at Full autonomy, workers (see
-[Grok Build](#grok-build) and [Antigravity](#antigravity)); GitHub Copilot runs chat threads on
+Claude Code and Codex run every role. [Grok Build](#grok-build) and
+[Antigravity](#antigravity) run chat threads and can orchestrate or work in a workspace at
+Full autonomy without a host decision hook. OpenCode runs chat threads and can work under
+the same conditions. GitHub Copilot runs chat threads on
 your own computer (see
 [GitHub Copilot](#github-copilot)). Select one when starting a thread. Signed-out agents remain selectable and
 explain login/retry. New defaults come from CLI discovery: Claude Code, then Codex, and only when
@@ -532,11 +533,20 @@ from one session reaches the next.
 
 Grok keeps the conversation; Gram resumes it by id after a restart. Models and their efforts are
 the ones the CLI lists. Each turn reports its tokens, reasoning tokens and context, and a price
-Grok works out, which Gram adds up as it does Claude Code's. On the desktop Grok Build runs plain
-threads and workers: it takes no orchestrator or memory-update role, can't hand its session to
-another agent, and runs on no gateway profile. A deployment can admit it as orchestrator too with `GRAM_ROLE_AGENTS=grok`; see
-[the embedded web app](EMBEDDED_WEB_APP.md). As a worker it runs only at Full autonomy, as Antigravity
-does and for the same reason, and OpenCode workers are held to the same rule: under a gate
+Grok works out, which Gram adds up as it does Claude Code's. Grok Build can run chat threads, orchestrators
+and workers. It uses no gateway profile and cannot run memory updates.
+
+To orchestrate with Grok Build, sign in with `grok login` and select it explicitly in a Full
+autonomy workspace. A chat default alone never selects Grok as orchestrator. For a running
+workspace, choose **Start fresh in Grok Build** under Settings → Workspaces → Models or
+pick a Grok model from the thread. Moving to or from Grok starts a fresh session in the
+same thread. Workspace memory, charter, ledger and running workers carry over.
+
+Grok Build cannot enforce the outward approval gate for all external connector calls.
+Gram refuses Grok orchestrators and workers under Supervised, Publish or a host decision hook.
+Switch the orchestrator back to Claude Code or Codex before lowering autonomy.
+
+OpenCode workers are held to the same rule. Under a gate
 OpenCode asks before a shell command, but in Bypass a connector's call runs unasked. An OpenCode
 worker runs on your own OpenCode config, MCP servers included, so it starts in Bypass (OpenCode has
 no Auto) and isn't started in a workspace with a Connectors list, which can't narrow that config. A role's standing instructions reach it through its

@@ -1,4 +1,4 @@
-// An Antigravity worker or orchestrator never runs under an outward gate, at whichever point its
+// A Grok Build or Antigravity orchestrator or worker never runs under an outward gate, at whichever point its
 // session opens: revival, a lowered charter, the decision hook, a model switch.
 import { describe, expect, it } from "@effect/vitest";
 import { DEFAULT_CHARTER, ThreadId, WorkspaceId } from "@gram/contracts";
@@ -71,10 +71,13 @@ const fullWorker = (world: Parameters<typeof openOrchestrator>[0]) =>
     return { thread, worker };
   });
 
-describe.skipIf(!hasGit)("Antigravity sessions under the outward gate", () => {
+describe.skipIf(!hasGit).each([
+  ["Antigravity", ANTIGRAVITY],
+  ["Grok Build", { agent: "grok", model: "fake-opus" }],
+] as const)("%s orchestrators under the outward gate", (name, model) => {
   for (const autonomy of ["publish", "supervised", "full"] as const) {
     it.effect(
-      `rejects persisted Antigravity picks at ${autonomy}${autonomy === "full" ? " with host policy" : ""} without changing a holderless workspace`,
+      `rejects persisted ${name} picks at ${autonomy}${autonomy === "full" ? " with host policy" : ""} without changing a holderless workspace`,
       () =>
         Effect.gen(function* () {
           const world = yield* makeWorld;
@@ -92,7 +95,7 @@ describe.skipIf(!hasGit)("Antigravity sessions under the outward gate", () => {
               projectIds: [project.id],
               homeProjectId: project.id,
             } as const;
-            const charter = { ...DEFAULT_CHARTER, autonomy, orchestratorModel: ANTIGRAVITY };
+            const charter = { ...DEFAULT_CHARTER, autonomy, orchestratorModel: model };
             const why = autonomy === "full" ? /host's policy/ : /Full autonomy/;
             expect(
               (yield* Effect.flip(service.saveWorkspace({ ...base, charter }))).message,
@@ -104,7 +107,7 @@ describe.skipIf(!hasGit)("Antigravity sessions under the outward gate", () => {
                   name: base.name,
                   projectRoot: project.root,
                   charter,
-                  model: ANTIGRAVITY,
+                  model,
                   create: () => Effect.die("A refused profile must never create a thread"),
                 }),
               )).message,
@@ -153,7 +156,7 @@ describe.skipIf(!hasGit)("Antigravity sessions under the outward gate", () => {
                       key: "workspace.orchestratorModel",
                       path: ["orchestratorModel"],
                       before: state.charter.orchestratorModel,
-                      after: ANTIGRAVITY,
+                      after: model,
                     },
                   ],
                   audit,
@@ -164,7 +167,7 @@ describe.skipIf(!hasGit)("Antigravity sessions under the outward gate", () => {
               (yield* Effect.flip(
                 handlers["workspace.startTask"]({
                   target,
-                  orchestrator: ANTIGRAVITY,
+                  orchestrator: model,
                   input: { text: "test" },
                 }),
               )).message,
@@ -178,7 +181,7 @@ describe.skipIf(!hasGit)("Antigravity sessions under the outward gate", () => {
   }
 
   it.effect(
-    "rejects a stale task selection without saving its Antigravity pick, then saves a successful pick",
+    `rejects a stale task selection without saving its ${name} pick, then saves a successful pick`,
     () =>
       inServer((world) =>
         Effect.gen(function* () {
@@ -193,16 +196,16 @@ describe.skipIf(!hasGit)("Antigravity sessions under the outward gate", () => {
             charter: { ...DEFAULT_CHARTER, autonomy: "full" },
           });
           const target = { workspaceId: state.workspace.id };
-          const task = { target, orchestrator: ANTIGRAVITY, input: { text: "test" } };
+          const task = { target, orchestrator: model, input: { text: "test" } };
           const selection = yield* service.taskPreflight({ target });
           expect(
             (yield* Effect.flip(handlers["workspace.startTask"]({ ...task, selection }))).message,
           ).toContain("selected harness changed");
           expect(yield* store.getWorkspace(target.workspaceId)).toEqual(state);
           const started = yield* handlers["workspace.startTask"](task);
-          expect(started.model.agent).toBe("antigravity");
+          expect(started.model.agent).toBe(model.agent);
           const saved = yield* store.getWorkspace(target.workspaceId);
-          expect(saved.charter.orchestratorModel).toEqual(ANTIGRAVITY);
+          expect(saved.charter.orchestratorModel).toEqual(model);
           yield* (yield* ThreadRuntimes).close(started.id);
           for (const level of ["publish", "supervised"] as const) {
             expect(
@@ -215,7 +218,7 @@ describe.skipIf(!hasGit)("Antigravity sessions under the outward gate", () => {
       ),
   );
 
-  it.effect("abandons an Antigravity handoff when host policy turns on during checkpoint", () =>
+  it.effect(`abandons a ${name} handoff when host policy turns on during checkpoint`, () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;
       let on = false;
@@ -229,7 +232,7 @@ describe.skipIf(!hasGit)("Antigravity sessions under the outward gate", () => {
         const { thread, workspaceId } = yield* openOrchestrator(world);
         const session = yield* atAutonomy(thread, "full");
         const before = yield* store.getWorkspace(workspaceId);
-        yield* service.handoff(workspaceId, "user", ANTIGRAVITY, { fresh: true });
+        yield* service.handoff(workspaceId, "user", model, { fresh: true });
         yield* waitSent(thread.id, 1);
         on = true;
         yield* session.completeTurn();
@@ -240,14 +243,14 @@ describe.skipIf(!hasGit)("Antigravity sessions under the outward gate", () => {
         expect((yield* store.getThread(thread.id)).model).toEqual(thread.model);
         expect((yield* store.getWorkspace(workspaceId)).charter).toEqual(before.charter);
         expect(
-          (yield* FakeAgentControl).sessions.some((s) => s.options.model?.agent === "antigravity"),
+          (yield* FakeAgentControl).sessions.some((s) => s.options.model?.agent === model.agent),
         ).toBe(false);
       }).pipe(Effect.provide(serverLayer(world).pipe(Layer.provide(hook))));
     }),
   );
 
   for (const autonomy of ["publish", "supervised"] as const) {
-    it.effect(`refuses an Antigravity orchestrator at ${autonomy} and refuses lowering to it`, () =>
+    it.effect(`refuses a ${name} orchestrator at ${autonomy} and refuses lowering to it`, () =>
       inServer((world) =>
         Effect.gen(function* () {
           const orchestration = yield* Orchestration;
@@ -255,34 +258,36 @@ describe.skipIf(!hasGit)("Antigravity sessions under the outward gate", () => {
           if (autonomy === "supervised") yield* atAutonomy(thread, autonomy);
           const preview = orchestration.taskPreflight({
             target: { workspaceId },
-            orchestrator: ANTIGRAVITY,
+            orchestrator: model,
           });
           expect((yield* Effect.flip(preview)).message).toContain("Full autonomy");
-          const move = orchestration.handoff(workspaceId, "user", ANTIGRAVITY, {
+          const move = orchestration.handoff(workspaceId, "user", model, {
             fresh: true,
             checkpoint: false,
           });
           expect((yield* Effect.flip(move)).message).toMatch(
             /Full autonomy.*outward approval gate/,
           );
-          yield* atAutonomy(thread, "full");
-          expect((yield* preview).orchestrator).toEqual(ANTIGRAVITY);
+          yield* atAutonomy(thread, "full", {
+            workerModels: [{ agent: "claude", model: "fake-opus", default: true }],
+          });
+          expect((yield* preview).orchestrator).toEqual(model);
           if (autonomy === "publish") {
-            yield* orchestration.handoff(workspaceId, "user", ANTIGRAVITY, { fresh: true });
+            yield* orchestration.handoff(workspaceId, "user", model, { fresh: true });
             expect((yield* Effect.flip(atAutonomy(thread, autonomy))).message).toContain(
-              "Wait for the Antigravity handoff",
+              `Wait for the ${name} handoff`,
             );
             const checkpoint = yield* waitSent(thread.id, 1);
             yield* checkpoint.completeTurn();
           } else yield* move;
           const fake = yield* FakeAgentControl;
           const session = yield* waitReal(
-            "Antigravity boot",
+            `${name} boot`,
             Effect.sync(() =>
               fake.sessions.find(
                 (s) =>
                   s.options.threadId === thread.id &&
-                  s.options.model?.agent === "antigravity" &&
+                  s.options.model?.agent === model.agent &&
                   s.sent.length > 0,
               ),
             ),
@@ -302,6 +307,13 @@ describe.skipIf(!hasGit)("Antigravity sessions under the outward gate", () => {
               how: "decided",
             }),
           ).toMatchObject({ closed: true });
+          const worker = yield* spawn(session, { feature: "release-check" });
+          expect(worker.thread.spawnedBy?.threadId).toBe(thread.id);
+          expect(worker.session.options).toMatchObject({
+            audience: "worker",
+            model: { agent: "claude", model: "fake-opus" },
+          });
+          expect(worker.session.sent[0]?.text).toContain("Do the release-check work.");
           yield* completeTurn(session);
           expect((yield* Effect.flip(atAutonomy(thread, autonomy))).message).toContain(
             "Switch the orchestrator",
@@ -310,7 +322,9 @@ describe.skipIf(!hasGit)("Antigravity sessions under the outward gate", () => {
       ),
     );
   }
+});
 
+describe.skipIf(!hasGit)("Antigravity workers under the outward gate", () => {
   it.effect("won't lower autonomy while a Full Antigravity worker rests", () =>
     inServer((world) =>
       Effect.gen(function* () {

@@ -1,7 +1,9 @@
 import {
   aboveHigh,
+  autonomyOf,
   defaultOrchestratorModel,
   defaultSlotOf,
+  fullOnlyOrchestrator,
   isPinned,
   isTierRef,
   modelSlotOf,
@@ -37,7 +39,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ExpandPresence, PresenceItem, PresenceList } from "@/motion";
-import { useAdmittedAgents } from "@/orchestration/admitted";
+import { orchestratorsAt, WORKER_AGENTS } from "@/orchestration/admitted";
 import { useServerSettings } from "@/settings-sync/store";
 
 import { Field, inputCls, WhyDisabled } from "./fields";
@@ -237,12 +239,13 @@ function OrchestratorModelField({
   onChange: (charter: OrchestratorCharter) => void;
   description?: string | undefined;
 }) {
-  const admitted = useAdmittedAgents();
+  const admitted = orchestratorsAt(autonomyOf(charter));
   const selectId = useId();
   const inherited = useDefaultHere();
-  const defaultModel = inherited.model;
+  const explicitOnly = fullOnlyOrchestrator(inherited.model?.agent);
+  const defaultModel = explicitOnly ? undefined : inherited.model;
   const defaultSlot = useServerSettings((state) =>
-    state.settings === undefined ? undefined : defaultSlotOf(state.settings),
+    state.settings === undefined || explicitOnly ? undefined : defaultSlotOf(state.settings),
   );
   const own = charter.orchestratorModel;
   const ownFollows = own !== undefined && isTierRef(own);
@@ -268,8 +271,9 @@ function OrchestratorModelField({
   };
   const follow = () => onChange(withOrchestratorModel(charter, { tier: "lead" }));
   const inheriting = own === undefined && pending === undefined;
-  const follows =
-    defaultModel === undefined
+  const follows = explicitOnly
+    ? "Use an installed Claude Code or Codex model"
+    : defaultModel === undefined
       ? "Follow your default model"
       : `Follow your default model: ${modelName(defaultModel)}`;
   return (
@@ -418,8 +422,8 @@ export function RosterEditor({
   onChange,
   orchestratorDescription,
 }: RosterEditorProps) {
-  const admitted = useAdmittedAgents("worker");
-  const orchestrators = useAdmittedAgents("orchestrator");
+  const admitted = WORKER_AGENTS;
+  const orchestrators = orchestratorsAt(autonomyOf(charter));
   const api = useApi();
   const { data: profiles } = useQuery({
     queryKey: ["profiles"],

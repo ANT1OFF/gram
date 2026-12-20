@@ -7,6 +7,7 @@ import {
   type TaskModelSelection,
   defaultSlotOf,
   slotAgent,
+  fullOnlyOrchestrator,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { moveKindOf } from "../../runtime/agent-switch.ts";
@@ -46,7 +47,7 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
       const own = yield* slotHereNow(hosts, charter.orchestratorModel);
       const fallback = defaultSlotOf(settings);
       const app =
-        own.model === undefined && slotAgent(fallback) !== "antigravity"
+        own.model === undefined && !fullOnlyOrchestrator(slotAgent(fallback))
           ? yield* slotHereNow(hosts, fallback)
           : {};
       const preferred = own.model ?? app.model;
@@ -56,10 +57,9 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
         missing === undefined
           ? undefined
           : `The orchestrator's ${own.missing === undefined ? "default " : ""}model can't run here: ${missing}. It opens on ${workerModelLabel(model)} instead.`;
-      if (model.agent === "antigravity" && own.model === undefined)
+      if (fullOnlyOrchestrator(model.agent) && own.model === undefined)
         return yield* new InvalidState({
-          message:
-            "Select Antigravity explicitly for a Full autonomy workspace, or choose Claude Code or Codex.",
+          message: `Select ${kindName(model.agent)} explicitly for a Full autonomy workspace, or choose Claude Code or Codex.`,
         });
       if (!admittedForRole(model.agent, "orchestrator"))
         return yield* new InvalidState({

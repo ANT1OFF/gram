@@ -1,6 +1,7 @@
 import {
   autonomyOf,
   slotAgent,
+  fullOnlyOrchestrator,
   newWorkspaceCharter,
   localSubscriptionDefault,
   type AgentModel,
@@ -163,7 +164,7 @@ export const firstMessageOf = (draft: Pick<NewWorkspaceDraft, "task">): string |
 
 export const workspaceChatDefault = (settings: Settings | undefined) => {
   const saved = settings?.agents.defaultModel;
-  return slotAgent(saved) === "antigravity" ? undefined : saved;
+  return fullOnlyOrchestrator(slotAgent(saved)) ? undefined : saved;
 };
 
 /** Honor a saved agent/model; otherwise use a discovered local CLI default, without a gateway. */
