@@ -276,8 +276,9 @@ export function ShellTitlebar({
             <WorkspaceSwitcher
               className={cn(
                 "shrink-0 [-webkit-app-region:no-drag]",
-                carried && "@max-2xl/titlebar:max-w-28",
+                carried && !folded && "@max-2xl/titlebar:max-w-28",
                 folded && "max-w-20",
+                fold === FOLD_ALL && "max-w-16 px-1",
               )}
             />
           )}
