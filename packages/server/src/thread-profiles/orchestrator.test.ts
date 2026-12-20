@@ -4,6 +4,8 @@ import { describe, expect, it } from "@effect/vitest";
 import { applySettingsPatch, type ThreadId, type WorkspaceId } from "@gram/contracts";
 import type { ThreadProfile } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { DecisionHook } from "../embedding/decision-hook.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { hasGit } from "../git/test-repo.ts";
@@ -205,6 +207,72 @@ describe.skipIf(!hasGit)("an orchestrator started from a profile", () => {
         expect(yield* store.listThreads).toEqual([]);
         expect(yield* store.listWorkspaces).toEqual([]);
       }),
+    ),
+  );
+
+  it.effect(
+    "runs a Grok Build profile orchestrator at Full autonomy even when DecisionHook is enabled",
+    () =>
+      inServer(() =>
+        Effect.gen(function* () {
+          yield* turnOn;
+          const starter = yield* profileStarterHere;
+          const started = yield* starter.startOne(
+            profile({
+              agent: "grok",
+              model: { model: "grok-4.7" },
+              autonomy: "full",
+              input: "Check platform health.",
+            }),
+            { threadId: ID },
+          );
+          expect(started.created).toBe(true);
+          expect(started.thread).toMatchObject({
+            id: ID,
+            role: "orchestrator",
+            model: { agent: "grok", model: "grok-4.7" },
+          });
+          const session = yield* waitSent(ID, 1);
+          expect(session.options).toMatchObject({
+            audience: "orchestrator",
+            mcpServer: { url: GATEWAY },
+          });
+          yield* session.completeTurn();
+        }).pipe(
+          Effect.provide(
+            Layer.succeed(DecisionHook)({
+              enabled: Effect.succeed(true),
+              decide: () => Effect.succeed({ id: "dec-1", decision: "allow" }),
+            }),
+          ),
+        ),
+      ),
+  );
+
+  it.effect("still refuses a Grok Build profile orchestrator below Full autonomy", () =>
+    inServer(() =>
+      Effect.gen(function* () {
+        yield* turnOn;
+        const starter = yield* profileStarterHere;
+        const refused = yield* starter
+          .startOne(
+            profile({
+              agent: "grok",
+              model: { model: "grok-4.7" },
+              autonomy: "publish",
+            }),
+            { threadId: ID },
+          )
+          .pipe(Effect.flip);
+        expect(refused.message).toContain("Full autonomy");
+      }).pipe(
+        Effect.provide(
+          Layer.succeed(DecisionHook)({
+            enabled: Effect.succeed(true),
+            decide: () => Effect.succeed({ id: "dec-2", decision: "allow" }),
+          }),
+        ),
+      ),
     ),
   );
 });
