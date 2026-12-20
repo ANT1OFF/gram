@@ -65,7 +65,7 @@
     "@types/react-dom": "catalog:",
     "@vitejs/plugin-react": "catalog:",
     "babel-plugin-react-compiler": "catalog:",
-    "fast-check": "4.11.1",
+    "fast-check": "5.0.1",
     "happy-dom": "21.0.4",
     "shadcn": "catalog:",
     "tailwindcss": "catalog:",

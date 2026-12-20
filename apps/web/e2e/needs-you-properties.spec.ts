@@ -23,11 +23,13 @@ import { openOrchestrator } from "./thread-row";
 // The page clock is paused once the mock is seeded and moves only in this spec's ticks, so the undo
 // window and the mock's agents run the same way on every replay. CI runs a fixed seed. A failure
 // prints the shortest sequence that breaks it, its seed and path; to replay it, or to try more
-// sequences: GRAM_UI_PROPERTY_SEED=<seed> GRAM_UI_PROPERTY_PATH=<path> GRAM_UI_PROPERTY_RUNS=<n>.
+// sequences: GRAM_UI_PROPERTY_SEED=<seed> GRAM_UI_PROPERTY_PATH=<path>
+// GRAM_UI_PROPERTY_REPLAY=<commands> GRAM_UI_PROPERTY_RUNS=<n>.
 
 const RUNS = Number(process.env["GRAM_UI_PROPERTY_RUNS"] ?? 4);
 const SEED = Number(process.env["GRAM_UI_PROPERTY_SEED"] ?? 20_261_120);
 const PATH = process.env["GRAM_UI_PROPERTY_PATH"];
+const REPLAY = process.env["GRAM_UI_PROPERTY_REPLAY"];
 const STEPS = Number(process.env["GRAM_UI_PROPERTY_STEPS"] ?? 12);
 
 /** `UNDO_MS` in `ask-stack-store.ts`: how long an answer from the Inbox can be taken back. */
@@ -427,23 +429,39 @@ test("what needs you: any sequence of answers keeps the sidebar, the Inbox and t
     return model;
   };
 
-  const details = await fc.check(
-    // Unbiased, so the few runs CI pays for aren't spent on the shortest sequences.
-    fc.asyncProperty(fc.noBias(fc.commands(commands, { maxCommands: STEPS })), async (steps) => {
-      const model = await fresh();
-      await fc.asyncModelRun(() => ({ model, real }), steps);
-    }),
-    {
-      numRuns: RUNS,
-      seed: SEED,
-      ...(PATH === undefined ? {} : { path: PATH }),
-      endOnFailure: false,
-    },
-  );
-  if (details.failed) {
-    throw new Error(
-      `${fc.defaultReportMessage(details)}\n\nReplay: GRAM_UI_PROPERTY_SEED=${details.seed} GRAM_UI_PROPERTY_PATH=${details.counterexamplePath}`,
-      { cause: details.errorInstance },
-    );
-  }
+  // Shrinking a command sequence needs the record of which commands ran as well as the path.
+  const sequences = fc.commands(commands, {
+    maxCommands: STEPS,
+    ...(REPLAY === undefined ? {} : { replayPath: REPLAY }),
+  });
+  let replay = "";
+  await fc
+    .assert(
+      // Unbiased, so the few runs CI pays for aren't spent on the shortest sequences.
+      fc.property(fc.noBias(sequences), async (steps) => {
+        const model = await fresh();
+        await fc.asyncModelRun(() => ({ model, real }), steps);
+      }),
+      {
+        numRuns: RUNS,
+        seed: SEED,
+        ...(PATH === undefined ? {} : { path: PATH }),
+        endOnFailure: false,
+        plugins: [
+          () => ({
+            onAllRunsComplete(details) {
+              if (details.failed) {
+                replay = `Replay: GRAM_UI_PROPERTY_SEED=${details.seed} GRAM_UI_PROPERTY_PATH=${details.counterexamplePath}`;
+              }
+            },
+          }),
+        ],
+      },
+    )
+    .catch((error: unknown) => {
+      if (!(error instanceof Error) || !replay) throw error;
+      const commandPath = /replayPath="([\w+/=:-]+)"/.exec(error.message)?.[1];
+      if (commandPath) replay += ` GRAM_UI_PROPERTY_REPLAY=${commandPath}`;
+      throw new Error(`${error.message}\n\n${replay}`, { cause: error.cause ?? error });
+    });
 });
