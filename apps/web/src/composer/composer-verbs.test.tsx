@@ -1,5 +1,10 @@
 // @vitest-environment happy-dom
-import { DEFAULT_SETTINGS, type ThreadId, type WorkspaceState } from "@gram/contracts";
+import {
+  DEFAULT_CHARTER,
+  DEFAULT_SETTINGS,
+  type ThreadId,
+  type WorkspaceState,
+} from "@gram/contracts";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -45,6 +50,7 @@ const setup = async ({
   const api = createMockApi({ speed: 0, autoplay: false });
   const state = {
     workspace: { id: WORKSPACE, name: "Billing" },
+    charter: DEFAULT_CHARTER,
     ...(paused ? { paused: { reason: "user", at: 9 } } : {}),
   } as unknown as WorkspaceState;
   const listWorkspaces = vi.spyOn(api, "listWorkspaces").mockResolvedValue([state]);
