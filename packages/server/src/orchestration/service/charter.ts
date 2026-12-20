@@ -225,7 +225,11 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
   } = kit;
   const { wake } = deps;
 
-  const checkCharter = (standing: WorkspaceState | undefined, charter: OrchestratorCharter) =>
+  const checkCharter = (
+    standing: WorkspaceState | undefined,
+    charter: OrchestratorCharter,
+    fromProfile = false,
+  ) =>
     Effect.gen(function* () {
       const switchHolderNow = standing?.workspace.orchestratorThreadId;
       if (
@@ -318,7 +322,12 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
         }
       }
       if (orchestratorAgent !== undefined) {
-        const why = yield* orchestratorGateRefusal({ agent: orchestratorAgent }, gate, kit.hookOn);
+        const profileGated = fromProfile || standing?.workspace.fromProfile === true;
+        const why = yield* orchestratorGateRefusal(
+          { agent: orchestratorAgent },
+          gate,
+          profileGated ? Effect.succeed(false) : kit.hookOn,
+        );
         if (why !== undefined) return yield* new InvalidState({ message: why });
       }
     });

@@ -289,7 +289,12 @@ export const makeSessionPolicy = ({
       const policy = yield* policyFor(thread);
       const hooked =
         decisions !== undefined && thread.role !== "dream" && (yield* decisions.enabled);
-      const refused = gatedRoleRefusal(thread, hooked ? "all" : policy.outwardGate, hooked);
+      const profileGated = thread.profile !== undefined;
+      const refused = gatedRoleRefusal(
+        thread,
+        profileGated ? policy.outwardGate : hooked ? "all" : policy.outwardGate,
+        !profileGated && hooked,
+      );
       if (refused === undefined) return { policy, hooked };
       return yield* new AgentUnavailable({
         agent: thread.model.agent,

@@ -4,6 +4,7 @@ import { openLayout } from "./layout";
 import { motionDone, steady } from "./settled";
 import { openOrchestrator } from "./thread-row";
 import { openMoreOptions } from "./new-thread-options";
+import { closeMenus } from "./titlebar-menu";
 
 test("layout preset keys, an empty pane's quick open, and a project's new thread", async ({
   page,
@@ -32,6 +33,7 @@ test("layout preset keys, an empty pane's quick open, and a project's new thread
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByTestId("command-palette");
   const query = palette.getByRole("combobox", { name: "Go to, or > for commands" });
+  await expect(query).toBeVisible();
   await query.fill("Release checklist");
   await palette
     .getByRole("group", { name: "Threads", exact: true })
@@ -49,10 +51,11 @@ test("layout preset keys, an empty pane's quick open, and a project's new thread
   await expect(
     page.getByTestId("folded-layout").getByRole("menuitemradio", { name: "2×2", exact: true }),
   ).toBeChecked();
-  await page.keyboard.press("Escape");
+  await closeMenus(page);
 
   // Project picks in the palette now open a new thread on that project's path.
   await page.keyboard.press("ControlOrMeta+k");
+  await expect(query).toBeVisible();
   await query.fill("docs");
   await palette
     .getByRole("group", { name: "Projects", exact: true })

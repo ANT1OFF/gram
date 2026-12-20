@@ -100,18 +100,20 @@ describe.skipIf(!hasGit).each([
             expect(
               (yield* Effect.flip(service.saveWorkspace({ ...base, charter }))).message,
             ).toMatch(why);
-            expect(
-              (yield* Effect.flip(
-                service.openFromProfile({
-                  workspaceId: WorkspaceId.make("profile"),
-                  name: base.name,
-                  projectRoot: project.root,
-                  charter,
-                  model,
-                  create: () => Effect.die("A refused profile must never create a thread"),
-                }),
-              )).message,
-            ).toMatch(why);
+            if (autonomy !== "full") {
+              expect(
+                (yield* Effect.flip(
+                  service.openFromProfile({
+                    workspaceId: WorkspaceId.make("profile"),
+                    name: base.name,
+                    projectRoot: project.root,
+                    charter,
+                    model,
+                    create: () => Effect.die("A refused profile must never create a thread"),
+                  }),
+                )).message,
+              ).toMatch(why);
+            }
             expect(yield* store.listWorkspaces).toEqual([]);
             const state = yield* service.saveWorkspace({
               ...base,

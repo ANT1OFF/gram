@@ -614,7 +614,7 @@ export const makeWorkspaces = (kit: OrchestrationKit, deps: WorkspacesDeps) => {
         Effect.gen(function* () {
           const existing = yield* store.getWorkspace(id).pipe(Effect.option);
           if (Option.isSome(existing)) return { state: existing.value, created: false };
-          yield* checkCharter(undefined, input.charter);
+          yield* checkCharter(undefined, input.charter, true);
           const project = yield* store.ensureProject({ root: input.projectRoot, name: input.name });
           const taken = (yield* store.listWorkspaces).map(({ workspace }) => workspace.name);
           const state: WorkspaceState = {
@@ -641,7 +641,7 @@ export const makeWorkspaces = (kit: OrchestrationKit, deps: WorkspacesDeps) => {
           ? undefined
           : yield* findThread(workspace.orchestratorThreadId);
       if (holder !== undefined) return holder;
-      const { model, mode, note } = yield* openModel(made.state.charter);
+      const { model, mode, note } = yield* openModel(made.state.charter, undefined, true);
       if (!sameTaskModel(model, input.model))
         return yield* new InvalidState({
           message: `The profile's orchestrator can't run on ${input.model.model} here${note === undefined ? "." : `: ${note}`}`,

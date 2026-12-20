@@ -555,7 +555,9 @@ function ViewPlaces() {
       data-testid="phone-menu-view"
       aria-label="Chat or Board"
       value={checked}
-      onValueChange={(next: AppView) => pickView(next)}
+      onValueChange={(next: AppView | "") => {
+        if (next !== "") pickView(next);
+      }}
     >
       <Menu.RadioItem value="chat" closeOnClick className={MENU_ITEM}>
         <MessageSquare aria-hidden />
