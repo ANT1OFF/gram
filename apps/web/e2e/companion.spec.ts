@@ -63,6 +63,74 @@ test("the icon drags to an edge without opening, stays there after a reload, and
   await expect(page.getByTestId("companion-bubble")).toBeVisible();
 });
 
+test("a dragged icon is under the pointer in the frame of each move, not a frame behind", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/t/t-flaky");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+Alt+6");
+  const icon = page.getByTestId("companion-avatar");
+  await expect(icon).toBeVisible();
+
+  // Each frame of the drag: how far the icon is from where the latest move puts it. The browser
+  // runs a move just before the frame's callbacks, so a position set by a later render is a frame
+  // behind.
+  await page.evaluate(() => {
+    const anchor = document.querySelector('[data-testid="companion-anchor"]')!;
+    const seen = {
+      offset: { x: 0, y: 0 },
+      pointer: undefined as { x: number; y: number } | undefined,
+      misses: [] as number[],
+      frames: 0,
+      down: false,
+    };
+    Object.assign(window, { dragFrames: seen });
+    window.addEventListener(
+      "pointerdown",
+      (event) => {
+        const box = anchor.getBoundingClientRect();
+        seen.offset = { x: event.clientX - box.left, y: event.clientY - box.top };
+        seen.down = true;
+      },
+      true,
+    );
+    window.addEventListener(
+      "pointermove",
+      (event) => {
+        if (seen.down) seen.pointer = { x: event.clientX, y: event.clientY };
+      },
+      true,
+    );
+    window.addEventListener("pointerup", () => (seen.down = false), true);
+    const frame = () => {
+      if (seen.down && seen.pointer !== undefined && anchor.matches("[data-dragging]")) {
+        const box = anchor.getBoundingClientRect();
+        const off = Math.hypot(
+          box.left - (seen.pointer.x - seen.offset.x),
+          box.top - (seen.pointer.y - seen.offset.y),
+        );
+        seen.frames += 1;
+        if (off > 0.5) seen.misses.push(Math.round(off));
+      }
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+
+  const box = (await icon.boundingBox())!;
+  await page.mouse.move(box.x + 20, box.y + 20);
+  await page.mouse.down();
+  for (let step = 1; step <= 40; step++)
+    await page.mouse.move(box.x + 20 - step * 15, box.y + 20 + step * 10);
+  const seen = await page.evaluate(
+    () => (window as unknown as { dragFrames: { frames: number; misses: number[] } }).dragFrames,
+  );
+  await page.mouse.up();
+  expect(seen.frames).toBeGreaterThan(20);
+  expect(seen.misses).toEqual([]);
+});
+
 test("setup links a new orchestrator, turns the companion on and keeps the link", async ({
   page,
 }) => {

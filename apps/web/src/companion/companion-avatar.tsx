@@ -10,7 +10,7 @@ import {
 } from "react";
 
 import { useAttachments } from "@/composer/use-attachments";
-import { useExternalSync, useLatest, useSubscription } from "@/lib/effects";
+import { useExternalSync, useLatest, useLayoutSync, useSubscription } from "@/lib/effects";
 import { useDebounced } from "@/lib/timers";
 import { cn } from "@/lib/utils";
 import type { NeedsYouItem } from "@/orchestration/needs-you-items";
@@ -242,6 +242,13 @@ function ThreadPresence({
   );
 }
 
+function placeDraggedInThisFrame(anchor: HTMLElement | null, at: Point) {
+  if (anchor === null) return;
+  if (anchor.dataset["dragging"] === undefined) anchor.dataset["dragging"] = "true";
+  anchor.style.left = `${at.x}px`;
+  anchor.style.top = `${at.y}px`;
+}
+
 const dockStyle = ({ edge, t }: Dock): CSSProperties => {
   const along = `calc(${EDGE_GAP}px + ${t} * (100% - ${2 * EDGE_GAP + ICON_SIZE}px))`;
   const far = `calc(100% - ${EDGE_GAP + ICON_SIZE}px)`;
@@ -343,7 +350,15 @@ function Presence({
   };
   const anchor = useRef<HTMLDivElement>(null);
   const press = useRef<
-    { start: Point; offset: Point; moved: boolean; shift: Point | undefined } | undefined
+    | {
+        start: Point;
+        offset: Point;
+        moved: boolean;
+        shift: Point | undefined;
+        bounds: DOMRect | undefined;
+        at: Point | undefined;
+      }
+    | undefined
   >(undefined);
   const [dragging, setDragging] = useState<Point | undefined>(undefined);
   const dragged = useRef(false);
@@ -395,12 +410,14 @@ function Presence({
       offset: { x: event.clientX - box.left, y: event.clientY - box.top },
       moved: false,
       shift: windowed && hinting ? hintShift(anchor.current, placement) : undefined,
+      bounds: area(),
+      at: undefined,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
   };
   const onPointerMove = (event: PointerEvent<HTMLButtonElement>) => {
     const held = press.current;
-    const bounds = area();
+    const bounds = held?.bounds;
     if (held === undefined || bounds === undefined) return;
     if ((event.buttons & 1) === 0) {
       endPress();
@@ -429,7 +446,7 @@ function Presence({
         });
       return;
     }
-    setDragging({
+    const at = {
       x: Math.min(
         Math.max(0, event.clientX - bounds.left - held.offset.x),
         bounds.width - ICON_SIZE,
@@ -438,12 +455,19 @@ function Presence({
         Math.max(0, event.clientY - bounds.top - held.offset.y),
         bounds.height - ICON_SIZE,
       ),
-    });
+    };
+    held.at = at;
+    if (starting) setDragging(at);
+    placeDraggedInThisFrame(anchor.current, at);
   };
+  useLayoutSync(() => {
+    const at = press.current?.at;
+    if (dragging !== undefined && at !== undefined) placeDraggedInThisFrame(anchor.current, at);
+  }, [dragging]);
   const tapped = useRef(false);
   const endPress = () => {
     const held = press.current;
-    const bounds = area();
+    const bounds = held?.bounds;
     press.current = undefined;
     if (held?.moved !== true) return;
     dragged.current = true;
@@ -452,7 +476,7 @@ function Presence({
       findPlace();
       return;
     }
-    if (dragging !== undefined && bounds !== undefined) setDock(snapDock(dragging, bounds));
+    if (held.at !== undefined && bounds !== undefined) setDock(snapDock(held.at, bounds));
     setDragging(undefined);
   };
   const onPointerUp = (event: PointerEvent<HTMLButtonElement>) => {
