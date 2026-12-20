@@ -14,7 +14,11 @@ import type { OrchestrationKit } from "./kit.ts";
 export const makeHandoffAdmission = (kit: OrchestrationKit) => {
   const { store, hosts, needsUnderGate } = kit;
   const gateRefusal = (state: WorkspaceState, model: ModelRef) =>
-    orchestratorGateRefusal(model, gateOfAutonomy(autonomyOf(state.charter)), kit.hookOn);
+    orchestratorGateRefusal(
+      model,
+      gateOfAutonomy(autonomyOf(state.charter)),
+      state.workspace.fromProfile === true ? Effect.succeed(false) : kit.hookOn,
+    );
   const validateSwitch = (state: WorkspaceState, thread: Thread, target: ModelRef) =>
     Effect.gen(function* () {
       if (
@@ -56,7 +60,11 @@ export const makeHandoffAdmission = (kit: OrchestrationKit) => {
           message: "Choose Codex or Claude Code for the orchestrator.",
         });
       const gate = gateOfAutonomy(autonomyOf(state.charter));
-      const why = yield* orchestratorGateRefusal(model, gate, kit.hookOn);
+      const why = yield* orchestratorGateRefusal(
+        model,
+        gate,
+        state.workspace.fromProfile === true ? Effect.succeed(false) : kit.hookOn,
+      );
       if (why !== undefined) return yield* new InvalidState({ message: why });
       yield* checkFreshTarget(store, hosts, model, thread);
       const mode = thread.mode;
