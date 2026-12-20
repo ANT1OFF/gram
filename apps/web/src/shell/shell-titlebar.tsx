@@ -1,4 +1,10 @@
-import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen } from "lucide-react";
+import {
+  Focus,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+} from "lucide-react";
 import { useState } from "react";
 
 import { CompanionButton } from "@/companion/companion-button";
@@ -41,6 +47,21 @@ import { useLayoutStore } from "@/stores/layout";
 import { toggleOverviewSidebar } from "@/views/shell-layout";
 import { ViewSwitcher } from "@/views/view-frame";
 import { useViewStore } from "@/views/view-store";
+
+function FocusModeToggle() {
+  const focusMode = useLayoutStore((s) => s.focusMode);
+  const toggleFocusMode = useLayoutStore((s) => s.toggleFocusMode);
+  return (
+    <ShellToggle
+      icon={Focus}
+      label={focusMode ? "Show side panels" : "Hide side panels"}
+      shortcutId="focus.toggle"
+      pressed={focusMode}
+      testId="titlebar-focus"
+      onClick={toggleFocusMode}
+    />
+  );
+}
 
 const CLUSTER_GAP = "ml-3 @max-2xl/titlebar:ml-1";
 
@@ -149,6 +170,9 @@ export function ShellTitlebar({
             <InboxButton />
           </div>
         )}
+        <div className="shrink-0 [&_button]:size-11">
+          <FocusModeToggle />
+        </div>
         <TitlebarOverflow orchestration={!soloBar} hostPage={hostPage} className={ROUND} />
       </div>
     );
@@ -185,6 +209,9 @@ export function ShellTitlebar({
           className="flex shrink-0 items-center [&_[data-testid=inbox-button-dot]]:top-2.5 [&_[data-testid=inbox-button-dot]]:right-2.5 [&_button]:size-11"
         >
           <InboxButton />
+        </div>
+        <div className="shrink-0 [&_button]:size-11">
+          <FocusModeToggle />
         </div>
         <TitlebarOverflow
           orchestration={!soloBar && hostedShown === undefined}
@@ -249,8 +276,9 @@ export function ShellTitlebar({
             <WorkspaceSwitcher
               className={cn(
                 "shrink-0 [-webkit-app-region:no-drag]",
-                carried && "@max-2xl/titlebar:max-w-28",
+                carried && !folded && "@max-2xl/titlebar:max-w-28",
                 folded && "max-w-20",
+                fold === FOLD_ALL && "max-w-16 px-1",
               )}
             />
           )}
@@ -334,6 +362,7 @@ export function ShellTitlebar({
         className="ml-1 flex shrink-0 items-center gap-0.5"
       >
         {!settings && <TitlebarOpenBeside threadId={barThreadId} />}
+        <FocusModeToggle />
         {panelOffered && (
           <ShellToggle
             icon={

@@ -7,7 +7,7 @@ import { closeMenus } from "./titlebar-menu";
 // The branch is the agents' working detail and stays out of it and its menu, in More…. The bar's
 // right end is few icons: what wants you (usage, the bell) and the view (one "…" and the panel).
 // The "…" holds, in words with their shortcuts, the thread's menu and Contents, the workspace's
-// Workers, Tidy up, Pause, Memory and settings, and Quiet, focus mode, History and the layout.
+// Workers, Tidy up, Pause, Memory and settings, and Quiet, History and the layout.
 // Narrow, the bar folds a worker's own actions into that "…" too. Mock state lives in memory, so
 // every step after the seed stays in the app.
 
@@ -134,7 +134,7 @@ test("an orchestrator, a worker, Board and a solo thread each have one bar with 
     await expect(bar.getByTestId(testId)).toBeVisible();
   }
   // Few controls: Workers, Tidy up, Pause, the workspace's settings, Contents and the thread's menu
-  // are the one "…"'s, as are Quiet, the layout and focus mode. Memory, the orchestrator's own, is
+  // are the one "…"'s, as are Quiet and the layout. Memory, the orchestrator's own, is
   // a glyph beside its title as well as in the "…".
   for (const testId of [
     "workers-button",
@@ -149,9 +149,7 @@ test("an orchestrator, a worker, Board and a solo thread each have one bar with 
     await expect(bar.getByRole("button", { name, exact: true })).toHaveCount(0);
     await expect(bar.getByRole("link", { name, exact: true })).toHaveCount(0);
   }
-  await expect(bar.getByRole("button", { name: /^Focus|^Layout|^Hide side panels/ })).toHaveCount(
-    0,
-  );
+  await expect(bar.getByRole("button", { name: /^Focus|^Layout/ })).toHaveCount(0);
   await expect(bar.getByRole("button", { name: /^More/ })).toHaveCount(1);
   // Right of the title: companion mode and usage (the sidebar's pill is the Inbox's one way in
   // beside them), then the "…", told apart by the room between them, and the panels' group at the end.
@@ -159,7 +157,7 @@ test("an orchestrator, a worker, Board and a solo thread each have one bar with 
   await expect(attentionButtons).toHaveCount(2);
   await expect(attentionButtons.first()).toHaveAttribute("data-testid", "companion-enter");
   await expect(bar.getByTestId("titlebar-view").getByRole("button")).toHaveCount(1);
-  await expect(bar.getByTestId("titlebar-panels").getByRole("button")).toHaveCount(1);
+  await expect(bar.getByTestId("titlebar-panels").getByRole("button")).toHaveCount(2);
   const box = async (testId: string) => (await bar.getByTestId(testId).boundingBox())!;
   const attention = await box("titlebar-attention");
   const view = await box("titlebar-view");
@@ -168,6 +166,7 @@ test("an orchestrator, a worker, Board and a solo thread each have one bar with 
   const tooltip = page.locator('[data-slot="tooltip-content"][data-open]');
   for (const [control, text] of [
     [bar.getByTestId("workspace-switcher-button"), /^Switch workspace \(.+1(–.+\d)?\)$/],
+    [bar.getByTestId("titlebar-focus"), /\(.+\)$/],
     [bar.getByRole("button", { name: /right panel$/ }), /^(Show|Hide) right panel \(.+\)$/],
     [
       bar.getByTestId("titlebar-overflow"),
@@ -214,7 +213,7 @@ test("an orchestrator, a worker, Board and a solo thread each have one bar with 
   const viewGroup = page.getByTestId("titlebar-menu-view");
   // Contents joins them once the thread has prompts or chapters to list: this one has none yet.
   await expect(viewGroup.getByTestId("menu-contents")).toHaveCount(0);
-  for (const name of [/^Focus/, /^Hide side panels/, /^History/]) {
+  for (const name of [/^Focus/, /^History/]) {
     await expect(viewGroup.getByRole("menuitem", { name })).toBeVisible();
   }
   await expect(viewGroup.getByRole("menuitemradio")).toHaveCount(6);
@@ -263,7 +262,7 @@ test("an orchestrator, a worker, Board and a solo thread each have one bar with 
   await expect(bar.getByTestId("worker-crumbs")).toBeVisible();
   await expect(bar.getByTestId("worker-crumb-feature")).toBeVisible();
   const panels = bar.getByTestId("titlebar-panels");
-  await expect(panels.getByRole("button")).toHaveCount(2);
+  await expect(panels.getByRole("button")).toHaveCount(3);
   await expect(panels.getByTestId("worker-keep-beside")).toHaveAccessibleName(
     "Open beside the chat",
   );
@@ -323,7 +322,7 @@ test("narrow, the title truncates, a worker's actions fold into the bar's \"…\
   const folded = page.getByTestId("titlebar-folded");
 
   // At 700 px the orchestrator's bar folds nothing: its few controls fit beside the title, and
-  // Workers, Tidy up, Quiet, the layout and focus mode are the "…"'s whatever the width.
+  // Workers, Tidy up, Quiet and the layout are the "…"'s whatever the width.
   await routeTo(page, `/t/${made.orchestratorThreadId}`);
   await expect(bar.getByTestId("pane-header")).toBeVisible();
   await expect(bar).not.toHaveAttribute("data-fold");
@@ -335,12 +334,16 @@ test("narrow, the title truncates, a worker's actions fold into the bar's \"…\
   await expect(folded.getByTestId("menu-thread")).toBeVisible();
   await expect(folded.getByTestId("menu-workspace")).toBeVisible();
   await expect(folded.getByTestId("folded-workers")).toBeVisible();
-  // Each does what its button did.
-  await folded.getByTestId("menu-view").click();
-  await page.getByTestId("folded-focus").click();
+  await page.keyboard.press("Escape");
+  const focus = bar.getByTestId("titlebar-focus");
+  await expect(focus).toHaveAttribute("aria-pressed", "false");
+  await focus.click();
+  await expect(focus).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("app-shell")).toHaveAttribute("data-focus-mode", "true");
   await page.keyboard.press("ControlOrMeta+Shift+Period");
   await expect(page.getByTestId("app-shell")).toHaveAttribute("data-focus-mode", "false");
+
+  await expect(focus).toHaveAttribute("aria-pressed", "false");
 
   // Narrower, the bar folds all it can, and still holds its few controls.
   await page.setViewportSize({ width: 600, height: 720 });
