@@ -41,7 +41,7 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
     workspaceStartupKeys,
   } = kit;
 
-  const openModel = (charter: OrchestratorCharter, expected?: ModelRef) =>
+  const openModel = (charter: OrchestratorCharter, expected?: ModelRef, fromProfile = false) =>
     Effect.gen(function* () {
       const settings = yield* store.getSettings;
       const own = yield* slotHereNow(hosts, charter.orchestratorModel);
@@ -71,7 +71,11 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
             "The task's selected orchestrator changed. Check the task preview and start again.",
         });
       const gate = gateOfAutonomy(autonomyOf(charter));
-      const why = yield* orchestratorGateRefusal(model, gate, kit.hookOn);
+      const why = yield* orchestratorGateRefusal(
+        model,
+        gate,
+        fromProfile ? Effect.succeed(false) : kit.hookOn,
+      );
       if (why !== undefined) return yield* new InvalidState({ message: why });
       const mode = startModeFor(
         model.agent,
