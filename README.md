@@ -34,7 +34,8 @@ workers for you, each in its own git worktree, from task to merged pull request.
   `codex login`). Gram runs them on your own subscriptions; no API key is needed.
 - Git 2.31 or newer. Gram refuses to run an older git, which can't take the settings Gram uses to
   stop a repository's own git config from running programs.
-- Optional: xAI's Grok Build CLI (`grok login`) for chat threads on your Grok subscription.
+- Optional: xAI's Grok Build CLI (`grok login`) for chat on your Grok subscription and
+  [orchestration and workers at Full autonomy](docs/AGENTS_AND_FEATURES.md#grok-build).
 - Optional: Google's Antigravity CLI (`agy`, signed in) for chat threads on your Google AI plan.
 - Optional: the [GitHub CLI](https://cli.github.com) (`gh auth login`) for pull requests, checks
   and merges.

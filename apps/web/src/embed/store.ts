@@ -16,7 +16,6 @@ import type {
   ShellPanel,
   ShellEnvironments,
   ShellRepositories,
-  ShellAgent,
   ShellSettings,
   ShellSidebar,
   ShellSlotProps,
@@ -69,8 +68,6 @@ export interface EmbedShellState {
   readonly environments: ShellEnvironments | undefined;
   /** Which of Gram's Settings pages stay and the app's own: all of Gram's while empty. Set once. */
   readonly settings: ShellSettings;
-  /** Agents the embedding app adds to the orchestrator and worker roles. Set once, at mount. */
-  readonly roleAgents: readonly ShellAgent[];
   /**
    * `pane`: the app draws no navigation or title bar of its own, inside another app's window
    * (`MountOptions.chrome`). Set once, at mount, whether or not the server's hosted features are on.
@@ -91,7 +88,6 @@ export const useEmbedShell = create<EmbedShellState>()(() => ({
   machines: {},
   models: {},
   palette: {},
-  roleAgents: [],
   newEntry: undefined,
   home: undefined,
   sidebar: {},
@@ -117,7 +113,6 @@ export const EMPTY_SHELL: EmbedShellState = {
   machines: {},
   models: {},
   palette: {},
-  roleAgents: [],
   newEntry: undefined,
   home: undefined,
   sidebar: {},

@@ -12,6 +12,7 @@ import { actionEvidenceKey, actionEvidenceText } from "./action-evidence.ts";
 import { workText } from "./work-text.ts";
 import {
   AgentKind,
+  FULL_ONLY_ORCHESTRATORS,
   type Autonomy,
   autonomyOf,
   type BackgroundTask,
@@ -94,7 +95,6 @@ import {
   holdsNoGate,
   needsFullReason,
 } from "./gate-needs.ts";
-import { ROLE_AGENTS } from "./role-agents.ts";
 
 export { gateNeeds } from "./gate-needs.ts";
 
@@ -102,8 +102,8 @@ export { gateNeeds } from "./gate-needs.ts";
 export type OrchestrationRole = ThreadRole | "worker";
 
 /**
- * Codex and Claude Code take executable orchestration roles; Antigravity takes orchestrator and worker roles,
- * Grok Build and OpenCode the worker role, with optional orchestration for Grok Build. Claude
+ * Codex and Claude Code take executable orchestration roles; Antigravity and Grok Build take
+ * orchestrator and worker roles, and OpenCode takes the worker role. Claude
  * uses its outward hook and strict Dream file bridge. Codex requires an isolated gateway home for
  * outward approval enforcement; its Dreams use guided native permissions rather than a file-only
  * guarantee. Antigravity, Grok Build and OpenCode hold no outward gate (`holdsNoGate`), so they
@@ -115,13 +115,8 @@ export type OrchestrationRole = ThreadRole | "worker";
  * ownership and confirmed system delivery remain authoritative.
  */
 export const ADMITTED: Readonly<Record<OrchestrationRole, ReadonlyArray<AgentKind>>> = {
-  orchestrator: [
-    "claude",
-    "codex",
-    "antigravity",
-    ...ROLE_AGENTS.filter((agent) => agent !== "antigravity"),
-  ],
-  worker: ["claude", "codex", "antigravity", "grok", "opencode"],
+  orchestrator: ["claude", "codex", ...FULL_ONLY_ORCHESTRATORS],
+  worker: ["claude", "codex", ...FULL_ONLY_ORCHESTRATORS, "opencode"],
   dream: AgentKind.literals.filter((agent) => {
     const mode = dreamSupportFor(agent, { kind: "implementation" }).mode;
     return mode === "confined" || mode === "guided";

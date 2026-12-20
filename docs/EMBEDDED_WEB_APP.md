@@ -302,13 +302,10 @@ thread](EMBEDDING.md#a-persons-message-for-a-thread) and [a fresh orchestrator
 session](EMBEDDING.md#a-fresh-orchestrator-session-for-a-person). Leave one out and Gram's server
 takes it as before.
 
-**More agents for the roles.** Antigravity, Grok Build and OpenCode are offered for workers
-without any option. `roleAgents: ["grok", "antigravity"]` offers Grok Build and Antigravity beside
-Claude Code and Codex where a workspace's orchestrator is picked; list either or both. The server
-requires `GRAM_ROLE_AGENTS=grok` for Grok Build. Antigravity is available for orchestrator
-switches without either option. Servers still accept `antigravity` in `GRAM_ROLE_AGENTS`. Either works only at Full
-autonomy and never under your decision hook, which gates every session: neither can enforce the
-outward gate. Both run in a config home of Gram's own wherever they run, so no allow rule of the
+**More agents for the roles.** At Full autonomy Gram offers Grok Build and Antigravity
+as orchestrators and workers, and OpenCode as a worker. Neither `roleAgents` nor
+`GRAM_ROLE_AGENTS` is required. These agents cannot enforce the outward gate, so
+your decision hook blocks them in either role. Grok Build and Antigravity run in a config home of Gram's own wherever they run, so no allow rule of the
 person's clears their calls. OpenCode doesn't: wherever it runs it loads the account's own OpenCode
 config, with its providers, MCP servers and their sign-ins, plugins and rules; only a repository's
 `opencode.json` is kept out. So an OpenCode worker is refused in a workspace whose Connectors

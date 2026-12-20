@@ -1,6 +1,7 @@
 import {
   DEFAULT_CHARTER,
   slotAgent,
+  fullOnlyOrchestrator,
   NEW_WORKSPACE_CHOICES,
   type Autonomy,
   type ModelRef,
@@ -26,7 +27,7 @@ export const subscriptionTaskCharter = (
     selected ??
     (recommended
       ? { tier: "lead" }
-      : slotAgent(agents.defaultModel) === "antigravity"
+      : fullOnlyOrchestrator(slotAgent(agents.defaultModel))
         ? undefined
         : agents.defaultModel);
   const roster =

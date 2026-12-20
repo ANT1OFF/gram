@@ -2,7 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { roleAgentsFrom } from "./role-agents.ts";
 
 describe("roleAgentsFrom", () => {
-  it("lets a deployment add Grok Build and Antigravity to the roles, and nothing else", () => {
+  it("recognizes only Grok Build and Antigravity in legacy deployment settings", () => {
     expect(roleAgentsFrom("grok")).toEqual(["grok"]);
     expect(roleAgentsFrom("antigravity, grok")).toEqual(["grok", "antigravity"]);
     expect(roleAgentsFrom(" Grok , opencode")).toEqual(["grok"]);

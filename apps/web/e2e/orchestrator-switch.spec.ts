@@ -6,19 +6,22 @@ import { openThreadMenu } from "./more-menu";
 // thread, from its "…" menu and from Settings → Workspaces. Synthetic mock state only: both CLIs
 // found and signed in, explicitly.
 
-const bothAgents = (page: Page, holdGates = false) =>
-  page.addInitScript((hold) => {
-    sessionStorage.setItem("gram.mock.agents", "claude,codex");
-    sessionStorage.setItem(
-      "gram.mock.launchChecks",
-      JSON.stringify({ claudeSignIn: "signedIn", codexSignIn: "signedIn", ghSignedIn: false }),
-    );
-    sessionStorage.setItem(
-      "gram.mock.settings",
-      JSON.stringify({ onboarding: { welcomeSeen: true } }),
-    );
-    if (hold) window.gramMockHoldGates = true;
-  }, holdGates);
+const bothAgents = (page: Page, holdGates = false, agents = "claude,codex") =>
+  page.addInitScript(
+    ({ hold, agents: installed }) => {
+      sessionStorage.setItem("gram.mock.agents", installed);
+      sessionStorage.setItem(
+        "gram.mock.launchChecks",
+        JSON.stringify({ claudeSignIn: "signedIn", codexSignIn: "signedIn", ghSignedIn: false }),
+      );
+      sessionStorage.setItem(
+        "gram.mock.settings",
+        JSON.stringify({ onboarding: { welcomeSeen: true } }),
+      );
+      if (hold) window.gramMockHoldGates = true;
+    },
+    { hold: holdGates, agents },
+  );
 
 test("Settings → Workspaces opens Continue in Codex for the orchestrator: cancel, continue, land", async ({
   page,
@@ -206,4 +209,56 @@ test("a saved model the session can't carry over to starts fresh on it from Sett
   expect(after.agentSessionId).not.toBe(before.thread.agentSessionId);
   await expect(workspace.getByTestId("orchestrator-saved")).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test("Full workspace starts fresh on Grok Build and back without replacing workers", async ({
+  page,
+}, testInfo) => {
+  await bothAgents(page, false, "claude,codex,grok,antigravity");
+  await page.goto("/settings/workspaces");
+  await expect(page.getByTestId("workspace-settings")).toBeVisible();
+  const before = await page.evaluate(async () => {
+    const api = window.gramMock!;
+    const { workspaceId } = await api.simulateOrchestration("board");
+    const state = (await api.listWorkspaces()).find((row) => row.workspace.id === workspaceId)!;
+    const thread = await api.openOrchestrator({ workspaceId });
+    await api.setOrchestratorCharter(workspaceId, { ...state.charter, autonomy: "publish" });
+    return { workspaceId, thread, charter: state.charter };
+  });
+  await page
+    .getByRole("listitem", { name: "Workspace agent-platform" })
+    .getByTestId("workspace-link")
+    .click();
+  const workspace = page.getByTestId("workspace-page");
+  const current = workspace.getByTestId("orchestrator-current");
+  const grok = workspace.getByRole("button", { name: "Start fresh in Grok Build…" });
+  await expect(current).toContainText("Claude Code");
+  await expect(grok).toHaveCount(0);
+  await page.evaluate(async ({ workspaceId, charter }) => {
+    await window.gramMock!.setOrchestratorCharter(workspaceId, { ...charter, autonomy: "full" });
+  }, before);
+  await expect(
+    workspace.getByRole("button", { name: "Start fresh in Antigravity…" }),
+  ).toBeVisible();
+  await grok.click();
+  const sheet = page.getByTestId("continue-in-dialog");
+  await expect(sheet.getByTestId("continue-in-model")).toContainText("Grok 4.6");
+  await expect(sheet.getByTestId("continue-in-fresh")).toBeVisible();
+  if (process.env["GRAM_E2E_SHOTS"] === "1")
+    await page.screenshot({ path: testInfo.outputPath("grok-switch.png") });
+  await sheet.getByTestId("continue-in-confirm").click();
+  await expect(current).toContainText("Grok Build");
+  const after = await page.evaluate(async (workspaceId) => {
+    const api = window.gramMock!;
+    const state = (await api.listWorkspaces()).find((row) => row.workspace.id === workspaceId)!;
+    return { thread: await api.openOrchestrator({ workspaceId }), charter: state.charter };
+  }, before.workspaceId);
+  expect(after.thread.id).toBe(before.thread.id);
+  expect(after.thread.agentSessionId).not.toBe(before.thread.agentSessionId);
+  expect(after.charter.orchestratorModel).toMatchObject({ agent: "grok", model: "grok-4.6" });
+  expect(after.charter.workerModels).toEqual(before.charter.workerModels);
+  await expect(workspace.getByRole("button", { name: "Start fresh in Codex…" })).toBeVisible();
+  await workspace.getByRole("button", { name: "Start fresh in Claude Code…" }).click();
+  await sheet.getByTestId("continue-in-confirm").click();
+  await expect(current).toContainText("Claude Code");
 });

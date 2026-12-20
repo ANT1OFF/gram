@@ -1,4 +1,5 @@
-import { useAdmittedAgents } from "@/orchestration/admitted";
+import type { Autonomy } from "@gram/contracts";
+import { orchestratorsAt } from "@/orchestration/admitted";
 
 import { AgentFields, type AgentChoice } from "./agent-fields";
 
@@ -8,12 +9,14 @@ import { AgentFields, type AgentChoice } from "./agent-fields";
  * doesn't carry the model pickers.
  */
 export default function TaskOrchestratorFields({
+  autonomy,
   value,
   onChange,
 }: {
+  autonomy: Autonomy | undefined;
   value: AgentChoice;
   onChange: (choice: AgentChoice) => void;
 }) {
-  const admitted = useAdmittedAgents();
+  const admitted = orchestratorsAt(autonomy);
   return <AgentFields ghost value={value} allowed={admitted} onChange={onChange} />;
 }

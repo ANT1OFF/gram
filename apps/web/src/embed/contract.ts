@@ -845,10 +845,8 @@ export interface ShellContributions {
    */
   readonly messages?: ShellMessages;
   /**
-   * Agents beyond Claude Code and Codex the pickers offer for the orchestrator role, where the
-   * server admits them too. Only `grok` and `antigravity` are taken. Grok Build requires
-   * `GRAM_ROLE_AGENTS`. Antigravity switches are available without this option. Read
-   * once, when the app mounts.
+   * @deprecated Grok Build and Antigravity are now offered at Full autonomy by default.
+   * The server still checks the host decision hook. This option has no effect.
    */
   readonly roleAgents?: readonly ShellAgent[];
   /**

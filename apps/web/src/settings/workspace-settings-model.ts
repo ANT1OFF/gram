@@ -23,8 +23,7 @@ import {
 import { sameSlot } from "./model-slots";
 import { agentLabel } from "@/agents/agent-label";
 import type { SaveWorkspaceInput } from "@/api/types";
-import { useEmbedShell } from "@/embed/store";
-import { admittedAgents, FULL_ONLY_AGENTS } from "@/orchestration/admitted";
+import { WORKER_AGENTS, FULL_ONLY_AGENTS } from "@/orchestration/admitted";
 
 import type { ConnectorSuggestion } from "./connector-entries";
 
@@ -472,7 +471,7 @@ export const workerModelIssues = (
     (profile.models ?? []).some((each) => each.id === model.model) ||
     (context.customModels?.[model.agent] ?? []).includes(model.model);
   return (charter.workerModels ?? []).flatMap((model, index): WorkerModelIssue[] => {
-    if (!admittedAgents(useEmbedShell.getState().roleAgents, "worker").includes(model.agent)) {
+    if (!WORKER_AGENTS.includes(model.agent)) {
       return [{ index, message: "This agent can't run as a worker, so a spawn on it is refused." }];
     }
     const name = agentLabel(model.agent);

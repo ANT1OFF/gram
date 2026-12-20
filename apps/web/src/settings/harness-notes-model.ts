@@ -45,7 +45,7 @@ const names = (agents: readonly AgentKind[], conjunction: "or" | "and") => {
 
 /**
  * Said under the list whatever is in it: which agents take a role here (`orchestrators` and
- * `workers`, as `useAdmittedAgents` gives them), and that the rest run plain threads.
+ * `workers`), and that the rest run plain threads.
  */
 export const harnessGeneralNote = (
   orchestrators: readonly AgentKind[] = ADMITTED_AGENTS,

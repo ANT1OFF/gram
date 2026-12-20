@@ -169,9 +169,9 @@ describe("admission", () => {
   const kinds: ReadonlyArray<AgentKind> = ["claude", "codex", ...additionalWorkers, UNADMITTED];
   const roles = ["orchestrator", "worker", "dream"] as const;
 
-  it("admits Claude and Codex for every role, Antigravity for both interactive roles and Grok and OpenCode as workers", () => {
+  it("admits Claude and Codex for every role, Antigravity and Grok for both interactive roles and OpenCode as a worker", () => {
     expect(ADMITTED).toEqual({
-      orchestrator: ["claude", "codex", "antigravity"],
+      orchestrator: ["claude", "codex", "antigravity", "grok"],
       worker: ["claude", "codex", "antigravity", "grok", "opencode"],
       dream: ["claude", "codex"],
     });
@@ -185,7 +185,7 @@ describe("admission", () => {
         kind === "claude" ||
           kind === "codex" ||
           asWorker ||
-          (kind === "antigravity" && role === "orchestrator"),
+          ((kind === "antigravity" || kind === "grok") && role === "orchestrator"),
       );
     },
   );

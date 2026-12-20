@@ -1,5 +1,12 @@
 import type { OutwardGate } from "@gram/agents";
-import type { AgentKind, Autonomy, ModelRef, PermissionMode, Thread } from "@gram/contracts";
+import {
+  FULL_ONLY_ORCHESTRATORS,
+  type AgentKind,
+  type Autonomy,
+  type ModelRef,
+  type PermissionMode,
+  type Thread,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { AGENT_NAMES } from "../runtime/agent-names.ts";
 
@@ -21,7 +28,7 @@ export interface GateNeedsInput {
   readonly codexHome?: "user" | "owned" | "gateway" | undefined;
 }
 
-const HOLDS_NO_GATE: ReadonlyArray<AgentKind> = ["antigravity", "grok", "opencode"];
+const HOLDS_NO_GATE: ReadonlyArray<AgentKind> = [...FULL_ONLY_ORCHESTRATORS, "opencode"];
 
 /**
  * Whether `agent`'s sessions can't hold an outward gate in any mode: its outward approval has
