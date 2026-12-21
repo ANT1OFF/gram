@@ -156,11 +156,12 @@ test("a Mod+Enter send that fails after the chat closed comes back in the box on
     const mock = window.gramMock!;
     const record = window as unknown as { tries: string[] };
     record.tries = [];
-    mock.send = async (_threadId, input) => {
-      record.tries.push(input.text);
+    const refuse = async (text: string) => {
+      record.tries.push(text);
       throw new Error("The connection dropped.");
     };
-    mock.steer = mock.send;
+    mock.send = async (_threadId, input) => refuse(input.text);
+    mock.steer = async (_threadId, input) => refuse(input.text);
   });
   const tries = () => page.evaluate(() => (window as unknown as { tries: string[] }).tries);
   await page.getByTestId("companion-avatar").click();
