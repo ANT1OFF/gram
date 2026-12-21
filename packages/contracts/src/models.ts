@@ -38,7 +38,7 @@ export const AgentModel = Schema.Struct({
   effortsUnlisted: Schema.optionalKey(Schema.Literal(true)),
   isDefault: Schema.optionalKey(Schema.Boolean),
   /**
-   * The model id an alias row runs (`opus` → `claude-opus-5-5`), so a thread recorded on that id
+   * The model id an alias row runs (`opus` → `claude-opus-5-6`), so a thread recorded on that id
    * still counts as offered.
    */
   resolvedId: Schema.optionalKey(Schema.String),

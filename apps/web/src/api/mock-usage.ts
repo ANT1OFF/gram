@@ -191,8 +191,8 @@ function showcaseRows(to: number, from: number, provider: UsageProvider | undefi
   let seed = 11;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
   const models = [
-    ["claude", "claude-opus-5-5", 1.0],
-    ["claude", "claude-sonnet-5-5", 0.45],
+    ["claude", "claude-opus-5-6", 1.0],
+    ["claude", "claude-sonnet-5-6", 0.45],
     ["claude", "claude-haiku-5-5", 0.06],
     ["codex", "gpt-5.5-codex", 0.42],
     ["antigravity", "gemini-4-neon", 0.2],

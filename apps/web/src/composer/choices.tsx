@@ -363,7 +363,7 @@ export function ComposerChoices({
 
 /**
  * The model's name on the chip, as the model picker lists it less the vendor the agent's mark
- * already says: "Claude Opus 5.5" reads "Opus 5.5".
+ * already says: "Claude Opus 5.6" reads "Opus 5.6".
  */
 export function chipModelName(named: string): string {
   return named.replace(/^(Claude|OpenAI)\s+/i, "").trim() || named;

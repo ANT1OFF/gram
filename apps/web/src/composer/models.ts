@@ -94,7 +94,7 @@ function useListedModelsQuery(agent: AgentKind, profileId?: ProfileId, enabled =
 
 /**
  * The rows of the models a deployment serves an agent (`ShellModels.listed`): each named as the
- * app names it, else as Claude Code names the alias that runs it ("Sonnet 5.5"), the first the
+ * app names it, else as Claude Code names the alias that runs it ("Sonnet 5.6"), the first the
  * default. Efforts are not listed, so every one is offered, as for a list the agent never gave.
  */
 export const servedRows = (
@@ -149,8 +149,8 @@ const NAMED = /^([a-z]+)\s+(\d+)\.(\d+)(?:\s|$)/i;
 
 /**
  * The pinned model id `row` runs, by the model catalogue's rule (`resolveModel`): its
- * `resolvedId`; for a Claude alias row with none, the id its display name says (`Opus 5.5` runs
- * `claude-opus-5-5`, a `[1m]` row its windowed id); a pinned row's own id. `undefined` when the row
+ * `resolvedId`; for a Claude alias row with none, the id its display name says (`Opus 5.6` runs
+ * `claude-opus-5-6`, a `[1m]` row its windowed id); a pinned row's own id. `undefined` when the row
  * says nothing of it, such as Claude Code's `default` named without a version.
  */
 export const modelRuns = (agent: AgentKind, row: AgentModel): string | undefined => {
@@ -257,7 +257,7 @@ export const pickerModelId = (
 /**
  * A model's name as the composer's picker shows it: the agent's own display name for the model
  * (`pickerModelId`), else the built-in Claude name, else the id itself ("opus" reads "Claude Opus"
- * wherever it is named, `claude-sonnet-5-5` "Sonnet 5.5").
+ * wherever it is named, `claude-sonnet-5-6` "Sonnet 5.6").
  */
 export const modelDisplayName = (
   models: readonly AgentModel[] | undefined,

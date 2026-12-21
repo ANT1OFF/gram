@@ -2013,7 +2013,7 @@ versions are untouched. A run given threads or agent sessions to read (`threadId
 `agentSessions`) and an import still read transcripts, as described below.
 
 Unless a model is picked, a memory update runs on the recommendation's Scoped tier on the
-harness of the saved default (Claude Sonnet 5.5 on Claude Code, the Sol models on Codex): the work
+harness of the saved default (Claude Sonnet 5.6 on Claude Code, the Sol models on Codex): the work
 is filing short records, not reading long conversations. A default on a gateway profile is kept as
 it is.
 

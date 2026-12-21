@@ -1,5 +1,5 @@
 {
-  "version": "2026.12.12",
+  "version": "2026.12.21",
   "tiers": {
     "cheap": {
       "note": "classification, routing, reading logs, searching, quick lookups",
@@ -24,7 +24,7 @@
       "note": "well-scoped fixes, features from a clear spec, repeated reviews, docs",
       "effort": "medium",
       "claude": {
-        "models": ["claude-sonnet-5-5"]
+        "models": ["claude-sonnet-5-6", "claude-sonnet-5-5"]
       },
       "codex": {
         "models": ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol"]
@@ -34,7 +34,7 @@
       "note": "judgment calls, features across several changes, leading other agents, anything unsure",
       "effort": "medium",
       "claude": {
-        "models": ["claude-opus-5-5"]
+        "models": ["claude-opus-5-6", "claude-opus-5-5"]
       },
       "codex": {
         "models": ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol"],

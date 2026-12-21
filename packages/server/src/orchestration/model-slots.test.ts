@@ -507,7 +507,7 @@ describe.skipIf(!hasGit)("a worker placed on a joined machine resolves its tier 
       const refused = yield* spawnOnBox([row("sonnet", "claude-sonnet-5-5")]);
       expect(refused.made).toBeUndefined();
       expect(refused.said).toContain(
-        "nothing here fills the Lead tier: Claude Code (claude-opus-5-5)",
+        "nothing here fills the Lead tier: Claude Code (claude-opus-5-6, claude-opus-5-5)",
       );
     }),
   );

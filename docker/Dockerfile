@@ -53,7 +53,7 @@ RUN if [ -n "${GH_VERSION}" ]; then \
     rm "${name}.tar.gz"; \
   fi
 # The agents Gram runs, from npm. Codex only when CODEX_VERSION is set.
-ARG CLAUDE_CODE_VERSION=2.1.353
+ARG CLAUDE_CODE_VERSION=2.1.354
 ARG CODEX_VERSION=
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
   && if [ -n "${CODEX_VERSION}" ]; then npm install -g "@openai/codex@${CODEX_VERSION}"; fi \

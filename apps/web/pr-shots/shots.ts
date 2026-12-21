@@ -2509,10 +2509,10 @@ const seedRecommendedOn = async (page: Page) => {
 
 /** An invented Claude account listing two generations of Opus and Fable beside the latest. */
 const VERSIONED_CLAUDE = [
-  ["default", "Default (recommended)", "Opus 5.5 · Best for everyday, complex tasks"],
-  ["opus", "Opus 5.5", "For complex work and everyday tasks"],
+  ["default", "Default (recommended)", "Opus 5.6 · Best for everyday, complex tasks"],
+  ["opus", "Opus 5.6", "For complex work and everyday tasks"],
   ["fable", "Fable 5.2", "For your toughest challenges"],
-  ["sonnet", "Sonnet 5.5", "Most efficient for simpler tasks"],
+  ["sonnet", "Sonnet 5.6", "Most efficient for simpler tasks"],
   ["haiku", "Haiku 5.5", "Fastest for quick answers"],
   ["claude-fable-5-1", "Fable 5.1", "Most capable for your hardest and longest tasks"],
   ["claude-opus-5", "Opus 5", "Earlier Opus"],
@@ -2547,8 +2547,8 @@ const openLegacyPicker = async (page: Page, opened: boolean) => {
 };
 
 const RECOMMENDED_CLAUDE = [
-  ["opus", "Opus 5.5", "claude-opus-5-5"],
-  ["sonnet", "Sonnet 5.5", "claude-sonnet-5-5"],
+  ["opus", "Opus 5.6", "claude-opus-5-6"],
+  ["sonnet", "Sonnet 5.6", "claude-sonnet-5-6"],
   ["haiku", "Haiku 5.5", "claude-haiku-5-5"],
 ].map(([id, displayName, resolvedId]) => ({
   id: id!,

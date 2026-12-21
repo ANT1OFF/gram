@@ -45,7 +45,11 @@ describe("advertisedRate", () => {
 describe("listRate", () => {
   it("knows the families and nothing else", () => {
     expect(listRate("claude-fable-5-1[1m]")).toBe(10e-6);
+    expect(listRate("claude-opus-5-6")).toBe(4e-6);
+    expect(listRate("claude-opus-5-5")).toBe(4e-6);
+    expect(listRate("claude-opus-5")).toBe(5e-6);
     expect(listRate("claude-opus-4-7")).toBe(5e-6);
+    expect(listRate("claude-sonnet-5-6")).toBe(2e-6);
     expect(listRate("claude-sonnet-5")).toBe(2e-6);
     expect(listRate("claude-sonnet-5-20260301")).toBe(2e-6);
     expect(listRate("us.anthropic.claude-sonnet-4-6-v1:0")).toBe(3e-6);

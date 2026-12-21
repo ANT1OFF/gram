@@ -189,4 +189,21 @@ describe("supersededModels", () => {
     ];
     expect([...supersededModels(rows)]).toEqual(["gpt-6.1-sol", "gpt-6-astra"]);
   });
+
+  it("moves Opus 5.5 and Sonnet 5.5 to Legacy when 5.6 is listed", () => {
+    const rows = [
+      plain("default", "Default (recommended)", { resolvedId: "claude-opus-5-6" }),
+      plain("opus", "Opus 5.6", { resolvedId: "claude-opus-5-6" }),
+      plain("sonnet", "Sonnet 5.6", { resolvedId: "claude-sonnet-5-6" }),
+      plain("claude-opus-5-5", "Opus 5.5"),
+      plain("claude-sonnet-5-5", "Sonnet 5.5"),
+      plain("haiku", "Haiku 5.5", { resolvedId: "claude-haiku-5-5" }),
+    ];
+    expect([...supersededModels(rows)].toSorted()).toEqual([
+      "claude-opus-5-5",
+      "claude-sonnet-5-5",
+    ]);
+    expect(listedRow(rows, "claude-opus-5-6")?.id).toBe("opus");
+    expect(listedRow(rows, "claude-opus-5-5")?.id).toBe("claude-opus-5-5");
+  });
 });

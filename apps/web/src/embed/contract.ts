@@ -288,9 +288,9 @@ export interface ShellModelChoice {
 
 /** One model the deployment serves an agent (`ShellModels.listed`). */
 export interface ShellListedModel {
-  /** The pinned id the agent is asked for: `claude-sonnet-5-5`. */
+  /** The pinned id the agent is asked for: `claude-sonnet-5-6`. */
   readonly id: string;
-  /** Its name in the list; Gram's own reading of the id when left out ("Sonnet 5.5"). */
+  /** Its name in the list; Gram's own reading of the id when left out ("Sonnet 5.6"). */
   readonly name?: string;
 }
 
@@ -309,7 +309,7 @@ export interface ShellModels {
   /**
    * The models the deployment serves each agent, the default first, for when the agent cannot say
    * which it offers (its listing fails, as on a machine whose agent is set up for another
-   * provider). Gram lists these in its place, by their pinned ids, so a thread on `claude-sonnet-5-5`
+   * provider). Gram lists these in its place, by their pinned ids, so a thread on `claude-sonnet-5-6`
    * shows as that row and is never listed twice. The agent's own list wins whenever it answers.
    */
   readonly listed?: Partial<Record<ShellAgent, readonly ShellListedModel[]>>;
