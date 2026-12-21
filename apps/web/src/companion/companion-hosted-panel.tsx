@@ -309,7 +309,7 @@ function Conversation({
           </p>
         )}
         {seen.messages.map((message) => (
-          <Message key={message.id} message={message} />
+          <Message key={message.id} message={message} name={name} />
         ))}
         {sending.map((each) => (
           <Unsent key={each.key} pick={pick} message={each} />
@@ -332,7 +332,7 @@ function Conversation({
 const OWN =
   "companion-inset max-w-[85%] self-end rounded-lg px-2 py-1 text-meta whitespace-pre-wrap [overflow-wrap:anywhere]";
 
-function Message({ message }: { message: HostedCompanionMessage }) {
+function Message({ message, name }: { message: HostedCompanionMessage; name: string }) {
   const [handed, setHanded] = useState(false);
   const at = Date.parse(message.at);
   const when = Number.isNaN(at) ? undefined : formatMessageStamp(at);
@@ -342,6 +342,16 @@ function Message({ message }: { message: HostedCompanionMessage }) {
       <div data-reply data-testid="companion-hosted-reply" className="shrink-0" title={when}>
         <Markdown mode="static">{message.text}</Markdown>
       </div>
+    );
+  if (message.automatic === true)
+    return (
+      <span
+        data-testid="companion-own-check"
+        className="shrink-0 self-center text-meta text-subtle"
+        title={when}
+      >
+        {name} checked on its work
+      </span>
     );
   return (
     <div data-own className="flex shrink-0 flex-col gap-0.5" title={when}>

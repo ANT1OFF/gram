@@ -125,7 +125,6 @@ describe("its work", () => {
 describe("its conversation", () => {
   it("says where a message came from only when it wasn't written on its own page", () => {
     expect(cameFrom(own("1", "Hi"))).toBeUndefined();
-    expect(cameFrom({ ...own("1", "Hi"), automatic: true })).toBe("On its schedule");
     expect(cameFrom({ ...own("1", "Hi"), origin: { kind: "app", name: "Claude" } })).toBe(
       "From Claude",
     );

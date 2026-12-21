@@ -227,7 +227,6 @@ export const workGroups = (view: HostedCompanionView): readonly WorkGroup[] =>
 
 /** Where a message came from, when it wasn't written on the companion's own page. */
 export const cameFrom = (message: HostedCompanionMessage): string | undefined => {
-  if (message.automatic === true) return "On its schedule";
   const origin = message.origin;
   if (origin === undefined) return undefined;
   if (origin.kind === "app") return `From ${origin.name}`;

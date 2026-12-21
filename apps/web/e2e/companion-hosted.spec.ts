@@ -149,6 +149,28 @@ test("reading back stays put while messages come, and Jump to latest goes down t
   await expect(jump).toHaveCount(0);
 });
 
+test("a check the companion made on its own is one line, never its instructions as the person's words", async ({
+  page,
+}) => {
+  await turnOn(page);
+  const bubble = await openChat(page);
+  const at = "2026-10-01T09:00:00.000Z";
+  await scene(page, {
+    conversation: {
+      messages: [
+        { id: "c-1", role: "user", at, text: "Go on with step 2 of 4", automatic: true },
+        { id: "c-2", role: "assistant", at, text: "The bank lines are matched." },
+      ],
+    },
+  });
+  await expect(bubble.getByTestId("companion-own-check")).toHaveText("Juno checked on its work");
+  await expect(bubble.getByTestId("companion-hosted-reply")).toHaveText(
+    "The bank lines are matched.",
+  );
+  await expect(bubble).not.toContainText("Go on with step 2 of 4");
+  await expect(bubble.getByTestId("companion-own")).toHaveCount(0);
+});
+
 test("Customize turns to a workspace's orchestrator and back, and takes the look from the server", async ({
   page,
 }) => {
