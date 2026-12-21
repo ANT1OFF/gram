@@ -27,7 +27,7 @@ import {
   conversationLostNotice,
   type ConversationLost,
   makeSessionArrival,
-  sessionArrivalPart,
+  takeSessionMarks,
 } from "./session-arrival.ts";
 import { makeSessionContinuations } from "./session-continuations.ts";
 import { queueContinuation, resumeAfterLateReconnect } from "./late-session-recovery.ts";
@@ -58,7 +58,6 @@ import { dreamSupportFor, sequenceEvents, type AppToolRegistryPort } from "@gram
 import type { ResumeOptions, ResumePlans } from "./history-plans.ts";
 import { dreamRolePromptFor } from "../orchestration/dream-prompt.ts";
 import { openCostSession } from "./cost-ledger.ts";
-import { randomUUID } from "node:crypto";
 import type { AgentHosts } from "./agent-hosts.ts";
 import type { ClaudeAiSeenShape } from "../connectors/claude-ai-seen.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
@@ -718,9 +717,6 @@ const sessionLifecycle = ({
                 ? session
                 : withNamedSharedFiles(session, (text, steer) => namedShared(thread, text, steer));
             if (lost !== undefined) rt.lostSession = lost;
-            const openedAt = yield* Clock.currentTimeMillis;
-            const mark = sessionArrivalPart(arrival.marker, conversationLost, openedAt);
-            if (mark !== undefined) yield* appendDataPart(rt, mark);
             rt.sessionBrowser = policy.browser === true && thread.role !== "dream";
             rt.reopening = false;
             if (
@@ -735,25 +731,9 @@ const sessionLifecycle = ({
               yield* setPendingRestart(rt, undefined);
             }
             openCostSession(rt.cost);
-            if (rt.machineRestart !== undefined) {
-              const machineRestart = rt.machineRestart;
-              rt.machineRestart = undefined;
-              yield* appendDataPart(rt, {
-                type: "data-session-restart",
-                id: randomUUID(),
-                data: { at: yield* Clock.currentTimeMillis, machineRestart },
-              });
-            }
-            if (rt.restartMarker !== undefined) {
-              const reason = rt.restartMarker;
-              rt.restartMarker = undefined;
-              const at = yield* Clock.currentTimeMillis;
-              yield* appendDataPart(rt, {
-                type: "data-session-restart",
-                id: randomUUID(),
-                data: reason === "asked" ? { at } : { at, reason },
-              });
-            }
+            const opened = { ...arrival, conversationLost };
+            for (const mark of takeSessionMarks(rt, opened, yield* Clock.currentTimeMillis))
+              yield* appendDataPart(rt, mark);
             const latest = (yield* store.getThread(rt.threadId).pipe(Effect.orDie)).model;
             if (
               latest.model !== thread.model.model ||

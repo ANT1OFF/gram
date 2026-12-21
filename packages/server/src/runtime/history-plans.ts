@@ -36,8 +36,8 @@ export interface ResumeOptions {
 }
 
 /**
- * Whether `messageId` was written before the thread's latest handoff, marker included. Such a
- * message's `agentMessageIds` belong to the agent session the handoff left behind, while
+ * Whether `messageId` was written before the thread's latest handoff, or before the latest new
+ * session that replaced a conversation that wasn't found, marker included. Such a message's `agentMessageIds` belong to the agent session the handoff left behind, while
  * `Thread.agentSessionId` names the one that replaced it, so resuming or forking "at" it would ask
  * the new session for a message it never held.
  */
@@ -46,14 +46,19 @@ export const beforeHandoff = (
   messageId: string,
 ): boolean => {
   const marker = messages.findLastIndex((message) =>
-    message.parts.some((part) => part.type === "data-handoff"),
+    message.parts.some(
+      (part) =>
+        part.type === "data-handoff" ||
+        (part.type === "data-session-restart" &&
+          (part.data.conversationLost !== undefined || part.data.relocated?.session === "rebuilt")),
+    ),
   );
   const at = messages.findIndex((message) => message.id === messageId);
   return marker >= 0 && at >= 0 && at <= marker;
 };
 
 export const BEFORE_HANDOFF =
-  "that message is from before a session handoff, and the agent's current session doesn't hold it";
+  "that message is from before a session handoff or a new session, and the agent's current session doesn't hold it";
 
 export const RESERVED_REWIND =
   "the thread is closing or its worktree is being cleaned up; rewind it after";

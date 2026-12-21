@@ -10,9 +10,10 @@ import { randomUUID } from "node:crypto";
 import type { ThreadStore } from "../persistence/thread-store.ts";
 import { relocatedText } from "./relocated-note.ts";
 import type { Runtime } from "./runtime-state.ts";
+import { isRestartMarker } from "./session-restarts.ts";
 
 export interface SessionArrivalDeps {
-  readonly store: Pick<ThreadStore["Service"], "getThread" | "updateThread">;
+  readonly store: Pick<ThreadStore["Service"], "getThread" | "updateThread" | "lastMessages">;
   readonly publishUpsert: (thread: Thread) => Effect.Effect<void>;
   /** The thread's recent turns as an agent reads them; `movedFrom` names the Gram it came from. */
   readonly seed: (
@@ -40,7 +41,8 @@ export interface SessionArrival {
  * recorded as not having, so nothing calls it the same conversation and the machine the thread
  * left keeps the files. So is one whose open fell back to a new session with no turns to give it
  * (`lost` absent, its conversation marked unused). Each is marked as said on the
- * thread as it is taken.
+ * thread as it is taken. A session whose turns never reached it reads them again:
+ * they wait in memory for the first input, so a Gram that restarted before one lost them.
  */
 export const makeSessionArrival =
   ({ store, publishUpsert, seed }: SessionArrivalDeps) =>
@@ -48,6 +50,12 @@ export const makeSessionArrival =
     Effect.gen(function* () {
       const agent = thread.model.agent;
       let reads = lost;
+      if (
+        reads === undefined &&
+        thread.agentSessionUnused === true &&
+        (yield* turnsStillOwed(store, rt.threadId))
+      )
+        reads = yield* seed(rt, agent);
       const cameFrom = thread.transferredFrom;
       if (cameFrom !== undefined && cameFrom.seeded !== true && reads === undefined) {
         reads = yield* seed(rt, agent, cameFrom.name);
@@ -114,23 +122,45 @@ export const conversationLostNotice = (
 });
 
 /**
- * The transcript's mark where a session opened: that the thread moved to another machine, which
- * says itself whether the conversation came, or that the agent's own conversation wasn't found.
- * None where the session is the same conversation in the same place.
+ * The transcript's marks where a session opened, taking the restarts `rt` was waiting to mark: that
+ * the thread moved to another machine, which says itself whether the conversation came; that the
+ * agent's own conversation wasn't found; and that it restarted. A restart's mark says the
+ * conversation is the same one, so there is none where it wasn't found. None at all where the
+ * session is the same conversation in the same place.
  */
-export const sessionArrivalPart = (
-  moved: SessionArrival["marker"],
-  conversationLost: ConversationLost | undefined,
+export const takeSessionMarks = (
+  rt: Pick<Runtime, "machineRestart" | "restartMarker">,
+  opened: Pick<SessionArrival, "marker"> & {
+    readonly conversationLost: ConversationLost | undefined;
+  },
   at: number,
 ) => {
-  if (moved === undefined && conversationLost === undefined) return undefined;
-  return {
-    type: "data-session-restart" as const,
-    id: randomUUID(),
-    data: {
-      at,
-      ...(moved !== undefined ? { relocated: moved } : {}),
-      ...(moved === undefined && conversationLost !== undefined ? { conversationLost } : {}),
-    },
-  };
+  const { machineRestart, restartMarker } = rt;
+  rt.machineRestart = undefined;
+  rt.restartMarker = undefined;
+  const { marker: relocated, conversationLost } = opened;
+  const marks: Array<SessionRestartData> = [];
+  if (relocated !== undefined) marks.push({ at, relocated });
+  else if (conversationLost !== undefined) marks.push({ at, conversationLost });
+  if (conversationLost === undefined) {
+    if (machineRestart !== undefined) marks.push({ at, machineRestart });
+    if (restartMarker !== undefined)
+      marks.push(restartMarker === "asked" ? { at } : { at, reason: restartMarker });
+  }
+  return marks.map((data) => ({ type: "data-session-restart" as const, id: randomUUID(), data }));
 };
+
+const turnsStillOwed = (store: SessionArrivalDeps["store"], threadId: ThreadId) =>
+  Effect.map(store.lastMessages(threadId, 16), (messages) => {
+    const lost = messages.findLastIndex((message) =>
+      message.parts.some(
+        (part) => part.type === "data-session-restart" && part.data.conversationLost === "rebuilt",
+      ),
+    );
+    return (
+      lost >= 0 &&
+      messages
+        .slice(lost + 1)
+        .every((message) => message.role === "user" || isRestartMarker(message))
+    );
+  });
