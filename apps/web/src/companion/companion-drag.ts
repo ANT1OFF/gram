@@ -190,7 +190,6 @@ export function useAvatarDrag({
     };
   }, [ending]);
   const onClick = (event: MouseEvent<HTMLButtonElement>) => {
-    // A click can follow a captured drag. Keyboard activation has no pointer sequence.
     if (event.detail !== 0 && dragged.current) return;
     onTap();
   };

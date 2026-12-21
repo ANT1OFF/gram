@@ -480,7 +480,6 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
 
   let checkPins = true;
   const onActive = (socket: string, active: ActiveWindow | undefined, clientsJson?: string) => {
-    // Do not replay stale stacking or step-aside decisions after a long drag.
     if (drag !== undefined) {
       checkPins = true;
       return;
@@ -658,8 +657,6 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
       if (drag === session) drag = undefined;
     });
     drag = session;
-    // Reserve placement through the last acknowledged move. An immediate second press
-    // can queue its own session, but fits and placement reads cannot race the first drop.
     void serial(async () => {
       if (placer !== owner) return;
       const result = await session.run(restingSide);

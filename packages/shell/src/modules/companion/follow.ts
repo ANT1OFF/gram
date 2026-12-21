@@ -80,8 +80,6 @@ export function followPointer(from: Box, pressedAt: Point, deps: FollowDeps) {
     stop: async (release = deps.cursor()) => {
       ended = true;
       cancel();
-      // Take the release sample before waiting. The pointer may already be on its way
-      // to the next press by the time the compositor acknowledges the previous move.
       const [pointer] = await Promise.all([release, inFlight]);
       await move(pointer);
       return last;

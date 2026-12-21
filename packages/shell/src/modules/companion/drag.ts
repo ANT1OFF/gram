@@ -47,20 +47,16 @@ export function createDrag(
       if (stopped === "cancel") return;
       const icon = grip.corner === undefined ? box : iconOf(box, grip.corner, restingSide);
       const estimated = { x: icon.x + grip.x * scale, y: icon.y + grip.y * scale };
-      // A CSS press can lose a fraction of a pixel at each edge of a resized hint.
-      // Prefer the native sample only within rounding distance: on a fast start
-      // the compositor may already be reporting motion by the time it answers.
-      const tolerance = Math.ceil(scale);
+      const roundingTolerance = Math.ceil(scale);
       const start =
         press !== undefined &&
-        Math.abs(press.x - estimated.x) <= tolerance &&
-        Math.abs(press.y - estimated.y) <= tolerance
+        Math.abs(press.x - estimated.x) <= roundingTolerance &&
+        Math.abs(press.y - estimated.y) <= roundingTolerance
           ? press
           : estimated;
       follow = followPointer(box, start, {
         cursor: owner.cursor,
         move,
-        // At a display seam, the grabbed point can cross before the window centre.
         clamp: (target, pointer) =>
           within(target, areaFor({ ...pointer, width: 1, height: 1 }, areas) ?? area),
         onError: (error) => log("companion: drag", error),
