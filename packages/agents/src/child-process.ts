@@ -2,7 +2,13 @@ import { batchFileInvocation, isWindowsBatchFile } from "@gram/contracts/shell";
 import type { EndedEvent } from "@gram/contracts";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 
-import { endLaunchedAgent, findLaunchedAgent } from "./launched-agent.ts";
+import {
+  endLaunchedAgent,
+  endOnceSeen,
+  findLaunchedAgent,
+  type LaunchedAgent,
+  pidExists,
+} from "./launched-agent.ts";
 
 export const isRunning = (child: ChildProcess): boolean =>
   child.exitCode === null && child.signalCode === null;
@@ -98,6 +104,7 @@ export const endInputAndWait = (child: ChildProcess, boundMs: number): Promise<b
   });
 
 interface Launched {
+  readonly agent: LaunchedAgent;
   ending?: Promise<void>;
   graceMs: number;
 }
@@ -108,31 +115,32 @@ const leftByLauncher = new Set<Launched>();
  * Looks for the agent `child` runs when `child` is only a launcher script (see
  * `findLaunchedAgent`), and from then on ends that agent once the launcher has exited, however it
  * did: `stopChild` and an update's stop wait for it too, and it counts as running until it is
- * gone. Call it once the agent is up; `args` are those `child` was started with.
+ * gone. Call it once the agent is up; `args` are those `child` was started with. A launcher that
+ * exits during the lookup is followed no further, since its pid may be another's by then.
  */
 export const followLaunchedAgent = async (
   child: ChildProcess,
   args: ReadonlyArray<string>,
 ): Promise<void> => {
   if (child.pid === undefined || !isRunning(child)) return;
-  const agent = await findLaunchedAgent(child.pid, args);
-  if (agent === undefined || launchedAgents.has(child)) return;
-  const launched: Launched = { graceMs: 3_000 };
+  const agent = await findLaunchedAgent(child.pid, child.spawnfile, args);
+  if (agent === undefined || !isRunning(child) || launchedAgents.has(child)) return;
+  const launched: Launched = { agent, graceMs: 3_000 };
   launchedAgents.set(child, launched);
-  const end = () => {
+  child.once("exit", () => {
     leftByLauncher.add(launched);
     launched.ending = endLaunchedAgent(agent, launched.graceMs).then((how) => {
-      if (how !== "running") leftByLauncher.delete(launched);
       if (how !== "asked") notOrderly(child, true);
+      if (how !== "running") leftByLauncher.delete(launched);
+      else void endOnceSeen(agent).then(() => leftByLauncher.delete(launched));
     });
-  };
-  if (isRunning(child)) child.once("exit", end);
-  else end();
+  });
 };
 
 /** How many owned agent processes are still running. */
 export const runningOwnedAgents = (): number =>
-  [...ownedAgents.keys()].filter((child) => isRunning(child)).length + leftByLauncher.size;
+  [...ownedAgents.keys()].filter((child) => isRunning(child)).length +
+  [...leftByLauncher].filter(({ agent }) => pidExists(agent.pid)).length;
 
 /**
  * For an update only: stops every owned `serve` child through its normal `stopChild` path, then

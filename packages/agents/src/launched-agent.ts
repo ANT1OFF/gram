@@ -1,29 +1,35 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { setTimeout } from "node:timers/promises";
+import { basename, isAbsolute } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
-const PS = ["/bin/ps", "/usr/bin/ps"].find((path) => existsSync(path)) ?? "ps";
+/** The program that lists processes; a test gives one of its own that fails or never answers. */
+export const processLister = {
+  path: ["/bin/ps", "/usr/bin/ps"].find((path) => existsSync(path)) ?? "ps",
+};
 const PS_TIMEOUT_MS = 2_000;
 const POLL_MS = 50;
+const MIN_LOOKS = 3;
 const KILLED_WAIT_MS = 1_000;
+const LOOK_AGAIN_MS = 2_000;
 
 const readProcesses = (args: ReadonlyArray<string>): Promise<ReadonlyArray<string> | undefined> =>
   new Promise((resolve) => {
-    execFile(
-      PS,
+    const ps = execFile(
+      processLister.path,
       ["-ww", ...args],
-      {
-        env: { ...process.env, LC_ALL: "C" },
-        timeout: PS_TIMEOUT_MS,
-        maxBuffer: 4 * 1024 * 1024,
+      { env: { ...process.env, LC_ALL: "C", TZ: "UTC" }, maxBuffer: 16 * 1024 * 1024 },
+      (error, stdout) => {
+        clearTimeout(timer);
+        if (error === null) resolve(stdout.split("\n").filter((line) => line.trim() !== ""));
+        else resolve(typeof error.code === "number" ? [] : undefined);
       },
-      (error, stdout) =>
-        resolve(
-          error !== null && typeof error.code !== "number"
-            ? undefined
-            : stdout.split("\n").filter((line) => line.trim() !== ""),
-        ),
     );
+    const timer = setTimeout(() => {
+      ps.kill("SIGKILL");
+      ps.unref();
+      resolve(undefined);
+    }, PS_TIMEOUT_MS);
   });
 
 /** A process Gram didn't start itself, told from a later one with its pid by its start time. */
@@ -32,65 +38,90 @@ export interface LaunchedAgent {
   readonly start: string;
 }
 
-const under = async (root: number): Promise<ReadonlyArray<number>> => {
-  const children = new Map<number, number[]>();
-  for (const line of (await readProcesses(["-A", "-o", "pid=,ppid="])) ?? []) {
-    const [pid, parent] = line.trim().split(/\s+/).map(Number);
-    if (pid === undefined || parent === undefined) continue;
-    children.set(parent, [...(children.get(parent) ?? []), pid]);
+/** Whether any process has `pid`, one that exited and wasn't reaped yet included. */
+export const pidExists = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
   }
-  const found: number[] = [];
-  const queue = [root];
-  for (let next = queue.shift(); next !== undefined; next = queue.shift())
-    for (const pid of children.get(next) ?? []) {
-      if (pid === root || found.includes(pid)) continue;
-      found.push(pid);
-      queue.push(pid);
-    }
-  return found;
 };
 
-const DETAILS = /^\s*(\d+)\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s+(.*)$/;
+interface Listed extends LaunchedAgent {
+  readonly parent: number;
+  readonly command: string;
+}
+
+const LISTED = /^\s*(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s*(.*)$/;
+
+const listProcesses = async (): Promise<ReadonlyArray<Listed>> =>
+  ((await readProcesses(["-A", "-o", "pid=,ppid=,lstart=,args="])) ?? []).flatMap((line) => {
+    const [, pid, parent, start, command] = LISTED.exec(line) ?? [];
+    return pid === undefined || parent === undefined || start === undefined || command === undefined
+      ? []
+      : [
+          {
+            pid: Number(pid),
+            parent: Number(parent),
+            start: start.replaceAll(/\s+/g, " "),
+            command: command.trimEnd(),
+          },
+        ];
+  });
+
+const runsScript = (command: string, binary: string, ending: string): boolean => {
+  if (!command.endsWith(ending)) return false;
+  const run = command.slice(0, -ending.length);
+  return (
+    run !== binary &&
+    (run.endsWith(` ${binary}`) || (!isAbsolute(binary) && run.endsWith(`/${basename(binary)}`)))
+  );
+};
 
 /**
- * The agent a launcher script (`launcher`) started without becoming it: the process under it whose
- * command line ends in the `args` the launcher was given. Undefined when there is none, as when the
- * agent was started directly or the script used `exec`, when it can't be told, and on Windows,
- * where a stop ends the whole tree.
+ * The agent that `launcher`, a running child of Gram's, started without becoming it, when `binary`
+ * is a script: the nearest process under it whose command line ends in the `args` the launcher was
+ * given. All of it is told from one listing, so the start time is that of the process seen under
+ * the launcher. Undefined when that isn't certain: the launcher runs something other than its
+ * script by now (`exec`), or no script at all, so what is under it is the agent's own; two
+ * processes match side by side; or the listing failed. Also undefined on Windows, where a stop ends
+ * the whole tree.
  */
 export const findLaunchedAgent = async (
   launcher: number,
+  binary: string,
   args: ReadonlyArray<string>,
 ): Promise<LaunchedAgent | undefined> => {
   if (process.platform === "win32" || args.length === 0) return undefined;
-  const pids = await under(launcher);
-  if (pids.length === 0) return undefined;
   const ending = ` ${args.join(" ")}`;
-  const matching = new Map<number, string>();
-  const listed = await readProcesses(["-o", "pid=,lstart=,args=", "-p", pids.join(",")]);
-  for (const line of listed ?? []) {
-    const details = DETAILS.exec(line);
-    if (details !== null && details[3]!.trimEnd().endsWith(ending))
-      matching.set(Number(details[1]), details[2]!.replaceAll(/\s+/g, " "));
-  }
-  const pid = pids.findLast((each) => matching.has(each));
-  return pid === undefined ? undefined : { pid, start: matching.get(pid)! };
+  const listed = await listProcesses();
+  const root = listed.find(({ pid }) => pid === launcher);
+  if (root === undefined || !runsScript(root.command, binary, ending)) return undefined;
+  const seen = new Set([launcher]);
+  const matching: Listed[] = [];
+  const parents = [launcher];
+  for (let parent = parents.shift(); parent !== undefined; parent = parents.shift())
+    for (const each of listed) {
+      if (each.parent !== parent || seen.has(each.pid)) continue;
+      seen.add(each.pid);
+      if (each.command.endsWith(ending)) matching.push(each);
+      else parents.push(each.pid);
+    }
+  const [agent, another] = matching;
+  return agent === undefined || another !== undefined
+    ? undefined
+    : { pid: agent.pid, start: agent.start };
 };
 
 type Seen = "here" | "gone" | "unknown";
 
 const look = async ({ pid, start }: LaunchedAgent): Promise<Seen> => {
-  try {
-    process.kill(pid, 0);
-  } catch {
-    return "gone";
-  }
+  if (!pidExists(pid)) return "gone";
   const lines = await readProcesses(["-o", "stat=,lstart=", "-p", String(pid)]);
-  if (lines === undefined) return "unknown";
-  const [stat, ...started] = (lines[0] ?? "").trim().split(/\s+/);
-  return stat !== undefined && !stat.startsWith("Z") && started.join(" ") === start
-    ? "here"
-    : "gone";
+  const [stat, ...started] = (lines?.[0] ?? "").trim().split(/\s+/);
+  if (stat === undefined || stat === "") return pidExists(pid) ? "unknown" : "gone";
+  return !stat.startsWith("Z") && started.join(" ") === start ? "here" : "gone";
 };
 
 const signal = (pid: number, name: NodeJS.Signals) => {
@@ -99,29 +130,55 @@ const signal = (pid: number, name: NodeJS.Signals) => {
   } catch (_exitedSinceTheRead) {}
 };
 
-const lookWithin = async (agent: LaunchedAgent, ms: number): Promise<Seen> => {
+const lookUntil = async (
+  agent: LaunchedAgent,
+  wanted: (seen: Seen) => boolean,
+  ms: number,
+): Promise<Seen> => {
   const deadline = Date.now() + ms;
-  for (;;) {
+  for (let looks = 1; ; looks++) {
     const seen = await look(agent);
-    if (seen === "gone" || Date.now() >= deadline) return seen;
-    await setTimeout(POLL_MS);
+    if (wanted(seen) || (looks >= MIN_LOOKS && Date.now() >= deadline)) return seen;
+    await sleep(POLL_MS);
   }
 };
 
+const isKnown = (seen: Seen) => seen !== "unknown";
+const isGone = (seen: Seen) => seen === "gone";
+
 /**
  * Ends an agent whose launcher is gone, as `stopChild` ends a direct child: SIGTERM, then SIGKILL
- * after `graceMs`, each only to a process just seen to be that agent. Resolves how it went:
- * `asked` when it exited by itself or on the SIGTERM, `running` when it wasn't seen to exit.
+ * after `graceMs`, each only to a process just seen to be that agent; a look that fails is tried
+ * again. Resolves how it went: `asked` when it exited by itself or on the SIGTERM, `running` when
+ * it wasn't seen to exit (`endOnceSeen`).
  */
 export const endLaunchedAgent = async (
   agent: LaunchedAgent,
   graceMs: number,
 ): Promise<"asked" | "forced" | "running"> => {
-  const first = await look(agent);
-  if (first === "gone") return "asked";
-  if (first === "here") signal(agent.pid, "SIGTERM");
-  const asked = await lookWithin(agent, graceMs);
-  if (asked === "gone") return "asked";
-  if (asked === "here") signal(agent.pid, "SIGKILL");
-  return (await lookWithin(agent, KILLED_WAIT_MS)) === "gone" ? "forced" : "running";
+  const first = await lookUntil(agent, isKnown, graceMs);
+  if (first !== "here") return first === "gone" ? "asked" : "running";
+  signal(agent.pid, "SIGTERM");
+  if ((await lookUntil(agent, isGone, graceMs)) === "gone") return "asked";
+  const late = await lookUntil(agent, isKnown, KILLED_WAIT_MS);
+  if (late !== "here") return late === "gone" ? "asked" : "running";
+  signal(agent.pid, "SIGKILL");
+  return (await lookUntil(agent, isGone, KILLED_WAIT_MS)) === "gone" ? "forced" : "running";
+};
+
+/**
+ * Goes on looking for an agent `endLaunchedAgent` left `running`, for as long as Gram runs, and
+ * ends it once it is seen: SIGTERM, then SIGKILL if a later look still finds it. Resolves once it
+ * is gone.
+ */
+export const endOnceSeen = async (agent: LaunchedAgent): Promise<void> => {
+  let next: NodeJS.Signals = "SIGTERM";
+  for (;;) {
+    await sleep(LOOK_AGAIN_MS, undefined, { ref: false });
+    const seen = await look(agent);
+    if (seen === "gone") return;
+    if (seen === "unknown") continue;
+    signal(agent.pid, next);
+    next = "SIGKILL";
+  }
 };
