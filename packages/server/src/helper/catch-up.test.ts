@@ -162,6 +162,8 @@ describe("worker catch-up", () => {
     expect(validCatchUp({ catchUp: "One. Two. Three." })).toBeUndefined();
     expect(validCatchUp({ catchUp: "x".repeat(CATCH_UP_MAX_CHARS + 1) })).toBeUndefined();
     expect(validCatchUp({ catchUp: "It fixed **this**." })).toBeUndefined();
+    expect(validCatchUp({ catchUp: "It fixed `src/a.ts`." })).toBe("It fixed src/a.ts.");
+    expect(validCatchUp({ catchUp: "```" })).toBeUndefined();
     expect(validCatchUp({ catchUp: "Line one\nline two." })).toBeUndefined();
     expect(validCatchUp({ catchUp: "It opened #212." })).toBe("It opened #212.");
     expect(validCatchUp({ catchUp: "" })).toBeUndefined();
