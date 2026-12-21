@@ -4,6 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { isCompanionCommand, type CompanionCommand } from "@gram/contracts/desktop-bridge";
 
+import { overlaps } from "./aside.ts";
 import type { Box } from "./geometry.ts";
 
 const TIMEOUT_MS = 1500;
@@ -136,6 +137,8 @@ interface HyprClient {
   readonly size: readonly [number, number];
   readonly floating?: boolean;
   readonly mapped?: boolean;
+  readonly pinned?: boolean;
+  readonly visible?: boolean;
   readonly monitor?: number;
 }
 
@@ -155,6 +158,8 @@ export function readClients(json: string): readonly HyprClient[] {
     const size = "size" in entry ? entry.size : undefined;
     const floating = "floating" in entry ? entry.floating : undefined;
     const mapped = "mapped" in entry ? entry.mapped : undefined;
+    const pinned = "pinned" in entry ? entry.pinned : undefined;
+    const visible = "visible" in entry ? entry.visible : undefined;
     const monitor = "monitor" in entry ? entry.monitor : undefined;
     return typeof address === "string" &&
       typeof pid === "number" &&
@@ -170,11 +175,50 @@ export function readClients(json: string): readonly HyprClient[] {
             size,
             ...(typeof floating === "boolean" ? { floating } : {}),
             ...(typeof mapped === "boolean" ? { mapped } : {}),
+            ...(typeof pinned === "boolean" ? { pinned } : {}),
+            ...(typeof visible === "boolean" ? { visible } : {}),
             ...(typeof monitor === "number" ? { monitor } : {}),
           },
         ]
       : [];
   });
+}
+
+export const boxOf = (client: {
+  readonly at: readonly [number, number];
+  readonly size: readonly [number, number];
+}): Box => ({
+  x: client.at[0],
+  y: client.at[1],
+  width: client.size[0],
+  height: client.size[1],
+});
+
+/**
+ * Hyprland stacks pinned windows over ordinary floats, but another pin can cover the icon.
+ * Within that layer, j/clients lists the top window last. Only lift our own mapped window
+ * when covered, without moving focus or changing the other window's pin.
+ */
+export function raiseIfCovered(
+  clients: readonly HyprClient[],
+  pid: number,
+  title: string,
+): string | undefined {
+  const index = clients.findIndex((each) => each.pid === pid && each.title === title);
+  const own = clients[index];
+  if (!own?.pinned || !own.mapped || !own.visible || !/^0x[0-9a-f]+$/i.test(own.address))
+    return undefined;
+  const covered = clients.some(
+    (other, i) =>
+      i > index &&
+      other.pinned &&
+      other.mapped &&
+      other.visible &&
+      overlaps(boxOf(own), boxOf(other)),
+  );
+  return covered
+    ? `dispatch hl.dsp.window.alter_zorder({ mode = "top", window = "address:${own.address}" })`
+    : undefined;
 }
 
 const isQuad = (value: unknown): value is readonly [number, number, number, number] =>

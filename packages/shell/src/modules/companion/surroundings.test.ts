@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { distanceTo, stepAside } from "./aside.ts";
+import { distanceTo, stepAside, trackWindowDrop } from "./aside.ts";
 import {
   idleSinceOf,
   isSurroundingsEvent,
@@ -31,6 +31,29 @@ describe("readActiveWindow", () => {
       box: { x: 0, y: 0, width: 1920, height: 1080 },
     });
     expect(readActiveWindow(JSON.stringify({ ...active, fullscreen: 0 }))?.fullscreen).toBe(false);
+  });
+  it("keeps the companion visible over a maximized window and hides for true fullscreen", () => {
+    expect(readActiveWindow(JSON.stringify({ ...active, fullscreen: 1 }))).toMatchObject({
+      fullscreen: false,
+      maximized: true,
+    });
+    expect(readActiveWindow(JSON.stringify({ ...active, fullscreen: true }))?.fullscreen).toBe(
+      true,
+    );
+  });
+  it("steps aside after a floating window moves and settles, but not after restore", () => {
+    const dropped = trackWindowDrop();
+    const observe = (x: number, fullscreen: number) =>
+      dropped(
+        readActiveWindow(JSON.stringify({ ...active, floating: true, fullscreen, at: [x, 0] })),
+      );
+    observe(100, 0);
+    observe(0, 1);
+    observe(100, 0);
+    expect(observe(100, 0)).toBeUndefined();
+    expect(observe(80, 0)).toBeUndefined();
+    expect(observe(80, 0)?.box.x).toBe(80);
+    expect(observe(80, 0)).toBeUndefined();
   });
   it("is nothing when nothing is focused or the answer is not JSON", () => {
     expect(readActiveWindow("{}")).toBeUndefined();
@@ -67,6 +90,7 @@ describe("Hyprland's event lines", () => {
   });
   it("looks again after focus, fullscreen and window changes, not after a title change", () => {
     expect(isSurroundingsEvent("fullscreen>>1")).toBe(true);
+    expect(isSurroundingsEvent("pin>>abc,1")).toBe(true);
     expect(isSurroundingsEvent("activewindowv2>>0xabc")).toBe(true);
     expect(isSurroundingsEvent("closewindow>>0xabc")).toBe(true);
     expect(isSurroundingsEvent("windowtitle>>0xabc")).toBe(false);

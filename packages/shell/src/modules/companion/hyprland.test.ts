@@ -5,6 +5,7 @@ import {
   companionDispatches,
   dispatched,
   hyprlandSocket,
+  raiseIfCovered,
   readActiveAddress,
   readClients,
   readCompanionEvent,
@@ -105,6 +106,26 @@ const client = (address: string, pid: number, title: string, floating: boolean, 
   size: [800, 600],
   floating,
   mapped,
+});
+
+describe("raiseIfCovered", () => {
+  const title = "Gram companion";
+  const icon = { ...client("0x1", 7, title, true), pinned: true, visible: true };
+  const cover = { ...client("0x2", 9, "Cover", true), pinned: true, visible: true };
+  const raise = (...clients: unknown[]) =>
+    raiseIfCovered(readClients(JSON.stringify(clients)), 7, title);
+
+  it("raises only the companion when another pin covers it, leaving keyboard focus alone", () => {
+    expect(raise(icon, cover)).toBe(
+      'dispatch hl.dsp.window.alter_zorder({ mode = "top", window = "address:0x1" })',
+    );
+    expect(raise(cover, icon)).toBeUndefined();
+    expect(raise(icon, { ...cover, pinned: false })).toBeUndefined();
+    expect(raise(icon, { ...cover, at: [800, 0] })).toBeUndefined();
+    expect(raise(icon, { ...cover, visible: false })).toBeUndefined();
+    expect(raise({ ...icon, mapped: false }, cover)).toBeUndefined();
+    expect(raise({ ...icon, pid: 8 }, cover)).toBeUndefined();
+  });
 });
 
 describe("tiledAppWindows", () => {
