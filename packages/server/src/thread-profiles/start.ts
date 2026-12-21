@@ -676,7 +676,7 @@ export const makeProfileStarter = ({
     threadId: ThreadId,
     to: HostId,
     value?: unknown,
-    options: { readonly lost?: boolean } = {},
+    options: { readonly lost?: boolean; readonly continueTurn?: boolean } = {},
   ): Effect.Effect<ProfileMoved, InvalidState> =>
     Effect.gen(function* () {
       if (!embeddingOn(yield* store.getSettings)) return yield* refuse(PROFILES_OFF);
@@ -753,7 +753,10 @@ export const makeProfileStarter = ({
             return { ...checkout, hostId: to };
           });
           const carryOn =
-            options.lost === true && lostTurn !== undefined && (yield* lostTurn.owed(thread));
+            options.lost === true &&
+            lostTurn !== undefined &&
+            (yield* lostTurn.owed(thread)) &&
+            options.continueTurn !== false;
           const moved = yield* relocate(threadId, {
             from: checkout,
             prepare,

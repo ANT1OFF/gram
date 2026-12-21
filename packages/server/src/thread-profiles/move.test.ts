@@ -465,6 +465,12 @@ describe("moving a profile thread leaves nothing of it on the old machine (REVIE
       yield* lost.starter.moveOne(ID, NEXT, undefined, { lost: true });
       expect(lost.calls.filter((call) => call.startsWith("continue"))).toHaveLength(1);
 
+      const given = setup({ rest: "working", status: "running", lostTurn: true });
+      yield* Effect.addFinalizer(() => Effect.sync(given.cleanup));
+      const upTo = { lost: true, continueTurn: false };
+      expect((yield* given.starter.moveOne(ID, NEXT, undefined, upTo)).moved).toBe(true);
+      expect(given.calls).not.toContain(`continue ${ID}`);
+
       const away = setup({ lostTurn: true });
       yield* Effect.addFinalizer(() => Effect.sync(away.cleanup));
       yield* away.starter.moveOne(ID, NEXT);

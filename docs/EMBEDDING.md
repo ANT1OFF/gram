@@ -62,7 +62,8 @@ each of those threads to go on, in the same conversation on the same machine.
 - **A machine gone for good.** A thread moved to a new one with `lost: true`
   ([moving a thread](THREAD_PROFILES.md#moving-a-thread-to-another-machine)) carries on the turn the
   old one took with it the same way: in a new session given the recent turns, told that its files
-  there are gone. A machine lost over an hour ago leaves its turn to the thread's people.
+  there are gone. A machine lost over an hour ago leaves its turn to the thread's people, and so does
+  `continueTurn: false`, for work the platform has given up on.
 
 The [event sink](DOCKER.md#event-sink) is told of every turn a restart or a lost machine cut off,
 before anything carries it on: `turn.cut` `{id, turnId, startedAt}`. A platform that sits between
