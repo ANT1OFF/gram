@@ -118,6 +118,7 @@ const mib = (bytes: number) => Math.round(bytes / 2 ** 20).toLocaleString("en-US
 export const storeNotice = (
   workspaceId: WorkspaceId,
   trouble: SharedStoreTrouble,
+  path: string,
 ): SharedNotice => ({
   workspaceId,
   kind: "store",
@@ -129,7 +130,7 @@ export const storeNotice = (
   text:
     trouble === "full"
       ? `The control plane's store of earlier versions of the shared folder holds ${mib(SHARED_STORE_MAX_BYTES)} MiB, its limit, and dropping the earlier versions it may drop didn't free enough room. Changes are still logged, but what they replace isn't kept and can't be restored. The folder itself syncs as before.`
-      : "The control plane couldn't keep an earlier version of a file in the shared folder (see the log for why): what was replaced may not be restorable. The folder itself syncs as before.",
+      : `The control plane couldn't keep an earlier version of “${path}” in the shared folder. That version may not be restorable. See the server log for details. The folder itself syncs as before.`,
 });
 
 /** Tells `key`'s new `state` once, with `notice` when there is one to give. */

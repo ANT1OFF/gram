@@ -17,6 +17,7 @@ export interface StoreRow {
   readonly refused?: boolean;
   readonly unlessLatest?: boolean;
   readonly loser?: boolean;
+  readonly stagingFailure?: string;
   readonly winnerAgain?: boolean;
 }
 
@@ -28,6 +29,7 @@ export interface StoreBody {
 
 /** What the store's worker does for one change: keep its bodies, then log its rows, in order. */
 export interface StoreJob {
+  readonly machine?: HostId;
   readonly task?: (tree: SharedTree) => Effect.Effect<void>;
   readonly path: string;
   readonly rows: ReadonlyArray<StoreRow>;

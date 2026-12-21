@@ -371,11 +371,11 @@ export const makeSharedFolders = (
                 const tidy = tidyNotice(workspaceId, latest, reads, now);
                 yield* tell(`tidy server ${workspaceId}`, tidy?.state ?? "ok", tidy?.notice);
               }).pipe(Effect.ignore),
-            trouble: (workspaceId, trouble, holds) =>
+            trouble: (workspaceId, trouble, holds, path) =>
               tell(
                 `store-${trouble} server ${workspaceId}`,
                 holds ? trouble : "",
-                holds ? storeNotice(workspaceId, trouble) : undefined,
+                holds ? storeNotice(workspaceId, trouble, path) : undefined,
               ),
           });
 
