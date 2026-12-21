@@ -826,6 +826,8 @@ monitor notices, a turn's changed-files card, recaps and catch-ups, compaction, 
 wait markers, monitor and dream reports, handoffs, and the strip of running subagents. A running
 turn shows one "Working" line with its time, in place of a compaction's or a start's steps. It is one switch for every thread, kept across
 launches, and it only changes the view: the trace and the side panels still show the work.
+A page that embeds a thread can ask for less still, only what the agent sent the person
+([`ShellThread`'s `view`](EMBEDDED_WEB_APP.md)).
 
 ### Playbooks
 

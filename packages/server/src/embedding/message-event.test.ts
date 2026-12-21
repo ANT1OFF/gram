@@ -14,6 +14,15 @@ const tool = (id: string, output: unknown, input: unknown = { command: "ls" }) =
   output,
 });
 
+const send = (id: string, state: string, text: string) => ({
+  type: "dynamic-tool",
+  toolName: "mcp__gram__message_user",
+  toolCallId: id,
+  state,
+  input: { text },
+  ...(state === "output-available" ? { output: "ok" } : { errorText: "refused" }),
+});
+
 const message = (parts: ReadonlyArray<unknown>, metadata: Record<string, unknown> = {}) =>
   ({
     id: "m1",
@@ -34,6 +43,25 @@ const stored = (one: GramUIMessage, more: Partial<StoredMessage> = {}): StoredMe
 const where = { threadId: "thread-1" as ThreadId, workspaceId: "ws-1" };
 
 describe("a stored message as the sink sends it", () => {
+  it("says what the agent sent the person as text, after the call that sent it", () => {
+    const sent = send("a", "output-available", "Twelve orders.");
+    const refused = send("b", "output-error", "Never shown.");
+    const one = message([sent, refused, { type: "text", text: "Sent." }]);
+    expect(messageEvent(where, stored(one), 5000)).toMatchObject({
+      data: {
+        message: {
+          parts: [
+            sent,
+            { type: "text", text: "Twelve orders." },
+            refused,
+            { type: "text", text: "Sent." },
+          ],
+        },
+        truncated: false,
+      },
+    });
+  });
+
   it("is sent as stored when it fits, with its row's revision, role, turn and place", () => {
     const one = message([{ type: "text", text: "done" }, tool("a", "three files")]);
     expect(messageEvent(where, stored(one), 5000)).toEqual({

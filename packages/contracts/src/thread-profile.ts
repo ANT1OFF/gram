@@ -6,6 +6,7 @@ import {
   PROFILE_CHARTER_MAX,
   ProfileAutonomy,
   ProfileConnectorServer,
+  ProfileReplies,
   ReasoningVariant,
   type ThreadProfileBinding,
 } from "./domain.ts";
@@ -155,6 +156,8 @@ export const ThreadProfile = Schema.Struct({
   input: Schema.optionalKey(Schema.String),
   /** Absent is `worker`. */
   role: Schema.optionalKey(ProfileRole),
+  /** Absent: whatever the thread writes is its answer. */
+  replies: Schema.optionalKey(ProfileReplies),
 });
 export type ThreadProfile = typeof ThreadProfile.Type;
 
@@ -338,6 +341,7 @@ export const profileBindingOf = (profile: ThreadProfile): ThreadProfileBinding =
           ),
         ],
       }),
+  ...(profile.replies === undefined ? {} : { replies: profile.replies }),
 });
 
 /**

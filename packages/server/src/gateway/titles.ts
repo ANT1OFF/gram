@@ -5,6 +5,7 @@ import {
   type Thread,
   type ThreadId,
   type ThreadStatus,
+  wordsOf,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -22,7 +23,7 @@ const clippedTitle = (firstPrompt: string | undefined): string =>
 
 const textOf = (message: GramUIMessage | undefined): string =>
   (message?.parts ?? [])
-    .flatMap((part) => (part.type === "text" ? [part.text] : []))
+    .flatMap((part) => wordsOf(part) ?? [])
     .join("\n")
     .trim();
 

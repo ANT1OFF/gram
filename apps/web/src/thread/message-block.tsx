@@ -1,5 +1,6 @@
 import {
   effectiveCheckout,
+  isReplyReminder,
   type SubagentUsageData,
   type GramUIMessage,
   type ThreadId,
@@ -22,7 +23,6 @@ import { checkoutRelative } from "@/panels/files/files-store";
 import { formatMessageTime } from "@/lib/time";
 import { imageDataUrl, useAttachmentImage } from "@/panels/files/image-preview";
 import { copyText } from "@/settings/copy-text";
-import { useConversationOnly } from "@/stores/conversation-only";
 import { useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 import { useTurnFolds } from "@/stores/turn-folds";
@@ -55,6 +55,8 @@ import {
 import { WorkerQuestionCard } from "./worker-question-card";
 import { isNotice, leavesOut, showsInConversation } from "./conversation-only";
 import { isToolPart } from "./parts";
+import { shownMessageOf, showsInSimple, showsRowInSimple, simpleMarkdown } from "./simple-view";
+import { useTranscriptView } from "./transcript-view";
 import { HumanReviewNoticeCard, ReviewNoticeCard } from "./review-notice-card";
 import { TaskChip } from "./task-chip";
 import { WaitChip, WaitNoteLine } from "./waiting-tray";
@@ -62,7 +64,7 @@ import { ArtifactCard } from "./artifact-card";
 import { PreviewFileCard } from "./preview-file-card";
 import { previewableFiles } from "./preview-files";
 import { publishedArtifacts } from "./published-artifacts";
-import { ToolCard, useHasHostCard } from "./tool-cards";
+import { HostToolCard, ToolCard, useHasHostCard } from "./tool-cards";
 import { ToolGroup, TurnFoldRow } from "./tool-group";
 import { TurnTimelineButton } from "./turn-timeline";
 import { toolImagesOf, toolRuns, type MessageFold } from "./tool-group-model";
@@ -212,6 +214,8 @@ export interface MessageBlockProps {
   fold?: MessageFold | undefined;
   /** The reader opened that fold. */
   foldOpen?: boolean | undefined;
+  /** In the simple view: the first part of the closing words this reply answers in, if it does. */
+  closing?: number | undefined;
 }
 
 export const MessageBlock = memo(function MessageBlock({
@@ -225,6 +229,7 @@ export const MessageBlock = memo(function MessageBlock({
   turnUndo,
   fold,
   foldOpen = false,
+  closing,
 }: MessageBlockProps) {
   const topLevel = message.metadata?.parentToolUseId === undefined;
   const refPlugins = useRefPlugins();
@@ -236,10 +241,16 @@ export const MessageBlock = memo(function MessageBlock({
   const createdAt = message.metadata?.createdAt;
   const sentAt = createdAt === undefined ? undefined : formatMessageTime(createdAt);
   const floating = useOrchestratorStreamContext() !== undefined && topLevel;
-  const conversationOnly = useConversationOnly((s) => s.on);
+  const { conversationOnly, simple } = useTranscriptView();
 
   if (message.role === "user") {
-    if (conversationOnly && isNotice(message)) return null;
+    if (
+      simple
+        ? !showsRowInSimple(message, undefined, hasCard)
+        : conversationOnly && isNotice(message)
+    )
+      return null;
+    if (isReplyReminder(message)) return <ReplyReminderLine />;
     const notice = message.parts.find((p) => p.type === "data-review-notice");
     const humanReview = message.parts.find((p) => p.type === "data-human-review-notice");
     const digest = message.parts.find((p) => p.type === "data-orchestration-digest");
@@ -338,7 +349,12 @@ export const MessageBlock = memo(function MessageBlock({
     );
   }
 
-  if (conversationOnly && !showsInConversation(message)) return null;
+  if (
+    simple
+      ? !showsRowInSimple(message, closing, hasCard)
+      : conversationOnly && !showsInConversation(message)
+  )
+    return null;
   const streaming = streamingIds.has(message.id);
   const folded = fold !== undefined && !foldOpen;
   const actions = topLevel && !streaming && !(folded && fold.empty) && !isUndoReceipt(message);
@@ -385,6 +401,22 @@ export const MessageBlock = memo(function MessageBlock({
         <ToolImagesContext value={toolImages}>
           {message.parts.map((part, i) => {
             const key = `${message.id}:${i}`;
+            if (simple && !showsInSimple(part, i, closing, hasCard)) return null;
+            const sent = topLevel ? shownMessageOf(part) : undefined;
+            if (sent !== undefined) {
+              return (
+                <div key={key} data-testid="sent-message" className="contents">
+                  <MessageResponse
+                    isAnimating={animate && streaming && sent.state === "sending"}
+                    components={REF_COMPONENTS}
+                    rehypePlugins={refPlugins}
+                  >
+                    {sent.text}
+                  </MessageResponse>
+                </div>
+              );
+            }
+            if (simple && isToolPart(part)) return <HostToolCard key={key} part={part} />;
             if (conversationOnly && leavesOut(part)) {
               return isToolPart(part) ? (
                 <ToolImages
@@ -490,7 +522,7 @@ export const MessageBlock = memo(function MessageBlock({
             }
           })}
         </ToolImagesContext>
-        <PublishedFileCards threadId={threadId} parts={message.parts} />
+        <PublishedFileCards threadId={threadId} parts={message.parts} artifactsOnly={simple} />
       </MessageContent>
       {actions && turnEnd !== undefined && !conversationOnly && (
         <TurnFilesChip threadId={threadId} turnId={turnEnd} undo={turnUndo} />
@@ -501,6 +533,7 @@ export const MessageBlock = memo(function MessageBlock({
           message={message}
           turnEnd={turnEnd !== undefined}
           floating={floating}
+          {...(simple ? { plain: simpleMarkdown(message, closing) } : {})}
         />
       )}
       {fold !== undefined &&
@@ -514,12 +547,22 @@ export const MessageBlock = memo(function MessageBlock({
   );
 });
 
+function ReplyReminderLine() {
+  return (
+    <p data-testid="reply-reminder" className="my-1 text-meta text-muted-foreground">
+      The agent stopped without a message to you, so it was reminded to send one.
+    </p>
+  );
+}
+
 function PublishedFileCards({
   threadId,
   parts,
+  artifactsOnly,
 }: {
   threadId: ThreadId;
   parts: readonly unknown[];
+  artifactsOnly: boolean;
 }) {
   const artifacts = publishedArtifacts(parts);
   const sources = new Set(artifacts.flatMap((artifact) => artifact.source?.path ?? []));
@@ -528,7 +571,7 @@ function PublishedFileCards({
       {artifacts.map((artifact) => (
         <ArtifactCard key={artifact.url} threadId={threadId} artifact={artifact} />
       ))}
-      {previewableFiles(parts)
+      {(artifactsOnly ? [] : previewableFiles(parts))
         .filter((file) => !sources.has(file.path))
         .map((file) => (
           <PreviewFileCard key={file.path} threadId={threadId} file={file} />

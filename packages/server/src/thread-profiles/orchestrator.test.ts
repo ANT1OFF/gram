@@ -139,7 +139,7 @@ describe.skipIf(!hasGit)("an orchestrator started from a profile", () => {
         yield* turnOn;
         const store = yield* ThreadStore;
         const starter = yield* profileStarterHere;
-        yield* starter.startOne(profile(), { threadId: ID });
+        yield* starter.startOne(profile({ replies: "sent" }), { threadId: ID });
         const orchestrator = yield* waitSent(ID, 1);
         yield* completeTurn(orchestrator);
 
@@ -169,6 +169,9 @@ describe.skipIf(!hasGit)("an orchestrator started from a profile", () => {
         );
         expect(existsSync(join(worker.checkout.path, ".claude/skills/triage/SKILL.md"))).toBe(true);
         expect(worker.profile).toMatchObject({ charter: "", server: { url: GATEWAY } });
+        // It answers the orchestrator, not the person.
+        expect(worker.profile?.replies).toBeUndefined();
+        expect((yield* store.getThread(ID)).profile?.replies).toBe("sent");
         expect(session.options.mcpServer).toEqual({ name: "agent", url: GATEWAY });
         expect(session.options.instructions ?? "").not.toContain(CHARTER);
 

@@ -1,9 +1,13 @@
-import type {
-  SubagentUsageData,
-  GramUIMessage,
-  ThreadId,
-  TurnId,
-  TurnUndoData,
+import {
+  closingWords,
+  endedUnanswered,
+  isReplyReminder,
+  lastTurnOf,
+  type SubagentUsageData,
+  type GramUIMessage,
+  type ThreadId,
+  type TurnId,
+  type TurnUndoData,
 } from "@gram/contracts";
 import {
   measureElement,
@@ -23,7 +27,6 @@ import { cn } from "@/lib/utils";
 import { useOrchestratorStreamContext } from "@/orchestration/stream-context";
 import { lazyPart } from "@/lib/lazy-part";
 import { useThreadsStore } from "@/stores/threads";
-import { useConversationOnly } from "@/stores/conversation-only";
 import { isFoldOpen, useTurnFolds } from "@/stores/turn-folds";
 
 import { CompactingLine } from "./compaction-marker";
@@ -48,6 +51,9 @@ import { runningSubagents, type RunningSubagent } from "./subagent-strip-model";
 import type { ScrollAnchor } from "./find-bar";
 import { ConversationRail } from "./table-of-contents";
 import { showsInConversation } from "./conversation-only";
+import { showsRowInSimple } from "./simple-view";
+import { SilentTurnLine } from "./silent-turn-line";
+import { useTranscriptView } from "./transcript-view";
 import { incrementalTurnFolds, type MessageFold, type TurnFoldsCache } from "./tool-group-model";
 import { useHasHostCard } from "./tool-cards";
 import { useWaitLine, WaitLine } from "./wait-line";
@@ -78,6 +84,7 @@ const NO_SUBAGENTS: ReadonlyMap<string, readonly GramUIMessage[]> = new Map();
 const NO_SUBAGENT_USAGE: ReadonlyMap<string, SubagentUsageData> = new Map();
 const NOT_STREAMING: ReadonlySet<string> = new Set();
 const NO_FOLDS: ReadonlyMap<string, MessageFold> = new Map();
+const NO_CLOSINGS: ReadonlyMap<string, number> = new Map();
 
 const sameIds = (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
   a.size === b.size && [...a].every((id) => b.has(id));
@@ -287,7 +294,7 @@ export function Transcript({
   }, []);
   const stopReceipt = useStopReceipt(threadId);
   const waitLine = useWaitLine(threadId);
-  const conversationOnly = useConversationOnly((s) => s.on);
+  const { conversationOnly, simple, showDetails } = useTranscriptView();
   const working = useThreadsStore(
     (s) => conversationOnly && WORKING.has(s.byId[threadId]?.status ?? ""),
   );
@@ -296,17 +303,31 @@ export function Transcript({
     : undefined;
   const compactingLine = conversationOnly ? undefined : compaction;
   const startLine = conversationOnly ? undefined : startSteps;
-  const stopLine = conversationOnly ? undefined : stopReceipt;
+  const stopLine = conversationOnly && !simple ? undefined : stopReceipt;
+  const closings = useMemo(
+    () => (simple ? closingWords(messages, inProgress) : NO_CLOSINGS),
+    [simple, messages, inProgress],
+  );
+  const silentLine = useMemo(
+    () => simple && !inProgress && !waitLine && endedUnanswered(messages),
+    [simple, inProgress, waitLine, messages],
+  );
+  const sendsReplies = useThreadsStore((s) => s.byId[threadId]?.thread.profile?.replies === "sent");
   const tailLine =
     compactingLine !== undefined ||
     startLine !== undefined ||
     stopLine !== undefined ||
     waitLine ||
+    silentLine ||
     workingSince !== undefined;
   const endRoom = FADE_PX + (tailLine ? compactingRow : 0);
   const orchestrated = useOrchestratorStreamContext() !== undefined;
   const background = useThreadsStore((s) => s.byId[threadId]?.background);
   const hasCard = useHasHostCard();
+  const drawsRow = (message: GramUIMessage) =>
+    simple
+      ? showsRowInSimple(message, closings.get(message.id), hasCard)
+      : !conversationOnly || showsInConversation(message);
   const workingCalls = useStable(
     useMemo(() => {
       const runs =
@@ -403,7 +424,7 @@ export function Transcript({
     estimateSize: (index) => {
       const message = messages[index];
       if (message !== undefined && retryHidden.has(message.id)) return 0;
-      if (message !== undefined && conversationOnly && !showsInConversation(message)) return 0;
+      if (message !== undefined && !drawsRow(message)) return 0;
       return message ? estimateRowHeight(message, closedFold(message.id)) : 96;
     },
     overscan: 6,
@@ -793,7 +814,7 @@ export function Transcript({
         const id = message.id;
         const closed = closedFold(id);
         const retried = retryHidden.has(id);
-        const workOnly = conversationOnly && !showsInConversation(message);
+        const workOnly = !drawsRow(message);
         const hasTask = hasSubagentTool(message);
         const rowTurnEnd = turnEndOf(id);
         return (
@@ -830,6 +851,7 @@ export function Transcript({
                 turnUndo={rowTurnEnd === undefined ? undefined : turnUndos.get(rowTurnEnd)}
                 fold={folds.get(id)}
                 foldOpen={closed === undefined}
+                closing={closings.get(id)}
               />
             )}
             {cards &&
@@ -853,6 +875,11 @@ export function Transcript({
             <StopReceiptLine threadId={threadId} receipt={stopLine} />
           ) : workingSince !== undefined && !waitLine ? (
             <WorkingLine since={workingSince} />
+          ) : silentLine ? (
+            <SilentTurnLine
+              soon={sendsReplies && !lastTurnOf(messages).some(isReplyReminder)}
+              onDetails={showDetails}
+            />
           ) : (
             waitLine && <WaitLine threadId={threadId} />
           )}
@@ -883,7 +910,7 @@ export function Transcript({
           </button>
         )
       )}
-      {onChapterJump && (
+      {onChapterJump && !simple && (
         <ConversationRail
           chapters={chapters}
           currentId={currentId}

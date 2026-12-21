@@ -75,11 +75,14 @@ export function MessageActions({
   message,
   turnEnd = false,
   floating = false,
+  plain,
 }: {
   threadId: ThreadId;
   message: GramUIMessage;
   turnEnd?: boolean;
   floating?: boolean;
+  /** In the simple view: the words it shows, which is what Copy takes, with nothing beside it. */
+  plain?: string;
 }) {
   const isUser =
     message.role === "user" && !message.parts.some((part) => part.type === "data-thread-origin");
@@ -96,11 +99,13 @@ export function MessageActions({
       <CopyAction
         testId="message-copy"
         label="Copy message"
-        text={() => messageMarkdown(message)}
+        text={() => plain ?? messageMarkdown(message)}
       />
-      {!readOnly && <MessageMenu threadId={threadId} message={message} turnEnd={turnEnd} />}
+      {!readOnly && plain === undefined && (
+        <MessageMenu threadId={threadId} message={message} turnEnd={turnEnd} />
+      )}
       {!isUser && <SentAt message={message} />}
-      {!isUser && <ReplyTokens message={message} />}
+      {!isUser && plain === undefined && <ReplyTokens message={message} />}
     </div>
   );
 }

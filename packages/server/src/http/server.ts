@@ -154,6 +154,7 @@ import type { AgentHosts } from "../runtime/agent-hosts.ts";
 import type { TurnHooks } from "../runtime/hooks.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { HOST_STOP_PATHS, hostStopRoute } from "./host-stop-routes.ts";
+import { ReplyRemindersLive } from "../thread-profiles/replies.ts";
 import { startMachineUpkeep } from "./machine-upkeep.ts";
 import { makeMachineJobs } from "../host/machine-jobs.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
@@ -864,6 +865,7 @@ export const ServerCore = Layer.unwrap(
       ThreadImportsInboundLive.pipe(Layer.provide(ThreadTransfer.layer)),
       ConversationAppToolsLive,
       SuppliedSettingsLive,
+      ReplyRemindersLive,
     )
       .pipe(Layer.provideMerge(PrDependenciesLive))
       .pipe(Layer.provideMerge(VerifyStatusLive))

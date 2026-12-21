@@ -90,6 +90,7 @@ import {
   WorkerReport,
   WorkspaceId,
   WorkspaceState,
+  wordsOf,
 } from "@gram/contracts";
 import { projectRoot, projectRootKey } from "@gram/git";
 import * as Clock from "effect/Clock";
@@ -2918,9 +2919,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         messageTextsWith: (threadId, needles) =>
           messagesWith(threadId, needles).pipe(
             Effect.map((messages) =>
-              messages.flatMap((message) =>
-                message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])),
-              ),
+              messages.flatMap((message) => message.parts.flatMap((part) => wordsOf(part) ?? [])),
             ),
           ),
         messageMarks: (threadId, closed = false) =>

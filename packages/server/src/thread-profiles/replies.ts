@@ -1,0 +1,63 @@
+import { lastTurnOf, REPLY_REMINDER, replyDue, type Thread, type TurnId } from "@gram/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { ThreadStore } from "../persistence/thread-store.ts";
+import {
+  ThreadRuntimes,
+  type ObservedTurnEnd,
+  type SystemDelivery,
+} from "../runtime/thread-runtimes.ts";
+
+const REMINDER_KEY = "reply-reminder";
+
+const TURN_IS_WITHIN_MESSAGES = 200;
+
+const endedByItself = (thread: Thread, end: ObservedTurnEnd): boolean =>
+  thread.profile?.replies === "sent" &&
+  end.reason === "completed" &&
+  !end.synthesized &&
+  end.queueEmpty &&
+  end.stopAsked !== true &&
+  end.idleCompaction === undefined;
+
+/**
+ * Reminds a thread that answers with `message_user` (`ThreadProfile.replies`) when its turn ended
+ * without telling the person anything (`replyDue`), once for that turn: an agent that forgets the
+ * tool and stops would otherwise look, in a transcript of what was sent, as if it never answered.
+ * One that wrote its answer in plain words needs no reminder, since those are shown. Decided as the
+ * reminder is about to go, so it never follows a newer message, a background task that will wake
+ * the thread, a limit's wait or an archive.
+ */
+export const ReplyRemindersLive = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const runtimes = yield* ThreadRuntimes;
+    const store = yield* ThreadStore;
+
+    const reminder = (threadId: Thread["id"], ended: TurnId): SystemDelivery => ({
+      build: (_turnId, rest) =>
+        Effect.gen(function* () {
+          if (rest.status !== "idle" || rest.background > 0 || rest.subagentsRunning) return;
+          const thread = yield* store.getThread(threadId).pipe(Effect.orDie);
+          if (thread.parked === true || thread.limitWait !== undefined) return;
+          const messages = yield* store.lastMessages(threadId, TURN_IS_WITHIN_MESSAGES);
+          if (!lastTurnOf(messages).some((message) => message.metadata?.turnId === ended)) return;
+          if (!replyDue(messages)) return;
+          return { text: REPLY_REMINDER };
+        }),
+      accepted: () => Effect.void,
+      failed: (_turnId, reason) =>
+        Effect.logInfo("a thread wasn't reminded to answer").pipe(
+          Effect.annotateLogs({ threadId, reason }),
+        ),
+    });
+
+    yield* runtimes.observe({
+      onTurnEnd: (thread, end) =>
+        endedByItself(thread, end)
+          ? runtimes
+              .requestSystemDelivery(thread.id, REMINDER_KEY, reminder(thread.id, end.turnId))
+              .pipe(Effect.ignore)
+          : Effect.void,
+    });
+  }),
+);

@@ -679,4 +679,6 @@ export interface AppToolRegistryPort {
    * registry's approval gate inside `run`, so the host raises no card of its own for them.
    */
   forSession(threadId: ThreadId, audience?: ToolAudience): ReadonlyArray<AppTool>;
+  /** The same registry for a thread that answers its person with `message_user`, bound as well. */
+  readonly replying?: AppToolRegistryPort;
 }

@@ -1240,6 +1240,20 @@ export type ShellThreadComponent = ComponentType<{
    * which one a message goes to: "Message the release agent…". "Steer this thread…" when left out.
    */
   placeholder?: string;
+  /**
+   * How much of the thread it draws. `simple` is a plain chat: what the person wrote, what the agent
+   * sent them with `message_user` (or its closing words, for a turn that sent nothing), what it asks
+   * or leaves them, your own tool cards, and one line for a turn that is working, stopped, failed or
+   * ended without an answer. `detailed` is everything the agent did. It changes the view alone, so
+   * it can be switched at any time on any thread. The reader's own "Conversation only" when left
+   * out.
+   */
+  view?: "simple" | "detailed";
+  /**
+   * Shows the thread in detail, for your own switch: a simple view offers it under a turn that ended
+   * without an answer. No such button when left out.
+   */
+  onShowDetails?: () => void;
 }>;
 
 /** The working panels of a thread that `ShellThreadPanel` shows. */
