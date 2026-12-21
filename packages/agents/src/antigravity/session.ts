@@ -47,7 +47,7 @@ import { refuseCustomizations } from "./workspace.ts";
 export const ANTIGRAVITY_CAPABILITIES: AgentCapabilities = {
   fork: false,
   rewind: "none",
-  steer: false,
+  steer: true,
   steerInterrupt: true,
   planMode: true,
   approvalScopes: ["once"],
@@ -237,6 +237,7 @@ const ANTIGRAVITY: AcpAgentSpec = {
   }),
   transcriptToolName: (update) => toolFor(antigravityToolName(update), {}, "").name,
   loadAnswersAnyId: true,
+  steerByPrompt: true,
   setUp: ({ connection, sessionId: id, opened, options, mode, gate, mapper, call }) =>
     Effect.gen(function* () {
       const models = antigravityModels(opened);

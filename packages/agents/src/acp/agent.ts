@@ -124,6 +124,11 @@ export interface AcpAgentSpec {
   /** `session/load` answers for any id, so a replay with nothing in it is a session never had. */
   readonly loadAnswersAnyId?: boolean;
   /**
+   * Mid-turn steering sends another `session/prompt` on the running session; when the agent takes
+   * it, the superseded prompt resolves early while the turn continues on the new prompt.
+   */
+  readonly steerByPrompt?: boolean;
+  /**
    * The agent's own mode id Gram puts its session in for the thread's `mode`: what it sends in
    * `session/set_mode`, and what an echo of it (`current_mode_update`) names.
    */

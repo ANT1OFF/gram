@@ -77,6 +77,11 @@ export interface AcpMapper {
   /** A turn Gram started with `session/prompt`. */
   started(): ReadonlyArray<AgentEvent>;
   /**
+   * Records usage reported by a superseded `session/prompt` during mid-turn steering so it is
+   * combined with the turn's final usage when the turn ends.
+   */
+  recordPromptUsage(result: Json): void;
+  /**
    * `session/prompt` answered with `result`: the turn is over, for `stopReason`, or failed with
    * `error`.
    */
@@ -110,6 +115,20 @@ export interface AcpMapper {
 }
 
 const TOOL_FLAGS = { providerExecuted: true, dynamic: true } as const;
+
+const addUsage = (a: TokenUsage | undefined, b: TokenUsage): TokenUsage => {
+  if (a === undefined) return b;
+  const cacheRead = (a.cacheReadTokens ?? 0) + (b.cacheReadTokens ?? 0);
+  const cacheWrite = (a.cacheWriteTokens ?? 0) + (b.cacheWriteTokens ?? 0);
+  const reasoning = (a.reasoningTokens ?? 0) + (b.reasoningTokens ?? 0);
+  return {
+    inputTokens: a.inputTokens + b.inputTokens,
+    outputTokens: a.outputTokens + b.outputTokens,
+    ...(cacheRead > 0 ? { cacheReadTokens: cacheRead } : {}),
+    ...(cacheWrite > 0 ? { cacheWriteTokens: cacheWrite } : {}),
+    ...(reasoning > 0 ? { reasoningTokens: reasoning } : {}),
+  };
+};
 
 const CORE_KINDS: ReadonlySet<string> = new Set([
   "agent_message_chunk",
@@ -400,7 +419,7 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
       turn = undefined;
     }
     const reported = result === undefined ? undefined : options.promptUsage?.(result);
-    if (reported !== undefined) pendingUsage = reported;
+    if (reported !== undefined) pendingUsage = addUsage(pendingUsage, reported);
     if (pendingUsage !== undefined) {
       out.push({
         type: "usage",
@@ -515,6 +534,10 @@ export const makeAcpMapper = (options: AcpMapperOptions): AcpMapper => {
       notices.reset();
       ensureTurn(out);
       return out;
+    },
+    recordPromptUsage: (result) => {
+      const reported = options.promptUsage?.(result);
+      if (reported !== undefined) pendingUsage = addUsage(pendingUsage, reported);
     },
     ended,
     exited: () => {

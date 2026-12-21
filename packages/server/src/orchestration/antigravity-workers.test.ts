@@ -237,12 +237,15 @@ const SESSION_NEW = {
 /**
  * A stand-in `agy acp`. Each prompt's text is kept, with the Gram server its session was given;
  * `onPrompt` plays the turn (MCP calls through that server, holding the turn open) before it
- * ends.
+ * ends. Concurrent `session/prompt` follows `agy acp`'s handover (resolving the active prompt
+ * immediately unless `refuseSteer` is set, in which case the concurrent prompt rejects).
  */
 const syntheticAgy = (onPrompt: (turn: number, server: McpServer) => Promise<void>) => {
   const prompts: Array<string> = [];
   const servers: Array<McpServer> = [];
   const methods: Array<string> = [];
+  let activePrompt: { resolve: (result: unknown) => void } | undefined;
+  const control = { refuseSteer: false };
   const start: Parameters<typeof makeAntigravityHost>[0]["start"] = () => ({
     request: async (method, params) => {
       methods.push(method);
@@ -258,11 +261,25 @@ const syntheticAgy = (onPrompt: (turn: number, server: McpServer) => Promise<voi
           return SESSION_NEW;
         }
         case "session/prompt": {
+          if (activePrompt !== undefined && control.refuseSteer) {
+            throw new Error("the running prompt cannot take a steer right now");
+          }
           const blocks = (params["prompt"] ?? []) as ReadonlyArray<{ readonly text?: string }>;
           prompts.push(blocks.map((block) => block.text ?? "").join("\n"));
+          const turnIndex = prompts.length;
+          const prev = activePrompt;
+          const deferred = Promise.withResolvers<unknown>();
+          const entry = { resolve: deferred.resolve };
+          activePrompt = entry;
+          if (prev !== undefined) prev.resolve({ stopReason: "end_turn" });
           const server = servers.at(-1);
-          if (server !== undefined) await onPrompt(prompts.length, server);
-          return { stopReason: "end_turn" };
+          void (server === undefined ? Promise.resolve() : onPrompt(turnIndex, server)).finally(
+            () => {
+              if (activePrompt === entry) activePrompt = undefined;
+              entry.resolve({ stopReason: "end_turn" });
+            },
+          );
+          return deferred.promise;
         }
         default:
           return {};
@@ -270,19 +287,24 @@ const syntheticAgy = (onPrompt: (turn: number, server: McpServer) => Promise<voi
     },
     notify: (method: string) => {
       methods.push(method);
+      if (method === "session/cancel" && activePrompt !== undefined) {
+        const current = activePrompt;
+        activePrompt = undefined;
+        current.resolve({ stopReason: "cancelled" });
+      }
     },
     ended: new Promise<string>(() => {}),
     pid: 1,
     stop: async () => {},
   });
-  return { prompts, servers, methods, start };
+  return { prompts, servers, methods, control, start };
 };
 
 describe.skipIf(!hasGit || process.platform === "win32")(
   "a Full Antigravity worker over Gram's Antigravity adapter",
   () => {
     it.effect(
-      "takes its brief, reaches the worker tools, reports, keeps a wake and queues a message",
+      "takes its brief, reaches the worker tools, reports, keeps a wake, steers mid-turn and falls back to queueing when refused",
       () =>
         Effect.gen(function* () {
           const world = yield* makeWorld;
@@ -300,6 +322,10 @@ describe.skipIf(!hasGit || process.platform === "win32")(
                 note: "look at the rollout",
               });
               seen["spawn"] = await toolCall(server, 4, "spawn_worker", { feature: "x" });
+              await held.promise;
+              return;
+            }
+            if (turn === 2) {
               await held.promise;
               return;
             }
@@ -372,30 +398,31 @@ describe.skipIf(!hasGit || process.platform === "win32")(
               }),
             ]);
 
-            // A message mid-turn can't be steered into Antigravity: it waits for the next turn,
-            // and the orchestrator is told so.
-            const sent = (yield* orchestrator.callTool("send_message", {
+            // A mid-turn message steers into Antigravity without cancelling the turn.
+            const steered = (yield* orchestrator.callTool("send_message", {
               threadId: spawned.threadId,
               message: "Also cover the retry path.",
             })) as { readonly delivered: string; readonly note?: string };
-            expect(sent.delivered).toBe("queued");
-            expect(sent.note).toMatch(/Antigravity takes no messages mid-turn.*next turn/);
-            // Asked to interrupt, it is queued too: the turn runs on, and the sender is told so.
-            const interrupting = (yield* orchestrator.callTool("send_message", {
-              threadId: spawned.threadId,
-              message: "Stop and look at the queue first.",
-              mode: "interrupt",
-            })) as { readonly delivered: string; readonly note?: string };
-            expect(interrupting.delivered).toBe("queued");
-            expect(interrupting.note).toMatch(/wasn't interrupted and keeps running; stop_thread/);
+            expect(steered.delivered).toBe("steered");
+            expect(agy.prompts[1]).toContain("Also cover the retry path.");
             expect(agy.methods).not.toContain("session/cancel");
+
+            // When Antigravity refuses a mid-turn steer at that moment, Gram falls back to
+            // queueing it for the next turn without disturbing the active turn.
+            agy.control.refuseSteer = true;
+            const fallback = (yield* orchestrator.callTool("send_message", {
+              threadId: spawned.threadId,
+              message: "Then check the queue path.",
+            })) as { readonly delivered: string; readonly note?: string };
+            expect(fallback.delivered).toBe("queued");
+            agy.control.refuseSteer = false;
+
             held.resolve();
             yield* waitReal(
               "the queued message's turn",
               Effect.sync(() => seen["done"] !== undefined),
             );
-            expect(agy.prompts[1]).toContain("Also cover the retry path.");
-            expect(agy.prompts[1]).toContain("Stop and look at the queue first.");
+            expect(agy.prompts[2]).toContain("Then check the queue path.");
 
             // The report reaches the orchestrator in its digest.
             // Its progress report already woke the orchestrator; that turn ends first.

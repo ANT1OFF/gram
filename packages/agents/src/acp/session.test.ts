@@ -1,6 +1,7 @@
 import { MessageId, ThreadId, type AgentEvent } from "@gram/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
 import * as Stream from "effect/Stream";
@@ -15,7 +16,7 @@ import type { AcpConnection, AcpHandlers, StartAcpAgent } from "./connection.ts"
 import { commandsOf } from "./content.ts";
 import { type Json, text } from "./json.ts";
 import { makeAcpMapper } from "./mapper.ts";
-import { connectAcp, OVERSIZED_FRAME } from "./connection.ts";
+import { AcpError, connectAcp, OVERSIZED_FRAME } from "./connection.ts";
 import { openAcpSession } from "./session.ts";
 
 const SESSION = "parent";
@@ -405,6 +406,411 @@ describe("ACP session: a saved session with a large replay", () => {
     const child = replayingChild("x".repeat(16 * 1024 * 1024));
     const events = await runTurn(overConnection(child), { resumeId: SESSION });
     expect(events.filter((event) => event.type === "turnEnd")).toEqual([
+      { type: "turnEnd", reason: "completed" },
+    ]);
+  });
+});
+
+interface PendingPrompt {
+  readonly text: string;
+  readonly resolve: (result: Json) => void;
+  readonly reject: (error: Error) => void;
+}
+
+const steeringSpec = (): AcpAgentSpec => ({
+  ...SPEC,
+  capabilities: { ...SPEC.capabilities, steer: true, steerInterrupt: true },
+  steerByPrompt: true,
+  mapper: (sessionId, newMessageId, _server, log) =>
+    makeAcpMapper({
+      agent: "antigravity",
+      agentName: "Test agent",
+      sessionId,
+      newMessageId,
+      toolOf: (update) => ({ name: text(update["title"]) ?? "tool", input: {} }),
+      outputOf: (update) => text(update["output"]) ?? "",
+      refusal: "Declined.",
+      promptUsage: (result) => {
+        const usage = result["usage"] as Record<string, number> | undefined;
+        if (usage === undefined) return undefined;
+        return {
+          inputTokens: usage["inputTokens"] ?? 0,
+          outputTokens: usage["outputTokens"] ?? 0,
+        };
+      },
+      log,
+    }),
+});
+
+const steeringAgent = () => {
+  const prompts: Array<PendingPrompt> = [];
+  const notifies: Array<string> = [];
+  const waiters = new Map<number, PromiseWithResolvers<void>>();
+  const cancelled = Promise.withResolvers<void>();
+  let handlers: AcpHandlers | undefined;
+  let onPrompt: ((prompt: PendingPrompt, index: number) => void) | undefined;
+  const start = (input: StartAcpAgent): AcpConnection => {
+    handlers = input.handlers;
+    return {
+      request: async (method, params) => {
+        if (method === "initialize") return {};
+        if (method === "session/new") return { sessionId: SESSION };
+        if (method === "session/prompt") {
+          const blocks = (params["prompt"] ?? []) as ReadonlyArray<{ readonly text?: string }>;
+          const promptText = blocks.map((b) => b.text ?? "").join("\n");
+          const deferred = Promise.withResolvers<Json>();
+          const entry: PendingPrompt = {
+            text: promptText,
+            resolve: deferred.resolve,
+            reject: deferred.reject,
+          };
+          const index = prompts.length;
+          prompts.push(entry);
+          waiters.get(index)?.resolve();
+          onPrompt?.(entry, index);
+          return deferred.promise;
+        }
+        return {};
+      },
+      notify: (method) => {
+        notifies.push(method);
+        if (method === "session/cancel") cancelled.resolve();
+      },
+      ended: new Promise(() => {}),
+      pid: 1,
+      stop: async () => {},
+    };
+  };
+  const emitUpdate = (update: Json) =>
+    handlers!.notification("session/update", { sessionId: SESSION, update });
+  const askPermission = (toolCallId: string) =>
+    handlers!.request("session/request_permission", {
+      sessionId: SESSION,
+      toolCall: { toolCallId, title: "Bash" },
+      options: [{ optionId: "allow", kind: "allow_once" }],
+    });
+  const promptSent = (index: number): Promise<void> => {
+    if (prompts.length > index) return Promise.resolve();
+    let waiter = waiters.get(index);
+    if (waiter === undefined) {
+      waiter = Promise.withResolvers<void>();
+      waiters.set(index, waiter);
+    }
+    return waiter.promise;
+  };
+  return {
+    prompts,
+    notifies,
+    cancelled: cancelled.promise,
+    start,
+    emitUpdate,
+    askPermission,
+    promptSent,
+    setOnPrompt: (fn: (prompt: PendingPrompt, index: number) => void) => {
+      onPrompt = fn;
+    },
+  };
+};
+
+describe("ACP session: mid-turn prompt-handover steering", () => {
+  it("hands the turn over to a steering prompt without ending the turn or tool, and sums usage", async () => {
+    const agent = steeringAgent();
+    agent.setOnPrompt((_entry, index) => {
+      if (index === 0) {
+        agent.emitUpdate({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Bash" });
+        return;
+      }
+      if (index === 1) {
+        agent.prompts[0]!.resolve({
+          stopReason: "end_turn",
+          usage: { inputTokens: 100, outputTokens: 20 },
+        });
+      }
+    });
+    const events = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const collected: Array<AgentEvent> = [];
+          const session = yield* openAcpSession(
+            {
+              binary: Effect.succeed("agent"),
+              env: Effect.succeed({}),
+              start: agent.start,
+              newMessageId: () => MessageId.make("m1"),
+            },
+            steeringSpec(),
+            { threadId: ThreadId.make("t"), cwd: "/work", permissionMode: "default" },
+          );
+          const turnEnded = yield* Deferred.make<void>();
+          const fiber = yield* Stream.runForEach(session.events, (event) =>
+            Effect.gen(function* () {
+              collected.push(event);
+              if (event.type === "turnEnd") yield* Deferred.succeed(turnEnded, undefined);
+            }),
+          ).pipe(Effect.forkScoped);
+
+          yield* session.send({ text: "first" });
+          yield* Effect.promise(() => agent.promptSent(0));
+          expect(agent.prompts).toHaveLength(1);
+
+          yield* session.steer({ text: "steer-one" });
+          expect(agent.prompts.map((p) => p.text)).toEqual(["first", "steer-one"]);
+          expect(collected.some((e) => e.type === "turnEnd")).toBe(false);
+
+          agent.emitUpdate({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "t1",
+            status: "completed",
+            output: "ok",
+          });
+          agent.emitUpdate({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "steered reply" },
+          });
+          agent.prompts[1]!.resolve({
+            stopReason: "end_turn",
+            usage: { inputTokens: 40, outputTokens: 15 },
+          });
+
+          yield* Deferred.await(turnEnded);
+          yield* Fiber.interrupt(fiber);
+          return collected;
+        }),
+      ),
+    );
+    expect(events.filter((e) => e.type === "turnEnd")).toEqual([
+      { type: "turnEnd", reason: "completed" },
+    ]);
+    expect(events.find((e) => e.type === "usage")).toMatchObject({
+      type: "usage",
+      tokens: { inputTokens: 140, outputTokens: 35 },
+    });
+    expect(
+      events.some(
+        (e) =>
+          e.type === "chunk" &&
+          e.chunk.type === "tool-output-available" &&
+          e.chunk.toolCallId === "t1",
+      ),
+    ).toBe(true);
+    expect(agent.notifies).not.toContain("session/cancel");
+  });
+
+  it("supports chained steers and cancels the active steering prompt on interrupt", async () => {
+    const agent = steeringAgent();
+    agent.setOnPrompt((_entry, index) => {
+      if (index > 0) agent.prompts[index - 1]!.resolve({ stopReason: "end_turn" });
+    });
+    const events = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const collected: Array<AgentEvent> = [];
+          const session = yield* openAcpSession(
+            {
+              binary: Effect.succeed("agent"),
+              env: Effect.succeed({}),
+              start: agent.start,
+              newMessageId: () => MessageId.make("m1"),
+            },
+            steeringSpec(),
+            { threadId: ThreadId.make("t"), cwd: "/work", permissionMode: "default" },
+          );
+          const turnEnded = yield* Deferred.make<void>();
+          const fiber = yield* Stream.runForEach(session.events, (event) =>
+            Effect.gen(function* () {
+              collected.push(event);
+              if (event.type === "turnEnd") yield* Deferred.succeed(turnEnded, undefined);
+            }),
+          ).pipe(Effect.forkScoped);
+
+          yield* session.send({ text: "p0" });
+          yield* Effect.promise(() => agent.promptSent(0));
+          yield* session.steer({ text: "p1" });
+          yield* session.steer({ text: "p2" });
+          expect(agent.prompts.map((p) => p.text)).toEqual(["p0", "p1", "p2"]);
+          expect(collected.some((e) => e.type === "turnEnd")).toBe(false);
+
+          yield* session.interrupt;
+          expect(agent.notifies).toContain("session/cancel");
+          agent.prompts[2]!.resolve({ stopReason: "cancelled" });
+
+          yield* Deferred.await(turnEnded);
+          yield* Fiber.interrupt(fiber);
+          return collected;
+        }),
+      ),
+    );
+    expect(events.filter((e) => e.type === "turnEnd")).toEqual([
+      { type: "turnEnd", reason: "interrupted" },
+    ]);
+  });
+
+  it("cancels the active steering prompt and starts a fresh turn on interrupting steer", async () => {
+    const agent = steeringAgent();
+    agent.setOnPrompt((_entry, index) => {
+      if (index === 1) agent.prompts[0]!.resolve({ stopReason: "end_turn" });
+    });
+    const events = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const collected: Array<AgentEvent> = [];
+          const session = yield* openAcpSession(
+            {
+              binary: Effect.succeed("agent"),
+              env: Effect.succeed({}),
+              start: agent.start,
+              newMessageId: () => MessageId.make("m1"),
+            },
+            steeringSpec(),
+            { threadId: ThreadId.make("t"), cwd: "/work", permissionMode: "default" },
+          );
+          let ends = 0;
+          const bothEnded = yield* Deferred.make<void>();
+          const fiber = yield* Stream.runForEach(session.events, (event) =>
+            Effect.gen(function* () {
+              collected.push(event);
+              if (event.type === "turnEnd") {
+                ends += 1;
+                if (ends === 2) yield* Deferred.succeed(bothEnded, undefined);
+              }
+            }),
+          ).pipe(Effect.forkScoped);
+
+          yield* session.send({ text: "p0" });
+          yield* Effect.promise(() => agent.promptSent(0));
+          yield* session.steer({ text: "p1" });
+
+          const interrupting = yield* session
+            .steer({ text: "stop now" }, { interrupt: true })
+            .pipe(Effect.forkScoped);
+          yield* Effect.promise(() => agent.cancelled);
+          expect(agent.notifies).toContain("session/cancel");
+          agent.prompts[1]!.resolve({ stopReason: "cancelled" });
+          yield* Fiber.join(interrupting);
+          yield* Effect.promise(() => agent.promptSent(2));
+          expect(agent.prompts[2]!.text).toContain("stop now");
+          agent.prompts[2]!.resolve({ stopReason: "end_turn" });
+
+          yield* Deferred.await(bothEnded);
+          yield* Fiber.interrupt(fiber);
+          return collected;
+        }),
+      ),
+    );
+    expect(events.filter((e) => e.type === "turnEnd")).toEqual([
+      { type: "turnEnd", reason: "interrupted" },
+      { type: "turnEnd", reason: "completed" },
+    ]);
+  });
+
+  it("dies on refusal without disturbing the active turn, and refuses while idle or awaiting permission", async () => {
+    const agent = steeringAgent();
+    agent.setOnPrompt((entry, index) => {
+      if (index === 1) {
+        entry.reject(new AcpError(-32603, "busy"));
+      }
+    });
+    const events = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const collected: Array<AgentEvent> = [];
+          const session = yield* openAcpSession(
+            {
+              binary: Effect.succeed("agent"),
+              env: Effect.succeed({}),
+              start: agent.start,
+              newMessageId: () => MessageId.make("m1"),
+            },
+            steeringSpec(),
+            { threadId: ThreadId.make("t"), cwd: "/work", permissionMode: "default" },
+          );
+          const turnEnded = yield* Deferred.make<void>();
+          const requestSeen = yield* Deferred.make<Extract<AgentEvent, { type: "request" }>>();
+          const fiber = yield* Stream.runForEach(session.events, (event) =>
+            Effect.gen(function* () {
+              collected.push(event);
+              if (event.type === "request") yield* Deferred.succeed(requestSeen, event);
+              if (event.type === "turnEnd") yield* Deferred.succeed(turnEnded, undefined);
+            }),
+          ).pipe(Effect.forkScoped);
+
+          const idleExit = yield* Effect.exit(session.steer({ text: "while-idle" }));
+          expect(Exit.isFailure(idleExit)).toBe(true);
+          expect(agent.prompts).toHaveLength(0);
+
+          yield* session.send({ text: "p0" });
+          yield* Effect.promise(() => agent.promptSent(0));
+
+          const rejectedExit = yield* Effect.exit(session.steer({ text: "rejected-steer" }));
+          expect(Exit.isFailure(rejectedExit)).toBe(true);
+          expect(collected.some((e) => e.type === "turnEnd")).toBe(false);
+
+          const perm = agent.askPermission("call-perm");
+          const req = yield* Deferred.await(requestSeen);
+          const permExit = yield* Effect.exit(session.steer({ text: "while-permission" }));
+          expect(Exit.isFailure(permExit)).toBe(true);
+          expect(agent.prompts).toHaveLength(2);
+          yield* session.respond(req.request.id, {
+            kind: "approval",
+            decision: "allow",
+            scope: "once",
+          });
+          yield* Effect.promise(() => perm);
+
+          agent.prompts[0]!.resolve({ stopReason: "end_turn" });
+          yield* Deferred.await(turnEnded);
+          yield* Fiber.interrupt(fiber);
+          return collected;
+        }),
+      ),
+    );
+    expect(events.filter((e) => e.type === "turnEnd")).toEqual([
+      { type: "turnEnd", reason: "completed" },
+    ]);
+  });
+
+  it("finishes the turn cleanly when a steering prompt rejects in the same tick the active prompt resolves", async () => {
+    const agent = steeringAgent();
+    agent.setOnPrompt((entry, index) => {
+      if (index === 1) {
+        entry.reject(new AcpError(-32603, "refused"));
+        agent.prompts[0]!.resolve({ stopReason: "end_turn" });
+      }
+    });
+    const events = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const collected: Array<AgentEvent> = [];
+          const session = yield* openAcpSession(
+            {
+              binary: Effect.succeed("agent"),
+              env: Effect.succeed({}),
+              start: agent.start,
+              newMessageId: () => MessageId.make("m1"),
+            },
+            steeringSpec(),
+            { threadId: ThreadId.make("t"), cwd: "/work", permissionMode: "default" },
+          );
+          const turnEnded = yield* Deferred.make<void>();
+          const fiber = yield* Stream.runForEach(session.events, (event) =>
+            Effect.gen(function* () {
+              collected.push(event);
+              if (event.type === "turnEnd") yield* Deferred.succeed(turnEnded, undefined);
+            }),
+          ).pipe(Effect.forkScoped);
+
+          yield* session.send({ text: "p0" });
+          yield* Effect.promise(() => agent.promptSent(0));
+          const exit = yield* Effect.exit(session.steer({ text: "race-steer" }));
+          expect(Exit.isFailure(exit)).toBe(true);
+
+          yield* Deferred.await(turnEnded);
+          yield* Fiber.interrupt(fiber);
+          return collected;
+        }),
+      ),
+    );
+    expect(events.filter((e) => e.type === "turnEnd")).toEqual([
       { type: "turnEnd", reason: "completed" },
     ]);
   });

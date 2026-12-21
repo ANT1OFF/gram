@@ -8,7 +8,6 @@ import {
   type RequestAnswer,
   type SessionMcpServer,
   type SlashCommand,
-  type UserInput,
 } from "@gram/contracts";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -24,12 +23,10 @@ import { sharedServersFor } from "../mcp-lists.ts";
 import { gateLevel } from "../outward.ts";
 import {
   acpFailure,
-  baseMessageOf,
   FORMS_INITIALIZE_PARAMS,
   formsOffered,
   messageOf,
   SESSION_INITIALIZE_PARAMS,
-  signInProblem,
   type AcpAgentSpec,
   type AcpHostConfig,
 } from "./agent.ts";
@@ -40,6 +37,7 @@ import { elicitationForm, FORM_LIMITS, type ElicitationForm } from "./elicitatio
 import { type Json, record, text } from "./json.ts";
 import type { AcpMapper } from "./mapper.ts";
 import { offeredOptions, optionFor, type PermissionOption, withinScopes } from "./permissions.ts";
+import { makeAcpTurns } from "./turn.ts";
 
 type Waiting =
   | {
@@ -418,47 +416,28 @@ export const openAcpSession = (
     identity = { type: "identity", agentSessionId: id, model: controls.model, tools: [], commands };
     Queue.offerUnsafe(events, identity);
 
-    let turn: Promise<void> | undefined;
-    let cancelled = false;
-    const prompt = (input: UserInput) => {
-      emit(current.started());
-      corrections.reset();
-      stopped = false;
-      cancelled = false;
-      takingForms = !closed;
-      formsThisTurn = 0;
-      const ended = (out: ReadonlyArray<AgentEvent>) => {
-        endForms();
-        emit(out);
-      };
-      const running = promptOf(input)
-        .then(async (content) => {
-          const refused = spec.refuses?.(roots);
-          if (refused !== undefined) return ended(current.ended(undefined, refused));
-          if (agentModeId !== spec.modeIdFor(mode, gate)) await withinCorrectionTime(putBack());
-          if (cancelled) return ended(current.ended("cancelled"));
-          const result = await connection.request("session/prompt", {
-            sessionId: id,
-            prompt: content,
-          });
-          ended(current.ended(text(record(result)["stopReason"]), undefined, record(result)));
-        })
-        .catch((error: unknown) => {
-          ended(
-            current.ended(
-              undefined,
-              signInProblem(spec, baseMessageOf(error))
-                ? spec.signInMessage
-                : scrub(messageOf(error)),
-            ),
-          );
-        });
-      turn = running;
-      void running.finally(() => {
-        if (turn === running) turn = undefined;
-      });
-      return running;
-    };
+    const turns = makeAcpTurns({
+      name,
+      sessionId: id,
+      connection,
+      spec,
+      roots,
+      mapper: current,
+      scrub,
+      emit,
+      isClosed: () => closed,
+      hasPendingRequests: () => pending.size > 0,
+      onStart: () => {
+        corrections.reset();
+        stopped = false;
+        takingForms = !closed;
+        formsThisTurn = 0;
+      },
+      onEnd: endForms,
+      ensureMode: async () => {
+        if (agentModeId !== spec.modeIdFor(mode, gate)) await withinCorrectionTime(putBack());
+      },
+    });
 
     let modeQueue: Promise<unknown> = Promise.resolve();
     const inMode = <T>(run: () => Promise<T>): Promise<T> => {
@@ -534,7 +513,7 @@ export const openAcpSession = (
       if (modeId === spec.modeIdFor(mode, gate)) return;
       if (switchingTo !== undefined && modeId === spec.modeIdFor(switchingTo, gate)) return;
       if (!corrections.take()) {
-        if (stopped || turn === undefined) return;
+        if (stopped || !turns.running()) return;
         stopped = true;
         emit([
           {
@@ -560,7 +539,7 @@ export const openAcpSession = (
       closed = true;
       takingForms = false;
       withdraw();
-      const atRest = turn === undefined && connection.exitedCleanly?.() === true;
+      const atRest = !turns.running() && connection.exitedCleanly?.() === true;
       emit(current.exited());
       if (reason === OVERSIZED_FRAME)
         Queue.offerUnsafe(events, { type: "notice", level: "error", message: reason });
@@ -573,7 +552,7 @@ export const openAcpSession = (
     });
 
     const cancel = () => {
-      cancelled = true;
+      turns.markCancelled();
       takingForms = false;
       withdraw();
       connection.notify("session/cancel", { sessionId: id });
@@ -599,25 +578,36 @@ export const openAcpSession = (
       events: Stream.fromQueue(events),
       send: (input) =>
         Effect.sync(() => {
-          void prompt(input);
+          void turns.start(input);
         }),
-      steer: (input, steerOptions) =>
-        steerOptions?.interrupt === true || turn === undefined || interject === undefined
-          ? quietly(`${name} didn't stop for the message`, async () => {
-              if (turn !== undefined) {
-                cancel();
-                await turn;
-                void prompt({
-                  ...input,
-                  text: `${input.text}\n\n${interruptNote(senderOf(input))}`,
-                });
-                return;
-              }
-              void prompt(input);
-            })
-          : quietly(`${name} didn't take the message`, async () =>
-              interject([...(await promptOf(input))], input.text),
-            ),
+      steer: (input, steerOptions) => {
+        const restartWithInterrupt = () =>
+          quietly(`${name} didn't stop for the message`, async () => {
+            const running = turns.current();
+            if (running !== undefined) {
+              cancel();
+              await running;
+              void turns.start({
+                ...input,
+                text: `${input.text}\n\n${interruptNote(senderOf(input))}`,
+              });
+              return;
+            }
+            void turns.start(input);
+          });
+        if (steerOptions?.interrupt === true) return restartWithInterrupt();
+        if (spec.steerByPrompt === true) {
+          return Effect.tryPromise({
+            try: () => turns.steerByPrompt(input),
+            catch: (error) =>
+              new Error(`${name} didn't take the message: ${scrub(messageOf(error))}`),
+          }).pipe(Effect.orDie);
+        }
+        if (!turns.running() || interject === undefined) return restartWithInterrupt();
+        return quietly(`${name} didn't take the message`, async () =>
+          interject([...(await promptOf(input))], input.text),
+        );
+      },
       interrupt: Effect.sync(cancel),
       respond: (requestId, answer: RequestAnswer) => {
         const waiting = pending.get(requestId);
@@ -652,7 +642,7 @@ export const openAcpSession = (
         waiting.answer({ outcome: { outcome: "selected", optionId: option.optionId } });
         emit(current.resolved(requestId));
         const why = declineReason(answer);
-        return why === undefined || turn === undefined || interject === undefined
+        return why === undefined || !turns.running() || interject === undefined
           ? Effect.void
           : quietly(`${name} didn't take why the call was declined`, async () =>
               interject([...(await promptOf({ text: why }))], why),
