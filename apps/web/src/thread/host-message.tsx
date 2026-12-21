@@ -3,10 +3,16 @@ import type { ReactElement, ReactNode } from "react";
 import type { ShellSentMessage } from "@/embed/contract";
 import { useEmbedShell } from "@/embed/store";
 
-/** What the embedding app says about a sent message, if it says anything. */
-export function useHostMessage(text: string): ShellSentMessage | undefined {
+/** What the embedding app says about a sent message, if it says anything. An app that throws says nothing. */
+export function useHostMessage(text: string | undefined): ShellSentMessage | undefined {
   const read = useEmbedShell((s) => s.sentMessages?.read);
-  return read?.(text);
+  if (read === undefined || text === undefined) return undefined;
+  try {
+    return read(text);
+  } catch (error) {
+    console.error("The embedding app could not read a sent message.", error);
+    return undefined;
+  }
 }
 
 /** Where a message came from, over its bubble. */

@@ -2,7 +2,7 @@
 import type { GramUIMessage, ThreadId } from "@gram/contracts";
 import { cleanup, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { useEmbedShell } from "@/embed/store";
 import type { ShellSentMessages } from "@/embed/contract";
@@ -79,6 +79,18 @@ it("says where a board request came from, and drops the mark from what was sent"
   await userEvent.click(await screen.findByRole("button", { name: "What was sent" }));
   expect(screen.getByTestId("host-message-label").textContent).toBe("From Slack");
   expect(screen.getByTestId("board-request-sent").textContent).toBe(DISCOVER_MESSAGE);
+});
+
+it("shows a message as it was sent when the app fails to read it", async () => {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  show("Is it out?", {
+    read: () => {
+      throw new Error("broken");
+    },
+  });
+  expect((await screen.findByTestId("message-user")).textContent).toContain("Is it out?");
+  expect(logged).toHaveBeenCalled();
+  logged.mockRestore();
 });
 
 it("leaves every other message, and every message without a host, as it was sent", async () => {

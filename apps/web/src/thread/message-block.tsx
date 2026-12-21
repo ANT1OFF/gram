@@ -238,7 +238,7 @@ export const MessageBlock = memo(function MessageBlock({
   const sentAt = createdAt === undefined ? undefined : formatMessageTime(createdAt);
   const floating = useOrchestratorStreamContext() !== undefined && topLevel;
   const conversationOnly = useConversationOnly((s) => s.on);
-  const hosted = useHostMessage(message.role === "user" ? messageText(message) : "");
+  const hosted = useHostMessage(message.role === "user" ? messageText(message) : undefined);
 
   if (message.role === "user") {
     if (conversationOnly && isNotice(message)) return null;
