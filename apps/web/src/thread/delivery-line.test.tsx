@@ -1,9 +1,12 @@
 // @vitest-environment happy-dom
-import type { GramUIMessage } from "@gram/contracts";
+import type { GramUIMessage, ThreadId } from "@gram/contracts";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 
+import { renderWithRouter } from "@/panels/test-utils";
+
 import { DeliveryLine } from "./message-actions";
+import { MessageBlock } from "./message-block";
 
 afterEach(cleanup);
 
@@ -23,3 +26,35 @@ it("says a steer the agent never answered may not have reached it, rather than s
   render(<DeliveryLine message={steered()} />);
   expect(screen.getByTestId("message-delivery").textContent).toBe("Steered");
 });
+
+const fromThread = (unconfirmed?: true): GramUIMessage => ({
+  ...steered(unconfirmed),
+  parts: [
+    { type: "text", text: "skip e2e" },
+    {
+      type: "data-thread-origin",
+      id: "u1",
+      data: { threadId: "t-worker" as ThreadId, title: "Fix login", depth: 2 },
+    },
+  ],
+});
+
+it.each([true, undefined] as const)(
+  "marks another thread's message only when it may not have reached the agent (%s)",
+  (unconfirmed) => {
+    renderWithRouter(
+      <MessageBlock
+        threadId={"t1" as ThreadId}
+        message={fromThread(unconfirmed)}
+        streamingIds={new Set()}
+        subagents={new Map()}
+        subagentUsage={new Map()}
+      />,
+      {},
+    );
+    expect(screen.getByTestId("message-from-thread")).toBeTruthy();
+    expect(screen.queryByTestId("message-delivery")?.textContent).toBe(
+      unconfirmed && "May not have reached the agent",
+    );
+  },
+);

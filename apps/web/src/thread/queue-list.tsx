@@ -233,15 +233,15 @@ export function QueueList({ threadId }: { threadId: ThreadId }) {
 
   const getState = useThreadsStore.getState;
 
+  const latest = useRef(0);
+
   const run = (op: Promise<void>, refused: string) => {
+    const press = ++latest.current;
     setFailed(undefined);
     op.catch((error: unknown) => {
       console.error("queue", error);
-      setFailed({
-        threadId,
-        status: getState().byId[threadId]?.status,
-        text: `${refused}: ${errorMessage(error)}`,
-      });
+      if (press === latest.current)
+        setFailed({ threadId, status, text: `${refused}: ${errorMessage(error)}` });
     });
   };
 

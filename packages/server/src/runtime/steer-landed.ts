@@ -255,7 +255,7 @@ export const stopsForInput = (rt: Runtime, input: UserInput): CutOffBy | undefin
  * Records a steer of `sent` the agent took into `turn`: the turn's unread steers, and its message,
  * which `publish` places after the turn's reply so far when that reply shows something. One it may
  * or may not have `taken` is kept as `unconfirmed`, so its text is somewhere once it is off the
- * queue.
+ * queue; it counts as unread, but not as input the turn's next request starts after.
  */
 export const recordTakenSteer = (
   rt: Runtime,
@@ -275,7 +275,7 @@ export const recordTakenSteer = (
   ) => Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
-    turn.lastInputAt = yield* Clock.currentTimeMillis;
+    if (taken === true) turn.lastInputAt = yield* Clock.currentTimeMillis;
     if (rt.turn === turn) (rt.unreadSteers ??= []).push({ turnId: turn.id, input: sent });
     const open = turn.reply === undefined ? undefined : rt.open.get(turn.reply);
     const reply =

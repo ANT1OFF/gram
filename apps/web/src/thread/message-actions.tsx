@@ -127,8 +127,15 @@ const DELIVERY = {
 /**
  * "Steered", "Interrupted the turn" or "May not have reached the agent" under a message that went into a running turn, always shown
  * (not with the actions on hover), as "Gram told the agent" is; nothing on any other message.
+ * `start` puts it on the agents' side.
  */
-export function DeliveryLine({ message }: { message: GramUIMessage }) {
+export function DeliveryLine({
+  message,
+  start = false,
+}: {
+  message: GramUIMessage;
+  start?: boolean;
+}) {
   const delivery = message.metadata?.delivery;
   if (delivery === undefined) return null;
   const shown = message.metadata?.unconfirmed === true ? "unconfirmed" : delivery;
@@ -138,7 +145,10 @@ export function DeliveryLine({ message }: { message: GramUIMessage }) {
       data-testid="message-delivery"
       data-delivery={shown}
       title={hint}
-      className="flex items-center justify-end gap-1 text-meta text-muted-foreground"
+      className={cn(
+        "flex items-center gap-1 text-meta text-muted-foreground",
+        !start && "justify-end",
+      )}
     >
       <Icon aria-hidden className="size-icon-chip" />
       {label}

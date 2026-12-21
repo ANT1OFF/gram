@@ -428,6 +428,7 @@ describe("steers that wait on their agent", () => {
         const failed = yield* Fiber.join(steering);
         expect(failed.message).toMatch(/didn't answer the message in time/);
         expect(yield* queueTexts(thread.id)).toEqual([]);
+        expect((yield* runtimes.unreadInput(thread.id)).map((input) => input.text)).toEqual(["B"]);
         const next = yield* Effect.forkScoped(runtimes.steer(thread.id, { text: "C" }));
         yield* steerAsked(1);
         yield* release(1);

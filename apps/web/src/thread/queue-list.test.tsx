@@ -203,6 +203,32 @@ describe("QueueList", () => {
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 
+  it("says nothing of a steer refused once its turn is over, or after a newer press", async () => {
+    const { api, ops } = fakeApi();
+    const refusals: Array<(error: Error) => void> = [];
+    ops.queueSteer.mockImplementation(
+      () => new Promise((_resolve, reject) => refusals.push(reject)),
+    );
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
+    await renderQueue(api);
+    fireEvent.click(steerOf(0));
+    act(() => seed({ status: "idle", queue: [] }));
+    await act(async () => refusals[0]!(new Error("too late")));
+    expect(logged).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    act(() => seed({ status: "running" }));
+    fireEvent.click(steerOf(0));
+    fireEvent.click(
+      within(screen.getAllByTestId("queue-item")[0]!).getByRole("button", { name: "Remove" }),
+    );
+    await waitFor(() => expect(ops.queueRemove).toHaveBeenCalled());
+    await act(async () => refusals[1]!(new Error("overtaken")));
+    expect(logged).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("sends an item now when no turn is running, whatever the agent can steer", async () => {
     seed({ status: "idle", capabilities: { steer: false } as AgentCapabilities });
     const { api, ops } = fakeApi();
