@@ -240,7 +240,7 @@ export const ThreadStartsInboundLive = Layer.effectDiscard(
           (yield* slotHereNow(hosts, defaultSlotOf(settings)).pipe(
             Effect.map((here) => here.model),
           )) ?? (yield* discoverDefaultModel(hosts));
-        const model = yield* resolveSessionModelHere(hosts, selected);
+        const model = yield* resolveSessionModelHere(hosts, selected, { exact: true });
         return answer({ model: { agent: model.agent, model: model.model } });
       }).pipe(
         Effect.provideService(ActingPerson, person0(body)),

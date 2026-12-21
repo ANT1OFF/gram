@@ -463,13 +463,14 @@ const spawnOnBox = (
   models?: ReadonlyArray<AgentModel>,
   roster: OrchestratorCharter["workerModels"] = [{ tier: "lead", default: true }],
   effort?: string,
+  here: AgentModel[] = CLAUDE,
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
       const world = yield* makeWorld;
-      // This machine lists Opus; the box's own Claude Code lists what it is given.
+      // This machine lists `here`; the box's own Claude Code lists what it is given.
       const context = yield* Layer.build(
-        serverLayer(world, {}, adapters({ claude: CLAUDE })).pipe(Layer.provide(box(models))),
+        serverLayer(world, {}, adapters({ claude: here })).pipe(Layer.provide(box(models))),
       );
       return yield* Effect.gen(function* () {
         const { session, workspaceId } = yield* openOrchestrator(world);
@@ -557,4 +558,125 @@ describe.skipIf(!hasGit)("a worker placed on a joined machine resolves its tier 
       expect(refused.said).toContain("Lead tier");
     }),
   );
+
+  it.effect("resolves against the worker's machine, never this machine's list", () =>
+    Effect.gen(function* () {
+      const pinnedHere = [row("claude-opus-5-5"), row("claude-opus-5-6"), row("claude-sonnet-5-6")];
+      const savedOpus: OrchestratorCharter["workerModels"] = [
+        { agent: "claude", model: "opus", default: true },
+      ];
+      // Box lists alias `opus` running 5.5 while this machine is pinned-only 5.6: never pins to 5.6.
+      const keepBoxAlias = yield* spawnOnBox(
+        [row("opus", "claude-opus-5-5")],
+        savedOpus,
+        undefined,
+        pinnedHere,
+      );
+      expect(keepBoxAlias.made).toMatchObject({ agent: "claude", model: "opus" });
+
+      // Box lists `opus`, this machine lists Claude without Opus: never refused against this machine.
+      const noOpusHere = yield* spawnOnBox([row("opus", "claude-opus-5-6")], savedOpus, undefined, [
+        row("claude-sonnet-5-6"),
+      ]);
+      expect(noOpusHere.made).toMatchObject({ agent: "claude", model: "opus" });
+
+      // Box's list is not known yet (older host): leaves the family name alone instead of pinning here.
+      const unknownBox = yield* spawnOnBox(undefined, savedOpus, undefined, pinnedHere);
+      expect(unknownBox.made).toMatchObject({ agent: "claude", model: "opus" });
+    }),
+  );
 });
+
+describe.skipIf(!hasGit)(
+  "task startup keeps saved Claude family names apart from session pins",
+  () => {
+    const pinnedOnly = [row("claude-opus-5-5"), row("claude-opus-5-6"), row("claude-sonnet-5-6")];
+
+    it.effect(
+      "preserves a workspace's saved opus when only effort changes, and saves an opus API pick",
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const world = yield* makeWorld;
+            const context = yield* Layer.build(
+              serverLayer(world, {}, adapters({ claude: pinnedOnly })),
+            );
+            yield* Effect.gen(function* () {
+              const store = yield* ThreadStore;
+              const orchestration = yield* Orchestration;
+              const handlers = yield* orchestrationHandlers;
+              const project = yield* openProject(world);
+
+              // Workspace saved on `opus`: preview answers `claude-opus-5-6`; changing only effort
+              // starts on `claude-opus-5-6` at `high` while keeping `opus` saved on the charter.
+              const wsKeep = yield* orchestration.saveWorkspace({
+                name: "Keep family",
+                projectIds: [project.id],
+                homeProjectId: project.id,
+                charter: charter({ orchestratorModel: { agent: "claude", model: "opus" } }),
+              });
+              const keepTarget = { workspaceId: wsKeep.workspace.id };
+              const firstPreview = yield* handlers["workspace.taskPreflight"]({
+                target: keepTarget,
+              });
+              expect(firstPreview.orchestrator).toEqual({
+                agent: "claude",
+                model: "claude-opus-5-6",
+              });
+              const effortPick = { ...firstPreview.orchestrator, variant: "high" as const };
+              const shown = yield* handlers["workspace.taskPreflight"]({
+                target: keepTarget,
+                orchestrator: effortPick,
+              });
+              const started = yield* handlers["workspace.startTask"]({
+                target: keepTarget,
+                input: { text: "Start with high effort" },
+                selection: { orchestrator: shown.orchestrator },
+                orchestrator: effortPick,
+              });
+              expect(started.model).toEqual({
+                agent: "claude",
+                model: "claude-opus-5-6",
+                variant: "high",
+              });
+              expect(
+                (yield* store.getWorkspace(wsKeep.workspace.id)).charter.orchestratorModel,
+              ).toEqual({
+                agent: "claude",
+                model: "opus",
+                variant: "high",
+              });
+
+              // Reverse: workspace holds `claude-sonnet-5-6`, API picks `opus` -> opens on
+              // `claude-opus-5-6` and saves `opus` on the charter.
+              const wsPick = yield* orchestration.saveWorkspace({
+                name: "Pick family",
+                projectIds: [project.id],
+                homeProjectId: project.id,
+                charter: charter({
+                  orchestratorModel: { agent: "claude", model: "claude-sonnet-5-6" },
+                }),
+              });
+              const pickTarget = { workspaceId: wsPick.workspace.id };
+              const opusPick = { agent: "claude", model: "opus" } as const;
+              const pickShown = yield* handlers["workspace.taskPreflight"]({
+                target: pickTarget,
+                orchestrator: opusPick,
+              });
+              expect(pickShown.orchestrator).toEqual({ agent: "claude", model: "claude-opus-5-6" });
+              const pickedThread = yield* handlers["workspace.startTask"]({
+                target: pickTarget,
+                input: { text: "Switch to opus" },
+                selection: { orchestrator: pickShown.orchestrator },
+                orchestrator: opusPick,
+              });
+              expect(pickedThread.model).toEqual({ agent: "claude", model: "claude-opus-5-6" });
+              expect(
+                (yield* store.getWorkspace(wsPick.workspace.id)).charter.orchestratorModel,
+              ).toEqual(opusPick);
+            }).pipe(Effect.provide(context));
+          }),
+        ),
+    );
+  },
+);

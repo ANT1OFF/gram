@@ -305,6 +305,22 @@ export function resolveDraftModel(
   return resolved.model;
 }
 
+/**
+ * Resolves a New task orchestrator pick once against the browser's listed/offered models so both
+ * `taskPreflight` and `startTask` send the exact same model ref.
+ */
+export function useResolvedOrchestratorPick(pick: ModelRef | undefined): {
+  readonly model: ModelRef | undefined;
+  readonly error?: string;
+} {
+  const shellModels = useEmbedShell((s) => s.models);
+  const query = useModelsQuery(pick?.agent ?? "claude", pick?.profileId, pick !== undefined);
+  const models = query.isError ? undefined : query.data?.models;
+  if (pick === undefined) return { model: undefined };
+  const resolved = resolveEmbeddedModel(pick, models, shellModels);
+  return resolved.ok ? { model: resolved.model } : { model: undefined, error: resolved.message };
+}
+
 const matchedRow = (
   models: readonly AgentModel[] | undefined,
   id: string | undefined,

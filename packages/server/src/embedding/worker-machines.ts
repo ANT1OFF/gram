@@ -811,10 +811,9 @@ export const resolveOfferedModel = (
   const resolved = resolveSessionModel(
     chosen,
     models.filter((model) => model.agent === chosen.agent),
+    { exact: true },
   );
-  if (!resolved.ok || resolved.listed === undefined) return resolved.ok ? resolved.model : chosen;
-  const exact = resolved.listed.resolvedId ?? resolved.listed.id;
-  return exact === chosen.model ? chosen : { ...chosen, model: exact };
+  return resolved.ok ? resolved.model : chosen;
 };
 
 /** The embedder's host provider, for the person whose host the orchestrator is on. */

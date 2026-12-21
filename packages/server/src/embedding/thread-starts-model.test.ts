@@ -1,5 +1,5 @@
 import { afterAll, expect, layer } from "@effect/vitest";
-import type { AgentModel, ThreadId } from "@gram/contracts";
+import { AgentUnavailable, type AgentModel, type ThreadId } from "@gram/contracts";
 import { captureLogs } from "@gram/agents/testing/logs";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -73,6 +73,7 @@ let listed: ReadonlyArray<AgentModel> = [
   row("claude-opus-5-6", "Opus 5.6"),
   row("claude-sonnet-5-6", "Sonnet 5.6"),
 ];
+let listError: string | undefined;
 
 const fakeWithOverride = Layer.effect(
   AgentHosts,
@@ -81,15 +82,19 @@ const fakeWithOverride = Layer.effect(
     return AgentHosts.of({
       ...base,
       get: (agent) =>
-        base
-          .get(agent)
-          .pipe(
-            Effect.map((host) =>
-              agent === "claude"
-                ? { ...host, listModels: () => Effect.succeed([...listed]) }
-                : host,
-            ),
+        base.get(agent).pipe(
+          Effect.map((host) =>
+            agent === "claude"
+              ? {
+                  ...host,
+                  listModels: () =>
+                    listError === undefined
+                      ? Effect.succeed([...listed])
+                      : Effect.fail(new AgentUnavailable({ agent: "claude", message: listError })),
+                }
+              : host,
           ),
+        ),
     });
   }),
 ).pipe(Layer.provideMerge(FakeAgentAdapter));
@@ -264,8 +269,14 @@ layer(testLayer, { excludeTestServices: true })(
           expect(refused.status).toBe(409);
           expect(refused.body).toContain("opus");
 
-          // When the agent lists the alias itself, today's behaviour stays (sends `opus`).
+          // In an embedded/hosted session, even when the agent lists the alias itself, the agent
+          // always receives the exact pinned id reported by the row (never `opus`).
           listed = [row("opus", "Opus 5.7", "claude-opus-5-7")];
+          const aliasPreview = yield* call(at, "/embed/v1/thread-start-model", { person });
+          expect(aliasPreview.status).toBe(200);
+          expect(JSON.parse(aliasPreview.body)).toEqual({
+            model: { agent: "claude", model: "claude-opus-5-7" },
+          });
           const aliasStart = yield* call(at, "/embed/v1/thread-starts", {
             person,
             key: "alias-listed",
@@ -275,7 +286,66 @@ layer(testLayer, { excludeTestServices: true })(
           });
           expect(aliasStart.status).toBe(200);
           const aliasId = (JSON.parse(aliasStart.body) as { threadId: ThreadId }).threadId;
-          expect((yield* store.getThread(aliasId)).model.model).toBe("opus");
+          expect((yield* store.getThread(aliasId)).model.model).toBe("claude-opus-5-7");
+          const aliasSession = yield* eventually(
+            "alias session opened with exact id",
+            Effect.sync(() =>
+              control.sessions.find(
+                (s) =>
+                  s.options.threadId === aliasId &&
+                  s.sent.some((input) => input.text === "Alias task"),
+              ),
+            ),
+          );
+          expect(aliasSession.options.model?.model).toBe("claude-opus-5-7");
+          yield* aliasSession.completeTurn();
+
+          // `[1m]` family names also resolve to the newest matching `[1m]` exact id.
+          listed = [
+            row("claude-opus-5-7", "Opus 5.7"),
+            row("claude-opus-5-7[1m]", "Opus 5.7 (1M context)"),
+          ];
+          const longStart = yield* call(at, "/embed/v1/thread-starts", {
+            person,
+            key: "long-family",
+            repositories: ["acme/api"],
+            model: { agent: "claude", model: "opus[1m]" },
+            text: "Long context task",
+          });
+          expect(longStart.status).toBe(200);
+          const longId = (JSON.parse(longStart.body) as { threadId: ThreadId }).threadId;
+          expect((yield* store.getThread(longId)).model.model).toBe("claude-opus-5-7[1m]");
+
+          // Empty list: refused with a retryable message instead of passing `opus` through.
+          listed = [];
+          const emptyPreview = yield* call(at, "/embed/v1/thread-start-model", { person });
+          expect(emptyPreview.status).toBe(409);
+          expect(emptyPreview.body).toMatch(/empty/i);
+          const emptyStart = yield* call(at, "/embed/v1/thread-starts", {
+            person,
+            key: "empty-list",
+            repositories: ["acme/api"],
+            model: { agent: "claude", model: "opus" },
+            text: "Should refuse on empty list",
+          });
+          expect(emptyStart.status).toBe(409);
+          expect(emptyStart.body).toMatch(/empty/i);
+
+          // Unreadable list: refused with a retryable message instead of passing `opus` through.
+          listError = "Claude CLI unavailable";
+          const unreadablePreview = yield* call(at, "/embed/v1/thread-start-model", { person });
+          expect(unreadablePreview.status).toBe(409);
+          expect(unreadablePreview.body).toMatch(/couldn't be read/i);
+          const unreadableStart = yield* call(at, "/embed/v1/thread-starts", {
+            person,
+            key: "unreadable-list",
+            repositories: ["acme/api"],
+            model: { agent: "claude", model: "opus" },
+            text: "Should refuse on unreadable list",
+          });
+          expect(unreadableStart.status).toBe(409);
+          expect(unreadableStart.body).toMatch(/couldn't be read/i);
+          listError = undefined;
         }),
     );
   },

@@ -961,6 +961,7 @@ const make = Effect.gen(function* () {
     hub,
     checkouts,
     hosts,
+    remoteHosts,
     plans,
     mcpTokens,
     proxyTokens,
@@ -977,8 +978,7 @@ const make = Effect.gen(function* () {
     stopSession,
     failPendingDeliveries,
     send,
-    openSession: (rt, thread, resumeAt, switchAttempt) =>
-      openSession(rt, thread, resumeAt, switchAttempt),
+    openSession,
   });
   const claimStop = (
     rt: Runtime,

@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import type { AgentModel } from "./models.ts";
 import {
   clampEffort,
+  claudeFamilyLabel,
   findListed,
+  isClaudeFamily,
   RECOMMENDED,
   RECOMMENDED_HISTORY,
   recommendedChanges,
@@ -280,6 +282,7 @@ describe("resolveSessionModel", () => {
     expect(resolveSessionModel(opus, [codexRow("claude-sonnet-5-6")])).toEqual({
       ok: false,
       family: "opus",
+      reason: "missing",
     });
 
     const olderPin = { agent: "claude", model: "claude-opus-5-5" } as const;
@@ -287,6 +290,60 @@ describe("resolveSessionModel", () => {
 
     const forged = [{ ...codexRow("arbitrary-unapproved-model"), resolvedId: "claude-opus-5-6" }];
     expect(resolveSessionModel(opus, forged)).toMatchObject({ ok: true, model: opus });
+  });
+
+  it("enforces exact pinned ids in embedded/hosted mode and handles [1m] family variants", () => {
+    const opus = { agent: "claude", model: "opus", variant: "high" } as const;
+    expect(resolveSessionModel(opus, claude, { exact: true })).toMatchObject({
+      ok: true,
+      model: { agent: "claude", model: "claude-opus-5-6", variant: "high" },
+    });
+    expect(resolveSessionModel(opus, undefined, { exact: true })).toEqual({
+      ok: false,
+      family: "opus",
+      reason: "unavailable",
+    });
+    expect(resolveSessionModel(opus, [], { exact: true })).toEqual({
+      ok: false,
+      family: "opus",
+      reason: "empty",
+    });
+    expect(
+      resolveSessionModel(opus, [{ id: "opus", displayName: "Opus", supportsEffort: true }], {
+        exact: true,
+      }),
+    ).toEqual({ ok: false, family: "opus", reason: "unresolved" });
+
+    expect(isClaudeFamily("opus[1m]")).toBe(true);
+    expect(claudeFamilyLabel("opus[1m]")).toBe("Opus");
+    const opusLong = { agent: "claude", model: "opus[1m]" } as const;
+    const pinnedWithLong = [codexRow("claude-opus-5-6"), codexRow("claude-opus-5-6[1m]")];
+    expect(resolveSessionModel(opusLong, pinnedWithLong)).toMatchObject({
+      ok: true,
+      model: { agent: "claude", model: "claude-opus-5-6[1m]" },
+    });
+    expect(resolveSessionModel(opusLong, [codexRow("claude-opus-5-6")])).toEqual({
+      ok: false,
+      family: "opus",
+      reason: "missing",
+    });
+    const aliasWithLong: ReadonlyArray<AgentModel> = [
+      { id: "opus", displayName: "Opus 5.6", resolvedId: "claude-opus-5-6", supportsEffort: true },
+      {
+        id: "opus[1m]",
+        displayName: "Opus 5.6 (1M context)",
+        resolvedId: "claude-opus-5-6[1m]",
+        supportsEffort: true,
+      },
+    ];
+    expect(resolveSessionModel(opusLong, aliasWithLong)).toMatchObject({
+      ok: true,
+      model: opusLong,
+    });
+    expect(resolveSessionModel(opusLong, aliasWithLong, { exact: true })).toMatchObject({
+      ok: true,
+      model: { agent: "claude", model: "claude-opus-5-6[1m]" },
+    });
   });
 });
 

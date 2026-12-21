@@ -175,17 +175,20 @@ export const tierAgents = (
   return setup === "none" ? [] : [setup];
 };
 
-const bare = (id: string) => id.replace(/\[1m\]$/i, "");
+const LONG_WINDOW = /\[1m\]$/i;
+const bare = (id: string) => id.replace(LONG_WINDOW, "");
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const CLAUDE_FAMILIES = new Set(["opus", "sonnet", "haiku", "fable"]);
 
-/** Whether `id` is one of Claude's family aliases (`opus`, `sonnet`, `haiku`, `fable`). */
-export const isClaudeFamily = (id: string): boolean => CLAUDE_FAMILIES.has(id.toLowerCase());
+/** Whether `id` is a Claude family alias (`opus`, `sonnet`, `haiku`, `fable`, with optional `[1m]`). */
+export const isClaudeFamily = (id: string): boolean => CLAUDE_FAMILIES.has(bare(id).toLowerCase());
 
-/** Capitalized label for a Claude family alias (`opus` → "Opus"). */
-export const claudeFamilyLabel = (id: string): string =>
-  `${id[0]!.toUpperCase()}${id.slice(1).toLowerCase()}`;
+/** Capitalized label for a Claude family alias (`opus` or `opus[1m]` → "Opus"). */
+export const claudeFamilyLabel = (id: string): string => {
+  const base = bare(id);
+  return `${base[0]!.toUpperCase()}${base.slice(1).toLowerCase()}`;
+};
 
 /**
  * Whether `models` looks like a real Claude model catalogue (an alias, `default`, or a `claude-*`
@@ -276,13 +279,18 @@ const findClaudeFamily = <
   T extends Pick<AgentModel, "id" | "resolvedId"> & { readonly displayName?: string },
 >(
   models: ReadonlyArray<T>,
-  family: string,
+  wanted: string,
 ): T | undefined => {
+  const wantLong = LONG_WINDOW.test(wanted);
+  const family = bare(wanted).toLowerCase();
   let best: ClaudeFamilyCandidate<T> | undefined;
   for (const row of models) {
+    const windowed =
+      LONG_WINDOW.test(row.id) ||
+      (row.resolvedId !== undefined && LONG_WINDOW.test(row.resolvedId));
+    if (wantLong && !windowed) continue;
     const isDefault = row.id === "default";
     const isAlias = !isDefault && bare(row.id).toLowerCase() === family;
-    const windowed = /\[1m\]$/i.test(row.id);
     const fromResolved =
       row.resolvedId === undefined ? undefined : parseClaudeId(row.resolvedId, family);
     const fromId = parseClaudeId(row.id, family);
@@ -308,38 +316,59 @@ const findClaudeFamily = <
   return best?.row;
 };
 
+export type SessionModelRefusalReason = "unavailable" | "empty" | "missing" | "unresolved";
+
 /**
  * The model a fresh session runs for `ref` against `models`: non-Claude agents, gateway profiles,
  * and exact pinned ids pass through unchanged. A Claude family alias (`opus`, `sonnet`, `haiku`,
- * `fable`) resolves to the newest listed model of that family: if the list offers the alias itself
- * (Claude Code's `supportedModels()`), the alias stays; if the list has only pinned rows (a
- * deployment's `ShellModels.listed` / `OfferedModel`), the exact newest pinned id is returned so
- * the agent is never sent the alias. A row whose own id is neither the alias nor a pinned id of
- * that family (such as a forged host alias) never replaces `ref.model`. Returns `{ ok: false,
- * family }` when `models` is present and lists no model of that family.
+ * `fable`, and `[1m]` variants) resolves to the newest listed model of that family. When `exact`
+ * is true (embedded and hosted sessions), the exact pinned id (`resolvedId` or `id`) is always
+ * returned, refusing if `models` is missing, empty, has no model of that family, or lists the
+ * alias without an exact id. Otherwise, an alias row stays as the alias and a pinned-only list
+ * resolves to its newest pinned id without emitting a forged host alias.
  */
 export const resolveSessionModel = <
   T extends Pick<AgentModel, "id" | "resolvedId"> & { readonly displayName?: string },
 >(
   ref: ModelRef,
   models: ReadonlyArray<T> | undefined,
+  options?: { readonly exact?: boolean },
 ):
   | { readonly ok: true; readonly model: ModelRef; readonly listed?: T }
-  | { readonly ok: false; readonly family: string } => {
+  | { readonly ok: false; readonly family: string; readonly reason: SessionModelRefusalReason } => {
   if (ref.agent !== "claude" || ref.profileId !== undefined || !isClaudeFamily(ref.model)) {
     return { ok: true, model: ref };
   }
-  if (models === undefined) return { ok: true, model: ref };
-  const family = ref.model.toLowerCase();
-  const row = findClaudeFamily(models, family);
-  if (row === undefined) return { ok: false, family };
+  const exact = options?.exact === true;
+  const wanted = ref.model.toLowerCase();
+  const family = bare(wanted);
+  if (models === undefined) {
+    return exact ? { ok: false, family, reason: "unavailable" } : { ok: true, model: ref };
+  }
+  if (models.length === 0) return { ok: false, family, reason: "empty" };
+  const row = findClaudeFamily(models, wanted);
+  if (row === undefined) return { ok: false, family, reason: "missing" };
+  const exactId =
+    row.resolvedId !== undefined && parseClaudeId(row.resolvedId, family) !== undefined
+      ? row.resolvedId
+      : parseClaudeId(row.id, family) !== undefined
+        ? row.id
+        : undefined;
+  if (exact) {
+    if (exactId === undefined) return { ok: false, family, reason: "unresolved" };
+    return {
+      ok: true,
+      model: exactId === ref.model ? ref : { ...ref, model: exactId },
+      listed: row,
+    };
+  }
   const trustedId =
-    bare(row.id).toLowerCase() === family || parseClaudeId(row.id, family) !== undefined
+    row.id.toLowerCase() === wanted || parseClaudeId(row.id, family) !== undefined
       ? row.id
-      : row.id === "default" &&
-          row.resolvedId !== undefined &&
-          parseClaudeId(row.resolvedId, family) !== undefined
-        ? bare(row.resolvedId)
+      : row.id === "default" && exactId !== undefined
+        ? LONG_WINDOW.test(wanted)
+          ? exactId
+          : bare(exactId)
         : ref.model;
   return {
     ok: true,
@@ -349,16 +378,16 @@ export const resolveSessionModel = <
 };
 
 /**
- * The listed row that runs `id`: for a Claude family name (`opus`, `sonnet`, `haiku`, `fable`),
- * the newest listed model of that family (alias or pinned); for any pinned or non-Claude id, a row
- * matching that id or an alias's resolved id, dated snapshots included.
+ * The listed row that runs `id`: for a Claude family name (`opus`, `sonnet`, `haiku`, `fable`, and
+ * `[1m]` variants), the newest listed model of that family (alias or pinned); for any pinned or
+ * non-Claude id, a row matching that id or an alias's resolved id, dated snapshots included.
  */
 export const findListed = (
   agent: AgentKind,
   models: ReadonlyArray<AgentModel>,
   id: string,
 ): AgentModel | undefined => {
-  if (agent === "claude" && id !== "default" && /^[a-z]+$/i.test(id)) {
+  if (agent === "claude" && id !== "default" && isClaudeFamily(id)) {
     return findClaudeFamily(models, id.toLowerCase());
   }
   const runs = (value: string | undefined) =>
@@ -623,8 +652,15 @@ export const hostListing = <T extends Pick<AgentModel, "id" | "resolvedId">>(
   hostModels: ReadonlyArray<T>,
   model: string,
 ): T | undefined => {
+  if (isClaudeFamily(model)) {
+    return (
+      findClaudeFamily(hostModels, model.toLowerCase()) ??
+      (LONG_WINDOW.test(model)
+        ? findClaudeFamily(hostModels, bare(model).toLowerCase())
+        : undefined)
+    );
+  }
   const wanted = plainId(model);
-  if (isClaudeFamily(wanted)) return findClaudeFamily(hostModels, wanted.toLowerCase());
   return hostModels.find(
     (row) =>
       plainId(row.id) === wanted ||

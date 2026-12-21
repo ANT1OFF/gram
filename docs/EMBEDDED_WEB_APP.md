@@ -567,16 +567,26 @@ handle.update({
 
 - **Claude family choices vs session pins:** a saved preference, workspace charter, orchestrator
   choice, or `POST /embed/v1/thread-starts` `model` (`{ agent: "claude", model }`) may hold a
-  Claude family alias (`opus`, `sonnet`, `haiku`, `fable`) in the existing `model` field, with no
-  new field required; exact pinned ids continue to work unchanged. When a fresh session starts
-  against a deployment-supplied pinned-only list (`ShellModels.listed` / `ShellModels.offered`, or
-  hosted worker machines' `OfferedModel`), Gram resolves the family to the newest listed and
-  offered pinned id of that family and sends that exact id to the agent (never the alias), refusing
-  with the family name when none is offered. When the agent lists the alias itself, today's
-  behaviour stays. The saved choice stays the family name and is never overwritten with the pinned
-  id; the running session keeps its exact pinned id on resume; the next fresh session resolves
-  again. The list and thread show the version that runs, and your deployment's refusal of any
-  disallowed model still decides.
+  Claude family name (`opus`, `sonnet`, `haiku`, `fable`, and `[1m]` variants such as `opus[1m]`)
+  in the existing `model` field, with no new field required; exact pinned ids continue to work
+  unchanged.
+  - **In the browser (`ShellModels.listed` / `ShellModels.offered`):** pickers and thread labels
+    resolve a family name against the browser's listed and offered models to show the version that
+    runs (such as `"Opus 5.6"`), and a new draft or task resolves it to the newest listed and
+    offered exact id (refusing with the family name if none is offered) before calling the server.
+  - **On an embedded or hosted server (including `POST /embed/v1/thread-starts`,
+    `POST /embed/v1/thread-start-model`, and task starts):** the server does not see
+    `ShellModels.listed` or `ShellModels.offered`. It resolves a Claude family name against the
+    agent's own model list on the machine the session runs on (or a hosted worker provider's
+    `OfferedModel` list for worker machines) and always sends the agent an exact pinned id — using
+    the row's reported `resolvedId` when the agent lists the alias, or the newest listed pinned id
+    of that family. If the model list cannot be read, is empty, has no model of that family, or
+    lists the alias without an exact id, the server refuses with a retryable error naming the
+    family rather than passing the family name to the agent.
+  - **What stays saved:** saved preferences and charters keep the family name and are never
+    overwritten with the pinned id; each fresh session stores and keeps its exact pinned id on
+    resume, and the next fresh session resolves again. Your deployment's refusal of any disallowed
+    model still decides.
 
 - `none`: the Model row's words when the agent has nothing to pick, with an optional link to one of
   your pages. The other agents' models stay pickable beside it. Where the list can't be read at

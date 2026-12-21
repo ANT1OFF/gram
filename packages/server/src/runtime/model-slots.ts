@@ -1,18 +1,25 @@
 import {
   AgentUnavailable,
   claudeFamilyLabel,
+  embeddingOn,
   isClaudeCatalogue,
   isClaudeFamily,
   isTierRef,
+  LOCAL_HOST_ID,
   resolveSessionModel,
+  sessionHostOf,
   slotHere,
+  type AgentModel,
   type AvailableModels,
+  type HostId,
   type ModelRef,
   type ModelSlot,
+  type SessionModelRefusalReason,
   type Thread,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { RemoteHosts, type RemoteHostsShape } from "../host/remote-hosts.ts";
 import type { AgentHosts } from "./agent-hosts.ts";
 import type { ThreadStore } from "../persistence/thread-store.ts";
 
@@ -34,51 +41,113 @@ export const availableHere = (hosts: AgentHosts["Service"]): Effect.Effect<Avail
     return { claude, codex };
   });
 
+const familyResolutionError = (
+  model: ModelRef,
+  reason: SessionModelRefusalReason,
+  family: string,
+  where = "here",
+): AgentUnavailable => {
+  const name = `${claudeFamilyLabel(family)} (${model.model})`;
+  const message =
+    reason === "unavailable"
+      ? `Claude Code's model list couldn't be read ${where} to resolve ${name}. Try again once it is ready, or pick an exact model id.`
+      : reason === "empty"
+        ? `Claude Code's model list ${where} is empty, so ${name} can't be resolved to an exact model yet. Try again once models load, or pick an exact model id.`
+        : reason === "unresolved"
+          ? `Claude Code ${where} lists ${model.model} without an exact model id. Try again or pick an exact model id.`
+          : `Claude Code doesn't offer any ${name} model ${where}; pick a model it lists.`;
+  return new AgentUnavailable({ agent: "claude", reason: "startup-failed", message });
+};
+
+const resolveFromList = (
+  model: ModelRef,
+  listed: ReadonlyArray<AgentModel>,
+  exact: boolean,
+  where = "here",
+): Effect.Effect<ModelRef, AgentUnavailable> => {
+  if (listed.length === 0) {
+    return exact
+      ? Effect.fail(familyResolutionError(model, "empty", model.model, where))
+      : Effect.succeed(model);
+  }
+  if (!isClaudeCatalogue(listed)) return Effect.succeed(model);
+  const resolved = resolveSessionModel(model, listed, { exact });
+  if (!resolved.ok) {
+    return Effect.fail(familyResolutionError(model, resolved.reason, resolved.family, where));
+  }
+  return Effect.succeed(resolved.model);
+};
+
 /**
- * Resolves a Claude family alias (`opus`, `sonnet`, `haiku`, `fable`) to the exact id a fresh
- * session runs against what `hosts` lists: when the host lists the alias itself, keeps the alias;
- * when it lists only pinned ids, pins the session to the newest listed model of that family; when
- * it lists a Claude catalogue with no model of that family, fails with `AgentUnavailable` naming
- * the family. Non-Claude, gateway, pinned, and non-Claude-catalogue models pass through unchanged.
+ * Resolves a Claude family alias (`opus`, `sonnet`, `haiku`, `fable`, and `[1m]` variants) to the
+ * model a fresh session runs against what `hosts` lists. When `exact` is true (embedded and hosted
+ * sessions), the agent always gets an exact pinned id (`resolvedId` or newest pinned id) and an
+ * empty, unreadable, missing, or unresolved list fails with a retryable `AgentUnavailable`.
+ * Otherwise (a personal machine), an alias row or unreadable list passes the family name through.
  */
 export const resolveSessionModelHere = (
   hosts: AgentHosts["Service"],
   model: ModelRef,
+  options?: { readonly exact?: boolean },
 ): Effect.Effect<ModelRef, AgentUnavailable> =>
   Effect.gen(function* () {
     if (model.agent !== "claude" || model.profileId !== undefined || !isClaudeFamily(model.model)) {
       return model;
     }
+    const exact = options?.exact === true;
     const listed = yield* hosts.get("claude").pipe(
       Effect.flatMap((host) => host.listModels()),
       Effect.option,
     );
-    if (Option.isNone(listed) || !isClaudeCatalogue(listed.value)) return model;
-    const resolved = resolveSessionModel(model, listed.value);
-    if (!resolved.ok) {
-      return yield* new AgentUnavailable({
-        agent: "claude",
-        reason: "startup-failed",
-        message: `Claude Code doesn't offer any ${claudeFamilyLabel(resolved.family)} (${resolved.family}) model here; pick a model it lists.`,
-      });
+    if (Option.isNone(listed)) {
+      return exact ? yield* familyResolutionError(model, "unavailable", model.model) : model;
     }
-    return resolved.model;
+    return yield* resolveFromList(model, listed.value, exact);
   });
 
 /**
- * Pins a fresh thread's Claude family alias to the exact model id before its first session opens,
- * storing and publishing the update only if no agent session has opened yet.
+ * Resolves a Claude family alias against the machine `hostId` the thread runs on — never against
+ * this machine's list for another machine. When another machine's model list isn't known yet,
+ * leaves the family name alone until it is.
+ */
+export const resolveSessionModelForHost = (
+  hosts: AgentHosts["Service"],
+  remoteHosts: Pick<RemoteHostsShape, "list"> | undefined,
+  hostId: HostId,
+  model: ModelRef,
+  options?: { readonly exact?: boolean },
+): Effect.Effect<ModelRef, AgentUnavailable> => {
+  if (model.agent !== "claude" || model.profileId !== undefined || !isClaudeFamily(model.model)) {
+    return Effect.succeed(model);
+  }
+  if (hostId === LOCAL_HOST_ID) return resolveSessionModelHere(hosts, model, options);
+  const machine = remoteHosts?.list().find((m) => m.id === hostId);
+  if (machine?.models === undefined) return Effect.succeed(model);
+  return resolveFromList(model, machine.models, options?.exact === true, `on ${machine.name}`);
+};
+
+/**
+ * Pins a fresh thread's Claude family alias to the exact model id on the machine it runs on before
+ * its first session opens, storing and publishing the update only if no agent session opened yet.
  */
 export const pinFreshSessionModel = (
   hosts: AgentHosts["Service"],
-  store: Pick<ThreadStore["Service"], "updateThread">,
+  remoteHosts: Pick<RemoteHostsShape, "list"> | undefined,
+  store: Pick<ThreadStore["Service"], "getSettings" | "updateThread">,
   publishUpsert: (thread: Thread) => Effect.Effect<void>,
   thread: Thread,
   resumeAt?: string | undefined,
 ): Effect.Effect<Thread, AgentUnavailable> =>
   Effect.gen(function* () {
     if (thread.agentSessionId !== undefined || resumeAt !== undefined) return thread;
-    const pinned = yield* resolveSessionModelHere(hosts, thread.model);
+    const exact = embeddingOn(yield* store.getSettings);
+    const pinned = yield* resolveSessionModelForHost(
+      hosts,
+      remoteHosts,
+      sessionHostOf(thread),
+      thread.model,
+      { exact },
+    );
     if (pinned.model === thread.model.model) return thread;
     const updated = yield* store
       .updateThread(thread.id, (current) =>
@@ -87,6 +156,27 @@ export const pinFreshSessionModel = (
       .pipe(Effect.orElseSucceed(() => ({ ...thread, model: pinned })));
     yield* publishUpsert(updated);
     return updated;
+  });
+
+export type FreshModelPinner = (
+  thread: Thread,
+  resumeAt?: string,
+) => Effect.Effect<Thread, AgentUnavailable>;
+
+/** Captures `RemoteHosts` once at runtime build time for `pinFreshSessionModel`. */
+export const makeFreshModelPinner = ({
+  hosts,
+  store,
+  publishUpsert,
+}: {
+  readonly hosts: AgentHosts["Service"];
+  readonly store: Pick<ThreadStore["Service"], "getSettings" | "updateThread">;
+  readonly publishUpsert: (thread: Thread) => Effect.Effect<void>;
+}): Effect.Effect<FreshModelPinner> =>
+  Effect.map(Effect.serviceOption(RemoteHosts), (remote) => {
+    const remoteHosts = Option.getOrUndefined(remote);
+    return (thread, resumeAt) =>
+      pinFreshSessionModel(hosts, remoteHosts, store, publishUpsert, thread, resumeAt);
   });
 
 /**

@@ -1,5 +1,5 @@
 import { spawnUsageWarning } from "../subscription-usage.ts";
-import { pinRefusal, resolveOfferedModel } from "../../embedding/worker-machines.ts";
+import { pinRefusal } from "../../embedding/worker-machines.ts";
 import type { makeSpawnBreaker } from "../spawn-breaker.ts";
 import {
   aboveHigh,
@@ -8,6 +8,7 @@ import {
   briefFooterOf,
   type Checkout,
   effectiveCheckout,
+  embeddingOn,
   fieldsOf,
   type HostId,
   hostListing,
@@ -842,6 +843,7 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
             connectorsNarrowed: narrowsConnectors(state.charter),
           });
           if (!verdict.ok) return yield* toolError(tool, refusal(verdict.code, verdict.reason));
+          const exact = embeddingOn(settings);
           const machineRecord =
             hostId === undefined ? undefined : joinedMachines().find((m) => m.id === hostId);
           const placedModels = placedModelsOf(machineRecord, chosen.agent);
@@ -857,7 +859,7 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
                     (model) =>
                       hostListing(placedModels, model.resolvedId ?? model.id) !== undefined,
                   );
-            const resolved = resolveSessionModel(chosen, pool);
+            const resolved = resolveSessionModel(chosen, pool, { exact: true });
             if (!resolved.ok) {
               return yield* toolError(
                 tool,
@@ -867,10 +869,19 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
                 ),
               );
             }
-            sessionChosen = resolveOfferedModel(pool, chosen);
+            sessionChosen = resolved.model;
           } else if (placedModels !== undefined) {
-            const resolved = resolveSessionModel(chosen, placedModels);
-            sessionChosen = resolved.ok ? resolved.model : chosen;
+            const resolved = resolveSessionModel(chosen, placedModels, { exact });
+            if (!resolved.ok) {
+              return yield* toolError(
+                tool,
+                refusal(
+                  "not_admitted",
+                  `${machineRecord?.name ?? "That machine"}'s Claude Code couldn't resolve ${chosen.model} to an exact model. Try again or pick an exact model id.`,
+                ),
+              );
+            }
+            sessionChosen = resolved.model;
           }
           const efforts =
             input.effort === undefined
