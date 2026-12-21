@@ -6,7 +6,6 @@ import * as Clock from "effect/Clock";
 import * as Exit from "effect/Exit";
 import {
   type Runtime,
-  type Turn,
   type StopClaim,
   stopHeld,
   makeTurnId,
@@ -37,7 +36,6 @@ import {
 import {
   typedText,
   userMessage,
-  userParts,
   authored,
   sendResultOf,
   typedInput,
@@ -46,7 +44,7 @@ import {
   withSender,
   inputForAgent,
 } from "./user-input.ts";
-import type { AgentSession, CutOffBy, SteerOptions, SteerUnconfirmed } from "@gram/agents";
+import type { AgentSession, CutOffBy, SteerUnconfirmed } from "@gram/agents";
 import { randomUUID } from "node:crypto";
 import type { JoinQueued, JoinResult, ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
 import { missingThreadFolder } from "../fs/folders.ts";
@@ -58,16 +56,8 @@ import type { ThreadWaitsShape } from "../waits/service.ts";
 import type { FeedWriter } from "./feed-writer.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import type { LimitResume } from "./limit-resume.ts";
-import {
-  type Outlive,
-  putFirst,
-  recordTakenSteer,
-  steerLanded,
-  steerSettled,
-  stopsForInput,
-  takeQueued,
-  untakenSteer,
-} from "./steer-landed.ts";
+import { type Outlive, putFirst, stopsForInput } from "./steer-landed.ts";
+import { makeSteerNow } from "./steer-now.ts";
 import { makeSteerDeliveries, supersedeSteered } from "./steered-delivery.ts";
 import { isUndelivered } from "./undelivered.ts";
 import { SWITCH_HANDOFF_KEY, type SystemDelivery } from "./system-delivery.ts";
@@ -299,61 +289,6 @@ export const makeMessageQueue = ({
       return yield* lost;
     });
 
-  const steerNow = (
-    rt: Runtime,
-    session: AgentSession,
-    turn: Turn,
-    queued: UserInput | QueueItemId,
-    options?: SteerOptions,
-    still = () => true,
-  ) =>
-    Effect.gen(function* () {
-      if ((yield* switchHold(rt)) !== undefined)
-        return yield* new InvalidState({
-          threadId: rt.threadId,
-          message:
-            "Input is held for the orchestrator switch. Wait for it to finish or cancel it before steering.",
-        });
-      if (options?.interrupt !== true && rt.capabilities?.steer !== true) return false;
-      const same = () => rt.turn === turn && rt.session === session && still();
-      if (!(yield* steerSettled(rt, session, same))) return false;
-      return yield* Effect.gen(function* () {
-        const item = typeof queued === "string" ? takeQueued(rt, queued) : undefined;
-        const sent = typeof queued === "string" ? item?.item.input : queued;
-        if (sent === undefined) return false;
-        if (item !== undefined) yield* syncQueue(rt);
-        const before = rt.noteHeard;
-        const input = yield* withWaitNote(rt, sent, turn.id);
-        const messageId = randomUUID();
-        const now = yield* Clock.currentTimeMillis;
-        const message = yield* withSender({
-          id: messageId,
-          role: "user",
-          parts: userParts(input, messageId),
-          metadata: {
-            turnId: turn.id,
-            createdAt: now,
-            ...(input.author === undefined ? {} : { author: input.author }),
-            delivery: options?.interrupt === true ? "interrupt" : "steer",
-          },
-        });
-        const read = yield* inputForAgent(store, rt.threadId, input);
-        const taken = yield* steerLanded(
-          rt,
-          options?.interrupt === true ? session.steer(read, options) : session.steer(read),
-          untakenSteer(waits, rt, before),
-          outlive,
-        );
-        if (taken === false && item !== undefined)
-          yield* Effect.andThen(item.putBack, syncQueue(rt));
-        if (taken === true || (taken !== false && item !== undefined))
-          yield* recordTakenSteer(rt, turn, { sent, message, taken }, (kept, after) =>
-            publishMessage(rt, kept, turn.id, after),
-          );
-        return typeof taken === "boolean" ? taken : yield* taken;
-      }).pipe(Effect.uninterruptible);
-    });
-
   const deliverNext = (rt: Runtime, session: AgentSession, only?: string): Effect.Effect<boolean> =>
     Effect.gen(function* () {
       for (;;) {
@@ -424,6 +359,18 @@ export const makeMessageQueue = ({
       }),
       Effect.orDie,
     );
+
+  const steerNow = makeSteerNow({
+    store,
+    waits,
+    outlive,
+    publishMessage,
+    withdrawMessage,
+    switchHold,
+    persistQueue,
+    syncQueue,
+    withWaitNote,
+  });
 
   const pumpDeliveries = (rt: Runtime): Effect.Effect<void> =>
     Effect.gen(function* () {
@@ -1054,13 +1001,7 @@ export const makeQueueMethods = ({
                 status: rt.status,
               }),
             );
-          return steerNow(
-            rt,
-            session,
-            turn,
-            input,
-            interrupting ? { interrupt: true } : undefined,
-          ).pipe(
+          return steerNow(rt, session, turn, input, options).pipe(
             Effect.flatMap((taken) =>
               taken
                 ? Effect.succeed(undefined)
@@ -1079,6 +1020,12 @@ export const makeQueueMethods = ({
     }).pipe(
       Effect.flatMap(({ rt, claim }) => (claim === undefined ? Effect.void : runStop(rt, claim))),
       Effect.tap(() => userTyped(threadId, sent)),
+      Effect.tapError((error) =>
+        error._tag === "SteerUnconfirmed" ||
+        (error._tag === "InvalidState" && error.kept !== undefined)
+          ? userTyped(threadId, sent)
+          : Effect.void,
+      ),
     ),
   editQueued: (threadId, itemId, input) =>
     withQueue(threadId, (rt) =>
