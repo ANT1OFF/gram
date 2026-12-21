@@ -620,6 +620,11 @@ export function useDrop({
       }
       return undefined;
     }
+    const id = `companion:${shownKey}`;
+    if (liveNotifiedRef.current !== undefined && liveNotifiedRef.current !== id) {
+      bridge?.withdrawNotification?.(liveNotifiedRef.current);
+      liveNotifiedRef.current = undefined;
+    }
     if (!pings || !setupIn || bridge === undefined || !(bridge.companion?.isWindow ?? false))
       return undefined;
     if (pingedRef.current.has(shownKey)) return undefined;
@@ -628,7 +633,6 @@ export function useDrop({
       if (first !== undefined) pingedRef.current.delete(first);
     }
     pingedRef.current.add(shownKey);
-    const id = `companion:${shownKey}`;
     liveNotifiedRef.current = id;
     const word = shown.word ?? (shown.tone === "failed" ? "Failed" : "Needs you");
     bridge.notify({
