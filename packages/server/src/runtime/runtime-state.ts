@@ -137,6 +137,11 @@ export interface Runtime {
   /** Set while a steer waits on its agent with `lock` let go (`steerLanded`). */
   steering?: Deferred.Deferred<void> | undefined;
   /**
+   * The queued items `putFirst` put ahead of a steer the agent might refuse, by id, so an edit
+   * keeps them there (`takeQueued`).
+   */
+  queuedFirst?: Set<QueueItemId> | undefined;
+  /**
    * How many events the event loop has handled of the session counting them with `emitted` (its
    * `eventsEmitted`, which a wrapped session shares), as `noteEventsHandled` records.
    */

@@ -119,23 +119,32 @@ export const STEER_WAIT = Duration.millis(STEER_ANSWER_WITHIN_MS + 30_000);
  * deliver it later; `SteerUnconfirmed` when the agent may or may not have it, so the caller must
  * never send it again. That includes a steer unanswered within `STEER_WAIT`, and one whose caller
  * stopped waiting: the caller returns and the thread is free, and the steer is never sent again.
- * `rt.steering` holds the next steer and the agent's events that came after it
- * (`lockedAfterSteer`) until it is decided; `untaken` runs, holding the lock, for a steer that
- * didn't land. Holds the lock, after `steerSettled`.
+ * `steer` starts in `outlive`, a fiber its caller doesn't own, so once this begins the steer goes
+ * out even when its caller stops waiting. `rt.steering` holds the next steer and the agent's
+ * events that came after it (`lockedAfterSteer`) until it is decided; `untaken` runs, holding the
+ * lock, for a steer that didn't land. Holds the lock, after `steerSettled`.
  */
 export const steerLanded = (
   rt: Runtime,
   steer: Effect.Effect<void>,
   untaken: Effect.Effect<void>,
+  outlive: (effect: Effect.Effect<void>) => Effect.Effect<void>,
 ): Effect.Effect<boolean | SteerUnconfirmed> =>
   Effect.gen(function* () {
     const gate = yield* Deferred.make<void>();
     rt.steering = gate;
-    const answered = outcomeOf(rt.threadId, steer).pipe(
-      Effect.timeoutOrElse({
-        duration: STEER_WAIT,
-        orElse: () => Effect.succeed(new SteerUnconfirmed({ message: UNANSWERED })),
-      }),
+    const answer = yield* Deferred.make<boolean | SteerUnconfirmed>();
+    yield* outlive(
+      outcomeOf(rt.threadId, steer).pipe(
+        Effect.timeoutOrElse({
+          duration: STEER_WAIT,
+          orElse: () => Effect.succeed(new SteerUnconfirmed({ message: UNANSWERED })),
+        }),
+        Deferred.into(answer),
+        Effect.asVoid,
+      ),
+    );
+    const answered = Deferred.await(answer).pipe(
       Effect.interruptible,
       Effect.exit,
       Effect.map((exit) =>
@@ -155,11 +164,14 @@ export const steerLanded = (
     Effect.uninterruptible,
   );
 
-const queuedFirst = new WeakSet<QueuedInput>();
-
-/** Puts `item` first in the queue, where a steer the agent refused never goes ahead of it. */
+/**
+ * Puts `item` first in the queue, where a steer the agent refused never goes ahead of it, even
+ * after an edit: its id stays in `rt.queuedFirst`.
+ */
 export const putFirst = (rt: Runtime, item: QueuedInput) => {
-  queuedFirst.add(item);
+  const queued = new Set(rt.queue.map((each) => each.id));
+  rt.queuedFirst = new Set([...(rt.queuedFirst ?? [])].filter((id) => queued.has(id)));
+  rt.queuedFirst.add(item.id);
   rt.queue.unshift(item);
 };
 
@@ -178,7 +190,7 @@ export const takeQueued = (rt: Runtime, id: QueueItemId) => {
   const putBack = Effect.sync(() => {
     const next = rt.queue.findIndex((queued) => behind.has(queued.id));
     const last = rt.queue.findLastIndex(
-      (queued) => ahead.has(queued.id) || queuedFirst.has(queued),
+      (queued) => ahead.has(queued.id) || rt.queuedFirst?.has(queued.id) === true,
     );
     rt.queue.splice(next >= 0 ? next : last + 1, 0, item);
   });

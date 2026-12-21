@@ -279,9 +279,8 @@ const make = Effect.gen(function* () {
   const sharedFolders = Option.getOrUndefined(yield* Effect.serviceOption(SharedFolders));
   const eventSink = Option.getOrUndefined(yield* Effect.serviceOption(EventSink));
   const hooked = makeHookedRequests();
-  const decisionCalls = yield* FiberSet.make();
-  const forkDecision = (decision: Effect.Effect<void>) =>
-    FiberSet.run(decisionCalls, decision).pipe(Effect.asVoid);
+  const outliving = yield* FiberSet.make();
+  const outlive = (run: Effect.Effect<void>) => FiberSet.run(outliving, run).pipe(Effect.asVoid);
   const resumeHolds = new Set<ResumeHold>();
   const queueHolds = new Set<QueueHold>();
   const turnHolds = new Set<TurnHold>();
@@ -704,6 +703,7 @@ const make = Effect.gen(function* () {
       openSession(rt, thread, resumeAt, switchAttempt),
     forkStopInMissing: (rt) => forkStopInMissing(rt),
     becomeIdle: (rt) => becomeIdle(rt),
+    outlive,
     restoreGate,
   });
   const unusedTurn = (rt: Runtime, turnId: TurnId | undefined) =>
@@ -798,7 +798,7 @@ const make = Effect.gen(function* () {
     hooked,
     serverRaised: (requestId) => serverApprovalOrigins.has(requestId),
     eventSink,
-    forkDecision,
+    forkDecision: outlive,
     config,
     hooks,
     checkouts,

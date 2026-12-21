@@ -3,11 +3,12 @@ import { MessageId, type ThreadId } from "@gram/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl, type FakeSession } from "./fake-agent.ts";
 import { STEER_WAIT } from "./steer-landed.ts";
-import { RuntimeTestLayer, waitFor } from "./test-harness.ts";
+import { makeRuntimeTestLayer, RuntimeTestLayer, waitFor } from "./test-harness.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
 
 /** A running thread whose agent holds each steer until the test lets it go, in order. */
@@ -63,6 +64,45 @@ const queuedId = (threadId: ThreadId, text: string) =>
     const summary = (yield* runtimes.snapshot).find((s) => s.thread.id === threadId);
     return summary!.queue.find((q) => q.input.text === text)!.id;
   });
+
+/** Holds the next queue write, once it is stored, until the test lets it go. */
+const queueWrite: {
+  held?:
+    | { readonly stored: Deferred.Deferred<void>; readonly go: Deferred.Deferred<void> }
+    | undefined;
+} = {};
+
+const holdNextQueueWrite = Effect.gen(function* () {
+  const held = { stored: yield* Deferred.make<void>(), go: yield* Deferred.make<void>() };
+  queueWrite.held = held;
+  return held;
+});
+
+const QueueWriteHeldLayer = makeRuntimeTestLayer(
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  Layer.effect(ThreadStore)(
+    Effect.map(ThreadStore, (store) => ({
+      ...store,
+      putQueue: (threadId, queue) =>
+        store.putQueue(threadId, queue).pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              const held = queueWrite.held;
+              queueWrite.held = undefined;
+              return held === undefined
+                ? Effect.void
+                : Deferred.succeed(held.stored, undefined).pipe(
+                    Effect.andThen(Deferred.await(held.go)),
+                  );
+            }),
+          ),
+        ),
+    })),
+  ).pipe(Layer.provideMerge(ThreadStore.layerSqlite(":memory:"))),
+);
 
 /** Lets forked fibers run as far as they can before the test looks. */
 const settle = Effect.gen(function* () {
@@ -208,32 +248,90 @@ describe("steers that wait on their agent", () => {
     }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
   );
 
-  it.effect("keeps interrupting input first when the steer it interrupted is refused", () =>
-    Effect.gen(function* () {
-      const { runtimes, fake, thread, session, steerAsked, release } = yield* heldSteers;
-      expect(yield* runtimes.send(thread.id, { text: "B" })).toEqual({ queued: true });
-      const b = yield* Effect.forkScoped(
-        Effect.exit(runtimes.steerQueued(thread.id, yield* queuedId(thread.id, "B"))),
-      );
-      yield* steerAsked(0);
-      const c = yield* Effect.forkScoped(
-        runtimes.steer(thread.id, { text: "C" }, { interrupt: true }),
-      );
-      yield* waitFor(
-        "the stop for C",
-        Effect.sync(() => session.interrupts > 0),
-      );
-      yield* fake.setSteerFails(true);
-      yield* release(0);
-      yield* Fiber.join(b);
-      yield* Fiber.join(c);
-      yield* waitFor(
-        "C and then B as turns of their own",
-        Effect.sync(() => session.sent.length >= 2),
-      );
-      expect(session.sent.map((input) => input.text)[1]).toContain("C");
-      expect(yield* queueTexts(thread.id)).toEqual(["B"]);
-    }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
+  for (const edited of [false, true])
+    it.effect(
+      `keeps interrupting input first when the steer it interrupted is refused${edited ? ", after an edit" : ""}`,
+      () =>
+        Effect.gen(function* () {
+          const { runtimes, fake, thread, session, steerAsked, release } = yield* heldSteers;
+          expect(yield* runtimes.send(thread.id, { text: "B" })).toEqual({ queued: true });
+          const b = yield* Effect.forkScoped(
+            Effect.exit(runtimes.steerQueued(thread.id, yield* queuedId(thread.id, "B"))),
+          );
+          yield* steerAsked(0);
+          const c = yield* Effect.forkScoped(
+            runtimes.steer(thread.id, { text: "C" }, { interrupt: true }),
+          );
+          yield* waitFor(
+            "the stop for C",
+            Effect.sync(() => session.interrupts > 0),
+          );
+          if (edited)
+            yield* runtimes.editQueued(thread.id, yield* queuedId(thread.id, "C"), {
+              text: "C, edited",
+            });
+          yield* fake.setSteerFails(true);
+          yield* release(0);
+          yield* Fiber.join(b);
+          yield* Fiber.join(c);
+          yield* waitFor(
+            "C and then B as turns of their own",
+            Effect.sync(() => session.sent.length >= 2),
+          );
+          expect(session.sent.map((input) => input.text)[1]).toContain(edited ? "C, edited" : "C");
+          expect(session.sent.map((input) => input.text)[1]).not.toContain("B");
+          expect(yield* queueTexts(thread.id)).toEqual(["B"]);
+        }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
+    );
+
+  it.effect(
+    "sends a queued steer once its removal is stored, though its caller stops waiting just then",
+    () =>
+      Effect.gen(function* () {
+        const { runtimes, thread, session, release } = yield* heldSteers;
+        expect(yield* runtimes.send(thread.id, { text: "B" })).toEqual({ queued: true });
+        const write = yield* holdNextQueueWrite;
+        const steering = yield* Effect.forkScoped(
+          runtimes.steerQueued(thread.id, yield* queuedId(thread.id, "B")),
+        );
+        yield* Deferred.await(write.stored);
+        expect(yield* storedQueue(thread.id)).toEqual([]);
+        const cutOff = yield* Effect.forkScoped(Fiber.interrupt(steering));
+        yield* settle;
+        yield* Deferred.succeed(write.go, undefined);
+        yield* Fiber.join(cutOff);
+        yield* release(0);
+        yield* waitFor(
+          "B with the agent",
+          Effect.sync(() => session.steered.length > 0),
+        );
+        expect(session.steered.map((input) => input.text)).toEqual(["B"]);
+        expect(yield* queueTexts(thread.id)).toEqual([]);
+        expect(yield* storedQueue(thread.id)).toEqual([]);
+        expect(session.sent.map((input) => input.text)).toEqual(["A"]);
+      }).pipe(Effect.scoped, Effect.provide(QueueWriteHeldLayer)),
+  );
+
+  it.effect(
+    "keeps a queued steer queued, and stored, when its caller stops waiting before it is taken",
+    () =>
+      Effect.gen(function* () {
+        const { runtimes, thread, session, steerAsked, release } = yield* heldSteers;
+        expect(yield* runtimes.send(thread.id, { text: "B" })).toEqual({ queued: true });
+        const first = yield* Effect.forkScoped(runtimes.steer(thread.id, { text: "X" }));
+        yield* steerAsked(0);
+        const steering = yield* Effect.forkScoped(
+          runtimes.steerQueued(thread.id, yield* queuedId(thread.id, "B")),
+        );
+        yield* settle;
+        yield* Fiber.interrupt(steering);
+        yield* release(0);
+        yield* Fiber.join(first);
+        yield* settle;
+        expect(session.steered.map((input) => input.text)).toEqual(["X"]);
+        expect(yield* queueTexts(thread.id)).toEqual(["B"]);
+        expect(yield* storedQueue(thread.id)).toEqual(["B"]);
+      }).pipe(Effect.scoped, Effect.provide(QueueWriteHeldLayer)),
   );
 
   it.effect(

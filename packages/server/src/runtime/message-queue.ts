@@ -107,6 +107,8 @@ export interface MessageQueueDeps {
   ) => Effect.Effect<void, AgentUnavailable>;
   readonly forkStopInMissing: (rt: Runtime) => Effect.Effect<void>;
   readonly becomeIdle: (rt: Runtime) => Effect.Effect<void>;
+  /** Runs `effect` in a fiber the server owns, which outlives its caller (`steerLanded`). */
+  readonly outlive: (effect: Effect.Effect<void>) => Effect.Effect<void>;
   /**
    * Whether the thread's session can open on its machine as far as the machine's resume goes:
    * `wait` while its folders are being put back (the resume's end, or the thread's folders coming
@@ -145,6 +147,7 @@ export const makeMessageQueue = ({
   openSession,
   forkStopInMissing,
   becomeIdle,
+  outlive,
   restoreGate,
 }: MessageQueueDeps) => {
   const awaitsMachine = (rt: Runtime) =>
@@ -311,42 +314,41 @@ export const makeMessageQueue = ({
       if (options?.interrupt !== true && rt.capabilities?.steer !== true) return false;
       if (!(yield* steerSettled(rt, session, () => rt.turn === turn && rt.session === session)))
         return false;
-      return yield* Effect.uninterruptible(
-        Effect.gen(function* () {
-          const item = typeof queued === "string" ? takeQueued(rt, queued) : undefined;
-          const sent = typeof queued === "string" ? item?.item.input : queued;
-          if (sent === undefined) return false;
-          if (item !== undefined) yield* syncQueue(rt);
-          const before = rt.noteHeard;
-          const input = yield* withWaitNote(rt, sent, turn.id);
-          const messageId = randomUUID();
-          const now = yield* Clock.currentTimeMillis;
-          const message = yield* withSender({
-            id: messageId,
-            role: "user",
-            parts: userParts(input, messageId),
-            metadata: {
-              turnId: turn.id,
-              createdAt: now,
-              ...(input.author === undefined ? {} : { author: input.author }),
-              delivery: options?.interrupt === true ? "interrupt" : "steer",
-            },
-          });
-          const read = yield* inputForAgent(store, rt.threadId, input);
-          const taken = yield* steerLanded(
-            rt,
-            options?.interrupt === true ? session.steer(read, options) : session.steer(read),
-            untakenSteer(waits, rt, before),
-          );
-          if (taken === false && item !== undefined)
-            yield* Effect.andThen(item.putBack, syncQueue(rt));
-          if (taken !== true) return taken === false ? false : yield* taken;
-          yield* recordTakenSteer(rt, turn, sent, (after) =>
-            publishMessage(rt, message, turn.id, after),
-          );
-          return true;
-        }),
-      );
+      return yield* Effect.gen(function* () {
+        const item = typeof queued === "string" ? takeQueued(rt, queued) : undefined;
+        const sent = typeof queued === "string" ? item?.item.input : queued;
+        if (sent === undefined) return false;
+        if (item !== undefined) yield* syncQueue(rt);
+        const before = rt.noteHeard;
+        const input = yield* withWaitNote(rt, sent, turn.id);
+        const messageId = randomUUID();
+        const now = yield* Clock.currentTimeMillis;
+        const message = yield* withSender({
+          id: messageId,
+          role: "user",
+          parts: userParts(input, messageId),
+          metadata: {
+            turnId: turn.id,
+            createdAt: now,
+            ...(input.author === undefined ? {} : { author: input.author }),
+            delivery: options?.interrupt === true ? "interrupt" : "steer",
+          },
+        });
+        const read = yield* inputForAgent(store, rt.threadId, input);
+        const taken = yield* steerLanded(
+          rt,
+          options?.interrupt === true ? session.steer(read, options) : session.steer(read),
+          untakenSteer(waits, rt, before),
+          outlive,
+        );
+        if (taken === false && item !== undefined)
+          yield* Effect.andThen(item.putBack, syncQueue(rt));
+        if (taken !== true) return taken === false ? false : yield* taken;
+        yield* recordTakenSteer(rt, turn, sent, (after) =>
+          publishMessage(rt, message, turn.id, after),
+        );
+        return true;
+      }).pipe(Effect.uninterruptible);
     });
 
   const deliverNext = (rt: Runtime, session: AgentSession, only?: string): Effect.Effect<boolean> =>
