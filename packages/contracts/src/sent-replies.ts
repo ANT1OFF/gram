@@ -88,6 +88,8 @@ export const isReplyReminder = (message: Pick<GramUIMessage, "role" | "parts" | 
 
 const BOOKKEEPING_AFTER_AN_ANSWER: ReadonlySet<string> = new Set([
   "TodoWrite",
+  "TaskCreate",
+  "TaskUpdate",
   ...[
     "set_title",
     "set_plan",
@@ -101,6 +103,9 @@ const BOOKKEEPING_AFTER_AN_ANSWER: ReadonlySet<string> = new Set([
     "spawn_task",
     "dismiss_task",
     "send_file",
+    "memory_write",
+    "memory_append",
+    "memory_edit",
     "show_widget",
     "show_mock",
     "show_panel",
@@ -240,27 +245,34 @@ const leftWorkThatComesBack = (turn: ReadonlyArray<Message>): boolean =>
     ),
   );
 
+const sinceAsked = (messages: ReadonlyArray<Message>): ReadonlyArray<Message> => {
+  const own = turnsOf(messages)
+    .filter((turn) => !commandThatPrintedNothing(turn))
+    .flat();
+  const asked = own.findLastIndex((message) => isFromPerson(message) || isReplyReminder(message));
+  return asked === -1 ? [] : own.slice(asked);
+};
+
 /**
  * Whether a person is still without an answer now that the thread's last turn is over, the
  * reminder's turn included: nothing since their last message answered it. A transcript of what was
- * sent has to say so. That message can be some turns back, where the agent promised
- * another and then worked on by itself. Not owed yet where the agent told them something and left
- * work under way that will bring it back, and not by a turn a notice opened, a command that prints
- * nothing, or a turn that failed, whose error says so.
+ * sent has to say so. That message can be some turns back, where the agent promised another and
+ * then worked on by itself; a command that printed nothing asked for none. Not owed yet where the
+ * agent told them something and left work under way that will bring it back, or told them in answer
+ * to the reminder, and not after a turn that failed, whose error says so, or by one a notice opened.
  */
 export const endedUnanswered = (messages: ReadonlyArray<Message>): boolean => {
-  const own = messages.filter((message) => message.metadata?.parentToolUseId === undefined);
-  const asked = own.findLastIndex((message) => isFromPerson(message) || isReplyReminder(message));
-  if (asked === -1) return false;
-  const since = own.slice(asked);
+  const since = sinceAsked(messages);
+  if (since.length === 0) return false;
   const turns = turnsOf(since);
   const last = turns.at(-1)!;
+  const sentSome = since.some(told);
   return !(
     turns.some((turn) => turnReply(turn).answered) ||
     openedByNotice(last) ||
-    commandThatPrintedNothing(last) ||
-    last.some((message) => message.parts.some((part) => part.type === "data-agent-error")) ||
-    (since.some(told) && leftWorkThatComesBack(last))
+    since.some((message) => message.parts.some((part) => part.type === "data-agent-error")) ||
+    (sentSome && isReplyReminder(since[0]!)) ||
+    ((sentSome || turnReply(last).closing !== undefined) && leftWorkThatComesBack(last))
   );
 };
 
@@ -269,8 +281,7 @@ export const endedUnanswered = (messages: ReadonlyArray<Message>): boolean => {
  * ended: the person still has no answer, and the thread wasn't reminded of it before.
  */
 export const replyDue = (messages: ReadonlyArray<Message>): boolean =>
-  messages.findLastIndex(isFromPerson) > messages.findLastIndex(isReplyReminder) &&
-  endedUnanswered(messages);
+  endedUnanswered(messages) && !sinceAsked(messages).some(isReplyReminder);
 
 const splitWhereThePersonWrote = (
   turn: ReadonlyArray<Message>,

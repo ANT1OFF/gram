@@ -43,7 +43,7 @@ neither a sent message nor closing words, Gram asks the thread for its answer, o
 message. That holds for a later turn the agent opened by itself, where the first only promised more.
 Left alone are:
 
-- a turn the person stopped, one that failed, and a command that prints nothing, such as `/compact`;
+- a question whose turn the person stopped or that failed, and a command that prints nothing, such as `/compact`;
 - a turn with a background task or a subagent still running;
 - a turn that told the person something and left work that brings the thread back: a wake, a worker,
   a monitor, a merge on its way;

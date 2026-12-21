@@ -54,6 +54,9 @@ export const ReplyRemindersLive = Layer.effectDiscard(
           const startedByAgent = last[0]?.metadata?.initiator === "agent";
           if (!startedByAgent && !last.some(({ metadata }) => metadata?.turnId === ended)) return;
           if (!replyDue(messages)) return;
+          const askedIn = messages.findLast(isFromPerson)?.metadata?.turnId;
+          const asked = (yield* store.listTurns(threadId)).find((turn) => turn.id === askedIn);
+          if (asked?.reason !== undefined && asked.reason !== "completed") return;
           return { text: REPLY_REMINDER };
         }),
       accepted: () => Effect.void,

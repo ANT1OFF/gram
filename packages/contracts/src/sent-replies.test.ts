@@ -149,6 +149,9 @@ describe("endedUnanswered", () => {
     const reminded = [...silent, reminder("t2")];
     expect(endedUnanswered([...reminded, reply("t2", LOOK)])).toBe(true);
     expect(endedUnanswered([...reminded, reply("t2", send("Twelve."))])).toBe(false);
+    expect(endedUnanswered([...reminded, reply("t2", send("A worker is on it.", true))])).toBe(
+      false,
+    );
   });
 });
 
@@ -181,6 +184,7 @@ describe("an answer still owed", () => {
     const wake = tool("mcp__gram__schedule_wake");
     expect(owed(ask("t1"), reply("t1", told, wake))).toBe(false);
     expect(owed(ask("t1"), reply("t1", told, tool("mcp__gram__spawn_worker")))).toBe(false);
+    expect(owed(ask("t1"), reply("t1", text("I'll check back."), wake))).toBe(false);
     expect(owed(ask("t1"), reply("t1", wake))).toBe(true);
     expect(owed(ask("t1"), reply("t1", told, wake), reply("t2", LOOK))).toBe(true);
   });
@@ -205,6 +209,12 @@ describe("an answer still owed", () => {
     const compact = message("user", "t1", [text("/compact")]);
     expect(owed(compact)).toBe(false);
     expect(owed(compact, reply("t1"))).toBe(false);
+    const own = message("assistant", undefined, [LOOK], { initiator: "agent" });
+    const later = message("user", "t2", [text("/compact")]);
+    expect(owed(ask("t1"), reply("t1", send("Twelve.")), later, own)).toBe(false);
+    expect(owed(ask("t1"), reply("t1", told), later, own)).toBe(true);
+    const reminded = [ask("t1"), reply("t1", LOOK), reminder("t1b"), reply("t1b", LOOK)];
+    expect(replyDue([...reminded, later, own])).toBe(false);
     expect(owed(message("user", "t1", [text("/review")]), reply("t1", LOOK))).toBe(true);
     expect(owed(message("user", "t1", [text("/etc/hosts is wrong")]))).toBe(true);
   });
@@ -212,7 +222,8 @@ describe("an answer still owed", () => {
   it("isn't where the turn failed, or only tidied up after its closing words", () => {
     const error: Part = { type: "data-agent-error", data: {} as never };
     expect(owed(ask("t1"), reply("t1", LOOK, error))).toBe(false);
-    for (const name of ["TodoWrite", "mcp__gram__send_file"])
+    expect(owed(ask("t1"), reply("t1", LOOK, error), reply("t2", LOOK))).toBe(false);
+    for (const name of ["TodoWrite", "mcp__gram__send_file", "mcp__gram__memory_append"])
       expect(owed(ask("t1"), reply("t1", text("Twelve."), tool(name))), name).toBe(false);
   });
 });

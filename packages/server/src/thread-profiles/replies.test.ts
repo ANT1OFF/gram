@@ -224,6 +224,19 @@ describe("a thread that sends its answers", () => {
     }).pipe(Effect.provide(TestLayer)),
   );
 
+  it.effect(
+    "isn't reminded by its own next turn after the person stopped the one they asked in",
+    () =>
+      Effect.gen(function* () {
+        const { session } = yield* createAsked(SENDS);
+        yield* turn(session, LOOK, "interrupted");
+        yield* settle;
+        yield* turn(session, LOOK, "completed", "by the agent");
+        yield* settle;
+        expect(sent(session)).toEqual(["How many?"]);
+      }).pipe(Effect.provide(TestLayer)),
+  );
+
   it.effect("is reminded after a turn longer than the first look back", () =>
     Effect.gen(function* () {
       const store = yield* ThreadStore;
