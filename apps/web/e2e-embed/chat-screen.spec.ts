@@ -43,3 +43,28 @@ test("a person saving data downloads the chat screen with the first chat they op
   expect(await chatScreens(page)).toBe(1);
   expect(errors).toEqual([]);
 });
+
+test("chat code that doesn't load leaves the app up, and loads on Try again", async ({ page }) => {
+  let blocked = true;
+  await page.route(/\/thread-view-[^/]*\.js/, (route) =>
+    blocked ? route.abort() : route.continue(),
+  );
+  const errors = await mountedOnPolicies(page);
+  await page.evaluate(() =>
+    (window as unknown as Embedded).embed.navigate("/govern/beside/page-notes"),
+  );
+  const chat = page.getByTestId("chat-screen-unloaded");
+  const panel = page.getByTestId("right-panel-unloaded");
+  await expect(chat).toContainText("Gram couldn't load this chat.");
+  await expect(panel).toContainText("Gram couldn't load this panel.");
+  await expect(page.getByTestId("embed-page")).toBeVisible();
+  blocked = false;
+  await chat.getByRole("button", { name: "Try again" }).click();
+  await expect(
+    page.getByTestId("shell-thread").getByText("What did the nightly sweep close?"),
+  ).toBeVisible();
+  await panel.getByRole("button", { name: "Try again" }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByTestId("right-panel")).toBeVisible();
+  expect(errors).toEqual([]);
+});
