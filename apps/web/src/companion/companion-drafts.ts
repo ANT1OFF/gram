@@ -10,7 +10,7 @@ export interface CompanionDraft {
   readonly text: string;
   /** The selection the box had, so it comes back where it was. */
   readonly caret?: { readonly start: number; readonly end: number } | undefined;
-  /** Why the last send didn't go, until the next send or until it is put away. */
+  /** Why the last send didn't go, or where Gram kept it, until the next send or until it is put away. */
   readonly note?: string | undefined;
   /**
    * The words of sends that failed after more was typed, oldest first: kept apart from the box, so a
@@ -139,6 +139,15 @@ export const failSend = (
   else if (before.text.trim() === "" && before.failed === undefined)
     put(key, { text, caret: undefined, note, failed: undefined });
   else put(key, { failed: before.failed === undefined ? text : `${before.failed}\n${text}`, note });
+};
+
+/**
+ * Gram kept what a failed steer carried (`isKept`): nothing comes back into the box, only `reason`,
+ * which says where it is, unless an earlier failure's note is still showing.
+ */
+export const noteKept = (key: string, reason: string, life: number | undefined): void => {
+  if (stillThere(key, life) && draftOf(key).failed === undefined)
+    useCompanionDrafts.getState().put(key, { note: reason });
 };
 
 /** Brings failed sends' words back into the box, after what is there: nothing is lost. */

@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { redactText } from "../logging/redact.ts";
+import { withoutCodeMarks } from "./material.ts";
 import { basisHash, type HelperScheduler } from "./scheduler.ts";
 
 const FEATURE_SUMMARY_PROMPT_VERSION = 2;
@@ -79,9 +80,9 @@ export const worthSummary = (
 
 /** The sentence as a card may show it: one sentence, short, no markup; else nothing. */
 export const validFeatureSummary = (raw: string): string | undefined => {
-  const text = raw.replace(/\s+/g, " ").trim();
+  const text = withoutCodeMarks(raw).replace(/\s+/g, " ").trim();
   if (text === "" || text.length > FEATURE_CARD_SUMMARY_MAX) return undefined;
-  if (/[*`<>\n]|#(?!\d)/.test(text)) return undefined;
+  if (/[*<>\n]|#(?!\d)/.test(text)) return undefined;
   if (text.split(/(?<=[.!?])\s+/).filter((s) => s !== "").length > 1) return undefined;
   return text;
 };

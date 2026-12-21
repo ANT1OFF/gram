@@ -525,6 +525,9 @@ describe("ThreadRuntimes queue", () => {
       expect(failed.message).toMatch(/off the queue, so it isn't sent twice/);
       const [after] = yield* runtimes.snapshot;
       expect(after?.queue).toEqual([]);
+      const kept = (yield* (yield* ThreadStore).listMessages(thread.id)).at(-1);
+      expect(kept?.parts).toEqual([{ type: "text", text: "two" }]);
+      expect(kept?.metadata).toMatchObject({ delivery: "steer", unconfirmed: true });
 
       yield* fake.setSteerFails(false);
       yield* session.completeTurn();

@@ -112,6 +112,24 @@ describe("idle compaction in the runtime", () => {
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 
+  it.effect("isn't moved by a queued steer the agent never answered for", () =>
+    Effect.gen(function* () {
+      const { thread, session, runtimes } = yield* start;
+      const fake = yield* FakeAgentControl;
+      const store = yield* ThreadStore;
+      const opened = (yield* store.listTurns(thread.id))[0]!.startedAt;
+      yield* runtimes.send(thread.id, { text: "two" });
+      yield* TestClock.adjust("2 minutes");
+      yield* fake.setSteerFails("unconfirmed");
+      const queued = (yield* runtimes.snapshot)[0]!.queue[0]!.id;
+      yield* Effect.flip(runtimes.steerQueued(thread.id, queued));
+      yield* session.emit(usage);
+      yield* session.completeTurn();
+      yield* idle(thread.id);
+      expect((yield* store.lastTurnUsage(thread.id))?.lastRequestAt).toBe(opened);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
   it.effect("anchors a turn with no tool result at its start", () =>
     Effect.gen(function* () {
       const { thread, session } = yield* start;

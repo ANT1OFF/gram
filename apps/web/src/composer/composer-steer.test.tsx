@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { DEFAULT_SETTINGS, type ThreadId } from "@gram/contracts";
+import { DEFAULT_SETTINGS, InvalidState, type ThreadId } from "@gram/contracts";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -169,6 +169,21 @@ describe("Composer steer", () => {
     await waitFor(() => expect(textarea.value).toBe("too late"));
     expect(screen.getByText(/Couldn't steer/)).toBeTruthy();
   });
+
+  it.each([
+    ["queue", "it's queued for when the turn ends"],
+    ["conversation", "it may still act on it"],
+  ] as const)(
+    "leaves the box empty when Gram kept the message (%s), saying so",
+    async (kept, why) => {
+      const { steer, textarea } = await setup();
+      steer.mockRejectedValueOnce(new InvalidState({ message: why, kept }));
+      fireEvent.change(textarea, { target: { value: "use vitest" } });
+      steerNow();
+      await waitFor(() => expect(screen.getByText(why)).toBeTruthy());
+      expect(textarea.value).toBe("");
+    },
+  );
 
   it("waits for a dropped connection with the draft still in the box, saying so, then steers", async () => {
     const { api, steer, textarea } = await setup();

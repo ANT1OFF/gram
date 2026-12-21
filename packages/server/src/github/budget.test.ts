@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
+import { captureLogs, type CapturedLogs } from "@gram/agents/testing/logs";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import { admit, affordsExtras, GhBudget, paceBackground, type BudgetWindow } from "./budget.ts";
 
@@ -87,6 +89,9 @@ const reading = (remaining: number, resetAt: number) => ({
   resetAt,
 });
 
+const remainingTold = ({ logs }: Pick<CapturedLogs, "logs">) =>
+  logs.map((log) => log.annotations["remaining"]);
+
 describe("GhBudget", () => {
   it.effect("keeps the later reading of a window when responses land out of order", () =>
     Effect.gen(function* () {
@@ -112,4 +117,24 @@ describe("GhBudget", () => {
       expect((yield* budget.admit("graphql", "background")).allowed).toBe(true);
     }).pipe(Effect.provide(GhBudget.layer)),
   );
+
+  it.effect("logs each window once a band, though two of one allowance answer in turn", () => {
+    const captured = captureLogs();
+    return Effect.gen(function* () {
+      const budget = yield* GhBudget;
+      for (let i = 0; i < 20; i++) {
+        yield* budget.observe(reading(4700 - i, 600));
+        yield* budget.observe(reading(4400 - i, 1500));
+      }
+      expect(remainingTold(captured)).toEqual([4700, 4400]);
+
+      yield* budget.observe(reading(3900, 1500));
+      expect(remainingTold(captured)).toEqual([4700, 4400, 3900]);
+
+      yield* TestClock.adjust(Duration.minutes(11));
+      yield* budget.observe(reading(3899, 1500));
+      yield* budget.observe(reading(5000, 4200));
+      expect(remainingTold(captured)).toEqual([4700, 4400, 3900, 3899, 5000]);
+    }).pipe(Effect.provide(Layer.merge(GhBudget.layer, captured.layer)));
+  });
 });
