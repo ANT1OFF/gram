@@ -60,18 +60,19 @@ test("a trusted host's links open without asking until it's removed in Settings"
   await expect(dialog.getByLabel(`Always open links to ${HOST} without asking`)).not.toBeChecked();
 });
 
-test("an http link or one with a user name asks every time, with no way to trust it", async ({
+test("the transcript blocks links with a user name and asks before opening http", async ({
   page,
 }) => {
   await page.goto("/t/t-deps");
-  const link = await replyWithLink(page, "the sign-in", `https://${HOST}@evil.test/`);
-  await link.click();
-  const dialog = page.getByTestId("link-dialog");
-  await expect(dialog.getByTestId("link-dialog-host")).toHaveText("evil.test");
-  await expect(dialog.getByText("is a user name, not the site")).toBeVisible();
-  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
-  await dialog.getByRole("button", { name: "Cancel" }).click();
+  const composer = page.getByLabel("Message", { exact: true });
+  await composer.fill(`Read [the sign-in](https://${HOST}@evil.test/)`);
+  await composer.press("Enter");
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript).toContainText("the sign-in [blocked]");
+  await expect(transcript.getByRole("button", { name: "the sign-in", exact: true })).toHaveCount(0);
+  await expect(transcript.locator("a[href*='evil.test']")).toHaveCount(0);
 
+  const dialog = page.getByTestId("link-dialog");
   const plain = await replyWithLink(page, "the old wiki", `http://${HOST}/wiki`);
   await plain.click();
   await expect(dialog.getByText("It isn't https, so it asks every time.")).toBeVisible();
@@ -95,6 +96,16 @@ test("a link in a previewed file asks too", async ({ page }) => {
   await expect(dialog.getByTestId("link-dialog-host")).toHaveText("organization.example.invalid");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
+  await expect(dialog).toBeHidden();
+  const link = panel
+    .getByTestId("markdown-preview")
+    .getByRole("button", { name: "the sign-in", exact: true });
+  await link.click();
+  await expect(dialog.getByTestId("link-dialog-host")).toHaveText("evil.test");
+  await expect(dialog.getByText("is a user name, not the site")).toBeVisible();
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
   // Nothing in the preview is left as a raw anchor to middle-click past the question.
   await expect(panel.getByTestId("markdown-preview").locator("a[href^='http']")).toHaveCount(0);
 });
