@@ -1,9 +1,8 @@
 import type { OrchestratorLedger, ThreadId, ThreadSummary, WorkspaceId } from "@gram/contracts";
-import { useEffect, useMemo, useState } from "react";
-import { useStore } from "zustand";
+import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 
-import { createStatusHold } from "@/sidebar/hysteresis";
+import { useHeldStatuses } from "@/sidebar/use-held-statuses";
 import { useThreadsStore } from "@/stores/threads";
 import { useSame } from "@/stores/use-same";
 
@@ -50,15 +49,13 @@ export function useWorkerTally(
   return { live, working };
 }
 
-const WORKSPACE_STATUS_HOLD_MS = 5_000;
-
 const holdsNot = (from: WorkspaceStatus, to: WorkspaceStatus): boolean =>
   to === "needsYou" || to === "parked" || from === "parked";
 
 /**
  * Each workspace's status as the sidebar shows it, which is its lane. Moves into Needs you, in and out
  * of Parked, and a workspace's first status apply at once; any other move waits
- * `WORKSPACE_STATUS_HOLD_MS`, so a tree doesn't change lane on every quick turn of a worker.
+ * `PLACE_HOLD_MS`, so a tree doesn't change lane on every quick turn of a worker.
  */
 export function useWorkspaceStatuses(): {
   readonly statuses: ReadonlyMap<WorkspaceId, WorkspaceStatus>;
@@ -97,16 +94,5 @@ export function useWorkspaceStatuses(): {
     }),
   );
 
-  const [hold] = useState(() =>
-    createStatusHold<WorkspaceId, WorkspaceStatus>(WORKSPACE_STATUS_HOLD_MS, holdsNot),
-  );
-  useEffect(() => hold.update(target), [hold, target]);
-  useEffect(() => () => hold.dispose(), [hold]);
-  const held = useStore(hold.store, (s) => s.shown);
-  const shown = useMemo(
-    () => new Map([...target].map(([id, status]) => [id, held.get(id) ?? status])),
-    [target, held],
-  );
-
-  return { statuses: shown, ledgers };
+  return { statuses: useHeldStatuses(target, holdsNot), ledgers };
 }

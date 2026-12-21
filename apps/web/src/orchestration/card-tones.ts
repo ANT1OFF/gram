@@ -62,3 +62,22 @@ export const calmCard = (
     !stageLineShown(card)
   );
 };
+
+/** A card's shape: its one line (`calmCard`), that line's worker at rest, or the whole card. */
+export type CardShape = "line" | "resting" | "card";
+
+export const cardShape = (
+  card: FeatureCard,
+  tone: (worker: FeatureCardWorker) => RailTone,
+): CardShape => {
+  if (calmCard(card, tone)) return "line";
+  const atWork = (worker: FeatureCardWorker) => {
+    const its = tone(worker);
+    return its === "idle" ? "working" : its;
+  };
+  return calmCard(card, atWork) ? "resting" : "card";
+};
+
+/** A card grows at once for anything but a rest, which may be only the pause between two turns. */
+export const reshapedAtOnce = (from: CardShape, to: CardShape): boolean =>
+  from === "card" || to === "card";

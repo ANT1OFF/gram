@@ -258,9 +258,25 @@ const TONE_RANK: Readonly<Record<RailTone, number>> = {
 };
 
 /**
+ * Whether a worker takes its new tone's place at once: up to the ones that need you, and from
+ * there to the ones at work once it is answered.
+ */
+export const placedAtOnce = (from: RailTone, to: RailTone): boolean =>
+  TONE_RANK[to] === 0 || (TONE_RANK[from] === 0 && to === "working");
+
+/** Each row's tone as its dot shows it, by its thread: what `overviewItems` places it by. */
+export const rowTones = (features: readonly OverviewFeature[]): ReadonlyMap<ThreadId, RailTone> =>
+  new Map(
+    features.flatMap((feature) =>
+      feature.rows.map((row) => [row.threadId, rowTone(row, { working: false })] as const),
+    ),
+  );
+
+/**
  * The overview's workers under their orchestrator, with no feature between them: needs you first,
  * then working, then waiting on CI or a review, then the rest, each band in the cards' order; the
- * held briefs last. `toneOf` is each row's tone as its dot shows it (`rowTone`).
+ * held briefs last. `toneOf` is the tone each row is placed by: the one its dot shows (`rowTone`),
+ * or the one it was last placed by while it rests between turns (`useHeldStatuses`).
  */
 export const overviewItems = (
   features: readonly OverviewFeature[],

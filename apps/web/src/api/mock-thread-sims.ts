@@ -121,7 +121,13 @@ export function simulateChunks(
   chunks: readonly GramUIMessageChunk[],
 ) {
   const runtime = core.runtime(threadId);
-  for (const chunk of chunks) core.feed(runtime, { type: "chunk", messageId, chunk });
+  for (const chunk of chunks) {
+    const event = { type: "chunk", messageId, chunk } as const;
+    runtime.inflight.set(messageId, [...(runtime.inflight.get(messageId) ?? []), event]);
+    core.feed(runtime, event);
+    if (chunk.type === "finish" || chunk.type === "abort")
+      void runtime.fold.whenSettled().then(() => runtime.inflight.delete(messageId));
+  }
 }
 
 /** Dev and e2e hook: explicit adapter/runtime status, without starting a provider CLI. */
