@@ -25,41 +25,10 @@ export interface AcpTurnsConfig {
   readonly ensureMode: () => Promise<void>;
 }
 
-/** A session's turns over ACP `session/prompt`, with mid-turn steering by a concurrent prompt. */
-export interface AcpTurns {
-  readonly running: () => boolean;
-  readonly current: () => Promise<void> | undefined;
-  readonly start: (input: UserInput) => Promise<void>;
-  /**
-   * Sends `input` as a concurrent `session/prompt` into the running turn. Resolves once the agent
-   * shows it took it; rejects with `SteerUnconfirmed` when that can't be known, and with any other
-   * error when it was not delivered, so the caller may deliver it later.
-   */
-  readonly steerByPrompt: (input: UserInput) => Promise<void>;
-  /**
-   * The agent did something in the turn (a message, thought or tool update, or a request of its
-   * own). Called synchronously, in wire order with prompt replies.
-   */
-  readonly noteActivity: () => void;
-  readonly markCancelled: () => void;
-}
-
-type Reply =
-  | { readonly ok: true; readonly result: unknown }
-  | { readonly ok: false; readonly error: unknown };
-
-/** One `session/prompt`. `reply` is set once, in wire order. */
-interface Prompt {
-  reply: Reply | undefined;
-}
-
-type SteerOutcome =
-  | { readonly kind: "delivered" }
-  | { readonly kind: "refused"; readonly error: unknown }
-  | { readonly kind: "unconfirmed"; readonly error: unknown };
-
 /**
- * One logical turn, always in exactly one of these states, and moved on only by the events listed,
+ * A session's turns over ACP `session/prompt`, with mid-turn steering by a concurrent prompt.
+ *
+ * Each logical turn is always in exactly one of these states, and moved on only by the events listed,
  * each heard in wire order (a prompt's answer through `onReply`, activity through `noteActivity`):
  *
  * - starting (`active` undefined): the first prompt is sent → running.
@@ -83,13 +52,43 @@ type SteerOutcome =
  * is decided, and after a steer that wasn't delivered the turn takes no more, so whatever the
  * caller keeps for later stays in order.
  */
+export interface AcpTurns {
+  readonly running: () => boolean;
+  readonly current: () => Promise<void> | undefined;
+  readonly start: (input: UserInput) => Promise<void>;
+  /**
+   * Sends `input` as a concurrent `session/prompt` into the running turn. Resolves once the agent
+   * shows it took it; rejects with `SteerUnconfirmed` when that can't be known, and with any other
+   * error when it was not delivered, so the caller may deliver it later.
+   */
+  readonly steerByPrompt: (input: UserInput) => Promise<void>;
+  /**
+   * The agent did something in the turn (a message, thought or tool update, or a request of its
+   * own). Called synchronously, in wire order with prompt replies.
+   */
+  readonly noteActivity: () => void;
+  readonly markCancelled: () => void;
+}
+
+type Reply =
+  | { readonly ok: true; readonly result: unknown }
+  | { readonly ok: false; readonly error: unknown };
+
+interface Prompt {
+  reply: Reply | undefined;
+}
+
+type SteerOutcome =
+  | { readonly kind: "delivered" }
+  | { readonly kind: "refused"; readonly error: unknown }
+  | { readonly kind: "unconfirmed"; readonly error: unknown };
+
 interface Turn {
   readonly done: Promise<void>;
   readonly resolveDone: () => void;
   active: Prompt | undefined;
   steer: { readonly prompt: Prompt; readonly decide: (outcome: SteerOutcome) => void } | undefined;
-  /** Whether every steer of this turn so far was delivered; a new one waits on it. */
-  steers: Promise<boolean>;
+  earlierSteersDelivered: Promise<boolean>;
   ended: boolean;
 }
 
@@ -125,7 +124,6 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
     steer.decide(outcome);
   };
 
-  /** Handing over: the steer took the turn over from the answered `active` prompt. */
   const handOver = (turn: Turn) => {
     const superseded = turn.active?.reply;
     const next = turn.steer?.prompt;
@@ -159,7 +157,6 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
     if (prompt === turn.active && steer === undefined) endWith(turn, reply);
   };
 
-  /** Sends `prompt`, already placed in `turn`, and hears its answer once, in wire order. */
   const sendPrompt = (turn: Turn, prompt: Prompt, content: ReadonlyArray<Json>) => {
     const settle = (reply: Reply) => {
       if (prompt.reply !== undefined) return;
@@ -182,7 +179,7 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
       resolveDone: () => resolveDone(),
       active: undefined,
       steer: undefined,
-      steers: Promise.resolve(true),
+      earlierSteersDelivered: Promise.resolve(true),
       ended: false,
     };
     current = turn;
@@ -200,7 +197,6 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
     return done;
   };
 
-  /** The turn may take a steer, once the one outstanding, if any, is decided. */
   const takesSteers = (turn: Turn) =>
     current === turn &&
     !turn.ended &&
@@ -209,7 +205,6 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
     !config.hasPendingRequests() &&
     turn.active !== undefined;
 
-  /** Running: a steer may be sent now. */
   const steerable = (turn: Turn) =>
     takesSteers(turn) && turn.active?.reply === undefined && turn.steer === undefined;
 
@@ -220,9 +215,9 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
     if (turn === undefined || !takesSteers(turn)) throw notNow();
     const refused = spec.refuses?.(roots);
     if (refused !== undefined) throw new Error(refused);
-    const ahead = turn.steers;
+    const ahead = turn.earlierSteersDelivered;
     const { promise: decided, resolve: settle } = Promise.withResolvers<SteerOutcome>();
-    turn.steers = ahead.then((all) =>
+    turn.earlierSteersDelivered = ahead.then((all) =>
       decided.then((outcome) => all && outcome.kind === "delivered"),
     );
     const content = await promptOf(input).catch((error: unknown) => {

@@ -63,7 +63,6 @@ import { isUndelivered } from "./undelivered.ts";
 import { SWITCH_HANDOFF_KEY, type SystemDelivery } from "./system-delivery.ts";
 import { hasWorkerWorktree, isWorktreeWake } from "./worktree-activations.ts";
 
-/** Why a steer didn't land: refused (it may be delivered later), or unconfirmed (it must not). */
 type SteerRefusal = InvalidState | SteerUnconfirmed;
 
 /** What the queue and deliveries read and change beside a thread's `Runtime`. */
@@ -324,7 +323,6 @@ export const makeMessageQueue = ({
       ).pipe(Effect.onInterrupt(() => untakenSteer(waits, rt, before)));
       if (taken !== true) {
         yield* untakenSteer(waits, rt, before);
-        // Refused, the caller may deliver it later; unconfirmed, it must not.
         return taken === false ? false : yield* taken;
       }
       turn.lastInputAt = yield* Clock.currentTimeMillis;
@@ -446,7 +444,6 @@ export const makeMessageQueue = ({
           Effect.catch(() => Effect.succeed(false)),
         );
         if (taken === undefined) {
-          // The agent may have it: it fails back to its requester and is never sent again.
           const failure = delivery.failed(turn.id, "sendFailed");
           yield* dispatch(rt.threadId, "system delivery failed", failure);
           continue;
@@ -1211,7 +1208,6 @@ export const makeQueueMethods = ({
           const taken = yield* steerNow(rt, session, turn, rt.queue[index]!.input).pipe(
             Effect.catchTag("SteerUnconfirmed", Effect.succeed),
           );
-          // Taken, or maybe taken, it leaves the queue so it is never sent twice.
           if (taken !== false) {
             rt.queue.splice(index, 1);
             yield* syncQueue(rt);

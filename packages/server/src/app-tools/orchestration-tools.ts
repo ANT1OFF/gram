@@ -370,7 +370,6 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
             .pipe(
               Effect.as(true),
               Effect.catchTag("InvalidState", () => Effect.succeed(false)),
-              // It may be with the agent already: told so, never queued to arrive twice.
               Effect.catchTag("SteerUnconfirmed", (unconfirmed) =>
                 Effect.fail(
                   new AppToolError({ tool: "send_message", message: unconfirmed.message }),

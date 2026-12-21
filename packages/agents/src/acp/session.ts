@@ -210,8 +210,7 @@ export const withoutServerConfig = (
       });
 };
 
-/** Updates that show the agent at work in the turn: what decides a steer was taken. */
-const CORE_TURN_UPDATES: ReadonlySet<string> = new Set([
+const AGENT_AT_WORK_UPDATES: ReadonlySet<string> = new Set([
   "agent_message_chunk",
   "agent_thought_chunk",
   "tool_call",
@@ -303,7 +302,7 @@ export const openAcpSession = (
         return;
       }
       const kind = text(update["sessionUpdate"]);
-      if (kind !== undefined && CORE_TURN_UPDATES.has(kind)) activeTurns?.noteActivity();
+      if (kind !== undefined && AGENT_AT_WORK_UPDATES.has(kind)) activeTurns?.noteActivity();
       emit(mapper.update(update));
     };
 

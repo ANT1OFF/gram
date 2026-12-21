@@ -737,8 +737,6 @@ export const sessionsOnHost = (
                 Effect.onExit((exit) =>
                   Effect.andThen(
                     Effect.sync(() => {
-                      // A steer the agent may have taken keeps its answer, so a repeat never
-                      // sends it again.
                       if (
                         Exit.isFailure(exit) &&
                         !isSteerUnconfirmed(Cause.squash(exit.cause)) &&

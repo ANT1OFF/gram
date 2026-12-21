@@ -165,16 +165,14 @@ export const withHeadlessSignIn = (
     request: async (method, params, onReply) => {
       const signsIn = (error: unknown) =>
         !signedIn && SIGNED_METHODS.has(method) && SIGNED_OUT.test(baseMessageOf(error));
-      // A reply that makes this sign in and ask again is not the request's own: `onReply` hears
-      // only the one that ends it.
-      let retry: boolean | undefined;
+      let retriesAfterSignIn: boolean | undefined;
       try {
         return await connection.request(method, params, (reply) => {
-          retry = !reply.ok && signsIn(reply.error);
-          if (!retry) onReply?.(reply);
+          retriesAfterSignIn = !reply.ok && signsIn(reply.error);
+          if (!retriesAfterSignIn) onReply?.(reply);
         });
       } catch (error) {
-        if (!(retry ?? signsIn(error))) throw error;
+        if (!(retriesAfterSignIn ?? signsIn(error))) throw error;
         await connection.request("authenticate", { methodId: "gemini-api-key" });
         signedIn = true;
         notice(API_KEY_NOTICE);
