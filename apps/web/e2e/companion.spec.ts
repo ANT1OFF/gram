@@ -463,6 +463,28 @@ test("asks open a decision view in place of the chat, step one by one, and answe
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/t/t-flaky");
   await expect(page.getByTestId("app-shell")).toBeVisible();
+  // Questions and plans keep the decision view; approvals answer in the dock instead.
+  await page.evaluate(
+    () =>
+      void window.gramMock!.simulateRequest(
+        "t-flaky" as never,
+        {
+          kind: "question",
+          id: "r-decide-question",
+          questions: [
+            {
+              question: "Retry for 24 hours, or 72?",
+              header: "Retries",
+              multiSelect: false,
+              options: [
+                { label: "24 hours", description: "" },
+                { label: "72 hours", description: "" },
+              ],
+            },
+          ],
+        } as never,
+      ),
+  );
   await page.keyboard.press("ControlOrMeta+Alt+6");
   await page.getByTestId("companion-avatar").click();
   const asks = page.getByTestId("companion-ask").first();
@@ -472,15 +494,20 @@ test("asks open a decision view in place of the chat, step one by one, and answe
   const decide = page.getByTestId("companion-decide");
   await expect(decide).toBeVisible();
   await expect(page.getByTestId("companion-bubble")).toHaveCount(0);
+  await expect(decide).not.toHaveAttribute("data-kind", "approval");
   const position = decide.getByTestId("companion-decide-position");
   await expect(position).toHaveText(/^1 of \d+$/);
   await decide.getByRole("button", { name: "Next" }).click();
   await expect(position).toHaveText(/^2 of \d+$/);
   await decide.getByRole("button", { name: "Previous" }).click();
-  const title = await decide.getByTestId("companion-decide-title").textContent();
+  const titleOf = decide.getByTestId("companion-decide-title");
+  for (let step = 0; step < 6; step++) {
+    if ((await titleOf.textContent()) === "Retry for 24 hours, or 72?") break;
+    await decide.getByRole("button", { name: "Next" }).click();
+  }
+  await expect(titleOf).toHaveText("Retry for 24 hours, or 72?");
   await decide.getByTestId("companion-decide-option").first().click();
-  await expect(position).toHaveText(/^1 of \d+$/);
-  await expect(decide.getByTestId("companion-decide-title")).not.toHaveText(title ?? "");
+  await expect(titleOf).not.toHaveText("Retry for 24 hours, or 72?");
 
   await decide.getByRole("button", { name: "Back to the chat" }).click();
   await expect(page.getByTestId("companion-bubble")).toBeVisible();

@@ -1,5 +1,6 @@
 import {
   approvalSubject,
+  type ApprovalRequest,
   type Checkout,
   type MemoryQuestion,
   type PendingRequest,
@@ -25,6 +26,7 @@ import {
   approvalExtras,
   mustReadDetails,
   opensDetails,
+  type AlwaysRule,
   type ApprovalDetailField,
   type ApprovalDetails,
 } from "@/thread/request-model";
@@ -77,6 +79,32 @@ export const choiceLayout = (options: readonly AskOption[]): "row" | "list" =>
     : "row";
 
 const isAlways = (action: AskAction): boolean => action.kind === "open" && action.always === true;
+
+/** What an "Always allow this rule…" answers in place: the one request and the rules it keeps. */
+export interface AlwaysInPlace {
+  readonly threadId: ThreadId;
+  readonly request: ApprovalRequest;
+  readonly rules: readonly AlwaysRule[];
+}
+
+/**
+ * The request a surface may answer "Always allow" in place, as the thread's card does: shown the
+ * rules first, then saved on a second press. Only for an ask of one approval that offers Always
+ * (`askOf` puts it among the options only then) and still may: it can be answered from its
+ * summary, keeps a rule, and its scopes take "always". Otherwise `undefined`, and Always stays
+ * where `askOf` put it, opening the thread.
+ */
+export const alwaysInPlace = (ask: Ask): AlwaysInPlace | undefined => {
+  if (ask.count !== 1 || !ask.options.some((option) => isAlways(option.action))) return undefined;
+  const entry = ask.group?.entries[0];
+  if (entry === undefined || ask.group?.entries.length !== 1) return undefined;
+  const { request } = entry;
+  if (request.kind !== "approval" || mustReadDetails(request) || !canAlwaysAllow(request)) {
+    return undefined;
+  }
+  if (limitPauseAsk(request) !== undefined) return undefined;
+  return { threadId: entry.threadId, request, rules: alwaysRules(request) };
+};
 
 /**
  * How an ask's options answer, the same on every surface. A question's choices are picked, then

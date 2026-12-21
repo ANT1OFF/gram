@@ -8,6 +8,7 @@ import type {
 import { describe, expect, it } from "vitest";
 
 import {
+  alwaysInPlace,
   answerRule,
   askOf,
   asksOf,
@@ -395,5 +396,52 @@ describe("an ask's pictures", () => {
     expect(
       memoryAskOf("w" as WorkspaceId, { ...plain, options }, undefined).visuals,
     ).toBeUndefined();
+  });
+});
+
+const keeps = (id: string, more: Partial<ApprovalRequest> = {}): ApprovalRequest => ({
+  ...push(id),
+  suggestions: [
+    {
+      type: "addRules",
+      rules: [{ toolName: "Bash", ruleContent: "git push:*" }],
+      behavior: "allow",
+      destination: "localSettings",
+    },
+  ],
+  ...more,
+});
+
+describe("alwaysInPlace", () => {
+  it("answers one approval with a rule in place, naming the exact request and its rules", () => {
+    const request = keeps("r-a");
+    const ask = askOf(groupInbox([entry("a", undefined, request)])[0]!);
+    const always = alwaysInPlace(ask);
+    expect(always?.threadId).toBe("a");
+    expect(always?.request).toBe(request);
+    expect(always?.rules.map((rule) => rule.rule)).toEqual(["Bash(git push:*)"]);
+    // The model itself still opens the thread for Always: the Inbox and Board are unchanged.
+    expect(ask.options[1]!.action).toEqual({ kind: "open", threadId: "a", always: true });
+  });
+
+  it("never offers Always in place for a group, a once-only card, a withheld Allow or a must-read", () => {
+    const group = askOf(
+      groupInbox([entry("a", "mail", keeps("r-a")), entry("b", "mail", keeps("r-b"))])[0]!,
+    );
+    expect(group.count).toBe(2);
+    expect(alwaysInPlace(group)).toBeUndefined();
+    const once = askOf(groupInbox([entry("a", undefined, keeps("r-a", { scopes: ["once"] }))])[0]!);
+    expect(alwaysInPlace(once)).toBeUndefined();
+    const withheld = askOf(
+      groupInbox([entry("a", undefined, keeps("r-a", { allowWithheld: "No command came" }))])[0]!,
+    );
+    expect(alwaysInPlace(withheld)).toBeUndefined();
+    const hidden = askOf(
+      groupInbox([entry("a", undefined, keeps("r-a", { input: { command: "ls\u202e" } }))])[0]!,
+    );
+    expect(alwaysInPlace(hidden)).toBeUndefined();
+    expect(alwaysInPlace(askOf(groupInbox([entry("a", undefined, push("r-z"))])[0]!))).toBe(
+      undefined,
+    );
   });
 });
