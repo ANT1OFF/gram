@@ -9,6 +9,7 @@ import {
   RecommendationTable,
   resolveTier,
   setupOf,
+  slotModel,
   tableDiff,
   TIERS,
   type Tier,
@@ -25,15 +26,15 @@ const claude: ReadonlyArray<AgentModel> = [
     supportsEffort: true,
     efforts,
     isDefault: true,
-    resolvedId: "claude-opus-5-5[1m]",
+    resolvedId: "claude-opus-5-6[1m]",
   },
-  { id: "opus", displayName: "Opus", supportsEffort: true, efforts, resolvedId: "claude-opus-5-5" },
+  { id: "opus", displayName: "Opus", supportsEffort: true, efforts, resolvedId: "claude-opus-5-6" },
   {
     id: "sonnet",
     displayName: "Sonnet",
     supportsEffort: true,
     efforts,
-    resolvedId: "claude-sonnet-5-5",
+    resolvedId: "claude-sonnet-5-6",
   },
   { id: "haiku", displayName: "Haiku 5.5", supportsEffort: true, efforts },
   {
@@ -94,28 +95,27 @@ describe("the recommendation table", () => {
 });
 
 describe("resolveTier", () => {
-  it("prefers Claude 5.6 when listed while keeping 5.5 fallbacks for older CLIs", () => {
-    const current = claude.map((row) =>
-      row.id === "opus"
-        ? { ...row, resolvedId: "claude-opus-5-6" }
-        : row.id === "sonnet"
-          ? { ...row, resolvedId: "claude-sonnet-5-6" }
-          : row,
-    );
-    expect(resolveTier(RECOMMENDED, { tier: "lead" }, { claude: current })?.listed.resolvedId).toBe(
+  it("recommends only 5.6 for Claude Lead and Scoped, even on an older CLI", () => {
+    const older = [
+      { ...codexRow("opus"), resolvedId: "claude-opus-5-5" },
+      { ...codexRow("sonnet"), resolvedId: "claude-sonnet-5-5" },
+    ];
+    for (const { resolvedId } of older) {
+      const pinned = { agent: "claude", model: resolvedId, variant: "high" } as const;
+      expect(slotModel(pinned, { claude })).toEqual(pinned);
+    }
+    expect(resolveTier(RECOMMENDED, { tier: "lead" }, { claude })?.listed.resolvedId).toBe(
       "claude-opus-5-6",
     );
-    expect(
-      resolveTier(RECOMMENDED, { tier: "scoped" }, { claude: current })?.listed.resolvedId,
-    ).toBe("claude-sonnet-5-6");
-    expect(resolveTier(RECOMMENDED, { tier: "lead" }, { claude })?.listed.resolvedId).toBe(
-      "claude-opus-5-5",
-    );
     expect(resolveTier(RECOMMENDED, { tier: "scoped" }, { claude })?.listed.resolvedId).toBe(
-      "claude-sonnet-5-5",
+      "claude-sonnet-5-6",
     );
+    for (const tier of ["lead", "scoped"] as const) {
+      expect(resolve(tier, { claude: older })).toBeUndefined();
+      expect(resolve(tier, { claude: older, codex })?.model).toBe("gpt-6.1-sol");
+    }
     const both = [
-      ...claude,
+      ...older,
       { ...codexRow("claude-opus-5-6"), displayName: "Opus 5.6" },
       { ...codexRow("claude-sonnet-5-6"), displayName: "Sonnet 5.6" },
     ];

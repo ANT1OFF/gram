@@ -29,9 +29,9 @@ const row = (id: string, resolvedId?: string, displayName = id): AgentModel => (
 // Both installed, shaped like each CLI's lists.
 const available = {
   claude: [
-    { ...row("default", "claude-opus-5-5", "Default"), isDefault: true },
-    row("opus", "claude-opus-5-5", "Opus"),
-    row("sonnet", "claude-sonnet-5-5", "Sonnet"),
+    { ...row("default", "claude-opus-5-6", "Default"), isDefault: true },
+    row("opus", "claude-opus-5-6", "Opus"),
+    row("sonnet", "claude-sonnet-5-6", "Sonnet"),
     row("haiku", "claude-haiku-5-5", "Haiku"),
     row("fable", "claude-fable-5-1", "Fable"),
   ],
@@ -54,17 +54,33 @@ describe("this machine's recommendation", () => {
     expect(tierRows(available).map((each) => [each.name, each.runsOn])).toEqual([
       ["Cheap", "Haiku 5.5 · Medium"],
       ["Scoped", "GPT-6.1-Sol · Medium"],
-      ["Lead", "Opus 5.5 · Medium"],
+      ["Lead", "Opus 5.6 · Medium"],
       ["Top", "Fable 5.1 · Medium"],
     ]);
     expect(recommendedSummary(available)).toBe(
-      "Opus 5.5 leads, GPT-6.1-Sol does scoped work, Haiku 5.5 helps.",
+      "Opus 5.6 leads, GPT-6.1-Sol does scoped work, Haiku 5.5 helps.",
     );
     // Codex alone: Lead and Scoped are both Sol, said once.
     expect(recommendedSummary({ codex: available.codex })).toBe(
       "GPT-6.1-Sol leads, GPT-6 Luna helps.",
     );
     expect(recommendedSummary({})).toBeUndefined();
+  });
+
+  it("leaves Lead and Scoped empty when Claude lists only 5.5", () => {
+    const older = {
+      claude: [
+        row("opus", "claude-opus-5-5", "Opus"),
+        row("sonnet", "claude-sonnet-5-5", "Sonnet"),
+        row("haiku", "claude-haiku-5-5", "Haiku"),
+      ],
+    };
+    expect(tierRows(older).map((each) => [each.name, each.runsOn])).toEqual([
+      ["Cheap", "Haiku 5.5 · Medium"],
+      ["Scoped", undefined],
+      ["Lead", undefined],
+      ["Top", undefined],
+    ]);
   });
 
   it("prefers Opus 5.6 and Sonnet 5.6 when listed", () => {
@@ -115,7 +131,7 @@ describe("turning it on", () => {
       ["roster:Docs", true, true],
       ["helpers", true, true],
     ]);
-    expect(rows[0]!.change).toBe("Not set → Recommended Lead · Opus 5.5 · Low");
+    expect(rows[0]!.change).toBe("Not set → Recommended Lead · Opus 5.6 · Low");
     expect(rows[2]!.change).toBe(
       "Codex gpt-6.1-sol · High → Recommended Lead · GPT-6.1-Sol · High",
     );

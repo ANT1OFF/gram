@@ -55,8 +55,8 @@ const show = async (settings: Settings) => {
                 models: [
                   {
                     id: "opus",
-                    displayName: "Opus 5.5",
-                    resolvedId: "claude-opus-5-5",
+                    displayName: "Opus 5.6",
+                    resolvedId: "claude-opus-5-6",
                     supportsEffort: true,
                     efforts: ["low", "medium", "high", "xhigh", "max"],
                   },

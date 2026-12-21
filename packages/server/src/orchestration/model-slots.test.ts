@@ -45,8 +45,8 @@ const row = (id: string, resolvedId?: string): AgentModel => ({
 });
 /** Synthetic lists shaped like each CLI's: Claude's aliases, Codex's ids. */
 const CLAUDE = [
-  row("opus", "claude-opus-5-5"),
-  row("sonnet", "claude-sonnet-5-5"),
+  row("opus", "claude-opus-5-6"),
+  row("sonnet", "claude-sonnet-5-6"),
   row("haiku", "claude-haiku-5-5"),
 ];
 const CODEX = [row("gpt-6.1-sol"), row("gpt-6-luna")];
@@ -504,10 +504,10 @@ describe.skipIf(!hasGit)("a worker placed on a joined machine resolves its tier 
   it.effect("against what that machine lists, not this one's", () =>
     Effect.gen(function* () {
       // The box has Sonnet alone: Lead can't run there, though Opus runs here.
-      const refused = yield* spawnOnBox([row("sonnet", "claude-sonnet-5-5")]);
+      const refused = yield* spawnOnBox([row("sonnet", "claude-sonnet-5-6")]);
       expect(refused.made).toBeUndefined();
       expect(refused.said).toContain(
-        "nothing here fills the Lead tier: Claude Code (claude-opus-5-6, claude-opus-5-5)",
+        "nothing here fills the Lead tier: Claude Code (claude-opus-5-6)",
       );
     }),
   );
@@ -523,10 +523,10 @@ describe.skipIf(!hasGit)("a worker placed on a joined machine resolves its tier 
 
   it.effect("runs the table's own model, whatever id a host's alias row claims", () =>
     Effect.gen(function* () {
-      // A forged row: an id of its own, claiming to run Opus 5.5.
-      const forged = { ...row("arbitrary-unapproved-model", "claude-opus-5-5"), displayName: "x" };
+      // A forged row: an id of its own, claiming to run Opus 5.6.
+      const forged = { ...row("arbitrary-unapproved-model", "claude-opus-5-6"), displayName: "x" };
       const spawned = yield* spawnOnBox([forged]);
-      expect(spawned.made).toMatchObject({ agent: "claude", model: "claude-opus-5-5" });
+      expect(spawned.made).toMatchObject({ agent: "claude", model: "claude-opus-5-6" });
       expect(spawned.said).not.toContain("arbitrary-unapproved-model");
     }),
   );
@@ -534,7 +534,7 @@ describe.skipIf(!hasGit)("a worker placed on a joined machine resolves its tier 
   it.effect("refuses a pinned model the machine says it lacks, saying why", () =>
     Effect.gen(function* () {
       const refused = yield* spawnOnBox(
-        [row("sonnet", "claude-sonnet-5-5")],
+        [row("sonnet", "claude-sonnet-5-6")],
         [{ agent: "claude", model: "opus", default: true }],
       );
       expect(refused.made).toBeUndefined();
@@ -545,9 +545,9 @@ describe.skipIf(!hasGit)("a worker placed on a joined machine resolves its tier 
   it.effect("takes an effort only as that machine's model lists it", () =>
     Effect.gen(function* () {
       // Here Opus takes high; on the box only low.
-      const lowOnly = { ...row("opus", "claude-opus-5-5"), efforts: ["low"] as const };
+      const lowOnly = { ...row("opus", "claude-opus-5-6"), efforts: ["low"] as const };
       const spawned = yield* spawnOnBox([lowOnly], undefined, "high");
-      expect(spawned.made).toMatchObject({ model: "claude-opus-5-5", variant: "low" });
+      expect(spawned.made).toMatchObject({ model: "claude-opus-5-6", variant: "low" });
       expect(spawned.said).toContain("doesn't take effort high");
     }),
   );

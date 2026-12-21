@@ -55,7 +55,7 @@ const api = {
               displayName: "Opus",
               supportsEffort: true,
               efforts,
-              resolvedId: "claude-opus-5-5",
+              resolvedId: "claude-opus-5-6",
             },
             {
               id: "haiku",
@@ -103,7 +103,7 @@ describe("the Recommended setup row", () => {
       ).toContain("orchestrator:Shop"),
     );
     expect(sheet.textContent).toContain(
-      "Claude Code opus · High → Recommended Lead · Opus 5.5 · Medium",
+      "Claude Code opus · High → Recommended Lead · Opus 5.6 · Medium",
     );
     await waitFor(() =>
       expect(screen.getByTestId<HTMLButtonElement>("recommended-turn-on-confirm").disabled).toBe(
@@ -120,7 +120,7 @@ describe("the Recommended setup row", () => {
     // On: this machine's summary, and the tiers under Details.
     await waitFor(() =>
       expect(document.body.textContent).toContain(
-        "Opus 5.5 leads, GPT-6.1-Sol does scoped work, Haiku 5.5 helps.",
+        "Opus 5.6 leads, GPT-6.1-Sol does scoped work, Haiku 5.5 helps.",
       ),
     );
   });
@@ -151,7 +151,7 @@ describe("the Recommended setup row", () => {
     fireEvent.click(screen.getByTestId("recommended-setup-switch"));
     await screen.findByTestId("recommended-turn-off");
     // Wait for the lists, so what follows can be pinned to what it runs on.
-    await waitFor(() => expect(document.body.textContent).toContain("Opus 5.5 leads"));
+    await waitFor(() => expect(document.body.textContent).toContain("Opus 5.6 leads"));
     fireEvent.click(screen.getByTestId("recommended-turn-off-keep"));
     await waitFor(() => expect(stored.agents.recommendedSetup?.enabled).toBe(false));
     expect(stored.agents.defaultModel).toEqual({
