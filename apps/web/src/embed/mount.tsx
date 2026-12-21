@@ -10,7 +10,7 @@ import {
   type AnyRoute,
 } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { lazy, StrictMode, Suspense } from "react";
+import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { ApiProvider, createApi } from "@/api/context";
@@ -34,6 +34,7 @@ import type {
   UseShellLocation,
 } from "./contract";
 import { carryMessages } from "./carried-messages";
+import { ChatScreen, preloadChatScreen } from "./chat-screen";
 import { EMPTY_SHELL, routeProblem, shellFor, useEmbedShell } from "./store";
 import { clearThreadNotice, clearThreadNotices, setThreadNotice } from "./thread-notice";
 import { useNavigationStore } from "@/stores/navigation";
@@ -44,9 +45,6 @@ import { installHostedSkins } from "@/companion/skin-store";
 import { bootTheme } from "./theme-boot";
 
 const isThreadId = Schema.is(ThreadId);
-
-const loadThreadView = () => import("@/thread/thread-view");
-const ThreadView = lazy(() => loadThreadView().then((m) => ({ default: m.ThreadView })));
 
 function ShellPage({ route }: { route: ShellRoute }) {
   const params: Readonly<Record<string, string>> = useParams({ strict: false });
@@ -166,9 +164,7 @@ export const mountGram: MountGram = async (options) => {
       </StrictMode>,
     );
 
-    const stopWarming = whenIdleAfterPaint(() => {
-      loadThreadView().catch(() => {});
-    });
+    const stopWarming = whenIdleAfterPaint(preloadChatScreen);
 
     const handle: GramHandle = {
       shell: hosted ? "on" : "off",
@@ -219,17 +215,7 @@ export const ShellLink: ShellLinkComponent = ({ to, className, children }) => (
 export const ShellThread: ShellThreadComponent = ({ threadId, placeholder }) => (
   <div className="flex h-full min-h-0 flex-col" data-testid="shell-thread">
     {isThreadId(threadId) ? (
-      <Suspense fallback={null}>
-        <ThreadView
-          key={threadId}
-          threadId={threadId}
-          focused
-          beside={{
-            header: null,
-            ...(placeholder === undefined ? {} : { placeholder }),
-          }}
-        />
-      </Suspense>
+      <ChatScreen key={threadId} threadId={threadId} placeholder={placeholder} />
     ) : (
       <PanelMessage>This thread no longer exists.</PanelMessage>
     )}
