@@ -176,6 +176,27 @@ test("a check the companion made on its own is one line, never its instructions 
   await expect(bubble.getByTestId("companion-own")).toHaveCount(0);
 });
 
+test("a conversation that stopped says so whole, and its unanswered message can go again", async ({
+  page,
+}) => {
+  await turnOn(page);
+  const bubble = await openChat(page);
+  const text = "The conversation stopped. A new message starts it again.";
+  const at = "2026-10-01T09:00:00.000Z";
+  await scene(page, {
+    view: { headline: { pose: "error", text }, needs: [] },
+    conversation: { messages: [{ id: "s-1", role: "user", at, text: "Chase the last receipt" }] },
+  });
+  const headline = bubble.getByTestId("companion-headline");
+  await expect(headline).toHaveText(text);
+  expect(await headline.evaluate((line) => line.scrollWidth <= line.clientWidth)).toBe(true);
+  await bubble.getByRole("button", { name: "Send it again" }).click();
+  await expect(bubble.getByTestId("companion-hosted-reply")).toContainText(
+    "On it: Chase the last receipt",
+  );
+  await expect(bubble.getByRole("button", { name: "Send it again" })).toHaveCount(0);
+});
+
 test("Customize turns to a workspace's orchestrator and back, and takes the look from the server", async ({
   page,
 }) => {

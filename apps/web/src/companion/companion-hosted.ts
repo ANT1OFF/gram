@@ -233,6 +233,16 @@ export const cameFrom = (message: HostedCompanionMessage): string | undefined =>
   return origin.by === "assistant" ? `From the assistant in ${origin.name}` : `From ${origin.name}`;
 };
 
+/** What the person said last and got no answer to, when its words alone say it whole. */
+export const unansweredIn = (
+  messages: readonly HostedCompanionMessage[],
+): HostedCompanionMessage | undefined => {
+  const last = messages.at(-1);
+  return last?.role === "user" && last.automatic !== true && last.excerpt === undefined
+    ? last
+    : undefined;
+};
+
 /** A message on its way there: shown at once, and kept with why when it wasn't taken. */
 export interface Sending {
   readonly key: string;

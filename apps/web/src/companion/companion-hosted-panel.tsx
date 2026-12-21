@@ -22,6 +22,7 @@ import {
   hostedChoice,
   hostedName,
   nameOf,
+  unansweredIn,
   workGroups,
   type HostedPick,
   type HostedSeen,
@@ -94,7 +95,8 @@ export function HostedPanel({ pick, seen }: { pick: HostedPick; seen: HostedSeen
             data-testid="companion-headline"
             data-pose={headline?.pose}
             className={cn(
-              "truncate text-meta text-muted-foreground",
+              "text-meta text-muted-foreground",
+              headline?.pose === "error" ? "text-pretty" : "truncate",
               headline?.pose === "needs" && "text-status-needs",
               headline?.pose === "working" && "text-status-working",
               headline?.pose === "error" && "text-destructive",
@@ -285,6 +287,10 @@ function Conversation({
   const name = nameOf(seen);
   const empty = seen.messages.length === 0 && sending.length === 0;
   const waits = seen.working || sending.some((each) => each.failed === undefined);
+  const unanswered =
+    seen.view?.headline.pose === "error" && sending.length === 0
+      ? unansweredIn(seen.messages)
+      : undefined;
   return (
     <>
       <div
@@ -318,6 +324,17 @@ function Conversation({
         {seen.messages.map((message) => (
           <Message key={message.id} message={message} name={name} />
         ))}
+        {unanswered !== undefined && (
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            className="shrink-0 self-end"
+            onClick={() => void tellHosted(api, pick, unanswered.text)}
+          >
+            Send it again
+          </Button>
+        )}
         {sending.map((each) => (
           <Unsent key={each.key} pick={pick} message={each} />
         ))}
