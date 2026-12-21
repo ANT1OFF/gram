@@ -671,6 +671,8 @@ test("a drag whose release never arrives ends on blur or a buttonless move, neve
   await expect(anchor).not.toHaveAttribute("data-dragging", "true");
   await page.mouse.up();
 
+  // The drag's end snaps the icon to a dock, sliding there; a grab taken mid-slide misses it.
+  await settled(page.getByTestId("companion-avatar"));
   const again = (await page.getByTestId("companion-avatar").boundingBox())!;
   const ax = again.x + again.width / 2;
   const ay = again.y + again.height / 2;
