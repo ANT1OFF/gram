@@ -51,10 +51,15 @@ const json = (r, what) => {
   return JSON.parse(r.stdout);
 };
 
-/** The newest push run of `list` (gh run list --json …) on main at `sha`, or undefined. */
+/**
+ * The newest push run of `list` (gh run list --json …) on main at `sha`, or undefined. A push that
+ * isn't a release commit gets a run whose every job is skipped: it checked nothing, so it counts as
+ * no run and never hides an older one.
+ */
 export function pickCheckRun(list, sha) {
   return list
     .filter((run) => run.event === "push" && run.headBranch === "main" && run.headSha === sha)
+    .filter((run) => run.conclusion !== "skipped")
     .toSorted((a, b) => b.databaseId - a.databaseId)[0];
 }
 
@@ -161,10 +166,7 @@ export function findCheckRun({ gh, repo, sha, tree, say = () => {} }) {
     "listing main's check runs",
   );
   const run = pickCheckRun(list, sha);
-  // A push that isn't a release commit gets a run whose every job is skipped: it checked nothing,
-  // so it neither passes nor fails the commit.
-  if (!run || run.conclusion === "skipped")
-    return findManualRun({ gh, repo, tree, workflowId: workflow.id, say });
+  if (!run) return findManualRun({ gh, repo, tree, workflowId: workflow.id, say });
   const view = viewRun(gh, repo, run.databaseId);
   const { problems } = checkRunState(view, { sha, workflowId: workflow.id });
   if (problems.length)

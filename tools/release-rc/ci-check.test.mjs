@@ -364,6 +364,18 @@ describe("a manual check run on the release commit's tree", () => {
     expect(lookup({ list }).found).toBeUndefined();
   });
 
+  it("doesn't get past a failed push run that a newer empty one follows", () => {
+    const list = [
+      { databaseId: 502, status: "completed", conclusion: "skipped" },
+      { databaseId: 501, status: "completed", conclusion: "failure" },
+    ];
+    const red = finished({ conclusion: "failure", jobs: [done("check tests 1/2", "failure")] });
+    const manual = { manual: [manualRun(601)], manualViews: { 601: manualView(601) } };
+    expect(() => lookup({ ...manual, list, views: [red] })).toThrow(
+      /main's check run .*runs\/501: .*"check tests 1\/2" ended failure/,
+    );
+  });
+
   it("is refused on another tree, whatever its branch, by the listing or by its commit", () => {
     const other = manualRun(601, {
       head_branch: "main",
