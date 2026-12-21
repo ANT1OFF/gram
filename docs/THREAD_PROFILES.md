@@ -302,7 +302,9 @@ Content-Type: application/json
 - **A machine gone for good.** With `"lost": true` the platform says the machine's compute is
   deleted, not away for a while. A turn still counted as running there (the machine took it with
   it) is ended as interrupted, and the thread moves; what was queued behind it goes on the new
-  machine. Without it, a thread at work stays.
+  machine. With `GRAM_CONTINUE_CUT_TURNS=1` ([cut-off turns](EMBEDDING.md#cut-off-turns)) and
+  nothing queued, the thread is asked to carry that turn on there, told to look before it repeats
+  anything that reaches outside. Without `lost`, a thread at work stays.
 - **The answer.** `{ "threadId": "...", "hostId": "...", "moved": true }`. `moved` is false for a
   thread on that machine already. Refusals are as for a start: `409` with `{ "error": "..." }`,
   `400` for a body that isn't the shape, `404` with the hosted features off.

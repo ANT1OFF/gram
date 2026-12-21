@@ -1886,6 +1886,14 @@ export const restartContinuation = (lost: ReadonlyArray<BackgroundWork>, told?: 
       : ` The restart also stopped your background work (${workList(lost)}); start again what you still need.`
   }`;
 
+/**
+ * What a thread that is no workspace's worker is sent to pick up its cut-off turn again, when the
+ * deployment has that on (`GRAM_CONTINUE_CUT_TURNS`). Nobody may be watching it, so it is told what
+ * to do with a step it can't check: leave it, and say so. `told` as for `restartContinuation`.
+ */
+export const cutThreadContinuation = (told?: string): string =>
+  `Gram restarted while your turn was running, and that cut it off. This is the same conversation. What was running with it (shells, background tasks, subagents) stopped, and a call it cut off may have gone through all the same.${told === undefined ? "" : ` ${told}`} Before you repeat anything that reaches outside your working folder (a push, a pull request, a comment, a message, an email, a payment, any call that changes something in another service), look whether it already happened, and don't do it twice. If you can't tell whether it happened, don't repeat it: say so in your answer. If you were waiting for an approval or an answer, it is gone: ask again. Then continue where you left off.`;
+
 const ZONED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i;
 
 /**

@@ -1,0 +1,281 @@
+// Orchestration service: what a deployment with `GRAM_CONTINUE_CUT_TURNS=1` does at boot for the
+// threads a restart cut off mid-turn, a worker's or not.
+import { describe, expect, it } from "@effect/vitest";
+import type { RequestId, ThreadId, TurnId } from "@gram/contracts";
+import * as Effect from "effect/Effect";
+import * as nodePath from "node:path";
+import type { ServerConfigShape } from "../config.ts";
+import { hasGit } from "../git/test-repo.ts";
+import { ThreadStore } from "../persistence/thread-store.ts";
+import { continuationBudgetAt } from "../runtime/continuation-budget.ts";
+import { MACHINE_RESTART_CONTINUATIONS } from "../runtime/machine-restart.ts";
+import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
+import { Orchestration } from "./service.ts";
+import { allSent, sessionsOf } from "./service-kit.ts";
+import {
+  completeTurn,
+  makeWorld,
+  openOrchestrator,
+  settle,
+  spawn,
+  stopSilently,
+  waitSent,
+  withServer,
+  type World,
+} from "./test-harness.ts";
+
+const ON: Partial<ServerConfigShape> = { continueCutTurns: true };
+const CONTINUED = "Gram restarted while your turn was running";
+
+/** Turns the hosted features on or off, and Resume workers on restart when `workers` says. */
+const hosted = (enabled: boolean, workers?: boolean) =>
+  Effect.gen(function* () {
+    yield* (yield* ThreadStore).updateSettings((settings) => ({
+      ...settings,
+      hosting: { ...settings.hosting, enabled },
+      ...(workers === undefined ? {} : { workspaces: { continueAfterRestart: workers } }),
+    }));
+  });
+
+/** A thread of its own that answered once, its next turn open as the process dies. */
+const cutThread = (world: World, title: string) =>
+  Effect.gen(function* () {
+    const runtimes = yield* ThreadRuntimes;
+    const thread = yield* runtimes.create({
+      projectRoot: world.repo,
+      title,
+      checkout: { kind: "main", path: world.repo },
+      input: { text: "Review the change." },
+    });
+    yield* completeTurn(yield* waitSent(thread.id, 1));
+    yield* (yield* ThreadStore).startTurn(thread.id, `cut-${title}` as TurnId, 1);
+    return thread.id;
+  });
+
+/** What the next server over `world` sent `threadId`. */
+const sentAfterRestart = (
+  world: World,
+  threadId: ThreadId,
+  config: Partial<ServerConfigShape> = ON,
+) =>
+  withServer(
+    world,
+    Effect.gen(function* () {
+      yield* settle;
+      return yield* allSent(threadId);
+    }),
+    config,
+  );
+
+/** An orchestrator cut off mid-turn, its workspace paused or not. */
+const cutLead = (world: World, paused: boolean) =>
+  withServer(
+    world,
+    Effect.gen(function* () {
+      yield* hosted(true);
+      const { thread, workspaceId } = yield* openOrchestrator(world);
+      if (paused) yield* (yield* Orchestration).setPaused(workspaceId, true);
+      yield* (yield* ThreadStore).startTurn(thread.id, "cut-lead" as TurnId, 1);
+      return thread.id;
+    }),
+  );
+
+/** A worker cut off mid-turn, with Resume workers on restart as `workers` says. */
+const cutWorker = (world: World, workers?: boolean) =>
+  withServer(
+    world,
+    Effect.gen(function* () {
+      yield* hosted(true, workers);
+      const { session } = yield* openOrchestrator(world);
+      const worker = yield* spawn(session, { feature: "mail", title: "Mail" });
+      yield* stopSilently(worker.session);
+      yield* (yield* ThreadStore).startTurn(worker.thread.id, "cut-worker" as TurnId, 1);
+      return worker.thread.id;
+    }),
+  );
+
+describe.skipIf(!hasGit)("a deployment that continues cut turns", () => {
+  it.effect("asks a thread of its own to go on in the same conversation, once", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const own = yield* withServer(
+        world,
+        hosted(true).pipe(Effect.andThen(cutThread(world, "a"))),
+      );
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          yield* settle;
+          const session = yield* waitSent(own, 1);
+          expect(session.options.resumeId).toBeDefined();
+          const text = session.sent[0]?.text ?? "";
+          expect(text).toContain(CONTINUED);
+          expect(text).toContain("don't do it twice");
+          expect(text).toContain("If you can't tell whether it happened, don't repeat it");
+          expect(text).toContain("Then continue where you left off.");
+          yield* completeTurn(session);
+        }),
+        ON,
+      );
+      // Finished now, so the next start has nothing to ask of it.
+      expect(yield* sentAfterRestart(world, own)).toEqual([]);
+    }),
+  );
+
+  it.effect("leaves it for its people without the option, or with hosted features off", () =>
+    Effect.gen(function* () {
+      const plain = yield* makeWorld;
+      const without = yield* withServer(
+        plain,
+        hosted(true).pipe(Effect.andThen(cutThread(plain, "a"))),
+      );
+      expect(yield* sentAfterRestart(plain, without, {})).toEqual([]);
+
+      const unhosted = yield* makeWorld;
+      const off = yield* withServer(
+        unhosted,
+        hosted(false).pipe(Effect.andThen(cutThread(unhosted, "a"))),
+      );
+      expect(yield* sentAfterRestart(unhosted, off)).toEqual([]);
+    }),
+  );
+
+  it.effect("leaves one that is archived or done", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const left = yield* withServer(
+        world,
+        Effect.gen(function* () {
+          yield* hosted(true);
+          const runtimes = yield* ThreadRuntimes;
+          const parked = yield* cutThread(world, "parked");
+          yield* runtimes.updateThread(parked, (thread) => ({ ...thread, parked: true }));
+          const done = yield* cutThread(world, "done");
+          yield* runtimes.updateThread(done, (thread) => ({ ...thread, completedAt: 1 }));
+          return [parked, done];
+        }),
+      );
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          yield* settle;
+          for (const threadId of left) expect(yield* sessionsOf(threadId)).toEqual([]);
+        }),
+        ON,
+      );
+    }),
+  );
+
+  it.effect("has one that waited on a card go on and ask again", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const own = yield* withServer(
+        world,
+        Effect.gen(function* () {
+          yield* hosted(true);
+          const runtimes = yield* ThreadRuntimes;
+          const asked = yield* cutThread(world, "asked");
+          yield* (yield* ThreadStore).putRequest(
+            asked,
+            {
+              kind: "approval",
+              id: "req-cut" as RequestId,
+              toolName: "Bash",
+              displayName: "Bash",
+              input: { command: "git push" },
+              suggestions: [],
+            },
+            1,
+          );
+          // Gram stops as the app stops it, which leaves the card for the next start to read.
+          yield* runtimes.shutdown;
+          return asked;
+        }),
+      );
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          expect((yield* ThreadRuntimes).cutAtBoot).toMatchObject([{ waitedOnUser: true }]);
+          yield* settle;
+          expect(yield* allSent(own)).toEqual([expect.stringContaining("it is gone: ask again")]);
+        }),
+        ON,
+      );
+    }),
+  );
+
+  it.effect("tells the event sink of a cut thread that nothing carries on, and no other", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const cut = yield* withServer(
+        world,
+        Effect.gen(function* () {
+          yield* hosted(true);
+          const left = yield* cutThread(world, "left");
+          yield* (yield* ThreadRuntimes).updateThread(left, (thread) => ({
+            ...thread,
+            completedAt: 1,
+          }));
+          return { left, goesOn: yield* cutThread(world, "goesOn") };
+        }),
+      );
+      const told: Array<unknown> = [];
+      world.onPublishOwn = (event) =>
+        Effect.sync(() => event.type === "turn.leftCut" && told.push(event.threadId));
+      expect(yield* sentAfterRestart(world, cut.goesOn)).toHaveLength(1);
+      expect(told).toEqual([cut.left]);
+
+      // Without the option nothing goes on, so both are told of.
+      const plain = yield* makeWorld;
+      const left = yield* withServer(plain, cutThread(plain, "plain"));
+      const toldThere: Array<unknown> = [];
+      plain.onPublishOwn = (event) =>
+        Effect.sync(() => event.type === "turn.leftCut" && toldThere.push(event.threadId));
+      expect(yield* sentAfterRestart(plain, left, {})).toEqual([]);
+      expect(toldThere).toEqual([left]);
+    }),
+  );
+
+  it.effect("stops after the budget of an hour, so a turn that crashes the server ends", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const own = yield* withServer(
+        world,
+        hosted(true).pipe(Effect.andThen(cutThread(world, "a"))),
+      );
+      const budget = continuationBudgetAt(nodePath.join(world.dir, "continuations.json"));
+      budget.keep(
+        own,
+        Array.from({ length: MACHINE_RESTART_CONTINUATIONS }, () => 0),
+      );
+      expect(yield* sentAfterRestart(world, own)).toEqual([]);
+    }),
+  );
+
+  it.effect("continues an orchestrator, unless its workspace is paused", () =>
+    Effect.gen(function* () {
+      const working = yield* makeWorld;
+      const lead = yield* cutLead(working, false);
+      expect(yield* sentAfterRestart(working, lead)).toEqual([expect.stringContaining(CONTINUED)]);
+
+      const held = yield* makeWorld;
+      const pausedLead = yield* cutLead(held, true);
+      expect(yield* sentAfterRestart(held, pausedLead)).toEqual([]);
+    }),
+  );
+
+  it.effect("continues workers too, unless Resume workers on restart was turned off", () =>
+    Effect.gen(function* () {
+      const follows = yield* makeWorld;
+      const worker = yield* cutWorker(follows);
+      // The workers' own note, once: not this one's as well.
+      expect(yield* sentAfterRestart(follows, worker)).toEqual([
+        expect.stringContaining("after checking your worktree, git history and GitHub"),
+      ]);
+
+      const chosen = yield* makeWorld;
+      const off = yield* cutWorker(chosen, false);
+      expect(yield* sentAfterRestart(chosen, off)).toEqual([]);
+    }),
+  );
+});

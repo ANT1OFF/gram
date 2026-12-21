@@ -1,10 +1,11 @@
-import {
-  continueAfterRestart,
-  type Thread,
-  type ThreadId,
-  type WorkspaceId,
-} from "@gram/contracts";
+import type { Thread, ThreadId, WorkspaceId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
+import {
+  continueCutThreads,
+  continuesCutTurns,
+  continuesCutWorkers,
+  tellLeftCut,
+} from "./cut-threads.ts";
 import { workersOf, inErrorPause, AWAY_REASON, type OrchestrationKit } from "./kit.ts";
 import type { Digests } from "./digests.ts";
 import type { HandoffPart } from "./handoff.ts";
@@ -37,6 +38,7 @@ export interface BootDeps {
 /** The boot signal's handler. */
 export const makeBoot = (kit: OrchestrationKit, deps: BootDeps) => {
   const {
+    config,
     store,
     runtimes,
     orchestrators,
@@ -117,7 +119,7 @@ export const makeBoot = (kit: OrchestrationKit, deps: BootDeps) => {
         state,
         threads,
         cutOff,
-        continueAfterRestart(settings),
+        continuesCutWorkers(config, settings),
       );
       yield* updateOutbox(state.workspace.id, (outbox) => {
         if (outbox.inFlight === undefined) return [outbox, undefined];
@@ -139,8 +141,10 @@ export const makeBoot = (kit: OrchestrationKit, deps: BootDeps) => {
         yield* armRecovery(state.workspace.id);
       }
     }
+    if (continuesCutTurns(config, settings)) yield* continueCutThreads(kit, threads, cutOff);
     if (runtimes.settleCutAtBoot !== undefined) yield* runtimes.settleCutAtBoot;
     yield* runtimes.sendQueuedAtBoot;
+    yield* tellLeftCut(kit, cutOff);
   });
 
   return { onBoot };

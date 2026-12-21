@@ -245,6 +245,10 @@ const askTitle = (request: PendingRequest): string => {
 
 const IDLE_STATUSES: ReadonlySet<string> = new Set(["idle", "cold"]);
 
+/** The detail of the `error` a cut turn that nothing carries on leaves its thread in. */
+export const LEFT_CUT_DETAIL =
+  "The turn was cut off: Gram restarted while it was running. Send a message to go on.";
+
 const decodeAck = Schema.decodeUnknownOption(SinkAck);
 
 const noteKey = (id: string, threadId?: ThreadId) =>
@@ -741,7 +745,9 @@ export const makeEventSink = (
       again: boolean,
     ) => (owed(threadId, stored, again) ? [messageEvent(scoped(threadId), stored, now)] : []);
 
-    const recordMessages = (event: OwnEvent): Effect.Effect<void> =>
+    const recordMessages = (
+      event: Exclude<OwnEvent, { type: "turn.leftCut" }>,
+    ): Effect.Effect<void> =>
       Effect.gen(function* () {
         const read = options.messages;
         if (read === undefined) return;
@@ -787,7 +793,17 @@ export const makeEventSink = (
         Stream.runForEach((event) =>
           Effect.gen(function* () {
             if (!(yield* isOn)) return;
-            if (isOwnEvent(event)) return yield* recordMessages(event);
+            if (isOwnEvent(event)) {
+              if (event.type !== "turn.leftCut") return yield* recordMessages(event);
+              return yield* write(
+                eventsOf({
+                  type: "thread.status",
+                  threadId: event.threadId,
+                  status: "error",
+                  detail: LEFT_CUT_DETAIL,
+                }),
+              );
+            }
             yield* write(eventsOf(event));
             if (event.type === "thread.waits") {
               yield* write((yield* waitAsks.changed(event.threadId, event.waits)).map(scopedAsk));
@@ -1058,10 +1074,13 @@ export class EventSink extends Context.Service<EventSink, EventSinkShape>()(
           on: store.getSettings.pipe(Effect.map(embeddingOn)),
           threads: store.listThreads,
           ...storeSinkReaders(store, memory),
-          events:
-            config.eventSinkMessages === true
-              ? hub.ownEvents((event) => isOwnEvent(event) || recorded(event), "event sink")
-              : hub.internalEvents(recorded, "event sink"),
+          events: hub.ownEvents(
+            (event) =>
+              isOwnEvent(event)
+                ? config.eventSinkMessages === true || event.type === "turn.leftCut"
+                : recorded(event),
+            "event sink",
+          ),
           ...(config.eventSinkMessages === true ? { messages: store.storedMessages } : {}),
         });
       }),

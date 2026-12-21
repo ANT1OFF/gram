@@ -12,6 +12,7 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { makeThreadCreator } from "../runtime/create-in-checkout.ts";
 import { CheckoutService } from "../runtime/hooks.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
+import { makeLostContinuation } from "./continue-lost.ts";
 import { makeProfileRepositories } from "./repositories.ts";
 import { makeProfileStarter, type ProfileStarter } from "./start.ts";
 
@@ -37,6 +38,7 @@ export const profileStarterHere = Effect.gen(function* () {
     dataDir: config.dataDir,
     hosts,
     orchestration,
+    lostTurn: makeLostContinuation(config, store, runtimes),
     ...(remote === undefined ? {} : { machines: { get: (id) => remote.machines.get(id) } }),
     repositories:
       proc === undefined

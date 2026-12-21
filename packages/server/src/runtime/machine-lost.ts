@@ -64,19 +64,20 @@ export const commandDuring = (inputs: ReadonlyArray<unknown>): string | undefine
  * Resumes a thread whose machine was lost under it (`Thread.machineIncident`, or a `lastError` from
  * before it that says so): the same conversation is sent the note above, and the incident is
  * cleared, as a resume clears it; a failure of the resumed turn on a machine still away sets it
- * again. False, and nothing sent, when no lost machine cut it off.
+ * again. `text` takes the note's place. False, and nothing sent, when no lost machine cut it off.
  */
 export const resumeAfterMachineLost = (
   store: Pick<ThreadStore["Service"], "getThread" | "updateThread">,
   runtimes: Pick<ThreadRuntimesShape, "sendNotice">,
   threadId: ThreadId,
+  text?: string,
 ) =>
   Effect.gen(function* () {
     const thread = yield* store.getThread(threadId);
     const lost = thread.machineIncident ?? thread.lastError?.machineLost;
     if (lost === undefined) return false;
     yield* runtimes.sendNotice(threadId, MACHINE_LOST_KEY, {
-      text: machineLostText(lost.machine, lost.during),
+      text: text ?? machineLostText(lost.machine, lost.during),
       author: "server",
     });
     const resumedAt = thread.machineIncident?.at ?? lost.at ?? thread.lastError?.at;

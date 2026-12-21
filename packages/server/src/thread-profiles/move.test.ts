@@ -70,6 +70,8 @@ const setup = (
     readonly status?: "starting" | "running" | "idle";
     /** Called as the folder is made on the target: a machine coming back, say. */
     readonly whileMaking?: () => void;
+    /** Whether the thread lost a turn with its machine (`LostContinuation.owed`). */
+    readonly lostTurn?: boolean;
   } = {},
 ) => {
   const dataDir = mkdtempSync(join(tmpdir(), "gram-profile-move-"));
@@ -127,6 +129,10 @@ const setup = (
         }),
     },
     dataDir,
+    lostTurn: {
+      owed: () => Effect.succeed(options.lostTurn === true),
+      send: (threadId) => Effect.sync(() => void calls.push(`continue ${threadId}`)),
+    },
     machines: {
       get: (id) =>
         options.records !== undefined && id in options.records
@@ -447,6 +453,22 @@ describe("moving a profile thread leaves nothing of it on the old machine (REVIE
       yield* Effect.addFinalizer(() => Effect.sync(lost.cleanup));
       expect((yield* lost.starter.moveOne(ID, NEXT, undefined, { lost: true })).moved).toBe(true);
       expect(lost.current()?.checkout.hostId).toBe(NEXT);
+    }),
+  );
+
+  it.effect("has the turn a machine gone for good took with it go on, once, after the move", () =>
+    Effect.gen(function* () {
+      const lost = setup({ rest: "working", status: "running", lostTurn: true });
+      yield* Effect.addFinalizer(() => Effect.sync(lost.cleanup));
+      yield* lost.starter.moveOne(ID, NEXT, undefined, { lost: true });
+      expect(lost.calls.slice(-2)).toEqual([`release ${ID}`, `continue ${ID}`]);
+      yield* lost.starter.moveOne(ID, NEXT, undefined, { lost: true });
+      expect(lost.calls.filter((call) => call.startsWith("continue"))).toHaveLength(1);
+
+      const away = setup({ lostTurn: true });
+      yield* Effect.addFinalizer(() => Effect.sync(away.cleanup));
+      yield* away.starter.moveOne(ID, NEXT);
+      expect(away.calls).not.toContain(`continue ${ID}`);
     }),
   );
 });

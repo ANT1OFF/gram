@@ -521,7 +521,8 @@ stops.
 Sessions still end with a headless Gram that crashes or stays away longer, and on a machine whose
 `gram-host` is too old to point a running session's app tools elsewhere (`session-retarget`). A turn
 whose machine never dials in again ends with an error that names the machine, after the 5 minutes a
-session waits for one. The desktop app has a setting of its own for the agents on its computer:
+session waits for one. A deployment can have the turns a crash cut off
+[go on at the next start](EMBEDDING.md#cut-off-turns). The desktop app has a setting of its own for the agents on its computer:
 [agents after Gram quits](AGENTS_AND_FEATURES.md#agents-after-gram-quits).
 
 When `gram-host` itself restarts (an update, a reboot, a crash or a service restart), its sessions
