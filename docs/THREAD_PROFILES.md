@@ -43,8 +43,8 @@ neither a sent message nor closing words, Gram asks the thread for its answer, o
 message. That holds for a later turn the agent opened by itself, where the first only promised more.
 Left alone are:
 
-- a question whose turn the person stopped or that failed, unless Gram carried it on, and a command
-  that prints nothing, such as `/compact`;
+- a question after which the person stopped a turn, or whose last prompted turn failed;
+- a command that prints nothing, such as `/compact`, which asks for no answer of its own;
 - a turn with a background task or a subagent still running;
 - a turn that told the person something and left work that brings the thread back: a wake, a worker,
   a monitor, a merge on its way;
@@ -52,7 +52,8 @@ Left alone are:
   that promised more and then lets a digest pass in silence isn't asked.
 
 If the reminder brings nothing either, the simple view says that the agent stopped without an
-answer. A promise of more counts as something there, so it isn't followed up. While a background task or a subagent still runs, it says that the agent is working.
+answer. A promise of more counts as something there, so it isn't followed up. While a background
+task or a subagent still runs, the view says that the agent is working.
 
 The workers an orchestrator starts don't take this over: they answer the orchestrator. What counts
 as an answer is one rule, in

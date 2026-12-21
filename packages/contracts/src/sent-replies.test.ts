@@ -215,7 +215,8 @@ describe("an answer still owed", () => {
     expect(owed(ask("t1"), reply("t1", told), later, own)).toBe(true);
     const reminded = [ask("t1"), reply("t1", LOOK), reminder("t1b"), reply("t1b", LOOK)];
     expect(replyDue([...reminded, later, own])).toBe(false);
-    expect(owed(ask("t1"), reply("t1", LOOK), later)).toBe(false);
+    expect(owed(ask("t1"), reply("t1", LOOK), later)).toBe(true);
+    expect(endedUnanswered([...reminded, later])).toBe(true);
     expect(owed(message("user", "t1", [text("/review")]), reply("t1", LOOK))).toBe(true);
     expect(owed(message("user", "t1", [text("/etc/hosts is wrong")]))).toBe(true);
   });

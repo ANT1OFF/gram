@@ -267,7 +267,7 @@ export const sinceAsked = <M extends Message>(messages: ReadonlyArray<M>): Reado
  */
 export const endedUnanswered = (messages: ReadonlyArray<Message>): boolean => {
   const since = sinceAsked(messages);
-  if (since.length === 0 || commandThatPrintedNothing(lastTurnOf(messages))) return false;
+  if (since.length === 0) return false;
   const turns = turnsOf(since);
   const last = turns.at(-1)!;
   const sentSome = since.some(told);

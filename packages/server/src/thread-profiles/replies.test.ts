@@ -11,6 +11,7 @@ import {
   type ThreadProfileBinding,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import { AppToolRegistry } from "../app-tools/registry.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -249,6 +250,60 @@ describe("a thread that sends its answers", () => {
       yield* turn(session, LOOK, "completed", "by the agent");
       yield* settle;
       expect(sent(session)).toEqual(["How many?", "/compact"]);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  const afterAStop: ReadonlyArray<readonly [string, string | undefined]> = [
+    ["its own next turn", undefined],
+    ["a notice", "The wake you set is due."],
+  ];
+  for (const [what, notice] of afterAStop) {
+    it.effect(`isn't reminded by ${what} of a question the person stopped`, () =>
+      Effect.gen(function* () {
+        const runtimes = yield* ThreadRuntimes;
+        const { thread, session } = yield* createAsked(SENDS);
+        const stopping = yield* runtimes
+          .interrupt(thread.id, { by: { kind: "user" } })
+          .pipe(Effect.forkScoped);
+        yield* waitFor(
+          "the stop",
+          Effect.sync(() => session.interrupts === 1),
+        );
+        yield* turn(session, LOOK, "interrupted");
+        yield* Fiber.join(stopping);
+        yield* settle;
+        const before = session.sent.length;
+        if (notice !== undefined)
+          yield* runtimes.send(thread.id, { text: notice, author: "server" });
+        yield* turn(
+          session,
+          LOOK,
+          "completed",
+          notice === undefined ? "by the agent" : "by the prompt",
+        );
+        yield* settle;
+        expect(session.sent.length - before).toBe(notice === undefined ? 0 : 1);
+        expect(sent(session)).not.toContain(REPLY_REMINDER);
+      }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+    );
+  }
+
+  it.effect("is reminded past a command queued behind the question", () =>
+    Effect.gen(function* () {
+      const runtimes = yield* ThreadRuntimes;
+      const { thread, session } = yield* createAsked(SENDS);
+      yield* runtimes.send(thread.id, { text: "/compact" });
+      yield* turn(session, LOOK);
+      yield* waitFor(
+        "the command",
+        Effect.sync(() => session.sent.length === 2),
+      );
+      yield* turn(session, []);
+      yield* waitFor(
+        "the reminder",
+        Effect.sync(() => session.sent.length === 3),
+      );
+      expect(sent(session)).toEqual(["How many?", "/compact", REPLY_REMINDER]);
     }).pipe(Effect.provide(TestLayer)),
   );
 
