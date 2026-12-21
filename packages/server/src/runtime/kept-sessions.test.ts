@@ -10,6 +10,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   HOST_PROTOCOL_VERSION,
   HostUnavailable,
+  HostId,
   LOCAL_HOST_ID,
   MessageId,
   type RequestId,
@@ -22,6 +23,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
+import { DETACHED_GRACE_MS } from "../host/dial.ts";
 import { attachmentsOnHost, fileReadsOn } from "../host/file-reads.ts";
 import { filesOn } from "../host/files.ts";
 import { gitOn } from "../host/git.ts";
@@ -43,7 +46,13 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { AgentHosts } from "./agent-hosts.ts";
 import { FakeAgentAdapter, FakeAgentControl } from "./fake-agent.ts";
 import { agentHostThroughHost } from "./host-agent-sessions.ts";
-import { KeptSessions, makeKeptSessions, readRecord } from "./kept-sessions.ts";
+import type { KeptSession } from "./kept-session.ts";
+import {
+  KeptSessions,
+  makeKeptSessions,
+  makeMachineKeptSessions,
+  readRecord,
+} from "./kept-sessions.ts";
 import { makeRuntimeTestLayer, replyStart, respondAsShown } from "./test-harness.ts";
 import { stopForShutdown } from "./shutdown.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
@@ -401,5 +410,103 @@ describe("a session kept running after Gram quits", () => {
         }).pipe(Effect.scoped);
       }).pipe(Effect.scoped, Effect.provide(WorktreesLive.pipe(Layer.provideMerge(ProcLive)))),
     30_000,
+  );
+});
+
+describe("sessions left on joined machines", () => {
+  const BOX = HostId.make("m-box");
+  const kept = (threadId: string): KeptSession => ({
+    threadId: threadId as ThreadId,
+    handle: `handle-of-${threadId}`,
+    opened: {} as KeptSession["opened"],
+    confirmed: 2,
+    machine: BOX,
+    disk: "disk-1",
+  });
+  /** Each test's own record, and a Gram that starts `at` over it. */
+  const setUp = Effect.gen(function* () {
+    const dir = yield* Effect.acquireRelease(
+      Effect.sync(() => mkdtempSync(join(tmpdir(), "gram-machine-sessions-"))),
+      (made) => Effect.sync(() => rmSync(made, { recursive: true, force: true })),
+    );
+    return makeMachineKeptSessions(join(dir, "remote-access", "sessions.json"));
+  });
+  const one = "thread-1" as ThreadId;
+  const two = "thread-2" as ThreadId;
+
+  it.effect("are the next Gram's to take up, each once and on its own machine", () =>
+    Effect.gen(function* () {
+      const boot = yield* setUp;
+      yield* TestClock.setTime(Date.now());
+      const first = yield* boot;
+      expect(first.survivors.size).toBe(0);
+      first.hooks.record(kept(one));
+      first.hooks.record(kept(two));
+      first.detach();
+      expect(first.hooks.detaching()).toBe(true);
+
+      yield* TestClock.adjust("1 minute");
+      const next = yield* boot;
+      expect([...next.survivors]).toEqual([one, two]);
+      expect(next.take(one, BOX)).toEqual(kept(one));
+      expect(next.take(one, BOX)).toBeUndefined();
+      expect(next.take(two, HostId.make("m-other"))).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("are none's once their machine's host has ended them", () =>
+    Effect.gen(function* () {
+      const boot = yield* setUp;
+      yield* TestClock.setTime(Date.now());
+      const first = yield* boot;
+      first.hooks.record(kept(one));
+      first.detach();
+      yield* TestClock.adjust(DETACHED_GRACE_MS + 1_000);
+      expect((yield* boot).survivors.size).toBe(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("are none's after a Gram that died, or one that ended them", () =>
+    Effect.gen(function* () {
+      const boot = yield* setUp;
+      yield* TestClock.setTime(Date.now());
+      const died = yield* boot;
+      died.hooks.record(kept(one));
+      expect((yield* boot).survivors.size).toBe(0);
+
+      const ended = yield* boot;
+      ended.hooks.record(kept(one));
+      ended.hooks.record(kept(two));
+      ended.hooks.forget(one, "another session's handle");
+      ended.hooks.forget(two, kept(two).handle);
+      ended.detach();
+      yield* TestClock.adjust("1 second");
+      const next = yield* boot;
+      expect([...next.survivors]).toEqual([one]);
+      // And that Gram dying as it starts leaves none.
+      expect((yield* boot).survivors.size).toBe(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keep the time they were left while Gram restarts and their machine is away", () =>
+    Effect.gen(function* () {
+      const boot = yield* setUp;
+      const start = Date.now();
+      yield* TestClock.setTime(start);
+      const first = yield* boot;
+      first.hooks.record(kept(one));
+      first.hooks.record(kept(two));
+      first.detach();
+
+      yield* TestClock.adjust("2 minutes");
+      const second = yield* boot;
+      expect([...second.survivors]).toEqual([one, two]);
+      // Only the second thread's machine came back.
+      second.hooks.record(second.take(two, BOX)!);
+      second.detach();
+
+      yield* TestClock.setTime(start + DETACHED_GRACE_MS + 1_000);
+      expect([...(yield* boot).survivors]).toEqual([two]);
+    }).pipe(Effect.scoped),
   );
 });

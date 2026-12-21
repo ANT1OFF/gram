@@ -746,6 +746,12 @@ export interface HostSessionsConnection {
    * connection to one host, and undefined for a session that never waited for a move.
    */
   readonly moved?: (handle: string) => number | undefined;
+  /**
+   * The disk the session was opened on, when its machine said one, and a session an earlier Gram
+   * opened on that disk, followed from here on (`KeptSession`). Absent on a connection to one host.
+   */
+  readonly diskOf?: (handle: string) => string | undefined;
+  readonly adopt?: (handle: string, disk: string | undefined) => void;
 }
 
 /**

@@ -952,7 +952,12 @@ export const ServerCore = Layer.unwrap(
               ),
             ),
             Layer.provideMerge(
-              KeptSessions.acrossBoots(config.dataDir, keptTerminals, databaseFile),
+              KeptSessions.acrossBoots(
+                config.dataDir,
+                keptTerminals,
+                databaseFile,
+                config.headless === true,
+              ),
             ),
             Layer.provideMerge(
               config.headless === true

@@ -507,6 +507,19 @@ in the host's log, and the sessions get no machine server.
 A dropped connection that comes back within 2 minutes changes nothing: the host keeps its sessions
 and terminals for 3 minutes without one, and each session picks up where it was.
 
+A [headless Gram](DOCKER.md#a-headless-control-plane) that stops in order and starts again over the
+same data folder within those 3 minutes is such a drop too. It leaves its sessions running on the
+machines, and an agent in the middle of a turn works on while no Gram runs. The next Gram takes each
+session up as its machine dials in: it gets the open turn whole, and the session's app tools answer
+from the new Gram. An app tool the agent calls while no Gram runs fails. Until a turn ends, the
+machine keeps in memory what the turn streamed.
+
+Sessions still end with a headless Gram that crashes or stays away longer, and on a machine whose
+`gram-host` is too old to point a running session's app tools elsewhere (`session-retarget`). A turn
+whose machine never dials in again ends with an error that names the machine, after the 5 minutes a
+session waits for one. The desktop app has a setting of its own for the agents on its computer:
+[agents after Gram quits](AGENTS_AND_FEATURES.md#agents-after-gram-quits).
+
 When `gram-host` itself restarts (an update, a reboot, a crash or a service restart), its sessions
 and shells end with it. Once the machine dials in again and no longer has a session a thread was
 following, Gram resumes that thread's Claude conversation on the same machine, by its session id
