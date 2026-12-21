@@ -1,4 +1,4 @@
-import type { HostId, ThreadId } from "@gram/contracts";
+import type { HostId, ThreadId, WorkspaceId } from "@gram/contracts";
 import { SHARED_ABSENT, type SharedEntry } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
 import { lstat } from "node:fs/promises";
@@ -171,4 +171,69 @@ export const handedToStore = (deps: {
     });
 
   return { placedAndHanded, removedAndHanded };
+};
+
+const placingKey = (workspaceId: WorkspaceId, path: string) => `${workspaceId}\u0000${path}`;
+
+export const discard = (job: StoreJob) =>
+  Effect.gen(function* () {
+    for (const body of job.bodies)
+      if ("take" in body.from) {
+        const { take } = body.from;
+        yield* Effect.promise(() => take.drop());
+      }
+    job.finish?.();
+  });
+
+export const pendingChanges = () => {
+  const placing = new Map<string, number>();
+  const pending = new Map<string, Set<StoreJob>>();
+  const mark = (workspaceId: WorkspaceId, path: string) => {
+    const key = placingKey(workspaceId, path);
+    placing.set(key, (placing.get(key) ?? 0) + 1);
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      const left = (placing.get(key) ?? 1) - 1;
+      if (left > 0) placing.set(key, left);
+      else placing.delete(key);
+    };
+  };
+
+  const marked = (workspaceId: WorkspaceId, path: string) =>
+    placing.has(placingKey(workspaceId, path));
+
+  const track = (workspaceId: WorkspaceId, job: StoreJob): StoreJob => {
+    const key = placingKey(workspaceId, job.path);
+    const jobs = pending.get(key) ?? new Set<StoreJob>();
+    pending.set(key, jobs);
+    const tracked: StoreJob = {
+      ...job,
+      finish: () => {
+        if (!jobs.delete(tracked)) return;
+        if (jobs.size === 0) pending.delete(key);
+        job.finish?.();
+      },
+    };
+    jobs.add(tracked);
+    return tracked;
+  };
+  const busy = (workspaceId: WorkspaceId, path: string) =>
+    marked(workspaceId, path) || pending.has(placingKey(workspaceId, path));
+  const stagedLater = (workspaceId: WorkspaceId, job: StoreJob, hash: string) => {
+    const jobs = pending.get(placingKey(workspaceId, job.path));
+    if (jobs === undefined) return false;
+    for (const other of jobs) {
+      if (
+        other !== job &&
+        other.bodies.some(
+          (b) => b.sha256 === hash && ("take" in b.from || b.from.copy !== job.path),
+        )
+      )
+        return true;
+    }
+    return false;
+  };
+  return { mark, busy, track, stagedLater };
 };

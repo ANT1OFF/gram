@@ -395,7 +395,9 @@ describe("the shared store", () => {
         yield* Effect.promise(() => writeFile(join(s.there, "report.md"), "again"));
         yield* s.inStep;
         expect((yield* s.entries("report.md", 2)).at(-1)?.kept).toBe(false);
-        expect(s.storeNotices()).toHaveLength(1);
+        expect(
+          yield* eventually(Effect.sync(s.storeNotices), (all) => all.length === 2),
+        ).toHaveLength(2);
         yield* Effect.promise(() => rm(join(dir, "data", SHARED_STORE_DIR)));
         yield* Effect.promise(() => writeFile(join(s.there, "report.md"), "recovered"));
         yield* s.inStep;
@@ -407,8 +409,8 @@ describe("the shared store", () => {
         });
         yield* s.inStep;
         expect(
-          yield* eventually(Effect.sync(s.storeNotices), (all) => all.length === 2),
-        ).toHaveLength(2);
+          yield* eventually(Effect.sync(s.storeNotices), (all) => all.length === 3),
+        ).toHaveLength(3);
       }),
     );
   });
@@ -461,6 +463,8 @@ describe("the shared store", () => {
             [sha("done"), REMOTE, false, false],
           ]);
           expect(yield* Effect.promise(() => kept(sha("done")))).toBe(false);
+          const notices = yield* eventually(Effect.sync(s.storeNotices), (all) => all.length > 0);
+          expect(notices[0]?.text).toContain("report.md");
           expect(s.storeNotices()).toHaveLength(1);
         }),
       );

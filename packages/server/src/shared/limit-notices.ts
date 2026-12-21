@@ -118,7 +118,7 @@ const mib = (bytes: number) => Math.round(bytes / 2 ** 20).toLocaleString("en-US
 export const storeNotice = (
   workspaceId: WorkspaceId,
   trouble: SharedStoreTrouble,
-  path: string,
+  paths: readonly string[],
 ): SharedNotice => ({
   workspaceId,
   kind: "store",
@@ -130,8 +130,47 @@ export const storeNotice = (
   text:
     trouble === "full"
       ? `The control plane's store of earlier versions of the shared folder holds ${mib(SHARED_STORE_MAX_BYTES)} MiB, its limit, and dropping the earlier versions it may drop didn't free enough room. Changes are still logged, but what they replace isn't kept and can't be restored. The folder itself syncs as before.`
-      : `The control plane couldn't keep an earlier version of “${path}” in the shared folder. That version may not be restorable. For details, open the desktop log or, for a standalone server, the server log. The folder itself syncs as before.`,
+      : `The control plane couldn't keep all versions of ${namedFew(paths.map((path) => `“${path}”`))} in the shared folder. Some changes may not be restorable. For details, open the desktop log or, for a standalone server, the server log. The folder itself syncs as before.`,
 });
+
+export const storeLosses = (publish: (notice: SharedNotice) => Effect.Effect<unknown>) =>
+  Effect.gen(function* () {
+    const scope = yield* Effect.scope;
+    const pending = new Map<WorkspaceId, Set<string>>();
+    const reported = new Map<string, string>();
+    const flush = (workspaceId: WorkspaceId) =>
+      Effect.suspend(() => {
+        const paths = pending.get(workspaceId);
+        if (paths === undefined) return Effect.void;
+        pending.delete(workspaceId);
+        return Effect.asVoid(publish(storeNotice(workspaceId, "failing", [...paths])));
+      });
+    yield* Effect.addFinalizer(() => Effect.forEach([...pending.keys()], flush, { discard: true }));
+    return (workspaceId: WorkspaceId, path: string, version: string | undefined) =>
+      Effect.gen(function* () {
+        const key = JSON.stringify([workspaceId, path]);
+        if (version === undefined) {
+          reported.delete(key);
+          return;
+        }
+        if (reported.get(key) === version) return;
+        reported.set(key, version);
+        if (reported.size > SHARED_FILES_MAX) {
+          const first = reported.keys().next();
+          if (!first.done) reported.delete(first.value);
+        }
+        const paths = pending.get(workspaceId);
+        if (paths !== undefined) {
+          paths.add(path);
+          return;
+        }
+        pending.set(workspaceId, new Set([path]));
+        yield* Effect.forkIn(
+          Effect.sleep("500 millis").pipe(Effect.andThen(flush(workspaceId))),
+          scope,
+        );
+      });
+  });
 
 /** Tells `key`'s new `state` once, with `notice` when there is one to give. */
 export type SharedTell = (

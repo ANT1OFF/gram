@@ -11,16 +11,16 @@ const LOSER_TRIES = 8;
 const FLUSH_POLL = Duration.millis(50);
 
 export const failureKind = (cause: Cause.Cause<unknown>) => {
-  const error = Cause.squash(cause);
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    typeof error.code === "string" &&
-    /^[A-Z_]{2,32}$/.test(error.code)
-  )
-    return error.code;
-  return error instanceof Error ? error.name : "unknown error";
+  let error = Cause.squash(cause);
+  for (let depth = 0; depth < 8 && typeof error === "object" && error !== null; depth++) {
+    if ("code" in error && typeof error.code === "string" && /^[A-Z_]{2,32}$/.test(error.code))
+      return error.code;
+    if (!("cause" in error) || error.cause === undefined) break;
+    error = error.cause;
+  }
+  return error instanceof Error && /^[A-Za-z]{1,48}$/.test(error.name)
+    ? error.name
+    : "unknown error";
 };
 
 const missing = (size: number | undefined, reason: string) => ({

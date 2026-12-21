@@ -22,6 +22,8 @@ import { type SharedChange, sharedLog, type SharedVersion, soleThreadOf } from "
 import { type BodyKept, isSha256, storeBodies } from "./store-bodies.ts";
 import {
   handedToStore,
+  discard,
+  pendingChanges,
   type StoreBody as Body,
   type StoreJob as Job,
   type StoreRow as Row,
@@ -71,18 +73,6 @@ const carried = (path: string) => isSharedPath(path) && !isSharedHeldName(path);
 const lastPart = (write: Parameters<SharedSide["write"]>[0]) =>
   write.offset + Buffer.byteLength(write.data, "base64") >= write.size;
 
-const placingKey = (workspaceId: WorkspaceId, path: string) => `${workspaceId}\u0000${path}`;
-
-const discard = (job: Job) =>
-  Effect.gen(function* () {
-    for (const body of job.bodies)
-      if ("take" in body.from) {
-        const { take } = body.from;
-        yield* Effect.promise(() => take.drop());
-      }
-    job.finish?.();
-  });
-
 /**
  * The shared folder's store on the control plane: each version's body by hash and each change in
  * the `shared_log` table. A file a round replaces is moved into staging once the tree has taken it
@@ -109,6 +99,7 @@ export const makeSharedStore = (
       trouble: SharedStoreTrouble,
       holds: boolean,
       path: string,
+      version?: string,
     ) => Effect.Effect<void>;
     readonly every: Duration.Input;
     readonly maxBytes?: number;
@@ -132,7 +123,7 @@ export const makeSharedStore = (
     const started = new Map<WorkspaceId, Deferred.Deferred<void>>();
     const queues = new Map<WorkspaceId, Queue.Queue<Job>>();
     const kept = new Map<WorkspaceId, Kept>();
-    const placing = new Map<string, number>();
+    const { mark, busy, track, stagedLater } = pendingChanges();
     const every = Duration.toMillis(Duration.fromInputUnsafe(options.every));
     const guard = sweepHolds();
     const { onDisk, holding } = guard;
@@ -145,7 +136,8 @@ export const makeSharedStore = (
       trouble: SharedStoreTrouble,
       holds: boolean,
       path: string,
-    ) => options.trouble(workspaceId, trouble, holds, path).pipe(Effect.ignore);
+      version?: string,
+    ) => options.trouble(workspaceId, trouble, holds, path, version).pipe(Effect.ignore);
 
     const soleThread = (hostId: HostId | undefined, workspaceId: WorkspaceId) =>
       options.threads.pipe(
@@ -153,21 +145,9 @@ export const makeSharedStore = (
         Effect.catchCause(() => Effect.succeed(undefined)),
       );
 
-    const mark = (workspaceId: WorkspaceId, path: string) => {
-      const key = placingKey(workspaceId, path);
-      placing.set(key, (placing.get(key) ?? 0) + 1);
-      let done = false;
-      return () => {
-        if (done) return;
-        done = true;
-        const left = (placing.get(key) ?? 1) - 1;
-        if (left > 0) placing.set(key, left);
-        else placing.delete(key);
-      };
-    };
-
-    const submit = (workspaceId: WorkspaceId, job: Job) =>
+    const submit = (workspaceId: WorkspaceId, change: Job) =>
       Effect.suspend(() => {
+        const job = track(workspaceId, change);
         const queue = queues.get(workspaceId);
         if (queue !== undefined && Queue.offerUnsafe(queue, job)) return Effect.void;
         return behind(
@@ -183,7 +163,15 @@ export const makeSharedStore = (
                       path: job.path,
                       hostId: job.machine ?? "server",
                     }),
-                    Effect.andThen(said(workspaceId, "failing", true, job.path)),
+                    Effect.andThen(
+                      said(
+                        workspaceId,
+                        "failing",
+                        true,
+                        job.path,
+                        job.rows.map((r) => r.sha256).join(","),
+                      ),
+                    ),
                   ),
             ),
           ),
@@ -211,6 +199,8 @@ export const makeSharedStore = (
 
     const run = (workspaceId: WorkspaceId, tree: SharedTree, job: Job) =>
       Effect.gen(function* () {
+        const unmark = mark(workspaceId, job.path);
+        yield* Effect.addFinalizer(() => Effect.sync(unmark));
         if (!(yield* stillThere(workspaceId))) {
           yield* discard(job);
           return false;
@@ -218,7 +208,7 @@ export const makeSharedStore = (
         const state = yield* stateOf(workspaceId);
         const outcome = new Map<string, BodyKept>();
         const keptNow: string[] = [];
-        let failed = false;
+        const failed = new Set<string>();
         const letGo = holding(workspaceId, [
           ...job.bodies.map((each) => each.sha256),
           ...job.rows.flatMap((row) => (row.sha256 === undefined ? [] : [row.sha256])),
@@ -252,7 +242,11 @@ export const makeSharedStore = (
           if (done === "kept") yield* log.kept(workspaceId, body.sha256);
           if (done === "kept") yield* said(workspaceId, "full", false, job.path);
           if (done === "full") yield* said(workspaceId, "full", true, job.path);
-          if (done === "failed") failed = true;
+          if (
+            done === "failed" ||
+            (done === "changed" && ("take" in body.from || body.from.copy !== job.path))
+          )
+            failed.add(body.sha256);
         }
         if (
           job.onlyIfCopied === true &&
@@ -296,7 +290,11 @@ export const makeSharedStore = (
           }
           state.latest.set(job.path, { ...change, seq });
           job.logged?.();
-          if (sha256 !== undefined && !isKept) {
+          if (
+            sha256 !== undefined &&
+            !isKept &&
+            !(done === "changed" && stagedLater(workspaceId, job, sha256))
+          ) {
             yield* Effect.logWarning("shared folder: a version was logged without its body").pipe(
               Effect.annotateLogs({
                 workspaceId,
@@ -305,19 +303,16 @@ export const makeSharedStore = (
                 why: row.stagingFailure ?? done ?? "no body supplied",
               }),
             );
-            if (done !== "full") failed = true;
+            if (done !== "full") failed.add(sha256);
           }
         }
         if (
-          failed ||
+          failed.size > 0 ||
           (outcome.size > 0 && [...outcome.values()].every((v) => v === "had" || v === "kept"))
         )
-          yield* said(workspaceId, "failing", failed, job.path);
+          yield* said(workspaceId, "failing", failed.size > 0, job.path, [...failed].join(","));
         return true;
       }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(() => job.finish?.())));
-
-    const marked = (workspaceId: WorkspaceId, path: string) =>
-      placing.has(placingKey(workspaceId, path));
 
     const listed = new Map<WorkspaceId, SharedListed>();
     const listedNow = new Set<WorkspaceId>();
@@ -340,8 +335,8 @@ export const makeSharedStore = (
         let left = tree.unread();
         for (const entry of listing.entries) {
           if (!carried(entry.path)) continue;
-          if (marked(workspaceId, entry.path)) left += 1;
-          if (marked(workspaceId, entry.path)) continue;
+          if (busy(workspaceId, entry.path)) left += 1;
+          if (busy(workspaceId, entry.path)) continue;
           const logged = state.latest.get(entry.path)?.sha256 === entry.sha256;
           if (logged && (inStore.has(entry.sha256) || began < (again.get(entry.sha256) ?? 0)))
             continue;
@@ -365,8 +360,8 @@ export const makeSharedStore = (
           if (was.sha256 !== undefined && held.has(path)) left += 1;
           if (was.sha256 === undefined || there.has(path) || !carried(path)) continue;
           const gone = yield* Effect.promise(() => goneByName(tree.root, path));
-          if (marked(workspaceId, path) || !gone) left += 1;
-          if (marked(workspaceId, path) || !gone) continue;
+          if (busy(workspaceId, path) || !gone) left += 1;
+          if (busy(workspaceId, path) || !gone) continue;
           const going = yield* run(workspaceId, tree, {
             path,
             bodies: [],
@@ -436,7 +431,15 @@ export const makeSharedStore = (
                   hostId: job.value.machine ?? "server",
                   cause: failureKind(cause),
                 }),
-                Effect.andThen(said(workspaceId, "failing", true, job.value.path)),
+                Effect.andThen(
+                  said(
+                    workspaceId,
+                    "failing",
+                    true,
+                    job.value.path,
+                    job.value.rows.map((r) => r.sha256).join(","),
+                  ),
+                ),
                 Effect.andThen(discard(job.value)),
                 Effect.as(true),
               ),
@@ -587,7 +590,12 @@ export const makeSharedStore = (
                 };
                 const current: Body = { sha256: write.sha256, from: { copy: write.path } };
                 const latest = kept.get(workspaceId)?.latest.get(write.path);
-                if (!conflict && latest?.sha256 === write.sha256 && latest.kept)
+                if (
+                  !conflict &&
+                  latest?.sha256 === write.sha256 &&
+                  latest.kept &&
+                  !busy(workspaceId, write.path)
+                )
                   return yield* host.write(write);
                 if (!conflict)
                   waiting.set(write.path, {

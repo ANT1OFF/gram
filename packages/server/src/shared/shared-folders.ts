@@ -37,7 +37,13 @@ import {
 } from "./copy-status.ts";
 import { sharedTrees, sideOf } from "./host-shared.ts";
 import { foldCopyLevels } from "./limit-levels.ts";
-import { type SharedNotice, sideThatNotes, speakOf, storeNotice } from "./limit-notices.ts";
+import {
+  type SharedNotice,
+  sideThatNotes,
+  speakOf,
+  storeNotice,
+  storeLosses,
+} from "./limit-notices.ts";
 import { type SharedManage, sharedManage } from "./manage.ts";
 import { tidyNotice } from "./tidy.ts";
 import { namedSharedPaths } from "../runtime/named-shared.ts";
@@ -358,6 +364,7 @@ export const makeSharedFolders = (
         if (notice !== undefined) yield* PubSub.publish(noticeHub, notice);
       });
     const speak = speakOf(tell, told);
+    const loss = yield* storeLosses((notice) => PubSub.publish(noticeHub, notice));
     const log = versions === undefined ? undefined : sharedLog(versions.sql);
     const store =
       versions === undefined
@@ -371,12 +378,14 @@ export const makeSharedFolders = (
                 const tidy = tidyNotice(workspaceId, latest, reads, now);
                 yield* tell(`tidy server ${workspaceId}`, tidy?.state ?? "ok", tidy?.notice);
               }).pipe(Effect.ignore),
-            trouble: (workspaceId, trouble, holds, path) =>
-              tell(
-                `store-${trouble} server ${workspaceId}`,
-                holds ? trouble : "",
-                holds ? storeNotice(workspaceId, trouble, path) : undefined,
-              ),
+            trouble: (workspaceId, trouble, holds, path, version) =>
+              trouble === "failing"
+                ? loss(workspaceId, path, holds ? (version ?? "") : undefined)
+                : tell(
+                    `store-${trouble} server ${workspaceId}`,
+                    holds ? trouble : "",
+                    holds ? storeNotice(workspaceId, trouble, [path]) : undefined,
+                  ),
           });
 
     const dropGoneMachines: SharedFoldersShape["dropGoneMachines"] = Effect.gen(function* () {
