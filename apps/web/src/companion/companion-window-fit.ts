@@ -15,7 +15,7 @@ export const RESTING_WINDOW = 64;
 
 const FIT_WAIT_MS = 400;
 
-const HIDDEN_DRAWN_FRAMES = 4;
+const HIDDEN_DRAWN_FRAMES = 2;
 
 const afterFrames = async (count: number): Promise<void> => {
   for (let frame = 0; frame < count; frame += 1) await painted();

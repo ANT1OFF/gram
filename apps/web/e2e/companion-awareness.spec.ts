@@ -609,6 +609,7 @@ test("what opens beside the icon stays hidden, its opening held, until the windo
   expect(held[0]).toMatchObject({ hidden: true, width: 64 });
   const grow = sent.find((each) => each.width > 64)!;
   expect(grow.frame).toBeGreaterThan(held[0]!.frame);
+  expect(grow.frame - held[0]!.frame).toBeLessThanOrEqual(2);
   await expect
     .poll(() => page.evaluate(() => document.documentElement.dataset["companionFitting"]))
     .toBeUndefined();
