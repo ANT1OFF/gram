@@ -457,6 +457,11 @@ export interface AgentSession {
   readonly configOwner?: object;
   readonly events: Stream.Stream<AgentEvent>;
   /**
+   * How many events the session has put on `events` so far. Gram handles all of them before it
+   * sends a steer, so what the agent said before the steer stays before it.
+   */
+  readonly eventsEmitted?: () => number;
+  /**
    * Effective capabilities of this live session when they refine `AgentHost.capabilities` (such as
    * an older CLI build or remote host that lacks a capability).
    */

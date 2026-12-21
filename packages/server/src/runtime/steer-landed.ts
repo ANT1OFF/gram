@@ -1,10 +1,16 @@
-import { isSteerUnconfirmed, type SteerUnconfirmed } from "@gram/agents";
-import type { ThreadId } from "@gram/contracts";
+import {
+  type AgentSession,
+  type CutOffBy,
+  isSteerUnconfirmed,
+  senderOf,
+  type SteerUnconfirmed,
+} from "@gram/agents";
+import type { MessageId, QueueItemId, ThreadId, UserInput } from "@gram/contracts";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import type { ThreadWaitsShape } from "../waits/service.ts";
-import { locked, type Runtime } from "./runtime-state.ts";
+import { locked, type Runtime, type Turn } from "./runtime-state.ts";
 
 const outcomeOf = (
   threadId: ThreadId,
@@ -52,28 +58,55 @@ const unlocked = <A, E>(rt: Runtime, effect: Effect.Effect<A, E>) =>
     () => rt.lock.take(1),
   );
 
-const settled = (rt: Runtime): Effect.Effect<void> =>
+const caughtUp = (rt: Runtime, session: AgentSession) => {
+  const emitted = session.eventsEmitted;
+  if (emitted === undefined) return true;
+  return (rt.eventsHandled?.emitted === emitted ? rt.eventsHandled.count : 0) >= emitted();
+};
+
+const settled = (rt: Runtime, session: AgentSession): Effect.Effect<void> =>
   Effect.suspend(() => {
     const gate = rt.steering;
-    return gate === undefined
-      ? Effect.void
-      : unlocked(rt, Deferred.await(gate)).pipe(Effect.andThen(settled(rt)));
+    if (gate !== undefined)
+      return unlocked(rt, Deferred.await(gate)).pipe(Effect.andThen(settled(rt, session)));
+    if (rt.session !== session || caughtUp(rt, session)) return Effect.void;
+    const wake = (rt.eventsWake ??= Deferred.makeUnsafe<void>());
+    return unlocked(rt, Deferred.await(wake)).pipe(Effect.andThen(settled(rt, session)));
   });
 
 /**
- * Waits, the thread's lock let go, until no steer waits on its agent, so steers go one at a time,
- * and says whether `still` holds after. Holds the lock.
+ * Waits, the thread's lock let go, until no steer waits on its agent and every event `session` put
+ * out so far is handled, so steers go one at a time and land after what the agent said before
+ * them; says whether `still` holds after. Holds the lock.
  */
-export const steerSettled = (rt: Runtime, still: () => boolean): Effect.Effect<boolean> =>
-  settled(rt).pipe(Effect.map(still));
+export const steerSettled = (
+  rt: Runtime,
+  session: AgentSession,
+  still: () => boolean,
+): Effect.Effect<boolean> => settled(rt, session).pipe(Effect.map(still));
+
+/**
+ * The event loop handled `count` of `session`'s events, which it tells the session too, or (no
+ * `count`) the session ended.
+ */
+export const noteEventsHandled = (rt: Runtime, session?: AgentSession, count?: number) =>
+  Effect.suspend(() => {
+    if (count !== undefined && count > 0) session?.handled?.(count);
+    const emitted = session?.eventsEmitted;
+    if (emitted !== undefined && count !== undefined) rt.eventsHandled = { emitted, count };
+    const wake = rt.eventsWake;
+    rt.eventsWake = undefined;
+    return wake === undefined ? Effect.void : Deferred.succeed(wake, undefined);
+  });
 
 /**
  * Runs a session's `steer` with the thread's lock let go, so the agent's own tools and a stop can
  * take it meanwhile, and says whether it landed: `true` taken; `false` refused, so the caller may
  * deliver it later; `SteerUnconfirmed` when the agent may or may not have it, so the caller must
- * never send it again. `rt.steering` holds the next steer and the agent's events
- * (`lockedAfterSteer`) until it is decided; `untaken` runs, holding the lock, for a steer that
- * didn't land. Holds the lock, after `steerSettled`.
+ * never send it again. `rt.steering` holds the next steer and the agent's events that came after
+ * it (`lockedAfterSteer`) until it is decided; `untaken` runs, holding the lock, for a steer that
+ * didn't land. Once sent, a steer can't be interrupted: it is always decided. Holds the lock,
+ * after `steerSettled`.
  */
 export const steerLanded = (
   rt: Runtime,
@@ -92,25 +125,31 @@ export const steerLanded = (
       ),
     );
   }).pipe(
-    Effect.onInterrupt(() => untaken),
     Effect.tap((taken) => (taken === true ? Effect.void : untaken)),
+    Effect.uninterruptible,
   );
 
 /**
- * Takes the queued item at `index` off the queue while it is steered, so nothing else delivers it
- * meanwhile; `putBack` returns it to about where it was.
+ * Takes the queued item `id` off the queue as it is sent as a steer, or undefined when it is no
+ * longer queued. `putBack`, for a steer the agent refused, returns it ahead of the item that
+ * followed it, so refused items keep their order.
  */
-export const reserveQueued = (rt: Runtime, index: number) => {
+export const takeQueued = (rt: Runtime, id: QueueItemId) => {
+  const index = rt.queue.findIndex((queued) => queued.id === id);
+  if (index < 0) return undefined;
+  const after = rt.queue[index + 1]?.id;
   const item = rt.queue.splice(index, 1)[0]!;
   const putBack = Effect.sync(() => {
-    rt.queue.splice(Math.min(index, rt.queue.length), 0, item);
+    const at = rt.queue.findIndex((queued) => queued.id === after);
+    rt.queue.splice(at < 0 ? Math.min(index, rt.queue.length) : at, 0, item);
   });
   return { item, putBack };
 };
 
 /**
- * Runs `effect` holding the thread's lock once no steer waits on its agent, as the agent's events
- * do, so what the agent says after a steer lands after the steer's message.
+ * Runs one of the agent's events holding the thread's lock, after the steer waiting on its agent
+ * when the event came, if any: what the agent says after a steer lands after the steer's message,
+ * and what it said before a later steer was sent goes ahead of that one.
  */
 export const lockedAfterSteer = <A, E>(
   rt: Runtime,
@@ -118,19 +157,48 @@ export const lockedAfterSteer = <A, E>(
 ): Effect.Effect<A, E> =>
   Effect.suspend(() => {
     const gate = rt.steering;
-    return (gate === undefined ? Effect.void : Deferred.await(gate)).pipe(
-      Effect.andThen(
-        locked(
-          rt,
-          Effect.suspend(() =>
-            rt.steering === undefined
-              ? Effect.map(effect, Option.some)
-              : Effect.succeed(Option.none<A>()),
-          ),
+    return gate === undefined
+      ? locked(rt, effect)
+      : Deferred.await(gate).pipe(Effect.andThen(locked(rt, effect)));
+  });
+
+/**
+ * Who stops the turn for interrupting `input` sent while a steer waits on its agent: it doesn't
+ * wait behind that steer, but goes first in the queue and stops the turn now. Undefined when no
+ * steer waits, or the agent can't be interrupted for input.
+ */
+export const stopsForInput = (rt: Runtime, input: UserInput): CutOffBy | undefined =>
+  rt.steering !== undefined && rt.capabilities?.steerInterrupt === true
+    ? senderOf(input)
+    : undefined;
+
+/**
+ * Records a steer of `sent` the agent took into `turn`: the turn's unread steers, and its message,
+ * which `publish` places after the turn's reply so far when that reply shows something.
+ */
+export const recordTakenSteer = (
+  rt: Runtime,
+  turn: Turn,
+  sent: UserInput,
+  publish: (after: { readonly after: MessageId } | undefined) => Effect.Effect<void>,
+) =>
+  Effect.gen(function* () {
+    turn.lastInputAt = yield* Clock.currentTimeMillis;
+    if (rt.turn === turn) (rt.unreadSteers ??= []).push({ turnId: turn.id, input: sent });
+    const open = turn.reply === undefined ? undefined : rt.open.get(turn.reply);
+    const reply =
+      open !== undefined &&
+      !open.finished &&
+      !open.nested &&
+      open.accumulator.snapshot().parts.some((part) => part.type !== "step-start")
+        ? open.messageId
+        : undefined;
+    yield* publish(reply === undefined ? undefined : { after: reply }).pipe(
+      Effect.catchDefect(() =>
+        Effect.logWarning("couldn't record a steer the agent took").pipe(
+          Effect.annotateLogs({ threadId: rt.threadId }),
         ),
       ),
-      Effect.flatMap(
-        Option.match({ onNone: () => lockedAfterSteer(rt, effect), onSome: Effect.succeed }),
-      ),
     );
+    if (reply !== undefined) rt.steerSplit = { turnId: turn.id, reply };
   });

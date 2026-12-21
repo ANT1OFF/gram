@@ -142,7 +142,7 @@ export interface FakeAgentControlShape {
    * `"unconfirmed"` dies `SteerUnconfirmed`, like one that may or may not have taken it.
    */
   setSteerFails(on: boolean | "unconfirmed"): Effect.Effect<void>;
-  /** While set, `steer` waits on it before it takes the input, like an agent slow to show it did. */
+  /** While set, `steer` waits on it before it answers, like an agent slow to show it took the input. */
   setSteerHold(hold: Effect.Effect<void> | undefined): Effect.Effect<void>;
   /**
    * When on, `send` never returns and records nothing, like an agent process killed before it took
@@ -447,10 +447,15 @@ export const makeFakeAgentAdapter = (
             }
             return [event];
           };
+          let emitted = 0;
           const emit = (...events: ReadonlyArray<AgentEvent>) =>
             Effect.forEach(
               events.flatMap((event) => throughGate(event)),
-              (event) => Queue.offer(queue, event),
+              (event) =>
+                Effect.andThen(
+                  Effect.sync(() => emitted++),
+                  Queue.offer(queue, event),
+                ),
               { discard: true },
             );
           const awaiting = new Map<RequestId, (allowed: boolean) => Effect.Effect<void>>();
@@ -702,6 +707,7 @@ export const makeFakeAgentAdapter = (
                     }),
                   ),
             events: Stream.fromQueue(queue),
+            eventsEmitted: () => emitted,
             send: (input, sendOptions) =>
               Effect.suspend(() =>
                 sendHangs
@@ -737,16 +743,16 @@ export const makeFakeAgentAdapter = (
                 ),
               ),
             steer: (input, steerOptions) =>
-              Effect.suspend(() =>
-                steerFails
-                  ? Effect.die(rejectedSteer(steerFails))
-                  : Effect.andThen(
-                      steerHold ?? Effect.void,
-                      Effect.sync(() => {
+              Effect.andThen(
+                Effect.suspend(() => steerHold ?? Effect.void),
+                Effect.suspend(() =>
+                  steerFails
+                    ? Effect.die(rejectedSteer(steerFails))
+                    : Effect.sync(() => {
                         record.steered.push(input);
                         record.steeredInterrupt.push(steerOptions?.interrupt === true);
                       }),
-                    ),
+                ),
               ),
             stopBackgroundTasks: Effect.sync(() => {
               record.backgroundStops++;

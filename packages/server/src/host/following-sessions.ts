@@ -5,7 +5,7 @@ import {
   type HostSessionOpen,
   type MachineComputeIncident,
 } from "@gram/contracts/host";
-import type * as Cause from "effect/Cause";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -120,14 +120,19 @@ export const followingSessions = (
       ? call(run)
       : Effect.gen(function* () {
           const until = (yield* Clock.currentTimeMillis) + reattachOf();
-          let lost: Cause.Cause<HostFailed> | undefined;
+          let unsure: HostFailed | undefined;
+          const failed = (cause: Cause.Cause<HostFailed>) => {
+            const error = Cause.squash(cause);
+            return unsure !== undefined &&
+              !(error instanceof HostFailed && error.steerUnconfirmed === true)
+              ? Effect.fail(unsure)
+              : Effect.failCause(cause);
+          };
           for (;;) {
             const left = until - (yield* Clock.currentTimeMillis);
             const live = yield* awaitConnection(current, Math.max(0, left)).pipe(
               Effect.catch((error) =>
-                lost === undefined
-                  ? Effect.fail(new HostFailed({ message: error.message }))
-                  : Effect.failCause(lost),
+                failed(Cause.fail(new HostFailed({ message: error.message }))),
               ),
             );
             const exit = yield* Effect.exit(run(live.sessions));
@@ -136,8 +141,9 @@ export const followingSessions = (
               live.gone() &&
               live.hello.capabilities.includes("deliveries") &&
               (yield* Clock.currentTimeMillis) < until;
-            if (!again) return yield* Effect.failCause(exit.cause);
-            lost = exit.cause;
+            if (!again) return yield* failed(exit.cause);
+            const lost = Cause.squash(exit.cause);
+            if (lost instanceof HostFailed && lost.steerUnconfirmed === true) unsure ??= lost;
             yield* Effect.logInfo("worker host: a delivery waits for its machine to dial in");
           }
         });

@@ -58,7 +58,14 @@ import type { ThreadWaitsShape } from "../waits/service.ts";
 import type { FeedWriter } from "./feed-writer.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import type { LimitResume } from "./limit-resume.ts";
-import { reserveQueued, steerLanded, steerSettled, untakenSteer } from "./steer-landed.ts";
+import {
+  recordTakenSteer,
+  steerLanded,
+  steerSettled,
+  stopsForInput,
+  takeQueued,
+  untakenSteer,
+} from "./steer-landed.ts";
 import { isUndelivered } from "./undelivered.ts";
 import { SWITCH_HANDOFF_KEY, type SystemDelivery } from "./system-delivery.ts";
 import { hasWorkerWorktree, isWorktreeWake } from "./worktree-activations.ts";
@@ -290,7 +297,7 @@ export const makeMessageQueue = ({
     rt: Runtime,
     session: AgentSession,
     turn: Turn,
-    sent: UserInput,
+    queued: UserInput | QueueItemId,
     options?: SteerOptions,
   ) =>
     Effect.gen(function* () {
@@ -301,54 +308,44 @@ export const makeMessageQueue = ({
             "Input is held for the orchestrator switch. Wait for it to finish or cancel it before steering.",
         });
       if (options?.interrupt !== true && rt.capabilities?.steer !== true) return false;
-      if (!(yield* steerSettled(rt, () => rt.turn === turn && rt.session === session)))
+      if (!(yield* steerSettled(rt, session, () => rt.turn === turn && rt.session === session)))
         return false;
-      const before = rt.noteHeard;
-      const input = yield* withWaitNote(rt, sent, turn.id);
-      const messageId = randomUUID();
-      const now = yield* Clock.currentTimeMillis;
-      const message = yield* withSender({
-        id: messageId,
-        role: "user",
-        parts: userParts(input, messageId),
-        metadata: {
-          turnId: turn.id,
-          createdAt: now,
-          ...(input.author === undefined ? {} : { author: input.author }),
-          delivery: options?.interrupt === true ? "interrupt" : "steer",
-        },
-      });
-      const read = yield* inputForAgent(store, rt.threadId, input);
-      const taken = yield* steerLanded(
-        rt,
-        options?.interrupt === true ? session.steer(read, options) : session.steer(read),
-        untakenSteer(waits, rt, before),
+      return yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          const item = typeof queued === "string" ? takeQueued(rt, queued) : undefined;
+          const sent = typeof queued === "string" ? item?.item.input : queued;
+          if (sent === undefined) return false;
+          if (item !== undefined) yield* syncQueue(rt);
+          const before = rt.noteHeard;
+          const input = yield* withWaitNote(rt, sent, turn.id);
+          const messageId = randomUUID();
+          const now = yield* Clock.currentTimeMillis;
+          const message = yield* withSender({
+            id: messageId,
+            role: "user",
+            parts: userParts(input, messageId),
+            metadata: {
+              turnId: turn.id,
+              createdAt: now,
+              ...(input.author === undefined ? {} : { author: input.author }),
+              delivery: options?.interrupt === true ? "interrupt" : "steer",
+            },
+          });
+          const read = yield* inputForAgent(store, rt.threadId, input);
+          const taken = yield* steerLanded(
+            rt,
+            options?.interrupt === true ? session.steer(read, options) : session.steer(read),
+            untakenSteer(waits, rt, before),
+          );
+          if (taken === false && item !== undefined)
+            yield* Effect.andThen(item.putBack, syncQueue(rt));
+          if (taken !== true) return taken === false ? false : yield* taken;
+          yield* recordTakenSteer(rt, turn, sent, (after) =>
+            publishMessage(rt, message, turn.id, after),
+          );
+          return true;
+        }),
       );
-      if (taken !== true) return taken === false ? false : yield* taken;
-      turn.lastInputAt = yield* Clock.currentTimeMillis;
-      if (rt.turn === turn) (rt.unreadSteers ??= []).push({ turnId: turn.id, input: sent });
-      const open = turn.reply === undefined ? undefined : rt.open.get(turn.reply);
-      const reply =
-        open !== undefined &&
-        !open.finished &&
-        !open.nested &&
-        open.accumulator.snapshot().parts.some((part) => part.type !== "step-start")
-          ? open.messageId
-          : undefined;
-      yield* publishMessage(
-        rt,
-        message,
-        turn.id,
-        reply === undefined ? undefined : { after: reply },
-      ).pipe(
-        Effect.catchDefect(() =>
-          Effect.logWarning("couldn't record a steer the agent took").pipe(
-            Effect.annotateLogs({ threadId: rt.threadId }),
-          ),
-        ),
-      );
-      if (reply !== undefined) rt.steerSplit = { turnId: turn.id, reply };
-      return true;
     });
 
   const deliverNext = (rt: Runtime, session: AgentSession, only?: string): Effect.Effect<boolean> =>
@@ -1087,7 +1084,11 @@ export const makeQueueMethods = ({
               return queueFirst({ switchHold, syncQueue }, rt, input).pipe(
                 Effect.andThen(claimStop(rt, turn.id, { kind: "user" })),
               );
-          } else if (interrupting && rt.capabilities?.steerInterrupt !== true)
+          } else if (interrupting && stopsForInput(rt, input) !== undefined)
+            return queueFirst({ switchHold, syncQueue }, rt, input).pipe(
+              Effect.andThen(claimStop(rt, turn.id, stopsForInput(rt, input))),
+            );
+          else if (interrupting && rt.capabilities?.steerInterrupt !== true)
             return Effect.fail(
               new InvalidState({
                 message: "this agent can't be interrupted for input; stop it and send instead",
@@ -1207,13 +1208,9 @@ export const makeQueueMethods = ({
               status: rt.status,
             });
           }
-          const { item, putBack } = reserveQueued(rt, index);
-          const taken = yield* steerNow(rt, session, turn, item.input).pipe(
+          const taken = yield* steerNow(rt, session, turn, itemId).pipe(
             Effect.catchTag("SteerUnconfirmed", Effect.succeed),
-            Effect.onInterrupt(() => putBack),
           );
-          if (taken === false) yield* putBack;
-          yield* syncQueue(rt);
           if (taken !== true)
             return yield* new InvalidState({
               message:

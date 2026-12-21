@@ -137,6 +137,13 @@ export interface Runtime {
   /** Set while a steer waits on its agent with `lock` let go (`steerLanded`). */
   steering?: Deferred.Deferred<void> | undefined;
   /**
+   * How many events the event loop has handled of the session counting them with `emitted` (its
+   * `eventsEmitted`, which a wrapped session shares), as `noteEventsHandled` records.
+   */
+  eventsHandled?: { readonly emitted: () => number; readonly count: number } | undefined;
+  /** Woken when the event loop handles an event or its session ends. */
+  eventsWake?: Deferred.Deferred<void> | undefined;
+  /**
    * Held while the stored transcript, `open` and `seq` change, and while a replay reads them. Only
    * ever taken inside `lock` or on its own, so a replay needn't wait on `lock`, which a turn holds
    * across its git checkpoints and a session open.

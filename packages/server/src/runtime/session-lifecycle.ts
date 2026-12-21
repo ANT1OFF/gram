@@ -79,6 +79,7 @@ import type { WorkerHostsShape } from "../host/worker-host.ts";
 import { attachedRulesFor } from "./attached-rules.ts";
 import { sessionWorktreeActivation, type makeWorktreeActivations } from "./worktree-activations.ts";
 import { scopedKeepingFailure } from "./session-scope.ts";
+import { noteEventsHandled } from "./steer-landed.ts";
 
 const SETTLED: AgentEvent = { type: "status", status: "idle" };
 
@@ -775,11 +776,7 @@ const sessionLifecycle = ({
         yield* Stream.runForEach(log.subscribe(), ({ seq, event }) =>
           handleEvent(rt, event).pipe(
             Effect.andThen(log.ack(seq)),
-            Effect.andThen(
-              Effect.sync(() => {
-                if (seq > added) session.handled?.(seq - added);
-              }),
-            ),
+            Effect.andThen(noteEventsHandled(rt, session, seq - added)),
           ),
         );
       }).pipe(
@@ -789,6 +786,7 @@ const sessionLifecycle = ({
           if (isShuttingDown() && Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause))
             markShutdownFailed();
           return handleSessionExit(rt, exit).pipe(
+            Effect.ensuring(noteEventsHandled(rt)),
             Effect.onExit((handled) =>
               Effect.sync(() => {
                 if (isShuttingDown() && Exit.isFailure(handled)) markShutdownFailed();

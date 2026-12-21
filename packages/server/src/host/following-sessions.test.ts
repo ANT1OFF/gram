@@ -5,27 +5,34 @@ import * as Effect from "effect/Effect";
 import { followingSessions } from "./following-sessions.ts";
 import type { HostConnection, HostSessionsConnection } from "./protocol.ts";
 
-const lostOnce = (first: HostFailed) => {
-  const steers: Array<string> = [];
-  const sessions = {
-    steer: (_handle: string, input: { readonly text: string }) =>
-      Effect.suspend(() => {
-        steers.push(input.text);
-        return Effect.fail(first);
-      }),
-  } as unknown as HostSessionsConnection;
-  const live = {
+const connectionAnswering = (steers: Array<string>, answer: HostFailed, gone: boolean) =>
+  ({
     hello: { capabilities: ["deliveries"] },
-    sessions,
-    gone: () => true,
-  } as unknown as HostConnection;
+    sessions: {
+      steer: (_handle: string, input: { readonly text: string }) =>
+        Effect.suspend(() => {
+          steers.push(input.text);
+          return Effect.fail(answer);
+        }),
+    } as unknown as HostSessionsConnection,
+    gone: () => gone,
+  }) as unknown as HostConnection;
+
+/** A machine whose first connection loses the steer's answer, then `next` (or none) dials in. */
+const lostOnce = (first: HostFailed, next?: HostFailed) => {
+  const steers: Array<string> = [];
+  const connections = [
+    connectionAnswering(steers, first, true),
+    ...(next === undefined ? [] : [connectionAnswering(steers, next, false)]),
+  ];
   let dials = 0;
-  const current = Effect.suspend(() =>
-    dials++ === 0
-      ? Effect.succeed(live)
-      : Effect.fail(new HostUnavailable({ hostId: LOCAL_HOST_ID, message: "not back" })),
-  );
-  return { steers, following: followingSessions(current, { reattachMs: 20, callMs: 20 }) };
+  const current = Effect.suspend(() => {
+    const live = connections[dials++];
+    return live === undefined
+      ? Effect.fail(new HostUnavailable({ hostId: LOCAL_HOST_ID, message: "not back" }))
+      : Effect.succeed(live);
+  });
+  return { steers, following: followingSessions(current, { reattachMs: 2_000, callMs: 20 }) };
 };
 
 describe("followingSessions: a steer whose answer was lost", () => {
@@ -39,6 +46,20 @@ describe("followingSessions: a steer whose answer was lost", () => {
       );
       expect(failed.steerUnconfirmed).toBe(true);
       expect(steers).toEqual(["B"]);
+    }),
+  );
+
+  it.live("stays unconfirmed when a restarted host answers it has no such session", () =>
+    Effect.gen(function* () {
+      const { steers, following } = lostOnce(
+        new HostFailed({ message: "The host isn't answering.", steerUnconfirmed: true }),
+        new HostFailed({ message: "No agent session h." }),
+      );
+      const failed = yield* Effect.flip(
+        following.steer("h", { text: "B" }, { deliveryId: "d-b", interrupt: false }),
+      );
+      expect(failed.steerUnconfirmed).toBe(true);
+      expect(steers).toEqual(["B", "B"]);
     }),
   );
 

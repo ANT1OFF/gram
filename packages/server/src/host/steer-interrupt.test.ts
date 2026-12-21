@@ -536,4 +536,31 @@ describe("hosted Antigravity steering and interrupt forwarding", () => {
         expect(peer.prompts.map((p) => p.text)).toEqual(["first", "held"]);
       }).pipe(Effect.scoped, Effect.provide(layer)),
   );
+
+  it.effect(
+    "takes a steer whose host session closes after it was handed over as unconfirmed, on the wire",
+    () =>
+      Effect.gen(function* () {
+        const { peer, connection, session } = yield* servedAntigravity();
+        const handle = session.joinedSessionHandle;
+        if (handle === undefined) throw new Error("no host handle");
+        yield* session.send({ text: "first" });
+        yield* Effect.promise(() => peer.promptSent(0));
+        peer.control.holdNextSteer = true;
+        const steering = yield* Effect.forkScoped(
+          Effect.flip(
+            connection.sessions.steer(
+              handle,
+              { text: "held" },
+              { deliveryId: "d-held", interrupt: false },
+            ),
+          ),
+        );
+        yield* Effect.promise(() => peer.promptSent(1));
+        yield* connection.sessions.close(handle);
+        const failed = yield* Fiber.join(steering);
+        expect(failed.steerUnconfirmed).toBe(true);
+        expect(peer.prompts.map((p) => p.text)).toEqual(["first", "held"]);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
 });

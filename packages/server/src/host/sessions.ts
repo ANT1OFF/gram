@@ -18,7 +18,6 @@ import {
   connectorListed,
   NotFound,
   type SessionMcpServer,
-  type UserInput,
 } from "@gram/contracts";
 import {
   HostFailed,
@@ -90,11 +89,14 @@ export interface HostSessionsService {
    * a control plane whose connection dropped before it heard back, waits for the first and answers
    * as it did, so the agent never takes the input twice; one that failed is forgotten, so a repeat
    * tries again. It runs in the session's scope, so a caller that goes mid-call doesn't cut it off.
+   * A session that closes once the input was handed over fails it with `endedAfter`, when given,
+   * rather than as a session that never had it.
    */
   readonly deliver: (
     handle: string,
     deliveryId: string,
     deliver: (session: AgentSession) => Effect.Effect<void>,
+    endedAfter?: HostFailed,
   ) => Effect.Effect<void, HostFailed>;
   /** Ends the session and waits for its agent to stop; a handle not yet open stays closed. */
   readonly close: (handle: string) => Effect.Effect<void>;
@@ -305,34 +307,6 @@ const movableTools = (
         ),
     };
   });
-
-/**
- * Runs a `host.sessions.steer` call on `session`, treating an omitted `interrupt` flag from a
- * legacy server as `{ interrupt: true }` for Antigravity so legacy cancel-and-restart is kept.
- */
-export const steerHostSession = (
-  session: AgentSession,
-  input: UserInput,
-  interrupt: boolean | undefined,
-): Effect.Effect<void> =>
-  session.steer(
-    input,
-    (interrupt ?? session.antigravityConversationId !== undefined)
-      ? { interrupt: true }
-      : undefined,
-  );
-
-/** A steer that died `SteerUnconfirmed` answers as `HostFailed` saying so; other ends pass. */
-export const reportUnconfirmedSteer = <E>(
-  steer: Effect.Effect<void, E>,
-): Effect.Effect<void, E | HostFailed> =>
-  steer.pipe(
-    Effect.catchDefect((defect) =>
-      isSteerUnconfirmed(defect)
-        ? Effect.fail(new HostFailed({ message: defect.message, steerUnconfirmed: true }))
-        : Effect.die(defect),
-    ),
-  );
 
 const openedFrom = (session: AgentSession): HostSessionOpened => ({
   closeToolGate: session.closeToolGate !== undefined,
@@ -721,7 +695,7 @@ export const sessionsOnHost = (
           return { own, excluded, otherCheckouts };
         }),
       session: (handle) => Effect.map(openEntry(handle), (entry) => entry.session),
-      deliver: (handle, deliveryId, deliver) =>
+      deliver: (handle, deliveryId, deliver, endedAfter) =>
         Effect.flatMap(openEntry(handle), (entry) =>
           Effect.gen(function* () {
             let taken = entry.deliveries.get(deliveryId);
@@ -751,14 +725,13 @@ export const sessionsOnHost = (
                 Effect.forkIn(entry.scope),
               );
             }
+            const ended = endedAfter ?? noSession(handle);
             return yield* Effect.raceFirst(
               Deferred.await(taken),
-              Deferred.await(entry.closed).pipe(Effect.andThen(Effect.fail(noSession(handle)))),
+              Deferred.await(entry.closed).pipe(Effect.andThen(Effect.fail(ended))),
             ).pipe(
               Effect.catchCause((cause) =>
-                Cause.hasInterruptsOnly(cause)
-                  ? Effect.fail(noSession(handle))
-                  : Effect.failCause(cause),
+                Cause.hasInterruptsOnly(cause) ? Effect.fail(ended) : Effect.failCause(cause),
               ),
             );
           }),

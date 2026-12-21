@@ -100,7 +100,8 @@ import {
 } from "./stop.ts";
 import { HOST_DROP_MS, HOST_RESTORE_MS, HOST_STOP_MS } from "./budgets.ts";
 import { hostKnowsAgent, openRefusal, readableBy } from "./session-gates.ts";
-import { reportUnconfirmedSteer, steerHostSession, type HostSessionsService } from "./sessions.ts";
+import type { HostSessionsService } from "./sessions.ts";
+import { steerDelivered } from "./steer-delivery.ts";
 import type { HostTerminalsService, TerminalRoot } from "./terminals.ts";
 import type { HostLoopback } from "./loopback.ts";
 import type { HostWorktreeHooks } from "./worktree-hooks.ts";
@@ -416,11 +417,7 @@ const handlersFor = (host: HostService) => {
           ),
         ),
       "host.sessions.steer": ({ handle, input, deliveryId, interrupt }) =>
-        gated(
-          reportUnconfirmedSteer(
-            delivered(handle, deliveryId, (s) => steerHostSession(s, input, interrupt)),
-          ),
-        ),
+        gated(steerDelivered(host.sessions, handle, deliveryId, input, interrupt)),
       "host.sessions.interrupt": ({ handle }) =>
         withSession(handle, (session) => session.interrupt),
       "host.sessions.closeToolGate": ({ handle }) =>

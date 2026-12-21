@@ -237,8 +237,13 @@ export const openAcpSession = (
       return yield* Effect.fail(unavailable(`${name} runs on its own sign-in, not a gateway.`));
 
     const events = yield* Queue.unbounded<AgentEvent, Cause.Done>();
+    let emitted = 0;
+    const offer = (event: AgentEvent) => {
+      emitted++;
+      Queue.offerUnsafe(events, event);
+    };
     const emit = (out: ReadonlyArray<AgentEvent>) => {
-      for (const event of out) Queue.offerUnsafe(events, event);
+      for (const event of out) offer(event);
     };
     let sessionId: string | undefined;
     let mapper: AcpMapper | undefined;
@@ -289,7 +294,7 @@ export const openAcpSession = (
         commands = spec.commandsOf(update);
         if (identity !== undefined) {
           identity = { ...identity, commands };
-          Queue.offerUnsafe(events, identity);
+          offer(identity);
         }
         return;
       }
@@ -363,7 +368,7 @@ export const openAcpSession = (
 
     const connection = yield* launchAcp(config, spec, options.cwd, handlers, {
       additionalDirectories: options.additionalDirectories ?? [],
-      notice: (message) => Queue.offerUnsafe(events, { type: "notice", level: "warning", message }),
+      notice: (message) => offer({ type: "notice", level: "warning", message }),
       tmpDir: options.tmpDir,
     });
     yield* Effect.addFinalizer(() =>
@@ -430,7 +435,7 @@ export const openAcpSession = (
     current.setModel(controls.model);
 
     identity = { type: "identity", agentSessionId: id, model: controls.model, tools: [], commands };
-    Queue.offerUnsafe(events, identity);
+    offer(identity);
 
     const turns = makeAcpTurns({
       name,
@@ -558,9 +563,8 @@ export const openAcpSession = (
       withdraw();
       const atRest = !turns.running() && connection.exitedCleanly?.() === true;
       emit(current.exited());
-      if (reason === OVERSIZED_FRAME)
-        Queue.offerUnsafe(events, { type: "notice", level: "error", message: reason });
-      Queue.offerUnsafe(events, {
+      if (reason === OVERSIZED_FRAME) offer({ type: "notice", level: "error", message: reason });
+      offer({
         type: "ended",
         reason: reason === undefined ? reason : scrub(reason),
         ...(atRest ? { clean: true } : {}),
@@ -580,7 +584,7 @@ export const openAcpSession = (
         run().then(
           () => undefined,
           (error: unknown) => {
-            Queue.offerUnsafe(events, {
+            offer({
               type: "notice",
               level: "error",
               message: `${what}: ${scrub(messageOf(error))}`,
@@ -598,6 +602,7 @@ export const openAcpSession = (
     const agentSession: AgentSession = {
       ...(spec.kind === "antigravity" ? { antigravityConversationId: id } : {}),
       events: Stream.fromQueue(events),
+      eventsEmitted: () => emitted,
       capabilities: sessionCapabilities,
       send: (input) =>
         Effect.sync(() => {
@@ -704,18 +709,18 @@ export const openAcpSession = (
               mode: next,
               message: `${name} didn't change mode: ${messageOf(error)}`,
             }),
-        }).pipe(Effect.tap(() => Queue.offer(events, { type: "mode", mode: next }))),
+        }).pipe(Effect.tap(() => Effect.sync(() => offer({ type: "mode", mode: next })))),
       ...(spec.kind === "antigravity" ? { confirmedModel: () => controls.model } : {}),
       setModel: (next) =>
         controls.setModel(next).pipe(
           Effect.catch((error) =>
-            Queue.offer(events, { type: "notice", level: "error", message: error.message }),
+            Effect.sync(() => offer({ type: "notice", level: "error", message: error.message })),
           ),
           Effect.tap(() =>
             Effect.sync(() => {
               if (spec.kind !== "antigravity" || !identity) return;
               identity = { ...identity, model: controls.model };
-              Queue.offerUnsafe(events, identity);
+              offer(identity);
             }),
           ),
           Effect.asVoid,
