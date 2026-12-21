@@ -216,6 +216,25 @@ describe("a system delivery the agent holds the steer of", () => {
     }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
   );
 
+  it.effect("goes back behind an older one that waits for the turn's end when it is refused", () =>
+    Effect.gen(function* () {
+      const { runtimes, fake, thread, session } = yield* runningThread;
+      const older = recordingDelivery({ text: "older" });
+      yield* runtimes.requestSystemDelivery(thread.id, "older", older.delivery);
+      const newer = steered("newer");
+      yield* fake.setSteerFails(true);
+      yield* runtimes.requestSystemDelivery(thread.id, "newer", newer.delivery);
+      yield* fake.setSteerFails(false);
+      expect(newer.calls).toEqual(["build"]);
+      yield* session.completeTurn();
+      yield* waitFor(
+        "the older one's own turn",
+        Effect.sync(() => session.sent.length === 2),
+      );
+      expect(session.sent.map((input) => input.text)).toEqual(["one", "older"]);
+    }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
+  );
+
   it.effect("keeps its place ahead of a later one when the agent refuses it", () =>
     Effect.gen(function* () {
       const { runtimes, thread, session, answer, sent } = yield* heldDelivery;
