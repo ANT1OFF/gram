@@ -10,7 +10,7 @@ import {
   type AnyRoute,
 } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { StrictMode } from "react";
+import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 
 import { ApiProvider, createApi } from "@/api/context";
@@ -21,8 +21,8 @@ import { setAppBasePath, appBasePath } from "@/lib/app-path";
 import { PanelMessage } from "@/panels/panel-message";
 import { keepAppearanceOn } from "@/settings-sync";
 import { createAppRouter } from "@/router";
-import { ThreadView } from "@/thread/thread-view";
 import { routeTree } from "@/routeTree.gen";
+import { whenIdleAfterPaint } from "@/shell/preload-after-paint";
 
 import type {
   GramHandle,
@@ -44,6 +44,9 @@ import { installHostedSkins } from "@/companion/skin-store";
 import { bootTheme } from "./theme-boot";
 
 const isThreadId = Schema.is(ThreadId);
+
+const loadThreadView = () => import("@/thread/thread-view");
+const ThreadView = lazy(() => loadThreadView().then((m) => ({ default: m.ThreadView })));
 
 function ShellPage({ route }: { route: ShellRoute }) {
   const params: Readonly<Record<string, string>> = useParams({ strict: false });
@@ -163,6 +166,10 @@ export const mountGram: MountGram = async (options) => {
       </StrictMode>,
     );
 
+    const stopWarming = whenIdleAfterPaint(() => {
+      loadThreadView().catch(() => {});
+    });
+
     const handle: GramHandle = {
       shell: hosted ? "on" : "off",
       update: (next) => {
@@ -187,6 +194,7 @@ export const mountGram: MountGram = async (options) => {
       clearThreadNotice,
       navigate: (to) => router.navigate({ to }),
       unmount: () => {
+        stopWarming();
         stopKeyboard();
         root.unmount();
         useEmbedShell.setState(EMPTY_SHELL);
@@ -211,15 +219,17 @@ export const ShellLink: ShellLinkComponent = ({ to, className, children }) => (
 export const ShellThread: ShellThreadComponent = ({ threadId, placeholder }) => (
   <div className="flex h-full min-h-0 flex-col" data-testid="shell-thread">
     {isThreadId(threadId) ? (
-      <ThreadView
-        key={threadId}
-        threadId={threadId}
-        focused
-        beside={{
-          header: null,
-          ...(placeholder === undefined ? {} : { placeholder }),
-        }}
-      />
+      <Suspense fallback={null}>
+        <ThreadView
+          key={threadId}
+          threadId={threadId}
+          focused
+          beside={{
+            header: null,
+            ...(placeholder === undefined ? {} : { placeholder }),
+          }}
+        />
+      </Suspense>
     ) : (
       <PanelMessage>This thread no longer exists.</PanelMessage>
     )}
