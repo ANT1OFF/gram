@@ -330,3 +330,52 @@ test("at 1024 × 640 with larger text, the chat and a long decision fit and the 
   });
   expect(free).toBe(true);
 });
+
+test("over the page, a live private screen costs no pictures until watched, and none again once folded", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/t/t-flaky");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  await page.evaluate(() => {
+    const mock = window.gramMock!;
+    const record = window as unknown as { feeds: { frames: boolean; open: boolean }[] };
+    record.feeds = [];
+    const feed = mock.computerViewFeed.bind(mock);
+    mock.computerViewFeed = (signal, frames = true) => {
+      const entry = { frames, open: true };
+      record.feeds.push(entry);
+      signal.addEventListener("abort", () => {
+        entry.open = false;
+      });
+      return feed(signal, frames);
+    };
+    mock.simulateComputerScreen({ threadId: "t-flaky" as never, action: "Clicked at 300, 200" });
+  });
+  const open = () =>
+    page.evaluate(() =>
+      (window as unknown as { feeds: { frames: boolean; open: boolean }[] }).feeds
+        .filter((each) => each.open)
+        .map((each) => (each.frames ? "frames" : "status"))
+        .toSorted(),
+    );
+
+  await page.keyboard.press("ControlOrMeta+Alt+6");
+  await page.getByTestId("companion-avatar").click();
+  const chip = page.getByTestId("companion-side-chip");
+  await expect(chip).toHaveAccessibleName("Watch screen · live");
+  await expect.poll(open).not.toContain("frames");
+
+  await chip.click();
+  const side = page.getByTestId("companion-side");
+  await expect(side.getByTestId("companion-side-frame")).toHaveAttribute("src", /^data:image/);
+  await expect.poll(open).toContain("frames");
+  expect((await open()).filter((each) => each === "frames")).toHaveLength(1);
+
+  await side.getByRole("button", { name: "Minimise" }).click();
+  await expect(side).toHaveCount(0);
+  await expect.poll(open).not.toContain("frames");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("companion-bubble")).toHaveCount(0);
+  await expect.poll(open).not.toContain("frames");
+});
