@@ -353,10 +353,17 @@ const listed = (id: string, resolvedId?: string) => ({
 
 describe("hostListing", () => {
   it("matches a dated id to its plain candidate, so it fills the tier", () => {
+    expect(hostListing([listed("claude-opus-5-6-20261221")], "claude-opus-5-6")).toBeDefined();
+    expect(
+      hostCandidates([{ ...listed("claude-opus-5-6-20261221"), supportsEffort: false }]),
+    ).toEqual([{ id: "claude-opus-5-6", displayName: "claude-opus-5-6", supportsEffort: false }]);
+  });
+
+  it("still matches a dated Opus 5.5 pin without offering it for a tier", () => {
     expect(hostListing([listed("claude-opus-5-5-20261001")], "claude-opus-5-5")).toBeDefined();
     expect(
       hostCandidates([{ ...listed("claude-opus-5-5-20261001"), supportsEffort: false }]),
-    ).toEqual([{ id: "claude-opus-5-5", displayName: "claude-opus-5-5", supportsEffort: false }]);
+    ).toEqual([]);
   });
 
   it("accepts a pin exactly equal to a windowed or dated resolved id", () => {
