@@ -628,9 +628,21 @@ test("asks stack at the top of the chat, newest first, folded to one card until 
   expect(times).toEqual(times.toSorted((a, b) => b - a));
 
   const where = (await cards.first().getByTestId("companion-ask-where").textContent()) ?? "";
+  const before = await count();
   await cards.first().click();
   const decide = page.getByTestId("companion-decide");
-  await expect(decide.getByTestId("companion-decide-position")).toHaveText(/^1 of \d+$/);
+  const position = decide.getByTestId("companion-decide-position");
+  await expect(position).toHaveText(/^\d+ of \d+$/);
+  const shownAt = async () => {
+    const [at, total] = ((await position.textContent()) ?? "").split(" of ").map(Number);
+    return { at, arrived: (total ?? 0) - before };
+  };
+  await expect
+    .poll(async () => {
+      const { at, arrived } = await shownAt();
+      return arrived >= 0 && at === arrived + 1;
+    })
+    .toBe(true);
   await expect(decide.getByTestId("companion-decide-where")).toHaveText(where);
 });
 
