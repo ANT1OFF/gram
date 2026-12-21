@@ -36,6 +36,15 @@ import {
 import { OwnAsk } from "./companion-asks";
 import { CompanionIcon } from "./companion-glyphs";
 import { AllowedLine, CaptureChip, LookAsk, LookTool, SendsLine } from "./companion-look";
+import {
+  draftKey,
+  failSend,
+  restoreFailed,
+  stillThere,
+  threadLife,
+  useCompanionDrafts,
+  useDraft,
+} from "./companion-drafts";
 import { useCompanion } from "./companion-store";
 import {
   commandEffect,
@@ -73,12 +82,16 @@ export function Say({
 }) {
   const api = useApi();
   const setSendTo = useCompanion((s) => s.setSendTo);
-  const [text, setText] = useState("");
+  const threadId = summary.thread.id;
+  const key = draftKey(threadId);
+  const draft = useDraft(key);
+  const text = draft.text;
+  const put = useCompanionDrafts((s) => s.put);
+  const setText = (value: string) => put(key, { text: value });
   const setListening = useCompanion((s) => s.setListening);
   const input = useRef<HTMLTextAreaElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const threadId = summary.thread.id;
   const attachments = useAttachments({ threadId });
   const awareness = useAwarenessSettings();
   const allowedHere = useAwareness((s) => s.allowed.includes(threadId));
@@ -89,19 +102,28 @@ export function Say({
   const [asking, setAsking] = useState<
     { label: string | undefined; worded: string | undefined } | undefined
   >();
-  const [note, setNote] = useState<string | undefined>();
+  const [lookNote, setLookNote] = useState<string | undefined>();
+  const note = lookNote ?? draft.note;
+  const setNote = (value: string | undefined) => put(key, { note: value });
   const [preview, setPreview] = useState<ScreenContext | undefined>();
   const [skipScreen, setSkipScreen] = useState(false);
   const [screenShown, setScreenShown] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const lookedFor = useRef<string | undefined>(undefined);
   const heldUrl = useRef<string | undefined>(undefined);
+  const mounted = useRef(false);
   const sees = awareness.ambient && canSee();
   const allowedShown = allowedHere && awareness.look === "ask" && canLook();
   useMountEffect(() => {
-    input.current?.focus({ preventScroll: true });
+    mounted.current = true;
+    const field = input.current;
+    const caret = useCompanionDrafts.getState().drafts[key]?.caret;
+    if (field !== null && caret !== undefined) field.setSelectionRange(caret.start, caret.end);
+    field?.focus({ preventScroll: true });
     return () => {
+      mounted.current = false;
       if (heldUrl.current !== undefined) URL.revokeObjectURL(heldUrl.current);
+      heldUrl.current = undefined;
     };
   });
   const inserting = useRef(false);
@@ -171,13 +193,16 @@ export function Say({
   const canSend =
     !attachments.uploading && (text.trim() !== "" || ready.length > 0 || capture !== undefined);
   const holdCapture = (file: File | undefined) => {
-    if (capture !== undefined) URL.revokeObjectURL(capture.url);
+    if (heldUrl.current !== undefined) URL.revokeObjectURL(heldUrl.current);
     const url = file === undefined ? undefined : URL.createObjectURL(file);
     heldUrl.current = url;
     setCapture(file === undefined || url === undefined ? undefined : { file, url });
   };
   const deliver = async (message: string, picture: File | undefined) => {
-    const held = ready;
+    const files = attachments.capture();
+    const held = files.ready;
+    const sentTo = key;
+    const life = threadLife(threadId);
     const withScreen = sees && !skipScreen;
     attachments.clear();
     holdCapture(undefined);
@@ -199,10 +224,22 @@ export function Say({
       await (summary.status === "running" ? api.steer(threadId, sent) : api.send(threadId, sent));
     } catch (error) {
       console.error("companion: send", error);
-      setNote(`Not sent: ${error instanceof Error ? error.message : "the server refused it"}`);
-      setText(message);
-      if (held.length > 0) attachments.adopt(held);
-      if (picture !== undefined) holdCapture(picture);
+      const here = stillThere(sentTo, life);
+      if (here && held.length > 0) files.restore();
+      const keep =
+        picture !== undefined && here && mounted.current && heldUrl.current === undefined;
+      if (keep) holdCapture(picture);
+      const reason = error instanceof Error ? error.message : "the server refused it";
+      failSend(
+        sentTo,
+        message,
+        picture === undefined || keep
+          ? reason
+          : `${reason}. The screenshot wasn't kept: take it again if you need it`,
+        life,
+      );
+    } finally {
+      files.release();
     }
   };
   const take = async (
@@ -213,17 +250,17 @@ export function Say({
     const look = await lookNow(trigger, expect, unasked);
     if (!look.ok && look.reason === "ask") return "ask";
     if (!look.ok) {
-      setNote(notLookingWords(look));
+      setLookNote(notLookingWords(look));
       return undefined;
     }
-    setNote(undefined);
+    setLookNote(undefined);
     return captureFile(look);
   };
   const hold = (picture: File | "ask" | undefined, worded: string | undefined) => {
-    if (picture === undefined || picture === "ask") return;
+    if (picture === undefined || picture === "ask" || !mounted.current) return;
     holdCapture(picture);
     if (worded !== undefined)
-      setNote("Check the picture, then press Enter to send it with your message.");
+      setLookNote("Check the picture, then press Enter to send it with your message.");
   };
   const askFirst = async (worded: string | undefined) => {
     const screen = await screenNow(true);
@@ -267,7 +304,8 @@ export function Say({
     event.preventDefault();
     if (!canSend || asking !== undefined) return;
     const message = text.trim();
-    setNote(undefined);
+    setLookNote(undefined);
+    if (draft.failed === undefined) setNote(undefined);
     if (
       capture === undefined &&
       ready.length === 0 &&
@@ -281,7 +319,7 @@ export function Say({
       void look(message);
       return;
     }
-    setText("");
+    put(key, { text: "", caret: undefined });
     setListening(false);
     void deliver(message, capture?.file);
   };
@@ -328,9 +366,24 @@ export function Say({
           />
         </OwnAsk>
       )}
-      {note !== undefined && (
-        <span role="status" className="px-2 pt-1 text-meta text-muted-foreground">
-          {note}
+      {(note !== undefined || draft.failed !== undefined) && (
+        <span
+          role="status"
+          data-testid="companion-say-note"
+          className="flex items-center gap-2 px-2 pt-1 text-meta text-muted-foreground"
+        >
+          <span className="min-w-0 flex-1">{note ?? "Not sent yet."}</span>
+          {draft.failed !== undefined && (
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              data-testid="companion-say-restore"
+              onClick={() => restoreFailed(key)}
+            >
+              Put back
+            </Button>
+          )}
         </span>
       )}
       <AttachmentChips
@@ -368,8 +421,19 @@ export function Say({
             value={text}
             onChange={(event) => {
               dictation.typed();
-              setText(event.target.value);
-              setListening(event.target.value.trim() !== "");
+              const field = event.target;
+              put(key, {
+                text: field.value,
+                caret: { start: field.selectionStart, end: field.selectionEnd },
+              });
+              setListening(field.value.trim() !== "");
+            }}
+            onSelect={(event) => {
+              const field = event.currentTarget;
+              const now = useCompanionDrafts.getState().drafts[key]?.caret;
+              if (now?.start === field.selectionStart && now.end === field.selectionEnd) return;
+              if (field.value === "") return;
+              put(key, { caret: { start: field.selectionStart, end: field.selectionEnd } });
             }}
             onFocus={() => {
               setListening(text.trim() !== "");
@@ -383,6 +447,7 @@ export function Say({
             onKeyDown={(event) => {
               if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
               event.preventDefault();
+              if (event.repeat) return;
               event.currentTarget.form?.requestSubmit();
             }}
             onPaste={(event) => {
