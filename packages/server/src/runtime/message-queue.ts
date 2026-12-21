@@ -305,6 +305,7 @@ export const makeMessageQueue = ({
     turn: Turn,
     queued: UserInput | QueueItemId,
     options?: SteerOptions,
+    still = () => true,
   ) =>
     Effect.gen(function* () {
       if ((yield* switchHold(rt)) !== undefined)
@@ -314,8 +315,8 @@ export const makeMessageQueue = ({
             "Input is held for the orchestrator switch. Wait for it to finish or cancel it before steering.",
         });
       if (options?.interrupt !== true && rt.capabilities?.steer !== true) return false;
-      if (!(yield* steerSettled(rt, session, () => rt.turn === turn && rt.session === session)))
-        return false;
+      const same = () => rt.turn === turn && rt.session === session && still();
+      if (!(yield* steerSettled(rt, session, same))) return false;
       return yield* Effect.gen(function* () {
         const item = typeof queued === "string" ? takeQueued(rt, queued) : undefined;
         const sent = typeof queued === "string" ? item?.item.input : queued;
@@ -407,7 +408,8 @@ export const makeMessageQueue = ({
     dispatch,
     queueHeld,
     failPendingDeliveries,
-    steer: (rt, session, turn, input) => steerNow(rt, session, turn, input),
+    steer: (rt, session, turn, input, still) =>
+      steerNow(rt, session, turn, input, undefined, still),
     pump: (rt) => pumpDeliveries(rt),
   });
 

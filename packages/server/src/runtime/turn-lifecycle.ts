@@ -48,6 +48,7 @@ import {
 import { missingThreadFolder } from "../fs/folders.ts";
 import { KEPT_WORK_GONE_REASON } from "../host/stop.ts";
 import { settleEstimate } from "./cost-ledger.ts";
+import { waitAgain } from "./steered-delivery.ts";
 import type {
   ObservedTurnEnd,
   RuntimeObserver,
@@ -475,10 +476,17 @@ export const makeTurnLifecycle = ({
       yield* setRetrying(rt, false);
       const taken = origin === "adapter" && reason !== "error";
       const steered = rt.carrying?.turnId === turn.id ? rt.carrying.steered : undefined;
-      if (steered !== undefined && origin === "adapter" && reason === "error" && !limited) {
+      const replaced = steered !== undefined && rt.deliveries.has(steered.key);
+      if (
+        steered !== undefined &&
+        (replaced || !steered.superseded) &&
+        origin === "adapter" &&
+        reason === "error" &&
+        !limited
+      ) {
         const delivery = rt.carrying!.delivery;
         rt.carrying = undefined;
-        if (!rt.deliveries.has(steered.key)) rt.deliveries.set(steered.key, delivery);
+        if (!replaced) waitAgain(rt, steered.key, delivery);
       } else if (rt.carrying?.turnId === turn.id) {
         yield* settleDelivery(
           rt,

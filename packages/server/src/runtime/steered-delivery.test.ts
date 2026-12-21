@@ -24,8 +24,7 @@ const steered = (text: string) => {
   return { ...recorded, delivery: { ...recorded.delivery, steer: true } };
 };
 
-/** A running thread whose agent holds the steer of `first`, asked for under `key`, until `answer`. */
-const heldDelivery = Effect.gen(function* () {
+const runningThread = Effect.gen(function* () {
   const runtimes = yield* ThreadRuntimes;
   const fake = yield* FakeAgentControl;
   const thread = yield* runtimes.create({
@@ -38,6 +37,12 @@ const heldDelivery = Effect.gen(function* () {
     fake.latest(thread.id).pipe(Effect.map((s) => s.sent.length === 1 && s)),
   );
   yield* waitFor("the turn", runtimes.status(thread.id).pipe(Effect.map((s) => s === "running")));
+  return { runtimes, fake, thread, session };
+});
+
+/** A running thread whose agent holds the steer of `first`, asked for under `key`, until `answer`. */
+const heldDelivery = Effect.gen(function* () {
+  const { runtimes, fake, thread, session } = yield* runningThread;
   const asked = yield* Deferred.make<void>();
   const released = yield* Deferred.make<void>();
   yield* fake.setSteerHold(
@@ -48,16 +53,16 @@ const heldDelivery = Effect.gen(function* () {
     runtimes.requestSystemDelivery(thread.id, "key", first.delivery),
   );
   yield* Deferred.await(asked);
-  const answer = (taken: boolean) =>
+  const answer = (taken: boolean | "unconfirmed") =>
     Effect.gen(function* () {
-      yield* fake.setSteerFails(!taken);
+      yield* fake.setSteerFails(taken === "unconfirmed" ? taken : !taken);
       yield* Deferred.succeed(released, undefined);
       yield* Fiber.join(requesting);
       yield* fake.setSteerFails(false);
       yield* fake.setSteerHold(undefined);
     });
   const sent = () => session.sent.map((input) => input.text);
-  return { runtimes, fake, thread, session, first, answer, sent };
+  return { runtimes, fake, thread, session, first, requesting, released, answer, sent };
 });
 
 describe("a system delivery the agent holds the steer of", () => {
@@ -147,6 +152,139 @@ describe("a system delivery the agent holds the steer of", () => {
       yield* answer(false);
       yield* settle;
       expect(first.calls).toEqual(["build", "failed:ended"]);
+    }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("is settled, and not sent again, when its requester stops waiting for the agent", () =>
+    Effect.gen(function* () {
+      const { thread, session, first, requesting, released, sent } = yield* heldDelivery;
+      yield* Fiber.interrupt(requesting);
+      yield* settle;
+      expect(first.calls).toEqual(["build", "failed:sendFailed"]);
+      yield* Deferred.succeed(released, undefined);
+      yield* session.completeTurn();
+      yield* waitIdle(thread.id);
+      yield* settle;
+      expect(first.calls).toEqual(["build", "failed:sendFailed"]);
+      expect(sent()).toEqual(["one"]);
+    }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
+  );
+
+  for (const when of ["before", "after"] as const)
+    it.effect(
+      `isn't sent again by a turn error when it is cancelled ${when} the agent takes it`,
+      () =>
+        Effect.gen(function* () {
+          const { runtimes, thread, session, first, answer, sent } = yield* heldDelivery;
+          if (when === "before") yield* runtimes.cancelSystemDelivery(thread.id, "key");
+          yield* answer(true);
+          if (when === "after") yield* runtimes.cancelSystemDelivery(thread.id, "key");
+          yield* session.emit(
+            { type: "turnEnd", reason: "error", error: "overloaded" },
+            { type: "status", status: "idle" },
+          );
+          yield* waitFor(
+            "the turn's end",
+            runtimes.status(thread.id).pipe(Effect.map((s) => s !== "running")),
+          );
+          yield* settle;
+          expect(sent()).toEqual(["one"]);
+          expect(first.calls).toEqual(["build", "failed:turnError"]);
+        }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
+    );
+
+  it.effect("lets no other into its turn once the agent may have taken it", () =>
+    Effect.gen(function* () {
+      const { runtimes, thread, session, first, answer, sent } = yield* heldDelivery;
+      const waiting = steered("waiting");
+      yield* runtimes.requestSystemDelivery(thread.id, "waiting", waiting.delivery);
+      yield* answer("unconfirmed");
+      yield* settle;
+      expect(first.calls).toEqual(["build", "failed:sendFailed"]);
+      const later = steered("later");
+      yield* runtimes.requestSystemDelivery(thread.id, "later", later.delivery);
+      yield* settle;
+      expect(session.steered).toEqual([]);
+      expect([waiting.calls, later.calls]).toEqual([[], []]);
+      yield* session.completeTurn();
+      yield* waitFor(
+        "the next delivery's own turn",
+        Effect.sync(() => session.sent.length === 2),
+      );
+      expect(sent()).toEqual(["one", "waiting"]);
+    }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("keeps its place ahead of a later one when the agent refuses it", () =>
+    Effect.gen(function* () {
+      const { runtimes, thread, session, answer, sent } = yield* heldDelivery;
+      yield* runtimes.requestSystemDelivery(thread.id, "later", steered("later").delivery);
+      yield* answer(false);
+      yield* session.completeTurn();
+      yield* waitFor(
+        "the refused one's own turn",
+        Effect.sync(() => session.sent.length === 2),
+      );
+      expect(sent()).toEqual(["one", "first"]);
+    }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
+  );
+});
+
+/** Asks for a delivery whose steer waits on an unhandled event, with `meanwhile` run in that wait. */
+const overtaken = (
+  meanwhile: (
+    runtimes: ThreadRuntimes["Service"],
+    threadId: ThreadId,
+  ) => Effect.Effect<void, unknown>,
+) =>
+  Effect.gen(function* () {
+    const { runtimes, thread, session } = yield* runningThread;
+    const scope = yield* Effect.scope;
+    const first = steered("first");
+    const requesting = yield* Deferred.make<Fiber.Fiber<void, unknown>>();
+    yield* runtimes
+      .requestSystemDelivery(thread.id, "key", {
+        ...first.delivery,
+        build: (turnId, rest) =>
+          session.emit({ type: "status", status: "running" }).pipe(
+            Effect.andThen(settle),
+            Effect.andThen(meanwhile(runtimes, thread.id).pipe(Effect.forkIn(scope))),
+            Effect.flatMap((fiber) => Deferred.succeed(requesting, fiber)),
+            Effect.andThen(settle),
+            Effect.andThen(first.delivery.build(turnId, rest)),
+          ),
+      })
+      .pipe(Effect.andThen(Deferred.await(requesting)), Effect.flatMap(Fiber.join));
+    yield* settle;
+    return { runtimes, thread, session, first };
+  });
+
+describe("a system delivery waiting for the agent's earlier output before its steer", () => {
+  it.effect("isn't sent once it is cancelled", () =>
+    Effect.gen(function* () {
+      const { thread, session, first } = yield* overtaken((runtimes, threadId) =>
+        runtimes.cancelSystemDelivery(threadId, "key"),
+      );
+      expect(session.steered).toEqual([]);
+      yield* session.completeTurn();
+      yield* waitIdle(thread.id);
+      yield* settle;
+      expect(session.sent.map((input) => input.text)).toEqual(["one"]);
+      expect(first.calls).toEqual(["build"]);
+    }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("gives way to a newer one asked for under its key", () =>
+    Effect.gen(function* () {
+      const second = steered("second");
+      const { session, first } = yield* overtaken((runtimes, threadId) =>
+        runtimes.requestSystemDelivery(threadId, "key", second.delivery),
+      );
+      yield* session.completeTurn();
+      yield* settle;
+      const reached = [...session.steered, ...session.sent].map((input) => input.text);
+      expect(reached.toSorted()).toEqual(["one", "second"]);
+      expect(first.calls).toEqual(["build"]);
     }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
   );
 });
