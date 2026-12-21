@@ -25,6 +25,11 @@
 * **web:** keep the desktop companion steady on hover and press ([#1415](https://github.com/ANT1OFF/gram/issues/1415)) ([dfdb597](https://github.com/ANT1OFF/gram/commit/dfdb59757c0eb66ed9f784e75d9b845028cb5e16))
 * **web:** the companion button no longer blinks off and on as the app boots ([#1412](https://github.com/ANT1OFF/gram/issues/1412)) ([0d5eb5a](https://github.com/ANT1OFF/gram/commit/0d5eb5a855a5f88ccd9d9fa63a237610627fd339))
 
+
+### Performance Improvements
+
+* **web:** open Help while the release notes load separately
+
 ## [2.0.0](https://github.com/ANT1OFF/gram/compare/v1.61.0...v2.0.0) (2026-12-19)
 
 
