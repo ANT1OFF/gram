@@ -138,6 +138,10 @@ export function watchAmbient(deps: AmbientDeps): () => void {
     }
   };
 
+  const dropLooksReadBeforeThis = () => {
+    looks += 1;
+  };
+
   const soon = () => {
     if (refreshTimer !== undefined) clearTimeout(refreshTimer);
     refreshTimer = setTimeout(() => {
@@ -150,6 +154,7 @@ export function watchAmbient(deps: AmbientDeps): () => void {
     const sharing = screencastOf(line);
     if (sharing !== undefined) {
       heard = true;
+      dropLooksReadBeforeThis();
       if (!sharing && state.sharing) ending = true;
       shareEvent = sharing;
       share();

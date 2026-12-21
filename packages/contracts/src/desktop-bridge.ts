@@ -650,8 +650,8 @@ export interface CompanionSurroundings {
   /**
    * Whether the shell can see the desktop's fullscreen window, screen shares and open apps at all
    * (under Hyprland); `false` where it can't, so those three always read calm and nothing claims
-   * to notice them. A share already going before Gram started is never seen: Hyprland tells shares
-   * only as they start and stop.
+   * to notice them. A share already going before Gram started is seen from the monitors' `RECORD`
+   * mark (Hyprland 0.57+); older Hyprland tells shares only as they start and stop.
    */
   readonly watched?: boolean;
 }

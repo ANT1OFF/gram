@@ -241,6 +241,10 @@ it("takes a share event heard before the first look over what was followed befor
   try {
     fake.emit("screencast>>0,0");
     expect(onSurroundings).not.toHaveBeenCalled();
+    // The first look began before the event, so it is dropped; the one the event asked for counts.
+    fake.answerAll();
+    await vi.waitFor(() => expect(fake.held.length).toBeGreaterThanOrEqual(3));
+    expect(onSurroundings).not.toHaveBeenCalled();
     fake.answerAll();
     await vi.waitFor(() => expect(onSurroundings).toHaveBeenCalledTimes(1));
     expect(onSurroundings).toHaveBeenLastCalledWith(expect.objectContaining({ sharing: false }));
@@ -269,6 +273,45 @@ it("takes monitors it can't read as a failed look: no all-clear, and tries again
     await vi.advanceTimersByTimeAsync(RETRY_LOOK_MS);
     expect(onSurroundings).toHaveBeenCalledTimes(1);
     expect(onSurroundings).toHaveBeenLastCalledWith(expect.objectContaining({ sharing: true }));
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+});
+
+it("drops a look begun before a share event, so its old picture of the monitors can't end the share", async () => {
+  vi.useFakeTimers();
+  const onSurroundings = vi.fn();
+  const fake = desktop();
+  const stop = watchAmbient({ ...calmDeps, hyprland: fake.hyprland, onSurroundings });
+  const sharing = () => onSurroundings.mock.lastCall?.[0]?.sharing;
+  try {
+    fake.answerAll();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sharing()).toBe(false);
+
+    // A look is under way, reading the monitors from before any share…
+    fake.emit("fullscreen>>0");
+    await vi.advanceTimersByTimeAsync(200);
+    const before = fake.held.splice(0);
+    expect(before).toHaveLength(3);
+    // …when two shares start and one ends.
+    fake.emit("screencast>>1,0");
+    fake.emit("screencast>>1,1");
+    fake.emit("screencast>>0,0");
+    expect(sharing()).toBe(true);
+    for (const answer of before) answer();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sharing()).toBe(true);
+
+    // The look the events asked for sees the share still copying.
+    fake.shown.monitors = RECORDING;
+    await vi.advanceTimersByTimeAsync(200);
+    fake.answerAll();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sharing()).toBe(true);
+    // Never a gap: calm at the start, then sharing, and nothing in between.
+    expect(onSurroundings.mock.calls.map(([told]) => told.sharing)).toEqual([false, true]);
   } finally {
     stop();
     vi.useRealTimers();
