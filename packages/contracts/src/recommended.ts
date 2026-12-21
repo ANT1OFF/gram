@@ -5,6 +5,7 @@ import { currentAntigravityModel, type AgentModel } from "./models.ts";
 import v2026_11 from "./recommended/history/2026.11.json" with { type: "json" };
 import v2026_11_18 from "./recommended/history/2026.11.18.json" with { type: "json" };
 import v2026_12_12 from "./recommended/history/2026.12.12.json" with { type: "json" };
+import v2026_12_21 from "./recommended/history/2026.12.21.json" with { type: "json" };
 
 /** A kind of work, from cheapest to most capable. A following slot stores one of these. */
 export const Tier = Schema.Literals(["cheap", "scoped", "lead", "top"]);
@@ -119,6 +120,7 @@ export const RECOMMENDED_HISTORY: ReadonlyArray<RecommendationTable> = [
   v2026_11,
   v2026_11_18,
   v2026_12_12,
+  v2026_12_21,
 ].map((table) => Schema.decodeUnknownSync(RecommendationTable)(table));
 
 export const RECOMMENDED: RecommendationTable = RECOMMENDED_HISTORY.at(-1)!;
@@ -375,7 +377,7 @@ export const escalationStep = (model: Pick<ModelRef, "variant">): string => {
 
 /**
  * A resolved tier's model as the recommendation names it: Claude's by family and version from the
- * id it runs ("Opus 5.5"), since an alias row's own name ("Opus") leaves out which; any other by
+ * id it runs ("Opus 5.6"), since an alias row's own name ("Opus") leaves out which; any other by
  * the name its CLI lists ("GPT-6.1-Sol").
  */
 export const tierModelName = (resolved: Pick<ResolvedTier, "agent" | "listed">): string => {

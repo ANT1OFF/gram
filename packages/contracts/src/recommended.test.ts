@@ -94,6 +94,35 @@ describe("the recommendation table", () => {
 });
 
 describe("resolveTier", () => {
+  it("prefers Claude 5.6 when listed while keeping 5.5 fallbacks for older CLIs", () => {
+    const current = claude.map((row) =>
+      row.id === "opus"
+        ? { ...row, resolvedId: "claude-opus-5-6" }
+        : row.id === "sonnet"
+          ? { ...row, resolvedId: "claude-sonnet-5-6" }
+          : row,
+    );
+    expect(resolveTier(RECOMMENDED, { tier: "lead" }, { claude: current })?.listed.resolvedId).toBe(
+      "claude-opus-5-6",
+    );
+    expect(
+      resolveTier(RECOMMENDED, { tier: "scoped" }, { claude: current })?.listed.resolvedId,
+    ).toBe("claude-sonnet-5-6");
+    expect(resolveTier(RECOMMENDED, { tier: "lead" }, { claude })?.listed.resolvedId).toBe(
+      "claude-opus-5-5",
+    );
+    expect(resolveTier(RECOMMENDED, { tier: "scoped" }, { claude })?.listed.resolvedId).toBe(
+      "claude-sonnet-5-5",
+    );
+    const both = [
+      ...claude,
+      { ...codexRow("claude-opus-5-6"), displayName: "Opus 5.6" },
+      { ...codexRow("claude-sonnet-5-6"), displayName: "Sonnet 5.6" },
+    ];
+    expect(resolve("lead", { claude: both })?.model).toBe("claude-opus-5-6");
+    expect(resolve("scoped", { claude: both })?.model).toBe("claude-sonnet-5-6");
+  });
+
   it("prefers the current subscription models while keeping older CLI fallbacks", () => {
     const current = [...codex, codexRow("gpt-6.2-astra"), codexRow("gpt-6.2-sol")];
     for (const tier of ["scoped", "lead"] as const) {
@@ -227,6 +256,10 @@ describe("recommendedChanges", () => {
   it("lists what changed since the table the user saw", () => {
     expect(recommendedChanges(RECOMMENDED.version, next, history)).toEqual([
       "Scoped on Codex: gpt-6.2-sol · medium → gpt-6.3-sol · medium",
+    ]);
+    expect(recommendedChanges("2026.12.12")).toEqual([
+      "Scoped on Claude: claude-sonnet-5-5 · medium → claude-sonnet-5-6 · medium",
+      "Lead on Claude: claude-opus-5-5 · medium → claude-opus-5-6 · medium",
     ]);
   });
 

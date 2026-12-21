@@ -540,7 +540,7 @@ as after reading the person's accounts:
 ```ts
 handle.update({
   models: {
-    // `runs` is the pinned id the row runs (`opus` runs `claude-opus-5-5`), by the model catalogue.
+    // `runs` is the pinned id the row runs (`opus` runs `claude-opus-5-6`), by the model catalogue.
     offered: (model) => model.agent === "claude" && model.runs !== undefined && allowed(model.runs),
     none: {
       text: "Connect a Claude account to pick a model.",

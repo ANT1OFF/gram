@@ -66,6 +66,26 @@ describe("this machine's recommendation", () => {
     );
     expect(recommendedSummary({})).toBeUndefined();
   });
+
+  it("prefers Opus 5.6 and Sonnet 5.6 when listed", () => {
+    const claude56 = {
+      claude: [
+        { ...row("default", "claude-opus-5-6", "Default"), isDefault: true },
+        row("opus", "claude-opus-5-6", "Opus"),
+        row("sonnet", "claude-sonnet-5-6", "Sonnet"),
+        row("haiku", "claude-haiku-5-5", "Haiku"),
+      ],
+    };
+    expect(tierRows(claude56).map((each) => [each.name, each.runsOn])).toEqual([
+      ["Cheap", "Haiku 5.5 · Medium"],
+      ["Scoped", "Sonnet 5.6 · Medium"],
+      ["Lead", "Opus 5.6 · Medium"],
+      ["Top", undefined],
+    ]);
+    expect(recommendedSummary(claude56)).toBe(
+      "Opus 5.6 leads, Sonnet 5.6 does scoped work, Haiku 5.5 helps.",
+    );
+  });
 });
 
 describe("turning it on", () => {

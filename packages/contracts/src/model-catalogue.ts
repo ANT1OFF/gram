@@ -204,7 +204,7 @@ const newer = (a: ReadonlyArray<number>, b: ReadonlyArray<number>): boolean => {
 
 /**
  * The ids of the catalogue's rows a newer row of the same family supersedes: Opus 5 and Opus 4.6
- * beside Opus 5.5, Fable 5.1 beside Fable 5.2, GPT-6-Sol beside GPT-6.1-Sol. A family is a name
+ * beside Opus 5.6, Fable 5.1 beside Fable 5.2, GPT-6-Sol beside GPT-6.1-Sol. A family is a name
  * with its version taken out ("Opus #", "GPT # Sol", "Opus # (1M context)"), so a variant only
  * gives way to a newer one of itself, and a version is the first number in the name, compared
  * part by part. Never superseded: the CLI's `default` alias; a model the user added; and a row whose name holds

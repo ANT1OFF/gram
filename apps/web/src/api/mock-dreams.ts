@@ -762,7 +762,7 @@ export function createMockDreams(host: MockDreamsHost) {
             agentSessions: [],
             recent: recentRead({ reports: 9, merges: 4, questions: 1, threads: 6 }),
           },
-          model: { agent: "claude", model: "claude-sonnet-5-5" },
+          model: { agent: "claude", model: "claude-sonnet-5-6" },
           usage: { tokens: { inputTokens: 31_000, outputTokens: 2_400 }, costUsd: 0.12 },
           createdAt: now - 3 * day - 3 * 60_000,
           endedAt: now - 3 * day,

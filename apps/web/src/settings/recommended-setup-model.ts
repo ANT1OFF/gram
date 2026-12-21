@@ -37,7 +37,7 @@ export interface TierRow {
   readonly tier: Tier;
   readonly name: string;
   readonly note: string;
-  /** "Opus 5.5 · Medium", or undefined when nothing here fills it. */
+  /** "Opus 5.6 · Medium", or undefined when nothing here fills it. */
   readonly runsOn?: string;
 }
 
@@ -60,7 +60,7 @@ export const tierRows = (available: AvailableModels): readonly TierRow[] =>
     };
   });
 
-/** "Opus 5.5 leads, GPT-6.1-Sol does scoped work, Haiku 5.5 helps": this machine, in a line. */
+/** "Opus 5.6 leads, GPT-6.1-Sol does scoped work, Haiku 5.5 helps": this machine, in a line. */
 export const recommendedSummary = (available: AvailableModels): string | undefined => {
   const name = (tier: Tier) => {
     const resolved = resolveTier(RECOMMENDED, { tier }, available);
@@ -78,7 +78,7 @@ export const recommendedSummary = (available: AvailableModels): string | undefin
   return `${parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")}, ${parts.at(-1)}`}.`;
 };
 
-/** A following slot as the sheet names it: "Recommended Lead · Opus 5.5 · Low". */
+/** A following slot as the sheet names it: "Recommended Lead · Opus 5.6 · Low". */
 export const followText = (ref: TierRef, available: AvailableModels): string => {
   const resolved = resolveTier(RECOMMENDED, ref, available);
   if (resolved === undefined) return `Recommended ${tierName(ref.tier)}`;

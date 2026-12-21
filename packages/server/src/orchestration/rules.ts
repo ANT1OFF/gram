@@ -497,7 +497,7 @@ export const workerModelDisplayName = (
 
 /**
  * Roster entries as a refusal lists them, each with the name the picker shows its model by:
- * `claude:claude-fable-5-2 (Fable 5.2), claude:opus (Opus 5.5)`.
+ * `claude:claude-fable-5-2 (Fable 5.2), claude:opus (Opus 5.6)`.
  */
 export const rosterNames = (
   allowed: ReadonlyArray<RosterModel>,

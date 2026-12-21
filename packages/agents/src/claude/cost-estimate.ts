@@ -24,6 +24,7 @@ export const advertisedRate = (description: string | undefined): number | undefi
 
 const LIST_RATES: ReadonlyArray<readonly [RegExp, number]> = [
   [/fable/i, 10e-6],
+  [/opus-5[.-][56]/i, 4e-6],
   [/opus/i, 5e-6],
   [/sonnet-4/i, 3e-6],
   [/sonnet/i, 2e-6],

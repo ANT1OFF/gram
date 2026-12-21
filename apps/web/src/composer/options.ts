@@ -131,7 +131,7 @@ export const DEFAULT_MODEL_OPTIONS: readonly PickerOption<string>[] = [
 
 /**
  * A model's name in a word or so, for a toolbar short of room: the vendor and any note in
- * brackets go, and a name still long keeps its first word. "Claude Opus" is "Opus", "Opus 5.5"
+ * brackets go, and a name still long keeps its first word. "Claude Opus" is "Opus", "Opus 5.6"
  * stays, "GPT-6 Luna" is "GPT-6".
  */
 export function compactModelName(name: string): string {
