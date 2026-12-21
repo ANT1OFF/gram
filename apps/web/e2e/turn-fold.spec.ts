@@ -55,13 +55,17 @@ test("a thread remembers the turn you opened", async ({ page }) => {
   await expect(page.getByTestId("transcript").getByTestId("chapter")).toHaveCount(3);
 
   await page.reload();
-  // A restart forgets it; the scripted thread starts over, so this is its running row, closed.
-  await expect(page.getByTestId("turn-fold")).toHaveAttribute("aria-expanded", "false", {
-    timeout: 20_000,
+  // A restart forgets it: the scripted thread starts over, and once its turn ends it is folded.
+  const approval = page.getByTestId("approval-card");
+  await expect(approval).toBeVisible({ timeout: 20_000 });
+  await approval.getByTestId("approval-allow").click();
+  await expect(page.getByTestId("turn-fold")).toHaveAttribute("data-state", "worked", {
+    timeout: 30_000,
   });
+  await expect(page.getByTestId("turn-fold")).toHaveAttribute("aria-expanded", "false");
 });
 
-test("while a turn runs only its finished steps fold", async ({ page }) => {
+test("while a turn runs its steps stay in view, unless the reader folds them", async ({ page }) => {
   await clockAt(page, 0);
   await page.goto("/t/t-flaky");
   await expect(page.getByTestId("approval-card")).toBeVisible({ timeout: 20_000 });
@@ -76,8 +80,16 @@ test("while a turn runs only its finished steps fold", async ({ page }) => {
   await clockAt(page, 41_000);
   await expect(row).toHaveText("Working for 41s · 4 tools");
   await expect(transcript.getByText("The test passes 20/20 now.")).toBeVisible();
-  await expect(transcript.getByText("Bash", { exact: true })).toBeVisible();
+  await expect(transcript.getByText("Bash", { exact: true }).last()).toBeVisible();
+  await expect(row).toHaveAttribute("aria-expanded", "true");
+  await expect(transcript.getByText("Confirmed: 3 of 20 runs fail.")).toBeVisible();
+
+  // Folded by hand, only its finished steps go: the one under way stays.
+  await row.click();
+  await expect(row).toHaveAttribute("aria-expanded", "false");
   await expect(transcript.getByText("Confirmed: 3 of 20 runs fail.")).toBeHidden();
+  await expect(transcript.getByText("The test passes 20/20 now.")).toBeVisible();
+  await expect(transcript.getByText("Bash", { exact: true })).toBeVisible();
 });
 
 test("a stopped turn says so", async ({ page }) => {

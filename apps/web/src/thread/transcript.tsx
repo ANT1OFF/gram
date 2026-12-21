@@ -48,7 +48,13 @@ import { runningSubagents, type RunningSubagent } from "./subagent-strip-model";
 import type { ScrollAnchor } from "./find-bar";
 import { ConversationRail } from "./table-of-contents";
 import { showsInConversation } from "./conversation-only";
-import { incrementalTurnFolds, type MessageFold, type TurnFoldsCache } from "./tool-group-model";
+import { keepRows, NOTHING_KEPT } from "./kept-rows";
+import {
+  incrementalTurnFolds,
+  runningTurnOf,
+  type MessageFold,
+  type TurnFoldsCache,
+} from "./tool-group-model";
 import { useHasHostCard } from "./tool-cards";
 import { useWaitLine, WaitLine } from "./wait-line";
 import { WorkingLine } from "./working-line";
@@ -349,18 +355,30 @@ export function Transcript({
     foldCacheRef.current = foldCache;
     retryCacheRef.current = orchestrated ? undefined : { messages, value: retryHidden };
   }, [foldCache, orchestrated, messages, retryHidden]);
-  const openFolds = useTurnFolds((s) => s.open);
+  const chosenFolds = useTurnFolds((s) => s.chosen);
+  const runningTurn = runningTurnOf(foldCache);
+  const [keptRows, setKeptRows] = useState(NOTHING_KEPT);
+  const kept = keepRows(keptRows, {
+    live: streamingIds,
+    running: runningTurn,
+    away: !isFollowing && !scrolledEnd,
+  });
+  if (kept !== keptRows) setKeptRows(kept);
+  const unfolded = (turn: string) => turn === runningTurn || turn === kept.turn;
   const closedFold = (messageId: string) => {
     const fold = folds.get(messageId);
-    return fold === undefined || isFoldOpen(openFolds, threadId, fold.turn) ? undefined : fold;
+    return fold === undefined || isFoldOpen(chosenFolds, threadId, fold.turn, unfolded(fold.turn))
+      ? undefined
+      : fold;
   };
   const revealFold = useCallback(
     (messageId: string | undefined) => {
       const fold = messageId === undefined ? undefined : foldCacheRef.current?.folds.get(messageId);
       if (fold === undefined || fold.hidden.size === 0) return false;
       const store = useTurnFolds.getState();
-      if (isFoldOpen(store.open, threadId, fold.turn)) return false;
-      store.reveal(threadId, fold.turn);
+      const running = fold.turn === runningTurnOf(foldCacheRef.current);
+      if (isFoldOpen(store.chosen, threadId, fold.turn, running)) return false;
+      store.choose(threadId, fold.turn, true);
       return true;
     },
     [threadId],
@@ -830,6 +848,7 @@ export function Transcript({
                 turnUndo={rowTurnEnd === undefined ? undefined : turnUndos.get(rowTurnEnd)}
                 fold={folds.get(id)}
                 foldOpen={closed === undefined}
+                ungrouped={kept.replies.has(id)}
               />
             )}
             {cards &&

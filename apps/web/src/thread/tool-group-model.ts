@@ -494,6 +494,13 @@ export interface TurnFoldsCache {
   readonly lastTurn: TurnFoldsEntry | undefined;
 }
 
+/** The turn still running among `cache`'s folds, once it has a row. */
+export const runningTurnOf = (cache: TurnFoldsCache | undefined): string | undefined => {
+  const first = cache?.lastTurn?.replies[0];
+  const running = first !== undefined && cache?.folds.get(first.id)?.row?.state === "running";
+  return running ? cache?.lastTurn?.id : undefined;
+};
+
 const sameOptionalFold = (a: MessageFold | undefined, b: MessageFold | undefined) =>
   a === b || (a !== undefined && b !== undefined && sameFold(a, b));
 
