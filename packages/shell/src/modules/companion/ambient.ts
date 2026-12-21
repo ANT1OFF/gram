@@ -38,12 +38,13 @@ export interface AmbientDeps {
   readonly cursor: () => Promise<Point | undefined>;
   /** Where the icon is now, or nothing while it isn't shown. */
   readonly icon: () => Box | undefined;
+  readonly dragging: () => boolean;
   /** The focused window is the companion itself. */
   readonly isSelf: (active: ActiveWindow) => boolean;
   readonly onSurroundings: (surroundings: CompanionSurroundings) => void;
   readonly onPointer: (pointer: CompanionPointer) => void;
   /** Told the focused window after each look, for stepping aside from one dropped on the icon. */
-  readonly onActive?: (active: ActiveWindow | undefined) => void;
+  readonly onActive?: (active: ActiveWindow | undefined, clientsJson?: string) => void;
   readonly now?: () => number;
   readonly log?: (message: string, error?: unknown) => void;
 }
@@ -81,7 +82,7 @@ export function watchAmbient(deps: AmbientDeps): () => void {
       const fullscreen = active !== undefined && active.fullscreen && !deps.isSelf(active);
       state = { ...state, fullscreen, classes: visibleClasses(clientsJson, monitorsJson) };
       tell();
-      deps.onActive?.(active);
+      deps.onActive?.(active, clientsJson);
     } catch (error) {
       deps.log?.("companion: surroundings", error);
     }
@@ -124,10 +125,11 @@ export function watchAmbient(deps: AmbientDeps): () => void {
       const icon = deps.icon();
       const at = icon === undefined ? undefined : await deps.cursor();
       if (icon !== undefined && at !== undefined) {
-        const distance = distanceTo(at, icon);
+        const held = deps.dragging();
+        const distance = held ? 0 : distanceTo(at, icon);
         const near = distance <= NEAR_PX;
-        const over = distance === 0;
-        if (!over) restingSince = undefined;
+        if (held) restingSince = now() - REST_MS;
+        else if (distance !== 0) restingSince = undefined;
         else restingSince ??= now();
         const rested = restingSince !== undefined && now() - restingSince >= REST_MS;
         if (near !== pointer.near || rested !== pointer.rested) {

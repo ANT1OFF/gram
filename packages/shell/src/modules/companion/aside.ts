@@ -1,4 +1,5 @@
 import type { Box } from "./geometry.ts";
+import type { ActiveWindow } from "./surroundings.ts";
 
 /** How far a point is from a box, 0 inside it. */
 export function distanceTo(point: { readonly x: number; readonly y: number }, box: Box): number {
@@ -33,4 +34,32 @@ export function stepAside(icon: Box, obstacle: Box, area: Box, gap = 8): Box | u
   return candidates
     .filter((box) => fits(box, area) && !overlaps(box, obstacle))
     .toSorted((a, b) => moved(a) - moved(b))[0];
+}
+
+const sameBox = (a: Box, b: Box): boolean =>
+  a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+
+/**
+ * A floating window was dropped when it moved and then held still for a sample.
+ * Maximizing and restoring also change its box. Forget the old geometry across
+ * either screen mode so a restore can't send the companion to the edge.
+ */
+export function trackWindowDrop() {
+  let previous: ActiveWindow | undefined;
+  let moved = false;
+  return (active: ActiveWindow | undefined): ActiveWindow | undefined => {
+    const before = previous;
+    previous = active?.floating && !active.maximized && !active.fullscreen ? active : undefined;
+    if (previous === undefined || before?.address !== previous.address) {
+      moved = false;
+      return undefined;
+    }
+    if (!sameBox(previous.box, before.box)) {
+      moved = true;
+      return undefined;
+    }
+    if (!moved) return undefined;
+    moved = false;
+    return previous;
+  };
 }

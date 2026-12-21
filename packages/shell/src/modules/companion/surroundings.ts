@@ -13,6 +13,7 @@ export interface ActiveWindow {
   readonly title: string;
   readonly className: string;
   readonly fullscreen: boolean;
+  readonly maximized: boolean;
   readonly floating: boolean;
   readonly box: Box;
 }
@@ -61,9 +62,8 @@ export function readActiveWindow(json: string): ActiveWindow | undefined {
     pid,
     title,
     className,
-    fullscreen:
-      (typeof fullscreen === "number" && fullscreen > 0) ||
-      (typeof fullscreen === "boolean" && fullscreen),
+    fullscreen: fullscreen === 2 || fullscreen === true,
+    maximized: fullscreen === 1,
     floating: floating === true,
     box: { x: at[0], y: at[1], width: size[0], height: size[1] },
   };
@@ -113,7 +113,7 @@ export function screencastOf(line: string): boolean | undefined {
 
 /** The events after which the focused window, its fullscreen or the visible windows may differ. */
 export const isSurroundingsEvent = (line: string): boolean =>
-  /^(activewindow(v2)?|fullscreen|openwindow|closewindow|workspace(v2)?|focusedmon(v2)?|movewindow(v2)?|changefloatingmode|activespecial(v2)?)>>/.test(
+  /^(activewindow(v2)?|fullscreen|openwindow|closewindow|workspace(v2)?|focusedmon(v2)?|movewindow(v2)?|changefloatingmode|pin|activespecial(v2)?)>>/.test(
     line,
   );
 

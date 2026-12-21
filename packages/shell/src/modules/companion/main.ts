@@ -26,7 +26,7 @@ import {
   type Box,
 } from "./geometry.ts";
 import { watchAmbient } from "./ambient.ts";
-import { overlaps, stepAside } from "./aside.ts";
+import { overlaps, stepAside, trackWindowDrop } from "./aside.ts";
 import { FOLLOW_MS, followPointer, type Point } from "./follow.ts";
 import { latestOnly } from "./latest.ts";
 import { createSetupRelay, readSetupEntry } from "./setup-relay.ts";
@@ -34,6 +34,7 @@ import { installAwareness } from "./awareness-ipc.ts";
 import {
   activeAddress,
   areaFor,
+  boxOf,
   floatAppWindows,
   focusAddress,
   hyprlandEventSocket,
@@ -41,6 +42,7 @@ import {
   hyprlandRequest,
   isMonitorChange,
   waylandHyprland,
+  raiseIfCovered,
   readClients,
   watchHyprlandEvents,
 } from "./hyprland.ts";
@@ -300,19 +302,6 @@ const idleSource =
     };
   };
 
-const boxOf = (client: {
-  readonly at: readonly [number, number];
-  readonly size: readonly [number, number];
-}): Box => ({
-  x: client.at[0],
-  y: client.at[1],
-  width: client.size[0],
-  height: client.size[1],
-});
-
-const sameBox = (a: Box, b: Box): boolean =>
-  a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
-
 /**
  * The companion as a window of its own beside the app's. `open` shows a small frameless,
  * transparent window holding the companion and leaves the app's windows as they are; closing it,
@@ -332,8 +321,7 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
   let settle: ReturnType<typeof setTimeout> | undefined;
   let stopAmbient: (() => void) | undefined;
   let aside: { readonly home: Box; readonly from: string } | undefined;
-  let lastLook: { readonly address: string; readonly box: Box } | undefined;
-  let dragged: string | undefined;
+  const dropped = trackWindowDrop();
   let listening = false;
   let pending: CompanionCommand | undefined;
   let drag:
@@ -481,33 +469,33 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
   const isSelf = (active: ActiveWindow) =>
     active.pid === process.pid && active.title === deps.title;
 
-  const onActive = (socket: string, active: ActiveWindow | undefined) =>
+  let checkPins = true;
+  const onActive = (socket: string, active: ActiveWindow | undefined, clientsJson?: string) =>
     serial(async () => {
-      if (drag !== undefined || placer === undefined || known === undefined) return;
+      if (drag !== undefined || placer === undefined || known === undefined) {
+        checkPins = true;
+        return;
+      }
+      const clients =
+        clientsJson !== undefined || checkPins || aside !== undefined
+          ? readClients(clientsJson ?? (await hyprlandRequest(socket, "j/clients")))
+          : undefined;
+      if (clients !== undefined) {
+        checkPins = clients.some((each) => each.pinned && each.pid !== process.pid);
+        const raise = raiseIfCovered(clients, process.pid, deps.title);
+        if (raise !== undefined && !active?.fullscreen) await hyprlandRequest(socket, raise);
+      }
       if (aside !== undefined) {
         const home = aside.home;
-        const from = readClients(await hyprlandRequest(socket, "j/clients")).find(
-          (each) => each.address === aside?.from,
-        );
+        const from = clients?.find((each) => each.address === aside?.from);
         if (from !== undefined && overlaps(boxOf(from), home)) return;
         aside = undefined;
-        lastLook = undefined;
+        dropped(undefined);
         await put(home, known.area);
         return;
       }
-      const look =
-        active !== undefined && active.floating && !isSelf(active)
-          ? { address: active.address, box: active.box }
-          : undefined;
-      const before = lastLook;
-      lastLook = look;
-      if (look === undefined || before === undefined || before.address !== look.address) return;
-      if (!sameBox(look.box, before.box)) {
-        dragged = look.address;
-        return;
-      }
-      if (dragged !== look.address) return;
-      dragged = undefined;
+      const look = dropped(active !== undefined && !isSelf(active) ? active : undefined);
+      if (look === undefined) return;
       if (known.box.width !== RESTING_SIZE || known.box.height !== RESTING_SIZE) return;
       const to = stepAside(known.box, look.box, known.area);
       if (to === undefined) return;
@@ -529,12 +517,15 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
           }),
       idle: idleSource(awayAfterMs(process.env), log),
       cursor: () => placer?.cursor() ?? Promise.resolve(undefined),
+      dragging: () => drag !== undefined,
       icon: () =>
         live() && win?.isVisible() === true && known !== undefined ? known.box : undefined,
       isSelf,
       onSurroundings: (surroundings) => tellPage(Channels.companionSurroundings, surroundings),
       onPointer: (pointer) => tellPage(Channels.companionPointer, pointer),
-      ...(socket === undefined ? {} : { onActive: (active) => void onActive(socket, active) }),
+      ...(socket === undefined
+        ? {}
+        : { onActive: (active, clients) => void onActive(socket, active, clients) }),
       log,
     });
   };
@@ -685,7 +676,7 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     if (follow === undefined) return;
     const landed = await follow.stop();
     aside = undefined;
-    lastLook = undefined;
+    dropped(undefined);
     const area = known === undefined ? follow.area : known.area;
     known = { box: landed, area };
     corner = cornerIn(landed, area);
