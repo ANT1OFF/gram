@@ -57,8 +57,7 @@ interface CompanionServerSide {
 }
 
 const SEND_WAIT_MS = 40_000;
-/** How long a sign-in the server turned down is taken to stay so. Signing in again starts anew. */
-const TURNED_DOWN_MS = 60_000;
+const ASK_TURNED_DOWN_SIGN_IN_AGAIN_MS = 60_000;
 const ANSWER_MOST_BYTES = 1024 * 1024;
 
 const problem = (kind: HostedCompanionProblem["kind"], text: string): Refused => ({
@@ -100,7 +99,17 @@ const cut = (text: unknown): unknown =>
     ? `${text.slice(0, HOSTED_COMPANION_TEXT_MAX - 1)}…`
     : text;
 
-const conversationOf = (answer: unknown): Option.Option<HostedCompanionConversation> => {
+const withoutOwnOrigin = (message: Readonly<Record<string, unknown>>, here: string) => {
+  const { origin, ...rest } = message;
+  return Predicate.isObject(origin) && origin["kind"] === "app" && origin["name"] === here
+    ? rest
+    : message;
+};
+
+const conversationOf = (
+  answer: unknown,
+  here: string,
+): Option.Option<HostedCompanionConversation> => {
   if (!Predicate.isObject(answer) || !Array.isArray(answer["messages"])) return Option.none();
   return decodeConversation({
     working: answer["working"] === true,
@@ -108,7 +117,7 @@ const conversationOf = (answer: unknown): Option.Option<HostedCompanionConversat
     messages: answer["messages"].map((message: unknown) =>
       Predicate.isObject(message)
         ? {
-            ...message,
+            ...withoutOwnOrigin(message, here),
             text: cut(message["text"]),
             ...("excerpt" in message ? { excerpt: cut(message["excerpt"]) } : {}),
           }
@@ -129,6 +138,7 @@ export const hostedCompanions = <S extends CompanionServerSide>(deps: {
     if (refused.problem.kind === "signIn") turnedDown.set(keeper, { refused, at: Date.now() });
     return refused;
   };
+  const appName = () => [...`Gram on ${deps.machineFrom()}`].slice(0, 60).join("");
   const reach = (
     origin: string,
     workspaceId: string,
@@ -150,7 +160,8 @@ export const hostedCompanions = <S extends CompanionServerSide>(deps: {
     waitMs?: number,
   ): Promise<{ readonly ok: true; readonly answer: unknown } | Refused> => {
     const known = turnedDown.get(server.keeper);
-    if (known !== undefined && Date.now() - known.at < TURNED_DOWN_MS) return known.refused;
+    if (known !== undefined && Date.now() - known.at < ASK_TURNED_DOWN_SIGN_IN_AGAIN_MS)
+      return known.refused;
     const calls = deps.callsOf(server);
     const name = server.discovery.name;
     const response = await authorizedCall(
@@ -195,7 +206,7 @@ export const hostedCompanions = <S extends CompanionServerSide>(deps: {
       if (!seen.ok) return seen;
       if (!read.ok) return read;
       const view = decodeView(seen.answer);
-      const conversation = conversationOf(read.answer);
+      const conversation = conversationOf(read.answer, appName());
       if (Option.isNone(view) || Option.isNone(conversation)) return problem("refused", UNREADABLE);
       return {
         ok: true,
@@ -212,8 +223,8 @@ export const hostedCompanions = <S extends CompanionServerSide>(deps: {
       const { server } = reached;
       const endpoint = server.discovery.companion_message_endpoint;
       if (endpoint === undefined) return problem("refused", UNREADABLE);
-      const from = [...`Gram on ${deps.machineFrom()}`].slice(0, 60).join("");
-      const sent = await call(server, endpoint, { workspaceId, key, text, from }, SEND_WAIT_MS);
+      const said = { workspaceId, key, text, from: appName() };
+      const sent = await call(server, endpoint, said, SEND_WAIT_MS);
       return sent.ok ? { ok: true } : sent;
     },
   };

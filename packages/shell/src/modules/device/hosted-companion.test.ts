@@ -106,6 +106,11 @@ const problemOf = async (options: Parameters<typeof setup>[0]) => {
   return read.ok ? undefined : read.problem.kind;
 };
 
+const originsOn = async (machine: string) => {
+  const read = await setup({ machine }).companions.readCompanion(ORIGIN, "hw-1");
+  return read.ok ? read.conversation.messages.map((message) => message.origin) : undefined;
+};
+
 describe("a hosted companion, as main reaches it", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -137,6 +142,11 @@ describe("a hosted companion, as main reaches it", () => {
       { workspaceId: "hw-1" },
       { workspaceId: "hw-1", limit: 30 },
     ]);
+  });
+
+  it("says where a message came from, unless that is here", async () => {
+    expect(await originsOn("desk")).toEqual([undefined, undefined]);
+    expect(await originsOn("laptop")).toEqual([{ kind: "app", name: "Gram on desk" }, undefined]);
   });
 
   it("is told what the person typed, from this computer by name, once per key", async () => {
