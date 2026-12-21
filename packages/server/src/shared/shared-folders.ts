@@ -17,7 +17,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
-import * as Stream from "effect/Stream";
+import type * as Stream from "effect/Stream";
 import { mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ServerConfig } from "../config.ts";
@@ -35,6 +35,7 @@ import {
   type SharedRoundsSeen,
   type SharedStatus,
 } from "./copy-status.ts";
+import { pendingStoreNotices } from "./store-pending.ts";
 import { sharedTrees, sideOf } from "./host-shared.ts";
 import { foldCopyLevels } from "./limit-levels.ts";
 import {
@@ -297,7 +298,10 @@ export const makeSharedFolders = (
           mode: 0o600,
         });
         await rename(`${toldFile}.partial`, toldFile);
-      }).pipe(Effect.ignore),
+      }).pipe(
+        Effect.catch(() => Effect.logWarning("shared folder: could not save notice state")),
+        Effect.uninterruptible,
+      ),
     );
     if (foldedAtStart) yield* saveTold;
     const flushing = new Map<string, number>();
@@ -364,13 +368,15 @@ export const makeSharedFolders = (
         if (notice !== undefined) yield* PubSub.publish(noticeHub, notice);
       });
     const speak = speakOf(tell, told);
-    const loss = yield* storeLosses((notice) => PubSub.publish(noticeHub, notice));
     const log = versions === undefined ? undefined : sharedLog(versions.sql);
+    const pending = pendingStoreNotices(told, saveTold, noticeHub, log);
+    const loss = yield* storeLosses(pending.publish, pending.remember);
     const store =
       versions === undefined
         ? undefined
         : yield* makeSharedStore(dataDir, {
             ...versions,
+            stopped: pending.remember,
             every: versions.every ?? every,
             swept: (workspaceId, latest, now) =>
               Effect.gen(function* () {
@@ -784,7 +790,7 @@ export const makeSharedFolders = (
       folderOf,
       flush,
       placesOf,
-      notices: Stream.fromPubSub(noticeHub),
+      notices: pending.notices,
       dropGoneMachines,
     });
   });

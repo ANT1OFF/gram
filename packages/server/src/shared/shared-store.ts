@@ -23,6 +23,7 @@ import { type BodyKept, isSha256, storeBodies } from "./store-bodies.ts";
 import {
   handedToStore,
   discard,
+  stopQueue,
   pendingChanges,
   type StoreBody as Body,
   type StoreJob as Job,
@@ -101,6 +102,7 @@ export const makeSharedStore = (
       path: string,
       version?: string,
     ) => Effect.Effect<void>;
+    readonly stopped?: (workspaceId: WorkspaceId, paths: readonly string[]) => Effect.Effect<void>;
     readonly every: Duration.Input;
     readonly maxBytes?: number;
     /** How long an earlier version is kept once replaced; `SHARED_STORE_KEEP_FOR` unless given. */
@@ -452,11 +454,7 @@ export const makeSharedStore = (
           Effect.gen(function* () {
             queues.delete(workspaceId);
             kept.delete(workspaceId);
-            const left = yield* Queue.clear(queue).pipe(
-              Effect.catchCause(() => Effect.succeed([])),
-            );
-            Queue.shutdownUnsafe(queue);
-            for (const job of left) yield* discard(job);
+            yield* stopQueue(workspaceId, queue, options.stopped);
           }),
         ),
       );

@@ -1,6 +1,7 @@
 import type { HostId, ThreadId, WorkspaceId } from "@gram/contracts";
 import { SHARED_ABSENT, type SharedEntry } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
 import { lstat } from "node:fs/promises";
 import { stagedAt } from "./store-bodies.ts";
 import type { SetAside, SharedDisplaced, SharedTree, SharedWrite } from "./tree.ts";
@@ -237,3 +238,33 @@ export const pendingChanges = () => {
   };
   return { mark, busy, track, stagedLater };
 };
+
+export const stopQueue = (
+  workspaceId: WorkspaceId,
+  queue: Queue.Queue<StoreJob>,
+  stopped:
+    | ((workspaceId: WorkspaceId, paths: readonly string[]) => Effect.Effect<void>)
+    | undefined,
+) =>
+  Effect.gen(function* () {
+    const left = yield* Queue.clear(queue).pipe(Effect.catchCause(() => Effect.succeed([])));
+    Queue.shutdownUnsafe(queue);
+    const changes = left.filter((job) => job.task === undefined);
+    if (changes.length > 0) {
+      yield* Effect.logWarning("shared folder: stopped with changes still queued").pipe(
+        Effect.annotateLogs({
+          workspaceId,
+          changes: changes.map((job) => ({
+            path: job.path,
+            hostId: job.machine ?? "server",
+          })),
+        }),
+      );
+      if (stopped !== undefined)
+        yield* stopped(
+          workspaceId,
+          changes.map((job) => job.path),
+        );
+    }
+    for (const job of left) yield* discard(job);
+  });

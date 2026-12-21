@@ -133,7 +133,11 @@ export const storeNotice = (
       : `The control plane couldn't keep all versions of ${namedFew(paths.map((path) => `“${path}”`))} in the shared folder. Some changes may not be restorable. For details, open the desktop log or, for a standalone server, the server log. The folder itself syncs as before.`,
 });
 
-export const storeLosses = (publish: (notice: SharedNotice) => Effect.Effect<unknown>) =>
+export const storeLosses = (
+  publish: (notice: SharedNotice) => Effect.Effect<unknown>,
+  remember: (workspaceId: WorkspaceId, paths: readonly string[]) => Effect.Effect<void> = () =>
+    Effect.void,
+) =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
     const pending = new Map<WorkspaceId, Set<string>>();
@@ -145,7 +149,7 @@ export const storeLosses = (publish: (notice: SharedNotice) => Effect.Effect<unk
         pending.delete(workspaceId);
         return Effect.asVoid(publish(storeNotice(workspaceId, "failing", [...paths])));
       });
-    yield* Effect.addFinalizer(() => Effect.forEach([...pending.keys()], flush, { discard: true }));
+
     return (workspaceId: WorkspaceId, path: string, version: string | undefined) =>
       Effect.gen(function* () {
         const key = JSON.stringify([workspaceId, path]);
@@ -162,11 +166,20 @@ export const storeLosses = (publish: (notice: SharedNotice) => Effect.Effect<unk
         const paths = pending.get(workspaceId);
         if (paths !== undefined) {
           paths.add(path);
-          return;
+          return yield* remember(workspaceId, [path]);
         }
-        pending.set(workspaceId, new Set([path]));
+        const batch = new Set([path]);
+        pending.set(workspaceId, batch);
+        yield* remember(workspaceId, [path]);
         yield* Effect.forkIn(
-          Effect.sleep("500 millis").pipe(Effect.andThen(flush(workspaceId))),
+          Effect.gen(function* () {
+            for (let n = 0; n < 20; n++) {
+              const before = batch.size;
+              yield* Effect.sleep("500 millis");
+              if (before === batch.size) break;
+            }
+            yield* flush(workspaceId);
+          }),
           scope,
         );
       });

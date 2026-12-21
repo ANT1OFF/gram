@@ -41,3 +41,19 @@ it.effect("logs the filesystem code through wrapped errors without the error mes
     expect(failureKind(exit.cause)).toBe("ENOENT");
   }),
 );
+
+it.effect("groups a sustained run of storage failures into one notice", () =>
+  Effect.gen(function* () {
+    const notices: string[] = [];
+    const loss = yield* storeLosses((notice) => Effect.sync(() => notices.push(notice.text)));
+    const ws = WorkspaceId.make("ws");
+    for (let n = 0; n < 25; n++) {
+      yield* loss(ws, `report-${n}.md`, "v");
+      yield* TestClock.adjust("200 millis");
+    }
+    yield* TestClock.adjust("1 second");
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toContain("report-0.md");
+    expect(notices[0]).toContain("15 more");
+  }).pipe(Effect.scoped),
+);
