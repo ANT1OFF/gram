@@ -1,9 +1,10 @@
 import type { QuestionChoice, ThreadId } from "@gram/contracts";
 import { ArrowLeft, ChevronLeft, ChevronRight, ExternalLink } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import { answersInFull } from "@/inbox/inbox-detail";
+import { useExternalSync, useMountEffect } from "@/lib/effects";
 import { cn } from "@/lib/utils";
 import { replyAction, type AskOption } from "@/orchestration/ask-model";
 import type { NeedsYouItem } from "@/orchestration/needs-you-items";
@@ -28,10 +29,24 @@ export const KIND_WORD: Record<NeedsYouItem["kind"], string> = {
 const close = () => useCompanion.getState().showSheet(undefined);
 
 /**
+ * The decision shown, by its key: another ask arriving or one answered elsewhere never swaps the
+ * question under the person. When the shown one goes, the one now in its place shows.
+ */
+export function shownDecision(
+  needs: readonly NeedsYouItem[],
+  shown: { readonly key: string | undefined; readonly index: number },
+): number {
+  const found = needs.findIndex((item) => item.key === shown.key);
+  return found >= 0 ? found : Math.max(0, Math.min(shown.index, needs.length - 1));
+}
+
+/**
  * What waits on the person, one decision at a time, in place of the chat: the question in large
  * type with its context, its options as tiles (with their pictures), a typed answer, or an
  * approval's command with its verbs. Several step through as "1 of 3"; answering the last goes back
- * to the chat. Every answer goes through the Inbox's own actions, so it clears everywhere.
+ * to the chat. Every answer goes through the Inbox's own actions, so it clears everywhere. Focus
+ * starts on each decision's heading, so a screen reader reads it and Tab reaches its options next;
+ * leaving gives focus back to what had it before.
  */
 export function Decide({
   needs,
@@ -46,20 +61,39 @@ export function Decide({
   namesWorkspace?: boolean;
 }) {
   const sheetSize = useCompanion((s) => s.sizes.sheet);
-  const [at, setAt] = useState(() =>
-    Math.max(
-      0,
-      needs.findIndex((item) => item.key === start),
-    ),
-  );
-  const index = Math.min(at, needs.length - 1);
+  const [shown, setShown] = useState(() => {
+    const found = needs.findIndex((item) => item.key === start);
+    return { key: needs[Math.max(0, found)]?.key, index: Math.max(0, found) };
+  });
+  const index = shownDecision(needs, shown);
   const item = needs[index];
+  if (item !== undefined && (item.key !== shown.key || index !== shown.index))
+    setShown({ key: item.key, index });
+  const go = (to: number) => setShown({ key: needs[to]?.key, index: to });
+  const section = useRef<HTMLElement>(null);
+  useMountEffect(() => {
+    const opener = document.activeElement;
+    return () => {
+      const active = document.activeElement;
+      const lost = active === null || active === document.body || !active.isConnected;
+      if (lost && opener instanceof HTMLElement && opener.isConnected)
+        opener.focus({ preventScroll: true });
+    };
+  });
+  const shownKey = item?.key;
+  useExternalSync(() => {
+    if (shownKey === undefined) return;
+    section.current
+      ?.querySelector<HTMLElement>("[data-testid='companion-decide-title']")
+      ?.focus({ preventScroll: true });
+  }, [shownKey]);
   if (item === undefined) return null;
   const answered = () => {
     if (needs.length === 1) close();
   };
   return (
     <section
+      ref={section}
       data-testid="companion-decide"
       data-kind={item.kind}
       aria-label={`${KIND_WORD[item.kind]}: ${item.title}`}
@@ -86,7 +120,7 @@ export function Decide({
               variant="ghost"
               aria-label="Previous"
               disabled={index === 0}
-              onClick={() => setAt(index - 1)}
+              onClick={() => go(index - 1)}
             >
               <ChevronLeft />
             </Button>
@@ -98,7 +132,7 @@ export function Decide({
               variant="ghost"
               aria-label="Next"
               disabled={index === needs.length - 1}
-              onClick={() => setAt(index + 1)}
+              onClick={() => go(index + 1)}
             >
               <ChevronRight />
             </Button>
@@ -153,7 +187,11 @@ function Decision({
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-2">
-        <h2 data-testid="companion-decide-title" className="font-heading text-title text-pretty">
+        <h2
+          data-testid="companion-decide-title"
+          tabIndex={-1}
+          className="font-heading text-title text-pretty outline-none"
+        >
           {approval && item.command !== undefined ? (
             "Run this command?"
           ) : (

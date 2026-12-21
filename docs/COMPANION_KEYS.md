@@ -12,6 +12,15 @@ Talking uses Gram's local voice input (Settings › Voice input), so nothing lea
 The first time, fetch the speech model there. The companion's own push-to-talk also answers the
 dictation key (Settings › Keyboard, "Dictate: hold to talk") while its chat has the focus.
 
+In the chat, Enter sends and keeps it open for a follow-up, Shift+Enter starts a new line, and
+Ctrl+Enter (⌘Enter on macOS) sends and puts the companion away, handing the keyboard back. Holding
+Enter down sends once.
+
+In Gram's own page the companion floats over the page, which stays where it was and keeps
+working underneath; Escape puts the chat away and gives focus and your selection back to where
+they were. Keys pressed in the companion don't reach the page's shortcuts. To have it take the
+page's place instead, turn on **Hide the app behind it** with a right-click on the icon.
+
 **Read companion replies aloud** (Settings › Voice input, off by default) has the companion say
 the first sentence or two of each reply with your system's voice. On Linux that needs
 speech-dispatcher with a synthesizer such as espeak-ng.
@@ -21,7 +30,9 @@ speech-dispatcher with a synthesizer such as espeak-ng.
 Gram registers the keys itself. The defaults are Control+Option+Space (summon) and Control+Option+V
 (hold to talk) on macOS, Control+Alt+Space and Control+Alt+V elsewhere. Change or turn them off
 with a right-click on the companion's icon, under **Keys from any app**: click a key, then press
-the new chord; Backspace turns it off.
+the new chord; Backspace turns it off. A chord the other key already has is refused, and a key
+another app holds says so beside it. The companion's window holds the keys only once it has the
+setup you chose in the app's window, and lets them go when it closes.
 
 - These keys report only the press, so "hold to talk" listens from the press and sends when you
   let go inside the companion's window, which has the focus by then. A quick tap keeps it

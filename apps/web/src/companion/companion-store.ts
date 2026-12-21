@@ -115,8 +115,15 @@ const readSize = (value: unknown): SurfaceSize | undefined => {
 };
 
 export interface CompanionState {
-  /** The whole window is the companion: one icon and its dropdown, nothing else of Gram's. */
+  /** Companion mode is on: its icon and dropdown, over the app or in place of it. */
   readonly on: boolean;
+  /**
+   * In Gram's own page (not the desktop app's companion window): the companion takes the whole page
+   * in place of the app. Off, the default, it floats over the app, which stays where it was and
+   * keeps working underneath.
+   */
+  readonly dedicated: boolean;
+  setDedicated(dedicated: boolean): void;
   /** The dropdown is open beside the icon. */
   readonly open: boolean;
   /** Where the icon rests, kept across launches. */
@@ -209,6 +216,8 @@ export const useCompanion = create<CompanionState>()(
   persist(
     (set) => ({
       on: false,
+      dedicated: false,
+      setDedicated: (dedicated) => set({ dedicated }),
       open: false,
       dock: DEFAULT_DOCK,
       workspaceId: undefined,
@@ -312,6 +321,7 @@ export const useCompanion = create<CompanionState>()(
       storage: setupStorage(),
       partialize: ({
         on,
+        dedicated,
         dock,
         workspaceId,
         all,
@@ -340,6 +350,7 @@ export const useCompanion = create<CompanionState>()(
         animations,
         dismissed,
         on,
+        dedicated,
         dock,
         workspaceId,
         skin,
@@ -349,6 +360,7 @@ export const useCompanion = create<CompanionState>()(
       merge: (stored, current) => {
         const {
           on,
+          dedicated,
           dock,
           workspaceId,
           all,
@@ -374,6 +386,7 @@ export const useCompanion = create<CompanionState>()(
           animations?: unknown;
           dismissed?: unknown;
           on?: unknown;
+          dedicated?: unknown;
           dock?: unknown;
           workspaceId?: unknown;
           skin?: unknown;
@@ -388,6 +401,7 @@ export const useCompanion = create<CompanionState>()(
           focuses: kept,
           focus: typeof focus === "string" && kept.some((f) => f.id === focus) ? focus : undefined,
           on: on === true,
+          dedicated: dedicated === true,
           dock: readDock(dock),
           ...(typeof workspaceId === "string" ? { workspaceId } : {}),
           all: all !== false,

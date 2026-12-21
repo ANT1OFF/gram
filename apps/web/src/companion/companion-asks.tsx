@@ -88,7 +88,7 @@ export function AskStack({
                 aria-expanded={unfolded}
                 aria-label={unfolded ? "Fold the asks" : `Show ${more} more`}
                 onClick={() => setOpen(!unfolded)}
-                className="mt-1.5 mr-1.5 flex h-5 min-w-6 shrink-0 items-center justify-center rounded-full px-1.5 font-mono text-meta text-status-needs outline-none hover:bg-surface-2 focus-visible:focus-ring"
+                className="mt-1 mr-1 flex h-7 min-w-7 shrink-0 items-center justify-center rounded-full px-1.5 font-mono text-meta text-status-needs outline-none hover:bg-surface-2 focus-visible:focus-ring"
               >
                 {unfolded ? <ChevronUp aria-hidden className="size-3.5" /> : `+${more}`}
               </button>

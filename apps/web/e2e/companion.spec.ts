@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 // Companion mode: the whole window becomes one avatar and its bubble, a message from the bubble
 // reaches the thread itself, and the same keys bring the full app back with the message in it.
 
-test("the shortcut swaps the app for the avatar, the bubble sends to the thread, and back", async ({
+test("the shortcut floats the avatar over the app, the bubble sends to the thread, and back", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -11,7 +11,9 @@ test("the shortcut swaps the app for the avatar, the bubble sends to the thread,
   await expect(page.getByTestId("app-shell")).toBeVisible();
 
   await page.keyboard.press("ControlOrMeta+Alt+6");
-  await expect(page.getByTestId("app-shell")).toHaveCount(0);
+  const layer = page.getByTestId("companion");
+  await expect(layer).toHaveAttribute("data-companion-overlay", "true");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
   await expect(page.getByTestId("companion-bubble")).toHaveCount(0);
 
   await page.getByTestId("companion-avatar").click();
@@ -20,6 +22,9 @@ test("the shortcut swaps the app for the avatar, the bubble sends to the thread,
   await bubble.getByLabel("Message the orchestrator").fill("Companion says hello");
   await bubble.getByLabel("Message the orchestrator").press("Enter");
   await expect(bubble.getByLabel("Message the orchestrator")).toHaveValue("");
+  await expect(
+    page.getByTestId("app-shell").getByText("Companion says hello").first(),
+  ).toBeVisible();
 
   await page.keyboard.press("ControlOrMeta+Alt+6");
   await expect(page.getByTestId("app-shell")).toBeVisible();
@@ -29,7 +34,25 @@ test("the shortcut swaps the app for the avatar, the bubble sends to the thread,
   await page.keyboard.press("ControlOrMeta+Alt+6");
   await page.reload();
   await expect(page.getByTestId("companion-avatar")).toBeVisible();
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+});
+
+test("dedicated mode swaps the app for the avatar, and is kept", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/t/t-flaky");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+Alt+6");
+  await page.getByTestId("companion-avatar").click({ button: "right" });
+  await page.getByTestId("companion-dedicated").click();
   await expect(page.getByTestId("app-shell")).toHaveCount(0);
+  await expect(page.getByTestId("companion")).not.toHaveAttribute("data-companion-overlay", "true");
+
+  await page.reload();
+  await expect(page.getByTestId("companion-avatar")).toBeVisible();
+  await expect(page.getByTestId("app-shell")).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+Alt+6");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  await expect(page.getByTestId("companion")).toHaveCount(0);
 });
 
 test("the icon drags to an edge without opening, stays there after a reload, and hovers a hint", async ({
@@ -152,7 +175,7 @@ test("setup links a new orchestrator, turns the companion on and keeps the link"
   await setup.getByTestId("companion-setup-name").fill("Companion e2e");
   await setup.getByTestId("companion-setup-on").click();
 
-  await expect(page.getByTestId("app-shell")).toHaveCount(0);
+  await expect(page.getByTestId("companion")).toHaveAttribute("data-companion-overlay", "true");
   await page.getByTestId("companion-avatar").click();
   await expect(page.getByLabel("Message the orchestrator")).toBeVisible();
 
@@ -231,10 +254,11 @@ test("the chat holds only messages; tasks and the plan open over it from the top
   const sheet = page.getByTestId("companion-sheet");
   await expect(sheet).toHaveAttribute("data-kind", "task");
   await expect(sheet.getByTestId("companion-task-sheet")).toBeVisible();
-  await expect(page.getByTestId("app-shell")).toHaveCount(0);
+  await expect(page.getByTestId("companion")).toHaveAttribute("data-companion-overlay", "true");
 
   await sheet.getByRole("button", { name: "Open in Gram" }).click();
   await expect(page.getByTestId("app-shell")).toBeVisible();
+  await expect(page.getByTestId("companion")).toHaveCount(0);
   await expect(page).toHaveURL(/\/t\//);
 });
 
@@ -744,7 +768,7 @@ test("Customize switches the orchestrator the companion talks to, and the switch
   await setup.getByTestId("companion-setup-new").click();
   await setup.getByTestId("companion-setup-name").fill("Companion one");
   await setup.getByTestId("companion-setup-on").click();
-  await expect(page.getByTestId("app-shell")).toHaveCount(0);
+  await expect(page.getByTestId("companion")).toHaveAttribute("data-companion-overlay", "true");
   await page.keyboard.press("ControlOrMeta+Alt+6");
   await expect(page.getByTestId("app-shell")).toBeVisible();
   await page.getByRole("button", { name: /^More/ }).first().click();
@@ -753,7 +777,7 @@ test("Customize switches the orchestrator the companion talks to, and the switch
   await setup.getByTestId("companion-setup-new").click();
   await setup.getByTestId("companion-setup-name").fill("Companion two");
   await setup.getByTestId("companion-setup-on").click();
-  await expect(page.getByTestId("app-shell")).toHaveCount(0);
+  await expect(page.getByTestId("companion")).toHaveAttribute("data-companion-overlay", "true");
 
   const avatar = page.getByTestId("companion-avatar");
   const bubble = page.getByTestId("companion-bubble");
@@ -816,7 +840,7 @@ test("All workspaces gathers both orchestrators' asks, each answer goes home, an
     await setup.getByTestId("companion-setup-new").click();
     await setup.getByTestId("companion-setup-name").fill(name);
     await setup.getByTestId("companion-setup-on").click();
-    await expect(page.getByTestId("app-shell")).toHaveCount(0);
+    await expect(page.getByTestId("companion")).toHaveAttribute("data-companion-overlay", "true");
   }
 
   const avatar = page.getByTestId("companion-avatar");
@@ -927,7 +951,7 @@ test("do not disturb holds a new ask back with a count, and it drops when turned
   await setup.getByTestId("companion-setup-new").click();
   await setup.getByTestId("companion-setup-name").fill("Quiet layer");
   await setup.getByTestId("companion-setup-on").click();
-  await expect(page.getByTestId("app-shell")).toHaveCount(0);
+  await expect(page.getByTestId("companion")).toHaveAttribute("data-companion-overlay", "true");
 
   const workspace = await page.evaluate(
     async () =>

@@ -1,6 +1,6 @@
 import type { GramUIMessage, ThreadId, ThreadSummary, WorkspaceState } from "@gram/contracts";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useApi } from "@/api/context";
@@ -8,6 +8,7 @@ import { useExternalSync, useSubscription } from "@/lib/effects";
 import { Markdown } from "@/components/ai-elements/markdown";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { shortcutPressed } from "@/keyboard/bindings";
 import { newestFirst, type NeedsYouItem } from "@/orchestration/needs-you-items";
 import { useNeedsYouList } from "@/orchestration/use-needs-you";
 import {
@@ -28,6 +29,8 @@ import { LookingMark, ScreenNote } from "./companion-look";
 import { SharedCard, sharedIn } from "./companion-cards";
 import { useCompanionDocument } from "./companion-customize";
 import { Decide } from "./companion-decide";
+import { CompanionHostContext, stepBack, type CompanionHost } from "./companion-host";
+import { followPage } from "./companion-return";
 import { withoutFocusControl } from "./companion-focus";
 import { FocusBottom, FocusTop } from "./companion-focus-slot";
 import { useFocusThread, type FocusThread } from "./companion-focus-thread";
@@ -69,11 +72,46 @@ import {
 } from "./companion-workspace";
 
 /**
- * Companion mode: the whole window is a round avatar in its corner, and a small bubble with one
- * input and the latest reply. It talks to the workspace's orchestrator, which runs its workers as
- * ever; asks, approvals and threads an embedding host started show as compact cards.
+ * Over the page, keys pressed in the companion stay in the companion: the page's shortcuts (an
+ * approval's number keys, Escape's way back, Mod+Enter's send) never act on what the person can't
+ * see they are in. Only what the companion answers through the app's keys passes: its own toggle,
+ * so the same keys put it away, and the dictation key while its box is there to take the words
+ * (the newest box to register it answers). Escape steps back here instead, as it does from the
+ * companion's window.
  */
-export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
+export const keepKeys = (event: KeyboardEvent<HTMLDivElement>) => {
+  if (shortcutPressed("view.companion", event.nativeEvent)) return;
+  if (
+    shortcutPressed("composer.dictate", event.nativeEvent) &&
+    event.currentTarget.querySelector("#companion-input") !== null
+  )
+    return;
+  event.stopPropagation();
+  if (event.key !== "Escape" || event.defaultPrevented) return;
+  event.preventDefault();
+  stepBack("overlay");
+};
+
+/**
+ * Companion mode: a round avatar in its corner, and a small bubble with one input and the latest
+ * reply. It talks to the workspace's orchestrator, which runs its workers as ever; asks, approvals
+ * and threads an embedding host started show as compact cards. It is the whole of the desktop
+ * app's companion window; in Gram's page it floats over the page (`overlay`), which stays where it
+ * was and keeps working underneath, or takes the page's place in its dedicated mode.
+ */
+export function CompanionShell({
+  windowed = false,
+  overlay = false,
+}: {
+  windowed?: boolean;
+  overlay?: boolean;
+}) {
+  const host: CompanionHost = windowed ? "window" : overlay ? "overlay" : "page";
+  const [layer, setLayer] = useState<HTMLDivElement | null>(null);
+  useSubscription(
+    () => (layer === null || host !== "overlay" ? undefined : followPage(layer)),
+    [layer, host],
+  );
   useAwarenessSync();
   const scope = useCompanionScope();
   const workspace = scope.target;
@@ -184,47 +222,57 @@ export function CompanionShell({ windowed = false }: { windowed?: boolean }) {
   const side = { ...Side.useSideView(screen), screen };
 
   return (
-    <div
-      data-testid="companion"
-      data-windowed={windowed || undefined}
-      data-looking={looking || undefined}
-      className="relative h-dvh w-full overflow-hidden text-foreground"
-    >
-      <Side.SharingStatus screen={screen} />
-      <CompanionPresence
-        threadId={threadId}
-        state={state}
-        asks={asks}
-        busy={busy}
-        needs={needs}
-        tasks={ledgerIn ? tasks : undefined}
-        settled={settled}
-        windowed={windowed}
-        others={others}
-        workspace={
-          scope.all && workspace !== undefined
-            ? { name: workspace.workspace.name, id: workspace.workspace.id }
-            : undefined
-        }
-        beside={<Side.SidePanel {...side} talkTo={target?.thread.id} tasks={tasks} />}
-        panel={
-          <Bubble
-            workspace={workspace}
-            all={scope.all}
-            target={target}
-            needs={needs}
-            hosts={hosts}
-            tasks={tasks}
-            open={open}
-            plan={plan}
-            busy={busy}
-            working={working}
-            focus={focus}
-            side={side}
-          />
-        }
-      />
-    </div>
+    <CompanionHostContext.Provider value={host}>
+      <div
+        ref={setLayer}
+        data-testid="companion"
+        data-windowed={windowed || undefined}
+        data-companion-overlay={overlay || undefined}
+        data-looking={looking || undefined}
+        onKeyDown={overlay ? keepKeys : undefined}
+        className={cn(
+          "overflow-hidden text-foreground",
+          overlay
+            ? "companion-overlay pointer-events-none fixed inset-0 z-40"
+            : "relative h-dvh w-full",
+        )}
+      >
+        <Side.SharingStatus screen={screen} />
+        <CompanionPresence
+          threadId={threadId}
+          state={state}
+          asks={asks}
+          busy={busy}
+          needs={needs}
+          tasks={ledgerIn ? tasks : undefined}
+          settled={settled}
+          windowed={windowed}
+          others={others}
+          workspace={
+            scope.all && workspace !== undefined
+              ? { name: workspace.workspace.name, id: workspace.workspace.id }
+              : undefined
+          }
+          beside={<Side.SidePanel {...side} talkTo={target?.thread.id} tasks={tasks} />}
+          panel={
+            <Bubble
+              workspace={workspace}
+              all={scope.all}
+              target={target}
+              needs={needs}
+              hosts={hosts}
+              tasks={tasks}
+              open={open}
+              plan={plan}
+              busy={busy}
+              working={working}
+              focus={focus}
+              side={side}
+            />
+          }
+        />
+      </div>
+    </CompanionHostContext.Provider>
   );
 }
 

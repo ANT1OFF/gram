@@ -23,6 +23,7 @@ import { BACKDROP_RANGE, useCompanion } from "./companion-store";
 import { focusChoice } from "./companion-focus";
 import { applyChoice, currentChoice, useCompanionScope } from "./companion-workspace";
 import { desktopCompanion, leaveCompanion } from "./desktop-companion";
+import { useCompanionHost } from "./companion-host";
 import { WINDOW_INSET } from "./companion-window-fit";
 import { SkinPicker } from "./skin-picker";
 import { useAwarenessSettings } from "./companion-awareness";
@@ -287,16 +288,20 @@ export function Customize({
   const setSkin = useCompanion((s) => s.setSkin);
   const animations = useCompanion((s) => s.animations);
   const setAnimations = useCompanion((s) => s.setAnimations);
+  const dedicated = useCompanion((s) => s.dedicated);
+  const setDedicated = useCompanion((s) => s.setDedicated);
   const shown = backdrop ?? defaultBackdrop(windowed);
   const percent = Math.round(shown * 100);
 
+  const host = useCompanionHost();
   useSubscription(() => {
+    if (host === "overlay") return undefined;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") close(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [close]);
+  }, [close, host]);
 
   return (
     <section
@@ -343,6 +348,16 @@ export function Customize({
             onCheckedChange={setAnimations}
           />
         </label>
+        {host !== "window" && (
+          <label className="flex items-center justify-between gap-2 text-meta">
+            <span>Hide the app behind it</span>
+            <Switch
+              data-testid="companion-dedicated"
+              checked={dedicated}
+              onCheckedChange={setDedicated}
+            />
+          </label>
+        )}
         <AwarenessSettings />
         {threadId !== undefined && (
           <div className="flex items-center justify-between gap-2 text-meta">

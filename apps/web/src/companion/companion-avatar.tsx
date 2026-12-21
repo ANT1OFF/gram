@@ -33,7 +33,7 @@ import { skinStyle } from "./companion-skin";
 import { cornerStyle, findPlacement, placementAt, useWindowFit } from "./companion-window-fit";
 import { useCompanion } from "./companion-store";
 import { useCurrentSkin } from "./skin-store";
-import { desktopCompanion } from "./desktop-companion";
+import { stepBack, useCompanionHost } from "./companion-host";
 import {
   DropHeading,
   ReplyWatch,
@@ -360,19 +360,16 @@ function Presence({
     resting ? cornerKnown : placed,
   );
 
+  const host = useCompanionHost();
   useSubscription(() => {
+    if (host === "overlay") return undefined;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      const companion = useCompanion.getState();
-      if (companion.sheet !== undefined) companion.showSheet(undefined);
-      else if (companion.open) {
-        companion.setOpen(false);
-        if (windowed) desktopCompanion()?.dismiss?.();
-      }
+      stepBack(host);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [windowed]);
+  }, [host]);
   const latest = drop.unseen.at(-1);
   const hint = fileOver
     ? "Drop to attach"

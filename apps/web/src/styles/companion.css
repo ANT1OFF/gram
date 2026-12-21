@@ -771,3 +771,9 @@ html[data-companion-still][data-companion-window] *::after {
   animation: none !important;
   transition: none !important;
 }
+
+/* Over Gram's page: the layer lets the page take every click and scroll, but the companion's own
+   icon and what opens beside it. */
+.companion-overlay .companion-anchor {
+  pointer-events: auto;
+}

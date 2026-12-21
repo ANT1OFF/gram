@@ -32,6 +32,7 @@ import {
   type FirstSeen,
   type NudgeQueue,
 } from "./companion-nudges";
+import { useCompanionSetupReady } from "./companion-setup-storage";
 import { useCompanion } from "./companion-store";
 
 /** An orchestrator the companion follows in "All workspaces", for its replies. */
@@ -279,7 +280,7 @@ export function DropHeading({ drop }: { drop: Drop }) {
 }
 
 function ping(drop: Drop): void {
-  if (!useCompanion.getState().pings) return;
+  if (!useCompanion.getState().pings || !useCompanionSetupReady.getState().ready) return;
   const bridge = typeof window === "undefined" ? undefined : window.gram;
   if (bridge === undefined || !(bridge.companion?.isWindow ?? false)) return;
   const word = drop.word ?? (drop.tone === "failed" ? "Failed" : "Needs you");
