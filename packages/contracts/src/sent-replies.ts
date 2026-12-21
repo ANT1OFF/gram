@@ -245,7 +245,11 @@ const leftWorkThatComesBack = (turn: ReadonlyArray<Message>): boolean =>
     ),
   );
 
-const sinceAsked = (messages: ReadonlyArray<Message>): ReadonlyArray<Message> => {
+/**
+ * The conversation from the message still to be answered on: the person's last, past any command
+ * that printed nothing, or the reminder sent for it. Empty where neither is there.
+ */
+export const sinceAsked = <M extends Message>(messages: ReadonlyArray<M>): ReadonlyArray<M> => {
   const own = turnsOf(messages)
     .filter((turn) => !commandThatPrintedNothing(turn))
     .flat();
@@ -263,14 +267,17 @@ const sinceAsked = (messages: ReadonlyArray<Message>): ReadonlyArray<Message> =>
  */
 export const endedUnanswered = (messages: ReadonlyArray<Message>): boolean => {
   const since = sinceAsked(messages);
-  if (since.length === 0) return false;
+  if (since.length === 0 || commandThatPrintedNothing(lastTurnOf(messages))) return false;
   const turns = turnsOf(since);
   const last = turns.at(-1)!;
   const sentSome = since.some(told);
+  const sincePrompted = since.slice(since.findLastIndex((message) => message.role === "user"));
   return !(
     turns.some((turn) => turnReply(turn).answered) ||
     openedByNotice(last) ||
-    since.some((message) => message.parts.some((part) => part.type === "data-agent-error")) ||
+    sincePrompted.some((message) =>
+      message.parts.some((part) => part.type === "data-agent-error"),
+    ) ||
     (sentSome && isReplyReminder(since[0]!)) ||
     ((sentSome || turnReply(last).closing !== undefined) && leftWorkThatComesBack(last))
   );

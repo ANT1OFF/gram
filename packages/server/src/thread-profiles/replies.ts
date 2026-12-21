@@ -1,8 +1,8 @@
 import {
-  isFromPerson,
   lastTurnOf,
   REPLY_REMINDER,
   replyDue,
+  sinceAsked,
   type Thread,
   type TurnId,
 } from "@gram/contracts";
@@ -48,15 +48,17 @@ export const ReplyRemindersLive = Layer.effectDiscard(
           const thread = yield* store.getThread(threadId).pipe(Effect.orDie);
           if (thread.parked === true || thread.limitWait !== undefined) return;
           let messages = yield* store.lastMessages(threadId, MOST_TURNS);
-          if (messages.length === MOST_TURNS && !messages.some(isFromPerson))
+          if (messages.length === MOST_TURNS && sinceAsked(messages).length === 0)
             messages = yield* store.lastMessages(threadId, LONGEST_TURN);
           const last = lastTurnOf(messages);
           const startedByAgent = last[0]?.metadata?.initiator === "agent";
           if (!startedByAgent && !last.some(({ metadata }) => metadata?.turnId === ended)) return;
           if (!replyDue(messages)) return;
-          const askedIn = messages.findLast(isFromPerson)?.metadata?.turnId;
-          const asked = (yield* store.listTurns(threadId)).find((turn) => turn.id === askedIn);
-          if (asked?.reason !== undefined && asked.reason !== "completed") return;
+          const [asked, ...since] = sinceAsked(messages);
+          const carriedOn = since.some((message) => message.role === "user");
+          const turns = yield* store.listTurns(threadId);
+          const reason = turns.find((turn) => turn.id === asked?.metadata?.turnId)?.reason;
+          if (!carriedOn && reason !== undefined && reason !== "completed") return;
           return { text: REPLY_REMINDER };
         }),
       accepted: () => Effect.void,

@@ -237,6 +237,58 @@ describe("a thread that sends its answers", () => {
       }).pipe(Effect.provide(TestLayer)),
   );
 
+  it.effect("isn't reminded by a command after the person stopped the turn they asked in", () =>
+    Effect.gen(function* () {
+      const runtimes = yield* ThreadRuntimes;
+      const { thread, session } = yield* createAsked(SENDS);
+      yield* turn(session, LOOK, "interrupted");
+      yield* settle;
+      yield* runtimes.send(thread.id, { text: "/compact" });
+      yield* turn(session, []);
+      yield* settle;
+      yield* turn(session, LOOK, "completed", "by the agent");
+      yield* settle;
+      expect(sent(session)).toEqual(["How many?", "/compact"]);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("is reminded of a promise past a command the person stopped", () =>
+    Effect.gen(function* () {
+      const runtimes = yield* ThreadRuntimes;
+      const { thread, session } = yield* createAsked(SENDS);
+      yield* turn(session, [
+        ...call(MESSAGE_USER, { text: "I'll be back.", more: true }),
+        ...call("mcp__gram__schedule_wake", {}),
+      ]);
+      yield* settle;
+      yield* runtimes.send(thread.id, { text: "/compact" });
+      yield* turn(session, [], "interrupted");
+      yield* settle;
+      yield* turn(session, LOOK, "completed", "by the agent");
+      yield* waitFor(
+        "the reminder",
+        Effect.sync(() => session.sent.length === 3),
+      );
+      expect(sent(session)).toEqual(["How many?", "/compact", REPLY_REMINDER]);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("is reminded when Gram carried on a turn that was cut", () =>
+    Effect.gen(function* () {
+      const runtimes = yield* ThreadRuntimes;
+      const { thread, session } = yield* createAsked(SENDS);
+      yield* turn(session, LOOK, "interrupted");
+      yield* settle;
+      yield* runtimes.send(thread.id, { text: "Carry on.", author: "server" });
+      yield* turn(session, LOOK);
+      yield* waitFor(
+        "the reminder",
+        Effect.sync(() => session.sent.length === 3),
+      );
+      expect(sent(session)).toEqual(["How many?", "Carry on.", REPLY_REMINDER]);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
   it.effect("is reminded after a turn longer than the first look back", () =>
     Effect.gen(function* () {
       const store = yield* ThreadStore;

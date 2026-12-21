@@ -215,6 +215,7 @@ describe("an answer still owed", () => {
     expect(owed(ask("t1"), reply("t1", told), later, own)).toBe(true);
     const reminded = [ask("t1"), reply("t1", LOOK), reminder("t1b"), reply("t1b", LOOK)];
     expect(replyDue([...reminded, later, own])).toBe(false);
+    expect(owed(ask("t1"), reply("t1", LOOK), later)).toBe(false);
     expect(owed(message("user", "t1", [text("/review")]), reply("t1", LOOK))).toBe(true);
     expect(owed(message("user", "t1", [text("/etc/hosts is wrong")]))).toBe(true);
   });
@@ -223,6 +224,8 @@ describe("an answer still owed", () => {
     const error: Part = { type: "data-agent-error", data: {} as never };
     expect(owed(ask("t1"), reply("t1", LOOK, error))).toBe(false);
     expect(owed(ask("t1"), reply("t1", LOOK, error), reply("t2", LOOK))).toBe(false);
+    const resumed = message("user", "t2", [text("Continue.")], { author: "server" });
+    expect(owed(ask("t1"), reply("t1", LOOK, error), resumed, reply("t2", LOOK))).toBe(true);
     for (const name of ["TodoWrite", "mcp__gram__send_file", "mcp__gram__memory_append"])
       expect(owed(ask("t1"), reply("t1", text("Twelve."), tool(name))), name).toBe(false);
   });
