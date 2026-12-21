@@ -468,6 +468,16 @@ export const HostedDiscovery = Schema.Struct({
    */
   asks_endpoint: Schema.optionalKey(Address),
   /**
+   * The companion the server keeps for the person in a workspace, with their sign-in (`companion`):
+   * where this machine reads how it stands (`POST {workspaceId}`, `HostedCompanionView`) and its one
+   * conversation (`POST {workspaceId, limit}`, `HostedCompanionConversation`), and sends it a
+   * message as the person typed it (`POST {workspaceId, key, text, from}`; a second send of a `key`
+   * is the same message). All three or none; absent on a server that keeps none.
+   */
+  companion_endpoint: Schema.optionalKey(Address),
+  companion_conversation_endpoint: Schema.optionalKey(Address),
+  companion_message_endpoint: Schema.optionalKey(Address),
+  /**
    * Where the server's own site shows a workspace: this address with the workspace's id after it,
    * which the app opens in a window of its own. Absent: the window opens on the server's origin.
    */
@@ -563,6 +573,9 @@ export const checkHostedDiscovery = (origin: string, document: unknown): HostedD
       discovery.models_endpoint,
       discovery.worker_machines_endpoint,
       discovery.asks_endpoint,
+      discovery.companion_endpoint,
+      discovery.companion_conversation_endpoint,
+      discovery.companion_message_endpoint,
       discovery.workspace_pages,
       discovery.workspace_pane_pages,
       discovery.site_session_endpoint,
@@ -672,6 +685,12 @@ export const WORKSPACE_MACHINE_NOT_RUNNING = "This workspace's machine isn't run
 /** Whether the server starts the person's own machine from here: it names both calls for it. */
 export const startsMachines = (discovery: HostedDiscovery): boolean =>
   discovery.machine_status_endpoint !== undefined && discovery.machine_start_endpoint !== undefined;
+
+/** Whether the server keeps a companion this machine can open: it names all three calls for it. */
+export const keepsCompanion = (discovery: HostedDiscovery): boolean =>
+  discovery.companion_endpoint !== undefined &&
+  discovery.companion_conversation_endpoint !== undefined &&
+  discovery.companion_message_endpoint !== undefined;
 
 /**
  * The person's own machine in a workspace there, as `machine_status_endpoint` and

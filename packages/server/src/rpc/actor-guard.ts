@@ -187,6 +187,8 @@ export const UNRECORDED_RPCS: ReadonlySet<string> = new Set([
   "windows.report",
   "windows.watch",
   "helper.presence",
+  "hostedCompanion.targets",
+  "hostedCompanion.watch",
   "helper.recordEvent",
   "helper.status",
   "composer.drafts",

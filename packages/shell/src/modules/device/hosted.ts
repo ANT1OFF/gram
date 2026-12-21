@@ -69,6 +69,8 @@ export type Failed = {
   readonly why: string;
   /** The sign-in there ended, or the person signed out: only signing in again helps. */
   readonly signedOut?: true;
+  /** The sign-in doesn't carry the scope the call needs: signing in again can add it. */
+  readonly uncovered?: true;
 };
 export const failed = (why: string): Failed => ({ ok: false, why });
 
@@ -215,7 +217,10 @@ const tokenCall = async (
       if (error === "invalid_grant")
         return { ...failed("The sign-in has ended."), signedOut: true };
       if (error === "invalid_scope")
-        return failed("Your sign-in there doesn't cover this. Sign in to the server again.");
+        return {
+          ...failed("Your sign-in there doesn't cover this. Sign in to the server again."),
+          uncovered: true,
+        };
       return failed("The server refused the sign-in.");
     }
     const decoded = Schema.decodeUnknownOption(HostedTokenAnswer)(answer);
@@ -1006,7 +1011,8 @@ export const stopHostedThread = async (
   return { ok: true };
 };
 
-const sameOrigin = (address: string, origin: string): boolean => {
+/** Whether `address` is a web page of `origin`, with no name or password in it. */
+export const sameOrigin = (address: string, origin: string): boolean => {
   try {
     const url = new URL(address);
     return (

@@ -77,6 +77,7 @@ import {
   hostedWorkerMachines,
   NOT_SIGNED_IN,
 } from "./hosted-worker-machines.ts";
+import { type HostedCompanions, hostedCompanions } from "./hosted-companion.ts";
 import { type AsksDecisions, asksDecisions, type HostedAsks, hostedAsks } from "./hosted-asks.ts";
 import {
   deviceIdOf,
@@ -165,7 +166,8 @@ export interface HostedDeviceOptions {
 
 export * from "./hosted-device-state.ts";
 
-export interface HostedDevice extends HostedWorkerMachines, HostedAsks, AsksDecisions {
+export interface HostedDevice
+  extends HostedWorkerMachines, HostedAsks, HostedCompanions, AsksDecisions {
   readonly state: () => HostedDeviceState;
   /** Reads the local log again: at most `most` lines, newest first. */
   readonly activity: (most: number) => Promise<DeviceActivity>;
@@ -1000,6 +1002,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       },
     }),
     ...hostedAsks({ servers: () => servers.values(), callsOf }),
+    ...hostedCompanions({ servers: () => servers.values(), callsOf, machineFrom }),
     ...asksDecisions({ known, save, changed }),
 
     stopWork: async (origin, workspace, threadId) => {
