@@ -508,9 +508,23 @@ describe("the sheet's words", () => {
 
 describe("defaultTarget", () => {
   it("takes the target's model for the current model's tier, at the current effort", () => {
-    expect(defaultTarget({ current: CLAUDE, to: "codex", models: CODEX_MODELS })).toEqual({
+    expect(
+      defaultTarget({
+        current: { ...CLAUDE, model: "claude-opus-5-6" },
+        to: "codex",
+        models: CODEX_MODELS,
+      }),
+    ).toEqual({
       agent: "codex",
       model: "gpt-6.1-sol",
+      variant: "high",
+    });
+  });
+
+  it("uses the target default when switching from a pinned Opus 5.5 outside the tiers", () => {
+    expect(defaultTarget({ current: CLAUDE, to: "codex", models: CODEX_MODELS })).toEqual({
+      agent: "codex",
+      model: "gpt-5.5",
       variant: "high",
     });
   });

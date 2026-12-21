@@ -44,6 +44,8 @@ Requests go through [retry](../src/retry.ts) before they reach the network.
 ![Flow](./diagram.svg)
 
 See the [README](/README.md) and the [upstream docs](https://organization.example.invalid/docs).
+
+Check [the sign-in](https://docs.example.com@evil.test/).
 `;
 
 const LONG_GUIDE_WITH_EVERY_BLOCK_MD = [
