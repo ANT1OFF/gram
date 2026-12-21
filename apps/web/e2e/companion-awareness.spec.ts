@@ -1,3 +1,4 @@
+import type { CompanionPointer } from "@gram/contracts/desktop-bridge";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 // The companion knowing what the person is in, and looking when asked. The desktop shell is a
@@ -17,6 +18,7 @@ interface Fake {
   };
   screen: { app: string; title?: string; hidden?: boolean };
   release: () => void;
+  pointer: (state: CompanionPointer) => void;
 }
 
 const start = async (
@@ -29,7 +31,9 @@ const start = async (
       sessionStorage.setItem(key, JSON.stringify(more));
       let hold: Promise<void> = Promise.resolve();
       let release: (() => void) | undefined;
+      let pointer: ((state: CompanionPointer) => void) | undefined;
       const fake = {
+        pointer: (state: CompanionPointer) => pointer?.(state),
         calls: {
           focused: [] as unknown[],
           look: [] as unknown[],
@@ -78,6 +82,12 @@ const start = async (
           },
           companion: {
             isWindow: true,
+            onPointer: (tell: (state: CompanionPointer) => void) => {
+              pointer = tell;
+              return () => {
+                pointer = undefined;
+              };
+            },
             open: async () => {},
             close: async () => {},
             fit(size: { width: number; height: number }) {
@@ -599,6 +609,7 @@ test("what opens beside the icon stays hidden, its opening held, until the windo
   expect(held[0]).toMatchObject({ hidden: true, width: 64 });
   const grow = sent.find((each) => each.width > 64)!;
   expect(grow.frame).toBeGreaterThan(held[0]!.frame);
+  expect(grow.frame - held[0]!.frame).toBeLessThanOrEqual(2);
   await expect
     .poll(() => page.evaluate(() => document.documentElement.dataset["companionFitting"]))
     .toBeUndefined();
@@ -610,6 +621,45 @@ const lastFit = (page: Page) =>
 
 const fitCount = (page: Page) =>
   page.evaluate(() => (window as unknown as { fake: Fake }).fake.calls.fit.length);
+
+test("a second pass over the desktop icon needs a fresh dwell before the hint resizes the window", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const bubble = await start(page);
+  const icon = page.getByTestId("companion-avatar");
+  const hint = page.getByTestId("companion-hint");
+  await icon.click();
+  await page.mouse.move(400, 400);
+  await icon.hover();
+  await page.clock.runFor(700);
+  await expect(hint).toBeVisible();
+  await expect.poll(async () => (await lastFit(page)).width).toBeGreaterThan(64);
+  expect((await lastFit(page)).height).toBe(64);
+  await page.mouse.move(400, 400);
+  await expect(hint).toHaveCount(0);
+  await expect.poll(async () => (await lastFit(page)).width).toBe(64);
+  const before = await fitCount(page);
+  await icon.hover();
+  await page.clock.runFor(150);
+  await expect(hint).toHaveCount(0);
+  expect(await fitCount(page)).toBe(before);
+
+  // The shell can report proximity after the button has already received the pointer.
+  await page.evaluate(() =>
+    (window as unknown as { fake: Fake }).fake.pointer({ near: true, rested: false }),
+  );
+  await page.clock.runFor(200);
+  const anchor = page.getByTestId("companion-anchor");
+  await expect(anchor).toHaveCSS("opacity", "1");
+  await icon.click();
+  await expect(bubble).toBeVisible();
+  await icon.click();
+  await expect(bubble).toHaveCount(0);
+  await expect(anchor).toHaveCSS("opacity", "1");
+  await page.mouse.move(400, 400);
+  await expect(anchor).toHaveAttribute("data-faded", "true");
+});
 
 const frames = (page: Page, count = 3) =>
   page.evaluate(async (wait) => {

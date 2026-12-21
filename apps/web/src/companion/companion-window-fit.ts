@@ -15,7 +15,7 @@ export const RESTING_WINDOW = 64;
 
 const FIT_WAIT_MS = 400;
 
-const HIDDEN_DRAWN_FRAMES = 4;
+const HIDDEN_DRAWN_FRAMES = 2;
 
 const afterFrames = async (count: number): Promise<void> => {
   for (let frame = 0; frame < count; frame += 1) await painted();
@@ -107,6 +107,8 @@ export const windowSize = (root: HTMLElement, placement: Placement): Size => {
   let right = Number.NEGATIVE_INFINITY;
   let bottom = Number.NEGATIVE_INFINITY;
   const base = root.getBoundingClientRect();
+  const hint = root.querySelector<HTMLElement>(":scope > .companion-hint");
+  const hintFitsBesideIcon = hint !== null && hint.offsetHeight <= root.offsetHeight;
   for (const element of [
     root,
     ...root.querySelectorAll<HTMLElement>(":scope > *, :scope > .companion-beside > *"),
@@ -122,9 +124,11 @@ export const windowSize = (root: HTMLElement, placement: Placement): Size => {
     width: Math.ceil(
       (placement.horizontal === "end" ? window.innerWidth - left : right) + WINDOW_INSET,
     ),
-    height: Math.ceil(
-      (placement.vertical === "below" ? bottom : window.innerHeight - top) + WINDOW_INSET,
-    ),
+    height: hintFitsBesideIcon
+      ? Math.max(RESTING_WINDOW, root.offsetHeight + 2 * WINDOW_INSET)
+      : Math.ceil(
+          (placement.vertical === "below" ? bottom : window.innerHeight - top) + WINDOW_INSET,
+        ),
   };
 };
 
