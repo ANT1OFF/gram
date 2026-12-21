@@ -20,7 +20,7 @@ export default defineConfig({
     // tree is the checked-in one: this build never writes it.
     tanstackRouter({ target: "react", autoCodeSplitting: true, enableRouteGeneration: false }),
     react(),
-    babel({ presets: [reactCompilerPreset()] }),
+    babel({ parallel: true, presets: [reactCompilerPreset()] }),
     tailwindcss(),
     // React stays outside the bundle, also for the dependencies that `require` it: a `require`
     // left in an ES module has nothing to call in a browser.
