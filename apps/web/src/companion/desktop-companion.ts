@@ -97,8 +97,9 @@ export function useDesktopCompanionSync(): void {
 }
 
 /**
- * The companion from the app's window: its window opens, or comes forward when it is open already.
- * Before it is linked to an orchestrator, its setup opens instead.
+ * The companion from the app's window: its window opens, or comes forward when it is open already;
+ * in Gram's page, where it floats over the app, its chat opens. Before it is linked to an
+ * orchestrator, its setup opens instead.
  */
 export function showCompanion(): void {
   const companion = useCompanion.getState();
@@ -106,6 +107,10 @@ export function showCompanion(): void {
     companion.setSetupOpen(true);
     return;
   }
-  if (companion.on) void desktopCompanion()?.open();
-  else companion.set(true);
+  if (!companion.on) companion.set(true);
+  else {
+    const bridge = desktopCompanion();
+    if (bridge === undefined) companion.setOpen(true);
+    else void bridge.open();
+  }
 }

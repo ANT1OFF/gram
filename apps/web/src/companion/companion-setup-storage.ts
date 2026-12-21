@@ -3,6 +3,7 @@ import {
   type CompanionSetupEntry,
   type CompanionSetupKey,
 } from "@gram/contracts";
+import { create } from "zustand";
 import { createJSONStorage } from "zustand/middleware";
 
 const carried = new Map<string, string>();
@@ -38,3 +39,17 @@ export const setupStorage = <S>() =>
     },
     removeItem: (key) => globalThis.localStorage.removeItem(key),
   }));
+
+/**
+ * Whether this window wears the setup the person chose: always in an app's window, whose storage
+ * holds it; in the companion's own window only once the setup the shell carried is in, so it never
+ * holds keys, pings or sends with what it kept from an older launch. Not kept.
+ */
+export const useCompanionSetupReady = create<{ readonly ready: boolean }>()(() => ({
+  ready: typeof window === "undefined" || window.gram?.companion?.isWindow !== true,
+}));
+
+/** The setup the shell carried is in, or waiting for it gave up: go on with what this window has. */
+export const setupReady = (): void => {
+  if (!useCompanionSetupReady.getState().ready) useCompanionSetupReady.setState({ ready: true });
+};

@@ -1,4 +1,5 @@
 import { shortcutPressed } from "@/keyboard/bindings";
+import { bodyKeysHeld } from "@/keyboard/key-hold";
 import { ACTIVATABLE } from "@/keyboard/registry";
 
 import type { AskOption } from "./ask-model";
@@ -12,11 +13,12 @@ const FIELDS = "input, textarea, select, [role='textbox'], [role='searchbox']";
 const OVERLAYS = '[role="dialog"], [role="menu"], [role="listbox"]';
 
 /**
- * Whether a plain key pressed with focus on `target` may answer for `area`: focus is on nothing, or
- * inside `area` on nothing that types, activates or sits over it.
+ * Whether a plain key pressed with focus on `target` may answer for `area`: focus is on nothing
+ * (unless something over the page holds the keyboard, as the companion does after a press in it),
+ * or inside `area` on nothing that types, activates or sits over it.
  */
 export const plainKeysReach = (target: Element | null, area: Element): boolean => {
-  if (target === null || target === document.body) return true;
+  if (target === null || target === document.body) return !bodyKeysHeld();
   if (!area.contains(target)) return false;
   return target.closest(OVERLAYS) === null && !types(target) && !target.closest(ACTIVATABLE);
 };

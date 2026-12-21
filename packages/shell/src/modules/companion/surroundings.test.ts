@@ -6,6 +6,7 @@ import {
   isSurroundingsEvent,
   readActiveWindow,
   readQuiet,
+  recordingIn,
   screencastOf,
   steadyIdle,
   visibleClasses,
@@ -94,6 +95,19 @@ describe("Hyprland's event lines", () => {
     expect(isSurroundingsEvent("activewindowv2>>0xabc")).toBe(true);
     expect(isSurroundingsEvent("closewindow>>0xabc")).toBe(true);
     expect(isSurroundingsEvent("windowtitle>>0xabc")).toBe(false);
+  });
+});
+
+const monitor = (why: unknown) => JSON.stringify([{ name: "DP-1", directScanoutBlockedBy: why }]);
+
+describe("recordingIn", () => {
+  it("sees a share copying any output from Hyprland's monitors, and nothing from older versions", () => {
+    expect(recordingIn(monitor(["WINDOWED", "RECORD", "CANDIDATE"]))).toBe(true);
+    expect(recordingIn(monitor("WINDOWED, RECORD"))).toBe(true);
+    expect(recordingIn(monitor(["WINDOWED", "CANDIDATE"]))).toBe(false);
+    expect(recordingIn(JSON.stringify([{ name: "DP-1" }]))).toBe(false);
+    expect(recordingIn("not json")).toBeUndefined();
+    expect(recordingIn(JSON.stringify({ error: "unknown request" }))).toBeUndefined();
   });
 });
 

@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 // Companion mode: the whole window becomes one avatar and its bubble, a message from the bubble
 // reaches the thread itself, and the same keys bring the full app back with the message in it.
 
-test("the shortcut swaps the app for the avatar, the bubble sends to the thread, and back", async ({
+test("the shortcut floats the avatar over the app, the bubble sends to the thread, and back", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -11,7 +11,9 @@ test("the shortcut swaps the app for the avatar, the bubble sends to the thread,
   await expect(page.getByTestId("app-shell")).toBeVisible();
 
   await page.keyboard.press("ControlOrMeta+Alt+6");
-  await expect(page.getByTestId("app-shell")).toHaveCount(0);
+  const layer = page.getByTestId("companion");
+  await expect(layer).toHaveAttribute("data-companion-overlay", "true");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
   await expect(page.getByTestId("companion-bubble")).toHaveCount(0);
 
   await page.getByTestId("companion-avatar").click();
@@ -20,6 +22,9 @@ test("the shortcut swaps the app for the avatar, the bubble sends to the thread,
   await bubble.getByLabel("Message the orchestrator").fill("Companion says hello");
   await bubble.getByLabel("Message the orchestrator").press("Enter");
   await expect(bubble.getByLabel("Message the orchestrator")).toHaveValue("");
+  await expect(
+    page.getByTestId("app-shell").getByText("Companion says hello").first(),
+  ).toBeVisible();
 
   await page.keyboard.press("ControlOrMeta+Alt+6");
   await expect(page.getByTestId("app-shell")).toBeVisible();
@@ -29,7 +34,25 @@ test("the shortcut swaps the app for the avatar, the bubble sends to the thread,
   await page.keyboard.press("ControlOrMeta+Alt+6");
   await page.reload();
   await expect(page.getByTestId("companion-avatar")).toBeVisible();
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+});
+
+test("dedicated mode swaps the app for the avatar, and is kept", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/t/t-flaky");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+Alt+6");
+  await page.getByTestId("companion-avatar").click({ button: "right" });
+  await page.getByTestId("companion-dedicated").click();
   await expect(page.getByTestId("app-shell")).toHaveCount(0);
+  await expect(page.getByTestId("companion")).not.toHaveAttribute("data-companion-overlay", "true");
+
+  await page.reload();
+  await expect(page.getByTestId("companion-avatar")).toBeVisible();
+  await expect(page.getByTestId("app-shell")).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+Alt+6");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  await expect(page.getByTestId("companion")).toHaveCount(0);
 });
 
 test("the icon drags to an edge without opening, stays there after a reload, and hovers a hint", async ({
@@ -152,7 +175,7 @@ test("setup links a new orchestrator, turns the companion on and keeps the link"
   await setup.getByTestId("companion-setup-name").fill("Companion e2e");
   await setup.getByTestId("companion-setup-on").click();
 
-  await expect(page.getByTestId("app-shell")).toHaveCount(0);
+  await expect(page.getByTestId("companion")).toHaveAttribute("data-companion-overlay", "true");
   await page.getByTestId("companion-avatar").click();
   await expect(page.getByLabel("Message the orchestrator")).toBeVisible();
 
@@ -231,10 +254,11 @@ test("the chat holds only messages; tasks and the plan open over it from the top
   const sheet = page.getByTestId("companion-sheet");
   await expect(sheet).toHaveAttribute("data-kind", "task");
   await expect(sheet.getByTestId("companion-task-sheet")).toBeVisible();
-  await expect(page.getByTestId("app-shell")).toHaveCount(0);
+  await expect(page.getByTestId("companion")).toHaveAttribute("data-companion-overlay", "true");
 
   await sheet.getByRole("button", { name: "Open in Gram" }).click();
   await expect(page.getByTestId("app-shell")).toBeVisible();
+  await expect(page.getByTestId("companion")).toHaveCount(0);
   await expect(page).toHaveURL(/\/t\//);
 });
 
@@ -299,6 +323,11 @@ test("the agent's private screen streams beside the chat, folds to a chip, comes
     }),
   );
   const side = page.getByTestId("companion-side");
+  const chip = page.getByTestId("companion-side-chip");
+  await expect(chip).toHaveAccessibleName("Watch screen · live");
+  await expect(side).toHaveCount(0);
+  await expect(page.locator("html")).toHaveAttribute("data-companion-sharing", "");
+  await chip.press("Enter");
   await expect(side).toHaveAttribute("data-tab", "screen");
   await expect(side.getByTestId("companion-side-frame")).toHaveAttribute(
     "src",
@@ -309,14 +338,29 @@ test("the agent's private screen streams beside the chat, folds to a chip, comes
 
   await side.getByRole("button", { name: "Minimise" }).click();
   await expect(side).toHaveCount(0);
-  const chip = page.getByTestId("companion-side-chip");
-  await expect(chip).toHaveAccessibleName("Show Screen · live");
+  await expect(chip).toHaveAccessibleName("Watch screen · live");
   await chip.click();
   await expect(side).toBeVisible();
+  await expect(side.getByTestId("companion-side-frame")).toHaveAttribute(
+    "src",
+    /^data:image\/jpeg/,
+  );
 
   await side.getByRole("button", { name: "Stop" }).click();
   await expect(side).toHaveCount(0);
   expect(await page.evaluate(() => window.gramMock!.computerScreenStops.count)).toBe(1);
+  await page.evaluate(() =>
+    window.gramMock!.simulateComputerScreen({ threadId: "t-deps" as never }),
+  );
+  await expect(chip).toBeVisible();
+  await expect(side).toHaveCount(0);
+  await page
+    .getByTestId("companion-bubble")
+    .getByRole("button", { name: "Stop", exact: true })
+    .press("Enter");
+  await expect(chip).toHaveCount(0);
+  await expect(page.locator("html")).not.toHaveAttribute("data-companion-sharing");
+  expect(await page.evaluate(() => window.gramMock!.computerScreenStops.count)).toBe(2);
 });
 
 test("the main window says a private screen is live and can stop it, with the companion closed", async ({
@@ -584,9 +628,21 @@ test("asks stack at the top of the chat, newest first, folded to one card until 
   expect(times).toEqual(times.toSorted((a, b) => b - a));
 
   const where = (await cards.first().getByTestId("companion-ask-where").textContent()) ?? "";
+  const before = await count();
   await cards.first().click();
   const decide = page.getByTestId("companion-decide");
-  await expect(decide.getByTestId("companion-decide-position")).toHaveText(/^1 of \d+$/);
+  const position = decide.getByTestId("companion-decide-position");
+  await expect(position).toHaveText(/^\d+ of \d+$/);
+  const shownAt = async () => {
+    const [at, total] = ((await position.textContent()) ?? "").split(" of ").map(Number);
+    return { at, arrived: (total ?? 0) - before };
+  };
+  await expect
+    .poll(async () => {
+      const { at, arrived } = await shownAt();
+      return arrived >= 0 && at === arrived + 1;
+    })
+    .toBe(true);
   await expect(decide.getByTestId("companion-decide-where")).toHaveText(where);
 });
 
@@ -615,6 +671,8 @@ test("a drag whose release never arrives ends on blur or a buttonless move, neve
   await expect(anchor).not.toHaveAttribute("data-dragging", "true");
   await page.mouse.up();
 
+  // The drag's end snaps the icon to a dock, sliding there; a grab taken mid-slide misses it.
+  await settled(page.getByTestId("companion-avatar"));
   const again = (await page.getByTestId("companion-avatar").boundingBox())!;
   const ax = again.x + again.width / 2;
   const ay = again.y + again.height / 2;
@@ -744,7 +802,7 @@ test("Customize switches the orchestrator the companion talks to, and the switch
   await setup.getByTestId("companion-setup-new").click();
   await setup.getByTestId("companion-setup-name").fill("Companion one");
   await setup.getByTestId("companion-setup-on").click();
-  await expect(page.getByTestId("app-shell")).toHaveCount(0);
+  await expect(page.getByTestId("companion")).toHaveAttribute("data-companion-overlay", "true");
   await page.keyboard.press("ControlOrMeta+Alt+6");
   await expect(page.getByTestId("app-shell")).toBeVisible();
   await page.getByRole("button", { name: /^More/ }).first().click();
@@ -753,7 +811,7 @@ test("Customize switches the orchestrator the companion talks to, and the switch
   await setup.getByTestId("companion-setup-new").click();
   await setup.getByTestId("companion-setup-name").fill("Companion two");
   await setup.getByTestId("companion-setup-on").click();
-  await expect(page.getByTestId("app-shell")).toHaveCount(0);
+  await expect(page.getByTestId("companion")).toHaveAttribute("data-companion-overlay", "true");
 
   const avatar = page.getByTestId("companion-avatar");
   const bubble = page.getByTestId("companion-bubble");
@@ -816,7 +874,7 @@ test("All workspaces gathers both orchestrators' asks, each answer goes home, an
     await setup.getByTestId("companion-setup-new").click();
     await setup.getByTestId("companion-setup-name").fill(name);
     await setup.getByTestId("companion-setup-on").click();
-    await expect(page.getByTestId("app-shell")).toHaveCount(0);
+    await expect(page.getByTestId("companion")).toHaveAttribute("data-companion-overlay", "true");
   }
 
   const avatar = page.getByTestId("companion-avatar");
@@ -927,7 +985,7 @@ test("do not disturb holds a new ask back with a count, and it drops when turned
   await setup.getByTestId("companion-setup-new").click();
   await setup.getByTestId("companion-setup-name").fill("Quiet layer");
   await setup.getByTestId("companion-setup-on").click();
-  await expect(page.getByTestId("app-shell")).toHaveCount(0);
+  await expect(page.getByTestId("companion")).toHaveAttribute("data-companion-overlay", "true");
 
   const workspace = await page.evaluate(
     async () =>

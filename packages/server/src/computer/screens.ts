@@ -51,31 +51,24 @@ export const createComputerScreens = (
   const frameMs = options.frameMs ?? FRAME_MS;
   const idleStopMs = options.idleStopMs ?? IDLE_STOP_MS;
   const listeners = new Set<(event: ComputerViewEvent) => void>();
-  const viewers = new Set<(event: ComputerViewEvent) => void>();
+  const viewers = new Set<{ send: (event: FrameEvent) => void; last?: Buffer }>();
   let live: LiveScreen | undefined;
   let owner: ThreadId | undefined;
   let starting: Promise<LiveScreen> | undefined;
   let state: ScreenEvent = NO_SCREEN;
-  let frame: FrameEvent | undefined;
-  let lastJpeg: Buffer | undefined;
   let frames: ReturnType<typeof setInterval> | undefined;
   let idle: ReturnType<typeof setTimeout> | undefined;
   let looking = false;
 
-  const tell = (event: ComputerViewEvent) => {
-    for (const listener of Array.from(event.type === "frame" ? viewers : listeners))
-      listener(event);
-  };
   const say = (next: ScreenEvent) => {
     state = next;
-    tell(next);
+    for (const listener of Array.from(listeners)) listener(next);
   };
   const forget = () => {
     live = undefined;
     owner = undefined;
     starting = undefined;
-    frame = undefined;
-    lastJpeg = undefined;
+    for (const viewer of viewers) delete viewer.last;
     clearInterval(frames);
     frames = undefined;
     clearTimeout(idle);
@@ -84,17 +77,20 @@ export const createComputerScreens = (
   const look = async (): Promise<Buffer | undefined> => {
     const screen = live;
     if (screen === undefined) return undefined;
+    const watching = Array.from(viewers);
     const jpeg = await screen.capture();
     if (live !== screen) return undefined;
-    if (lastJpeg === undefined || !lastJpeg.equals(jpeg)) {
-      lastJpeg = jpeg;
-      frame = {
+    let frame: FrameEvent | undefined;
+    for (const viewer of watching) {
+      if (!viewers.has(viewer) || viewer.last?.equals(jpeg)) continue;
+      viewer.last = jpeg;
+      frame ??= {
         type: "frame",
         jpeg: jpeg.toString("base64"),
         width: screen.width,
         height: screen.height,
       };
-      tell(frame);
+      viewer.send(frame);
     }
     return jpeg;
   };
@@ -191,14 +187,14 @@ export const createComputerScreens = (
     watch: (listener, withFrames = true) => {
       listeners.add(listener);
       listener(state);
+      const viewer = { send: listener };
       if (withFrames) {
-        viewers.add(listener);
-        if (frame !== undefined) listener(frame);
+        viewers.add(viewer);
         tick();
       }
       return () => {
         listeners.delete(listener);
-        viewers.delete(listener);
+        viewers.delete(viewer);
       };
     },
     stop,

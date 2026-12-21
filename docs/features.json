@@ -1169,7 +1169,7 @@
     },
     {
       "name": "Companion mode",
-      "purpose": "A mode where Gram becomes one small icon with a glass dropdown that talks to the workspace's orchestrator; in the desktop app it is a frameless window of its own over the desktop while the app's window hides.",
+      "purpose": "A mode where Gram becomes one small icon with a glass dropdown that talks to the workspace's orchestrator; in Gram's page it floats over the page, which stays where it was and keeps working (or takes the page's place in its dedicated mode), and in the desktop app it is a frameless window of its own over the desktop while the app's window hides.",
       "code": [
         "apps/web/src/companion/**",
         "apps/web/src/styles/companion.css",
@@ -1204,6 +1204,8 @@
         "apps/web/e2e/companion-voice.spec.ts",
         "apps/web/e2e/companion-skins.spec.ts",
         "apps/web/e2e/companion-kit.spec.ts",
+        "apps/web/e2e/companion-overlay.spec.ts",
+        "apps/web/e2e/companion-window-setup.spec.ts",
         "apps/web/e2e-embed/companion.spec.ts",
         "packages/contracts/src/companion-awareness.test.ts",
         "packages/server/src/attachments/captures.test.ts",

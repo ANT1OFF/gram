@@ -1,6 +1,7 @@
 import type { CompanionPointer, CompanionSurroundings } from "@gram/contracts/desktop-bridge";
 import { Check } from "lucide-react";
 import { useState } from "react";
+import { create } from "zustand";
 
 import { useSubscription } from "@/lib/effects";
 import { useNow } from "@/lib/use-now";
@@ -22,14 +23,30 @@ import { desktopCompanion } from "./desktop-companion";
 
 const calmAround: CompanionSurroundings = { ...CALM };
 
-/** What the desktop around the companion window is doing; calm anywhere else. */
-export function useSurroundings(windowed: boolean): CompanionSurroundings {
-  const [around, setAround] = useState<CompanionSurroundings>(calmAround);
+/** What the shell last said about the desktop around the companion window; unknown until then. */
+export const useAround = create<{ readonly around: CompanionSurroundings | undefined }>()(() => ({
+  around: undefined,
+}));
+
+/**
+ * What the desktop around the companion window is doing, `undefined` while the shell hasn't said
+ * yet (the window just opened or reloaded), which reads as quiet; calm where nothing is watched.
+ */
+export function useSurroundings(windowed: boolean): CompanionSurroundings | undefined {
+  const listens = windowed && desktopCompanion()?.onSurroundings !== undefined;
+  const around = useAround((s) => s.around);
   useSubscription(() => {
-    if (!windowed) return undefined;
-    return desktopCompanion()?.onSurroundings?.(setAround);
-  }, [windowed]);
-  return windowed ? around : calmAround;
+    if (!listens) return undefined;
+    useAround.setState({ around: undefined });
+    const stop = desktopCompanion()?.onSurroundings?.((next) =>
+      useAround.setState({ around: next }),
+    );
+    return () => {
+      stop?.();
+      useAround.setState({ around: undefined });
+    };
+  }, [listens]);
+  return listens ? around : calmAround;
 }
 
 const DND_TICK_MS = 15_000;
@@ -45,12 +62,13 @@ export function useDndWords(): string | undefined {
 }
 
 /** Why the companion keeps its drops to itself now, or nothing. */
-export function useQuiet(around: CompanionSurroundings): QuietReason | undefined {
+export function useQuiet(around: CompanionSurroundings | undefined): QuietReason | undefined {
   const dnd = useQuietStore((s) => s.dnd);
   const meetingApps = useQuietStore((s) => s.meetingApps);
   const whileSharing = useQuietStore((s) => s.whileSharing);
   const now = useDndClock(dnd);
-  return quietReason(whileSharing ? around : { ...around, sharing: false }, dnd, meetingApps, now);
+  const seen = around === undefined || whileSharing ? around : { ...around, sharing: false };
+  return quietReason(seen, dnd, meetingApps, now);
 }
 
 /** Tells the tray the companion's quiet, and takes the tray's do-not-disturb picks. */
@@ -127,6 +145,7 @@ export function QuietControls({ waiting }: { waiting: number }) {
   const whileSharing = useQuietStore((s) => s.whileSharing);
   const setWhileSharing = useQuietStore((s) => s.setWhileSharing);
   const setMeetingApps = useQuietStore((s) => s.setMeetingApps);
+  const watched = useAround((s) => s.around?.watched === true);
   const now = useDndClock(dnd);
   const words = dndWords(dnd, now);
   return (
@@ -192,6 +211,12 @@ export function QuietControls({ waiting }: { waiting: number }) {
         />
         <span>Quiet while the screen is shared</span>
       </button>
+      {!watched && (
+        <p className="px-1.5 text-subtle" data-testid="companion-quiet-unwatched">
+          Gram can't see screen sharing, fullscreen or open apps here, so only Do not disturb keeps
+          it quiet.
+        </p>
+      )}
       <label className="flex flex-col gap-1 px-1.5">
         <span className="text-muted-foreground">Quiet while these apps are open</span>
         <input

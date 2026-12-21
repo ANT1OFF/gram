@@ -1,7 +1,7 @@
 import type { PlanItem, ThreadId, ThreadSummary } from "@gram/contracts";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
-import { useExternalSync } from "@/lib/effects";
+import { useExternalSync, useSubscription } from "@/lib/effects";
 import { useDebounced } from "@/lib/timers";
 import { cn } from "@/lib/utils";
 import type { NeedsYouItem } from "@/orchestration/needs-you-items";
@@ -12,7 +12,9 @@ import { useThreadsStore } from "@/stores/threads";
 import { openTask, useCompanion } from "./companion-store";
 import { X } from "lucide-react";
 
+import { useUnreadResults, type UnreadResult } from "./companion-drops";
 import { CompanionGlyph, CompanionIcon } from "./companion-glyphs";
+import { unreadCountPhrase } from "./companion-pebble";
 
 import {
   activeTool,
@@ -158,6 +160,10 @@ function PeekView({
   icons,
   working,
 }: PeekProps) {
+  const unread = useUnreadResults();
+  const unreadReplies = unread.items.filter((item) => item.tone === "reply").length;
+  const unreadDone = unread.items.length - unreadReplies;
+  const unreadLabel = unreadCountPhrase(unreadReplies, unreadDone);
   const step = own ?? busy;
   const running = working && step?.waiting !== true;
   const line = topLineOf({
@@ -166,6 +172,10 @@ function PeekView({
     plan,
     tasks: needs.length > 0 ? tasks.filter((task) => task.phase !== "needs") : tasks,
   });
+  const displayLine =
+    line ?? (unreadLabel === undefined ? undefined : { tone: "quiet" as const, text: unreadLabel });
+  const toplineRef = useRef<HTMLButtonElement>(null);
+  const peekRef = useRef<HTMLDivElement>(null);
   const [pinned, setPinned] = useState(false);
   const [inside, setInside] = useState(false);
   const [eager, setEager] = useState(false);
@@ -176,9 +186,61 @@ function PeekView({
     setInside(false);
     setEager(false);
   };
+  const closePeek = () => {
+    setPinned(false);
+    setInside(false);
+    setEager(false);
+  };
   const shown = open || pinned;
   const hasMore =
-    hosts.length > 0 || tasks.length > 0 || plan !== undefined || (todos?.length ?? 0) > 0;
+    unread.items.length > 0 ||
+    hosts.length > 0 ||
+    tasks.length > 0 ||
+    plan !== undefined ||
+    (todos?.length ?? 0) > 0;
+  useSubscription(() => {
+    if (!shown) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const active = document.activeElement;
+      const focusInside =
+        peekRef.current?.contains(active) === true || active === toplineRef.current;
+      const nowhere = active === null || active === document.body;
+      if (!focusInside && !(pinned && nowhere)) return;
+      event.preventDefault();
+      closePeek();
+      toplineRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [shown, pinned]);
+  const openUnread = (item: UnreadResult) => {
+    unread.read(item.key);
+    closePeek();
+    if (item.tone === "reply") {
+      useCompanion.getState().showSheet({
+        kind: "reply",
+        threadId: item.threadId,
+        messageId: item.eventId,
+        title: item.title,
+        ...(item.workspace === undefined ? {} : { workspace: item.workspace }),
+      });
+    } else {
+      openTask({
+        id: item.threadId,
+        title: item.title,
+        workspace: item.workspace,
+      });
+    }
+  };
+  const showStatusMark =
+    displayLine !== undefined &&
+    (running || displayLine.tone === "needs" || displayLine.tone === "stuck");
+  const showUnreadMark = unread.items.length > 0 && !showStatusMark;
+  const accessibleTopLine =
+    line !== undefined && unreadLabel !== undefined
+      ? `${line.text}, ${unreadLabel}`
+      : (displayLine?.text ?? "Nothing running");
   return (
     <div
       className="contents"
@@ -191,50 +253,71 @@ function PeekView({
     >
       <div className="companion-toprow flex min-w-0 shrink-0 items-center gap-1.5">
         <button
+          ref={toplineRef}
           type="button"
           data-testid="companion-topline"
-          data-tone={line?.tone}
-          data-rest={line?.tone === "stuck" || undefined}
+          data-tone={displayLine?.tone}
+          data-rest={displayLine?.tone === "stuck" || unread.items.length > 0 || undefined}
           aria-expanded={shown}
-          aria-label={line === undefined ? "Nothing running" : line.text}
-          disabled={line === undefined && !hasMore}
+          aria-label={accessibleTopLine}
+          disabled={displayLine === undefined && !hasMore}
           onWheel={() => {
             setInside(true);
             setEager(true);
           }}
           onClick={() => {
-            if (open && !pinned) return;
+            if (open && !pinned) {
+              setPinned(true);
+              return;
+            }
             setPinned(!pinned);
           }}
           className="companion-topline flex h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left text-meta text-muted-foreground outline-none focus-visible:focus-ring"
         >
-          {line !== undefined && (
+          {displayLine !== undefined && (
             <>
-              {(running || line.tone === "needs" || line.tone === "stuck") && (
+              {showStatusMark && (
                 <span
                   data-testid="companion-working"
                   data-running={running || undefined}
                   className={cn(
                     "grid size-4 shrink-0 place-items-center",
-                    TOP_TONE[line.tone],
-                    line.tone !== "stuck" && "companion-top-mark",
+                    TOP_TONE[displayLine.tone],
+                    displayLine.tone !== "stuck" && "companion-top-mark",
                   )}
                 >
                   <CompanionGlyph
-                    kind={line.tone === "needs" ? "ask" : "working"}
-                    mark={line.tone === "needs" ? "needs" : undefined}
+                    kind={displayLine.tone === "needs" ? "ask" : "working"}
+                    mark={displayLine.tone === "needs" ? "needs" : undefined}
                     live={running}
                   />
+                </span>
+              )}
+              {showUnreadMark && (
+                <span
+                  aria-hidden
+                  data-testid="companion-unread-mark"
+                  className="companion-top-mark grid size-4 shrink-0 place-items-center text-muted-foreground"
+                >
+                  <span className="size-1.5 rounded-full bg-muted-foreground" />
                 </span>
               )}
               <span
                 className={cn(
                   "min-w-0 flex-1 truncate",
-                  line.tone === "needs" && "text-status-needs",
+                  displayLine.tone === "needs" && "text-status-needs",
                 )}
               >
-                {line.text}
+                {displayLine.text}
               </span>
+              {line !== undefined && unread.items.length > 0 && (
+                <span
+                  data-testid="companion-unread-count"
+                  className="shrink-0 font-mono text-meta text-muted-foreground"
+                >
+                  {unread.items.length} ready
+                </span>
+              )}
             </>
           )}
         </button>
@@ -253,10 +336,15 @@ function PeekView({
       </div>
       {shown && hasMore && (
         <div
-          ref={placePeek}
+          ref={(node) => {
+            peekRef.current = node;
+            return placePeek(node);
+          }}
           data-testid="companion-peek"
+          data-pinned={pinned || undefined}
           className="companion-peek absolute inset-x-2 z-10 flex flex-col gap-2 overflow-y-auto overscroll-contain rounded-xl p-2.5"
         >
+          <UnreadList items={unread.items} onOpen={openUnread} onDismiss={unread.read} />
           <PlanList plan={plan} todos={todos} />
           <Tasks tasks={tasks} />
           {hosts.map((summary) => (
@@ -297,6 +385,64 @@ export function ActivityTool({
       onClick={() => showActivity(activity.keys)}
       className="companion-tool"
     />
+  );
+}
+
+function UnreadList({
+  items,
+  onOpen,
+  onDismiss,
+}: {
+  items: readonly UnreadResult[];
+  onOpen: (item: UnreadResult) => void;
+  onDismiss: (key: string) => void;
+}) {
+  if (items.length === 0) return null;
+  const ordered = items.toReversed();
+  return (
+    <section
+      data-testid="companion-unread"
+      aria-label="Unread results"
+      className="flex flex-col gap-0.5"
+    >
+      <h2 className="flex justify-between text-meta text-subtle">
+        <span>Unread</span>
+        <span className="font-mono">{items.length}</span>
+      </h2>
+      {ordered.map((item) => (
+        <div key={item.key} className="group/unread flex min-w-0 items-center gap-1">
+          <button
+            type="button"
+            data-testid="companion-unread-item"
+            data-tone={item.tone}
+            data-workspace-id={item.workspaceId}
+            data-thread-id={item.threadId}
+            onClick={() => onOpen(item)}
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md py-0.5 text-left text-meta outline-none hover:bg-surface-2 focus-visible:focus-ring"
+          >
+            <StatusDot state={item.tone === "done" ? "done" : "idle"} still />
+            <span className="min-w-0 flex-1 truncate">
+              {item.workspace !== undefined && (
+                <span className="text-subtle">{item.workspace} · </span>
+              )}
+              {item.tone === "done" ? item.title : item.text}
+            </span>
+            <span className="max-w-20 shrink-0 truncate text-subtle">
+              {item.tone === "done" ? "done" : "reply"}
+            </span>
+          </button>
+          <button
+            type="button"
+            data-testid="companion-unread-dismiss"
+            aria-label={`Mark ${item.title} as read`}
+            onClick={() => onDismiss(item.key)}
+            className="grid size-5 shrink-0 place-items-center rounded-2xs text-subtle opacity-60 outline-none group-hover/unread:opacity-100 hover:bg-surface-2 hover:text-foreground focus-visible:opacity-100 focus-visible:focus-ring"
+          >
+            <X aria-hidden className="size-3" />
+          </button>
+        </div>
+      ))}
+    </section>
   );
 }
 

@@ -1,6 +1,13 @@
 import type { ThreadId } from "@gram/contracts";
 import { Clock } from "lucide-react";
-import { useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
+import {
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type DragEvent,
+  type ReactNode,
+} from "react";
 
 import { useAttachments } from "@/composer/use-attachments";
 import { useExternalSync, useLatest, useSubscription } from "@/lib/effects";
@@ -12,7 +19,13 @@ import { useThreadFeed } from "@/stores/feeds";
 import { useAvatarDrag } from "./companion-drag";
 import { AwayCard } from "./companion-away";
 import { CompanionFigure } from "./companion-figure";
-import { Avatar, MicRing, useSpokenReplies } from "./companion-pebble";
+import {
+  Avatar,
+  MicRing,
+  unreadCountPhrase,
+  useSpokenReplies,
+  type AvatarCountSummary,
+} from "./companion-pebble";
 import { useDndWords, useFade, useQuiet, useSurroundings, useTrayQuiet } from "./companion-quiet";
 import {
   activeTool,
@@ -23,32 +36,106 @@ import {
   type ActiveTool,
   type AvatarMood,
   type AvatarSignals,
+  type AvatarState,
   type CompanionTask,
   type FollowedReply,
   type SeenReply,
 } from "./companion-model";
+import type { QuietReason } from "./companion-nudges";
 import { EDGE_GAP, ICON_SIZE, placementOf, type Dock, type Placement } from "./companion-position";
 import { Customize } from "./companion-customize";
 import { skinStyle } from "./companion-skin";
 import { cornerStyle, findPlacement, placementAt, useWindowFit } from "./companion-window-fit";
-import { useCompanion } from "./companion-store";
+import { openTask, useCompanion } from "./companion-store";
 import { useCurrentSkin } from "./skin-store";
-import { desktopCompanion } from "./desktop-companion";
+import { stepBack, useCompanionHost } from "./companion-host";
 import {
   DropHeading,
   ReplyWatch,
+  UnreadContext,
   sameHeard,
   useDrop,
   type FollowedThread,
   type Heard,
+  type ObservedThread,
+  type UnreadResult,
 } from "./companion-drops";
 
 const HINT_DWELL_MS = 600;
 
 /**
+ * The hover/focus pill beside the icon. During quiet mode or screen sharing it never leaks reply
+ * excerpts, task titles, workspace names or live tool labels — only generic status and counts.
+ */
+export function avatarHint({
+  fileOver,
+  quiet,
+  dndUntil,
+  waiting,
+  asking,
+  stuck,
+  unseen,
+  toolLabel,
+  state,
+  tasksSummary,
+}: {
+  readonly fileOver: boolean;
+  readonly quiet: QuietReason | undefined;
+  readonly dndUntil: string | undefined;
+  readonly waiting: number;
+  readonly asking: number;
+  readonly stuck: number;
+  readonly unseen: readonly UnreadResult[];
+  readonly toolLabel: string | undefined;
+  readonly state: AvatarState;
+  readonly tasksSummary: string | undefined;
+}): string {
+  if (fileOver) return "Drop to attach";
+  const unreadReplies = unseen.filter((item) => item.tone === "reply").length;
+  const unreadDone = unseen.length - unreadReplies;
+  const unreadWords = unreadCountPhrase(unreadReplies, unreadDone);
+
+  if (quiet !== undefined) {
+    const base =
+      quiet === "dnd"
+        ? dndUntil === undefined
+          ? "Do not disturb"
+          : `Do not disturb ${dndUntil}`
+        : quiet === "sharing"
+          ? "Quiet while sharing"
+          : quiet === "meeting"
+            ? "Quiet during meeting"
+            : "Quiet";
+    const parts = [base];
+    if (waiting > 0) parts.push(`${waiting} waiting`);
+    else if (asking > 0) parts.push(asking === 1 ? "1 ask" : `${asking} asks`);
+    if (stuck > 0) parts.push(`${stuck} failed`);
+    if (unreadWords !== undefined) parts.push(unreadWords);
+    return parts.join(" · ");
+  }
+
+  if (asking > 0 && unreadWords !== undefined) {
+    return `${asking === 1 ? "1 ask" : `${asking} asks`} · ${unreadWords}`;
+  }
+
+  const latest = unseen.at(-1);
+  if (latest !== undefined) {
+    const prefix = `${latest.tone === "done" ? "Done" : "Replied"}${latest.workspace === undefined ? "" : ` · ${latest.workspace}`}`;
+    const body = latest.tone === "done" ? latest.title : latest.text;
+    const more = unseen.length > 1 ? ` · +${unseen.length - 1} more` : "";
+    return `${prefix}: ${body}${more}`;
+  }
+
+  return (
+    toolLabel ??
+    (state === "error" ? "Something failed" : (tasksSummary ?? "Gram · nothing running"))
+  );
+}
+
+/**
  * The companion's icon where the person put it, with what it shows on its own: a hint naming the
- * work under way while it is hovered, a glass drop when a reply lands or something new asks while
- * the dropdown is closed, and the dropdown (`panel`) opened toward the side of the window with room.
+ * work under way while it is hovered, a glass drop when something urgent asks or fails while the
+ * dropdown is closed, and the dropdown (`panel`) opened toward the side of the window with room.
  */
 export function CompanionPresence({
   threadId,
@@ -65,7 +152,7 @@ export function CompanionPresence({
   workspace,
 }: {
   threadId: ThreadId | undefined;
-  /** In "All workspaces": every orchestrator it follows, whose replies drop out. */
+  /** In "All workspaces": every orchestrator it follows, whose replies are tracked. */
   others?: readonly FollowedThread[] | undefined;
   /** In "All workspaces": the workspace `threadId` is in. */
   workspace?: { readonly name: string; readonly id: string } | undefined;
@@ -76,7 +163,7 @@ export function CompanionPresence({
   /** A running worker's line, for the hint when the companion's own turn names no tool. */
   busy: ActiveTool | undefined;
   needs: readonly NeedsYouItem[];
-  /** The work it follows, whose endings drop out and ping; `undefined` until it has loaded. */
+  /** The work it follows, whose endings are tracked; `undefined` until it has loaded. */
   tasks: readonly CompanionTask[] | undefined;
   /** Its own thread's turn is over, so its latest reply is final. */
   settled: boolean;
@@ -155,18 +242,19 @@ function ThreadPresence({
   const report = useLatest((id: string, next: Heard) =>
     setHeard((before) => (sameHeard(before[id], next) ? before : { ...before, [id]: next })),
   );
-  const ownReply =
+  const ownSettled = settled && own === undefined;
+  const ownReply: FollowedReply | undefined =
     reply === undefined || replyId === undefined
       ? undefined
       : {
           id: replyId,
+          threadId,
           text: reply,
-          settled: settled && own === undefined,
+          settled: ownSettled,
           ...(workspace === undefined
             ? {}
             : { workspace: workspace.name, workspaceId: workspace.id }),
         };
-  useSpokenReplies(ownReply);
   const followed = others?.filter((each) => each.threadId !== threadId) ?? [];
   const replies =
     others === undefined
@@ -178,6 +266,34 @@ function ThreadPresence({
             return got === undefined ? [] : [got];
           }),
         ];
+  const observed: readonly ObservedThread[] = [
+    {
+      threadId,
+      loaded,
+      ...(workspace === undefined ? {} : { workspace: workspace.name, workspaceId: workspace.id }),
+      ...(ownReply === undefined
+        ? {}
+        : { reply: { id: ownReply.id, text: ownReply.text, settled: ownReply.settled } }),
+    },
+    ...followed.map((each) => {
+      const got = heard[each.threadId];
+      return {
+        threadId: each.threadId,
+        loaded: got?.loaded === true,
+        workspace: each.workspace,
+        workspaceId: each.workspaceId,
+        ...(got?.reply === undefined
+          ? {}
+          : {
+              reply: {
+                id: got.reply.id,
+                text: got.reply.text,
+                settled: got.reply.settled,
+              },
+            }),
+      };
+    }),
+  ];
   const allLoaded = loaded && followed.every((each) => heard[each.threadId]?.loaded === true);
   return (
     <>
@@ -197,10 +313,15 @@ function ThreadPresence({
         tasks={tasks}
         tool={tool}
         reply={
-          reply === undefined || replyId === undefined ? undefined : { id: replyId, text: reply }
+          reply === undefined || replyId === undefined
+            ? undefined
+            : { id: replyId, threadId, text: reply }
         }
+        ownReply={ownReply}
+        ownLoaded={loaded}
         replies={replies}
-        settled={settled && own === undefined}
+        observed={observed}
+        settled={ownSettled}
         loaded={others === undefined ? loaded : allLoaded}
         panel={panel}
         beside={beside}
@@ -240,7 +361,10 @@ function Presence({
   tasks,
   tool,
   reply,
+  ownReply,
+  ownLoaded = true,
   replies,
+  observed,
   settled,
   loaded,
   panel,
@@ -256,7 +380,10 @@ function Presence({
   tasks: readonly CompanionTask[] | undefined;
   tool: ActiveTool | undefined;
   reply: SeenReply | undefined;
+  ownReply?: FollowedReply | undefined;
+  ownLoaded?: boolean;
   replies?: readonly FollowedReply[] | undefined;
+  observed?: readonly ObservedThread[] | undefined;
   settled: boolean;
   loaded: boolean;
   panel: ReactNode;
@@ -264,6 +391,7 @@ function Presence({
   windowed: boolean;
 }) {
   const open = useCompanion((s) => s.open);
+  const sheet = useCompanion((s) => s.sheet);
   const customizing = useCompanion((s) => s.customizing);
   const setOpen = useCompanion((s) => s.setOpen);
   const dock = useCompanion((s) => s.dock);
@@ -271,16 +399,20 @@ function Presence({
   const quiet = useQuiet(around);
   const dndOnNow = quiet === "dnd";
   const dndUntil = useDndWords();
+  useSpokenReplies(ownReply, { loaded: ownLoaded, quiet: quiet !== undefined });
   const drop = useDrop({
     open,
+    sheet,
+    activeThreadId: threadId,
     loaded,
     reply,
     replies,
+    observed,
     settled,
     needs,
     tasks,
     quiet: quiet !== undefined,
-    idleSince: around.idleSince,
+    idleSince: around?.idleSince,
   });
   useTrayQuiet(windowed, drop.waiting);
   const [hovered, setHovered] = useState(false);
@@ -294,6 +426,15 @@ function Presence({
   const shownTasks = openTasks(tasks ?? [], dismissed);
   const stuck = shownTasks.filter((task) => task.phase === "failed").length;
   const asking = Math.max(needs.length, shownTasks.filter((task) => task.phase === "needs").length);
+  const unreadReplies = drop.unseen.filter((item) => item.tone === "reply").length;
+  const unreadDone = drop.unseen.length - unreadReplies;
+  const counts: AvatarCountSummary = {
+    asking,
+    stuck,
+    waiting: drop.waiting,
+    unreadReplies,
+    unreadDone,
+  };
   const listening = useCompanion((s) => s.listening);
   const skin = useCurrentSkin();
   const state = companionState({
@@ -343,9 +484,9 @@ function Presence({
   });
   const faded = useFade(
     windowed,
-    drop.shown !== undefined || drop.waiting > 0 || away !== undefined,
+    drop.shown !== undefined || away !== undefined,
     open || customizing || nativeDragging || dragging !== undefined || hovered,
-    around.fullscreen,
+    around?.fullscreen === true,
   );
   if (resting && placed) setPlaced(false);
   useExternalSync(() => {
@@ -360,30 +501,37 @@ function Presence({
     resting ? cornerKnown : placed,
   );
 
+  const host = useCompanionHost();
   useSubscription(() => {
+    if (host === "overlay") return undefined;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
-      const companion = useCompanion.getState();
-      if (companion.sheet !== undefined) companion.showSheet(undefined);
-      else if (companion.open) {
-        companion.setOpen(false);
-        if (windowed) desktopCompanion()?.dismiss?.();
-      }
+      stepBack(host);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [windowed]);
-  const latest = drop.unseen.at(-1);
-  const hint = fileOver
-    ? "Drop to attach"
-    : dndOnNow
-      ? `Do not disturb ${dndUntil ?? ""}${drop.waiting > 0 ? ` · ${drop.waiting} waiting` : ""}`
-      : latest !== undefined
-        ? `${latest.tone === "done" ? "Done" : "Replied"}${latest.workspace === undefined ? "" : ` · ${latest.workspace}`}: ${latest.title ?? latest.text}`
-        : (tool?.label ??
-          (state === "error"
-            ? "Something failed"
-            : (tasksLine(shownTasks) ?? "Gram · nothing running")));
+  }, [host]);
+
+  const hint = avatarHint({
+    fileOver,
+    quiet,
+    dndUntil,
+    waiting: drop.waiting,
+    asking,
+    stuck,
+    unseen: drop.unseen,
+    toolLabel: tool?.label,
+    state,
+    tasksSummary: tasksLine(shownTasks),
+  });
+  const readUnread = useLatest(drop.read);
+  const unreadContext = useMemo(
+    () => ({
+      items: drop.unseen,
+      read: (key: string) => readUnread.current(key),
+    }),
+    [drop.unseen, readUnread],
+  );
   const files = {
     onDragEnter: (event: DragEvent<HTMLButtonElement>) => {
       if (onFiles === undefined || !event.dataTransfer.types.includes("Files")) return;
@@ -414,7 +562,7 @@ function Presence({
       data-windowed={windowed || undefined}
       data-dragging={dragging !== undefined || undefined}
       data-faded={faded || undefined}
-      data-hidden={(windowed && around.fullscreen) || undefined}
+      data-hidden={(windowed && around?.fullscreen === true) || undefined}
       data-quiet={quiet}
       className="companion-anchor absolute"
       style={{
@@ -468,6 +616,8 @@ function Presence({
         open={open}
         lifted={dragging !== undefined}
         label={tool?.label}
+        counts={counts}
+        quiet={quiet}
         onHover={onHover}
         {...handlers}
         fileOver={fileOver}
@@ -492,10 +642,10 @@ function Presence({
             data-placement={`${placement.vertical}-${placement.horizontal}`}
           >
             {open ? (
-              <>
+              <UnreadContext value={unreadContext}>
                 {panel}
                 {beside}
-              </>
+              </UnreadContext>
             ) : customizing ? (
               <Customize windowed={windowed} threadId={threadId} waiting={drop.waiting} />
             ) : away !== undefined ? (
@@ -512,28 +662,33 @@ function Presence({
                 }}
               />
             ) : (
-              drop.shown !== undefined && (
+              dropShown !== undefined && (
                 <button
                   type="button"
-                  key={drop.shown.key}
+                  key={dropShown.key}
                   data-testid="companion-drop"
-                  data-tone={drop.shown.tone}
+                  data-tone={dropShown.tone}
                   onClick={() => {
-                    const shown = drop.shown;
                     drop.dismiss();
-                    if (shown?.workspaceId !== undefined)
-                      useCompanion.getState().setSendTo(shown.workspaceId);
-                    if (shown?.tone === "needs")
-                      useCompanion.getState().showSheet({ kind: "decide", start: shown.key });
-                    else setOpen(true);
+                    if (dropShown.tone === "needs") {
+                      useCompanion.getState().showSheet({ kind: "decide", start: dropShown.key });
+                    } else if (dropShown.tone === "failed" && dropShown.threadId !== undefined) {
+                      openTask({
+                        id: dropShown.threadId,
+                        title: dropShown.title ?? dropShown.text,
+                        workspace: dropShown.workspace,
+                      });
+                    } else {
+                      setOpen(true);
+                    }
                   }}
                   className={cn(
                     "companion-glass companion-drop max-w-64 px-3 py-2 text-left text-body leading-snug text-foreground",
                     placement.vertical === "below" ? "origin-top" : "origin-bottom",
                   )}
                 >
-                  <DropHeading drop={drop.shown} />
-                  {drop.shown.text}
+                  <DropHeading drop={dropShown} />
+                  {dropShown.text}
                 </button>
               )
             )}

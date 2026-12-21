@@ -18,6 +18,7 @@ import {
   useComposerDictation,
 } from "@/dictation/composer-dictation";
 import { HOLD_MS } from "@/dictation/push-to-talk";
+import { formatKeys, isMac } from "@/keyboard/registry";
 import { useExternalSync, useLatest, useMountEffect, useSubscription } from "@/lib/effects";
 
 import {
@@ -34,6 +35,8 @@ import {
   useAwarenessSettings,
 } from "./companion-awareness";
 import { OwnAsk } from "./companion-asks";
+import { handBack, useCompanionHost } from "./companion-host";
+import { useCompanionSetupReady } from "./companion-setup-storage";
 import { CompanionIcon } from "./companion-glyphs";
 import { AllowedLine, CaptureChip, LookAsk, LookTool, SendsLine } from "./companion-look";
 import {
@@ -55,6 +58,29 @@ import {
   type MicPhase,
 } from "./companion-voice";
 import { desktopCompanion } from "./desktop-companion";
+
+/** Sends and puts the companion away, giving the keyboard back to what the person was in. */
+export const SEND_AND_RETURN = "mod+enter";
+
+/**
+ * Which send a key press in the box asks for: Enter sends and keeps the chat open for a follow-up,
+ * Mod+Enter sends and puts the companion away, Shift+Enter is a new line. A held key repeating sends
+ * nothing more, and neither does a key that is still composing text.
+ */
+export function sendKey(
+  event: Pick<
+    KeyboardEvent,
+    "key" | "shiftKey" | "ctrlKey" | "metaKey" | "altKey" | "repeat" | "isComposing"
+  >,
+  mac: boolean,
+): "send" | "sendAndReturn" | "repeat" | undefined {
+  if (event.key !== "Enter" || event.shiftKey || event.altKey || event.isComposing)
+    return undefined;
+  if (event.repeat) return "repeat";
+  const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  if (mod) return "sendAndReturn";
+  return event.ctrlKey || event.metaKey ? undefined : "send";
+}
 
 export interface SayTo {
   readonly current: string;
@@ -81,6 +107,9 @@ export function Say({
   tools?: ReactNode;
 }) {
   const api = useApi();
+  const host = useCompanionHost();
+  const setupIn = useCompanionSetupReady((s) => s.ready);
+  const returnAfter = useRef(false);
   const setSendTo = useCompanion((s) => s.setSendTo);
   const threadId = summary.thread.id;
   const key = draftKey(threadId);
@@ -191,7 +220,9 @@ export function Say({
   });
   const ready = attachments.ready;
   const canSend =
-    !attachments.uploading && (text.trim() !== "" || ready.length > 0 || capture !== undefined);
+    setupIn &&
+    !attachments.uploading &&
+    (text.trim() !== "" || ready.length > 0 || capture !== undefined);
   const holdCapture = (file: File | undefined) => {
     if (heldUrl.current !== undefined) URL.revokeObjectURL(heldUrl.current);
     const url = file === undefined ? undefined : URL.createObjectURL(file);
@@ -302,6 +333,8 @@ export function Say({
   );
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    const andReturn = returnAfter.current;
+    returnAfter.current = false;
     if (!canSend || asking !== undefined) return;
     const message = text.trim();
     setLookNote(undefined);
@@ -322,6 +355,9 @@ export function Say({
     put(key, { text: "", caret: undefined });
     setListening(false);
     void deliver(message, capture?.file);
+    if (!andReturn) return;
+    useCompanion.getState().setOpen(false);
+    handBack(host);
   };
   const onDrop = (event: DragEvent<HTMLFormElement>) => {
     if (!event.dataTransfer.types.includes("Files")) return;
@@ -444,10 +480,13 @@ export function Say({
                 });
             }}
             onBlur={() => setListening(false)}
+            aria-keyshortcuts={isMac() ? "Enter Meta+Enter" : "Enter Control+Enter"}
             onKeyDown={(event) => {
-              if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+              const send = sendKey(event.nativeEvent, isMac());
+              if (send === undefined) return;
               event.preventDefault();
-              if (event.repeat) return;
+              if (send === "repeat") return;
+              returnAfter.current = send === "sendAndReturn";
               event.currentTarget.form?.requestSubmit();
             }}
             onPaste={(event) => {
@@ -511,6 +550,7 @@ export function Say({
           size="icon-sm"
           className="rounded-full"
           aria-label="Send"
+          title={`Send · ${formatKeys(SEND_AND_RETURN)} sends and puts the companion away`}
           disabled={!canSend}
         >
           <ArrowUp />

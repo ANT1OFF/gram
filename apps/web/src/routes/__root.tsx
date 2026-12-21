@@ -8,8 +8,7 @@ import {
   isCompanionWindow,
   useDesktopCompanionSync,
 } from "@/companion/desktop-companion";
-import { useCompanionGlobalKeys } from "@/companion/companion-global-keys";
-import { useCompanionSetupRelay } from "@/companion/companion-setup-relay";
+import { useCompanionDesktopSetup } from "@/companion/companion-setup-relay";
 import { ThemeRoot } from "@/components/theme-root";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { NeedsYouSource } from "@/orchestration/use-needs-you";
@@ -38,6 +37,7 @@ function RootLayout() {
 
 function CompanionWindowRoot() {
   useCompanionWindowLifecycle();
+  useCompanionDesktopSetup();
   return (
     <ThemeRoot>
       <TooltipProvider>
@@ -54,21 +54,26 @@ function AppRoot() {
   useAppLifecycle();
   usePreloadAfterPaint();
   const companion = useCompanion((s) => s.on);
+  const dedicated = useCompanion((s) => s.dedicated);
   useDesktopCompanionSync();
-  useCompanionGlobalKeys();
-  useCompanionSetupRelay();
+  useCompanionDesktopSetup();
   const inPlace = companion && desktopCompanion() === undefined;
 
   return (
     <ThemeRoot>
       <TooltipProvider>
         <NeedsYouSource />
-        {inPlace ? (
+        {inPlace && dedicated ? (
           <Suspense fallback={null}>
             <CompanionShell />
           </Suspense>
         ) : (
           <AppShell />
+        )}
+        {inPlace && !dedicated && (
+          <Suspense fallback={null}>
+            <CompanionShell overlay />
+          </Suspense>
         )}
         <AppOverlays />
       </TooltipProvider>

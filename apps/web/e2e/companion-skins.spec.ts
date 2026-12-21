@@ -58,7 +58,7 @@ const turnOn = async (page: Page) => {
   await setup.getByTestId("companion-setup-new").click();
   await setup.getByTestId("companion-setup-name").fill("Companion e2e");
   await setup.getByTestId("companion-setup-on").click();
-  await expect(page.getByTestId("app-shell")).toHaveCount(0);
+  await expect(page.getByTestId("companion")).toHaveAttribute("data-companion-overlay", "true");
 };
 
 const figure = (page: Page) => page.getByTestId("companion-avatar").getByTestId("companion-figure");

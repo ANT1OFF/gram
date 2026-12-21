@@ -3,6 +3,7 @@ import { useState, type KeyboardEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 
+import { useGlobalKeysTaken } from "./companion-global-keys";
 import { useCompanion } from "./companion-store";
 import { desktopCompanion } from "./desktop-companion";
 
@@ -76,6 +77,8 @@ export function GlobalKeysField() {
   const keys = useCompanion((s) => s.globalKeys);
   const setKey = useCompanion((s) => s.setGlobalKey);
   const [capturing, setCapturing] = useState<keyof CompanionGlobalKeys | undefined>(undefined);
+  const [clash, setClash] = useState<keyof CompanionGlobalKeys | undefined>(undefined);
+  const taken = useGlobalKeysTaken((s) => s.taken);
   if (window.gram?.platform === "linux")
     return (
       <p data-testid="companion-keys-linux" className="text-meta text-muted-foreground">
@@ -99,6 +102,12 @@ export function GlobalKeysField() {
     }
     const accelerator = acceleratorFrom(event, mac);
     if (accelerator === undefined) return;
+    const other = ROWS.find((row) => row.name !== name && keys[row.name] === accelerator);
+    if (other !== undefined) {
+      setClash(name);
+      return;
+    }
+    setClash(undefined);
     setKey(name, accelerator);
     setCapturing(undefined);
   };
@@ -108,8 +117,14 @@ export function GlobalKeysField() {
       {ROWS.map(({ name, label }) => {
         const current = keys[name];
         const listening = capturing === name;
+        const note =
+          listening && clash === name
+            ? `${ROWS.find((row) => row.name !== name)?.label ?? "Another"} has those keys`
+            : !listening && current !== undefined && taken.includes(name)
+              ? "Another app holds these keys"
+              : undefined;
         return (
-          <div key={name} className="flex items-center justify-between gap-2">
+          <div key={name} className="flex flex-wrap items-center justify-between gap-x-2">
             <span className="text-muted-foreground">{label}</span>
             <Button
               type="button"
@@ -117,9 +132,16 @@ export function GlobalKeysField() {
               variant="outline"
               data-testid={`companion-key-${name}`}
               aria-label={`${label}: ${listening ? "press the keys" : current === undefined ? "off" : current}. Change`}
-              onClick={() => setCapturing(listening ? undefined : name)}
+              aria-describedby={note === undefined ? undefined : `companion-key-${name}-note`}
+              onClick={() => {
+                setClash(undefined);
+                setCapturing(listening ? undefined : name);
+              }}
               onKeyDown={listening ? capture(name) : undefined}
-              onBlur={() => setCapturing(undefined)}
+              onBlur={() => {
+                setClash(undefined);
+                setCapturing(undefined);
+              }}
               className="font-mono"
             >
               {listening
@@ -128,6 +150,16 @@ export function GlobalKeysField() {
                   ? "Off"
                   : acceleratorLabel(current, mac)}
             </Button>
+            {note !== undefined && (
+              <span
+                id={`companion-key-${name}-note`}
+                role="status"
+                data-testid={`companion-key-${name}-note`}
+                className="basis-full text-right text-status-needs"
+              >
+                {note}
+              </span>
+            )}
           </div>
         );
       })}

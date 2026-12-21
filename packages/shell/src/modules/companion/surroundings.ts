@@ -103,6 +103,22 @@ export function visibleClasses(clientsJson: string, monitorsJson: string): reado
 }
 
 /**
+ * Whether Hyprland's `j/monitors` says some output is being copied by a screen share now: since
+ * 0.57 a monitor lists `RECORD` among why direct scanout is blocked while any live share session
+ * (an output, region, window or workspace) copies it. Older versions don't say, which reads false;
+ * an answer that isn't a list of monitors is `undefined`: nothing can be told from it.
+ */
+export function recordingIn(monitorsJson: string): boolean | undefined {
+  const monitors = parse(monitorsJson);
+  if (!Array.isArray(monitors)) return undefined;
+  return monitors.some((monitor) => {
+    const why = record(monitor)?.["directScanoutBlockedBy"];
+    if (Array.isArray(why)) return why.includes("RECORD");
+    return typeof why === "string" && why.split(/[\s,]+/u).includes("RECORD");
+  });
+}
+
+/**
  * Whether a `screencast>>STATE,OWNER` line says a share started (`true`) or stopped (`false`);
  * `undefined` for any other line.
  */
@@ -127,6 +143,7 @@ export const isPersonEvent = (line: string): boolean =>
 export const sameSurroundings = (a: CompanionSurroundings, b: CompanionSurroundings): boolean =>
   a.fullscreen === b.fullscreen &&
   a.sharing === b.sharing &&
+  a.watched === b.watched &&
   a.idleSince === b.idleSince &&
   a.classes.length === b.classes.length &&
   a.classes.every((each, index) => each === b.classes[index]);

@@ -38,11 +38,13 @@ export function Sheet({
   const pick = usePick();
   const sheetSize = useCompanion((s) => s.sizes.sheet);
   const title = sheet.kind === "mock" ? sheet.mock.title : sheet.title;
+  const workspace = sheet.kind === "reply" || sheet.kind === "task" ? sheet.workspace : undefined;
   const openIn = sheet.kind === "doc" ? undefined : sheet.threadId;
   return (
     <section
       data-testid="companion-sheet"
       data-kind={sheet.kind}
+      data-thread-id={openIn}
       aria-label={title}
       style={sizedStyle(sheetSize)}
       className="companion-glass companion-sheet relative flex max-h-[min(42rem,calc(100dvh-6rem))] w-[min(34rem,calc(100vw-2rem))] flex-col"
@@ -52,7 +54,17 @@ export function Sheet({
         <Button size="icon-sm" variant="ghost" aria-label="Back to the chat" onClick={close}>
           <ArrowLeft />
         </Button>
-        <h2 className="min-w-0 flex-1 truncate font-heading text-body font-semibold">{title}</h2>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <h2 className="truncate font-heading text-body font-semibold">{title}</h2>
+          {workspace !== undefined && (
+            <span
+              data-testid="companion-sheet-workspace"
+              className="truncate text-meta text-subtle"
+            >
+              {workspace}
+            </span>
+          )}
+        </div>
         {openIn !== undefined && (
           <Button size="xs" variant="ghost" onClick={() => onOpen(openIn)}>
             <ExternalLink />

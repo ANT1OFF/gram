@@ -31,12 +31,14 @@ export type CompanionSheet =
       readonly kind: "task";
       readonly threadId: ThreadId;
       readonly title: string;
+      readonly workspace?: string;
     }
   | {
       readonly kind: "reply";
       readonly threadId: ThreadId;
       readonly messageId: string;
       readonly title: string;
+      readonly workspace?: string;
     }
   | {
       readonly kind: "picture";
@@ -115,8 +117,15 @@ const readSize = (value: unknown): SurfaceSize | undefined => {
 };
 
 export interface CompanionState {
-  /** The whole window is the companion: one icon and its dropdown, nothing else of Gram's. */
+  /** Companion mode is on: its icon and dropdown, over the app or in place of it. */
   readonly on: boolean;
+  /**
+   * In Gram's own page (not the desktop app's companion window): the companion takes the whole page
+   * in place of the app. Off, the default, it floats over the app, which stays where it was and
+   * keeps working underneath.
+   */
+  readonly dedicated: boolean;
+  setDedicated(dedicated: boolean): void;
   /** The dropdown is open beside the icon. */
   readonly open: boolean;
   /** Where the icon rests, kept across launches. */
@@ -209,6 +218,8 @@ export const useCompanion = create<CompanionState>()(
   persist(
     (set) => ({
       on: false,
+      dedicated: false,
+      setDedicated: (dedicated) => set({ dedicated }),
       open: false,
       dock: DEFAULT_DOCK,
       workspaceId: undefined,
@@ -252,7 +263,7 @@ export const useCompanion = create<CompanionState>()(
         }),
       side: {
         tab: undefined,
-        minimised: false,
+        minimised: true,
         mock: undefined,
         preview: undefined,
         activity: false,
@@ -312,6 +323,7 @@ export const useCompanion = create<CompanionState>()(
       storage: setupStorage(),
       partialize: ({
         on,
+        dedicated,
         dock,
         workspaceId,
         all,
@@ -340,6 +352,7 @@ export const useCompanion = create<CompanionState>()(
         animations,
         dismissed,
         on,
+        dedicated,
         dock,
         workspaceId,
         skin,
@@ -349,6 +362,7 @@ export const useCompanion = create<CompanionState>()(
       merge: (stored, current) => {
         const {
           on,
+          dedicated,
           dock,
           workspaceId,
           all,
@@ -374,6 +388,7 @@ export const useCompanion = create<CompanionState>()(
           animations?: unknown;
           dismissed?: unknown;
           on?: unknown;
+          dedicated?: unknown;
           dock?: unknown;
           workspaceId?: unknown;
           skin?: unknown;
@@ -388,6 +403,7 @@ export const useCompanion = create<CompanionState>()(
           focuses: kept,
           focus: typeof focus === "string" && kept.some((f) => f.id === focus) ? focus : undefined,
           on: on === true,
+          dedicated: dedicated === true,
           dock: readDock(dock),
           ...(typeof workspaceId === "string" ? { workspaceId } : {}),
           all: all !== false,
@@ -417,8 +433,17 @@ export const useCompanion = create<CompanionState>()(
 );
 
 /** A task's own sheet, where it stands and what it said last, without leaving the companion. */
-export const openTask = (task: { readonly id: ThreadId; readonly title: string }): void =>
-  useCompanion.getState().showSheet({ kind: "task", threadId: task.id, title: task.title });
+export const openTask = (task: {
+  readonly id: ThreadId;
+  readonly title: string;
+  readonly workspace?: string | undefined;
+}): void =>
+  useCompanion.getState().showSheet({
+    kind: "task",
+    threadId: task.id,
+    title: task.title,
+    ...(task.workspace === undefined ? {} : { workspace: task.workspace }),
+  });
 
 const onStorage = (event: StorageEvent) => {
   if (event.key === "gram.companion") void useCompanion.persist.rehydrate();

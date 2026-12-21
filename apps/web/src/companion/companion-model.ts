@@ -296,12 +296,19 @@ export interface Drop {
   /** The workspace it came from, named when the companion follows every workspace. */
   readonly workspace?: string;
   readonly workspaceId?: string;
+  /** The thread the event came from (orchestrator for replies, worker for tasks, target for asks). */
+  readonly threadId?: ThreadId;
+  /** The reply's message id, for opening its exact source. */
+  readonly messageId?: string;
+  /** Canonical workspace+thread+event key for deduplicating cards and OS alerts. */
+  readonly eventKey?: string;
 }
 
 /** A reply as the drops see it: its message, so the same reply never speaks twice. */
 export interface SeenReply {
   readonly id: string;
   readonly text: string;
+  readonly threadId?: ThreadId;
 }
 
 /** One orchestrator's latest reply, for a companion that follows several. */
@@ -319,6 +326,14 @@ const fromWorkspace = (source: {
   ...(source.workspace === undefined ? {} : { workspace: source.workspace }),
   ...(source.workspaceId === undefined ? {} : { workspaceId: source.workspaceId }),
 });
+
+/** Canonical key for a reply event, scoped by workspace and thread when known. */
+export const replyEventKey = (
+  reply: Pick<FollowedReply, "id" | "threadId" | "workspaceId">,
+): string =>
+  reply.workspaceId === undefined && reply.threadId === undefined
+    ? reply.id
+    : `${reply.workspaceId ?? ""}:${reply.threadId ?? ""}:${reply.id}`;
 
 /** What the drops have already noticed, so only something new speaks. */
 export interface DropSeen {
@@ -354,6 +369,7 @@ export function noticeDrops(
     readonly needs: readonly {
       readonly key: string;
       readonly title: string;
+      readonly threadId?: ThreadId | undefined;
       readonly workspace?: string | undefined;
       readonly workspaceId?: string | undefined;
     }[];
@@ -378,6 +394,8 @@ export function noticeDrops(
           key: fresh.key,
           tone: "needs",
           text: excerpt(fresh.title, 90),
+          ...(fresh.threadId === undefined ? {} : { threadId: fresh.threadId }),
+          eventKey: `needs:${fresh.workspaceId ?? ""}:${fresh.threadId ?? ""}:${fresh.key}`,
           ...fromWorkspace(fresh),
         }
       : undefined;
@@ -390,25 +408,38 @@ export function noticeDrops(
           title: newEnding.title,
           ...(newEnding.blocked === true ? { word: "Blocked" } : {}),
           text: excerpt(newEnding.line ?? newEnding.title, 140),
+          threadId: newEnding.id,
+          eventKey: `end:${newEnding.workspaceId ?? ""}:${newEnding.id}:${newEnding.phase}:${newEnding.at}`,
           ...fromWorkspace(newEnding),
         }
       : undefined;
   const followed: readonly FollowedReply[] =
     now.replies ?? (now.reply === undefined ? [] : [{ ...now.reply, settled: now.settled }]);
-  const replyNew = followed.find((each) => each.settled && !seen.replies.includes(each.id));
+  const replyNew = followed.find(
+    (each) =>
+      each.settled &&
+      !seen.replies.includes(replyEventKey(each)) &&
+      !seen.replies.includes(each.id),
+  );
   const reply: Drop | undefined =
     speaks && ask === undefined && replyNew !== undefined
       ? {
-          key: `reply:${replyNew.id}`,
+          key: `reply:${replyEventKey(replyNew)}`,
           tone: "reply",
           text: excerpt(replyNew.text, 160),
+          ...(replyNew.threadId === undefined ? {} : { threadId: replyNew.threadId }),
+          messageId: replyNew.id,
+          eventKey: `reply:${replyNew.workspaceId ?? ""}:${replyNew.threadId ?? ""}:${replyNew.id}`,
           ...fromWorkspace(replyNew),
         }
       : undefined;
   const quiet = !speaks;
   const replies = quiet
-    ? followed.map((each) => each.id).reduce(keep, seen.replies)
-    : keep(seen.replies, reply === undefined ? undefined : replyNew?.id);
+    ? followed.map(replyEventKey).reduce(keep, seen.replies)
+    : keep(
+        seen.replies,
+        reply === undefined || replyNew === undefined ? undefined : replyEventKey(replyNew),
+      );
   const endings = now.endings
     .map(endingKey)
     .filter(() => quiet || !seen.tasksLoaded || ended !== undefined)
