@@ -298,9 +298,6 @@ export function Transcript({
   const working = useThreadsStore(
     (s) => conversationOnly && WORKING.has(s.byId[threadId]?.status ?? ""),
   );
-  const workingSince = working
-    ? (loadedMessages.findLast((message) => message.role === "user")?.metadata?.createdAt ?? 0)
-    : undefined;
   const compactingLine = conversationOnly ? undefined : compaction;
   const startLine = conversationOnly ? undefined : startSteps;
   const stopLine = conversationOnly && !simple ? undefined : stopReceipt;
@@ -308,19 +305,7 @@ export function Transcript({
     () => (simple ? closingWords(messages, inProgress) : NO_CLOSINGS),
     [simple, messages, inProgress],
   );
-  const silentLine = useMemo(
-    () => simple && !inProgress && !waitLine && endedUnanswered(messages),
-    [simple, inProgress, waitLine, messages],
-  );
   const sendsReplies = useThreadsStore((s) => s.byId[threadId]?.thread.profile?.replies === "sent");
-  const tailLine =
-    compactingLine !== undefined ||
-    startLine !== undefined ||
-    stopLine !== undefined ||
-    waitLine ||
-    silentLine ||
-    workingSince !== undefined;
-  const endRoom = FADE_PX + (tailLine ? compactingRow : 0);
   const orchestrated = useOrchestratorStreamContext() !== undefined;
   const background = useThreadsStore((s) => s.byId[threadId]?.background);
   const hasCard = useHasHostCard();
@@ -349,6 +334,24 @@ export function Transcript({
     }, [runningSubagentRuns, messages, subagents, subagentUsage, streamingIds, background]),
     sameIds,
   );
+  const unanswered = useMemo(
+    () => simple && !inProgress && !waitLine && stopLine === undefined && endedUnanswered(messages),
+    [simple, inProgress, waitLine, stopLine, messages],
+  );
+  const behindTheScenes = workingCalls.size > 0 || (background?.length ?? 0) > 0;
+  const silentLine = unanswered && !behindTheScenes;
+  const workingSince =
+    working || (unanswered && behindTheScenes)
+      ? (loadedMessages.findLast((message) => message.role === "user")?.metadata?.createdAt ?? 0)
+      : undefined;
+  const tailLine =
+    compactingLine !== undefined ||
+    startLine !== undefined ||
+    stopLine !== undefined ||
+    waitLine ||
+    silentLine ||
+    workingSince !== undefined;
+  const endRoom = FADE_PX + (tailLine ? compactingRow : 0);
   const foldCacheRef = useRef<TurnFoldsCache | undefined>(undefined);
   const foldCache = useMemo(
     () =>

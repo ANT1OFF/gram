@@ -1,6 +1,6 @@
-import { sentMessageOf, type GramUIMessage, type SentMessage } from "@gram/contracts";
+import type { GramUIMessage } from "@gram/contracts";
 
-import { isNotice } from "./conversation-only";
+import { isNotice, shownMessageOf } from "./conversation-only";
 import { isToolPart, type MessagePart } from "./parts";
 import { publishedArtifacts } from "./published-artifacts";
 import type { HasCard } from "./tool-group-model";
@@ -14,14 +14,6 @@ const LEFT_FOR_THEM: ReadonlySet<string> = new Set([
   "data-doc",
   "data-worker-question",
 ]);
-
-/** The message a `message_user` call put to the person, unless it was refused or has no words yet. */
-export const shownMessageOf = (part: MessagePart): SentMessage | undefined => {
-  const sent = sentMessageOf(part);
-  return sent === undefined || sent.state === "failed" || sent.text.trim() === ""
-    ? undefined
-    : sent;
-};
 
 /**
  * Whether the simple view draws a part of a reply: a message sent to the person, the closing words

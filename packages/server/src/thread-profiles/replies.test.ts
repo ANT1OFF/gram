@@ -60,9 +60,18 @@ const turn = (
   session: FakeSession,
   chunks: ReadonlyArray<GramUIMessageChunk>,
   reason: "completed" | "interrupted" | "error" = "completed",
+  opened: "by the prompt" | "by the agent" = "by the prompt",
 ) => {
   const id = `reply-${++made}` as MessageId;
-  const all: ReadonlyArray<GramUIMessageChunk> = [replyStart(id), ...chunks, { type: "finish" }];
+  const start: GramUIMessageChunk =
+    opened === "by the prompt"
+      ? replyStart(id)
+      : {
+          type: "start",
+          messageId: id,
+          messageMetadata: { agent: "claude", initiator: "agent" },
+        };
+  const all: ReadonlyArray<GramUIMessageChunk> = [start, ...chunks, { type: "finish" }];
   return session.emit(
     ...all.map((chunk): AgentEvent => ({ type: "chunk", messageId: id, chunk })),
     { type: "turnEnd", reason },
@@ -163,6 +172,14 @@ describe("a thread that sends its answers", () => {
     ["it wrote its answer in plain words", SENDS, [...LOOK, ...words("Twelve.")]],
     ["its turn was stopped", SENDS, LOOK, "interrupted"],
     ["its turn failed", SENDS, LOOK, "error"],
+    [
+      "it said it would be back and set a wake",
+      SENDS,
+      [
+        ...call(MESSAGE_USER, { text: "I'll tell you when it's built.", more: true }),
+        ...call("mcp__gram__schedule_wake", {}),
+      ],
+    ],
     ["its profile doesn't ask it to send", { charter: "Help." }, LOOK],
   ];
   for (const [why, profile, chunks, reason] of quiet) {
@@ -175,6 +192,58 @@ describe("a thread that sends its answers", () => {
       }).pipe(Effect.provide(TestLayer)),
     );
   }
+
+  it.effect("isn't reminded after a command that prints nothing", () =>
+    Effect.gen(function* () {
+      const runtimes = yield* ThreadRuntimes;
+      const { thread, session } = yield* createAsked(SENDS);
+      yield* turn(session, call(MESSAGE_USER, { text: "Twelve." }));
+      yield* settle;
+      yield* runtimes.send(thread.id, { text: "/compact" });
+      yield* turn(session, []);
+      yield* settle;
+      expect(sent(session)).toEqual(["How many?", "/compact"]);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("is reminded when it promised more and its own next turn brings nothing", () =>
+    Effect.gen(function* () {
+      const { session } = yield* createAsked(SENDS);
+      yield* turn(session, [
+        ...call(MESSAGE_USER, { text: "I'll be back.", more: true }),
+        ...call("mcp__gram__schedule_wake", {}),
+      ]);
+      yield* settle;
+      expect(session.sent).toHaveLength(1);
+      yield* turn(session, LOOK, "completed", "by the agent");
+      yield* waitFor(
+        "the reminder",
+        Effect.sync(() => session.sent.length === 2),
+      );
+      expect(sent(session)).toEqual(["How many?", REPLY_REMINDER]);
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.effect("is reminded after a turn longer than the first look back", () =>
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const { thread, session } = yield* createAsked(SENDS);
+      const turnId = (yield* store.listMessages(thread.id))[0]?.metadata?.turnId;
+      for (let i = 0; i < 210; i++)
+        yield* store.upsertMessage(thread.id, {
+          id: `step-${i}`,
+          role: "assistant",
+          parts: [{ type: "reasoning", text: "hm", state: "done" }],
+          metadata: turnId === undefined ? {} : { turnId },
+        });
+      yield* turn(session, LOOK);
+      yield* waitFor(
+        "the reminder",
+        Effect.sync(() => session.sent.length === 2),
+      );
+      expect(sent(session)).toEqual(["How many?", REPLY_REMINDER]);
+    }).pipe(Effect.provide(TestLayer)),
+  );
 
   it.effect("isn't reminded past a message the person already sent", () =>
     Effect.gen(function* () {

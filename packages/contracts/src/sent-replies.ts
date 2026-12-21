@@ -86,8 +86,9 @@ export const isReplyReminder = (message: Pick<GramUIMessage, "role" | "parts" | 
   message.metadata?.author === "server" &&
   message.parts.some((part) => part.type === "text" && part.text === REPLY_REMINDER);
 
-const BOOKKEEPING_AFTER_AN_ANSWER: ReadonlySet<string> = new Set(
-  [
+const BOOKKEEPING_AFTER_AN_ANSWER: ReadonlySet<string> = new Set([
+  "TodoWrite",
+  ...[
     "set_title",
     "set_plan",
     "mark_chapter",
@@ -99,6 +100,22 @@ const BOOKKEEPING_AFTER_AN_ANSWER: ReadonlySet<string> = new Set(
     "resolve_wait",
     "spawn_task",
     "dismiss_task",
+    "send_file",
+    "show_widget",
+    "show_mock",
+    "show_panel",
+  ].map((name) => `mcp__gram__${name}`),
+]);
+
+const BRINGS_THE_THREAD_BACK: ReadonlySet<string> = new Set(
+  [
+    "schedule_wake",
+    "spawn_worker",
+    "send_message",
+    "merge_when_ready",
+    "pr_monitor",
+    "pr_review_monitor",
+    "run_monitor",
   ].map((name) => `mcp__gram__${name}`),
 );
 
@@ -161,9 +178,10 @@ const turnsOf = <M extends Message>(
     if (message.metadata?.parentToolUseId !== undefined) continue;
     const turnId = message.metadata?.turnId;
     const opens =
-      turnId === undefined
+      message.metadata?.initiator === "agent" ||
+      (turnId === undefined
         ? message.role === "user"
-        : turnId !== current && (message.role === "user" || current !== undefined);
+        : turnId !== current && (message.role === "user" || current !== undefined));
     if (opens || turns.length === 0) turns.push([]);
     turns.at(-1)!.push(message);
     current = turnId ?? (opens ? undefined : current);
@@ -173,39 +191,103 @@ const turnsOf = <M extends Message>(
 
 /**
  * The messages of the thread's last turn, its prompt included and subagents' left out. A reply that
- * names no turn belongs to the one before it; a prompt that names none opens one.
+ * names no turn belongs to the one before it, unless the agent started it on its own; a prompt that
+ * names none opens one.
  */
 export const lastTurnOf = <M extends Message>(messages: ReadonlyArray<M>): ReadonlyArray<M> =>
   turnsOf(messages).at(-1) ?? [];
 
-const fromPerson = (message: Message): boolean =>
+/** Whether a person wrote this message, rather than Gram or another thread. */
+export const isFromPerson = (message: Message): boolean =>
   message.role === "user" &&
   message.metadata?.author !== "server" &&
   !message.parts.some((part) => part.type === "data-thread-origin");
 
+const NOTICES: ReadonlySet<string> = new Set([
+  "data-thread-origin",
+  "data-orchestration-digest",
+  "data-review-notice",
+  "data-human-review-notice",
+  "data-idle-compact",
+]);
+
+const openedByNotice = (turn: ReadonlyArray<Message>): boolean =>
+  turn[0]?.role === "user" && turn[0].parts.some((part) => NOTICES.has(part.type));
+
+const COMMAND = /^\s*\/[a-z][\w:-]*(?:\s|$)/iu;
+
+const commandThatPrintedNothing = (turn: ReadonlyArray<Message>): boolean =>
+  turn.some((message) => message.role === "user") &&
+  turn.every((message) =>
+    message.role === "user"
+      ? message.parts.some((part) => part.type === "text" && COMMAND.test(part.text))
+      : !message.parts.some((part) => part.type === "text" || toolName(part) !== undefined),
+  );
+
+const told = (message: Message): boolean =>
+  message.parts.some((part) => {
+    const sent = sentMessageOf(part);
+    return sent?.state === "sent" && sent.text.trim() !== "";
+  });
+
+const leftWorkThatComesBack = (turn: ReadonlyArray<Message>): boolean =>
+  turn.some((message) =>
+    message.parts.some(
+      (part) =>
+        BRINGS_THE_THREAD_BACK.has(toolName(part) ?? "") &&
+        "state" in part &&
+        part.state === "output-available",
+    ),
+  );
+
 /**
- * Whether a thread that answers with `message_user` is owed the reminder for the turn that just
- * ended: a person's message opened it, or came into it, and it told them nothing. The reminder's own
- * turn is owed none, nor is one a notice or another thread's message opened, which may end quietly.
+ * Whether a person is still without an answer now that the thread's last turn is over, the
+ * reminder's turn included: nothing since their last message answered it. A transcript of what was
+ * sent has to say so. That message can be some turns back, where the agent promised
+ * another and then worked on by itself. Not owed yet where the agent told them something and left
+ * work under way that will bring it back, and not by a turn a notice opened, a command that prints
+ * nothing, or a turn that failed, whose error says so.
  */
-export const replyDue = (messages: ReadonlyArray<Message>): boolean => {
-  const turn = lastTurnOf(messages);
-  return turn.some(fromPerson) && !turnReply(turn).answered;
+export const endedUnanswered = (messages: ReadonlyArray<Message>): boolean => {
+  const own = messages.filter((message) => message.metadata?.parentToolUseId === undefined);
+  const asked = own.findLastIndex((message) => isFromPerson(message) || isReplyReminder(message));
+  if (asked === -1) return false;
+  const since = own.slice(asked);
+  const turns = turnsOf(since);
+  const last = turns.at(-1)!;
+  return !(
+    turns.some((turn) => turnReply(turn).answered) ||
+    openedByNotice(last) ||
+    commandThatPrintedNothing(last) ||
+    last.some((message) => message.parts.some((part) => part.type === "data-agent-error")) ||
+    (since.some(told) && leftWorkThatComesBack(last))
+  );
 };
 
 /**
- * Whether the thread's last turn, now over, left a person without an answer, the reminder's turn
- * included: what a transcript of what was sent has to say in so many words.
+ * Whether a thread that answers with `message_user` is owed the reminder for the turn that just
+ * ended: the person still has no answer, and the thread wasn't reminded of it before.
  */
-export const endedUnanswered = (messages: ReadonlyArray<Message>): boolean => {
-  const turn = lastTurnOf(messages);
-  return (turn.some(fromPerson) || turn.some(isReplyReminder)) && !turnReply(turn).answered;
+export const replyDue = (messages: ReadonlyArray<Message>): boolean =>
+  messages.findLastIndex(isFromPerson) > messages.findLastIndex(isReplyReminder) &&
+  endedUnanswered(messages);
+
+const splitWhereThePersonWrote = (
+  turn: ReadonlyArray<Message>,
+): ReadonlyArray<ReadonlyArray<Message>> => {
+  const exchanges: Array<Array<Message>> = [[]];
+  for (const message of turn) {
+    if (isFromPerson(message) && exchanges.at(-1)!.length > 0) exchanges.push([]);
+    exchanges.at(-1)!.push(message);
+  }
+  return exchanges;
 };
 
 /**
  * Where each finished turn left its answer in plain words, by message id: the first part of that
- * message's text to show. The last turn is left out while it runs (`running`), when nobody can say
- * yet which of its words are the answer.
+ * message's text to show. What the agent wrote before the person wrote into its turn counts only as
+ * an answer, not for want of better. The last turn is left out while it runs (`running`), when
+ * nobody can say yet which of its words are the answer.
  */
 export const closingWords = (
   messages: ReadonlyArray<Message>,
@@ -214,8 +296,12 @@ export const closingWords = (
   const turns = turnsOf(messages);
   const words = new Map<string, number>();
   for (const turn of running ? turns.slice(0, -1) : turns) {
-    const { closing } = turnReply(turn);
-    if (closing !== undefined) words.set(closing.messageId, closing.part);
+    const exchanges = splitWhereThePersonWrote(turn);
+    exchanges.forEach((exchange, index) => {
+      const { closing, answered } = turnReply(exchange);
+      if (closing !== undefined && (answered || index === exchanges.length - 1))
+        words.set(closing.messageId, closing.part);
+    });
   }
   return words;
 };

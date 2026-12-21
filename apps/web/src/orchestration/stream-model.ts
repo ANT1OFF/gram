@@ -5,11 +5,13 @@ import {
   type GramUIMessage,
   type OrchestrationDigest,
   type StreamLine,
+  wordsOf,
 } from "@gram/contracts";
 import * as Predicate from "effect/Predicate";
 
 import { formatStamp } from "@/lib/time";
 import { digestTitle } from "@/thread/orchestration-model";
+import { shownMessageOf } from "@/thread/conversation-only";
 import { isToolPart, toolNameOf } from "@/thread/parts";
 
 /** One digest of the orchestrator's transcript, as its quiet line tells it. */
@@ -300,10 +302,14 @@ const NOTABLE: ReadonlySet<StreamLine["kind"]> = new Set(["merged", "delivered",
 const asksUser = (message: GramUIMessage): boolean =>
   message.parts.some((part) => isToolPart(part) && toolNameOf(part).endsWith("ask_user"));
 
+const sentUser = (message: GramUIMessage): boolean =>
+  message.parts.some((part) => shownMessageOf(part) !== undefined);
+
 /**
  * Whether a run of digests, with the orchestrator's replies to it, changed nothing for the user:
  * no line merged, delivered, failed or asks, none of its digests is a boot or an away digest (the
- * reply to one is what the user reads when they come back), and no reply asks them anything.
+ * reply to one is what the user reads when they come back), and no reply asks them anything or
+ * sends them a message.
  */
 export const quietEpisode = (extras: StreamExtras, replies: readonly GramUIMessage[]): boolean =>
   extras.digests.length > 0 &&
@@ -314,7 +320,7 @@ export const quietEpisode = (extras: StreamExtras, replies: readonly GramUIMessa
       digest.variant === "away" ||
       digest.userAwayMinutes !== undefined,
   ) &&
-  !replies.some(asksUser);
+  !replies.some((reply) => asksUser(reply) || sentUser(reply));
 
 function foldQuiet(
   messages: readonly GramUIMessage[],
@@ -527,9 +533,7 @@ const PREVIEW_MAX = 160;
  */
 export function replyPreview(replies: readonly GramUIMessage[] | undefined): string | undefined {
   for (const reply of (replies ?? []).toReversed()) {
-    const text = reply.parts
-      .flatMap((part) => (part.type === "text" ? [part.text] : []))
-      .join("\n");
+    const text = reply.parts.flatMap((part) => wordsOf(part) ?? []).join("\n");
     const line = text
       .split("\n")
       .map((each) =>

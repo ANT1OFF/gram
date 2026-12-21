@@ -152,6 +152,71 @@ describe("endedUnanswered", () => {
   });
 });
 
+const told = send("I'll tell you when it's built.", true);
+
+const owed = (...messages: ReadonlyArray<GramUIMessage>) => {
+  expect(replyDue(messages)).toBe(endedUnanswered(messages));
+  return replyDue(messages);
+};
+
+describe("an answer still owed", () => {
+  it("carries into the turns the agent works on by itself", () => {
+    const promised = [ask("t1"), reply("t1", told)];
+    const resumed = message("user", "t2", [text("Continue.")], { author: "server" });
+    expect(owed(...promised, reply("t2", LOOK))).toBe(true);
+    expect(owed(...promised, reply("t2"))).toBe(true);
+    expect(owed(...promised, resumed, reply("t2", LOOK))).toBe(true);
+    expect(owed(...promised, reply("t2", send("Built.")))).toBe(false);
+    expect(owed(...promised, reply("t2", send("Built.")), reply("t3", LOOK))).toBe(false);
+  });
+
+  it("knows a turn the agent started on its own, which names no turn", () => {
+    const own = message("assistant", undefined, [LOOK], { initiator: "agent" });
+    const promised = reply(undefined, told, tool("mcp__gram__schedule_wake"));
+    expect(owed(ask("t1"), promised)).toBe(false);
+    expect(owed(ask("t1"), promised, own)).toBe(true);
+  });
+
+  it("waits while work the person was told about will bring the thread back", () => {
+    const wake = tool("mcp__gram__schedule_wake");
+    expect(owed(ask("t1"), reply("t1", told, wake))).toBe(false);
+    expect(owed(ask("t1"), reply("t1", told, tool("mcp__gram__spawn_worker")))).toBe(false);
+    expect(owed(ask("t1"), reply("t1", wake))).toBe(true);
+    expect(owed(ask("t1"), reply("t1", told, wake), reply("t2", LOOK))).toBe(true);
+  });
+
+  it("isn't by a turn a notice opened, which may end quietly", () => {
+    const digest = message(
+      "user",
+      "t2",
+      [text("A worker is running."), { type: "data-orchestration-digest", data: {} as never }],
+      { author: "server" },
+    );
+    expect(owed(ask("t1"), reply("t1", told), digest, reply("t2", LOOK))).toBe(false);
+  });
+
+  it("goes by the last thing the person wrote, also into a running turn", () => {
+    const turn = [ask("t1"), reply("t1", send("Twelve.")), ask("t1")];
+    expect(owed(...turn, reply("t1", LOOK))).toBe(true);
+    expect(owed(...turn, reply("t1", text("Ten.")))).toBe(false);
+  });
+
+  it("isn't for a command that prints nothing, but is for one that worked", () => {
+    const compact = message("user", "t1", [text("/compact")]);
+    expect(owed(compact)).toBe(false);
+    expect(owed(compact, reply("t1"))).toBe(false);
+    expect(owed(message("user", "t1", [text("/review")]), reply("t1", LOOK))).toBe(true);
+    expect(owed(message("user", "t1", [text("/etc/hosts is wrong")]))).toBe(true);
+  });
+
+  it("isn't where the turn failed, or only tidied up after its closing words", () => {
+    const error: Part = { type: "data-agent-error", data: {} as never };
+    expect(owed(ask("t1"), reply("t1", LOOK, error))).toBe(false);
+    for (const name of ["TodoWrite", "mcp__gram__send_file"])
+      expect(owed(ask("t1"), reply("t1", text("Twelve."), tool(name))), name).toBe(false);
+  });
+});
+
 describe("closingWords", () => {
   it("finds each finished turn's, and none for the turn still running", () => {
     const first = reply("t1", LOOK, text("Twelve."));
@@ -168,6 +233,15 @@ describe("closingWords", () => {
     const early = reply("t1", text("Looking."), LOOK);
     const late = reply("t1", text("Twelve."));
     expect([...closingWords([ask("t1"), early, ask("t1"), late], false)]).toEqual([[late.id, 0]]);
+  });
+
+  it("shows an answer on each side of a message steered into the turn", () => {
+    const plain = reply("t1", text("Twelve."));
+    const late = reply("t1", text("Ten."));
+    const steered = [ask("t1"), plain, ask("t1"), late];
+    expect([...closingWords(steered, false).keys()]).toEqual([plain.id, late.id]);
+    const sent = [ask("t1"), reply("t1", send("Twelve.")), ask("t1"), late];
+    expect([...closingWords(sent, false).keys()]).toEqual([late.id]);
   });
 
   it("goes by the prompts where messages name no turn", () => {

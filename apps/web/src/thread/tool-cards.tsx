@@ -31,7 +31,7 @@ import {
   type ToolPartOf,
   type ToolPhase,
 } from "./parts";
-import { shownMessageOf } from "./simple-view";
+import { shownMessageOf } from "./conversation-only";
 import { isGramTool, toolLabel, type ToolLabel } from "./tool-labels";
 import { FileEditCard } from "./file-edit-card";
 import { ToolImages } from "./tool-images";

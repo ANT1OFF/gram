@@ -1,17 +1,27 @@
-import type { GramUIMessage } from "@gram/contracts";
+import { sentMessageOf, type GramUIMessage, type SentMessage } from "@gram/contracts";
 
 import { isToolPart, type MessagePart } from "./parts";
 import { previewableFiles } from "./preview-files";
 import { publishedArtifacts } from "./published-artifacts";
 import { hasOwnImages } from "./tool-images";
 
+/** The message a `message_user` call put to the person, unless it was refused or has no words yet. */
+export const shownMessageOf = (part: MessagePart): SentMessage | undefined => {
+  const sent = sentMessageOf(part);
+  return sent === undefined || sent.state === "failed" || sent.text.trim() === ""
+    ? undefined
+    : sent;
+};
+
 /**
  * How the agent got there, which "Conversation only" leaves out: its tool calls (a subagent's card
- * among them), its reasoning, and the memory changes its tools made. A call's approval card needs
- * no row: without one it sits above the composer. The images a call returned stay, without it.
+ * among them), its reasoning, and the memory changes its tools made. A message it sent the person
+ * is what it said, though a call carried it. A call's approval card needs no row: without one it sits above the composer. The images a call returned stay, without it.
  */
 export const isWork = (part: MessagePart): boolean =>
-  isToolPart(part) || part.type === "reasoning" || part.type === "data-memory-write";
+  (isToolPart(part) && shownMessageOf(part) === undefined) ||
+  part.type === "reasoning" ||
+  part.type === "data-memory-write";
 
 const AROUND: ReadonlySet<string> = new Set([
   "data-compaction",

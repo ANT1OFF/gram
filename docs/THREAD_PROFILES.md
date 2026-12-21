@@ -38,11 +38,20 @@ reader: its sessions have one more app tool, `message_user`, and its instruction
 it sends with it reaches the person. A call takes the message as Markdown in `text`, and `more: true`
 where another message follows.
 
-An agent can forget. When a turn a person's message opened ends with nothing sent, and with no
-closing words that answer instead, Gram asks the thread for its answer, once for that turn. A turn
-stopped by the person, one that failed, one that waits for something, and one that a digest or
-another thread's message opened are left alone. If the reminder brings nothing either, the simple
-view says that the agent stopped without an answer.
+An agent can forget. When a turn ends and nothing since the person's last message answered it,
+neither a sent message nor closing words, Gram asks the thread for its answer, once for that
+message. That holds for a later turn the agent opened by itself, where the first only promised more.
+Left alone are:
+
+- a turn the person stopped, one that failed, and a command that prints nothing, such as `/compact`;
+- a turn with a background task or a subagent still running;
+- a turn that told the person something and left work that brings the thread back: a wake, a worker,
+  a monitor, a merge on its way;
+- a turn that a digest or another thread's message opened, which may end quietly. So an orchestrator
+  that promised more and then lets a digest pass in silence isn't asked.
+
+If the reminder brings nothing either, the simple view says that the agent stopped without an
+answer. While a background task or a subagent still runs, it says that the agent is working.
 
 The workers an orchestrator starts don't take this over: they answer the orchestrator. What counts
 as an answer is one rule, in

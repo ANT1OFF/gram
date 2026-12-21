@@ -1,4 +1,11 @@
-import { lastTurnOf, REPLY_REMINDER, replyDue, type Thread, type TurnId } from "@gram/contracts";
+import {
+  isFromPerson,
+  lastTurnOf,
+  REPLY_REMINDER,
+  replyDue,
+  type Thread,
+  type TurnId,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -10,7 +17,8 @@ import {
 
 const REMINDER_KEY = "reply-reminder";
 
-const TURN_IS_WITHIN_MESSAGES = 200;
+const MOST_TURNS = 200;
+const LONGEST_TURN = 5_000;
 
 const endedByItself = (thread: Thread, end: ObservedTurnEnd): boolean =>
   thread.profile?.replies === "sent" &&
@@ -39,8 +47,12 @@ export const ReplyRemindersLive = Layer.effectDiscard(
           if (rest.status !== "idle" || rest.background > 0 || rest.subagentsRunning) return;
           const thread = yield* store.getThread(threadId).pipe(Effect.orDie);
           if (thread.parked === true || thread.limitWait !== undefined) return;
-          const messages = yield* store.lastMessages(threadId, TURN_IS_WITHIN_MESSAGES);
-          if (!lastTurnOf(messages).some((message) => message.metadata?.turnId === ended)) return;
+          let messages = yield* store.lastMessages(threadId, MOST_TURNS);
+          if (messages.length === MOST_TURNS && !messages.some(isFromPerson))
+            messages = yield* store.lastMessages(threadId, LONGEST_TURN);
+          const last = lastTurnOf(messages);
+          const startedByAgent = last[0]?.metadata?.initiator === "agent";
+          if (!startedByAgent && !last.some(({ metadata }) => metadata?.turnId === ended)) return;
           if (!replyDue(messages)) return;
           return { text: REPLY_REMINDER };
         }),

@@ -6,6 +6,7 @@ import {
   type Thread,
   type ThreadId,
   type ThreadStatus,
+  type WorkspaceId,
 } from "@gram/contracts";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +15,7 @@ import { createMockApi, type MockApi } from "@/api/mock";
 import type { ApiThreadFeedEvent } from "@/api/types";
 import { EMPTY_SHELL, useEmbedShell } from "@/embed/store";
 import { renderInRouter } from "@/panels/test-utils";
+import { useConversationOnly } from "@/stores/conversation-only";
 import { useThreadsStore } from "@/stores/threads";
 
 import { SILENT_AFTER_MS } from "./silent-turn-line";
@@ -75,6 +77,7 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   useEmbedShell.setState(EMPTY_SHELL);
+  useConversationOnly.setState({ on: false });
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -106,10 +109,12 @@ const show = async (
     running = false,
     replies,
     onShowDetails,
+    prepare,
   }: {
-    view?: TranscriptView;
+    view?: TranscriptView | undefined;
     running?: boolean;
     replies?: "sent";
+    prepare?: (threadId: ThreadId) => void;
     onShowDetails?: () => void;
   } = {},
 ) => {
@@ -119,6 +124,7 @@ const show = async (
     yield { type: "caughtUp", rev: 1 };
   }
   const threadId = newThread(running ? "running" : "idle", replies);
+  prepare?.(threadId);
   const page = await renderInRouter(
     <TranscriptViewContext value={{ view, showDetails: onShowDetails }}>
       <ThreadView threadId={threadId} focused={false} />
@@ -137,7 +143,93 @@ const LOOKED_UP = [
   call("c1", "Bash", { command: "psql -c 'select count(*)'" }, "42"),
 ];
 
+const inBackground = (threadId: ThreadId) =>
+  act(() =>
+    useThreadsStore.getState().applyEvent({
+      type: "thread.background",
+      threadId,
+      tasks: [{ taskId: "b1", kind: "shell", description: "The build", startedAt: Date.now() }],
+    }),
+  );
+const asOrchestrator = (threadId: ThreadId) =>
+  act(() => {
+    const { applyEvent, byId } = useThreadsStore.getState();
+    const thread = { ...byId[threadId]!.thread, role: "orchestrator" } as Thread;
+    applyEvent({ type: "thread.upsert", thread });
+  });
+const digest = (id: string): GramUIMessage => ({
+  id,
+  role: "user",
+  metadata: { author: "server" },
+  parts: [
+    { type: "text", text: "Orchestration digest" },
+    {
+      type: "data-orchestration-digest",
+      data: {
+        kind: "orchestration",
+        variant: "digest",
+        generation: 1,
+        workspaceId: "w-1" as WorkspaceId,
+        workspaceName: "Shop",
+        reasons: ["wake"],
+        changes: [],
+        reports: [],
+        features: [],
+        budget: { liveWorkers: 1, maxConcurrentWorkers: 4, costUsdToday: 0 },
+        notes: [],
+      },
+    },
+  ],
+});
+
+describe("a chat that sends its answers, outside the simple view", () => {
+  it("shows them where the reader hides the work", async () => {
+    useConversationOnly.setState({ on: true });
+    await show(
+      [
+        person("u1", "How many orders are open?"),
+        agent("a1", ...LOOKED_UP, sent("m1", "There are 42.")),
+      ],
+      { view: undefined },
+    );
+    expect((await screen.findByTestId("sent-message")).textContent).toContain("There are 42.");
+    expect(screen.queryByTestId("tool-card")).toBeNull();
+  });
+});
+
 describe("a chat in the simple view", () => {
+  it.each(["simple", undefined] as const)(
+    "shows an orchestrator's answer after a quiet update (view: %s)",
+    async (view) => {
+      await show(
+        [
+          person("u1", "How many orders are open?"),
+          agent("a1", sent("m1", "A worker is looking.", true)),
+          digest("d1"),
+          agent("a2", sent("m2", "There are 42.")),
+        ],
+        { view, prepare: asOrchestrator },
+      );
+      await screen.findByText("There are 42.");
+      expect(screen.getAllByTestId("sent-message")).toHaveLength(2);
+    },
+  );
+
+  it("draws no update rows for an orchestrator", async () => {
+    await show(
+      [person("u1", "Hello"), agent("a1", sent("m1", "Hi.")), digest("d1"), agent("a2", said(""))],
+      { prepare: asOrchestrator },
+    );
+    await screen.findByText("Hi.");
+    expect(document.querySelector('[data-message-id="d1"]')?.textContent ?? "").toBe("");
+  });
+
+  it("says it is working, not that it stopped, while its work goes on in the background", async () => {
+    await show([person("u1", "Build it"), agent("a1", ...LOOKED_UP)], { prepare: inBackground });
+    expect(await screen.findByText(/Working/u)).toBeTruthy();
+    expect(screen.queryByTestId("silent-turn")).toBeNull();
+  });
+
   it("shows what the person said and what they were sent, and none of the work", async () => {
     await show([
       person("u1", "How many orders are open?"),

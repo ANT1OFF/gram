@@ -15,7 +15,7 @@ const stricter = (a: OutwardGate | undefined, b: OutwardGate | undefined) =>
 
 const REPLIES_ARE_SENT = `# Answering the person
 
-The person reads this conversation as a plain chat. They see what you send with \`message_user\`, and may see nothing else: not your other words, your reasoning or your tool calls.
+The person reads this conversation as a plain chat. They see what you send with \`message_user\`, on the MCP server named \`gram\` (search for it by that name if it isn't listed), and may see nothing else: not your other words, your reasoning or your tool calls.
 
 - Send every answer, question and result with \`message_user\`. Write it to stand on its own, since they haven't seen the work behind it.
 - When the work will take a while, send one short line first with \`more\` set, then the result when you have it. Don't narrate each step.

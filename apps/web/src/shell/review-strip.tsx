@@ -1,4 +1,4 @@
-import type { ApprovalRequest, ThreadId } from "@gram/contracts";
+import { type ApprovalRequest, type ThreadId, wordsOf } from "@gram/contracts";
 import { ArrowLeft, MessageSquare } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -33,7 +33,7 @@ export const latestSaid = (
       continue;
     }
     const text = message.parts
-      .flatMap((part) => (part.type === "text" ? [part.text] : []))
+      .flatMap((part) => wordsOf(part) ?? [])
       .join("\n\n")
       .trim();
     if (text !== "") return { role: message.role, text };
