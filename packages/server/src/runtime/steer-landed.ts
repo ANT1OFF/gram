@@ -6,7 +6,13 @@ import {
   STEER_ANSWER_WITHIN_MS,
   SteerUnconfirmed,
 } from "@gram/agents";
-import type { MessageId, QueuedInput, QueueItemId, ThreadId, UserInput } from "@gram/contracts";
+import type {
+  GramUIMessage,
+  MessageId,
+  QueuedInput,
+  QueueItemId,
+  UserInput,
+} from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -30,7 +36,7 @@ const STOPPED =
 export type Outlive = <A>(effect: Effect.Effect<A>) => Effect.Effect<Fiber.Fiber<A>>;
 
 const outcomeOf = (
-  threadId: ThreadId,
+  { threadId, agent }: Pick<Runtime, "threadId" | "agent">,
   steer: Effect.Effect<void>,
 ): Effect.Effect<boolean | SteerUnconfirmed> =>
   steer.pipe(
@@ -38,12 +44,13 @@ const outcomeOf = (
     Effect.catchDefect((defect): Effect.Effect<boolean | SteerUnconfirmed> =>
       isSteerUnconfirmed(defect)
         ? Effect.logWarning("the agent may or may not have taken a steer").pipe(
-            Effect.annotateLogs({ threadId }),
+            Effect.annotateLogs({ threadId, agent }),
             Effect.as(defect),
           )
         : Effect.logWarning("the agent refused a steer").pipe(
             Effect.annotateLogs({
               threadId,
+              agent,
               kind: defect instanceof Error ? defect.name : typeof defect,
             }),
             Effect.as(false),
@@ -147,7 +154,7 @@ export const steerLanded = (
     const steering = yield* outlive(
       Effect.suspend(() => {
         sent.started = true;
-        return outcomeOf(rt.threadId, steer);
+        return outcomeOf(rt, steer);
       }).pipe(
         Effect.timeoutOrElse({
           duration: STEER_WAIT,
@@ -246,13 +253,26 @@ export const stopsForInput = (rt: Runtime, input: UserInput): CutOffBy | undefin
 
 /**
  * Records a steer of `sent` the agent took into `turn`: the turn's unread steers, and its message,
- * which `publish` places after the turn's reply so far when that reply shows something.
+ * which `publish` places after the turn's reply so far when that reply shows something. One it may
+ * or may not have `taken` is kept as `unconfirmed`, so its text is somewhere once it is off the
+ * queue.
  */
 export const recordTakenSteer = (
   rt: Runtime,
   turn: Turn,
-  sent: UserInput,
-  publish: (after: { readonly after: MessageId } | undefined) => Effect.Effect<void>,
+  {
+    sent,
+    message,
+    taken,
+  }: {
+    readonly sent: UserInput;
+    readonly message: GramUIMessage;
+    readonly taken: true | SteerUnconfirmed;
+  },
+  publish: (
+    kept: GramUIMessage,
+    after: { readonly after: MessageId } | undefined,
+  ) => Effect.Effect<void>,
 ) =>
   Effect.gen(function* () {
     turn.lastInputAt = yield* Clock.currentTimeMillis;
@@ -265,7 +285,11 @@ export const recordTakenSteer = (
       open.accumulator.snapshot().parts.some((part) => part.type !== "step-start")
         ? open.messageId
         : undefined;
-    yield* publish(reply === undefined ? undefined : { after: reply }).pipe(
+    const kept: GramUIMessage =
+      taken === true
+        ? message
+        : { ...message, metadata: { ...message.metadata, unconfirmed: true } };
+    yield* publish(kept, reply === undefined ? undefined : { after: reply }).pipe(
       Effect.catchDefect(() =>
         Effect.logWarning("couldn't record a steer the agent took").pipe(
           Effect.annotateLogs({ threadId: rt.threadId }),

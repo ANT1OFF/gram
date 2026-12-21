@@ -344,11 +344,11 @@ export const makeMessageQueue = ({
         );
         if (taken === false && item !== undefined)
           yield* Effect.andThen(item.putBack, syncQueue(rt));
-        if (taken !== true) return taken === false ? false : yield* taken;
-        yield* recordTakenSteer(rt, turn, sent, (after) =>
-          publishMessage(rt, message, turn.id, after),
-        );
-        return true;
+        if (taken === true || (taken !== false && item !== undefined))
+          yield* recordTakenSteer(rt, turn, { sent, message, taken }, (kept, after) =>
+            publishMessage(rt, kept, turn.id, after),
+          );
+        return typeof taken === "boolean" ? taken : yield* taken;
       }).pipe(Effect.uninterruptible);
     });
 
@@ -1220,7 +1220,7 @@ export const makeQueueMethods = ({
               message:
                 taken === false
                   ? "the agent couldn't take it mid-turn; it stays queued"
-                  : `${taken.message} It is off the queue, so it isn't sent twice.`,
+                  : `${taken.message} It is off the queue, so it isn't sent twice; the conversation keeps it.`,
               threadId,
               status: rt.status,
             });

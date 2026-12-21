@@ -6,7 +6,7 @@ import type {
   ThreadId,
   ThreadSummary,
 } from "@gram/contracts";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { ApiProvider } from "@/api/context";
@@ -169,6 +169,38 @@ describe("QueueList", () => {
     fireEvent.click(steerOf(0));
     await waitFor(() => expect(itemTexts()).toEqual(["one", "two"]));
     await waitFor(() => expect(logged).toHaveBeenCalledExactlyOnceWith("queue", refused));
+  });
+
+  it("says why a steer was refused, until the next press or the turn's end", async () => {
+    const { api, ops } = fakeApi();
+    ops.queueSteer.mockRejectedValueOnce(new Error("the agent couldn't take it mid-turn"));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
+    await renderQueue(api);
+    fireEvent.click(steerOf(0));
+    const said = await screen.findByRole("alert");
+    expect(said.textContent).toBe("Couldn't steer: the agent couldn't take it mid-turn");
+    fireEvent.click(steerOf(0));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
+  it("still says it when the message left the queue with nothing else on it", async () => {
+    seed({ queue: [summary.queue[0]!] });
+    const { api, ops } = fakeApi();
+    ops.queueSteer.mockImplementationOnce(async () => {
+      useThreadsStore.getState().setQueue(T, []);
+      throw new Error("it may still act on it");
+    });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    onTestFinished(() => logged.mockRestore());
+    await renderQueue(api);
+    fireEvent.click(steerOf(0));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Couldn't steer: it may still act on it",
+    );
+    expect(screen.queryAllByTestId("queue-item")).toEqual([]);
+    act(() => seed({ status: "idle", queue: [] }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 
   it("sends an item now when no turn is running, whatever the agent can steer", async () => {

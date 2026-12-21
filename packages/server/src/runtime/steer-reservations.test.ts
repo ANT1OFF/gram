@@ -401,6 +401,9 @@ describe("steers that wait on their agent", () => {
         yield* Fiber.interrupt(steering);
         expect(yield* queueTexts(thread.id)).toEqual([]);
         expect(yield* storedQueue(thread.id)).toEqual([]);
+        const kept = (yield* (yield* ThreadStore).listMessages(thread.id)).at(-1);
+        expect(kept?.parts).toEqual([{ type: "text", text: "B" }]);
+        expect(kept?.metadata?.unconfirmed).toBe(true);
         const next = yield* Effect.forkScoped(runtimes.steer(thread.id, { text: "C" }));
         yield* steerAsked(1);
         yield* release(1);
