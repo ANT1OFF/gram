@@ -1,4 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
+import { WorkerJob } from "@gram/contracts";
+import * as Schema from "effect/Schema";
 import { vi } from "vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -144,7 +146,8 @@ describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
           ].join("\n");
           const raw =
             "TEST_TOKEN=privateValue\nhttps://localhost/?boot=privateValue\n" + diagnostics + "\n";
-          const command = `printf '%s' "${raw}"; exec "${process.execPath}" -e '${script}'`;
+          writeFileSync(join(worker.thread.checkout.path, "diagnostics.txt"), raw);
+          const command = `LC_ALL=C cat diagnostics.txt; exec "${process.execPath}" -e '${script}'`;
           const started = yield* tool.run({
             command,
             label: "nextest",
@@ -163,6 +166,8 @@ describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
               .pipe(Effect.map((row) => row.jobs?.find((job) => job.tail.includes("a=b")))),
           );
           expect(active).toMatchObject({ state: "running", label: "nextest", expectedMinutes: 40 });
+          const encoded = Schema.encodeSync(WorkerJob)(active);
+          expect(Schema.decodeUnknownSync(WorkerJob)(encoded).command).toBe(command);
           expect(active.tail).toContain(diagnostics);
           expect(active.tail).not.toContain("privateValue");
           expect(yield* allSent(id)).toHaveLength(1);
@@ -183,7 +188,7 @@ describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
           expect(notice).toContain("2400 s");
           expect(notice).toContain("finished");
           const stored = yield* (yield* ThreadStore).getThread(id);
-          expect(stored.jobs?.[0]).toMatchObject({ state: "exited", code: 7 });
+          expect(stored.jobs?.[0]).toMatchObject({ state: "exited", code: 7, command });
           const log = readFileSync(join(worker.thread.checkout.path, "test.log"), "utf8");
           expect(log).toContain("finished");
           expect(log).toBe(raw + "finished\n");

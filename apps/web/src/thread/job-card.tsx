@@ -46,14 +46,24 @@ export function JobSummary({ job, compact = false }: { job: WorkerJob; compact?:
           : "flex min-w-0 flex-1 flex-col gap-0.5"
       }
     >
-      <span
-        className={
-          compact
-            ? "min-w-0 flex-1 truncate text-reading font-medium"
-            : "text-reading font-medium wrap-anywhere"
-        }
-      >
-        {job.label}
+      <span className="min-w-0 flex-1">
+        <span
+          className={
+            compact
+              ? "block truncate text-reading font-medium"
+              : "text-reading font-medium wrap-anywhere"
+          }
+        >
+          {job.label}
+        </span>
+        {job.command && (
+          <code
+            title={job.command}
+            className="block truncate font-mono text-meta text-muted-foreground"
+          >
+            {job.command}
+          </code>
+        )}
       </span>
       <span className="text-meta text-muted-foreground tabular-nums">
         <span

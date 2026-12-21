@@ -4,6 +4,7 @@ import {
   activeJob,
   effectiveCheckout,
   hostOf,
+  JobCommand,
   LOCAL_HOST_ID,
   ResourceName,
   sessionHostOf,
@@ -39,7 +40,7 @@ const name = "start_job";
 const refuse = (message: string) => new AppToolError({ tool: name, message });
 const input = Schema.Struct({
   lock: Schema.optionalKey(ResourceName),
-  command: Schema.optionalKey(Schema.NonEmptyString.check(Schema.isMaxLength(8192))),
+  command: Schema.optionalKey(JobCommand),
   pid: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 2147483647 }))),
   cwd: Schema.optionalKey(Schema.NonEmptyString),
   host: Schema.optionalKey(Schema.NonEmptyString),
@@ -271,6 +272,7 @@ export const makeJobTools = Effect.gen(function* () {
           host: scrubLine(host),
           hostId,
           label: scrubLine(args.label),
+          ...(args.command === undefined ? {} : { command: args.command }),
           tail: "",
           ...(args.expectedMinutes === undefined ? {} : { expectedMinutes: args.expectedMinutes }),
         };

@@ -123,6 +123,7 @@ export function seedQueueJobs({ host, assistantMessage }: MockScenes, working: T
       {
         id: "retry",
         label: "Test retry policy",
+        command: "uv run pytest tests/queue -k retry",
         host: "worker-01",
         state: "exited",
         code: 1,
@@ -133,6 +134,7 @@ export function seedQueueJobs({ host, assistantMessage }: MockScenes, working: T
       {
         id: "suite",
         label: "Run queue tests",
+        command: "uv run pytest tests/queue --strict-markers --durations=10 --maxfail=3",
         host: "worker-01",
         state: "running",
         startedAt: now - 120000,
