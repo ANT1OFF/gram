@@ -1,4 +1,5 @@
 import {
+  isNoticePrompt,
   lastTurnOf,
   REPLY_REMINDER,
   replyDue,
@@ -60,7 +61,9 @@ export const ReplyRemindersLive = Layer.effectDiscard(
           const askedAt = at(since[0]?.metadata?.turnId);
           const stoppedAt = at(yield* store.wakeStopOf(threadId));
           if (askedAt !== -1 && stoppedAt >= askedAt) return;
-          const prompted = since.findLast((message) => message.role === "user");
+          const prompted = since.findLast(
+            (message) => message.role === "user" && !isNoticePrompt(message),
+          );
           const reason = turns[at(prompted?.metadata?.turnId)]?.reason;
           if (reason !== undefined && reason !== "completed") return;
           return { text: REPLY_REMINDER };

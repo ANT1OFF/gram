@@ -48,8 +48,9 @@ Left alone are:
 - a turn with a background task or a subagent still running;
 - a turn that told the person something and left work that brings the thread back: a wake, a worker,
   a monitor, a merge on its way;
-- a turn that a digest or another thread's message opened, which may end quietly. So an orchestrator
-  that promised more and then lets a digest pass in silence isn't asked.
+- a turn that a digest or another thread's message opened, once the person was told something. So an
+  orchestrator that promised more and then lets a digest pass in silence isn't asked, and one that
+  has told them nothing yet still is.
 
 If the reminder brings nothing either, the simple view says that the agent stopped without an
 answer. A promise of more counts as something there, so it isn't followed up. While a background

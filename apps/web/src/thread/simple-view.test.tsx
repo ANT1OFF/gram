@@ -245,6 +245,26 @@ describe("a chat in the simple view", () => {
     expect(screen.queryByTestId("silent-turn")).toBeNull();
   });
 
+  it("keeps a question the agent asked, with what the person answered", async () => {
+    const question = "Which orders?";
+    await show([
+      person("u1", "How many orders are open?"),
+      agent(
+        "a1",
+        call(
+          "q1",
+          "AskUserQuestion",
+          { questions: [{ question }] },
+          { answers: { [question]: "EU" } },
+        ),
+        call("q2", "AskUserQuestion", { questions: [{ question }] }, { answers: {} }),
+        sent("m1", "There are 42."),
+      ),
+    ]);
+    const asked = await screen.findAllByTestId("answered-question");
+    expect(asked.map((each) => each.textContent)).toEqual(["Which orders?EU"]);
+  });
+
   it("shows the same message, and the work, in the detailed view", async () => {
     await show(
       [

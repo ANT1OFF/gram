@@ -397,8 +397,8 @@ threads and has to say which one a message goes to.
 
 `view` says how much of the thread the transcript draws. `"detailed"` is everything the agent did.
 `"simple"` is a plain chat: what the person said, what the agent sent them with `message_user`, your
-own `toolCards`, files and pages it published, questions, approvals and errors, and one "Working"
-line while it works. Tool calls, reasoning, the words between steps, the plan and the pull request
+own `toolCards`, files and pages it published, questions with what they answered, approvals and
+errors, and one "Working" line while it works. Tool calls, reasoning, the words between steps, the plan and the pull request
 strip are left out. An agent that forgot `message_user` still gets its closing words shown, and a
 turn that ended with none says "The agent stopped without sending an answer." `onShowDetails` gives
 that line a button, for a page with a switch between the two views. Without `view` the transcript

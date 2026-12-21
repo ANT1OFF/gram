@@ -88,6 +88,7 @@ export const isReplyReminder = (message: Pick<GramUIMessage, "role" | "parts" | 
 
 const BOOKKEEPING_AFTER_AN_ANSWER: ReadonlySet<string> = new Set([
   "TodoWrite",
+  "ToolSearch",
   "TaskCreate",
   "TaskUpdate",
   ...[
@@ -216,8 +217,15 @@ const NOTICES: ReadonlySet<string> = new Set([
   "data-idle-compact",
 ]);
 
+/** Whether a digest, a review, another thread or a compaction is what this prompt brings. */
+export const isNoticePrompt = (message: Message): boolean =>
+  message.role === "user" && message.parts.some((part) => NOTICES.has(part.type));
+
 const openedByNotice = (turn: ReadonlyArray<Message>): boolean =>
-  turn[0]?.role === "user" && turn[0].parts.some((part) => NOTICES.has(part.type));
+  turn[0] !== undefined && isNoticePrompt(turn[0]);
+
+const failed = (messages: ReadonlyArray<Message>): boolean =>
+  messages.some((message) => message.parts.some((part) => part.type === "data-agent-error"));
 
 const COMMAND = /^\s*\/[a-z][\w:-]*(?:\s|$)/iu;
 
@@ -263,7 +271,8 @@ export const sinceAsked = <M extends Message>(messages: ReadonlyArray<M>): Reado
  * sent has to say so. That message can be some turns back, where the agent promised another and
  * then worked on by itself; a command that printed nothing asked for none. Not owed yet where the
  * agent told them something and left work under way that will bring it back, or told them in answer
- * to the reminder, and not after a turn that failed, whose error says so, or by one a notice opened.
+ * to the reminder, and not after a turn that failed, whose error says so. A turn a notice opened may
+ * end quietly once they were told something; before that, what was owed as it opened still is.
  */
 export const endedUnanswered = (messages: ReadonlyArray<Message>): boolean => {
   const since = sinceAsked(messages);
@@ -271,13 +280,16 @@ export const endedUnanswered = (messages: ReadonlyArray<Message>): boolean => {
   const turns = turnsOf(since);
   const last = turns.at(-1)!;
   const sentSome = since.some(told);
-  const sincePrompted = since.slice(since.findLastIndex((message) => message.role === "user"));
+  if (openedByNotice(last))
+    return (
+      !sentSome &&
+      !turnReply(last).answered &&
+      !failed(last) &&
+      endedUnanswered(turns.slice(0, -1).flat())
+    );
   return !(
     turns.some((turn) => turnReply(turn).answered) ||
-    openedByNotice(last) ||
-    sincePrompted.some((message) =>
-      message.parts.some((part) => part.type === "data-agent-error"),
-    ) ||
+    failed(since.slice(since.findLastIndex((message) => message.role === "user"))) ||
     (sentSome && isReplyReminder(since[0]!)) ||
     ((sentSome || turnReply(last).closing !== undefined) && leftWorkThatComesBack(last))
   );

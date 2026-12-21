@@ -199,6 +199,23 @@ describe("an answer still owed", () => {
     expect(owed(ask("t1"), reply("t1", told), digest, reply("t2", LOOK))).toBe(false);
   });
 
+  it("still is after a notice's quiet turn, where they were told nothing before it", () => {
+    const notice: Part = { type: "data-orchestration-digest", data: {} as never };
+    const digest = (turn: string) =>
+      message("user", turn, [text("A worker is running."), notice], { author: "server" });
+    const silent = [ask("t1"), reply("t1", tool("mcp__gram__spawn_worker"))];
+    expect(owed(...silent, digest("t2"), reply("t2", LOOK))).toBe(true);
+    expect(owed(...silent, digest("t2"), reply("t2"), digest("t3"), reply("t3"))).toBe(true);
+    expect(owed(...silent, digest("t2"), reply("t2", send("Built.")))).toBe(false);
+    expect(owed(...silent, digest("t2"), reply("t2", text("Built.")))).toBe(false);
+    expect(owed(ask("t1"), reply("t1", text("Twelve.")), digest("t2"), reply("t2"))).toBe(false);
+    const error: Part = { type: "data-agent-error", data: {} as never };
+    expect(owed(ask("t1"), reply("t1", LOOK, error), digest("t2"), reply("t2"))).toBe(false);
+    const reminded = [...silent, reminder("t2"), reply("t2", LOOK), digest("t3"), reply("t3")];
+    expect(replyDue(reminded)).toBe(false);
+    expect(endedUnanswered(reminded)).toBe(true);
+  });
+
   it("goes by the last thing the person wrote, also into a running turn", () => {
     const turn = [ask("t1"), reply("t1", send("Twelve.")), ask("t1")];
     expect(owed(...turn, reply("t1", LOOK))).toBe(true);
@@ -227,7 +244,12 @@ describe("an answer still owed", () => {
     expect(owed(ask("t1"), reply("t1", LOOK, error), reply("t2", LOOK))).toBe(false);
     const resumed = message("user", "t2", [text("Continue.")], { author: "server" });
     expect(owed(ask("t1"), reply("t1", LOOK, error), resumed, reply("t2", LOOK))).toBe(true);
-    for (const name of ["TodoWrite", "mcp__gram__send_file", "mcp__gram__memory_append"])
+    for (const name of [
+      "TodoWrite",
+      "ToolSearch",
+      "mcp__gram__send_file",
+      "mcp__gram__memory_append",
+    ])
       expect(owed(ask("t1"), reply("t1", text("Twelve."), tool(name))), name).toBe(false);
   });
 });

@@ -8,6 +8,7 @@ import {
   type AgentEvent,
   type GramUIMessageChunk,
   type MessageId,
+  type OrchestrationDigest,
   type ThreadProfileBinding,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
@@ -252,6 +253,42 @@ describe("a thread that sends its answers", () => {
       expect(sent(session)).toEqual(["How many?", "/compact"]);
     }).pipe(Effect.provide(TestLayer)),
   );
+
+  const beforeADigest: ReadonlyArray<readonly ["completed" | "error", boolean]> = [
+    ["completed", true],
+    ["error", false],
+  ];
+  for (const [reason, reminded] of beforeADigest) {
+    it.effect(
+      `is ${reminded ? "" : "not "}reminded after a digest's quiet turn, where its own ended ${reason}`,
+      () =>
+        Effect.gen(function* () {
+          const runtimes = yield* ThreadRuntimes;
+          const { thread, session } = yield* createAsked(SENDS);
+          yield* runtimes.requestSystemDelivery(thread.id, "digest", {
+            build: () =>
+              Effect.succeed({
+                text: "A worker is running.",
+                notice: { kind: "orchestration" } as OrchestrationDigest,
+              }),
+            accepted: () => Effect.void,
+            failed: () => Effect.void,
+          });
+          yield* turn(session, LOOK, reason);
+          yield* waitFor(
+            "the digest",
+            Effect.sync(() => session.sent.length === 2),
+          );
+          yield* turn(session, LOOK);
+          yield* settle;
+          expect(sent(session)).toEqual([
+            "How many?",
+            "A worker is running.",
+            ...(reminded ? [REPLY_REMINDER] : []),
+          ]);
+        }).pipe(Effect.provide(TestLayer)),
+    );
+  }
 
   const afterAStop: ReadonlyArray<readonly [string, string | undefined]> = [
     ["its own next turn", undefined],

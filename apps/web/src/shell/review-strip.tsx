@@ -1,4 +1,4 @@
-import { type ApprovalRequest, type ThreadId, wordsOf } from "@gram/contracts";
+import { type ApprovalRequest, isReplyReminder, type ThreadId, wordsOf } from "@gram/contracts";
 import { ArrowLeft, MessageSquare } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -32,6 +32,7 @@ export const latestSaid = (
     if (message === undefined || (message.role !== "user" && message.role !== "assistant")) {
       continue;
     }
+    if (isReplyReminder(message)) continue;
     const text = message.parts
       .flatMap((part) => wordsOf(part) ?? [])
       .join("\n\n")

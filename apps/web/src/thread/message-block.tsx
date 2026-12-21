@@ -27,6 +27,7 @@ import { useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 import { useTurnFolds } from "@/stores/turn-folds";
 
+import { AnsweredQuestions, answeredQuestionsOf } from "./answered-question";
 import { AgentErrorCard } from "./agent-error-card";
 import { BoardRequestBubble } from "./board-request-bubble";
 import { BabysitReportCard } from "./babysit-report-card";
@@ -417,7 +418,14 @@ export const MessageBlock = memo(function MessageBlock({
                 </div>
               );
             }
-            if (simple && isToolPart(part)) return <HostToolCard key={key} part={part} />;
+            if (simple && isToolPart(part)) {
+              const questions = answeredQuestionsOf(part);
+              return questions.length > 0 ? (
+                <AnsweredQuestions key={key} questions={questions} />
+              ) : (
+                <HostToolCard key={key} part={part} />
+              );
+            }
             if (conversationOnly && leavesOut(part)) {
               return isToolPart(part) ? (
                 <ToolImages
