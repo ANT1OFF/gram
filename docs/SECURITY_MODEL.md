@@ -337,8 +337,10 @@ can show that one ([embedding](EMBEDDING.md#a-hosted-servers-companion)). Off un
 it at sign-in and picks it in the companion's setup, Customize or tray.
 
 - **What goes.** What the person types to it, and "Gram on" this computer's name. Nothing of this
-  computer's threads, files, screen or awareness goes with it, and no agent here can send to it: the
-  calls are refused to every caller but the app's own windows and the companion's.
+  computer's threads, files, screen or awareness goes with it, and no agent here is given a way to
+  send to it: the calls are refused to every caller but the app's own windows and the companion's.
+  An agent that runs as you with no sandbox could still drive those windows, as it could the rest of
+  the app.
 - **How.** Through main, with a token narrowed to `companion` and bound to the device key, only to
   the addresses on the origin the person signed in to. The page and the server process never hold a
   token.
