@@ -1,4 +1,10 @@
-import type { AgentKind, SessionRestartData, Thread, ThreadRelocated } from "@gram/contracts";
+import type {
+  AgentKind,
+  SessionRestartData,
+  Thread,
+  ThreadId,
+  ThreadRelocated,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { randomUUID } from "node:crypto";
 import type { ThreadStore } from "../persistence/thread-store.ts";
@@ -92,9 +98,39 @@ export const makeSessionArrival =
       };
     });
 
-/** The transcript's mark of a thread that moved to another machine, where its session opened. */
-export const sessionMovedPart = (marker: NonNullable<SessionArrival["marker"]>, at: number) => ({
-  type: "data-session-restart" as const,
-  id: randomUUID(),
-  data: { at, relocated: marker },
+/** Whether a session opened because the agent's own conversation wasn't found was given its turns. */
+export type ConversationLost = NonNullable<SessionRestartData["conversationLost"]>;
+
+/** The notice that a thread's agent conversation wasn't found, for whoever has it open. */
+export const conversationLostNotice = (
+  agent: AgentKind,
+  threadId: ThreadId,
+  conversationLost: ConversationLost,
+) => ({
+  type: "notify" as const,
+  kind: "info" as const,
+  title: `The previous ${agent === "codex" ? "Codex" : "Claude"} conversation couldn't be found, so this thread continues in a ${conversationLost === "empty" ? "fresh session" : "new session given its recent turns"}.`,
+  threadId,
 });
+
+/**
+ * The transcript's mark where a session opened: that the thread moved to another machine, which
+ * says itself whether the conversation came, or that the agent's own conversation wasn't found.
+ * None where the session is the same conversation in the same place.
+ */
+export const sessionArrivalPart = (
+  moved: SessionArrival["marker"],
+  conversationLost: ConversationLost | undefined,
+  at: number,
+) => {
+  if (moved === undefined && conversationLost === undefined) return undefined;
+  return {
+    type: "data-session-restart" as const,
+    id: randomUUID(),
+    data: {
+      at,
+      ...(moved !== undefined ? { relocated: moved } : {}),
+      ...(moved === undefined && conversationLost !== undefined ? { conversationLost } : {}),
+    },
+  };
+};
