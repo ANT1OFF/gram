@@ -22,6 +22,9 @@ import {
 import type { ThreadSteerOptions } from "./thread-runtimes-shape.ts";
 import { inputForAgent, userParts, withSender } from "./user-input.ts";
 
+const unlessClosed = (rt: Runtime, write: Effect.Effect<void>) =>
+  write.pipe(Effect.catchDefect((defect) => (rt.closing ? Effect.void : Effect.die(defect))));
+
 /** What sending a steer reads and changes beside the thread's `Runtime`. */
 export interface SteerNowDeps {
   readonly store: ThreadStoreShape;
@@ -66,9 +69,6 @@ export const makeSteerNow = ({
   syncQueue,
   withWaitNote,
 }: SteerNowDeps) => {
-  const unlessClosed = (rt: Runtime, write: Effect.Effect<void>) =>
-    write.pipe(Effect.catchDefect((defect) => (rt.closing ? Effect.void : Effect.die(defect))));
-
   const send = (
     rt: Runtime,
     session: AgentSession,
