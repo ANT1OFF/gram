@@ -2,6 +2,8 @@ import { batchFileInvocation, isWindowsBatchFile } from "@gram/contracts/shell";
 import type { EndedEvent } from "@gram/contracts";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 
+import { endLaunchedAgent, findLaunchedAgent } from "./launched-agent.ts";
+
 export const isRunning = (child: ChildProcess): boolean =>
   child.exitCode === null && child.signalCode === null;
 
@@ -95,9 +97,42 @@ export const endInputAndWait = (child: ChildProcess, boundMs: number): Promise<b
     child.stdin?.end();
   });
 
+interface Launched {
+  ending?: Promise<void>;
+  graceMs: number;
+}
+const launchedAgents = new WeakMap<ChildProcess, Launched>();
+const leftByLauncher = new Set<Launched>();
+
+/**
+ * Looks for the agent `child` runs when `child` is only a launcher script (see
+ * `findLaunchedAgent`), and from then on ends that agent once the launcher has exited, however it
+ * did: `stopChild` and an update's stop wait for it too, and it counts as running until it is
+ * gone. Call it once the agent is up; `args` are those `child` was started with.
+ */
+export const followLaunchedAgent = async (
+  child: ChildProcess,
+  args: ReadonlyArray<string>,
+): Promise<void> => {
+  if (child.pid === undefined || !isRunning(child)) return;
+  const agent = await findLaunchedAgent(child.pid, args);
+  if (agent === undefined || launchedAgents.has(child)) return;
+  const launched: Launched = { graceMs: 3_000 };
+  launchedAgents.set(child, launched);
+  const end = () => {
+    leftByLauncher.add(launched);
+    launched.ending = endLaunchedAgent(agent, launched.graceMs).then((how) => {
+      if (how !== "running") leftByLauncher.delete(launched);
+      if (how !== "asked") notOrderly(child, true);
+    });
+  };
+  if (isRunning(child)) child.once("exit", end);
+  else end();
+};
+
 /** How many owned agent processes are still running. */
 export const runningOwnedAgents = (): number =>
-  [...ownedAgents.keys()].filter((child) => isRunning(child)).length;
+  [...ownedAgents.keys()].filter((child) => isRunning(child)).length + leftByLauncher.size;
 
 /**
  * For an update only: stops every owned `serve` child through its normal `stopChild` path, then
@@ -115,10 +150,12 @@ export const stopOwnedAgentsForUpdate = async (
         isRunning(child) ? child.once("exit", () => resolve()) : resolve(),
       ),
   );
-  for (const [child, kind] of running) if (kind === "serve") void stopChild(child, graceMs);
+  const stops = running
+    .filter(([, kind]) => kind === "serve")
+    .map(([child]) => stopChild(child, graceMs));
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
-    Promise.all(exits),
+    Promise.all([...exits, ...stops, ...[...leftByLauncher].map(({ ending }) => ending)]),
     new Promise<void>((resolve) => (timer = setTimeout(resolve, boundMs))),
   ]);
   clearTimeout(timer);
@@ -236,7 +273,8 @@ const recordShutdownExit = (child: ChildProcess, forced: boolean) => {
 /**
  * Ends the direct `child` (Windows also requests tree termination); resolves once it has exited. On Windows a shimmed server
  * runs under `cmd.exe`, and killing only that would orphan the agent, so `taskkill /T /F` ends the
- * whole tree. Elsewhere: SIGTERM, then SIGKILL if it hasn't exited within `graceMs`.
+ * whole tree. Elsewhere: SIGTERM, then SIGKILL if it hasn't exited within `graceMs`; an agent it
+ * was only the launcher of is ended after it (`followLaunchedAgent`).
  */
 export const stopChild = (child: ChildProcess, graceMs = 3_000): Promise<void> =>
   switchProtected.has(child)
@@ -244,8 +282,10 @@ export const stopChild = (child: ChildProcess, graceMs = 3_000): Promise<void> =
     : new Promise((resolve) => {
         if (!isRunning(child)) {
           recordShutdownExit(child, false);
-          return resolve();
+          return resolve(launchedAgents.get(child)?.ending);
         }
+        const launched = launchedAgents.get(child);
+        if (launched !== undefined) launched.graceMs = graceMs;
         stoppingChildren.add(child);
         let forced = false;
         const timer = setTimeout(() => {
@@ -257,7 +297,7 @@ export const stopChild = (child: ChildProcess, graceMs = 3_000): Promise<void> =
         child.once("exit", () => {
           clearTimeout(timer);
           recordShutdownExit(child, forced);
-          resolve();
+          resolve(launched?.ending);
         });
         if (process.platform === "win32" && child.pid !== undefined) {
           forced = true;
