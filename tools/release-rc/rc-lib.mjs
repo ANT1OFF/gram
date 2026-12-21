@@ -428,8 +428,8 @@ export function renderRecord({
 
 /**
  * Where the release check's tests come from: `ci` takes main's push run of check.yml on the release
- * commit (tools/release-rc/ci-check.mjs), `local` runs the Vitest suite here, and `auto` takes CI
- * when that run exists and runs locally otherwise.
+ * commit, or a manual run that passed on the same tree (tools/release-rc/ci-check.mjs), `local` runs
+ * the Vitest suite here, and `auto` takes CI when such a run exists and runs locally otherwise.
  */
 export const CHECK_MODES = ["auto", "ci", "local"];
 
