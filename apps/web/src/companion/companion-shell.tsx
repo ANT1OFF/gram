@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useApi } from "@/api/context";
-import { useSubscription } from "@/lib/effects";
+import { useExternalSync, useSubscription } from "@/lib/effects";
 import { Markdown } from "@/components/ai-elements/markdown";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,9 @@ import { useThreadsStore } from "@/stores/threads";
 import { useAwareness, useAwarenessSync } from "./companion-awareness";
 import { CompanionPresence } from "./companion-avatar";
 import { AskSlot, AskStack } from "./companion-asks";
+import { CompanionApprovalDock } from "./companion-approval-dock";
+import { DockReceiptLine } from "./companion-dock-receipt";
+import { bringToFront, useDockReceipts, type DockReceipt } from "./companion-dock-model";
 import { LookingMark, ScreenNote } from "./companion-look";
 import { SharedCard, sharedIn } from "./companion-cards";
 import { useCompanionDocument } from "./companion-customize";
@@ -31,7 +34,7 @@ import { useFocusThread, type FocusThread } from "./companion-focus-thread";
 import { ResizeGrip, sizedStyle } from "./companion-resize";
 import { Sheet } from "./companion-sheet";
 import * as Side from "./companion-side";
-import { ActivityTool, Peek } from "./companion-peek";
+import { ActivityTool, Peek, useActivityControl } from "./companion-peek";
 import {
   avatarState,
   hostThreads,
@@ -259,7 +262,21 @@ function Bubble({
   const sheet = useCompanion((s) => s.sheet);
   const sized = useCompanion((s) => s.sizes.chat);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const sideState = useCompanion((s) => s.side);
+  const activity = useActivityControl({
+    tasks: open,
+    plan,
+    folded: Side.foldedTab(sideState, side.tabs, side.screen) === "activity",
+    inPanel: Side.activityInPanel(sideState, side.tabs),
+  });
   const asked = useMemo(() => newestFirst(needs), [needs]);
+  const approvals = useMemo(() => asked.filter((item) => item.kind === "approval"), [asked]);
+  const others = useMemo(() => asked.filter((item) => item.kind !== "approval"), [asked]);
+  const decideStart = sheet?.kind === "decide" ? sheet.start : undefined;
+  const toDock =
+    sheet?.kind === "decide" &&
+    (approvals.some((item) => item.key === decideStart) ||
+      (others.length === 0 && approvals.length > 0));
   const sheetThreadId = sheet !== undefined && "threadId" in sheet ? sheet.threadId : undefined;
   const sheetThread = useThreadsStore((s) =>
     sheetThreadId === undefined ? undefined : s.byId[sheetThreadId],
@@ -281,8 +298,8 @@ function Bubble({
       .catch((error: unknown) => console.error("companion: start orchestrator", error))
       .finally(() => setStarting(false));
   };
-  if (sheet?.kind === "decide" && needs.length > 0)
-    return <Decide needs={asked} start={sheet.start} onOpen={openFull} namesWorkspace={all} />;
+  if (sheet?.kind === "decide" && !toDock && others.length > 0)
+    return <Decide needs={others} start={sheet.start} onOpen={openFull} namesWorkspace={all} />;
   if (sheet !== undefined && sheet.kind !== "decide")
     return (
       <Sheet
@@ -316,8 +333,10 @@ function Bubble({
     >
       <ResizeGrip surface="chat" />
       <div ref={setSlot} className="contents" />
-      <AskStack needs={asked} namesWorkspace={all} />
+      <AskStack needs={others} namesWorkspace={all} />
+      <DockRoute start={toDock ? decideStart : undefined} routed={toDock} />
       <Peek
+        activity={activity}
         threadId={target?.thread.id}
         needs={needs}
         hosts={hosts}
@@ -359,14 +378,21 @@ function Bubble({
           </span>
         )}
       </div>
+      <CompanionApprovalDock
+        approvals={approvals}
+        chat={target?.thread.id}
+        namesWorkspace={all}
+        onOpen={openFull}
+      />
       {target !== undefined && (
         <AskSlot value={slot}>
           <Say
-            key={target.thread.id}
+            key={`${target.thread.id}:${target.thread.createdAt}`}
             summary={target}
             label={focus === undefined ? undefined : `Ask about your ${focus.source.name} work`}
             tools={
               <ActivityTool
+                activity={activity}
                 threadId={target.thread.id}
                 working={working}
                 plan={plan}
@@ -394,6 +420,36 @@ function Bubble({
   );
 }
 
+function DockRoute({ start, routed }: { start: string | undefined; routed: boolean }) {
+  useExternalSync(() => {
+    if (!routed) return;
+    if (start !== undefined) bringToFront(start);
+    useCompanion.getState().showSheet(undefined);
+  }, [start, routed]);
+  return null;
+}
+
+const withReceipts = <
+  M extends { readonly metadata?: { readonly createdAt?: number } | undefined },
+>(
+  history: readonly M[],
+  receipts: readonly DockReceipt[],
+): ({ readonly message: M } | { readonly receipt: DockReceipt })[] => {
+  const rows: ({ readonly message: M } | { readonly receipt: DockReceipt })[] = [];
+  const left = receipts.toSorted((a, b) => a.at - b.at);
+  for (const [index, message] of history.entries()) {
+    rows.push({ message });
+    const after = history[index + 1]?.metadata?.createdAt;
+    if (after === undefined) continue;
+    while (left[0] !== undefined && left[0].at < after) {
+      rows.push({ receipt: left[0] });
+      left.shift();
+    }
+  }
+  for (const receipt of left) rows.push({ receipt });
+  return rows;
+};
+
 const useHistory = (threadId: ThreadId, focused: boolean) => {
   const messages = useThreadFeed(threadId, (s) => s.messages);
   return focused ? withoutFocusControl(historyOf(messages)) : historyOf(messages);
@@ -412,6 +468,8 @@ function Exchange({
 }) {
   const threadId = summary.thread.id;
   const history = useHistory(threadId, focused);
+  const receipts = useDockReceipts(threadId);
+  const rows = useMemo(() => withReceipts(history, receipts), [history, receipts]);
   const lastReply = history.findLast((message) => message.role === "assistant");
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
@@ -454,8 +512,11 @@ function Exchange({
           sized ? "min-h-0 flex-1" : "max-h-104",
         )}
       >
-        {history.map((message) =>
-          message.role === "user" ? (
+        {rows.map((row) => {
+          if ("receipt" in row)
+            return <DockReceiptLine key={row.receipt.key} receipt={row.receipt} />;
+          const { message } = row;
+          return message.role === "user" ? (
             <OwnMessage key={message.id} message={message} />
           ) : (
             <div
@@ -486,8 +547,8 @@ function Exchange({
                 <SharedCard key={index} threadId={threadId} shared={shared} onOpen={onOpen} />
               ))}
             </div>
-          ),
-        )}
+          );
+        })}
       </div>
     </>
   );

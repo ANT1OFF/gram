@@ -1,0 +1,953 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gram Companion: inline approvals · v2</title>
+    <link rel="stylesheet" href="kit/tokens.css" />
+    <link rel="stylesheet" href="kit/kit.css" />
+    <script src="kit/kit.js" defer></script>
+    <style>
+      .desk {
+        min-height: 720px;
+        background: var(--surface-1);
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 16px;
+      }
+      .pebble {
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        border: 1px solid var(--border-strong);
+        background: var(--surface-3);
+        position: relative;
+        flex: none;
+      }
+      .pebble i.face {
+        width: 14px;
+        height: 14px;
+        border-radius: 4px;
+        background: var(--accent);
+      }
+      .pebble .badge-dot {
+        position: absolute;
+        top: 0;
+        right: 0;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--status-needs-mark);
+        border: 2px solid var(--surface-1);
+      }
+      .chat {
+        width: 340px;
+        max-width: 100%;
+        height: 576px;
+        border-radius: 16px;
+        border: 1px solid var(--border-subtle);
+        background: color-mix(in oklab, var(--surface-3) 92%, transparent);
+        box-shadow: 0 12px 32px color-mix(in oklab, var(--fg) 14%, transparent);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 6px 12px 12px;
+        min-width: 0;
+        font-size: 14px;
+        line-height: 20px;
+      }
+      .peek {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 28px;
+        font-size: 13px;
+        color: var(--fg-muted);
+      }
+      .peek .grow {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .hist {
+        flex: 1 1 0;
+        min-height: 64px;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .mine {
+        align-self: flex-end;
+        max-width: 85%;
+        border-radius: 8px;
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-2);
+        padding: 4px 8px;
+        font-size: 13px;
+        color: var(--fg-muted);
+      }
+      .reply code,
+      .mono-inline {
+        font-family: var(--font-mono);
+        font-size: 13px;
+      }
+      .say {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        border-radius: 18px;
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-2);
+        padding: 6px 6px 6px 12px;
+        font-size: 14px;
+        flex: none;
+      }
+      .say .text {
+        flex: 1;
+        min-width: 0;
+      }
+      .say .caret {
+        display: inline-block;
+        width: 1px;
+        height: 16px;
+        vertical-align: -3px;
+        background: var(--accent);
+      }
+      .say[data-focused] {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: 1px;
+      }
+
+      /* Receipts: one quiet line in the exchange for each answer. */
+      .receipt {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+        color: var(--fg-muted);
+        min-width: 0;
+        flex: none;
+        white-space: nowrap;
+      }
+      .receipt svg.icon {
+        width: 14px;
+        height: 14px;
+        flex: none;
+      }
+      .receipt .what {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-family: var(--font-mono);
+      }
+      .receipt time {
+        color: var(--fg-subtle);
+        font-family: var(--font-mono);
+        flex: none;
+      }
+
+      /* The dock: one approval at a time, between the exchange and the composer. It grows
+         upward only, so its verbs keep their place just above the composer. */
+      .dock {
+        flex: none;
+        max-height: 62%;
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+      .ap {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        border-radius: 12px;
+        border: 1px solid var(--status-needs-mark);
+        background: var(--surface-2);
+        padding: 8px 10px;
+        gap: 6px;
+      }
+      .ap.gone-card {
+        border-color: var(--border-subtle);
+      }
+      .dock .ap:not([data-current]) {
+        display: none;
+      }
+      .ap-head {
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+        font-size: 13px;
+        color: var(--fg-muted);
+        min-height: 22px;
+        flex: none;
+      }
+      .ap-head .where {
+        flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .ap-head time {
+        color: var(--fg-subtle);
+        font-family: var(--font-mono);
+        flex: none;
+      }
+      .needs {
+        color: var(--status-needs);
+      }
+      .stepper {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        color: var(--fg-muted);
+        font-family: var(--font-mono);
+        flex: none;
+      }
+      .stepper .btn {
+        width: 22px;
+        height: 22px;
+      }
+      .ap-body {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        min-height: 0;
+        overflow-y: auto;
+      }
+      .ap-title {
+        font-weight: 600;
+        overflow-wrap: anywhere;
+        border-radius: 4px;
+      }
+      .ap-title:focus-visible,
+      .btn:focus-visible,
+      .btn[data-ring] {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: 2px;
+      }
+      .desc {
+        font-size: 13px;
+        color: var(--fg-muted);
+      }
+      .facts {
+        font-size: 13px;
+        color: var(--fg-subtle);
+        overflow-wrap: anywhere;
+      }
+      .cmd {
+        margin: 0;
+        border-radius: 8px;
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-1);
+        padding: 6px 8px;
+        font: 13px / 20px var(--font-mono);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        flex: none;
+      }
+      .cmd .count {
+        color: var(--fg-muted);
+      }
+      .cmd.clamp {
+        max-height: 94px;
+        overflow: hidden;
+      }
+      .ap[data-full] .cmd.clamp {
+        max-height: none;
+        overflow: visible;
+      }
+      .linkbtn {
+        border: 0;
+        background: none;
+        padding: 0;
+        font: inherit;
+        font-size: 13px;
+        color: var(--accent-text);
+        cursor: pointer;
+        align-self: flex-start;
+      }
+      .linkbtn:hover {
+        text-decoration: underline;
+      }
+      .rule {
+        display: none;
+        flex-direction: column;
+        gap: 2px;
+        font-size: 13px;
+        border-radius: 8px;
+        border: 1px solid var(--border-subtle);
+        padding: 6px 8px;
+        flex: none;
+      }
+      .ap[data-confirm] .rule {
+        display: flex;
+      }
+      .verbs {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        flex: none;
+      }
+      /* The kit's state strip wraps on a narrow window instead of widening the page. */
+      .board-label,
+      .board-states {
+        flex-wrap: wrap;
+      }
+      .ap[data-confirm] .ask-always,
+      .ap[data-confirm] .allow-once,
+      .ap:not([data-confirm]) .save-always,
+      .ap:not([data-confirm]) .back-always {
+        display: none;
+      }
+      .ap[data-arming] .verbs .btn {
+        opacity: 0.5;
+        cursor: default;
+      }
+      .alert {
+        margin: 0;
+        font-size: 13px;
+        color: var(--danger-text);
+      }
+      .gone {
+        margin: 0;
+        font-size: 13px;
+        color: var(--fg-muted);
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body class="mock">
+    <main class="mock-canvas">
+      <p class="mock-note">
+        Gram Companion, approved direction B Docked: one approval at a time above the composer,
+        stepped with 1 of N. Every example is synthetic. The verbs work, with the 500 ms guard after
+        a card moves into place.
+      </p>
+
+      <section
+        class="board"
+        data-name="B Docked"
+        data-size="420x720"
+        data-states="one,always,arrival,advanced,several,pause,review,long,expanded,keys,stale,after"
+      >
+        <div class="board-frame">
+          <div class="desk">
+            <div class="chat">
+              <div class="peek">
+                <span
+                  class="grow"
+                  data-when="one always arrival advanced long expanded keys stale after"
+                  >Fix login redirect · working</span
+                >
+                <span class="grow" data-when="several pause review">2 workspaces · 3 workers</span>
+              </div>
+              <div class="hist">
+                <div class="mine">ship the login fix when tests pass</div>
+                <div
+                  class="reply"
+                  data-when="one always arrival advanced several pause review keys stale after"
+                >
+                  Tests pass on <code>fix/login-redirect</code>. I'll push the branch and open a
+                  draft PR.
+                </div>
+                <div class="reply" data-when="long expanded">
+                  The migration is ready. I'll run it against the local database first.
+                </div>
+                <p class="receipt" data-when="advanced after">
+                  <i data-icon="check"></i>Allowed once
+                  <span class="what">git push -u origin fix/login-redirect</span><time>14:03</time>
+                </p>
+                <p class="receipt" data-when="after">
+                  <i data-icon="x"></i>Denied
+                  <span class="what">rm -rf docs/api &amp;&amp; bun run docs:build</span
+                  ><time>14:04</time>
+                </p>
+                <p class="receipt" data-when="after">
+                  <i data-icon="check"></i>Allowed once in Gram
+                  <span class="what">bun run test apps/web/src/auth</span><time>14:05</time>
+                </p>
+                <p class="receipt" data-when="after">
+                  <i data-icon="dashed"></i>No longer waiting <span class="what">bun run lint</span
+                  ><time>14:06</time>
+                </p>
+                <div class="b-log"></div>
+              </div>
+
+              <!-- one, always, keys: a single approval with Always on offer -->
+              <div class="dock" data-when="one always keys" aria-live="polite">
+                <article
+                  class="ap"
+                  data-current
+                  data-confirm-when="always"
+                  role="group"
+                  aria-labelledby="t-push"
+                >
+                  <div class="ap-head">
+                    <span class="where">Orchestrator · <span class="needs">Approval</span></span
+                    ><time>14:02</time>
+                  </div>
+                  <div class="ap-body">
+                    <div class="ap-title" id="t-push" tabindex="-1">
+                      Push fix/login-redirect to origin?
+                    </div>
+                    <pre class="cmd">git push -u origin fix/login-redirect</pre>
+                    <div class="facts">in ~/src/web-app</div>
+                  </div>
+                  <div class="rule">
+                    <span class="muted">Always allow keeps this rule for web-app:</span>
+                    <code class="mono-inline">Bash(git push:*)</code>
+                  </div>
+                  <div class="verbs">
+                    <button class="btn sm primary allow-once" type="button" data-act="allow">
+                      Allow once
+                    </button>
+                    <button class="btn sm ask-always" type="button" data-act="always">
+                      Always allow this rule…
+                    </button>
+                    <button class="btn sm save-always" type="button" data-act="save">
+                      Always allow this rule
+                    </button>
+                    <button class="btn sm ghost back-always" type="button" data-act="back">
+                      Back
+                    </button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                  </div>
+                </article>
+              </div>
+
+              <!-- arrival: a second approval came in; the card in front stays, the count grows -->
+              <div class="dock" data-when="arrival" aria-live="polite">
+                <article class="ap" data-current role="group" aria-labelledby="t-push2">
+                  <div class="ap-head">
+                    <span class="where">Orchestrator · <span class="needs">Approval</span></span>
+                    <span class="stepper"
+                      ><button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Previous approval"
+                        disabled
+                      >
+                        <i data-icon="left"></i></button
+                      >1 of 2<button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Next approval"
+                        data-act="next"
+                      >
+                        <i data-icon="right"></i></button
+                    ></span>
+                  </div>
+                  <div class="ap-body">
+                    <div class="ap-title" id="t-push2" tabindex="-1">
+                      Push fix/login-redirect to origin?
+                    </div>
+                    <pre class="cmd">git push -u origin fix/login-redirect</pre>
+                    <div class="facts">in ~/src/web-app</div>
+                  </div>
+                  <div class="rule">
+                    <span class="muted">Always allow keeps this rule for web-app:</span>
+                    <code class="mono-inline">Bash(git push:*)</code>
+                  </div>
+                  <div class="verbs">
+                    <button class="btn sm primary allow-once" type="button" data-act="allow">
+                      Allow once
+                    </button>
+                    <button class="btn sm ask-always" type="button" data-act="always">
+                      Always allow this rule…
+                    </button>
+                    <button class="btn sm save-always" type="button" data-act="save">
+                      Always allow this rule
+                    </button>
+                    <button class="btn sm ghost back-always" type="button" data-act="back">
+                      Back
+                    </button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                  </div>
+                </article>
+                <article class="ap" role="group" aria-labelledby="t-auth2">
+                  <div class="ap-head">
+                    <span class="where"
+                      >Fix login redirect · <span class="needs">Approval</span></span
+                    >
+                    <span class="stepper"
+                      ><button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Previous approval"
+                        data-act="prev"
+                      >
+                        <i data-icon="left"></i></button
+                      >2 of 2<button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Next approval"
+                        disabled
+                      >
+                        <i data-icon="right"></i></button
+                    ></span>
+                  </div>
+                  <div class="ap-body">
+                    <div class="ap-title" id="t-auth2" tabindex="-1">Run the auth tests?</div>
+                    <pre class="cmd">bun run test apps/web/src/auth</pre>
+                    <div class="facts">in fix-login-redirect checkout</div>
+                  </div>
+                  <div class="verbs">
+                    <button class="btn sm primary" type="button" data-act="allow">
+                      Allow once
+                    </button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                  </div>
+                </article>
+              </div>
+
+              <!-- advanced: the first was answered; the next moved into place and is arming -->
+              <div class="dock" data-when="advanced" aria-live="polite">
+                <article
+                  class="ap"
+                  data-current
+                  data-arm-when="advanced"
+                  role="group"
+                  aria-labelledby="t-auth3"
+                >
+                  <div class="ap-head">
+                    <span class="where"
+                      >Fix login redirect · <span class="needs">Approval</span></span
+                    ><time>14:02</time>
+                  </div>
+                  <div class="ap-body">
+                    <div class="ap-title" id="t-auth3" tabindex="-1">Run the auth tests?</div>
+                    <pre class="cmd">bun run test apps/web/src/auth</pre>
+                    <div class="facts">in fix-login-redirect checkout</div>
+                  </div>
+                  <div class="verbs">
+                    <button class="btn sm primary" type="button" data-act="allow">
+                      Allow once
+                    </button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                  </div>
+                </article>
+              </div>
+
+              <!-- several, pause, review: four waiting from different agents and workspaces -->
+              <div class="dock" data-when="several pause review" aria-live="polite">
+                <article class="ap" data-current-when="several" role="group" aria-labelledby="t-g">
+                  <div class="ap-head">
+                    <span class="where"
+                      >Fix login redirect · web-app · <span class="needs">Approval</span></span
+                    >
+                    <span class="stepper"
+                      ><button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Previous approval"
+                        disabled
+                      >
+                        <i data-icon="left"></i></button
+                      >1 of 4<button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Next approval"
+                        data-act="next"
+                      >
+                        <i data-icon="right"></i></button
+                    ></span>
+                  </div>
+                  <div class="ap-body">
+                    <div class="ap-title" id="t-g" tabindex="-1">Run the auth tests?</div>
+                    <pre
+                      class="cmd"
+                    >bun run test apps/web/src/auth <span class="count">× 3</span></pre>
+                    <div class="facts">3 requests from Fix login redirect</div>
+                  </div>
+                  <div class="verbs">
+                    <button class="btn sm primary" type="button" data-act="allow">
+                      Allow 3 once
+                    </button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                  </div>
+                </article>
+                <article class="ap" role="group" aria-labelledby="t-rm">
+                  <div class="ap-head">
+                    <span class="where"
+                      >Refresh API reference · docs-site · <span class="needs">Approval</span></span
+                    >
+                    <span class="stepper"
+                      ><button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Previous approval"
+                        data-act="prev"
+                      >
+                        <i data-icon="left"></i></button
+                      >2 of 4<button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Next approval"
+                        data-act="next"
+                      >
+                        <i data-icon="right"></i></button
+                    ></span>
+                  </div>
+                  <div class="ap-body">
+                    <div class="ap-title" id="t-rm" tabindex="-1">Rebuild the API reference?</div>
+                    <pre class="cmd">rm -rf docs/api &amp;&amp; bun run docs:build</pre>
+                    <div class="desc">Clears the old generated pages first.</div>
+                    <div class="facts">in docs-site checkout · on build-box</div>
+                  </div>
+                  <div class="rule">
+                    <span class="muted">Always allow keeps this rule for docs-site:</span>
+                    <code class="mono-inline">Bash(rm -rf docs/api:*)</code>
+                  </div>
+                  <div class="verbs">
+                    <button class="btn sm primary allow-once" type="button" data-act="allow">
+                      Allow once
+                    </button>
+                    <button class="btn sm ask-always" type="button" data-act="always">
+                      Always allow this rule…
+                    </button>
+                    <button class="btn sm save-always" type="button" data-act="save">
+                      Always allow this rule
+                    </button>
+                    <button class="btn sm ghost back-always" type="button" data-act="back">
+                      Back
+                    </button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                  </div>
+                </article>
+                <article
+                  class="ap"
+                  data-current-when="pause"
+                  role="group"
+                  aria-labelledby="t-pause"
+                >
+                  <div class="ap-head">
+                    <span class="where"
+                      >Orchestrator · web-app · <span class="needs">Approval</span></span
+                    >
+                    <span class="stepper"
+                      ><button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Previous approval"
+                        data-act="prev"
+                      >
+                        <i data-icon="left"></i></button
+                      >3 of 4<button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Next approval"
+                        data-act="next"
+                      >
+                        <i data-icon="right"></i></button
+                    ></span>
+                  </div>
+                  <div class="ap-body">
+                    <div class="ap-title" id="t-pause" tabindex="-1">
+                      Claude is at 90% of its 5-hour limit
+                    </div>
+                    <div class="desc">
+                      Pause new workers until it resets at 16:00? Running ones finish.
+                    </div>
+                  </div>
+                  <div class="verbs">
+                    <button class="btn sm primary" type="button" data-act="pause">
+                      Pause until 16:00
+                    </button>
+                    <button class="btn sm" type="button" data-act="keep">Keep going</button>
+                  </div>
+                </article>
+                <article class="ap" data-current-when="review" role="group" aria-labelledby="t-set">
+                  <div class="ap-head">
+                    <span class="where"
+                      >Orchestrator · web-app · <span class="needs">Approval</span></span
+                    >
+                    <span class="stepper"
+                      ><button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Previous approval"
+                        data-act="prev"
+                      >
+                        <i data-icon="left"></i></button
+                      >4 of 4<button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Next approval"
+                        disabled
+                      >
+                        <i data-icon="right"></i></button
+                    ></span>
+                  </div>
+                  <div class="ap-body">
+                    <div class="ap-title" id="t-set" tabindex="-1">Change Gram settings?</div>
+                    <div class="desc">This needs reading in full, so it opens in Gram.</div>
+                  </div>
+                  <div class="verbs">
+                    <button class="btn sm" type="button">Open in Gram</button>
+                  </div>
+                </article>
+              </div>
+
+              <!-- long, expanded: a 12-line command, clamped, then whole; the verbs stay put -->
+              <div class="dock" data-when="long expanded" aria-live="polite">
+                <article
+                  class="ap"
+                  data-current
+                  data-full-when="expanded"
+                  role="group"
+                  aria-labelledby="t-sql"
+                >
+                  <div class="ap-head">
+                    <span class="where"
+                      >Fix login redirect · <span class="needs">Approval</span></span
+                    ><time>14:06</time>
+                  </div>
+                  <div class="ap-body">
+                    <div class="ap-title" id="t-sql" tabindex="-1">
+                      Run the session migration on the local database?
+                    </div>
+                    <pre class="cmd clamp">
+psql "$LOCAL_DATABASE_URL" &lt;&lt;'SQL'
+BEGIN;
+ALTER TABLE sessions ADD COLUMN redirect_to text;
+UPDATE sessions SET redirect_to = '/home'
+  WHERE redirect_to IS NULL;
+CREATE INDEX CONCURRENTLY sessions_redirect_idx
+  ON sessions (redirect_to);
+DELETE FROM sessions
+  WHERE expires_at &lt; now() - interval '30 days';
+ALTER TABLE users DROP COLUMN legacy_redirect;
+COMMIT;
+SQL</pre>
+                    <button class="linkbtn" type="button" data-act="more">Show all 12 lines</button>
+                    <div class="facts">in fix-login-redirect checkout · timeout 2m</div>
+                  </div>
+                  <div class="verbs">
+                    <button class="btn sm primary" type="button" data-act="allow">
+                      Allow once
+                    </button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                  </div>
+                </article>
+              </div>
+
+              <!-- stale: the worker stopped while its card was in front; nothing moves on by itself -->
+              <div class="dock" data-when="stale" aria-live="polite">
+                <article class="ap gone-card" data-current role="group" aria-labelledby="t-lint">
+                  <div class="ap-head">
+                    <span class="where">Fix login redirect</span>
+                    <span class="stepper"
+                      ><button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Previous approval"
+                        disabled
+                      >
+                        <i data-icon="left"></i></button
+                      >1 of 2<button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Next approval"
+                        data-act="next"
+                      >
+                        <i data-icon="right"></i></button
+                    ></span>
+                  </div>
+                  <div class="ap-body">
+                    <div class="ap-title" id="t-lint" tabindex="-1">Run the linter?</div>
+                    <pre class="cmd">bun run lint</pre>
+                    <p class="gone">No longer waiting: Fix login redirect stopped.</p>
+                  </div>
+                  <div class="verbs">
+                    <button class="btn sm ghost" type="button" data-act="dismiss">Dismiss</button>
+                  </div>
+                </article>
+                <article class="ap" role="group" aria-labelledby="t-push5">
+                  <div class="ap-head">
+                    <span class="where">Orchestrator · <span class="needs">Approval</span></span>
+                    <span class="stepper"
+                      ><button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Previous approval"
+                        data-act="prev"
+                      >
+                        <i data-icon="left"></i></button
+                      >2 of 2<button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Next approval"
+                        disabled
+                      >
+                        <i data-icon="right"></i></button
+                    ></span>
+                  </div>
+                  <div class="ap-body">
+                    <div class="ap-title" id="t-push5" tabindex="-1">
+                      Push fix/login-redirect to origin?
+                    </div>
+                    <pre class="cmd">git push -u origin fix/login-redirect</pre>
+                  </div>
+                  <div class="verbs">
+                    <button class="btn sm primary" type="button" data-act="allow">
+                      Allow once
+                    </button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                  </div>
+                </article>
+              </div>
+
+              <!-- after: receipts above; a send that failed stays in front with Retry -->
+              <div class="dock" data-when="after" aria-live="polite">
+                <article class="ap" data-current role="group" aria-labelledby="t-ready">
+                  <div class="ap-head">
+                    <span class="where">Orchestrator · <span class="needs">Approval</span></span
+                    ><time>14:08</time>
+                  </div>
+                  <div class="ap-body">
+                    <div class="ap-title" id="t-ready" tabindex="-1">
+                      Mark PR 412 ready for review?
+                    </div>
+                    <pre class="cmd">gh pr ready 412</pre>
+                    <p class="alert" role="alert">
+                      Allow once didn't reach Gram. Check the connection.
+                    </p>
+                  </div>
+                  <div class="verbs">
+                    <button class="btn sm primary" type="button" data-act="allow">Retry</button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                  </div>
+                </article>
+              </div>
+
+              <div class="say" data-focused data-unfocused-when="keys">
+                <span class="text">and check the phone lay<span class="caret"></span></span>
+                <button class="btn sm icon primary" type="button" aria-label="Send">
+                  <i data-icon="up"></i>
+                </button>
+              </div>
+            </div>
+            <div class="pebble"><i class="face"></i><span class="badge-dot"></span></div>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script>
+      // The mock's behaviour. It changes only this page. A card that moves into place takes no
+      // click for 500 ms; nothing answers from hover or typing.
+      {
+        const ARM_MS = 500;
+        const RECEIPT = {
+          allow: "Allowed once",
+          deny: "Denied",
+          save: "Always allowed",
+          pause: "Paused new workers",
+          keep: "Kept going",
+          dismiss: "Dismissed",
+        };
+        const arm = (card) => {
+          card.setAttribute("data-arming", "");
+          for (const verb of card.querySelectorAll(".verbs .btn"))
+            verb.setAttribute("aria-disabled", "true");
+          setTimeout(() => {
+            for (const verb of card.querySelectorAll(".verbs .btn"))
+              verb.removeAttribute("aria-disabled");
+          }, ARM_MS);
+          setTimeout(() => card.removeAttribute("data-arming"), ARM_MS);
+        };
+        const board = document.querySelector(".board");
+        // Per-state set-up the kit's states can't express: which card is in front, Always's
+        // confirm step, the long command opened, and where focus sits.
+        const sync = () => {
+          const state = board.dataset.state;
+          for (const card of board.querySelectorAll("[data-current-when]")) {
+            card.toggleAttribute("data-current", card.dataset.currentWhen === state);
+          }
+          for (const card of board.querySelectorAll("[data-confirm-when]")) {
+            card.toggleAttribute("data-confirm", card.dataset.confirmWhen === state);
+          }
+          for (const card of board.querySelectorAll("[data-full-when]")) {
+            const full = card.dataset.fullWhen === state;
+            card.toggleAttribute("data-full", full);
+            const more = card.querySelector('[data-act="more"]');
+            if (more) more.textContent = full ? "Show less" : "Show all 12 lines";
+          }
+          for (const card of board.querySelectorAll("[data-arm-when]")) {
+            if (card.dataset.armWhen === state) arm(card);
+          }
+          const say = board.querySelector(".say");
+          say.toggleAttribute("data-focused", say.dataset.unfocusedWhen !== state);
+          for (const verb of board.querySelectorAll(".allow-once")) {
+            verb.toggleAttribute("data-ring", state === "keys");
+          }
+        };
+        new MutationObserver(sync).observe(board, {
+          attributes: true,
+          attributeFilter: ["data-state"],
+        });
+
+        document.addEventListener("click", (event) => {
+          const button = event.target.closest("button[data-act]");
+          if (!button) return;
+          const card = button.closest(".ap");
+          if (card === null) return;
+          const act = button.dataset.act;
+          const dock = card.closest(".dock");
+          if (card.hasAttribute("data-arming") && button.closest(".verbs")) return;
+          if (act === "more") {
+            card.toggleAttribute("data-full");
+            button.textContent = card.hasAttribute("data-full") ? "Show less" : "Show all 12 lines";
+          } else if (act === "always") {
+            card.setAttribute("data-confirm", "");
+            arm(card);
+          } else if (act === "back") card.removeAttribute("data-confirm");
+          else if (act === "next" || act === "prev") {
+            const cards = [...dock.querySelectorAll(".ap:not([data-done])")];
+            const next = cards[cards.indexOf(card) + (act === "next" ? 1 : -1)];
+            if (next) {
+              card.removeAttribute("data-current");
+              next.setAttribute("data-current", "");
+              arm(next);
+            }
+          } else if (act in RECEIPT) {
+            if (act !== "dismiss") {
+              const line = document.createElement("p");
+              line.className = "receipt";
+              const what = card
+                .querySelector(".cmd")
+                ?.firstChild?.textContent.split("\n")[0]
+                .trim();
+              line.textContent = `${RECEIPT[act]} · ${what ?? card.querySelector(".ap-title").textContent.trim()}`;
+              board.querySelector(".b-log").append(line);
+            }
+            const rest = [...dock.querySelectorAll(".ap:not([data-done])")].filter(
+              (each) => each !== card,
+            );
+            card.setAttribute("data-done", act);
+            card.removeAttribute("data-current");
+            card.hidden = true;
+            const next = rest[0];
+            if (next) {
+              next.setAttribute("data-current", "");
+              arm(next);
+            }
+            // Focus goes back to the composer, caret where it was; the draft is untouched.
+            board.querySelector(".say").setAttribute("data-focused", "");
+          }
+        });
+        addEventListener("load", sync);
+      }
+    </script>
+  </body>
+</html>

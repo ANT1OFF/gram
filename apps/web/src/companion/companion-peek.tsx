@@ -84,7 +84,57 @@ function ThreadPeek({
   return <PeekView {...rest} own={activeTool(messages)} todos={todos} />;
 }
 
+/**
+ * The one Activity control a chat shows, and where: the top row's icon when there is something new
+ * to see or the panel is folded on Activity (its mark says what is new), else the composer's,
+ * behind its +, while work runs. None while the panel already shows Activity's tab.
+ */
+export interface ActivityControl {
+  /** What Activity covers now, seen once it is shown. */
+  readonly keys: readonly string[];
+  /** The top row's icon is up. */
+  readonly top: boolean;
+  /** Something in it is new: the icon's mark. */
+  readonly fresh: boolean;
+  /** The composer may offer it. */
+  readonly tool: boolean;
+}
+
+export function useActivityControl({
+  tasks,
+  plan,
+  folded,
+  inPanel,
+}: {
+  tasks: readonly CompanionTask[];
+  plan: CompanionPlan | undefined;
+  /** The panel is folded and comes back on Activity. */
+  folded: boolean;
+  /** The panel is up with an Activity tab. */
+  inPanel: boolean;
+}): ActivityControl {
+  const keys = activityKeys(tasks, plan);
+  const seen = useCompanion((s) => s.seen);
+  const watching = useCompanion(
+    (s) => s.side.activity && s.side.tab === "activity" && !s.side.minimised,
+  );
+  const unseen = keys.filter((key) => !seen.includes(key));
+  const freshKey = unseen.join("\n");
+  useExternalSync(() => {
+    if (watching && freshKey !== "") useCompanion.getState().see(freshKey.split("\n"));
+  }, [watching, freshKey]);
+  const fresh = unseen.length > 0 && !watching;
+  const top = !watching && (fresh || folded);
+  return { keys, top, fresh, tool: !top && !watching && !inPanel };
+}
+
+const showActivity = (keys: readonly string[]) => {
+  useCompanion.getState().see(keys);
+  useCompanion.getState().showSide("activity", { activity: true });
+};
+
 interface PeekProps {
+  activity: ActivityControl;
   needs: readonly NeedsYouItem[];
   hosts: readonly ThreadSummary[];
   tasks: readonly CompanionTask[];
@@ -96,7 +146,18 @@ interface PeekProps {
   working: boolean;
 }
 
-function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, working }: PeekProps) {
+function PeekView({
+  activity,
+  needs,
+  hosts,
+  tasks,
+  plan,
+  todos,
+  busy,
+  own,
+  icons,
+  working,
+}: PeekProps) {
   const step = own ?? busy;
   const running = working && step?.waiting !== true;
   const line = topLineOf({
@@ -118,16 +179,6 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, working 
   const shown = open || pinned;
   const hasMore =
     hosts.length > 0 || tasks.length > 0 || plan !== undefined || (todos?.length ?? 0) > 0;
-  const keys = activityKeys(tasks, plan);
-  const seen = useCompanion((s) => s.seen);
-  const watching = useCompanion(
-    (s) => s.side.activity && s.side.tab === "activity" && !s.side.minimised,
-  );
-  const fresh = keys.filter((key) => !seen.includes(key));
-  const freshKey = fresh.join("\n");
-  useExternalSync(() => {
-    if (watching && freshKey !== "") useCompanion.getState().see(freshKey.split("\n"));
-  }, [watching, freshKey]);
   return (
     <div
       className="contents"
@@ -188,17 +239,14 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, working 
           )}
         </button>
         {icons}
-        {fresh.length > 0 && !watching && (
+        {activity.top && (
           <CompanionIcon
             kind="activity"
             label="Show activity"
-            mark="new"
+            mark={activity.fresh ? "new" : undefined}
             testId="companion-activity"
             live={line?.tone === "working"}
-            onClick={() => {
-              useCompanion.getState().see(keys);
-              useCompanion.getState().showSide("activity", { activity: true });
-            }}
+            onClick={() => showActivity(activity.keys)}
             className="data-[live]:text-status-working"
           />
         )}
@@ -222,31 +270,31 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, working 
 
 /**
  * The composer's way to Activity while anything runs or is planned, shown on hover, for when
- * nothing in it is new and the top row has no Activity icon. It is a plain button: whether work
- * runs shows in the top row, never inside the chat.
+ * nothing in it is new, the top row has no Activity icon and the panel shows no Activity tab. It is
+ * a plain button: whether work runs shows in the top row, never inside the chat.
  */
 export function ActivityTool({
   threadId,
   working,
   plan,
   tasks,
+  activity,
 }: {
   threadId: ThreadId;
   working: boolean;
   plan: CompanionPlan | undefined;
   tasks: readonly CompanionTask[];
+  activity: ActivityControl;
 }) {
   const step = activeTool(useThreadFeed(threadId, (s) => s.messages));
+  if (!activity.tool) return null;
   if (!working && step === undefined && plan === undefined && tasks.length === 0) return null;
   return (
     <CompanionIcon
       kind="activity"
       label="Show activity"
       testId="companion-activity-tool"
-      onClick={() => {
-        useCompanion.getState().see(activityKeys(tasks, plan));
-        useCompanion.getState().showSide("activity", { activity: true });
-      }}
+      onClick={() => showActivity(activity.keys)}
       className="companion-tool"
     />
   );

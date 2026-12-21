@@ -20,6 +20,9 @@ export const setServerBase = (input: string | undefined): void => {
   base = serverBaseOf(input);
 };
 
+/** The base this window's server answers at: `/` on the page's own origin. */
+export const serverBase = (): string => base;
+
 /** `path` (`/machines/join`, `/?boot=0`) on the server this window talks to. */
 export const serverUrl = (path: string): string =>
   base === "/" ? path : `${base}${path.replace(/^\//, "")}`;
