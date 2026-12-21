@@ -43,6 +43,17 @@ const sending = () => useHosted.getState().sending[choice] ?? [];
 beforeEach(() => useHosted.setState({ seen: {}, sending: {}, drafts: {} }));
 
 describe("a hosted companion in this window", () => {
+  it("shows none of it once signed out", () => {
+    takeHosted(choice, seen(["Hi"]));
+    const signIn = { kind: "signIn" as const, text: "You're signed out of Example." };
+    takeHosted(choice, { type: "problem", problem: signIn });
+    expect(useHosted.getState().seen[choice]).toMatchObject({
+      view: undefined,
+      messages: [],
+      problem: signIn,
+    });
+  });
+
   it("keeps what it last said while the server is away", () => {
     takeHosted(choice, seen(["Hi"]));
     const problem = { kind: "offline" as const, text: "Can't reach Example." };

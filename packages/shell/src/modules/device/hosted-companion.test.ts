@@ -172,7 +172,14 @@ describe("a hosted companion, as main reaches it", () => {
   });
 
   it("says when signing in again helps, when to wait, and when the server refused", async () => {
-    expect(await problemOf({ signedOut: true })).toBe("signIn");
+    expect(await setup({ signedOut: true }).companions.readCompanion(ORIGIN, "hw-1")).toEqual({
+      ok: false,
+      problem: { kind: "signIn", text: "You're signed out of Example." },
+    });
+    expect(await setup().companions.readCompanion("https://gone.test", "hw-1")).toEqual({
+      ok: false,
+      problem: { kind: "signIn", text: "You're signed out of gone.test." },
+    });
     expect(await problemOf({ token: { ...failed("no"), uncovered: true } })).toBe("signIn");
     expect(await problemOf({ token: { ...failed("no"), signedOut: true } })).toBe("signIn");
     expect(await problemOf({ token: failed("no") })).toBe("offline");

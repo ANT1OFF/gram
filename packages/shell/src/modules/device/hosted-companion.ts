@@ -65,18 +65,23 @@ const problem = (kind: HostedCompanionProblem["kind"], text: string): Refused =>
   problem: { kind, text: [...text].slice(0, 400).join("") },
 });
 
-const SIGN_IN = "You're signed out there. Sign in to the server again.";
-const UNCOVERED = "Your sign-in there doesn't cover your companion. Sign in again and tick it.";
+const signedOutOf = (server: string): Refused =>
+  problem("signIn", `You're signed out of ${server}.`);
+const uncoveredBy = (server: string): Refused =>
+  problem(
+    "signIn",
+    `Your sign-in to ${server} doesn't cover your companion. Tick it when you sign in again.`,
+  );
 
 const refusedCall = (refusal: Failed, server: string): Refused =>
   refusal.signedOut === true
-    ? problem("signIn", SIGN_IN)
+    ? signedOutOf(server)
     : refusal.uncovered === true
-      ? problem("signIn", UNCOVERED)
+      ? uncoveredBy(server)
       : problem("offline", `${server} isn't answering.`);
 
 const refusedStatus = (status: number, answer: unknown, server: string): Refused => {
-  if (status === 401) return problem("signIn", SIGN_IN);
+  if (status === 401) return signedOutOf(server);
   if (status >= 500 || status === 429) return problem("offline", `${server} isn't answering.`);
   return problem("refused", refusalOf(answer) ?? `${server} refused the call.`);
 };
@@ -144,7 +149,8 @@ export const hostedCompanions = <S extends CompanionServerSide>(deps: {
     workspaceId: string,
   ): { readonly ok: true; readonly server: S } | Refused => {
     const server = [...deps.servers()].find((each) => each.origin === origin);
-    if (server === undefined || server.keeper.signedOut()) return problem("signIn", SIGN_IN);
+    if (server === undefined) return signedOutOf(new URL(origin).host);
+    if (server.keeper.signedOut()) return signedOutOf(server.discovery.name);
     if (!keepsCompanion(server.discovery))
       return problem("refused", `${server.discovery.name} keeps no companion for this app.`);
     if (server.workspaces.length === 0)

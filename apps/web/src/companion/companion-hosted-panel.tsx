@@ -190,14 +190,14 @@ function Problem({ seen }: { seen: HostedSeen }) {
       role="alert"
       data-testid="companion-problem"
       data-kind={problem.kind}
-      className="companion-inset flex shrink-0 items-start gap-2 rounded-xl px-2.5 py-2 text-meta"
+      className="companion-inset flex shrink-0 flex-col gap-2 rounded-xl px-2.5 py-2 text-meta"
     >
-      <span className="min-w-0 flex-1">
+      <span>
         {problem.text}
         <span className="text-muted-foreground">
           {signIn
             ? host === "window"
-              ? ` It's under Settings → Machines → Hosted servers in Gram.`
+              ? ` Sign in under Settings → Machines → Hosted servers in Gram.`
               : ""
             : problem.kind === "offline"
               ? seen.view === undefined
@@ -206,15 +206,22 @@ function Problem({ seen }: { seen: HostedSeen }) {
               : ""}
         </span>
       </span>
-      {signIn && (
-        <Button type="button" size="xs" variant="outline" onClick={toSettings}>
-          {host === "window" ? "Open Gram" : "Sign in"}
-        </Button>
-      )}
-      {problem.kind === "refused" && (
-        <Button type="button" size="xs" variant="outline" onClick={() => customize(true)}>
-          Change who answers
-        </Button>
+      {problem.kind !== "offline" && (
+        <span className="flex flex-wrap gap-1.5">
+          {signIn && (
+            <Button type="button" size="xs" variant="outline" onClick={toSettings}>
+              {host === "window" ? "Open Gram" : "Sign in"}
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="xs"
+            variant={signIn ? "ghost" : "outline"}
+            onClick={() => customize(true)}
+          >
+            Change who answers
+          </Button>
+        </span>
       )}
     </div>
   );

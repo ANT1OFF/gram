@@ -94,7 +94,7 @@ test("a message shows at once and is answered; one that isn't taken stays, with 
   expect(new Set(keys).size).toBe(1);
 });
 
-test("when its server can't be reached it says so and keeps what it last said", async ({
+test("when its server can't be reached it keeps what it last said, and signed out it shows none of it", async ({
   page,
 }) => {
   await turnOn(page);
@@ -105,8 +105,13 @@ test("when its server can't be reached it says so and keeps what it last said", 
   await expect(bubble.getByTestId("companion-hosted-reply")).toBeVisible();
 
   await scene(page, {
-    problem: { kind: "signIn", text: "Sign in to Example again and allow your companion." },
+    problem: { kind: "signIn", text: "You're signed out of Example." },
   });
+  await expect(problem).toContainText("You're signed out of Example.");
+  await expect(bubble.getByTestId("companion-hosted-reply")).toHaveCount(0);
+  await expect(bubble.getByTestId("companion-hosted-needs")).toHaveCount(0);
+  await expect(page.getByTestId("companion-avatar")).not.toHaveAccessibleName(/waiting/u);
+  await expect(problem.getByRole("button", { name: "Change who answers" })).toBeVisible();
   await problem.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/settings\/hosted-servers/u);
 });
@@ -190,14 +195,14 @@ test("Customize turns to a workspace's orchestrator and back, and takes the look
   await expect(choices.first()).toHaveAttribute("aria-checked", "true");
 });
 
-test("with no workspace here, All workspaces leads back to the hosted companion instead of a dead end", async ({
+test("with no workspace or thread here, the shortcut offers the hosted companion instead of a dead end", async ({
   page,
 }) => {
-  await turnOn(page);
-  await page.getByTestId("companion-avatar").click({ button: "right" });
-  const customize = page.getByTestId("companion-customize");
-  await customize.locator("[data-workspace-id='*']").click();
-  await page.keyboard.press("Escape");
+  await page.addInitScript(() => sessionStorage.setItem("gram.mock.fresh", "1"));
+  await page.goto("/");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  await page.evaluate(() => window.gramMock!.simulateHostedCompanion());
+  await page.keyboard.press("ControlOrMeta+Alt+6");
   const bubble = await openChat(page);
   const none = bubble.getByTestId("companion-none");
   await expect(none).toContainText("Pick who answers here.");

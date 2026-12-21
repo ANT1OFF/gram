@@ -39,7 +39,10 @@ const nextSeen = (before: HostedSeen, event: HostedCompanionFeedEvent): HostedSe
         problem: undefined,
       };
     case "problem":
-      return { ...before, problem: event.problem };
+      return {
+        ...(event.problem.kind === "signIn" ? UNSEEN : before),
+        problem: event.problem,
+      };
     case "dropped":
       return { ...before, problem: { kind: "offline", text: "Gram is reconnecting." } };
   }
