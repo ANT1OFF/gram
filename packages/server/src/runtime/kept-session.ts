@@ -1,5 +1,6 @@
 import type { HostId, ThreadId } from "@gram/contracts";
 import type { HostSessionOpened } from "@gram/contracts/host";
+import type { CostSession } from "./cost-ledger.ts";
 
 /**
  * A session of this machine's host kept running after Gram quits, as the app records it, so the
@@ -18,8 +19,8 @@ export interface KeptSession {
   readonly machine?: HostId | undefined;
   /** The disk that machine ran on when it opened (`HostHello.diskId`), when it said one. */
   readonly disk?: string | undefined;
-  /** What its thread had cost, at `confirmed`, when the session's own counter stood at zero. */
-  readonly costBase?: number | undefined;
+  /** Where the count of its cost stood at `confirmed`. */
+  readonly cost?: CostSession | undefined;
 }
 
 /** What opening a session needs to keep it across this Gram's restart, and to take one up. */

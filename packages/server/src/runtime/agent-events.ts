@@ -75,7 +75,7 @@ import type { MessageQueue } from "./message-queue.ts";
 
 /** What an agent's events reach: nearly every other part of `ThreadRuntimes`. */
 export interface AgentEventsDeps {
-  readonly kept: Pick<KeptSessionsShape, "noteCostBase">;
+  readonly kept: Pick<KeptSessionsShape, "noteCost">;
   readonly rememberAccount: (thread: Thread, login: string, previous: string | undefined) => string;
   readonly store: ThreadStoreShape;
   readonly hub: EventHubShape;
@@ -736,7 +736,7 @@ export const makeAgentEvents = ({
           };
           const unchanged =
             rt.usage !== undefined && JSON.stringify(rt.usage) === JSON.stringify(usage);
-          kept.noteCostBase(rt.threadId, rt.cost.base);
+          kept.noteCost(rt.threadId, rt.cost);
           if (rt.turn !== undefined) rt.turn.usage = usage;
           rt.usage = usage;
           yield* setRetrying(rt, false);

@@ -54,7 +54,7 @@ import { dreamSupportFor, sequenceEvents, type AppToolRegistryPort } from "@gram
 import type { ResumeOptions, ResumePlans } from "./history-plans.ts";
 import { dreamRolePromptFor } from "../orchestration/dream-prompt.ts";
 import type { KeptSessionsShape } from "./kept-sessions.ts";
-import { SETTLED, countCost, giveUpUntaken } from "./take-up-kept.ts";
+import { SETTLED, countCost, giveUpUntaken, handling } from "./take-up-kept.ts";
 import { randomUUID } from "node:crypto";
 import type { AgentHosts } from "./agent-hosts.ts";
 import type { ClaudeAiSeenShape } from "../connectors/claude-ai-seen.ts";
@@ -88,7 +88,7 @@ const AGENT_KILLED_KEY = "agent-killed";
 
 /** What opening and ending a session read and change beside a thread's `Runtime`. */
 export interface SessionLifecycleDeps {
-  readonly kept: Pick<KeptSessionsShape, "costBase" | "noteCostBase" | "giveUp">;
+  readonly kept: Pick<KeptSessionsShape, "costAt" | "noteCost" | "giveUp">;
   readonly accountScopeFor: (thread: Thread) => Effect.Effect<string | undefined>;
   readonly limitReadings: Option.Option<UsageLimitReadingsShape>;
   readonly store: ThreadStoreShape;
@@ -775,7 +775,7 @@ const sessionLifecycle = ({
         );
         const added = settle ? 1 : 0;
         yield* Stream.runForEach(log.subscribe(), ({ seq, event }) =>
-          handleEvent(rt, event).pipe(
+          handling(rt, session, seq - added, handleEvent(rt, event)).pipe(
             Effect.andThen(log.ack(seq)),
             Effect.andThen(noteEventsHandled(rt, session, seq - added)),
           ),

@@ -432,6 +432,24 @@ const turnsEnded = (threadId: ThreadId, turns: number) =>
     );
   });
 
+const reply = (id: string, said: string) =>
+  [
+    { type: "status", status: "running" },
+    { type: "chunk", messageId: MessageId.make(id), chunk: replyStart(MessageId.make(id)) },
+    {
+      type: "chunk",
+      messageId: MessageId.make(id),
+      chunk: { type: "text-start", id: "t1" },
+    },
+    {
+      type: "chunk",
+      messageId: MessageId.make(id),
+      chunk: { type: "text-delta", id: "t1", delta: said },
+    },
+    { type: "chunk", messageId: MessageId.make(id), chunk: { type: "text-end", id: "t1" } },
+    { type: "chunk", messageId: MessageId.make(id), chunk: { type: "finish" } },
+  ] as const;
+
 describe("what a session kept running carries to the next Gram", () => {
   /** One host and one database for the Grams that run in a row. */
   const setUp = Effect.gen(function* () {
@@ -557,6 +575,82 @@ describe("what a session kept running carries to the next Gram", () => {
           }),
         );
         expect(session.sent).toHaveLength(1);
+      }).pipe(Effect.scoped, Effect.provide(WorktreesLive.pipe(Layer.provideMerge(ProcLive)))),
+    60_000,
+  );
+
+  it.live(
+    "gives a queued follow-up its own answer when Gram stopped as it went out after a turn's end",
+    () =>
+      Effect.gen(function* () {
+        const { run, started } = yield* setUp;
+        const over = [
+          { type: "turnEnd", reason: "completed" },
+          { type: "status", status: "idle" },
+        ] as const;
+        let sends = 0;
+        const { threadId, session } = yield* run(
+          Effect.gen(function* () {
+            const runtimes = yield* ThreadRuntimes;
+            const first = yield* started;
+            yield* first.session.emit(...reply("reply-one", "built"));
+            yield* eventually(
+              "running",
+              runtimes.status(first.threadId).pipe(Effect.map((s) => s === "running")),
+            );
+            yield* runtimes.send(first.threadId, { text: "and then test it" });
+            yield* runtimes.send(first.threadId, { text: "and then ship it" });
+            yield* first.session.emit(...over);
+            yield* eventually(
+              "the follow-up taken",
+              Effect.sync(() => first.session.sent.length === 2),
+            );
+            return first;
+          }),
+          (sessions) => ({
+            ...sessions,
+            send: (...args) =>
+              ++sends === 1
+                ? sessions.send(...args)
+                : Effect.andThen(sessions.send(...args), Effect.never),
+          }),
+        );
+        yield* run(
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const runtimes = yield* ThreadRuntimes;
+            yield* runtimes.sendQueuedAtBoot;
+            yield* Effect.sleep("300 millis");
+            // The agent is still at work on the follow-up: its turn is open, the next one waits.
+            expect((yield* store.lastTurn(threadId))?.endedAt).toBeUndefined();
+            expect(session.sent).toHaveLength(2);
+            expect(yield* store.listQueue(threadId)).toHaveLength(1);
+            yield* session.emit(...reply("reply-two", "tested"), ...over);
+            yield* eventually(
+              "the last one sent",
+              Effect.sync(() => session.sent.length === 3),
+            );
+            yield* session.emit(...reply("reply-three", "shipped"), ...over);
+            const turns = yield* turnsEnded(threadId, 4);
+            expect(turns.map((turn) => turn.reason)).toEqual([
+              "completed",
+              "interrupted",
+              "completed",
+              "completed",
+            ]);
+            const said = (yield* store.listMessages(threadId)).map((message) =>
+              message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join(""),
+            );
+            expect(said).toEqual([
+              "build the feature",
+              "built",
+              "and then test it",
+              "tested",
+              "and then ship it",
+              "shipped",
+            ]);
+          }),
+        );
       }).pipe(Effect.scoped, Effect.provide(WorktreesLive.pipe(Layer.provideMerge(ProcLive)))),
     60_000,
   );
@@ -735,25 +829,25 @@ describe("sessions left on joined machines", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("keep the cost their counter started from, as of the last event confirmed", () =>
+  it.effect("keep where the count of their cost stood, as of the last event confirmed", () =>
     Effect.gen(function* () {
       const boot = yield* setUp;
       yield* TestClock.setTime(Date.now());
       const first = yield* boot;
       first.hooks.record(kept(one));
-      first.noteCostBase(one, 2);
-      first.noteCostBase(two, 9);
-      first.noteCostBase(one, 5);
-      expect(first.costBase(one)).toBe(2);
+      first.noteCost(one, { base: 2, session: 0 });
+      first.noteCost(two, { base: 9, session: 1 });
+      first.noteCost(one, { base: 2, session: 3 });
+      expect(first.costAt(one)).toEqual({ base: 2, session: 0 });
       first.hooks.record({ ...kept(one), confirmed: 4 });
-      expect(first.costBase(one)).toBe(5);
+      expect(first.costAt(one)).toEqual({ base: 2, session: 3 });
       first.detach();
       yield* TestClock.adjust("1 second");
       const next = yield* boot;
-      expect(next.costBase(one)).toBe(5);
-      expect(next.costBase(two)).toBeUndefined();
+      expect(next.costAt(one)).toEqual({ base: 2, session: 3 });
+      expect(next.costAt(two)).toBeUndefined();
       next.hooks.record({ ...kept(one), handle: "a new session's handle" });
-      expect(next.costBase(one)).toBeUndefined();
+      expect(next.costAt(one)).toBeUndefined();
     }).pipe(Effect.scoped),
   );
 });

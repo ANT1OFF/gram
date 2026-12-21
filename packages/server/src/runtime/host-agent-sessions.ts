@@ -448,7 +448,7 @@ const openOnHost = (
                 Effect.flatMap((carried) =>
                   whileOpen(
                     host.steer(handle, carried, {
-                      deliveryId: randomUUID(),
+                      deliveryId: steerOptions?.deliveryId ?? randomUUID(),
                       interrupt: steerOptions?.interrupt === true,
                     }),
                     new HostFailed({ message: "The session ended.", steerUnconfirmed: true }),

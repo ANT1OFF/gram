@@ -20,14 +20,19 @@ export const openCostSession = (ledger: CostLedger): void => {
   ledger.session = 0;
 };
 
+/** Where a live session's counter stood, and what the thread had cost when it stood at zero. */
+export type CostSession = Pick<CostLedger, "base" | "session">;
+
 /**
- * An agent session an earlier Gram opened, followed on: its counter goes on from where it was, on
- * top of `base`, what the thread had cost when that counter stood at zero. Without one it counts as
- * a new session.
+ * An agent session an earlier Gram opened, followed on from `at`: its counter goes on from there, so
+ * one that fell back since counts as a new one. Without `at` it counts as a new session.
  */
-export const resumeCostSession = (ledger: CostLedger, base: number | undefined): void => {
+export const resumeCostSession = (ledger: CostLedger, at: CostSession | undefined): void => {
   openCostSession(ledger);
-  if (base !== undefined) ledger.base = base;
+  if (at === undefined) return;
+  ledger.base = at.base;
+  ledger.session = at.session;
+  if (at.session > 0) ledger.settled = at.base + at.session;
 };
 
 /**

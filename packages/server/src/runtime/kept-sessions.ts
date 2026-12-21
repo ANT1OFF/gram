@@ -13,6 +13,7 @@ import { CutAtBootRecord } from "./cut-at-boot.ts";
 import { ContinuationBudget } from "./continuation-budget.ts";
 import { OutwardTurns } from "./outward-turns.ts";
 import type { HostSessionsConnection } from "../host/protocol.ts";
+import type { CostSession } from "./cost-ledger.ts";
 import type { KeepHooks, KeepSessions, KeptSession } from "./kept-session.ts";
 
 export interface KeptSessionsShape {
@@ -37,10 +38,10 @@ export interface KeptSessionsShape {
    * session is a new one.
    */
   readonly giveUp: (threadId: ThreadId) => Effect.Effect<void>;
-  /** What a survivor's thread had cost when the session's own counter stood at zero. */
-  readonly costBase: (threadId: ThreadId) => number | undefined;
-  /** Notes that figure for a session kept here, recorded with the next event it confirms. */
-  readonly noteCostBase: (threadId: ThreadId, base: number) => void;
+  /** Where the count of a survivor's cost stood at the last event it confirmed. */
+  readonly costAt: (threadId: ThreadId) => CostSession | undefined;
+  /** Notes where it stands for a session kept here, recorded with the next event it confirms. */
+  readonly noteCost: (threadId: ThreadId, cost: CostSession) => void;
   /** How many sessions the record holds now: those that go on if Gram quits. */
   readonly recorded: () => number;
 }
@@ -53,8 +54,8 @@ const off: KeptSessionsShape = {
   detach: () => {},
   discard: () => Effect.void,
   giveUp: () => Effect.void,
-  costBase: () => undefined,
-  noteCostBase: () => {},
+  costAt: () => undefined,
+  noteCost: () => {},
   recorded: () => 0,
 };
 
@@ -101,31 +102,30 @@ const writeRecord = (file: string, record: Record | MachineRecord) => {
 };
 
 const recordedIn = (live: Map<ThreadId, KeptSession>, save: () => void) => {
-  const bases = new Map<ThreadId, number>();
-  for (const [threadId, { costBase }] of live)
-    if (costBase !== undefined) bases.set(threadId, costBase);
+  const costs = new Map<ThreadId, CostSession>();
+  for (const [threadId, { cost }] of live) if (cost !== undefined) costs.set(threadId, cost);
   return {
     record: (kept: KeptSession) => {
       const same = live.get(kept.threadId);
-      if (same?.handle !== kept.handle) bases.delete(kept.threadId);
+      if (same?.handle !== kept.handle) costs.delete(kept.threadId);
       else if (same.confirmed === kept.confirmed) return;
-      const costBase = bases.get(kept.threadId);
-      live.set(kept.threadId, { ...kept, ...(costBase === undefined ? {} : { costBase }) });
+      const cost = costs.get(kept.threadId);
+      live.set(kept.threadId, { ...kept, ...(cost === undefined ? {} : { cost }) });
       save();
     },
     forget: (threadId: ThreadId, handle: string) => {
       if (live.get(threadId)?.handle !== handle) return;
       live.delete(threadId);
-      bases.delete(threadId);
+      costs.delete(threadId);
       save();
     },
-    costBase: (threadId: ThreadId) => live.get(threadId)?.costBase,
-    noteCostBase: (threadId: ThreadId, costBase: number) => {
+    costAt: (threadId: ThreadId) => live.get(threadId)?.cost,
+    noteCost: (threadId: ThreadId, { base, session }: CostSession) => {
       const kept = live.get(threadId);
       if (kept === undefined) return;
-      bases.set(threadId, costBase);
-      if (kept.costBase !== undefined) return;
-      live.set(threadId, { ...kept, costBase });
+      costs.set(threadId, { base, session });
+      if (kept.cost !== undefined) return;
+      live.set(threadId, { ...kept, cost: { base, session } });
       save();
     },
   };
@@ -161,7 +161,7 @@ export const makeKeptSessions = (
       } catch (_unwritableAGramOpenedAfterThisOneFindsNothing) {}
     };
     save();
-    const { record, forget, costBase, noteCostBase } = recordedIn(live, save);
+    const { record, forget, costAt, noteCost } = recordedIn(live, save);
     const discard = (threadId: ThreadId) =>
       Effect.suspend(() => {
         const kept = live.get(threadId);
@@ -187,8 +187,8 @@ export const makeKeptSessions = (
       discard,
       giveUp: (threadId) =>
         Effect.suspend(() => (untaken.has(threadId) ? discard(threadId) : Effect.void)),
-      costBase,
-      noteCostBase,
+      costAt,
+      noteCost,
       recorded: () => live.size,
     } satisfies KeptSessionsShape;
   });
@@ -257,7 +257,7 @@ export const makeMachineKeptSessions = (file: string): Effect.Effect<KeptSession
       if (!replaced()) write([...live.values()]);
     };
     write([...live.values()]);
-    const { record, forget, costBase, noteCostBase } = recordedIn(live, save);
+    const { record, forget, costAt, noteCost } = recordedIn(live, save);
     const discard = (threadId: ThreadId) =>
       Effect.sync(() => {
         untaken.delete(threadId);
@@ -289,8 +289,8 @@ export const makeMachineKeptSessions = (file: string): Effect.Effect<KeptSession
       discard,
       giveUp: (threadId) =>
         Effect.suspend(() => (untaken.has(threadId) ? discard(threadId) : Effect.void)),
-      costBase,
-      noteCostBase,
+      costAt,
+      noteCost,
       recorded: () => (replaced() ? 0 : live.size),
     } satisfies KeptSessionsShape;
   });

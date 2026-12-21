@@ -338,7 +338,7 @@ export const makeMessageQueue = ({
         const read = yield* inputForAgent(store, rt.threadId, input);
         const taken = yield* steerLanded(
           rt,
-          options?.interrupt === true ? session.steer(read, options) : session.steer(read),
+          session.steer(read, { ...options, deliveryId: item?.item.id }),
           untakenSteer(waits, rt, before),
           outlive,
         );

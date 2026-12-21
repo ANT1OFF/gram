@@ -148,6 +148,8 @@ export interface Runtime {
   eventsHandled?: { readonly emitted: () => number; readonly count: number } | undefined;
   /** Woken when the event loop handles an event or its session ends. */
   eventsWake?: Deferred.Deferred<void> | undefined;
+  /** Confirms the event being handled to its session, so that no later Gram replays it (`handling`). */
+  confirmEvent?: (() => void) | undefined;
   /**
    * Held while the stored transcript, `open` and `seq` change, and while a replay reads them. Only
    * ever taken inside `lock` or on its own, so a replay needn't wait on `lock`, which a turn holds

@@ -1,3 +1,4 @@
+import type { AgentSession } from "@gram/agents";
 import type { AgentEvent, AgentUnavailable, Thread, ThreadId } from "@gram/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -72,14 +73,36 @@ export const takeUpKeptSessions = ({
 
 /** Starts counting the cost of the session `rt` just opened, or took up (`reattached`). */
 export const countCost = (
-  kept: Pick<KeptSessionsShape, "costBase" | "noteCostBase">,
+  kept: Pick<KeptSessionsShape, "costAt" | "noteCost">,
   rt: Pick<Runtime, "threadId" | "cost">,
   reattached: boolean,
 ): void => {
-  if (reattached) resumeCostSession(rt.cost, kept.costBase(rt.threadId));
+  if (reattached) resumeCostSession(rt.cost, kept.costAt(rt.threadId));
   else openCostSession(rt.cost);
-  kept.noteCostBase(rt.threadId, rt.cost.base);
+  kept.noteCost(rt.threadId, rt.cost);
 };
+
+/**
+ * `handle`, handling `session`'s event number `count`: a turn it ends confirms the event at once,
+ * before the next queued message goes. A Gram stopped while that message goes would otherwise leave
+ * the turn's end to be replayed into the message's own turn.
+ */
+export const handling = <A, E, R>(
+  rt: Pick<Runtime, "confirmEvent">,
+  session: Pick<AgentSession, "handled">,
+  count: number,
+  handle: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.suspend(() => {
+    rt.confirmEvent = () => session.handled?.(count);
+    return handle;
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        rt.confirmEvent = undefined;
+      }),
+    ),
+  );
 
 /** Gives a thread's survivor up when its session failed with nothing having taken it up. */
 export const giveUpUntaken = (
