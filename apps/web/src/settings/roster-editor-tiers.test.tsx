@@ -30,14 +30,14 @@ const api = {
               displayName: "Opus",
               supportsEffort: true,
               efforts,
-              resolvedId: "claude-opus-5-5",
+              resolvedId: "claude-opus-5-6",
             },
             {
               id: "sonnet",
               displayName: "Sonnet",
               supportsEffort: true,
               efforts,
-              resolvedId: "claude-sonnet-5-5",
+              resolvedId: "claude-sonnet-5-6",
             },
           ]
         : [{ id: "gpt-6.1-sol", displayName: "GPT-6.1-Sol", supportsEffort: true, efforts }],

@@ -14,7 +14,7 @@ const row = (id: string, resolvedId?: string): AgentModel => ({
 
 // Synthetic lists in each CLI's shape: Claude's aliases with what they run, Codex's ids.
 const both: AvailableModels = {
-  claude: [row("opus", "claude-opus-5-5"), row("sonnet", "claude-sonnet-5-5")],
+  claude: [row("opus", "claude-opus-5-6"), row("sonnet", "claude-sonnet-5-6")],
   codex: [row("gpt-6.1-sol")],
 };
 
@@ -64,7 +64,7 @@ describe("followOfPinned", () => {
     ).toEqual({ tier: "scoped" });
     // Opus at xhigh: Lead runs Opus, and its effort drops to the tier's.
     expect(
-      followOfPinned({ agent: "claude", model: "claude-opus-5-5", variant: "xhigh" }, both),
+      followOfPinned({ agent: "claude", model: "claude-opus-5-6", variant: "xhigh" }, both),
     ).toEqual({ tier: "lead" });
   });
 
