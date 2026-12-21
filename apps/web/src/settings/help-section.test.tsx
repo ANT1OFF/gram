@@ -6,6 +6,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ApiProvider } from "@/api/context";
+import * as whatsNew from "@/whats-new";
+import { useWhatsNewDialog } from "@/whats-new/whats-new-dialog";
 
 import { HelpSection } from "./help-section";
 
@@ -14,7 +16,9 @@ const withBridge = (bridge: Partial<DesktopBridge>) =>
 
 const renderSection = () =>
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
       <ApiProvider api={{ diagnostics: async () => new Promise(() => {}) } as unknown as Api}>
         <HelpSection />
       </ApiProvider>
@@ -23,7 +27,25 @@ const renderSection = () =>
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
+  useWhatsNewDialog.getState().close();
   Reflect.deleteProperty(window, "gram");
+});
+
+it("can retry the archive independently of the rest of Help and reopen the notes", async () => {
+  const releases = [{ version: "1.0.0", highlights: [{ title: "A feature", body: "Details" }] }];
+  vi.spyOn(whatsNew, "loadWhatsNew")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(releases);
+  withBridge({ platform: "darwin", openAcknowledgements: async () => true });
+  renderSection();
+  const show = screen.getByRole("button", { name: "Show What's New" });
+  expect(show.hasAttribute("disabled")).toBe(true);
+  expect(screen.getByRole("button", { name: "Acknowledgements" })).toBeDefined();
+  fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+  await screen.findByText("A feature");
+  fireEvent.click(show);
+  expect(useWhatsNewDialog.getState().releases).toEqual(releases);
 });
 
 describe("HelpSection acknowledgements", () => {
