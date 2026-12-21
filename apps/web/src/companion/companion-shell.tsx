@@ -34,7 +34,7 @@ import { useFocusThread, type FocusThread } from "./companion-focus-thread";
 import { ResizeGrip, sizedStyle } from "./companion-resize";
 import { Sheet } from "./companion-sheet";
 import * as Side from "./companion-side";
-import { ActivityTool, Peek } from "./companion-peek";
+import { ActivityTool, Peek, useActivityControl } from "./companion-peek";
 import {
   avatarState,
   hostThreads,
@@ -262,6 +262,13 @@ function Bubble({
   const sheet = useCompanion((s) => s.sheet);
   const sized = useCompanion((s) => s.sizes.chat);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const sideState = useCompanion((s) => s.side);
+  const activity = useActivityControl({
+    tasks: open,
+    plan,
+    folded: Side.foldedTab(sideState, side.tabs, side.screen) === "activity",
+    inPanel: Side.activityInPanel(sideState, side.tabs),
+  });
   const asked = useMemo(() => newestFirst(needs), [needs]);
   const approvals = useMemo(() => asked.filter((item) => item.kind === "approval"), [asked]);
   const others = useMemo(() => asked.filter((item) => item.kind !== "approval"), [asked]);
@@ -329,6 +336,7 @@ function Bubble({
       <AskStack needs={others} namesWorkspace={all} />
       <DockRoute start={toDock ? decideStart : undefined} routed={toDock} />
       <Peek
+        activity={activity}
         threadId={target?.thread.id}
         needs={needs}
         hosts={hosts}
@@ -384,6 +392,7 @@ function Bubble({
             label={focus === undefined ? undefined : `Ask about your ${focus.source.name} work`}
             tools={
               <ActivityTool
+                activity={activity}
                 threadId={target.thread.id}
                 working={working}
                 plan={plan}

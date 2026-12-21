@@ -369,10 +369,17 @@ test("Activity opens the agent's steps beside the chat, and they follow the work
   await page.evaluate(() => window.gramMock!.simulateStatus("t-flaky" as never, "running"));
   await page.keyboard.press("ControlOrMeta+Alt+6");
   await page.getByTestId("companion-avatar").click();
-  await openTools(page.getByTestId("companion-bubble"));
+  const bubble = page.getByTestId("companion-bubble");
+  await openTools(bubble);
+  // One way to Activity at a time, however it is spelled: never the top row's and the composer's
+  // at once, nor the folded panel's chip beside them.
+  const showActivity = page
+    .getByRole("button", { name: /show activity/i })
+    .filter({ visible: true });
   const activity = page.getByTestId("companion-activity-tool");
   await expect(activity).toHaveAccessibleName("Show activity");
   await expect(activity).not.toHaveAttribute("data-live");
+  await expect(showActivity).toHaveCount(1);
   await expect(page.getByTestId("companion-side")).toBeHidden();
   await activity.click();
 
@@ -387,18 +394,53 @@ test("Activity opens the agent's steps beside the chat, and they follow the work
   await expect(steps.filter({ hasText: "Run the build" })).toHaveAttribute("data-tone", "done");
   await expect(steps.last()).toHaveText(/Run the tests/);
 
+  // While Activity's tab is shown, nothing else offers it, even with the composer's tools open.
   const chip = page.getByTestId("companion-side-chip");
   await expect(chip).toHaveCount(0);
+  await bubble.locator("#companion-input").hover();
+  await openTools(bubble);
+  await expect(showActivity).toHaveCount(0);
+
+  // Folded, Activity comes back by the top row's one icon: no chip, no composer copy.
   await side.getByRole("button", { name: "Minimise" }).click();
   await expect(side).toHaveCount(0);
-  await expect(chip).toHaveAccessibleName("Show Activity");
-  await expect(chip).toHaveText("");
+  await expect(chip).toHaveCount(0);
+  const top = page.getByTestId("companion-activity");
+  await expect(top).toHaveAccessibleName("Show activity");
+  await expect(top).toHaveText("");
+  await expect(top).not.toHaveAttribute("data-mark");
+  await bubble.locator("#companion-input").hover();
+  await openTools(bubble);
+  await expect(showActivity).toHaveCount(1);
   const row = (await page.getByTestId("companion-topline").boundingBox())!;
-  const icon = (await chip.boundingBox())!;
+  const icon = (await top.boundingBox())!;
   expect(Math.abs(icon.y + icon.height / 2 - (row.y + row.height / 2))).toBeLessThan(4);
-  await chip.click();
+
+  // A fresh step while folded marks that same icon; it is still the only one.
+  await page.evaluate(() =>
+    window.gramMock!.simulatePlan(
+      "t-flaky" as never,
+      {
+        goal: "Make the retry test deterministic",
+        basis: "spec",
+        updatedBy: "agent",
+        updatedAt: Date.now(),
+        steps: [
+          { id: "s1", text: "Switch to the fake clock", status: "done", source: "agent" },
+          { id: "s2", text: "Run it twenty times", status: "doing", source: "agent" },
+        ],
+      } as never,
+    ),
+  );
+  await expect(top).toHaveAttribute("data-mark", "new");
+  await expect(chip).toHaveCount(0);
+  await expect(showActivity).toHaveCount(1);
+
+  await top.click();
   await expect(side).toHaveAttribute("data-tab", "activity");
   await expect(chip).toHaveCount(0);
+  await expect(top).toHaveCount(0);
+  await expect(showActivity).toHaveCount(0);
 });
 
 const openWithRun = async (page: Page) => {

@@ -220,7 +220,8 @@ test("with nothing new the top row is gone and takes no space; Look sits in the 
         await page.getByTestId("companion-bubble").hover();
         await activity.click();
         await page.getByTestId("companion-side").getByRole("button", { name: "Minimise" }).click();
-        await row.getByTestId("companion-side-chip").click();
+        // Folded on Activity, it comes back by the top row's own Activity icon.
+        await row.getByTestId("companion-activity").click();
       }
     }
   };
@@ -489,7 +490,8 @@ test("with the chat at its widest, the side panel fits the window's width cap an
 
   await side.getByRole("button", { name: "Minimise" }).click();
   await expect(side).toHaveCount(0);
-  await bubble.getByTestId("companion-side-chip").click();
+  await expect(bubble.getByTestId("companion-side-chip")).toHaveCount(0);
+  await bubble.getByTestId("companion-activity").click();
   await expect(side).toHaveAttribute("data-tab", "activity");
 });
 

@@ -155,15 +155,35 @@ export const sideFolded = (side: Pick<CompanionSide, "minimised">, tabs: readonl
   side.minimised && tabs.length > 0;
 
 /**
+ * The tab the folded panel comes back on: a live screen first, else the tab it was folded on, else
+ * its first; `undefined` while it isn't folded.
+ */
+export const foldedTab = (
+  side: Pick<CompanionSide, "minimised" | "tab">,
+  tabs: readonly SideTab[],
+  screen: Pick<SharedScreen, "screen"> | undefined,
+): SideTab | undefined => {
+  if (!sideFolded(side, tabs)) return undefined;
+  if (screen?.screen != null && tabs.includes("screen")) return "screen";
+  return side.tab !== undefined && tabs.includes(side.tab) ? side.tab : tabs[0];
+};
+
+/** Whether the panel is up with an Activity tab in it, so nothing else needs to offer Activity. */
+export const activityInPanel = (
+  side: Pick<CompanionSide, "minimised" | "tab">,
+  tabs: readonly SideTab[],
+): boolean => !side.minimised && side.tab !== undefined && tabs.includes("activity");
+
+/**
  * The top-row icon the panel folds to. Its mark says a screen is still live while the panel is
- * away, and it brings the panel back.
+ * away, and it brings the panel back. A panel folded on Activity comes back by the top row's own
+ * Activity icon instead, so there is one "Show activity", never two.
  */
 export function SideChip({ tabs, screen }: SideView) {
   const side = useCompanion((s) => s.side);
   const showSide = useCompanion((s) => s.showSide);
-  if (!sideFolded(side, tabs)) return null;
-  const tab = side.tab !== undefined && tabs.includes(side.tab) ? side.tab : tabs[0];
-  if (tab === undefined) return null;
+  const tab = foldedTab(side, tabs, screen);
+  if (tab === undefined || tab === "activity") return null;
   const live = screen?.screen != null;
   return (
     <CompanionIcon
