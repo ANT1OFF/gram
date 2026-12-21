@@ -96,6 +96,7 @@ export * from "./hosts.ts";
 export * from "./machines.ts";
 export * from "./host-protocol.ts";
 export * from "./device.ts";
+export * from "./hosted-offers.ts";
 export * from "./hosted-agent-login.ts";
 export * from "./hosted-logo.ts";
 export * from "./diagnostics.ts";

@@ -1,8 +1,10 @@
 import { createBrowserViewMock } from "./browser-view/mock";
 import { createComputerViewMock } from "./computer-view/mock";
+import { createHostedCompanionMock } from "./hosted-companion/mock";
 
-/** The mock server's pictures: an agent's page in its browser, and its private screen. */
+/** What the mock server only shows: an agent's page, its private screen, and a hosted companion. */
 export const createViewMocks = () => ({
   ...createBrowserViewMock(),
   ...createComputerViewMock(),
+  ...createHostedCompanionMock(),
 });

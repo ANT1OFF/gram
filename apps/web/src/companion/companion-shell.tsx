@@ -4,6 +4,8 @@ import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useApi } from "@/api/context";
+import { errorMessage } from "@/api/errors";
+import { FormError } from "@/components/form-error";
 import { useExternalSync, useSubscription } from "@/lib/effects";
 import { Markdown } from "@/components/ai-elements/markdown";
 import { cn } from "@/lib/utils";
@@ -29,7 +31,10 @@ import { LookingMark, ScreenNote } from "./companion-look";
 import { SharedCard, sharedIn } from "./companion-cards";
 import { useCompanionDocument } from "./companion-customize";
 import { Decide } from "./companion-decide";
+import { HostedCompanion } from "./companion-hosted-shell";
 import { CompanionHostContext, stepBack, type CompanionHost } from "./companion-host";
+import { Newest } from "./companion-newest";
+import { useChatFollow } from "./companion-scroll";
 import { followPage } from "./companion-return";
 import { withoutFocusControl } from "./companion-focus";
 import { FocusBottom, FocusTop } from "./companion-focus-slot";
@@ -58,7 +63,7 @@ import {
   type CompanionPlan,
   type CompanionTask,
 } from "./companion-model";
-import { followStoredCompanion, useCompanion } from "./companion-store";
+import { followStoredCompanion, useCompanion, type CompanionSheet } from "./companion-store";
 import { followStoredSkins } from "./skin-store";
 import { Say, useCompanionCommands } from "./companion-say";
 import { isCompanionWindow, leaveCompanion } from "./desktop-companion";
@@ -113,11 +118,49 @@ export function CompanionShell({
     [layer, host],
   );
   useAwarenessSync();
+  useCompanionCommands(windowed);
+  useSubscription(() => followStoredCompanion(), []);
+  useSubscription(() => followStoredSkins(), []);
+  useCompanionDocument(windowed);
+  const looking = useAwareness((s) => s.looking);
+  const hosted = useCompanion((s) => s.hosted);
+  const current = currentChoice(
+    useCompanionScope(),
+    useCompanion((s) => s.focus),
+    hosted,
+  );
+  useTrayWorkspaces(windowed, current);
+  return (
+    <CompanionHostContext.Provider value={host}>
+      <div
+        ref={setLayer}
+        data-testid="companion"
+        data-windowed={windowed || undefined}
+        data-companion-overlay={overlay || undefined}
+        data-looking={looking || undefined}
+        onKeyDown={overlay ? keepKeys : undefined}
+        className={cn(
+          "overflow-hidden text-foreground",
+          overlay
+            ? "companion-overlay pointer-events-none fixed inset-0 z-40"
+            : "relative h-dvh w-full",
+        )}
+      >
+        {hosted === undefined ? (
+          <GramCompanion windowed={windowed} />
+        ) : (
+          <HostedCompanion key={current} pick={hosted} windowed={windowed} />
+        )}
+      </div>
+    </CompanionHostContext.Provider>
+  );
+}
+
+function GramCompanion({ windowed }: { windowed: boolean }) {
   const scope = useCompanionScope();
   const workspace = scope.target;
   const params: { threadId?: ThreadId } = useParams({ strict: false });
   const routeThread = params.threadId;
-  const focusId = useCompanion((s) => s.focus);
   const source = useCompanion((s) => s.focuses.find((f) => f.id === s.focus));
   const fallbackHome = useThreadsStore((s) =>
     workspace !== undefined
@@ -211,68 +254,46 @@ export function CompanionShell({
     target === undefined || (target.status !== "running" && target.status !== "starting");
   const working = !settled || workers !== undefined;
 
-  useTrayWorkspaces(windowed, currentChoice(scope, focusId));
-  useCompanionCommands(windowed);
-  useSubscription(() => followStoredCompanion(), []);
-  useSubscription(() => followStoredSkins(), []);
-
-  useCompanionDocument(windowed);
-  const looking = useAwareness((s) => s.looking);
   const screen = Side.useSharedScreen();
   const side = { ...Side.useSideView(screen), screen };
 
   return (
-    <CompanionHostContext.Provider value={host}>
-      <div
-        ref={setLayer}
-        data-testid="companion"
-        data-windowed={windowed || undefined}
-        data-companion-overlay={overlay || undefined}
-        data-looking={looking || undefined}
-        onKeyDown={overlay ? keepKeys : undefined}
-        className={cn(
-          "overflow-hidden text-foreground",
-          overlay
-            ? "companion-overlay pointer-events-none fixed inset-0 z-40"
-            : "relative h-dvh w-full",
-        )}
-      >
-        <Side.SharingStatus screen={screen} />
-        <CompanionPresence
-          threadId={threadId}
-          state={state}
-          asks={asks}
-          busy={busy}
-          needs={needs}
-          tasks={ledgerIn ? tasks : undefined}
-          settled={settled}
-          windowed={windowed}
-          others={others}
-          workspace={
-            scope.all && workspace !== undefined
-              ? { name: workspace.workspace.name, id: workspace.workspace.id }
-              : undefined
-          }
-          beside={<Side.SidePanel {...side} talkTo={target?.thread.id} tasks={tasks} />}
-          panel={
-            <Bubble
-              workspace={workspace}
-              all={scope.all}
-              target={target}
-              needs={needs}
-              hosts={hosts}
-              tasks={tasks}
-              open={open}
-              plan={plan}
-              busy={busy}
-              working={working}
-              focus={focus}
-              side={side}
-            />
-          }
-        />
-      </div>
-    </CompanionHostContext.Provider>
+    <>
+      <Side.SharingStatus screen={screen} />
+      <CompanionPresence
+        threadId={threadId}
+        state={state}
+        asks={asks}
+        busy={busy}
+        needs={needs}
+        tasks={ledgerIn ? tasks : undefined}
+        settled={settled}
+        windowed={windowed}
+        others={others}
+        workspace={
+          scope.all && workspace !== undefined
+            ? { name: workspace.workspace.name, id: workspace.workspace.id }
+            : undefined
+        }
+        beside={<Side.SidePanel {...side} talkTo={target?.thread.id} tasks={tasks} />}
+        panel={
+          <Bubble
+            workspace={workspace}
+            all={scope.all}
+            target={target}
+            needs={needs}
+            hosts={hosts}
+            tasks={tasks}
+            open={open}
+            plan={plan}
+            busy={busy}
+            working={working}
+            focus={focus}
+            side={side}
+          />
+        }
+      />
+    </>
   );
 }
 
@@ -306,8 +327,10 @@ function Bubble({
   const api = useApi();
   const navigate = useNavigate();
   const [starting, setStarting] = useState(false);
+  const [issue, setIssue] = useState<string>();
   const [inside, setInside] = useState(false);
   const sheet = useCompanion((s) => s.sheet);
+  const [decided, setDecided] = useState<CompanionSheet>();
   const sized = useCompanion((s) => s.sizes.chat);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const sideState = useCompanion((s) => s.side);
@@ -341,13 +364,18 @@ function Bubble({
   const start = () => {
     if (workspace === undefined) return;
     setStarting(true);
+    setIssue(undefined);
     void api
       .openOrchestrator({ workspaceId: workspace.workspace.id })
-      .catch((error: unknown) => console.error("companion: start orchestrator", error))
+      .catch((error: unknown) =>
+        setIssue(errorMessage(error) || "Couldn't start the orchestrator."),
+      )
       .finally(() => setStarting(false));
   };
-  if (sheet?.kind === "decide" && !toDock && others.length > 0)
-    return <Decide needs={others} start={sheet.start} onOpen={openFull} namesWorkspace={all} />;
+  if (sheet?.kind === "decide" && !toDock && others.length > 0) {
+    if (decided !== sheet) setDecided(sheet);
+    return <Decide needs={others} opened={sheet} onOpen={openFull} namesWorkspace={all} />;
+  }
   if (sheet !== undefined && sheet.kind !== "decide")
     return (
       <Sheet
@@ -382,7 +410,10 @@ function Bubble({
       <ResizeGrip surface="chat" />
       <div ref={setSlot} className="contents" />
       <AskStack needs={others} namesWorkspace={all} />
-      <DockRoute start={toDock ? decideStart : undefined} routed={toDock} />
+      <DockRoute
+        start={toDock ? decideStart : undefined}
+        routed={toDock || (sheet?.kind === "decide" && sheet === decided)}
+      />
       <Peek
         activity={activity}
         threadId={target?.thread.id}
@@ -408,6 +439,7 @@ function Bubble({
       >
         {focus !== undefined && target === undefined ? null : target !== undefined ? (
           <Exchange
+            key={target.thread.id}
             sized={sized !== undefined}
             summary={target}
             onOpen={openFull}
@@ -419,6 +451,7 @@ function Bubble({
             <Button size="sm" disabled={starting} onClick={start}>
               Start orchestrator
             </Button>
+            {issue !== undefined && <FormError message={issue} />}
           </div>
         ) : (
           <span className="text-body text-muted-foreground">
@@ -520,36 +553,7 @@ function Exchange({
   const rows = useMemo(() => withReceipts(history, receipts), [history, receipts]);
   const lastReply = history.findLast((message) => message.role === "assistant");
   const scroller = useRef<HTMLDivElement>(null);
-  const pinned = useRef(true);
-  useSubscription(() => {
-    const element = scroller.current;
-    if (element === null) return undefined;
-    const toEnd = () => {
-      if (!pinned.current) return;
-      element.scrollTop = newestReplyTop(element) ?? element.scrollHeight;
-    };
-    const onScroll = () => {
-      const at = element.scrollHeight - element.scrollTop - element.clientHeight < 8;
-      pinned.current = at;
-    };
-    const observer = new ResizeObserver(toEnd);
-    const watchAll = () => {
-      for (const child of element.children) observer.observe(child);
-      toEnd();
-    };
-    const added = new MutationObserver(() => {
-      pinned.current = true;
-      watchAll();
-    });
-    added.observe(element, { childList: true });
-    element.addEventListener("scroll", onScroll, { passive: true });
-    watchAll();
-    return () => {
-      observer.disconnect();
-      added.disconnect();
-      element.removeEventListener("scroll", onScroll);
-    };
-  }, []);
+  const follow = useChatFollow(scroller);
   return (
     <>
       <div
@@ -598,6 +602,7 @@ function Exchange({
           );
         })}
       </div>
+      <Newest follow={follow} />
     </>
   );
 }
@@ -609,15 +614,6 @@ const firstLine = (text: string): string => {
   return excerpt(line.replace(/[*_`#>]/gu, "").trim(), 60);
 };
 
-const newestReplyTop = (scroller: HTMLElement): number | undefined => {
-  const last = scroller.lastElementChild;
-  if (!(last instanceof HTMLElement) || last.dataset["reply"] === undefined) return undefined;
-  if (last.offsetHeight <= scroller.clientHeight) return undefined;
-  return (
-    scroller.scrollTop + last.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 4
-  );
-};
-
 function OwnMessage({ message }: { message: GramUIMessage }) {
   const [whole, setWhole] = useState(false);
   const text = textOf(message);
@@ -627,7 +623,7 @@ function OwnMessage({ message }: { message: GramUIMessage }) {
   );
   const screen = message.parts.find((part) => part.type === "data-screen")?.data;
   return (
-    <div className="flex shrink-0 flex-col gap-0.5">
+    <div data-own className="flex shrink-0 flex-col gap-0.5">
       <div
         data-testid="companion-own"
         className="companion-inset flex max-w-[85%] shrink-0 flex-col gap-1 self-end rounded-lg px-2 py-1 text-meta text-muted-foreground"

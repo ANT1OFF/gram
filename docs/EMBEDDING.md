@@ -1171,6 +1171,29 @@ The choice is kept in the device's signed settings, by main, never by the server
   endpoint. Batches are at most 16 events and 128 KiB. Offline, they wait and are tried again, up
   to five minutes apart.
 
+### A hosted server's companion
+
+A server that keeps a companion for each person in a workspace can show that same companion in the
+desktop app: its one conversation, its work and what it waits on them for. Gram keeps nothing of it
+and runs nothing for it. The server names three addresses in its discovery, all three or none, each
+on its own origin; the app then asks for the `companion` scope at sign-in.
+
+- **How it stands.** `POST companion_endpoint {workspaceId}` answers a `HostedCompanionView`
+  (`packages/contracts/src/hosted-companion.ts`): its name and figure, a headline, its work as
+  `needs`, `now`, `next` and `finished`, and `page`, where the person decides what waits on them.
+  A `figure` Gram draws is worn here too; any other keeps the look picked on this computer.
+- **Its conversation.** `POST companion_conversation_endpoint {workspaceId, limit}` answers the
+  latest messages, whether a turn runs, and whether there are earlier ones.
+- **A message.** `POST companion_message_endpoint {workspaceId, key, text, from}` sends what the
+  person typed. `from` says which app it came from. A second send of the same `key` must not add a
+  second message: Gram sends an unanswered one again with the key it had.
+- **When.** Read only while a companion shows it: every two seconds while it works or just after a
+  message, every ten at rest, and further apart, up to a minute, while the server can't be reached.
+- **What the server owes.** Ask for `companion` at consent as the person's own choice, off until
+  they tick it; answer `invalid_scope` for a sign-in without it, and the app says to sign in again
+  and tick it; take every message as that person's, never with more than they hold; and keep
+  decisions on its own page.
+
 ### The server's site, signed in, in the app's window
 
 A server that names `site_session_endpoint` in its discovery lets **Open** on a workspace land

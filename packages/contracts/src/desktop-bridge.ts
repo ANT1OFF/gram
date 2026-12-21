@@ -600,6 +600,11 @@ export interface CompanionWorkspaces {
    * focus's id is a choice like a workspace's, and `current` when it is the one turned to.
    */
   readonly focuses?: readonly CompanionWorkspace[];
+  /**
+   * The companions hosted servers keep for the person, each named with its workspace and server and
+   * listed first; one's id is a choice like a workspace's.
+   */
+  readonly hosted?: readonly CompanionWorkspace[];
 }
 
 /**

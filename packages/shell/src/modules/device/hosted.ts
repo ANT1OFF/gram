@@ -30,6 +30,7 @@ import { dpopProof } from "./dpop.ts";
 import { sentDeviceName } from "./device-name.ts";
 import { page, sameText } from "./hosted-loopback.ts";
 import { givesThreads, type HostedScope, scopesAskedOf } from "./hosted-scopes.ts";
+import { sameOrigin } from "./same-origin.ts";
 
 /**
  * The calls a desktop app makes to a hosted server it signs in to (`docs/design/personal-device.md`,
@@ -1009,19 +1010,4 @@ export const stopHostedThread = async (
   if (response.status !== 200)
     return failed(refusalOf(answer) ?? "The server refused to stop the thread.");
   return { ok: true };
-};
-
-/** Whether `address` is a web page of `origin`, with no name or password in it. */
-export const sameOrigin = (address: string, origin: string): boolean => {
-  try {
-    const url = new URL(address);
-    return (
-      url.origin === origin &&
-      (url.protocol === "https:" || url.protocol === "http:") &&
-      url.username === "" &&
-      url.password === ""
-    );
-  } catch {
-    return false;
-  }
 };

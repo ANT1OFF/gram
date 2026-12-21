@@ -20,6 +20,7 @@ import type {
   HostedDeviceState,
   LendChoice,
   LendingUnavailable,
+  Presence,
   ResumeShown,
   ThreadFetched,
   ThreadMoved,
@@ -114,15 +115,6 @@ export interface DeviceSecrets {
   readonly get: (name: string) => Promise<string | undefined>;
   readonly set: (name: string, value: string) => Promise<void>;
   readonly remove: (name: string) => Promise<void>;
-}
-
-/** Whether the person is at the machine: unlocked, not idle, and the session theirs. */
-export interface Presence {
-  readonly present: () => boolean;
-  /** Whether lock and idle can be told on this system at all; lending needs it. */
-  readonly known: () => boolean;
-  /** Calls back on any change; answers with a way to stop. */
-  readonly onChange: (changed: () => void) => () => void;
 }
 
 export interface HostedDeviceOptions {

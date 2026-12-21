@@ -1,12 +1,5 @@
 import * as Schema from "effect/Schema";
 
-/**
- * The companion a hosted server keeps for a person in one of its workspaces, as this machine reads
- * it: the same one the server's own site shows, with its conversation, what it works on and what
- * waits on the person. The server is its only home. Gram keeps no copy past what a window shows,
- * and a decision there is made on the server's site, in the person's browser.
- */
-
 const Text = (most: number) => Schema.String.check(Schema.isMaxLength(most));
 const Name = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256));
 const Origin = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(512));
@@ -52,7 +45,11 @@ export type HostedCompanionItem = typeof HostedCompanionItem.Type;
 
 const Items = Schema.Array(HostedCompanionItem).check(Schema.isMaxLength(ITEMS_MOST));
 
-/** The companion now: what it is called and wears, its headline, and its work in four groups. */
+/**
+ * The companion a hosted server keeps for a person in one of its workspaces, now: what it is called
+ * and wears, its headline, and its work in four groups. The server is its only home: Gram keeps no
+ * copy past what a window shows, and what waits on the person is decided on `page`.
+ */
 export const HostedCompanionView = Schema.Struct({
   name: Text(120),
   /** The figure the person picked there, by id. One Gram doesn't draw keeps the local skin. */

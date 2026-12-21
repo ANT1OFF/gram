@@ -18,10 +18,10 @@ import {
   type HostedCalls,
   readBounded,
   refusalOf,
-  sameOrigin,
   type TokenKeeper,
   UNREADABLE,
 } from "./hosted.ts";
+import { sameOrigin } from "./same-origin.ts";
 
 type Refused = { readonly ok: false; readonly problem: HostedCompanionProblem };
 

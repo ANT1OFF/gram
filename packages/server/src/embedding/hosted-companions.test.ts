@@ -29,6 +29,9 @@ const seen = (text: string, working = false): HostedCompanionResult => ({
 const offline: HostedCompanionResult = { ok: false, problem: { kind: "offline", text: "No." } };
 const signIn: HostedCompanionResult = { ok: false, problem: { kind: "signIn", text: "Again." } };
 
+const listen = (into: string[]) => (event: HostedCompanionEvent) =>
+  into.push(event.type === "seen" ? event.view.headline.text : event.problem.kind);
+
 const setup = (first: HostedCompanionResult) => {
   const state = { answer: first };
   const asked: HostedCompanionOp[] = [];
@@ -39,9 +42,7 @@ const setup = (first: HostedCompanionResult) => {
     },
   });
   const events: string[] = [];
-  const listen = (into: string[]) => (event: HostedCompanionEvent) =>
-    into.push(event.type === "seen" ? event.view.headline.text : event.problem.kind);
-  return { state, asked, followed, events, listen };
+  return { state, asked, followed, events };
 };
 const reads = (asked: readonly HostedCompanionOp[]) =>
   asked.filter((op) => op.op === "read").length;
@@ -55,7 +56,7 @@ describe("following a hosted companion", () => {
   });
 
   it("tells its watchers only what changed, sharing one read, and stops when no one watches", async () => {
-    const { state, asked, followed, events, listen } = setup(seen("Idle"));
+    const { state, asked, followed, events } = setup(seen("Idle"));
     const other: string[] = [];
     const end = followed.watch(where, listen(events));
     await vi.advanceTimersByTimeAsync(0);
@@ -78,7 +79,7 @@ describe("following a hosted companion", () => {
   });
 
   it("reads often while it works or was just written to, and seldom at rest", async () => {
-    const { state, asked, followed, events, listen } = setup(seen("Working", true));
+    const { state, asked, followed, events } = setup(seen("Working", true));
     followed.watch(where, listen(events));
     await vi.advanceTimersByTimeAsync(10_000);
     expect(reads(asked)).toBe(6);
@@ -94,7 +95,7 @@ describe("following a hosted companion", () => {
   });
 
   it("lets one missed read pass, then says so, reads less often, and recovers", async () => {
-    const { state, asked, followed, events, listen } = setup(seen("Idle"));
+    const { state, asked, followed, events } = setup(seen("Idle"));
     followed.watch(where, listen(events));
     await vi.advanceTimersByTimeAsync(0);
     state.answer = offline;
@@ -112,7 +113,7 @@ describe("following a hosted companion", () => {
   });
 
   it("says at once that the sign-in ended, and looks again when someone opens it", async () => {
-    const { state, asked, followed, events, listen } = setup(signIn);
+    const { state, asked, followed, events } = setup(signIn);
     followed.watch(where, listen(events));
     await vi.advanceTimersByTimeAsync(50_000);
     expect(events).toEqual(["signIn"]);
@@ -128,7 +129,7 @@ describe("following a hosted companion", () => {
 describe("the desktop app's port", () => {
   it("matches answers by id, drops what it can't read, and gives up in time", async () => {
     vi.useFakeTimers();
-    let deliver: (event: { data: unknown }) => void = () => undefined;
+    let deliver: (event: { data: unknown }) => void = vi.fn();
     const posted: Array<Record<string, unknown>> = [];
     const port = bridgeCompanion({
       postMessage: (message) => posted.push(message as Record<string, unknown>),
