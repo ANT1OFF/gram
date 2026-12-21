@@ -858,7 +858,9 @@ tools and one name line per deferred tool. That cap holds the cost of opening a 
 role prompt lines and core tools share. A **per-tool** cap holds any one tool's definition, which
 a session pays when it fetches it, so a deferred tool's description can grow without cutting a
 role prompt. A **tool-count** cap and a **core** cap (how many tools load up front, and their
-size) keep the core set from growing unnoticed or at the prompt's expense. Where nothing is
+size) keep the core set from growing unnoticed or at the prompt's expense. `message_user` is in
+the core set but bound only for a thread that sends its answers, so its size has a cap of its own
+and no other thread pays for it. Where nothing is
 deferred (OpenCode, Grok, Antigravity, and Claude with tool search off), a loose **full** ceiling
 holds the prompt and every tool in full. A failure names the role, the measure, how far over it
 is and what counts toward it. Raise a cap only on purpose, in the change that needs the room.
