@@ -34,6 +34,8 @@ export interface AcpHostConfig {
 export interface AcpOpened {
   readonly connection: AcpConnection;
   readonly sessionId: string;
+  /** The answer to `initialize`. */
+  readonly initialized: Json;
   /** The answer to `session/new`, `session/resume` or `session/load`. */
   readonly opened: Json;
   readonly options: OpenSessionOptions;
@@ -58,6 +60,11 @@ export interface AcpControls {
   readonly connectors?: AgentConnectors;
   /** Gives the agent a message mid-turn; absent when it takes one only by stopping the turn. */
   interject?(content: ReadonlyArray<Json>, plain: string): Promise<unknown>;
+  /**
+   * Whether this open session supports mid-turn steering via concurrent `session/prompt`; overrides
+   * `AcpAgentSpec.steerByPrompt` when set.
+   */
+  readonly steerByPrompt?: boolean;
 }
 
 /** One ACP agent as Gram drives it: its names, how it starts, and what it does its own way. */
@@ -123,6 +130,13 @@ export interface AcpAgentSpec {
   readonly transcriptToolName: (update: Json) => string;
   /** `session/load` answers for any id, so a replay with nothing in it is a session never had. */
   readonly loadAnswersAnyId?: boolean;
+  /**
+   * Mid-turn steering sends another `session/prompt` on the running session; when the agent takes
+   * it, the superseded prompt resolves early while the turn continues on the new prompt.
+   */
+  readonly steerByPrompt?: boolean;
+  /** How long a steer by prompt may go unanswered before it is unconfirmed; `STEER_ANSWER_WITHIN_MS`. */
+  readonly steerAnswerWithinMs?: number;
   /**
    * The agent's own mode id Gram puts its session in for the thread's `mode`: what it sends in
    * `session/set_mode`, and what an echo of it (`current_mode_update`) names.

@@ -51,6 +51,7 @@ import type {
   AppToolRegistryPort,
   CutOffBy,
   SteerOptions,
+  SteerUnconfirmed,
   ToolAudience,
 } from "@gram/agents";
 import type { McpConfigChange } from "./session-restarts.ts";
@@ -258,7 +259,7 @@ export interface ThreadRuntimesShape {
     threadId: ThreadId,
     input: UserInput,
     options?: ThreadSteerOptions,
-  ): Effect.Effect<void, ThreadNotFound | InvalidState>;
+  ): Effect.Effect<void, ThreadNotFound | InvalidState | SteerUnconfirmed>;
   /**
    * Delivers a server-authored notice (a PR monitor's). It is steered, cancelling nothing, into a
    * `running` turn whose agent can take mid-turn input; anything else (a turn waiting on the user,

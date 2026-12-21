@@ -351,11 +351,17 @@ export const threadHandlers = Effect.gen(function* () {
           interrupt === true ? ["interrupt", input] : ["steer", input],
           steerRpc.successSchema,
           steerRpc.errorSchema,
-          runtimes.steer(
-            threadId,
-            input,
-            interrupt === true ? { interrupt, pastCard: true } : { pastCard: true },
-          ),
+          runtimes
+            .steer(
+              threadId,
+              input,
+              interrupt === true ? { interrupt, pastCard: true } : { pastCard: true },
+            )
+            .pipe(
+              Effect.catchTag("SteerUnconfirmed", (unconfirmed) =>
+                Effect.fail(new InvalidState({ message: unconfirmed.message, threadId })),
+              ),
+            ),
         ),
       ),
     "thread.interrupt": ({ threadId }) =>

@@ -56,6 +56,7 @@ import { hookedKey, requestActions, type HookedRequests } from "../embedding/hoo
 import { makeHookedDecisions } from "./hooked-decisions.ts";
 import { accountOf } from "./limit-wait.ts";
 import { withoutSender } from "./session-chunk.ts";
+import { lockedAfterSteer } from "./steer-landed.ts";
 import type { makeRateLimitGate } from "./rate-limits.ts";
 import type { AgentSession } from "@gram/agents";
 import type { ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
@@ -319,7 +320,7 @@ export const makeAgentEvents = ({
     });
 
   const handleEvent = (rt: Runtime, sent: AgentEvent) =>
-    locked(
+    lockedAfterSteer(
       rt,
       Effect.gen(function* () {
         const event = yield* splitAfterSteer(rt, sent);

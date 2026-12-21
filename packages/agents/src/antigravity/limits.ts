@@ -171,6 +171,23 @@ export const parseAntigravityVersion = (
 ): readonly [number, number, number] | undefined => parseVersionDetail(output)?.version;
 
 /**
+ * Whether `agy --version` or ACP `agentInfo.version` meets `1.5.0`, the first Antigravity CLI
+ * release whose `agy acp` supports mid-turn steering via concurrent `session/prompt`.
+ * Rejects prereleases of 1.5.0 (e.g. `1.5.0-rc.1`) and unanchored version triples.
+ */
+export const supportsAntigravitySteering = (versionOutput: string): boolean => {
+  const detail = parseVersionDetail(versionOutput);
+  if (detail === undefined) return false;
+  const [major, minor, patch] = detail.version;
+  if (major > 1) return true;
+  if (major < 1) return false;
+  if (minor > 5) return true;
+  if (minor < 5) return false;
+  if (patch > 0) return true;
+  return !detail.prerelease;
+};
+
+/**
  * Whether `agy --version` output strictly meets `ANTIGRAVITY_USAGE_MIN_VERSION` (1.5.22).
  * Rejects prereleases of 1.5.22 (e.g. `1.5.22-rc.1`) and unanchored/unrelated version triples.
  */

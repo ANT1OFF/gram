@@ -101,6 +101,7 @@ import {
 import { HOST_DROP_MS, HOST_RESTORE_MS, HOST_STOP_MS } from "./budgets.ts";
 import { hostKnowsAgent, openRefusal, readableBy } from "./session-gates.ts";
 import type { HostSessionsService } from "./sessions.ts";
+import { steerDelivered } from "./steer-delivery.ts";
 import type { HostTerminalsService, TerminalRoot } from "./terminals.ts";
 import type { HostLoopback } from "./loopback.ts";
 import type { HostWorktreeHooks } from "./worktree-hooks.ts";
@@ -415,8 +416,8 @@ const handlersFor = (host: HostService) => {
             session.send(input, messageId === undefined ? undefined : { messageId }),
           ),
         ),
-      "host.sessions.steer": ({ handle, input, deliveryId }) =>
-        gated(delivered(handle, deliveryId, (session) => session.steer(input))),
+      "host.sessions.steer": ({ handle, input, deliveryId, interrupt }) =>
+        gated(steerDelivered(host.sessions, handle, deliveryId, input, interrupt)),
       "host.sessions.interrupt": ({ handle }) =>
         withSession(handle, (session) => session.interrupt),
       "host.sessions.closeToolGate": ({ handle }) =>
@@ -660,7 +661,8 @@ export interface HostSessionsConnection {
   readonly connectorsSeen: (handle: string) => Stream.Stream<ConnectorsSeen>;
   /**
    * A send or a steer with a `deliveryId` is taken once by a host that serves `deliveries`, so it
-   * can be asked again when its answer was lost.
+   * can be asked again when its answer was lost. A steer whose answer was lost fails with
+   * `steerUnconfirmed`: the host may have taken it, so it must not be delivered another way.
    */
   readonly send: (
     handle: string,
@@ -670,7 +672,7 @@ export interface HostSessionsConnection {
   readonly steer: (
     handle: string,
     input: UserInput,
-    options?: { readonly deliveryId?: string },
+    options?: { readonly deliveryId?: string; readonly interrupt?: boolean },
   ) => Effect.Effect<void, HostFailed>;
   readonly interrupt: (handle: string) => Effect.Effect<void, InterruptHung | HostFailed>;
   readonly closeToolGate: (handle: string) => Effect.Effect<void, HostFailed>;
@@ -1386,6 +1388,7 @@ export const connectHost = (
     const sessionCall = <A, E extends { readonly _tag: string; readonly message?: string }, K>(
       call: Effect.Effect<A, E>,
       keep: (error: unknown) => error is K,
+      lost: HostFailed = new HostFailed({ message: HOST_NOT_ANSWERING }),
     ): Effect.Effect<A, K | HostFailed> =>
       guarded(call).pipe(
         Effect.catch((error) =>
@@ -1395,7 +1398,7 @@ export const connectHost = (
               ? Effect.fail(error)
               : Effect.logWarning("worker host: a session call failed on the stream").pipe(
                   Effect.annotateLogs({ reason: failureText(error) }),
-                  Effect.andThen(Effect.fail(new HostFailed({ message: HOST_NOT_ANSWERING }))),
+                  Effect.andThen(Effect.fail(lost)),
                 ),
         ),
       );
@@ -1435,12 +1438,11 @@ export const connectHost = (
           ),
           none,
         ),
-      steer: (handle, input, steerOptions) =>
+      steer: (handle, input, opts) =>
         sessionCall(
-          client["host.sessions.steer"](
-            defined({ handle, input: readable(input), deliveryId: steerOptions?.deliveryId }),
-          ),
+          client["host.sessions.steer"](defined({ handle, input: readable(input), ...opts })),
           none,
+          new HostFailed({ message: HOST_NOT_ANSWERING, steerUnconfirmed: true }),
         ),
       interrupt: (handle) =>
         sessionCall(

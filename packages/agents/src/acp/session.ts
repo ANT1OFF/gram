@@ -3,12 +3,12 @@ import {
   AnswerUndelivered,
   ModeRefused,
   RequestId,
+  type AgentCapabilities,
   type AgentEvent,
   type PermissionMode,
   type RequestAnswer,
   type SessionMcpServer,
   type SlashCommand,
-  type UserInput,
 } from "@gram/contracts";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -22,14 +22,13 @@ import type { AgentSession, OpenSessionOptions } from "../host.ts";
 import { declineReason, interruptNote, senderOf } from "../interruption.ts";
 import { sharedServersFor } from "../mcp-lists.ts";
 import { gateLevel } from "../outward.ts";
+import { isSteerUnconfirmed } from "../steering.ts";
 import {
   acpFailure,
-  baseMessageOf,
   FORMS_INITIALIZE_PARAMS,
   formsOffered,
   messageOf,
   SESSION_INITIALIZE_PARAMS,
-  signInProblem,
   type AcpAgentSpec,
   type AcpHostConfig,
 } from "./agent.ts";
@@ -40,6 +39,7 @@ import { elicitationForm, FORM_LIMITS, type ElicitationForm } from "./elicitatio
 import { type Json, record, text } from "./json.ts";
 import type { AcpMapper } from "./mapper.ts";
 import { offeredOptions, optionFor, type PermissionOption, withinScopes } from "./permissions.ts";
+import { makeAcpTurns, type AcpTurns } from "./turn.ts";
 
 type Waiting =
   | {
@@ -210,6 +210,13 @@ export const withoutServerConfig = (
       });
 };
 
+const AGENT_AT_WORK_UPDATES: ReadonlySet<string> = new Set([
+  "agent_message_chunk",
+  "agent_thought_chunk",
+  "tool_call",
+  "tool_call_update",
+]);
+
 /**
  * A thread's session on `spec`'s agent: one agent process of its own, driven over the Agent Client
  * Protocol. The agent keeps the session; Gram resumes it by id.
@@ -230,11 +237,17 @@ export const openAcpSession = (
       return yield* Effect.fail(unavailable(`${name} runs on its own sign-in, not a gateway.`));
 
     const events = yield* Queue.unbounded<AgentEvent, Cause.Done>();
+    let emitted = 0;
+    const offer = (event: AgentEvent) => {
+      emitted++;
+      Queue.offerUnsafe(events, event);
+    };
     const emit = (out: ReadonlyArray<AgentEvent>) => {
-      for (const event of out) Queue.offerUnsafe(events, event);
+      for (const event of out) offer(event);
     };
     let sessionId: string | undefined;
     let mapper: AcpMapper | undefined;
+    let activeTurns: AcpTurns | undefined;
     let mode: PermissionMode = options.permissionMode ?? "default";
     const pendingModes: PermissionMode[] = [];
     const approvalMode = () =>
@@ -281,7 +294,7 @@ export const openAcpSession = (
         commands = spec.commandsOf(update);
         if (identity !== undefined) {
           identity = { ...identity, commands };
-          Queue.offerUnsafe(events, identity);
+          offer(identity);
         }
         return;
       }
@@ -293,6 +306,9 @@ export const openAcpSession = (
         if (modeId !== undefined) openingModeId = modeId;
         return;
       }
+      const kind = text(update["sessionUpdate"]);
+      if (kind !== undefined && AGENT_AT_WORK_UPDATES.has(kind))
+        activeTurns?.noteActivity(text(update["toolCallId"]));
       emit(mapper.update(update));
     };
 
@@ -325,6 +341,8 @@ export const openAcpSession = (
         if (spec.updateMethods.includes(method)) onUpdate(params);
       },
       request: (method, asked) => {
+        if (method === "elicitation/create" || method === "session/request_permission")
+          activeTurns?.noteActivity();
         if (method === "elicitation/create") return elicit(asked);
         if (method !== "session/request_permission")
           return Promise.reject(new AcpError(-32601, `${method} is not supported`));
@@ -350,7 +368,7 @@ export const openAcpSession = (
 
     const connection = yield* launchAcp(config, spec, options.cwd, handlers, {
       additionalDirectories: options.additionalDirectories ?? [],
-      notice: (message) => Queue.offerUnsafe(events, { type: "notice", level: "warning", message }),
+      notice: (message) => offer({ type: "notice", level: "warning", message }),
       tmpDir: options.tmpDir,
     });
     yield* Effect.addFinalizer(() =>
@@ -406,6 +424,7 @@ export const openAcpSession = (
     const controls = yield* spec.setUp({
       connection,
       sessionId: id,
+      initialized,
       opened,
       options,
       mode,
@@ -416,49 +435,31 @@ export const openAcpSession = (
     current.setModel(controls.model);
 
     identity = { type: "identity", agentSessionId: id, model: controls.model, tools: [], commands };
-    Queue.offerUnsafe(events, identity);
+    offer(identity);
 
-    let turn: Promise<void> | undefined;
-    let cancelled = false;
-    const prompt = (input: UserInput) => {
-      emit(current.started());
-      corrections.reset();
-      stopped = false;
-      cancelled = false;
-      takingForms = !closed;
-      formsThisTurn = 0;
-      const ended = (out: ReadonlyArray<AgentEvent>) => {
-        endForms();
-        emit(out);
-      };
-      const running = promptOf(input)
-        .then(async (content) => {
-          const refused = spec.refuses?.(roots);
-          if (refused !== undefined) return ended(current.ended(undefined, refused));
-          if (agentModeId !== spec.modeIdFor(mode, gate)) await withinCorrectionTime(putBack());
-          if (cancelled) return ended(current.ended("cancelled"));
-          const result = await connection.request("session/prompt", {
-            sessionId: id,
-            prompt: content,
-          });
-          ended(current.ended(text(record(result)["stopReason"]), undefined, record(result)));
-        })
-        .catch((error: unknown) => {
-          ended(
-            current.ended(
-              undefined,
-              signInProblem(spec, baseMessageOf(error))
-                ? spec.signInMessage
-                : scrub(messageOf(error)),
-            ),
-          );
-        });
-      turn = running;
-      void running.finally(() => {
-        if (turn === running) turn = undefined;
-      });
-      return running;
-    };
+    const turns = makeAcpTurns({
+      name,
+      sessionId: id,
+      connection,
+      spec,
+      roots,
+      mapper: current,
+      scrub,
+      emit,
+      isClosed: () => closed,
+      hasPendingRequests: () => pending.size > 0,
+      onStart: () => {
+        corrections.reset();
+        stopped = false;
+        takingForms = !closed;
+        formsThisTurn = 0;
+      },
+      onEnd: endForms,
+      ensureMode: async () => {
+        if (agentModeId !== spec.modeIdFor(mode, gate)) await withinCorrectionTime(putBack());
+      },
+    });
+    activeTurns = turns;
 
     let modeQueue: Promise<unknown> = Promise.resolve();
     const inMode = <T>(run: () => Promise<T>): Promise<T> => {
@@ -534,7 +535,7 @@ export const openAcpSession = (
       if (modeId === spec.modeIdFor(mode, gate)) return;
       if (switchingTo !== undefined && modeId === spec.modeIdFor(switchingTo, gate)) return;
       if (!corrections.take()) {
-        if (stopped || turn === undefined) return;
+        if (stopped || !turns.running()) return;
         stopped = true;
         emit([
           {
@@ -560,11 +561,10 @@ export const openAcpSession = (
       closed = true;
       takingForms = false;
       withdraw();
-      const atRest = turn === undefined && connection.exitedCleanly?.() === true;
+      const atRest = !turns.running() && connection.exitedCleanly?.() === true;
       emit(current.exited());
-      if (reason === OVERSIZED_FRAME)
-        Queue.offerUnsafe(events, { type: "notice", level: "error", message: reason });
-      Queue.offerUnsafe(events, {
+      if (reason === OVERSIZED_FRAME) offer({ type: "notice", level: "error", message: reason });
+      offer({
         type: "ended",
         reason: reason === undefined ? reason : scrub(reason),
         ...(atRest ? { clean: true } : {}),
@@ -573,7 +573,7 @@ export const openAcpSession = (
     });
 
     const cancel = () => {
-      cancelled = true;
+      turns.markCancelled();
       takingForms = false;
       withdraw();
       connection.notify("session/cancel", { sessionId: id });
@@ -584,7 +584,7 @@ export const openAcpSession = (
         run().then(
           () => undefined,
           (error: unknown) => {
-            Queue.offerUnsafe(events, {
+            offer({
               type: "notice",
               level: "error",
               message: `${what}: ${scrub(messageOf(error))}`,
@@ -594,30 +594,55 @@ export const openAcpSession = (
       );
 
     const interject = controls.interject;
+    const steerByPrompt = controls.steerByPrompt ?? spec.steerByPrompt === true;
+    const sessionCapabilities: AgentCapabilities =
+      spec.capabilities.steer && !steerByPrompt && interject === undefined
+        ? { ...spec.capabilities, steer: false }
+        : spec.capabilities;
     const agentSession: AgentSession = {
       ...(spec.kind === "antigravity" ? { antigravityConversationId: id } : {}),
       events: Stream.fromQueue(events),
+      eventsEmitted: () => emitted,
+      capabilities: sessionCapabilities,
       send: (input) =>
         Effect.sync(() => {
-          void prompt(input);
+          void turns.start(input);
         }),
-      steer: (input, steerOptions) =>
-        steerOptions?.interrupt === true || turn === undefined || interject === undefined
-          ? quietly(`${name} didn't stop for the message`, async () => {
-              if (turn !== undefined) {
-                cancel();
-                await turn;
-                void prompt({
-                  ...input,
-                  text: `${input.text}\n\n${interruptNote(senderOf(input))}`,
-                });
-                return;
-              }
-              void prompt(input);
-            })
-          : quietly(`${name} didn't take the message`, async () =>
-              interject([...(await promptOf(input))], input.text),
-            ),
+      steer: (input, steerOptions) => {
+        const restartWithInterrupt = () =>
+          quietly(`${name} didn't stop for the message`, async () => {
+            const running = turns.current();
+            if (running !== undefined) {
+              cancel();
+              await running;
+              void turns.start({
+                ...input,
+                text: `${input.text}\n\n${interruptNote(senderOf(input))}`,
+              });
+              return;
+            }
+            void turns.start(input);
+          });
+        if (steerOptions?.interrupt === true) return restartWithInterrupt();
+        if (steerByPrompt) {
+          return Effect.tryPromise({
+            try: () => turns.steerByPrompt(input),
+            catch: (error) =>
+              isSteerUnconfirmed(error)
+                ? error
+                : new Error(`${name} didn't take the message: ${scrub(messageOf(error))}`),
+          }).pipe(Effect.orDie);
+        }
+        if (spec.capabilities.steer && interject === undefined) {
+          return Effect.die(
+            new Error(`${name} doesn't support mid-turn steering on this CLI version`),
+          );
+        }
+        if (!turns.running() || interject === undefined) return restartWithInterrupt();
+        return quietly(`${name} didn't take the message`, async () =>
+          interject([...(await promptOf(input))], input.text),
+        );
+      },
       interrupt: Effect.sync(cancel),
       respond: (requestId, answer: RequestAnswer) => {
         const waiting = pending.get(requestId);
@@ -652,7 +677,7 @@ export const openAcpSession = (
         waiting.answer({ outcome: { outcome: "selected", optionId: option.optionId } });
         emit(current.resolved(requestId));
         const why = declineReason(answer);
-        return why === undefined || turn === undefined || interject === undefined
+        return why === undefined || !turns.running() || interject === undefined
           ? Effect.void
           : quietly(`${name} didn't take why the call was declined`, async () =>
               interject([...(await promptOf({ text: why }))], why),
@@ -684,18 +709,18 @@ export const openAcpSession = (
               mode: next,
               message: `${name} didn't change mode: ${messageOf(error)}`,
             }),
-        }).pipe(Effect.tap(() => Queue.offer(events, { type: "mode", mode: next }))),
+        }).pipe(Effect.tap(() => Effect.sync(() => offer({ type: "mode", mode: next })))),
       ...(spec.kind === "antigravity" ? { confirmedModel: () => controls.model } : {}),
       setModel: (next) =>
         controls.setModel(next).pipe(
           Effect.catch((error) =>
-            Queue.offer(events, { type: "notice", level: "error", message: error.message }),
+            Effect.sync(() => offer({ type: "notice", level: "error", message: error.message })),
           ),
           Effect.tap(() =>
             Effect.sync(() => {
               if (spec.kind !== "antigravity" || !identity) return;
               identity = { ...identity, model: controls.model };
-              Queue.offerUnsafe(events, identity);
+              offer(identity);
             }),
           ),
           Effect.asVoid,

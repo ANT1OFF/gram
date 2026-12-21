@@ -370,6 +370,11 @@ export const OrchestrationAppToolsLive = Layer.effectDiscard(
             .pipe(
               Effect.as(true),
               Effect.catchTag("InvalidState", () => Effect.succeed(false)),
+              Effect.catchTag("SteerUnconfirmed", (unconfirmed) =>
+                Effect.fail(
+                  new AppToolError({ tool: "send_message", message: unconfirmed.message }),
+                ),
+              ),
             ));
         let delivered: "sent" | "queued" | "steered" = "steered";
         let waitedSeconds: number | undefined;

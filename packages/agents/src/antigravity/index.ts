@@ -1,3 +1,4 @@
+export { AcpError, connectAcp, type AcpConnection } from "../acp/connection.ts";
 export {
   ANTIGRAVITY_USAGE_MIN_VERSION,
   antigravitySubscriptionLimits,

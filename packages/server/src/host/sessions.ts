@@ -1,4 +1,5 @@
 import {
+  isSteerUnconfirmed,
   type AgentHost,
   type McpEndpoint,
   type RemoteAppTools,
@@ -88,11 +89,14 @@ export interface HostSessionsService {
    * a control plane whose connection dropped before it heard back, waits for the first and answers
    * as it did, so the agent never takes the input twice; one that failed is forgotten, so a repeat
    * tries again. It runs in the session's scope, so a caller that goes mid-call doesn't cut it off.
+   * A session that closes once the input was handed over fails it with `endedAfter`, when given,
+   * rather than as a session that never had it.
    */
   readonly deliver: (
     handle: string,
     deliveryId: string,
     deliver: (session: AgentSession) => Effect.Effect<void>,
+    endedAfter?: HostFailed,
   ) => Effect.Effect<void, HostFailed>;
   /** Ends the session and waits for its agent to stop; a handle not yet open stays closed. */
   readonly close: (handle: string) => Effect.Effect<void>;
@@ -310,6 +314,8 @@ const openedFrom = (session: AgentSession): HostSessionOpened => ({
   stopTask: session.stopTask !== undefined,
   addDirectories: session.addDirectories !== undefined,
   processId: session.processId !== undefined,
+  ...(session.capabilities === undefined ? {} : { capabilities: session.capabilities }),
+  steerInterrupt: true,
   ...(session.connectors === undefined
     ? {}
     : {
@@ -689,7 +695,7 @@ export const sessionsOnHost = (
           return { own, excluded, otherCheckouts };
         }),
       session: (handle) => Effect.map(openEntry(handle), (entry) => entry.session),
-      deliver: (handle, deliveryId, deliver) =>
+      deliver: (handle, deliveryId, deliver, endedAfter) =>
         Effect.flatMap(openEntry(handle), (entry) =>
           Effect.gen(function* () {
             let taken = entry.deliveries.get(deliveryId);
@@ -705,7 +711,11 @@ export const sessionsOnHost = (
                 Effect.onExit((exit) =>
                   Effect.andThen(
                     Effect.sync(() => {
-                      if (Exit.isFailure(exit) && entry.deliveries.get(deliveryId) === done) {
+                      if (
+                        Exit.isFailure(exit) &&
+                        !isSteerUnconfirmed(Cause.squash(exit.cause)) &&
+                        entry.deliveries.get(deliveryId) === done
+                      ) {
                         entry.deliveries.delete(deliveryId);
                       }
                     }),
@@ -715,14 +725,13 @@ export const sessionsOnHost = (
                 Effect.forkIn(entry.scope),
               );
             }
+            const ended = endedAfter ?? noSession(handle);
             return yield* Effect.raceFirst(
               Deferred.await(taken),
-              Deferred.await(entry.closed).pipe(Effect.andThen(Effect.fail(noSession(handle)))),
+              Deferred.await(entry.closed).pipe(Effect.andThen(Effect.fail(ended))),
             ).pipe(
               Effect.catchCause((cause) =>
-                Cause.hasInterruptsOnly(cause)
-                  ? Effect.fail(noSession(handle))
-                  : Effect.failCause(cause),
+                Cause.hasInterruptsOnly(cause) ? Effect.fail(ended) : Effect.failCause(cause),
               ),
             );
           }),

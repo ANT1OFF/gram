@@ -34,10 +34,14 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import type { McpCliShape } from "../connectors/mcp-cli.ts";
 import { AgentHosts } from "./agent-hosts.ts";
-import { FAKE_CAPABILITIES, FAKE_MODELS } from "./fake-agent-kit.ts";
-export { FAKE_CAPABILITIES } from "./fake-agent-kit.ts";
+import {
+  FAKE_CAPABILITIES,
+  FAKE_MODELS,
+  type FakeMcpServers,
+  rejectedSteer,
+} from "./fake-agent-kit.ts";
+export { FAKE_CAPABILITIES, type FakeMcpServers, makeFakeMcpCli } from "./fake-agent-kit.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 
 type InterruptBehavior = "complete" | "hang" | "fail";
@@ -133,8 +137,13 @@ export interface FakeAgentControlShape {
   setOpenDelay(delay: Duration.Input | undefined): Effect.Effect<void>;
   /** When set, `respond` fails with this message unrecorded, like an agent the answer didn't reach. */
   setRespondFailure(message: string | undefined): Effect.Effect<void>;
-  /** When on, `steer` dies instead of recording the input, like an agent that rejected it. */
-  setSteerFails(on: boolean): Effect.Effect<void>;
+  /**
+   * When on, `steer` dies instead of recording the input, like an agent that rejected it;
+   * `"unconfirmed"` dies `SteerUnconfirmed`, like one that may or may not have taken it.
+   */
+  setSteerFails(on: boolean | "unconfirmed"): Effect.Effect<void>;
+  /** While set, `steer` waits on it before it answers, like an agent slow to show it took the input. */
+  setSteerHold(hold: Effect.Effect<void> | undefined): Effect.Effect<void>;
   /**
    * When on, `send` never returns and records nothing, like an agent process killed before it took
    * the input: the window a crash leaves between the runtime's handing it over and the agent's.
@@ -206,49 +215,6 @@ export interface FakeAgentOptions {
   /** Servers the fake `claude mcp` added, listed as connected by every session. */
   readonly mcpServers?: FakeMcpServers;
 }
-
-/** Server name → scope, shared by `makeFakeMcpCli` and the fake sessions. */
-export type FakeMcpServers = Map<string, string>;
-
-/** `claude mcp add-json` / `remove` over `servers`, so the echo fake can add a server and list it. */
-export const makeFakeMcpCli = (servers: FakeMcpServers): McpCliShape => {
-  const entries = new Map<string, unknown>();
-  return {
-    configured: () =>
-      Effect.sync(() =>
-        [...servers].flatMap(([name, scope]) => {
-          const description = describeClaudeEntry(entries.get(name));
-          return description === undefined ? [] : [{ name, scope, ...description }];
-        }),
-      ),
-    run: (args) =>
-      Effect.sync(() => {
-        const [, command, ...rest] = args;
-        const at = rest.indexOf("--scope");
-        const scope = at === -1 ? undefined : rest[at + 1];
-        const name = rest.filter((_, i) => at === -1 || (i !== at && i !== at + 1))[0] ?? "";
-        if (command === "add-json") {
-          if (servers.has(name)) {
-            return { status: 1, stdout: "", stderr: `MCP server ${name} already exists` };
-          }
-          servers.set(name, scope ?? "local");
-          entries.set(name, JSON.parse(rest.at(-1) ?? "{}"));
-          return {
-            status: 0,
-            stdout: `Added MCP server ${name} to ${scope ?? "local"} config`,
-            stderr: "",
-          };
-        }
-        if (command === "remove") {
-          if (!servers.delete(name)) {
-            return { status: 1, stdout: "", stderr: `No MCP server found with name: ${name}` };
-          }
-          return { status: 0, stdout: `Removed MCP server ${name}`, stderr: "" };
-        }
-        return { status: 1, stdout: "", stderr: `unknown command: ${command}` };
-      }),
-  };
-};
 
 const replyChunks = (
   text: string,
@@ -370,7 +336,8 @@ export const makeFakeAgentAdapter = (
       const deletedSessions: Array<string> = [];
       const archiveMarks: Array<string> = [];
       let interruptBehavior: InterruptBehavior = "complete";
-      let steerFails = false;
+      let steerFails: boolean | "unconfirmed" = false;
+      let steerHold: Effect.Effect<void> | undefined;
       let sendHangs = false;
       let closeDelay: Duration.Input | undefined;
       let mcpReadDelay: Duration.Input | undefined;
@@ -480,10 +447,15 @@ export const makeFakeAgentAdapter = (
             }
             return [event];
           };
+          let emitted = 0;
           const emit = (...events: ReadonlyArray<AgentEvent>) =>
             Effect.forEach(
               events.flatMap((event) => throughGate(event)),
-              (event) => Queue.offer(queue, event),
+              (event) =>
+                Effect.andThen(
+                  Effect.sync(() => emitted++),
+                  Queue.offer(queue, event),
+                ),
               { discard: true },
             );
           const awaiting = new Map<RequestId, (allowed: boolean) => Effect.Effect<void>>();
@@ -735,6 +707,7 @@ export const makeFakeAgentAdapter = (
                     }),
                   ),
             events: Stream.fromQueue(queue),
+            eventsEmitted: () => emitted,
             send: (input, sendOptions) =>
               Effect.suspend(() =>
                 sendHangs
@@ -770,13 +743,16 @@ export const makeFakeAgentAdapter = (
                 ),
               ),
             steer: (input, steerOptions) =>
-              Effect.suspend(() =>
-                steerFails
-                  ? Effect.die(new Error("the agent rejected the steer"))
-                  : Effect.sync(() => {
-                      record.steered.push(input);
-                      record.steeredInterrupt.push(steerOptions?.interrupt === true);
-                    }),
+              Effect.andThen(
+                Effect.suspend(() => steerHold ?? Effect.void),
+                Effect.suspend(() =>
+                  steerFails
+                    ? Effect.die(rejectedSteer(steerFails))
+                    : Effect.sync(() => {
+                        record.steered.push(input);
+                        record.steeredInterrupt.push(steerOptions?.interrupt === true);
+                      }),
+                ),
               ),
             stopBackgroundTasks: Effect.sync(() => {
               record.backgroundStops++;
@@ -1073,6 +1049,10 @@ export const makeFakeAgentAdapter = (
         setSteerFails: (on) =>
           Effect.sync(() => {
             steerFails = on;
+          }),
+        setSteerHold: (hold) =>
+          Effect.sync(() => {
+            steerHold = hold;
           }),
         setSendHangs: (on) =>
           Effect.sync(() => {

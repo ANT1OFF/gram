@@ -763,6 +763,24 @@ describe("runtime observer", () => {
       }).pipe(Effect.provide(RuntimeTestLayer)),
     );
 
+    it.effect("one the agent may have taken fails back to its requester, never sent again", () =>
+      Effect.gen(function* () {
+        const runtimes = yield* ThreadRuntimes;
+        const fake = yield* FakeAgentControl;
+        const { thread, session } = yield* createRunning;
+        yield* fake.setSteerFails("unconfirmed");
+        const { delivery, calls } = steered(digest("digest"));
+        yield* runtimes.requestSystemDelivery(thread.id, "digest", delivery);
+        yield* settle;
+        expect(calls).toEqual(["build", "failed:sendFailed"]);
+        yield* fake.setSteerFails(false);
+        yield* session.completeTurn();
+        yield* waitStatus(thread.id, "idle");
+        expect(sentTexts(session)).toEqual(["one"]);
+        expect(calls).toEqual(["build", "failed:sendFailed"]);
+      }).pipe(Effect.provide(RuntimeTestLayer)),
+    );
+
     it.effect("a turn that fails after the steer puts it back to wait, not failed", () =>
       Effect.gen(function* () {
         const runtimes = yield* ThreadRuntimes;

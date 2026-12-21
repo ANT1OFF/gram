@@ -5,7 +5,7 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import { HostJobObservation, HostJobStart, HostJobResult } from "./host-jobs.ts";
 export { HostJobObservation, HostJobStart, HostJobResult };
-import { AgentEvent } from "../agent.ts";
+import { AgentCapabilities, AgentEvent } from "../agent.ts";
 import { HostAppToolsAnswer, HostAppToolsRequest } from "./host-app-tools.ts";
 import { Connector } from "../connectors.ts";
 import {
@@ -243,6 +243,11 @@ export class HostUpdateRefused extends Schema.TaggedError<HostUpdateRefused>()(
 /** A host couldn't do what it was asked, for a reason its own side knows. */
 export class HostFailed extends Schema.TaggedError<HostFailed>()("HostFailed", {
   message: Schema.String,
+  /**
+   * A steer the agent may or may not have taken: the caller reports it and never delivers it
+   * again. Hosts before this field answer such a steer as plainly failed.
+   */
+  steerUnconfirmed: Schema.optionalKey(Schema.Boolean),
 }) {}
 
 /** One process on the host, as a port scan sees it. */
@@ -491,6 +496,8 @@ export const HostSessionOpened = Schema.Struct({
       claudeAiUnavailable: Schema.optionalKey(Schema.String),
     }),
   ),
+  capabilities: Schema.optionalKey(AgentCapabilities),
+  steerInterrupt: Schema.optionalKey(Schema.Boolean),
 });
 export type HostSessionOpened = typeof HostSessionOpened.Type;
 
@@ -945,7 +952,12 @@ export const HostRpcs = RpcGroup.make(
     error: HostFailed,
   }),
   Rpc.make("host.sessions.steer", {
-    payload: { ...session, input: HostUserInput, deliveryId: Schema.optionalKey(Schema.String) },
+    payload: {
+      ...session,
+      input: HostUserInput,
+      deliveryId: Schema.optionalKey(Schema.String),
+      interrupt: Schema.optionalKey(Schema.Boolean),
+    },
     error: HostFailed,
   }),
   Rpc.make("host.sessions.interrupt", {
