@@ -6,6 +6,7 @@ import { afterEach, expect, it } from "vitest";
 
 import { useEmbedShell } from "@/embed/store";
 import type { ShellSentMessages } from "@/embed/contract";
+import { DISCOVER_MESSAGE } from "@/orchestration/board-model";
 import { renderWithRouter } from "@/panels/test-utils";
 
 import { MessageBlock } from "./message-block";
@@ -17,9 +18,18 @@ const read: ShellSentMessages["read"] = (text) => {
   return undefined;
 };
 
-const show = (text: string, sentMessages: ShellSentMessages | undefined) => {
+const show = (
+  text: string,
+  sentMessages: ShellSentMessages | undefined,
+  metadata?: GramUIMessage["metadata"],
+) => {
   useEmbedShell.setState({ sentMessages });
-  const message: GramUIMessage = { id: "m1", role: "user", parts: [{ type: "text", text }] };
+  const message: GramUIMessage = {
+    id: "m1",
+    role: "user",
+    parts: [{ type: "text", text }],
+    ...(metadata && { metadata }),
+  };
   renderWithRouter(
     <MessageBlock
       threadId={"t-host" as ThreadId}
@@ -53,6 +63,22 @@ it("folds what the app sent itself to one line that opens", async () => {
   await userEvent.click(line);
   expect(fold.open).toBe(true);
   expect(fold.textContent).toContain("Look at the release.");
+});
+
+it("says how a folded message was delivered", async () => {
+  show("[check] Look at the release.", { read }, { delivery: "steer" });
+  await screen.findByText("Scheduled check");
+  expect(screen.getByTestId("message-delivery").dataset["delivery"]).toBe("steer");
+});
+
+it("says where a board request came from, and drops the mark from what was sent", async () => {
+  show("[slack] " + DISCOVER_MESSAGE, {
+    read: (text) =>
+      text.startsWith("[slack] ") ? { label: "From Slack", text: text.slice(8) } : undefined,
+  });
+  await userEvent.click(await screen.findByRole("button", { name: "What was sent" }));
+  expect(screen.getByTestId("host-message-label").textContent).toBe("From Slack");
+  expect(screen.getByTestId("board-request-sent").textContent).toBe(DISCOVER_MESSAGE);
 });
 
 it("leaves every other message, and every message without a host, as it was sent", async () => {

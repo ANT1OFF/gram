@@ -296,11 +296,20 @@ export const MessageBlock = memo(function MessageBlock({
             {told.text}
             {attached}
           </FoldedHostMessage>
+          {waitChips.map((part) => (
+            <WaitChip key={part.id} wait={part.data} />
+          ))}
+          {waitNote && <WaitNoteLine note={waitNote.data} />}
+          <div className="w-fit">
+            <DeliveryLine message={message} />
+          </div>
         </div>
       );
     const besideBubble = floating && !notice && !humanReview && !digest;
     const boardRequest =
-      notice || humanReview || digest ? undefined : boardRequestOf(messageText(message));
+      notice || humanReview || digest
+        ? undefined
+        : boardRequestOf(told?.text ?? messageText(message));
     const bubble = (
       <div
         data-testid="message-time"
@@ -320,9 +329,12 @@ export const MessageBlock = memo(function MessageBlock({
             createdAt={message.metadata?.createdAt}
           />
         ) : boardRequest ? (
-          <BoardRequestBubble request={boardRequest} text={messageText(message)}>
-            {attached}
-          </BoardRequestBubble>
+          <>
+            {told?.label !== undefined && <HostMessageLabel>{told.label}</HostMessageLabel>}
+            <BoardRequestBubble request={boardRequest} text={told?.text ?? messageText(message)}>
+              {attached}
+            </BoardRequestBubble>
+          </>
         ) : (
           <>
             {told?.label !== undefined && <HostMessageLabel>{told.label}</HostMessageLabel>}
