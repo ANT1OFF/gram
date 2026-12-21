@@ -1,8 +1,8 @@
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { compareVersionBase, whatsNewAudience } from "@/whats-new";
-import { WHATS_NEW } from "@/whats-new/notes";
+import { compareVersionBase, loadWhatsNew, whatsNewAudience } from "@/whats-new";
 import { ReleaseNotes } from "@/whats-new/release-notes";
 import { useWhatsNewDialog } from "@/whats-new/whats-new-dialog";
 
@@ -15,6 +15,11 @@ import { useDiagnostics } from "./use-diagnostics";
  */
 export function HelpSection() {
   const { data: info } = useDiagnostics();
+  const notes = useQuery({
+    queryKey: ["whats-new"],
+    queryFn: loadWhatsNew,
+    staleTime: Number.POSITIVE_INFINITY,
+  });
   const audience = whatsNewAudience(window.gram);
   const openAcknowledgements = window.gram?.openAcknowledgements;
   const [noticesError, setNoticesError] = useState<string>();
@@ -25,10 +30,11 @@ export function HelpSection() {
   };
 
   const showScreen = () => {
+    if (!notes.data) return;
     const shipped = info
-      ? WHATS_NEW.filter((release) => compareVersionBase(release.version, info.version) <= 0)
+      ? notes.data.filter((release) => compareVersionBase(release.version, info.version) <= 0)
       : [];
-    useWhatsNewDialog.getState().show(shipped.length > 0 ? shipped : WHATS_NEW);
+    useWhatsNewDialog.getState().show(shipped.length > 0 ? shipped : notes.data);
   };
 
   return (
@@ -37,7 +43,7 @@ export function HelpSection() {
         <p className="text-muted-foreground">
           {info ? `You're running Gram ${info.version}.` : "Gram"}
         </p>
-        <Button size="sm" variant="outline" onClick={showScreen}>
+        <Button size="sm" variant="outline" onClick={showScreen} disabled={!notes.data}>
           Show What's New
         </Button>
         {openAcknowledgements && (
@@ -52,7 +58,18 @@ export function HelpSection() {
         </p>
       )}
       <div {...{ [LONG_COPY]: "release notes" }}>
-        <ReleaseNotes releases={WHATS_NEW} audience={audience} />
+        {notes.isPending ? (
+          <p role="status">Loading release notes…</p>
+        ) : notes.isError ? (
+          <p role="alert">
+            Couldn’t load release notes.{" "}
+            <Button size="sm" variant="outline" onClick={() => void notes.refetch()}>
+              Try again
+            </Button>
+          </p>
+        ) : (
+          <ReleaseNotes releases={notes.data} audience={audience} />
+        )}
       </div>
     </div>
   );
