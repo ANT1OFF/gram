@@ -19,7 +19,7 @@ import {
   languageFor,
   listFolder,
   mentionForms,
-  mentionHints,
+  pathsWrittenIn,
   openOutside,
   outsideRoots,
   readFilePreview,
@@ -27,7 +27,7 @@ import {
   resolveFileRefs,
   resolveScoped,
   resolveScopedIn,
-  writesPath,
+  writesOneOf,
 } from "./files.ts";
 import { readImage } from "./images.ts";
 
@@ -383,7 +383,8 @@ describe("fs.resolve", () => {
 });
 
 /** Whether `text` writes `path` in any of its forms, as the handlers ask. */
-const linked = (text: string, path: string) => writesPath(text, mentionForms(path));
+const linked = (text: string, path: string) =>
+  writesOneOf(new Set(pathsWrittenIn(text)), mentionForms(path));
 
 describe("transcript mentions", () => {
   it("finds a path the renderer links, position dropped", () => {
@@ -414,7 +415,7 @@ describe("transcript mentions", () => {
     ]) {
       expect(linked(text, "/tmp/r/REPORT.md"), text).toBe(false);
     }
-    expect(writesPath("see /etc/passwd", [])).toBe(false);
+    expect(writesOneOf(new Set(pathsWrittenIn("see /etc/passwd")), [])).toBe(false);
   });
 
   it("reads a link target decoded, with the renderer's positions and nothing else", () => {
@@ -430,11 +431,7 @@ describe("transcript mentions", () => {
     expect(linked("[n](https://organization.example.invalid/tmp/a.md)", "/tmp/a.md")).toBe(false);
   });
 
-  it("finds every message a link could encode the path in", () => {
-    expect(mentionHints(mentionForms("/tmp/a.md"))).toEqual(
-      expect.arrayContaining(["%", "\\", "a.md"]),
-    );
-    expect(mentionHints([])).toEqual([]);
+  it("finds a path a link encodes, or one written with extra segments", () => {
     expect(linked("[n](file:///tmp/a%2Emd)", "/tmp/a.md")).toBe(true);
     // `fs.resolve` answers with the path collapsed, and the preview asks for that.
     expect(linked("`/tmp/r/./a.md`", "/tmp/r/a.md")).toBe(true);

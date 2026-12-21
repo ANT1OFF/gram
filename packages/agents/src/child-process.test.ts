@@ -123,6 +123,33 @@ describe.skipIf(process.platform === "win32")("owned-child shutdown observation"
     expect(orderly()).toBe(false);
   });
 
+  it("accepts a child that answers the requested SIGTERM by exiting 143", async () => {
+    const orderly = beginChildShutdownCheck(),
+      f = fakeChild();
+    const stopping = stopChild(f.child);
+    f.exit(143, null);
+    await stopping;
+    expect(orderly()).toBe(true);
+    expect(notOrderlyExits()).toEqual([]);
+  });
+
+  it.each([1, 130, 137])("records a child that answers it by exiting %i", async (code) => {
+    const orderly = beginChildShutdownCheck(),
+      f = fakeChild();
+    const stopping = stopChild(f.child);
+    f.exit(code, null);
+    await stopping;
+    expect(orderly()).toBe(false);
+  });
+
+  it("records an exit of 143 nobody asked for", async () => {
+    const orderly = beginChildShutdownCheck(),
+      f = fakeChild();
+    f.exit(143, null);
+    await stopChild(f.child);
+    expect(orderly()).toBe(false);
+  });
+
   it("records an already crashed owned child", async () => {
     const orderly = beginChildShutdownCheck(),
       f = fakeChild();
@@ -136,8 +163,8 @@ describe.skipIf(process.platform === "win32")("owned-child shutdown observation"
 const idle = (onTerm: "exit" | "ignore") =>
   `process.on("SIGTERM", () => { ${onTerm === "exit" ? "process.exit(0)" : ""} }); setInterval(() => {}, 1e6); console.log("up")`;
 
-/** A stand-in session CLI: SIGUSR1 exits 0, SIGUSR2 exits 3, anything else its default. */
-const ending = `process.on("SIGUSR1", () => process.exit(0)); process.on("SIGUSR2", () => process.exit(3)); setInterval(() => {}, 1e6); console.log("up")`;
+/** A stand-in session CLI: SIGUSR1 exits 0, SIGUSR2 exits 3, SIGALRM exits 143, anything else its default. */
+const ending = `process.on("SIGUSR1", () => process.exit(0)); process.on("SIGUSR2", () => process.exit(3)); process.on("SIGALRM", () => process.exit(143)); setInterval(() => {}, 1e6); console.log("up")`;
 
 // Real child processes standing in for agents: node with an explicit, minimal environment.
 describe.skipIf(process.platform === "win32")("owned agent stop for an update", () => {
@@ -172,6 +199,7 @@ describe.skipIf(process.platform === "win32")("owned agent stop for an update", 
     ["exits 0 on its stdin closing", "SIGUSR1", true],
     // Unrequested or the SDK's escalation alike: a TERM proves no saved session.
     ["is ended by a bare SIGTERM", "SIGTERM", false],
+    ["exits 143 on a SIGTERM", "SIGALRM", false],
     ["exits nonzero", "SIGUSR2", false],
     ["is killed with SIGKILL, the SDK's last resort", "SIGKILL", false],
     ["is ended by another signal", "SIGHUP", false],

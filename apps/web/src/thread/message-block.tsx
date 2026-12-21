@@ -285,6 +285,7 @@ export const MessageBlock = memo(function MessageBlock({
             <WaitChip key={part.id} wait={part.data} />
           ))}
           {waitNote && <WaitNoteLine note={waitNote.data} />}
+          {message.metadata?.unconfirmed === true && <DeliveryLine message={message} start />}
           {topLevel && <MessageActions threadId={threadId} message={message} />}
         </Message>
       );
