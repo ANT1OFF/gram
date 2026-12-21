@@ -61,6 +61,7 @@ import { WorkingLine } from "./working-line";
 import {
   beginScrollGesture,
   consumeScrollGesture,
+  createEndWatch,
   holdStill,
   scrollOwner,
   type ScrollGesture,
@@ -70,7 +71,6 @@ const TURN_IN_PROGRESS = new Set(["starting", "running", "needsApproval", "needs
 
 const WORKING = new Set(["starting", "running"]);
 
-const FOLLOW_THRESHOLD = 64;
 const CURRENT_BOTTOM_TOLERANCE = 1.5;
 
 const EARLIER_THRESHOLD = 600;
@@ -255,6 +255,7 @@ export function Transcript({
   const scrollbarPointer = useRef<{ id: number; y: number }>(undefined);
   const touchPosition = useRef<{ id: number; y: number }>(undefined);
   const lastScrollTop = useRef(0);
+  const [endWatch] = useState(createEndWatch);
   const [pressing, setPressing] = useState(false);
   const [readerPaused, setReaderPaused] = useState(false);
   const [scrolledEnd, setScrolledEnd] = useState(true);
@@ -739,8 +740,12 @@ export function Transcript({
 
   const totalSize = virtualizer.getTotalSize();
   useLayoutEffect(() => {
+    const scroller = scrollRef.current;
+    if (scroller !== null) endWatch.laidOut(scroller);
     if (!isFollowing) setScrolledEnd(scrolledToEnd(scrollRef.current));
-  }, [totalSize, isFollowing]);
+    else if (following.current && held.current === undefined && !scrolledToEnd(scrollRef.current))
+      virtualizer.scrollToEnd();
+  }, [totalSize, isFollowing, virtualizer, endWatch]);
 
   const interruptJump = (reader = true) => {
     pendingJump.current = undefined;
@@ -1036,10 +1041,12 @@ export function Transcript({
             performance.now(),
           );
           manualGesture.current = input.gesture;
+          const pulledBack = endWatch.pulledBack(el, lastScrollTop.current);
           if (
             following.current &&
-            el.scrollTop <= lastScrollTop.current &&
-            (bottom >= FOLLOW_THRESHOLD || (el.scrollTop < lastScrollTop.current && bottom > 1))
+            !pulledBack &&
+            el.scrollTop < lastScrollTop.current &&
+            bottom > 1
           )
             setFollowing(false);
           else if (!following.current && input.resume) setFollowing(true);

@@ -254,3 +254,18 @@ test("a turn that ends while the reader has scrolled up into it stays as it is u
   await expect(read).toBeHidden();
   await expect(page.getByTestId("turn-fold").last()).toHaveAttribute("aria-expanded", "false");
 });
+
+test("the chat follows on once an approval at its end is answered, and folds as the turn ends", async ({
+  page,
+}) => {
+  await page.goto("/t/t-flaky");
+  const allow = page.getByTestId("approval-allow");
+  await expect(allow).toBeInViewport({ timeout: 20_000 });
+  await steady(allow, 5);
+  // Pressed where it is: a driver's click may scroll to the button first, as a reader would.
+  await allow.evaluate((button: HTMLElement) => button.click());
+  const row = page.getByTestId("turn-fold");
+  await expect(row).toHaveAttribute("data-state", "worked", { timeout: 30_000 });
+  await expect(row).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByTestId("transcript").getByText("Done. Summary:")).toBeInViewport();
+});
