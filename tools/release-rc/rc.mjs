@@ -16,7 +16,8 @@
 // (.github/workflows/release-linux.yml) for the same commit (or adopts run --linux-run), and
 // attaches its checked files to the same draft. A Linux build that fails even after one rerun of
 // its failed jobs leaves the draft with the Mac files, for `release:stable linux` to finish.
-// The check's tests come from main's CI run on the release commit when there is one (--check).
+// The check's tests come from a full GitHub CI run on the release commit, or on its exact tree,
+// when there is one (--check).
 // `bun run release:stable` takes it from there (docs/RELEASING.md).
 //
 // The version is stamped into the package only (electron-builder extraMetadata); nothing is
@@ -76,7 +77,7 @@ import { writeUpdaterManifest } from "./updater-manifest.mjs";
 import { withReleaseCheckSlot } from "./check-slot.mjs";
 import { preflightNotary } from "./notary-preflight.mjs";
 import { keychainReleaseKey, pinnedReleaseKey, signReleaseChecksums } from "./release-key.mjs";
-import { CheckRunRefused, describeCheckRun, findCheckRun, waitForCheckRun } from "./ci-check.mjs";
+import { chooseCheckRun, describeCheckRun, waitForCheckRun } from "./ci-check.mjs";
 import { linuxAssetNames, linuxPackageNames } from "../release-linux/linux-lib.mjs";
 import {
   adoptLinuxBuild,
@@ -125,7 +126,7 @@ if (options.help) {
   say(
     readFileSync(fileURLToPath(import.meta.url), "utf8")
       .split("\n")
-      .slice(1, 20)
+      .slice(1, 21)
       .join("\n"),
   );
   process.exit(0);
@@ -371,6 +372,12 @@ const smokeEnv = {
   GRAM_FAKE_AGENT_REPLY: "echo",
 };
 
+const username = userInfo().username;
+/** Whether `text` holds a local path or the account name, which no published file may. */
+const namesThisMac = (text) =>
+  /\/Users\/|\/private\/|\/var\/folders\//.test(text) ||
+  (username.length > 2 && text.includes(username));
+
 const portable = (text) =>
   String(text).split(work).join("<work>").split(source).join("<source>").split(realHome).join("~");
 
@@ -426,30 +433,19 @@ const linuxBuild = (() => {
   }
 })();
 
-// The check's tests: main's push run of check.yml on this exact commit, when it exists, in place
-// of a local Vitest run (tools/release-rc/ci-check.mjs). A failed run stops the release.
+// The check's tests: main's push run of check.yml on this exact commit, or a manual run that passed
+// on the same git tree, in place of a local Vitest run (tools/release-rc/ci-check.mjs). A failed
+// push run stops the release.
 const ciRun = (() => {
   if (options.check === "local") return undefined;
-  let found;
+  const tree = git("rev-parse", `${sha}^{tree}`);
   try {
-    found = findCheckRun({ gh: ghRun, repo: REPO, sha });
+    return chooseCheckRun(options.check, { gh: ghRun, repo: REPO, sha, tree, say, namesThisMac });
   } catch (error) {
-    if (error instanceof CheckRunRefused)
-      return fail(`${error.message}. Fix main, or pass --check local to run the whole check here.`);
-    if (options.check === "ci") return fail(`${error.message}; pass --check local to run it here.`);
-    say(`  check: couldn't read main's check runs (${error.message}); the whole check runs here`);
-    return undefined;
+    return fail(error.message);
   }
-  if (!found && options.check === "ci")
-    fail(`main has no check run at ${sha.slice(0, 8)} yet; wait for it, or pass --check local.`);
-  say(
-    found
-      ? `  check: tests from main's check run ${found.url}`
-      : `  check: no check run on main at ${sha.slice(0, 8)}; the whole check runs here`,
-  );
-  return found;
 })();
-/** What main's check run proved, once it concluded success (before the assets are written). */
+/** What the check run proved, once it concluded success (before the assets are written). */
 let ciEvidence;
 // ---------------------------------------------------------------------------------------------
 // Check: install, scaffold, docs, release metadata, static, then the tests once.
@@ -768,7 +764,6 @@ writeFileSync(join(assets, "BUNDLE-INVENTORY.json"), `${JSON.stringify(inventory
 writeFileSync(join(assets, "BUNDLE-SHA256SUMS.txt"), `${bundleSums.join("\n")}\n`);
 writeFileSync(join(assets, "WEB-SHA256SUMS.txt"), `${webSums.join("\n")}\n`);
 
-const username = userInfo().username;
 const writeBuildInfo = async (zipVerification) => {
   const info = {
     version,
@@ -871,11 +866,7 @@ const writeBuildInfo = async (zipVerification) => {
     ],
   };
   const text = `${JSON.stringify(info, null, 2)}\n`;
-  if (
-    /\/Users\/|\/private\/|\/var\/folders\//.test(text) ||
-    (username.length > 2 && text.includes(username))
-  )
-    fail("BUILD-INFO.json would contain a local path or the account name.");
+  if (namesThisMac(text)) fail("BUILD-INFO.json would contain a local path or the account name.");
   writeFileSync(join(assets, "BUILD-INFO.json"), text);
 };
 await writeBuildInfo("pending");
@@ -911,7 +902,7 @@ if (
   (await sha256File(join(app, "Contents/Resources/app.asar")))
 )
   fail("the extracted app.asar differs from the package.");
-// Main's check run on this commit, which ran while the Mac built and signed: it must have concluded
+// The check run, which may have run while the Mac built and signed: it must have concluded
 // success, every required job passed, before BUILD-INFO.json says so and anything is uploaded.
 if (ciRun) {
   const ciBegin = Date.now();
