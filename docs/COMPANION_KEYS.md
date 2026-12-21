@@ -14,7 +14,8 @@ dictation key (Settings › Keyboard, "Dictate: hold to talk") while its chat ha
 
 In the chat, Enter sends and keeps it open for a follow-up, Shift+Enter starts a new line, and
 Ctrl+Enter (⌘Enter on macOS) sends and puts the companion away, handing the keyboard back. Holding
-Enter down sends once.
+Enter down sends once. If a send fails after the companion was put away, its words are back in the
+box with why the next time you open it, and nothing is sent again by itself.
 
 In Gram's own page the companion floats over the page, which stays where it was and keeps
 working underneath; Escape puts the chat away and gives focus and your selection back to where

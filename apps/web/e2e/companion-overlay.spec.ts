@@ -148,6 +148,37 @@ test("Mod+Enter sends once and gives the keyboard back; a held Enter sends nothi
   expect(await sends(page)).toEqual(["Ship it and go back"]);
 });
 
+test("a Mod+Enter send that fails after the chat closed comes back in the box on reopen, unsent", async ({
+  page,
+}) => {
+  const composer = await openOverThread(page);
+  await page.evaluate(() => {
+    const mock = window.gramMock!;
+    const record = window as unknown as { tries: string[] };
+    record.tries = [];
+    mock.send = async (_threadId, input) => {
+      record.tries.push(input.text);
+      throw new Error("The connection dropped.");
+    };
+    mock.steer = mock.send;
+  });
+  const tries = () => page.evaluate(() => (window as unknown as { tries: string[] }).tries);
+  await page.getByTestId("companion-avatar").click();
+  const bubble = page.getByTestId("companion-bubble");
+  const input = bubble.getByLabel("Message the orchestrator");
+  await input.fill("Words worth keeping");
+  await input.press("ControlOrMeta+Enter");
+  await expect(bubble).toHaveCount(0);
+  await expect(composer).toBeFocused();
+  await expect(composer).toHaveValue("keep this draft");
+  await expect.poll(tries).toEqual(["Words worth keeping"]);
+
+  await page.getByTestId("companion-avatar").click();
+  await expect(input).toHaveValue("Words worth keeping");
+  await expect(bubble.getByTestId("companion-say-note")).toContainText("The connection dropped.");
+  expect(await tries()).toEqual(["Words worth keeping"]);
+});
+
 test("Escape while a send is still being accepted gives the keyboard back, and it goes once", async ({
   page,
 }) => {
@@ -174,7 +205,9 @@ test("Escape while a send is still being accepted gives the keyboard back, and i
   await page.getByTestId("companion-avatar").click();
   await expect(page.getByTestId("companion-bubble")).toBeVisible();
   expect(await sends(page)).toEqual(["Slow to accept"]);
-  await expect(page.getByTestId("companion-bubble").getByRole("status")).toHaveCount(0);
+  await expect(page.getByTestId("companion-bubble").getByTestId("companion-say-note")).toHaveCount(
+    0,
+  );
 });
 
 const turnOn = async (page: Page, name: string) => {
