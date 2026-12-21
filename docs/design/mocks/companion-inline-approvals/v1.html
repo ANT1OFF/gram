@@ -1,0 +1,1557 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gram Companion: inline approvals · v1</title>
+    <link rel="stylesheet" href="kit/tokens.css" />
+    <link rel="stylesheet" href="kit/kit.css" />
+    <script src="kit/kit.js" defer></script>
+    <style>
+      .desk {
+        min-height: 720px;
+        background: var(--surface-1);
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 16px;
+      }
+      .pebble {
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        border: 1px solid var(--border-strong);
+        background: var(--surface-3);
+        position: relative;
+        flex: none;
+      }
+      .pebble i.face {
+        width: 14px;
+        height: 14px;
+        border-radius: 4px;
+        background: var(--accent);
+      }
+      .pebble .badge-dot {
+        position: absolute;
+        top: 0;
+        right: 0;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--status-needs-mark);
+        border: 2px solid var(--surface-1);
+      }
+      .chat {
+        width: 340px;
+        max-width: 100%;
+        height: 576px;
+        border-radius: 16px;
+        border: 1px solid var(--border-subtle);
+        background: color-mix(in oklab, var(--surface-3) 92%, transparent);
+        box-shadow: 0 12px 32px color-mix(in oklab, var(--fg) 14%, transparent);
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 6px 12px 12px;
+        min-width: 0;
+        font-size: 14px;
+        line-height: 20px;
+      }
+      .peek {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 28px;
+        font-size: 13px;
+        color: var(--fg-muted);
+      }
+      .peek .grow {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .peek .icon {
+        width: 14px;
+        height: 14px;
+      }
+      .hist {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .mine {
+        align-self: flex-end;
+        max-width: 85%;
+        border-radius: 8px;
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-2);
+        padding: 4px 8px;
+        font-size: 13px;
+        color: var(--fg-muted);
+      }
+      .reply {
+        color: var(--fg);
+      }
+      .reply code,
+      .mono-inline {
+        font-family: var(--font-mono);
+        font-size: 13px;
+      }
+      .say {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        border-radius: 18px;
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-2);
+        padding: 6px 6px 6px 12px;
+        font-size: 14px;
+      }
+      .say .text {
+        flex: 1;
+        min-width: 0;
+      }
+      .say .caret {
+        display: inline-block;
+        width: 1px;
+        height: 16px;
+        vertical-align: -3px;
+        background: var(--accent);
+      }
+      .say[data-focused] {
+        outline: 2px solid var(--focus-ring);
+        outline-offset: 1px;
+      }
+
+      /* The approval card. Amber outlines on a neutral fill while it waits. */
+      .ap {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        border-radius: 12px;
+        border: 1px solid var(--status-needs-mark);
+        background: var(--surface-2);
+        padding: 8px 10px;
+        min-width: 0;
+        flex: none;
+      }
+      .ap-head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+        color: var(--fg-muted);
+        min-width: 0;
+      }
+      .ap-head .icon {
+        width: 14px;
+        height: 14px;
+        flex: none;
+      }
+      .ap-head .where {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .ap-head time {
+        color: var(--fg-subtle);
+        font-family: var(--font-mono);
+        flex: none;
+      }
+      .ap-title {
+        font-weight: 600;
+        overflow-wrap: anywhere;
+      }
+      .needs {
+        color: var(--status-needs);
+      }
+      .cmd {
+        margin: 0;
+        border-radius: 8px;
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-1);
+        padding: 6px 8px;
+        font: 13px / 20px var(--font-mono);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        max-height: 240px;
+        overflow-y: auto;
+      }
+      .cmd.clamp {
+        max-height: 94px;
+        overflow: hidden;
+      }
+      .ap[data-full] .cmd.clamp {
+        max-height: 240px;
+        overflow-y: auto;
+      }
+      .facts {
+        font-size: 13px;
+        color: var(--fg-subtle);
+        overflow-wrap: anywhere;
+      }
+      .desc {
+        font-size: 13px;
+        color: var(--fg-muted);
+      }
+      .verbs {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+      }
+      .chev {
+        display: inline-flex;
+        transition: transform 120ms;
+      }
+      .g-ok,
+      .g-no {
+        display: inline-flex;
+      }
+      .receipt .g-no,
+      .receipt[data-d="deny"] .g-ok {
+        display: none;
+      }
+      .receipt[data-d="deny"] .g-no {
+        display: inline-flex;
+      }
+      .line .push,
+      .verbs .push {
+        margin-left: auto;
+      }
+      .linkbtn {
+        border: 0;
+        background: none;
+        padding: 0;
+        font: inherit;
+        font-size: 13px;
+        color: var(--accent-text);
+        cursor: pointer;
+        align-self: flex-start;
+      }
+      .linkbtn:hover {
+        text-decoration: underline;
+      }
+      .details {
+        display: none;
+        flex-direction: column;
+        gap: 6px;
+        border-top: 1px solid var(--border-subtle);
+        padding-top: 6px;
+      }
+      .ap[data-open] .details {
+        display: flex;
+      }
+      .ap[data-open] .chev {
+        transform: rotate(180deg);
+      }
+      .details dl {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        gap: 2px 10px;
+        margin: 0;
+        font-size: 13px;
+      }
+      .details dt {
+        color: var(--fg-subtle);
+      }
+      .details dd {
+        margin: 0;
+        min-width: 0;
+        font-family: var(--font-mono);
+        overflow-wrap: anywhere;
+      }
+      .rule {
+        display: none;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 13px;
+        border-radius: 8px;
+        border: 1px solid var(--border-subtle);
+        padding: 6px 8px;
+      }
+      .ap[data-confirm] .rule {
+        display: flex;
+      }
+      .ap[data-confirm] .ask-always,
+      .ap:not([data-confirm]) .save-always,
+      .ap:not([data-confirm]) .back-always {
+        display: none;
+      }
+      .alert {
+        font-size: 13px;
+        color: var(--danger-text);
+      }
+
+      /* Answered: the card folds to one line where it stood. */
+      .receipt {
+        white-space: nowrap;
+        display: none;
+        align-items: center;
+        gap: 6px;
+        font-size: 13px;
+        color: var(--fg-muted);
+        min-width: 0;
+        flex: none;
+      }
+      .receipt .icon {
+        width: 14px;
+        height: 14px;
+        flex: none;
+      }
+      .receipt .what {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-family: var(--font-mono);
+      }
+      .receipt time {
+        margin-left: auto;
+        color: var(--fg-subtle);
+        font-family: var(--font-mono);
+        flex: none;
+      }
+      .receipt.shown,
+      .ap[data-done] + .receipt {
+        display: flex;
+      }
+      .ap[data-done] {
+        display: none;
+      }
+
+      /* The count chip where the stack was: it scrolls, it never answers. */
+      .jump {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        width: 100%;
+        border-radius: 10px;
+        border: 1px solid var(--status-needs-mark);
+        background: var(--surface-2);
+        padding: 4px 8px;
+        font: inherit;
+        font-size: 13px;
+        color: var(--status-needs);
+        cursor: pointer;
+        text-align: left;
+      }
+      .jump .icon {
+        width: 14px;
+        height: 14px;
+      }
+      .jump .go {
+        margin-left: auto;
+        color: var(--fg-muted);
+      }
+
+      /* B: a dock between the exchange and the composer. */
+      .dock {
+        flex: none;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+      .dock .ap:not([data-current]) {
+        display: none;
+      }
+      .stepper {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        color: var(--fg-muted);
+        font-family: var(--font-mono);
+        flex: none;
+      }
+      .stepper .btn {
+        width: 22px;
+        height: 22px;
+      }
+
+      /* C: one group of compact rows at the foot of the exchange. */
+      .group {
+        flex: none;
+        display: flex;
+        flex-direction: column;
+        border-radius: 12px;
+        border: 1px solid var(--status-needs-mark);
+        background: var(--surface-2);
+        overflow: hidden;
+      }
+      .group-head {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 10px;
+        font-size: 13px;
+        color: var(--status-needs);
+      }
+      .group-head .icon {
+        width: 14px;
+        height: 14px;
+      }
+      .row-ap {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 6px 10px;
+        border-top: 1px solid var(--border-subtle);
+        min-width: 0;
+      }
+      .row-ap .line {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+      .row-ap .who {
+        font-size: 13px;
+        color: var(--fg-muted);
+        min-width: 0;
+        flex: 1;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .row-ap .what {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font: 13px / 20px var(--font-mono);
+      }
+      .row-ap .cmd-line {
+        font: 13px / 20px var(--font-mono);
+        overflow-wrap: anywhere;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .row-ap .cmd-line.words {
+        font-family: var(--font-ui);
+      }
+      .row-ap .more {
+        display: none;
+        flex-direction: column;
+        gap: 6px;
+        padding-bottom: 2px;
+      }
+      .row-ap[data-open] .more {
+        display: flex;
+      }
+      .row-ap[data-open] .chev {
+        transform: rotate(180deg);
+      }
+      .row-ap[data-done] .line,
+      .row-ap[data-done] .cmd-line,
+      .row-ap[data-done] .alert,
+      .row-ap[data-done] .more {
+        display: none;
+      }
+      .row-ap .receipt {
+        display: none;
+      }
+      .row-ap[data-done] .receipt {
+        display: flex;
+      }
+
+      /* Today, for comparison. */
+      .stack-card {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        width: 100%;
+        border-radius: 12px;
+        border: 1px solid var(--border-subtle);
+        background: var(--surface-2);
+        padding: 6px 10px;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+        color: var(--fg);
+      }
+      .stack-card .where {
+        display: flex;
+        gap: 6px;
+        align-items: center;
+        font-size: 13px;
+        color: var(--status-needs);
+      }
+      .stack-card .icon {
+        width: 14px;
+        height: 14px;
+      }
+      .sheet {
+        width: 340px;
+        max-width: 100%;
+        height: 576px;
+        border-radius: 16px;
+        border: 1px solid var(--border-subtle);
+        background: color-mix(in oklab, var(--surface-3) 92%, transparent);
+        box-shadow: 0 12px 32px color-mix(in oklab, var(--fg) 14%, transparent);
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+      .sheet header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--border-subtle);
+        font-size: 13px;
+        color: var(--status-needs);
+      }
+      .sheet .body {
+        flex: 1;
+        overflow: auto;
+        padding: 18px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .sheet h2 {
+        margin: 0;
+        font-size: 17px;
+        line-height: 24px;
+        font-weight: 600;
+      }
+      .note {
+        max-width: 340px;
+        font-size: 13px;
+        color: var(--fg-muted);
+        align-self: flex-end;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body class="mock">
+    <main class="mock-canvas">
+      <p class="mock-note">
+        Gram Companion (the desktop companion in Gram's own theme). Where an approval lives in its
+        340 px chat, and how it is answered there without leaving the chat or losing your draft.
+        Today is shown first for comparison. Pick a direction by name. Every example is synthetic.
+        The verbs work: try Allow once, Deny, Details and Show all.
+      </p>
+
+      <!-- ───────────── Today ───────────── -->
+      <section class="board" data-name="Today" data-size="420x720" data-states="stack,decide">
+        <div class="board-frame">
+          <div class="desk">
+            <div class="chat" data-when="stack">
+              <button class="stack-card" type="button" data-goto-state="decide">
+                <span class="where"><i data-icon="shield"></i>Approval · Orchestrator</span>
+                <span
+                  >Allow
+                  <code class="mono-inline">git push -u origin fix/login-redirect</code></span
+                >
+              </button>
+              <div class="peek">
+                <span class="grow">Fix login redirect · working</span>
+              </div>
+              <div class="hist">
+                <div class="mine">ship the login fix when tests pass</div>
+                <div class="reply">
+                  Tests pass on <code>fix/login-redirect</code>. I'll push the branch and open a
+                  draft PR.
+                </div>
+              </div>
+              <div class="say" data-focused>
+                <span class="text">and check the phone lay<span class="caret"></span></span>
+                <button class="btn sm icon primary" type="button" aria-label="Send">
+                  <i data-icon="up"></i>
+                </button>
+              </div>
+            </div>
+            <section class="sheet" data-when="decide" aria-label="Approval: Run this command?">
+              <header>
+                <button class="btn sm icon ghost" type="button" aria-label="Back to the chat">
+                  <i data-icon="left"></i>
+                </button>
+                <span>Approval · Orchestrator</span>
+              </header>
+              <div class="body">
+                <h2>Run this command?</h2>
+                <pre class="cmd">git push -u origin fix/login-redirect</pre>
+                <div class="verbs">
+                  <button class="btn primary" type="button">Allow once</button>
+                  <button class="btn" type="button">Deny</button>
+                </div>
+                <button class="linkbtn" type="button">Open in Gram</button>
+              </div>
+            </section>
+            <p class="note" data-when="decide">
+              The sheet replaces the chat and the composer. The draft "and check the phone lay" is
+              gone when you come back. No Always allow here.
+            </p>
+            <div class="pebble"><i class="face"></i><span class="badge-dot"></span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ───────────── A In the exchange ───────────── -->
+      <section
+        class="board"
+        data-name="A In the exchange"
+        data-size="420x720"
+        data-states="one,arrival,several,long,after"
+      >
+        <div class="board-frame">
+          <div class="desk">
+            <div class="chat">
+              <button class="jump" type="button" data-when="several">
+                <i data-icon="shield"></i>3 approvals waiting
+                <span class="go">Oldest <i data-icon="up"></i></span>
+              </button>
+              <div class="peek">
+                <span class="grow" data-when="one arrival long after"
+                  >Fix login redirect · working</span
+                >
+                <span class="grow" data-when="several">2 workspaces · 3 workers</span>
+              </div>
+
+              <!-- one; in arrival a second card lands below and this one holds still -->
+              <div class="hist" data-when="one arrival">
+                <div class="mine">ship the login fix when tests pass</div>
+                <div class="reply">
+                  Tests pass on <code>fix/login-redirect</code>. I'll push the branch and open a
+                  draft PR.
+                </div>
+                <article class="ap" aria-label="Approval from Orchestrator">
+                  <div class="ap-head">
+                    <span class="where">Orchestrator · <span class="needs">Approval</span></span
+                    ><time>14:02</time>
+                  </div>
+                  <div class="ap-title">Push fix/login-redirect to origin?</div>
+                  <pre class="cmd">git push -u origin fix/login-redirect</pre>
+                  <div class="facts">in ~/src/web-app</div>
+                  <div class="verbs">
+                    <button class="btn sm primary" type="button" data-act="allow">
+                      Allow once
+                    </button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                    <button
+                      class="btn sm ghost push"
+                      type="button"
+                      data-act="details"
+                      aria-expanded="false"
+                    >
+                      Details <span class="chev"><i data-icon="down"></i></span>
+                    </button>
+                  </div>
+                  <div class="details">
+                    <dl>
+                      <dt>Asked by</dt>
+                      <dd>Orchestrator · web-app</dd>
+                      <dt>Runs in</dt>
+                      <dd>~/src/web-app (this machine)</dd>
+                      <dt>Tool</dt>
+                      <dd>Bash</dd>
+                    </dl>
+                    <div class="rule">
+                      <span class="muted">Always allow keeps this rule for web-app:</span>
+                      <code class="mono-inline">Bash(git push:*)</code>
+                    </div>
+                    <div class="verbs">
+                      <button class="btn sm ask-always" type="button" data-act="always">
+                        Always allow this rule…
+                      </button>
+                      <button class="btn sm save-always" type="button" data-act="save">
+                        Always allow this rule
+                      </button>
+                      <button class="btn sm ghost back-always" type="button" data-act="back">
+                        Back
+                      </button>
+                      <button class="linkbtn push" type="button">Open in Gram</button>
+                    </div>
+                  </div>
+                </article>
+                <p class="receipt">
+                  <span class="g-ok"><i data-icon="check"></i></span
+                  ><span class="g-no"><i data-icon="x"></i></span><span class="label"></span
+                  ><span class="what">git push -u origin fix/login-redirect</span><time>14:03</time>
+                </p>
+                <article
+                  class="ap"
+                  data-when="arrival"
+                  aria-label="Approval from Fix login redirect"
+                >
+                  <div class="ap-head">
+                    <span class="where"
+                      >Fix login redirect · <span class="needs">Approval</span></span
+                    ><time>14:02</time>
+                  </div>
+                  <div class="ap-title">Run the auth tests?</div>
+                  <pre class="cmd">bun run test apps/web/src/auth</pre>
+                  <div class="verbs">
+                    <button class="btn sm primary" type="button" data-act="allow">
+                      Allow once
+                    </button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                  </div>
+                </article>
+                <p class="receipt">
+                  <span class="g-ok"><i data-icon="check"></i></span
+                  ><span class="g-no"><i data-icon="x"></i></span><span class="label"></span
+                  ><span class="what">bun run test apps/web/src/auth</span><time>14:03</time>
+                </p>
+              </div>
+              <button class="jump" type="button" data-when="arrival">
+                <i data-icon="shield"></i>1 new approval below
+                <span class="go">Show <i data-icon="down"></i></span>
+              </button>
+
+              <!-- several -->
+              <div class="hist" data-when="several">
+                <article class="ap" aria-label="Approval from Fix login redirect">
+                  <div class="ap-head">
+                    <span class="where"
+                      >Fix login redirect · web-app · <span class="needs">Approval</span></span
+                    ><time>13:58</time>
+                  </div>
+                  <div class="ap-title">Run the auth tests?</div>
+                  <pre class="cmd">bun run test apps/web/src/auth</pre>
+                  <div class="verbs">
+                    <button class="btn sm primary" type="button" data-act="allow">
+                      Allow once
+                    </button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                    <button class="btn sm ghost push" type="button" data-act="details">
+                      Details <span class="chev"><i data-icon="down"></i></span>
+                    </button>
+                  </div>
+                  <div class="details">
+                    <dl>
+                      <dt>Runs in</dt>
+                      <dd>fix-login-redirect checkout</dd>
+                    </dl>
+                  </div>
+                </article>
+                <p class="receipt">
+                  <span class="g-ok"><i data-icon="check"></i></span
+                  ><span class="g-no"><i data-icon="x"></i></span><span class="label"></span
+                  ><span class="what">bun run test apps/web/src/auth</span><time>14:03</time>
+                </p>
+                <div class="reply">The docs worker wants to rebuild the API reference.</div>
+                <article class="ap" aria-label="Approval from Refresh API reference">
+                  <div class="ap-head">
+                    <span class="where"
+                      >Refresh API reference · docs-site · <span class="needs">Approval</span></span
+                    ><time>14:01</time>
+                  </div>
+                  <div class="ap-title">Rebuild the API reference?</div>
+                  <pre class="cmd">rm -rf docs/api &amp;&amp; bun run docs:build</pre>
+                  <div class="desc">Clears the old generated pages first.</div>
+                  <div class="facts">in docs-site checkout · on build-box</div>
+                  <div class="verbs">
+                    <button class="btn sm primary" type="button" data-act="allow">
+                      Allow once
+                    </button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                    <button class="btn sm ghost push" type="button" data-act="details">
+                      Details <span class="chev"><i data-icon="down"></i></span>
+                    </button>
+                  </div>
+                  <div class="details">
+                    <dl>
+                      <dt>Runs in</dt>
+                      <dd>~/work/docs-site-api (build-box)</dd>
+                    </dl>
+                  </div>
+                </article>
+                <p class="receipt">
+                  <span class="g-ok"><i data-icon="check"></i></span
+                  ><span class="g-no"><i data-icon="x"></i></span><span class="label"></span
+                  ><span class="what">rm -rf docs/api &amp;&amp; bun run docs:build</span
+                  ><time>14:03</time>
+                </p>
+                <article class="ap" aria-label="Approval from Orchestrator">
+                  <div class="ap-head">
+                    <span class="where"
+                      >Orchestrator · web-app · <span class="needs">Approval</span></span
+                    ><time>14:02</time>
+                  </div>
+                  <div class="ap-title">Change Gram settings?</div>
+                  <div class="desc">Needs reading in full, so it opens in Gram.</div>
+                  <div class="verbs">
+                    <button class="btn sm" type="button">Open in Gram</button>
+                  </div>
+                </article>
+              </div>
+
+              <!-- long -->
+              <div class="hist" data-when="long">
+                <div class="reply">
+                  The migration is ready. I'll run it against the local database first.
+                </div>
+                <article class="ap" aria-label="Approval from Fix login redirect">
+                  <div class="ap-head">
+                    <span class="where"
+                      >Fix login redirect · <span class="needs">Approval</span></span
+                    ><time>14:06</time>
+                  </div>
+                  <div class="ap-title">Run the session migration on the local database?</div>
+                  <pre class="cmd clamp">
+psql "$LOCAL_DATABASE_URL" &lt;&lt;'SQL'
+BEGIN;
+ALTER TABLE sessions ADD COLUMN redirect_to text;
+UPDATE sessions SET redirect_to = '/home'
+  WHERE redirect_to IS NULL;
+CREATE INDEX CONCURRENTLY sessions_redirect_idx
+  ON sessions (redirect_to);
+DELETE FROM sessions
+  WHERE expires_at &lt; now() - interval '30 days';
+ALTER TABLE users DROP COLUMN legacy_redirect;
+COMMIT;
+SQL</pre>
+                  <button class="linkbtn" type="button" data-act="more">Show all 12 lines</button>
+                  <div class="facts">in fix-login-redirect checkout · timeout 2m</div>
+                  <div class="verbs">
+                    <button class="btn sm primary" type="button" data-act="allow">
+                      Allow once
+                    </button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                    <button class="btn sm ghost push" type="button" data-act="details">
+                      Details <span class="chev"><i data-icon="down"></i></span>
+                    </button>
+                  </div>
+                  <div class="details">
+                    <dl>
+                      <dt>Runs in</dt>
+                      <dd>~/src/web-app/.worktrees/fix-login-redirect</dd>
+                      <dt>Timeout</dt>
+                      <dd>120000</dd>
+                    </dl>
+                  </div>
+                </article>
+                <p class="receipt">
+                  <span class="g-ok"><i data-icon="check"></i></span
+                  ><span class="g-no"><i data-icon="x"></i></span><span class="label"></span
+                  ><span class="what">psql "$LOCAL_DATABASE_URL" &lt;&lt;'SQL'</span
+                  ><time>14:07</time>
+                </p>
+              </div>
+
+              <!-- after -->
+              <div class="hist" data-when="after">
+                <div class="mine">ship the login fix when tests pass</div>
+                <p class="receipt shown">
+                  <i data-icon="check"></i>Allowed once
+                  <span class="what">git push -u origin fix/login-redirect</span><time>14:03</time>
+                </p>
+                <div class="reply">Pushed. Draft PR is open.</div>
+                <p class="receipt shown">
+                  <i data-icon="x"></i>Denied
+                  <span class="what">rm -rf docs/api &amp;&amp; bun run docs:build</span
+                  ><time>14:04</time>
+                </p>
+                <p class="receipt shown">
+                  <i data-icon="check"></i>Allowed once in Gram
+                  <span class="what">bun run test apps/web/src/auth</span><time>14:05</time>
+                </p>
+                <p class="receipt shown">
+                  <i data-icon="dashed"></i>No longer waiting: the worker stopped
+                  <time>14:05</time>
+                </p>
+                <article class="ap" aria-label="Approval from Orchestrator">
+                  <div class="ap-head">
+                    <span class="where">Orchestrator · <span class="needs">Approval</span></span
+                    ><time>14:08</time>
+                  </div>
+                  <div class="ap-title">Mark PR 412 ready for review?</div>
+                  <pre class="cmd">gh pr ready 412</pre>
+                  <p class="alert" role="alert">
+                    Allow once didn't reach Gram. Check the connection.
+                  </p>
+                  <div class="verbs">
+                    <button class="btn sm primary" type="button" data-act="allow">Retry</button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                  </div>
+                </article>
+                <p class="receipt">
+                  <span class="g-ok"><i data-icon="check"></i></span
+                  ><span class="g-no"><i data-icon="x"></i></span><span class="label"></span
+                  ><span class="what">gh pr ready 412</span><time>14:09</time>
+                </p>
+              </div>
+
+              <div class="say" data-focused>
+                <span class="text">and check the phone lay<span class="caret"></span></span>
+                <button class="btn sm icon primary" type="button" aria-label="Send">
+                  <i data-icon="up"></i>
+                </button>
+              </div>
+            </div>
+            <div class="pebble"><i class="face"></i><span class="badge-dot"></span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ───────────── B Docked above the composer ───────────── -->
+      <section
+        class="board"
+        data-name="B Docked"
+        data-size="420x720"
+        data-states="one,arrival,several,long,after"
+      >
+        <div class="board-frame">
+          <div class="desk">
+            <div class="chat">
+              <div class="peek">
+                <span class="grow" data-when="one arrival long after"
+                  >Fix login redirect · working</span
+                >
+                <span class="grow" data-when="several">2 workspaces · 3 workers</span>
+              </div>
+              <div class="hist">
+                <div class="mine">ship the login fix when tests pass</div>
+                <div class="reply" data-when="one arrival several after">
+                  Tests pass on <code>fix/login-redirect</code>. I'll push the branch and open a
+                  draft PR.
+                </div>
+                <div class="reply" data-when="long">
+                  The migration is ready. I'll run it against the local database first.
+                </div>
+                <p class="receipt shown" data-when="after">
+                  <i data-icon="check"></i>Allowed once
+                  <span class="what">git push -u origin fix/login-redirect</span><time>14:03</time>
+                </p>
+                <p class="receipt shown" data-when="after">
+                  <i data-icon="dashed"></i>No longer waiting: the worker stopped<time>14:05</time>
+                </p>
+                <div class="b-log"></div>
+              </div>
+
+              <!-- one -->
+              <div class="dock" data-when="one">
+                <article class="ap" data-current aria-label="Approval from Orchestrator">
+                  <div class="ap-head">
+                    <span class="where">Orchestrator · <span class="needs">Approval</span></span
+                    ><time>14:02</time>
+                  </div>
+                  <div class="ap-title">Push fix/login-redirect to origin?</div>
+                  <pre class="cmd">git push -u origin fix/login-redirect</pre>
+                  <div class="facts">in ~/src/web-app</div>
+                  <div class="verbs">
+                    <button class="btn sm primary" type="button" data-act="allow">
+                      Allow once
+                    </button>
+                    <button class="btn sm ask-always" type="button" data-act="always">
+                      Always allow this rule…
+                    </button>
+                    <button class="btn sm save-always" type="button" data-act="save">
+                      Always allow this rule
+                    </button>
+                    <button class="btn sm ghost back-always" type="button" data-act="back">
+                      Back
+                    </button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                  </div>
+                  <div class="rule">
+                    <span class="muted">Keeps this rule for web-app:</span>
+                    <code class="mono-inline">Bash(git push:*)</code>
+                  </div>
+                </article>
+              </div>
+
+              <!-- arrival: the count grows, the current card stays -->
+              <div class="dock" data-when="arrival">
+                <article class="ap" data-current aria-label="Approval from Orchestrator">
+                  <div class="ap-head">
+                    <span class="where">Orchestrator · <span class="needs">Approval</span></span>
+                    <span class="stepper"
+                      ><button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Previous"
+                        disabled
+                      >
+                        <i data-icon="left"></i></button
+                      >1 of 2<button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Next"
+                        data-act="next"
+                      >
+                        <i data-icon="right"></i></button
+                    ></span>
+                  </div>
+                  <div class="ap-title">Push fix/login-redirect to origin?</div>
+                  <pre class="cmd">git push -u origin fix/login-redirect</pre>
+                  <div class="facts">in ~/src/web-app</div>
+                  <div class="verbs">
+                    <button class="btn sm primary" type="button" data-act="allow">
+                      Allow once
+                    </button>
+                    <button class="btn sm ask-always" type="button" data-act="always">
+                      Always allow this rule…
+                    </button>
+                    <button class="btn sm save-always" type="button" data-act="save">
+                      Always allow this rule
+                    </button>
+                    <button class="btn sm ghost back-always" type="button" data-act="back">
+                      Back
+                    </button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                  </div>
+                  <div class="rule">
+                    <span class="muted">Keeps this rule for web-app:</span>
+                    <code class="mono-inline">Bash(git push:*)</code>
+                  </div>
+                </article>
+                <article class="ap" aria-label="Approval from Fix login redirect">
+                  <div class="ap-head">
+                    <span class="where"
+                      >Fix login redirect · <span class="needs">Approval</span></span
+                    >
+                    <span class="stepper"
+                      ><button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Previous"
+                        data-act="prev"
+                      >
+                        <i data-icon="left"></i></button
+                      >2 of 2<button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Next"
+                        disabled
+                      >
+                        <i data-icon="right"></i></button
+                    ></span>
+                  </div>
+                  <div class="ap-title">Run the auth tests?</div>
+                  <pre class="cmd">bun run test apps/web/src/auth</pre>
+                  <div class="verbs">
+                    <button class="btn sm primary" type="button" data-act="allow">
+                      Allow once
+                    </button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                  </div>
+                </article>
+              </div>
+
+              <!-- several -->
+              <div class="dock" data-when="several">
+                <article class="ap" data-current aria-label="Approval from Fix login redirect">
+                  <div class="ap-head">
+                    <span class="where"
+                      >Fix login redirect · web-app · <span class="needs">Approval</span></span
+                    >
+                    <span class="stepper"
+                      ><button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Previous"
+                        disabled
+                      >
+                        <i data-icon="left"></i></button
+                      >1 of 3<button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Next"
+                        data-act="next"
+                      >
+                        <i data-icon="right"></i></button
+                    ></span>
+                  </div>
+                  <div class="ap-title">Run the auth tests?</div>
+                  <pre class="cmd">bun run test apps/web/src/auth</pre>
+                  <div class="verbs">
+                    <button class="btn sm primary" type="button" data-act="allow">
+                      Allow once
+                    </button>
+                    <button class="btn sm ask-always" type="button" data-act="always">
+                      Always allow this rule…
+                    </button>
+                    <button class="btn sm save-always" type="button" data-act="save">
+                      Always allow this rule
+                    </button>
+                    <button class="btn sm ghost back-always" type="button" data-act="back">
+                      Back
+                    </button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                  </div>
+                  <div class="rule">
+                    <span class="muted">Keeps this rule for web-app:</span>
+                    <code class="mono-inline">Bash(bun run test:*)</code>
+                  </div>
+                </article>
+                <article class="ap" aria-label="Approval from Refresh API reference">
+                  <div class="ap-head">
+                    <span class="where"
+                      >Refresh API reference · docs-site · <span class="needs">Approval</span></span
+                    >
+                    <span class="stepper"
+                      ><button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Previous"
+                        data-act="prev"
+                      >
+                        <i data-icon="left"></i></button
+                      >2 of 3<button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Next"
+                        data-act="next"
+                      >
+                        <i data-icon="right"></i></button
+                    ></span>
+                  </div>
+                  <div class="ap-title">Rebuild the API reference?</div>
+                  <pre class="cmd">rm -rf docs/api &amp;&amp; bun run docs:build</pre>
+                  <div class="desc">Clears the old generated pages first.</div>
+                  <div class="facts">in docs-site checkout · on build-box</div>
+                  <div class="verbs">
+                    <button class="btn sm primary" type="button" data-act="allow">
+                      Allow once
+                    </button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                  </div>
+                </article>
+                <article class="ap" aria-label="Approval from Orchestrator">
+                  <div class="ap-head">
+                    <span class="where"
+                      >Orchestrator · web-app · <span class="needs">Approval</span></span
+                    >
+                    <span class="stepper"
+                      ><button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Previous"
+                        data-act="prev"
+                      >
+                        <i data-icon="left"></i></button
+                      >3 of 3<button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Next"
+                        disabled
+                      >
+                        <i data-icon="right"></i></button
+                    ></span>
+                  </div>
+                  <div class="ap-title">Change Gram settings?</div>
+                  <div class="desc">Needs reading in full, so it opens in Gram.</div>
+                  <div class="verbs">
+                    <button class="btn sm" type="button">Open in Gram</button>
+                  </div>
+                </article>
+              </div>
+
+              <!-- long -->
+              <div class="dock" data-when="long">
+                <article class="ap" data-current aria-label="Approval from Fix login redirect">
+                  <div class="ap-head">
+                    <span class="where"
+                      >Fix login redirect · <span class="needs">Approval</span></span
+                    ><time>14:06</time>
+                  </div>
+                  <div class="ap-title">Run the session migration on the local database?</div>
+                  <pre class="cmd clamp">
+psql "$LOCAL_DATABASE_URL" &lt;&lt;'SQL'
+BEGIN;
+ALTER TABLE sessions ADD COLUMN redirect_to text;
+UPDATE sessions SET redirect_to = '/home'
+  WHERE redirect_to IS NULL;
+CREATE INDEX CONCURRENTLY sessions_redirect_idx
+  ON sessions (redirect_to);
+DELETE FROM sessions
+  WHERE expires_at &lt; now() - interval '30 days';
+ALTER TABLE users DROP COLUMN legacy_redirect;
+COMMIT;
+SQL</pre>
+                  <button class="linkbtn" type="button" data-act="more">Show all 12 lines</button>
+                  <div class="facts">in fix-login-redirect checkout · timeout 2m</div>
+                  <div class="verbs">
+                    <button class="btn sm primary" type="button" data-act="allow">
+                      Allow once
+                    </button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                  </div>
+                </article>
+              </div>
+
+              <!-- after -->
+              <div class="dock" data-when="after">
+                <article class="ap" data-current aria-label="Approval from Orchestrator">
+                  <div class="ap-head">
+                    <span class="where">Orchestrator · <span class="needs">Approval</span></span
+                    ><time>14:08</time>
+                  </div>
+                  <div class="ap-title">Mark PR 412 ready for review?</div>
+                  <pre class="cmd">gh pr ready 412</pre>
+                  <p class="alert" role="alert">
+                    Allow once didn't reach Gram. Check the connection.
+                  </p>
+                  <div class="verbs">
+                    <button class="btn sm primary" type="button" data-act="allow">Retry</button>
+                    <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                  </div>
+                </article>
+              </div>
+
+              <div class="say" data-focused>
+                <span class="text">and check the phone lay<span class="caret"></span></span>
+                <button class="btn sm icon primary" type="button" aria-label="Send">
+                  <i data-icon="up"></i>
+                </button>
+              </div>
+            </div>
+            <div class="pebble"><i class="face"></i><span class="badge-dot"></span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ───────────── C Compact rows ───────────── -->
+      <section
+        class="board"
+        data-name="C Compact rows"
+        data-size="420x720"
+        data-states="one,arrival,several,long,after"
+      >
+        <div class="board-frame">
+          <div class="desk">
+            <div class="chat">
+              <div class="peek">
+                <span class="grow" data-when="one arrival long after"
+                  >Fix login redirect · working</span
+                >
+                <span class="grow" data-when="several">2 workspaces · 3 workers</span>
+              </div>
+              <div class="hist">
+                <div class="mine">ship the login fix when tests pass</div>
+                <div class="reply" data-when="one arrival several after">
+                  Tests pass on <code>fix/login-redirect</code>. I'll push the branch and open a
+                  draft PR.
+                </div>
+                <div class="reply" data-when="long">
+                  The migration is ready. I'll run it against the local database first.
+                </div>
+
+                <section class="group" aria-label="Approvals waiting" data-when="one arrival">
+                  <div class="group-head" data-when="arrival">
+                    <span class="needs">2 approvals waiting</span>
+                  </div>
+                  <div class="group-head" data-when="one"><span class="needs">Approval</span></div>
+                  <div class="row-ap">
+                    <div class="line">
+                      <span class="who">Orchestrator</span
+                      ><button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Details"
+                        data-act="row"
+                      >
+                        <span class="chev"><i data-icon="down"></i></span>
+                      </button>
+                    </div>
+                    <div class="cmd-line">git push -u origin fix/login-redirect</div>
+                    <div class="line">
+                      <span class="facts">in ~/src/web-app</span>
+                      <span class="push"></span>
+                      <button class="btn sm primary" type="button" data-act="allow">
+                        Allow once
+                      </button>
+                      <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                    </div>
+                    <div class="more">
+                      <p class="facts">
+                        Always allow keeps <code class="mono-inline">Bash(git push:*)</code> for
+                        web-app.
+                      </p>
+                      <div class="verbs">
+                        <button class="btn sm" type="button">Always allow this rule…</button>
+                      </div>
+                    </div>
+                    <p class="receipt">
+                      <span class="g-ok"><i data-icon="check"></i></span
+                      ><span class="g-no"><i data-icon="x"></i></span><span class="label"></span
+                      ><span class="what">git push -u origin fix/login-redirect</span>
+                    </p>
+                  </div>
+                  <div class="row-ap" data-when="arrival">
+                    <div class="line"><span class="who">Fix login redirect</span></div>
+                    <div class="cmd-line">bun run test apps/web/src/auth</div>
+                    <div class="line">
+                      <span class="push"></span>
+                      <button class="btn sm primary" type="button" data-act="allow">
+                        Allow once
+                      </button>
+                      <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                    </div>
+                    <p class="receipt">
+                      <span class="g-ok"><i data-icon="check"></i></span
+                      ><span class="g-no"><i data-icon="x"></i></span><span class="label"></span
+                      ><span class="what">bun run test apps/web/src/auth</span>
+                    </p>
+                  </div>
+                </section>
+
+                <section class="group" aria-label="Approvals waiting" data-when="several">
+                  <div class="group-head"><span class="needs">3 approvals waiting</span></div>
+                  <div class="row-ap">
+                    <div class="line"><span class="who">Fix login redirect · web-app</span></div>
+                    <div class="cmd-line">bun run test apps/web/src/auth</div>
+                    <div class="line">
+                      <span class="push"></span>
+                      <button class="btn sm primary" type="button" data-act="allow">
+                        Allow once
+                      </button>
+                      <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                    </div>
+                    <p class="receipt">
+                      <span class="g-ok"><i data-icon="check"></i></span
+                      ><span class="g-no"><i data-icon="x"></i></span><span class="label"></span
+                      ><span class="what">bun run test apps/web/src/auth</span>
+                    </p>
+                  </div>
+                  <div class="row-ap">
+                    <div class="line">
+                      <span class="who">Refresh API reference · docs-site</span
+                      ><button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Details"
+                        data-act="row"
+                      >
+                        <span class="chev"><i data-icon="down"></i></span>
+                      </button>
+                    </div>
+                    <div class="cmd-line">rm -rf docs/api &amp;&amp; bun run docs:build</div>
+                    <div class="line">
+                      <span class="facts">docs-site · build-box</span>
+                      <span class="push"></span>
+                      <button class="btn sm primary" type="button" data-act="allow">
+                        Allow once
+                      </button>
+                      <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                    </div>
+                    <div class="more">
+                      <p class="desc">Clears the old generated pages first.</p>
+                    </div>
+                    <p class="receipt">
+                      <span class="g-ok"><i data-icon="check"></i></span
+                      ><span class="g-no"><i data-icon="x"></i></span><span class="label"></span
+                      ><span class="what">rm -rf docs/api &amp;&amp; bun run docs:build</span>
+                    </p>
+                  </div>
+                  <div class="row-ap">
+                    <div class="line"><span class="who">Orchestrator · web-app</span></div>
+                    <div class="cmd-line words">Change Gram settings?</div>
+                    <div class="line">
+                      <span class="push"></span>
+                      <button class="btn sm" type="button">Open in Gram</button>
+                    </div>
+                    <p class="receipt">
+                      <span class="g-ok"><i data-icon="check"></i></span
+                      ><span class="g-no"><i data-icon="x"></i></span><span class="label"></span
+                      ><span class="what">Change Gram settings?</span>
+                    </p>
+                  </div>
+                </section>
+
+                <section class="group" aria-label="Approvals waiting" data-when="long">
+                  <div class="group-head"><span class="needs">Approval</span></div>
+                  <div class="row-ap">
+                    <div class="line">
+                      <span class="who">Fix login redirect</span
+                      ><button
+                        class="btn sm icon ghost"
+                        type="button"
+                        aria-label="Details"
+                        data-act="row"
+                      >
+                        <span class="chev"><i data-icon="down"></i></span>
+                      </button>
+                    </div>
+                    <div class="cmd-line">psql "$LOCAL_DATABASE_URL" &lt;&lt;'SQL' · 12 lines</div>
+                    <div class="line">
+                      <span class="facts">timeout 2m</span>
+                      <span class="push"></span>
+                      <button class="btn sm" type="button" data-act="row">Review</button>
+                    </div>
+                    <div class="more">
+                      <pre class="cmd">
+psql "$LOCAL_DATABASE_URL" &lt;&lt;'SQL'
+BEGIN;
+ALTER TABLE sessions ADD COLUMN redirect_to text;
+UPDATE sessions SET redirect_to = '/home'
+  WHERE redirect_to IS NULL;
+CREATE INDEX CONCURRENTLY sessions_redirect_idx
+  ON sessions (redirect_to);
+DELETE FROM sessions
+  WHERE expires_at &lt; now() - interval '30 days';
+ALTER TABLE users DROP COLUMN legacy_redirect;
+COMMIT;
+SQL</pre>
+                      <div class="verbs">
+                        <button class="btn sm primary" type="button" data-act="allow">
+                          Allow once
+                        </button>
+                        <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                      </div>
+                    </div>
+                    <p class="receipt">
+                      <span class="g-ok"><i data-icon="check"></i></span
+                      ><span class="g-no"><i data-icon="x"></i></span><span class="label"></span
+                      ><span class="what">psql "$LOCAL_DATABASE_URL" &lt;&lt;'SQL'</span>
+                    </p>
+                  </div>
+                </section>
+
+                <p class="receipt shown" data-when="after">
+                  <i data-icon="check"></i>Allowed once
+                  <span class="what">git push -u origin fix/login-redirect</span><time>14:03</time>
+                </p>
+                <p class="receipt shown" data-when="after">
+                  <i data-icon="x"></i>Denied
+                  <span class="what">rm -rf docs/api &amp;&amp; bun run docs:build</span
+                  ><time>14:04</time>
+                </p>
+                <p class="receipt shown" data-when="after">
+                  <i data-icon="dashed"></i>No longer waiting: the worker stopped<time>14:05</time>
+                </p>
+                <section class="group" aria-label="Approvals waiting" data-when="after">
+                  <div class="group-head"><span class="needs">Approval</span></div>
+                  <div class="row-ap">
+                    <div class="line"><span class="who">Orchestrator</span></div>
+                    <div class="cmd-line">gh pr ready 412</div>
+                    <div class="line">
+                      <span class="push"></span>
+                      <button class="btn sm primary" type="button" data-act="allow">Retry</button>
+                      <button class="btn sm ghost" type="button" data-act="deny">Deny</button>
+                    </div>
+                    <p class="alert" role="alert">Allow once didn&#39;t reach Gram.</p>
+                    <p class="receipt">
+                      <span class="g-ok"><i data-icon="check"></i></span
+                      ><span class="g-no"><i data-icon="x"></i></span><span class="label"></span
+                      ><span class="what">gh pr ready 412</span>
+                    </p>
+                  </div>
+                </section>
+              </div>
+              <div class="say" data-focused>
+                <span class="text">and check the phone lay<span class="caret"></span></span>
+                <button class="btn sm icon primary" type="button" aria-label="Send">
+                  <i data-icon="up"></i>
+                </button>
+              </div>
+            </div>
+            <div class="pebble"><i class="face"></i><span class="badge-dot"></span></div>
+          </div>
+        </div>
+      </section>
+    </main>
+    <script>
+      // The mock's verbs: they change only this page. Answering folds a card to its receipt;
+      // nothing here is reachable by hovering or typing.
+      {
+        const RECEIPT = {
+          allow: ["check", "Allowed once"],
+          deny: ["x", "Denied"],
+          save: ["shield", "Always allowed: rule kept"],
+        };
+        const label = (node, act) => {
+          const [, words] = RECEIPT[act];
+          const slot = node.querySelector(".label");
+          if (slot) slot.textContent = words;
+        };
+        document.addEventListener("click", (event) => {
+          const button = event.target.closest("button");
+          if (!button) return;
+          const goto = button.dataset.gotoState;
+          if (goto) {
+            const board = button.closest(".board");
+            board.querySelector(`.board-states button[data-value="${goto}"]`)?.click();
+            return;
+          }
+          const act = button.dataset.act;
+          if (!act) return;
+          const row = button.closest(".row-ap");
+          const card = button.closest(".ap");
+          if (row && !card) {
+            if (act === "row") row.toggleAttribute("data-open");
+            if (act === "allow" || act === "deny") {
+              row.setAttribute("data-done", act);
+              label(row, act);
+              const receipt = row.querySelector(".receipt");
+              if (receipt) receipt.dataset.d = act;
+            }
+            return;
+          }
+          const target = card;
+          if (act === "details") {
+            target.toggleAttribute("data-open");
+            button.setAttribute("aria-expanded", String(target.hasAttribute("data-open")));
+          } else if (act === "more") {
+            target.toggleAttribute("data-full");
+            button.textContent = target.hasAttribute("data-full")
+              ? "Show less"
+              : "Show all 12 lines";
+          } else if (act === "always") target.setAttribute("data-confirm", "");
+          else if (act === "back") target.removeAttribute("data-confirm");
+          else if (act === "next" || act === "prev") {
+            const dock = target.closest(".dock");
+            const cards = [...dock.querySelectorAll(".ap")];
+            const at = cards.indexOf(target) + (act === "next" ? 1 : -1);
+            if (cards[at]) {
+              target.removeAttribute("data-current");
+              cards[at].setAttribute("data-current", "");
+            }
+          } else if (act === "allow" || act === "deny" || act === "save") {
+            const dock = target.closest(".dock");
+            if (dock) {
+              // B: the receipt lands at the foot of the exchange; the dock moves to the next.
+              const log = dock.closest(".chat").querySelector(".b-log");
+              const line = document.createElement("p");
+              line.className = "receipt shown";
+              const what = (
+                target.querySelector(".cmd") ?? target.querySelector(".ap-title")
+              )?.textContent.split("\n")[0];
+              line.textContent = `${RECEIPT[act][1]} · ${what}`;
+              log.append(line);
+              const next = [...dock.querySelectorAll(".ap")].find(
+                (each) => each !== target && !each.hasAttribute("data-done"),
+              );
+              target.setAttribute("data-done", act);
+              target.removeAttribute("data-current");
+              next?.setAttribute("data-current", "");
+            } else {
+              target.setAttribute("data-done", act);
+              const chat = target.closest(".chat");
+              const waiting = [...chat.querySelectorAll(".hist .ap:not([data-done])")].some(
+                (each) => each.offsetParent !== null,
+              );
+              if (!waiting) for (const chip of chat.querySelectorAll(".jump")) chip.hidden = true;
+              const receipt = target.nextElementSibling;
+              if (receipt?.classList.contains("receipt")) {
+                label(receipt, act);
+                receipt.dataset.d = act;
+              }
+            }
+          }
+        });
+      }
+    </script>
+  </body>
+</html>
