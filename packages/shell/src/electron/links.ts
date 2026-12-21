@@ -11,8 +11,15 @@ let gate: LinkGate<BrowserWindow> | undefined;
 
 const BUTTONS = ["Open", "Copy Link", "Cancel"] as const;
 
-/** Reads the trusted hosts from `path` and opens every link through the gate from here on. */
-export function loadLinkTrust(path: string) {
+/**
+ * Reads the trusted hosts from `path` and opens every link through the gate from here on.
+ * `keepAbove` keeps a prompt that waits over a window, and so keeps that window from taking input,
+ * in sight where the window manager would let the window cover it; it returns the stop.
+ */
+export function loadLinkTrust(
+  path: string,
+  { keepAbove }: { readonly keepAbove?: (title: string) => () => void } = {},
+) {
   gate = createLinkGate<BrowserWindow>({
     load: () => {
       try {
@@ -38,10 +45,13 @@ export function loadLinkTrust(path: string) {
         noLink: true,
         ...prompt,
       };
-      const { response, checkboxChecked } =
-        window === undefined || window.isDestroyed()
-          ? await dialog.showMessageBox(options)
-          : await dialog.showMessageBox(window, options);
+      const parent = window === undefined || window.isDestroyed() ? undefined : window;
+      const stop = parent === undefined ? undefined : keepAbove?.(prompt.title);
+      const { response, checkboxChecked } = await (
+        parent === undefined
+          ? dialog.showMessageBox(options)
+          : dialog.showMessageBox(parent, options)
+      ).finally(() => stop?.());
       return {
         action: response === 0 ? "open" : response === 1 ? "copy" : "cancel",
         trust: checkboxChecked,

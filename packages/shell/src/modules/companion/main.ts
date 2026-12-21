@@ -753,3 +753,4 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
 
 export { installCompanionGlobalKeys, watchCompanionKeys } from "./keys.ts";
 export { createSetupRelay, readSetupEntry } from "./setup-relay.ts";
+export { keepPromptAbove, waylandHyprland } from "./hyprland.ts";
