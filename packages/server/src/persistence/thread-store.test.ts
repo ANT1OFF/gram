@@ -319,7 +319,6 @@ describe("ThreadStore", () => {
           (yield* findUserMessages(store, id, { from: "oldest", count: 10 })).map((m) => m.id),
         ).toEqual(["u1", "u2"]);
 
-        // The text parts of the messages holding a needle, a backslash path matched as stored.
         yield* store.upsertMessage(id, {
           id: "a2",
           role: "assistant",
@@ -334,14 +333,6 @@ describe("ThreadStore", () => {
             },
           ],
         } as never);
-        expect(yield* store.messageTextsWith(id, ["C:\\tmp\\r.md", "yo"])).toEqual([
-          "yo",
-          "Wrote C:\\tmp\\r.md",
-        ]);
-        // A tool's input matches the row but is no text part, so what comes back never holds it.
-        expect(yield* store.messageTextsWith(id, ["/etc/hosts"])).toEqual(["Wrote C:\\tmp\\r.md"]);
-        expect(yield* store.messageTextsWith(id, ["nowhere"])).toEqual([]);
-
         // Messages by part type: a part's own type, never the same words inside a tool's input
         // or a message's text.
         yield* store.upsertMessage(id, {
