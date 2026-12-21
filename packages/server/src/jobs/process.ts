@@ -1,4 +1,4 @@
-import { isCredentialPath, CENSOR, redactText, secretName } from "@gram/contracts";
+import { isCredentialPath, CENSOR, MAX_JOB_COMMAND, redactText, secretName } from "@gram/contracts";
 import { realPathSync, relativeInside, isStrictlyInside } from "@gram/git";
 import { openOutside } from "../fs/files.ts";
 import { insideSecret, realSecretPaths, refuseSecretNow } from "../fs/secret-paths.ts";
@@ -123,15 +123,25 @@ export const scrubLine = (input: string) => {
   );
 };
 
-export const logTail = () => {
+const lineScrubber = () => {
   const hidden = proxyPatterns(process.env);
-  const lines: string[] = [];
   let key = false;
-  const append = (raw: string) => {
+  return (raw: string) => {
     if (/-----BEGIN /.test(raw)) key = true;
     const line = key || hidden.some((value) => raw.includes(value)) ? CENSOR : scrubLine(raw);
     if (/-----END /.test(raw)) key = false;
-    lines.push(line);
+    return line;
+  };
+};
+
+export const scrubCommand = (command: string) =>
+  command.split(/\r?\n/).map(lineScrubber()).join("\n").slice(0, MAX_JOB_COMMAND) || CENSOR;
+
+export const logTail = () => {
+  const scrub = lineScrubber();
+  const lines: string[] = [];
+  const append = (raw: string) => {
+    lines.push(scrub(raw));
     if (lines.length > MAX_LINES) lines.shift();
   };
   return {

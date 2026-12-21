@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { WorkerJob } from "@gram/contracts";
+import { CENSOR, WorkerJob } from "@gram/contracts";
 import * as Schema from "effect/Schema";
 import { vi } from "vitest";
 import * as Effect from "effect/Effect";
@@ -116,9 +116,9 @@ describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
       }),
   );
 
-  it.effect(
-    "runs a Codex transport job for 40 simulated minutes with no polling turns and wakes promptly on exit",
-    () =>
+  it.effect.each(["plain", "sensitive"] as const)(
+    "runs a %s Codex transport job for 40 simulated minutes with no polling turns and wakes promptly on exit",
+    (kind) =>
       inServer((world) =>
         Effect.gen(function* () {
           const { thread, workspaceId } = yield* openOrchestrator(world);
@@ -147,7 +147,9 @@ describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
           const raw =
             "TEST_TOKEN=privateValue\nhttps://localhost/?boot=privateValue\n" + diagnostics + "\n";
           writeFileSync(join(worker.thread.checkout.path, "diagnostics.txt"), raw);
-          const command = `LC_ALL=C cat diagnostics.txt; exec "${process.execPath}" -e '${script}'`;
+          const plain = `LC_ALL=C cat diagnostics.txt; exec "${process.execPath}" -e '${script}'`;
+          const command = kind === "plain" ? plain : `TOKEN=privateValue\n${plain}`;
+          const expected = kind === "plain" ? plain : `${CENSOR}\n${plain}`;
           const started = yield* tool.run({
             command,
             label: "nextest",
@@ -167,7 +169,9 @@ describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
           );
           expect(active).toMatchObject({ state: "running", label: "nextest", expectedMinutes: 40 });
           const encoded = Schema.encodeSync(WorkerJob)(active);
-          expect(Schema.decodeUnknownSync(WorkerJob)(encoded).command).toBe(command);
+          const decoded = Schema.decodeUnknownSync(WorkerJob)(encoded);
+          expect(decoded.command).toBe(expected);
+          expect(decoded.command).not.toContain("privateValue");
           expect(active.tail).toContain(diagnostics);
           expect(active.tail).not.toContain("privateValue");
           expect(yield* allSent(id)).toHaveLength(1);
@@ -188,7 +192,7 @@ describe.skipIf(!hasGit || process.platform === "win32")("worker jobs", () => {
           expect(notice).toContain("2400 s");
           expect(notice).toContain("finished");
           const stored = yield* (yield* ThreadStore).getThread(id);
-          expect(stored.jobs?.[0]).toMatchObject({ state: "exited", code: 7, command });
+          expect(stored.jobs?.[0]).toMatchObject({ state: "exited", code: 7, command: expected });
           const log = readFileSync(join(worker.thread.checkout.path, "test.log"), "utf8");
           expect(log).toContain("finished");
           expect(log).toBe(raw + "finished\n");

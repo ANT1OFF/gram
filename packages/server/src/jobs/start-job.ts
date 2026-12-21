@@ -34,7 +34,7 @@ import { jobOwnership } from "./ownership.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { withProfile } from "../thread-profiles/policy.ts";
-import { scrubLine, startProcess, type JobEnd } from "./process.ts";
+import { scrubCommand, scrubLine, startProcess, type JobEnd } from "./process.ts";
 
 const name = "start_job";
 const refuse = (message: string) => new AppToolError({ tool: name, message });
@@ -272,7 +272,7 @@ export const makeJobTools = Effect.gen(function* () {
           host: scrubLine(host),
           hostId,
           label: scrubLine(args.label),
-          ...(args.command === undefined ? {} : { command: args.command }),
+          ...(args.command === undefined ? {} : { command: scrubCommand(args.command) }),
           tail: "",
           ...(args.expectedMinutes === undefined ? {} : { expectedMinutes: args.expectedMinutes }),
         };
