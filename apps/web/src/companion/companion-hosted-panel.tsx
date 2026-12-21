@@ -118,7 +118,7 @@ export function HostedPanel({ pick, seen }: { pick: HostedPick; seen: HostedSeen
           </TabButton>
         </div>
       </header>
-      {seen.problem !== undefined && <Problem seen={seen} pick={pick} />}
+      {seen.problem !== undefined && <Problem seen={seen} />}
       <div
         role="tabpanel"
         aria-labelledby={`${id}-${tab}`}
@@ -173,9 +173,10 @@ function TabButton({
   );
 }
 
-function Problem({ seen, pick }: { seen: HostedSeen; pick: HostedPick }) {
+function Problem({ seen }: { seen: HostedSeen }) {
   const host = useCompanionHost();
   const navigate = useNavigate();
+  const customize = useCompanion((s) => s.setCustomizing);
   const { problem } = seen;
   if (problem === undefined) return null;
   const signIn = problem.kind === "signIn";
@@ -202,12 +203,17 @@ function Problem({ seen, pick }: { seen: HostedSeen; pick: HostedPick }) {
               ? seen.view === undefined
                 ? " Gram keeps trying."
                 : " This is what it last said. Gram keeps trying."
-              : ` It's ${hostedName(pick)}.`}
+              : ""}
         </span>
       </span>
       {signIn && (
         <Button type="button" size="xs" variant="outline" onClick={toSettings}>
           {host === "window" ? "Open Gram" : "Sign in"}
+        </Button>
+      )}
+      {problem.kind === "refused" && (
+        <Button type="button" size="xs" variant="outline" onClick={() => customize(true)}>
+          Change who answers
         </Button>
       )}
     </div>

@@ -2,7 +2,7 @@
 // sign-in's `companion` token, takes only what it can read, and says when signing in again helps.
 
 import type { HostedDiscovery, HostedWorkspace } from "@gram/contracts";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { hostedCompanions } from "./hosted-companion.ts";
 import { type Failed, failed, type HostedScope, type TokenKeeper } from "./hosted.ts";
 import { devicePrivateKeyFrom, generateDeviceKey } from "./keys.ts";
@@ -62,20 +62,22 @@ const setup = (
     ...options.discovery,
   } as unknown as HostedDiscovery;
   const scopes: HostedScope[] = [];
-  const keeper = {
-    subject: "ada",
-    token: async (scope: HostedScope) => {
-      scopes.push(scope);
-      return (
-        options.token ?? {
-          ok: true as const,
-          token: { accessToken: "at", tokenType: "DPoP" as const, expiresAt: 0, subject: "ada" },
-        }
-      );
-    },
-    nonce: {},
-    signedOut: () => options.signedOut === true,
-  } as unknown as TokenKeeper;
+  const keeperHere = () =>
+    ({
+      subject: "ada",
+      token: async (scope: HostedScope) => {
+        scopes.push(scope);
+        return (
+          options.token ?? {
+            ok: true as const,
+            token: { accessToken: "at", tokenType: "DPoP" as const, expiresAt: 0, subject: "ada" },
+          }
+        );
+      },
+      nonce: {},
+      signedOut: () => options.signedOut === true,
+    }) as unknown as TokenKeeper;
+  const signedIn = { keeper: keeperHere() };
   const sent: Array<{ url: string; body: unknown }> = [];
   const answers: Readonly<Record<string, { readonly status?: number; readonly body: unknown }>> = {
     "/companion": { body: view },
@@ -89,11 +91,14 @@ const setup = (
     return new Response(JSON.stringify(answer?.body), { status: answer?.status ?? 200 });
   };
   const companions = hostedCompanions({
-    servers: () => [{ origin: ORIGIN, discovery, keeper, workspaces }],
-    callsOf: () => ({ discovery, keeper, key, fetch }),
+    servers: () => [{ origin: ORIGIN, discovery, ...signedIn, workspaces, problem: undefined }],
+    callsOf: ({ keeper }) => ({ discovery, keeper, key, fetch }),
     machineFrom: () => options.machine ?? "desk",
   });
-  return { companions, sent, scopes };
+  const signInAgain = () => {
+    signedIn.keeper = keeperHere();
+  };
+  return { companions, sent, scopes, signInAgain };
 };
 
 const problemOf = async (options: Parameters<typeof setup>[0]) => {
@@ -102,6 +107,10 @@ const problemOf = async (options: Parameters<typeof setup>[0]) => {
 };
 
 describe("a hosted companion, as main reaches it", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("is read whole with the companion's own scope, for the workspace asked", async () => {
     const { companions, sent, scopes } = setup();
     expect(companions.companionTargets()).toEqual([
@@ -165,6 +174,28 @@ describe("a hosted companion, as main reaches it", () => {
       answers: { "/companion/say": { status: 403, body: { error: { message: "Not here." } } } },
     }).companions.tellCompanion(ORIGIN, "hw-1", { key: KEY, text: "Go" });
     expect(refused).toEqual({ ok: false, problem: { kind: "refused", text: "Not here." } });
+  });
+
+  it("asks a server that turned the sign-in down once a minute, and at once after a new one", async () => {
+    vi.useFakeTimers();
+    const { companions, scopes, signInAgain } = setup({
+      token: { ...failed("no"), uncovered: true },
+    });
+    const read = async () => {
+      const answer = await companions.readCompanion(ORIGIN, "hw-1");
+      expect(answer).toMatchObject({ ok: false, problem: { kind: "signIn" } });
+    };
+    await read();
+    const once = scopes.length;
+    vi.advanceTimersByTime(59_000);
+    await read();
+    expect(scopes).toHaveLength(once);
+    vi.advanceTimersByTime(1_000);
+    await read();
+    expect(scopes).toHaveLength(once * 2);
+    signInAgain();
+    await read();
+    expect(scopes).toHaveLength(once * 3);
   });
 
   it("isn't offered by a server that names only some of its addresses, or for another workspace", async () => {

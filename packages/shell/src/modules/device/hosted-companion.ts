@@ -57,6 +57,8 @@ interface CompanionServerSide {
 }
 
 const SEND_WAIT_MS = 40_000;
+/** How long a sign-in the server turned down is taken to stay so. Signing in again starts anew. */
+const TURNED_DOWN_MS = 60_000;
 const ANSWER_MOST_BYTES = 1024 * 1024;
 
 const problem = (kind: HostedCompanionProblem["kind"], text: string): Refused => ({
@@ -122,7 +124,15 @@ export const hostedCompanions = <S extends CompanionServerSide>(deps: {
   /** What this machine is called, for the server to show beside a message sent from it. */
   readonly machineFrom: () => string;
 }): HostedCompanions => {
-  const reach = (origin: string, workspaceId: string): S | Refused => {
+  const turnedDown = new WeakMap<TokenKeeper, { readonly refused: Refused; readonly at: number }>();
+  const settle = (keeper: TokenKeeper, refused: Refused): Refused => {
+    if (refused.problem.kind === "signIn") turnedDown.set(keeper, { refused, at: Date.now() });
+    return refused;
+  };
+  const reach = (
+    origin: string,
+    workspaceId: string,
+  ): { readonly ok: true; readonly server: S } | Refused => {
     const server = [...deps.servers()].find((each) => each.origin === origin);
     if (server === undefined || server.keeper.signedOut()) return problem("signIn", SIGN_IN);
     if (!keepsCompanion(server.discovery))
@@ -131,7 +141,7 @@ export const hostedCompanions = <S extends CompanionServerSide>(deps: {
       return problem("offline", `${server.discovery.name} isn't answering.`);
     if (!server.workspaces.some((each) => each.id === workspaceId))
       return problem("refused", "That workspace isn't one of yours there.");
-    return server;
+    return { ok: true, server };
   };
   const call = async (
     server: S,
@@ -139,6 +149,8 @@ export const hostedCompanions = <S extends CompanionServerSide>(deps: {
     body: unknown,
     waitMs?: number,
   ): Promise<{ readonly ok: true; readonly answer: unknown } | Refused> => {
+    const known = turnedDown.get(server.keeper);
+    if (known !== undefined && Date.now() - known.at < TURNED_DOWN_MS) return known.refused;
     const calls = deps.callsOf(server);
     const name = server.discovery.name;
     const response = await authorizedCall(
@@ -151,11 +163,11 @@ export const hostedCompanions = <S extends CompanionServerSide>(deps: {
       body,
       waitMs,
     );
-    if ("why" in response) return refusedCall(response, name);
+    if ("why" in response) return settle(server.keeper, refusedCall(response, name));
     const answer = await answerOf(response);
     return response.status === 200
       ? { ok: true, answer }
-      : refusedStatus(response.status, answer, name);
+      : settle(server.keeper, refusedStatus(response.status, answer, name));
   };
   return {
     companionTargets: () =>
@@ -171,8 +183,9 @@ export const hostedCompanions = <S extends CompanionServerSide>(deps: {
           })),
         ),
     readCompanion: async (origin, workspaceId) => {
-      const server = reach(origin, workspaceId);
-      if ("problem" in server) return server;
+      const reached = reach(origin, workspaceId);
+      if (!reached.ok) return reached;
+      const { server } = reached;
       const { companion_endpoint: at, companion_conversation_endpoint: said } = server.discovery;
       if (at === undefined || said === undefined) return problem("refused", UNREADABLE);
       const [seen, read] = await Promise.all([
@@ -194,8 +207,9 @@ export const hostedCompanions = <S extends CompanionServerSide>(deps: {
       };
     },
     tellCompanion: async (origin, workspaceId, { key, text }) => {
-      const server = reach(origin, workspaceId);
-      if ("problem" in server) return server;
+      const reached = reach(origin, workspaceId);
+      if (!reached.ok) return reached;
+      const { server } = reached;
       const endpoint = server.discovery.companion_message_endpoint;
       if (endpoint === undefined) return problem("refused", UNREADABLE);
       const from = [...`Gram on ${deps.machineFrom()}`].slice(0, 60).join("");

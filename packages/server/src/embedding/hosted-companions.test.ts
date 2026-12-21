@@ -112,16 +112,22 @@ describe("following a hosted companion", () => {
     followed.close();
   });
 
-  it("says at once that the sign-in ended, and looks again when someone opens it", async () => {
-    const { state, asked, followed, events } = setup(signIn);
+  it("says at once that the sign-in ended, and shows the companion soon after a new one", async () => {
+    const { state, followed, events } = setup(signIn);
     followed.watch(where, listen(events));
-    await vi.advanceTimersByTimeAsync(50_000);
+    await vi.advanceTimersByTimeAsync(300_000);
     expect(events).toEqual(["signIn"]);
-    expect(reads(asked)).toBe(1);
+    state.answer = offline;
+    await vi.advanceTimersByTimeAsync(3_000);
     state.answer = seen("Idle");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(events).toEqual(["signIn", "Idle"]);
+    state.answer = signIn;
+    await vi.advanceTimersByTimeAsync(10_000);
+    state.answer = seen("Back");
     followed.watch(where, () => undefined);
     await vi.advanceTimersByTimeAsync(0);
-    expect(events).toEqual(["signIn", "Idle"]);
+    expect(events).toEqual(["signIn", "Idle", "signIn", "Back"]);
     followed.close();
   });
 });

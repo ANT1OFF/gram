@@ -34,6 +34,7 @@ import { Decide } from "./companion-decide";
 import { HostedCompanion } from "./companion-hosted-shell";
 import { CompanionHostContext, stepBack, type CompanionHost } from "./companion-host";
 import { Newest } from "./companion-newest";
+import { NoOne } from "./companion-none";
 import { useChatFollow } from "./companion-scroll";
 import { followPage } from "./companion-return";
 import { withoutFocusControl } from "./companion-focus";
@@ -454,9 +455,7 @@ function Bubble({
             {issue !== undefined && <FormError message={issue} />}
           </div>
         ) : (
-          <span className="text-body text-muted-foreground">
-            Add a workspace in full Gram to talk to it here.
-          </span>
+          <NoOne />
         )}
       </div>
       <CompanionApprovalDock

@@ -32,7 +32,9 @@ export interface CompanionPace {
   readonly quickMs: number;
   readonly quickForMs: number;
   readonly restMs: number;
-  /** The longest between tries while it can't be read, and between tries of a sign-in that ended. */
+  /** While the sign-in has ended. The app answers that itself, and hears of a new one first. */
+  readonly signInMs: number;
+  /** The longest between tries while it can't be read. */
   readonly slowMs: number;
 }
 
@@ -40,6 +42,7 @@ const PACE: CompanionPace = {
   quickMs: 2_000,
   quickForMs: 30_000,
   restMs: 10_000,
+  signInMs: 3_000,
   slowMs: 60_000,
 };
 
@@ -75,7 +78,7 @@ export const followCompanions = (
   };
 
   const waitFor = (each: Watched, problem: HostedCompanionProblem | undefined): number => {
-    if (problem?.kind === "signIn") return pace.slowMs;
+    if (problem?.kind === "signIn") return pace.signInMs;
     if (problem !== undefined)
       return Math.min(pace.slowMs, pace.restMs * 2 ** Math.max(0, each.failures - 1));
     return isWorking(each.last?.event) || Date.now() < each.quickUntil ? pace.quickMs : pace.restMs;
@@ -96,7 +99,7 @@ export const followCompanions = (
         ? undefined
         : { kind: "refused", text: "The desktop app's answer isn't one the server reads." }
       : result.problem;
-    each.failures = problem === undefined ? 0 : each.failures + 1;
+    each.failures = problem === undefined || problem.kind === "signIn" ? 0 : each.failures + 1;
     if (result.ok && "view" in result)
       tell(each, { type: "seen", view: result.view, conversation: result.conversation });
     else if (

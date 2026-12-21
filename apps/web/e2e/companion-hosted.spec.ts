@@ -167,3 +167,37 @@ test("Customize turns to a workspace's orchestrator and back, and takes the look
   await choices.first().click();
   await expect(choices.first()).toHaveAttribute("aria-checked", "true");
 });
+
+test("with no workspace here, All workspaces leads back to the hosted companion instead of a dead end", async ({
+  page,
+}) => {
+  await turnOn(page);
+  await page.getByTestId("companion-avatar").click({ button: "right" });
+  const customize = page.getByTestId("companion-customize");
+  await customize.locator("[data-workspace-id='*']").click();
+  await page.keyboard.press("Escape");
+  const bubble = await openChat(page);
+  const none = bubble.getByTestId("companion-none");
+  await expect(none).toContainText("Pick who answers here.");
+  await expect(none.getByRole("button", { name: "Add a workspace" })).toBeVisible();
+  await none.getByRole("button", { name: "Acme on Example" }).click();
+  await expect(
+    page.getByTestId("companion-bubble").getByRole("heading", { name: "Juno" }),
+  ).toBeVisible();
+});
+
+test("a companion its server no longer gives says so and leads to who else can answer", async ({
+  page,
+}) => {
+  await turnOn(page);
+  const bubble = await openChat(page);
+  await scene(page, {
+    problem: { kind: "refused", text: "That workspace isn't one of yours there." },
+  });
+  const problem = bubble.getByTestId("companion-problem");
+  await expect(problem).toContainText("That workspace isn't one of yours there.");
+  await problem.getByRole("button", { name: "Change who answers" }).click();
+  await expect(
+    page.getByTestId("companion-customize").getByTestId("companion-workspace").first(),
+  ).toBeVisible();
+});
