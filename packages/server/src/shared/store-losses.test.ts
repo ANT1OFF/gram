@@ -57,3 +57,19 @@ it.effect("groups a sustained run of storage failures into one notice", () =>
     expect(notices[0]).toContain("15 more");
   }).pipe(Effect.scoped),
 );
+
+it.effect("groups edits a second apart after a store outage starts", () =>
+  Effect.gen(function* () {
+    const notices: string[] = [];
+    const loss = yield* storeLosses((notice) => Effect.sync(() => notices.push(notice.text)));
+    const ws = WorkspaceId.make("ws");
+    for (let n = 0; n < 12; n++) {
+      yield* loss(ws, `report-${n % 3}.md`, String(n), true);
+      yield* TestClock.adjust("1 second");
+    }
+    expect(notices).toHaveLength(1);
+    yield* TestClock.adjust("2 minutes");
+    expect(notices).toHaveLength(2);
+    for (let n = 0; n < 3; n++) expect(notices[1]).toContain(`report-${n}.md`);
+  }).pipe(Effect.scoped),
+);

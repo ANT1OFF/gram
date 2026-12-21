@@ -384,9 +384,9 @@ export const makeSharedFolders = (
                 const tidy = tidyNotice(workspaceId, latest, reads, now);
                 yield* tell(`tidy server ${workspaceId}`, tidy?.state ?? "ok", tidy?.notice);
               }).pipe(Effect.ignore),
-            trouble: (workspaceId, trouble, holds, path, version) =>
+            trouble: (workspaceId, trouble, holds, path, version, outage) =>
               trouble === "failing"
-                ? loss(workspaceId, path, holds ? (version ?? "") : undefined)
+                ? loss(workspaceId, path, holds ? (version ?? "") : undefined, outage)
                 : tell(
                     `store-${trouble} server ${workspaceId}`,
                     holds ? trouble : "",

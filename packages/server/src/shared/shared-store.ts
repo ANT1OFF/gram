@@ -101,6 +101,7 @@ export const makeSharedStore = (
       holds: boolean,
       path: string,
       version?: string,
+      outage?: boolean,
     ) => Effect.Effect<void>;
     readonly stopped?: (workspaceId: WorkspaceId, paths: readonly string[]) => Effect.Effect<void>;
     readonly every: Duration.Input;
@@ -133,13 +134,7 @@ export const makeSharedStore = (
     const tryAgainAt = new Map<WorkspaceId, Map<string, number>>();
     const heldByCall = new Map<WorkspaceId, Array<() => void>>();
 
-    const said = (
-      workspaceId: WorkspaceId,
-      trouble: SharedStoreTrouble,
-      holds: boolean,
-      path: string,
-      version?: string,
-    ) => options.trouble(workspaceId, trouble, holds, path, version).pipe(Effect.ignore);
+    const said: typeof options.trouble = (...args) => options.trouble(...args).pipe(Effect.ignore);
 
     const soleThread = (hostId: HostId | undefined, workspaceId: WorkspaceId) =>
       options.threads.pipe(
@@ -308,11 +303,13 @@ export const makeSharedStore = (
             if (done !== "full") failed.add(sha256);
           }
         }
-        if (
-          failed.size > 0 ||
-          (outcome.size > 0 && [...outcome.values()].every((v) => v === "had" || v === "kept"))
-        )
-          yield* said(workspaceId, "failing", failed.size > 0, job.path, [...failed].join(","));
+        const results = [...outcome.values()];
+        const recovered = results.length > 0 && results.every((v) => v === "had" || v === "kept");
+        if (failed.size > 0 || recovered) {
+          const outage = results.includes("failed");
+          const version = [...failed].join(",");
+          yield* said(workspaceId, "failing", failed.size > 0, job.path, version, outage);
+        }
         return true;
       }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(() => job.finish?.())));
 
@@ -394,8 +391,9 @@ export const makeSharedStore = (
     const stillThere = (workspaceId: WorkspaceId) =>
       log.alive(workspaceId).pipe(Effect.catchCause(() => Effect.succeed(true)));
 
-    const worker = (workspaceId: WorkspaceId, tree: SharedTree, queue: Queue.Queue<Job>) =>
-      Effect.gen(function* () {
+    const worker = (workspaceId: WorkspaceId, tree: SharedTree, queue: Queue.Queue<Job>) => {
+      let running: Job | undefined;
+      return Effect.gen(function* () {
         let nextPass = 0;
         let nextAgeSweep = 0;
         for (;;) {
@@ -424,6 +422,7 @@ export const makeSharedStore = (
             yield* task(tree);
             continue;
           }
+          running = job.value;
           const going = yield* run(workspaceId, tree, job.value).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("shared folder: the store couldn't log a change").pipe(
@@ -447,6 +446,7 @@ export const makeSharedStore = (
               ),
             ),
           );
+          running = undefined;
           if (!going) return;
         }
       }).pipe(
@@ -454,10 +454,11 @@ export const makeSharedStore = (
           Effect.gen(function* () {
             queues.delete(workspaceId);
             kept.delete(workspaceId);
-            yield* stopQueue(workspaceId, queue, options.stopped);
+            yield* stopQueue(workspaceId, queue, running, options.stopped);
           }),
         ),
       );
+    };
 
     const watch: SharedStore["watch"] = (workspaceId, tree) =>
       Effect.suspend(() => {

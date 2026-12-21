@@ -1,10 +1,11 @@
 import { SqliteMigrator } from "@effect/sql-sqlite-node";
 import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
 import { HostId, WorkspaceId, ThreadId, type Thread } from "@gram/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, readFile, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, expect } from "vitest";
@@ -27,8 +28,8 @@ const thread = {
   checkout: { kind: "worktree", path: "/work", hostId: id },
 } as unknown as Thread;
 
-for (const kind of ["waiting notice", "queued changes"] as const)
-  it(`reports ${kind} once after a stop, even when the subscriber closes first`, async () => {
+for (const kind of ["waiting notice", "queued changes", "running conflict", "new files"] as const)
+  it(`handles ${kind} at a stop when the subscriber closes first`, async () => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const dir = yield* Effect.acquireRelease(
@@ -42,6 +43,7 @@ for (const kind of ["waiting notice", "queued changes"] as const)
         const shared = sharedOnHost(host);
         const start = (first: boolean) =>
           Effect.gen(function* () {
+            const running = yield* Deferred.make<void>();
             const folders = yield* makeSharedFolders(
               data,
               { get: () => Effect.succeed({ id, shared } as unknown as WorkerHost) },
@@ -51,7 +53,9 @@ for (const kind of ["waiting notice", "queued changes"] as const)
               {
                 sql,
                 threads:
-                  first && kind === "queued changes" ? Effect.never : Effect.succeed([thread]),
+                  first && kind !== "waiting notice"
+                    ? Deferred.succeed(running, undefined).pipe(Effect.andThen(Effect.never))
+                    : Effect.succeed([thread]),
               },
             );
             const notices: string[] = [];
@@ -66,6 +70,32 @@ for (const kind of ["waiting notice", "queued changes"] as const)
             yield* Effect.yieldNow;
             if (first) {
               yield* folders.forSession(thread);
+              if (kind === "running conflict" || kind === "new files") {
+                const local = join(data, "shared", ws, "report.md");
+                const remote = join(host, ws, "report.md");
+                yield* Effect.promise(async () => {
+                  await writeFile(remote, "remote payload");
+                  if (kind === "running conflict") {
+                    await utimes(remote, 1800000000, 1800000000);
+                    await writeFile(local, "local payload");
+                    await utimes(local, 1800000100, 1800000100);
+                  } else await writeFile(join(host, ws, "second.md"), "another payload");
+                });
+                const places = yield* folders.placesOf(thread);
+                yield* places!.inStep;
+                yield* Deferred.await(running);
+                if (kind === "running conflict")
+                  expect(yield* Effect.promise(() => readFile(remote, "utf8"))).toBe(
+                    "local payload",
+                  );
+                else
+                  expect(
+                    yield* Effect.promise(() =>
+                      readFile(join(data, "shared", ws, "second.md"), "utf8"),
+                    ),
+                  ).toBe("another payload");
+                return notices;
+              }
               if (kind === "waiting notice")
                 yield* Effect.promise(async () => {
                   await rm(join(data, SHARED_STORE_DIR), { recursive: true, force: true });
@@ -93,6 +123,10 @@ for (const kind of ["waiting notice", "queued changes"] as const)
             return notices;
           }).pipe(Effect.scoped);
         expect(yield* start(true)).toEqual([]);
+        if (kind === "new files") {
+          expect(yield* start(false)).toEqual([]);
+          return;
+        }
         const record = yield* Effect.promise(() =>
           readFile(join(data, "shared-sync", "told.json"), "utf8"),
         );

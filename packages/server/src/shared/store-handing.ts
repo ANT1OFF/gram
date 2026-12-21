@@ -242,6 +242,7 @@ export const pendingChanges = () => {
 export const stopQueue = (
   workspaceId: WorkspaceId,
   queue: Queue.Queue<StoreJob>,
+  running: StoreJob | undefined,
   stopped:
     | ((workspaceId: WorkspaceId, paths: readonly string[]) => Effect.Effect<void>)
     | undefined,
@@ -249,9 +250,14 @@ export const stopQueue = (
   Effect.gen(function* () {
     const left = yield* Queue.clear(queue).pipe(Effect.catchCause(() => Effect.succeed([])));
     Queue.shutdownUnsafe(queue);
-    const changes = left.filter((job) => job.task === undefined);
+    const jobs = running === undefined ? left : [running, ...left];
+    const changes = jobs.filter(
+      (job) =>
+        job.rows.some((row) => row.loser === true) ||
+        job.bodies.some((body) => "take" in body.from || body.from.copy !== job.path),
+    );
     if (changes.length > 0) {
-      yield* Effect.logWarning("shared folder: stopped with changes still queued").pipe(
+      yield* Effect.logWarning("shared folder: stopped while saving replaced versions").pipe(
         Effect.annotateLogs({
           workspaceId,
           changes: changes.map((job) => ({

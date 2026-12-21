@@ -140,20 +140,22 @@ export const storeLosses = (
 ) =>
   Effect.gen(function* () {
     const scope = yield* Effect.scope;
-    const pending = new Map<WorkspaceId, Set<string>>();
+    const pending = new Map<WorkspaceId, { paths: Set<string>; changes: number }>();
+    const outages = new Set<WorkspaceId>();
     const reported = new Map<string, string>();
     const flush = (workspaceId: WorkspaceId) =>
       Effect.suspend(() => {
-        const paths = pending.get(workspaceId);
-        if (paths === undefined) return Effect.void;
+        const batch = pending.get(workspaceId);
+        if (batch === undefined) return Effect.void;
         pending.delete(workspaceId);
-        return Effect.asVoid(publish(storeNotice(workspaceId, "failing", [...paths])));
+        return Effect.asVoid(publish(storeNotice(workspaceId, "failing", [...batch.paths])));
       });
 
-    return (workspaceId: WorkspaceId, path: string, version: string | undefined) =>
+    return (workspaceId: WorkspaceId, path: string, version: string | undefined, outage = false) =>
       Effect.gen(function* () {
         const key = JSON.stringify([workspaceId, path]);
         if (version === undefined) {
+          outages.delete(workspaceId);
           reported.delete(key);
           return;
         }
@@ -163,20 +165,25 @@ export const storeLosses = (
           const first = reported.keys().next();
           if (!first.done) reported.delete(first.value);
         }
-        const paths = pending.get(workspaceId);
-        if (paths !== undefined) {
-          paths.add(path);
+        const followUp = outage && outages.has(workspaceId);
+        if (outage) outages.add(workspaceId);
+        const current = pending.get(workspaceId);
+        if (current !== undefined) {
+          current.paths.add(path);
+          current.changes++;
           return yield* remember(workspaceId, [path]);
         }
-        const batch = new Set([path]);
+        const batch = { paths: new Set([path]), changes: 1 };
         pending.set(workspaceId, batch);
         yield* remember(workspaceId, [path]);
         yield* Effect.forkIn(
           Effect.gen(function* () {
-            for (let n = 0; n < 20; n++) {
-              const before = batch.size;
-              yield* Effect.sleep("500 millis");
-              if (before === batch.size) break;
+            const interval = followUp ? 5000 : 500;
+            const maxWait = followUp ? 120000 : 10000;
+            for (let elapsed = 0; elapsed < maxWait; elapsed += interval) {
+              const before = batch.changes;
+              yield* Effect.sleep(interval);
+              if (before === batch.changes) break;
             }
             yield* flush(workspaceId);
           }),
