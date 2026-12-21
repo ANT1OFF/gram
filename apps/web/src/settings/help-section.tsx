@@ -15,7 +15,6 @@ import { useDiagnostics } from "./use-diagnostics";
  */
 export function HelpSection() {
   const { data: info } = useDiagnostics();
-  // Keep the growing release archive out of the Help route's static imports.
   const notes = useQuery({
     queryKey: ["whats-new"],
     queryFn: loadWhatsNew,
