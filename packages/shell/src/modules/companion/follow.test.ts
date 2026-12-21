@@ -49,6 +49,50 @@ describe("followPointer", () => {
     expect(await follow.stop()).toMatchObject({ x: 0, y: 200 });
   });
 
+  it("samples release before an outstanding move settles, even if the pointer leaves", async () => {
+    const { follow, to, moves, release } = rig(true);
+    to(200, 210);
+    await flush();
+    to(220, 230);
+    const stopped = follow.stop();
+    to(800, 900);
+    release();
+    await flush();
+    release();
+    expect(await stopped).toMatchObject({ x: 188, y: 198 });
+    expect(moves).toEqual([
+      { x: 168, y: 178 },
+      { x: 188, y: 198 },
+    ]);
+  });
+
+  it("keeps following after a confirmed hold through a long pause", async () => {
+    let pointer = press;
+    let lost = false;
+    const follow = followPointer(box, press, {
+      cursor: () => Promise.resolve(pointer),
+      move: () => Promise.resolve(),
+      clamp: (target) => target,
+      every: () => () => undefined,
+      still: {
+        ticks: 3,
+        onStill: () => {
+          lost = true;
+        },
+      },
+    });
+    for (let i = 0; i < 10; i++) {
+      if (i % 2 === 0) follow.held();
+      follow.tick();
+      await flush();
+    }
+    pointer = { x: 512, y: 300 };
+    follow.tick();
+    await flush();
+    expect(lost).toBe(false);
+    expect(await follow.stop(Promise.resolve(undefined))).toMatchObject({ x: 480, y: 268 });
+  });
+
   it("skips ticks while a move is in flight instead of queueing them, and lands on the last", async () => {
     const { follow, moves, to, release } = rig(true);
     for (let i = 1; i <= 10; i++) {

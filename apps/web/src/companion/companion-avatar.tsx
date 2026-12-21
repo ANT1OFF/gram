@@ -1,21 +1,15 @@
 import type { ThreadId } from "@gram/contracts";
 import { Clock } from "lucide-react";
-import {
-  useRef,
-  useState,
-  type CSSProperties,
-  type DragEvent,
-  type PointerEvent,
-  type ReactNode,
-} from "react";
+import { useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from "react";
 
 import { useAttachments } from "@/composer/use-attachments";
-import { useExternalSync, useLatest, useLayoutSync, useSubscription } from "@/lib/effects";
+import { useExternalSync, useLatest, useSubscription } from "@/lib/effects";
 import { useDelayed } from "@/lib/timers";
 import { cn } from "@/lib/utils";
 import type { NeedsYouItem } from "@/orchestration/needs-you-items";
 import { useThreadFeed } from "@/stores/feeds";
 
+import { useAvatarDrag } from "./companion-drag";
 import { AwayCard } from "./companion-away";
 import { CompanionFigure } from "./companion-figure";
 import { Avatar, MicRing, useSpokenReplies } from "./companion-pebble";
@@ -33,27 +27,10 @@ import {
   type FollowedReply,
   type SeenReply,
 } from "./companion-model";
-import {
-  DRAG_THRESHOLD,
-  EDGE_GAP,
-  ICON_SIZE,
-  placementOf,
-  pressOrigin,
-  snapDock,
-  type Dock,
-  type Placement,
-  type Point,
-} from "./companion-position";
+import { EDGE_GAP, ICON_SIZE, placementOf, type Dock, type Placement } from "./companion-position";
 import { Customize } from "./companion-customize";
 import { skinStyle } from "./companion-skin";
-import {
-  cornerStyle,
-  findPlacement,
-  placementAt,
-  RESTING_WINDOW,
-  useWindowFit,
-  windowSize,
-} from "./companion-window-fit";
+import { cornerStyle, findPlacement, placementAt, useWindowFit } from "./companion-window-fit";
 import { useCompanion } from "./companion-store";
 import { useCurrentSkin } from "./skin-store";
 import { desktopCompanion } from "./desktop-companion";
@@ -67,15 +44,6 @@ import {
 } from "./companion-drops";
 
 const HINT_DWELL_MS = 600;
-
-const hintShift = (root: HTMLElement | null, placement: Placement): Point | undefined => {
-  if (root === null) return undefined;
-  const size = windowSize(root, placement);
-  return {
-    x: placement.horizontal === "end" ? size.width - RESTING_WINDOW : 0,
-    y: placement.vertical === "above" ? size.height - RESTING_WINDOW : 0,
-  };
-};
 
 /**
  * The companion's icon where the person put it, with what it shows on its own: a hint naming the
@@ -242,13 +210,6 @@ function ThreadPresence({
   );
 }
 
-function placeDraggedInThisFrame(anchor: HTMLElement | null, at: Point) {
-  if (anchor === null) return;
-  if (anchor.dataset["dragging"] === undefined) anchor.dataset["dragging"] = "true";
-  anchor.style.left = `${at.x}px`;
-  anchor.style.top = `${at.y}px`;
-}
-
 const dockStyle = ({ edge, t }: Dock): CSSProperties => {
   const along = `calc(${EDGE_GAP}px + ${t} * (100% - ${2 * EDGE_GAP + ICON_SIZE}px))`;
   const far = `calc(100% - ${EDGE_GAP + ICON_SIZE}px)`;
@@ -306,7 +267,6 @@ function Presence({
   const customizing = useCompanion((s) => s.customizing);
   const setOpen = useCompanion((s) => s.setOpen);
   const dock = useCompanion((s) => s.dock);
-  const setDock = useCompanion((s) => s.setDock);
   const around = useSurroundings(windowed);
   const quiet = useQuiet(around);
   const dndOnNow = quiet === "dnd";
@@ -348,19 +308,7 @@ function Presence({
     tool: tool?.kind ?? "none",
   };
   const anchor = useRef<HTMLDivElement>(null);
-  const press = useRef<
-    | {
-        start: Point;
-        offset: Point;
-        moved: boolean;
-        shift: Point | undefined;
-        bounds: DOMRect | undefined;
-        at: Point | undefined;
-      }
-    | undefined
-  >(undefined);
-  const [dragging, setDragging] = useState<Point | undefined>(undefined);
-  const dragged = useRef(false);
+  const [nativeDragging, setNativeDragging] = useState(false);
   const [onScreen, setOnScreen] = useState<Placement>(() => placementAt("top-right"));
   const [placed, setPlaced] = useState(false);
   const [cornerKnown, setCornerKnown] = useState(!windowed);
@@ -370,22 +318,36 @@ function Presence({
     setCornerKnown(true);
   };
   const placement = windowed ? onScreen : placementOf(dock);
-  const moving = useRef(false);
-  const canHint = hovered && !open && !customizing;
+  const canHint = hovered && !open && !customizing && !nativeDragging;
   const dwelt = useDelayed(windowed && canHint && !pressedSinceEnter, HINT_DWELL_MS);
   const hinting = windowed ? dwelt : canHint;
   const away = quiet === undefined && !hinting ? drop.away : undefined;
   const dropShown = hinting || away !== undefined ? undefined : drop.shown;
   const resting =
     !open && !customizing && dropShown === undefined && away === undefined && !hinting;
+  const { dragging, handlers } = useAvatarDrag({
+    anchor,
+    windowed,
+    placement,
+    hinting,
+    onPress: () => setPressedSinceEnter(true),
+    onDrop: () => {
+      if (resting) findPlacement(windowed, setOnScreen);
+    },
+    onTap: () => {
+      drop.dismiss();
+      setOpen(!open);
+    },
+    nativeDragging,
+    setNativeDragging,
+  });
   const faded = useFade(
     windowed,
     drop.shown !== undefined || drop.waiting > 0 || away !== undefined,
-    open || customizing || dragging !== undefined || hovered,
+    open || customizing || nativeDragging || dragging !== undefined || hovered,
     around.fullscreen,
   );
   if (resting && placed) setPlaced(false);
-  const findPlace = () => findPlacement(windowed, setOnScreen);
   useExternalSync(() => {
     if (!resting || !cornerKnown) findPlacement(windowed, place);
   }, [resting, windowed, cornerKnown]);
@@ -398,100 +360,6 @@ function Presence({
     resting ? cornerKnown : placed,
   );
 
-  const area = () => anchor.current?.parentElement?.getBoundingClientRect();
-  const onPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
-    setPressedSinceEnter(true);
-    if (event.button !== 0) return;
-    dragged.current = false;
-    const box = anchor.current?.getBoundingClientRect();
-    if (box === undefined) return;
-    press.current = {
-      start: { x: event.clientX, y: event.clientY },
-      offset: { x: event.clientX - box.left, y: event.clientY - box.top },
-      moved: false,
-      shift: windowed && hinting ? hintShift(anchor.current, placement) : undefined,
-      bounds: area(),
-      at: undefined,
-    };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
-  const onPointerMove = (event: PointerEvent<HTMLButtonElement>) => {
-    const held = press.current;
-    const bounds = held?.bounds;
-    if (held === undefined || bounds === undefined) return;
-    if ((event.buttons & 1) === 0) {
-      endPress();
-      return;
-    }
-    if (held.shift !== undefined && !held.moved)
-      held.start = pressOrigin(held.start, held.shift, { x: event.clientX, y: event.clientY });
-    const dx = event.clientX - held.start.x;
-    const dy = event.clientY - held.start.y;
-    if (!held.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
-    const starting = !held.moved;
-    held.moved = true;
-    if (windowed) {
-      const bridge = desktopCompanion();
-      if (bridge?.dragStart !== undefined) {
-        if (starting) bridge.dragStart({ x: held.start.x, y: held.start.y });
-        return;
-      }
-      if (bridge === undefined || moving.current) return;
-      moving.current = true;
-      void bridge
-        .moveBy({ dx, dy })
-        .catch((error: unknown) => console.error("companion: move", error))
-        .finally(() => {
-          moving.current = false;
-        });
-      return;
-    }
-    const at = {
-      x: Math.min(
-        Math.max(0, event.clientX - bounds.left - held.offset.x),
-        bounds.width - ICON_SIZE,
-      ),
-      y: Math.min(
-        Math.max(0, event.clientY - bounds.top - held.offset.y),
-        bounds.height - ICON_SIZE,
-      ),
-    };
-    held.at = at;
-    if (starting) setDragging(at);
-    placeDraggedInThisFrame(anchor.current, at);
-  };
-  useLayoutSync(() => {
-    const at = press.current?.at;
-    if (dragging !== undefined && at !== undefined) placeDraggedInThisFrame(anchor.current, at);
-  }, [dragging]);
-  const tapped = useRef(false);
-  const endPress = () => {
-    const held = press.current;
-    const bounds = held?.bounds;
-    press.current = undefined;
-    if (held?.moved !== true) return;
-    dragged.current = true;
-    if (windowed) {
-      desktopCompanion()?.dragEnd?.();
-      findPlace();
-      return;
-    }
-    if (held.at !== undefined && bounds !== undefined) setDock(snapDock(held.at, bounds));
-    setDragging(undefined);
-  };
-  const onPointerUp = (event: PointerEvent<HTMLButtonElement>) => {
-    const held = press.current;
-    if (event.currentTarget.hasPointerCapture(event.pointerId))
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    if (held !== undefined && !held.moved && event.type === "pointerup") {
-      press.current = undefined;
-      tapped.current = true;
-      drop.dismiss();
-      setOpen(!open);
-      return;
-    }
-    endPress();
-  };
   useSubscription(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
@@ -505,33 +373,6 @@ function Presence({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [windowed]);
-  const ending = useLatest(endPress);
-  useSubscription(() => {
-    const end = () => ending.current();
-    const hidden = () => {
-      if (document.visibilityState === "hidden") end();
-    };
-    window.addEventListener("pointerup", end, true);
-    window.addEventListener("pointercancel", end, true);
-    window.addEventListener("blur", end);
-    document.addEventListener("visibilitychange", hidden);
-    return () => {
-      window.removeEventListener("pointerup", end, true);
-      window.removeEventListener("pointercancel", end, true);
-      window.removeEventListener("blur", end);
-      document.removeEventListener("visibilitychange", hidden);
-    };
-  }, [ending]);
-  const onClick = () => {
-    if (tapped.current || dragged.current) {
-      tapped.current = false;
-      dragged.current = false;
-      return;
-    }
-    drop.dismiss();
-    setOpen(!open);
-  };
-
   const latest = drop.unseen.at(-1);
   const hint = fileOver
     ? "Drop to attach"
@@ -627,12 +468,8 @@ function Presence({
         open={open}
         lifted={dragging !== undefined}
         label={tool?.label}
-        onClick={onClick}
         onHover={onHover}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onLostCapture={endPress}
+        {...handlers}
         fileOver={fileOver}
         files={files}
       />

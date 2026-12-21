@@ -1,5 +1,5 @@
 import { speakRepliesOn } from "@gram/contracts";
-import { useRef, type DragEvent, type PointerEvent, type ReactNode } from "react";
+import { useRef, type DragEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 
 import { useExternalSync, useLatest } from "@/lib/effects";
 import { onClock } from "@/motion/spin";
@@ -8,7 +8,6 @@ import { useServerSettings } from "@/settings-sync/store";
 import type { AvatarState } from "./companion-model";
 import { useCompanion } from "./companion-store";
 import { speak, spokenReply, useCompanionMic } from "./companion-voice";
-import { leaveCompanion } from "./desktop-companion";
 
 const STATE_WORDS: Record<AvatarState, string> = {
   idle: "Gram",
@@ -30,7 +29,7 @@ export function Avatar({
   onHover,
   onPointerDown,
   onPointerMove,
-  onPointerUp,
+  onDoubleClick,
   onLostCapture,
   fileOver,
   files,
@@ -48,12 +47,12 @@ export function Avatar({
   open: boolean;
   lifted: boolean;
   label: string | undefined;
-  onClick: () => void;
+  onClick: (event: MouseEvent<HTMLButtonElement>) => void;
   onHover: (hovered: boolean) => void;
   onPointerDown: (event: PointerEvent<HTMLButtonElement>) => void;
   onPointerMove: (event: PointerEvent<HTMLButtonElement>) => void;
-  onPointerUp: (event: PointerEvent<HTMLButtonElement>) => void;
-  onLostCapture: () => void;
+  onDoubleClick: () => void;
+  onLostCapture: (event: PointerEvent<HTMLButtonElement>) => void;
 }) {
   const customizing = useCompanion((s) => s.customizing);
   const customize = useCompanion((s) => s.setCustomizing);
@@ -68,7 +67,7 @@ export function Avatar({
       aria-expanded={open}
       aria-label={`${label ?? STATE_WORDS[state]}${asks ? ", something needs you" : ""}. ${open ? "Close" : "Open"} the companion`}
       onClick={onClick}
-      onDoubleClick={() => leaveCompanion()}
+      onDoubleClick={onDoubleClick}
       onContextMenu={(event) => {
         event.preventDefault();
         customize(!customizing);
@@ -79,8 +78,6 @@ export function Avatar({
       onBlur={() => onHover(false)}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
       onLostPointerCapture={onLostCapture}
       {...files}
       className="companion-pebble relative grid shrink-0 cursor-grab touch-none place-items-center outline-none select-none focus-visible:focus-ring"

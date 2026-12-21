@@ -14,7 +14,8 @@ export interface FollowDeps {
   /** Puts the window's top-left at `box`. */
   readonly move: (box: Box) => Promise<void>;
   /** Keeps a target on the screen. */
-  readonly clamp: (box: Box) => Box;
+  readonly clamp: (box: Box, pointer: Point) => Box;
+  readonly onError?: (error: unknown) => void;
   readonly every: (ms: number, tick: () => void) => () => void;
   /**
    * Called once when the pointer hasn't moved for this many ticks: a drag whose release never
@@ -30,19 +31,29 @@ export interface FollowDeps {
  * target is absolute, so nothing adds up, and a tick that finds the last move still in flight is
  * skipped rather than queued, so the window is never behind by more than one move.
  */
-export function followPointer(
-  from: Box,
-  pressedAt: Point,
-  deps: FollowDeps,
-): { readonly stop: () => Promise<Box> } {
+export function followPointer(from: Box, pressedAt: Point, deps: FollowDeps) {
   let last = from;
   let inFlight: Promise<void> | undefined;
   let seen: Point | undefined;
   let stillFor = 0;
   let ended = false;
+  const move = async (pointer: Point | undefined) => {
+    if (pointer === undefined) return;
+    const target = deps.clamp(
+      {
+        ...from,
+        x: Math.round(from.x + pointer.x - pressedAt.x),
+        y: Math.round(from.y + pointer.y - pressedAt.y),
+      },
+      pointer,
+    );
+    if (target.x === last.x && target.y === last.y) return;
+    await deps.move(target);
+    last = target;
+  };
   const step = async () => {
     const pointer = await deps.cursor();
-    if (pointer === undefined) return;
+    if (ended || pointer === undefined) return;
     if (seen !== undefined && seen.x === pointer.x && seen.y === pointer.y) stillFor += 1;
     else stillFor = 0;
     seen = pointer;
@@ -50,27 +61,29 @@ export function followPointer(
       ended = true;
       deps.still.onStill();
     }
-    const target = deps.clamp({
-      ...from,
-      x: Math.round(from.x + pointer.x - pressedAt.x),
-      y: Math.round(from.y + pointer.y - pressedAt.y),
-    });
-    if (target.x === last.x && target.y === last.y) return;
-    last = target;
-    await deps.move(target);
+    await move(pointer);
   };
   const tick = () => {
-    if (inFlight !== undefined) return;
-    inFlight = step().finally(() => {
-      inFlight = undefined;
-    });
+    if (ended || inFlight !== undefined) return;
+    inFlight = step()
+      .catch((error: unknown) => deps.onError?.(error))
+      .finally(() => {
+        inFlight = undefined;
+      });
   };
   const cancel = deps.every(FOLLOW_MS, tick);
   return {
-    stop: async () => {
+    tick,
+    held: () => {
+      stillFor = 0;
+    },
+    stop: async (release = deps.cursor()) => {
+      ended = true;
       cancel();
-      await inFlight;
-      await step();
+      // Take the release sample before waiting. The pointer may already be on its way
+      // to the next press by the time the compositor acknowledges the previous move.
+      const [pointer] = await Promise.all([release, inFlight]);
+      await move(pointer);
       return last;
     },
   };

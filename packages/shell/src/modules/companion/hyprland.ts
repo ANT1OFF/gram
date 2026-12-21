@@ -577,7 +577,8 @@ export function hyprlandPlacer(socket: string, pid: number, title: string) {
       const found = await client();
       if (found === undefined) return undefined;
       return async (box) => {
-        await hyprlandRequest(socket, dispatchMove(found.address, box));
+        if (!dispatched(await hyprlandRequest(socket, dispatchMove(found.address, box))))
+          throw new Error("hyprland: companion move refused");
       };
     },
   };

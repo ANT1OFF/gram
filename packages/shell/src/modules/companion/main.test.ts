@@ -220,13 +220,15 @@ const fakeHyprland = async (title: string) => {
   };
   const dispatches: string[] = [];
   const reads = { clients: 0 };
+  const cursor = { x: 0, y: 0 };
+  const monitor = { x: 0, y: 0, width: 1920, height: 1080, scale: 1 };
+  const monitors = [monitor];
   const answer = (command: string): string => {
     if (command === "j/clients") reads.clients += 1;
     if (command === "j/clients")
       return JSON.stringify([{ address: "0xc", pid: process.pid, title, ...window }]);
-    if (command === "j/monitors")
-      return JSON.stringify([{ x: 0, y: 0, width: 1920, height: 1080, scale: 1 }]);
-    if (command === "j/cursorpos") return JSON.stringify({ x: 0, y: 0 });
+    if (command === "j/monitors") return JSON.stringify(monitors);
+    if (command === "j/cursorpos") return JSON.stringify(cursor);
     if (command.startsWith("[[BATCH]]"))
       return command.slice(9).split(";").map(answer).join("\n\n\n");
     dispatches.push(command);
@@ -276,6 +278,9 @@ const fakeHyprland = async (title: string) => {
   return {
     window,
     dispatches,
+    monitor,
+    monitors,
+    cursor,
     reads,
     places,
     listening: () => listeners.length > 0,
@@ -293,6 +298,80 @@ const fakeHyprland = async (title: string) => {
 };
 
 describe("installCompanion under Hyprland", () => {
+  it("keeps the scaled grip through a hint collapse, release and immediate re-grab", async () => {
+    const hyprland = await fakeHyprland("Gram companion");
+    try {
+      const { on, handle, companion, companionApi } = setUp();
+      hyprland.monitor.scale = 1.25;
+      companionApi.open();
+      companion.emit("ready-to-show");
+      const own = { sender: companion.webContents };
+      const placement = () => handle.get(Channels.companionPlacement)?.(undefined, own);
+      await placement();
+      const scale = 1.69921875;
+      const corner = "top-right";
+      const fit = (width: number) =>
+        on.get(Channels.companionFit)?.(own, { width, height: 64, corner, scale });
+      fit(233);
+      await placement();
+      expect(hyprland.window.size).toEqual([317, 87]);
+
+      const grip = { x: 32, y: 32, scale, corner };
+      Object.assign(hyprland.cursor, {
+        x: (hyprland.window.at[0] ?? 0) + 230 + 43,
+        y: (hyprland.window.at[1] ?? 0) + 43,
+      });
+      companion.webContents.emit("before-mouse-event", {}, { type: "mouseDown", button: "left" });
+      // A 317 layout pixel hint rounds to 234 CSS pixels on the right, shifting the
+      // local grip by a CSS pixel. Use the actual press when it agrees within rounding.
+      await placement();
+      Object.assign(hyprland.cursor, { x: 1100, y: 400 });
+      on.get(Channels.companionDragStart)?.(own, { ...grip, x: 30.6 });
+      await vi.waitFor(() => expect(hyprland.window.at).toEqual([1100 - 230 - 43, 357]));
+      fit(64);
+      on.get(Channels.companionDragEnd)?.(own, undefined);
+      on.get(Channels.companionDragStart)?.(own, grip);
+      await vi.waitFor(() => expect(hyprland.window.at).toEqual([1057, 357]));
+      Object.assign(hyprland.cursor, { x: 920, y: 300 });
+      await vi.waitFor(() => expect(hyprland.window.at).toEqual([877, 257]));
+      companion.webContents.emit("before-mouse-event", {}, { type: "mouseUp", button: "left" });
+      expect(await placement()).toBe(corner);
+      expect(hyprland.window.at).toEqual([877, 257]);
+      expect(hyprland.window.size).toEqual([87, 87]);
+      await companionApi.close();
+    } finally {
+      hyprland.close();
+    }
+  });
+
+  it("lands on the destination display and ignores pointer motion after focus loss", async () => {
+    const hyprland = await fakeHyprland("Gram companion");
+    try {
+      const { on, handle, companion, companionApi } = setUp();
+      hyprland.monitors.push({ x: 1920, y: 0, width: 1600, height: 900, scale: 1.25 });
+      companionApi.open();
+      companion.emit("ready-to-show");
+      const own = { sender: companion.webContents };
+      const placement = () => handle.get(Channels.companionPlacement)?.(undefined, own);
+      await placement();
+      Object.assign(hyprland.cursor, { x: 1922, y: 719 });
+      const grip = { x: 40, y: 24, scale: 1 };
+      on.get(Channels.companionDragStart)?.({ sender: {} }, grip);
+      expect(await placement()).toBe("top-right");
+      on.get(Channels.companionDragStart)?.(own, grip);
+      await vi.waitFor(() => expect(hyprland.window.at).toEqual([1920, 656]));
+      Object.assign(hyprland.cursor, { x: 2000, y: 719 });
+      await vi.waitFor(() => expect(hyprland.window.at).toEqual([1960, 656]));
+      companion.webContents.emit("blur");
+      Object.assign(hyprland.cursor, { x: 400, y: 300 });
+      expect(await placement()).toBe("bottom-left");
+      expect(hyprland.window.at).toEqual([1960, 656]);
+      await companionApi.close();
+    } finally {
+      hyprland.close();
+    }
+  });
+
   it("sizes the window in the compositor's pixels under a text scale, and locks it there itself", async () => {
     const hyprland = await fakeHyprland("Gram companion");
     try {
