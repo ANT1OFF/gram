@@ -202,14 +202,14 @@ describe("new-thread draft on a default that follows a tier", () => {
               supportsEffort: true,
               efforts,
               isDefault: true,
-              resolvedId: "claude-opus-5-5",
+              resolvedId: "claude-opus-5-6",
             },
             {
               id: "opus",
               displayName: "Opus",
               supportsEffort: true,
               efforts,
-              resolvedId: "claude-opus-5-5",
+              resolvedId: "claude-opus-5-6",
             },
           ]
         : [{ id: "gpt-6.1-sol", displayName: "GPT-6.1-Sol", supportsEffort: true, efforts }],
