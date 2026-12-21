@@ -28,6 +28,11 @@ export class InvalidState extends Schema.TaggedError<InvalidState>()("InvalidSta
   folderMissing: Schema.optionalKey(Schema.Struct({ path: Schema.String })),
   /** Where the person can put right what was refused, when the refusal knows: an https page. */
   help: Schema.optionalKey(Schema.Struct({ url: Schema.String, label: Schema.String })),
+  /**
+   * Set when Gram holds the message all the same, on the thread's queue or in its conversation, so
+   * a client neither gives it back to the composer nor sends it again.
+   */
+  kept: Schema.optionalKey(Schema.Literals(["queue", "conversation"])),
 }) {}
 
 export const AgentUnavailableReason = Schema.Literals([

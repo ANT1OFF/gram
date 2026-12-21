@@ -25,7 +25,8 @@ afterEach(() => {
 /**
  * A source checkout and stub `git`, `gh`, `bun`, `security` and `xcrun` for running rc.mjs up to
  * its first check: the repository `gh repo view` describes, its latest release, its releases and
- * its tags, and with `ci` (its jobs) main's check run at the commit. `start(args)` runs rc.mjs
+ * its tags, and with `ci` (its jobs) main's check run at the commit, or with `manual` too, a manual
+ * run of those jobs on that branch, at another commit with the same tree. `start(args)` runs rc.mjs
  * with `args` and returns the child and its output.
  */
 function releaseFixture({
@@ -34,6 +35,7 @@ function releaseFixture({
   releases = ["v0.3.0"],
   tags = ["v0.3.0"],
   ci,
+  manual,
 } = {}) {
   const root = realpathSync(mkdtempSync("/tmp/grs-"));
   dirs.push(root);
@@ -84,12 +86,16 @@ else if(!["status --porcelain --untracked-files=normal","fetch --quiet --tags or
   executable(
     "gh",
     `const a=process.argv.slice(2).join(" ");
-const ci=${JSON.stringify(ci ?? null)};
+const ci=${JSON.stringify(ci ?? null)}, manual=${JSON.stringify(manual ?? null)};
+const url="https://github.com/ANT1OFF/gram/actions/runs/", here={full_name:"ANT1OFF/gram"}, at="b".repeat(40), tree="a".repeat(40);
 require("node:fs").appendFileSync(${JSON.stringify(join(root, "gh.log"))}, a + "\\n");
 if(a.startsWith("repo view ")) console.log(JSON.stringify(${JSON.stringify(repo)}));
 else if(ci && a==="api repos/ANT1OFF/gram/actions/workflows/check.yml") console.log(JSON.stringify({id:3,path:".github/workflows/check.yml"}));
-else if(ci && a.startsWith("run list --repo ANT1OFF/gram --workflow check.yml ") && a.includes(" --commit ${"a".repeat(40)} ")) console.log(JSON.stringify([{databaseId:501,event:"push",headBranch:"main",headSha:"${"a".repeat(40)}"}]));
+else if(ci && a.startsWith("run list --repo ANT1OFF/gram --workflow check.yml ") && a.includes(" --commit ${"a".repeat(40)} ")) console.log(JSON.stringify(manual ? [] : [{databaseId:501,event:"push",headBranch:"main",headSha:"${"a".repeat(40)}"}]));
 else if(ci && a.startsWith("run view 501 ")) console.log(JSON.stringify({databaseId:501,event:"push",headBranch:"main",headSha:"${"a".repeat(40)}",workflowDatabaseId:3,status:"in_progress",conclusion:"",attempt:1,url:"https://github.com/ANT1OFF/gram/actions/runs/501",jobs:ci}));
+else if(ci && a.startsWith("api repos/ANT1OFF/gram/actions/workflows/3/runs?event=workflow_dispatch")) console.log(JSON.stringify({workflow_runs:manual ? [{id:601,event:"workflow_dispatch",head_branch:manual,head_sha:at,head_commit:{tree_id:tree},repository:here,head_repository:here,html_url:url+601}] : []}));
+else if(manual && a==="api repos/ANT1OFF/gram/git/commits/"+at) console.log(JSON.stringify({sha:at,tree:{sha:tree}}));
+else if(manual && a.startsWith("run view 601 ")) console.log(JSON.stringify({databaseId:601,event:"workflow_dispatch",headBranch:manual,headSha:at,workflowDatabaseId:3,status:"completed",conclusion:"success",attempt:1,url:url+601,jobs:ci}));
 else if(a.includes("releases/latest")) { if (${JSON.stringify(latest)}) console.log(${JSON.stringify(latest)}); else { console.error("HTTP 404"); process.exit(1); } }
 else if(a.includes("releases?")) console.log(${JSON.stringify(releases.join("\n"))});
 else if(a.startsWith("workflow run release-linux.yml ")) require("node:fs").appendFileSync(${JSON.stringify(join(root, "dispatched.log"))}, a + "\\n");
@@ -274,6 +280,35 @@ it("takes the tests from main's check run on the exact commit, and holds no chec
     free();
   }
 }, 10_000);
+
+it("takes the tests from a manual run on the same tree, by itself and with --check ci", async () => {
+  for (const args of [[], ["--check", "ci"]]) {
+    const fixture = releaseFixture({ ci: lanes(), manual: "perf/x" });
+    const free = await acquireSlot({ dir: fixture.dir, slots: 1, label: "other-worktree" });
+    try {
+      const run = await runRelease(fixture, ["--stable", "0.4.0", ...args]);
+      expect(run.output).toContain(
+        "check: tests from the manual check run https://github.com/ANT1OFF/gram/actions/runs/601",
+      );
+      expect(run.output).not.toContain("held by:");
+      expect(run.output).toContain("install failed");
+    } finally {
+      free();
+    }
+  }
+  // A red one is refused, saying why: --check ci stops there.
+  const red = releaseFixture({ ci: lanes("failure"), manual: "perf/x" });
+  const refused = await runRelease(red, ["--stable", "0.4.0", "--check", "ci"]);
+  expect(refused.code).toBe(1);
+  expect(refused.output).toMatch(/refused the manual run .*runs\/601: its job .* ended failure/);
+  expect(refused.output).toMatch(/no accepted check run/);
+  // BUILD-INFO.json couldn't carry a local path in the branch name: it stops before the build.
+  const local = releaseFixture({ ci: lanes(), manual: "x/Users/y" });
+  const named = await runRelease(local, ["--stable", "0.4.0"]);
+  expect(named.code).toBe(1);
+  expect(named.output).toMatch(/branch name contains a local path/);
+  expect(named.output).not.toContain("▸ Check");
+}, 20_000);
 
 it("stops before building on a red check run, and asks nothing with --check local", async () => {
   const red = releaseFixture({

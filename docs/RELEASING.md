@@ -105,7 +105,9 @@ installed in a temporary directory with `npm ci --ignore-scripts --omit=dev`.
   keychain (see [Developer ID signing](UPDATES.md#developer-id-signing)). Every release
   is Developer ID signed, notarized and stapled; there is no unsigned stable path.
 - **Source:** the release PR is merged, all three version fields read the version, the exact
-  merged source has passed its checks, and nobody else is cutting this version.
+  merged source has passed its checks, and nobody else is cutting this version. If the release
+  commit's message doesn't start with `chore(main): release`, start
+  [the full run on GitHub](#the-full-run-on-github) first.
 - **Release key:** once `GRAM_RELEASE_PUBLIC_KEY` is pinned, the release key in your login
   keychain (see [Release signing key](#release-signing-key)).
 
@@ -182,23 +184,60 @@ hardened runtime, notarizes and staples, then checks `codesign --verify --deep -
 speech and PTY natives and runs the packaged `--smoke` with fake agents. Check, build and smoke
 run with a temporary HOME, temporary stores and stub `claude`, `codex` and `gh`.
 
-**The check.** Install, scaffold, docs, release metadata and the static stages always run here
-(seconds). The Vitest suite, six to eleven minutes on a shared Mac, comes from `main`'s own push
-run of [check.yml](../.github/workflows/check.yml) on the exact release commit, which ran it on
-Linux and on macOS. `main` runs check.yml only for a release commit (`chore(main): release …`),
-so a cut at any other commit runs the whole check here (`--check auto`, the default; [ci-check.mjs](../tools/release-rc/ci-check.mjs)):
+**The check.** If a release has passed the suite on GitHub, the Mac only needs to build it.
+Install, scaffold, docs, release metadata and the static stages always run here (seconds). The
+Vitest suite, six to eleven minutes on a shared Mac, comes from a full GitHub run of
+[check.yml](../.github/workflows/check.yml), which ran it on Linux and on macOS (`--check auto`,
+the default; [ci-check.mjs](../tools/release-rc/ci-check.mjs)). Two kinds of run count:
 
-- The run is looked up before the build. One that already failed stops the cut; with none at that
-  commit, or when GitHub can't be asked, the whole check runs here as before.
-- The build, signing and notarization go on while that run finishes. Before anything is written
+1. `main`'s own push run on the exact release commit. `main` has one only when the commit's message
+   starts with `chore(main): release`; any other push gets a run that skips every job, which counts
+   as no run. This run is preferred, and one that failed stops the cut even if a manual run passed:
+   rerun its failed jobs.
+2. Otherwise a [manual run](#the-full-run-on-github) in this repository that has succeeded on the
+   same code: the git tree of the commit it ran on equals the release commit's tree. Only tree
+   hashes are compared, never branch names or messages.
+
+Pull request runs never count, since they can skip lanes. With no accepted run the whole check
+runs here, and `release:rc` prints why it refused each manual run (another tree, a skipped,
+missing or failed job, still running).
+
+- The run is looked up before the build. When GitHub can't be asked, the whole check runs here.
+- The build, signing and notarization go on while a push run finishes. A manual run must already
+  have succeeded. Before anything is written
   to GitHub, the run must have concluded success with every job succeeded, e2e and packaging
-  included. Only the docs-only lane, which a push never selects, may skip. `check static` and
+  included. Only the docs-only lane, which neither kind selects, may skip. `check static` and
   every shard of `check tests` and `macos tests` must be among them. A failed job stops the cut as
   soon as it shows.
 - BUILD-INFO.json's `fullCheck` records the run, its attempt, its URL and each job's result
-  (`kind: "github-actions"`), or the local test counts (`kind: "local"`).
+  (`kind: "github-actions"`), or the local test counts (`kind: "local"`). For a GitHub run, `event`
+  (`push` or `workflow_dispatch`), `branch` and `runCommit` say what it ran on, `sourceCommit` is
+  the release commit and `tree` the git tree both have. The build notes say the same.
 - `--check local` always runs the whole check here, without asking GitHub; `--check ci` refuses to
-  go on without the CI run.
+  go on without an accepted GitHub run.
+
+#### The full run on GitHub
+
+A manual run of check.yml runs every lane on any branch. Start it on a branch whose files are what
+the release commit will hold, before the merge or after, and wait for it to pass before the cut:
+
+```sh
+gh workflow run check.yml --repo ANT1OFF/gram --ref <branch>
+gh run list --repo ANT1OFF/gram --workflow check.yml --event workflow_dispatch --limit 5
+gh run watch <run id> --repo ANT1OFF/gram --exit-status
+```
+
+A squash merge keeps the tree of a branch that was up to date with `main`, so a run on the pull
+request's branch counts for the merged commit. If `main` moved in between, the trees differ and
+the run is refused. Compare them before the cut:
+
+```sh
+git fetch origin main <branch>
+git rev-parse 'origin/main^{tree}' 'origin/<branch>^{tree}'   # the same hash twice
+```
+
+With `main` itself at the release commit, `--ref main` runs it there. A run that failed on a flake
+can be rerun (`gh run rerun <run id> --failed`): it counts once its latest attempt has succeeded.
 
 **The Linux build** is dispatched (or, with `--linux-run <id>`, adopted) right after the
 preconditions and builds while the Mac checks, builds and notarizes. A run that fails gets one
@@ -331,15 +370,15 @@ Measured from `release:rc` starting to `publish`: the left column on the 1.14.0 
 which ran the tests on the Mac, and the right on the current cut, measured on 1.18.0 where it
 says so:
 
-| Phase                                               | Tests on the Mac                                                                                                  | Now                                                                                               |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Local Vitest run                                    | 5m 43s to 10m 56s                                                                                                 | none: main's push CI run on the release commit, while the Mac builds (1.18.0: about 21.5 minutes) |
-| Static stages, build, package, notarize, smoke, ZIP | 2m 10s to 4m 20s                                                                                                  | the same                                                                                          |
-| Linux run (dispatch to done)                        | 7m 13s to 11m 46s, with its sherpa-onnx rebuild (3m 06s) first                                                    | about 4 to 5 minutes, the rebuild beside the build                                                |
-| Waiting on Linux after the Mac part                 | 1m 05s to 4m 27s                                                                                                  | about none                                                                                        |
-| Draft upload, validate, update check, publish       | 1m 30s to 2m 30s                                                                                                  | the same                                                                                          |
-| A failed Linux run                                  | the whole `release:rc` again, with `main` frozen (1.16.0: about 63 minutes)                                       | one rerun of its failed jobs, about 5 minutes, `main` open                                        |
-| A test that flakes under load                       | the whole `release:rc` again and a new Linux run (1.17.0: 22 minutes from merge to publish, `main` frozen for 21) | can't happen here: the tests aren't rerun on the Mac                                              |
+| Phase                                               | Tests on the Mac                                                                                                  | Now                                                                                                                                           |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Local Vitest run                                    | 5m 43s to 10m 56s                                                                                                 | none: main's push CI run on the release commit, while the Mac builds (1.18.0: about 21.5 minutes), or a manual run that passed before the cut |
+| Static stages, build, package, notarize, smoke, ZIP | 2m 10s to 4m 20s                                                                                                  | the same                                                                                                                                      |
+| Linux run (dispatch to done)                        | 7m 13s to 11m 46s, with its sherpa-onnx rebuild (3m 06s) first                                                    | about 4 to 5 minutes, the rebuild beside the build                                                                                            |
+| Waiting on Linux after the Mac part                 | 1m 05s to 4m 27s                                                                                                  | about none                                                                                                                                    |
+| Draft upload, validate, update check, publish       | 1m 30s to 2m 30s                                                                                                  | the same                                                                                                                                      |
+| A failed Linux run                                  | the whole `release:rc` again, with `main` frozen (1.16.0: about 63 minutes)                                       | one rerun of its failed jobs, about 5 minutes, `main` open                                                                                    |
+| A test that flakes under load                       | the whole `release:rc` again and a new Linux run (1.17.0: 22 minutes from merge to publish, `main` frozen for 21) | can't happen here: the tests aren't rerun on the Mac                                                                                          |
 
 A clean cut takes about 25 minutes from the release PR's merge to `publish` (1.18.0: 24m 39s),
 and `main` is frozen for about 3 minutes, until the Linux build is dispatched (1.17.0, which reran
