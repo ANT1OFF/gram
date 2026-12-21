@@ -9,7 +9,7 @@ const collect = async <T>(feed: AsyncIterable<T>) => {
   return events;
 };
 
-it("keeps pictures out of status subscriptions through changes of action and owner", async () => {
+it("keeps pictures out of status subscriptions, and sends a picture per screen as the server does", async () => {
   const api = createComputerViewMock();
   const first = ThreadId.make("first");
   const second = ThreadId.make("second");
@@ -28,5 +28,12 @@ it("keeps pictures out of status subscriptions through changes of action and own
     { screen: { threadId: second } },
     { screen: null },
   ]);
-  expect((await pictures).filter((event) => event.type === "frame")).toHaveLength(3);
+  expect((await pictures).map((event) => event.type)).toEqual([
+    "screen",
+    "frame",
+    "screen",
+    "screen",
+    "frame",
+    "screen",
+  ]);
 });

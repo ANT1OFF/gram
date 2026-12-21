@@ -40,12 +40,18 @@ const eventsOf = (scene: MockComputerScreen): ComputerViewFeedEvent[] => {
   ];
 };
 
-/** The mock server's private screen: none until one is staged, and Stop ends it. */
+/**
+ * The mock server's private screen: none until one is staged, and Stop ends it. Like the server, a
+ * watcher of pictures gets one as it starts watching, and then only a picture that differs from
+ * the last it got; a screen for another thread, or none, starts that over.
+ */
 export const createComputerViewMock = (): ComputerViewApi & ComputerViewMockControls => {
   let scene: MockComputerScreen = {};
   const watchers = new Set<(events: ComputerViewFeedEvent[]) => void>();
+  const lastSent = new Map<(events: ComputerViewFeedEvent[]) => void, string>();
   const computerScreenStops = { count: 0 };
   const stage = (next: MockComputerScreen) => {
+    if (next.threadId !== scene.threadId) lastSent.clear();
     scene = next;
     const events = eventsOf(scene);
     for (const send of watchers) send(events);
@@ -53,9 +59,18 @@ export const createComputerViewMock = (): ComputerViewApi & ComputerViewMockCont
   return {
     computerViewFeed: (signal, frames = true) => {
       const send = (events: ComputerViewFeedEvent[]) => {
-        for (const event of events) if (frames || event.type !== "frame") channel.push(event);
+        for (const event of events) {
+          if (event.type !== "frame") channel.push(event);
+          else if (frames && lastSent.get(send) !== event.jpeg) {
+            lastSent.set(send, event.jpeg);
+            channel.push(event);
+          }
+        }
       };
-      const channel = createChannel<ComputerViewFeedEvent>(signal, () => watchers.delete(send));
+      const channel = createChannel<ComputerViewFeedEvent>(signal, () => {
+        watchers.delete(send);
+        lastSent.delete(send);
+      });
       if (!channel.closed) {
         watchers.add(send);
         send(eventsOf(scene));
