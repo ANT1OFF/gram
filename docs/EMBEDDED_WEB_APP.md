@@ -550,6 +550,10 @@ handle.update({
 });
 ```
 
+- `listed`: the models the deployment serves each agent (`{ id, name? }`), default first, used
+  when the agent cannot list its own models. Each row is named by its pinned id (`claude-sonnet-5-6`)
+  and labelled by `name` (or Gram's reading of the id, such as `"Sonnet 5.6"`).
+
 - `offered`: whether a listed model is offered, given `{ agent, id, runs, profile }`:
   - `id` is the id the agent lists it by.
   - `runs` is the pinned model id it runs, as the model catalogue (`resolveModel`) reads it. It is
@@ -560,6 +564,19 @@ handle.update({
   model that is not offered, and one that started on such a model (a discovered or saved default)
   moves to the offered default. A thread's own composer and a saved setting still show the model
   they have. It only narrows the list: your deployment still refuses a model it does not allow.
+
+- **Claude family choices vs session pins:** a saved preference, workspace charter, orchestrator
+  choice, or `POST /embed/v1/thread-starts` `model` (`{ agent: "claude", model }`) may hold a
+  Claude family alias (`opus`, `sonnet`, `haiku`, `fable`) in the existing `model` field, with no
+  new field required; exact pinned ids continue to work unchanged. When a fresh session starts
+  against a deployment-supplied pinned-only list (`ShellModels.listed` / `ShellModels.offered`, or
+  hosted worker machines' `OfferedModel`), Gram resolves the family to the newest listed and
+  offered pinned id of that family and sends that exact id to the agent (never the alias), refusing
+  with the family name when none is offered. When the agent lists the alias itself, today's
+  behaviour stays. The saved choice stays the family name and is never overwritten with the pinned
+  id; the running session keeps its exact pinned id on resume; the next fresh session resolves
+  again. The list and thread show the version that runs, and your deployment's refusal of any
+  disallowed model still decides.
 
 - `none`: the Model row's words when the agent has nothing to pick, with an optional link to one of
   your pages. The other agents' models stay pickable beside it. Where the list can't be read at

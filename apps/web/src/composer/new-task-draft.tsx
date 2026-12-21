@@ -93,7 +93,7 @@ import { prefillStartFrom, useStartFrom } from "./start-from-prefill";
 import { enterSends } from "./send-key";
 import { useAttachments } from "./use-attachments";
 import { useMentions } from "./use-mentions";
-import { useModelNames, useModelsSettled } from "./models";
+import { resolveDraftModel, useModelNames, useModelsSettled } from "./models";
 import { SLAB, SLAB_TEXTAREA } from "./styles";
 import { sleep } from "@/lib/sleep";
 
@@ -436,6 +436,7 @@ export function NewTaskDraft({
       ...shown
     } = selection.data;
     try {
+      const orchestrator = resolveDraftModel(orchestratorPick, inputModels.models);
       const thread = await api.startTask({
         target: { workspaceId: target.workspaceId },
         input: {
@@ -444,7 +445,7 @@ export function NewTaskDraft({
         },
         selection: shown,
         ...(attachments.ready.length > 0 ? { draftId } : {}),
-        ...(orchestratorPick === undefined ? {} : { orchestrator: orchestratorPick }),
+        ...(orchestrator === undefined ? {} : { orchestrator }),
       });
       useTaskDraftStore.getState().remember(target);
       void navigate({ to: "/t/$threadId", params: { threadId: thread.id } });

@@ -1,5 +1,5 @@
 import { spawnUsageWarning } from "../subscription-usage.ts";
-import { pinRefusal } from "../../embedding/worker-machines.ts";
+import { pinRefusal, resolveOfferedModel } from "../../embedding/worker-machines.ts";
 import type { makeSpawnBreaker } from "../spawn-breaker.ts";
 import {
   aboveHigh,
@@ -18,6 +18,7 @@ import {
   type Project,
   type ProjectId,
   type ReasoningVariant,
+  resolveSessionModel,
   type Thread,
   type ThreadId,
   type UserInput,
@@ -844,25 +845,57 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
           const machineRecord =
             hostId === undefined ? undefined : joinedMachines().find((m) => m.id === hostId);
           const placedModels = placedModelsOf(machineRecord, chosen.agent);
+          let sessionChosen = chosen;
+          if (input.offeredModels !== undefined) {
+            const offeredForAgent = input.offeredModels.filter(
+              (model) => model.agent === chosen.agent,
+            );
+            const pool =
+              placedModels === undefined
+                ? offeredForAgent
+                : offeredForAgent.filter(
+                    (model) =>
+                      hostListing(placedModels, model.resolvedId ?? model.id) !== undefined,
+                  );
+            const resolved = resolveSessionModel(chosen, pool);
+            if (!resolved.ok) {
+              return yield* toolError(
+                tool,
+                refusal(
+                  "not_admitted",
+                  `${machineRecord?.name ?? "This deployment"} doesn't offer any ${chosen.model} model both listed and allowed here. Pick a model it lists.`,
+                ),
+              );
+            }
+            sessionChosen = resolveOfferedModel(pool, chosen);
+          } else if (placedModels !== undefined) {
+            const resolved = resolveSessionModel(chosen, placedModels);
+            sessionChosen = resolved.ok ? resolved.model : chosen;
+          }
           const efforts =
             input.effort === undefined
               ? []
               : placedModels !== undefined
-                ? (hostListing(placedModels, chosen.model)?.efforts ?? [])
-                : yield* selectableModels(store, hosts, chosen.agent, chosen.profileId).pipe(
-                    Effect.map((models) => listedRow(models, chosen.model)?.efforts ?? []),
+                ? (hostListing(placedModels, sessionChosen.model)?.efforts ?? [])
+                : yield* selectableModels(
+                    store,
+                    hosts,
+                    sessionChosen.agent,
+                    sessionChosen.profileId,
+                  ).pipe(
+                    Effect.map((models) => listedRow(models, sessionChosen.model)?.efforts ?? []),
                     Effect.orElseSucceed((): ReadonlyArray<ReasoningVariant> => []),
                   );
           const warnings: Array<string> = [];
           const usageNote = spawnUsageWarning(
             found.readings,
-            chosen,
+            sessionChosen,
             found.now,
             found.budget.pauseAtPct,
           );
           if (picked.instead !== undefined) {
             warnings.push(
-              `${picked.instead.of} is unavailable here (${picked.instead.why}), so this worker runs on ${workerModelLabel(chosen)}. Tell the user.`,
+              `${picked.instead.of} is unavailable here (${picked.instead.why}), so this worker runs on ${workerModelLabel(sessionChosen)}. Tell the user.`,
             );
           }
           const ceiling = picked.follows || picked.other === true;
@@ -879,15 +912,15 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
           }
           const effort = asked !== undefined && efforts.includes(asked) ? asked : undefined;
           if (asked !== undefined && effort === undefined) {
-            warnings.push(`${chosen.model} doesn't take effort ${asked}; it was left out.`);
+            warnings.push(`${sessionChosen.model} doesn't take effort ${asked}; it was left out.`);
           }
-          const { variant: _variant, ...bare } = chosen;
+          const { variant: _variant, ...bare } = sessionChosen;
           const model: ModelRef =
             effort !== undefined
               ? { ...bare, variant: effort }
               : state.charter.workerModels === undefined && picked.other !== true
                 ? bare
-                : chosen;
+                : sessionChosen;
           const browserProblem =
             input.browser === true ? workerBrowserProblem(settings, model.agent, gate) : undefined;
           if (browserProblem !== undefined) warnings.push(browserProblem);

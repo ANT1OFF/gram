@@ -25,7 +25,7 @@ import { makeThreadCreator, prepareWithOthers } from "../runtime/create-in-check
 import { CheckoutService } from "../runtime/hooks.ts";
 import { AgentHosts } from "../runtime/agent-hosts.ts";
 import { discoverDefaultModel } from "../runtime/default-model.ts";
-import { slotHereNow } from "../runtime/model-slots.ts";
+import { resolveSessionModelHere, slotHereNow } from "../runtime/model-slots.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { fileOrigin } from "../thread-profiles/repositories.ts";
 import { answer, EmbedInbound, refusal } from "./inbound.ts";
@@ -236,15 +236,18 @@ export const ThreadStartsInboundLive = Layer.effectDiscard(
         const person = personOf(body?.["person"]);
         if (typeof person === "string") return refusal(400, person);
         const settings = yield* store.getSettings;
-        const model =
+        const selected =
           (yield* slotHereNow(hosts, defaultSlotOf(settings)).pipe(
             Effect.map((here) => here.model),
           )) ?? (yield* discoverDefaultModel(hosts));
+        const model = yield* resolveSessionModelHere(hosts, selected);
         return answer({ model: { agent: model.agent, model: model.model } });
       }).pipe(
         Effect.provideService(ActingPerson, person0(body)),
         Effect.provideService(RoutedFor, { person: person0(body) }),
-        Effect.catch(() => Effect.succeed(refusal(409, "no model can run a thread here now"))),
+        Effect.catch((error: { readonly message?: string }) =>
+          Effect.succeed(refusal(409, error.message ?? "no model can run a thread here now")),
+        ),
       ),
     );
   }),

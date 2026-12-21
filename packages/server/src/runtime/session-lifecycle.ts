@@ -47,6 +47,7 @@ import {
 import { UNKNOWN_FAILURE } from "./thread-error.ts";
 import { accountOf, machineAccountScope } from "./limit-wait.ts";
 import { renderLostSession, renderMovedSession } from "./switch-handoff.ts";
+import { pinFreshSessionModel } from "./model-slots.ts";
 import { recentTurnsOf } from "./recent-turns.ts";
 
 const agentName = (agent: AgentKind): string => (agent === "codex" ? "Codex" : "Claude");
@@ -548,6 +549,7 @@ const sessionLifecycle = ({
             "An orchestrator switch is holding this session. Review its status before starting another session.",
         });
       const host = yield* hosts.get(thread.model.agent);
+      thread = yield* pinFreshSessionModel(hosts, store, publishUpsert, thread, resumeAt);
       const project = (yield* store.listProjects).find((p) => p.id === thread.projectId);
       const untrustedTree = untrustedTreeOf(thread, project === undefined ? [] : [project]);
       const resume = yield* resumeOptions(thread, resumeAt);

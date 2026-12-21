@@ -2,6 +2,8 @@ import {
   errnoCode,
   fieldsOf,
   hostListing,
+  resolveSessionModel,
+  type ModelRef,
   type WorkerPacking,
   type WorkerPlacement,
 } from "@gram/contracts";
@@ -795,6 +797,24 @@ export const modelRefusal = (
     )
     .join(", ");
   return `${label}'s worker machines don't run ${chosen.agent}:${chosen.model}${chosen.profileId === undefined ? "" : " through a gateway profile"}, so no machine was asked for. They run ${offered}: name one of them as model, or leave out sandbox and the worker runs on your machine.`;
+};
+
+/**
+ * Resolves a Claude family alias (`opus`, `sonnet`, `haiku`, `fable`) against a provider's offered
+ * models to the newest offered exact pinned id of that family (never the alias). Non-Claude,
+ * gateway, and already-pinned refs pass through unchanged.
+ */
+export const resolveOfferedModel = (
+  models: ReadonlyArray<OfferedModel>,
+  chosen: ModelRef,
+): ModelRef => {
+  const resolved = resolveSessionModel(
+    chosen,
+    models.filter((model) => model.agent === chosen.agent),
+  );
+  if (!resolved.ok || resolved.listed === undefined) return resolved.ok ? resolved.model : chosen;
+  const exact = resolved.listed.resolvedId ?? resolved.listed.id;
+  return exact === chosen.model ? chosen : { ...chosen, model: exact };
 };
 
 /** The embedder's host provider, for the person whose host the orchestrator is on. */

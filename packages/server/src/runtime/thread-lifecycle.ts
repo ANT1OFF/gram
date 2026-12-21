@@ -40,7 +40,7 @@ import {
   type GetRuntime,
 } from "./runtime-state.ts";
 import { discoverDefaultModel } from "./default-model.ts";
-import { slotHereNow } from "./model-slots.ts";
+import { resolveSessionModelHere, slotHereNow } from "./model-slots.ts";
 import { basename } from "node:path";
 import { samePath } from "@gram/git";
 import type { AgentHosts } from "./agent-hosts.ts";
@@ -226,7 +226,7 @@ export const makeThreadLifecycle = ({
   const create: ThreadRuntimesShape["create"] = (input) =>
     Effect.gen(function* () {
       const settings = yield* store.getSettings;
-      const model =
+      const selected =
         input.model ??
         (yield* slotHereNow(hosts, defaultSlotOf(settings)).pipe(
           Effect.tap((here) =>
@@ -239,6 +239,12 @@ export const makeThreadLifecycle = ({
           Effect.map((here) => here.model),
         )) ??
         (yield* discoverDefaultModel(hosts));
+      const model =
+        input.resumeSessionId === undefined &&
+        input.awaitingMachine === undefined &&
+        input.sentTo === undefined
+          ? yield* resolveSessionModelHere(hosts, selected)
+          : selected;
       const project = yield* store.ensureProject({
         root: input.projectRoot,
         name: basename(input.projectRoot) || input.projectRoot,

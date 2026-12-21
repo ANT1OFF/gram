@@ -69,7 +69,7 @@ import { AgentFields, choiceModel, gatewayReady } from "./agent-fields";
 import { modeOn } from "./agent-modes";
 import { modeSection } from "./choice-sections";
 import { ComposerChoices } from "./choices";
-import { useModels } from "./models";
+import { resolveDraftModel, useModels } from "./models";
 import { AttachmentChips } from "./attachment-chips";
 import { randomBranchName } from "./branch-name";
 import { useDraftAgentChoice } from "./use-default-choice";
@@ -347,7 +347,7 @@ function ConfiguredNewThreadDraft() {
     setStage("creating");
     setError(undefined);
     try {
-      const model = choiceModel(choice);
+      const model = resolveDraftModel(choiceModel(choice), models);
       const text = withStartFrom(source, prompt, { nameCheckout: false });
       const title = startFromTitle(source);
       const extra = onMachine ? [] : also;

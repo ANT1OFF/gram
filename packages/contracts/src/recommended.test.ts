@@ -8,6 +8,7 @@ import {
   RECOMMENDED_HISTORY,
   recommendedChanges,
   RecommendationTable,
+  resolveSessionModel,
   resolveTier,
   setupOf,
   slotModel,
@@ -253,6 +254,39 @@ describe("resolveTier", () => {
   it("finds nothing on a machine with no harness", () => {
     expect(setupOf({ claude: [], codex: undefined })).toBe("none");
     expect(resolve("lead", {})).toBeUndefined();
+  });
+});
+
+describe("resolveSessionModel", () => {
+  it("keeps the alias when the agent lists it, pins to the newest on pinned-only lists, and refuses when none offered", () => {
+    const opus = { agent: "claude", model: "opus", variant: "high" } as const;
+    expect(resolveSessionModel(opus, claude)).toMatchObject({ ok: true, model: opus });
+
+    const pinnedOnly = [
+      codexRow("claude-opus-5-5"),
+      codexRow("claude-opus-5-6"),
+      codexRow("claude-sonnet-5-6"),
+    ];
+    expect(resolveSessionModel(opus, pinnedOnly)).toMatchObject({
+      ok: true,
+      model: { agent: "claude", model: "claude-opus-5-6", variant: "high" },
+    });
+
+    expect(resolveSessionModel(opus, [...pinnedOnly, codexRow("claude-opus-5-7")])).toMatchObject({
+      ok: true,
+      model: { agent: "claude", model: "claude-opus-5-7", variant: "high" },
+    });
+
+    expect(resolveSessionModel(opus, [codexRow("claude-sonnet-5-6")])).toEqual({
+      ok: false,
+      family: "opus",
+    });
+
+    const olderPin = { agent: "claude", model: "claude-opus-5-5" } as const;
+    expect(resolveSessionModel(olderPin, pinnedOnly)).toEqual({ ok: true, model: olderPin });
+
+    const forged = [{ ...codexRow("arbitrary-unapproved-model"), resolvedId: "claude-opus-5-6" }];
+    expect(resolveSessionModel(opus, forged)).toMatchObject({ ok: true, model: opus });
   });
 });
 

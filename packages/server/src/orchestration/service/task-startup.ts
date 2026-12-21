@@ -12,7 +12,7 @@ import {
 import * as Effect from "effect/Effect";
 import { moveKindOf } from "../../runtime/agent-switch.ts";
 import { discoverDefaultModel } from "../../runtime/default-model.ts";
-import { slotHereNow } from "../../runtime/model-slots.ts";
+import { resolveSessionModelHere, slotHereNow } from "../../runtime/model-slots.ts";
 import { orchestratorGateRefusal } from "../gate-needs.ts";
 import { subscriptionTaskCharter } from "../task-models.ts";
 import { sameTaskModel, sameTaskSelection } from "../task-selection.ts";
@@ -51,7 +51,8 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
           ? yield* slotHereNow(hosts, fallback)
           : {};
       const preferred = own.model ?? app.model;
-      const model = preferred ?? expected ?? (yield* discoverDefaultModel(hosts));
+      const selected = preferred ?? expected ?? (yield* discoverDefaultModel(hosts));
+      const model = yield* resolveSessionModelHere(hosts, selected);
       const missing = own.missing ?? (preferred === undefined ? app.missing : undefined);
       const note =
         missing === undefined

@@ -180,10 +180,27 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const CLAUDE_FAMILIES = new Set(["opus", "sonnet", "haiku", "fable"]);
 
-const isClaudeFamily = (id: string): boolean => CLAUDE_FAMILIES.has(id.toLowerCase());
+/** Whether `id` is one of Claude's family aliases (`opus`, `sonnet`, `haiku`, `fable`). */
+export const isClaudeFamily = (id: string): boolean => CLAUDE_FAMILIES.has(id.toLowerCase());
 
-const claudeFamilyLabel = (id: string): string =>
+/** Capitalized label for a Claude family alias (`opus` → "Opus"). */
+export const claudeFamilyLabel = (id: string): string =>
   `${id[0]!.toUpperCase()}${id.slice(1).toLowerCase()}`;
+
+/**
+ * Whether `models` looks like a real Claude model catalogue (an alias, `default`, or a `claude-*`
+ * id), rather than an empty list or synthetic echo-agent stub.
+ */
+export const isClaudeCatalogue = (
+  models: ReadonlyArray<Pick<AgentModel, "id" | "resolvedId">>,
+): boolean =>
+  models.some((row) => {
+    const id = bare(row.id).toLowerCase();
+    const runs = bare(row.resolvedId ?? row.id)
+      .toLowerCase()
+      .replace(/^(?:a-|anthropic\/)/, "");
+    return isClaudeFamily(id) || id === "default" || runs.startsWith("claude-");
+  });
 
 const compareVersion = (a: ReadonlyArray<number>, b: ReadonlyArray<number>): number => {
   for (let index = 0; index < Math.max(a.length, b.length); index++) {
@@ -289,6 +306,46 @@ const findClaudeFamily = <
     }
   }
   return best?.row;
+};
+
+/**
+ * The model a fresh session runs for `ref` against `models`: non-Claude agents, gateway profiles,
+ * and exact pinned ids pass through unchanged. A Claude family alias (`opus`, `sonnet`, `haiku`,
+ * `fable`) resolves to the newest listed model of that family: if the list offers the alias itself
+ * (Claude Code's `supportedModels()`), the alias stays; if the list has only pinned rows (a
+ * deployment's `ShellModels.listed` / `OfferedModel`), the exact newest pinned id is returned so
+ * the agent is never sent the alias. A row whose own id is neither the alias nor a pinned id of
+ * that family (such as a forged host alias) never replaces `ref.model`. Returns `{ ok: false,
+ * family }` when `models` is present and lists no model of that family.
+ */
+export const resolveSessionModel = <
+  T extends Pick<AgentModel, "id" | "resolvedId"> & { readonly displayName?: string },
+>(
+  ref: ModelRef,
+  models: ReadonlyArray<T> | undefined,
+):
+  | { readonly ok: true; readonly model: ModelRef; readonly listed?: T }
+  | { readonly ok: false; readonly family: string } => {
+  if (ref.agent !== "claude" || ref.profileId !== undefined || !isClaudeFamily(ref.model)) {
+    return { ok: true, model: ref };
+  }
+  if (models === undefined) return { ok: true, model: ref };
+  const family = ref.model.toLowerCase();
+  const row = findClaudeFamily(models, family);
+  if (row === undefined) return { ok: false, family };
+  const trustedId =
+    bare(row.id).toLowerCase() === family || parseClaudeId(row.id, family) !== undefined
+      ? row.id
+      : row.id === "default" &&
+          row.resolvedId !== undefined &&
+          parseClaudeId(row.resolvedId, family) !== undefined
+        ? bare(row.resolvedId)
+        : ref.model;
+  return {
+    ok: true,
+    model: trustedId === ref.model ? ref : { ...ref, model: trustedId },
+    listed: row,
+  };
 };
 
 /**
