@@ -18,6 +18,8 @@ export interface KeptSession {
   readonly machine?: HostId | undefined;
   /** The disk that machine ran on when it opened (`HostHello.diskId`), when it said one. */
   readonly disk?: string | undefined;
+  /** What its thread had cost, at `confirmed`, when the session's own counter stood at zero. */
+  readonly costBase?: number | undefined;
 }
 
 /** What opening a session needs to keep it across this Gram's restart, and to take one up. */

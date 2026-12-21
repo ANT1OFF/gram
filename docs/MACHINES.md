@@ -514,6 +514,10 @@ session up as its machine dials in: it gets the open turn whole, and the session
 from the new Gram. An app tool the agent calls while no Gram runs fails. Until a turn ends, the
 machine keeps in memory what the turn streamed.
 
+Stop the old Gram before the new one starts: run one at a time over a data folder. A Gram started
+while the old one still runs takes none of its sessions up, and the old one then ends them as it
+stops.
+
 Sessions still end with a headless Gram that crashes or stays away longer, and on a machine whose
 `gram-host` is too old to point a running session's app tools elsewhere (`session-retarget`). A turn
 whose machine never dials in again ends with an error that names the machine, after the 5 minutes a

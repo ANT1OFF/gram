@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { ThreadId } from "@gram/contracts";
@@ -31,6 +32,15 @@ export interface KeptSessionsShape {
   readonly detach: () => void;
   /** Ends a survivor no thread here takes up any more (its thread is gone). */
   readonly discard: (threadId: ThreadId) => Effect.Effect<void>;
+  /**
+   * Gives up a survivor nothing took up, once its thread's session couldn't open: the thread's next
+   * session is a new one.
+   */
+  readonly giveUp: (threadId: ThreadId) => Effect.Effect<void>;
+  /** What a survivor's thread had cost when the session's own counter stood at zero. */
+  readonly costBase: (threadId: ThreadId) => number | undefined;
+  /** Notes that figure for a session kept here, recorded with the next event it confirms. */
+  readonly noteCostBase: (threadId: ThreadId, base: number) => void;
   /** How many sessions the record holds now: those that go on if Gram quits. */
   readonly recorded: () => number;
 }
@@ -42,6 +52,9 @@ const off: KeptSessionsShape = {
   hooks: { record: () => {}, forget: () => {}, detaching: () => false },
   detach: () => {},
   discard: () => Effect.void,
+  giveUp: () => Effect.void,
+  costBase: () => undefined,
+  noteCostBase: () => {},
   recorded: () => 0,
 };
 
@@ -55,6 +68,7 @@ interface LeftSession extends KeptSession {
 }
 
 interface MachineRecord {
+  readonly owner: string;
   readonly sessions: ReadonlyArray<LeftSession>;
 }
 
@@ -84,6 +98,37 @@ const writeRecord = (file: string, record: Record | MachineRecord) => {
   const temporary = `${file}.tmp`;
   writeFileSync(temporary, JSON.stringify(record), { mode: 0o600 });
   renameSync(temporary, file);
+};
+
+const recordedIn = (live: Map<ThreadId, KeptSession>, save: () => void) => {
+  const bases = new Map<ThreadId, number>();
+  for (const [threadId, { costBase }] of live)
+    if (costBase !== undefined) bases.set(threadId, costBase);
+  return {
+    record: (kept: KeptSession) => {
+      const same = live.get(kept.threadId);
+      if (same?.handle !== kept.handle) bases.delete(kept.threadId);
+      else if (same.confirmed === kept.confirmed) return;
+      const costBase = bases.get(kept.threadId);
+      live.set(kept.threadId, { ...kept, ...(costBase === undefined ? {} : { costBase }) });
+      save();
+    },
+    forget: (threadId: ThreadId, handle: string) => {
+      if (live.get(threadId)?.handle !== handle) return;
+      live.delete(threadId);
+      bases.delete(threadId);
+      save();
+    },
+    costBase: (threadId: ThreadId) => live.get(threadId)?.costBase,
+    noteCostBase: (threadId: ThreadId, costBase: number) => {
+      const kept = live.get(threadId);
+      if (kept === undefined) return;
+      bases.set(threadId, costBase);
+      if (kept.costBase !== undefined) return;
+      live.set(threadId, { ...kept, costBase });
+      save();
+    },
+  };
 };
 
 /**
@@ -116,6 +161,16 @@ export const makeKeptSessions = (
       } catch (_unwritableAGramOpenedAfterThisOneFindsNothing) {}
     };
     save();
+    const { record, forget, costBase, noteCostBase } = recordedIn(live, save);
+    const discard = (threadId: ThreadId) =>
+      Effect.suspend(() => {
+        const kept = live.get(threadId);
+        untaken.delete(threadId);
+        if (kept === undefined) return Effect.void;
+        live.delete(threadId);
+        save();
+        return sessions.close(kept.handle);
+      });
     return {
       on: true,
       survivors,
@@ -124,41 +179,30 @@ export const makeKeptSessions = (
         untaken.delete(threadId);
         return kept;
       },
-      hooks: {
-        record: (kept) => {
-          const same = live.get(kept.threadId);
-          if (
-            same !== undefined &&
-            same.handle === kept.handle &&
-            same.confirmed === kept.confirmed
-          )
-            return;
-          live.set(kept.threadId, kept);
-          save();
-        },
-        forget: (threadId, handle) => {
-          if (live.get(threadId)?.handle !== handle) return;
-          live.delete(threadId);
-          save();
-        },
-        detaching: () => detaching,
-      },
+      hooks: { record, forget, detaching: () => detaching },
       detach: () => {
         detaching = true;
         save();
       },
-      discard: (threadId) =>
-        Effect.suspend(() => {
-          const kept = live.get(threadId);
-          untaken.delete(threadId);
-          if (kept === undefined) return Effect.void;
-          live.delete(threadId);
-          save();
-          return sessions.close(kept.handle);
-        }),
+      discard,
+      giveUp: (threadId) =>
+        Effect.suspend(() => (untaken.has(threadId) ? discard(threadId) : Effect.void)),
+      costBase,
+      noteCostBase,
       recorded: () => live.size,
     } satisfies KeptSessionsShape;
   });
+
+const readOwner = (file: string): string | undefined => {
+  try {
+    const value: unknown = JSON.parse(readFileSync(file, "utf8"));
+    return Predicate.isObject(value) && typeof value["owner"] === "string"
+      ? value["owner"]
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 const readLeftSessions = (file: string): ReadonlyArray<LeftSession> => {
   try {
@@ -181,6 +225,9 @@ const readLeftSessions = (file: string): ReadonlyArray<LeftSession> => {
  * was left, so a Gram that dies leaves none. A session whose machine hasn't dialled in when this
  * Gram stops too keeps the time it was first left, so restarts don't put off its end.
  * A session discarded here is left to its machine's host, which ends one nobody follows.
+ *
+ * A Gram that another one started over the same `file` has replaced while it still ran leaves the
+ * record to that one, which took none of its sessions up, and ends them itself as it stops.
  */
 export const makeMachineKeptSessions = (file: string): Effect.Effect<KeptSessionsShape> =>
   Effect.gen(function* () {
@@ -196,12 +243,26 @@ export const makeMachineKeptSessions = (file: string): Effect.Effect<KeptSession
     const survivors = new Set(live.keys());
     const untaken = new Map(live);
     let detaching = false;
-    const save = (sessions: ReadonlyArray<LeftSession> = [...live.values()]) => {
+    const owner = randomUUID();
+    const write = (sessions: ReadonlyArray<LeftSession>) => {
       try {
-        writeRecord(file, { sessions });
+        writeRecord(file, { owner, sessions });
       } catch (_unwritableTheNextGramFindsNothing) {}
     };
-    save();
+    const replaced = () => {
+      const last = readOwner(file);
+      return last !== undefined && last !== owner;
+    };
+    const save = () => {
+      if (!replaced()) write([...live.values()]);
+    };
+    write([...live.values()]);
+    const { record, forget, costBase, noteCostBase } = recordedIn(live, save);
+    const discard = (threadId: ThreadId) =>
+      Effect.sync(() => {
+        untaken.delete(threadId);
+        if (live.delete(threadId)) save();
+      });
     return {
       on: true,
       onMachines: true,
@@ -214,30 +275,23 @@ export const makeMachineKeptSessions = (file: string): Effect.Effect<KeptSession
       hooks: {
         record: (kept) => {
           leftAt.delete(kept.threadId);
-          const same = live.get(kept.threadId);
-          if (same?.handle === kept.handle && same.confirmed === kept.confirmed) return;
-          live.set(kept.threadId, kept);
-          save();
+          record(kept);
         },
-        forget: (threadId, handle) => {
-          if (live.get(threadId)?.handle !== handle) return;
-          live.delete(threadId);
-          save();
-        },
+        forget,
         detaching: () => detaching,
       },
       detach: () => {
-        if (detaching) return;
+        if (detaching || replaced()) return;
         detaching = true;
         const at = clock.currentTimeMillisUnsafe();
-        save([...live.values()].map((k) => ({ ...k, leftAt: leftAt.get(k.threadId) ?? at })));
+        write([...live.values()].map((k) => ({ ...k, leftAt: leftAt.get(k.threadId) ?? at })));
       },
-      discard: (threadId) =>
-        Effect.sync(() => {
-          untaken.delete(threadId);
-          if (live.delete(threadId)) save();
-        }),
-      recorded: () => live.size,
+      discard,
+      giveUp: (threadId) =>
+        Effect.suspend(() => (untaken.has(threadId) ? discard(threadId) : Effect.void)),
+      costBase,
+      noteCostBase,
+      recorded: () => (replaced() ? 0 : live.size),
     } satisfies KeptSessionsShape;
   });
 

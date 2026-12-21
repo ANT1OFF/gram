@@ -50,6 +50,7 @@ import { SharedProxyTokens, sharedThroughProxyWith } from "../connectors/shared-
 import { ServerConfig } from "../config.ts";
 import { TurnActivity } from "./turn-activity.ts";
 import { makeCostLedger } from "./cost-ledger.ts";
+import { takeUpKeptSessions } from "./take-up-kept.ts";
 import { ClaudeAiSeen } from "../connectors/claude-ai-seen.ts";
 import { HttpServer } from "../platform/unstable.ts";
 import { EventHub } from "../events/event-hub.ts";
@@ -791,6 +792,7 @@ const make = Effect.gen(function* () {
   });
 
   const { handleEvent, setBackground, setLapsedConnectors } = makeAgentEvents({
+    kept,
     rememberAccount: accountScopes.remember,
     store,
     hub,
@@ -900,6 +902,7 @@ const make = Effect.gen(function* () {
   });
 
   const { stopInMissing, forkStopInMissing, openSession, recoverOwned } = yield* makeSessions({
+    kept,
     continuationBudget,
     accountScopeFor,
     limitReadings,
@@ -1537,34 +1540,15 @@ const make = Effect.gen(function* () {
     { discard: true },
   );
 
-  const takeUpKept = Effect.forEach(
-    [...kept.survivors],
-    (threadId) =>
-      Effect.gen(function* () {
-        const rt = yield* getRuntime(threadId);
-        const thread = yield* store.getThread(threadId);
-        yield* locked(
-          rt,
-          Effect.gen(function* () {
-            const open = yield* store.lastTurn(threadId);
-            if (open !== undefined && open.endedAt === undefined)
-              yield* openTurn(rt, open.id, { startedAt: open.startedAt });
-            yield* openSession(rt, thread);
-          }),
-        );
-        yield* Effect.logInfo("took up a session kept running after Gram quit").pipe(
-          Effect.annotateLogs({ threadId }),
-        );
-      }).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("couldn't take up a session kept running after Gram quit").pipe(
-            Effect.annotateLogs({ threadId, cause: Cause.pretty(cause) }),
-            Effect.andThen(kept.discard(threadId)),
-          ),
-        ),
-      ),
-    { discard: true },
-  );
+  const takeUpKept = takeUpKeptSessions({
+    kept,
+    store,
+    getRuntime,
+    openTurn,
+    finishTurn,
+    failUnavailable,
+    openSession,
+  });
   let takenUp = false;
 
   const service = ThreadRuntimes.of({
