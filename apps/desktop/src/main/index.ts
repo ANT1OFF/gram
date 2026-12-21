@@ -191,6 +191,7 @@ import { reloadOnto } from "./window-reload.ts";
 import { createCompanionSignIn } from "./companion-sign-in.ts";
 import { emulatorAsset, smokeProbe } from "./smoke-probe.ts";
 import { companionSession, installCompanionWindow } from "./companion-window.ts";
+import { keepPromptAbove, waylandHyprland } from "@gram/shell/modules/companion";
 import { companionChannelsOnly } from "./companion-ipc.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -627,7 +628,9 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 
 async function runApp() {
   loadStoredAppearance(join(app.getPath("userData"), "appearance.json"));
-  loadLinkTrust(join(app.getPath("userData"), "trusted-link-hosts.json"));
+  loadLinkTrust(join(app.getPath("userData"), "trusted-link-hosts.json"), {
+    keepAbove: (title) => keepPromptAbove(title, waylandHyprland()),
+  });
   const appIcon = createAppIcon({
     file: join(app.getPath("userData"), "app-icon.json"),
     dir: appIconDir(),

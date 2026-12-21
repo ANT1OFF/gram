@@ -1,10 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   areaFor,
   companionDispatches,
   dispatched,
   hyprlandSocket,
+  keepPromptAbove,
+  liftPrompt,
   raiseIfCovered,
   readActiveAddress,
   readClients,
@@ -125,6 +127,89 @@ describe("raiseIfCovered", () => {
     expect(raise(icon, { ...cover, visible: false })).toBeUndefined();
     expect(raise({ ...icon, mapped: false }, cover)).toBeUndefined();
     expect(raise({ ...icon, pid: 8 }, cover)).toBeUndefined();
+  });
+});
+
+describe("liftPrompt", () => {
+  const title = "Open external link?";
+  const prompt = { ...client("0x3", 7, title, true), at: [1369, 784], size: [335, 160] };
+  const app = { ...client("0x1", 7, "Gram", true), size: [3035, 1728], visible: true };
+  const lift = (...clients: unknown[]) =>
+    liftPrompt(readClients(JSON.stringify(clients)), 7, title);
+
+  it("lifts a link prompt its own app window covers, without moving focus", () => {
+    expect(lift(prompt, app)).toBe(
+      'dispatch hl.dsp.window.alter_zorder({ mode = "top", window = "address:0x3" })',
+    );
+  });
+
+  it("leaves the prompt alone when it is already on top or nothing of ours covers it", () => {
+    expect(lift(app, prompt)).toBeUndefined();
+    expect(lift(prompt, { ...app, at: [2000, 0], size: [800, 600] })).toBeUndefined();
+    expect(lift(prompt, { ...app, pid: 9 })).toBeUndefined();
+    expect(lift(prompt, { ...app, pinned: true })).toBeUndefined();
+    expect(lift(prompt, { ...app, visible: false })).toBeUndefined();
+    expect(lift({ ...prompt, mapped: false }, app)).toBeUndefined();
+    expect(lift({ ...prompt, title: "Gram" }, app)).toBeUndefined();
+  });
+});
+
+describe("keepPromptAbove", () => {
+  const title = "Open external link?";
+  const prompt = { ...client("0x3", 7, title, true), at: [1369, 784], size: [335, 160] };
+  const app = { ...client("0x1", 7, "Gram", true), size: [3035, 1728] };
+  const lifted = 'dispatch hl.dsp.window.alter_zorder({ mode = "top", window = "address:0x3" })';
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("lifts the prompt back on top once its parent is clicked over it, until it is answered", async () => {
+    let stack = [app, prompt];
+    const sent: string[] = [];
+    const request = (_socket: string, command: string) => {
+      sent.push(command);
+      if (command === lifted) stack = [app, prompt];
+      return Promise.resolve(command === "j/clients" ? JSON.stringify(stack) : "ok");
+    };
+    const stop = keepPromptAbove(title, "/run/hypr/sock", request, 7, 200);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(sent).toEqual(["j/clients"]);
+
+    stack = [prompt, app];
+    await vi.advanceTimersByTimeAsync(200);
+    expect(sent.slice(1)).toEqual(["j/clients", lifted]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(sent.slice(3)).toEqual(["j/clients"]);
+
+    stop();
+    stack = [prompt, app];
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sent).toHaveLength(4);
+  });
+
+  it("asks one thing at a time, and shrugs off a compositor that doesn't answer", async () => {
+    let calls = 0;
+    const stop = keepPromptAbove(
+      title,
+      "/run/hypr/sock",
+      () => {
+        calls += 1;
+        return calls === 1 ? new Promise<string>(() => undefined) : Promise.reject(new Error("x"));
+      },
+      7,
+      200,
+    );
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(calls).toBe(1);
+    stop();
+  });
+
+  it("does nothing outside Hyprland", async () => {
+    const request = vi.fn(() => Promise.resolve("[]"));
+    const stop = keepPromptAbove(title, undefined, request, 7, 200);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(request).not.toHaveBeenCalled();
+    stop();
   });
 });
 

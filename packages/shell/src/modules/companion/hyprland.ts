@@ -216,9 +216,76 @@ export function raiseIfCovered(
       other.visible &&
       overlaps(boxOf(own), boxOf(other)),
   );
-  return covered
-    ? `dispatch hl.dsp.window.alter_zorder({ mode = "top", window = "address:${own.address}" })`
-    : undefined;
+  return covered ? dispatchToTop(own.address) : undefined;
+}
+
+const dispatchToTop = (address: string): string =>
+  `dispatch hl.dsp.window.alter_zorder({ mode = "top", window = "address:${address}" })`;
+
+/**
+ * A native prompt of this process that another of its windows covers. Hyprland lifts a floating
+ * window when it takes focus, a prompt's parent too, and leaves the prompt under it: the parent
+ * then shows but takes no input until the prompt, now out of sight, is answered. Returns the
+ * dispatch that lifts the prompt back on top without moving focus, or `undefined` when nothing of
+ * ours covers it. Within a layer, j/clients lists the top window last.
+ */
+export function liftPrompt(
+  clients: readonly HyprClient[],
+  pid: number,
+  title: string,
+): string | undefined {
+  const index = clients.findIndex(
+    (each) => each.pid === pid && each.title === title && each.mapped !== false,
+  );
+  const prompt = clients[index];
+  if (prompt === undefined || !/^0x[0-9a-f]+$/i.test(prompt.address)) return undefined;
+  const covered = clients.some(
+    (other, i) =>
+      i > index &&
+      other.pid === pid &&
+      other.pinned !== true &&
+      other.mapped !== false &&
+      other.visible !== false &&
+      overlaps(boxOf(prompt), boxOf(other)),
+  );
+  return covered ? dispatchToTop(prompt.address) : undefined;
+}
+
+/** How often a waiting prompt is checked for being covered. */
+export const PROMPT_CHECK_MS = 200;
+
+/**
+ * While the native prompt titled `title` waits, lifts it back on top whenever another window of
+ * ours covers it, so a click on its parent, or on the companion and back, never leaves the app
+ * showing but stuck behind a prompt no one can see. Hyprland focuses a window as the pointer
+ * enters it and lifts it on the click that follows, with nothing for the app to hear, so this
+ * checks every `everyMs` until stopped. Only with Hyprland's request `socket`; elsewhere the window
+ * manager keeps a prompt over its parent. Returns the stop.
+ */
+export function keepPromptAbove(
+  title: string,
+  socket: string | undefined,
+  request: (socket: string, command: string) => Promise<string> = hyprlandRequest,
+  pid: number = process.pid,
+  everyMs: number = PROMPT_CHECK_MS,
+): () => void {
+  if (socket === undefined) return () => undefined;
+  let busy = false;
+  const lift = () => {
+    if (busy) return;
+    busy = true;
+    void request(socket, "j/clients")
+      .then((json) => {
+        const command = liftPrompt(readClients(json), pid, title);
+        return command === undefined ? undefined : request(socket, command);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        busy = false;
+      });
+  };
+  const timer = setInterval(lift, everyMs);
+  return () => clearInterval(timer);
 }
 
 const isQuad = (value: unknown): value is readonly [number, number, number, number] =>
