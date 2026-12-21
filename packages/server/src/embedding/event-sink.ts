@@ -746,7 +746,7 @@ export const makeEventSink = (
     ) => (owed(threadId, stored, again) ? [messageEvent(scoped(threadId), stored, now)] : []);
 
     const recordMessages = (
-      event: Exclude<OwnEvent, { type: "turn.leftCut" }>,
+      event: Extract<OwnEvent, { type: "message.settled" | "messages.replaced" }>,
     ): Effect.Effect<void> =>
       Effect.gen(function* () {
         const read = options.messages;
@@ -794,6 +794,14 @@ export const makeEventSink = (
           Effect.gen(function* () {
             if (!(yield* isOn)) return;
             if (isOwnEvent(event)) {
+              if (event.type === "turn.cut")
+                return yield* write([
+                  {
+                    type: "turn.cut",
+                    ...scoped(event.threadId),
+                    data: { id: event.threadId, turnId: event.turnId, startedAt: event.startedAt },
+                  },
+                ]);
               if (event.type !== "turn.leftCut") return yield* recordMessages(event);
               return yield* write(
                 eventsOf({
@@ -1077,7 +1085,9 @@ export class EventSink extends Context.Service<EventSink, EventSinkShape>()(
           events: hub.ownEvents(
             (event) =>
               isOwnEvent(event)
-                ? config.eventSinkMessages === true || event.type === "turn.leftCut"
+                ? config.eventSinkMessages === true ||
+                  event.type === "turn.cut" ||
+                  event.type === "turn.leftCut"
                 : recorded(event),
             "event sink",
           ),

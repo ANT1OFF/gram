@@ -51,16 +51,23 @@ each of those threads to go on, in the same conversation on the same machine.
   that goes on.
 - **Asked again.** A turn that waited on an approval, a question or a plan goes on as well, and is
   told to ask again: a restart drops the card.
-- **Left for its people:** a thread that is archived, done, or waiting for a usage limit, a machine
-  or a session switch; one with a message queued, which opens it anyway; an orchestrator in a
-  paused workspace or in the middle of a handoff; and one carried on 3 times in the last hour
+- **Left for its people:** a thread whose turn a person had stopped; one that is archived, done, or
+  waiting for a usage limit, a machine or a session switch; one with a message queued, which opens
+  it anyway; an orchestrator in a paused workspace or in the middle of a handoff; a worker whose
+  workspace is paused or whose orchestrator is gone; and one carried on 3 times in the last hour
   already, however it was cut.
-- **Workers** go on too, unless **Resume workers on restart** was set, which then decides. One that
+- **Workers** go on too, unless **Resume workers on restart** was set, which then decides. Until
+  it is set, the settings page shows it off, though the deployment's choice is on. A worker that
   waited on a card is left, as that setting always did.
 - **A machine gone for good.** A thread moved to a new one with `lost: true`
   ([moving a thread](THREAD_PROFILES.md#moving-a-thread-to-another-machine)) carries on the turn the
   old one took with it the same way: in a new session given the recent turns, told that its files
-  there are gone.
+  there are gone. A machine lost over an hour ago leaves its turn to the thread's people.
+
+The [event sink](DOCKER.md#event-sink) is told of every turn a restart or a lost machine cut off,
+before anything carries it on: `turn.cut` `{id, turnId, startedAt}`. A platform that sits between
+the agents and other services can use it to hold back a call the thread had already made in that
+turn.
 
 Unset, only that setting has anything continued. Either way the
 [event sink](DOCKER.md#event-sink) is told of each cut turn that nothing carries on: a

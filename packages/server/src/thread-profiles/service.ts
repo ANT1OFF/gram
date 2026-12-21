@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { ServerConfig } from "../config.ts";
+import { EventHub } from "../events/event-hub.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { Orchestration } from "../orchestration/service.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
@@ -31,6 +32,7 @@ export const profileStarterHere = Effect.gen(function* () {
   const remote = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
   const proc = Option.getOrUndefined(yield* Effect.serviceOption(Proc));
   const orchestration = Option.getOrUndefined(yield* Effect.serviceOption(Orchestration));
+  const hub = Option.getOrUndefined(yield* Effect.serviceOption(EventHub));
   const creator = makeThreadCreator({ store, checkouts, runtimes });
   return makeProfileStarter({
     store,
@@ -38,7 +40,7 @@ export const profileStarterHere = Effect.gen(function* () {
     dataDir: config.dataDir,
     hosts,
     orchestration,
-    lostTurn: makeLostContinuation(config, store, runtimes),
+    lostTurn: makeLostContinuation(config, store, runtimes, hub),
     ...(remote === undefined ? {} : { machines: { get: (id) => remote.machines.get(id) } }),
     repositories:
       proc === undefined

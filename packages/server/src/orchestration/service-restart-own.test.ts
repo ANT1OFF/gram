@@ -81,7 +81,7 @@ const cutLead = (world: World, paused: boolean) =>
   );
 
 /** A worker cut off mid-turn, with Resume workers on restart as `workers` says. */
-const cutWorker = (world: World, workers?: boolean) =>
+const cutWorker = (world: World, workers?: boolean, stopped = false) =>
   withServer(
     world,
     Effect.gen(function* () {
@@ -89,7 +89,9 @@ const cutWorker = (world: World, workers?: boolean) =>
       const { session } = yield* openOrchestrator(world);
       const worker = yield* spawn(session, { feature: "mail", title: "Mail" });
       yield* stopSilently(worker.session);
-      yield* (yield* ThreadStore).startTurn(worker.thread.id, "cut-worker" as TurnId, 1);
+      const store = yield* ThreadStore;
+      yield* store.startTurn(worker.thread.id, "cut-worker" as TurnId, 1);
+      if (stopped) yield* store.putWakeStop(worker.thread.id, "cut-worker" as TurnId);
       return worker.thread.id;
     }),
   );
@@ -166,6 +168,43 @@ describe.skipIf(!hasGit)("a deployment that continues cut turns", () => {
     }),
   );
 
+  it.effect("leaves a turn its person had stopped, a thread's own or a worker's", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const own = yield* withServer(
+        world,
+        Effect.gen(function* () {
+          yield* hosted(true);
+          const threadId = yield* cutThread(world, "stopped");
+          yield* (yield* ThreadStore).putWakeStop(threadId, "cut-stopped" as TurnId);
+          return threadId;
+        }),
+      );
+      expect(yield* sentAfterRestart(world, own)).toEqual([]);
+
+      const led = yield* makeWorld;
+      const worker = yield* cutWorker(led, undefined, true);
+      expect(yield* sentAfterRestart(led, worker)).toEqual([]);
+    }),
+  );
+
+  it.effect("leaves a worker whose orchestrator is gone", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const worker = yield* cutWorker(world);
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const holder = (yield* store.getThread(worker)).spawnedBy!.threadId;
+          yield* store.removeThread(holder);
+          yield* store.startTurn(worker, "cut-again" as TurnId, 1);
+        }),
+      );
+      expect(yield* sentAfterRestart(world, worker)).toEqual([]);
+    }),
+  );
+
   it.effect("has one that waited on a card go on and ask again", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;
@@ -220,10 +259,20 @@ describe.skipIf(!hasGit)("a deployment that continues cut turns", () => {
         }),
       );
       const told: Array<unknown> = [];
+      const cuts: Array<unknown> = [];
       world.onPublishOwn = (event) =>
-        Effect.sync(() => event.type === "turn.leftCut" && told.push(event.threadId));
+        Effect.sync(() => {
+          if (event.type === "turn.leftCut") told.push(event.threadId);
+          if (event.type === "turn.cut") cuts.push([event.threadId, event.turnId, event.startedAt]);
+        });
       expect(yield* sentAfterRestart(world, cut.goesOn)).toHaveLength(1);
       expect(told).toEqual([cut.left]);
+      expect(new Set(cuts)).toEqual(
+        new Set([
+          [cut.left, "cut-left", 1],
+          [cut.goesOn, "cut-goesOn", 1],
+        ]),
+      );
 
       // Without the option nothing goes on, so both are told of.
       const plain = yield* makeWorld;

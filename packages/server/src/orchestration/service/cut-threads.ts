@@ -8,7 +8,9 @@ import {
 import * as Effect from "effect/Effect";
 import type { ServerConfigShape } from "../../config.ts";
 import { takeBootContinuation } from "../../runtime/continuation-budget.ts";
+import type { ThreadStoreShape } from "../../persistence/thread-store.ts";
 import { continueCutThread } from "../cut-outward.ts";
+import { decodeOutbox } from "../outbox.ts";
 import type { OrchestrationKit } from "./kit.ts";
 
 /** Whether this deployment has every turn a restart cut carried on (`GRAM_CONTINUE_CUT_TURNS`). */
@@ -26,42 +28,85 @@ export const continuesCutWorkers = (
     ? continuesCutTurns(config, settings)
     : continueAfterRestart(settings);
 
+/** Whether a person stopped the thread's last turn: a cut before the stop took doesn't undo it. */
+export const stoppedByPerson = (
+  store: Pick<ThreadStoreShape, "lastTurn" | "wakeStopOf">,
+  threadId: ThreadId,
+): Effect.Effect<boolean> =>
+  Effect.gen(function* () {
+    const stop = yield* store.wakeStopOf(threadId);
+    return stop !== undefined && (yield* store.lastTurn(threadId))?.id === stop;
+  });
+
+/**
+ * Whether a cut turn of `thread` is left for its people: one they stopped; a thread that is
+ * archived, done, waiting for a limit or a machine, sent elsewhere or being switched to another
+ * session; and, in a workspace, one that is paused, whose orchestrator is being handed off, or
+ * whose worker's orchestrator is gone.
+ */
+export const leftToItsPeople = (
+  store: Pick<
+    ThreadStoreShape,
+    "getOutbox" | "getThread" | "lastTurn" | "listWorkspaces" | "wakeStopOf"
+  >,
+  thread: Thread,
+): Effect.Effect<boolean> =>
+  Effect.gen(function* () {
+    if (
+      thread.parked ||
+      thread.completedAt !== undefined ||
+      thread.limitWait !== undefined ||
+      thread.awaitingMachine !== undefined ||
+      thread.sentTo !== undefined ||
+      thread.sessionSwitch !== undefined
+    )
+      return true;
+    if (yield* stoppedByPerson(store, thread.id)) return true;
+    const workspaces = yield* store.listWorkspaces;
+    const led = workspaces.find((each) => each.workspace.orchestratorThreadId === thread.id);
+    if (led !== undefined)
+      return (
+        led.paused !== undefined ||
+        decodeOutbox(yield* store.getOutbox(led.workspace.id)).handoff !== undefined
+      );
+    if (thread.workspaceId === undefined && thread.spawnedBy === undefined) return false;
+    const holder = thread.spawnedBy?.threadId;
+    const state = workspaces.find((each) => each.workspace.orchestratorThreadId === holder);
+    return (
+      holder === undefined ||
+      state === undefined ||
+      state.paused !== undefined ||
+      (yield* store.getThread(holder).pipe(Effect.option))._tag === "None"
+    );
+  });
+
+/** Tells the event sink of each turn the restart cut off, before anything carries one on. */
+export const tellCut = ({ runtimes, hub }: Pick<OrchestrationKit, "runtimes" | "hub">) =>
+  Effect.forEach(
+    runtimes.cutAtBoot,
+    ({ threadId, id, startedAt }) =>
+      hub.publishOwn({ type: "turn.cut", threadId, turnId: id, startedAt }),
+    { discard: true },
+  );
+
 /**
  * Asks each thread the restart cut off mid-turn that is no workspace's worker (those are
  * `noteRestart`'s) to go on where it left off: a thread of its own, or an orchestrator. One that
- * waited on a card goes on too, and asks again: the restart dropped the card. Left for its people: one that is archived, done, waiting for a limit, a machine or an account, being handed
- * off, or in a paused workspace; one with a message queued, which opens it anyway; and one
+ * waited on a card goes on too, and asks again: the restart dropped the card. Not asked: one left
+ * to its people (`leftToItsPeople`); one with a message queued, which opens it anyway; and one
  * `takeBootContinuation` refuses.
  */
 export const continueCutThreads = (
-  kit: Pick<
-    OrchestrationKit,
-    "store" | "runtimes" | "publisher" | "orchestrators" | "workerWorkspaces" | "readOutbox"
-  >,
+  kit: Pick<OrchestrationKit, "store" | "runtimes" | "publisher" | "workerWorkspaces">,
   threads: ReadonlyArray<Thread>,
   cutOff: ReadonlySet<ThreadId>,
 ) =>
   Effect.gen(function* () {
-    const { store, runtimes, publisher, orchestrators, workerWorkspaces, readOutbox } = kit;
-    const workspaces = yield* store.listWorkspaces;
+    const { store, runtimes, publisher, workerWorkspaces } = kit;
     let continued = 0;
     for (const thread of threads) {
       if (!cutOff.has(thread.id) || workerWorkspaces.has(thread.id)) continue;
-      if (
-        thread.parked ||
-        thread.completedAt !== undefined ||
-        thread.limitWait !== undefined ||
-        thread.awaitingMachine !== undefined ||
-        thread.sentTo !== undefined ||
-        thread.sessionSwitch !== undefined
-      )
-        continue;
-      const led = orchestrators.get(thread.id);
-      if (led !== undefined) {
-        const state = workspaces.find((each) => each.workspace.id === led);
-        if (state === undefined || state.paused !== undefined) continue;
-        if ((yield* readOutbox(led)).handoff !== undefined) continue;
-      }
+      if (yield* leftToItsPeople(store, thread)) continue;
       if ((yield* store.listQueue(thread.id)).length > 0) continue;
       if (!(yield* takeBootContinuation(runtimes, thread.id, true))) continue;
       if (yield* continueCutThread(runtimes, publisher.stateFor, thread)) continued += 1;

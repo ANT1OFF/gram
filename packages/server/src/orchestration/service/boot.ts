@@ -4,6 +4,7 @@ import {
   continueCutThreads,
   continuesCutTurns,
   continuesCutWorkers,
+  tellCut,
   tellLeftCut,
 } from "./cut-threads.ts";
 import { workersOf, inErrorPause, AWAY_REASON, type OrchestrationKit } from "./kit.ts";
@@ -73,6 +74,7 @@ export const makeBoot = (kit: OrchestrationKit, deps: BootDeps) => {
     const threads = yield* store.listThreads;
     const settings = yield* store.getSettings;
     const cutOff = new Set<ThreadId>(runtimes.cutAtBoot.map((turn) => turn.threadId));
+    yield* tellCut(kit);
     for (const state of yield* store.listWorkspaces) yield* quarantineOutbox(state.workspace.id);
     for (const state of yield* store.listWorkspaces) {
       yield* reconcileQuestions(state.workspace.id);

@@ -1,9 +1,12 @@
 // The turn a machine gone for good took with it, carried on where the thread moved to. Over the
 // real runtime; which moves ask for it is in `move.test.ts`.
 import { describe, expect, it } from "@effect/vitest";
-import { applySettingsPatch } from "@gram/contracts";
+import { applySettingsPatch, InvalidState } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
+import type { TurnId } from "@gram/contracts";
+import type { OwnEvent } from "../events/event-hub.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ContinuationBudget } from "../runtime/continuation-budget.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
@@ -29,7 +32,9 @@ const running = (continueCutTurns = true) =>
       "the first send",
       fake.latest(thread.id).pipe(Effect.map((s) => s.sent.length === 1 && s)),
     );
-    const lost = makeLostContinuation({ continueCutTurns }, store, runtimes);
+    const told: Array<OwnEvent> = [];
+    const hub = { publishOwn: (event: OwnEvent) => Effect.sync(() => void told.push(event)) };
+    const lost = makeLostContinuation({ continueCutTurns }, store, runtimes, hub);
     const move = runtimes.relocate(thread.id, {
       from: thread.checkout,
       prepare: Effect.succeed({ ...thread.checkout, path: "/work/new-machine" }),
@@ -39,14 +44,18 @@ const running = (continueCutTurns = true) =>
       "a send on the new machine",
       fake.latest(thread.id).pipe(Effect.map((s) => s !== session && s.sent.length > 0 && s)),
     );
-    return { runtimes, store, fake, thread, session, lost, move, sentAfter };
+    return { runtimes, store, fake, thread, session, lost, move, sentAfter, told, hub };
   });
 
 describe("carrying on a turn its machine took with it", () => {
   it.effect("asks the thread to go on where it moved to, and not to do anything twice", () =>
     Effect.gen(function* () {
-      const { thread, lost, move, sentAfter } = yield* running();
+      const { store, thread, lost, move, sentAfter, told } = yield* running();
+      const cut = yield* store.lastTurn(thread.id);
       expect(yield* lost.owed(thread)).toBe(true);
+      expect(told).toEqual([
+        { type: "turn.cut", threadId: thread.id, turnId: cut?.id, startedAt: cut?.startedAt },
+      ]);
       yield* move;
       yield* lost.send(thread.id);
       const next = yield* sentAfter;
@@ -72,8 +81,8 @@ describe("carrying on a turn its machine took with it", () => {
 
   it.effect("owes nothing without the option, or once the turn has ended", () =>
     Effect.gen(function* () {
-      const { store, thread, lost, move } = yield* running();
-      expect(yield* makeLostContinuation({}, store, yield* ThreadRuntimes).owed(thread)).toBe(
+      const { store, thread, lost, move, hub } = yield* running();
+      expect(yield* makeLostContinuation({}, store, yield* ThreadRuntimes, hub).owed(thread)).toBe(
         false,
       );
       yield* move;
@@ -96,6 +105,51 @@ describe("carrying on a turn its machine took with it", () => {
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 
+  it.effect("owes nothing for a machine lost more than an hour ago", () =>
+    Effect.gen(function* () {
+      const { store, thread, lost, move } = yield* running();
+      yield* move;
+      const failed = yield* store.updateThread(thread.id, (current) => ({
+        ...current,
+        machineIncident: { at: 1, machine: "Sandbox", state: "lost" as const },
+      }));
+      yield* TestClock.adjust("2 hours");
+      expect(yield* lost.owed(failed)).toBe(false);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("still owes it on the retry of a move that failed after it ended the turn", () =>
+    Effect.gen(function* () {
+      const { runtimes, store, thread, lost, move, sentAfter } = yield* running();
+      expect(yield* lost.owed(thread)).toBe(true);
+      const failed = yield* runtimes
+        .relocate(thread.id, {
+          from: thread.checkout,
+          prepare: Effect.fail(new InvalidState({ message: "no room", threadId: thread.id })),
+          endWork: true,
+        })
+        .pipe(Effect.flip);
+      expect(failed.message).toBe("no room");
+      expect((yield* store.lastTurn(thread.id))?.endedAt).toBeDefined();
+      expect(yield* lost.owed(yield* store.getThread(thread.id))).toBe(true);
+      yield* move;
+      yield* lost.send(thread.id);
+      expect((yield* sentAfter).sent).toHaveLength(1);
+      expect(yield* lost.owed(yield* store.getThread(thread.id))).toBe(true);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("leaves a turn its person stopped, and a thread that is done", () =>
+    Effect.gen(function* () {
+      const { store, thread, lost } = yield* running();
+      expect(yield* lost.owed({ ...thread, completedAt: 1 })).toBe(false);
+      yield* store.putWakeStop(thread.id, "an-earlier-turn" as TurnId);
+      expect(yield* lost.owed(thread)).toBe(true);
+      yield* store.putWakeStop(thread.id, (yield* store.lastTurn(thread.id))!.id);
+      expect(yield* lost.owed(thread)).toBe(false);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
   it.effect("stops asking once the thread was carried on too often", () =>
     Effect.gen(function* () {
       const { runtimes, store, thread, move, fake, session } = yield* running();
@@ -104,11 +158,16 @@ describe("carrying on a turn its machine took with it", () => {
       while (
         continuationBudget.spendDurably(thread.id, MACHINE_RESTART_CONTINUATIONS, now) === "spent"
       );
-      const lost = makeLostContinuation({ continueCutTurns: true }, store, {
-        cutAtBoot: runtimes.cutAtBoot,
-        sendNotice: runtimes.sendNotice,
-        continuationBudget,
-      });
+      const lost = makeLostContinuation(
+        { continueCutTurns: true },
+        store,
+        {
+          cutAtBoot: runtimes.cutAtBoot,
+          sendNotice: runtimes.sendNotice,
+          continuationBudget,
+        },
+        undefined,
+      );
       yield* move;
       yield* lost.send(thread.id);
       for (let i = 0; i < 50; i++) yield* Effect.yieldNow;
