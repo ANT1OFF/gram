@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -14,7 +15,7 @@ import {
   stopChild,
   stopOwnedAgentsForUpdate,
 } from "./child-process.ts";
-import { findLaunchedAgent, pidExists, processLister } from "./launched-agent.ts";
+import { endOnceSeen, findLaunchedAgent, pidExists, processLister } from "./launched-agent.ts";
 import { startOpenCodeServer } from "./opencode/server.ts";
 
 const ARGS = ["serve", "--port", "0"];
@@ -215,6 +216,21 @@ describe.skipIf(process.platform === "win32")("an agent its launcher script leav
     },
     20_000,
   );
+
+  it("is looked for less and less often while no look answers, then ended", async () => {
+    const { child, script, agent } = await start(LAUNCHERS["a plain script"]);
+    const found = await findLaunchedAgent(child.pid!, script, ARGS);
+    expect(found).toMatchObject({ pid: agent });
+    const ps = listThrough("fail");
+    const ending = endOnceSeen(found!, 50);
+    await sleep(1_000);
+    expect(ps.reads()).toBeGreaterThan(0);
+    expect(ps.reads()).toBeLessThanOrEqual(5);
+    expect(alive(agent)).toBe(true);
+    ps.answer();
+    await ending;
+    expect(alive(agent)).toBe(false);
+  }, 15_000);
 
   it("ends it when the launcher goes by itself", async () => {
     const { child, agent } = await start(LAUNCHERS["a plain script"]);
