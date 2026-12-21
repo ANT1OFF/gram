@@ -5,6 +5,7 @@ import { useLayoutSync } from "@/lib/effects";
 import { useFollowBottom } from "@/lib/use-follow-bottom";
 import { formatClockTime } from "@/lib/time";
 import { useThreadsStore } from "@/stores/threads";
+import { CopyButton } from "./copy-command";
 import { JobSummary, useJobRequest } from "./job-card";
 import { currentJob } from "./worker-jobs";
 
@@ -59,6 +60,14 @@ export function WorkerJobs({
                 <div className="mb-2 wrap-anywhere">
                   {job.host} · Started {formatClockTime(job.startedAt)}
                 </div>
+                {job.command && (
+                  <div className="mb-2 flex items-start gap-2">
+                    <code className="min-w-0 flex-1 font-mono whitespace-pre-wrap text-foreground wrap-anywhere">
+                      {job.command}
+                    </code>
+                    <CopyButton command={job.command} testId="job-command-copy" />
+                  </div>
+                )}
                 {job.tail ? <JobOutput output={job.tail} /> : <p>No output</p>}
               </div>
             )}

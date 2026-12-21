@@ -2,9 +2,13 @@ import { ResourceName } from "./wake-conditions.ts";
 import { HostId, ThreadId } from "./ids.ts";
 import * as Schema from "effect/Schema";
 
+export const MAX_JOB_COMMAND = 8192;
+export const JobCommand = Schema.NonEmptyString.check(Schema.isMaxLength(MAX_JOB_COMMAND));
+
 export const WorkerJob = Schema.Struct({
   id: Schema.String,
   label: Schema.String.check(Schema.isMaxLength(100)),
+  command: Schema.optionalKey(JobCommand),
   host: Schema.String,
   hostId: Schema.optionalKey(HostId),
   startedAt: Schema.Number,
