@@ -1,4 +1,5 @@
 import { shortcutPressed } from "@/keyboard/bindings";
+import { holdBodyKeys } from "@/keyboard/key-hold";
 
 import { stepBack } from "./companion-host";
 import { useCompanion, type CompanionState } from "./companion-store";
@@ -32,6 +33,15 @@ const typing = (element: HTMLElement): boolean =>
 export function followPage(layer: HTMLElement): () => void {
   let place: PagePlace = NOWHERE;
   let held = false;
+  let release: (() => void) | undefined;
+  const hold = (on: boolean) => {
+    held = on;
+    if (on) release ??= holdBodyKeys();
+    else {
+      release?.();
+      release = undefined;
+    }
+  };
   const inLayer = (node: Node | null) => node !== null && layer.contains(node);
   const note = () => {
     if (held) return;
@@ -50,25 +60,25 @@ export function followPage(layer: HTMLElement): () => void {
   const take = () => {
     if (held) return;
     note();
-    held = true;
+    hold(true);
   };
   const onFocusIn = (event: FocusEvent) => {
     if (event.target instanceof Node && inLayer(event.target)) {
-      held = true;
+      hold(true);
       return;
     }
-    held = false;
+    hold(false);
     note();
   };
   const onPointerDown = (event: PointerEvent) => {
     if (event.target instanceof Node && inLayer(event.target)) take();
-    else held = false;
+    else hold(false);
   };
   const giveBack = () => {
     const active = document.activeElement;
     const stillHere = active === null || active === document.body || inLayer(active);
     const back = place;
-    held = false;
+    hold(false);
     if (!stillHere) return;
     if (back.element !== undefined && back.element.isConnected)
       back.element.focus({ preventScroll: true, focusVisible: typing(back.element) });
@@ -91,7 +101,12 @@ export function followPage(layer: HTMLElement): () => void {
       return;
     if (shortcutPressed("view.companion", event)) return;
     event.stopPropagation();
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape") {
+      const plain = !event.ctrlKey && !event.metaKey && !event.altKey;
+      if (plain && (event.key.length === 1 || event.key === "Enter")) event.preventDefault();
+      return;
+    }
+    if (layer.querySelector("[data-testid='companion-peek'][data-pinned]") !== null) return;
     event.preventDefault();
     stepBack("overlay");
   };

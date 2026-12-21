@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { flakyAsked } from "./seed-asks";
+import { flakyAsked, parkSeedAsks } from "./seed-asks";
 import { openOrchestrator, threadRow } from "./thread-row";
 import { inboxEntry } from "./open-notifications";
 
@@ -244,4 +244,72 @@ test("Quiet when idle: the window goes quiet by itself, and only when on", async
     await page.mouse.move(10 + minute, 300);
   }
   await expect(page.getByTestId("quiet-layer")).toBeHidden();
+});
+
+test("with the companion over Quiet, a press on its words keeps 1 from answering the card until the person is back", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await start(page);
+  await goTo(page, PUSH);
+  const before = await total(page);
+  const undo = quiet(page).getByTestId("quiet-undo-line");
+
+  await page.keyboard.press("ControlOrMeta+Alt+6");
+  await expect(page.getByTestId("companion")).toHaveAttribute("data-companion-overlay", "true");
+  await page.getByTestId("companion-avatar").click();
+  const bubble = page.getByTestId("companion-bubble");
+  await bubble.getByTestId("companion-history").click({ position: { x: 4, y: 4 } });
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  await page.clock.runFor(SETTLED_MS);
+  for (const key of ["1", "2", "3", "ControlOrMeta+Enter"]) await page.keyboard.press(key);
+  await expect(undo).toHaveCount(0);
+  await expect(card(page)).toContainText(PUSH);
+  expect(await total(page)).toBe(before);
+
+  await page.keyboard.press("Escape");
+  await expect(bubble).toHaveCount(0);
+  await settle(page);
+  await page.keyboard.press("1");
+  await expect(undo).toContainText("Allowed 3");
+});
+
+test("Quiet that drops in by itself while the companion holds the keyboard answers nothing to 1 until the person is back", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await seed(page, { layout: { quietWhenIdle: true } });
+  await flakyAsked(page);
+  // Quiet when idle waits for nothing to be asked: every ask parked until Quiet is up.
+  await page.evaluate(() => window.gramMock!.park("t-flaky" as never, true));
+  await parkSeedAsks(page);
+
+  await page.keyboard.press("ControlOrMeta+Alt+6");
+  await expect(page.getByTestId("companion")).toHaveAttribute("data-companion-overlay", "true");
+  await page.getByTestId("companion-avatar").click();
+  await page
+    .getByTestId("companion-bubble")
+    .getByTestId("companion-history")
+    .click({ position: { x: 4, y: 4 } });
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+
+  // Quiet mounts under the companion that holds the keys, and an ask turns up in it.
+  await page.clock.fastForward("06:00");
+  await expect(page.getByTestId("quiet-layer")).toBeVisible();
+  await page.evaluate(() => window.gramMock!.park("t-flaky" as never, false));
+  await expect(card(page)).toContainText("git push origin fix/flaky-retry");
+  const before = await total(page);
+  const undo = quiet(page).getByTestId("quiet-undo-line");
+  await page.clock.runFor(SETTLED_MS);
+  for (const key of ["1", "2", "3", "ControlOrMeta+Enter"]) await page.keyboard.press(key);
+  await page.clock.runFor(SETTLED_MS);
+  await expect(undo).toHaveCount(0);
+  await expect(card(page)).toContainText("git push origin fix/flaky-retry");
+  expect(await total(page)).toBe(before);
+
+  // A press on the page gives the keys back: 1 answers the card again.
+  await position(page).click();
+  await settle(page);
+  await page.keyboard.press("1");
+  await expect(undo).toContainText("Allowed");
 });

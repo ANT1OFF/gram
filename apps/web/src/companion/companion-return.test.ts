@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
 
+import { plainKeysReach } from "@/orchestration/ask-keys";
+
 import { followPage } from "./companion-return";
 import { useCompanion } from "./companion-store";
 
@@ -124,7 +126,9 @@ describe("Escape under the companion", () => {
 });
 
 const press = (key: string) =>
-  document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  document.body.dispatchEvent(
+    new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+  );
 
 const heard = () => {
   const reached: string[] = [];
@@ -168,6 +172,57 @@ describe("the page's shortcuts under the companion", () => {
     press("1");
     expect(ear.reached).toEqual(["1", "1"]);
     ear.stop();
+    stop();
+  });
+});
+
+describe("page key handlers that listen before the companion does", () => {
+  it("find their plain keys out of reach and taken, and keep copying and Tab", () => {
+    const { layer, draft, icon } = page();
+    const seen: { key: string; reach: boolean; taken: () => boolean }[] = [];
+    const early = (event: KeyboardEvent) =>
+      seen.push({
+        key: event.key,
+        reach: plainKeysReach(event.target as Element, document.body),
+        taken: () => event.defaultPrevented,
+      });
+    window.addEventListener("keydown", early, true);
+    const stop = followPage(layer);
+    useCompanion.getState().setOpen(true);
+    icon.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    press("1");
+    press("Enter");
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true, cancelable: true }),
+    );
+    press("Tab");
+    expect(seen.map((each) => [each.key, each.reach, each.taken()])).toEqual([
+      ["1", false, true],
+      ["Enter", false, true],
+      ["c", false, false],
+      ["Tab", false, false],
+    ]);
+    draft.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    expect(plainKeysReach(document.body, document.body)).toBe(true);
+    window.removeEventListener("keydown", early, true);
+    stop();
+    expect(plainKeysReach(document.body, document.body)).toBe(true);
+  });
+
+  it("leave Escape to a pinned peek, so it closes and the chat stays", () => {
+    const { layer, icon } = page();
+    const peek = document.createElement("div");
+    peek.dataset["testid"] = "companion-peek";
+    peek.dataset["pinned"] = "true";
+    layer.append(peek);
+    const stop = followPage(layer);
+    useCompanion.getState().setOpen(true);
+    icon.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    press("Escape");
+    expect(useCompanion.getState().open).toBe(true);
+    peek.remove();
+    press("Escape");
+    expect(useCompanion.getState().open).toBe(false);
     stop();
   });
 });

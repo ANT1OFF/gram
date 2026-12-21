@@ -1177,7 +1177,7 @@ export function ApprovalCard({
   const keysReach = () => {
     const card = cardRef.current;
     const focus = document.activeElement;
-    if (focus === null || focus === document.body) return true;
+    if (focus === null || focus === document.body) return plainKeysReach(focus, document.body);
     if (card === null) return false;
     const view = card.closest(KEY_AREA);
     const paging = focus.closest(APPROVAL_NAV) !== null && focus.closest(KEY_AREA) === view;

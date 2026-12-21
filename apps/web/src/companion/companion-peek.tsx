@@ -341,6 +341,7 @@ function PeekView({
             return placePeek(node);
           }}
           data-testid="companion-peek"
+          data-pinned={pinned || undefined}
           className="companion-peek absolute inset-x-2 z-10 flex flex-col gap-2 overflow-y-auto overscroll-contain rounded-xl p-2.5"
         >
           <UnreadList items={unread.items} onOpen={openUnread} onDismiss={unread.read} />
