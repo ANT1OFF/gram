@@ -26,7 +26,6 @@ import {
   LIST_LIMIT,
   mayBeOutside,
   mentionForms,
-  mentionHints,
   openForRead,
   type OutsideGate,
   previewTarget,
@@ -35,7 +34,6 @@ import {
   resolveFileRefs,
   resolveScoped,
   resolveScopedIn,
-  writesPath,
 } from "../../fs/files.ts";
 import { browseFolders, expandHome } from "../../fs/folders.ts";
 import { isSecretPath, refuseSecretNow, refuseSecretPath } from "../../fs/secret-paths.ts";
@@ -43,6 +41,7 @@ import { ServerConfig } from "../../config.ts";
 import { openerFenced } from "../../platform/opener.ts";
 import { IMAGE_MAX_BYTES, readImage } from "../../fs/images.ts";
 import { makeVocabularyCache, projectTerms } from "../../fs/vocabulary.ts";
+import { makeWrittenPaths } from "../../fs/written-paths.ts";
 import type { HostFileReads, OutsideAllowed } from "../../host/file-reads.ts";
 import { machineNames } from "../../host/machine-name.ts";
 import { SEARCH_MAX_PAGE, SEARCH_PAGE } from "../../fs/search.ts";
@@ -143,12 +142,7 @@ export const fsHandlers = Effect.gen(function* () {
       ? Effect.succeed(undefined)
       : threadOf(threadId).pipe(Effect.map((thread) => effectiveCheckout(thread).path));
 
-  const mentioned = (threadId: ThreadId, path: string) =>
-    Effect.gen(function* () {
-      const forms = mentionForms(path);
-      const texts = yield* store.messageTextsWith(threadId, [...forms, ...mentionHints(forms)]);
-      return texts.some((text) => writesPath(text, forms));
-    });
+  const mentioned = makeWrittenPaths(store);
   const wrote = (threadId: ThreadId, path: string) =>
     Effect.gen(function* () {
       const forms = mentionForms(path);

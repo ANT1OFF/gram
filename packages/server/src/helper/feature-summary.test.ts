@@ -188,6 +188,7 @@ describe("feature card summary", () => {
       "Endpoint in review, waiting on #88.",
     );
     expect(validFeatureSummary("Two. Sentences.")).toBeUndefined();
+    expect(validFeatureSummary("`queue.ts` waits on #88.")).toBe("queue.ts waits on #88.");
     expect(validFeatureSummary("**bold**")).toBeUndefined();
     expect(validFeatureSummary("x".repeat(201))).toBeUndefined();
   });
