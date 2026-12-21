@@ -537,6 +537,11 @@ test("a drag whose release never arrives ends on blur or a buttonless move, neve
   await page.mouse.down();
   await page.mouse.move(cx - 60, cy + 60, { steps: 6 });
   await expect(anchor).toHaveAttribute("data-dragging", "true");
+  await page.getByTestId("companion-avatar").dispatchEvent("pointercancel", {
+    pointerId: 42,
+    pointerType: "touch",
+  });
+  await expect(anchor).toHaveAttribute("data-dragging", "true");
   await page.evaluate(() => window.dispatchEvent(new Event("blur")));
   await expect(anchor).not.toHaveAttribute("data-dragging", "true");
   await page.mouse.up();

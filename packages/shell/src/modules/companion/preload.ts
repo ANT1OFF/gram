@@ -37,8 +37,10 @@ export const companionPreload = (
     fit: (size) => ipc.send(Channels.companionFit, { ...size, scale: globalThis.devicePixelRatio }),
     moveBy: (delta) => ipc.invoke(Channels.companionMoveBy, delta),
     placement: () => ipc.invoke(Channels.companionPlacement),
-    dragStart: (grip) => ipc.send(Channels.companionDragStart, grip),
-    dragEnd: () => ipc.send(Channels.companionDragEnd),
+    dragStart: (grip) =>
+      ipc.send(Channels.companionDragStart, { ...grip, scale: globalThis.devicePixelRatio }),
+    dragHeld: () => ipc.send(Channels.companionDragHeld),
+    dragEnd: (cancelled) => ipc.send(Channels.companionDragEnd, cancelled),
     onClosed: (callback) => ipc.subscribe<void>(Channels.companionClosed, () => callback()),
     showApp: (threadId) => ipc.invoke(Channels.companionShowApp, threadId),
     setWorkspaces: (list) => ipc.send(Channels.companionWorkspaces, list),

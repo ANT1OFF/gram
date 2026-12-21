@@ -702,11 +702,18 @@ export interface DesktopCompanion {
   placement(): Promise<CompanionCorner>;
   /**
    * The companion window follows the pointer until `dragEnd`, moved by the shell from where the
-   * pointer is. `grip` is where in the window the press was, in the window's own pixels; the
-   * window hasn't moved since, so it pins the drag to the press exactly.
+   * pointer is. The grip is in CSS pixels from the resting square at `corner`, independent
+   * of any hint or panel. Without a corner it is relative to the whole window.
    */
-  dragStart?(grip: { readonly x: number; readonly y: number }): void;
-  dragEnd?(): void;
+  dragStart?(grip: {
+    readonly x: number;
+    readonly y: number;
+    readonly corner?: CompanionCorner;
+  }): void;
+  /** Renews a drag while its initiating pointer still has capture, even during a pause. */
+  dragHeld?(): void;
+  /** Cancellation keeps the last move, without following a pointer that lost capture. */
+  dragEnd?(cancelled?: boolean): void;
   /** Called in the app's windows when the companion window closed, by `close` or otherwise. */
   onClosed(callback: () => void): () => void;
   /**

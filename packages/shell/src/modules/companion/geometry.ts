@@ -40,6 +40,14 @@ const isCorner = (value: unknown): value is CompanionCorner =>
   value === "bottom-left" ||
   value === "bottom-right";
 
+const readScale = (input: unknown): number | undefined => {
+  const scale =
+    typeof input === "object" && input !== null && "scale" in input ? input.scale : undefined;
+  return typeof scale === "number" && Number.isFinite(scale) && scale >= 0.25 && scale <= 8
+    ? scale
+    : undefined;
+};
+
 /**
  * A fit request as the page sent it, or `undefined` when it isn't one. Its size is in the page's
  * CSS pixels; `scale` is the page's device pixel ratio, when the preload added it.
@@ -56,7 +64,7 @@ export function readFit(input: unknown):
   if (typeof input !== "object" || input === null) return undefined;
   const corner = "corner" in input ? input.corner : undefined;
   if (!isCorner(corner)) return undefined;
-  const scale = "scale" in input ? input.scale : undefined;
+  const scale = readScale(input);
   const width = sizeOf("width" in input ? input.width : undefined, COMPANION_MAX_WIDTH);
   const height = sizeOf("height" in input ? input.height : undefined, COMPANION_MAX_HEIGHT);
   const room = "room" in input ? input.room : undefined;
@@ -64,9 +72,7 @@ export function readFit(input: unknown):
     width,
     height,
     corner,
-    ...(typeof scale === "number" && Number.isFinite(scale) && scale >= 0.25 && scale <= 8
-      ? { scale }
-      : {}),
+    ...(scale !== undefined ? { scale } : {}),
     ...(typeof room === "object" && room !== null
       ? {
           room: {
@@ -146,6 +152,15 @@ export function readPoint(input: unknown): { readonly x: number; readonly y: num
     : undefined;
 }
 
+/** A grip is relative to the resting square, or the window for older callers. */
+export function readGrip(input: unknown) {
+  const point = readPoint(input);
+  if (point === undefined) return undefined;
+  const corner =
+    typeof input === "object" && input !== null && "corner" in input ? input.corner : undefined;
+  return { ...point, corner: isCorner(corner) ? corner : undefined, scale: readScale(input) };
+}
+
 /**
  * `current` resized to `width` × `height` with `corner` held still, kept inside `area`. With
  * `room` it then reaches that much further from the corner, as far as `area` goes and no further,
@@ -200,11 +215,11 @@ export const startBox = (area: Box): Box => ({
 });
 
 /** The icon inside the companion window: its resting square, in the corner the window grows from. */
-export const iconOf = (window: Box, corner: CompanionCorner): Box => ({
-  x: corner.endsWith("right") ? window.x + window.width - RESTING_SIZE : window.x,
-  y: corner.startsWith("bottom") ? window.y + window.height - RESTING_SIZE : window.y,
-  width: RESTING_SIZE,
-  height: RESTING_SIZE,
+export const iconOf = (window: Box, corner: CompanionCorner, side = RESTING_SIZE): Box => ({
+  x: corner.endsWith("right") ? window.x + window.width - side : window.x,
+  y: corner.startsWith("bottom") ? window.y + window.height - side : window.y,
+  width: side,
+  height: side,
 });
 
 /** The corner of `area` that `box` sits nearest: where the icon goes, so the window grows inward. */

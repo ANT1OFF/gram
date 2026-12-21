@@ -16,7 +16,9 @@ import type { ShellIpc } from "../ipc.ts";
 import {
   cornerIn,
   fitBox,
+  iconOf,
   readFit,
+  readGrip,
   readPoint,
   readStep,
   readWorkspaces,
@@ -27,7 +29,8 @@ import {
 } from "./geometry.ts";
 import { watchAmbient } from "./ambient.ts";
 import { overlaps, stepAside, trackWindowDrop } from "./aside.ts";
-import { FOLLOW_MS, followPointer, type Point } from "./follow.ts";
+import type { Point } from "./follow.ts";
+import { createDrag, type DragPlacer, type PageScale } from "./drag.ts";
 import { latestOnly } from "./latest.ts";
 import { createSetupRelay, readSetupEntry } from "./setup-relay.ts";
 import { installAwareness } from "./awareness-ipc.ts";
@@ -55,8 +58,6 @@ import {
 } from "./surroundings.ts";
 import { waylandSocket, watchWaylandIdle } from "./wayland-idle.ts";
 
-const DRAG_LIMIT_MS = 10_000;
-const DRAG_STILL_MS = 3_000;
 const MONITOR_SETTLE_MS = 1_000;
 /** Idle this long is away. */
 export const AWAY_AFTER_MS = 10 * 60_000;
@@ -96,22 +97,12 @@ export interface CompanionDeps {
   readonly log?: (message: string, error?: unknown) => void;
 }
 
-interface Placer {
+interface Placer extends DragPlacer {
   mapped(): Promise<unknown>;
-  cursor(): Promise<Point | undefined>;
-  dragMover(): Promise<((box: Box) => Promise<void>) | undefined>;
-  bounds(): Promise<Box | undefined>;
-  areas(): Promise<readonly Box[]>;
   attached(): Promise<boolean>;
   set(box: Box): Promise<void>;
-  perCssPixel(at: Box, page: PageScale): Promise<number>;
   focus(): Promise<void>;
   giveBack(): Promise<void>;
-}
-
-interface PageScale {
-  readonly ratio: number | undefined;
-  readonly zoom: number;
 }
 
 const electronPlacer = (win: BrowserWindow): Placer => ({
@@ -171,7 +162,7 @@ const compositorOrElectronPlacer = (
       if (mapped && !win.isDestroyed()) win.setResizable(true);
       return mapped;
     },
-    cursor: async () => (await hyprland.cursor()) ?? fallback.cursor(),
+    cursor: hyprland.cursor,
     dragMover: async () => (await hyprland.dragMover()) ?? fallback.dragMover(),
     bounds: async () => {
       const at = await hyprland.bounds();
@@ -324,9 +315,9 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
   const dropped = trackWindowDrop();
   let listening = false;
   let pending: CompanionCommand | undefined;
-  let drag:
-    | Promise<{ readonly stop: () => Promise<Box>; readonly area: Box } | undefined>
-    | undefined;
+  let restingSide = RESTING_SIZE;
+  let pressedAt: Promise<Point | undefined> | undefined;
+  let drag: ReturnType<typeof createDrag> | undefined;
 
   const log = deps.log ?? (() => undefined);
   const live = () => win !== undefined && !win.isDestroyed();
@@ -409,12 +400,30 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     placer = compositorOrElectronPlacer(created, deps.title, () => drag !== undefined);
     corner = "top-right";
     known = undefined;
+    restingSide = RESTING_SIZE;
+    pressedAt = undefined;
     markCompanionWindow(created.webContents);
     created.webContents.on("before-input-event", (_event, input) => gesture.key(input));
-    created.webContents.on("before-mouse-event", (_event, mouse) => gesture.mouse(mouse));
+    created.webContents.on("before-mouse-event", (_event, mouse) => {
+      gesture.mouse(mouse);
+      if (win !== created) return;
+      if (mouse.type === "mouseDown" && mouse.button === "left")
+        pressedAt = placer?.cursor().catch(() => undefined);
+      if (mouse.type === "mouseMove") drag?.tick();
+      if (mouse.type === "mouseUp" && mouse.button === "left") {
+        pressedAt = undefined;
+        drag?.end(true);
+      }
+    });
+    created.webContents.on("blur", () => {
+      if (win === created) drag?.end(false);
+    });
     listening = false;
     created.webContents.on("did-start-navigation", (event) => {
-      if (event.isMainFrame && !event.isSameDocument && win === created) listening = false;
+      if (event.isMainFrame && !event.isSameDocument && win === created) {
+        drag?.end(false);
+        listening = false;
+      }
     });
     const socket = waylandHyprland();
     if (socket !== undefined && stopWatching === undefined)
@@ -439,8 +448,8 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
       if (!created.isDestroyed()) created.close();
     });
     created.once("closed", () => {
-      void endDrag();
       if (win === created) {
+        drag?.end(false);
         win = undefined;
         placer = undefined;
       }
@@ -470,8 +479,12 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     active.pid === process.pid && active.title === deps.title;
 
   let checkPins = true;
-  const onActive = (socket: string, active: ActiveWindow | undefined, clientsJson?: string) =>
-    serial(async () => {
+  const onActive = (socket: string, active: ActiveWindow | undefined, clientsJson?: string) => {
+    if (drag !== undefined) {
+      checkPins = true;
+      return;
+    }
+    return serial(async () => {
       if (drag !== undefined || placer === undefined || known === undefined) {
         checkPins = true;
         return;
@@ -496,13 +509,14 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
       }
       const look = dropped(active !== undefined && !isSelf(active) ? active : undefined);
       if (look === undefined) return;
-      if (known.box.width !== RESTING_SIZE || known.box.height !== RESTING_SIZE) return;
+      if (known.box.width !== restingSide || known.box.height !== restingSide) return;
       const to = stepAside(known.box, look.box, known.area);
       if (to === undefined) return;
       aside = { home: known.box, from: look.address };
       log("companion: stepping aside from a window dropped on it");
       await put(to, known.area);
     });
+  };
 
   const startAmbient = () => {
     const socket = waylandHyprland();
@@ -546,6 +560,7 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
       tellClosed();
       return;
     }
+    drag?.end(false);
     await serial(where);
     win?.close();
   };
@@ -596,7 +611,7 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
   ipc.handle(Channels.companionPlacement, async (_input, event) => {
     if (!own(event.sender)) return corner;
     const at = await serial(where);
-    if (at !== undefined) corner = cornerIn(at.box, at.area);
+    if (at !== undefined) corner = cornerIn(iconOf(at.box, corner, restingSide), at.area);
     return corner;
   });
   const fit = latestOnly<{
@@ -612,6 +627,7 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
       const at = await where();
       if (at === undefined || placer === undefined) return;
       const perCssPixel = await placer.perCssPixel(at.box, page);
+      restingSide = scaled({ width: RESTING_SIZE, height: RESTING_SIZE }, perCssPixel).width;
       const asked = scaled(size, perCssPixel);
       await put(
         fitBox(
@@ -633,55 +649,29 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     });
   });
   ipc.on(Channels.companionDragStart, (event, input) => {
-    const grip = readPoint(input);
-    if (grip === undefined || !own(event.sender) || drag !== undefined) return;
-    const started = serial(async () => {
-      const at = await where();
-      if (at === undefined || placer === undefined) return undefined;
-      const [mover, areas] = await Promise.all([placer.dragMover(), placer.areas()]);
-      if (mover === undefined) return undefined;
-      const follow = followPointer(
-        at.box,
-        { x: at.box.x + grip.x, y: at.box.y + grip.y },
-        {
-          cursor: () => placer?.cursor() ?? Promise.resolve(undefined),
-          move: mover,
-          clamp: (box) => within(box, areaFor(box, areas) ?? at.area),
-          still: {
-            ticks: Math.round(DRAG_STILL_MS / FOLLOW_MS),
-            onStill: () => void endDrag(),
-          },
-          every: (ms, tick) => {
-            const timer = setInterval(tick, ms);
-            const limit = setTimeout(() => void endDrag(), DRAG_LIMIT_MS);
-            return () => {
-              clearInterval(timer);
-              clearTimeout(limit);
-            };
-          },
-        },
-      );
-      return { stop: follow.stop, area: at.area };
+    const grip = readGrip(input);
+    const owner = placer;
+    if (grip === undefined || !own(event.sender) || drag !== undefined || owner === undefined)
+      return;
+    const session = createDrag(owner, grip, event.sender.getZoomFactor(), pressedAt, log, () => {
+      if (drag === session) drag = undefined;
     });
-    drag = started;
-    void started.then((follow) => {
-      if (follow === undefined && drag === started) drag = undefined;
-    });
+    drag = session;
+    void serial(async () => {
+      if (placer !== owner) return;
+      const result = await session.run(restingSide);
+      if (result === undefined || placer !== owner) return;
+      aside = undefined;
+      dropped(undefined);
+      known = result;
+      if (known.box.width === restingSide && known.box.height === restingSide)
+        corner = cornerIn(known.box, known.area);
+      remember(true);
+    }).finally(() => session.end(false));
   });
-  const endDrag = async () => {
-    const started = drag;
-    if (started === undefined) return;
-    const follow = await started;
-    drag = undefined;
-    if (follow === undefined) return;
-    const landed = await follow.stop();
-    aside = undefined;
-    dropped(undefined);
-    const area = known === undefined ? follow.area : known.area;
-    known = { box: landed, area };
-    corner = cornerIn(landed, area);
-    remember(true);
-  };
+  ipc.on(Channels.companionDragHeld, (event) => {
+    if (own(event.sender)) drag?.held();
+  });
   const setup = createSetupRelay({
     toPage: (entry) => tellPage(Channels.companionSetup, entry),
     toApps:
@@ -712,8 +702,8 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     const quiet = readQuiet(input);
     if (quiet !== undefined && own(event.sender)) deps.onQuiet?.(quiet);
   });
-  ipc.on(Channels.companionDragEnd, (event) => {
-    if (own(event.sender)) void endDrag();
+  ipc.on(Channels.companionDragEnd, (event, cancelled) => {
+    if (own(event.sender)) drag?.end(cancelled !== true);
   });
   ipc.handle(Channels.companionMoveBy, async (input, event) => {
     const step = readStep(input);
@@ -736,8 +726,10 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     command,
     /** Hides the companion window when it shows, shows it (opening it if needed) when it doesn't. */
     toggleShown: () => {
-      if (live() && win?.isVisible() === true) win.hide();
-      else open();
+      if (live() && win?.isVisible() === true) {
+        drag?.end(false);
+        win.hide();
+      } else open();
     },
     /** Brings the app's window forward. */
     showApp: () => toApp(),
