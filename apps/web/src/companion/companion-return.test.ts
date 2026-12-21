@@ -123,6 +123,55 @@ describe("Escape under the companion", () => {
   });
 });
 
+const press = (key: string) =>
+  document.body.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+
+const heard = () => {
+  const reached: string[] = [];
+  const onPage = (event: KeyboardEvent) => reached.push(event.key);
+  window.addEventListener("keydown", onPage);
+  return { reached, stop: () => window.removeEventListener("keydown", onPage) };
+};
+
+describe("the page's shortcuts under the companion", () => {
+  it("never hears a key after a press on the companion's plain text left focus on the page's body", () => {
+    const { layer } = page();
+    const words = document.createElement("p");
+    words.textContent = "A reply";
+    layer.append(words);
+    const stop = followPage(layer);
+    useCompanion.getState().setOpen(true);
+    const ear = heard();
+    words.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    expect(document.activeElement).toBe(document.body);
+    press("1");
+    press("2");
+    press("a");
+    expect(ear.reached).toEqual([]);
+    ear.stop();
+    stop();
+  });
+
+  it("hears them again once the person presses back in the page, or the companion closes", () => {
+    const { layer, draft, icon } = page();
+    const stop = followPage(layer);
+    useCompanion.getState().setOpen(true);
+    const ear = heard();
+    icon.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    press("1");
+    draft.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    press("1");
+    icon.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    press("1");
+    useCompanion.getState().setOpen(false);
+    (document.activeElement as HTMLElement | null)?.blur();
+    press("1");
+    expect(ear.reached).toEqual(["1", "1"]);
+    ear.stop();
+    stop();
+  });
+});
+
 describe("reaching the companion by keyboard", () => {
   it("keeps where the page's focus was when Tab moves into the companion", () => {
     const { layer, draft, icon } = page();

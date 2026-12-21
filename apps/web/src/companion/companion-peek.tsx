@@ -202,10 +202,11 @@ function PeekView({
     if (!shown) return undefined;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      const active = document.activeElement;
       const focusInside =
-        peekRef.current?.contains(document.activeElement) === true ||
-        document.activeElement === toplineRef.current;
-      if (!pinned && !focusInside) return;
+        peekRef.current?.contains(active) === true || active === toplineRef.current;
+      const nowhere = active === null || active === document.body;
+      if (!focusInside && !(pinned && nowhere)) return;
       event.preventDefault();
       closePeek();
       toplineRef.current?.focus();

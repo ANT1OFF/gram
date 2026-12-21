@@ -120,6 +120,59 @@ test("over the page: keys pressed in the companion never reach the page's shortc
   await expect(page.getByTestId("app-shell")).toBeVisible();
 });
 
+test("after a press on the companion's words, the page's approval keys answer nothing until the person is back", async ({
+  page,
+}) => {
+  await openOverThread(page);
+  await page.evaluate(() => {
+    const mock = window.gramMock!;
+    const record = window as unknown as { answered: string[] };
+    record.answered = [];
+    const respond = mock.respond.bind(mock);
+    mock.respond = async (threadId, requestId, ...rest) => {
+      record.answered.push(requestId);
+      return respond(threadId, requestId, ...rest);
+    };
+    void mock.simulateRequest(
+      "t-flaky" as never,
+      {
+        kind: "approval",
+        id: "r-under",
+        toolName: "Bash",
+        displayName: "Bash",
+        input: { command: "echo under the companion" },
+        suggestions: [],
+      } as never,
+    );
+  });
+  const answered = () =>
+    page.evaluate(() => (window as unknown as { answered: string[] }).answered);
+  const card = page
+    .getByTestId("app-shell")
+    .getByTestId("approval-card")
+    .filter({ hasText: "echo under the companion" });
+  await expect(card).toBeVisible();
+  const shownAt = Date.now();
+
+  await page.getByTestId("companion-avatar").click();
+  const bubble = page.getByTestId("companion-bubble");
+  await bubble.getByTestId("companion-history").click({ position: { x: 4, y: 4 } });
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  await expect.poll(() => Date.now() - shownAt, { intervals: [100] }).toBeGreaterThan(600);
+  for (const key of ["1", "2", "3"]) await page.keyboard.press(key);
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  expect(await answered()).toEqual([]);
+  await expect(card).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(bubble).toHaveCount(0);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("1");
+  await expect.poll(async () => (await answered()).length).toBe(1);
+});
+
 test("Mod+Enter sends once and gives the keyboard back; a held Enter sends nothing more", async ({
   page,
 }) => {

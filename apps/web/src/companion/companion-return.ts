@@ -1,3 +1,5 @@
+import { shortcutPressed } from "@/keyboard/bindings";
+
 import { stepBack } from "./companion-host";
 import { useCompanion, type CompanionState } from "./companion-store";
 
@@ -23,7 +25,9 @@ const typing = (element: HTMLElement): boolean =>
  * companion closes with the keyboard still in it, focus and the selection go back there, without
  * scrolling the page; a person who moved on in the page since keeps where they are. Escape with
  * nothing focused after the person last pressed in the companion steps back in the companion, not
- * the page. Returns the stop, which also hands the keyboard back when the layer goes.
+ * the page, and no other key reaches the page's shortcuts (a "1" never answers the page's approval)
+ * until the person goes back to the page or the companion closes. Returns the stop, which also
+ * hands the keyboard back when the layer goes.
  */
 export function followPage(layer: HTMLElement): () => void {
   let place: PagePlace = NOWHERE;
@@ -81,12 +85,14 @@ export function followPage(layer: HTMLElement): () => void {
     for (const range of kept) selection.addRange(range);
   };
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== "Escape" || !held || event.defaultPrevented) return;
+    if (!held || event.defaultPrevented) return;
     const target = event.target;
     if (target !== document.body && target !== document.documentElement && target !== document)
       return;
-    event.preventDefault();
+    if (shortcutPressed("view.companion", event)) return;
     event.stopPropagation();
+    if (event.key !== "Escape") return;
+    event.preventDefault();
     stepBack("overlay");
   };
   note();
