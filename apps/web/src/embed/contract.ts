@@ -510,6 +510,28 @@ export interface ShellDocument {
   readonly title?: (page: ShellDocumentPage) => string;
 }
 
+/** How one message sent to a thread is shown, where the embedding app knows more about it. */
+export interface ShellSentMessage {
+  /** The words shown in place of what was sent. What the agent read is not changed. */
+  readonly text: string;
+  /** Where it came from, over the message: "From Slack". */
+  readonly label?: string;
+  /**
+   * Shows only `label`, as a quiet line that opens to the text: for a message the app itself sent,
+   * which nobody needs to read to follow the conversation. Ignored without a `label`.
+   */
+  readonly folded?: boolean;
+}
+
+/** What the embedding app says about the messages sent to threads. */
+export interface ShellSentMessages {
+  /**
+   * Given a message as it was sent; `undefined` shows it as it is. Called as the transcript is
+   * drawn, so it answers from the text alone, at once and the same each time.
+   */
+  readonly read: (text: string) => ShellSentMessage | undefined;
+}
+
 /** A repository the embedding app offers to clone. */
 export interface ShellRepository {
   /** `owner/name`, as typed into the field when it is chosen. */
@@ -833,6 +855,8 @@ export interface ShellContributions {
   readonly toolCards?: readonly ShellToolCard[];
   /** The browser tab's title. Replaceable through `GramHandle.update`. */
   readonly document?: ShellDocument;
+  /** How messages sent to threads are shown. Read once, when the app mounts. */
+  readonly sentMessages?: ShellSentMessages;
   /** The repositories "Add repository" offers. Read once, when the app mounts. */
   readonly repositories?: ShellRepositories;
   /** The environments a workspace's machine may start in. Read once, when the app mounts. */

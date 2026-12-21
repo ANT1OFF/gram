@@ -16,6 +16,7 @@ import type {
   ShellPanel,
   ShellEnvironments,
   ShellRepositories,
+  ShellSentMessages,
   ShellSettings,
   ShellSidebar,
   ShellSlotProps,
@@ -62,6 +63,8 @@ export interface EmbedShellState {
   readonly toolCards: readonly ShellToolCard[];
   /** The browser tab's title; Gram's own while empty. */
   readonly document: ShellDocument;
+  /** How messages sent to threads are shown; as they were sent while undefined. Set once. */
+  readonly sentMessages: ShellSentMessages | undefined;
   /** Where "Add repository" lists repositories; the server's `gh` listing while undefined. */
   readonly repositories: ShellRepositories | undefined;
   /** The environments a workspace's machine may start in; no choice while undefined. */
@@ -93,6 +96,7 @@ export const useEmbedShell = create<EmbedShellState>()(() => ({
   sidebar: {},
   toolCards: [],
   document: {},
+  sentMessages: undefined,
   repositories: undefined,
   environments: undefined,
   settings: {},
@@ -118,6 +122,7 @@ export const EMPTY_SHELL: EmbedShellState = {
   sidebar: {},
   toolCards: [],
   document: {},
+  sentMessages: undefined,
   repositories: undefined,
   environments: undefined,
   settings: {},

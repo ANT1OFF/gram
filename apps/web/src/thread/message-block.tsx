@@ -28,6 +28,7 @@ import { useThreadsStore } from "@/stores/threads";
 import { useTurnFolds } from "@/stores/turn-folds";
 
 import { AgentErrorCard } from "./agent-error-card";
+import { FoldedHostMessage, HostMessageLabel, useHostMessage } from "./host-message";
 import { BoardRequestBubble } from "./board-request-bubble";
 import { BabysitReportCard } from "./babysit-report-card";
 import { CompactionMarker, IdleCompactRequest } from "./compaction-marker";
@@ -237,6 +238,7 @@ export const MessageBlock = memo(function MessageBlock({
   const sentAt = createdAt === undefined ? undefined : formatMessageTime(createdAt);
   const floating = useOrchestratorStreamContext() !== undefined && topLevel;
   const conversationOnly = useConversationOnly((s) => s.on);
+  const hosted = useHostMessage(message.role === "user" ? messageText(message) : "");
 
   if (message.role === "user") {
     if (conversationOnly && isNotice(message)) return null;
@@ -286,6 +288,16 @@ export const MessageBlock = memo(function MessageBlock({
         </Message>
       );
     }
+    const told = notice || humanReview || digest ? undefined : hosted;
+    if (told?.folded && told.label !== undefined)
+      return (
+        <div data-testid="message-time" title={sentAt}>
+          <FoldedHostMessage label={told.label}>
+            {told.text}
+            {attached}
+          </FoldedHostMessage>
+        </div>
+      );
     const besideBubble = floating && !notice && !humanReview && !digest;
     const boardRequest =
       notice || humanReview || digest ? undefined : boardRequestOf(messageText(message));
@@ -312,10 +324,13 @@ export const MessageBlock = memo(function MessageBlock({
             {attached}
           </BoardRequestBubble>
         ) : (
-          <MessageContent className="whitespace-pre-wrap">
-            {messageText(message)}
-            {attached}
-          </MessageContent>
+          <>
+            {told?.label !== undefined && <HostMessageLabel>{told.label}</HostMessageLabel>}
+            <MessageContent className="whitespace-pre-wrap">
+              {told?.text ?? messageText(message)}
+              {attached}
+            </MessageContent>
+          </>
         )}
         {besideBubble && <MessageActions threadId={threadId} message={message} floating />}
       </div>

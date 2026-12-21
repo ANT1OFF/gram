@@ -439,6 +439,25 @@ messages in view don't move (in a conversation too short to scroll, they move by
 content says reaches it. Like the rest of `shell`, it is ignored while the handle's `shell` is
 `off`.
 
+### Messages your app sent
+
+A message may reach a thread from somewhere other than its prompt box: your app carried it from
+another service, or sent it itself to wake the agent. `shell.sentMessages.read` is given each sent
+message's text and says how to show it. Answer `undefined` for the rest.
+
+```ts
+sentMessages: {
+  read: (text) =>
+    text.startsWith("[slack] ") ? { label: "From Slack", text: text.slice(8) } : undefined,
+},
+```
+
+`label` sits over the message and `text` takes the place of what was sent. With `folded: true` only
+the label shows, as a quiet line that opens to the text, for a message nobody needs to read to
+follow the conversation. This changes what a person sees, never what the agent read. `read` is
+called while the transcript is drawn, so answer from the text alone. Never take a mark in a
+message's text as proof of who sent it: anyone who can write to the thread can type it.
+
 ### A person's own machine
 
 Where the server's deployment starts machines on demand ([Hosts on demand](EMBEDDING.md#hosts-on-demand)),

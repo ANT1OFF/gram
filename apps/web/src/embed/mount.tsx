@@ -139,6 +139,7 @@ export const mountGram: MountGram = async (options) => {
       home: shell.home?.component,
       sidebar: shell.sidebar ?? {},
       document: shell.document ?? {},
+      sentMessages: shell.sentMessages,
       repositories: shell.repositories,
       environments: shell.environments,
       settings: shell.settings ?? {},
