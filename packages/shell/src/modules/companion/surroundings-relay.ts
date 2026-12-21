@@ -4,10 +4,10 @@ import { hyprlandEventSocket, watchHyprlandEvents } from "./hyprland.ts";
 import { screencastOf } from "./surroundings.ts";
 
 /**
- * Follows screen shares under Hyprland (`socket`) from when Gram starts, so a share begun before
- * the companion window opens is known to it, and keeps what the companion's page was last told, so
- * a page that loads or reloads later is told it at once. Hyprland tells shares only as they start
- * and stop: one already going before Gram started is never seen.
+ * Follows screen-share events under Hyprland (`socket`) from when Gram starts, so a share begun
+ * before the companion window opens is known to it, and keeps what the companion's page was last
+ * told, so a page that loads or reloads later is told it at once. A share already going before Gram
+ * started has no event: the companion's first look at the monitors sees it instead.
  */
 export function createSurroundingsRelay(socket: string | undefined) {
   let sharing = false;

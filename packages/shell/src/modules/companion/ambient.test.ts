@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 
-import { NEAR_POLL_MS, REST_MS, watchAmbient } from "./ambient.ts";
+import { NEAR_POLL_MS, REST_MS, RETRY_LOOK_MS, watchAmbient } from "./ambient.ts";
 
 it("keeps a held icon awake through a second press at the drop point, then fades nearby", async () => {
   vi.useFakeTimers();
@@ -48,27 +48,40 @@ const calmDeps = {
   onPointer: () => undefined,
 };
 
-const desktopReply = (command: string) =>
-  command === "j/activewindow"
-    ? JSON.stringify({
-        address: "0x1",
-        pid: 7,
-        title: "Slides",
-        class: "slides",
-        at: [0, 0],
-        size: [1920, 1080],
-        fullscreen: 2,
-      })
-    : "[]";
+const RECORDING = JSON.stringify([
+  { name: "DP-1", activeWorkspace: { id: 1 }, directScanoutBlockedBy: ["WINDOWED", "RECORD"] },
+]);
+const NOT_RECORDING = JSON.stringify([
+  { name: "DP-1", activeWorkspace: { id: 1 }, directScanoutBlockedBy: ["WINDOWED"] },
+]);
+
+const desktopReply = (command: string, monitors = "[]") =>
+  command === "j/monitors"
+    ? monitors
+    : command === "j/activewindow"
+      ? JSON.stringify({
+          address: "0x1",
+          pid: 7,
+          title: "Slides",
+          class: "slides",
+          at: [0, 0],
+          size: [1920, 1080],
+          fullscreen: 2,
+        })
+      : "[]";
 
 const desktop = () => {
   let onLine: ((line: string) => void) | undefined;
   const answers: ((text?: string) => void)[] = [];
+  const shown = { monitors: "[]" };
   return {
+    shown,
     held: answers,
     hyprland: {
       request: (command: string) =>
-        new Promise<string>((done) => answers.push((text) => done(text ?? desktopReply(command)))),
+        new Promise<string>((done) =>
+          answers.push((text) => done(text ?? desktopReply(command, shown.monitors))),
+        ),
       events: (each: (line: string) => void) => {
         onLine = each;
         return () => undefined;
@@ -115,8 +128,49 @@ it("tells nothing under Hyprland until its first look, then a share already goin
     });
 
     fake.emit("screencast>>0,0");
+    expect(onSurroundings).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(fake.held.length).toBeGreaterThanOrEqual(3));
+    fake.answerAll();
+    await vi.waitFor(() =>
+      expect(onSurroundings).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sharing: false, fullscreen: true }),
+      ),
+    );
+  } finally {
+    stop();
+  }
+});
+
+it("sees a share no event told of, from a look at the monitors, and keeps it while another still copies", async () => {
+  const onSurroundings = vi.fn();
+  const fake = desktop();
+  fake.shown.monitors = RECORDING;
+  const stop = watchAmbient({
+    ...calmDeps,
+    hyprland: fake.hyprland,
+    sharing: () => false,
+    onSurroundings,
+  });
+  try {
+    fake.answerAll();
+    await vi.waitFor(() => expect(onSurroundings).toHaveBeenCalledTimes(1));
     expect(onSurroundings).toHaveBeenLastCalledWith(
-      expect.objectContaining({ sharing: false, fullscreen: true }),
+      expect.objectContaining({ sharing: true, watched: true }),
+    );
+
+    fake.emit("screencast>>1,0");
+    fake.emit("screencast>>0,0");
+    await vi.waitFor(() => expect(fake.held.length).toBeGreaterThanOrEqual(3));
+    fake.answerAll();
+    await vi.waitFor(() => expect(fake.held).toHaveLength(0));
+    expect(onSurroundings).toHaveBeenCalledTimes(1);
+
+    fake.shown.monitors = NOT_RECORDING;
+    fake.emit("screencast>>0,0");
+    await vi.waitFor(() => expect(fake.held.length).toBeGreaterThanOrEqual(3));
+    fake.answerAll();
+    await vi.waitFor(() =>
+      expect(onSurroundings).toHaveBeenLastCalledWith(expect.objectContaining({ sharing: false })),
     );
   } finally {
     stop();
@@ -134,7 +188,7 @@ it("drops a look that comes back after a newer one started", async () => {
     await vi.advanceTimersByTimeAsync(200);
     const second = fake.held.splice(0);
     expect(second).toHaveLength(3);
-    for (const answer of second) answer("{}");
+    for (const answer of second) answer("[]");
     await vi.advanceTimersByTimeAsync(0);
     expect(onSurroundings).toHaveBeenCalledTimes(1);
     expect(onSurroundings).toHaveBeenLastCalledWith(expect.objectContaining({ fullscreen: false }));
@@ -147,23 +201,31 @@ it("drops a look that comes back after a newer one started", async () => {
   }
 });
 
-it("still tells once when the first look fails, so the page is never left waiting", async () => {
+it("tells nothing while its looks fail, so the page stays quiet, and tells once one works", async () => {
+  vi.useFakeTimers();
   const onSurroundings = vi.fn();
+  let failing = true;
   const stop = watchAmbient({
     ...calmDeps,
     hyprland: {
-      request: () => Promise.reject(new Error("no socket")),
+      request: (command) =>
+        failing ? Promise.reject(new Error("no socket")) : Promise.resolve(desktopReply(command)),
       events: () => () => undefined,
     },
     onSurroundings,
   });
   try {
-    await vi.waitFor(() => expect(onSurroundings).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(RETRY_LOOK_MS * 3);
+    expect(onSurroundings).not.toHaveBeenCalled();
+    failing = false;
+    await vi.advanceTimersByTimeAsync(RETRY_LOOK_MS);
+    expect(onSurroundings).toHaveBeenCalledTimes(1);
     expect(onSurroundings).toHaveBeenLastCalledWith(
-      expect.objectContaining({ watched: true, sharing: false }),
+      expect.objectContaining({ watched: true, fullscreen: true }),
     );
   } finally {
     stop();
+    vi.useRealTimers();
   }
 });
 
@@ -184,5 +246,100 @@ it("takes a share event heard before the first look over what was followed befor
     expect(onSurroundings).toHaveBeenLastCalledWith(expect.objectContaining({ sharing: false }));
   } finally {
     stop();
+  }
+});
+
+it("takes monitors it can't read as a failed look: no all-clear, and tries again", async () => {
+  vi.useFakeTimers();
+  const onSurroundings = vi.fn();
+  let monitors = "unknown request";
+  const stop = watchAmbient({
+    ...calmDeps,
+    hyprland: {
+      request: (command) =>
+        Promise.resolve(command === "j/monitors" ? monitors : desktopReply(command)),
+      events: () => () => undefined,
+    },
+    onSurroundings,
+  });
+  try {
+    await vi.advanceTimersByTimeAsync(RETRY_LOOK_MS * 2);
+    expect(onSurroundings).not.toHaveBeenCalled();
+    monitors = RECORDING;
+    await vi.advanceTimersByTimeAsync(RETRY_LOOK_MS);
+    expect(onSurroundings).toHaveBeenCalledTimes(1);
+    expect(onSurroundings).toHaveBeenLastCalledWith(expect.objectContaining({ sharing: true }));
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+});
+
+it("keeps quiet through two shares that started after its look until the last one ends", async () => {
+  const onSurroundings = vi.fn();
+  const fake = desktop();
+  fake.shown.monitors = NOT_RECORDING;
+  const stop = watchAmbient({ ...calmDeps, hyprland: fake.hyprland, onSurroundings });
+  const sharing = () => onSurroundings.mock.lastCall?.[0]?.sharing;
+  const look = async () => {
+    await vi.waitFor(() => expect(fake.held.length).toBeGreaterThanOrEqual(3));
+    fake.answerAll();
+    await vi.waitFor(() => expect(fake.held).toHaveLength(0));
+  };
+  try {
+    fake.answerAll();
+    await vi.waitFor(() => expect(sharing()).toBe(false));
+
+    fake.emit("screencast>>1,0");
+    fake.emit("screencast>>1,1");
+    expect(sharing()).toBe(true);
+    fake.shown.monitors = RECORDING;
+    fake.emit("screencast>>0,0");
+    expect(sharing()).toBe(true);
+    await look();
+    expect(sharing()).toBe(true);
+
+    fake.shown.monitors = NOT_RECORDING;
+    fake.emit("screencast>>0,1");
+    expect(sharing()).toBe(true);
+    await look();
+    await vi.waitFor(() => expect(sharing()).toBe(false));
+  } finally {
+    stop();
+  }
+});
+
+it("stays quiet when a share's end can't be confirmed, and tries again until it can", async () => {
+  vi.useFakeTimers();
+  const onSurroundings = vi.fn();
+  let failing = false;
+  let onLine: ((line: string) => void) | undefined;
+  const stop = watchAmbient({
+    ...calmDeps,
+    hyprland: {
+      request: (command) =>
+        failing ? Promise.reject(new Error("socket gone")) : Promise.resolve(desktopReply(command)),
+      events: (each) => {
+        onLine = each;
+        return () => undefined;
+      },
+    },
+    onSurroundings,
+  });
+  const sharing = () => onSurroundings.mock.lastCall?.[0]?.sharing;
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    onLine?.("screencast>>1,0");
+    expect(sharing()).toBe(true);
+    failing = true;
+    onLine?.("screencast>>0,0");
+    await vi.advanceTimersByTimeAsync(RETRY_LOOK_MS * 3);
+    expect(sharing()).toBe(true);
+    failing = false;
+    await vi.advanceTimersByTimeAsync(RETRY_LOOK_MS);
+    expect(sharing()).toBe(false);
+  } finally {
+    stop();
+    vi.useRealTimers();
   }
 });

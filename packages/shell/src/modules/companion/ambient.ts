@@ -6,6 +6,7 @@ import type { Box } from "./geometry.ts";
 import {
   isSurroundingsEvent,
   readActiveWindow,
+  recordingIn,
   sameSurroundings,
   screencastOf,
   visibleClasses,
@@ -21,6 +22,11 @@ export const NEAR_POLL_MS = 100;
 export const FAR_POLL_MS = 500;
 const CLOSE_PX = 240;
 const REFRESH_MS = 120;
+/**
+ * A look that failed, first or while a share's end waits on one, is tried again this often: until
+ * one works the page stays quiet.
+ */
+export const RETRY_LOOK_MS = 1000;
 /** How often the focused window is looked at for one dropped on the icon: a drag sends no events. */
 export const ACTIVE_POLL_MS = 1000;
 
@@ -57,8 +63,11 @@ export interface AmbientDeps {
 /**
  * Watches what goes on around the companion: a fullscreen window, a screen share, the windows on
  * show, idle and back, and the pointer against the icon. The surroundings are told once as they
- * are when it starts (under Hyprland after a first look at the desktop), then only when they
- * change; a look that comes back after a newer one started is dropped.
+ * are when it starts (under Hyprland after a first look at the desktop that worked; until then
+ * nothing is told, so the page stays quiet), then only when they change; a look that comes back
+ * after a newer one started is dropped. A share is on while the last share event says so or the
+ * last look saw an output being copied; a share's end waits for a look to confirm it, since
+ * another share may still be going.
  */
 export function watchAmbient(deps: AmbientDeps): () => void {
   const now = deps.now ?? Date.now;
@@ -74,13 +83,20 @@ export function watchAmbient(deps: AmbientDeps): () => void {
   let looks = 0;
   let looked = !watched;
   let heard = false;
+  let shareEvent = false;
+  let recorded = false;
+  let ending = false;
+  const share = () => {
+    state = { ...state, sharing: shareEvent || recorded || ending };
+  };
   const firstLook = () => {
     looked = true;
-    if (!heard && deps.sharing !== undefined) state = { ...state, sharing: deps.sharing() };
+    if (!heard && deps.sharing !== undefined) shareEvent = deps.sharing();
   };
   let pointer: CompanionPointer = { near: false, rested: false };
   let restingSince: number | undefined;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
 
   const tell = () => {
@@ -100,17 +116,25 @@ export function watchAmbient(deps: AmbientDeps): () => void {
         hyprland.request("j/monitors"),
       ]);
       if (look !== looks) return;
+      const seenRecording = recordingIn(monitorsJson);
+      if (seenRecording === undefined) throw new Error("Hyprland's monitors were unreadable");
       const active = readActiveWindow(activeJson);
       const fullscreen = active !== undefined && active.fullscreen && !deps.isSelf(active);
       state = { ...state, fullscreen, classes: visibleClasses(clientsJson, monitorsJson) };
+      recorded = seenRecording;
+      ending = false;
       if (!looked) firstLook();
+      share();
       tell();
       deps.onActive?.(active, clientsJson);
     } catch (error) {
       deps.log?.("companion: surroundings", error);
-      if (look !== looks || looked) return;
-      firstLook();
-      tell();
+      if (look !== looks || stopped || (looked && !ending)) return;
+      if (retryTimer !== undefined) clearTimeout(retryTimer);
+      retryTimer = setTimeout(() => {
+        retryTimer = undefined;
+        void refresh();
+      }, RETRY_LOOK_MS);
     }
   };
 
@@ -126,8 +150,11 @@ export function watchAmbient(deps: AmbientDeps): () => void {
     const sharing = screencastOf(line);
     if (sharing !== undefined) {
       heard = true;
-      state = { ...state, sharing };
+      if (!sharing && state.sharing) ending = true;
+      shareEvent = sharing;
+      share();
       tell();
+      soon();
       return;
     }
     if (isSurroundingsEvent(line)) soon();
@@ -201,6 +228,7 @@ export function watchAmbient(deps: AmbientDeps): () => void {
     stopEvents?.();
     stopIdle();
     if (refreshTimer !== undefined) clearTimeout(refreshTimer);
+    if (retryTimer !== undefined) clearTimeout(retryTimer);
     if (pollTimer !== undefined) clearTimeout(pollTimer);
   };
 }
