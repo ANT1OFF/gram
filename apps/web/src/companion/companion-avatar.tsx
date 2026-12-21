@@ -11,7 +11,7 @@ import {
 
 import { useAttachments } from "@/composer/use-attachments";
 import { useExternalSync, useLatest, useLayoutSync, useSubscription } from "@/lib/effects";
-import { useDebounced } from "@/lib/timers";
+import { useDelayed } from "@/lib/timers";
 import { cn } from "@/lib/utils";
 import type { NeedsYouItem } from "@/orchestration/needs-you-items";
 import { useThreadFeed } from "@/stores/feeds";
@@ -325,7 +325,6 @@ function Presence({
   useTrayQuiet(windowed, drop.waiting);
   const [hovered, setHovered] = useState(false);
   const [pressedSinceEnter, setPressedSinceEnter] = useState(false);
-  const dwelt = useDebounced(hovered, hovered ? HINT_DWELL_MS : 0);
   const [fileOver, setFileOver] = useState(false);
   const onHover = (over: boolean) => {
     setHovered(over);
@@ -372,8 +371,9 @@ function Presence({
   };
   const placement = windowed ? onScreen : placementOf(dock);
   const moving = useRef(false);
-  const hinting =
-    (windowed ? hovered && dwelt && !pressedSinceEnter : hovered) && !open && !customizing;
+  const canHint = hovered && !open && !customizing;
+  const dwelt = useDelayed(windowed && canHint && !pressedSinceEnter, HINT_DWELL_MS);
+  const hinting = windowed ? dwelt : canHint;
   const away = quiet === undefined && !hinting ? drop.away : undefined;
   const dropShown = hinting || away !== undefined ? undefined : drop.shown;
   const resting =
@@ -381,7 +381,7 @@ function Presence({
   const faded = useFade(
     windowed,
     drop.shown !== undefined || drop.waiting > 0 || away !== undefined,
-    open || customizing || dragging !== undefined,
+    open || customizing || dragging !== undefined || hovered,
     around.fullscreen,
   );
   if (resting && placed) setPlaced(false);

@@ -97,7 +97,8 @@
   border-radius: 9999px;
   -webkit-app-region: drag;
 }
-[data-motion="full"] .companion-anchor:not([data-dragging]) {
+/* Docking belongs to the in-app icon. On the desktop this would override the opacity fade. */
+[data-motion="full"] .companion-anchor:not([data-windowed], [data-dragging]) {
   transition:
     left var(--dur-base) ease-out,
     top var(--dur-base) ease-out;
