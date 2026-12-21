@@ -242,6 +242,7 @@ export const openAcpSession = (
     let sessionId: string | undefined;
     let mapper: AcpMapper | undefined;
     let activeTurns: AcpTurns | undefined;
+    let transportReportsSettled = false;
     let mode: PermissionMode = options.permissionMode ?? "default";
     const pendingModes: PermissionMode[] = [];
     const approvalMode = () =>
@@ -332,6 +333,10 @@ export const openAcpSession = (
     const handlers: AcpHandlers = {
       notification: (method, params) => {
         if (spec.updateMethods.includes(method)) onUpdate(params);
+      },
+      settled: (method, ok) => {
+        transportReportsSettled = true;
+        if (method === "session/prompt") activeTurns?.notePromptSettled(ok);
       },
       request: (method, asked) => {
         if (method === "elicitation/create") return elicit(asked);
@@ -439,6 +444,7 @@ export const openAcpSession = (
       emit,
       isClosed: () => closed,
       hasPendingRequests: () => pending.size > 0,
+      hasSettledHook: () => transportReportsSettled,
       onStart: () => {
         corrections.reset();
         stopped = false;

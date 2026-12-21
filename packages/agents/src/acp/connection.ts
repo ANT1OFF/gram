@@ -21,6 +21,8 @@ export interface AcpHandlers {
   readonly notification: (method: string, params: Readonly<Record<string, unknown>>) => void;
   /** Resolves with the result, or rejects with an `AcpError` to answer with an error. */
   readonly request: (method: string, params: Readonly<Record<string, unknown>>) => Promise<unknown>;
+  /** Called synchronously in wire frame order when an outbound request gets its reply. */
+  readonly settled?: (method: string, ok: boolean) => void;
 }
 
 /** One ACP agent process over stdio, newline-delimited JSON-RPC 2.0 both ways. */
@@ -59,7 +61,7 @@ export const connectAcp = (
   let next = 0;
   const waiting = new Map<
     number | string,
-    { resolve: (value: unknown) => void; reject: (error: Error) => void }
+    { method: string; resolve: (value: unknown) => void; reject: (error: Error) => void }
   >();
   let stderr = "";
   let clean = false;
@@ -96,7 +98,9 @@ export const connectAcp = (
     if (pending === undefined) return;
     waiting.delete(id);
     const error = message["error"];
-    if (error !== undefined && error !== null) {
+    const ok = error === undefined || error === null;
+    handlers.settled?.(pending.method, ok);
+    if (!ok) {
       const body = record(error);
       pending.reject(
         new AcpError(
@@ -166,7 +170,7 @@ export const connectAcp = (
       new Promise<unknown>((resolve, reject) => {
         if (gone !== undefined) return reject(new AcpError(-32000, gone));
         const id = ++next;
-        waiting.set(id, { resolve, reject });
+        waiting.set(id, { method, resolve, reject });
         write({ id, method, params });
       }),
     notify: (method, params) => write({ method, params }),

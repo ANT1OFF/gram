@@ -401,7 +401,9 @@ const openOnHost = (
               : { claudeAiUnavailable: opened.connectors.claudeAiUnavailable }),
           };
 
-    const effective = opened.capabilities ?? baseCapabilities;
+    const effective =
+      opened.capabilities ??
+      (agent === "antigravity" ? { ...baseCapabilities, steer: false } : baseCapabilities);
     const sessionCapabilities: AgentCapabilities =
       opened.steerInterrupt === true ? effective : { ...effective, steerInterrupt: false };
     const session: AgentSession = {
@@ -444,17 +446,21 @@ const openOnHost = (
       steer: (input, steerOptions) =>
         steerOptions?.interrupt === true && opened.steerInterrupt !== true
           ? Effect.die(new Error("This host doesn't support interrupting a running turn on steer."))
-          : carry(input).pipe(
-              Effect.flatMap((carried) =>
-                whileOpen(
-                  host.steer(handle, carried, {
-                    deliveryId: randomUUID(),
-                    ...(steerOptions?.interrupt === true ? { interrupt: true } : {}),
-                  }),
+          : agent === "antigravity" &&
+              steerOptions?.interrupt !== true &&
+              sessionCapabilities.steer !== true
+            ? Effect.die(new Error("This host doesn't support mid-turn steering for this session."))
+            : carry(input).pipe(
+                Effect.flatMap((carried) =>
+                  whileOpen(
+                    host.steer(handle, carried, {
+                      deliveryId: randomUUID(),
+                      interrupt: steerOptions?.interrupt === true,
+                    }),
+                  ),
                 ),
+                Effect.catch(undelivered),
               ),
-              Effect.catch(undelivered),
-            ),
       interrupt: host.interrupt(handle).pipe(Effect.catchTag("HostFailed", logFailed("interrupt"))),
       respond: (requestId, answer) =>
         host

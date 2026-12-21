@@ -626,6 +626,10 @@ describe("ACP session: mid-turn prompt-handover steering", () => {
           yield* session.send({ text: "p0" });
           yield* Effect.promise(() => agent.promptSent(0));
           yield* session.steer({ text: "p1" });
+          agent.emitUpdate({
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "taking p1" },
+          });
           yield* session.steer({ text: "p2" });
           expect(agent.prompts.map((p) => p.text)).toEqual(["p0", "p1", "p2"]);
           expect(collected.some((e) => e.type === "turnEnd")).toBe(false);
@@ -951,5 +955,299 @@ describe("ACP session: mid-turn prompt-handover steering", () => {
       ]);
       expect(agent.prompts.map((p) => p.text)).toEqual(["p0", "accepted-steer"]);
     }
+  });
+
+  it("never replays B when B outputs synchronously with A's end or fails with a generic -32603, and tracks wire frame order", async () => {
+    // Blocker 1a: Resolve A and emit B's first chunk synchronously, then reject B with -32603.
+    {
+      const agent = steeringAgent();
+      const rejectB = Promise.withResolvers<void>();
+      agent.setOnPrompt((entry, index) => {
+        if (index === 1) {
+          agent.prompts[0]!.resolve({ stopReason: "end_turn" });
+          agent.emitUpdate({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "from-b" },
+          });
+          void rejectB.promise.then(() => entry.reject(new AcpError(-32603, "provider error")));
+        }
+      });
+      const events = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const collected: Array<AgentEvent> = [];
+            const session = yield* openAcpSession(
+              {
+                binary: Effect.succeed("agent"),
+                env: Effect.succeed({}),
+                start: agent.start,
+                newMessageId: () => MessageId.make("m1"),
+              },
+              steeringSpec(),
+              { threadId: ThreadId.make("t"), cwd: "/work", permissionMode: "default" },
+            );
+            const turnEnded = yield* Deferred.make<void>();
+            const fiber = yield* Stream.runForEach(session.events, (event) =>
+              Effect.gen(function* () {
+                collected.push(event);
+                if (event.type === "turnEnd") yield* Deferred.succeed(turnEnded, undefined);
+              }),
+            ).pipe(Effect.forkScoped);
+
+            yield* session.send({ text: "A" });
+            yield* Effect.promise(() => agent.promptSent(0));
+            yield* session.steer({ text: "B" });
+            rejectB.resolve();
+            yield* Deferred.await(turnEnded);
+            yield* Fiber.interrupt(fiber);
+            return collected;
+          }),
+        ),
+      );
+      expect(events.filter((e) => e.type === "turnEnd")).toEqual([
+        expect.objectContaining({ type: "turnEnd", reason: "error" }),
+      ]);
+      expect(agent.prompts.map((p) => p.text)).toEqual(["A", "B"]);
+    }
+
+    // Blocker 1b: Generic -32603 without output is not treated as a steer refusal.
+    {
+      const agent = steeringAgent();
+      const rejectB = Promise.withResolvers<void>();
+      agent.setOnPrompt((entry, index) => {
+        if (index === 1) {
+          agent.prompts[0]!.resolve({ stopReason: "end_turn" });
+          void rejectB.promise.then(() => entry.reject(new AcpError(-32603, "Internal error")));
+        }
+      });
+      const events = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const collected: Array<AgentEvent> = [];
+            const session = yield* openAcpSession(
+              {
+                binary: Effect.succeed("agent"),
+                env: Effect.succeed({}),
+                start: agent.start,
+                newMessageId: () => MessageId.make("m1"),
+              },
+              steeringSpec(),
+              { threadId: ThreadId.make("t"), cwd: "/work", permissionMode: "default" },
+            );
+            const turnEnded = yield* Deferred.make<void>();
+            const fiber = yield* Stream.runForEach(session.events, (event) =>
+              Effect.gen(function* () {
+                collected.push(event);
+                if (event.type === "turnEnd") yield* Deferred.succeed(turnEnded, undefined);
+              }),
+            ).pipe(Effect.forkScoped);
+
+            yield* session.send({ text: "A" });
+            yield* Effect.promise(() => agent.promptSent(0));
+            yield* session.steer({ text: "B" });
+            rejectB.resolve();
+            yield* Deferred.await(turnEnded);
+            yield* Fiber.interrupt(fiber);
+            return collected;
+          }),
+        ),
+      );
+      expect(events.filter((e) => e.type === "turnEnd")).toEqual([
+        expect.objectContaining({ type: "turnEnd", reason: "error" }),
+      ]);
+      expect(agent.prompts.map((p) => p.text)).toEqual(["A", "B"]);
+    }
+
+    // Blocker 1c: Over real connectAcp stdio, one stdout chunk with [RESP A, chunk B] marks B
+    // accepted (no replay even on refusal text), while [chunk A, RESP A] keeps B recoverable.
+    for (const chunkAfterRespA of [true, false]) {
+      const child = Object.assign(new EventEmitter(), {
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        pid: 1,
+        exitCode: null as number | null,
+        signalCode: null as NodeJS.Signals | null,
+        kill: (signal?: NodeJS.Signals) => {
+          child.signalCode = signal ?? "SIGTERM";
+          queueMicrotask(() => child.emit("exit", null, child.signalCode));
+          return true;
+        },
+      });
+      const promptsSeen: Array<string> = [];
+      let promptAId: unknown;
+      const firstSent = Promise.withResolvers<void>();
+      let rejectBFrame: (() => void) | undefined;
+      let buf = "";
+      child.stdin.setEncoding("utf8");
+      child.stdin.on("data", (data: string) => {
+        buf += data;
+        for (let at = buf.indexOf("\n"); at >= 0; at = buf.indexOf("\n")) {
+          const msg = JSON.parse(buf.slice(0, at)) as Record<string, unknown>;
+          buf = buf.slice(at + 1);
+          const id = msg["id"];
+          const method = msg["method"];
+          if (method === "session/new") {
+            child.stdout.write(
+              `${JSON.stringify({ jsonrpc: "2.0", id, result: { sessionId: SESSION } })}\n`,
+            );
+          } else if (method === "session/prompt") {
+            const blocks = ((msg["params"] as Record<string, unknown>)["prompt"] ??
+              []) as ReadonlyArray<{ readonly text?: string }>;
+            promptsSeen.push(blocks.map((b) => b.text ?? "").join("\n"));
+            if (promptsSeen.length === 1) {
+              promptAId = id;
+              firstSent.resolve();
+            } else if (promptsSeen.length === 2) {
+              const respA = JSON.stringify({
+                jsonrpc: "2.0",
+                id: promptAId,
+                result: { stopReason: "end_turn" },
+              });
+              const chunk = JSON.stringify({
+                jsonrpc: "2.0",
+                method: "session/update",
+                params: {
+                  sessionId: SESSION,
+                  update: {
+                    sessionUpdate: "agent_message_chunk",
+                    content: { type: "text", text: "frame" },
+                  },
+                },
+              });
+              child.stdout.write(chunkAfterRespA ? `${respA}\n${chunk}\n` : `${chunk}\n${respA}\n`);
+              rejectBFrame = () =>
+                child.stdout.write(
+                  `${JSON.stringify({
+                    jsonrpc: "2.0",
+                    id,
+                    error: { code: -32603, message: "Can't add this prompt: waiting for answer" },
+                  })}\n`,
+                );
+            } else {
+              child.stdout.write(
+                `${JSON.stringify({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } })}\n`,
+              );
+            }
+          } else if (id !== undefined) {
+            child.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", id, result: {} })}\n`);
+          }
+        }
+      });
+
+      const events = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const collected: Array<AgentEvent> = [];
+            const session = yield* openAcpSession(
+              {
+                binary: Effect.succeed("agent"),
+                env: Effect.succeed({}),
+                start: (input) => connectAcp(child as unknown as ChildProcess, input.handlers),
+                newMessageId: () => MessageId.make("m1"),
+              },
+              steeringSpec(),
+              { threadId: ThreadId.make("t"), cwd: "/work", permissionMode: "default" },
+            );
+            const turnEnded = yield* Deferred.make<void>();
+            const fiber = yield* Stream.runForEach(session.events, (event) =>
+              Effect.gen(function* () {
+                collected.push(event);
+                if (event.type === "turnEnd") yield* Deferred.succeed(turnEnded, undefined);
+              }),
+            ).pipe(Effect.forkScoped);
+
+            yield* session.send({ text: "A" });
+            yield* Effect.promise(() => firstSent.promise);
+            yield* session.steer({ text: "B" });
+            rejectBFrame!();
+            yield* Deferred.await(turnEnded);
+            yield* Fiber.interrupt(fiber);
+            return collected;
+          }),
+        ),
+      );
+      if (chunkAfterRespA) {
+        expect(promptsSeen).toEqual(["A", "B"]);
+        expect(events.filter((e) => e.type === "turnEnd")).toEqual([
+          expect.objectContaining({ type: "turnEnd", reason: "error" }),
+        ]);
+      } else {
+        expect(promptsSeen).toEqual(["A", "B", "B"]);
+        expect(events.filter((e) => e.type === "turnEnd")).toEqual([
+          { type: "turnEnd", reason: "completed" },
+        ]);
+      }
+    }
+  });
+
+  it("defers a second steer until an unconfirmed steer is accepted or settled, so B is never lost", async () => {
+    const agent = steeringAgent();
+    const executed: Array<string> = [];
+    const rejectB = Promise.withResolvers<void>();
+    agent.setOnPrompt((entry, index) => {
+      if (index === 0) {
+        executed.push(entry.text);
+        return;
+      }
+      if (index === 1) {
+        agent.prompts[0]!.resolve({ stopReason: "end_turn" });
+        void rejectB.promise.then(() => entry.reject(new AcpError(-32603, "refused")));
+        return;
+      }
+      executed.push(entry.text);
+      entry.resolve({ stopReason: "end_turn" });
+    });
+
+    const events = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const collected: Array<AgentEvent> = [];
+          const session = yield* openAcpSession(
+            {
+              binary: Effect.succeed("agent"),
+              env: Effect.succeed({}),
+              start: agent.start,
+              newMessageId: () => MessageId.make("m1"),
+            },
+            steeringSpec(),
+            { threadId: ThreadId.make("t"), cwd: "/work", permissionMode: "default" },
+          );
+          let ends = 0;
+          const firstEnded = yield* Deferred.make<void>();
+          const secondEnded = yield* Deferred.make<void>();
+          const fiber = yield* Stream.runForEach(session.events, (event) =>
+            Effect.gen(function* () {
+              collected.push(event);
+              if (event.type === "turnEnd") {
+                ends += 1;
+                if (ends === 1) yield* Deferred.succeed(firstEnded, undefined);
+                if (ends === 2) yield* Deferred.succeed(secondEnded, undefined);
+              }
+            }),
+          ).pipe(Effect.forkScoped);
+
+          yield* session.send({ text: "A" });
+          yield* Effect.promise(() => agent.promptSent(0));
+          yield* session.steer({ text: "B" });
+
+          const chainedWhileUnconfirmed = yield* Effect.exit(session.steer({ text: "C" }));
+          expect(Exit.isFailure(chainedWhileUnconfirmed)).toBe(true);
+
+          rejectB.resolve();
+          yield* Deferred.await(firstEnded);
+
+          yield* session.send({ text: "C" });
+          yield* Deferred.await(secondEnded);
+          yield* Fiber.interrupt(fiber);
+          return collected;
+        }),
+      ),
+    );
+    expect(events.filter((e) => e.type === "turnEnd")).toEqual([
+      { type: "turnEnd", reason: "completed" },
+      { type: "turnEnd", reason: "completed" },
+    ]);
+    expect(executed).toEqual(["A", "B", "C"]);
   });
 });

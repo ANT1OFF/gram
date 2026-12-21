@@ -17,6 +17,7 @@ import {
   connectorListed,
   NotFound,
   type SessionMcpServer,
+  type UserInput,
 } from "@gram/contracts";
 import {
   HostFailed,
@@ -303,6 +304,22 @@ const movableTools = (
         ),
     };
   });
+
+/**
+ * Runs a `host.sessions.steer` call on `session`, treating an omitted `interrupt` flag from a
+ * legacy server as `{ interrupt: true }` for Antigravity so legacy cancel-and-restart is kept.
+ */
+export const steerHostSession = (
+  session: AgentSession,
+  input: UserInput,
+  interrupt: boolean | undefined,
+): Effect.Effect<void> =>
+  session.steer(
+    input,
+    (interrupt ?? session.antigravityConversationId !== undefined)
+      ? { interrupt: true }
+      : undefined,
+  );
 
 const openedFrom = (session: AgentSession): HostSessionOpened => ({
   closeToolGate: session.closeToolGate !== undefined,

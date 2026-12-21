@@ -252,11 +252,16 @@ describe("hosted Antigravity steering and interrupt forwarding", () => {
           cwd: "/work",
           permissionMode: "bypassPermissions",
         });
+        expect(legacySession.capabilities?.steer).toBe(false);
         expect(legacySession.capabilities?.steerInterrupt).toBe(false);
-        const refused = yield* Effect.exit(
+        const refusedOrdinary = yield* Effect.exit(
+          legacySession.steer({ text: "must-not-interrupt-legacy-host" }),
+        );
+        expect(Exit.isFailure(refusedOrdinary)).toBe(true);
+        const refusedInterrupt = yield* Effect.exit(
           legacySession.steer({ text: "must-not-downgrade" }, { interrupt: true }),
         );
-        expect(Exit.isFailure(refused)).toBe(true);
+        expect(Exit.isFailure(refusedInterrupt)).toBe(true);
         expect(steerCalls).toEqual([]);
 
         // 2. Current host running an older agy (< 1.5.0) narrows capabilities.steer to false.
@@ -310,6 +315,92 @@ describe("hosted Antigravity steering and interrupt forwarding", () => {
         });
         expect(olderSession.capabilities?.steer).toBe(false);
         expect(olderSession.capabilities?.steerInterrupt).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect(
+    "preserves legacy cancel-and-restart on a new host when a legacy server omits interrupt on Antigravity",
+    () =>
+      Effect.gen(function* () {
+        const peer = fakeAntigravityHost("1.6.1");
+        const onHost = yield* peer.host;
+        const { host: hostEnd, control } = yield* streamPair;
+        const hostSocket = yield* NodeSocket.fromDuplex(Effect.succeed(hostEnd));
+        yield* Effect.forkScoped(
+          serveHost(hostSocket, {
+            hello: {
+              protocol: HOST_PROTOCOL_VERSION,
+              hostId: LOCAL_HOST_ID,
+              capabilities: HOST_CAPABILITIES,
+              features: HOST_FEATURES,
+              platform: process.platform,
+              pid: 1,
+            },
+            files: filesOn(yield* Proc),
+            reads: fileReadsOn(yield* Proc),
+            attachments: yield* attachmentsOnHost(
+              mkdtempSync(join(tmpdir(), "gram-host-legacy-server-")),
+            ),
+            repos: reposOn(yield* Proc, REPOS),
+            worktrees: yield* Worktrees,
+            git: gitOn(yield* Proc),
+            terminals: yield* terminalsOnHost,
+            sessions: yield* sessionsOnHost(
+              (agent) =>
+                agent === "antigravity"
+                  ? Effect.succeed(onHost)
+                  : Effect.fail(new AgentUnavailable({ agent, message: "not here" })),
+              () => Effect.succeed(LISTED),
+            ),
+            scan: Effect.succeed({ listening: new Map(), children: new Map() }),
+          }),
+        );
+        const connection = yield* connectHost(
+          yield* NodeSocket.fromDuplex(Effect.succeed(control)),
+        );
+        const handle = "legacy-server-agy";
+        yield* connection.sessions.open({
+          handle,
+          agent: "antigravity",
+          threadId: THREAD,
+          cwd: "/work",
+          permissionMode: "bypassPermissions",
+        });
+
+        const events: Array<AgentEvent> = [];
+        let ends = 0;
+        const secondEnd = yield* Deferred.make<void>();
+        const fiber = yield* Stream.runForEach(connection.sessions.events(handle, 0), ({ event }) =>
+          Effect.gen(function* () {
+            events.push(event);
+            if (event.type === "turnEnd") {
+              ends += 1;
+              if (ends === 2) yield* Deferred.succeed(secondEnd, undefined);
+            }
+          }),
+        ).pipe(Effect.forkScoped);
+
+        yield* connection.sessions.send(handle, { text: "first" }, { deliveryId: "d1" });
+        yield* Effect.promise(() => peer.promptSent(0));
+
+        // Legacy server calls host.sessions.steer with interrupt omitted (undefined).
+        yield* connection.sessions.steer(
+          handle,
+          { text: "legacy-interrupt" },
+          { deliveryId: "d2" },
+        );
+        yield* Effect.promise(() => peer.cancelled);
+        expect(peer.notifies).toContain("session/cancel");
+        yield* Effect.promise(() => peer.promptSent(1));
+        expect(peer.prompts[1]!.text).toContain("legacy-interrupt");
+        peer.prompts[1]!.resolve({ stopReason: "end_turn" });
+
+        yield* Deferred.await(secondEnd);
+        yield* Fiber.interrupt(fiber);
+        expect(events.filter((e) => e.type === "turnEnd")).toEqual([
+          { type: "turnEnd", reason: "interrupted" },
+          { type: "turnEnd", reason: "completed" },
+        ]);
       }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });

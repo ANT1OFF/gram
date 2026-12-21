@@ -18,6 +18,7 @@ export interface AcpTurnsConfig {
   readonly emit: (events: ReadonlyArray<AgentEvent>) => void;
   readonly isClosed: () => boolean;
   readonly hasPendingRequests: () => boolean;
+  readonly hasSettledHook?: () => boolean;
   readonly onStart: () => void;
   readonly onEnd: () => void;
   readonly ensureMode: () => Promise<void>;
@@ -29,6 +30,7 @@ export interface AcpTurns {
   readonly current: () => Promise<void> | undefined;
   readonly start: (input: UserInput) => Promise<void>;
   readonly steerByPrompt: (input: UserInput) => Promise<void>;
+  readonly notePromptSettled: (ok: boolean) => void;
   readonly noteActivity: () => void;
   readonly markCancelled: () => void;
 }
@@ -38,9 +40,10 @@ type PromptOutcome =
   | { readonly ok: false; readonly error: unknown };
 
 interface PromptHandle {
-  readonly settled: Promise<PromptOutcome>;
+  settled: Promise<PromptOutcome>;
   outcome: PromptOutcome | undefined;
   handingOverTo: PromptHandle | undefined;
+  handoverResolved: boolean;
   superseded: boolean;
   unconfirmedContent: ReadonlyArray<Json> | undefined;
 }
@@ -53,30 +56,37 @@ interface LogicalTurn {
   handover: Promise<void>;
 }
 
+const bindPromptRpc = (handle: PromptHandle, rpc: Promise<unknown>): PromptHandle => {
+  handle.settled = rpc.then(
+    (result): PromptOutcome => {
+      const out: PromptOutcome = { ok: true, result: record(result) };
+      handle.outcome = out;
+      return out;
+    },
+    (error: unknown): PromptOutcome => {
+      const out: PromptOutcome = { ok: false, error };
+      handle.outcome = out;
+      return out;
+    },
+  );
+  return handle;
+};
+
 const makePromptHandle = (
   rpc: Promise<unknown>,
   unconfirmedContent?: ReadonlyArray<Json>,
-): PromptHandle => {
-  const handle: PromptHandle = {
-    settled: rpc.then(
-      (result): PromptOutcome => {
-        const out: PromptOutcome = { ok: true, result: record(result) };
-        handle.outcome = out;
-        return out;
-      },
-      (error: unknown): PromptOutcome => {
-        const out: PromptOutcome = { ok: false, error };
-        handle.outcome = out;
-        return out;
-      },
-    ),
-    outcome: undefined,
-    handingOverTo: undefined,
-    superseded: false,
-    unconfirmedContent,
-  };
-  return handle;
-};
+): PromptHandle =>
+  bindPromptRpc(
+    {
+      settled: Promise.resolve({ ok: false, error: undefined }),
+      outcome: undefined,
+      handingOverTo: undefined,
+      handoverResolved: false,
+      superseded: false,
+      unconfirmedContent,
+    },
+    rpc,
+  );
 
 const serializeHandover = <T>(logical: LogicalTurn, run: () => Promise<T>): Promise<T> => {
   const next = logical.handover.then(run, run);
@@ -88,22 +98,26 @@ const serializeHandover = <T>(logical: LogicalTurn, run: () => Promise<T>): Prom
 };
 
 const PERMANENT_ACP_CODES: ReadonlySet<number> = new Set([-32602, -32000, -32002]);
+const STEER_REFUSAL =
+  /can'?t add this prompt|cannot (?:add|take|accept).*(?:prompt|steer)|waiting for a permission|waiting for .*answer|running prompt|steer.*refus|refus(?:ed|ing)/i;
 
 /**
  * Manages logical turns over ACP `session/prompt`. When an agent steers mid-turn by accepting a
  * concurrent `session/prompt` and resolving the superseded one early, the logical turn stays open
- * across the handover and accumulates partial usage until the final prompt finishes. If the
- * superseded prompt finishes naturally before a concurrent prompt's refusal arrives, the unconfirmed
- * steering prompt is recovered once on the now-idle session.
+ * across the handover and accumulates partial usage until the final prompt finishes. While a
+ * steering prompt is still unconfirmed (no post-handover turn activity yet), further steers refuse
+ * so they queue in order, and a definitive late refusal recovers once on the now-idle session.
  */
 export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
   const { name, sessionId, connection, spec, roots, mapper, scrub, emit } = config;
   let turn: LogicalTurn | undefined;
   let cancelled = false;
 
-  const isPermanentError = (error: unknown): boolean =>
-    signInProblem(spec, baseMessageOf(error)) ||
-    (error instanceof AcpError && PERMANENT_ACP_CODES.has(error.code));
+  const isRecoverableRefusal = (error: unknown): boolean => {
+    if (signInProblem(spec, baseMessageOf(error))) return false;
+    if (error instanceof AcpError && PERMANENT_ACP_CODES.has(error.code)) return false;
+    return STEER_REFUSAL.test(baseMessageOf(error));
+  };
 
   const finishFrom = (logical: LogicalTurn, outcome: PromptOutcome) => {
     if (outcome.ok) {
@@ -130,7 +144,7 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
         !logical.ending &&
         !cancelled &&
         !config.isClosed() &&
-        !isPermanentError(outcome.error)
+        isRecoverableRefusal(outcome.error)
       ) {
         const content = handle.unconfirmedContent;
         handle.unconfirmedContent = undefined;
@@ -200,7 +214,8 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
       cancelled ||
       config.isClosed() ||
       config.hasPendingRequests() ||
-      logical.active === undefined
+      logical.active === undefined ||
+      logical.active.unconfirmedContent !== undefined
     ) {
       throw new Error(`${name} has no steerable turn right now`);
     }
@@ -216,15 +231,21 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
         config.isClosed() ||
         config.hasPendingRequests() ||
         prev === undefined ||
-        prev.outcome !== undefined
+        prev.outcome !== undefined ||
+        prev.unconfirmedContent !== undefined
       ) {
         throw new Error(`${name} has no steerable turn right now`);
       }
-      const next = makePromptHandle(
-        connection.request("session/prompt", { sessionId, prompt: content }),
-        content,
-      );
+      const next: PromptHandle = {
+        settled: Promise.resolve({ ok: false, error: undefined }),
+        outcome: undefined,
+        handingOverTo: undefined,
+        handoverResolved: false,
+        superseded: false,
+        unconfirmedContent: content,
+      };
       prev.handingOverTo = next;
+      bindPromptRpc(next, connection.request("session/prompt", { sessionId, prompt: content }));
       const winner = await Promise.race([
         prev.settled.then((outcome) => ({ which: "prev" as const, outcome })),
         next.settled.then((outcome) => ({ which: "next" as const, outcome })),
@@ -287,9 +308,23 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
     current: () => turn?.done,
     start,
     steerByPrompt,
+    notePromptSettled: (ok) => {
+      const next = turn?.active?.handingOverTo;
+      if (ok && next !== undefined) next.handoverResolved = true;
+    },
     noteActivity: () => {
       const active = turn?.active;
-      if (active !== undefined) active.unconfirmedContent = undefined;
+      if (active === undefined) return;
+      const next = active.handingOverTo;
+      if (next !== undefined) {
+        if (config.hasSettledHook?.() !== true || next.handoverResolved) {
+          next.unconfirmedContent = undefined;
+        } else {
+          active.unconfirmedContent = undefined;
+        }
+        return;
+      }
+      active.unconfirmedContent = undefined;
     },
     markCancelled: () => {
       cancelled = true;
