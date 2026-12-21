@@ -261,7 +261,7 @@ export const useCompanion = create<CompanionState>()(
         }),
       side: {
         tab: undefined,
-        minimised: false,
+        minimised: true,
         mock: undefined,
         preview: undefined,
         activity: false,

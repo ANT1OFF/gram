@@ -143,4 +143,51 @@ describe("the private screen's feed", () => {
     expect(kinds(seen)).not.toContain("frame");
     expect(captures).toBe(0);
   });
+
+  it("captures only while watched and never replays a cached or in-flight frame on return", async () => {
+    vi.useFakeTimers();
+    const { driver } = fakeDriver();
+    const late = Promise.withResolvers<Buffer>();
+    const capture = vi.fn<LiveScreen["capture"]>(async () => Buffer.from("same"));
+    const screens = createComputerScreens({
+      ...driver,
+      start: async () => ({ ...(await driver.start()), capture }),
+    });
+    try {
+      const status: ComputerViewEvent[] = [];
+      screens.watch((event) => status.push(event), false);
+      await screens.screenFor(THREAD);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(capture).not.toHaveBeenCalled();
+      const first: ComputerViewEvent[] = [];
+      const end = screens.watch((event) => first.push(event));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(kinds(first)).toEqual(["live", "frame"]);
+      capture.mockClear();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(capture).toHaveBeenCalledTimes(150);
+      expect(kinds(first)).toEqual(["live", "frame"]);
+
+      capture.mockImplementationOnce(() => late.promise);
+      await vi.advanceTimersToNextTimerAsync();
+      end();
+      const next: ComputerViewEvent[] = [];
+      const fold = screens.watch((event) => next.push(event));
+      late.resolve(Buffer.from("stale"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(kinds(next)).toEqual(["live"]);
+      await vi.advanceTimersToNextTimerAsync();
+      expect(kinds(next)).toEqual(["live", "frame"]);
+      expect(next.at(-1)).toMatchObject({ jpeg: Buffer.from("same").toString("base64") });
+      fold();
+      capture.mockClear();
+      screens.acted(THREAD, "Typing");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(capture).not.toHaveBeenCalled();
+      expect(kinds(status)).toEqual(["none", "starting", "live", "Typing"]);
+    } finally {
+      await screens.stop();
+      vi.useRealTimers();
+    }
+  });
 });

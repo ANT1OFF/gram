@@ -323,6 +323,11 @@ test("the agent's private screen streams beside the chat, folds to a chip, comes
     }),
   );
   const side = page.getByTestId("companion-side");
+  const chip = page.getByTestId("companion-side-chip");
+  await expect(chip).toHaveAccessibleName("Watch screen · live");
+  await expect(side).toHaveCount(0);
+  await expect(page.locator("html")).toHaveAttribute("data-companion-sharing", "");
+  await chip.press("Enter");
   await expect(side).toHaveAttribute("data-tab", "screen");
   await expect(side.getByTestId("companion-side-frame")).toHaveAttribute(
     "src",
@@ -333,14 +338,29 @@ test("the agent's private screen streams beside the chat, folds to a chip, comes
 
   await side.getByRole("button", { name: "Minimise" }).click();
   await expect(side).toHaveCount(0);
-  const chip = page.getByTestId("companion-side-chip");
-  await expect(chip).toHaveAccessibleName("Show Screen · live");
+  await expect(chip).toHaveAccessibleName("Watch screen · live");
   await chip.click();
   await expect(side).toBeVisible();
+  await expect(side.getByTestId("companion-side-frame")).toHaveAttribute(
+    "src",
+    /^data:image\/jpeg/,
+  );
 
   await side.getByRole("button", { name: "Stop" }).click();
   await expect(side).toHaveCount(0);
   expect(await page.evaluate(() => window.gramMock!.computerScreenStops.count)).toBe(1);
+  await page.evaluate(() =>
+    window.gramMock!.simulateComputerScreen({ threadId: "t-deps" as never }),
+  );
+  await expect(chip).toBeVisible();
+  await expect(side).toHaveCount(0);
+  await page
+    .getByTestId("companion-bubble")
+    .getByRole("button", { name: "Stop", exact: true })
+    .press("Enter");
+  await expect(chip).toHaveCount(0);
+  await expect(page.locator("html")).not.toHaveAttribute("data-companion-sharing");
+  expect(await page.evaluate(() => window.gramMock!.computerScreenStops.count)).toBe(2);
 });
 
 test("the main window says a private screen is live and can stop it, with the companion closed", async ({

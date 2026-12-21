@@ -73,6 +73,10 @@ test("an agent starts an app on its own screen and types there, and the companio
   await allow();
 
   const side = page.getByTestId("companion-side");
+  const watch = page.getByTestId("companion-side-chip");
+  await expect(watch).toHaveAccessibleName("Watch screen · live", { timeout: 60_000 });
+  await expect(side).toHaveCount(0);
+  await watch.click();
   await expect(side).toHaveAttribute("data-tab", "screen", { timeout: 60_000 });
   const frame = side.getByTestId("companion-side-frame");
   await expect(frame).toHaveAttribute("src", /^data:image\/jpeg;base64,/, { timeout: 30_000 });
@@ -91,7 +95,7 @@ test("an agent starts an app on its own screen and types there, and the companio
   await page.screenshot({ path: testInfo.outputPath("typed.png") });
 
   await side.getByRole("button", { name: "Minimise" }).click();
-  await expect(page.getByTestId("companion-side-chip")).toHaveAccessibleName("Show Screen · live");
+  await expect(page.getByTestId("companion-side-chip")).toHaveAccessibleName("Watch screen · live");
   await page.getByTestId("companion-side-chip").click();
   await expect(side).toBeVisible();
 

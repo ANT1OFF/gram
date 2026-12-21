@@ -1,7 +1,7 @@
 import type { ComputerScreenState, ComputerViewEvent, ThreadId } from "@gram/contracts";
 
 import { mockPageFrame } from "../browser-view/mock-frame";
-import { createChannel, type Channel } from "../channel";
+import { createChannel } from "../channel";
 import type { ComputerViewApi, ComputerViewFeedEvent } from "./types";
 
 type Status = Extract<ComputerViewEvent, { type: "screen" }>["status"];
@@ -43,18 +43,23 @@ const eventsOf = (scene: MockComputerScreen): ComputerViewFeedEvent[] => {
 /** The mock server's private screen: none until one is staged, and Stop ends it. */
 export const createComputerViewMock = (): ComputerViewApi & ComputerViewMockControls => {
   let scene: MockComputerScreen = {};
-  const watchers = new Set<Channel<ComputerViewFeedEvent>>();
+  const watchers = new Set<(events: ComputerViewFeedEvent[]) => void>();
   const computerScreenStops = { count: 0 };
   const stage = (next: MockComputerScreen) => {
     scene = next;
-    for (const channel of watchers) for (const event of eventsOf(scene)) channel.push(event);
+    const events = eventsOf(scene);
+    for (const send of watchers) send(events);
   };
   return {
     computerViewFeed: (signal, frames = true) => {
-      const channel = createChannel<ComputerViewFeedEvent>(signal, () => watchers.delete(channel));
-      watchers.add(channel);
-      for (const event of eventsOf(scene))
-        if (frames || event.type !== "frame") channel.push(event);
+      const send = (events: ComputerViewFeedEvent[]) => {
+        for (const event of events) if (frames || event.type !== "frame") channel.push(event);
+      };
+      const channel = createChannel<ComputerViewFeedEvent>(signal, () => watchers.delete(send));
+      if (!channel.closed) {
+        watchers.add(send);
+        send(eventsOf(scene));
+      }
       return channel;
     },
     computerViewStop: async (threadId) => {
