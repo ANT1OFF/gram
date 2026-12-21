@@ -14,6 +14,7 @@ import {
   cutOffByInterrupt,
   isToolPart,
   partEdits,
+  readablePart,
   singleMessageChange,
   toolNameOf,
   toolPhase,
@@ -49,6 +50,9 @@ const groupable = (part: MessagePart, hasCard: HasCard): part is RunPart =>
 export const runCalls = (run: readonly RunPart[]): AnyToolPart[] => run.filter(isToolPart);
 
 const MIN_RUN = 2;
+
+/** The runs of a reply still under way: none, so no call already shown changes its place or shape. */
+export const NO_RUNS: ToolRuns = { starts: new Map(), absorbed: new Set() };
 
 export interface ToolRuns {
   /** Each folded run, keyed by the index of its first part. */
@@ -234,16 +238,20 @@ export const toolInputField = (input: unknown, key: string): string | undefined 
   return typeof value === "string" && value.trim() !== "" ? value : undefined;
 };
 
-/** One tool call in a few words, for the line that names the step in progress. */
+/**
+ * One tool call in a few words, for the line that names the step in progress. While its input still
+ * streams in, a command is not yet given up for the description that follows it.
+ */
 export function toolDetail(part: AnyToolPart): string | undefined {
-  const { input } = part;
+  const { input } = readablePart(part);
   const field = (key: string) => toolInputField(input, key);
   const path = field("file_path") ?? field("notebook_path") ?? field("filePath") ?? field("path");
   const queries = Predicate.hasProperty(input, "queries") ? input.queries : undefined;
   return (
     (toolNameOf(part).includes("browser_") ? visibleLabel(field("actionSummary")) : undefined) ??
-    field("description") ??
+    (part.state === "input-streaming" ? undefined : field("description")) ??
     field("command") ??
+    (kindOf(part) === "search" ? field("pattern") : undefined) ??
     (path === undefined ? undefined : basename(path)) ??
     field("query") ??
     (toolNameOf(part) === "WebSearch" && Array.isArray(queries)
