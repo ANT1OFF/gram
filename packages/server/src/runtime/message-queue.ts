@@ -46,7 +46,7 @@ import {
   withSender,
   inputForAgent,
 } from "./user-input.ts";
-import type { AgentSession, CutOffBy, SteerOptions } from "@gram/agents";
+import type { AgentSession, CutOffBy, SteerOptions, SteerUnconfirmed } from "@gram/agents";
 import { randomUUID } from "node:crypto";
 import type { JoinQueued, JoinResult, ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
 import { missingThreadFolder } from "../fs/folders.ts";
@@ -58,9 +58,13 @@ import type { ThreadWaitsShape } from "../waits/service.ts";
 import type { FeedWriter } from "./feed-writer.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import type { LimitResume } from "./limit-resume.ts";
+import { steerLanded, untakenSteer } from "./steer-landed.ts";
 import { isUndelivered } from "./undelivered.ts";
 import { SWITCH_HANDOFF_KEY, type SystemDelivery } from "./system-delivery.ts";
 import { hasWorkerWorktree, isWorktreeWake } from "./worktree-activations.ts";
+
+/** Why a steer didn't land: refused (it may be delivered later), or unconfirmed (it must not). */
+type SteerRefusal = InvalidState | SteerUnconfirmed;
 
 /** What the queue and deliveries read and change beside a thread's `Runtime`. */
 export interface MessageQueueDeps {
@@ -211,15 +215,6 @@ export const makeMessageQueue = ({
     );
   };
 
-  const untakenSteer = (rt: Runtime, before: Runtime["noteHeard"]) =>
-    Effect.suspend(() => {
-      const after = rt.noteHeard;
-      rt.noteHeard = before;
-      const kept = new Set((before?.woke ?? []).map((item) => item.id));
-      const lost = (after?.woke ?? []).filter((item) => !kept.has(item.id));
-      return waits.uncarried(rt.threadId, lost);
-    });
-
   const sendNow = (
     rt: Runtime,
     session: AgentSession,
@@ -323,24 +318,14 @@ export const makeMessageQueue = ({
         },
       });
       const read = yield* inputForAgent(store, rt.threadId, input);
-      const taken = yield* (
-        options?.interrupt === true ? session.steer(read, options) : session.steer(read)
-      ).pipe(
-        Effect.as(true),
-        Effect.catchDefect((defect) =>
-          Effect.logWarning("the agent refused a steer").pipe(
-            Effect.annotateLogs({
-              threadId: rt.threadId,
-              kind: defect instanceof Error ? defect.name : typeof defect,
-            }),
-            Effect.as(false),
-          ),
-        ),
-        Effect.onInterrupt(() => untakenSteer(rt, before)),
-      );
-      if (!taken) {
-        yield* untakenSteer(rt, before);
-        return false;
+      const taken = yield* steerLanded(
+        rt.threadId,
+        options?.interrupt === true ? session.steer(read, options) : session.steer(read),
+      ).pipe(Effect.onInterrupt(() => untakenSteer(waits, rt, before)));
+      if (taken !== true) {
+        yield* untakenSteer(waits, rt, before);
+        // Refused, the caller may deliver it later; unconfirmed, it must not.
+        return taken === false ? false : yield* taken;
       }
       turn.lastInputAt = yield* Clock.currentTimeMillis;
       (rt.unreadSteers ??= []).push({ turnId: turn.id, input: sent });
@@ -457,8 +442,15 @@ export const makeMessageQueue = ({
         if (built.value === undefined) continue;
         const taken = yield* steerNow(rt, session, turn, { ...built.value, author: "server" }).pipe(
           Effect.catchDefect(() => Effect.succeed(false)),
+          Effect.catchTag("SteerUnconfirmed", () => Effect.succeed(undefined)),
           Effect.catch(() => Effect.succeed(false)),
         );
+        if (taken === undefined) {
+          // The agent may have it: it fails back to its requester and is never sent again.
+          const failure = delivery.failed(turn.id, "sendFailed");
+          yield* dispatch(rt.threadId, "system delivery failed", failure);
+          continue;
+        }
         if (!taken) {
           rt.deliveries.set(key, delivery);
           return;
@@ -699,6 +691,9 @@ export const makeMessageQueue = ({
                     Effect.annotateLogs({ threadId, key: noticeKey }),
                     Effect.as(false),
                   ),
+                ),
+                Effect.catchTag("SteerUnconfirmed", (unconfirmed) =>
+                  Effect.fail(new InvalidState({ message: unconfirmed.message, threadId })),
                 ),
               );
               if (steered) {
@@ -1080,7 +1075,7 @@ export const makeQueueMethods = ({
       const input = authored(typedInput(sent));
       const stopping = (claim: StopClaim | undefined) => ({ rt, claim });
       return refuseMissingFolder(rt).pipe(
-        Effect.andThen((): Effect.Effect<StopClaim | undefined, InvalidState> => {
+        Effect.andThen((): Effect.Effect<StopClaim | undefined, SteerRefusal> => {
           if (turn === undefined)
             return Effect.fail(
               new InvalidState({ message: "nothing to steer", threadId, status: rt.status }),
@@ -1213,15 +1208,23 @@ export const makeQueueMethods = ({
               status: rt.status,
             });
           }
-          if (!(yield* steerNow(rt, session, turn, rt.queue[index]!.input))) {
+          const taken = yield* steerNow(rt, session, turn, rt.queue[index]!.input).pipe(
+            Effect.catchTag("SteerUnconfirmed", Effect.succeed),
+          );
+          // Taken, or maybe taken, it leaves the queue so it is never sent twice.
+          if (taken !== false) {
+            rt.queue.splice(index, 1);
+            yield* syncQueue(rt);
+          }
+          if (taken !== true)
             return yield* new InvalidState({
-              message: "the agent couldn't take it mid-turn; it stays queued",
+              message:
+                taken === false
+                  ? "the agent couldn't take it mid-turn; it stays queued"
+                  : `${taken.message} It is off the queue, so it isn't sent twice.`,
               threadId,
               status: rt.status,
             });
-          }
-          rt.queue.splice(index, 1);
-          yield* syncQueue(rt);
         }),
       );
     }),

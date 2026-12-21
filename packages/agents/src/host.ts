@@ -482,7 +482,8 @@ export interface AgentSession {
    * Delivers input mid-turn. A steer cancels nothing: the tool call or batch under way finishes,
    * then the agent reads it at its next step. With `interrupt` (where the capabilities say
    * `steerInterrupt`), the turn stops now, cutting off its tool calls, and the agent answers the
-   * input in the same logical turn.
+   * input in the same logical turn. Dies when the agent didn't take it, so the runtime may deliver
+   * it later, or with `SteerUnconfirmed` when it can't say, so the runtime never sends it again.
    */
   steer(input: UserInput, options?: SteerOptions): Effect.Effect<void>;
   readonly interrupt: Effect.Effect<void, InterruptHung>;

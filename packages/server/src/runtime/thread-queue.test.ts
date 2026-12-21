@@ -502,6 +502,40 @@ describe("ThreadRuntimes queue", () => {
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 
+  it.effect("takes a queued item the agent may have taken off the queue, and says so", () =>
+    Effect.gen(function* () {
+      const runtimes = yield* ThreadRuntimes;
+      const fake = yield* FakeAgentControl;
+      const thread = yield* runtimes.create({
+        projectRoot: "/work/repo",
+        checkout: { kind: "main", path: "/work/repo" },
+        input: { text: "one" },
+      });
+      const session = yield* waitFor(
+        "the first send",
+        fake.latest(thread.id).pipe(Effect.map((s) => s.sent.length === 1 && s)),
+      );
+      yield* runtimes.send(thread.id, { text: "two" });
+      const [before] = yield* runtimes.snapshot;
+      const two = before?.queue[0]?.id;
+
+      yield* fake.setSteerFails("unconfirmed");
+      const failed = yield* runtimes.steerQueued(thread.id, two!).pipe(Effect.flip);
+      expect(failed).toBeInstanceOf(InvalidState);
+      expect(failed.message).toMatch(/off the queue, so it isn't sent twice/);
+      const [after] = yield* runtimes.snapshot;
+      expect(after?.queue).toEqual([]);
+
+      yield* fake.setSteerFails(false);
+      yield* session.completeTurn();
+      yield* waitFor(
+        "the thread at rest",
+        runtimes.status(thread.id).pipe(Effect.map((status) => status === "idle")),
+      );
+      expect(session.sent.map((i) => i.text)).toEqual(["one"]);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
   it.effect("refuses to steer a queued item for an agent that can't take mid-turn input", () =>
     Effect.gen(function* () {
       const runtimes = yield* ThreadRuntimes;

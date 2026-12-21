@@ -2,6 +2,7 @@ import { readableByOf, readerMay } from "./readable-by.ts";
 import {
   ConversationRef,
   conversationRefProblem,
+  InvalidState,
   ModelRef,
   ThreadId,
   ThreadRpcs,
@@ -147,6 +148,9 @@ export const ThreadMessagesInboundLive = Layer.effectDiscard(
                 .pipe(
                   Effect.as({ queued: false }),
                   Effect.catchTag("InvalidState", () => runtimes.send(id, input)),
+                  Effect.catchTag("SteerUnconfirmed", (unconfirmed) =>
+                    Effect.fail(new InvalidState({ message: unconfirmed.message, threadId: id })),
+                  ),
                 );
         const received = store.messageReceipt(
           id,

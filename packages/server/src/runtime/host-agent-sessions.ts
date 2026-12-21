@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { AgentConnectors, AgentHost, AgentSession, OpenSessionOptions } from "@gram/agents";
+import {
+  SteerUnconfirmed,
+  type AgentConnectors,
+  type AgentHost,
+  type AgentSession,
+  type OpenSessionOptions,
+} from "@gram/agents";
 import {
   type AgentCapabilities,
   type AgentEvent,
@@ -459,7 +465,11 @@ const openOnHost = (
                     }),
                   ),
                 ),
-                Effect.catch(undelivered),
+                Effect.catch((error) =>
+                  error.steerUnconfirmed === true
+                    ? Effect.die(new SteerUnconfirmed({ message: error.message }))
+                    : undelivered(error),
+                ),
               ),
       interrupt: host.interrupt(handle).pipe(Effect.catchTag("HostFailed", logFailed("interrupt"))),
       respond: (requestId, answer) =>

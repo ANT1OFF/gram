@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
-import { makeAntigravityHost } from "@gram/agents/antigravity";
+import { isSteerUnconfirmed } from "@gram/agents";
+import { AcpError, makeAntigravityHost } from "@gram/agents/antigravity";
 import {
   type AgentEvent,
   AgentUnavailable,
@@ -9,6 +10,7 @@ import {
   MessageId,
 } from "@gram/contracts";
 import { Proc, Worktrees } from "@gram/git";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -45,6 +47,8 @@ const fakeAntigravityHost = (version: string) => {
   const waiters = new Map<number, PromiseWithResolvers<void>>();
   const cancelled = Promise.withResolvers<void>();
   let active: PromptEntry | undefined;
+  /** The next concurrent prompt takes the turn over, then fails: Gram can't tell if it ran. */
+  const control = { failNextSteer: false };
   const promptSent = (index: number): Promise<void> => {
     if (prompts.length > index) return Promise.resolve();
     let waiter = waiters.get(index);
@@ -58,7 +62,7 @@ const fakeAntigravityHost = (version: string) => {
     binary: Effect.succeed("synthetic-agy"),
     env: Effect.succeed({}),
     args: Effect.succeed([]),
-    start: () => ({
+    start: ({ handlers }) => ({
       request: async (method, params) => {
         if (method === "initialize") {
           return { agentInfo: { name: "Antigravity ACP Server", version }, agentCapabilities: {} };
@@ -79,13 +83,31 @@ const fakeAntigravityHost = (version: string) => {
           const blocks = (params["prompt"] ?? []) as ReadonlyArray<{ readonly text?: string }>;
           const text = blocks.map((b) => b.text ?? "").join("\n");
           const deferred = Promise.withResolvers<Record<string, unknown>>();
+          deferred.promise.catch(() => {});
           const entry: PromptEntry = { text, resolve: deferred.resolve };
           const prev = active;
           active = entry;
           const index = prompts.length;
           prompts.push(entry);
           waiters.get(index)?.resolve();
-          if (prev !== undefined) prev.resolve({ stopReason: "end_turn" });
+          if (prev !== undefined) {
+            prev.resolve({ stopReason: "end_turn" });
+            const failing = control.failNextSteer;
+            control.failNextSteer = false;
+            if (failing) {
+              active = undefined;
+              setImmediate(() => deferred.reject(new AcpError(-32603, "Connection refused")));
+            } else
+              setImmediate(() =>
+                handlers.notification("session/update", {
+                  sessionId: "hosted-agy",
+                  update: {
+                    sessionUpdate: "agent_thought_chunk",
+                    content: { type: "text", text: "Taking it." },
+                  },
+                }),
+              );
+          }
           return deferred.promise;
         }
         return {};
@@ -105,7 +127,7 @@ const fakeAntigravityHost = (version: string) => {
     }),
     newMessageId: () => MessageId.make(crypto.randomUUID()),
   });
-  return { host, prompts, notifies, promptSent, cancelled: cancelled.promise };
+  return { host, prompts, notifies, promptSent, control, cancelled: cancelled.promise };
 };
 
 describe("hosted Antigravity steering and interrupt forwarding", () => {
@@ -401,6 +423,92 @@ describe("hosted Antigravity steering and interrupt forwarding", () => {
           { type: "turnEnd", reason: "interrupted" },
           { type: "turnEnd", reason: "completed" },
         ]);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+  it.effect(
+    "carries a steer the agent may have taken back as unconfirmed, and never steers it again on a repeat",
+    () =>
+      Effect.gen(function* () {
+        const peer = fakeAntigravityHost("1.6.1");
+        const onHost = yield* peer.host;
+        const inServer = yield* fakeAntigravityHost("1.6.1").host;
+        const { host: hostEnd, control } = yield* streamPair;
+        const hostSocket = yield* NodeSocket.fromDuplex(Effect.succeed(hostEnd));
+        yield* Effect.forkScoped(
+          serveHost(hostSocket, {
+            hello: {
+              protocol: HOST_PROTOCOL_VERSION,
+              hostId: LOCAL_HOST_ID,
+              capabilities: HOST_CAPABILITIES,
+              features: HOST_FEATURES,
+              platform: process.platform,
+              pid: 1,
+            },
+            files: filesOn(yield* Proc),
+            reads: fileReadsOn(yield* Proc),
+            attachments: yield* attachmentsOnHost(
+              mkdtempSync(join(tmpdir(), "gram-host-unconfirmed-")),
+            ),
+            repos: reposOn(yield* Proc, REPOS),
+            worktrees: yield* Worktrees,
+            git: gitOn(yield* Proc),
+            terminals: yield* terminalsOnHost,
+            sessions: yield* sessionsOnHost(
+              (agent) =>
+                agent === "antigravity"
+                  ? Effect.succeed(onHost)
+                  : Effect.fail(new AgentUnavailable({ agent, message: "not here" })),
+              () => Effect.succeed(LISTED),
+            ),
+            scan: Effect.succeed({ listening: new Map(), children: new Map() }),
+          }),
+        );
+        const connection = yield* connectHost(
+          yield* NodeSocket.fromDuplex(Effect.succeed(control)),
+        );
+        const agent = agentHostOnMachine(
+          connection.sessions,
+          connection.gone,
+          inServer,
+          MACHINE,
+          () => "http://127.0.0.1:1",
+        );
+        const session = yield* agent.open({
+          threadId: THREAD,
+          cwd: "/work",
+          permissionMode: "bypassPermissions",
+        });
+        const handle = session.joinedSessionHandle;
+        if (handle === undefined) throw new Error("no host handle");
+        const firstEnd = yield* Deferred.make<void>();
+        const fiber = yield* Stream.runForEach(session.events, (event) =>
+          event.type === "turnEnd" ? Deferred.succeed(firstEnd, undefined) : Effect.void,
+        ).pipe(Effect.forkScoped);
+
+        // Through the server's session: it dies SteerUnconfirmed, not as undelivered input.
+        yield* session.send({ text: "first" });
+        yield* Effect.promise(() => peer.promptSent(0));
+        peer.control.failNextSteer = true;
+        const exit = yield* Effect.exit(session.steer({ text: "maybe" }));
+        expect(Exit.isFailure(exit) && isSteerUnconfirmed(Cause.squash(exit.cause))).toBe(true);
+
+        // On the wire, and again for a repeat of the same delivery: the host answers as before.
+        yield* Deferred.await(firstEnd);
+        yield* session.send({ text: "second" });
+        yield* Effect.promise(() => peer.promptSent(2));
+        peer.control.failNextSteer = true;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const failed = yield* Effect.flip(
+            connection.sessions.steer(
+              handle,
+              { text: "again" },
+              { deliveryId: "d-again", interrupt: false },
+            ),
+          );
+          expect(failed.steerUnconfirmed).toBe(true);
+        }
+        expect(peer.prompts.map((p) => p.text)).toEqual(["first", "maybe", "second", "again"]);
+        yield* Fiber.interrupt(fiber);
       }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });

@@ -16,18 +16,41 @@ export class AcpError extends Error {
   }
 }
 
+/**
+ * A request the agent never answered because its process or pipe went away (it exited, didn't
+ * start, or was stopped). Unlike any other `AcpError`, nothing says whether the agent acted on it.
+ */
+export class AcpTransportError extends AcpError {
+  constructor(message: string) {
+    super(-32000, message);
+  }
+}
+
+/** The agent's answer to one request. */
+export type AcpReply =
+  | { readonly ok: true; readonly result: unknown }
+  | { readonly ok: false; readonly error: AcpError };
+
 /** What the agent sends that isn't an answer: a notification, or a request the client answers. */
 export interface AcpHandlers {
   readonly notification: (method: string, params: Readonly<Record<string, unknown>>) => void;
   /** Resolves with the result, or rejects with an `AcpError` to answer with an error. */
   readonly request: (method: string, params: Readonly<Record<string, unknown>>) => Promise<unknown>;
-  /** Called synchronously in wire frame order when an outbound request gets its reply. */
-  readonly settled?: (method: string, ok: boolean) => void;
 }
 
 /** One ACP agent process over stdio, newline-delimited JSON-RPC 2.0 both ways. */
 export interface AcpConnection {
-  request(method: string, params: Record<string, unknown>): Promise<unknown>;
+  /**
+   * Sends a request. `onReply`, where the transport supports it, hears the agent's answer (a result
+   * or an error) as it arrives: synchronously, in wire order with the agent's notifications and
+   * requests, before the promise settles. A request the process ended under has no answer: only its
+   * promise fails, with `AcpTransportError`, after `ended` settles.
+   */
+  request(
+    method: string,
+    params: Record<string, unknown>,
+    onReply?: (reply: AcpReply) => void,
+  ): Promise<unknown>;
   notify(method: string, params: Record<string, unknown>): void;
   /**
    * Settles with why the process ended, once it has, before any request waiting on it fails, so
@@ -61,7 +84,10 @@ export const connectAcp = (
   let next = 0;
   const waiting = new Map<
     number | string,
-    { method: string; resolve: (value: unknown) => void; reject: (error: Error) => void }
+    {
+      readonly reject: (error: AcpError) => void;
+      readonly answered: (reply: AcpReply) => void;
+    }
   >();
   let stderr = "";
   let clean = false;
@@ -98,18 +124,17 @@ export const connectAcp = (
     if (pending === undefined) return;
     waiting.delete(id);
     const error = message["error"];
-    const ok = error === undefined || error === null;
-    handlers.settled?.(pending.method, ok);
-    if (!ok) {
+    if (error !== undefined && error !== null) {
       const body = record(error);
-      pending.reject(
-        new AcpError(
+      pending.answered({
+        ok: false,
+        error: new AcpError(
           typeof body["code"] === "number" ? body["code"] : -32603,
           typeof body["message"] === "string" ? body["message"] : "The agent refused the request",
           body["data"],
         ),
-      );
-    } else pending.resolve(message["result"]);
+      });
+    } else pending.answered({ ok: true, result: message["result"] });
   };
 
   let buffer = "";
@@ -151,7 +176,7 @@ export const connectAcp = (
       if (gone !== undefined) return;
       gone = reason;
       resolve(reason);
-      for (const pending of waiting.values()) pending.reject(new AcpError(-32000, reason));
+      for (const pending of waiting.values()) pending.reject(new AcpTransportError(reason));
       waiting.clear();
     };
     refuse = finish;
@@ -166,11 +191,18 @@ export const connectAcp = (
   });
 
   return {
-    request: (method: string, params: Record<string, unknown>) =>
+    request: (method, params, onReply) =>
       new Promise<unknown>((resolve, reject) => {
-        if (gone !== undefined) return reject(new AcpError(-32000, gone));
+        if (gone !== undefined) return reject(new AcpTransportError(gone));
         const id = ++next;
-        waiting.set(id, { method, resolve, reject });
+        waiting.set(id, {
+          reject,
+          answered: (reply) => {
+            onReply?.(reply);
+            if (reply.ok) resolve(reply.result);
+            else reject(reply.error);
+          },
+        });
         write({ id, method, params });
       }),
     notify: (method, params) => write({ method, params }),

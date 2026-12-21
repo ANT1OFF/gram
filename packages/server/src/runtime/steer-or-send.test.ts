@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { RequestId, ThreadId } from "@gram/contracts";
+import { InvalidState, type RequestId, type ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { FakeAgentControl } from "./fake-agent.ts";
 import { steerOrSend } from "./steer-or-send.ts";
@@ -97,6 +97,43 @@ describe("steerOrSend", () => {
         Effect.sync(() => session.sent.length === 2),
       );
       expect(session.sent.map((input) => input.text)).toEqual(["one", "two"]);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("fails what the agent may have taken, and neither queues nor sends it", () =>
+    Effect.gen(function* () {
+      const runtimes = yield* ThreadRuntimes;
+      const fake = yield* FakeAgentControl;
+      const { thread, session } = yield* createRunning;
+      yield* fake.setSteerFails("unconfirmed");
+      let used = 0;
+      const fallback = Effect.sync(() => {
+        used++;
+        return { queued: true };
+      });
+      const failed = yield* Effect.flip(
+        steerOrSend(runtimes, thread.id, { text: "two" }, fallback),
+      );
+      expect(failed).toBeInstanceOf(InvalidState);
+      expect(failed.message).toMatch(/may or may not have taken it/);
+      expect(used).toBe(0);
+      expect(yield* queueOf(thread.id)).toEqual([]);
+      yield* fake.setSteerFails(false);
+      yield* session.completeTurn();
+      yield* waitStatus(thread.id, "idle");
+      expect(session.sent.map((input) => input.text)).toEqual(["one"]);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("tells the user's own steer it may have landed, as a failure, queueing nothing", () =>
+    Effect.gen(function* () {
+      const runtimes = yield* ThreadRuntimes;
+      const fake = yield* FakeAgentControl;
+      const { thread } = yield* createRunning;
+      yield* fake.setSteerFails("unconfirmed");
+      const failed = yield* Effect.flip(runtimes.steer(thread.id, { text: "two" }));
+      expect(failed._tag).toBe("SteerUnconfirmed");
+      expect(yield* queueOf(thread.id)).toEqual([]);
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 

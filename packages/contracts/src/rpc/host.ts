@@ -243,6 +243,11 @@ export class HostUpdateRefused extends Schema.TaggedError<HostUpdateRefused>()(
 /** A host couldn't do what it was asked, for a reason its own side knows. */
 export class HostFailed extends Schema.TaggedError<HostFailed>()("HostFailed", {
   message: Schema.String,
+  /**
+   * A steer the agent may or may not have taken: the caller reports it and never delivers it
+   * again. Hosts before this field answer such a steer as plainly failed.
+   */
+  steerUnconfirmed: Schema.optionalKey(Schema.Boolean),
 }) {}
 
 /** One process on the host, as a port scan sees it. */

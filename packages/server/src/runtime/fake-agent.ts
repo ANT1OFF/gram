@@ -36,7 +36,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { McpCliShape } from "../connectors/mcp-cli.ts";
 import { AgentHosts } from "./agent-hosts.ts";
-import { FAKE_CAPABILITIES, FAKE_MODELS } from "./fake-agent-kit.ts";
+import { FAKE_CAPABILITIES, FAKE_MODELS, rejectedSteer } from "./fake-agent-kit.ts";
 export { FAKE_CAPABILITIES } from "./fake-agent-kit.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -133,8 +133,11 @@ export interface FakeAgentControlShape {
   setOpenDelay(delay: Duration.Input | undefined): Effect.Effect<void>;
   /** When set, `respond` fails with this message unrecorded, like an agent the answer didn't reach. */
   setRespondFailure(message: string | undefined): Effect.Effect<void>;
-  /** When on, `steer` dies instead of recording the input, like an agent that rejected it. */
-  setSteerFails(on: boolean): Effect.Effect<void>;
+  /**
+   * When on, `steer` dies instead of recording the input, like an agent that rejected it;
+   * `"unconfirmed"` dies `SteerUnconfirmed`, like one that may or may not have taken it.
+   */
+  setSteerFails(on: boolean | "unconfirmed"): Effect.Effect<void>;
   /**
    * When on, `send` never returns and records nothing, like an agent process killed before it took
    * the input: the window a crash leaves between the runtime's handing it over and the agent's.
@@ -370,7 +373,7 @@ export const makeFakeAgentAdapter = (
       const deletedSessions: Array<string> = [];
       const archiveMarks: Array<string> = [];
       let interruptBehavior: InterruptBehavior = "complete";
-      let steerFails = false;
+      let steerFails: boolean | "unconfirmed" = false;
       let sendHangs = false;
       let closeDelay: Duration.Input | undefined;
       let mcpReadDelay: Duration.Input | undefined;
@@ -772,7 +775,7 @@ export const makeFakeAgentAdapter = (
             steer: (input, steerOptions) =>
               Effect.suspend(() =>
                 steerFails
-                  ? Effect.die(new Error("the agent rejected the steer"))
+                  ? Effect.die(rejectedSteer(steerFails))
                   : Effect.sync(() => {
                       record.steered.push(input);
                       record.steeredInterrupt.push(steerOptions?.interrupt === true);

@@ -1,4 +1,5 @@
 import {
+  isSteerUnconfirmed,
   type AgentHost,
   type McpEndpoint,
   type RemoteAppTools,
@@ -319,6 +320,18 @@ export const steerHostSession = (
     (interrupt ?? session.antigravityConversationId !== undefined)
       ? { interrupt: true }
       : undefined,
+  );
+
+/** A steer that died `SteerUnconfirmed` answers as `HostFailed` saying so; other ends pass. */
+export const reportUnconfirmedSteer = <E>(
+  steer: Effect.Effect<void, E>,
+): Effect.Effect<void, E | HostFailed> =>
+  steer.pipe(
+    Effect.catchDefect((defect) =>
+      isSteerUnconfirmed(defect)
+        ? Effect.fail(new HostFailed({ message: defect.message, steerUnconfirmed: true }))
+        : Effect.die(defect),
+    ),
   );
 
 const openedFrom = (session: AgentSession): HostSessionOpened => ({
@@ -724,7 +737,13 @@ export const sessionsOnHost = (
                 Effect.onExit((exit) =>
                   Effect.andThen(
                     Effect.sync(() => {
-                      if (Exit.isFailure(exit) && entry.deliveries.get(deliveryId) === done) {
+                      // A steer the agent may have taken keeps its answer, so a repeat never
+                      // sends it again.
+                      if (
+                        Exit.isFailure(exit) &&
+                        !isSteerUnconfirmed(Cause.squash(exit.cause)) &&
+                        entry.deliveries.get(deliveryId) === done
+                      ) {
                         entry.deliveries.delete(deliveryId);
                       }
                     }),

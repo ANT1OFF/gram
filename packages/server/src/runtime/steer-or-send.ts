@@ -1,4 +1,4 @@
-import type { ThreadId, UserInput } from "@gram/contracts";
+import { InvalidState, type ThreadId, type UserInput } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import type { ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
 
@@ -10,7 +10,8 @@ export type SteerOrSendResult = "steered" | "queued" | "sent";
  * input. Anything else goes through `fallback` (by default `send`): a thread at rest starts a turn,
  * and a turn waiting on the user's approval or answer, one starting up, or one that ended before
  * the steer landed, gets it queued. A steer the agent refused recorded nothing, so the fallback
- * never delivers it twice.
+ * never delivers it twice. One the agent may or may not have taken (`SteerUnconfirmed`) fails as
+ * `InvalidState` and is never sent again.
  */
 export const steerOrSend = <E = never>(
   runtimes: Pick<ThreadRuntimesShape, "summaryOf" | "steer" | "send">,
@@ -26,6 +27,9 @@ export const steerOrSend = <E = never>(
       (yield* runtimes.steer(threadId, input).pipe(
         Effect.as(true),
         Effect.catchTag("InvalidState", () => Effect.succeed(false)),
+        Effect.catchTag("SteerUnconfirmed", (unconfirmed) =>
+          Effect.fail(new InvalidState({ message: unconfirmed.message, threadId })),
+        ),
       ));
     if (steered) return "steered";
     const { queued } = yield* fallback ?? runtimes.send(threadId, input);

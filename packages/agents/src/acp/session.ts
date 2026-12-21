@@ -22,6 +22,7 @@ import type { AgentSession, OpenSessionOptions } from "../host.ts";
 import { declineReason, interruptNote, senderOf } from "../interruption.ts";
 import { sharedServersFor } from "../mcp-lists.ts";
 import { gateLevel } from "../outward.ts";
+import { isSteerUnconfirmed } from "../steering.ts";
 import {
   acpFailure,
   FORMS_INITIALIZE_PARAMS,
@@ -209,6 +210,7 @@ export const withoutServerConfig = (
       });
 };
 
+/** Updates that show the agent at work in the turn: what decides a steer was taken. */
 const CORE_TURN_UPDATES: ReadonlySet<string> = new Set([
   "agent_message_chunk",
   "agent_thought_chunk",
@@ -242,7 +244,6 @@ export const openAcpSession = (
     let sessionId: string | undefined;
     let mapper: AcpMapper | undefined;
     let activeTurns: AcpTurns | undefined;
-    let transportReportsSettled = false;
     let mode: PermissionMode = options.permissionMode ?? "default";
     const pendingModes: PermissionMode[] = [];
     const approvalMode = () =>
@@ -334,11 +335,9 @@ export const openAcpSession = (
       notification: (method, params) => {
         if (spec.updateMethods.includes(method)) onUpdate(params);
       },
-      settled: (method, ok) => {
-        transportReportsSettled = true;
-        if (method === "session/prompt") activeTurns?.notePromptSettled(ok);
-      },
       request: (method, asked) => {
+        if (method === "elicitation/create" || method === "session/request_permission")
+          activeTurns?.noteActivity();
         if (method === "elicitation/create") return elicit(asked);
         if (method !== "session/request_permission")
           return Promise.reject(new AcpError(-32601, `${method} is not supported`));
@@ -444,7 +443,6 @@ export const openAcpSession = (
       emit,
       isClosed: () => closed,
       hasPendingRequests: () => pending.size > 0,
-      hasSettledHook: () => transportReportsSettled,
       onStart: () => {
         corrections.reset();
         stopped = false;
@@ -625,7 +623,9 @@ export const openAcpSession = (
           return Effect.tryPromise({
             try: () => turns.steerByPrompt(input),
             catch: (error) =>
-              new Error(`${name} didn't take the message: ${scrub(messageOf(error))}`),
+              isSteerUnconfirmed(error)
+                ? error
+                : new Error(`${name} didn't take the message: ${scrub(messageOf(error))}`),
           }).pipe(Effect.orDie);
         }
         if (spec.capabilities.steer && interject === undefined) {

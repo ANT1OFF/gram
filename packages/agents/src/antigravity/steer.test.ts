@@ -6,7 +6,7 @@ import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vitest";
 
-import { AcpError, type AcpConnection } from "../acp/connection.ts";
+import { AcpError, type AcpConnection, type StartAcpAgent } from "../acp/connection.ts";
 import type { Json } from "../acp/json.ts";
 import { supportsAntigravitySteering } from "./limits.ts";
 import {
@@ -25,7 +25,7 @@ const initializedWith = (initialized: Json) => {
   }> = [];
   const firstPrompt = Promise.withResolvers<void>();
   let refuseNextSteer = false;
-  const start = (): AcpConnection => ({
+  const start = (input: StartAcpAgent): AcpConnection => ({
     request: async (method, params) => {
       if (method === "initialize") return initialized;
       if (method === "session/new") {
@@ -57,6 +57,16 @@ const initializedWith = (initialized: Json) => {
             stopReason: "end_turn",
             usage: { inputTokens: 50, outputTokens: 10, thoughtTokens: 5 },
           });
+          // As agy does, the new prompt's first output follows the old one's answer.
+          setImmediate(() =>
+            input.handlers.notification("session/update", {
+              sessionId: "steer-session",
+              update: {
+                sessionUpdate: "agent_thought_chunk",
+                content: { type: "text", text: `taking: ${promptText}` },
+              },
+            }),
+          );
         }
         return deferred.promise;
       }
