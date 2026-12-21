@@ -1,5 +1,30 @@
 # Changelog
 
+## [2.1.0](https://github.com/ANT1OFF/gram/compare/v2.0.0...v2.1.0) (2026-12-21)
+
+
+### Features
+
+* let Grok Build orchestrate workspaces at Full autonomy ([#1407](https://github.com/ANT1OFF/gram/issues/1407)) ([95d3f30](https://github.com/ANT1OFF/gram/commit/95d3f303f51987cfbcdbebdd45d2eb9e8d2d9454))
+* move focus mode from View to the topbar ([#1411](https://github.com/ANT1OFF/gram/issues/1411)) ([be8c779](https://github.com/ANT1OFF/gram/commit/be8c7797d8413105669bd28c62098d704c53dd26))
+* show worker commands on job cards and in the Jobs panel ([#1419](https://github.com/ANT1OFF/gram/issues/1419)) ([8d89653](https://github.com/ANT1OFF/gram/commit/8d896536d1e39f1ca68d4061ca943fb362a82d57))
+* support Claude Opus 5.6 and Sonnet 5.6 with Agent SDK 0.3.354 ([#1424](https://github.com/ANT1OFF/gram/issues/1424)) ([8ba0503](https://github.com/ANT1OFF/gram/commit/8ba0503a0da649cf9621ee0db563fbacb76dd938))
+* support mid-turn steering for Antigravity sessions with one outcome per steer ([#1421](https://github.com/ANT1OFF/gram/issues/1421)) ([84000c3](https://github.com/ANT1OFF/gram/commit/84000c3588b4c65648dc87cecbdc9ff28306f07d))
+* **web:** answer Gram Companion approvals in a dock above the composer ([#1417](https://github.com/ANT1OFF/gram/issues/1417)) ([d62ba4b](https://github.com/ANT1OFF/gram/commit/d62ba4bf8ee06962ddb8f055eec2fbcd401df715))
+* **web:** float the companion over the page, with screen and notification fixes ([#1422](https://github.com/ANT1OFF/gram/issues/1422)) ([0595f63](https://github.com/ANT1OFF/gram/commit/0595f638b79b7ae80af72941024b24c4f34590b2))
+
+
+### Bug Fixes
+
+* **companion:** keep the grabbed point under the pointer through drags and re-grabs ([#1416](https://github.com/ANT1OFF/gram/issues/1416)) ([70a5e9b](https://github.com/ANT1OFF/gram/commit/70a5e9b1ed5de33593d44731adf0e195bd9e974e))
+* keep a merged worker live while its work goes on ([#1405](https://github.com/ANT1OFF/gram/issues/1405)) ([a4c52c5](https://github.com/ANT1OFF/gram/commit/a4c52c55d08062f1eeaefd68b72e00309b46110d))
+* **server:** allow Full-autonomy profile orchestrators on Grok Build with DecisionHook ([#1408](https://github.com/ANT1OFF/gram/issues/1408)) ([f68d58f](https://github.com/ANT1OFF/gram/commit/f68d58f327fdfe282c57f87fb5ef0950743639e9))
+* **shell:** keep the companion visible over maximized windows and during drags ([#1414](https://github.com/ANT1OFF/gram/issues/1414)) ([81ad694](https://github.com/ANT1OFF/gram/commit/81ad694adc9c9ac4781882cac1f80b5c27c149bb))
+* **shell:** keep the link prompt above the window it blocks on Hyprland ([#1418](https://github.com/ANT1OFF/gram/issues/1418)) ([77e1dde](https://github.com/ANT1OFF/gram/commit/77e1ddeb7613899a0b6d0faaa73d2f778fa9c299))
+* **web:** a dragged companion icon stays under the pointer, not a frame behind ([#1413](https://github.com/ANT1OFF/gram/issues/1413)) ([16fcdec](https://github.com/ANT1OFF/gram/commit/16fcdec1d02eedaa1fad8038290913d837af4d1a))
+* **web:** keep the desktop companion steady on hover and press ([#1415](https://github.com/ANT1OFF/gram/issues/1415)) ([dfdb597](https://github.com/ANT1OFF/gram/commit/dfdb59757c0eb66ed9f784e75d9b845028cb5e16))
+* **web:** the companion button no longer blinks off and on as the app boots ([#1412](https://github.com/ANT1OFF/gram/issues/1412)) ([0d5eb5a](https://github.com/ANT1OFF/gram/commit/0d5eb5a855a5f88ccd9d9fa63a237610627fd339))
+
 ## [2.0.0](https://github.com/ANT1OFF/gram/compare/v1.61.0...v2.0.0) (2026-12-19)
 
 
