@@ -68,6 +68,7 @@ import {
   takeQueued,
   untakenSteer,
 } from "./steer-landed.ts";
+import { makeSteerDeliveries, supersedeSteered } from "./steered-delivery.ts";
 import { isUndelivered } from "./undelivered.ts";
 import { SWITCH_HANDOFF_KEY, type SystemDelivery } from "./system-delivery.ts";
 import { hasWorkerWorktree, isWorktreeWake } from "./worktree-activations.ts";
@@ -304,6 +305,7 @@ export const makeMessageQueue = ({
     turn: Turn,
     queued: UserInput | QueueItemId,
     options?: SteerOptions,
+    still = () => true,
   ) =>
     Effect.gen(function* () {
       if ((yield* switchHold(rt)) !== undefined)
@@ -313,8 +315,8 @@ export const makeMessageQueue = ({
             "Input is held for the orchestrator switch. Wait for it to finish or cancel it before steering.",
         });
       if (options?.interrupt !== true && rt.capabilities?.steer !== true) return false;
-      if (!(yield* steerSettled(rt, session, () => rt.turn === turn && rt.session === session)))
-        return false;
+      const same = () => rt.turn === turn && rt.session === session && still();
+      if (!(yield* steerSettled(rt, session, same))) return false;
       return yield* Effect.gen(function* () {
         const item = typeof queued === "string" ? takeQueued(rt, queued) : undefined;
         const sent = typeof queued === "string" ? item?.item.input : queued;
@@ -402,62 +404,14 @@ export const makeMessageQueue = ({
       }
     });
 
-  const steerDeliveries = (rt: Runtime): Effect.Effect<void> =>
-    Effect.gen(function* () {
-      const session = rt.session;
-      const turn = rt.turn;
-      if (
-        session === undefined ||
-        turn === undefined ||
-        turn.idleCompaction !== undefined ||
-        rt.capabilities?.steer !== true ||
-        rt.carrying !== undefined ||
-        rt.steering !== undefined ||
-        rt.queue.length > 0 ||
-        (yield* queueHeld(rt))
-      )
-        return;
-      for (const [key, delivery] of rt.deliveries) {
-        if (delivery.steer !== true) continue;
-        rt.deliveries.delete(key);
-        const built = yield* Effect.exit(
-          delivery.build(turn.id, {
-            status: rt.status,
-            background: rt.background.length,
-            subagentsRunning: rt.activity.subagentsRunning,
-            waiting: rt.deliveries.size,
-          }),
-        );
-        if (Exit.isFailure(built)) {
-          yield* Effect.logWarning("system delivery build failed").pipe(
-            Effect.annotateLogs({ threadId: rt.threadId, key, cause: Cause.pretty(built.cause) }),
-          );
-          yield* dispatch(
-            rt.threadId,
-            "system delivery failed",
-            delivery.failed(undefined, "buildFailed"),
-          );
-          continue;
-        }
-        if (built.value === undefined) continue;
-        const taken = yield* steerNow(rt, session, turn, { ...built.value, author: "server" }).pipe(
-          Effect.catchDefect(() => Effect.succeed(false)),
-          Effect.catchTag("SteerUnconfirmed", () => Effect.succeed(undefined)),
-          Effect.catch(() => Effect.succeed(false)),
-        );
-        if (taken === undefined) {
-          const failure = delivery.failed(turn.id, "sendFailed");
-          yield* dispatch(rt.threadId, "system delivery failed", failure);
-          continue;
-        }
-        if (!taken) {
-          rt.deliveries.set(key, delivery);
-          return;
-        }
-        rt.carrying = { turnId: turn.id, delivery, steered: { key } };
-        return;
-      }
-    });
+  const steerDeliveries = makeSteerDeliveries({
+    dispatch,
+    queueHeld,
+    failPendingDeliveries,
+    steer: (rt, session, turn, input, still) =>
+      steerNow(rt, session, turn, input, undefined, still),
+    pump: (rt) => pumpDeliveries(rt),
+  });
 
   const switchHold = (rt: Runtime) =>
     store.getThread(rt.threadId).pipe(
@@ -1233,6 +1187,7 @@ export const makeQueueMethods = ({
       yield* locked(
         rt,
         Effect.suspend(() => {
+          supersedeSteered(rt, key);
           rt.deliveries.set(key, delivery);
           return pumpDeliveries(rt);
         }),
@@ -1245,7 +1200,10 @@ export const makeQueueMethods = ({
         ? Effect.void
         : locked(
             rt,
-            Effect.sync(() => void rt.deliveries.delete(key)),
+            Effect.sync(() => {
+              supersedeSteered(rt, key);
+              rt.deliveries.delete(key);
+            }),
           );
     }),
 });
