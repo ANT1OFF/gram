@@ -314,35 +314,56 @@ describe("steers that wait on their agent", () => {
       }).pipe(Effect.scoped, Effect.provide(QueueWriteHeldLayer)),
   );
 
-  it.effect(
-    "puts a queued steer back, stored, when the server closes after its removal and before it starts",
-    () =>
-      Effect.gen(function* () {
-        const store = yield* Layer.build(HeldQueueStore);
-        const closing = yield* Scope.make();
-        const served = yield* Layer.buildWithScope(
-          runtimesOver(Layer.succeedContext(store)),
-          closing,
-        );
-        const { runtimes, thread, session } = yield* Effect.provideContext(heldSteers, served);
-        expect(yield* runtimes.send(thread.id, { text: "B" })).toEqual({ queued: true });
-        const b = yield* Effect.provideContext(queuedId(thread.id, "B"), served);
-        const write = yield* holdNextQueueWrite;
-        const steering = yield* Effect.forkScoped(Effect.exit(runtimes.steerQueued(thread.id, b)));
-        yield* Deferred.await(write.stored);
-        const closed = yield* Effect.forkScoped(Scope.close(closing, Exit.void));
-        yield* settle;
-        yield* Deferred.succeed(write.go, undefined);
-        yield* Fiber.join(closed);
-        const answered = yield* waitFor(
-          "the steer's caller answered",
-          Effect.sync(() => steering.pollUnsafe()),
-        );
-        expect(Exit.isSuccess(answered) && Exit.isFailure(answered.value)).toBe(true);
-        expect(session.steered).toEqual([]);
-        expect(yield* Effect.provideContext(storedQueue(thread.id), store)).toEqual(["B"]);
-      }).pipe(Effect.scoped),
-  );
+  for (const cutOff of ["never", "while its removal is stored", "while the server closes"])
+    it.effect(
+      `puts a queued steer back, stored, when the server closes after its removal and before it starts; its caller cut off ${cutOff}`,
+      () =>
+        Effect.gen(function* () {
+          const store = yield* Layer.build(HeldQueueStore);
+          const closing = yield* Scope.make();
+          const served = yield* Layer.buildWithScope(
+            runtimesOver(Layer.succeedContext(store)),
+            closing,
+          );
+          const { runtimes, thread, session } = yield* Effect.provideContext(heldSteers, served);
+          for (const text of ["X", "B", "D"])
+            expect(yield* runtimes.send(thread.id, { text })).toEqual({ queued: true });
+          const b = yield* Effect.provideContext(queuedId(thread.id, "B"), served);
+          const write = yield* holdNextQueueWrite;
+          const steering = yield* Effect.forkScoped(
+            Effect.exit(runtimes.steerQueued(thread.id, b)),
+          );
+          yield* Deferred.await(write.stored);
+          const cut =
+            cutOff === "while its removal is stored"
+              ? yield* Effect.forkScoped(Fiber.interrupt(steering))
+              : undefined;
+          const closed = yield* Effect.forkScoped(Scope.close(closing, Exit.void));
+          yield* settle;
+          const cutLate =
+            cutOff === "while the server closes"
+              ? yield* Effect.forkScoped(Fiber.interrupt(steering))
+              : undefined;
+          yield* settle;
+          yield* Deferred.succeed(write.go, undefined);
+          yield* Fiber.join(closed);
+          const answered = yield* waitFor(
+            "the steer's caller answered",
+            Effect.sync(() => steering.pollUnsafe()),
+          );
+          if (cut !== undefined) yield* Fiber.join(cut);
+          if (cutLate !== undefined) yield* Fiber.join(cutLate);
+          if (cutOff === "never")
+            expect(Exit.isSuccess(answered) && Exit.isFailure(answered.value)).toBe(true);
+          else expect(Exit.hasInterrupts(answered)).toBe(true);
+          expect(session.steered).toEqual([]);
+          expect(yield* Effect.provideContext(storedQueue(thread.id), store)).toEqual([
+            "X",
+            "B",
+            "D",
+          ]);
+        }).pipe(Effect.scoped),
+    );
 
   it.effect(
     "keeps a queued steer queued, and stored, when its caller stops waiting before it is taken",
