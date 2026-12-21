@@ -9,6 +9,12 @@ export class SteerUnconfirmed extends Data.TaggedError("SteerUnconfirmed")<{
   readonly message: string;
 }> {}
 
+/**
+ * How long a steer sent to an agent may go unanswered: neither taken, refused nor failed. Past it the
+ * steer is unconfirmed, so a silent agent never holds its thread or its sender.
+ */
+export const STEER_ANSWER_WITHIN_MS = 120_000;
+
 /** Whether `defect`, what a session's `steer` died with, is `SteerUnconfirmed`. */
 export const isSteerUnconfirmed = (defect: unknown): defect is SteerUnconfirmed =>
   defect instanceof SteerUnconfirmed;

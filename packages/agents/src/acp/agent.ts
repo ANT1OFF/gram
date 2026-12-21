@@ -135,6 +135,8 @@ export interface AcpAgentSpec {
    * it, the superseded prompt resolves early while the turn continues on the new prompt.
    */
   readonly steerByPrompt?: boolean;
+  /** How long a steer by prompt may go unanswered before it is unconfirmed; `STEER_ANSWER_WITHIN_MS`. */
+  readonly steerAnswerWithinMs?: number;
   /**
    * The agent's own mode id Gram puts its session in for the thread's `mode`: what it sends in
    * `session/set_mode`, and what an echo of it (`current_mode_update`) names.

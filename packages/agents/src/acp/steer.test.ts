@@ -197,6 +197,7 @@ const withSession = async (
     readonly until: (seen: (event: AgentEvent) => boolean) => Promise<AgentEvent>;
     readonly steer: (input: UserInput) => Promise<Outcome>;
   }) => Promise<void>,
+  spec: AcpAgentSpec = SPEC,
 ): Promise<ReadonlyArray<AgentEvent>> => {
   const scope = await Effect.runPromise(Scope.make());
   try {
@@ -208,7 +209,7 @@ const withSession = async (
           start: agent.start,
           newMessageId: () => MessageId.make("m1"),
         },
-        SPEC,
+        spec,
         { threadId: ThreadId.make("t"), cwd: "/work", permissionMode: "default" },
       ).pipe(Scope.provide(scope)),
     );
@@ -462,6 +463,43 @@ describe("ACP steering by prompt: what the review rounds found", () => {
     expect(outcome).toBe("delivered");
     expect(textsOf(agent, "B")).toBe(1);
   });
+});
+
+describe("ACP steering by prompt: a steer the agent never answers", () => {
+  for (const aEnds of [false, true]) {
+    it(`is unconfirmed after its bound, never sent again, and frees the turn (${aEnds ? "after A's end" : "while A runs"})`, async () => {
+      const agent = wireAgent();
+      let outcome: Outcome | undefined;
+      let next: Outcome | undefined;
+      const events = await withSession(
+        agent,
+        async ({ session, steer, turnEnds }) => {
+          await send(session, "A");
+          await agent.promptsSent(1);
+          const steered = steer({ text: "B" });
+          await agent.promptsSent(2);
+          if (aEnds) agent.write(agent.endTurn(0));
+          outcome = await steered;
+          if (aEnds) {
+            await turnEnds(1);
+            return;
+          }
+          // The turn takes no more steers after one that wasn't delivered: C is refused unsent.
+          next = await steer({ text: "C" });
+          agent.write(agent.endTurn(0));
+          await turnEnds(1);
+        },
+        { ...SPEC, steerAnswerWithinMs: 30 },
+      );
+      expect(outcome).toBe("unconfirmed");
+      expect(textsOf(agent, "B")).toBe(1);
+      expect(turnEndsOf(events)).toEqual([{ type: "turnEnd", reason: "completed" }]);
+      if (!aEnds) {
+        expect(next).toBe("refused");
+        expect(textsOf(agent, "C")).toBe(0);
+      }
+    });
+  }
 });
 
 describe("ACP steering by prompt: the handover", () => {

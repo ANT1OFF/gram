@@ -1,6 +1,6 @@
 import type { AgentEvent, UserInput } from "@gram/contracts";
 
-import { SteerUnconfirmed } from "../steering.ts";
+import { STEER_ANSWER_WITHIN_MS, SteerUnconfirmed } from "../steering.ts";
 import { baseMessageOf, messageOf, signInProblem, type AcpAgentSpec } from "./agent.ts";
 import { AcpTransportError, type AcpConnection } from "./connection.ts";
 import { promptOf } from "./content.ts";
@@ -37,6 +37,8 @@ export interface AcpTurnsConfig {
  * - steering (`active` and `steer` unanswered): the steer is answered with a result → delivered
  *   (it ran alongside), running; with the agent's error → refused, running; the transport fails
  *   it → unconfirmed, running. `active` is answered → handing over. Activity is `active`'s.
+ * - steering or handing over, the steer unanswered for `steerAnswerWithinMs` → unconfirmed;
+ *   running on, or (handing over) ended with `active`'s answer.
  * - handing over (`active` answered, `steer` unanswered): any activity but an update about a tool
  *   shown before, or a result for the steer → delivered, and the steer becomes `active` (running, or ended with that result); an error for
  *   the steer → unconfirmed, ended with `active`'s answer.
@@ -160,6 +162,13 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
     if (prompt === turn.active && steer === undefined) endWith(turn, reply);
   };
 
+  const unansweredSteer = (turn: Turn, prompt: Prompt) => {
+    if (turn.ended || turn.steer?.prompt !== prompt) return;
+    decide(turn, { kind: "unconfirmed", error: new Error(`${name} didn't answer it in time`) });
+    const superseded = turn.active?.reply;
+    if (superseded !== undefined) endWith(turn, superseded);
+  };
+
   const sendPrompt = (turn: Turn, prompt: Prompt, content: ReadonlyArray<Json>) => {
     const settle = (reply: Reply) => {
       if (prompt.reply !== undefined) return;
@@ -238,7 +247,17 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
         settle({ kind: "refused", error: notNow() });
       } else {
         const prompt: Prompt = { reply: undefined };
-        turn.steer = { prompt, decide: settle };
+        const unanswered = setTimeout(
+          () => unansweredSteer(turn, prompt),
+          spec.steerAnswerWithinMs ?? STEER_ANSWER_WITHIN_MS,
+        );
+        turn.steer = {
+          prompt,
+          decide: (outcome) => {
+            clearTimeout(unanswered);
+            settle(outcome);
+          },
+        };
         sendPrompt(turn, prompt, content);
       }
     }

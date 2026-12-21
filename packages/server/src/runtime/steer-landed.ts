@@ -3,14 +3,22 @@ import {
   type CutOffBy,
   isSteerUnconfirmed,
   senderOf,
-  type SteerUnconfirmed,
+  STEER_ANSWER_WITHIN_MS,
+  SteerUnconfirmed,
 } from "@gram/agents";
-import type { MessageId, QueueItemId, ThreadId, UserInput } from "@gram/contracts";
+import type { MessageId, QueuedInput, QueueItemId, ThreadId, UserInput } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import type { ThreadWaitsShape } from "../waits/service.ts";
 import { locked, type Runtime, type Turn } from "./runtime-state.ts";
+
+const UNANSWERED =
+  "The agent didn't answer the message in time; it may still act on it, so Gram didn't send it again.";
+const ABANDONED =
+  "The message's sender stopped waiting before the agent answered; it may still act on it, so Gram didn't send it again.";
 
 const outcomeOf = (
   threadId: ThreadId,
@@ -100,13 +108,20 @@ export const noteEventsHandled = (rt: Runtime, session?: AgentSession, count?: n
   });
 
 /**
+ * How long the runtime waits on a sent steer's answer: the agent's own bound, with time for a
+ * host's answer to come back.
+ */
+export const STEER_WAIT = Duration.millis(STEER_ANSWER_WITHIN_MS + 30_000);
+
+/**
  * Runs a session's `steer` with the thread's lock let go, so the agent's own tools and a stop can
  * take it meanwhile, and says whether it landed: `true` taken; `false` refused, so the caller may
  * deliver it later; `SteerUnconfirmed` when the agent may or may not have it, so the caller must
- * never send it again. `rt.steering` holds the next steer and the agent's events that came after
- * it (`lockedAfterSteer`) until it is decided; `untaken` runs, holding the lock, for a steer that
- * didn't land. Once sent, a steer can't be interrupted: it is always decided. Holds the lock,
- * after `steerSettled`.
+ * never send it again. That includes a steer unanswered within `STEER_WAIT`, and one whose caller
+ * stopped waiting: the caller returns and the thread is free, and the steer is never sent again.
+ * `rt.steering` holds the next steer and the agent's events that came after it
+ * (`lockedAfterSteer`) until it is decided; `untaken` runs, holding the lock, for a steer that
+ * didn't land. Holds the lock, after `steerSettled`.
  */
 export const steerLanded = (
   rt: Runtime,
@@ -116,7 +131,18 @@ export const steerLanded = (
   Effect.gen(function* () {
     const gate = yield* Deferred.make<void>();
     rt.steering = gate;
-    return yield* unlocked(rt, outcomeOf(rt.threadId, steer)).pipe(
+    const answered = outcomeOf(rt.threadId, steer).pipe(
+      Effect.timeoutOrElse({
+        duration: STEER_WAIT,
+        orElse: () => Effect.succeed(new SteerUnconfirmed({ message: UNANSWERED })),
+      }),
+      Effect.interruptible,
+      Effect.exit,
+      Effect.map((exit) =>
+        Exit.isSuccess(exit) ? exit.value : new SteerUnconfirmed({ message: ABANDONED }),
+      ),
+    );
+    return yield* unlocked(rt, answered).pipe(
       Effect.ensuring(
         Effect.suspend(() => {
           rt.steering = undefined;
@@ -129,19 +155,32 @@ export const steerLanded = (
     Effect.uninterruptible,
   );
 
+const queuedFirst = new WeakSet<QueuedInput>();
+
+/** Puts `item` first in the queue, where a steer the agent refused never goes ahead of it. */
+export const putFirst = (rt: Runtime, item: QueuedInput) => {
+  queuedFirst.add(item);
+  rt.queue.unshift(item);
+};
+
 /**
  * Takes the queued item `id` off the queue as it is sent as a steer, or undefined when it is no
- * longer queued. `putBack`, for a steer the agent refused, returns it ahead of the item that
- * followed it, so refused items keep their order.
+ * longer queued. `putBack`, for a steer the agent refused, returns it ahead of the first item that
+ * followed it, or else behind what was ahead of it and what was put first meanwhile, so refused
+ * items keep their order and interrupting input stays first.
  */
 export const takeQueued = (rt: Runtime, id: QueueItemId) => {
   const index = rt.queue.findIndex((queued) => queued.id === id);
   if (index < 0) return undefined;
-  const after = rt.queue[index + 1]?.id;
+  const ahead = new Set(rt.queue.slice(0, index).map((queued) => queued.id));
+  const behind = new Set(rt.queue.slice(index + 1).map((queued) => queued.id));
   const item = rt.queue.splice(index, 1)[0]!;
   const putBack = Effect.sync(() => {
-    const at = rt.queue.findIndex((queued) => queued.id === after);
-    rt.queue.splice(at < 0 ? Math.min(index, rt.queue.length) : at, 0, item);
+    const next = rt.queue.findIndex((queued) => behind.has(queued.id));
+    const last = rt.queue.findLastIndex(
+      (queued) => ahead.has(queued.id) || queuedFirst.has(queued),
+    );
+    rt.queue.splice(next >= 0 ? next : last + 1, 0, item);
   });
   return { item, putBack };
 };

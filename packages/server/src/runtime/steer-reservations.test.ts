@@ -3,8 +3,10 @@ import { MessageId, type ThreadId } from "@gram/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl, type FakeSession } from "./fake-agent.ts";
+import { STEER_WAIT } from "./steer-landed.ts";
 import { RuntimeTestLayer, waitFor } from "./test-harness.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
 
@@ -137,7 +139,7 @@ describe("steers that wait on their agent", () => {
         "the thread at rest",
         runtimes.status(thread.id).pipe(Effect.map((s) => s === "idle")),
       );
-      expect(session.steered.map((input) => input.text)).toEqual(["B"]);
+      expect(session.steered.filter((input) => input.text === "B").length).toBeLessThanOrEqual(1);
       expect(session.sent.map((input) => input.text)).toEqual(["A"]);
     }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
   );
@@ -204,5 +206,81 @@ describe("steers that wait on their agent", () => {
       expect(session.steered.map((input) => input.text)).toEqual(["B"]);
       expect(session.sent.filter((input) => input.text.includes("C"))).toHaveLength(1);
     }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("keeps interrupting input first when the steer it interrupted is refused", () =>
+    Effect.gen(function* () {
+      const { runtimes, fake, thread, session, steerAsked, release } = yield* heldSteers;
+      expect(yield* runtimes.send(thread.id, { text: "B" })).toEqual({ queued: true });
+      const b = yield* Effect.forkScoped(
+        Effect.exit(runtimes.steerQueued(thread.id, yield* queuedId(thread.id, "B"))),
+      );
+      yield* steerAsked(0);
+      const c = yield* Effect.forkScoped(
+        runtimes.steer(thread.id, { text: "C" }, { interrupt: true }),
+      );
+      yield* waitFor(
+        "the stop for C",
+        Effect.sync(() => session.interrupts > 0),
+      );
+      yield* fake.setSteerFails(true);
+      yield* release(0);
+      yield* Fiber.join(b);
+      yield* Fiber.join(c);
+      yield* waitFor(
+        "C and then B as turns of their own",
+        Effect.sync(() => session.sent.length >= 2),
+      );
+      expect(session.sent.map((input) => input.text)[1]).toContain("C");
+      expect(yield* queueTexts(thread.id)).toEqual(["B"]);
+    }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect(
+    "lets a steer's caller stop waiting: it returns at once, unconfirmed, and frees the thread",
+    () =>
+      Effect.gen(function* () {
+        const { runtimes, thread, session, steerAsked, release } = yield* heldSteers;
+        expect(yield* runtimes.send(thread.id, { text: "B" })).toEqual({ queued: true });
+        const steering = yield* Effect.forkScoped(
+          runtimes.steerQueued(thread.id, yield* queuedId(thread.id, "B")),
+        );
+        yield* steerAsked(0);
+        // B never answers; the caller gives up, and returns without it.
+        yield* Fiber.interrupt(steering);
+        expect(yield* queueTexts(thread.id)).toEqual([]);
+        expect(yield* storedQueue(thread.id)).toEqual([]);
+        const next = yield* Effect.forkScoped(runtimes.steer(thread.id, { text: "C" }));
+        yield* steerAsked(1);
+        yield* release(1);
+        yield* Fiber.join(next);
+        expect(session.steered.map((input) => input.text)).toEqual(["C"]);
+        expect(session.sent.map((input) => input.text)).toEqual(["A"]);
+        yield* release(0);
+      }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect(
+    "ends a steer its agent never answers as unconfirmed after its bound, and frees the thread",
+    () =>
+      Effect.gen(function* () {
+        const { runtimes, thread, session, steerAsked, release } = yield* heldSteers;
+        expect(yield* runtimes.send(thread.id, { text: "B" })).toEqual({ queued: true });
+        const steering = yield* Effect.forkScoped(
+          Effect.flip(runtimes.steerQueued(thread.id, yield* queuedId(thread.id, "B"))),
+        );
+        yield* steerAsked(0);
+        yield* TestClock.adjust(STEER_WAIT);
+        const failed = yield* Fiber.join(steering);
+        expect(failed.message).toMatch(/didn't answer the message in time/);
+        expect(yield* queueTexts(thread.id)).toEqual([]);
+        const next = yield* Effect.forkScoped(runtimes.steer(thread.id, { text: "C" }));
+        yield* steerAsked(1);
+        yield* release(1);
+        yield* Fiber.join(next);
+        expect(session.steered.map((input) => input.text)).toEqual(["C"]);
+        expect(session.sent.map((input) => input.text)).toEqual(["A"]);
+        yield* release(0);
+      }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
   );
 });

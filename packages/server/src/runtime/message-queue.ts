@@ -59,6 +59,7 @@ import type { FeedWriter } from "./feed-writer.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import type { LimitResume } from "./limit-resume.ts";
 import {
+  putFirst,
   recordTakenSteer,
   steerLanded,
   steerSettled,
@@ -919,7 +920,7 @@ const queueFirst = (
           "Input is held for the orchestrator switch. Wait for it to finish or cancel it before interrupting.",
       });
     const id = makeQueueItemId();
-    rt.queue.unshift({ id, input });
+    putFirst(rt, { id, input });
     rt.actors.set(id, yield* storedActor);
     rt.queuedAt.set(id, { at: yield* Clock.currentTimeMillis, messages: 1 });
     yield* syncQueue(rt);

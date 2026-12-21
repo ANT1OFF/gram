@@ -15,11 +15,15 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Semaphore from "effect/Semaphore";
+import * as TestClock from "effect/testing/TestClock";
 import * as Stream from "effect/Stream";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentHostOnMachine } from "../runtime/host-agent-sessions.ts";
+import type { Runtime } from "../runtime/runtime-state.ts";
+import { STEER_WAIT, steerLanded } from "../runtime/steer-landed.ts";
 import { attachmentsOnHost, fileReadsOn } from "./file-reads.ts";
 import { filesOn } from "./files.ts";
 import { gitOn } from "./git.ts";
@@ -560,6 +564,39 @@ describe("hosted Antigravity steering and interrupt forwarding", () => {
         yield* connection.sessions.close(handle);
         const failed = yield* Fiber.join(steering);
         expect(failed.steerUnconfirmed).toBe(true);
+        expect(peer.prompts.map((p) => p.text)).toEqual(["first", "held"]);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect(
+    "ends a hosted steer the agent never answers as unconfirmed, at its bound or when its caller stops waiting, and lets the thread go",
+    () =>
+      Effect.gen(function* () {
+        const { peer, session } = yield* servedAntigravity();
+        yield* session.send({ text: "first" });
+        yield* Effect.promise(() => peer.promptSent(0));
+        const rt = {
+          threadId: THREAD,
+          lock: yield* Semaphore.make(1),
+        } as unknown as Runtime;
+        const steered = (text: string) =>
+          rt.lock.withPermits(1)(steerLanded(rt, session.steer({ text }), Effect.void));
+
+        peer.control.holdNextSteer = true;
+        const bounded = yield* Effect.forkScoped(steered("held"));
+        yield* Effect.promise(() => peer.promptSent(1));
+        yield* TestClock.adjust(STEER_WAIT);
+        const timedOut = yield* Fiber.join(bounded);
+        expect(isSteerUnconfirmed(timedOut)).toBe(true);
+        expect(rt.steering).toBeUndefined();
+
+        // The agent still holds "held" undecided, so this one waits on it: its caller gives up.
+        const abandoned = yield* Effect.forkScoped(steered("dropped"));
+        for (let i = 0; i < 100 && rt.steering === undefined; i++) yield* Effect.yieldNow;
+        expect(rt.steering).toBeDefined();
+        yield* Fiber.interrupt(abandoned);
+        expect(rt.steering).toBeUndefined();
+        expect(yield* rt.lock.withPermits(1)(Effect.succeed("free"))).toBe("free");
         expect(peer.prompts.map((p) => p.text)).toEqual(["first", "held"]);
       }).pipe(Effect.scoped, Effect.provide(layer)),
   );
