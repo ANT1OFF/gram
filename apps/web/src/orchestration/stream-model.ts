@@ -11,7 +11,7 @@ import * as Predicate from "effect/Predicate";
 
 import { formatStamp } from "@/lib/time";
 import { digestTitle } from "@/thread/orchestration-model";
-import { shownMessageOf } from "@/thread/conversation-only";
+import { shownMessageOf } from "@/thread/shown-message";
 import { isToolPart, toolNameOf } from "@/thread/parts";
 
 /** One digest of the orchestrator's transcript, as its quiet line tells it. */

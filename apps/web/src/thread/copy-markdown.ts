@@ -1,7 +1,7 @@
 import { fieldsOf, type GramUIMessage } from "@gram/contracts";
 
 import { isToolPart, toolNameOf, type AnyToolPart } from "./parts";
-import { shownMessageOf } from "./conversation-only";
+import { shownMessageOf } from "./shown-message";
 
 export interface CopyOptions {
   /** Include thinking blocks as blockquotes; left out by default. */

@@ -1,7 +1,7 @@
 import type { GramUIMessage } from "@gram/contracts";
 
 import { isToolPart } from "./parts";
-import { shownMessageOf } from "./conversation-only";
+import { shownMessageOf } from "./shown-message";
 
 /** A searchable stretch of a message: its words, or one tool call's input and output. */
 export interface FindSegment {

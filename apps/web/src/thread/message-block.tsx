@@ -53,8 +53,9 @@ import {
   WorkerReportCard,
 } from "./orchestration-cards";
 import { WorkerQuestionCard } from "./worker-question-card";
-import { isNotice, leavesOut, showsInConversation, shownMessageOf } from "./conversation-only";
+import { isNotice, leavesOut, showsInConversation } from "./conversation-only";
 import { isToolPart } from "./parts";
+import { shownMessageOf } from "./shown-message";
 import { showsInSimple, showsRowInSimple, simpleMarkdown } from "./simple-view";
 import { useTranscriptView } from "./transcript-view";
 import { HumanReviewNoticeCard, ReviewNoticeCard } from "./review-notice-card";

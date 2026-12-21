@@ -1,17 +1,10 @@
-import { sentMessageOf, type GramUIMessage, type SentMessage } from "@gram/contracts";
+import type { GramUIMessage } from "@gram/contracts";
 
 import { isToolPart, type MessagePart } from "./parts";
 import { previewableFiles } from "./preview-files";
 import { publishedArtifacts } from "./published-artifacts";
+import { shownMessageOf } from "./shown-message";
 import { hasOwnImages } from "./tool-images";
-
-/** The message a `message_user` call put to the person, unless it was refused or has no words yet. */
-export const shownMessageOf = (part: MessagePart): SentMessage | undefined => {
-  const sent = sentMessageOf(part);
-  return sent === undefined || sent.state === "failed" || sent.text.trim() === ""
-    ? undefined
-    : sent;
-};
 
 /**
  * How the agent got there, which "Conversation only" leaves out: its tool calls (a subagent's card

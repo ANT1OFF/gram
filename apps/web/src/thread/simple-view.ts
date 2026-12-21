@@ -1,8 +1,9 @@
 import type { GramUIMessage } from "@gram/contracts";
 
-import { isNotice, shownMessageOf } from "./conversation-only";
+import { isNotice } from "./conversation-only";
 import { isToolPart, type MessagePart } from "./parts";
 import { publishedArtifacts } from "./published-artifacts";
+import { shownMessageOf } from "./shown-message";
 import type { HasCard } from "./tool-group-model";
 
 const LEFT_FOR_THEM: ReadonlySet<string> = new Set([
