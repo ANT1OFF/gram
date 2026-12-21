@@ -506,9 +506,7 @@ describe.skipIf(!hasGit)("a worker placed on a joined machine resolves its tier 
       // The box has Sonnet alone: Lead can't run there, though Opus runs here.
       const refused = yield* spawnOnBox([row("sonnet", "claude-sonnet-5-6")]);
       expect(refused.made).toBeUndefined();
-      expect(refused.said).toContain(
-        "nothing here fills the Lead tier: Claude Code (claude-opus-5-6)",
-      );
+      expect(refused.said).toContain("nothing here fills the Lead tier: Claude Code (Opus)");
     }),
   );
 
@@ -526,7 +524,7 @@ describe.skipIf(!hasGit)("a worker placed on a joined machine resolves its tier 
       // A forged row: an id of its own, claiming to run Opus 5.6.
       const forged = { ...row("arbitrary-unapproved-model", "claude-opus-5-6"), displayName: "x" };
       const spawned = yield* spawnOnBox([forged]);
-      expect(spawned.made).toMatchObject({ agent: "claude", model: "claude-opus-5-6" });
+      expect(spawned.made).toMatchObject({ agent: "claude", model: "opus" });
       expect(spawned.said).not.toContain("arbitrary-unapproved-model");
     }),
   );
@@ -547,7 +545,7 @@ describe.skipIf(!hasGit)("a worker placed on a joined machine resolves its tier 
       // Here Opus takes high; on the box only low.
       const lowOnly = { ...row("opus", "claude-opus-5-6"), efforts: ["low"] as const };
       const spawned = yield* spawnOnBox([lowOnly], undefined, "high");
-      expect(spawned.made).toMatchObject({ model: "claude-opus-5-6", variant: "low" });
+      expect(spawned.made).toMatchObject({ model: "opus", variant: "low" });
       expect(spawned.said).toContain("doesn't take effort high");
     }),
   );

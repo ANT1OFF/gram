@@ -6,6 +6,7 @@ import v2026_11 from "./recommended/history/2026.11.json" with { type: "json" };
 import v2026_11_18 from "./recommended/history/2026.11.18.json" with { type: "json" };
 import v2026_12_12 from "./recommended/history/2026.12.12.json" with { type: "json" };
 import v2026_12_21 from "./recommended/history/2026.12.21.json" with { type: "json" };
+import v2026_12_21_1 from "./recommended/history/2026.12.21.1.json" with { type: "json" };
 
 /** A kind of work, from cheapest to most capable. A following slot stores one of these. */
 export const Tier = Schema.Literals(["cheap", "scoped", "lead", "top"]);
@@ -121,6 +122,7 @@ export const RECOMMENDED_HISTORY: ReadonlyArray<RecommendationTable> = [
   v2026_11_18,
   v2026_12_12,
   v2026_12_21,
+  v2026_12_21_1,
 ].map((table) => Schema.decodeUnknownSync(RecommendationTable)(table));
 
 export const RECOMMENDED: RecommendationTable = RECOMMENDED_HISTORY.at(-1)!;
@@ -176,12 +178,132 @@ export const tierAgents = (
 const bare = (id: string) => id.replace(/\[1m\]$/i, "");
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** The listed row that runs `id`: by id or an alias's resolved id, dated snapshots included. */
+const CLAUDE_FAMILIES = new Set(["opus", "sonnet", "haiku", "fable"]);
+
+const isClaudeFamily = (id: string): boolean => CLAUDE_FAMILIES.has(id.toLowerCase());
+
+const claudeFamilyLabel = (id: string): string =>
+  `${id[0]!.toUpperCase()}${id.slice(1).toLowerCase()}`;
+
+const compareVersion = (a: ReadonlyArray<number>, b: ReadonlyArray<number>): number => {
+  for (let index = 0; index < Math.max(a.length, b.length); index++) {
+    const left = a[index] ?? 0;
+    const right = b[index] ?? 0;
+    if (left !== right) return left - right;
+  }
+  return 0;
+};
+
+const parseClaudeId = (
+  raw: string,
+  family: string,
+):
+  | { readonly version: ReadonlyArray<number>; readonly undated: boolean; readonly date: number }
+  | undefined => {
+  const stripped = bare(raw)
+    .trim()
+    .toLowerCase()
+    .replace(/^(?:a-|anthropic\/)/, "");
+  const dated = /-(\d{8})$/.exec(stripped);
+  const base = dated === null ? stripped : stripped.slice(0, dated.index);
+  const match = new RegExp(`^claude-${escape(family)}-(\\d+(?:[.-]\\d+)*)$`).exec(base);
+  if (match === null) return undefined;
+  return {
+    version: match[1]!.split(/[.-]/).map(Number),
+    undated: dated === null,
+    date: dated === null ? 0 : Number(dated[1]),
+  };
+};
+
+const parseClaudeName = (
+  displayName: string,
+  family: string,
+): ReadonlyArray<number> | undefined => {
+  const match = new RegExp(
+    `^(?:claude\\s+)?${escape(family)}\\s+(\\d+(?:\\.\\d+)*)(?:\\s|$)`,
+    "i",
+  ).exec(displayName.trim());
+  return match === null ? undefined : match[1]!.split(".").map(Number);
+};
+
+interface ClaudeFamilyCandidate<T> {
+  readonly row: T;
+  readonly version: ReadonlyArray<number> | undefined;
+  readonly undated: boolean;
+  readonly date: number;
+  readonly isAlias: boolean;
+  readonly isDefault: boolean;
+  readonly windowed: boolean;
+}
+
+const betterClaudeCandidate = <T>(
+  a: ClaudeFamilyCandidate<T>,
+  b: ClaudeFamilyCandidate<T>,
+): boolean => {
+  if (a.version !== undefined && b.version !== undefined) {
+    const cmp = compareVersion(a.version, b.version);
+    if (cmp !== 0) return cmp > 0;
+  } else if (a.version !== undefined || b.version !== undefined) {
+    if (a.isAlias !== b.isAlias) return a.isAlias;
+    return a.version !== undefined;
+  }
+  if (a.isDefault !== b.isDefault) return !a.isDefault;
+  if (a.isAlias !== b.isAlias) return a.isAlias;
+  if (a.undated !== b.undated) return a.undated;
+  if (a.date !== b.date) return a.date > b.date;
+  if (a.windowed !== b.windowed) return !a.windowed;
+  return false;
+};
+
+const findClaudeFamily = <
+  T extends Pick<AgentModel, "id" | "resolvedId"> & { readonly displayName?: string },
+>(
+  models: ReadonlyArray<T>,
+  family: string,
+): T | undefined => {
+  let best: ClaudeFamilyCandidate<T> | undefined;
+  for (const row of models) {
+    const isDefault = row.id === "default";
+    const isAlias = !isDefault && bare(row.id).toLowerCase() === family;
+    const windowed = /\[1m\]$/i.test(row.id);
+    const fromResolved =
+      row.resolvedId === undefined ? undefined : parseClaudeId(row.resolvedId, family);
+    const fromId = parseClaudeId(row.id, family);
+    const fromName =
+      row.displayName === undefined ? undefined : parseClaudeName(row.displayName, family);
+    let candidate: ClaudeFamilyCandidate<T> | undefined;
+    if (fromResolved !== undefined) {
+      candidate = { row, ...fromResolved, isAlias, isDefault, windowed };
+    } else if (fromId !== undefined) {
+      candidate = { row, ...fromId, isAlias, isDefault, windowed };
+    } else if (
+      isAlias &&
+      (row.resolvedId === undefined || bare(row.resolvedId).toLowerCase() === family)
+    ) {
+      candidate = { row, version: fromName, undated: true, date: 0, isAlias, isDefault, windowed };
+    } else if (!isDefault && row.resolvedId === undefined && fromName !== undefined) {
+      candidate = { row, version: fromName, undated: true, date: 0, isAlias, isDefault, windowed };
+    }
+    if (candidate !== undefined && (best === undefined || betterClaudeCandidate(candidate, best))) {
+      best = candidate;
+    }
+  }
+  return best?.row;
+};
+
+/**
+ * The listed row that runs `id`: for a Claude family name (`opus`, `sonnet`, `haiku`, `fable`),
+ * the newest listed model of that family (alias or pinned); for any pinned or non-Claude id, a row
+ * matching that id or an alias's resolved id, dated snapshots included.
+ */
 export const findListed = (
   agent: AgentKind,
   models: ReadonlyArray<AgentModel>,
   id: string,
 ): AgentModel | undefined => {
+  if (agent === "claude" && id !== "default" && /^[a-z]+$/i.test(id)) {
+    return findClaudeFamily(models, id.toLowerCase());
+  }
   const runs = (value: string | undefined) =>
     value !== undefined && new RegExp(`^${escape(id)}(?:-\\d{8})?$`).test(bare(value));
   const label = agent === "claude" ? claudeLabel(id) : undefined;
@@ -264,6 +386,12 @@ const AGENT_NAMES: Record<TierAgent, string> = { claude: "Claude", codex: "Codex
 
 export const tierName = (tier: Tier): string => TIER_NAMES[tier];
 
+const tableModelName = (agent: TierAgent, id: string): string => {
+  if (agent !== "claude") return id;
+  if (isClaudeFamily(id)) return `latest ${claudeFamilyLabel(id)}`;
+  return claudeLabel(id) ?? id;
+};
+
 /**
  * What changed between two tables, one line each, for What's New: the first choice and effort of
  * each tier on each harness, and which harness leads a tier when both are installed.
@@ -275,8 +403,8 @@ export const tableDiff = (
   const lines: Array<string> = [];
   for (const tier of TIERS) {
     for (const agent of TierAgent.literals) {
-      const was = `${before.tiers[tier][agent].models[0]} · ${tierEffort(before, tier, agent)}`;
-      const now = `${after.tiers[tier][agent].models[0]} · ${tierEffort(after, tier, agent)}`;
+      const was = `${tableModelName(agent, before.tiers[tier][agent].models[0])} · ${tierEffort(before, tier, agent)}`;
+      const now = `${tableModelName(agent, after.tiers[tier][agent].models[0])} · ${tierEffort(after, tier, agent)}`;
       if (was !== now) lines.push(`${TIER_NAMES[tier]} on ${AGENT_NAMES[agent]}: ${was} → ${now}`);
     }
     if (before.both[tier] !== after.both[tier]) {
@@ -302,6 +430,9 @@ export const slotModel = (
   return isTierRef(slot) ? resolveTier(table, slot, available)?.ref : undefined;
 };
 
+const missingModelName = (agent: TierAgent, id: string): string =>
+  agent === "claude" && isClaudeFamily(id) ? claudeFamilyLabel(id) : id;
+
 /** Why nothing on this machine fills a tier, ending in its fix. */
 export const tierMissingWhy = (
   table: RecommendationTable,
@@ -314,7 +445,7 @@ export const tierMissingWhy = (
   const named = agents
     .map(
       (agent) =>
-        `${agent === "claude" ? "Claude Code" : "Codex"} (${table.tiers[ref.tier][agent].models.join(", ")})`,
+        `${agent === "claude" ? "Claude Code" : "Codex"} (${table.tiers[ref.tier][agent].models.map((id) => missingModelName(agent, id)).join(", ")})`,
     )
     .join(" or ");
   return `nothing here fills the ${tierName(ref.tier)} tier: ${named} isn't listed; update it, or pick a model for this slot`;
@@ -383,8 +514,16 @@ export const escalationStep = (model: Pick<ModelRef, "variant">): string => {
 export const tierModelName = (resolved: Pick<ResolvedTier, "agent" | "listed">): string => {
   const { listed } = resolved;
   if (resolved.agent === "claude") {
-    const named = claudeLabel(bare(listed.resolvedId ?? listed.id).replace(/-\d{8}$/, ""));
+    const named = claudeLabel(
+      bare(listed.resolvedId ?? listed.id)
+        .replace(/^(?:a-|anthropic\/)/i, "")
+        .replace(/-\d{8}$/, ""),
+    );
     if (named !== undefined) return named;
+    if (listed.displayName !== "" && listed.displayName.toLowerCase() !== listed.id.toLowerCase()) {
+      return listed.displayName;
+    }
+    if (isClaudeFamily(listed.id)) return claudeFamilyLabel(listed.id);
   }
   return listed.displayName === "" ? listed.id : listed.displayName;
 };
@@ -418,14 +557,17 @@ export const hostCandidates = (
 const plainId = (id: string) => bare(id).replace(/-\d{8}$/, "");
 
 /**
- * The row of a host's list for `model`: by its id, or the id an alias row runs, each side compared
- * without a `[1m]` window or a date suffix, so a dated or windowed id matches its plain model.
+ * The row of a host's list for `model`: for a Claude family name (`opus`, `sonnet`, `haiku`,
+ * `fable`), the newest listed model of that family (alias or pinned); otherwise by its id or the id
+ * an alias row runs, each side compared without a `[1m]` window or a date suffix, so a dated or
+ * windowed id matches its plain model.
  */
 export const hostListing = <T extends Pick<AgentModel, "id" | "resolvedId">>(
   hostModels: ReadonlyArray<T>,
   model: string,
 ): T | undefined => {
   const wanted = plainId(model);
+  if (isClaudeFamily(wanted)) return findClaudeFamily(hostModels, wanted.toLowerCase());
   return hostModels.find(
     (row) =>
       plainId(row.id) === wanted ||
