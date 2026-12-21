@@ -775,7 +775,11 @@ action under way), `ButtonGroup`, `Badge`, `Alert`, `Switch`,
 field with a `prefix` or `suffix` such as a unit), `Meter` (a share from 0 to 1, amber from 90%
 and red when spent, or the `tone` you give it), `Popover` (hung from a `trigger` button, as the
 title bar's are), `AgentIcon` (an agent's mark in its provider's brand colour) and the class
-joiner `cn`. For a page of settings it has the pieces Settings is
+joiner `cn`. An app with an assistant of its own can draw it as one of Gram's companions:
+`CompanionFigure` (`figure`, an id from `COMPANION_FIGURES`, Mote when left out; `pose`, what it is
+doing: `idle`, `listening`, `working`, `needs`, `reply` or `error`; `size`; `label` where it stands
+alone) and the companion's dot glyphs, `CompanionGlyph` (`kind`, `mark`, `live`). Both follow
+Settings → Motion. For a page of settings it has the pieces Settings is
 built from: `Page` (the column with the page's title, a line on what it is for and its actions),
 `SettingsGroup` (a titled card), `SettingRow` (a setting's name and description with its control
 at the right, and an `error` under it), `Field` (a label over its control), `OptionGroup` (a

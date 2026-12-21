@@ -17,6 +17,11 @@ export {
   type AvatarRowTone,
 } from "@/components/avatar-row";
 export { EmptyState, type EmptyAction, type EmptyIcon } from "@/components/empty-state";
+export {
+  CompanionGlyph,
+  type CompanionGlyphKind,
+  type CompanionGlyphMark,
+} from "@/companion/companion-glyphs";
 export { Hint } from "@/components/hint";
 export {
   Identicon,
@@ -90,6 +95,7 @@ export { SettingsGroup } from "@/settings/settings-group";
 export { TitlebarPopover as Popover } from "@/shell/titlebar-popover";
 export { DialogShell as Dialog, Sheet } from "@/thread/dialog-shell";
 
+export { COMPANION_FIGURES, CompanionFigure, type CompanionFigureProps } from "./companion-figure";
 export { Page } from "./page";
 
 /**

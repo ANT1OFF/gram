@@ -18,10 +18,12 @@ const require = createRequire(join(webDir, "package.json"));
 export const TYPES = [
   "embed/contract",
   "embed/apply-theme",
+  "embed/companion-figure",
   "embed/kit",
   "embed/kit-cn",
   "embed/kit-lite",
   "embed/page",
+  "companion/companion-glyphs",
   "components/avatar-row",
   "components/code/code-editor",
   "components/code/diff",
