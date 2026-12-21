@@ -302,7 +302,8 @@ export const openAcpSession = (
         return;
       }
       const kind = text(update["sessionUpdate"]);
-      if (kind !== undefined && AGENT_AT_WORK_UPDATES.has(kind)) activeTurns?.noteActivity();
+      if (kind !== undefined && AGENT_AT_WORK_UPDATES.has(kind))
+        activeTurns?.noteActivity(text(update["toolCallId"]));
       emit(mapper.update(update));
     };
 

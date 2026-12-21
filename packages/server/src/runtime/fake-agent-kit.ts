@@ -1,5 +1,7 @@
-import { SteerUnconfirmed } from "@gram/agents";
+import { describeClaudeEntry, SteerUnconfirmed } from "@gram/agents";
 import type { AgentCapabilities, AgentModel } from "@gram/contracts";
+import * as Effect from "effect/Effect";
+import type { McpCliShape } from "../connectors/mcp-cli.ts";
 
 export const FAKE_CAPABILITIES: AgentCapabilities = {
   fork: true,
@@ -27,3 +29,46 @@ export const rejectedSteer = (fails: true | "unconfirmed") =>
   fails === "unconfirmed"
     ? new SteerUnconfirmed({ message: "The agent may or may not have taken it." })
     : new Error("the agent rejected the steer");
+
+/** Server name → scope, shared by `makeFakeMcpCli` and the fake sessions. */
+export type FakeMcpServers = Map<string, string>;
+
+/** `claude mcp add-json` / `remove` over `servers`, so the echo fake can add a server and list it. */
+export const makeFakeMcpCli = (servers: FakeMcpServers): McpCliShape => {
+  const entries = new Map<string, unknown>();
+  return {
+    configured: () =>
+      Effect.sync(() =>
+        [...servers].flatMap(([name, scope]) => {
+          const description = describeClaudeEntry(entries.get(name));
+          return description === undefined ? [] : [{ name, scope, ...description }];
+        }),
+      ),
+    run: (args) =>
+      Effect.sync(() => {
+        const [, command, ...rest] = args;
+        const at = rest.indexOf("--scope");
+        const scope = at === -1 ? undefined : rest[at + 1];
+        const name = rest.filter((_, i) => at === -1 || (i !== at && i !== at + 1))[0] ?? "";
+        if (command === "add-json") {
+          if (servers.has(name)) {
+            return { status: 1, stdout: "", stderr: `MCP server ${name} already exists` };
+          }
+          servers.set(name, scope ?? "local");
+          entries.set(name, JSON.parse(rest.at(-1) ?? "{}"));
+          return {
+            status: 0,
+            stdout: `Added MCP server ${name} to ${scope ?? "local"} config`,
+            stderr: "",
+          };
+        }
+        if (command === "remove") {
+          if (!servers.delete(name)) {
+            return { status: 1, stdout: "", stderr: `No MCP server found with name: ${name}` };
+          }
+          return { status: 0, stdout: `Removed MCP server ${name}`, stderr: "" };
+        }
+        return { status: 1, stdout: "", stderr: `unknown command: ${command}` };
+      }),
+  };
+};

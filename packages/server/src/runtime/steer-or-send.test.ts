@@ -1,6 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
-import { InvalidState, type RequestId, type ThreadId } from "@gram/contracts";
+import { InvalidState, type QueueItemId, type RequestId, type ThreadId } from "@gram/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl } from "./fake-agent.ts";
 import { steerOrSend } from "./steer-or-send.ts";
 import { RuntimeTestLayer, waitFor } from "./test-harness.ts";
@@ -152,5 +155,40 @@ describe("steerOrSend", () => {
       expect(used).toBe(1);
       expect(session.sent).toHaveLength(1);
     }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect(
+    "lets the thread's lock go while a steer waits on its agent, and holds what the agent says meanwhile behind the steer",
+    () =>
+      Effect.gen(function* () {
+        const runtimes = yield* ThreadRuntimes;
+        const fake = yield* FakeAgentControl;
+        const store = yield* ThreadStore;
+        const { thread, session } = yield* createRunning;
+        const asked = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        yield* fake.setSteerHold(
+          Deferred.succeed(asked, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        );
+        const steering = yield* Effect.forkScoped(runtimes.steer(thread.id, { text: "two" }));
+        yield* Deferred.await(asked);
+        // The lock is free: another caller gets through while the agent hasn't answered.
+        yield* runtimes.removeQueued(thread.id, "absent" as QueueItemId).pipe(Effect.ignore);
+        yield* session.completeTurn("Said while the steer waited.");
+        // What the agent says waits behind the steer: its turn doesn't end under the steer.
+        for (let i = 0; i < 500; i++) {
+          expect(yield* runtimes.status(thread.id)).toBe("running");
+          yield* Effect.yieldNow;
+        }
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(steering);
+        yield* waitStatus(thread.id, "idle");
+        const messages = yield* store.listMessages(thread.id);
+        const at = (said: string) =>
+          messages.findIndex((message) => JSON.stringify(message.parts).includes(said));
+        expect(at("two")).toBeGreaterThanOrEqual(0);
+        expect(at("Said while the steer waited.")).toBeGreaterThan(at("two"));
+        expect(session.steered.map((input) => input.text)).toEqual(["two"]);
+      }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
   );
 });

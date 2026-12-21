@@ -315,13 +315,10 @@ const openOnHost = (
       );
     }
     const over = yield* Deferred.make<void>();
-    const whileOpen = (call: Effect.Effect<void, HostFailed>) =>
-      Effect.raceFirst(
-        call,
-        Deferred.await(over).pipe(
-          Effect.andThen(Effect.fail(new HostFailed({ message: "The session ended." }))),
-        ),
-      );
+    const whileOpen = (
+      call: Effect.Effect<void, HostFailed>,
+      ended = new HostFailed({ message: "The session ended." }),
+    ) => Effect.raceFirst(call, Deferred.await(over).pipe(Effect.andThen(Effect.fail(ended))));
     let received = attach?.confirmed ?? 0;
     let acked = received;
     let read = 0;
@@ -463,6 +460,7 @@ const openOnHost = (
                       deliveryId: randomUUID(),
                       interrupt: steerOptions?.interrupt === true,
                     }),
+                    new HostFailed({ message: "The session ended.", steerUnconfirmed: true }),
                   ),
                 ),
                 Effect.catch((error) =>

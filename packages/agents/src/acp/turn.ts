@@ -37,8 +37,8 @@ export interface AcpTurnsConfig {
  * - steering (`active` and `steer` unanswered): the steer is answered with a result → delivered
  *   (it ran alongside), running; with the agent's error → refused, running; the transport fails
  *   it → unconfirmed, running. `active` is answered → handing over. Activity is `active`'s.
- * - handing over (`active` answered, `steer` unanswered): any activity, or a result for the steer
- *   → delivered, and the steer becomes `active` (running, or ended with that result); an error for
+ * - handing over (`active` answered, `steer` unanswered): any activity but an update about a tool
+ *   shown before, or a result for the steer → delivered, and the steer becomes `active` (running, or ended with that result); an error for
  *   the steer → unconfirmed, ended with `active`'s answer.
  * - ended.
  *
@@ -64,9 +64,11 @@ export interface AcpTurns {
   readonly steerByPrompt: (input: UserInput) => Promise<void>;
   /**
    * The agent did something in the turn (a message, thought or tool update, or a request of its
-   * own). Called synchronously, in wire order with prompt replies.
+   * own). Called synchronously, in wire order with prompt replies. `toolCallId` names the tool an
+   * update is about: an update about a tool shown before the running prompt was answered is that
+   * prompt's, never proof a steer was taken.
    */
-  readonly noteActivity: () => void;
+  readonly noteActivity: (toolCallId?: string) => void;
   readonly markCancelled: () => void;
 }
 
@@ -89,6 +91,7 @@ interface Turn {
   active: Prompt | undefined;
   steer: { readonly prompt: Prompt; readonly decide: (outcome: SteerOutcome) => void } | undefined;
   earlierSteersDelivered: Promise<boolean>;
+  readonly toolsShown: Set<string>;
   ended: boolean;
 }
 
@@ -180,6 +183,7 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
       active: undefined,
       steer: undefined,
       earlierSteersDelivered: Promise.resolve(true),
+      toolsShown: new Set(),
       ended: false,
     };
     current = turn;
@@ -251,9 +255,15 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
     current: () => current?.done,
     start,
     steerByPrompt,
-    noteActivity: () => {
+    noteActivity: (toolCallId) => {
       const turn = current;
-      if (turn?.steer !== undefined && turn.active?.reply !== undefined) handOver(turn);
+      if (turn === undefined) return;
+      const handingOver = turn.steer !== undefined && turn.active?.reply !== undefined;
+      if (toolCallId !== undefined) {
+        if (handingOver && turn.toolsShown.has(toolCallId)) return;
+        turn.toolsShown.add(toolCallId);
+      }
+      if (handingOver) handOver(turn);
     },
     markCancelled: () => {
       cancelled = true;

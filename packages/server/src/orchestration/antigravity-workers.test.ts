@@ -6,6 +6,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { AcpError, connectAcp, makeAntigravityHost } from "@gram/agents/antigravity";
 import { DEFAULT_CHARTER, MessageId, type ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import type { ChildProcess } from "node:child_process";
@@ -245,7 +246,8 @@ const AGY_REFUSAL =
  * A stand-in `agy acp`. Each prompt's text is kept, with the Gram server its session was given;
  * `onPrompt` plays the turn (MCP calls through that server, holding the turn open) before it
  * ends. A concurrent `session/prompt` follows `agy acp`'s handover: the running prompt is answered
- * at once and the new one's first thought follows. `refuseSteer` makes the next one fail instead:
+ * at once and the new one's first thought follows, unless `quietHandover` holds it back (the new
+ * prompt waits on the old one's tool), and `steerArrived` settles. `refuseSteer` makes the next one fail instead:
  * `immediate` while the running prompt goes on (agy's refusal), `after-handover` once the running
  * prompt was answered, so Gram can't tell whether it was taken.
  */
@@ -262,9 +264,11 @@ const syntheticAgy = (
   const servers: Array<McpServer> = [];
   const methods: Array<string> = [];
   let activePrompt: { resolve: (result: unknown) => void } | undefined;
+  const steerArrived = Promise.withResolvers<void>();
   const control: {
     refuseSteer: false | "immediate" | "after-handover";
-  } = { refuseSteer: false };
+    quietHandover: boolean;
+  } = { refuseSteer: false, quietHandover: false };
   const start: Parameters<typeof makeAntigravityHost>[0]["start"] = ({ handlers }) => ({
     request: async (method, params) => {
       methods.push(method);
@@ -305,15 +309,17 @@ const syntheticAgy = (
           activePrompt = entry;
           if (prev !== undefined) {
             prev.resolve({ stopReason: "end_turn" });
-            setImmediate(() =>
-              handlers.notification("session/update", {
-                sessionId: SESSION_NEW.sessionId,
-                update: {
-                  sessionUpdate: "agent_thought_chunk",
-                  content: { type: "text", text: "Taking the new instructions." },
-                },
-              }),
-            );
+            steerArrived.resolve();
+            if (!control.quietHandover)
+              setImmediate(() =>
+                handlers.notification("session/update", {
+                  sessionId: SESSION_NEW.sessionId,
+                  update: {
+                    sessionUpdate: "agent_thought_chunk",
+                    content: { type: "text", text: "Taking the new instructions." },
+                  },
+                }),
+              );
           }
           const server = servers.at(-1);
           void (
@@ -340,7 +346,16 @@ const syntheticAgy = (
     pid: 1,
     stop: async () => {},
   });
-  return { sent, prompts, executed, servers, methods, control, start };
+  return {
+    sent,
+    prompts,
+    executed,
+    servers,
+    methods,
+    control,
+    start,
+    steerArrived: steerArrived.promise,
+  };
 };
 
 /**
@@ -628,6 +643,60 @@ describe.skipIf(!hasGit || process.platform === "win32")(
     );
 
     it.effect(
+      "lets A's tool report and a Stop through while a steer waits on Antigravity, then settles the steer once",
+      () =>
+        Effect.gen(function* () {
+          const world = yield* makeWorld;
+          const reported: Array<unknown> = [];
+          const bHeld = Promise.withResolvers<void>();
+          const agy = syntheticAgy(async (turn, server) => {
+            if (turn === 2) return bHeld.promise;
+            if (turn !== 1) return;
+            // A's tool outlives A's answer, and B shows nothing until it ends: as agy runs it.
+            await agy.steerArrived;
+            reported.push(
+              await toolCall(server, 1, "report", { state: "done", summary: "Tool finished." }),
+            );
+          });
+          agy.control.quietHandover = true;
+          yield* Effect.gen(function* () {
+            const runtimes = yield* ThreadRuntimes;
+            const { orchestrator, threadId } = yield* spawnAgyWorker(
+              world,
+              "steer-lock-agy",
+              "Start work.",
+            );
+            yield* waitReal(
+              "the brief's prompt",
+              Effect.sync(() => (agy.prompts.length > 0 ? true : undefined)),
+            );
+            const steering = yield* Effect.forkScoped(
+              orchestrator.callTool("send_message", { threadId, message: "Steer past the tool." }),
+            );
+            yield* waitReal(
+              "the worker's report while the steer waits",
+              Effect.sync(() => (reported.length > 0 ? true : undefined)),
+            );
+            expect(JSON.stringify(reported[0])).not.toMatch(/"isError":true/);
+            expect(steering.pollUnsafe()).toBeUndefined();
+            expect(agy.methods).not.toContain("session/cancel");
+            const stopping = yield* Effect.forkScoped(runtimes.interrupt(threadId));
+            yield* waitReal(
+              "the Stop's cancel while the steer waits",
+              Effect.sync(() => (agy.methods.includes("session/cancel") ? true : undefined)),
+            );
+            yield* Fiber.join(stopping);
+            const sent = (yield* Fiber.join(steering)) as { readonly delivered: string };
+            expect(sent.delivered).toBe("steered");
+            expect(agy.sent.filter((prompt) => prompt.includes("Steer past the tool."))).toEqual([
+              expect.stringContaining("Steer past the tool."),
+            ]);
+            bHeld.resolve();
+          }).pipe(Effect.provide(agyServer(world, agy.start)), Effect.scoped);
+        }),
+    );
+
+    it.effect(
       "steers once, over the real transport, when A's end, B's output and B's -32603 arrive in one read",
       () =>
         Effect.gen(function* () {
@@ -672,6 +741,12 @@ describe.skipIf(!hasGit || process.platform === "win32")(
               agy.prompts.filter((prompt) => prompt.text.includes("Steer once.")),
             ).toHaveLength(1);
             expect(agy.prompts).toHaveLength(2);
+            // What B says follows the steer in the transcript, though it reached Gram first.
+            const messages = yield* (yield* ThreadStore).listMessages(threadId);
+            const at = (said: string) =>
+              messages.findIndex((message) => JSON.stringify(message.parts).includes(said));
+            expect(at("Steer once.")).toBeGreaterThanOrEqual(0);
+            expect(at("On it.")).toBeGreaterThan(at("Steer once."));
           }).pipe(Effect.provide(agyServer(world, agy.start)), Effect.scoped);
         }),
     );

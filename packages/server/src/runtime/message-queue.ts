@@ -58,7 +58,7 @@ import type { ThreadWaitsShape } from "../waits/service.ts";
 import type { FeedWriter } from "./feed-writer.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import type { LimitResume } from "./limit-resume.ts";
-import { steerLanded, untakenSteer } from "./steer-landed.ts";
+import { reserveQueued, steerLanded, steerSettled, untakenSteer } from "./steer-landed.ts";
 import { isUndelivered } from "./undelivered.ts";
 import { SWITCH_HANDOFF_KEY, type SystemDelivery } from "./system-delivery.ts";
 import { hasWorkerWorktree, isWorktreeWake } from "./worktree-activations.ts";
@@ -301,6 +301,8 @@ export const makeMessageQueue = ({
             "Input is held for the orchestrator switch. Wait for it to finish or cancel it before steering.",
         });
       if (options?.interrupt !== true && rt.capabilities?.steer !== true) return false;
+      if (!(yield* steerSettled(rt, () => rt.turn === turn && rt.session === session)))
+        return false;
       const before = rt.noteHeard;
       const input = yield* withWaitNote(rt, sent, turn.id);
       const messageId = randomUUID();
@@ -318,15 +320,13 @@ export const makeMessageQueue = ({
       });
       const read = yield* inputForAgent(store, rt.threadId, input);
       const taken = yield* steerLanded(
-        rt.threadId,
+        rt,
         options?.interrupt === true ? session.steer(read, options) : session.steer(read),
-      ).pipe(Effect.onInterrupt(() => untakenSteer(waits, rt, before)));
-      if (taken !== true) {
-        yield* untakenSteer(waits, rt, before);
-        return taken === false ? false : yield* taken;
-      }
+        untakenSteer(waits, rt, before),
+      );
+      if (taken !== true) return taken === false ? false : yield* taken;
       turn.lastInputAt = yield* Clock.currentTimeMillis;
-      (rt.unreadSteers ??= []).push({ turnId: turn.id, input: sent });
+      if (rt.turn === turn) (rt.unreadSteers ??= []).push({ turnId: turn.id, input: sent });
       const open = turn.reply === undefined ? undefined : rt.open.get(turn.reply);
       const reply =
         open !== undefined &&
@@ -411,6 +411,7 @@ export const makeMessageQueue = ({
         turn.idleCompaction !== undefined ||
         rt.capabilities?.steer !== true ||
         rt.carrying !== undefined ||
+        rt.steering !== undefined ||
         rt.queue.length > 0 ||
         (yield* queueHeld(rt))
       )
@@ -672,10 +673,10 @@ export const makeMessageQueue = ({
               if (!rt.queue.some((item) => item.id === id)) rt.noticeKeys.delete(id);
             }
             const turn = rt.turn;
-            const stale = rt.queue.findIndex((item) => rt.noticeKeys.get(item.id) === noticeKey);
+            const stale = rt.queue.find((item) => rt.noticeKeys.get(item.id) === noticeKey);
             if (
               steerNotice &&
-              (stale < 0 || stale === rt.queue.length - 1) &&
+              (stale === undefined || stale === rt.queue.at(-1)) &&
               rt.status === "running" &&
               rt.session !== undefined &&
               turn !== undefined &&
@@ -694,11 +695,12 @@ export const makeMessageQueue = ({
                 ),
               );
               if (steered) {
-                if (stale >= 0) {
-                  rt.queue.splice(stale, 1);
+                const at = rt.queue.findIndex((item) => item.id === stale?.id);
+                if (at >= 0) {
+                  rt.queue.splice(at, 1);
                   yield* syncQueue(rt);
                 }
-                return { queued: false, steered: true, replaced: stale >= 0 };
+                return { queued: false, steered: true, replaced: stale !== undefined };
               }
             }
           }
@@ -1205,13 +1207,13 @@ export const makeQueueMethods = ({
               status: rt.status,
             });
           }
-          const taken = yield* steerNow(rt, session, turn, rt.queue[index]!.input).pipe(
+          const { item, putBack } = reserveQueued(rt, index);
+          const taken = yield* steerNow(rt, session, turn, item.input).pipe(
             Effect.catchTag("SteerUnconfirmed", Effect.succeed),
+            Effect.onInterrupt(() => putBack),
           );
-          if (taken !== false) {
-            rt.queue.splice(index, 1);
-            yield* syncQueue(rt);
-          }
+          if (taken === false) yield* putBack;
+          yield* syncQueue(rt);
           if (taken !== true)
             return yield* new InvalidState({
               message:

@@ -5,6 +5,7 @@ import {
   type HostSessionOpen,
   type MachineComputeIncident,
 } from "@gram/contracts/host";
+import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -119,10 +120,15 @@ export const followingSessions = (
       ? call(run)
       : Effect.gen(function* () {
           const until = (yield* Clock.currentTimeMillis) + reattachOf();
+          let lost: Cause.Cause<HostFailed> | undefined;
           for (;;) {
             const left = until - (yield* Clock.currentTimeMillis);
             const live = yield* awaitConnection(current, Math.max(0, left)).pipe(
-              Effect.mapError((error) => new HostFailed({ message: error.message })),
+              Effect.catch((error) =>
+                lost === undefined
+                  ? Effect.fail(new HostFailed({ message: error.message }))
+                  : Effect.failCause(lost),
+              ),
             );
             const exit = yield* Effect.exit(run(live.sessions));
             if (Exit.isSuccess(exit)) return;
@@ -131,6 +137,7 @@ export const followingSessions = (
               live.hello.capabilities.includes("deliveries") &&
               (yield* Clock.currentTimeMillis) < until;
             if (!again) return yield* Effect.failCause(exit.cause);
+            lost = exit.cause;
             yield* Effect.logInfo("worker host: a delivery waits for its machine to dial in");
           }
         });

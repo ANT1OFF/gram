@@ -664,7 +664,8 @@ export interface HostSessionsConnection {
   readonly connectorsSeen: (handle: string) => Stream.Stream<ConnectorsSeen>;
   /**
    * A send or a steer with a `deliveryId` is taken once by a host that serves `deliveries`, so it
-   * can be asked again when its answer was lost.
+   * can be asked again when its answer was lost. A steer whose answer was lost fails with
+   * `steerUnconfirmed`: the host may have taken it, so it must not be delivered another way.
    */
   readonly send: (
     handle: string,
@@ -1390,6 +1391,7 @@ export const connectHost = (
     const sessionCall = <A, E extends { readonly _tag: string; readonly message?: string }, K>(
       call: Effect.Effect<A, E>,
       keep: (error: unknown) => error is K,
+      lost: HostFailed = new HostFailed({ message: HOST_NOT_ANSWERING }),
     ): Effect.Effect<A, K | HostFailed> =>
       guarded(call).pipe(
         Effect.catch((error) =>
@@ -1399,7 +1401,7 @@ export const connectHost = (
               ? Effect.fail(error)
               : Effect.logWarning("worker host: a session call failed on the stream").pipe(
                   Effect.annotateLogs({ reason: failureText(error) }),
-                  Effect.andThen(Effect.fail(new HostFailed({ message: HOST_NOT_ANSWERING }))),
+                  Effect.andThen(Effect.fail(lost)),
                 ),
         ),
       );
@@ -1443,6 +1445,7 @@ export const connectHost = (
         sessionCall(
           client["host.sessions.steer"](defined({ handle, input: readable(input), ...opts })),
           none,
+          new HostFailed({ message: HOST_NOT_ANSWERING, steerUnconfirmed: true }),
         ),
       interrupt: (handle) =>
         sessionCall(

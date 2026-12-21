@@ -134,6 +134,8 @@ export interface Turn {
 export interface Runtime {
   readonly threadId: ThreadId;
   readonly lock: Semaphore.Semaphore;
+  /** Set while a steer waits on its agent with `lock` let go (`steerLanded`). */
+  steering?: Deferred.Deferred<void> | undefined;
   /**
    * Held while the stored transcript, `open` and `seq` change, and while a replay reads them. Only
    * ever taken inside `lock` or on its own, so a replay needn't wait on `lock`, which a turn holds

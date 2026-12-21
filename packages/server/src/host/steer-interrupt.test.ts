@@ -48,7 +48,7 @@ const fakeAntigravityHost = (version: string) => {
   const cancelled = Promise.withResolvers<void>();
   let active: PromptEntry | undefined;
   /** The next concurrent prompt takes the turn over, then fails: Gram can't tell if it ran. */
-  const control = { failNextSteer: false };
+  const control = { failNextSteer: false, holdNextSteer: false };
   const promptSent = (index: number): Promise<void> => {
     if (prompts.length > index) return Promise.resolve();
     let waiter = waiters.get(index);
@@ -93,7 +93,10 @@ const fakeAntigravityHost = (version: string) => {
           if (prev !== undefined) {
             prev.resolve({ stopReason: "end_turn" });
             const failing = control.failNextSteer;
+            const holding = control.holdNextSteer;
             control.failNextSteer = false;
+            control.holdNextSteer = false;
+            if (holding) return deferred.promise;
             if (failing) {
               active = undefined;
               setImmediate(() => deferred.reject(new AcpError(-32603, "Connection refused")));
@@ -129,6 +132,59 @@ const fakeAntigravityHost = (version: string) => {
   });
   return { host, prompts, notifies, promptSent, control, cancelled: cancelled.promise };
 };
+
+/** A served host with one Antigravity session, opened through the server's adapter. */
+const servedAntigravity = () =>
+  Effect.gen(function* () {
+    const peer = fakeAntigravityHost("1.6.1");
+    const onHost = yield* peer.host;
+    const inServer = yield* fakeAntigravityHost("1.6.1").host;
+    const { host: hostEnd, control } = yield* streamPair;
+    const hostSocket = yield* NodeSocket.fromDuplex(Effect.succeed(hostEnd));
+    yield* Effect.forkScoped(
+      serveHost(hostSocket, {
+        hello: {
+          protocol: HOST_PROTOCOL_VERSION,
+          hostId: LOCAL_HOST_ID,
+          capabilities: HOST_CAPABILITIES,
+          features: HOST_FEATURES,
+          platform: process.platform,
+          pid: 1,
+        },
+        files: filesOn(yield* Proc),
+        reads: fileReadsOn(yield* Proc),
+        attachments: yield* attachmentsOnHost(
+          mkdtempSync(join(tmpdir(), "gram-host-unconfirmed-")),
+        ),
+        repos: reposOn(yield* Proc, REPOS),
+        worktrees: yield* Worktrees,
+        git: gitOn(yield* Proc),
+        terminals: yield* terminalsOnHost,
+        sessions: yield* sessionsOnHost(
+          (agent) =>
+            agent === "antigravity"
+              ? Effect.succeed(onHost)
+              : Effect.fail(new AgentUnavailable({ agent, message: "not here" })),
+          () => Effect.succeed(LISTED),
+        ),
+        scan: Effect.succeed({ listening: new Map(), children: new Map() }),
+      }),
+    );
+    const connection = yield* connectHost(yield* NodeSocket.fromDuplex(Effect.succeed(control)));
+    const agent = agentHostOnMachine(
+      connection.sessions,
+      connection.gone,
+      inServer,
+      MACHINE,
+      () => "http://127.0.0.1:1",
+    );
+    const session = yield* agent.open({
+      threadId: THREAD,
+      cwd: "/work",
+      permissionMode: "bypassPermissions",
+    });
+    return { peer, connection, control, session };
+  });
 
 describe("hosted Antigravity steering and interrupt forwarding", () => {
   it.effect("forwards interrupt on host.sessions.steer and propagates session capabilities", () =>
@@ -429,55 +485,7 @@ describe("hosted Antigravity steering and interrupt forwarding", () => {
     "carries a steer the agent may have taken back as unconfirmed, and never steers it again on a repeat",
     () =>
       Effect.gen(function* () {
-        const peer = fakeAntigravityHost("1.6.1");
-        const onHost = yield* peer.host;
-        const inServer = yield* fakeAntigravityHost("1.6.1").host;
-        const { host: hostEnd, control } = yield* streamPair;
-        const hostSocket = yield* NodeSocket.fromDuplex(Effect.succeed(hostEnd));
-        yield* Effect.forkScoped(
-          serveHost(hostSocket, {
-            hello: {
-              protocol: HOST_PROTOCOL_VERSION,
-              hostId: LOCAL_HOST_ID,
-              capabilities: HOST_CAPABILITIES,
-              features: HOST_FEATURES,
-              platform: process.platform,
-              pid: 1,
-            },
-            files: filesOn(yield* Proc),
-            reads: fileReadsOn(yield* Proc),
-            attachments: yield* attachmentsOnHost(
-              mkdtempSync(join(tmpdir(), "gram-host-unconfirmed-")),
-            ),
-            repos: reposOn(yield* Proc, REPOS),
-            worktrees: yield* Worktrees,
-            git: gitOn(yield* Proc),
-            terminals: yield* terminalsOnHost,
-            sessions: yield* sessionsOnHost(
-              (agent) =>
-                agent === "antigravity"
-                  ? Effect.succeed(onHost)
-                  : Effect.fail(new AgentUnavailable({ agent, message: "not here" })),
-              () => Effect.succeed(LISTED),
-            ),
-            scan: Effect.succeed({ listening: new Map(), children: new Map() }),
-          }),
-        );
-        const connection = yield* connectHost(
-          yield* NodeSocket.fromDuplex(Effect.succeed(control)),
-        );
-        const agent = agentHostOnMachine(
-          connection.sessions,
-          connection.gone,
-          inServer,
-          MACHINE,
-          () => "http://127.0.0.1:1",
-        );
-        const session = yield* agent.open({
-          threadId: THREAD,
-          cwd: "/work",
-          permissionMode: "bypassPermissions",
-        });
+        const { peer, connection, session } = yield* servedAntigravity();
         const handle = session.joinedSessionHandle;
         if (handle === undefined) throw new Error("no host handle");
         const firstEnd = yield* Deferred.make<void>();
@@ -509,6 +517,23 @@ describe("hosted Antigravity steering and interrupt forwarding", () => {
         }
         expect(peer.prompts.map((p) => p.text)).toEqual(["first", "maybe", "second", "again"]);
         yield* Fiber.interrupt(fiber);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect(
+    "takes a steer whose host connection is lost after it was sent as unconfirmed, never as undelivered",
+    () =>
+      Effect.gen(function* () {
+        const { peer, control, session } = yield* servedAntigravity();
+        yield* session.send({ text: "first" });
+        yield* Effect.promise(() => peer.promptSent(0));
+        peer.control.holdNextSteer = true;
+        const steering = yield* Effect.forkScoped(Effect.exit(session.steer({ text: "held" })));
+        yield* Effect.promise(() => peer.promptSent(1));
+        control.destroy();
+        const exit = yield* Fiber.join(steering);
+        expect(Exit.isFailure(exit) && isSteerUnconfirmed(Cause.squash(exit.cause))).toBe(true);
+        expect(peer.prompts.map((p) => p.text)).toEqual(["first", "held"]);
       }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });

@@ -415,6 +415,53 @@ describe("ACP steering by prompt: what the review rounds found", () => {
     expect(outcome).toBe("refused");
     expect(turnEndsOf(events)).toEqual([{ type: "turnEnd", reason: "completed" }]);
   });
+  it("doesn't take an update about A's own tool, after A's end, as B's: B's later -32603 leaves it unconfirmed", async () => {
+    const agent = wireAgent();
+    let outcome: Outcome | undefined;
+    const events = await withSession(agent, async ({ session, steer, turnEnds }) => {
+      await send(session, "A");
+      await agent.promptsSent(1);
+      agent.write(agent.update({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Bash" }));
+      const steered = steer({ text: "B" });
+      await agent.promptsSent(2);
+      agent.write(
+        agent.endTurn(0),
+        agent.update({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "t1",
+          status: "completed",
+          output: "ok",
+        }),
+        agent.fail(1, AGY_REFUSAL),
+      );
+      outcome = await steered;
+      await turnEnds(1);
+    });
+    expect(outcome).toBe("unconfirmed");
+    expect(textsOf(agent, "B")).toBe(1);
+    expect(turnEndsOf(events)).toEqual([{ type: "turnEnd", reason: "completed" }]);
+  });
+
+  it("takes a tool B started, after A's end, as B's first activity", async () => {
+    const agent = wireAgent();
+    let outcome: Outcome | undefined;
+    await withSession(agent, async ({ session, steer, turnEnds }) => {
+      await send(session, "A");
+      await agent.promptsSent(1);
+      agent.write(agent.update({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Bash" }));
+      const steered = steer({ text: "B" });
+      await agent.promptsSent(2);
+      agent.write(
+        agent.endTurn(0),
+        agent.update({ sessionUpdate: "tool_call", toolCallId: "t2", title: "Bash" }),
+        agent.fail(1, AGY_REFUSAL),
+      );
+      outcome = await steered;
+      await turnEnds(1);
+    });
+    expect(outcome).toBe("delivered");
+    expect(textsOf(agent, "B")).toBe(1);
+  });
 });
 
 describe("ACP steering by prompt: the handover", () => {
@@ -436,11 +483,11 @@ describe("ACP steering by prompt: the handover", () => {
           output: "ok",
         }),
       );
+      await settle();
+      expect(agent.prompts).toHaveLength(2);
+      agent.write(agent.say("steered reply"));
       expect(await steered).toBe("delivered");
-      agent.write(
-        agent.say("steered reply"),
-        agent.endTurn(1, { inputTokens: 40, outputTokens: 15 }),
-      );
+      agent.write(agent.endTurn(1, { inputTokens: 40, outputTokens: 15 }));
       await turnEnds(1);
     });
     expect(turnEndsOf(events)).toEqual([{ type: "turnEnd", reason: "completed" }]);
