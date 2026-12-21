@@ -236,101 +236,105 @@ test("two workspaces keep unread results keyed, clear only what was read, stay k
   await expect(page).toHaveURL(new RegExp(`/t/${betaOrch}`));
 });
 
+/**
+ * A stand-in desktop bridge for the companion window that records OS alerts, withdrawals and
+ * speech, and tells surroundings only when the test pushes them (`probe.surroundings`): until
+ * then the window has not heard from its shell, as after a launch or a reload.
+ */
+const probeBridge = ([key]: readonly [string]) => {
+  sessionStorage.setItem(key, JSON.stringify({ voice: { speakReplies: true } }));
+  let pushSurroundings: ((around: CompanionSurroundings) => void) | undefined;
+  const calls = {
+    notify: [] as { id?: string; title: string; body: string }[],
+    withdraw: [] as string[],
+    spoken: [] as string[],
+    canceled: 0,
+  };
+  (window as unknown as { probe: unknown }).probe = {
+    calls,
+    surroundings: (around: CompanionSurroundings) => pushSurroundings?.(around),
+  };
+  class MockUtterance {
+    readonly text: string;
+    constructor(text: string) {
+      this.text = text;
+    }
+  }
+  Object.defineProperty(window, "SpeechSynthesisUtterance", {
+    configurable: true,
+    value: MockUtterance,
+  });
+  Object.defineProperty(window, "speechSynthesis", {
+    configurable: true,
+    value: {
+      speak: (u: { text: string }) => calls.spoken.push(u.text),
+      cancel: () => {
+        calls.canceled += 1;
+      },
+    },
+  });
+  Object.defineProperty(window, "gram", {
+    configurable: true,
+    value: {
+      platform: "linux",
+      onMenu: () => () => {},
+      onNotificationClick: () => () => {},
+      onNotificationAction: () => () => {},
+      withdrawNotification: (id: string) => calls.withdraw.push(id),
+      notify: (n: { id?: string; title: string; body: string }) => calls.notify.push(n),
+      setBadge() {},
+      setTitleBarTheme() {},
+      setVibrancy() {},
+      setMenuShortcuts() {},
+      reportConnection() {},
+      windowLayout: async () => null,
+      setWindowLayout() {},
+      listFonts: async () => [],
+      openExternal: async () => true,
+      copyText: async () => {},
+      getPathForFile: () => "",
+      updates: {
+        autoCheck: async () => false,
+        onProgress: () => () => {},
+        check: async () => ({
+          available: false,
+          unavailable: true,
+          currentVersion: "0.0.0",
+          canSelfInstall: false,
+        }),
+      },
+      companion: {
+        isWindow: true,
+        onSurroundings: (cb: (around: CompanionSurroundings) => void) => {
+          pushSurroundings = cb;
+          return () => {
+            pushSurroundings = undefined;
+          };
+        },
+        onPointer: () => () => {},
+        onDoNotDisturb: () => () => {},
+        onPickWorkspace: () => () => {},
+        setQuiet() {},
+        setWorkspaces() {},
+        open: async () => {},
+        close: async () => {},
+        fit() {},
+        moveBy: async () => {},
+        placement: async () => "top-right",
+        onClosed: () => () => {},
+        setAwareness() {},
+        focused: async () => ({ app: "Editor", title: "notes.md" }),
+        look: async () => ({ ok: false, reason: "denied" }),
+      },
+    },
+  });
+};
+
 test("quiet mode and screen sharing protect excerpts and opt-in speech, deduplicate OS alerts, and never replay stale alerts", async ({
   page,
 }) => {
   await page.clock.install({ time: new Date(2026, 5, 15, 10, 0) });
-  await page.addInitScript(
-    ([key]) => {
-      sessionStorage.setItem(key, JSON.stringify({ voice: { speakReplies: true } }));
-      let pushSurroundings: ((around: CompanionSurroundings) => void) | undefined;
-      const calls = {
-        notify: [] as { id?: string; title: string; body: string }[],
-        withdraw: [] as string[],
-        spoken: [] as string[],
-        canceled: 0,
-      };
-      (window as unknown as { probe: unknown }).probe = {
-        calls,
-        surroundings: (around: CompanionSurroundings) => pushSurroundings?.(around),
-      };
-      class MockUtterance {
-        readonly text: string;
-        constructor(text: string) {
-          this.text = text;
-        }
-      }
-      Object.defineProperty(window, "SpeechSynthesisUtterance", {
-        configurable: true,
-        value: MockUtterance,
-      });
-      Object.defineProperty(window, "speechSynthesis", {
-        configurable: true,
-        value: {
-          speak: (u: { text: string }) => calls.spoken.push(u.text),
-          cancel: () => {
-            calls.canceled += 1;
-          },
-        },
-      });
-      Object.defineProperty(window, "gram", {
-        configurable: true,
-        value: {
-          platform: "linux",
-          onMenu: () => () => {},
-          onNotificationClick: () => () => {},
-          onNotificationAction: () => () => {},
-          withdrawNotification: (id: string) => calls.withdraw.push(id),
-          notify: (n: { id?: string; title: string; body: string }) => calls.notify.push(n),
-          setBadge() {},
-          setTitleBarTheme() {},
-          setVibrancy() {},
-          setMenuShortcuts() {},
-          reportConnection() {},
-          windowLayout: async () => null,
-          setWindowLayout() {},
-          listFonts: async () => [],
-          openExternal: async () => true,
-          copyText: async () => {},
-          getPathForFile: () => "",
-          updates: {
-            autoCheck: async () => false,
-            onProgress: () => () => {},
-            check: async () => ({
-              available: false,
-              unavailable: true,
-              currentVersion: "0.0.0",
-              canSelfInstall: false,
-            }),
-          },
-          companion: {
-            isWindow: true,
-            onSurroundings: (cb: (around: CompanionSurroundings) => void) => {
-              pushSurroundings = cb;
-              return () => {
-                pushSurroundings = undefined;
-              };
-            },
-            onPointer: () => () => {},
-            onDoNotDisturb: () => () => {},
-            onPickWorkspace: () => () => {},
-            setQuiet() {},
-            setWorkspaces() {},
-            open: async () => {},
-            close: async () => {},
-            fit() {},
-            moveBy: async () => {},
-            placement: async () => "top-right",
-            onClosed: () => () => {},
-            setAwareness() {},
-            focused: async () => ({ app: "Editor", title: "notes.md" }),
-            look: async () => ({ ok: false, reason: "denied" }),
-          },
-        },
-      });
-    },
-    [MOCK_SETTINGS_KEY] as const,
-  );
+  await page.addInitScript(probeBridge, [MOCK_SETTINGS_KEY] as const);
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/t/t-deps");
@@ -498,4 +502,117 @@ test("quiet mode and screen sharing protect excerpts and opt-in speech, deduplic
     () => (window as unknown as { probe: { calls: { spoken: string[] } } }).probe.calls.spoken,
   );
   expect(finalSpoken).toEqual(["All checks passed."]);
+});
+
+type Probe = {
+  probe: {
+    calls: { notify: unknown[]; withdraw: string[]; spoken: string[] };
+    surroundings: (around: CompanionSurroundings) => void;
+  };
+};
+
+const CALM_AROUND: CompanionSurroundings = {
+  fullscreen: false,
+  sharing: false,
+  classes: [],
+  watched: true,
+};
+
+for (const { what, around, quiet } of [
+  { what: "a screen share", around: { ...CALM_AROUND, sharing: true }, quiet: "sharing" },
+  {
+    what: "a fullscreen window",
+    around: { ...CALM_AROUND, fullscreen: true },
+    quiet: "fullscreen",
+  },
+  { what: "a meeting", around: { ...CALM_AROUND, classes: ["zoom"] }, quiet: "meeting" },
+] as const) {
+  test(`a companion window that opens or reloads during ${what} keeps replies, asks and alerts to itself from its first frame`, async ({
+    page,
+  }) => {
+    await page.clock.install({ time: new Date(2026, 5, 15, 10, 0) });
+    await page.addInitScript(probeBridge, [MOCK_SETTINGS_KEY] as const);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/t/t-deps");
+    const avatar = page.getByTestId("companion-avatar");
+    const anchor = page.getByTestId("companion-anchor");
+    await expect(avatar).toBeVisible();
+    await expect(anchor).toHaveAttribute("data-quiet", "unknown");
+    const calls = () => page.evaluate(() => (window as unknown as Probe).probe.calls);
+    const push = (next: CompanionSurroundings) =>
+      page.evaluate((each) => (window as unknown as Probe).probe.surroundings(each), next);
+
+    await page.evaluate(async () => {
+      const mock = window.gramMock!;
+      for (const summary of mock.world.threads()) {
+        if (summary.thread.workspaceId === undefined) await mock.closeThread(summary.thread.id);
+      }
+      const project = mock.world.projects()[0]!;
+      const created = await mock.saveWorkspace({
+        name: "Reload quiet ws",
+        projectIds: [project.id],
+        homeProjectId: project.id,
+      });
+      const orch = await mock.openOrchestrator({ workspaceId: created.workspace.id });
+      mock.simulateMessage(orch.id, {
+        id: "m-reload-secret",
+        role: "assistant",
+        parts: [{ type: "text", text: "RELOAD_SECRET_314 is ready." }],
+      } as never);
+      mock.simulateAskUser(created.workspace.id, {
+        question: "Ship RELOAD_ASK_271?",
+        options: [{ label: "Yes" }, { label: "No" }],
+      });
+    });
+
+    // Not yet told what the desktop is doing: nothing private shows, speaks or alerts.
+    await avatar.hover();
+    await page.clock.runFor(700);
+    const hint = page.getByTestId("companion-hint");
+    await expect(hint).toBeVisible();
+    await expect(hint).not.toContainText("RELOAD_SECRET_314");
+    await expect(hint).not.toContainText("RELOAD_ASK_271");
+    await page.mouse.move(400, 400);
+    await expect(page.getByTestId("companion-drop")).toHaveCount(0);
+    expect(await calls()).toMatchObject({ notify: [], spoken: [] });
+
+    // The shell answers with what was already going: still nothing.
+    await push(around);
+    await expect(anchor).toHaveAttribute("data-quiet", quiet);
+    await page.clock.runFor(1000);
+    await expect(page.getByTestId("companion-drop")).toHaveCount(0);
+    expect(await calls()).toMatchObject({ notify: [], spoken: [] });
+
+    // Once it is over, the ask still standing drops once; the reply is never read out after.
+    await push(CALM_AROUND);
+    await expect(anchor).not.toHaveAttribute("data-quiet");
+    await expect(page.getByTestId("companion-drop")).toHaveCount(1);
+    await expect.poll(async () => (await calls()).notify.length).toBe(1);
+    expect((await calls()).spoken).toEqual([]);
+  });
+}
+
+test("the quiet controls say where the desktop isn't watched, and claim nothing there", async ({
+  page,
+}) => {
+  await page.addInitScript(probeBridge, [MOCK_SETTINGS_KEY] as const);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/t/t-deps");
+  const avatar = page.getByTestId("companion-avatar");
+  await expect(avatar).toBeVisible();
+  const push = (next: CompanionSurroundings) =>
+    page.evaluate((each) => (window as unknown as Probe).probe.surroundings(each), next);
+  const note = page.getByTestId("companion-quiet-unwatched");
+
+  await push({ ...CALM_AROUND, watched: false });
+  await expect(page.getByTestId("companion-anchor")).not.toHaveAttribute("data-quiet");
+  await avatar.click({ button: "right" });
+  await expect(page.getByTestId("companion-while-sharing")).toBeVisible();
+  await expect(note).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await push(CALM_AROUND);
+  await avatar.click({ button: "right" });
+  await expect(page.getByTestId("companion-while-sharing")).toBeVisible();
+  await expect(note).toHaveCount(0);
 });

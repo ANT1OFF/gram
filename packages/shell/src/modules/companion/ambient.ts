@@ -42,6 +42,11 @@ export interface AmbientDeps {
   /** The focused window is the companion itself. */
   readonly isSelf: (active: ActiveWindow) => boolean;
   readonly onSurroundings: (surroundings: CompanionSurroundings) => void;
+  /**
+   * Whether a screen share is going, as followed from before this started: read at the first look,
+   * unless a share event came here first.
+   */
+  readonly sharing?: () => boolean;
   readonly onPointer: (pointer: CompanionPointer) => void;
   /** Told the focused window after each look, for stepping aside from one dropped on the icon. */
   readonly onActive?: (active: ActiveWindow | undefined, clientsJson?: string) => void;
@@ -51,20 +56,35 @@ export interface AmbientDeps {
 
 /**
  * Watches what goes on around the companion: a fullscreen window, a screen share, the windows on
- * show, idle and back, and the pointer against the icon. Each is told only when it changes.
+ * show, idle and back, and the pointer against the icon. The surroundings are told once as they
+ * are when it starts (under Hyprland after a first look at the desktop), then only when they
+ * change; a look that comes back after a newer one started is dropped.
  */
 export function watchAmbient(deps: AmbientDeps): () => void {
   const now = deps.now ?? Date.now;
   let stopped = false;
-  let told: CompanionSurroundings = { fullscreen: false, sharing: false, classes: [] };
-  let state: CompanionSurroundings = told;
+  const watched = deps.hyprland !== undefined;
+  let told: CompanionSurroundings | undefined;
+  let state: CompanionSurroundings = {
+    fullscreen: false,
+    sharing: false,
+    classes: [],
+    watched,
+  };
+  let looks = 0;
+  let looked = !watched;
+  let heard = false;
+  const firstLook = () => {
+    looked = true;
+    if (!heard && deps.sharing !== undefined) state = { ...state, sharing: deps.sharing() };
+  };
   let pointer: CompanionPointer = { near: false, rested: false };
   let restingSince: number | undefined;
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
 
   const tell = () => {
-    if (sameSurroundings(told, state)) return;
+    if (stopped || !looked || (told !== undefined && sameSurroundings(told, state))) return;
     told = state;
     deps.onSurroundings(state);
   };
@@ -72,19 +92,25 @@ export function watchAmbient(deps: AmbientDeps): () => void {
   const refresh = async () => {
     const hyprland = deps.hyprland;
     if (hyprland === undefined || stopped) return;
+    const look = ++looks;
     try {
       const [activeJson, clientsJson, monitorsJson] = await Promise.all([
         hyprland.request("j/activewindow"),
         hyprland.request("j/clients"),
         hyprland.request("j/monitors"),
       ]);
+      if (look !== looks) return;
       const active = readActiveWindow(activeJson);
       const fullscreen = active !== undefined && active.fullscreen && !deps.isSelf(active);
       state = { ...state, fullscreen, classes: visibleClasses(clientsJson, monitorsJson) };
+      if (!looked) firstLook();
       tell();
       deps.onActive?.(active, clientsJson);
     } catch (error) {
       deps.log?.("companion: surroundings", error);
+      if (look !== looks || looked) return;
+      firstLook();
+      tell();
     }
   };
 
@@ -99,12 +125,16 @@ export function watchAmbient(deps: AmbientDeps): () => void {
   const stopEvents = deps.hyprland?.events((line) => {
     const sharing = screencastOf(line);
     if (sharing !== undefined) {
+      heard = true;
       state = { ...state, sharing };
       tell();
       return;
     }
     if (isSurroundingsEvent(line)) soon();
   });
+
+  if (watched) void refresh();
+  else tell();
 
   const stopIdle = deps.idle({
     onIdle: (since) => {

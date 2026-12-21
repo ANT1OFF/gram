@@ -283,7 +283,7 @@ const fakeHyprland = async (title: string) => {
     cursor,
     reads,
     places,
-    listening: () => listeners.length > 0,
+    listening: () => listeners.length,
     emit: (line: string) => {
       for (const socket of listeners) socket.write(`${line}\n`);
     },
@@ -433,7 +433,7 @@ describe("installCompanion when Hyprland strands its window", () => {
       const { handle, companion, companionApi, created } = setUp(true);
       companionApi.open();
       companion.emit("ready-to-show");
-      await vi.waitFor(() => expect(hyprland.listening()).toBe(true));
+      await vi.waitFor(() => expect(hyprland.listening()).toBe(3));
       await vi.waitFor(() => expect(hyprland.window.at).toEqual([1840, 16]));
 
       const before = hyprland.reads.clients;
@@ -467,5 +467,32 @@ describe("scaled", () => {
     expect(scaled(size, 1.2)).toEqual({ width: 77, height: 77, corner: "top-left" });
     expect(scaled(size, 1)).toBe(size);
     expect(scaled(size, Number.NaN)).toBe(size);
+  });
+});
+
+describe("installCompanion telling the page its surroundings", () => {
+  it("knows a share that started before the companion opened, and tells it to a page that asks late", async () => {
+    const hyprland = await fakeHyprland("Gram companion");
+    try {
+      const { handle, companion, companionApi } = setUp();
+      await vi.waitFor(() => expect(hyprland.listening()).toBeGreaterThanOrEqual(1));
+      hyprland.emit("screencast>>1,0");
+      const now = (sender: object) =>
+        handle.get(Channels.companionSurroundingsNow)?.(undefined, { sender });
+      companionApi.open();
+      expect(await now(companion.webContents)).toBeUndefined();
+      companion.emit("ready-to-show");
+      await vi.waitFor(async () =>
+        expect(await now(companion.webContents)).toMatchObject({ sharing: true, watched: true }),
+      );
+      expect(await now(appWindow().webContents)).toBeUndefined();
+
+      hyprland.emit("screencast>>0,0");
+      await vi.waitFor(async () =>
+        expect(await now(companion.webContents)).toMatchObject({ sharing: false }),
+      );
+    } finally {
+      hyprland.close();
+    }
   });
 });

@@ -647,6 +647,13 @@ export interface CompanionSurroundings {
   readonly classes: readonly string[];
   /** When the person went idle (epoch ms); absent while they are at the computer. */
   readonly idleSince?: number;
+  /**
+   * Whether the shell can see the desktop's fullscreen window, screen shares and open apps at all
+   * (under Hyprland); `false` where it can't, so those three always read calm and nothing claims
+   * to notice them. A share already going before Gram started is never seen: Hyprland tells shares
+   * only as they start and stop.
+   */
+  readonly watched?: boolean;
 }
 
 /** Where the pointer is against the companion's icon, told only when it changes. */
@@ -749,7 +756,10 @@ export interface DesktopCompanion {
     readonly expect?: string;
     readonly unasked?: true;
   }): Promise<CompanionLook>;
-  /** In the companion window: what the desktop around it is doing. Absent from older shells. */
+  /**
+   * In the companion window: what the desktop around it is doing, first as it is now (once the
+   * shell has looked), then each change, also after the page reloads. Absent from older shells.
+   */
   onSurroundings?(callback: (surroundings: CompanionSurroundings) => void): () => void;
   /** In the companion window: the pointer came near the icon, left it or rested on it. */
   onPointer?(callback: (pointer: CompanionPointer) => void): () => void;

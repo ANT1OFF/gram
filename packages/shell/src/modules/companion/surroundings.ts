@@ -127,6 +127,7 @@ export const isPersonEvent = (line: string): boolean =>
 export const sameSurroundings = (a: CompanionSurroundings, b: CompanionSurroundings): boolean =>
   a.fullscreen === b.fullscreen &&
   a.sharing === b.sharing &&
+  a.watched === b.watched &&
   a.idleSince === b.idleSince &&
   a.classes.length === b.classes.length &&
   a.classes.every((each, index) => each === b.classes[index]);

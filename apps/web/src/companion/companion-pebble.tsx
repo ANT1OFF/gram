@@ -23,6 +23,7 @@ const QUIET_WORDS: Record<QuietReason, string> = {
   sharing: "quiet while sharing",
   meeting: "quiet during meeting",
   fullscreen: "quiet",
+  unknown: "quiet",
 };
 
 /** Counts surfaced aloud on the companion button so visible badges and unread results match screen readers. */

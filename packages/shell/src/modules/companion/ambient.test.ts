@@ -38,3 +38,151 @@ it("keeps a held icon awake through a second press at the drop point, then fades
     vi.useRealTimers();
   }
 });
+
+const calmDeps = {
+  idle: () => () => undefined,
+  icon: () => undefined,
+  dragging: () => false,
+  cursor: () => Promise.resolve(undefined),
+  isSelf: () => false,
+  onPointer: () => undefined,
+};
+
+const desktopReply = (command: string) =>
+  command === "j/activewindow"
+    ? JSON.stringify({
+        address: "0x1",
+        pid: 7,
+        title: "Slides",
+        class: "slides",
+        at: [0, 0],
+        size: [1920, 1080],
+        fullscreen: 2,
+      })
+    : "[]";
+
+const desktop = () => {
+  let onLine: ((line: string) => void) | undefined;
+  const answers: ((text?: string) => void)[] = [];
+  return {
+    held: answers,
+    hyprland: {
+      request: (command: string) =>
+        new Promise<string>((done) => answers.push((text) => done(text ?? desktopReply(command)))),
+      events: (each: (line: string) => void) => {
+        onLine = each;
+        return () => undefined;
+      },
+    },
+    emit: (line: string) => onLine?.(line),
+    answerAll: () => {
+      for (const answer of answers.splice(0)) answer();
+    },
+  };
+};
+
+it("says where nothing is watched at once, as calm and unwatched, never as sharing", () => {
+  const onSurroundings = vi.fn();
+  const stop = watchAmbient({ ...calmDeps, sharing: () => true, onSurroundings });
+  expect(onSurroundings).toHaveBeenCalledTimes(1);
+  expect(onSurroundings).toHaveBeenCalledWith({
+    fullscreen: false,
+    sharing: false,
+    classes: [],
+    watched: false,
+  });
+  stop();
+});
+
+it("tells nothing under Hyprland until its first look, then a share already going and the fullscreen", async () => {
+  const onSurroundings = vi.fn();
+  const fake = desktop();
+  const stop = watchAmbient({
+    ...calmDeps,
+    hyprland: fake.hyprland,
+    sharing: () => true,
+    onSurroundings,
+  });
+  try {
+    expect(onSurroundings).not.toHaveBeenCalled();
+    fake.answerAll();
+    await vi.waitFor(() => expect(onSurroundings).toHaveBeenCalledTimes(1));
+    expect(onSurroundings).toHaveBeenLastCalledWith({
+      fullscreen: true,
+      sharing: true,
+      classes: [],
+      watched: true,
+    });
+
+    fake.emit("screencast>>0,0");
+    expect(onSurroundings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sharing: false, fullscreen: true }),
+    );
+  } finally {
+    stop();
+  }
+});
+
+it("drops a look that comes back after a newer one started", async () => {
+  vi.useFakeTimers();
+  const onSurroundings = vi.fn();
+  const fake = desktop();
+  const stop = watchAmbient({ ...calmDeps, hyprland: fake.hyprland, onSurroundings });
+  try {
+    const first = fake.held.splice(0);
+    fake.emit("fullscreen>>0");
+    await vi.advanceTimersByTimeAsync(200);
+    const second = fake.held.splice(0);
+    expect(second).toHaveLength(3);
+    for (const answer of second) answer("{}");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onSurroundings).toHaveBeenCalledTimes(1);
+    expect(onSurroundings).toHaveBeenLastCalledWith(expect.objectContaining({ fullscreen: false }));
+    for (const answer of first) answer();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onSurroundings).toHaveBeenCalledTimes(1);
+  } finally {
+    stop();
+    vi.useRealTimers();
+  }
+});
+
+it("still tells once when the first look fails, so the page is never left waiting", async () => {
+  const onSurroundings = vi.fn();
+  const stop = watchAmbient({
+    ...calmDeps,
+    hyprland: {
+      request: () => Promise.reject(new Error("no socket")),
+      events: () => () => undefined,
+    },
+    onSurroundings,
+  });
+  try {
+    await vi.waitFor(() => expect(onSurroundings).toHaveBeenCalledTimes(1));
+    expect(onSurroundings).toHaveBeenLastCalledWith(
+      expect.objectContaining({ watched: true, sharing: false }),
+    );
+  } finally {
+    stop();
+  }
+});
+
+it("takes a share event heard before the first look over what was followed before it started", async () => {
+  const onSurroundings = vi.fn();
+  const fake = desktop();
+  const stop = watchAmbient({
+    ...calmDeps,
+    hyprland: fake.hyprland,
+    sharing: () => true,
+    onSurroundings,
+  });
+  try {
+    fake.emit("screencast>>0,0");
+    expect(onSurroundings).not.toHaveBeenCalled();
+    fake.answerAll();
+    await vi.waitFor(() => expect(onSurroundings).toHaveBeenCalledTimes(1));
+    expect(onSurroundings).toHaveBeenLastCalledWith(expect.objectContaining({ sharing: false }));
+  } finally {
+    stop();
+  }
+});

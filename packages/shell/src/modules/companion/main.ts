@@ -33,6 +33,7 @@ import type { Point } from "./follow.ts";
 import { createDrag, type DragPlacer, type PageScale } from "./drag.ts";
 import { latestOnly } from "./latest.ts";
 import { createSetupRelay, readSetupEntry } from "./setup-relay.ts";
+import { createSurroundingsRelay } from "./surroundings-relay.ts";
 import { installAwareness } from "./awareness-ipc.ts";
 import {
   activeAddress,
@@ -311,6 +312,7 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
   let stopWatching: (() => void) | undefined;
   let settle: ReturnType<typeof setTimeout> | undefined;
   let stopAmbient: (() => void) | undefined;
+  const around = createSurroundingsRelay(waylandHyprland());
   let aside: { readonly home: Box; readonly from: string } | undefined;
   const dropped = trackWindowDrop();
   let listening = false;
@@ -462,6 +464,7 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
       stopWatching = undefined;
       stopAmbient?.();
       stopAmbient = undefined;
+      around.forget();
       aside = undefined;
       if (quitting) return;
       remember(false);
@@ -535,7 +538,11 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
       icon: () =>
         live() && win?.isVisible() === true && known !== undefined ? known.box : undefined,
       isSelf,
-      onSurroundings: (surroundings) => tellPage(Channels.companionSurroundings, surroundings),
+      sharing: around.sharing,
+      onSurroundings: (next) => {
+        around.tell(next);
+        tellPage(Channels.companionSurroundings, next);
+      },
       onPointer: (pointer) => tellPage(Channels.companionPointer, pointer),
       ...(socket === undefined
         ? {}
@@ -568,6 +575,7 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
   app.on("before-quit", () => {
     if (quitting) return;
     quitting = true;
+    around.stop();
     if (live()) remember(true);
   });
 
@@ -588,6 +596,9 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
     pending = undefined;
     return next;
   });
+  ipc.handle(Channels.companionSurroundingsNow, (_input, event) =>
+    own(event.sender) ? around.latest() : undefined,
+  );
   ipc.on(Channels.companionDismiss, (event) => {
     if (own(event.sender)) void serial(async () => placer?.giveBack());
   });

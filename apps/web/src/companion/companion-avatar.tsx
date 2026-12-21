@@ -412,7 +412,7 @@ function Presence({
     needs,
     tasks,
     quiet: quiet !== undefined,
-    idleSince: around.idleSince,
+    idleSince: around?.idleSince,
   });
   useTrayQuiet(windowed, drop.waiting);
   const [hovered, setHovered] = useState(false);
@@ -486,7 +486,7 @@ function Presence({
     windowed,
     drop.shown !== undefined || away !== undefined,
     open || customizing || nativeDragging || dragging !== undefined || hovered,
-    around.fullscreen,
+    around?.fullscreen === true,
   );
   if (resting && placed) setPlaced(false);
   useExternalSync(() => {
@@ -562,7 +562,7 @@ function Presence({
       data-windowed={windowed || undefined}
       data-dragging={dragging !== undefined || undefined}
       data-faded={faded || undefined}
-      data-hidden={(windowed && around.fullscreen) || undefined}
+      data-hidden={(windowed && around?.fullscreen === true) || undefined}
       data-quiet={quiet}
       className="companion-anchor absolute"
       style={{

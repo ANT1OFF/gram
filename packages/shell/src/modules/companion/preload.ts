@@ -51,10 +51,24 @@ export const companionPreload = (
     setAwareness: (settings) => ipc.send(Channels.companionAwareness, settings),
     focused: (request) => ipc.invoke(Channels.companionFocused, request),
     look: (request) => ipc.invoke(Channels.companionLook, request),
-    onSurroundings: (callback) =>
-      ipc.subscribe<CompanionSurroundings>(Channels.companionSurroundings, (surroundings) => {
-        if (typeof surroundings === "object" && surroundings !== null) callback(surroundings);
-      }),
+    onSurroundings: (callback) => {
+      let told = false;
+      const stop = ipc.subscribe<CompanionSurroundings>(
+        Channels.companionSurroundings,
+        (surroundings) => {
+          if (typeof surroundings !== "object" || surroundings === null) return;
+          told = true;
+          callback(surroundings);
+        },
+      );
+      void ipc
+        .invoke<CompanionSurroundings | undefined>(Channels.companionSurroundingsNow)
+        .then((surroundings) => {
+          if (told || typeof surroundings !== "object" || surroundings === null) return;
+          callback(surroundings);
+        });
+      return stop;
+    },
     onPointer: (callback) =>
       ipc.subscribe<CompanionPointer>(Channels.companionPointer, (pointer) => {
         if (typeof pointer === "object" && pointer !== null) callback(pointer);

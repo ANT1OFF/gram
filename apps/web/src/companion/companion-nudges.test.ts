@@ -38,6 +38,12 @@ describe("urgencyOf", () => {
 });
 
 describe("quietReason", () => {
+  it("is quiet while what the desktop is doing isn't known yet, behind do not disturb", () => {
+    const now = Date.UTC(2026, 5, 15);
+    expect(quietReason(undefined, undefined, DEFAULT_MEETING_APPS, now)).toBe("unknown");
+    expect(quietReason(undefined, { until: "off" }, DEFAULT_MEETING_APPS, now)).toBe("dnd");
+  });
+
   const now = 1_000_000;
   it("is calm with nothing going on", () => {
     expect(quietReason(CALM, undefined, DEFAULT_MEETING_APPS, now)).toBeUndefined();

@@ -92,6 +92,12 @@ every ask without reading it. Gram can make each decision legible; it can't make
   and whether the person is idle, from the compositor's `ext-idle-notify-v1` under Wayland or the
   system's idle time elsewhere. Only the companion's own page is told, and only those facts, never
   window titles. It polls the pointer's position near its icon to fade out of the way.
+- Until its page has been told those facts (just opened, or reloaded), the companion stays quiet:
+  no reply excerpts, drop cards, spoken replies or OS alert bodies. The app follows screen-share
+  events from when it starts, so a share begun before the companion opens is known; a share
+  already going before Gram started can't be seen, because Hyprland only tells shares as they start
+  and stop. Elsewhere it sees none of the three, and its quiet controls say so: only Do not disturb
+  keeps it quiet there.
 
 ### What the companion sees
 

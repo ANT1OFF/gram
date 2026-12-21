@@ -10,8 +10,11 @@ export type Urgency = "urgent" | "normal" | "quiet";
 export const urgencyOf = (drop: Pick<Drop, "tone">): Urgency =>
   drop.tone === "needs" || drop.tone === "failed" ? "urgent" : "normal";
 
-/** Why the companion keeps its drops to itself right now. */
-export type QuietReason = "fullscreen" | "sharing" | "meeting" | "dnd";
+/**
+ * Why the companion keeps its drops to itself right now. `unknown`: its window hasn't heard yet
+ * from the shell what the desktop is doing (just opened or reloaded), so it may be shared.
+ */
+export type QuietReason = "fullscreen" | "sharing" | "meeting" | "dnd" | "unknown";
 
 /** What the desktop around the companion is doing, as the shell sees it. */
 export interface Surroundings {
@@ -49,14 +52,15 @@ export function meetingIn(classes: readonly string[], apps: readonly string[]): 
   });
 }
 
-/** Why it is quiet now, the strongest reason first, or nothing. */
+/** Why it is quiet now, the strongest reason first, or nothing; `around` unknown is quiet. */
 export function quietReason(
-  around: Surroundings,
+  around: Surroundings | undefined,
   dnd: DoNotDisturb,
   meetingApps: readonly string[],
   now: number,
 ): QuietReason | undefined {
   if (dndOn(dnd, now)) return "dnd";
+  if (around === undefined) return "unknown";
   if (around.sharing) return "sharing";
   if (around.fullscreen) return "fullscreen";
   if (meetingIn(around.classes, meetingApps) !== undefined) return "meeting";
