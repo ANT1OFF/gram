@@ -4,7 +4,8 @@ import * as Semaphore from "effect/Semaphore";
 /**
  * `read`, for something many ask for at once and each answer of which is large. It runs once at a
  * time, and whoever asked before a run began is given what that run read, so nobody is told less
- * than was true when they asked. An answer is let go once nobody waits for one. Not for a caller
+ * than was true when they asked. An answer is let go once nobody can be given it. `read` must not
+ * depend on who asks, as one caller's context runs it for all of them. Not for a caller
  * that holds what `read` waits for, such as a transaction's connection: it would wait on itself.
  */
 export const sharedRead = <A, E, R>(read: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> => {
@@ -15,6 +16,7 @@ export const sharedRead = <A, E, R>(read: Effect.Effect<A, E, R>): Effect.Effect
 
   const run = Effect.suspend(() => {
     const number = ++begun;
+    last = undefined;
     return Effect.tap(read, (value) =>
       Effect.sync(() => {
         last = { run: number, value };
