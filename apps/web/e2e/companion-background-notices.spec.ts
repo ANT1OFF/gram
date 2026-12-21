@@ -25,7 +25,7 @@ const createTwoWorkspaces = async (page: Page) => {
     await setup.getByTestId("companion-setup-new").click();
     await setup.getByTestId("companion-setup-name").fill(name);
     await setup.getByTestId("companion-setup-on").click();
-    await expect(page.getByTestId("app-shell")).toHaveCount(0);
+    await expect(page.getByTestId("companion")).toHaveAttribute("data-companion-overlay", "true");
   }
 
   const avatar = page.getByTestId("companion-avatar");
@@ -64,6 +64,8 @@ test("two workspaces keep unread results keyed, clear only what was read, stay k
   page,
 }) => {
   const { avatar, alphaId, betaId, alphaOrch, betaOrch } = await createTwoWorkspaces(page);
+  // Over the page, focus is wherever the page last had it; arrivals must leave it there.
+  await page.evaluate(() => document.activeElement?.setAttribute("data-focus-before", ""));
 
   await page.evaluate(
     ([tA, tB]) => {
@@ -117,8 +119,14 @@ test("two workspaces keep unread results keyed, clear only what was read, stay k
   await expect(count).toHaveAttribute("data-tone", "unseen");
   await expect(page.getByTestId("companion-drop")).toHaveCount(0);
   await expect(avatar).toHaveAccessibleName(/2 replies ready.*Open the companion/u);
-  const focusedBeforeOpen = await page.evaluate(() => document.activeElement?.tagName);
-  expect(focusedBeforeOpen).toBe("BODY");
+  const focusKept = await page.evaluate(() => {
+    const active = document.activeElement;
+    return (
+      active?.hasAttribute("data-focus-before") === true &&
+      active.closest("[data-companion-overlay]") === null
+    );
+  });
+  expect(focusKept).toBe(true);
 
   // Open companion via keyboard on Alpha ws: clears ONLY Alpha's reply, keeping Beta's unread.
   await avatar.focus();

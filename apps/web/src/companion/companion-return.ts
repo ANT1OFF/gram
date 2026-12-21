@@ -11,6 +11,12 @@ const NOWHERE: PagePlace = { element: undefined, ranges: [] };
 const shut = (s: Pick<CompanionState, "open" | "sheet" | "customizing">): boolean =>
   !s.open && s.sheet === undefined && !s.customizing;
 
+const typing = (element: HTMLElement): boolean =>
+  element.isContentEditable ||
+  element instanceof HTMLTextAreaElement ||
+  (element instanceof HTMLInputElement &&
+    !["button", "checkbox", "radio", "submit"].includes(element.type));
+
 /**
  * Follows where the person is on the page under the companion floating over it (`layer`): the
  * element that had focus and what was selected, kept from before the companion took them. When the
@@ -61,7 +67,7 @@ export function followPage(layer: HTMLElement): () => void {
     held = false;
     if (!stillHere) return;
     if (back.element !== undefined && back.element.isConnected)
-      back.element.focus({ preventScroll: true });
+      back.element.focus({ preventScroll: true, focusVisible: typing(back.element) });
     else if (active instanceof HTMLElement && inLayer(active)) active.blur();
     if (back.element instanceof HTMLInputElement || back.element instanceof HTMLTextAreaElement)
       return;
