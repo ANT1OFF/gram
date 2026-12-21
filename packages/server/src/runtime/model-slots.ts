@@ -137,6 +137,7 @@ export const pinFreshSessionModel = (
   publishUpsert: (thread: Thread) => Effect.Effect<void>,
   thread: Thread,
   resumeAt?: string | undefined,
+  hostId?: HostId | undefined,
 ): Effect.Effect<Thread, AgentUnavailable> =>
   Effect.gen(function* () {
     if (thread.agentSessionId !== undefined || resumeAt !== undefined) return thread;
@@ -144,7 +145,7 @@ export const pinFreshSessionModel = (
     const pinned = yield* resolveSessionModelForHost(
       hosts,
       remoteHosts,
-      sessionHostOf(thread),
+      hostId ?? sessionHostOf(thread),
       thread.model,
       { exact },
     );
@@ -161,6 +162,7 @@ export const pinFreshSessionModel = (
 export type FreshModelPinner = (
   thread: Thread,
   resumeAt?: string,
+  hostId?: HostId,
 ) => Effect.Effect<Thread, AgentUnavailable>;
 
 /** Captures `RemoteHosts` once at runtime build time for `pinFreshSessionModel`. */
@@ -175,8 +177,8 @@ export const makeFreshModelPinner = ({
 }): Effect.Effect<FreshModelPinner> =>
   Effect.map(Effect.serviceOption(RemoteHosts), (remote) => {
     const remoteHosts = Option.getOrUndefined(remote);
-    return (thread, resumeAt) =>
-      pinFreshSessionModel(hosts, remoteHosts, store, publishUpsert, thread, resumeAt);
+    return (thread, resumeAt, hostId) =>
+      pinFreshSessionModel(hosts, remoteHosts, store, publishUpsert, thread, resumeAt, hostId);
   });
 
 /**

@@ -1036,6 +1036,7 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
                   id,
                   projectRoot: project.root,
                   checkout: folder.checkout,
+                  ...(hostId === undefined ? {} : { modelHostId: hostId }),
                   model,
                   mode,
                   workspaceId,
@@ -1078,6 +1079,7 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
                     .create({
                       projectRoot: project.root,
                       checkout,
+                      ...(hostId === undefined ? {} : { modelHostId: hostId }),
                       model,
                       mode,
                       workspaceId,

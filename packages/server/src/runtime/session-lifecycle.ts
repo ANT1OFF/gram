@@ -539,7 +539,7 @@ const sessionLifecycle = (
             "An orchestrator switch is holding this session. Review its status before starting another session.",
         });
       const host = yield* hosts.get(thread.model.agent);
-      thread = yield* pinFresh(thread, resumeAt);
+      thread = yield* pinFresh(thread, resumeAt, rt.modelHostId);
       const project = (yield* store.listProjects).find((p) => p.id === thread.projectId);
       const untrustedTree = untrustedTreeOf(thread, project === undefined ? [] : [project]);
       const resume = yield* resumeOptions(thread, resumeAt);

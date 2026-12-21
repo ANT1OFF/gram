@@ -112,6 +112,8 @@ export interface CreateThreadInput {
   readonly role?: NonNullable<Thread["role"]>;
   /** A memory update's machine on a server that runs nothing itself (`Thread.dreamHost`). */
   readonly dreamHost?: NonNullable<Thread["dreamHost"]>;
+  /** Machine the caller placed this thread on, for resolving family aliases when checkout lacks hostId. */
+  readonly modelHostId?: HostId;
   readonly workspaceId?: NonNullable<Thread["workspaceId"]>;
   readonly spawnedBy?: NonNullable<Thread["spawnedBy"]>;
   readonly additionalDirectories?: ReadonlyArray<string>;

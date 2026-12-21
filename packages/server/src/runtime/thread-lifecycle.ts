@@ -244,7 +244,7 @@ export const makeThreadLifecycle = ({
           Effect.map((here) => here.model),
         )) ??
         (yield* discoverDefaultModel(hosts));
-      const hostId = input.dreamHost ?? hostOf(input.checkout);
+      const hostId = input.modelHostId ?? input.dreamHost ?? hostOf(input.checkout);
       const model =
         input.resumeSessionId === undefined &&
         input.awaitingMachine === undefined &&
@@ -353,6 +353,9 @@ export const makeThreadLifecycle = ({
       if (input.restoreClosedHistory === true) {
         yield* plans.publish(thread.id);
         yield* hub.publishOwn({ type: "messages.replaced", threadId: thread.id });
+      }
+      if (input.modelHostId !== undefined) {
+        (yield* getRuntime(thread.id).pipe(Effect.orDie)).modelHostId = input.modelHostId;
       }
       if (input.input !== undefined) {
         yield* send(thread.id, input.input).pipe(Effect.catchTag("ThreadNotFound", Effect.die));

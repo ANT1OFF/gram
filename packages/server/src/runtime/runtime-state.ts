@@ -203,6 +203,8 @@ export interface Runtime {
   readonly cost: CostLedger;
   /** The checkout the session runs in; set when the session opens. */
   cwd: string | undefined;
+  /** Machine the caller placed this thread on, when `checkout.hostId` is absent. */
+  modelHostId?: HostId | undefined;
   queue: Array<QueuedInput>;
   /**
    * A send that opened the session, which goes as its first turn. Its message is in the feed from
