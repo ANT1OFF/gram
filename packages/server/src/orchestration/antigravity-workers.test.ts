@@ -240,18 +240,27 @@ const SESSION_NEW = {
  * ends. Concurrent `session/prompt` follows `agy acp`'s handover (resolving the active prompt
  * immediately unless `refuseSteer` is set, in which case the concurrent prompt rejects).
  */
-const syntheticAgy = (onPrompt: (turn: number, server: McpServer) => Promise<void>) => {
+const syntheticAgy = (
+  onPrompt: (turn: number, server: McpServer, promptText: string) => Promise<void>,
+  initialized: Record<string, unknown> = {
+    agentInfo: { name: "Antigravity ACP Server", version: "1.6.1" },
+    agentCapabilities: {},
+  },
+) => {
   const prompts: Array<string> = [];
+  const executed: Array<string> = [];
   const servers: Array<McpServer> = [];
   const methods: Array<string> = [];
   let activePrompt: { resolve: (result: unknown) => void } | undefined;
-  const control = { refuseSteer: false };
+  const control: {
+    refuseSteer: false | "immediate" | "after-prev";
+  } = { refuseSteer: false };
   const start: Parameters<typeof makeAntigravityHost>[0]["start"] = () => ({
     request: async (method, params) => {
       methods.push(method);
       switch (method) {
         case "initialize":
-          return { agentCapabilities: {} };
+          return initialized;
         case "session/new": {
           const given = (params["mcpServers"] ?? []) as ReadonlyArray<
             McpServer & { readonly name: string }
@@ -261,11 +270,25 @@ const syntheticAgy = (onPrompt: (turn: number, server: McpServer) => Promise<voi
           return SESSION_NEW;
         }
         case "session/prompt": {
-          if (activePrompt !== undefined && control.refuseSteer) {
+          const blocks = (params["prompt"] ?? []) as ReadonlyArray<{ readonly text?: string }>;
+          const promptText = blocks.map((block) => block.text ?? "").join("\n");
+          if (activePrompt !== undefined && control.refuseSteer === "immediate") {
+            control.refuseSteer = false;
             throw new Error("the running prompt cannot take a steer right now");
           }
-          const blocks = (params["prompt"] ?? []) as ReadonlyArray<{ readonly text?: string }>;
-          prompts.push(blocks.map((block) => block.text ?? "").join("\n"));
+          if (activePrompt !== undefined && control.refuseSteer === "after-prev") {
+            control.refuseSteer = false;
+            const prev = activePrompt;
+            activePrompt = undefined;
+            prev.resolve({ stopReason: "end_turn" });
+            return await new Promise((_resolve, reject) => {
+              queueMicrotask(() =>
+                reject(new Error("the running prompt ended before taking the steer")),
+              );
+            });
+          }
+          prompts.push(promptText);
+          executed.push(promptText);
           const turnIndex = prompts.length;
           const prev = activePrompt;
           const deferred = Promise.withResolvers<unknown>();
@@ -273,12 +296,12 @@ const syntheticAgy = (onPrompt: (turn: number, server: McpServer) => Promise<voi
           activePrompt = entry;
           if (prev !== undefined) prev.resolve({ stopReason: "end_turn" });
           const server = servers.at(-1);
-          void (server === undefined ? Promise.resolve() : onPrompt(turnIndex, server)).finally(
-            () => {
-              if (activePrompt === entry) activePrompt = undefined;
-              entry.resolve({ stopReason: "end_turn" });
-            },
-          );
+          void (
+            server === undefined ? Promise.resolve() : onPrompt(turnIndex, server, promptText)
+          ).finally(() => {
+            if (activePrompt === entry) activePrompt = undefined;
+            entry.resolve({ stopReason: "end_turn" });
+          });
           return deferred.promise;
         }
         default:
@@ -297,7 +320,7 @@ const syntheticAgy = (onPrompt: (turn: number, server: McpServer) => Promise<voi
     pid: 1,
     stop: async () => {},
   });
-  return { prompts, servers, methods, control, start };
+  return { prompts, executed, servers, methods, control, start };
 };
 
 describe.skipIf(!hasGit || process.platform === "win32")(
@@ -407,22 +430,26 @@ describe.skipIf(!hasGit || process.platform === "win32")(
             expect(agy.prompts[1]).toContain("Also cover the retry path.");
             expect(agy.methods).not.toContain("session/cancel");
 
-            // When Antigravity refuses a mid-turn steer at that moment, Gram falls back to
+            // When Antigravity refuses a mid-turn steer immediately, Gram falls back to
             // queueing it for the next turn without disturbing the active turn.
-            agy.control.refuseSteer = true;
+            agy.control.refuseSteer = "immediate";
             const fallback = (yield* orchestrator.callTool("send_message", {
               threadId: spawned.threadId,
               message: "Then check the queue path.",
             })) as { readonly delivered: string; readonly note?: string };
             expect(fallback.delivered).toBe("queued");
-            agy.control.refuseSteer = false;
 
             held.resolve();
             yield* waitReal(
               "the queued message's turn",
               Effect.sync(() => seen["done"] !== undefined),
             );
-            expect(agy.prompts[2]).toContain("Then check the queue path.");
+            expect(
+              agy.executed.filter((p) => p.includes("Also cover the retry path.")),
+            ).toHaveLength(1);
+            expect(
+              agy.executed.filter((p) => p.includes("Then check the queue path.")),
+            ).toHaveLength(1);
 
             // The report reaches the orchestrator in its digest.
             // Its progress report already woke the orchestrator; that turn ends first.
@@ -442,6 +469,160 @@ describe.skipIf(!hasGit || process.platform === "win32")(
               ),
             );
           }).pipe(Effect.provide(server), Effect.scoped);
+        }),
+    );
+
+    it.effect(
+      "recovers a late steer refusal once and queues without steering on an older agy",
+      () =>
+        Effect.gen(function* () {
+          // 1. Late refusal (prompt A resolves before concurrent prompt B rejects) delivers once.
+          {
+            const world = yield* makeWorld;
+            const held = Promise.withResolvers<void>();
+            const firstStarted = Promise.withResolvers<void>();
+            const agy = syntheticAgy(async (turn) => {
+              if (turn === 1) {
+                firstStarted.resolve();
+                await held.promise;
+              }
+            });
+            const host = makeAntigravityHost({
+              binary: Effect.succeed("synthetic-agy"),
+              env: Effect.succeed({}),
+              args: Effect.succeed([]),
+              start: agy.start,
+              newMessageId: () => MessageId.make(crypto.randomUUID()),
+            });
+            const agents = Layer.effect(
+              AgentHosts,
+              Effect.gen(function* () {
+                const fallback = yield* AgentHosts;
+                const antigravity = yield* host;
+                return AgentHosts.of({
+                  get: (kind) =>
+                    kind === "antigravity" ? Effect.succeed(antigravity) : fallback.get(kind),
+                });
+              }),
+            ).pipe(Layer.provideMerge(FakeAgentAdapter));
+            const transport = Layer.mergeAll(
+              McpTokens.layer,
+              NodeHttpServer.layer(createServer, { host: "127.0.0.1", port: 0 }),
+            );
+            const server = HttpRouter.serve(McpRoute, {
+              disableListenLog: true,
+              disableLogger: true,
+            }).pipe(
+              Layer.provideMerge(
+                serverLayer(world, {}, agents).pipe(Layer.provideMerge(transport)),
+              ),
+            );
+            yield* Effect.gen(function* () {
+              const { thread } = yield* openOrchestrator(world);
+              const orchestrator = yield* atAutonomy(thread, "full", {
+                workerModels: [ANTIGRAVITY],
+              });
+              const spawned = (yield* orchestrator.callTool("spawn_worker", {
+                project: "shop",
+                feature: "late-refusal-agy",
+                title: "Late refusal Antigravity work",
+                brief: "Start work.",
+              })) as { readonly threadId: ThreadId };
+              yield* Effect.promise(() => firstStarted.promise);
+              agy.control.refuseSteer = "after-prev";
+              yield* orchestrator.callTool("send_message", {
+                threadId: spawned.threadId,
+                message: "Recover this steer.",
+              });
+              yield* waitReal(
+                "late refusal fallback delivery",
+                Effect.sync(() =>
+                  agy.executed.some((prompt) => prompt.includes("Recover this steer.")),
+                ),
+              );
+              held.resolve();
+              yield* waitStatus(spawned.threadId, "idle");
+              expect(
+                agy.executed.filter((prompt) => prompt.includes("Recover this steer.")),
+              ).toHaveLength(1);
+            }).pipe(Effect.provide(server), Effect.scoped);
+          }
+
+          // 2. Older agy (< 1.5.0) advertises steer: false and queues without concurrent prompt.
+          {
+            const world = yield* makeWorld;
+            const held = Promise.withResolvers<void>();
+            const firstStarted = Promise.withResolvers<void>();
+            const agy = syntheticAgy(
+              async (turn) => {
+                if (turn === 1) {
+                  firstStarted.resolve();
+                  await held.promise;
+                }
+              },
+              { agentInfo: { name: "Antigravity ACP Server", version: "1.4.9" } },
+            );
+            const host = makeAntigravityHost({
+              binary: Effect.succeed("synthetic-agy"),
+              env: Effect.succeed({}),
+              args: Effect.succeed([]),
+              start: agy.start,
+              newMessageId: () => MessageId.make(crypto.randomUUID()),
+            });
+            const agents = Layer.effect(
+              AgentHosts,
+              Effect.gen(function* () {
+                const fallback = yield* AgentHosts;
+                const antigravity = yield* host;
+                return AgentHosts.of({
+                  get: (kind) =>
+                    kind === "antigravity" ? Effect.succeed(antigravity) : fallback.get(kind),
+                });
+              }),
+            ).pipe(Layer.provideMerge(FakeAgentAdapter));
+            const transport = Layer.mergeAll(
+              McpTokens.layer,
+              NodeHttpServer.layer(createServer, { host: "127.0.0.1", port: 0 }),
+            );
+            const server = HttpRouter.serve(McpRoute, {
+              disableListenLog: true,
+              disableLogger: true,
+            }).pipe(
+              Layer.provideMerge(
+                serverLayer(world, {}, agents).pipe(Layer.provideMerge(transport)),
+              ),
+            );
+            yield* Effect.gen(function* () {
+              const { thread } = yield* openOrchestrator(world);
+              const orchestrator = yield* atAutonomy(thread, "full", {
+                workerModels: [ANTIGRAVITY],
+              });
+              const spawned = (yield* orchestrator.callTool("spawn_worker", {
+                project: "shop",
+                feature: "older-agy",
+                title: "Older Antigravity work",
+                brief: "Start older work.",
+              })) as { readonly threadId: ThreadId };
+              yield* Effect.promise(() => firstStarted.promise);
+              const sent = (yield* orchestrator.callTool("send_message", {
+                threadId: spawned.threadId,
+                message: "Wait for next turn.",
+              })) as { readonly delivered: string };
+              expect(sent.delivered).toBe("queued");
+              expect(agy.executed).toHaveLength(1);
+              held.resolve();
+              yield* waitReal(
+                "queued turn on older agy",
+                Effect.sync(() =>
+                  agy.executed.some((prompt) => prompt.includes("Wait for next turn.")),
+                ),
+              );
+              yield* waitStatus(spawned.threadId, "idle");
+              expect(
+                agy.executed.filter((prompt) => prompt.includes("Wait for next turn.")),
+              ).toHaveLength(1);
+            }).pipe(Effect.provide(server), Effect.scoped);
+          }
         }),
     );
   },

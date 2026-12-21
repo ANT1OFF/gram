@@ -5,7 +5,7 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import { HostJobObservation, HostJobStart, HostJobResult } from "./host-jobs.ts";
 export { HostJobObservation, HostJobStart, HostJobResult };
-import { AgentEvent } from "../agent.ts";
+import { AgentCapabilities, AgentEvent } from "../agent.ts";
 import { HostAppToolsAnswer, HostAppToolsRequest } from "./host-app-tools.ts";
 import { Connector } from "../connectors.ts";
 import {
@@ -491,6 +491,8 @@ export const HostSessionOpened = Schema.Struct({
       claudeAiUnavailable: Schema.optionalKey(Schema.String),
     }),
   ),
+  capabilities: Schema.optionalKey(AgentCapabilities),
+  steerInterrupt: Schema.optionalKey(Schema.Boolean),
 });
 export type HostSessionOpened = typeof HostSessionOpened.Type;
 
@@ -945,7 +947,12 @@ export const HostRpcs = RpcGroup.make(
     error: HostFailed,
   }),
   Rpc.make("host.sessions.steer", {
-    payload: { ...session, input: HostUserInput, deliveryId: Schema.optionalKey(Schema.String) },
+    payload: {
+      ...session,
+      input: HostUserInput,
+      deliveryId: Schema.optionalKey(Schema.String),
+      interrupt: Schema.optionalKey(Schema.Boolean),
+    },
     error: HostFailed,
   }),
   Rpc.make("host.sessions.interrupt", {

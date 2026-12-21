@@ -711,6 +711,7 @@ const sessionLifecycle = ({
           Effect.gen(function* () {
             yield* stillAdmitted(rt.threadId, thread.model);
             hooks.admitted(session.reattached === true);
+            if (session.capabilities !== undefined) rt.capabilities = session.capabilities;
             rt.session =
               namedShared === undefined
                 ? session

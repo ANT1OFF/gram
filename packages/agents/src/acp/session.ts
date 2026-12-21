@@ -3,6 +3,7 @@ import {
   AnswerUndelivered,
   ModeRefused,
   RequestId,
+  type AgentCapabilities,
   type AgentEvent,
   type PermissionMode,
   type RequestAnswer,
@@ -37,7 +38,7 @@ import { elicitationForm, FORM_LIMITS, type ElicitationForm } from "./elicitatio
 import { type Json, record, text } from "./json.ts";
 import type { AcpMapper } from "./mapper.ts";
 import { offeredOptions, optionFor, type PermissionOption, withinScopes } from "./permissions.ts";
-import { makeAcpTurns } from "./turn.ts";
+import { makeAcpTurns, type AcpTurns } from "./turn.ts";
 
 type Waiting =
   | {
@@ -208,6 +209,13 @@ export const withoutServerConfig = (
       });
 };
 
+const CORE_TURN_UPDATES: ReadonlySet<string> = new Set([
+  "agent_message_chunk",
+  "agent_thought_chunk",
+  "tool_call",
+  "tool_call_update",
+]);
+
 /**
  * A thread's session on `spec`'s agent: one agent process of its own, driven over the Agent Client
  * Protocol. The agent keeps the session; Gram resumes it by id.
@@ -233,6 +241,7 @@ export const openAcpSession = (
     };
     let sessionId: string | undefined;
     let mapper: AcpMapper | undefined;
+    let activeTurns: AcpTurns | undefined;
     let mode: PermissionMode = options.permissionMode ?? "default";
     const pendingModes: PermissionMode[] = [];
     const approvalMode = () =>
@@ -291,6 +300,8 @@ export const openAcpSession = (
         if (modeId !== undefined) openingModeId = modeId;
         return;
       }
+      const kind = text(update["sessionUpdate"]);
+      if (kind !== undefined && CORE_TURN_UPDATES.has(kind)) activeTurns?.noteActivity();
       emit(mapper.update(update));
     };
 
@@ -404,6 +415,7 @@ export const openAcpSession = (
     const controls = yield* spec.setUp({
       connection,
       sessionId: id,
+      initialized,
       opened,
       options,
       mode,
@@ -438,6 +450,7 @@ export const openAcpSession = (
         if (agentModeId !== spec.modeIdFor(mode, gate)) await withinCorrectionTime(putBack());
       },
     });
+    activeTurns = turns;
 
     let modeQueue: Promise<unknown> = Promise.resolve();
     const inMode = <T>(run: () => Promise<T>): Promise<T> => {
@@ -573,9 +586,15 @@ export const openAcpSession = (
       );
 
     const interject = controls.interject;
+    const steerByPrompt = controls.steerByPrompt ?? spec.steerByPrompt === true;
+    const sessionCapabilities: AgentCapabilities =
+      spec.capabilities.steer && !steerByPrompt && interject === undefined
+        ? { ...spec.capabilities, steer: false }
+        : spec.capabilities;
     const agentSession: AgentSession = {
       ...(spec.kind === "antigravity" ? { antigravityConversationId: id } : {}),
       events: Stream.fromQueue(events),
+      capabilities: sessionCapabilities,
       send: (input) =>
         Effect.sync(() => {
           void turns.start(input);
@@ -596,12 +615,17 @@ export const openAcpSession = (
             void turns.start(input);
           });
         if (steerOptions?.interrupt === true) return restartWithInterrupt();
-        if (spec.steerByPrompt === true) {
+        if (steerByPrompt) {
           return Effect.tryPromise({
             try: () => turns.steerByPrompt(input),
             catch: (error) =>
               new Error(`${name} didn't take the message: ${scrub(messageOf(error))}`),
           }).pipe(Effect.orDie);
+        }
+        if (spec.capabilities.steer && interject === undefined) {
+          return Effect.die(
+            new Error(`${name} doesn't support mid-turn steering on this CLI version`),
+          );
         }
         if (!turns.running() || interject === undefined) return restartWithInterrupt();
         return quietly(`${name} didn't take the message`, async () =>

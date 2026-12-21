@@ -6,6 +6,7 @@ import {
   type AgentModel,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import { randomBytes } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -21,7 +22,7 @@ import {
 import { commandsOf } from "../acp/content.ts";
 import type { AcpConnection } from "../acp/connection.ts";
 import { makeAcpHost, withAcpAgent } from "../acp/host.ts";
-import { record, text } from "../acp/json.ts";
+import { type Json, record, text } from "../acp/json.ts";
 import { makeAcpMapper } from "../acp/mapper.ts";
 import {
   antigravityCurrentModel,
@@ -40,6 +41,7 @@ import {
   isAntigravityUsageUnsupported,
   parseAntigravityUsageOutput,
   parseAntigravityVersion,
+  supportsAntigravitySteering,
   supportsAntigravityUsage,
 } from "./limits.ts";
 import { refuseCustomizations } from "./workspace.ts";
@@ -175,6 +177,20 @@ export const withHeadlessSignIn = (
   };
 };
 
+/**
+ * Whether an `initialize` response from `agy acp` shows mid-turn prompt-handover steering support:
+ * either an explicit steering capability (`sessionCapabilities.steering` or
+ * `_meta.antigravity.steering`) or `agentInfo.version >= 1.5.0`.
+ */
+export const antigravitySteerSupported = (initialized: Json): boolean => {
+  const capabilities = record(initialized["agentCapabilities"]);
+  const sessionCaps = record(capabilities["sessionCapabilities"]);
+  const meta = record(record(capabilities["_meta"])["antigravity"]);
+  if (Predicate.isObject(sessionCaps["steering"]) || meta["steering"] === true) return true;
+  const version = text(record(initialized["agentInfo"])["version"]);
+  return version !== undefined && supportsAntigravitySteering(version);
+};
+
 const ANTIGRAVITY: AcpAgentSpec = {
   kind: "antigravity",
   name: "Antigravity",
@@ -237,8 +253,7 @@ const ANTIGRAVITY: AcpAgentSpec = {
   }),
   transcriptToolName: (update) => toolFor(antigravityToolName(update), {}, "").name,
   loadAnswersAnyId: true,
-  steerByPrompt: true,
-  setUp: ({ connection, sessionId: id, opened, options, mode, gate, mapper, call }) =>
+  setUp: ({ connection, sessionId: id, initialized, opened, options, mode, gate, mapper, call }) =>
     Effect.gen(function* () {
       const models = antigravityModels(opened);
       yield* call("Antigravity didn't take Gram's mode", "session/set_mode", {
@@ -280,6 +295,7 @@ const ANTIGRAVITY: AcpAgentSpec = {
           });
         },
         setModel: applyModel,
+        steerByPrompt: antigravitySteerSupported(initialized),
       };
     }),
 };

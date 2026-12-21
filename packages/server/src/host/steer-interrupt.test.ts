@@ -1,0 +1,315 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as NodeSocket from "@effect/platform-node/NodeSocket";
+import { makeAntigravityHost } from "@gram/agents/antigravity";
+import {
+  type AgentEvent,
+  AgentUnavailable,
+  HOST_PROTOCOL_VERSION,
+  LOCAL_HOST_ID,
+  MessageId,
+} from "@gram/contracts";
+import { Proc, Worktrees } from "@gram/git";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { agentHostOnMachine } from "../runtime/host-agent-sessions.ts";
+import { attachmentsOnHost, fileReadsOn } from "./file-reads.ts";
+import { filesOn } from "./files.ts";
+import { gitOn } from "./git.ts";
+import {
+  connectHost,
+  HOST_CAPABILITIES,
+  HOST_FEATURES,
+  type HostSessionsConnection,
+  serveHost,
+} from "./protocol.ts";
+import { reposOn } from "./repos.ts";
+import { sessionsOnHost } from "./sessions.ts";
+import { layer, LISTED, MACHINE, REPOS, THREAD } from "./sessions.testing.ts";
+import { terminalsOnHost } from "./terminals.ts";
+import { streamPair } from "./test-stream.ts";
+
+interface PromptEntry {
+  readonly text: string;
+  readonly resolve: (result: Record<string, unknown>) => void;
+}
+
+const fakeAntigravityHost = (version: string) => {
+  const prompts: Array<PromptEntry> = [];
+  const notifies: Array<string> = [];
+  const waiters = new Map<number, PromiseWithResolvers<void>>();
+  const cancelled = Promise.withResolvers<void>();
+  let active: PromptEntry | undefined;
+  const promptSent = (index: number): Promise<void> => {
+    if (prompts.length > index) return Promise.resolve();
+    let waiter = waiters.get(index);
+    if (waiter === undefined) {
+      waiter = Promise.withResolvers<void>();
+      waiters.set(index, waiter);
+    }
+    return waiter.promise;
+  };
+  const host = makeAntigravityHost({
+    binary: Effect.succeed("synthetic-agy"),
+    env: Effect.succeed({}),
+    args: Effect.succeed([]),
+    start: () => ({
+      request: async (method, params) => {
+        if (method === "initialize") {
+          return { agentInfo: { name: "Antigravity ACP Server", version }, agentCapabilities: {} };
+        }
+        if (method === "session/new") {
+          return {
+            sessionId: "hosted-agy",
+            configOptions: [
+              {
+                id: "model",
+                currentValue: "gemini-4-neon",
+                options: [{ value: "gemini-4-neon", name: "Gemini Neon" }],
+              },
+            ],
+          };
+        }
+        if (method === "session/prompt") {
+          const blocks = (params["prompt"] ?? []) as ReadonlyArray<{ readonly text?: string }>;
+          const text = blocks.map((b) => b.text ?? "").join("\n");
+          const deferred = Promise.withResolvers<Record<string, unknown>>();
+          const entry: PromptEntry = { text, resolve: deferred.resolve };
+          const prev = active;
+          active = entry;
+          const index = prompts.length;
+          prompts.push(entry);
+          waiters.get(index)?.resolve();
+          if (prev !== undefined) prev.resolve({ stopReason: "end_turn" });
+          return deferred.promise;
+        }
+        return {};
+      },
+      notify: (method) => {
+        notifies.push(method);
+        if (method === "session/cancel") {
+          cancelled.resolve();
+          const current = active;
+          active = undefined;
+          current?.resolve({ stopReason: "cancelled" });
+        }
+      },
+      ended: new Promise(() => {}),
+      pid: 1,
+      stop: async () => {},
+    }),
+    newMessageId: () => MessageId.make(crypto.randomUUID()),
+  });
+  return { host, prompts, notifies, promptSent, cancelled: cancelled.promise };
+};
+
+describe("hosted Antigravity steering and interrupt forwarding", () => {
+  it.effect("forwards interrupt on host.sessions.steer and propagates session capabilities", () =>
+    Effect.gen(function* () {
+      const peer = fakeAntigravityHost("1.6.1");
+      const onHost = yield* peer.host;
+      const inServer = yield* fakeAntigravityHost("1.6.1").host;
+      const { host: hostEnd, control } = yield* streamPair;
+      const hostSocket = yield* NodeSocket.fromDuplex(Effect.succeed(hostEnd));
+      yield* Effect.forkScoped(
+        serveHost(hostSocket, {
+          hello: {
+            protocol: HOST_PROTOCOL_VERSION,
+            hostId: LOCAL_HOST_ID,
+            capabilities: HOST_CAPABILITIES,
+            features: HOST_FEATURES,
+            platform: process.platform,
+            pid: 1,
+          },
+          files: filesOn(yield* Proc),
+          reads: fileReadsOn(yield* Proc),
+          attachments: yield* attachmentsOnHost(mkdtempSync(join(tmpdir(), "gram-host-steer-"))),
+          repos: reposOn(yield* Proc, REPOS),
+          worktrees: yield* Worktrees,
+          git: gitOn(yield* Proc),
+          terminals: yield* terminalsOnHost,
+          sessions: yield* sessionsOnHost(
+            (agent) =>
+              agent === "antigravity"
+                ? Effect.succeed(onHost)
+                : Effect.fail(new AgentUnavailable({ agent, message: "not here" })),
+            () => Effect.succeed(LISTED),
+          ),
+          scan: Effect.succeed({ listening: new Map(), children: new Map() }),
+        }),
+      );
+      const connection = yield* connectHost(yield* NodeSocket.fromDuplex(Effect.succeed(control)));
+      const agent = agentHostOnMachine(
+        connection.sessions,
+        connection.gone,
+        inServer,
+        MACHINE,
+        () => "http://127.0.0.1:1",
+      );
+      const session = yield* agent.open({
+        threadId: THREAD,
+        cwd: "/work",
+        permissionMode: "bypassPermissions",
+      });
+      expect(session.capabilities?.steer).toBe(true);
+      expect(session.capabilities?.steerInterrupt).toBe(true);
+
+      const events: Array<AgentEvent> = [];
+      let ends = 0;
+      const secondEnd = yield* Deferred.make<void>();
+      const fiber = yield* Stream.runForEach(session.events, (event) =>
+        Effect.gen(function* () {
+          events.push(event);
+          if (event.type === "turnEnd") {
+            ends += 1;
+            if (ends === 2) yield* Deferred.succeed(secondEnd, undefined);
+          }
+        }),
+      ).pipe(Effect.forkScoped);
+
+      yield* session.send({ text: "first" });
+      yield* Effect.promise(() => peer.promptSent(0));
+
+      yield* session.steer({ text: "ordinary-steer" });
+      expect(peer.prompts.map((p) => p.text)).toEqual(["first", "ordinary-steer"]);
+      expect(peer.notifies).not.toContain("session/cancel");
+
+      yield* session.steer({ text: "stop-and-switch" }, { interrupt: true });
+      yield* Effect.promise(() => peer.cancelled);
+      expect(peer.notifies).toContain("session/cancel");
+      yield* Effect.promise(() => peer.promptSent(2));
+      expect(peer.prompts[2]!.text).toContain("stop-and-switch");
+      peer.prompts[2]!.resolve({ stopReason: "end_turn" });
+
+      yield* Deferred.await(secondEnd);
+      yield* Fiber.interrupt(fiber);
+      expect(events.filter((e) => e.type === "turnEnd")).toEqual([
+        { type: "turnEnd", reason: "interrupted" },
+        { type: "turnEnd", reason: "completed" },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect(
+    "suppresses steerInterrupt on older hosts and propagates narrowed steer: false from older agy",
+    () =>
+      Effect.gen(function* () {
+        // 1. Older host omits steerInterrupt in HostSessionOpened -> suppressed, never sent as ordinary steer.
+        const inServer = yield* fakeAntigravityHost("1.6.1").host;
+        const steerCalls: Array<{ readonly text: string; readonly interrupt?: boolean }> = [];
+        const legacyHost: HostSessionsConnection = {
+          open: () =>
+            Effect.succeed({
+              closeToolGate: false,
+              stopBackgroundTasks: false,
+              stopTask: false,
+              addDirectories: false,
+              processId: true,
+            }),
+          events: () => Stream.never,
+          ack: () => Effect.void,
+          connectorsSeen: () => Stream.empty,
+          send: () => Effect.void,
+          steer: (_handle, input, options) =>
+            Effect.sync(() => {
+              steerCalls.push({
+                text: input.text,
+                ...(options?.interrupt === undefined ? {} : { interrupt: options.interrupt }),
+              });
+            }),
+          interrupt: () => Effect.void,
+          closeToolGate: () => Effect.void,
+          stopBackgroundTasks: () => Effect.succeed(0),
+          stopTask: () => Effect.succeed(false),
+          respond: () => Effect.void,
+          setMode: () => Effect.void,
+          setModel: () => Effect.void,
+          addDirectories: () => Effect.succeed(false),
+          processId: () => Effect.succeed(1),
+          connectors: {
+            status: () => Effect.succeed([]),
+            reconnect: () => Effect.void,
+            setEnabled: () => Effect.succeed("applied"),
+            authenticate: () => Effect.succeed("started"),
+          },
+          close: () => Effect.void,
+          reload: () => Effect.void,
+        };
+        const legacyAgent = agentHostOnMachine(
+          legacyHost,
+          () => false,
+          inServer,
+          MACHINE,
+          () => "http://127.0.0.1:1",
+        );
+        const legacySession = yield* legacyAgent.open({
+          threadId: THREAD,
+          cwd: "/work",
+          permissionMode: "bypassPermissions",
+        });
+        expect(legacySession.capabilities?.steerInterrupt).toBe(false);
+        const refused = yield* Effect.exit(
+          legacySession.steer({ text: "must-not-downgrade" }, { interrupt: true }),
+        );
+        expect(Exit.isFailure(refused)).toBe(true);
+        expect(steerCalls).toEqual([]);
+
+        // 2. Current host running an older agy (< 1.5.0) narrows capabilities.steer to false.
+        const olderPeer = fakeAntigravityHost("1.4.9");
+        const olderOnHost = yield* olderPeer.host;
+        const { host: hostEnd, control } = yield* streamPair;
+        const hostSocket = yield* NodeSocket.fromDuplex(Effect.succeed(hostEnd));
+        yield* Effect.forkScoped(
+          serveHost(hostSocket, {
+            hello: {
+              protocol: HOST_PROTOCOL_VERSION,
+              hostId: LOCAL_HOST_ID,
+              capabilities: HOST_CAPABILITIES,
+              features: HOST_FEATURES,
+              platform: process.platform,
+              pid: 1,
+            },
+            files: filesOn(yield* Proc),
+            reads: fileReadsOn(yield* Proc),
+            attachments: yield* attachmentsOnHost(
+              mkdtempSync(join(tmpdir(), "gram-host-older-agy-")),
+            ),
+            repos: reposOn(yield* Proc, REPOS),
+            worktrees: yield* Worktrees,
+            git: gitOn(yield* Proc),
+            terminals: yield* terminalsOnHost,
+            sessions: yield* sessionsOnHost(
+              (agent) =>
+                agent === "antigravity"
+                  ? Effect.succeed(olderOnHost)
+                  : Effect.fail(new AgentUnavailable({ agent, message: "not here" })),
+              () => Effect.succeed(LISTED),
+            ),
+            scan: Effect.succeed({ listening: new Map(), children: new Map() }),
+          }),
+        );
+        const connection = yield* connectHost(
+          yield* NodeSocket.fromDuplex(Effect.succeed(control)),
+        );
+        const hostedOlder = agentHostOnMachine(
+          connection.sessions,
+          connection.gone,
+          inServer,
+          MACHINE,
+          () => "http://127.0.0.1:1",
+        );
+        const olderSession = yield* hostedOlder.open({
+          threadId: THREAD,
+          cwd: "/work",
+          permissionMode: "bypassPermissions",
+        });
+        expect(olderSession.capabilities?.steer).toBe(false);
+        expect(olderSession.capabilities?.steerInterrupt).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+});

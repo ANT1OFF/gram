@@ -310,6 +310,8 @@ const openedFrom = (session: AgentSession): HostSessionOpened => ({
   stopTask: session.stopTask !== undefined,
   addDirectories: session.addDirectories !== undefined,
   processId: session.processId !== undefined,
+  ...(session.capabilities === undefined ? {} : { capabilities: session.capabilities }),
+  steerInterrupt: true,
   ...(session.connectors === undefined
     ? {}
     : {

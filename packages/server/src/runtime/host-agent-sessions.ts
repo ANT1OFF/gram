@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AgentConnectors, AgentHost, AgentSession, OpenSessionOptions } from "@gram/agents";
 import {
+  type AgentCapabilities,
   type AgentEvent,
   type AgentKind,
   type ThreadId,
@@ -235,6 +236,7 @@ const turnStateAfter = (event: AgentEvent, inTurn: boolean): boolean =>
 const openOnHost = (
   host: HostSessionsConnection,
   agent: AgentKind,
+  baseCapabilities: AgentCapabilities,
   o: OpenSessionOptions,
   machine?: string,
   carry: (input: UserInput) => Effect.Effect<UserInput> = Effect.succeed,
@@ -399,9 +401,13 @@ const openOnHost = (
               : { claudeAiUnavailable: opened.connectors.claudeAiUnavailable }),
           };
 
+    const effective = opened.capabilities ?? baseCapabilities;
+    const sessionCapabilities: AgentCapabilities =
+      opened.steerInterrupt === true ? effective : { ...effective, steerInterrupt: false };
     const session: AgentSession = {
       ...(machine === undefined ? {} : { joinedSessionHandle: handle }),
       events,
+      capabilities: sessionCapabilities,
       ...(computeIncident === undefined ? {} : { computeIncident }),
       ...(lateReconnect === undefined
         ? {}
@@ -435,13 +441,20 @@ const openOnHost = (
           ),
           Effect.catch(undelivered),
         ),
-      steer: (input) =>
-        carry(input).pipe(
-          Effect.flatMap((carried) =>
-            whileOpen(host.steer(handle, carried, { deliveryId: randomUUID() })),
-          ),
-          Effect.catch(undelivered),
-        ),
+      steer: (input, steerOptions) =>
+        steerOptions?.interrupt === true && opened.steerInterrupt !== true
+          ? Effect.die(new Error("This host doesn't support interrupting a running turn on steer."))
+          : carry(input).pipe(
+              Effect.flatMap((carried) =>
+                whileOpen(
+                  host.steer(handle, carried, {
+                    deliveryId: randomUUID(),
+                    ...(steerOptions?.interrupt === true ? { interrupt: true } : {}),
+                  }),
+                ),
+              ),
+              Effect.catch(undelivered),
+            ),
       interrupt: host.interrupt(handle).pipe(Effect.catchTag("HostFailed", logFailed("interrupt"))),
       respond: (requestId, answer) =>
         host
@@ -533,6 +546,7 @@ export const agentHostThroughHost = (
           : openOnHost(
               host,
               kind,
+              inServer.capabilities,
               options,
               undefined,
               undefined,
@@ -730,15 +744,21 @@ export const agentHostOnMachine = (
                       }),
                     )
                   : openAfterRedial(
-                      openOnHost(host, kind, reaching, machineName, (input) =>
-                        carryAttachments(
-                          options.threadId,
-                          input,
-                          machineName,
-                          attachments,
-                          undefined,
-                          carriedFrom,
-                        ),
+                      openOnHost(
+                        host,
+                        kind,
+                        inServer.capabilities,
+                        reaching,
+                        machineName,
+                        (input) =>
+                          carryAttachments(
+                            options.threadId,
+                            input,
+                            machineName,
+                            attachments,
+                            undefined,
+                            carriedFrom,
+                          ),
                       ),
                       startRetry,
                       machineName,

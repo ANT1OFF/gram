@@ -1,7 +1,7 @@
 import type { AgentEvent, UserInput } from "@gram/contracts";
 
 import { baseMessageOf, messageOf, signInProblem, type AcpAgentSpec } from "./agent.ts";
-import type { AcpConnection } from "./connection.ts";
+import { AcpError, type AcpConnection } from "./connection.ts";
 import { promptOf } from "./content.ts";
 import { type Json, record, text } from "./json.ts";
 import type { AcpMapper } from "./mapper.ts";
@@ -29,6 +29,7 @@ export interface AcpTurns {
   readonly current: () => Promise<void> | undefined;
   readonly start: (input: UserInput) => Promise<void>;
   readonly steerByPrompt: (input: UserInput) => Promise<void>;
+  readonly noteActivity: () => void;
   readonly markCancelled: () => void;
 }
 
@@ -41,6 +42,7 @@ interface PromptHandle {
   outcome: PromptOutcome | undefined;
   handingOverTo: PromptHandle | undefined;
   superseded: boolean;
+  unconfirmedContent: ReadonlyArray<Json> | undefined;
 }
 
 interface LogicalTurn {
@@ -51,7 +53,10 @@ interface LogicalTurn {
   handover: Promise<void>;
 }
 
-const makePromptHandle = (rpc: Promise<unknown>): PromptHandle => {
+const makePromptHandle = (
+  rpc: Promise<unknown>,
+  unconfirmedContent?: ReadonlyArray<Json>,
+): PromptHandle => {
   const handle: PromptHandle = {
     settled: rpc.then(
       (result): PromptOutcome => {
@@ -68,6 +73,7 @@ const makePromptHandle = (rpc: Promise<unknown>): PromptHandle => {
     outcome: undefined,
     handingOverTo: undefined,
     superseded: false,
+    unconfirmedContent,
   };
   return handle;
 };
@@ -81,15 +87,23 @@ const serializeHandover = <T>(logical: LogicalTurn, run: () => Promise<T>): Prom
   return next;
 };
 
+const PERMANENT_ACP_CODES: ReadonlySet<number> = new Set([-32602, -32000, -32002]);
+
 /**
  * Manages logical turns over ACP `session/prompt`. When an agent steers mid-turn by accepting a
  * concurrent `session/prompt` and resolving the superseded one early, the logical turn stays open
- * across the handover and accumulates partial usage until the final prompt finishes.
+ * across the handover and accumulates partial usage until the final prompt finishes. If the
+ * superseded prompt finishes naturally before a concurrent prompt's refusal arrives, the unconfirmed
+ * steering prompt is recovered once on the now-idle session.
  */
 export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
   const { name, sessionId, connection, spec, roots, mapper, scrub, emit } = config;
   let turn: LogicalTurn | undefined;
   let cancelled = false;
+
+  const isPermanentError = (error: unknown): boolean =>
+    signInProblem(spec, baseMessageOf(error)) ||
+    (error instanceof AcpError && PERMANENT_ACP_CODES.has(error.code));
 
   const finishFrom = (logical: LogicalTurn, outcome: PromptOutcome) => {
     if (outcome.ok) {
@@ -109,6 +123,26 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
   const watchPrompt = (logical: LogicalTurn, handle: PromptHandle) => {
     void handle.settled.then((outcome) => {
       if (handle.superseded || handle.handingOverTo !== undefined) return;
+      if (
+        !outcome.ok &&
+        handle.unconfirmedContent !== undefined &&
+        logical.active === handle &&
+        !logical.ending &&
+        !cancelled &&
+        !config.isClosed() &&
+        !isPermanentError(outcome.error)
+      ) {
+        const content = handle.unconfirmedContent;
+        handle.unconfirmedContent = undefined;
+        handle.superseded = true;
+        const fallback = makePromptHandle(
+          connection.request("session/prompt", { sessionId, prompt: content }),
+        );
+        logical.active = fallback;
+        watchPrompt(logical, fallback);
+        return;
+      }
+      handle.unconfirmedContent = undefined;
       finishFrom(logical, outcome);
     });
   };
@@ -188,6 +222,7 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
       }
       const next = makePromptHandle(
         connection.request("session/prompt", { sessionId, prompt: content }),
+        content,
       );
       prev.handingOverTo = next;
       const winner = await Promise.race([
@@ -198,31 +233,45 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
         prev.handingOverTo = undefined;
         if (winner.outcome.ok) {
           if (next.outcome !== undefined && !next.outcome.ok) {
+            next.unconfirmedContent = undefined;
             finishFrom(logical, winner.outcome);
             throw next.outcome.error;
           }
           prev.superseded = true;
+          prev.unconfirmedContent = undefined;
           mapper.recordPromptUsage(winner.outcome.result);
           logical.active = next;
-          if (next.outcome !== undefined) finishFrom(logical, next.outcome);
-          else watchPrompt(logical, next);
+          if (next.outcome !== undefined) {
+            next.unconfirmedContent = undefined;
+            finishFrom(logical, next.outcome);
+          } else {
+            watchPrompt(logical, next);
+          }
           return;
         }
         if (config.isClosed() || logical.ending) {
+          next.unconfirmedContent = undefined;
           finishFrom(logical, winner.outcome);
           throw winner.outcome.error;
         }
         if (next.outcome !== undefined && !next.outcome.ok) {
+          next.unconfirmedContent = undefined;
           finishFrom(logical, winner.outcome);
           throw next.outcome.error;
         }
         prev.superseded = true;
+        prev.unconfirmedContent = undefined;
         logical.active = next;
-        if (next.outcome !== undefined) finishFrom(logical, next.outcome);
-        else watchPrompt(logical, next);
+        if (next.outcome !== undefined) {
+          next.unconfirmedContent = undefined;
+          finishFrom(logical, next.outcome);
+        } else {
+          watchPrompt(logical, next);
+        }
         return;
       }
       prev.handingOverTo = undefined;
+      next.unconfirmedContent = undefined;
       if (winner.outcome.ok) {
         mapper.recordPromptUsage(winner.outcome.result);
         if (prev.outcome !== undefined) finishFrom(logical, prev.outcome);
@@ -238,6 +287,10 @@ export const makeAcpTurns = (config: AcpTurnsConfig): AcpTurns => {
     current: () => turn?.done,
     start,
     steerByPrompt,
+    noteActivity: () => {
+      const active = turn?.active;
+      if (active !== undefined) active.unconfirmedContent = undefined;
+    },
     markCancelled: () => {
       cancelled = true;
     },

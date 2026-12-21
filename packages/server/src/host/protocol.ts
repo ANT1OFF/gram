@@ -415,8 +415,12 @@ const handlersFor = (host: HostService) => {
             session.send(input, messageId === undefined ? undefined : { messageId }),
           ),
         ),
-      "host.sessions.steer": ({ handle, input, deliveryId }) =>
-        gated(delivered(handle, deliveryId, (session) => session.steer(input))),
+      "host.sessions.steer": ({ handle, input, deliveryId, interrupt }) =>
+        gated(
+          delivered(handle, deliveryId, (s) =>
+            s.steer(input, interrupt ? { interrupt } : undefined),
+          ),
+        ),
       "host.sessions.interrupt": ({ handle }) =>
         withSession(handle, (session) => session.interrupt),
       "host.sessions.closeToolGate": ({ handle }) =>
@@ -670,7 +674,7 @@ export interface HostSessionsConnection {
   readonly steer: (
     handle: string,
     input: UserInput,
-    options?: { readonly deliveryId?: string },
+    options?: { readonly deliveryId?: string; readonly interrupt?: boolean },
   ) => Effect.Effect<void, HostFailed>;
   readonly interrupt: (handle: string) => Effect.Effect<void, InterruptHung | HostFailed>;
   readonly closeToolGate: (handle: string) => Effect.Effect<void, HostFailed>;
@@ -1435,11 +1439,9 @@ export const connectHost = (
           ),
           none,
         ),
-      steer: (handle, input, steerOptions) =>
+      steer: (handle, input, opts) =>
         sessionCall(
-          client["host.sessions.steer"](
-            defined({ handle, input: readable(input), deliveryId: steerOptions?.deliveryId }),
-          ),
+          client["host.sessions.steer"](defined({ handle, input: readable(input), ...opts })),
           none,
         ),
       interrupt: (handle) =>

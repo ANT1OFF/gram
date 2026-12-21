@@ -457,6 +457,11 @@ export interface AgentSession {
   readonly configOwner?: object;
   readonly events: Stream.Stream<AgentEvent>;
   /**
+   * Effective capabilities of this live session when they refine `AgentHost.capabilities` (such as
+   * an older CLI build or remote host that lacks a capability).
+   */
+  readonly capabilities?: AgentCapabilities;
+  /**
    * Told how many of `events` the runtime has handled so far, in their order. A session kept by a
    * host that outlives the app confirms its host's events by it, so a Gram opened again replays
    * what the last one hadn't handled. Absent, nothing needs telling.
