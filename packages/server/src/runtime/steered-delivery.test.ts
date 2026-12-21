@@ -95,6 +95,7 @@ describe("a system delivery the agent holds the steer of", () => {
         "the other's own turn",
         Effect.sync(() => session.sent.length === 2),
       );
+      yield* settle;
       expect(first.calls).toEqual(["build", "accepted"]);
       expect(sent()).toEqual(["one", "other"]);
       expect(other.calls).toEqual(["build"]);
