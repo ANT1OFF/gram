@@ -59,6 +59,7 @@ import type { FeedWriter } from "./feed-writer.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import type { LimitResume } from "./limit-resume.ts";
 import {
+  type Outlive,
   putFirst,
   recordTakenSteer,
   steerLanded,
@@ -108,7 +109,7 @@ export interface MessageQueueDeps {
   readonly forkStopInMissing: (rt: Runtime) => Effect.Effect<void>;
   readonly becomeIdle: (rt: Runtime) => Effect.Effect<void>;
   /** Runs `effect` in a fiber the server owns, which outlives its caller (`steerLanded`). */
-  readonly outlive: (effect: Effect.Effect<void>) => Effect.Effect<void>;
+  readonly outlive: Outlive;
   /**
    * Whether the thread's session can open on its machine as far as the machine's resume goes:
    * `wait` while its folders are being put back (the resume's end, or the thread's folders coming

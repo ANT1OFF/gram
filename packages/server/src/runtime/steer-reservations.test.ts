@@ -3,7 +3,10 @@ import { MessageId, type ThreadId } from "@gram/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Scope from "effect/Scope";
+import type { SqlClient } from "../platform/unstable.ts";
 import * as TestClock from "effect/testing/TestClock";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl, type FakeSession } from "./fake-agent.ts";
@@ -78,31 +81,30 @@ const holdNextQueueWrite = Effect.gen(function* () {
   return held;
 });
 
-const QueueWriteHeldLayer = makeRuntimeTestLayer(
-  undefined,
-  undefined,
-  undefined,
-  undefined,
-  Layer.effect(ThreadStore)(
-    Effect.map(ThreadStore, (store) => ({
-      ...store,
-      putQueue: (threadId, queue) =>
-        store.putQueue(threadId, queue).pipe(
-          Effect.andThen(
-            Effect.suspend(() => {
-              const held = queueWrite.held;
-              queueWrite.held = undefined;
-              return held === undefined
-                ? Effect.void
-                : Deferred.succeed(held.stored, undefined).pipe(
-                    Effect.andThen(Deferred.await(held.go)),
-                  );
-            }),
-          ),
+const HeldQueueStore = Layer.effect(ThreadStore)(
+  Effect.map(ThreadStore, (store) => ({
+    ...store,
+    putQueue: (threadId, queue) =>
+      store.putQueue(threadId, queue).pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            const held = queueWrite.held;
+            queueWrite.held = undefined;
+            return held === undefined
+              ? Effect.void
+              : Deferred.succeed(held.stored, undefined).pipe(
+                  Effect.andThen(Deferred.await(held.go)),
+                );
+          }),
         ),
-    })),
-  ).pipe(Layer.provideMerge(ThreadStore.layerSqlite(":memory:"))),
-);
+      ),
+  })),
+).pipe(Layer.provideMerge(ThreadStore.layerSqlite(":memory:")));
+
+const runtimesOver = (store: Layer.Layer<ThreadStore | SqlClient.SqlClient, unknown>) =>
+  makeRuntimeTestLayer(undefined, undefined, undefined, undefined, store);
+
+const QueueWriteHeldLayer = runtimesOver(HeldQueueStore);
 
 /** Lets forked fibers run as far as they can before the test looks. */
 const settle = Effect.gen(function* () {
@@ -310,6 +312,36 @@ describe("steers that wait on their agent", () => {
         expect(yield* storedQueue(thread.id)).toEqual([]);
         expect(session.sent.map((input) => input.text)).toEqual(["A"]);
       }).pipe(Effect.scoped, Effect.provide(QueueWriteHeldLayer)),
+  );
+
+  it.effect(
+    "puts a queued steer back, stored, when the server closes after its removal and before it starts",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* Layer.build(HeldQueueStore);
+        const closing = yield* Scope.make();
+        const served = yield* Layer.buildWithScope(
+          runtimesOver(Layer.succeedContext(store)),
+          closing,
+        );
+        const { runtimes, thread, session } = yield* Effect.provideContext(heldSteers, served);
+        expect(yield* runtimes.send(thread.id, { text: "B" })).toEqual({ queued: true });
+        const b = yield* Effect.provideContext(queuedId(thread.id, "B"), served);
+        const write = yield* holdNextQueueWrite;
+        const steering = yield* Effect.forkScoped(Effect.exit(runtimes.steerQueued(thread.id, b)));
+        yield* Deferred.await(write.stored);
+        const closed = yield* Effect.forkScoped(Scope.close(closing, Exit.void));
+        yield* settle;
+        yield* Deferred.succeed(write.go, undefined);
+        yield* Fiber.join(closed);
+        const answered = yield* waitFor(
+          "the steer's caller answered",
+          Effect.sync(() => steering.pollUnsafe()),
+        );
+        expect(Exit.isSuccess(answered) && Exit.isFailure(answered.value)).toBe(true);
+        expect(session.steered).toEqual([]);
+        expect(yield* Effect.provideContext(storedQueue(thread.id), store)).toEqual(["B"]);
+      }).pipe(Effect.scoped),
   );
 
   it.effect(

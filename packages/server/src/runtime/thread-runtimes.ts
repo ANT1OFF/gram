@@ -280,7 +280,7 @@ const make = Effect.gen(function* () {
   const eventSink = Option.getOrUndefined(yield* Effect.serviceOption(EventSink));
   const hooked = makeHookedRequests();
   const outliving = yield* FiberSet.make();
-  const outlive = (run: Effect.Effect<void>) => FiberSet.run(outliving, run).pipe(Effect.asVoid);
+  const outlive = <A>(run: Effect.Effect<A>) => FiberSet.run(outliving, run);
   const resumeHolds = new Set<ResumeHold>();
   const queueHolds = new Set<QueueHold>();
   const turnHolds = new Set<TurnHold>();

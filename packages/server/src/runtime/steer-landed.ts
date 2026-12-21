@@ -12,6 +12,7 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import type { ThreadWaitsShape } from "../waits/service.ts";
 import { locked, type Runtime, type Turn } from "./runtime-state.ts";
 
@@ -19,6 +20,14 @@ const UNANSWERED =
   "The agent didn't answer the message in time; it may still act on it, so Gram didn't send it again.";
 const ABANDONED =
   "The message's sender stopped waiting before the agent answered; it may still act on it, so Gram didn't send it again.";
+const STOPPED =
+  "Gram stopped before the agent answered the message; it may still act on it, so Gram didn't send it again.";
+
+/**
+ * Runs `effect` in a fiber the server owns, which outlives its caller. Once the server is closing
+ * the fiber may end interrupted without having run.
+ */
+export type Outlive = <A>(effect: Effect.Effect<A>) => Effect.Effect<Fiber.Fiber<A>>;
 
 const outcomeOf = (
   threadId: ThreadId,
@@ -120,7 +129,8 @@ export const STEER_WAIT = Duration.millis(STEER_ANSWER_WITHIN_MS + 30_000);
  * never send it again. That includes a steer unanswered within `STEER_WAIT`, and one whose caller
  * stopped waiting: the caller returns and the thread is free, and the steer is never sent again.
  * `steer` starts in `outlive`, a fiber its caller doesn't own, so once this begins the steer goes
- * out even when its caller stops waiting. `rt.steering` holds the next steer and the agent's
+ * out even when its caller stops waiting. A steer that never started there, as the server closed,
+ * is `false`: nothing was sent. `rt.steering` holds the next steer and the agent's
  * events that came after it (`lockedAfterSteer`) until it is decided; `untaken` runs, holding the
  * lock, for a steer that didn't land. Holds the lock, after `steerSettled`.
  */
@@ -128,23 +138,34 @@ export const steerLanded = (
   rt: Runtime,
   steer: Effect.Effect<void>,
   untaken: Effect.Effect<void>,
-  outlive: (effect: Effect.Effect<void>) => Effect.Effect<void>,
+  outlive: Outlive,
 ): Effect.Effect<boolean | SteerUnconfirmed> =>
   Effect.gen(function* () {
     const gate = yield* Deferred.make<void>();
     rt.steering = gate;
-    const answer = yield* Deferred.make<boolean | SteerUnconfirmed>();
-    yield* outlive(
-      outcomeOf(rt.threadId, steer).pipe(
+    const sent = { started: false };
+    const steering = yield* outlive(
+      Effect.suspend(() => {
+        sent.started = true;
+        return outcomeOf(rt.threadId, steer);
+      }).pipe(
         Effect.timeoutOrElse({
           duration: STEER_WAIT,
           orElse: () => Effect.succeed(new SteerUnconfirmed({ message: UNANSWERED })),
         }),
-        Deferred.into(answer),
-        Effect.asVoid,
       ),
     );
-    const answered = Deferred.await(answer).pipe(
+    const answered = Fiber.await(steering).pipe(
+      Effect.flatMap((exit) =>
+        Exit.isSuccess(exit)
+          ? Effect.succeed(exit.value)
+          : sent.started
+            ? Effect.succeed(new SteerUnconfirmed({ message: STOPPED }))
+            : Effect.logWarning("a steer didn't start: the server is closing").pipe(
+                Effect.annotateLogs({ threadId: rt.threadId }),
+                Effect.as(false),
+              ),
+      ),
       Effect.interruptible,
       Effect.exit,
       Effect.map((exit) =>

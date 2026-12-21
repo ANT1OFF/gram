@@ -581,8 +581,7 @@ describe("hosted Antigravity steering and interrupt forwarding", () => {
           lock: yield* Semaphore.make(1),
         } as unknown as Runtime;
         const outliving = yield* FiberSet.make();
-        const outlive = (effect: Effect.Effect<void>) =>
-          FiberSet.run(outliving, effect).pipe(Effect.asVoid);
+        const outlive = <A>(effect: Effect.Effect<A>) => FiberSet.run(outliving, effect);
         const steered = (text: string) =>
           rt.lock.withPermits(1)(steerLanded(rt, session.steer({ text }), Effect.void, outlive));
 
