@@ -125,8 +125,6 @@ export function watchAmbient(deps: AmbientDeps): () => void {
       const icon = deps.icon();
       const at = icon === undefined ? undefined : await deps.cursor();
       if (icon !== undefined && at !== undefined) {
-        // During a drag the box still describes the starting point. A deliberate hold
-        // counts as resting until the pointer leaves the icon where it was dropped.
         const held = deps.dragging();
         const distance = held ? 0 : distanceTo(at, icon);
         const near = distance <= NEAR_PX;

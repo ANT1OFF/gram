@@ -62,7 +62,6 @@ export function readActiveWindow(json: string): ActiveWindow | undefined {
     pid,
     title,
     className,
-    // Hyprland reports its internal mode here: 1 maximizes, 2 takes the whole screen.
     fullscreen: fullscreen === 2 || fullscreen === true,
     maximized: fullscreen === 1,
     floating: floating === true,

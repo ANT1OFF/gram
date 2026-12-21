@@ -476,8 +476,6 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
         checkPins = true;
         return;
       }
-      // Reuse the event snapshot. A click can restack a focused pin with no focus event,
-      // so also check on the existing active-window tick while another pin is present.
       const clients =
         clientsJson !== undefined || checkPins || aside !== undefined
           ? readClients(clientsJson ?? (await hyprlandRequest(socket, "j/clients")))
