@@ -22,6 +22,8 @@ export interface HostedPick extends HostedCompanionWhere {
 
 /** What Gram last read of a hosted companion, and why it can't read it now. */
 export interface HostedSeen {
+  /** The account it was last read for, kept once signed out: what waits to be sent is that one's. */
+  readonly account: string | undefined;
   readonly view: HostedCompanionView | undefined;
   readonly messages: readonly HostedCompanionMessage[];
   readonly working: boolean;
@@ -30,6 +32,7 @@ export interface HostedSeen {
 }
 
 export const UNSEEN: HostedSeen = {
+  account: undefined,
   view: undefined,
   messages: [],
   working: false,
@@ -245,6 +248,8 @@ export const unansweredIn = (
 
 /** A message on its way there: shown at once, and kept with why when it wasn't taken. */
 export interface Sending {
+  /** The account it was written for. */
+  readonly account: string;
   readonly key: string;
   readonly text: string;
   /** The messages the conversation had when it was sent. */

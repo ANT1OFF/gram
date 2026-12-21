@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import {
   HOSTED_COMPANION_MESSAGES,
   HOSTED_COMPANION_TEXT_MAX,
@@ -36,16 +38,20 @@ export interface HostedCompanions {
   ) => Promise<
     | {
         readonly ok: true;
+        readonly account: string;
         readonly view: HostedCompanionView;
         readonly conversation: HostedCompanionConversation;
       }
     | Refused
   >;
-  /** Sends it a message as the person typed it. A second send of a `key` is the same message. */
+  /**
+   * Sends it a message as the person typed it, when `account` is still the one signed in. A second
+   * send of a `key` is the same message.
+   */
   readonly tellCompanion: (
     origin: string,
     workspaceId: string,
-    message: { readonly key: string; readonly text: string },
+    message: { readonly account: string; readonly key: string; readonly text: string },
   ) => Promise<{ readonly ok: true } | Refused>;
 }
 
@@ -85,6 +91,12 @@ const refusedStatus = (status: number, answer: unknown, server: string): Refused
   if (status >= 500 || status === 429) return problem("offline", `${server} isn't answering.`);
   return problem("refused", refusalOf(answer) ?? `${server} refused the call.`);
 };
+
+const accountOf = ({ origin, keeper }: CompanionServerSide): string =>
+  createHash("sha256")
+    .update(JSON.stringify(["companion", origin, keeper.subject]))
+    .digest("base64url")
+    .slice(0, 32);
 
 const answerOf = async (response: Response): Promise<unknown> => {
   const text = await readBounded(response, ANSWER_MOST_BYTES);
@@ -216,6 +228,7 @@ export const hostedCompanions = <S extends CompanionServerSide>(deps: {
       if (Option.isNone(view) || Option.isNone(conversation)) return problem("refused", UNREADABLE);
       return {
         ok: true,
+        account: accountOf(server),
         view: {
           ...view.value,
           page: sameOrigin(view.value.page, origin) ? view.value.page : origin,
@@ -223,12 +236,14 @@ export const hostedCompanions = <S extends CompanionServerSide>(deps: {
         conversation: conversation.value,
       };
     },
-    tellCompanion: async (origin, workspaceId, { key, text }) => {
+    tellCompanion: async (origin, workspaceId, { account, key, text }) => {
       const reached = reach(origin, workspaceId);
       if (!reached.ok) return reached;
       const { server } = reached;
       const endpoint = server.discovery.companion_message_endpoint;
       if (endpoint === undefined) return problem("refused", UNREADABLE);
+      if (account !== accountOf(server))
+        return problem("refused", "This was written while someone else was signed in.");
       const said = { workspaceId, key, text, from: appName() };
       const sent = await call(server, endpoint, said, SEND_WAIT_MS);
       return sent.ok ? { ok: true } : sent;

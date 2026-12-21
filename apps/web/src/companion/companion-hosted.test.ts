@@ -71,7 +71,12 @@ describe("what the icon says of it", () => {
       pick,
     );
     expect(needs).toMatchObject([
-      { key: `${hostedChoice(pick)}:a`, title: "Send invoices", where: "Juno", workspace: "Acme" },
+      {
+        key: `${hostedChoice(pick)}:a`,
+        title: "Send invoices",
+        where: "Juno",
+        workspace: "Acme",
+      },
     ]);
   });
 
@@ -137,8 +142,8 @@ describe("its conversation", () => {
   });
 
   it("settles a sent message by the one that came after it, so the same words twice stay two", () => {
-    const first = { key: "k1", text: "Go", before: ["1"] };
-    const second = { key: "k2", text: "Go", before: ["1"] };
+    const first = { account: "ada", key: "k1", text: "Go", before: ["1"] };
+    const second = { account: "ada", key: "k2", text: "Go", before: ["1"] };
     const sending = [first, second];
     expect(stillSending(sending, [own("1", "Go")])).toBe(sending);
     expect(stillSending(sending, [own("1", "Go"), own("2", "Go ")])).toEqual([second]);

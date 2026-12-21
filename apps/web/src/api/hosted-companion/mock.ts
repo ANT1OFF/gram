@@ -93,6 +93,8 @@ const CONVERSATION: HostedCompanionConversation = {
 
 export interface HostedCompanionScene {
   readonly targets?: readonly HostedCompanionTarget[];
+  /** Who is signed in there. */
+  readonly account?: string;
   readonly view?: Partial<HostedCompanionView>;
   readonly conversation?: Partial<HostedCompanionConversation>;
   readonly problem?: HostedCompanionProblem | undefined;
@@ -113,6 +115,7 @@ export interface HostedCompanionMockControls {
  */
 export const createHostedCompanionMock = (): HostedCompanionApi & HostedCompanionMockControls => {
   let targets: readonly HostedCompanionTarget[] = [];
+  let account = "account-ada";
   let view = VIEW;
   let conversation = CONVERSATION;
   let problem: HostedCompanionProblem | undefined;
@@ -120,7 +123,9 @@ export const createHostedCompanionMock = (): HostedCompanionApi & HostedCompanio
   const watchers = new Set<(event: HostedCompanionEvent) => void>();
   const hostedCompanionTold: HostedCompanionSay[] = [];
   const event = (): HostedCompanionEvent =>
-    problem === undefined ? { type: "seen", view, conversation } : { type: "problem", problem };
+    problem === undefined
+      ? { type: "seen", account, view, conversation }
+      : { type: "problem", problem };
   const tell = () => {
     for (const send of watchers) send(event());
   };
@@ -166,6 +171,7 @@ export const createHostedCompanionMock = (): HostedCompanionApi & HostedCompanio
     },
     simulateHostedCompanion: (scene = {}) => {
       targets = scene.targets ?? [TARGET];
+      account = scene.account ?? account;
       view = { ...view, ...scene.view };
       conversation = { ...conversation, ...scene.conversation };
       problem = scene.problem;

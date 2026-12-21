@@ -1,4 +1,5 @@
 import {
+  HostedCompanionAccount,
   HostedCompanionConversation,
   type HostedCompanionOp,
   HostedCompanionProblem,
@@ -35,6 +36,7 @@ const isResponse = Schema.is(
       }),
       Schema.Struct({
         ok: Schema.Literal(true),
+        account: HostedCompanionAccount,
         view: HostedCompanionView,
         conversation: HostedCompanionConversation,
       }),

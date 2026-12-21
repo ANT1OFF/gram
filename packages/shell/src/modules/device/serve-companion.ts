@@ -40,8 +40,8 @@ const resultOf = async (
   if (message.op !== "send") return MALFORMED;
   const say = decodeSay(message);
   if (Option.isNone(say)) return MALFORMED;
-  const { origin, workspaceId, key, text } = say.value;
-  const told = await device.tellCompanion(origin, workspaceId, { key, text });
+  const { origin, workspaceId, account, key, text } = say.value;
+  const told = await device.tellCompanion(origin, workspaceId, { account, key, text });
   return told.ok ? { ok: true, sent: true } : told;
 };
 

@@ -32,6 +32,7 @@ const nextSeen = (before: HostedSeen, event: HostedCompanionFeedEvent): HostedSe
   switch (event.type) {
     case "seen":
       return {
+        account: event.account,
         view: event.view,
         messages: event.conversation.messages,
         working: event.conversation.working,
@@ -40,7 +41,7 @@ const nextSeen = (before: HostedSeen, event: HostedCompanionFeedEvent): HostedSe
       };
     case "problem":
       return {
-        ...(event.problem.kind === "signIn" ? UNSEEN : before),
+        ...(event.problem.kind === "signIn" ? { ...UNSEEN, account: before.account } : before),
         problem: event.problem,
       };
     case "dropped":
@@ -48,10 +49,20 @@ const nextSeen = (before: HostedSeen, event: HostedCompanionFeedEvent): HostedSe
   }
 };
 
-/** Takes what the feed said about the companion under `choice`. */
+/**
+ * Takes what the feed said about the companion under `choice`. What was typed and not sent stays
+ * through signing out and in again, and goes when another account signs in.
+ */
 export const takeHosted = (choice: string, event: HostedCompanionFeedEvent): void =>
   useHosted.setState((s) => {
-    const seen = nextSeen(s.seen[choice] ?? UNSEEN, event);
+    const before = s.seen[choice] ?? UNSEEN;
+    const seen = nextSeen(before, event);
+    if (before.account !== undefined && seen.account !== before.account)
+      return {
+        seen: { ...s.seen, [choice]: seen },
+        sending: { ...s.sending, [choice]: NONE },
+        drafts: { ...s.drafts, [choice]: "" },
+      };
     const sending = s.sending[choice] ?? NONE;
     const left = event.type === "seen" ? stillSending(sending, seen.messages) : sending;
     return {
@@ -78,7 +89,7 @@ export const dropHosted = (choice: string, key: string): void =>
 const deliver = async (
   api: Pick<Api, "tellHostedCompanion">,
   where: HostedCompanionWhere,
-  { key, text }: Pick<Sending, "key" | "text">,
+  { account, key, text }: Pick<Sending, "account" | "key" | "text">,
 ): Promise<void> => {
   const choice = hostedChoice(where);
   const mark = (failed: string | undefined) =>
@@ -90,6 +101,7 @@ const deliver = async (
     await api.tellHostedCompanion({
       origin: where.origin,
       workspaceId: where.workspaceId,
+      account,
       key,
       text,
     });
@@ -98,17 +110,27 @@ const deliver = async (
   }
 };
 
-/** Sends a message: it shows at once, and stays with why when it isn't taken. */
+/** Whether its conversation is in: until then there is no one to write as, and nowhere to show it. */
+export const takesMessages = (seen: HostedSeen): seen is HostedSeen & { account: string } =>
+  seen.view !== undefined && seen.account !== undefined;
+
+/**
+ * Sends a message: it shows at once, and stays with why when it isn't taken. Answers whether it
+ * could be written at all (`takesMessages`); when not, the text is still the caller's.
+ */
 export const tellHosted = (
   api: Pick<Api, "tellHostedCompanion">,
   where: HostedCompanionWhere,
   text: string,
-): Promise<void> => {
+): boolean => {
   const choice = hostedChoice(where);
-  const before = (useHosted.getState().seen[choice] ?? UNSEEN).messages.map((each) => each.id);
-  const message: Sending = { key: crypto.randomUUID(), text, before };
+  const seen = useHosted.getState().seen[choice] ?? UNSEEN;
+  if (!takesMessages(seen)) return false;
+  const before = seen.messages.map((each) => each.id);
+  const message: Sending = { account: seen.account, key: crypto.randomUUID(), text, before };
   setSending(choice, (sending) => [...sending, message]);
-  return deliver(api, where, message);
+  void deliver(api, where, message);
+  return true;
 };
 
 /** Sends a message that wasn't taken again, as the same message: the server takes it once. */

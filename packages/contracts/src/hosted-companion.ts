@@ -13,6 +13,12 @@ export const HOSTED_COMPANION_TEXT_MAX = 40_000;
 export const HOSTED_COMPANION_MESSAGES = 30;
 const ITEMS_MOST = 50;
 
+/** Which account of the server's is signed in, as an opaque mark: the same each time it signs in. */
+export const HostedCompanionAccount = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(64),
+);
+
 /** Which hosted companion: a workspace of a server signed in to. */
 export const HostedCompanionWhere = Schema.Struct({ origin: Origin, workspaceId: WorkspaceId });
 export type HostedCompanionWhere = typeof HostedCompanionWhere.Type;
@@ -118,6 +124,7 @@ export type HostedCompanionProblem = typeof HostedCompanionProblem.Type;
 export const HostedCompanionEvent = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("seen"),
+    account: HostedCompanionAccount,
     view: HostedCompanionView,
     conversation: HostedCompanionConversation,
   }),
@@ -128,6 +135,8 @@ export type HostedCompanionEvent = typeof HostedCompanionEvent.Type;
 /** A message the person typed. `key` makes a second send of it the same message. */
 export const HostedCompanionSay = Schema.Struct({
   ...HostedCompanionWhere.fields,
+  /** The account it was written for. It is never sent as another. */
+  account: HostedCompanionAccount,
   key: Schema.String.check(Schema.isPattern(/^[0-9a-f-]{36}$/u)),
   text: Schema.String.check(
     Schema.isMinLength(1),
@@ -151,6 +160,7 @@ export type HostedCompanionResult =
   | { readonly ok: true; readonly targets: ReadonlyArray<HostedCompanionTarget> }
   | {
       readonly ok: true;
+      readonly account: string;
       readonly view: HostedCompanionView;
       readonly conversation: HostedCompanionConversation;
     }

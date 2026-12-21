@@ -94,6 +94,31 @@ test("a message shows at once and is answered; one that isn't taken stays, with 
   expect(new Set(keys).size).toBe(1);
 });
 
+test("before its conversation is in, what is typed waits in the box; another account finds none of it", async ({
+  page,
+}) => {
+  await turnOn(page);
+  const bubble = await openChat(page);
+  const input = bubble.getByLabel("Message Juno");
+  const send = bubble.getByRole("button", { name: "Send" });
+  await scene(page, { problem: { kind: "signIn", text: "You're signed out of Example." } });
+  const box = bubble.locator("#companion-input");
+  await box.fill("yes");
+  await expect(send).toBeDisabled();
+  await box.press("Enter");
+  await expect(box).toHaveValue("yes");
+
+  await scene(page, {});
+  await expect(send).toBeEnabled();
+  await input.press("Enter");
+  await expect(bubble.getByTestId("companion-hosted-reply").last()).toContainText("On it: yes");
+
+  await input.fill("Only for me");
+  await scene(page, { problem: { kind: "signIn", text: "You're signed out of Example." } });
+  await scene(page, { account: "account-bo" });
+  await expect(input).toHaveValue("");
+});
+
 test("when its server can't be reached it keeps what it last said, and signed out it shows none of it", async ({
   page,
 }) => {

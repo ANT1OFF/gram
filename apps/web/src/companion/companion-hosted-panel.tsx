@@ -33,6 +33,7 @@ import {
   draftHosted,
   dropHosted,
   retryHosted,
+  takesMessages,
   tellHosted,
   useHostedDraft,
   useSending,
@@ -141,7 +142,7 @@ export function HostedPanel({ pick, seen }: { pick: HostedPick; seen: HostedSeen
           <Work groups={workGroups(view)} page={view.page} name={name} />
         )}
       </div>
-      <HostedSay pick={pick} name={name} onSent={() => setTab("chat")} />
+      <HostedSay pick={pick} seen={seen} name={name} onSent={() => setTab("chat")} />
     </section>
   );
 }
@@ -330,7 +331,7 @@ function Conversation({
             size="xs"
             variant="outline"
             className="shrink-0 self-end"
-            onClick={() => void tellHosted(api, pick, unanswered.text)}
+            onClick={() => tellHosted(api, pick, unanswered.text)}
           >
             Send it again
           </Button>
@@ -533,7 +534,17 @@ function Work({
   );
 }
 
-function HostedSay({ pick, name, onSent }: { pick: HostedPick; name: string; onSent: () => void }) {
+function HostedSay({
+  pick,
+  seen,
+  name,
+  onSent,
+}: {
+  pick: HostedPick;
+  seen: HostedSeen;
+  name: string;
+  onSent: () => void;
+}) {
   const api = useApi();
   const host = useCompanionHost();
   const setupIn = useCompanionSetupReady((s) => s.ready);
@@ -548,17 +559,17 @@ function HostedSay({ pick, name, onSent }: { pick: HostedPick; name: string; onS
   useMountEffect(() => {
     input.current?.focus({ preventScroll: true });
   });
-  const canSend = setupIn && text.trim() !== "" && text.trim().length <= MESSAGE_MAX;
+  const canSend =
+    setupIn && takesMessages(seen) && text.trim() !== "" && text.trim().length <= MESSAGE_MAX;
   const over = text.trim().length - MESSAGE_MAX;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const andReturn = returnAfter.current;
     returnAfter.current = false;
-    if (!canSend) return;
+    if (!canSend || !tellHosted(api, pick, text.trim())) return;
     setText("");
     setListening(false);
     onSent();
-    void tellHosted(api, pick, text.trim());
     if (!andReturn) return;
     useCompanion.getState().setOpen(false);
     handBack(host);

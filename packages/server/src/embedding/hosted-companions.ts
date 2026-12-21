@@ -101,7 +101,12 @@ export const followCompanions = (
       : result.problem;
     each.failures = problem === undefined || problem.kind === "signIn" ? 0 : each.failures + 1;
     if (result.ok && "view" in result)
-      tell(each, { type: "seen", view: result.view, conversation: result.conversation });
+      tell(each, {
+        type: "seen",
+        account: result.account,
+        view: result.view,
+        conversation: result.conversation,
+      });
     else if (
       problem !== undefined &&
       (problem.kind !== "offline" || each.failures > 1 || each.last === undefined)

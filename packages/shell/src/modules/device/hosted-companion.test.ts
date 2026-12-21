@@ -62,9 +62,10 @@ const setup = (
     ...options.discovery,
   } as unknown as HostedDiscovery;
   const scopes: HostedScope[] = [];
+  const signedIn = { subject: "ada", keeper: undefined as unknown as TokenKeeper };
   const keeperHere = () =>
     ({
-      subject: "ada",
+      subject: signedIn.subject,
       token: async (scope: HostedScope) => {
         scopes.push(scope);
         return (
@@ -77,7 +78,7 @@ const setup = (
       nonce: {},
       signedOut: () => options.signedOut === true,
     }) as unknown as TokenKeeper;
-  const signedIn = { keeper: keeperHere() };
+  signedIn.keeper = keeperHere();
   const sent: Array<{ url: string; body: unknown }> = [];
   const answers: Readonly<Record<string, { readonly status?: number; readonly body: unknown }>> = {
     "/companion": { body: view },
@@ -95,10 +96,16 @@ const setup = (
     callsOf: ({ keeper }) => ({ discovery, keeper, key, fetch }),
     machineFrom: () => options.machine ?? "desk",
   });
-  const signInAgain = () => {
+  const signInAgain = (subject = "ada") => {
+    signedIn.subject = subject;
     signedIn.keeper = keeperHere();
   };
   return { companions, sent, scopes, signInAgain };
+};
+
+const accountOn = async (companions: ReturnType<typeof setup>["companions"]) => {
+  const read = await companions.readCompanion(ORIGIN, "hw-1");
+  return read.ok ? read.account : "";
 };
 
 const problemOf = async (options: Parameters<typeof setup>[0]) => {
@@ -151,15 +158,31 @@ describe("a hosted companion, as main reaches it", () => {
 
   it("is told what the person typed, from this computer by name, once per key", async () => {
     const { companions, sent } = setup({ machine: "a".repeat(200) });
-    expect(await companions.tellCompanion(ORIGIN, "hw-1", { key: KEY, text: "Go" })).toEqual({
-      ok: true,
-    });
+    const account = await accountOn(companions);
+    sent.length = 0;
+    expect(
+      await companions.tellCompanion(ORIGIN, "hw-1", { account, key: KEY, text: "Go" }),
+    ).toEqual({ ok: true });
     expect(sent).toEqual([
       {
         url: `${ORIGIN}/companion/say`,
         body: { workspaceId: "hw-1", key: KEY, text: "Go", from: `Gram on ${"a".repeat(52)}` },
       },
     ]);
+  });
+
+  it("never sends what was written for one account as another, and knows the same one again", async () => {
+    const { companions, sent, signInAgain } = setup();
+    const account = await accountOn(companions);
+    expect(account).not.toContain("ada");
+    signInAgain();
+    expect(await accountOn(companions)).toBe(account);
+    signInAgain("bo");
+    expect(await accountOn(companions)).not.toBe(account);
+    sent.length = 0;
+    const told = await companions.tellCompanion(ORIGIN, "hw-1", { account, key: KEY, text: "Go" });
+    expect(told).toMatchObject({ ok: false, problem: { kind: "refused" } });
+    expect(sent).toEqual([]);
   });
 
   it("opens decisions only on the server's own pages", async () => {
@@ -187,9 +210,12 @@ describe("a hosted companion, as main reaches it", () => {
       "offline",
     );
     expect(await problemOf({ answers: { "/companion": { body: { name: 1 } } } })).toBe("refused");
-    const refused = await setup({
+    const { companions } = setup({
       answers: { "/companion/say": { status: 403, body: { error: { message: "Not here." } } } },
-    }).companions.tellCompanion(ORIGIN, "hw-1", { key: KEY, text: "Go" });
+    });
+    const account = await accountOn(companions);
+    const said = { account, key: KEY, text: "Go" };
+    const refused = await companions.tellCompanion(ORIGIN, "hw-1", said);
     expect(refused).toEqual({ ok: false, problem: { kind: "refused", text: "Not here." } });
   });
 
@@ -235,15 +261,17 @@ describe("a hosted companion, as main reaches it", () => {
     const where = { origin: ORIGIN, workspaceId: "hw-1" };
     expect(await ask({ op: "targets" })).toMatchObject({ ok: true, targets: [{ origin: ORIGIN }] });
     expect(await ask({ op: "read", ...where })).toMatchObject({ ok: true, view: { name: "Juno" } });
-    expect(await ask({ op: "send", ...where, key: KEY, text: "Go" })).toEqual({
+    const account = await accountOn(companions);
+    expect(await ask({ op: "send", ...where, account, key: KEY, text: "Go" })).toEqual({
       ok: true,
       sent: true,
     });
     const before = sent.length;
     for (const bad of [
-      { op: "send", ...where, key: "k", text: "Go" },
-      { op: "send", ...where, key: KEY, text: "" },
-      { op: "send", ...where, key: KEY, text: "x".repeat(8001) },
+      { op: "send", ...where, key: KEY, text: "Go" },
+      { op: "send", ...where, account, key: "k", text: "Go" },
+      { op: "send", ...where, account, key: KEY, text: "" },
+      { op: "send", ...where, account, key: KEY, text: "x".repeat(8001) },
       { op: "decide", ...where },
       { op: "read" },
     ])

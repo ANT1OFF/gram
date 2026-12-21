@@ -13,6 +13,7 @@ const KEY = "0b7a4a53-6f0e-4a57-9a52-6f1f3a4b5c6d";
 
 const seen = (text: string, working = false): HostedCompanionResult => ({
   ok: true,
+  account: "ada",
   view: {
     name: "Juno",
     figure: "sprout",
@@ -88,7 +89,7 @@ describe("following a hosted companion", () => {
     const rested = reads(asked);
     await vi.advanceTimersByTimeAsync(9_000);
     expect(reads(asked)).toBe(rested);
-    expect(await followed.send({ ...where, key: KEY, text: "Go" })).toBeUndefined();
+    expect(await followed.send({ ...where, account: "ada", key: KEY, text: "Go" })).toBeUndefined();
     await vi.advanceTimersByTimeAsync(4_000);
     expect(reads(asked)).toBe(rested + 3);
     followed.close();
