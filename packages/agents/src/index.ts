@@ -14,6 +14,7 @@ export * from "./steering.ts";
 export {
   beginChildShutdownCheck,
   notOrderlyExits,
+  unclosedSession,
   runningOwnedAgents,
   stopOwnedAgentsForUpdate,
 } from "./child-process.ts";
