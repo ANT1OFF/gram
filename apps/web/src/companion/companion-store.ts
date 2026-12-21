@@ -31,12 +31,14 @@ export type CompanionSheet =
       readonly kind: "task";
       readonly threadId: ThreadId;
       readonly title: string;
+      readonly workspace?: string;
     }
   | {
       readonly kind: "reply";
       readonly threadId: ThreadId;
       readonly messageId: string;
       readonly title: string;
+      readonly workspace?: string;
     }
   | {
       readonly kind: "picture";
@@ -431,8 +433,17 @@ export const useCompanion = create<CompanionState>()(
 );
 
 /** A task's own sheet, where it stands and what it said last, without leaving the companion. */
-export const openTask = (task: { readonly id: ThreadId; readonly title: string }): void =>
-  useCompanion.getState().showSheet({ kind: "task", threadId: task.id, title: task.title });
+export const openTask = (task: {
+  readonly id: ThreadId;
+  readonly title: string;
+  readonly workspace?: string | undefined;
+}): void =>
+  useCompanion.getState().showSheet({
+    kind: "task",
+    threadId: task.id,
+    title: task.title,
+    ...(task.workspace === undefined ? {} : { workspace: task.workspace }),
+  });
 
 const onStorage = (event: StorageEvent) => {
   if (event.key === "gram.companion") void useCompanion.persist.rehydrate();
