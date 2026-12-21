@@ -1,6 +1,7 @@
 import { batchFileInvocation, isWindowsBatchFile } from "@gram/contracts/shell";
 import type { EndedEvent } from "@gram/contracts";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { constants as osConstants } from "node:os";
 
 export const isRunning = (child: ChildProcess): boolean =>
   child.exitCode === null && child.signalCode === null;
@@ -224,13 +225,17 @@ export const beginChildShutdownCheck = (): (() => boolean) => {
 export const notOrderlyExits = (): ReadonlyArray<NotOrderlyExit> => [
   ...(shutdownCheck?.exits ?? []),
 ];
+const TERMINATED_EXIT_CODE = 128 + osConstants.signals.SIGTERM;
+
+const endedAsAsked = (child: ChildProcess): boolean =>
+  child.signalCode === null
+    ? child.exitCode === null ||
+      child.exitCode === 0 ||
+      (child.exitCode === TERMINATED_EXIT_CODE && stoppingChildren.has(child))
+    : child.signalCode === "SIGTERM" && stoppingChildren.has(child);
+
 const recordShutdownExit = (child: ChildProcess, forced: boolean) => {
-  if (
-    forced ||
-    (child.exitCode !== null && child.exitCode !== 0) ||
-    (child.signalCode !== null && (child.signalCode !== "SIGTERM" || !stoppingChildren.has(child)))
-  )
-    notOrderly(child, forced);
+  if (forced || !endedAsAsked(child)) notOrderly(child, forced);
 };
 
 /**
