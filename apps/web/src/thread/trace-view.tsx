@@ -1,4 +1,9 @@
-import type { GramUIMessage, SubagentUsage, ThreadId } from "@gram/contracts";
+import {
+  isOutputDeferred,
+  type GramUIMessage,
+  type SubagentUsage,
+  type ThreadId,
+} from "@gram/contracts";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -23,6 +28,7 @@ import { cn } from "@/lib/utils";
 import { compactTokens } from "@/usage/usage-model";
 
 import { useAwaitingToolIds } from "./awaiting-tools";
+import { DeferredOutput } from "./deferred-output";
 import { toolNameOf } from "./parts";
 import { replyTokens } from "./reply-tokens-model";
 import { formatElapsed } from "./subagent-strip-model";
@@ -34,6 +40,7 @@ import {
   type TraceKind,
   type TraceStep,
 } from "./trace-model";
+import { deferredCallOf, useFilledPart } from "./tool-outputs";
 import { tookLabel, turnReplies } from "./turn-timeline-model";
 
 const KIND: Readonly<
@@ -256,7 +263,7 @@ export function TraceView({
                 {selected === undefined ? (
                   <Overview trace={trace} tokens={tokens} />
                 ) : (
-                  <Detail step={selected} trace={trace} onReveal={onReveal} />
+                  <Detail threadId={threadId} step={selected} trace={trace} onReveal={onReveal} />
                 )}
               </aside>
             </div>
@@ -493,15 +500,19 @@ function Overview({ trace, tokens }: { trace: Trace; tokens: ReturnType<typeof r
 }
 
 function Detail({
+  threadId,
   step,
   trace,
   onReveal,
 }: {
+  threadId: ThreadId;
   step: TraceStep;
   trace: Trace;
   onReveal: (messageId: string) => void;
 }) {
-  const part = step.part;
+  const source = step.messageId === undefined ? undefined : { threadId, messageId: step.messageId };
+  const call = deferredCallOf(source, step.part);
+  const part = useFilledPart(source, step.part);
   const given = Predicate.hasProperty(part?.input, "command") ? part.input.command : undefined;
   const command =
     part === undefined ? undefined : typeof given === "string" ? given : textOf(part.input);
@@ -513,6 +524,7 @@ function Detail({
         : part.state === "output-available"
           ? textOf(part.output)
           : undefined;
+  const unread = part !== undefined && isOutputDeferred(part);
   const beside = trace.steps.filter(
     (other) =>
       other !== step &&
@@ -577,7 +589,8 @@ function Detail({
       {command !== undefined && (
         <Code name="Input" text={clip(command)} testid="trace-detail-input" />
       )}
-      {output !== undefined && (
+      {call !== undefined && <DeferredOutput call={call} />}
+      {output !== undefined && !unread && (
         <Code
           name={part?.state === "output-error" ? "Error" : "Output"}
           text={clip(output)}

@@ -7,7 +7,7 @@ import type {
 } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 
-import { commandSnapshot, stateLabel, type OpenCommand } from "./command-view-model";
+import { commandCall, commandSnapshot, stateLabel, type OpenCommand } from "./command-view-model";
 
 let ids = 0;
 const message = (...parts: unknown[]): GramUIMessage =>
@@ -70,7 +70,14 @@ const snapshot = ({
   backgroundOutput?: readonly BackgroundOutput[];
   usage?: ReadonlyMap<string, SubagentUsageData>;
   opened?: OpenCommand;
-}) => commandSnapshot({ open: opened, messages, background, backgroundOutput, usage });
+}) =>
+  commandSnapshot({
+    open: opened,
+    part: commandCall({ open: opened, messages, background, backgroundOutput })?.part,
+    background,
+    backgroundOutput,
+    usage,
+  });
 
 describe("a command in the Command tab", () => {
   it("follows a Claude background shell's output beside the transcript while its task runs", () => {

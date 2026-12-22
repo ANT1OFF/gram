@@ -6,6 +6,7 @@ import { BabysitBudget } from "../babysit.ts";
 import { CheckoutInUse, CheckoutUsers, CheckoutUsersPayload } from "../checkout-use.ts";
 import { ClosedThread, ReopenedClosedThread } from "../closed-threads.ts";
 import { CodexHome } from "../codex-home.ts";
+import { TOOL_OUTPUTS_MAX, ToolCallRef, ToolOutput, ToolOutputEvent } from "../deferred-output.ts";
 import { SignedTurnGrant } from "../device.ts";
 import { DocId } from "../docs.ts";
 import {
@@ -375,9 +376,23 @@ export const ThreadRpcs = RpcGroup.make(
     error: errors(ThreadNotFound, InvalidState),
   }),
   Rpc.make("thread.history", {
-    payload: { ...threadRef, before: MessageId },
+    payload: { ...threadRef, before: MessageId, deferOutputs: Schema.optionalKey(Schema.Boolean) },
     success: ThreadHistoryPage,
     error: errors(ThreadNotFound),
+  }),
+  Rpc.make("thread.toolOutputs", {
+    payload: {
+      ...threadRef,
+      calls: Schema.Array(ToolCallRef).check(Schema.isMaxLength(TOOL_OUTPUTS_MAX)),
+    },
+    success: Schema.Array(ToolOutput),
+    error: errors(ThreadNotFound),
+  }),
+  Rpc.make("thread.watchToolOutput", {
+    payload: { ...threadRef, ...ToolCallRef.fields },
+    success: ToolOutputEvent,
+    error: errors(ThreadNotFound),
+    stream: true,
   }),
   Rpc.make("thread.search", {
     payload: {
@@ -393,6 +408,7 @@ export const ThreadRpcs = RpcGroup.make(
       ...threadRef,
       afterRev: Schema.optionalKey(FeedRev),
       from: Schema.optionalKey(MessageId),
+      deferOutputs: Schema.optionalKey(Schema.Boolean),
     },
     success: ThreadFeedEvent,
     error: errors(ThreadNotFound),
