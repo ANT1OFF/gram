@@ -1,4 +1,11 @@
-import type { GramUIMessage, PendingRequest, Question, RequestId, ThreadId } from "@gram/contracts";
+import {
+  wordsOf,
+  type GramUIMessage,
+  type PendingRequest,
+  type Question,
+  type RequestId,
+  type ThreadId,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 
 import type { UserMessageQuery } from "../persistence/thread-store.ts";
@@ -59,7 +66,7 @@ export const askRepliesPrompt = ({ style, reply, question }: AskRepliesMaterial)
 
 const textOf = (message: GramUIMessage | undefined): string =>
   (message?.parts ?? [])
-    .flatMap((part) => (part.type === "text" ? [part.text] : []))
+    .flatMap((part) => wordsOf(part) ?? [])
     .join("\n")
     .trim();
 

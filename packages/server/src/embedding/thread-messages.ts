@@ -38,6 +38,12 @@ export const THREAD_MESSAGE_MAX = 20_000;
 export const THREAD_MESSAGE_MODES = ["queue", "steer", "interrupt"] as const;
 export type ThreadMessageMode = (typeof THREAD_MESSAGE_MODES)[number];
 
+/**
+ * How long the platform waits for the agent to say it took a steer. Past it the platform is told
+ * the message is unconfirmed, before its own call gives up and a person sends the message again.
+ */
+export const STEER_TOLD_WITHIN_MS = 20_000;
+
 const THREAD = /^[A-Za-z0-9_.:-]{1,200}$/;
 const KEY = /^[A-Za-z0-9_-]{1,128}$/;
 const PERSON = /^[A-Za-z0-9_.:@|-]{1,200}$/;
@@ -58,6 +64,30 @@ const failed = (error: { readonly _tag: string; readonly message?: string }): Em
   error._tag === "ThreadNotFound"
     ? refusal(404, "there is no such thread")
     : refusal(409, error.message ?? "the thread can't take that now");
+
+interface Told {
+  readonly queued: boolean;
+  readonly unconfirmed?: true;
+}
+
+/**
+ * What the platform is told of a steer: what `received` says, or that it is unconfirmed, when the
+ * agent may or may not have taken it or hasn't said so in `STEER_TOLD_WITHIN_MS`. `received` is a
+ * message's receipt, which goes on once nobody waits on it.
+ */
+export const toldInTime = <E extends { readonly _tag: string }, R>(
+  received: Effect.Effect<Told, E | InvalidState, R>,
+): Effect.Effect<Told, E | InvalidState, R> => {
+  const unconfirmed = Effect.succeed<Told>({ queued: false, unconfirmed: true });
+  return received.pipe(
+    Effect.catch((error) =>
+      error instanceof InvalidState && error.kept === "conversation"
+        ? unconfirmed
+        : Effect.fail(error),
+    ),
+    Effect.timeoutOrElse({ duration: STEER_TOLD_WITHIN_MS, orElse: () => unconfirmed }),
+  );
+};
 
 /** Serves both paths; provides nothing. */
 export const ThreadMessagesInboundLive = Layer.effectDiscard(
@@ -177,17 +207,23 @@ export const ThreadMessagesInboundLive = Layer.effectDiscard(
                 ),
           ),
         );
+        const told: Effect.Effect<Told, Effect.Error<typeof received>> = mode === "queue"
+          ? received
+          : toldInTime(received);
         const outcome = yield* asPerson(
           person,
           id,
           mode === "queue" ? "thread.send" : "thread.steer",
           { threadId: id, clientMessageId: key },
-          received,
+          told,
         ).pipe(
           Effect.map((result) =>
             result === "not-yours"
               ? refusal(409, NOT_YOUR_MACHINE)
-              : answer({ queued: result.queued }),
+              : answer({
+                  queued: result.queued,
+                  ...(result.unconfirmed === true ? { unconfirmed: true } : {}),
+                }),
           ),
           Effect.catch((error) => Effect.succeed(failed(error))),
         );

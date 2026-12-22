@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { bookCost, makeCostLedger, openCostSession, settleEstimate } from "./cost-ledger.ts";
+import {
+  bookCost,
+  makeCostLedger,
+  openCostSession,
+  resumeCostSession,
+  settleEstimate,
+} from "./cost-ledger.ts";
 
 describe("cost ledger", () => {
   it("has nothing to show until an agent prices something", () => {
@@ -66,5 +72,18 @@ describe("cost ledger", () => {
     openCostSession(alive);
     settleEstimate(alive, 1.5);
     expect(bookCost(alive, { costUsd: 0.25 })).toEqual({ costUsd: 1.25 });
+  });
+
+  it("goes on from where a session taken up stood, and counts a counter that fell back as new", () => {
+    const at = { base: 2, session: 5 };
+    const on = makeCostLedger(7);
+    resumeCostSession(on, at);
+    expect(bookCost(on, { costUsd: 6 })).toEqual({ costUsd: 8 });
+    const fellBack = makeCostLedger(7);
+    resumeCostSession(fellBack, at);
+    expect(bookCost(fellBack, { costUsd: 1 })).toEqual({ costUsd: 8 });
+    const unknown = makeCostLedger(7);
+    resumeCostSession(unknown, undefined);
+    expect(bookCost(unknown, { costUsd: 1 })).toEqual({ costUsd: 8 });
   });
 });

@@ -234,7 +234,6 @@ export const prepareOwnedCodexHome = (
               model_providers: { [provider.name]: provider.table },
             }),
         features: {
-          exec_policy: true,
           shell_snapshot: false,
           hooks: false,
           plugins: false,

@@ -10,7 +10,6 @@ import {
   dndOn,
   EMPTY_QUEUE,
   enqueue,
-  fades,
   knownBefore,
   meetingIn,
   noteSeen,
@@ -21,7 +20,6 @@ import {
   release,
   snapshotOf,
   urgencyOf,
-  WAKE_DWELL_MS,
 } from "./companion-nudges";
 
 const drop = (key: string, tone: Drop["tone"]): Drop => ({ key, tone, text: key });
@@ -166,19 +164,6 @@ describe("awaySummary", () => {
         20,
       ),
     ).toBeUndefined();
-  });
-});
-
-describe("fades", () => {
-  const calm = { near: true, restedMs: 0, urgent: false, open: false };
-  it("steps back for a passing cursor", () => {
-    expect(fades(calm)).toBe(true);
-    expect(fades({ ...calm, near: false })).toBe(false);
-  });
-  it("stays when something is urgent, open, or the cursor rests on it", () => {
-    expect(fades({ ...calm, urgent: true })).toBe(false);
-    expect(fades({ ...calm, open: true })).toBe(false);
-    expect(fades({ ...calm, restedMs: WAKE_DWELL_MS })).toBe(false);
   });
 });
 

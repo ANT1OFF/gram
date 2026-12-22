@@ -43,6 +43,7 @@ import { TableOfContents } from "./table-of-contents";
 import type { TraceView } from "./trace-view";
 import { useTraceViewStore } from "./trace-view-store";
 import { Transcript, transcriptScroller, type JumpRequest, type ScrollRestore } from "./transcript";
+import { useTranscriptView } from "./transcript-view";
 import { incrementalTurnUndos } from "./turn-undo-marker";
 import { useUnseenFrom } from "./unread";
 import { useSplitSubagents } from "./use-split-subagents";
@@ -148,7 +149,8 @@ export function ThreadConversation({
   const loadEarlierOutline = useCallback(() => void pageEarlier(true), [pageEarlier]);
 
   const { top, children, subagentUsage } = useSplitSubagents(messages);
-  const stream = useOrchestratorStream(thread, top);
+  const { simple } = useTranscriptView();
+  const stream = useOrchestratorStream(simple ? undefined : thread, top);
   const shown = stream?.plan.messages ?? top;
   const returns = useReturns();
   const unreadFrom = useUnseenFrom(

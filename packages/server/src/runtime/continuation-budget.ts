@@ -112,17 +112,19 @@ export class ContinuationBudget extends Context.Service<
  * Whether Gram's boot may carry on the turn it cut in `threadId` by itself, under the holds a
  * machine restart keeps (`continuationHold`): not when the turn waited on the user's card, nor past
  * the budget, nor when its spend can't be saved, since a resume that crashes Gram would otherwise
- * be granted again at every boot. Spends from the budget when it may.
+ * be granted again at every boot. Spends from the budget when it may. `asksAgain`: a turn that
+ * waited on a card goes on too, its card gone with the restart, to ask once more.
  */
 export const takeBootContinuation = (
   runtimes: Pick<ThreadRuntimesShape, "cutAtBoot" | "continuationBudget">,
   threadId: ThreadId,
+  asksAgain = false,
 ): Effect.Effect<boolean> =>
   Effect.map(Clock.currentTimeMillis, (now) => {
     const budget = runtimes.continuationBudget;
-    const waitingOnUser = runtimes.cutAtBoot.some(
-      (turn) => turn.threadId === threadId && turn.waitedOnUser === true,
-    );
+    const waitingOnUser =
+      !asksAgain &&
+      runtimes.cutAtBoot.some((turn) => turn.threadId === threadId && turn.waitedOnUser === true);
     const recent = budget?.recent(threadId, now) ?? [];
     if (continuationHold({ waitingOnUser, recent, now }) !== undefined)
       return Effect.succeed(false);

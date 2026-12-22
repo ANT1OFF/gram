@@ -49,6 +49,7 @@ const GRAM_TOOLS: Readonly<Record<string, Verbs>> = {
   mark_completed: ["Marking it done", "Marked it done"],
   set_unread: ["Marking it unread", "Marked it unread"],
   notify_user: ["Notifying you", "Notified you"],
+  message_user: ["Writing to you", "Wrote to you"],
   wait_on_user: ["Adding to Waiting on you", "Added to Waiting on you"],
   resolve_wait: ["Clearing a wait", "Cleared a wait"],
   list_waits: ["Listing waits", "Listed waits"],

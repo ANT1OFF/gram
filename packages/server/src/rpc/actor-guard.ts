@@ -187,6 +187,8 @@ export const UNRECORDED_RPCS: ReadonlySet<string> = new Set([
   "windows.report",
   "windows.watch",
   "helper.presence",
+  "hostedCompanion.targets",
+  "hostedCompanion.watch",
   "helper.recordEvent",
   "helper.status",
   "composer.drafts",
@@ -406,7 +408,7 @@ export class ActorGuard extends RpcMiddleware.Service<ActorGuard>()("@gram/serve
       };
       const onAnothersMachine = (person: string | undefined, payload: unknown) =>
         Effect.gen(function* () {
-          if (machines?.list().some((machine) => holderOf(machine) !== undefined) !== true)
+          if (machines?.known().some((machine) => holderOf(machine) !== undefined) !== true)
             return false;
           const threads = [...threadsNamed(payload)];
           const dreamWorkspaces = yield* dreamWorkspaceOf(payload);

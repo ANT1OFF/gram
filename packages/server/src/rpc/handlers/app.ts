@@ -10,6 +10,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import { sharedRead } from "../../persistence/shared-read.ts";
 import { ServerConfig } from "../../config.ts";
 import { ActingPerson, personKey } from "../../embedding/person.ts";
 import { EventHub } from "../../events/event-hub.ts";
@@ -123,19 +124,21 @@ export const appHandlers = Effect.gen(function* () {
           ),
     });
 
-  const snapshot = Effect.gen(function* () {
-    const threads = yield* runtimes.snapshot.pipe(
-      Effect.flatMap((all) => Effect.forEach(all, withGit)),
-    );
-    const events: Array<ServerEvent> = [
-      { type: "threads.snapshot", threads: threads.map(withPorts) },
-    ];
-    if (Option.isSome(machines))
-      events.push({ type: "machines.snapshot", machines: machines.value.states() });
-    if (Option.isSome(limits))
-      events.push({ type: "usageLimits.snapshot", limits: yield* limits.value.current });
-    return events;
-  });
+  const snapshot = sharedRead(
+    Effect.gen(function* () {
+      const threads = yield* runtimes.snapshot.pipe(
+        Effect.flatMap((all) => Effect.forEach(all, withGit)),
+      );
+      const events: Array<ServerEvent> = [
+        { type: "threads.snapshot", threads: threads.map(withPorts) },
+      ];
+      if (Option.isSome(machines))
+        events.push({ type: "machines.snapshot", machines: machines.value.states() });
+      if (Option.isSome(limits))
+        events.push({ type: "usageLimits.snapshot", limits: yield* limits.value.current });
+      return events;
+    }),
+  );
 
   const handshake: ServerHandshake = {
     version: config.appVersion ?? DEV_VERSION,

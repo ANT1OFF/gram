@@ -232,16 +232,20 @@ export const foldedTab = (
   return side.tab !== undefined && tabs.includes(side.tab) ? side.tab : tabs[0];
 };
 
-/** Whether the panel is up with an Activity tab in it, so nothing else needs to offer Activity. */
-export const activityInPanel = (
+/** When a shared screen ends, the first remaining tab takes its place. */
+export const visibleTab = (
   side: Pick<CompanionSide, "minimised" | "tab">,
   tabs: readonly SideTab[],
-): boolean => !side.minimised && side.tab !== undefined && tabs.includes("activity");
+): SideTab | undefined => {
+  if (side.minimised) return undefined;
+  return side.tab !== undefined && tabs.includes(side.tab)
+    ? side.tab
+    : tabs.find((each) => each !== "screen");
+};
 
 /**
  * The top-row icon the panel folds to. Its mark says a screen is still live while the panel is
- * away, and it brings the panel back. A panel folded on Activity comes back by the top row's own
- * Activity icon instead, so there is one "Show activity", never two.
+ * away. The chat already offers a way back to Activity below the conversation.
  */
 export function SideChip({ tabs, screen }: SideView) {
   const side = useCompanion((s) => s.side);
@@ -302,9 +306,11 @@ export function SidePanel({
   screen,
   talkTo,
   tasks,
+  freshActivity,
 }: SideView & {
   /** The thread a mock's pick is sent to, and whose steps the Activity tab shows. */
   talkTo: ThreadId | undefined;
+  freshActivity?: boolean;
   tasks: readonly CompanionTask[];
 }) {
   const navigate = useNavigate();
@@ -319,11 +325,8 @@ export function SidePanel({
   const showSide = useCompanion((s) => s.showSide);
   const minimise = useCompanion((s) => s.minimiseSide);
   const pick = usePick();
-  const tab =
-    side.tab !== undefined && tabs.includes(side.tab)
-      ? side.tab
-      : tabs.find((each) => each !== "screen");
-  if (side.minimised || tab === undefined || sheet !== undefined) return null;
+  const tab = visibleTab(side, tabs);
+  if (tab === undefined || sheet !== undefined) return null;
   const owner = screen?.screen?.threadId;
   const live = owner !== undefined;
   return (
@@ -348,6 +351,11 @@ export function SidePanel({
               )}
             >
               {TAB_NAME[each]}
+              {each === "activity" && freshActivity && (
+                <span className="ml-1 inline-block size-1.5 rounded-full bg-muted-foreground">
+                  <span className="sr-only">New activity</span>
+                </span>
+              )}
             </button>
           ))}
         </div>

@@ -4,7 +4,7 @@ import { clockText } from "../runtime/limit-wait.ts";
 import type { OutwardStep, OutwardTurn } from "../runtime/outward-turns.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import { holdsNoGate } from "./gate-needs.ts";
-import { restartContinuation } from "./rules.ts";
+import { cutThreadContinuation, restartContinuation } from "./rules.ts";
 
 /** The checkout a push was made from, as the boot's refresh of it reads it now. */
 export interface CutHead {
@@ -141,6 +141,21 @@ export const toldOfCut = (
 
 const RESTART_CONTINUE_KEY = "restart-continue";
 
+const sendContinuation = (
+  runtimes: Pick<ThreadRuntimesShape, "sendNotice">,
+  threadId: Thread["id"],
+  text: string,
+): Effect.Effect<boolean> =>
+  runtimes.sendNotice(threadId, RESTART_CONTINUE_KEY, { text }).pipe(
+    Effect.as(true),
+    Effect.catch((e) =>
+      Effect.logWarning("couldn't continue a thread the restart cut off").pipe(
+        Effect.annotateLogs({ threadId, error: e.message }),
+        Effect.as(false),
+      ),
+    ),
+  );
+
 /**
  * Sends `worker`, cut off by the restart, its continuation (`restartContinuation`), telling it what
  * its cut-off turn did outwardly where the record covers it (`toldOfCut`) and the background work
@@ -152,15 +167,18 @@ export const continueCutWorker = (
   worker: Thread,
   lost: Parameters<typeof restartContinuation>[0],
 ): Effect.Effect<boolean> =>
-  Effect.gen(function* () {
-    const text = restartContinuation(lost, yield* toldOfCut(runtimes, stateFor, worker));
-    return yield* runtimes.sendNotice(worker.id, RESTART_CONTINUE_KEY, { text }).pipe(
-      Effect.as(true),
-      Effect.catch((e) =>
-        Effect.logWarning("couldn't continue a worker the restart cut off").pipe(
-          Effect.annotateLogs({ threadId: worker.id, error: e.message }),
-          Effect.as(false),
-        ),
-      ),
-    );
-  });
+  toldOfCut(runtimes, stateFor, worker).pipe(
+    Effect.flatMap((told) =>
+      sendContinuation(runtimes, worker.id, restartContinuation(lost, told)),
+    ),
+  );
+
+/** As `continueCutWorker`, for a thread that is no workspace's worker (`cutThreadContinuation`). */
+export const continueCutThread = (
+  runtimes: Pick<ThreadRuntimesShape, "cutOutward" | "sendNotice">,
+  stateFor: (path: string) => Effect.Effect<GitState | undefined>,
+  thread: Thread,
+): Effect.Effect<boolean> =>
+  toldOfCut(runtimes, stateFor, thread).pipe(
+    Effect.flatMap((told) => sendContinuation(runtimes, thread.id, cutThreadContinuation(told))),
+  );

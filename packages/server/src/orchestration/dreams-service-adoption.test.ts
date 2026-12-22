@@ -107,6 +107,45 @@ describe.skipIf(!hasGit)("dreams", () => {
     ),
   );
 
+  it.effect("leaves the database free while memory is being adopted", () =>
+    inDreams((world) =>
+      Effect.gen(function* () {
+        const dreams = yield* Dreams;
+        const store = yield* ThreadStore;
+        const memory = yield* OrchestrationMemory;
+        const { workspaceId } = yield* openOrchestrator(world);
+        const { dream, session } = yield* startDream(workspaceId);
+        writeOutput(dream, { "MEMORY.md": "# Candidate\n" });
+        yield* finishDream(dream, session, "completed");
+        const review = yield* dreams.review(dream.id);
+        const original = memory.adopt;
+        let saved: string | undefined;
+        memory.adopt = (id, files, options) =>
+          Effect.promise(() =>
+            Effect.runPromise(
+              store
+                .withDreamFileCommit(Effect.succeed("saved"))
+                .pipe(Effect.timeoutOption("2 seconds")),
+            ),
+          ).pipe(
+            Effect.tap((answer) =>
+              Effect.sync(() => {
+                saved = answer._tag === "Some" ? answer.value : "blocked";
+              }),
+            ),
+            Effect.andThen(original(id, files, options)),
+          );
+        yield* dreams.adopt(dream.id, {
+          basedOn: review.memoryVersion,
+          outputDigest: review.outputDigest,
+          memoryDigest: review.memoryDigest,
+        });
+        expect(saved).toBe("saved");
+        expect(yield* memory.index(workspaceId)).toBe("# Candidate\n");
+      }),
+    ),
+  );
+
   it.effect("reviewed adoption refuses a changed same-version review and serialises replay", () =>
     inDreams((world) =>
       Effect.gen(function* () {

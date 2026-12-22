@@ -104,7 +104,7 @@ describe("sandbox from a signed-in hosted server", () => {
         onlineSince: 1,
       };
       const remote = Layer.succeed(RemoteHosts, {
-        machines: { list: () => [], get: () => undefined },
+        machines: { list: () => [], known: () => [], get: () => undefined },
         stops: makeStopMarks(),
         watch: () => () => undefined,
         list: () => [machine],
@@ -408,7 +408,7 @@ describe("sandbox from a signed-in hosted server", () => {
         models: [{ id: "fake-haiku", displayName: "Fake Haiku", supportsEffort: false }],
       };
       const remote = Layer.succeed(RemoteHosts, {
-        machines: { list: () => [], get: () => undefined },
+        machines: { list: () => [], known: () => [], get: () => undefined },
         stops: makeStopMarks(),
         watch: () => () => undefined,
         list: () => [machine],
@@ -754,7 +754,7 @@ describe("sandbox from a signed-in hosted server", () => {
       };
       const listed = () => (started ? [machine] : []);
       const remote = Layer.succeed(RemoteHosts, {
-        machines: { list: () => [], get: () => undefined },
+        machines: { list: () => [], known: () => [], get: () => undefined },
         stops: makeStopMarks(),
         watch: () => () => undefined,
         list: listed,
@@ -828,7 +828,7 @@ describe("sandbox from a signed-in hosted server", () => {
         onlineSince: 1,
       };
       const remote = Layer.succeed(RemoteHosts, {
-        machines: { list: () => [], get: () => undefined },
+        machines: { list: () => [], known: () => [], get: () => undefined },
         stops: makeStopMarks(),
         watch: () => () => undefined,
         list: () => [machine],
@@ -902,7 +902,7 @@ describe("sandbox from a signed-in hosted server", () => {
           via: SERVER.origin,
         };
         const remote = Layer.succeed(RemoteHosts, {
-          machines: { list: () => [], get: () => undefined },
+          machines: { list: () => [], known: () => [], get: () => undefined },
           stops: makeStopMarks(),
           watch: () => () => undefined,
           list: () => [machine],
@@ -1049,7 +1049,7 @@ describe("sandbox from a signed-in hosted server", () => {
         return call === "choices" ? { status: 404, body: {} } : { status: 200, body: {} };
       });
       const remote = Layer.succeed(RemoteHosts, {
-        machines: { list: () => [], get: () => undefined },
+        machines: { list: () => [], known: () => [], get: () => undefined },
         stops: makeStopMarks(),
         watch: () => () => undefined,
         list: () => [machine],
@@ -1113,7 +1113,7 @@ describe("sandbox from a signed-in hosted server", () => {
         return { status: 200, body: { known: true, released: false } };
       });
       const remote = Layer.succeed(RemoteHosts, {
-        machines: { list: () => [], get: () => undefined },
+        machines: { list: () => [], known: () => [], get: () => undefined },
         stops: makeStopMarks(),
         watch: () => () => undefined,
         list: () => [machine],
@@ -1169,7 +1169,7 @@ describe("sandbox from a signed-in hosted server", () => {
       let registered = true;
       const listed = () => (registered ? [machine] : []);
       const remote = Layer.succeed(RemoteHosts, {
-        machines: { list: () => [], get: () => undefined },
+        machines: { list: () => [], known: () => [], get: () => undefined },
         stops: makeStopMarks(),
         watch: () => () => undefined,
         list: listed,

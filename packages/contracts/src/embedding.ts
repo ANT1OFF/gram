@@ -163,6 +163,10 @@ export type DecisionResponse = typeof DecisionResponse.Type;
  * - `conversation.owner` `{conversation, owner?}`: the thread that owns a conversation now, by its
  *   id; absent after a return or release that leaves it without an owner. A host sends the
  *   conversation's next messages to `owner` when it is present.
+ * - `turn.cut` `{id, turnId, startedAt}`: a turn of the thread `id` that a restart of the server or
+ *   the loss of its machine cut off; `startedAt` is when it began, epoch ms. Sent before anything
+ *   carries it on, so a receiver that guards calls made outside knows which came before the cut.
+ *   Whether it is carried on, the thread's next `thread.status` says.
  * - `message` `{id, rev, role, turnId?, at, seq, message, truncated?}`: a thread's stored message,
  *   sent only when the deployment asks for messages. Once when the message settles (a person's
  *   message as it is stored, a reply when it has finished streaming), and again each time the
@@ -187,6 +191,7 @@ export const SinkEventType = Schema.Literals([
   "message",
   "conversation.reply",
   "conversation.owner",
+  "turn.cut",
   "device.connected",
   "device.disconnected",
   "device.requested",

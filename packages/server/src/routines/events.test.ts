@@ -12,14 +12,9 @@ import {
 } from "@gram/contracts";
 import * as Schema from "effect/Schema";
 import { FENCE_OPENER } from "../git/untrusted-fence.ts";
+import { routineBrief, routineEventBlock } from "./brief.ts";
+import { mergeLook, requeued, ROUTINE_LOOK_MISSES_TOLD } from "./event-queue.ts";
 import { ciFailureOf, readyPrsOf, releaseLookOf } from "./events.ts";
-import {
-  mergeLook,
-  requeued,
-  ROUTINE_LOOK_MISSES_TOLD,
-  routineBrief,
-  routineEventBlock,
-} from "./routines.ts";
 
 const DAY = 86_400_000;
 const ev = (n: number): RoutineEvent => ({ key: `o/r#${n}`, at: 0, ref: `o/r#${n}` });

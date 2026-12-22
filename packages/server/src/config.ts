@@ -152,6 +152,8 @@ export interface ServerConfigShape {
    * this way unless they are on (`host/headless.ts`).
    */
   readonly headless?: boolean;
+  /** How long a session waits for its machine to dial in (`WAKE_WAIT_MS`); only tests set it. */
+  readonly machineWaitMs?: number;
   /**
    * `GRAM_MERGE_UNAVAILABLE=<why>`: this deployment can't merge a pull request (an embedder whose
    * GitHub route refuses merges). Agents aren't offered merging, and the merge tools refuse up
@@ -192,6 +194,13 @@ export interface ServerConfigShape {
    * open card is dropped (`embedding/ask-notices.ts`). Nothing without `eventSink`.
    */
   readonly asksNotifyPeople?: boolean;
+  /**
+   * `GRAM_CONTINUE_CUT_TURNS=1`: a turn that a restart of this server cut off is carried on at the
+   * next start, whichever thread it ran in, for a deployment whose threads run with nobody watching
+   * (`orchestration/service/cut-threads.ts`). Workers follow it unless Resume workers on restart
+   * was set either way. Inert until the hosted features setting is on.
+   */
+  readonly continueCutTurns?: boolean;
   /**
    * Where the deployment keeps its secrets (`fs/secret-paths.ts`): files and folders no preview or
    * file read opens, whatever a thread's messages say. Absent, none beyond `isCredentialPath`.
@@ -316,6 +325,7 @@ export class ServerConfig extends Context.Service<ServerConfig, ServerConfigShap
       ...(eventSink === undefined ? {} : { eventSink }),
       ...(env["GRAM_EVENT_SINK_MESSAGES"] === "1" ? { eventSinkMessages: true } : {}),
       ...(env["GRAM_ASKS_NOTIFY_PEOPLE"] === "1" ? { asksNotifyPeople: true } : {}),
+      ...(env["GRAM_CONTINUE_CUT_TURNS"] === "1" ? { continueCutTurns: true } : {}),
       ...(secretPaths.length === 0 ? {} : { secretPaths }),
     };
   };

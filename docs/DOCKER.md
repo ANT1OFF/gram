@@ -68,6 +68,9 @@ are much slower across that boundary.
   request still needs a loopback `Host`, the launch cookie and the page's key.
 - To use another port, change the mapping's two sides and `GRAM_PORT` together. A `Host` that
   doesn't match the server's port is refused.
+- The image holds the server's code already compiled, in `/opt/gram-compile-cache`, which the
+  image's own command loads, so a container starts sooner. A command of your own
+  keeps that with `node --import /opt/gram/docker/use-compile-cache.mjs` before the server's path.
 - Phone access, the desktop app's tray and native notifications aren't part of the container.
 - Sign-ins that return to `localhost`, such as connectors' and Codex's browser login, can't reach
   the container. Previews of an agent's dev server run on the container's loopback and don't open

@@ -48,6 +48,7 @@ import { SharedProxyTokens, sharedThroughProxyWith } from "../connectors/shared-
 import { ServerConfig } from "../config.ts";
 import { TurnActivity } from "./turn-activity.ts";
 import { makeCostLedger } from "./cost-ledger.ts";
+import { takeUpKeptSessions } from "./take-up-kept.ts";
 import { ClaudeAiSeen } from "../connectors/claude-ai-seen.ts";
 import { HttpServer } from "../platform/unstable.ts";
 import { EventHub } from "../events/event-hub.ts";
@@ -58,6 +59,7 @@ import { ActivityTracker } from "./activity.ts";
 import type { AgentHosts } from "./agent-hosts.ts";
 import { restoreGateOf, WorkerHosts } from "../host/worker-host.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
+import { connectorsAsked } from "../host/session-connectors.ts";
 import { worktreeHooksOn } from "../host/worktree-hooks.ts";
 import { makeWorktreeActivations, makeWarmWorktreeWake } from "./worktree-activations.ts";
 import { makeIdleDelivery } from "./idle-delivery.ts";
@@ -70,12 +72,12 @@ import { turnsHere } from "./turns-here.ts";
 import { accountOf, type EarlyReleases, type ReleaseWave } from "./limit-wait.ts";
 import { makeRateLimitGate } from "./rate-limits.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
-import { RETRIES_EXHAUSTED } from "./thread-error.ts";
+import { RETRIES_EXHAUSTED, withoutModelError } from "./thread-error.ts";
 import type { CloseThreadOptions, ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
 import type { ThreadEdit, ThreadEditWrite } from "./thread-edit.ts";
 import { bootRecordsHere, closeAtBoot, endCutTurns } from "./cut-at-boot.ts";
 import { detachingOutOfSight, makeNoteOutward, whileRunning } from "./outward-chunks.ts";
-import { browserNotReady } from "./browser-status.ts";
+import { browserNotReady, browserServersOf } from "./browser-status.ts";
 
 const BROWSER_READY_TIMEOUT = Duration.seconds(3);
 import { makeDurableWork } from "../durable-work.ts";
@@ -126,6 +128,7 @@ import { makeSessions } from "./session-lifecycle.ts";
 import type { InputUndelivered } from "./undelivered.ts";
 
 const RELOCATABLE: ReadonlySet<ThreadStatus> = new Set(["cold", "idle", "error", "starting"]);
+const SUMMARY_LOCK_WAIT_MS = 200;
 const MOVED_MEANWHILE = "the thread was placed elsewhere meanwhile";
 
 export {
@@ -214,6 +217,11 @@ const otherAgentRefusal = (
         threadId,
         message: `${next.model} is a ${AGENT_NAMES[next.agent]} model and this thread runs in ${AGENT_NAMES[current.agent]}. A model change stays on the thread's agent.`,
       });
+
+const readWithoutWaitingOutTheLock = <A>(rt: Runtime, read: Effect.Effect<A>) =>
+  locked(rt, read).pipe(
+    Effect.timeoutOrElse({ duration: SUMMARY_LOCK_WAIT_MS, orElse: () => read }),
+  );
 
 const make = Effect.gen(function* () {
   const store = yield* ThreadStore;
@@ -790,6 +798,7 @@ const make = Effect.gen(function* () {
   });
 
   const { handleEvent, setBackground, setLapsedConnectors } = makeAgentEvents({
+    kept,
     rememberAccount: accountScopes.remember,
     store,
     hub,
@@ -899,6 +908,7 @@ const make = Effect.gen(function* () {
   });
 
   const { stopInMissing, forkStopInMissing, openSession, recoverOwned } = yield* makeSessions({
+    kept,
     continuationBudget,
     accountScopeFor,
     limitReadings,
@@ -1206,7 +1216,7 @@ const make = Effect.gen(function* () {
               activity: undefined,
               compaction: undefined,
             }
-          : yield* locked(
+          : yield* readWithoutWaitingOutTheLock(
               rt,
               Effect.sync(() => ({
                 status: rt.status,
@@ -1537,34 +1547,15 @@ const make = Effect.gen(function* () {
     { discard: true },
   );
 
-  const takeUpKept = Effect.forEach(
-    [...kept.survivors],
-    (threadId) =>
-      Effect.gen(function* () {
-        const rt = yield* getRuntime(threadId);
-        const thread = yield* store.getThread(threadId);
-        yield* locked(
-          rt,
-          Effect.gen(function* () {
-            const open = yield* store.lastTurn(threadId);
-            if (open !== undefined && open.endedAt === undefined)
-              yield* openTurn(rt, open.id, { startedAt: open.startedAt });
-            yield* openSession(rt, thread);
-          }),
-        );
-        yield* Effect.logInfo("took up a session kept running after Gram quit").pipe(
-          Effect.annotateLogs({ threadId }),
-        );
-      }).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("couldn't take up a session kept running after Gram quit").pipe(
-            Effect.annotateLogs({ threadId, cause: Cause.pretty(cause) }),
-            Effect.andThen(kept.discard(threadId)),
-          ),
-        ),
-      ),
-    { discard: true },
-  );
+  const takeUpKept = takeUpKeptSessions({
+    kept,
+    store,
+    getRuntime,
+    openTurn,
+    finishTurn,
+    failUnavailable,
+    openSession,
+  });
   let takenUp = false;
 
   const service = ThreadRuntimes.of({
@@ -1608,7 +1599,7 @@ const make = Effect.gen(function* () {
         const connectors = rt.session?.connectors;
         if (connectors === undefined || !rt.sessionBrowser) return undefined;
         const thread = yield* store.getThread(threadId);
-        return yield* connectors.status.pipe(
+        return yield* connectorsAsked(connectors, browserServersOf(thread.model.agent)).pipe(
           Effect.map((servers) => browserNotReady(thread.model.agent, servers)),
           Effect.timeoutOption(BROWSER_READY_TIMEOUT),
           Effect.map(Option.getOrUndefined),
@@ -1803,7 +1794,7 @@ const make = Effect.gen(function* () {
             const session = rt.session;
             yield* confirmSelection(session, threadId, model);
             const thread = yield* store.updateThread(threadId, (t) => ({
-              ...t,
+              ...withoutModelError(t),
               model,
               speedState: { speed: "unknown", detail: "Awaiting the CLI speed report." },
             }));

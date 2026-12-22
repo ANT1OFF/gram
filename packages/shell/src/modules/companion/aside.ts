@@ -1,13 +1,6 @@
 import type { Box } from "./geometry.ts";
 import type { ActiveWindow } from "./surroundings.ts";
 
-/** How far a point is from a box, 0 inside it. */
-export function distanceTo(point: { readonly x: number; readonly y: number }, box: Box): number {
-  const dx = Math.max(box.x - point.x, 0, point.x - (box.x + box.width));
-  const dy = Math.max(box.y - point.y, 0, point.y - (box.y + box.height));
-  return Math.hypot(dx, dy);
-}
-
 export const overlaps = (a: Box, b: Box): boolean =>
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 

@@ -1,8 +1,8 @@
 import type { Thread } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as Semaphore from "effect/Semaphore";
 import type { SqlClient } from "../platform/unstable.ts";
+import { sharedRead } from "./shared-read.ts";
 import type { Decoded } from "./stored.ts";
 
 /** A `threads` row as the lists read it. */
@@ -36,54 +36,42 @@ export const rememberedRows = (decode: (text: string) => Decoded<Thread>) => {
 
 /**
  * Every open thread, in the sidebar's order. The list is kept while `threads_version` says no
- * thread changed. Once one has, a single read of the table runs at a time, and whoever asked before
- * it began is given what it read: a busy start asks from dozens of places at once, and a copy of
- * every thread for each of them fills the heap. A read inside a transaction is its own, as it must
- * see that transaction's writes and holds the connection the shared read would wait for.
+ * thread changed. Once one has, everyone asking shares a read (`sharedRead`): a busy start asks from
+ * dozens of places at once, and a copy of every thread for each of them fills the heap. A read
+ * inside a transaction is its own, as it must see that transaction's writes and holds the
+ * connection the shared read would wait for.
  */
 export const makeThreadList = (
   sql: SqlClient.SqlClient,
   threadsOf: (rows: ReadonlyArray<ThreadRow>) => Effect.Effect<ReadonlyArray<Thread>>,
 ) => {
-  const gate = Semaphore.makeUnsafe(1);
-  let begun = 0;
   let listed:
-    | {
-        readonly read: number;
-        readonly token: string | undefined;
-        readonly threads: ReadonlyArray<Thread>;
-      }
+    | { readonly token: string | undefined; readonly threads: ReadonlyArray<Thread> }
     | undefined;
 
   const versionNow = sql<{
     token: string;
   }>`SELECT hex(token) AS token FROM threads_version`.pipe(Effect.map(([row]) => row?.token));
-  const rowsNow = sql<ThreadRow>`SELECT id, thread_json AS data FROM threads
-    ORDER BY sort_order, created_at`;
+  const threadsNow = sql<ThreadRow>`SELECT id, thread_json AS data FROM threads
+    ORDER BY sort_order, created_at`.pipe(Effect.flatMap(threadsOf));
   const keptAt = (token: string | undefined) =>
     token !== undefined && listed?.token === token ? listed.threads : undefined;
 
-  const read = Effect.gen(function* () {
-    const number = ++begun;
-    const token = yield* versionNow;
-    const kept = keptAt(token);
-    if (kept !== undefined) return kept;
-    const threads = yield* Effect.flatMap(rowsNow, threadsOf);
-    listed = { read: number, token, threads };
-    return threads;
-  });
+  const shared = sharedRead(
+    Effect.gen(function* () {
+      const token = yield* versionNow;
+      const kept = keptAt(token);
+      if (kept !== undefined) return kept;
+      const threads = yield* threadsNow;
+      listed = { token, threads };
+      return threads;
+    }),
+  );
 
   return Effect.gen(function* () {
-    const inTransaction = Option.isSome(yield* Effect.serviceOption(sql.transactionService));
-    if (inTransaction)
-      return keptAt(yield* versionNow) ?? (yield* Effect.flatMap(rowsNow, threadsOf));
-    const asked = begun;
     const kept = keptAt(yield* versionNow);
     if (kept !== undefined) return kept;
-    return yield* gate.withPermits(1)(
-      Effect.suspend(() =>
-        listed !== undefined && listed.read > asked ? Effect.succeed(listed.threads) : read,
-      ),
-    );
+    const inTransaction = Option.isSome(yield* Effect.serviceOption(sql.transactionService));
+    return yield* inTransaction ? threadsNow : shared;
   });
 };

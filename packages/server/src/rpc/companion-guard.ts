@@ -18,7 +18,7 @@ import { companionThreads } from "./companion-threads.ts";
  * What the desktop companion may call on its own socket (`COMPANION_SOCKET_PATH`): what it shows
  * (the workspaces, their orchestrators' threads and what waits on the person) and what it does
  * (a message to a thread, an answer to a card, starting a workspace's orchestrator, reconnecting
- * a thread's tools). Everything else is refused, so an RPC added later is closed to the companion
+ * a thread's tools, and reading and writing to the companion a hosted server keeps for the person). Everything else is refused, so an RPC added later is closed to the companion
  * until it is named here. Before naming one, find the companion window's call to it: the
  * companion renders content from more sources than any other window (imported skins, thread
  * text), so its reach is kept to what it uses. Settings (but the two awareness switches its own
@@ -54,6 +54,9 @@ export const COMPANION_RPCS: ReadonlySet<string> = new Set([
   "thread.create",
   "computerView.subscribe",
   "computerView.stop",
+  "hostedCompanion.targets",
+  "hostedCompanion.watch",
+  "hostedCompanion.send",
 ]);
 
 const fieldsOf = (value: unknown): Record<string, unknown> =>

@@ -43,6 +43,7 @@ import type { ThreadStore } from "../persistence/thread-store.ts";
 import { AgentHosts } from "../runtime/agent-hosts.ts";
 import { heldCheckoutPaths, usedCheckoutPaths } from "../runtime/create-in-checkout.ts";
 import { agentHostOnMachine } from "../runtime/host-agent-sessions.ts";
+import type { KeepSessions } from "../runtime/kept-session.ts";
 import type { CheckoutServiceShape } from "../runtime/hooks.ts";
 import type { TerminalGate } from "../terminal/gate.ts";
 import { terminalsThroughHost } from "../terminal/host-terminals.ts";
@@ -466,12 +467,14 @@ export interface MachineDeps {
     machine: HostId,
     request: HostAppToolsRequest,
   ) => Effect.Effect<Omit<HostAppToolsAnswer, "id">>;
+  /** The sessions left running on joined machines across this Gram's restart, when it keeps any. */
+  readonly kept?: KeepSessions | undefined;
 }
 
 export const machineWorkerHost = (
   machine: Machine,
   connection: HostConnection,
-  { store, hub, agents, proc, gate, carriedFrom }: MachineDeps,
+  { store, hub, agents, proc, gate, carriedFrom, kept }: MachineDeps,
 ): Effect.Effect<WorkerHost, never, Scope.Scope> =>
   Effect.gen(function* () {
     const threads = store.listThreads.pipe(Effect.orElseSucceed((): ReadonlyArray<Thread> => []));
@@ -549,6 +552,11 @@ export const machineWorkerHost = (
               carriedFrom,
               machine.unreachable,
               machine.connection === undefined ? undefined : { dialed: machine.connection },
+              kept === undefined ||
+                machine.connection === undefined ||
+                connection.sessions.retarget === undefined
+                ? undefined
+                : { ...kept, machine: machine.id },
             );
             wrapped.set(agent, through);
             return through;
@@ -573,6 +581,7 @@ export const machineWorkerHost = (
       identify: connection.repos.identify,
       shared: connection.shared,
       loopback: connection.loopback,
+      openPorts: connection.openPorts,
     };
   });
 

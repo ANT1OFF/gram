@@ -39,7 +39,6 @@ import { besideShown, useBesideStore } from "@/orchestration/beside-store";
 import { BesideLinkScope } from "@/orchestration/beside-link";
 import { CatchUpCard } from "@/orchestration/catch-up-card";
 import { FailuresCard } from "@/orchestration/failures-card";
-import { useConversationOnly } from "@/stores/conversation-only";
 import { StuckCard } from "@/orchestration/stuck-card";
 import {
   useBackToOrchestrator,
@@ -68,6 +67,7 @@ import { LapsedConnectorsNotice } from "./lapsed-connectors-notice";
 import { MergedCleanupNotice } from "./merged-cleanup-notice";
 import { trackPaneHeight } from "./pane-height";
 import { PlanStrip } from "./plan-strip";
+import { useTranscriptView } from "./transcript-view";
 import { WaitingTray } from "./waiting-tray";
 import { PrStrip } from "./pr-strip";
 import { ownPrOnStrip } from "./pr-strip-model";
@@ -165,7 +165,7 @@ export function ThreadView({
   const tracing = useTraceViewStore((s) => (beside === undefined ? s.open[threadId] : undefined));
   const trace = traceBody.useModule(tracing !== undefined);
   const traceShown = tracing !== undefined && trace !== undefined;
-  const conversationOnly = useConversationOnly((s) => s.on);
+  const { conversationOnly, simple } = useTranscriptView();
   const carriedByBar =
     titlebarSlot !== null &&
     titlebarThread === threadId &&
@@ -462,7 +462,7 @@ export function ThreadView({
           <HostThreadNotice threadId={threadId} />
           {inTitlebar ? createPortal(header, titlebarSlot) : header}
           <ReplyNote threadId={threadId} />
-          {status === "starting" && detail && (
+          {status === "starting" && detail && !simple && (
             <p
               role="status"
               aria-live="polite"
@@ -486,7 +486,7 @@ export function ThreadView({
           <div className={traceShown ? "hidden" : "contents"}>
             <PaneStatusHeader thread={thread} store={chromeStore} />
             <WaitingTray threadId={threadId} />
-            {beside?.ownHead !== true && <PlanStrip threadId={threadId} />}
+            {beside?.ownHead !== true && !simple && <PlanStrip threadId={threadId} />}
             <WorkerBanner thread={thread} repos={beside?.ownHead !== true} />
             {!conversationOnly && <CatchUpCard thread={thread} />}
             <StuckCard thread={thread} />
@@ -552,7 +552,9 @@ export function ThreadView({
             <LapsedConnectorsNotice threadId={threadId} />
             <EditBanner threadId={threadId} />
             <PinnedDocChip threadId={threadId} />
-            {beside?.readOnly !== true && <PrStrip threadId={threadId} focused={focused} />}
+            {beside?.readOnly !== true && !simple && (
+              <PrStrip threadId={threadId} focused={focused} />
+            )}
             <PaneSubagentStrip
               threadId={threadId}
               background={summary.background}

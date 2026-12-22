@@ -60,6 +60,20 @@ export interface KeptRecord {
   readonly saved?: SavedDiff;
 }
 
+/** What a machine said one thread's folders hold against their base, as it kept their work. */
+export interface HeardChanges {
+  readonly threadId: ThreadId;
+  readonly folders: ReadonlyArray<{
+    readonly cwd: string;
+    readonly commit: string;
+    readonly branch?: string;
+    /** Whether the remote has that commit. */
+    readonly pushed: boolean;
+    readonly at: number;
+    readonly saved: SavedDiff;
+  }>;
+}
+
 /**
  * How many folders' kept records a machine keeps, newest first: what a resume holds a folder to.
  * Older ones are dropped, so the marks file stays small however long a machine lives.
@@ -314,6 +328,9 @@ export interface StopMarks {
   readonly blocks: (id: HostId) => Readonly<Record<string, string>>;
   /** Told when threads' sessions may open on a machine now: a thread back, or its resume ended. */
   readonly onReady: (listener: (id: HostId) => void) => () => void;
+  /** A machine said what threads' folders hold: every listener of `onChanges` is told. */
+  readonly changesHeard: (heard: HeardChanges) => void;
+  readonly onChanges: (listener: (heard: HeardChanges) => void) => () => void;
   /** Whether `threadBack` said so of this thread since the machine was last owed a resume. */
   readonly isThreadBack: (id: HostId, threadId: ThreadId) => boolean;
   /**
@@ -394,6 +411,7 @@ export const makeStopMarks = (
   const refused = new Map<HostId, string>();
   const threadsAwaiting = new Map<HostId, Set<ThreadId>>();
   const readyListeners = new Set<(id: HostId) => void>();
+  const changesListeners = new Set<(heard: HeardChanges) => void>();
   const ready = (id: HostId) => {
     for (const listener of readyListeners) {
       try {
@@ -693,6 +711,13 @@ export const makeStopMarks = (
     onReady: (listener) => {
       readyListeners.add(listener);
       return () => void readyListeners.delete(listener);
+    },
+    changesHeard: (heard) => {
+      for (const listener of changesListeners) listener(heard);
+    },
+    onChanges: (listener) => {
+      changesListeners.add(listener);
+      return () => void changesListeners.delete(listener);
     },
     isThreadBack: (id, threadId) => get(id).back?.includes(threadId) === true,
     folderOwed: (id, cwd, generation) => {

@@ -1,4 +1,11 @@
-import { InvalidState, NotFound, plainWaitText, waitTitleOf, type ThreadId } from "@gram/contracts";
+import {
+  InvalidState,
+  NotFound,
+  plainWaitText,
+  waitTitleOf,
+  type ThreadId,
+  wordsOf,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { ThreadStore } from "../../persistence/thread-store.ts";
 import { ActingPerson } from "../../embedding/person.ts";
@@ -60,11 +67,7 @@ export const threadWaitHandlers = Effect.gen(function* () {
         }
         const named =
           title === undefined
-            ? waitTitleOf(
-                message.parts
-                  .flatMap((part) => (part.type === "text" ? [part.text] : []))
-                  .join("\n"),
-              )
+            ? waitTitleOf(message.parts.flatMap((part) => wordsOf(part) ?? []).join("\n"))
             : plainWaitText(title);
         if (named === undefined || named === "") {
           return yield* new InvalidState({

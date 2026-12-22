@@ -99,11 +99,11 @@ export function useDesktopCompanionSync(): void {
 /**
  * The companion from the app's window: its window opens, or comes forward when it is open already;
  * in Gram's page, where it floats over the app, its chat opens. Before it is linked to an
- * orchestrator, its setup opens instead.
+ * orchestrator or a hosted companion, its setup opens instead.
  */
 export function showCompanion(): void {
   const companion = useCompanion.getState();
-  if (companion.workspaceId === undefined) {
+  if (companion.workspaceId === undefined && companion.hosted === undefined) {
     companion.setSetupOpen(true);
     return;
   }

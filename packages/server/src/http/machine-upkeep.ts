@@ -4,11 +4,13 @@ import * as Option from "effect/Option";
 import { makeMachineTurns } from "../embedding/machine-turns.ts";
 import { startMovingAsked } from "../embedding/signed-in-moves.ts";
 import { SignedInWorkers } from "../embedding/signed-in-workers.ts";
+import { ObjectStore } from "../embedding/object-store.ts";
 import { EventHub } from "../events/event-hub.ts";
 import { makeMemoryNotices } from "../host/memory-notices.ts";
 import { startMemoryReports } from "../host/memory-reports.ts";
 import type { RemoteHostsShape } from "../host/remote-hosts.ts";
 import { cancelStop, prepareStop, readyOnGoing, resumeOwedMachines } from "../host/stop-resume.ts";
+import { startThreadChanges } from "../host/thread-changes.ts";
 import { startWipKeeper } from "../host/wip-keeper.ts";
 import { Orchestration } from "../orchestration/service.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
@@ -19,17 +21,26 @@ export type MachineUpkeepDeps = Parameters<typeof startWipKeeper>[0] &
   Parameters<typeof resumeOwedMachines>[0] & {
     readonly hosts: RemoteHostsShape;
     readonly store: Pick<ThreadStoreShape, "getWorkspace">;
-    readonly runtimes: Pick<ThreadRuntimesShape, "commandThreadsOn" | "sendNotice" | "snapshot">;
+    readonly runtimes: Pick<
+      ThreadRuntimesShape,
+      "commandThreadsOn" | "sendNotice" | "snapshot" | "summaryOf"
+    >;
   };
 
 /**
  * What looks after joined machines beside the routes, for as long as the scope lasts: their
- * threads' work kept while they work (`startWipKeeper`), a machine readied as its host says it goes
+ * threads' work kept while they work (`startWipKeeper`) and what it changed kept in the object
+ * store (`startThreadChanges`), a machine readied as its host says it goes
  * (`readyOnGoing`), the machines owed a resume resumed (`resumeOwedMachines`), and, in the desktop
  * app, the hosted worker machines their provider asks to move moved (`startMovingAsked`).
  */
 export const startMachineUpkeep = (deps: MachineUpkeepDeps) =>
   Effect.gen(function* () {
+    yield* startThreadChanges({
+      stops: deps.hosts.stops,
+      store: deps.store,
+      objects: yield* ObjectStore,
+    });
     yield* startWipKeeper(deps);
     const off = deps.hosts.onGoing(readyOnGoing(deps));
     yield* Effect.addFinalizer(() => Effect.sync(off));

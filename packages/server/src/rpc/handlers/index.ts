@@ -9,6 +9,7 @@ import { ComposerHandlersLive } from "./composer-layer.ts";
 import { ComputerViewHandlersLive } from "./computer-view.ts";
 import { FileHandlersLive } from "./fs.ts";
 import { GitHandlersLive } from "./git.ts";
+import { HostedCompanionHandlersLive } from "./hosted-companion.ts";
 import { PageHandlersLive } from "./pages.ts";
 import { ProjectHandlersLive } from "./projects.ts";
 import { SettingsHandlersLive } from "./settings.ts";
@@ -30,6 +31,7 @@ export const RpcHandlersLayer = Layer.mergeAll(
   DreamHandlersLive,
   FileHandlersLive,
   GitHandlersLive,
+  HostedCompanionHandlersLive,
   OrchestrationHandlersLive,
   PageHandlersLive,
   ProjectHandlersLive,

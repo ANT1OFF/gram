@@ -249,6 +249,7 @@ const probeBridge = ([key]: readonly [string]) => {
     withdraw: [] as string[],
     spoken: [] as string[],
     canceled: 0,
+    passThrough: [] as boolean[],
   };
   (window as unknown as { probe: unknown }).probe = {
     calls,
@@ -311,16 +312,16 @@ const probeBridge = ([key]: readonly [string]) => {
             pushSurroundings = undefined;
           };
         },
-        onPointer: () => () => {},
         onDoNotDisturb: () => () => {},
         onPickWorkspace: () => () => {},
+        passThrough: (on: boolean) => calls.passThrough.push(on),
         setQuiet() {},
         setWorkspaces() {},
         open: async () => {},
         close: async () => {},
         fit() {},
         moveBy: async () => {},
-        placement: async () => "top-right",
+        placement: async () => "top-left",
         onClosed: () => () => {},
         setAwareness() {},
         focused: async () => ({ app: "Editor", title: "notes.md" }),
@@ -506,7 +507,7 @@ test("quiet mode and screen sharing protect excerpts and opt-in speech, deduplic
 
 type Probe = {
   probe: {
-    calls: { notify: unknown[]; withdraw: string[]; spoken: string[] };
+    calls: { notify: unknown[]; withdraw: string[]; spoken: string[]; passThrough: boolean[] };
     surroundings: (around: CompanionSurroundings) => void;
   };
 };
@@ -579,6 +580,10 @@ for (const { what, around, quiet } of [
     // The shell answers with what was already going: still nothing.
     await push(around);
     await expect(anchor).toHaveAttribute("data-quiet", quiet);
+    // Only a fullscreen window hides the icon and lets clicks through it; a hover never does.
+    await expect.poll(async () => (await calls()).passThrough.at(-1)).toBe(around.fullscreen);
+    if (around.fullscreen) await expect(anchor).toHaveAttribute("data-hidden", "true");
+    else await expect(anchor).not.toHaveAttribute("data-hidden");
     await page.clock.runFor(1000);
     await expect(page.getByTestId("companion-drop")).toHaveCount(0);
     expect(await calls()).toMatchObject({ notify: [], spoken: [] });
@@ -586,6 +591,8 @@ for (const { what, around, quiet } of [
     // Once it is over, the ask still standing drops once; the reply is never read out after.
     await push(CALM_AROUND);
     await expect(anchor).not.toHaveAttribute("data-quiet");
+    await expect(anchor).not.toHaveAttribute("data-hidden");
+    await expect.poll(async () => (await calls()).passThrough.at(-1)).toBe(false);
     await expect(page.getByTestId("companion-drop")).toHaveCount(1);
     await expect.poll(async () => (await calls()).notify.length).toBe(1);
     expect((await calls()).spoken).toEqual([]);

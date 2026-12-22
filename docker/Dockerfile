@@ -74,6 +74,15 @@ ENV GRAM_HOST_HOME=/home/gram/.gram-host
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["gram-host", "run"]
 
+# The server's own code, compiled once here, so a container's start doesn't compile it again
+# (docker/use-compile-cache.mjs). Made as the user and at the path the server runs under: Node ties
+# its cache to both.
+FROM runtime AS compile-cache
+COPY --from=server-build /opt/gram /opt/gram
+RUN install -d -o gram -g gram /opt/gram-compile-cache
+USER gram
+RUN node /opt/gram/docker/build-compile-cache.mjs /opt/gram-compile-cache
+
 # The server and the web app: the default target.
 FROM runtime AS control-plane
 # Chromium, for the agent browser on the server (docs/DOCKER.md#the-agent-browser). An empty
@@ -91,6 +100,7 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 # Owned by root: the agents run as gram and can't rewrite the server they run under.
 COPY --from=server-build /opt/gram /opt/gram
+COPY --from=compile-cache --chown=root:root /opt/gram-compile-cache /opt/gram-compile-cache
 USER gram
 WORKDIR /home/gram
 # All interfaces inside the container only (`GRAM_CONTAINER`); the port mapping decides who reaches
@@ -104,4 +114,4 @@ ENV GRAM_CONTAINER=1 \
   GRAM_BROWSER_EXECUTABLE=/usr/bin/chromium
 EXPOSE 4317
 ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["node", "/opt/gram/packages/server/src/main.ts"]
+CMD ["node", "--import", "/opt/gram/docker/use-compile-cache.mjs", "/opt/gram/packages/server/src/main.ts"]

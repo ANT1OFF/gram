@@ -100,6 +100,7 @@ export const runRepositoryCheckSetup = (options: {
   readonly fingerprint: string;
   readonly loginPath: string;
   readonly publicVariables?: Readonly<Record<string, string>>;
+  readonly toolVariables?: Readonly<Record<string, string>>;
   readonly stagingRoot: string;
   readonly log: string;
   readonly timeoutMs?: number;
@@ -115,6 +116,7 @@ export const runRepositoryCheckSetup = (options: {
       ...(options.publicVariables === undefined
         ? {}
         : { publicVariables: options.publicVariables }),
+      ...(options.toolVariables === undefined ? {} : { toolVariables: options.toolVariables }),
       budgetMs: timeout,
       interrupted: (result) =>
         Effect.sync(() => {

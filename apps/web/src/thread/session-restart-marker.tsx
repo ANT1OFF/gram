@@ -8,7 +8,8 @@ import { useNow } from "@/lib/use-now";
  * The marker's line: `Session restarted · config reloaded · 14:32`, or `· MCP config changed ·` for
  * a restart Gram made on its own, or `cachyos restarted · continued the turn · 14:32` where a
  * joined machine restarted under the session, or `Moved from cachyos to worker-1 · the same
- * conversation · 14:32` where the thread was moved to another machine, with the date before the
+ * conversation · 14:32` where the thread was moved to another machine, or `New session · the earlier
+ * conversation wasn't found · given its recent turns · 14:32`, with the date before the
  * time when it wasn't today (`formatStamp`). `intl` pins the zone, for tests.
  */
 export const sessionRestartLabel = (
@@ -25,6 +26,11 @@ export const sessionRestartLabel = (
         : "a new session, given its recent turns";
     return `Moved from ${relocated.from} to ${relocated.to} · ${what} · ${at}`;
   }
+  const lost = restart.conversationLost;
+  if (lost !== undefined) {
+    const given = lost === "rebuilt" ? "given its recent turns" : "starts without it";
+    return `New session · the earlier conversation wasn't found · ${given} · ${at}`;
+  }
   const machine = restart.machineRestart;
   if (machine !== undefined) {
     const what = machine.continued === "turn" ? "continued the turn" : "resumed the session";
@@ -38,13 +44,15 @@ export const sessionRestartLabel = (
 const restartTitle = (restart: SessionRestartData): string =>
   restart.relocated !== undefined
     ? `This thread was moved to ${restart.relocated.to} with its work. ${restart.relocated.session === "carried" ? "Its agent resumed the same conversation there." : "Its agent's own conversation didn't come, so a new session was given the recent turns."}`
-    : restart.machineRestart?.moved === true
-      ? `${restart.machineRestart.machine} was replaced while this agent ran there. It came back with the same disk, so Gram resumed the same conversation on it and carried on.`
-      : restart.machineRestart !== undefined
-        ? `${restart.machineRestart.machine} restarted while this agent ran there, so Gram resumed the same conversation on it and carried on.`
-        : restart.reason === "mcpConfig"
-          ? "An MCP server or connector this agent uses changed, so its session was restarted on the same conversation once it was idle, to load it."
-          : "The agent's session was restarted on the same conversation, and read its settings, MCP servers, connectors, instructions and skills again.";
+    : restart.conversationLost !== undefined
+      ? `The agent's own conversation wasn't on the machine this thread opened on, so this is a new session. ${restart.conversationLost === "rebuilt" ? "It was given the recent turns to read." : "It wasn't given the earlier messages."}`
+      : restart.machineRestart?.moved === true
+        ? `${restart.machineRestart.machine} was replaced while this agent ran there. It came back with the same disk, so Gram resumed the same conversation on it and carried on.`
+        : restart.machineRestart !== undefined
+          ? `${restart.machineRestart.machine} restarted while this agent ran there, so Gram resumed the same conversation on it and carried on.`
+          : restart.reason === "mcpConfig"
+            ? "An MCP server or connector this agent uses changed, so its session was restarted on the same conversation once it was idle, to load it."
+            : "The agent's session was restarted on the same conversation, and read its settings, MCP servers, connectors, instructions and skills again.";
 
 /** Where the agent session was restarted to reload its config, as a quiet divider like a compaction's. */
 export function SessionRestartMarker({ restart }: { restart: SessionRestartData }) {

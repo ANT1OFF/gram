@@ -199,6 +199,29 @@ describe.skipIf(!hasGit)("a thread's work in progress", () => {
       }).pipe(provide),
   );
 
+  it.live("says what a saved file was renamed from, and which are binary", () =>
+    Effect.gen(function* () {
+      const { repo } = withOrigin();
+      const lines = Array.from({ length: 12 }, (_, n) => `line ${n}\n`).join("");
+      write(nodePath.join(repo, "before.txt"), lines);
+      run(repo, "add", "before.txt");
+      run(repo, "commit", "--quiet", "-m", "on main");
+      run(repo, "push", "--quiet", "origin", "main");
+      run(repo, "fetch", "--quiet", "origin");
+      run(repo, "switch", "--quiet", "-c", "feat/renamed");
+      run(repo, "mv", "before.txt", "after.txt");
+      write(nodePath.join(repo, "after.txt"), `${lines}Binary files a and b differ\n`);
+      write(nodePath.join(repo, "logo.png"), "\0png");
+
+      const kept = yield* snapshotWip(repo, "thread-1");
+      const { files } = yield* wipChanges(repo, kept, 1024 * 1024);
+      expect(files.map((file) => [file.path, file.oldPath, file.status, file.note])).toEqual([
+        ["after.txt", "before.txt", "renamed", undefined],
+        ["logo.png", undefined, "new", "binary"],
+      ]);
+    }).pipe(provide),
+  );
+
   it.live("writes that one ref whatever the user's config says of tags", () =>
     Effect.gen(function* () {
       const { repo, origin } = withOrigin();

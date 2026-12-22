@@ -58,6 +58,35 @@ export const parseLsof = (stdout: string): Map<number, Array<number>> => {
   return sortedPorts(byPid);
 };
 
+/** A socket something listens on: `*` is every address of its family, and an IPv6 one's may be both. */
+export interface Listener {
+  readonly pid: number;
+  readonly address: string;
+  readonly ipv6: boolean;
+  readonly port: number;
+}
+
+/** Each listening socket and its address, from the output `parseLsof` reads. */
+export const parseLsofListeners = (stdout: string): ReadonlyArray<Listener> => {
+  const found: Listener[] = [];
+  let pid: number | undefined;
+  let ipv6 = false;
+  for (const line of lines(stdout)) {
+    if (line.startsWith("p")) {
+      const parsed = Number(line.slice(1));
+      pid = Number.isInteger(parsed) ? parsed : undefined;
+    } else if (line.startsWith("t")) ipv6 = line === "tIPv6";
+    else if (line.startsWith("n") && pid !== undefined) {
+      const port = portOf(line.slice(1));
+      const address = line
+        .slice(1, line.lastIndexOf(":"))
+        .replace(/^\[(?:::ffff:(?=\d+\.))?(.*)\]$/i, "$1");
+      if (port !== undefined) found.push({ pid, address, ipv6, port });
+    }
+  }
+  return found;
+};
+
 /**
  * pid → sorted unique ports from `netstat -ano -p TCP`. A listening socket is recognised by its `:0`
  * foreign address rather than the state column, which Windows localises ("LISTENING", "ABHÖREN").
@@ -180,7 +209,7 @@ export const scanCommands = (platform: NodeJS.Platform): ScanCommands =>
         parseProcesses: parseCimProcesses,
       }
     : {
-        listeners: { file: "lsof", args: ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pn"] },
+        listeners: { file: "lsof", args: ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pnt"] },
         processes: { file: "ps", args: ["-axo", "pid=,ppid=,pgid=,tpgid=,args="] },
         parseListeners: parseLsof,
         parseProcesses: parsePsProcesses,
