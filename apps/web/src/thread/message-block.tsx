@@ -70,6 +70,7 @@ import { HostToolCard, ToolCard, useHasHostCard } from "./tool-cards";
 import { ToolGroup, TurnFoldRow } from "./tool-group";
 import { TurnTimelineButton } from "./turn-timeline";
 import { NO_RUNS, toolImagesOf, toolRuns, type MessageFold } from "./tool-group-model";
+import { OutputSourceContext } from "./deferred-output";
 import { ToolImages, ToolImagesContext } from "./tool-images";
 import { TurnFilesChip } from "./turn-files-chip";
 import { isUndoReceipt, TurnUndoMarker } from "./turn-undo-marker";
@@ -243,6 +244,7 @@ export const MessageBlock = memo(function MessageBlock({
     () => ({ threadId, byCall: toolImagesOf(message.parts) }),
     [threadId, message.parts],
   );
+  const outputSource = useMemo(() => ({ threadId, messageId: message.id }), [threadId, message.id]);
   const createdAt = message.metadata?.createdAt;
   const sentAt = createdAt === undefined ? undefined : formatMessageTime(createdAt);
   const floating = useOrchestratorStreamContext() !== undefined && topLevel;
@@ -407,137 +409,139 @@ export const MessageBlock = memo(function MessageBlock({
         title={actions ? undefined : sentAt}
         className="w-full gap-3 overflow-clip [overflow-clip-margin:1rem]"
       >
-        <ToolImagesContext value={toolImages}>
-          {message.parts.map((part, i) => {
-            const key = `${message.id}:${i}`;
-            if (simple && !showsInSimple(part, i, closing, hasCard)) return null;
-            const sent = topLevel ? shownMessageOf(part) : undefined;
-            if (sent !== undefined) {
-              return (
-                <div key={key} data-testid="sent-message" className="contents">
-                  <MessageResponse
-                    isAnimating={animate && streaming && sent.state === "sending"}
-                    components={REF_COMPONENTS}
-                    rehypePlugins={refPlugins}
-                  >
-                    {sent.text}
-                  </MessageResponse>
-                </div>
-              );
-            }
-            if (simple && isToolPart(part)) {
-              const questions = answeredQuestionsOf(part);
-              return questions.length > 0 ? (
-                <AnsweredQuestions key={key} questions={questions} />
-              ) : (
-                <HostToolCard key={key} part={part} />
-              );
-            }
-            if (conversationOnly && leavesOut(part)) {
-              return isToolPart(part) ? (
-                <ToolImages
-                  key={key}
-                  part={part}
-                  size="thumbnail"
-                  className="flex flex-wrap items-end gap-2"
-                />
-              ) : null;
-            }
-            if (runs.absorbed.has(i) || fold?.under.has(i)) return null;
-            if (folded && fold.hidden.has(i)) return null;
-            const run = runs.starts.get(i);
-            if (run) {
-              return (
-                <ToolGroup
-                  key={key}
-                  run={run}
-                  subagents={subagents}
-                  subagentUsage={subagentUsage}
-                  streamingIds={streamingIds}
-                  renderSubagent={renderSubagent}
-                />
-              );
-            }
-            if (isToolPart(part)) {
-              return (
-                <ToolCard
-                  key={key}
-                  part={part}
-                  subagents={subagents}
-                  subagentUsage={subagentUsage}
-                  streamingIds={streamingIds}
-                  renderSubagent={renderSubagent}
-                />
-              );
-            }
-            switch (part.type) {
-              case "text":
+        <OutputSourceContext value={outputSource}>
+          <ToolImagesContext value={toolImages}>
+            {message.parts.map((part, i) => {
+              const key = `${message.id}:${i}`;
+              if (simple && !showsInSimple(part, i, closing, hasCard)) return null;
+              const sent = topLevel ? shownMessageOf(part) : undefined;
+              if (sent !== undefined) {
                 return (
-                  <MessageResponse
-                    key={key}
-                    isAnimating={animate && streaming}
-                    components={REF_COMPONENTS}
-                    rehypePlugins={refPlugins}
-                  >
-                    {part.text}
-                  </MessageResponse>
-                );
-              case "reasoning":
-                return i === reasoningIndex ? (
-                  <ReasoningBlock key={key} isStreaming={reasoningOpen} />
-                ) : null;
-              case "file":
-                return <SentFile key={key} threadId={threadId} url={part.url} />;
-              case "data-chapter":
-                return (
-                  <div
-                    key={key}
-                    id={`chapter-${part.data.id}`}
-                    data-testid="chapter"
-                    className="my-3 flex items-center gap-3 text-meta font-medium text-muted-foreground"
-                  >
-                    <span className="h-px flex-1 bg-border" />
-                    {part.data.title}
-                    <span className="h-px flex-1 bg-border" />
+                  <div key={key} data-testid="sent-message" className="contents">
+                    <MessageResponse
+                      isAnimating={animate && streaming && sent.state === "sending"}
+                      components={REF_COMPONENTS}
+                      rehypePlugins={refPlugins}
+                    >
+                      {sent.text}
+                    </MessageResponse>
                   </div>
                 );
-              case "data-compaction":
-                return <CompactionMarker key={key} compaction={part.data} />;
-              case "data-session-restart":
-                return <SessionRestartMarker key={key} restart={part.data} />;
-              case "data-turn-undo":
-                return <TurnUndoMarker key={key} undo={part.data} />;
-              case "data-agent-error":
-                return <AgentErrorCard key={key} threadId={threadId} error={part.data} />;
-              case "data-task-chip":
-                return <TaskChip key={key} threadId={threadId} chip={part.data} />;
-              case "data-wait":
-                return <WaitChip key={key} wait={part.data} />;
-              case "data-widget":
-                return <WidgetCard key={key} widget={part.data} />;
-              case "data-babysit-report":
-                return <BabysitReportCard key={key} report={part.data} />;
-              case "data-worker-report":
-                return <WorkerReportCard key={key} report={part.data} />;
-              case "data-memory-write":
-                return <MemoryWriteCard key={key} write={part.data} />;
-              case "data-handoff":
-                return <HandoffDivider key={key} handoff={part.data} />;
-              case "data-worker-answer":
-                return <WorkerAnswerCard key={key} answer={part.data} threadId={threadId} />;
-              case "data-worker-question":
-                return <WorkerQuestionCard key={key} question={part.data} threadId={threadId} />;
-              case "data-mock":
-                return <MockCard key={key} threadId={threadId} mock={part.data} />;
-              case "data-doc":
-                return <DocCard key={key} card={part.data} />;
-              case "data-dream-report":
-                return <DreamReportCard key={key} report={part.data} threadId={threadId} />;
-              default:
-                return null;
-            }
-          })}
-        </ToolImagesContext>
+              }
+              if (simple && isToolPart(part)) {
+                const questions = answeredQuestionsOf(part);
+                return questions.length > 0 ? (
+                  <AnsweredQuestions key={key} questions={questions} />
+                ) : (
+                  <HostToolCard key={key} part={part} />
+                );
+              }
+              if (conversationOnly && leavesOut(part)) {
+                return isToolPart(part) ? (
+                  <ToolImages
+                    key={key}
+                    part={part}
+                    size="thumbnail"
+                    className="flex flex-wrap items-end gap-2"
+                  />
+                ) : null;
+              }
+              if (runs.absorbed.has(i) || fold?.under.has(i)) return null;
+              if (folded && fold.hidden.has(i)) return null;
+              const run = runs.starts.get(i);
+              if (run) {
+                return (
+                  <ToolGroup
+                    key={key}
+                    run={run}
+                    subagents={subagents}
+                    subagentUsage={subagentUsage}
+                    streamingIds={streamingIds}
+                    renderSubagent={renderSubagent}
+                  />
+                );
+              }
+              if (isToolPart(part)) {
+                return (
+                  <ToolCard
+                    key={key}
+                    part={part}
+                    subagents={subagents}
+                    subagentUsage={subagentUsage}
+                    streamingIds={streamingIds}
+                    renderSubagent={renderSubagent}
+                  />
+                );
+              }
+              switch (part.type) {
+                case "text":
+                  return (
+                    <MessageResponse
+                      key={key}
+                      isAnimating={animate && streaming}
+                      components={REF_COMPONENTS}
+                      rehypePlugins={refPlugins}
+                    >
+                      {part.text}
+                    </MessageResponse>
+                  );
+                case "reasoning":
+                  return i === reasoningIndex ? (
+                    <ReasoningBlock key={key} isStreaming={reasoningOpen} />
+                  ) : null;
+                case "file":
+                  return <SentFile key={key} threadId={threadId} url={part.url} />;
+                case "data-chapter":
+                  return (
+                    <div
+                      key={key}
+                      id={`chapter-${part.data.id}`}
+                      data-testid="chapter"
+                      className="my-3 flex items-center gap-3 text-meta font-medium text-muted-foreground"
+                    >
+                      <span className="h-px flex-1 bg-border" />
+                      {part.data.title}
+                      <span className="h-px flex-1 bg-border" />
+                    </div>
+                  );
+                case "data-compaction":
+                  return <CompactionMarker key={key} compaction={part.data} />;
+                case "data-session-restart":
+                  return <SessionRestartMarker key={key} restart={part.data} />;
+                case "data-turn-undo":
+                  return <TurnUndoMarker key={key} undo={part.data} />;
+                case "data-agent-error":
+                  return <AgentErrorCard key={key} threadId={threadId} error={part.data} />;
+                case "data-task-chip":
+                  return <TaskChip key={key} threadId={threadId} chip={part.data} />;
+                case "data-wait":
+                  return <WaitChip key={key} wait={part.data} />;
+                case "data-widget":
+                  return <WidgetCard key={key} widget={part.data} />;
+                case "data-babysit-report":
+                  return <BabysitReportCard key={key} report={part.data} />;
+                case "data-worker-report":
+                  return <WorkerReportCard key={key} report={part.data} />;
+                case "data-memory-write":
+                  return <MemoryWriteCard key={key} write={part.data} />;
+                case "data-handoff":
+                  return <HandoffDivider key={key} handoff={part.data} />;
+                case "data-worker-answer":
+                  return <WorkerAnswerCard key={key} answer={part.data} threadId={threadId} />;
+                case "data-worker-question":
+                  return <WorkerQuestionCard key={key} question={part.data} threadId={threadId} />;
+                case "data-mock":
+                  return <MockCard key={key} threadId={threadId} mock={part.data} />;
+                case "data-doc":
+                  return <DocCard key={key} card={part.data} />;
+                case "data-dream-report":
+                  return <DreamReportCard key={key} report={part.data} threadId={threadId} />;
+                default:
+                  return null;
+              }
+            })}
+          </ToolImagesContext>
+        </OutputSourceContext>
         <PublishedFileCards threadId={threadId} parts={message.parts} artifactsOnly={simple} />
       </MessageContent>
       {actions && turnEnd !== undefined && !conversationOnly && (

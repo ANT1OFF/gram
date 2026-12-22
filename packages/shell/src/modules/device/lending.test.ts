@@ -136,7 +136,9 @@ const until = (done: () => boolean, what: string) =>
   });
 
 /** The device lending to a fake control plane, which takes each dial as the device makes it. */
-const setUp = async (options: { lastsMs?: number; dialFails?: boolean } = {}) => {
+const setUp = async (
+  options: { lastsMs?: number; dialFails?: boolean; retryFirstMs?: number } = {},
+) => {
   const key = devicePrivateKeyFrom(generateDeviceKey().privateKeyPem);
   const deviceId = deviceIdOf(devicePublicKeyText(key));
   const start = performance.now();
@@ -178,7 +180,7 @@ const setUp = async (options: { lastsMs?: number; dialFails?: boolean } = {}) =>
       log: async () => undefined,
       now: () => Date.now(),
       elapsed,
-      retryFirstMs: 20,
+      retryFirstMs: options.retryFirstMs ?? 20,
       connect: (url, headers) =>
         Effect.gen(function* () {
           const pair = yield* socketPair();
@@ -304,6 +306,19 @@ describe.skipIf(process.platform === "win32")("lending to a hosted server", () =
     expect(ended).not.toEqual({ kind: "read" });
     expect(dials).toHaveLength(1);
     await close();
+  });
+
+  it("dials again at once when the person opens the workspace, and only what it lends", async () => {
+    const { lending, dials, close } = await setUp({ dialFails: true, retryFirstMs: 60_000 });
+    lending.sync();
+    await until(() => dials.length === 1, "a dial");
+    lending.dialSoon("w2");
+    lending.dialSoon("w1");
+    await until(() => dials.length === 2, "the dial the person's visit asked for");
+    expect(lending.running()).toEqual(["w1"]);
+    await close();
+    lending.dialSoon("w1");
+    expect(dials).toHaveLength(2);
   });
 
   it("closes the connection itself at the token's end, then dials again with a new one", async () => {

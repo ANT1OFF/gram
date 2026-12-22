@@ -20,6 +20,7 @@ export const threadsRpc = ({ client, connection }: RpcContext): ThreadsApi => {
           return iterate(
             client["thread.subscribe"]({
               threadId,
+              deferOutputs: true,
               ...(from === undefined ? {} : { afterRev: from.afterRev }),
               ...(from?.from === undefined ? {} : { from: MessageId.make(from.from) }),
             }),
@@ -31,7 +32,22 @@ export const threadsRpc = ({ client, connection }: RpcContext): ThreadsApi => {
         { marker: { type: "subscribed" }, final: isThreadNotFound },
       ),
     threadHistory: (threadId, before) =>
-      run(client["thread.history"]({ threadId, before: MessageId.make(before) })),
+      run(
+        client["thread.history"]({ threadId, before: MessageId.make(before), deferOutputs: true }),
+      ),
+    toolOutputs: (threadId, calls) => run(client["thread.toolOutputs"]({ threadId, calls })),
+    watchToolOutput: async function* (threadId, call, signal) {
+      const ended = new AbortController();
+      yield* resubscribing(
+        async function* (s) {
+          yield* iterate(client["thread.watchToolOutput"]({ threadId, ...call }), s);
+          ended.abort();
+        },
+        connection,
+        AbortSignal.any([signal, ended.signal]),
+        { final: isThreadNotFound },
+      );
+    },
     createThread: (input) => run(client["thread.create"](input)),
     send: (threadId, input, options) =>
       runMessage(

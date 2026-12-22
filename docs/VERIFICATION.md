@@ -188,6 +188,17 @@ request, not the docs.
 its header has the opt-in, and `tools/perf/headline-chart.mjs` turns two runs into a table and a
 chart. Run both sides on the same idle machine.
 
+#### Data a thread sends
+
+`packages/server/src/rpc/handlers/deferred-output.test.ts` fails when a running command or a page of
+history sends a client more than its budget. It counts bytes of JSON on synthetic threads, so it
+gives the same answer on any machine. A client that sets `deferOutputs` gets long command, file,
+search and page output only when it asks (`thread.toolOutputs`, `thread.watchToolOutput`); one that
+doesn't gets everything, as before. Raise a budget only in the pull request that means the growth.
+
+`apps/web/e2e-real/command-output.spec.ts` checks the same in a browser, across a reload and with
+find. Its header says how to run it with another version's web build or server.
+
 The web build fails when a chunk or route grows past its budget in `apps/web/bundle-budgets.json`;
 raise a budget in the pull request that means the growth. The server's
 [prompt budget](AGENTS_AND_FEATURES.md#prompt-budget) caps what each role loads.

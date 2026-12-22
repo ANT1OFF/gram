@@ -35,6 +35,7 @@ export * from "./errors.ts";
 export * from "./events.ts";
 export * from "./feed-cursor.ts";
 export * from "./feature-cards.ts";
+export * from "./deferred-output.ts";
 export * from "./feed-window.ts";
 export * from "./hidden-prs.ts";
 export * from "./hidden-docs.ts";

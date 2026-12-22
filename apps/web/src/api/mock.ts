@@ -46,6 +46,9 @@ import type {
   ThreadBrowserStatus,
   ThreadFeedEvent,
   ThreadHistoryPage,
+  ToolCallRef,
+  ToolOutput,
+  ToolOutputEvent,
   ThreadId,
   ThreadLabels,
   ThreadSearchResult,
@@ -1114,6 +1117,25 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Th
     );
     return { messages: [...messages], earlier };
   }
+
+  toolOutputs(threadId: ThreadId, calls: readonly ToolCallRef[]): Promise<readonly ToolOutput[]> {
+    const { messages } = this.#runtime(threadId).fold.store.getState();
+    return Promise.resolve(
+      calls.map((call) => {
+        const part = messages
+          .find((message) => message.id === call.messageId)
+          ?.parts.find((each) => "toolCallId" in each && each.toolCallId === call.toolCallId);
+        return {
+          ...call,
+          ...(part !== undefined && "output" in part ? { output: part.output } : {}),
+          ...(part !== undefined && "errorText" in part ? { errorText: part.errorText } : {}),
+        };
+      }),
+    );
+  }
+
+  /** The mock's feeds leave no output out, so nothing watches one. */
+  async *watchToolOutput(): AsyncGenerator<ToolOutputEvent> {}
 
   #openEvents(signal: AbortSignal): AsyncIterable<ApiServerEvent> {
     const channel = createChannel<ApiServerEvent>(signal, () => this.#events.delete(channel));

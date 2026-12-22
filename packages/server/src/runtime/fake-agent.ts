@@ -42,6 +42,14 @@ import {
   rejectedSteer,
 } from "./fake-agent-kit.ts";
 export { FAKE_CAPABILITIES, type FakeMcpServers, makeFakeMcpCli } from "./fake-agent-kit.ts";
+import {
+  COMMAND,
+  COMMAND_LINE_GAP,
+  commandSteps,
+  STREAM,
+  STREAM_DELTA_GAP,
+  streamDeltas,
+} from "./fake-streams.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 
 type InterruptBehavior = "complete" | "hang" | "fail";
@@ -205,6 +213,7 @@ export interface FakeAgentOptions {
    * without a script. An input containing `/approve` first asks to run a fake Bash command; one
    * containing `/tool` thinks, reads, runs and edits before replying, paced by `toolStepDelay`;
    * `/stream{N}` replies with N words of markdown in small deltas 20 ms apart, as a model streams;
+   * `/command{N}` runs a command that prints N lines 10 ms apart, as Codex reports one;
    * `/cd <path>` reports the agent working in `<path>`; and `/call <tool> <json>` runs one of the
    * thread's app tools and replies `echo: <tool> → <JSON result>` or `echo: <tool> → error: <why>`.
    * Absent: sends only report `running`, and tests drive the rest.
@@ -251,40 +260,6 @@ const replyChunks = (
 };
 
 const CALL = /\/call\s+([\w-]+)(?:\s+([\s\S]+))?/;
-
-const STREAM = /\/stream\{(\d+)\}/;
-const STREAM_DELTA_WORDS = 4;
-const STREAM_DELTA_GAP = "20 millis";
-const STREAM_WORDS =
-  "thread worker review branch merge commit plan step check result table render scroll state queue".split(
-    " ",
-  );
-
-const streamDeltas = (words: number): ReadonlyArray<string> => {
-  if (words <= 0) return ["stream done."];
-  const deltas: string[] = [];
-  for (let at = 0; at < words; at += STREAM_DELTA_WORDS) {
-    const some = Array.from(
-      { length: Math.min(STREAM_DELTA_WORDS, words - at) },
-      (_, i) => STREAM_WORDS[(at + i) % STREAM_WORDS.length]!,
-    ).join(" ");
-    const block = Math.floor(at / 48);
-    const start = at % 48 === 0;
-    const prefix = !start
-      ? " "
-      : block % 6 === 3
-        ? "\n\n```ts\nconst "
-        : block % 6 === 4
-          ? "\n```\n\n- "
-          : block % 3 === 1
-            ? "\n\n- "
-            : "\n\n";
-    deltas.push(prefix + some);
-  }
-  const open = Math.floor(Math.max(0, words - 1) / 48) % 6 === 3;
-  deltas.push(`${open ? "\n```" : ""}\n\nstream done.`);
-  return deltas;
-};
 
 const toolTurnSteps = (cwd: string, reply: string): ReadonlyArray<ReadonlyArray<AgentEvent>> => {
   const messageId = MessageId.make(`tools-${randomUUID()}`);
@@ -608,6 +583,14 @@ export const makeFakeAgentAdapter = (
                     emit(...step).pipe(
                       Effect.andThen(Effect.sleep(options.toolStepDelay ?? "600 millis")),
                     ),
+                  { discard: true },
+                ).pipe(Effect.forkIn(scope), Effect.asVoid);
+              }
+              const command = COMMAND.exec(input.text)?.[1];
+              if (command !== undefined) {
+                return Effect.forEach(
+                  commandSteps(Number(command)),
+                  (event) => emit(event).pipe(Effect.andThen(Effect.sleep(COMMAND_LINE_GAP))),
                   { discard: true },
                 ).pipe(Effect.forkIn(scope), Effect.asVoid);
               }
