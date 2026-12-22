@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import { makeRepo, removeDir, run, tempDir, write } from "../git/test-repo.ts";
 import { runWorktreeHook } from "./worktree-hook-runner.ts";
 import { resolveWorktreeHook } from "./worktree-hook-source.ts";
+import { automaticSetupFor, hostedToolVariables } from "./worktree-automatic-setup.ts";
 import { worktreeHooksOn, type ReusableSetup } from "./worktree-hooks.ts";
 
 const fixture = Effect.gen(function* () {
@@ -303,4 +304,83 @@ printf '%s=%s\\n' password fixture-sensitive-text
       }),
     ),
   );
+
+  it.live("installs from a committed lockfile on a hosted machine that has no setup hook", () =>
+    onGit(
+      Effect.gen(function* () {
+        const { dir, repo } = yield* fixture;
+        const bin = join(dir, "bin");
+        putHook(bin, "bun", '#!/bin/sh\necho "bun $* via $HTTPS_PROXY" >> installed\n');
+        putHook(bin, "cargo", '#!/bin/sh\necho "cargo $* in $CARGO_HOME" >> installed\n');
+        write(join(repo, "package.json"), "{}\n");
+        write(join(repo, "bun.lock"), "{}\n");
+        write(join(repo, "Cargo.toml"), "[workspace]\n");
+        write(join(repo, "Cargo.lock"), "version = 4\n");
+        commit(repo);
+        const shared = {
+          proc: yield* Proc,
+          stagingRoot: join(dir, "host-hook-state"),
+          loginPath: Effect.succeed(`${bin}:/usr/bin:/bin`),
+        };
+        const target = { checkout: repo, kind: "setup" as const };
+        expect(yield* worktreeHooksOn(shared).inspect(target)).toEqual({ status: "absent" });
+        expect(
+          yield* worktreeHooksOn({ ...shared, hosted: { enabled: false } }).inspect(target),
+        ).toMatchObject({ status: "skipped" });
+
+        const host = worktreeHooksOn({
+          ...shared,
+          hosted: {
+            enabled: true,
+            toolVariables: hostedToolVariables({
+              HTTPS_PROXY: "http://127.0.0.1:3128",
+              ALL_PROXY: "http://user:synthetic@127.0.0.1:3128",
+              CARGO_HOME: "/opt/cargo",
+              UNRELATED_CREDENTIAL: "synthetic-only",
+            }),
+          },
+        });
+        expect(yield* host.inspect({ ...target, kind: "resume" })).toEqual({ status: "absent" });
+        const found = yield* host.inspect(target);
+        expect(found).toMatchObject({ status: "found", path: "bun.lock + Cargo.lock" });
+        if (found.status !== "found") throw new Error("Missing automatic setup");
+        expect(
+          yield* host.run({ ...target, revision: found.revision, fingerprint: found.fingerprint }),
+        ).toMatchObject({ status: "passed" });
+        expect(readFileSync(join(repo, "installed"), "utf8")).toBe(
+          "bun install --frozen-lockfile via http://127.0.0.1:3128\ncargo fetch --locked in /opt/cargo\n",
+        );
+
+        putHook(repo, ".gram/setup", "#!/bin/sh\nexit 0\n");
+        commit(repo);
+        expect(yield* host.inspect(target)).toMatchObject({ status: "found", path: ".gram/setup" });
+      }),
+    ),
+  );
+
+  it("chooses no install when lockfiles disagree and passes no signed-in proxy on", () => {
+    expect(automaticSetupFor(["package.json", "bun.lock", "pnpm-lock.yaml"])).toBeUndefined();
+    expect(automaticSetupFor(["bun.lock"])).toBeUndefined();
+    expect(
+      automaticSetupFor([
+        "package.json",
+        "bun.lock",
+        "package-lock.json",
+        "uv.lock",
+        "pyproject.toml",
+      ]),
+    ).toMatchObject({ path: "uv.lock" });
+    expect(automaticSetupFor(["package.json", "pnpm-lock.yaml"])?.script).toBe(
+      "#!/bin/sh\nset -e\npnpm install --frozen-lockfile\n",
+    );
+    expect(
+      hostedToolVariables({
+        HTTPS_PROXY: "http://127.0.0.1:3128",
+        https_proxy: "http://user:synthetic@127.0.0.1:3128",
+        NODE_EXTRA_CA_CERTS: "/tmp/ca.pem",
+        NODE_OPTIONS: "--trace-warnings",
+        NPM_TOKEN: "synthetic-only",
+      }),
+    ).toEqual({ HTTPS_PROXY: "http://127.0.0.1:3128", NODE_EXTRA_CA_CERTS: "/tmp/ca.pem" });
+  });
 });

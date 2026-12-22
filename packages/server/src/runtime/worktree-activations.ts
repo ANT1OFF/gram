@@ -70,14 +70,35 @@ const saved = (thread: Thread, checkout: Checkout, kind: WorktreeHookKind) =>
       entry.generation === (checkout.worktreeSetup?.generation ?? "existing"),
   );
 
+const committed = (path: string) => /^\.(?:gram|agents)\/setup$/.test(path);
+
+const setupReady = (path: string, result: WorktreeHookOutcome): string => {
+  const took = result.durationMs >= 1000 ? ` in ${Math.round(result.durationMs / 1000)} s` : "";
+  return committed(path)
+    ? `${path} ran before this turn and passed${took}. What it installs is ready, so don't install it again. To change what is ready next time, edit ${path} in your change: new worktrees use it once it is on their base branch.`
+    : `The locked install for ${path} ran before this turn and passed${took}, so don't install it again. If this repository needs more than that to build and test, commit an executable .gram/setup script that starts with a #! line and does all of it: it replaces this install in new worktrees once it is on their base branch.`;
+};
+
 export const worktreeNotice = (items: readonly ThreadWorktreeHook[]): string | undefined => {
   const notes = items.flatMap(({ checkout, kind, path, result }) => {
+    if (
+      kind === "setup" &&
+      path !== undefined &&
+      (result.status === "passed" || result.status === "reused")
+    )
+      return [
+        `${sanitizeHookText(basename(checkout)).slice(0, 100)} setup: ${setupReady(path, result)}`,
+      ];
     if (result.status !== "failed" && result.status !== "skipped") return [];
     const reason =
       result.failure === "missing-tool"
         ? "A required tool is unavailable on the hook's machine."
         : (result.reason ?? "The hook did not run.");
-    return [`${sanitizeHookText(basename(checkout)).slice(0, 100)} ${path ?? kind}: ${reason}`];
+    const what =
+      kind === "setup" && path !== undefined && !committed(path)
+        ? `locked install for ${path}`
+        : (path ?? kind);
+    return [`${sanitizeHookText(basename(checkout)).slice(0, 100)} ${what}: ${reason}`];
   });
   return notes.length === 0
     ? undefined
@@ -404,9 +425,10 @@ export const sessionWorktreeActivation = (
       }),
     admitted: (reattached: boolean) => {
       ended();
-      if (!enabled || !hasWorkerWorktree(thread)) return;
+      if (!enabled) return;
       const note = worktreeNotice(results);
       if (note !== undefined) rt.worktreeHookNote = note;
+      if (!hasWorkerWorktree(thread)) return;
       const next = rt.queue[0]?.id;
       if (
         (resumeFirst || !reattached) &&
