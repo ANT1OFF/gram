@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   codexAutoReviewSupported,
+  codexOneServerStatusSupported,
   codexVersionWarning,
   compareCodexVersion,
   parseCodexCliVersion,
@@ -39,5 +40,14 @@ describe("Codex's automatic approvals reviewer", () => {
   );
   it.each([undefined, "0.165.9", "0.166.0-alpha.1"])("is not used on %s", (version) =>
     expect(codexAutoReviewSupported(version)).toBe(false),
+  );
+});
+
+describe("asking Codex for one MCP server's status", () => {
+  it.each(["0.159.0", "0.177.1", "1.0.0"])("works from %s on", (version) =>
+    expect(codexOneServerStatusSupported(version)).toBe(true),
+  );
+  it.each([undefined, "0.158.9", "0.159.0-alpha.1"])("doesn't on %s", (version) =>
+    expect(codexOneServerStatusSupported(version)).toBe(false),
   );
 });

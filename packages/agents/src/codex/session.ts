@@ -38,7 +38,13 @@ import { cliEnded } from "../child-process.ts";
 import { APP_TOOLS_SERVER_NAME } from "../app-tools.ts";
 import { promptText } from "../claude/session.ts";
 import { GatewayKeyProvider } from "../gateway.ts";
-import { CODEX_RECONNECT_REASON, codexServerOf, toConnectorStatus } from "./connector-status.ts";
+import {
+  CODEX_RECONNECT_REASON,
+  codexConnectorReads,
+  codexServerOf,
+  listServerStatus,
+  toConnectorStatus,
+} from "./connector-status.ts";
 import {
   BUILT_IN_TOGGLE_REASON,
   type AgentHost,
@@ -68,10 +74,8 @@ import { jsonValueOf } from "./json-value.ts";
 import type { ApprovalsReviewer } from "./protocol/v2/ApprovalsReviewer.ts";
 import type { AskForApproval } from "./protocol/v2/AskForApproval.ts";
 import type { ConfigReadResponse } from "./protocol/v2/ConfigReadResponse.ts";
-import type { ListMcpServerStatusResponse } from "./protocol/v2/ListMcpServerStatusResponse.ts";
 import type { McpAuthStatus } from "./protocol/v2/McpAuthStatus.ts";
 import type { McpServerOauthLoginCompletedNotification } from "./protocol/v2/McpServerOauthLoginCompletedNotification.ts";
-import type { McpServerStatus } from "./protocol/v2/McpServerStatus.ts";
 import type { Model } from "./protocol/v2/Model.ts";
 import type { SandboxMode } from "./protocol/v2/SandboxMode.ts";
 import type { SandboxPolicy } from "./protocol/v2/SandboxPolicy.ts";
@@ -497,22 +501,6 @@ export const scopeConfig = (
         },
       }),
 });
-
-const listServerStatus = (rpc: CodexRpc, threadId?: string) =>
-  Effect.gen(function* () {
-    const all: Array<McpServerStatus> = [];
-    let cursor: string | null = null;
-    do {
-      const page: ListMcpServerStatusResponse = yield* rpc.request("mcpServerStatus/list", {
-        ...(threadId === undefined ? {} : { threadId }),
-        detail: "toolsAndAuthOnly",
-        ...(cursor === null ? {} : { cursor }),
-      });
-      all.push(...page.data);
-      cursor = page.nextCursor;
-    } while (cursor !== null);
-    return all;
-  });
 
 const COMPACT: SlashCommand = {
   name: "compact",
@@ -1421,16 +1409,15 @@ export const makeCodexHost = (
           }),
         connectors: {
           ...(confined === undefined ? reportedLists(o) : {}),
-          status: listServerStatus(rpc, threadId).pipe(
-            Effect.mapError(unavailable("Codex couldn't list its connectors")),
-            Effect.map((statuses) =>
-              statuses.map((status) =>
-                withoutSharedValues(o)(
-                  toConnectorStatus(status, o.mcp !== undefined && status.name === APP_TOOLS_NAME),
-                ),
+          ...codexConnectorReads({
+            rpc,
+            threadId,
+            cliVersion: server.cliVersion,
+            shown: (status) =>
+              withoutSharedValues(o)(
+                toConnectorStatus(status, o.mcp !== undefined && status.name === APP_TOOLS_NAME),
               ),
-            ),
-          ),
+          }),
           reconnect: () =>
             Effect.fail(new AgentUnavailable({ agent: "codex", message: CODEX_RECONNECT_REASON })),
           setEnabled: (name, enabled) =>
