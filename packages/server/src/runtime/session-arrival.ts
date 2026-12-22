@@ -154,7 +154,9 @@ const turnsStillOwed = (store: SessionArrivalDeps["store"], threadId: ThreadId) 
   Effect.map(store.lastMessages(threadId, 16), (messages) => {
     const lost = messages.findLastIndex((message) =>
       message.parts.some(
-        (part) => part.type === "data-session-restart" && part.data.conversationLost === "rebuilt",
+        (part) =>
+          part.type === "data-session-restart" &&
+          (part.data.conversationLost === "rebuilt" || part.data.relocated?.session === "rebuilt"),
       ),
     );
     return (
