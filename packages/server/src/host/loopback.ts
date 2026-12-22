@@ -18,7 +18,7 @@ export const LOOPBACK_TUNNELS_MAX = 256;
  * past them. What is held goes out as one message on the connection every session on the machine
  * shares, so an unread download must stay small there.
  */
-const LOOPBACK_CHUNKS_HELD = 8;
+export const LOOPBACK_CHUNKS_HELD = 8;
 
 export interface HostLoopback {
   readonly open: (
@@ -42,7 +42,7 @@ const connectFirst = (
 ): Promise<Socket> =>
   new Promise((resolve, reject) => {
     const attempt = (index: number) => {
-      const socket = connect({ host: addresses[index]!, port });
+      const socket = connect({ host: addresses[index]!, port, noDelay: true });
       const failed = (error: Error) => {
         socket.destroy();
         if (index + 1 < addresses.length) attempt(index + 1);

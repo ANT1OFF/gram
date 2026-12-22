@@ -991,6 +991,27 @@ POST /embed/v1/thread-fresh-session
 - It is recorded as the person's `orchestrator.handoff`, and a thread on a machine started for one person is reached only for that person.
 - `404` for a thread the server doesn't have; `409` for one that isn't its workspace's orchestrator or can't take a fresh session now (another handoff running, parked, ended); `400` for a body that isn't one.
 
+## A thread's open ports
+
+A person's own app can reach a dev server a thread runs on its joined machine, such as to open it on
+their computer's localhost. Both paths are a member's, with their signed statement:
+
+- `GET /threads/ports?thread=<id>` answers `{ports: [{port, command}]}`: what listens on port 1024
+  or above and works in one of the thread's folders there, or was started by something that does.
+  The machine's host, its agents and whatever started the host are never listed. A server in a
+  container the thread started isn't found.
+- `GET /threads/ports/connect?thread=<id>&port=<port>`, a WebSocket, is one TCP connection to a port
+  the first lists; any other port is refused. Binary messages carry its bytes both ways. The text
+  message `end` says that a side has no more to send. The caller says how many bytes it has passed
+  on in all with `took <n>`, and is sent at most 1 MiB beyond that. It closes with `1000` when the
+  port's side ended and `1011` when the port didn't answer.
+
+Both are refused where a terminal on the thread would be: to a viewer, on another person's machine,
+on a thread the person may not see, and on a machine that also holds one. The first connection of a
+person to a port is in the record (`thread.ports.connect`), and again after 15 minutes. A connection
+ends 15 minutes after it opened, as the app's own does, so a proxy that ends a sign-in needn't close
+it. The machine's host names `loopback-tunnels` and `open-ports`; an older one is answered `409`.
+
 ## A person's thread started in repositories
 
 The platform can start a thread for a person it signed in, in one or more repositories, as New task would start one: a new worktree in the first repository, where the session opens, one on the same branch in each other, and the person's first message. Every repository is otherwise equal: each one's own rules go into the session ([a workplace of repositories](THREAD_PROFILES.md#a-workplace-of-repositories)).

@@ -269,6 +269,10 @@ export const HostPortScan = Schema.Struct({
 });
 export type HostPortScan = typeof HostPortScan.Type;
 
+/** A port open on the host, and what listens on it: a command line cut short, secrets left out. */
+export const HostOpenPort = Schema.Struct({ port: Schema.Int, command: Schema.String });
+export type HostOpenPort = typeof HostOpenPort.Type;
+
 /** A loopback address `host.loopback.open` connects to; `localhost` tries IPv4, then IPv6. */
 export const LoopbackHost = Schema.Literals(["127.0.0.1", "::1", "localhost"]);
 export type LoopbackHost = typeof LoopbackHost.Type;
@@ -680,6 +684,15 @@ export const HostRpcs = RpcGroup.make(
   ...hostSharedRpcs(readErrors),
   ...hostThreadPlacesRpcs(readErrors),
   Rpc.make("host.ports.scan", { success: HostPortScan, error: HostFailed }),
+  Rpc.make("host.ports.open", {
+    payload: {
+      folders: Schema.Array(Schema.String.check(Schema.isMaxLength(4096))).check(
+        Schema.isMaxLength(64),
+      ),
+    },
+    success: Schema.Array(HostOpenPort),
+    error: HostFailed,
+  }),
   Rpc.make("host.loopback.open", {
     payload: { tunnelId: LoopbackTunnelId, host: LoopbackHost, port: LoopbackPort },
     success: LoopbackEvent,

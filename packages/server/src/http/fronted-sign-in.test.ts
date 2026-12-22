@@ -5,7 +5,7 @@
 import { PERSON_NAMES_NO_ID } from "../rpc/handlers/threads.ts";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync } from "node:fs";
-import { createServer, request as httpRequest } from "node:http";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, layer } from "@effect/vitest";
@@ -58,11 +58,13 @@ import { ACTOR_HEADER, actorHeadersForTests } from "./actor.ts";
 import { ORIGIN_KEY_HEADER, tokenCookieName } from "./auth.ts";
 import { SERVICE_TYP, IDENTITY_HEADER } from "./fronted-identity.ts";
 import { makeTestProxy } from "./fronted-identity.testing.ts";
+import { get, post, upgrade } from "./fronted-requests.testing.ts";
 import { LOCAL_APP_HEADER } from "./local-app.ts";
 import { generateHostKey, HOST_MCP_PATH, hostIdOf } from "../host/machine-keys.ts";
 import { privateJsonFile } from "./remote-sessions.ts";
 import { HOST_PATHS, MACHINES_LIST_PATH } from "./machine-routes.ts";
 import { REMOTE_STATUS_PATH } from "./remote-access.ts";
+import { THREAD_PORTS_PATHS } from "../ports/thread-ports-route.ts";
 import { WORKSPACE_TRANSFER_PATHS } from "../transfer/routes.ts";
 import { LaunchToken, serverPort, ServerLayer } from "./server.ts";
 
@@ -153,89 +155,6 @@ const info = Effect.gen(function* () {
   const { token, cookie, originKey } = yield* LaunchToken;
   return { port: serverPort(yield* HttpServer.HttpServer), token, cookie, originKey };
 });
-
-/** A plain request to the server, as the proxy (or anyone who reached the port) would send it. */
-const get = (port: number, path: string, headers: Record<string, string> = {}) =>
-  Effect.promise(
-    () =>
-      new Promise<{ status: number; body: string; setCookie: string }>((resolve, reject) => {
-        const req = httpRequest({ host: "127.0.0.1", port, path, headers, agent: false }, (res) => {
-          let body = "";
-          res.setEncoding("utf8");
-          res.on("data", (chunk: string) => (body += chunk));
-          res.on("end", () =>
-            resolve({
-              status: res.statusCode ?? 0,
-              body,
-              setCookie: res.headers["set-cookie"]?.[0] ?? "",
-            }),
-          );
-        });
-        req.on("error", reject);
-        req.end();
-      }),
-  );
-
-/** A POST of `body`, as the proxy would pass it on. */
-const post = (port: number, path: string, body: string, headers: Record<string, string> = {}) =>
-  Effect.promise(
-    () =>
-      new Promise<{ status: number; body: string }>((resolve, reject) => {
-        const req = httpRequest(
-          {
-            host: "127.0.0.1",
-            port,
-            path,
-            method: "POST",
-            agent: false,
-            headers: {
-              "content-type": "application/json",
-              "content-length": String(Buffer.byteLength(body)),
-              ...headers,
-            },
-          },
-          (res) => {
-            let text = "";
-            res.setEncoding("utf8");
-            res.on("data", (chunk: string) => (text += chunk));
-            res.on("end", () => resolve({ status: res.statusCode ?? 0, body: text }));
-          },
-        );
-        req.on("error", reject);
-        req.end(body);
-      }),
-  );
-
-/** The status a WebSocket upgrade of `/ws` gets: 101 when accepted. */
-const upgrade = (port: number, headers: Record<string, string>) =>
-  Effect.promise(
-    () =>
-      new Promise<number>((resolve, reject) => {
-        const req = httpRequest({
-          host: "127.0.0.1",
-          port,
-          path: "/ws",
-          agent: false,
-          headers: {
-            connection: "Upgrade",
-            upgrade: "websocket",
-            "sec-websocket-version": "13",
-            "sec-websocket-key": randomBytes(16).toString("base64"),
-            ...headers,
-          },
-        });
-        req.on("upgrade", (_res, socket) => {
-          socket.destroy();
-          resolve(101);
-        });
-        req.on("response", (res) => {
-          res.resume();
-          resolve(res.statusCode ?? 0);
-        });
-        req.on("error", reject);
-        req.end();
-      }),
-  );
 
 /** An RPC client whose connection carries `headers`, living in the caller's scope. */
 const client = (port: number, headers: Record<string, string>) =>
@@ -412,6 +331,17 @@ describe("sign-in through a fronting proxy", () => {
         // Phone access and joining machines are the local sign-in's, which isn't here.
         for (const path of [REMOTE_STATUS_PATH, MACHINES_LIST_PATH, ...WORKSPACE_TRANSFER_PATHS])
           expect((yield* get(port, path, signedIn)).status).toBe(403);
+
+        // A thread's open ports are a person's to ask for, at the paths spelled exactly.
+        for (const path of THREAD_PORTS_PATHS) {
+          expect(yield* get(port, `${path}?thread=none&port=5173`, signedIn)).toMatchObject({
+            status: 404,
+            body: expect.stringContaining("NotFound"),
+          });
+          expect((yield* get(port, `${path}/?thread=none&port=5173`, signedIn)).status).toBe(403);
+          expect((yield* get(port, `${path}?thread=none&port=5173`)).status).toBe(401);
+          expect((yield* get(port, `${path}?thread=none&port=5173`, foreign)).status).toBe(403);
+        }
 
         // The platform's own statement reaches a workspace's way in and out, and no person's
         // page or socket.

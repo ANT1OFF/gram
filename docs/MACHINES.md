@@ -1149,6 +1149,9 @@ or `gram-host service install`.
   a thread on a joined machine browses that machine's loopback, so its tools reach the dev server
   it started there. This needs a host that names `loopback-tunnels`. The desktop app's Preview
   pane still reaches only this computer's loopback.
+- Behind a sign-in proxy, a person's own app can list the ports open for a thread's work on its
+  joined machine and connect to one ([Embedding](EMBEDDING.md#a-threads-open-ports)). This needs a
+  host that names `open-ports` as well.
 - A conversation forks only onto the machine it ran on, since its history is kept there: a fork of
   a joined machine's thread goes into a worktree on that machine, and a fork of one of this
   machine's threads stays here.
