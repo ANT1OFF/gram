@@ -74,8 +74,10 @@ test("the file tree jumps to a file, and n / p step through its hunks", async ({
   await expect(panel.getByRole("tree")).toHaveCount(0);
   await dragPanelEdge(page, -420);
   const tree = panel.getByRole("tree", { name: "Changed files" });
-  await expect(tree.getByRole("treeitem")).toHaveCount(8);
-  await expect(tree.getByRole("treeitem", { name: "src" })).toHaveAttribute(
+  await expect(tree.getByRole("treeitem")).toHaveCount(9);
+  await expect(tree.getByRole("group", { name: "Source" })).toBeVisible();
+  const tests = tree.getByRole("group", { name: "Tests" });
+  await expect(tests.getByRole("treeitem", { name: "src" })).toHaveAttribute(
     "aria-expanded",
     "true",
   );
@@ -99,6 +101,15 @@ test("the file tree jumps to a file, and n / p step through its hunks", async ({
   await page.getByRole("combobox", { name: "Message" }).press("n");
   await expect(page.getByRole("combobox", { name: "Message" })).toHaveValue("n");
   await expect(retry.locator("[data-hunk='0']")).toHaveAttribute("data-current", "true");
+
+  // v marks the file viewed and goes on to the next one left, past the lockfile; again takes it back.
+  await retry.locator("[data-diff-file-header]").focus();
+  await page.keyboard.press("v");
+  await expect(retry).toHaveAttribute("data-viewed", "viewed");
+  await expect(retry.locator("[data-diff-file-header]")).toHaveAttribute("aria-expanded", "false");
+  await expect(panel.getByTestId("diff-viewed")).toContainText("1 of");
+  await page.reload();
+  await expect(retry).toHaveAttribute("data-viewed", "viewed");
 
   // The tree hides from its toggle in the toolbar, and stays hidden across a reload.
   await panel.getByRole("button", { name: "File tree" }).click();

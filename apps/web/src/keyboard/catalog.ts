@@ -96,6 +96,12 @@ export const SHORTCUT_CATALOG: readonly ShortcutDefinition[] = [
   { id: "focus.toggle", keys: "mod+shift+.", label: "Hide side panels", group: "App" },
   { id: "panel.refresh", keys: "mod+alt+r", label: "Refresh Diff / PR panel", group: "App" },
   { id: "diff.toggle", keys: "mod+d", label: "Show / hide the diff", group: "App" },
+  {
+    id: "diff.viewed",
+    keys: "v",
+    label: "Mark the file viewed and go to the next",
+    group: "Navigation",
+  },
   { id: "diff.nextHunk", keys: "n", label: "Next change in the diff", group: "Navigation" },
   {
     id: "diff.previousHunk",

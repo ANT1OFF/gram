@@ -1,5 +1,5 @@
 import type { DiffFile } from "@gram/contracts";
-import { ChevronRight, Folder, FolderOpen } from "lucide-react";
+import { Check, ChevronRight, Folder, FolderOpen } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type FocusEvent, type ReactNode } from "react";
 
 import { pathDragProps, type DraggedPath } from "@/composer/path-drag";
@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 
 import { FILE_STATUS } from "./diff-files";
 import type { DiffTreeNode } from "./diff-tree-model";
+import type { Viewed } from "./use-viewed";
 import { treeKeyDown } from "./files/file-tree";
 
 const indent = (depth: number) => ({ paddingInlineStart: `${(depth - 1) * 12 + 4}px` });
@@ -23,6 +24,7 @@ export function DiffTree({
   onJump,
   className,
   dragOf,
+  viewed,
 }: {
   nodes: readonly DiffTreeNode[];
   selected: string | undefined;
@@ -30,14 +32,15 @@ export function DiffTree({
   className?: string;
   /** What a file that still exists drags as: a mention for the composer. */
   dragOf?: ((path: string) => DraggedPath) | undefined;
+  viewed?: Viewed | undefined;
 }) {
   const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
   const [active, setActive] = useState<string>();
   const treeRef = useRef<HTMLUListElement>(null);
-  const toggle = (path: string) =>
+  const toggle = (key: string) =>
     setClosed((set) => {
       const next = new Set(set);
-      if (!next.delete(path)) next.add(path);
+      if (!next.delete(key)) next.add(key);
       return next;
     });
 
@@ -49,9 +52,21 @@ export function DiffTree({
     if (first !== undefined && first !== active) setActive(first);
   });
 
-  const level = (items: readonly DiffTreeNode[], depth: number) =>
+  const level = (items: readonly DiffTreeNode[], depth: number, section = ""): ReactNode =>
     items.map((node) => {
-      const key = node.kind === "dir" ? `dir:${node.path}` : node.file.path;
+      if (node.kind === "section") {
+        return (
+          <li key={`section:${node.name}`} role="none" className="not-first:pt-2">
+            <p aria-hidden className="px-1 pb-0.5 text-muted-foreground">
+              {node.name}
+            </p>
+            <ul role="group" aria-label={node.name}>
+              {level(node.children, depth, node.name)}
+            </ul>
+          </li>
+        );
+      }
+      const key = node.kind === "dir" ? `dir:${section}:${node.path}` : node.file.path;
       const common = {
         role: "treeitem",
         "aria-level": depth,
@@ -63,7 +78,7 @@ export function DiffTree({
         },
       } as const;
       if (node.kind === "dir") {
-        const open = !closed.has(node.path);
+        const open = !closed.has(key);
         return (
           <li
             key={key}
@@ -72,7 +87,7 @@ export function DiffTree({
             aria-expanded={open}
             onClick={(event) => {
               event.stopPropagation();
-              toggle(node.path);
+              toggle(key);
             }}
             onKeyDown={(event) => {
               if (event.target !== event.currentTarget) return;
@@ -82,7 +97,7 @@ export function DiffTree({
                 event.key === (open ? "ArrowLeft" : "ArrowRight")
               ) {
                 event.preventDefault();
-                toggle(node.path);
+                toggle(key);
               }
             }}
           >
@@ -101,7 +116,7 @@ export function DiffTree({
               )}
               <span className="min-w-0 truncate">{node.name}</span>
             </Row>
-            {open && <ul role="group">{level(node.children, depth + 1)}</ul>}
+            {open && <ul role="group">{level(node.children, depth + 1, section)}</ul>}
           </li>
         );
       }
@@ -131,6 +146,7 @@ export function DiffTree({
             name={node.name}
             depth={depth}
             selected={selected === node.file.path}
+            viewed={viewed?.of(node.file.path) === "viewed"}
           />
         </li>
       );
@@ -180,19 +196,25 @@ function FileRow({
   name,
   depth,
   selected,
+  viewed,
 }: {
   file: DiffFile;
   name: string;
   depth: number;
   selected: boolean;
+  viewed: boolean;
 }) {
   const status = FILE_STATUS[file.status];
   return (
     <Row depth={depth} title={`${file.path} · ${status.label}`} selected={selected}>
-      <span aria-hidden className="size-3 shrink-0" />
+      <span className="flex size-3 shrink-0 items-center text-muted-foreground">
+        {viewed && <Check aria-label="Viewed" className="size-icon-chip" />}
+      </span>
       <status.icon aria-hidden className={cn("size-icon-row shrink-0", status.tone)} />
       <span className="sr-only">{status.label}</span>
-      <span className="min-w-0 flex-1 truncate font-mono">{name}</span>
+      <span className={cn("min-w-0 flex-1 truncate font-mono", viewed && "text-muted-foreground")}>
+        {name}
+      </span>
       {(file.additions > 0 || file.deletions > 0) && (
         <span className="shrink-0 font-mono tabular-nums">
           {file.additions > 0 && (
