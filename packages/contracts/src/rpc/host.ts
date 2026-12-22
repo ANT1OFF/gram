@@ -26,7 +26,7 @@ import { AgentKind, Checkout, ModelRef, PermissionMode, RequestAnswer } from "..
 import { FolderListing, FsFile, FsListing, HostFolderChecked } from "../fs.ts";
 import { GitState } from "../git.ts";
 import { ClaudeSignIn } from "../launch-checks.ts";
-import { HostId, ProfileId, RequestId, TerminalId, ThreadId } from "../ids.ts";
+import { HostId, RequestId, TerminalId, ThreadId } from "../ids.ts";
 import { hostSessionCarryRpcs } from "./host-session-carry.ts";
 import { hostThreadPlacesRpcs } from "./host-thread-places.ts";
 import { hostSharedRpcs } from "./host-shared.ts";
@@ -93,7 +93,8 @@ export const HOST_REQUIRED_CAPABILITIES: ReadonlyArray<HostCapability> = [
 ];
 
 import { HostFeature } from "./host-features.ts";
-export { HostFeature };
+import { HostAgentReload } from "./host-reload.ts";
+export { HostAgentReload, HostFeature };
 
 /** `HostHello.diskId` and `bootId`: a random id, as a host writes it. */
 export const HostDiskId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{8,64}$/));
@@ -480,6 +481,14 @@ export const HostSessionOpen = Schema.Struct({
    */
   dreamFilesOnly: Schema.optionalKey(Schema.Boolean),
   /**
+   * The session reads and answers, and can do nothing else (`OpenSessionOptions.readOnly`). A host
+   * built before it would drop the field and open a session that writes, so it is sent only to one
+   * that names `read-only-sessions`.
+   */
+  readOnly: Schema.optionalKey(Schema.Boolean),
+  /** The thread it is a side chat of (`OpenSessionOptions.sideOf`); `threadId` is the side chat's. */
+  sideOf: Schema.optionalKey(ThreadId),
+  /**
    * The control plane lets only a person answer the agent's forms (`QuestionRequest.personOnly`),
    * so the session may offer the agent forms (`OpenSessionOptions.personAnswersForms`). A control
    * plane built before it never sends it, and its sessions offer none; a host built before it
@@ -527,17 +536,6 @@ export const HostSignInStart = Schema.Union([
   Schema.Struct({ authorizationUrl: Schema.String }),
   Schema.Literal("started"),
 ]);
-
-/** What the host's agents keep across sessions, dropped so the next session reads it afresh. */
-export const HostAgentReload = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("runtime") }),
-  Schema.Struct({
-    kind: Schema.Literal("config"),
-    profileId: Schema.optionalKey(ProfileId),
-  }),
-  Schema.Struct({ kind: Schema.Literal("allConfig") }),
-]);
-export type HostAgentReload = typeof HostAgentReload.Type;
 
 const session = { handle: Schema.String };
 const sessionErrors = Schema.Union([AgentUnavailable, HostFailed]);

@@ -47,6 +47,7 @@ export * from "./fs-search.ts";
 export * from "./outputs.ts";
 export * from "./docs.ts";
 export * from "./pages.ts";
+export * from "./side-chat.ts";
 export * from "./credential-paths.ts";
 export * from "./file-refs.ts";
 export * from "./file-edit.ts";

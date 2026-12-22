@@ -29,10 +29,21 @@ export async function copyMarkdown(text: string, options: { toast?: boolean } = 
   }
 }
 
-/** Copies a task's whole command, which the line and its tooltip show only the start of. */
-export function CopyButton({ command, testId }: { command: string; testId: string }) {
+/**
+ * Copies a task's whole command, which the line and its tooltip show only the start of, or what
+ * else `what` names.
+ */
+export function CopyButton({
+  command,
+  testId,
+  what = "command",
+}: {
+  command: string;
+  testId: string;
+  what?: string;
+}) {
   const [copied = false, flash] = useFlash(COPIED_MS);
-  const label = copied ? "Copied" : "Copy command";
+  const label = copied ? "Copied" : `Copy ${what}`;
   return (
     <Hint
       label={label}

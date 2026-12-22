@@ -42,6 +42,7 @@ import { useWorkspacePause } from "@/orchestration/workspace-pause-button";
 import { RunScriptMenuItems } from "@/scripts/run-script-menu";
 import { useProjectScripts } from "@/scripts/use-project-scripts";
 import { openWorkspaceSettings } from "@/settings/workspace-sheet";
+import { SideChatMenuItem } from "@/side-chat/side-chat-menu-item";
 import { GRID_PRESETS, PRESET_LABELS, useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 import { pauseClock } from "@/thread/orchestration-model";
@@ -600,6 +601,8 @@ export interface TitlebarFolds {
   readonly settings: boolean;
   /** The usage meter. */
   readonly usage: boolean;
+  /** The thread the side chat's button opens it for. */
+  readonly sideChat: ThreadId | undefined;
 }
 
 function useFolded(folds: TitlebarFolds | undefined) {
@@ -652,6 +655,9 @@ function OverflowPortal({
               </>
             )}
             {(thread !== undefined || workspace) && SEPARATOR}
+            {!phone && (
+              <SideChatMenuItem threadId={folds?.sideChat} keys={<Keys id="sideChat.toggle" />} />
+            )}
             <ViewSubmenu threadId={thread?.id} />
             {phone && <PhoneWindowItems />}
             {!phone && (folded.usage || folded.settings) && (

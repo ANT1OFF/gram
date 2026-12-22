@@ -3,7 +3,7 @@ import { create } from "zustand";
 
 /** Where a noted passage was selected: the thread's view it came from, named as the user sees it. */
 export interface TextNoteSource {
-  readonly kind: "doc" | "reply" | "file";
+  readonly kind: "doc" | "reply" | "file" | "sideChat";
   /** "Plan: deterministic retry test", "the agent's reply", "src/retry.ts". */
   readonly label: string;
 }
@@ -82,6 +82,7 @@ const SOURCE: Record<TextNoteSource["kind"], string> = {
   doc: "the doc",
   reply: "a reply in this thread",
   file: "the file",
+  sideChat: "a side chat about this thread",
 };
 
 /**
@@ -93,7 +94,9 @@ export function withTextNotes(notes: readonly TextNote[], typed: string): string
   if (notes.length === 0) return typed;
   const blocks = notes.map((n) => {
     const where =
-      n.source.kind === "reply" ? SOURCE.reply : `${SOURCE[n.source.kind]} "${n.source.label}"`;
+      n.source.kind === "reply" || n.source.kind === "sideChat"
+        ? SOURCE[n.source.kind]
+        : `${SOURCE[n.source.kind]} "${n.source.label}"`;
     const quoted = n.quote
       .split("\n")
       .map((line) => (line === "" ? ">" : `> ${line}`))

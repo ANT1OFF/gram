@@ -1,3 +1,4 @@
+import { type SideChatStore, sideChatStore } from "./side-chats.ts";
 import {
   completedReasonOf,
   decodePlan,
@@ -462,7 +463,7 @@ const StoredActorJson = Schema.Union([
   Schema.Struct({ person: Schema.optionalKey(Schema.String) }),
 ]);
 
-export interface ThreadStoreShape extends PrCreationStore {
+export interface ThreadStoreShape extends PrCreationStore, SideChatStore {
   readonly messageReceipt: ReturnType<typeof makeMessageReceipts>;
   usageOverview(
     query: UsageOverviewQuery,
@@ -2313,6 +2314,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
 
       return ThreadStore.of({
         messageReceipt: makeMessageReceipts(sql, receiptScope, commitReservation),
+        ...sideChatStore(sql, run),
         setCompletion,
         updateCompletion,
         listQueue: (threadId) =>
@@ -2624,6 +2626,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                 "wait_items",
                 "thread_wakes",
                 "thread_outputs",
+                "side_chats",
               ]) {
                 yield* sql`DELETE FROM ${sql(table)} WHERE thread_id = ${id}`;
               }
@@ -2673,6 +2676,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                 "wait_items",
                 "thread_wakes",
                 "thread_outputs",
+                "side_chats",
               ]) {
                 yield* sql`DELETE FROM ${sql(table)} WHERE thread_id = ${id}`;
               }

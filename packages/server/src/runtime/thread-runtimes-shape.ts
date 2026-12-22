@@ -48,6 +48,7 @@ import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 import type { ResumeHold, QueueHold, TurnHold } from "./turn-holds.ts";
 import type * as Scope from "effect/Scope";
+import type { SideChatsShape } from "./side-chats.ts";
 import type { ThreadReplay } from "../events/event-hub.ts";
 import type { ServerApprovalAnswer } from "./server-approvals.ts";
 import type {
@@ -232,6 +233,8 @@ export interface NoticeResult extends SendResult {
 }
 
 export interface ThreadRuntimesShape {
+  /** Questions beside a thread, answered by a read-only session of their own. */
+  readonly sideChats: SideChatsShape;
   /** The current silent-tool condition; absent once the turn streams again or ends. */
   quiet(threadId: ThreadId): Effect.Effect<WorkerQuiet | undefined, ThreadNotFound>;
   /** The agent is compacting its context, which streams nothing and may take a minute. */

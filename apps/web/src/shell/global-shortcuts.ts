@@ -1,6 +1,7 @@
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
 
+import { useApi } from "@/api/context";
 import { HISTORY_TEST_ID, useHistoryStore } from "@/history/history-view";
 import { toggleInbox } from "@/inbox/inbox-store";
 import { INBOX_TEST_ID } from "@/inbox/inbox-view";
@@ -23,6 +24,7 @@ import {
   type FocusDirection,
 } from "@/stores/layout";
 import { useRouteThreadId } from "@/shell/route-params";
+import { toggleSideChat } from "@/side-chat/side-chat-store";
 import { useThreadsStore } from "@/stores/threads";
 import { toggleOverviewSidebar } from "@/views/shell-layout";
 
@@ -68,6 +70,7 @@ export function useGlobalShortcuts() {
   const openSettings = useOpenSettings();
   const router = useRouter();
   const currentId = useRouteThreadId();
+  const api = useApi();
 
   useCompanionShortcut();
 
@@ -310,6 +313,18 @@ export function useGlobalShortcuts() {
       if (layout.panelTab === "diff" && fitShell(layout).panel !== "none") layout.togglePanel();
       else layout.revealPanel("diff", { thread: true });
     },
+  });
+
+  useShortcut({
+    id: "sideChat.toggle",
+    keys: "mod+alt+a",
+    label: "Show / hide the side chat",
+    group: "App",
+    when: () =>
+      currentId !== undefined &&
+      api.served.serves("sideChat.ask") &&
+      useLayoutStore.getState().panelBarred !== true,
+    run: () => currentId !== undefined && toggleSideChat(currentId),
   });
 
   useShortcut({

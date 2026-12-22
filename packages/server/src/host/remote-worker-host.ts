@@ -532,7 +532,10 @@ export const machineWorkerHost = (
             ...(machine.wanting === undefined ? {} : { wanting: machine.wanting }),
             ...(machine.admit === undefined
               ? {}
-              : { admit: (request: HostSessionOpen) => machine.admit?.(request.threadId) }),
+              : {
+                  admit: (request: HostSessionOpen) =>
+                    machine.admit?.(request.sideOf ?? request.threadId),
+                }),
           });
     return {
       id: machine.id,

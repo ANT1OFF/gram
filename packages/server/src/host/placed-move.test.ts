@@ -111,6 +111,19 @@ describe("a session waiting for a machine its thread was moved off", () => {
     ),
   );
 
+  it.effect("a side chat opens on its thread's machine", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { placed, opened, online } = setup();
+        online.add(GONE);
+        const agent = yield* placed.sessions.get("claude");
+        const side = ThreadId.make("side-1");
+        yield* agent.open({ threadId: side, sideOf: ID, cwd: PATH, readOnly: true });
+        expect(opened).toEqual([`${GONE}:${side}:${PATH}`]);
+      }),
+    ),
+  );
+
   it.effect("still opens on its own machine when that one comes back", () =>
     Effect.scoped(
       Effect.gen(function* () {

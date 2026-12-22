@@ -13,6 +13,7 @@ import { OrchestrationRpcs } from "./rpc/orchestration.ts";
 import { PageRpcs } from "./rpc/pages.ts";
 import { ProjectRpcs } from "./rpc/projects.ts";
 import { SettingsRpcs } from "./rpc/settings.ts";
+import { SideChatRpcs } from "./rpc/side-chat.ts";
 import { TerminalRpcs } from "./rpc/terminal.ts";
 import { ThreadRpcs } from "./rpc/threads.ts";
 
@@ -35,6 +36,7 @@ export const GramRpcGroups: readonly [
   typeof PageRpcs,
   typeof ProjectRpcs,
   typeof SettingsRpcs,
+  typeof SideChatRpcs,
   typeof TerminalRpcs,
   typeof ThreadRpcs,
 ] = [
@@ -52,6 +54,7 @@ export const GramRpcGroups: readonly [
   PageRpcs,
   ProjectRpcs,
   SettingsRpcs,
+  SideChatRpcs,
   TerminalRpcs,
   ThreadRpcs,
 ];
@@ -75,5 +78,6 @@ export * from "./rpc/orchestration.ts";
 export * from "./rpc/pages.ts";
 export * from "./rpc/projects.ts";
 export * from "./rpc/settings.ts";
+export * from "./rpc/side-chat.ts";
 export * from "./rpc/terminal.ts";
 export * from "./rpc/threads.ts";

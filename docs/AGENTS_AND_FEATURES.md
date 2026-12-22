@@ -1106,6 +1106,27 @@ Gram never deletes the CLI's own files for it.
 Source: [agent switch](../packages/server/src/runtime/agent-switch.ts),
 [the sheet's words](../apps/web/src/thread/agent-switch-model.ts).
 
+## Side chats
+
+A side chat asks about a thread while its agent works (the right panel's Side chat tab, ⌘⌥A, or
+"Ask in side chat" on selected text). The agent sees none of it until the person adds an answer to
+the thread, where it waits in the composer as a quoted note.
+
+- **Its own session.** The question goes to a session forked from the thread's at the last turn it
+  finished, told in words what happened since. When the fork can't be opened, a fresh session gets
+  the recent conversation as text. The session closes 5 minutes after an answer, and the next
+  question resumes it.
+- **Read-only.** Claude Code gets Read, Grep and Glob, and every other call is refused before it
+  runs. Codex runs in its own read-only sandbox with web search off. Neither gets Gram's tools, an
+  MCP server or the browser. Your own Claude hooks still run.
+- **One a thread**, shared by whoever sees the thread. A second question waits for the first to be
+  answered or stopped. Clear forgets it, and deletes the agent's session file on this computer; on a
+  joined machine that file stays.
+- **Where it works:** Claude Code and Codex. A joined machine needs a gram-host that names
+  `read-only-sessions`. A thread that moved to a server is asked about there.
+- **Cost:** the first question reads the whole conversation again. Its usage counts on the
+  account, not in the thread's own figures.
+
 ## App-tool approval results
 
 Supervised and Publish workspaces can run Codex orchestrators and workers on your
