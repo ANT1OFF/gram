@@ -18,6 +18,7 @@
 * **server:** read the thread list once for everyone who asks at the same time ([#1441](https://github.com/ANT1OFF/gram/issues/1441)) ([68ef505](https://github.com/ANT1OFF/gram/commit/68ef50564cd209670cf61c5b4fcb315671716c4b))
 * settle a notice whose steer was overtaken before the agent answered ([#1436](https://github.com/ANT1OFF/gram/issues/1436)) ([5ba9279](https://github.com/ANT1OFF/gram/commit/5ba92791c308564237031f7bb06a1bdc8c66bc5b))
 * use Claude family aliases in recommended models and settings ([#1427](https://github.com/ANT1OFF/gram/issues/1427)) ([cb8518e](https://github.com/ANT1OFF/gram/commit/cb8518e9fdd762034ab8184fde9f7e02e5623468))
+* **web:** streamed text, tool calls and busy lists no longer flicker ([#1447](https://github.com/ANT1OFF/gram/issues/1447)) ([5f7caa4](https://github.com/ANT1OFF/gram/commit/5f7caa4289a55108c98864cde79831df09dc9aae))
 
 
 ### Performance Improvements
