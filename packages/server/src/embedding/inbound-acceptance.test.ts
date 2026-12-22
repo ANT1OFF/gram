@@ -132,6 +132,8 @@ const SCHEDULER_TOKEN = "scheduler-acceptance-token-0123456789";
 const scheduler = {
   timers: new Map<string, number>(),
   calls: [] as Array<{ readonly method: string; readonly path: string; readonly auth?: string }>,
+  /** The pull requests the server last said it waits on. */
+  waits: undefined as unknown,
 };
 const schedulerServer = createServer((req, res) => {
   let text = "";
@@ -143,7 +145,8 @@ const schedulerServer = createServer((req, res) => {
       path: req.url ?? "",
       ...(req.headers.authorization === undefined ? {} : { auth: req.headers.authorization }),
     });
-    if (req.method === "PUT")
+    if (req.url === "/v1/repo-waits") scheduler.waits = JSON.parse(text);
+    else if (req.method === "PUT")
       scheduler.timers.set(key, (JSON.parse(text) as { atMs: number }).atMs);
     if (req.method === "DELETE") scheduler.timers.delete(key);
     res.writeHead(200).end();
@@ -924,6 +927,49 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
       yield* eventually(
         "the timer withdrawn",
         Effect.sync(() => !scheduler.timers.has(key)),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("tells the scheduler which pull request a wake waits on, until it is cancelled", () =>
+    Effect.gen(function* () {
+      const at = yield* port;
+      const runtimes = yield* ThreadRuntimes;
+      const control = yield* FakeAgentControl;
+      github.checks = "pending";
+      const repo = makeRepo(join(tmp, "waits"));
+      const thread = yield* runtimes.create({
+        projectRoot: repo,
+        checkout: { kind: "main", path: repo },
+      });
+      yield* call(at, "/embed/v1/thread-messages", {
+        token: TOKEN,
+        body: { threadId: thread.id, person: { id: "user-7" }, key: "w-1", text: "Wait for CI." },
+      });
+      const session = yield* control.latest(thread.id);
+      const wake = (yield* session.callTool("schedule_wake", {
+        note: "Take it further",
+        onPr: "acme/web#7",
+        on: ["merged", "checksSettled"],
+      })) as { readonly id: string };
+      yield* eventually(
+        "the wake's fallback time registered",
+        Effect.sync(() => scheduler.timers.has(`wake:${wake.id}`)),
+      );
+      const waits = Effect.sync(() => JSON.stringify(scheduler.waits));
+      const waiting = {
+        waits: [{ repo: "acme/web", number: 7, kinds: ["pull_request", "check"] }],
+      };
+      yield* eventually(
+        "the pull request registered",
+        Effect.map(waits, (told) => told === JSON.stringify(waiting)),
+        12_000,
+      );
+      yield* session.callTool("cancel_wake", { id: wake.id });
+      yield* eventually(
+        "the pull request withdrawn",
+        Effect.map(waits, (told) => told === JSON.stringify({ waits: [] })),
+        12_000,
       );
     }).pipe(Effect.scoped),
   );

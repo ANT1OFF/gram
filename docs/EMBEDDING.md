@@ -193,6 +193,43 @@ What to rely on:
 - A routine that watches for events registers each of its looks, a few minutes apart, so such a
   routine keeps waking a server that would otherwise idle.
 
+### Pull requests waited on
+
+A stopped server hears no repository event, so an agent waiting on a pull request would be told
+only when its wake's fallback time came, up to a week later. With `GRAM_SCHEDULER_URL` set and
+`GRAM_REPO_EVENTS=pushed`, the server also tells the scheduler which pull requests its agents wait
+on:
+
+```http
+PUT <GRAM_SCHEDULER_URL>/repo-waits
+Authorization: Bearer <GRAM_SCHEDULER_TOKEN>
+
+{ "waits": [ { "repo": "acme/web", "number": 12, "kinds": ["pull_request", "check"] } ] }
+```
+
+- The body is the whole list, and replaces the last one: an empty list is waiting on nothing. It
+  is sent seconds after the server starts and after each change, and carries at most 200, those of
+  the threads last active.
+- A pull request is in it while a wake (`schedule_wake` with `onPr`) or a dependency (`depends_on`)
+  waits on it, and while a thread monitors its checks or reviews, babysits it or merges it when
+  ready. A parked thread waits on nothing, nor does one in a paused workspace, and a pull request
+  that merged or closed is waited on by nobody.
+- `repo` is in lower case; compare it without regard to case.
+- `kinds` are the kinds of [event](#pushed-repository-events) that can end the wait. An event of
+  another kind needn't start the server.
+
+For an event that matches, start the server and send it the event on `/embed/v1/repo-events`. The
+wait stays registered until the server withdraws it: the server reads the pull request and decides
+whether the wait is over, so a mistaken match costs one start and one read. A scheduler that
+doesn't keep these answers `404`; the server carries on without, and offers the list again every ten
+minutes.
+
+GitHub names no number in a check on a fork's pull request, nor in a commit status, so neither
+matches a wait. Those are seen when the server next runs, at the latest at the wake's fallback time.
+
+Watched workflow runs (`run_monitor`), event routines and wakes on other conditions, such as a
+branch moving, aren't in the list. They are looked at while the server runs, and by their own time.
+
 ## An object store
 
 With `GRAM_OBJECT_STORE_URL` set, attachments, docs and the files threads produce are kept in the deployment's object store as well as on the server's disk, so they outlive that disk and it can stay small. The data folder stays what the server reads and writes; the store is its mirror.
