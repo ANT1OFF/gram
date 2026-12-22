@@ -2168,7 +2168,9 @@ locked dependencies. Gram reads the lockfiles at the root of the commit and runs
 install: Bun, pnpm, Yarn or npm, then uv, Cargo and Go. Two JavaScript lockfiles say nothing about
 which is current, so neither runs. This install has a 10-minute limit. Commit `.gram/setup` to
 replace it, or a script that only exits to turn it off. A personal machine runs no install that
-the repository didn't commit.
+the repository didn't commit. Install scripts of the packages themselves run where the package
+manager allows them (npm does by default), before any agent has chosen to install anything. They
+have the machine's network rules and no agent or clone credentials.
 
 Hooks run from the checkout root using the machine's login-shell PATH, with stdin closed.
 `GRAM_WORKTREE` names that directory and `GRAM_SETUP=1` or `GRAM_RESUME=1` names the phase.
