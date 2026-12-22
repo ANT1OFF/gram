@@ -152,6 +152,8 @@ export interface ServerConfigShape {
    * this way unless they are on (`host/headless.ts`).
    */
   readonly headless?: boolean;
+  /** How long a session waits for its machine to dial in (`WAKE_WAIT_MS`); only tests set it. */
+  readonly machineWaitMs?: number;
   /**
    * `GRAM_MERGE_UNAVAILABLE=<why>`: this deployment can't merge a pull request (an embedder whose
    * GitHub route refuses merges). Agents aren't offered merging, and the merge tools refuse up

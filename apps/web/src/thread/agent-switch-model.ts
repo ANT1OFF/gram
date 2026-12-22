@@ -411,6 +411,12 @@ export const defaultTarget = (input: {
   const runs = (id: string) => {
     if (id === current.model) return true;
     if (family !== "" && id.startsWith(`claude-${family}-`)) return true;
+    if (
+      current.agent === "claude" &&
+      /^[a-z]+$/.test(id) &&
+      current.model.startsWith(`claude-${id}-`)
+    )
+      return true;
     const row = findListed(current.agent, input.currentModels ?? [], id);
     return row !== undefined && (row.id === current.model || row.resolvedId === current.model);
   };

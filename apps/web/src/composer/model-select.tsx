@@ -24,6 +24,7 @@ import { ModelCombobox } from "./model-picker";
 import {
   allowedModels,
   CUSTOM_GROUP,
+  isModelOffered,
   MODEL_SEARCH_THRESHOLD,
   modelOptions,
   offeredModels,
@@ -167,10 +168,7 @@ function useModelListing(
   const listed = offeredModels(listing.data?.models, agent, offered, profileId, paidBy);
   const replacement = offeredReplacement(listed, offered !== undefined, value);
   const notOffered =
-    offered !== undefined &&
-    listed !== undefined &&
-    value !== "" &&
-    !listed.some((model) => model.id === value || model.resolvedId === value);
+    offered !== undefined && listed !== undefined && value !== "" && !isModelOffered(listed, value);
   const shown = pickerModelId(listed, value) ?? value;
   const options = modelOptions(
     shownModels(agent, listed),

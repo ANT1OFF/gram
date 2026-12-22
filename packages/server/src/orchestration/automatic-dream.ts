@@ -44,7 +44,7 @@ export const defaultDreamModel = (
 
 /**
  * The model a memory update runs on when nobody picked one: the recommendation's Scoped tier
- * (`claude-sonnet-5-6` on Claude Code, `gpt-6.2-sol` on Codex) on the harness of the saved default,
+ * (`sonnet` on Claude Code, `gpt-6.2-sol` on Codex) on the harness of the saved default,
  * since the update reads short, distilled records rather than transcripts and files what lasts.
  * A default on a gateway profile is kept as it is: that choice of where the text goes is the user's.
  */

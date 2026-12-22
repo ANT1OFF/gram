@@ -94,6 +94,26 @@ describe("transportRetryDelay", () => {
   });
 });
 
+describe("createConnectionMonitor", () => {
+  it("is open again from the first feed answered, however long another one takes", () => {
+    const monitor = createConnectionMonitor();
+    const states: string[] = [];
+    monitor.subscribe(() => states.push(monitor.get().status));
+    const [events, thread, quiet] = [Symbol("events"), Symbol("thread"), Symbol("quiet")];
+    for (const id of [events, thread, quiet]) monitor.failed(id, 1, 1000);
+    expect(monitor.get().status).toBe("reconnecting");
+    monitor.opened(events);
+    expect(monitor.get().status).toBe("open");
+    // The rest answer, or end, in their own time, and nothing is announced again.
+    monitor.opened(thread);
+    monitor.released(quiet);
+    expect(states).toEqual(["reconnecting", "open"]);
+    // The next drop counts as one.
+    monitor.failed(quiet, 1, 2000);
+    expect(monitor.get().status).toBe("reconnecting");
+  });
+});
+
 describe("resubscribing", () => {
   it("reopens a failed or ended stream and reports the connection state", async () => {
     const monitor = createConnectionMonitor();

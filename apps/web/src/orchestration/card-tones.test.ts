@@ -1,7 +1,7 @@
 import type { FeatureCard, FeatureCardWorker, ThreadId, WorkspaceId } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 
-import { calmCard, cardWorkerTone, stageLineShown } from "./card-tones";
+import { calmCard, cardShape, cardWorkerTone, reshapedAtOnce, stageLineShown } from "./card-tones";
 import type { RailFacts } from "./rail-model";
 
 const worker = (over: Partial<FeatureCardWorker> = {}): FeatureCardWorker => ({
@@ -102,5 +102,25 @@ describe("calmCard", () => {
       false,
     );
     expect(calmCard(card([]), working)).toBe(false);
+  });
+});
+
+describe("cardShape", () => {
+  it("tells a worker resting between turns from one whose card has something to report", () => {
+    const one = card([worker()]);
+    expect(cardShape(one, working)).toBe("line");
+    expect(cardShape(one, () => "idle")).toBe("resting");
+    for (const tone of ["needs", "error", "waiting", "attention"] as const)
+      expect(cardShape(one, () => tone)).toBe("card");
+    // At rest with a PR it is a card, as at work.
+    const withPr = card([worker({ prs: [{ repo: "acme/api", number: 7 }] })]);
+    expect(cardShape(withPr, () => "idle")).toBe("card");
+  });
+
+  it("changes shape at once for anything but a rest", () => {
+    expect(reshapedAtOnce("line", "card")).toBe(true);
+    expect(reshapedAtOnce("card", "line")).toBe(true);
+    expect(reshapedAtOnce("line", "resting")).toBe(false);
+    expect(reshapedAtOnce("resting", "line")).toBe(false);
   });
 });

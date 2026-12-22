@@ -60,8 +60,14 @@ test("native Codex web cards show supplied search, open and find metadata", asyn
 
 test("a run of tool calls folds into one line and opens to its cards", async ({ page }) => {
   await page.goto("/t/t-flaky");
-  // The turn folds its finished steps once it has gone past them.
-  await page.getByTestId("turn-fold").click({ timeout: 20_000 });
+  // Its calls stay rows of their own while the turn runs, and join once it is over and folded.
+  const approval = page.getByTestId("approval-card");
+  await expect(approval).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByTestId("tool-group")).toHaveCount(0);
+  await approval.getByTestId("approval-allow").click();
+  const fold = page.getByTestId("turn-fold");
+  await expect(fold).toHaveAttribute("data-state", "worked", { timeout: 30_000 });
+  await fold.click();
   const group = page.getByTestId("tool-group").first();
   const toggle = group.getByRole("button", { name: "Ran 1 command, read 1 file" });
   await expect(toggle).toHaveAttribute("aria-expanded", "false");

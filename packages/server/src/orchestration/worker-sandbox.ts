@@ -4,7 +4,6 @@ import {
   hostOf,
   ThreadId,
   type WorkerPacking,
-  type WorkerPlacement,
   workerPackingOf,
 } from "@gram/contracts";
 import { packingAllowed } from "@gram/contracts/worker-packing-allowance";
@@ -55,7 +54,6 @@ import {
   flightKey,
   workersNamedOn,
   reclaimedWords,
-  type SandboxPrepared,
   madeAlready,
   ownModeOf,
   sandboxOfDefault,
@@ -70,7 +68,7 @@ import {
   refusedStart,
   type SandboxAsk,
 } from "./worker-sandbox-plan.ts";
-export { givingBack, type SandboxPrepared } from "./worker-sandbox-plan.ts";
+export { givingBack, withPlaced, type SandboxPrepared } from "./worker-sandbox-plan.ts";
 
 const NONE_WORKING = Effect.succeed<ReadonlyArray<ThreadId>>([]);
 
@@ -201,23 +199,7 @@ export const makeWorkerSandbox = ({
       caller: ThreadId,
       input: SandboxAsk,
       given: WorkerSandbox | undefined,
-    ): Effect.Effect<
-      | {
-          readonly name: string;
-          /** Whether its provider gives machines back (`WorkerMachineSource.givesBack`). */
-          readonly givesBack: boolean;
-          /**
-           * Starts it where it isn't there, waits for it to come, and takes the worker's seat on
-           * it: run once the spawn goes ahead, in the scope the spawn runs in.
-           */
-          readonly prepare: Effect.Effect<SandboxPrepared, AppToolError, Scope.Scope>;
-          /** Whether it is still to come as `prepare` runs: one already there is admitted first. */
-          readonly arrives: boolean;
-          readonly placement: WorkerPlacement;
-        }
-      | undefined,
-      AppToolError
-    > =>
+    ): Effect.Effect<SeatedPlan | undefined, AppToolError> =>
       Effect.gen(function* () {
         const tool = "spawn_worker";
         const fail = (message: string) => new AppToolError({ tool, message });
@@ -598,6 +580,7 @@ export const makeWorkerSandbox = ({
               prepare,
               arrives: plan.prepare !== undefined,
               placement: placementOf(name, { ...sandbox, ...picks }, { packing, seat }),
+              ...(models === undefined ? {} : { models }),
             };
           });
         if (sandbox.shareWith !== undefined) {
@@ -647,7 +630,7 @@ export const makeWorkerSandbox = ({
           const already =
             again && joined().find((each) => each.id === hostOf(effectiveCheckout(again)));
           const kept = again?.spawnedBy?.placement;
-          if (already && kept) return madeAlready(already.name, source.givesBack, kept);
+          if (already && kept) return madeAlready(already.name, source.givesBack, kept, models);
           return yield* placeShared(
             {
               comingKey: JSON.stringify([caller, identity, key]),

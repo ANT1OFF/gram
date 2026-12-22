@@ -182,6 +182,8 @@ export const followingSessions = (
       return disk?.opened !== undefined && disk.seen !== undefined && disk.opened !== disk.seen;
     },
     moved: (handle) => moves.get(handle),
+    diskOf: (handle) => disks.get(handle)?.opened,
+    adopt: (handle, disk) => void disks.set(handle, { opened: disk, seen: disk }),
     computeIncidentReader: (handle) => {
       const record = disks.get(handle);
       return record === undefined ? undefined : () => computeIncident(record.departed);
@@ -329,6 +331,12 @@ export const followingSessions = (
     setModel: (handle, model) => call((s) => s.setModel(handle, model)),
     addDirectories: (handle, paths) => call((s) => s.addDirectories(handle, paths)),
     processId: (handle) => call((s) => s.processId(handle)),
+    retarget: (handle, mcp) =>
+      call(
+        (s) =>
+          s.retarget?.(handle, mcp) ??
+          Effect.fail(new HostFailed({ message: "This host can't point a session's app tools." })),
+      ),
     connectors: {
       status: (handle) => call((s) => s.connectors.status(handle)),
       reconnect: (handle, name) => call((s) => s.connectors.reconnect(handle, name)),

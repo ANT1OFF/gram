@@ -7,9 +7,11 @@ import {
   askWorkerMachine,
   awaitWorkerMachine,
   isWorkerMachineName,
+  modelRefusal,
   overTotalWords,
   parseOverTotal,
   pinRefusal,
+  resolveOfferedModel,
   resolveWorkerPicks,
   startWorkerMachine,
   workerMachineName,
@@ -401,5 +403,44 @@ describe("pinRefusal", () => {
     expect(pinRefusal("Example", rows, "opus", chosen)).toBeUndefined();
     expect(pinRefusal("Example", rows, "tier:lead", chosen)).toBeUndefined();
     expect(pinRefusal("Example", rows, undefined, chosen)).toBeUndefined();
+  });
+});
+
+describe("resolveOfferedModel and modelRefusal on pinned-only worker machines", () => {
+  const pinnedOnly = [
+    { agent: "claude", id: "claude-opus-5-5", label: "Opus 5.5" },
+    { agent: "claude", id: "claude-opus-5-6", label: "Opus 5.6" },
+    { agent: "claude", id: "claude-sonnet-5-6", label: "Sonnet 5.6" },
+  ];
+
+  it("allows a Claude family alias and resolves it to the newest offered pinned id", () => {
+    const opus = { agent: "claude", model: "opus", variant: "high" } as const;
+    expect(modelRefusal("Example", pinnedOnly, opus)).toBeUndefined();
+    expect(resolveOfferedModel(pinnedOnly, opus)).toEqual({
+      agent: "claude",
+      model: "claude-opus-5-6",
+      variant: "high",
+    });
+    const withNext = [...pinnedOnly, { agent: "claude", id: "claude-opus-5-7", label: "Opus 5.7" }];
+    expect(resolveOfferedModel(withNext, opus)).toEqual({
+      agent: "claude",
+      model: "claude-opus-5-7",
+      variant: "high",
+    });
+    const withAlias = [{ agent: "claude", id: "opus", resolvedId: "claude-opus-5-6" }];
+    expect(resolveOfferedModel(withAlias, opus)).toEqual({
+      agent: "claude",
+      model: "claude-opus-5-6",
+      variant: "high",
+    });
+    const olderPin = { agent: "claude", model: "claude-opus-5-5" } as const;
+    expect(resolveOfferedModel(pinnedOnly, olderPin)).toEqual(olderPin);
+  });
+
+  it("refuses naming the family when the provider offers no model of that family", () => {
+    const noOpus = [{ agent: "claude", id: "claude-sonnet-5-6", label: "Sonnet 5.6" }];
+    expect(modelRefusal("Example", noOpus, { agent: "claude", model: "opus" })).toContain(
+      "don't run claude:opus",
+    );
   });
 });

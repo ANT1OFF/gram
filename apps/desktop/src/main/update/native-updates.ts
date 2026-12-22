@@ -168,6 +168,9 @@ const FENCE_REASON: Readonly<
   teardown: "the server didn't stop cleanly",
 };
 
+const fenceReason = (error: UpdateTeardownRefused): string =>
+  error.shown ?? FENCE_REASON[error.teardown.reason];
+
 /** An error's message on one short line: electron-updater's can carry a stack or a whole feed. */
 export function oneLine(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
@@ -581,7 +584,7 @@ export function createNativeUpdates(options: NativeUpdatesOptions): NativeUpdate
           }
           const reason =
             error instanceof UpdateTeardownRefused
-              ? `Didn't restart: ${FENCE_REASON[error.teardown.reason]}. Nothing was installed.`
+              ? `Didn't restart: ${fenceReason(error)}. Nothing was installed.`
               : `Didn't restart: ${sentence(oneLine(error))} Nothing was installed.`;
           options.disarmQuit();
           if (
@@ -594,7 +597,7 @@ export function createNativeUpdates(options: NativeUpdatesOptions): NativeUpdate
             show();
             return result;
           }
-          const why = FENCE_REASON[error.teardown.reason];
+          const why = fenceReason(error);
           options.progress?.(`${sentence(why[0]!.toUpperCase() + why.slice(1))} Trying once more…`);
           let problem: string | undefined;
           try {
@@ -607,7 +610,10 @@ export function createNativeUpdates(options: NativeUpdatesOptions): NativeUpdate
             show();
             return result;
           }
-          log("info", `update: the stop was refused (${why}); stopping once more`);
+          log(
+            "info",
+            `update: the stop was refused (${FENCE_REASON[error.teardown.reason]}); stopping once more`,
+          );
           apply({ type: "installHeld", message: `Restarting once more: ${why}.` });
           stopped = false;
           continue;

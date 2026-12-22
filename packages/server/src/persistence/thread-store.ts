@@ -119,6 +119,7 @@ import { isLockWait, SearchCatchUp } from "../search/catch-up.ts";
 import type { WaitResolution, WaitRows } from "./wait-resolution.ts";
 import * as UpdateSeal from "./update-seal.ts";
 import * as WalCheckpointer from "./wal-checkpointer.ts";
+import { messageTextsAfter, type MessageTexts, type TextCursor } from "./message-texts.ts";
 import { captureReadWorker, layer as readWorkerLayer, withReadWorker } from "./read-worker.ts";
 import { readUsageOverview } from "../usage/query.ts";
 import type { UsageHistoryInput } from "../usage/history-reader.ts";
@@ -153,6 +154,7 @@ import {
 import { makeMessageReceipts } from "./message-receipts.ts";
 import { makeWaitRows } from "./wait-rows.ts";
 import { MergeFence, type PendingMerge } from "./merge-fence.ts";
+import { makeThreadList, rememberedRows } from "./thread-list.ts";
 import { DAY_MS } from "../zone-time.ts";
 import * as Predicate from "effect/Predicate";
 
@@ -726,11 +728,12 @@ export interface ThreadStoreShape extends PrCreationStore {
   messageCount(threadId: ThreadId): Effect.Effect<number>;
   /** Whether the thread has a message, or one in `role`, reading and decoding none of them. */
   hasMessages(threadId: ThreadId, role?: GramUIMessage["role"]): Effect.Effect<boolean>;
-  /** The text parts of `messagesWith`'s messages, in order. */
-  messageTextsWith(
+  /** `messageTextsAfter`: what the messages changed after `after` say, in the order they changed. */
+  messageTextsAfter(
     threadId: ThreadId,
-    needles: ReadonlyArray<string>,
-  ): Effect.Effect<ReadonlyArray<string>>;
+    after: TextCursor,
+    limit: number,
+  ): Effect.Effect<ReadonlyArray<MessageTexts>>;
   /** The conversation `closeThread` kept for a closed thread; empty once it left the closed list. */
   listClosedMessages(threadId: ThreadId): Effect.Effect<ReadonlyArray<GramUIMessage>>;
   /**
@@ -1780,7 +1783,20 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
           return thread;
         });
 
-      let listedThreads: { token: string; threads: ReadonlyArray<Thread> } | undefined;
+      const threadRows = rememberedRows((text) => decodeStored(Thread, text));
+      const listThreads = makeThreadList(sql, (rows) =>
+        readableRows(unreadable, "threads", rows, (r) => r.id, threadRows.decode).pipe(
+          Effect.tap((threads) =>
+            Effect.sync(() => {
+              threadRows.keepOnly(rows);
+              for (const thread of threads) {
+                noteForeignCheckouts(thread);
+                notePrivacy(thread);
+              }
+            }),
+          ),
+        ),
+      );
 
       const readThread = (id: ThreadId) =>
         sql<{ data: string }>`SELECT thread_json AS data FROM threads WHERE id = ${id}`.pipe(
@@ -2163,7 +2179,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
             const threads: Array<Thread> = [];
             const [unknown, unknownParked]: [Array<ThreadId>, Array<ThreadId>] = [[], []];
             for (const row of rows) {
-              const decoded = decodeStored(Thread, row.data);
+              const decoded = threadRows.decode(row);
               if (decoded.ok) {
                 threads.push(decoded.value);
                 continue;
@@ -2602,33 +2618,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
             ),
           ),
         ),
-        listThreads: run(
-          Effect.gen(function* () {
-            const [version] = yield* sql<{
-              token: string;
-            }>`SELECT hex(token) AS token FROM threads_version`;
-            if (version !== undefined && listedThreads?.token === version.token) {
-              return listedThreads.threads;
-            }
-            const rows = yield* sql<{
-              id: string;
-              data: string;
-            }>`SELECT id, thread_json AS data FROM threads ORDER BY sort_order, created_at`;
-            const threads = yield* readableRows(
-              unreadable,
-              "threads",
-              rows,
-              (r) => r.id,
-              (r) => decodeStored(Thread, r.data),
-            );
-            for (const thread of threads) {
-              noteForeignCheckouts(thread);
-              notePrivacy(thread);
-            }
-            listedThreads = version === undefined ? undefined : { token: version.token, threads };
-            return threads;
-          }),
-        ),
+        listThreads: run(listThreads),
         listThreadsForClaims: run(claimRows),
         updateThread,
         removeThread: (id) =>
@@ -2915,12 +2905,11 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                   WHERE thread_id = ${threadId} AND role = ${role}) AS found`
             ).pipe(Effect.map(([row]) => Number(row?.found) === 1)),
           ),
-        messageTextsWith: (threadId, needles) =>
-          messagesWith(threadId, needles).pipe(
-            Effect.map((messages) =>
-              messages.flatMap((message) =>
-                message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])),
-              ),
+        messageTextsAfter: (threadId, after, limit) =>
+          run(
+            messageTextsAfter(threadId, after, limit).pipe(
+              reads,
+              Effect.provideService(SqlClient.SqlClient, sql),
             ),
           ),
         messageMarks: (threadId, closed = false) =>

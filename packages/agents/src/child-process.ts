@@ -1,6 +1,15 @@
 import { batchFileInvocation, isWindowsBatchFile } from "@gram/contracts/shell";
-import type { EndedEvent } from "@gram/contracts";
+import type { EndedEvent, UnclosedSession } from "@gram/contracts";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { constants as osConstants } from "node:os";
+
+import {
+  endLaunchedAgent,
+  endOnceSeen,
+  findLaunchedAgent,
+  type LaunchedAgent,
+  pidExists,
+} from "./launched-agent.ts";
 
 export const isRunning = (child: ChildProcess): boolean =>
   child.exitCode === null && child.signalCode === null;
@@ -50,6 +59,7 @@ export const spawnServe = (
 
 const ownedAgents = new Map<ChildProcess, "serve" | "session">();
 const agentKinds = new WeakMap<ChildProcess, "serve" | "session">();
+const sessionThreads = new WeakMap<ChildProcess, string>();
 
 /**
  * Tracks `child` as an owned agent process until it exits; a spawn that failed is never tracked.
@@ -60,19 +70,23 @@ const agentKinds = new WeakMap<ChildProcess, "serve" | "session">();
  * while a turn is still under way, which no exit ends cleanly. A signal proves neither who sent it
  * nor that the session was saved (the SDK's own SIGTERM comes after a 2 s grace, whatever the CLI
  * was doing), so any signal, SIGTERM included, or another code fails the update's `agents`
- * essential.
+ * essential. A session given as its thread's id is named by it when it does (`unclosedSession`).
  */
 export const ownAgentChild = (
   child: ChildProcess,
-  kind: "serve" | "session",
+  owner: "serve" | "session" | { readonly thread: string },
   cleanExit: () => number | undefined = () => 0,
 ): void => {
   if (child.pid === undefined || !isRunning(child)) return;
+  const kind = typeof owner === "string" ? owner : "session";
+  if (typeof owner !== "string") sessionThreads.set(child, owner.thread);
   ownedAgents.set(child, kind);
   agentKinds.set(child, kind);
   child.once("exit", (code) => {
     ownedAgents.delete(child);
-    if (kind === "session" && code !== cleanExit()) notOrderly(child, false);
+    if (kind !== "session") return;
+    const clean = cleanExit();
+    if (code !== clean) notOrderly(child, false, clean === undefined);
   });
 };
 
@@ -95,9 +109,44 @@ export const endInputAndWait = (child: ChildProcess, boundMs: number): Promise<b
     child.stdin?.end();
   });
 
+interface Launched {
+  readonly agent: LaunchedAgent;
+  ending?: Promise<void>;
+  graceMs: number;
+}
+const launchedAgents = new WeakMap<ChildProcess, Launched>();
+const leftByLauncher = new Set<Launched>();
+
+/**
+ * Looks for the agent `child` runs when `child` is only a launcher script (see
+ * `findLaunchedAgent`), and from then on ends that agent once the launcher has exited, however it
+ * did: `stopChild` and an update's stop wait for it too, and it counts as running until it is
+ * gone. Call it once the agent is up; `args` are those `child` was started with. A launcher that
+ * exits during the lookup is followed no further, since its pid may be another's by then.
+ */
+export const followLaunchedAgent = async (
+  child: ChildProcess,
+  args: ReadonlyArray<string>,
+): Promise<void> => {
+  if (child.pid === undefined || !isRunning(child)) return;
+  const agent = await findLaunchedAgent(child.pid, child.spawnfile, args);
+  if (agent === undefined || !isRunning(child) || launchedAgents.has(child)) return;
+  const launched: Launched = { agent, graceMs: 3_000 };
+  launchedAgents.set(child, launched);
+  child.once("exit", () => {
+    leftByLauncher.add(launched);
+    launched.ending = endLaunchedAgent(agent, launched.graceMs).then((how) => {
+      if (how !== "asked") notOrderly(child, true);
+      if (how !== "running") leftByLauncher.delete(launched);
+      else void endOnceSeen(agent).then(() => leftByLauncher.delete(launched));
+    });
+  });
+};
+
 /** How many owned agent processes are still running. */
 export const runningOwnedAgents = (): number =>
-  [...ownedAgents.keys()].filter((child) => isRunning(child)).length;
+  [...ownedAgents.keys()].filter((child) => isRunning(child)).length +
+  [...leftByLauncher].filter(({ agent }) => pidExists(agent.pid)).length;
 
 /**
  * For an update only: stops every owned `serve` child through its normal `stopChild` path, then
@@ -115,10 +164,12 @@ export const stopOwnedAgentsForUpdate = async (
         isRunning(child) ? child.once("exit", () => resolve()) : resolve(),
       ),
   );
-  for (const [child, kind] of running) if (kind === "serve") void stopChild(child, graceMs);
+  const stops = running
+    .filter(([, kind]) => kind === "serve")
+    .map(([child]) => stopChild(child, graceMs));
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
-    Promise.all(exits),
+    Promise.all([...exits, ...stops, ...[...leftByLauncher].map(({ ending }) => ending)]),
     new Promise<void>((resolve) => (timer = setTimeout(resolve, boundMs))),
   ]);
   clearTimeout(timer);
@@ -131,26 +182,33 @@ interface ShutdownCheck {
 }
 let shutdownCheck: ShutdownCheck | undefined;
 
-/** An owned child's exit the shutdown check didn't take as orderly: kinds, codes and signals only. */
+/** An owned child's exit the shutdown check didn't take as orderly: ids, codes and signals only. */
 export interface NotOrderlyExit {
   readonly kind: "serve" | "session" | "other";
   readonly code: number | null;
   readonly signal: string | null;
   /** Its stop had to force it, or gave up waiting for it. */
   readonly forced: boolean;
+  /** The thread a `session` child ran for. */
+  readonly threadId?: string;
+  /** A `session` child ended with its turn still under way. */
+  readonly midTurn?: true;
 }
 
 const MAX_NOT_ORDERLY = 8;
 
-const notOrderly = (child: ChildProcess, forced: boolean) => {
+const notOrderly = (child: ChildProcess, forced: boolean, midTurn = false) => {
   if (shutdownCheck === undefined) return;
   shutdownCheck.orderly = false;
+  const threadId = sessionThreads.get(child);
   if (shutdownCheck.exits.length < MAX_NOT_ORDERLY)
     shutdownCheck.exits.push({
       kind: agentKinds.get(child) ?? "other",
       code: child.exitCode,
       signal: child.signalCode,
       forced,
+      ...(threadId === undefined ? {} : { threadId }),
+      ...(midTurn ? { midTurn } : {}),
     });
 };
 const stoppingChildren = new WeakSet<ChildProcess>();
@@ -224,19 +282,47 @@ export const beginChildShutdownCheck = (): (() => boolean) => {
 export const notOrderlyExits = (): ReadonlyArray<NotOrderlyExit> => [
   ...(shutdownCheck?.exits ?? []),
 ];
+const TERMINATED_EXIT_CODE = 128 + osConstants.signals.SIGTERM;
+
+/**
+ * The first agent session that kept the current shutdown check from passing, and how it ended, or
+ * one still running; undefined when only other agent processes did.
+ */
+export const unclosedSession = (): UnclosedSession | undefined => {
+  const exit = shutdownCheck?.exits.find(({ kind }) => kind === "session");
+  if (exit !== undefined)
+    return {
+      ...(exit.threadId === undefined ? {} : { threadId: exit.threadId }),
+      how:
+        exit.midTurn === true
+          ? "midTurn"
+          : exit.code === null || exit.code === TERMINATED_EXIT_CODE
+            ? "signalled"
+            : "code",
+      ...(exit.code === null ? {} : { code: exit.code }),
+    };
+  const running = [...ownedAgents].find(([child, kind]) => kind === "session" && isRunning(child));
+  if (running === undefined) return undefined;
+  const threadId = sessionThreads.get(running[0]);
+  return { ...(threadId === undefined ? {} : { threadId }), how: "running" };
+};
+
+const endedAsAsked = (child: ChildProcess): boolean =>
+  child.signalCode === null
+    ? child.exitCode === null ||
+      child.exitCode === 0 ||
+      (child.exitCode === TERMINATED_EXIT_CODE && stoppingChildren.has(child))
+    : child.signalCode === "SIGTERM" && stoppingChildren.has(child);
+
 const recordShutdownExit = (child: ChildProcess, forced: boolean) => {
-  if (
-    forced ||
-    (child.exitCode !== null && child.exitCode !== 0) ||
-    (child.signalCode !== null && (child.signalCode !== "SIGTERM" || !stoppingChildren.has(child)))
-  )
-    notOrderly(child, forced);
+  if (forced || !endedAsAsked(child)) notOrderly(child, forced);
 };
 
 /**
  * Ends the direct `child` (Windows also requests tree termination); resolves once it has exited. On Windows a shimmed server
  * runs under `cmd.exe`, and killing only that would orphan the agent, so `taskkill /T /F` ends the
- * whole tree. Elsewhere: SIGTERM, then SIGKILL if it hasn't exited within `graceMs`.
+ * whole tree. Elsewhere: SIGTERM, then SIGKILL if it hasn't exited within `graceMs`; an agent it
+ * was only the launcher of is ended after it (`followLaunchedAgent`).
  */
 export const stopChild = (child: ChildProcess, graceMs = 3_000): Promise<void> =>
   switchProtected.has(child)
@@ -244,8 +330,10 @@ export const stopChild = (child: ChildProcess, graceMs = 3_000): Promise<void> =
     : new Promise((resolve) => {
         if (!isRunning(child)) {
           recordShutdownExit(child, false);
-          return resolve();
+          return resolve(launchedAgents.get(child)?.ending);
         }
+        const launched = launchedAgents.get(child);
+        if (launched !== undefined) launched.graceMs = graceMs;
         stoppingChildren.add(child);
         let forced = false;
         const timer = setTimeout(() => {
@@ -257,7 +345,7 @@ export const stopChild = (child: ChildProcess, graceMs = 3_000): Promise<void> =
         child.once("exit", () => {
           clearTimeout(timer);
           recordShutdownExit(child, forced);
-          resolve();
+          resolve(launched?.ending);
         });
         if (process.platform === "win32" && child.pid !== undefined) {
           forced = true;

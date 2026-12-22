@@ -550,6 +550,10 @@ handle.update({
 });
 ```
 
+- `listed`: the models the deployment serves each agent (`{ id, name? }`), default first, used
+  when the agent cannot list its own models. Each row is named by its pinned id (`claude-sonnet-5-6`)
+  and labelled by `name` (or Gram's reading of the id, such as `"Sonnet 5.6"`).
+
 - `offered`: whether a listed model is offered, given `{ agent, id, runs, profile }`:
   - `id` is the id the agent lists it by.
   - `runs` is the pinned model id it runs, as the model catalogue (`resolveModel`) reads it. It is
@@ -560,6 +564,29 @@ handle.update({
   model that is not offered, and one that started on such a model (a discovered or saved default)
   moves to the offered default. A thread's own composer and a saved setting still show the model
   they have. It only narrows the list: your deployment still refuses a model it does not allow.
+
+- **Claude family choices vs session pins:** a saved preference, workspace charter, orchestrator
+  choice, or `POST /embed/v1/thread-starts` `model` (`{ agent: "claude", model }`) may hold a
+  Claude family name (`opus`, `sonnet`, `haiku`, `fable`, and `[1m]` variants such as `opus[1m]`)
+  in the existing `model` field, with no new field required; exact pinned ids continue to work
+  unchanged.
+  - **In the browser (`ShellModels.listed` / `ShellModels.offered`):** pickers and thread labels
+    resolve a family name against the browser's listed and offered models to show the version that
+    runs (such as `"Opus 5.6"`), and a new draft or task resolves it to the newest listed and
+    offered exact id (refusing with the family name if none is offered) before calling the server.
+  - **On an embedded or hosted server (including `POST /embed/v1/thread-starts`,
+    `POST /embed/v1/thread-start-model`, and task starts):** the server does not see
+    `ShellModels.listed` or `ShellModels.offered`. It resolves a Claude family name against the
+    agent's own model list on the machine the session runs on (or a hosted worker provider's
+    `OfferedModel` list for worker machines) and always sends the agent an exact pinned id — using
+    the row's reported `resolvedId` when the agent lists the alias, or the newest listed pinned id
+    of that family. If the model list cannot be read, is empty, has no model of that family, or
+    lists the alias without an exact id, the server refuses with a retryable error naming the
+    family rather than passing the family name to the agent.
+  - **What stays saved:** saved preferences and charters keep the family name and are never
+    overwritten with the pinned id; each fresh session stores and keeps its exact pinned id on
+    resume, and the next fresh session resolves again. Your deployment's refusal of any disallowed
+    model still decides.
 
 - `none`: the Model row's words when the agent has nothing to pick, with an optional link to one of
   your pages. The other agents' models stay pickable beside it. Where the list can't be read at
@@ -757,6 +784,18 @@ await mountGram({ element, server, appearance: "device" });
 ```
 
 The rest of the settings (the sidebar and panel, the overview) are still the server's.
+
+An app with accounts of its own can carry the mode and the built-in palette between a person's
+devices through the handle's `look`. `set` applies what you saved and `onChange` tells you of each
+choice the person makes, not of what `set` applied:
+
+```tsx
+const { look } = await mountGram({ element, server, appearance: "device" });
+look.set(saved);
+look.onChange((picked) => save(picked));
+```
+
+A palette the person made themselves stays on their device: `look` then names no palette.
 
 ### Gram's palette as data
 

@@ -11,6 +11,7 @@ import type * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type * as Fiber from "effect/Fiber";
 import type * as Scope from "effect/Scope";
+import type { OfferedModel } from "../embedding/worker-machines.ts";
 import type { WorkerSandbox } from "./tool-inputs.ts";
 
 /** What a spawn, or a move, asks the sandbox planner to place. */
@@ -115,6 +116,8 @@ export interface SeatedPlan {
   readonly prepare: Effect.Effect<SandboxPrepared, AppToolError, Scope.Scope>;
   readonly arrives: boolean;
   readonly placement: WorkerPlacement;
+  /** The models the provider's worker machines offer, when its choices listed them. */
+  readonly models?: ReadonlyArray<OfferedModel> | undefined;
 }
 
 type Placed = Pick<
@@ -224,13 +227,29 @@ export const madeAlready = (
   name: string,
   givesBack: boolean,
   placement: WorkerPlacement,
+  models?: ReadonlyArray<OfferedModel> | undefined,
 ): SeatedPlan => ({
   name,
   givesBack,
   prepare: Effect.succeed({}),
   arrives: false,
   placement,
+  ...(models === undefined ? {} : { models }),
 });
+
+/** Attaches a planned sandbox's machine, placement and offered models to a spawn input. */
+export const withPlaced = <T extends Record<string, unknown>>(
+  asked: T,
+  placed: Pick<SeatedPlan, "name" | "placement" | "models"> | undefined,
+) =>
+  placed === undefined
+    ? asked
+    : {
+        ...asked,
+        machine: placed.name,
+        placement: placed.placement,
+        ...(placed.models === undefined ? {} : { offeredModels: placed.models }),
+      };
 
 /** How a spawn asking for a machine of its own has it started. */
 export const ownModeOf = (sandbox: WorkerSandbox): "exclusive" | "dedicated" | "own" =>

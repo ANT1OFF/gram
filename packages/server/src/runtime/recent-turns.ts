@@ -1,8 +1,15 @@
+import type { AgentKind } from "@gram/contracts";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { fromStoredMessages } from "../orchestration/transcripts.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { Runtime } from "./runtime-state.ts";
-import { HANDOFF_TURNS_TOKENS, renderRecentTurns } from "./switch-handoff.ts";
+import {
+  HANDOFF_TURNS_TOKENS,
+  renderLostSession,
+  renderMovedSession,
+  renderRecentTurns,
+} from "./switch-handoff.ts";
 
 /** How many of a thread's last messages a session that lost its conversation is given from. */
 export const LOST_SESSION_MESSAGES = 200;
@@ -35,3 +42,26 @@ export const recentTurnsOf = (
     );
     return turns.kept === 0 ? undefined : turns.text;
   });
+
+/** Renders a lost or moved session's recovery preamble from its recent turns, logging read failures. */
+export const lostSessionContextOf = (
+  store: Pick<ThreadStoreShape, "listQueue" | "lastMessages" | "firstMessages">,
+  rt: Pick<Runtime, "threadId" | "launch" | "inFlight">,
+  agent: AgentKind,
+  movedFrom?: string,
+) =>
+  recentTurnsOf(store, rt).pipe(
+    Effect.map((turns) =>
+      turns === undefined
+        ? undefined
+        : movedFrom === undefined
+          ? renderLostSession(agent, turns)
+          : renderMovedSession(agent, turns, movedFrom),
+    ),
+    Effect.catchCause((cause) =>
+      Effect.logWarning("couldn't read a thread's recent turns for its new session").pipe(
+        Effect.annotateLogs({ threadId: rt.threadId, cause: Cause.pretty(cause) }),
+        Effect.as(undefined),
+      ),
+    ),
+  );

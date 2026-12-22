@@ -93,7 +93,7 @@ import { prefillStartFrom, useStartFrom } from "./start-from-prefill";
 import { enterSends } from "./send-key";
 import { useAttachments } from "./use-attachments";
 import { useMentions } from "./use-mentions";
-import { useModelNames, useModelsSettled } from "./models";
+import { useModelNames, useModelsSettled, useResolvedOrchestratorPick } from "./models";
 import { SLAB, SLAB_TEXTAREA } from "./styles";
 import { sleep } from "@/lib/sleep";
 
@@ -214,13 +214,13 @@ export function NewTaskDraft({
     target: string;
     choice: AgentChoice;
   }>();
-  const orchestratorPick =
+  const { model: orchestratorPick, error: pickError } = useResolvedOrchestratorPick(
     target !== undefined &&
-    pickedOrchestrator !== undefined &&
-    pickedOrchestrator.target === taskTargetKey(target) &&
-    pickedOrchestrator.choice.model !== ""
+      pickedOrchestrator?.target === taskTargetKey(target) &&
+      pickedOrchestrator.choice.model !== ""
       ? orchestratorRef(pickedOrchestrator.choice)
-      : undefined;
+      : undefined,
+  );
   const taskOptions: Pick<StartTaskInput, "target" | "autonomy" | "orchestrator"> | undefined =
     target === undefined
       ? undefined
@@ -426,6 +426,7 @@ export function NewTaskDraft({
       }
       return;
     }
+    if (pickError !== undefined) return setError(pickError);
     if (!valid || sending || selection.data === undefined) return;
     setSending(true);
     setError(undefined);

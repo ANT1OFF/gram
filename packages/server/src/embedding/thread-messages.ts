@@ -144,12 +144,19 @@ export const ThreadMessagesInboundLive = Layer.effectDiscard(
           mode === "queue"
             ? runtimes.send(id, input)
             : runtimes
-                .steer(id, input, mode === "interrupt" ? { interrupt: true } : undefined)
+                .steer(id, input, {
+                  keep: true,
+                  ...(mode === "interrupt" ? { interrupt: true } : {}),
+                })
                 .pipe(
                   Effect.as({ queued: false }),
-                  Effect.catchTag("InvalidState", () => runtimes.send(id, input)),
-                  Effect.catchTag("SteerUnconfirmed", (unconfirmed) =>
-                    Effect.fail(new InvalidState({ message: unconfirmed.message, threadId: id })),
+                  Effect.catchTag("InvalidState", ({ kept }) =>
+                    kept === undefined
+                      ? runtimes.send(id, input)
+                      : Effect.succeed({ queued: kept === "queue" }),
+                  ),
+                  Effect.catchTag("SteerUnconfirmed", ({ message }) =>
+                    Effect.fail(new InvalidState({ message, threadId: id, kept: "conversation" })),
                   ),
                 );
         const received = store.messageReceipt(

@@ -70,6 +70,12 @@ export interface ThreadSteerOptions extends SteerOptions {
    * first in the queue. Without it such a turn refuses the steer, and Gram's own messages queue.
    */
   readonly pastCard?: boolean;
+  /**
+   * The text mustn't be lost whatever becomes of its sender or of Gram: it is on the stored queue
+   * until it is sent, and a steer that doesn't land fails with `InvalidState.kept`, or as
+   * `SteerUnconfirmed`, with Gram holding the message. The caller then never sends it again.
+   */
+  readonly keep?: boolean;
 }
 
 export interface CreateThreadInput {
@@ -112,6 +118,8 @@ export interface CreateThreadInput {
   readonly role?: NonNullable<Thread["role"]>;
   /** A memory update's machine on a server that runs nothing itself (`Thread.dreamHost`). */
   readonly dreamHost?: NonNullable<Thread["dreamHost"]>;
+  /** Machine the caller placed this thread on, for resolving family aliases when checkout lacks hostId. */
+  readonly modelHostId?: HostId;
   readonly workspaceId?: NonNullable<Thread["workspaceId"]>;
   readonly spawnedBy?: NonNullable<Thread["spawnedBy"]>;
   readonly additionalDirectories?: ReadonlyArray<string>;
