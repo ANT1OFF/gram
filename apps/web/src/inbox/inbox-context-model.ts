@@ -1,4 +1,9 @@
-import { changedFilesOf, type GramUIMessage, isReplyReminder, wordsOf } from "@gram/contracts";
+import {
+  changedFilesOf,
+  type GramUIMessage,
+  isReplyReminder,
+  wordsToPerson,
+} from "@gram/contracts";
 
 /** How many of the thread's latest turns the pane shows. */
 export const CONTEXT_TURNS = 4;
@@ -21,12 +26,7 @@ export interface InboxContext {
   readonly deletions: number;
 }
 
-const sayingOf = (message: GramUIMessage): string =>
-  message.parts
-    .flatMap((part) => wordsOf(part) ?? [])
-    .join(" ")
-    .replace(/\s+/g, " ")
-    .trim();
+const oneParagraph = (text: string): string => text.replace(/\s+/g, " ").trim();
 
 const cut = (text: string): string =>
   text.length <= TURN_CHARS ? text : `${text.slice(0, TURN_CHARS - 1).trimEnd()}…`;
@@ -37,11 +37,12 @@ const cut = (text: string): string =>
  */
 export const inboxContextOf = (messages: readonly GramUIMessage[]): InboxContext => {
   const turns: ContextTurn[] = [];
+  const saidBy = wordsToPerson(messages);
   for (let i = messages.length - 1; i >= 0 && turns.length < CONTEXT_TURNS; i--) {
     const message = messages[i]!;
     if (message.role !== "user" && message.role !== "assistant") continue;
     if (isReplyReminder(message)) continue;
-    const text = sayingOf(message);
+    const text = oneParagraph(saidBy(message));
     if (text === "") continue;
     turns.unshift({ id: message.id, role: message.role, text: cut(text) });
   }

@@ -4,8 +4,8 @@ import * as Schema from "effect/Schema";
 import { defineAppTool } from "./definition.ts";
 
 /**
- * `message_user`: the agent's message to the person, for a thread whose profile has it send its
- * answers (`ThreadProfile.replies`). The call in the transcript is the message (`sentMessageOf`),
+ * `message_user`: the agent's message to the person, for a thread that sends its answers
+ * (`sendsReplies`). The call in the transcript is the message (`sentMessageOf`),
  * which every view draws as one, so there is nothing more to store.
  */
 export const messageUserTool = defineAppTool({

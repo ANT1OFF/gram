@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
-import type { TurnId } from "./ids.ts";
+import type { ThreadId, TurnId, WorkspaceId } from "./ids.ts";
+import type { OrchestrationDigest, WorkerState } from "./orchestration.ts";
 import {
   closingWords,
   endedUnanswered,
   MESSAGE_USER,
   REPLY_REMINDER,
   replyDue,
+  sendsReplies,
   sentMessageOf,
   turnReply,
+  wordsToPerson,
 } from "./sent-replies.ts";
 import type { GramUIMessage } from "./ui-message.ts";
 
@@ -133,6 +136,10 @@ describe("replyDue", () => {
     expect(replyDue(silent)).toBe(true);
     expect(replyDue([...silent, reminder("t3"), reply("t3", LOOK)])).toBe(false);
     expect(replyDue([])).toBe(false);
+  });
+
+  it("isn't where the answer went to the conversation outside Gram it was asked in", () => {
+    expect(replyDue([ask("t1"), reply("t1", LOOK, tool("mcp__gram__reply"))])).toBe(false);
   });
 
   it("isn't for a turn no person opened", () => {
@@ -286,5 +293,101 @@ describe("closingWords", () => {
     const second = reply(undefined, text("Ten."));
     const thread = [ask(), first, ask(), second];
     expect([...closingWords(thread, false).keys()]).toEqual([first.id, second.id]);
+  });
+});
+
+const digest = (
+  turn: string,
+  to?: WorkerState,
+  patch: Partial<OrchestrationDigest> = {},
+): GramUIMessage =>
+  message(
+    "user",
+    turn,
+    [
+      text("What changed."),
+      {
+        type: "data-orchestration-digest",
+        data: {
+          kind: "orchestration",
+          variant: "digest",
+          generation: 1,
+          workspaceId: "w" as WorkspaceId,
+          workspaceName: "Shop",
+          reasons: [],
+          changes:
+            to === undefined
+              ? []
+              : [
+                  {
+                    threadId: "a" as ThreadId,
+                    feature: "search",
+                    title: "Speed up search",
+                    from: "working",
+                    to,
+                  },
+                ],
+          reports: [],
+          features: [],
+          budget: { liveWorkers: 1, maxConcurrentWorkers: 4, costUsdToday: 0 },
+          notes: [],
+          ...patch,
+        },
+      },
+    ],
+    { author: "server" },
+  );
+
+const note = () => reply("t2", LOOK, text("Checks run again at 14:20."));
+const shown = (first: GramUIMessage, opened: GramUIMessage, noted: GramUIMessage) =>
+  closingWords([ask("t1"), first, opened, noted], false).has(noted.id);
+const sends = () => reply("t1", send("On it."));
+const old = () => reply("t1", text("On it."));
+
+describe("closingWords after a digest", () => {
+  it("leaves out an orchestrator's notes, but never a failure it sent nothing about", () => {
+    expect(shown(sends(), digest("t2"), note())).toBe(false);
+    expect(shown(sends(), digest("t2", "merged"), note())).toBe(false);
+    expect(shown(sends(), digest("t2", undefined, { variant: "boot" }), note())).toBe(false);
+    expect(shown(sends(), digest("t2", "error"), note())).toBe(true);
+    expect(shown(sends(), digest("t2", "blocked"), note())).toBe(true);
+  });
+
+  it("in a conversation from before messages were sent, leaves out only what changed nothing", () => {
+    expect(shown(old(), digest("t2"), note())).toBe(false);
+    expect(shown(old(), digest("t2", "merged"), note())).toBe(true);
+    expect(shown(old(), digest("t2", "needsUser"), note())).toBe(true);
+    expect(shown(old(), digest("t2", "error"), note())).toBe(true);
+    expect(shown(old(), digest("t2", undefined, { variant: "away" }), note())).toBe(true);
+    const asked = reply("t2", tool("mcp__gram__ask_user"), text("I asked which one."));
+    expect(shown(old(), digest("t2"), asked)).toBe(true);
+  });
+
+  it("shows the answer to a person who wrote into the digest's turn", () => {
+    const answer = reply("t2", text("Tuesday."));
+    const thread = [ask("t1"), sends(), digest("t2"), ask("t2"), answer];
+    expect(closingWords(thread, false).has(answer.id)).toBe(true);
+  });
+});
+
+describe("sendsReplies", () => {
+  it("is every orchestrator but one whose profile leaves its closing words to its host", () => {
+    expect(sendsReplies({ role: "orchestrator" })).toBe(true);
+    expect(sendsReplies({})).toBe(false);
+    expect(sendsReplies({ role: "orchestrator", profile: { charter: "" } })).toBe(false);
+    expect(sendsReplies({ profile: { charter: "", replies: "sent" } })).toBe(true);
+  });
+});
+
+describe("wordsToPerson", () => {
+  it("reads what was sent, not the notes beside it, and an unmarked conversation whole", () => {
+    const sent = reply("t1", text("Looking."), send("Twelve."), text("Sent the count."));
+    const noted = reply("t2", text("Checks run again at 14:20."));
+    const thread = [ask("t1"), sent, digest("t2"), noted];
+    const said = wordsToPerson(thread);
+    expect(thread.slice(0, 2).map(said)).toEqual(["How many?", "Twelve."]);
+    expect(said(noted)).toBe("");
+    const plain = reply("t1", text("Looking."), LOOK, text("Twelve."));
+    expect(wordsToPerson([ask("t1"), plain])(plain)).toBe("Looking.\n\nTwelve.");
   });
 });

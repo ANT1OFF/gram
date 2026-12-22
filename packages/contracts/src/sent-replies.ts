@@ -1,3 +1,6 @@
+import type { Thread } from "./domain.ts";
+import { streamLinesOf } from "./feature-cards.ts";
+import type { OrchestrationDigest } from "./orchestration.ts";
 import type { GramUIMessage } from "./ui-message.ts";
 import { fieldsOf } from "./untyped-fields.ts";
 
@@ -19,6 +22,14 @@ export const MESSAGE_USER = `mcp__gram__${MESSAGE_USER_TOOL}`;
  */
 export const REPLY_REMINDER =
   "Your turn ended without a message to the person, so they see nothing of it. Send the result now with `message_user`: what you found or did, or what stopped you and what you need from them, in the language they wrote in. Don't start new work.";
+
+/**
+ * Whether a thread answers its person with `message_user`: an orchestrator, whose other words are
+ * its working notes, or a thread whose profile says so. A profile's own say goes first: without
+ * `replies`, its host reads the closing words, an orchestrator's too.
+ */
+export const sendsReplies = (thread: Pick<Thread, "profile" | "role">): boolean =>
+  thread.profile === undefined ? thread.role === "orchestrator" : thread.profile.replies === "sent";
 
 type Message = Pick<GramUIMessage, "id" | "role" | "parts" | "metadata">;
 type Part = GramUIMessage["parts"][number];
@@ -243,6 +254,13 @@ const told = (message: Message): boolean =>
     return sent?.state === "sent" && sent.text.trim() !== "";
   });
 
+const REPLY = "mcp__gram__reply";
+
+const repliedOutside = (message: Message): boolean =>
+  message.parts.some(
+    (part) => toolName(part) === REPLY && "state" in part && part.state === "output-available",
+  );
+
 const leftWorkThatComesBack = (turn: ReadonlyArray<Message>): boolean =>
   turn.some((message) =>
     message.parts.some(
@@ -271,7 +289,8 @@ export const sinceAsked = <M extends Message>(messages: ReadonlyArray<M>): Reado
  * sent has to say so. That message can be some turns back, where the agent promised another and
  * then worked on by itself; a command that printed nothing asked for none. Not owed yet where the
  * agent told them something and left work under way that will bring it back, or told them in answer
- * to the reminder, and not after a turn that failed, whose error says so. A turn a notice opened may
+ * to the reminder, not after a turn that failed, whose error says so, and not where it answered in
+ * the conversation outside Gram that the message came from. A turn a notice opened may
  * end quietly once they were told something; before that, what was owed as it opened still is.
  */
 export const endedUnanswered = (messages: ReadonlyArray<Message>): boolean => {
@@ -288,7 +307,7 @@ export const endedUnanswered = (messages: ReadonlyArray<Message>): boolean => {
       endedUnanswered(turns.slice(0, -1).flat())
     );
   return !(
-    turns.some((turn) => turnReply(turn).answered) ||
+    turns.some((turn) => turnReply(turn).answered || turn.some(repliedOutside)) ||
     failed(since.slice(since.findLastIndex((message) => message.role === "user"))) ||
     (sentSome && isReplyReminder(since[0]!)) ||
     ((sentSome || turnReply(last).closing !== undefined) && leftWorkThatComesBack(last))
@@ -313,11 +332,40 @@ const splitWhereThePersonWrote = (
   return exchanges;
 };
 
+const digestIn = (turn: ReadonlyArray<Message>): OrchestrationDigest | undefined =>
+  turn[0]?.parts.find((part) => part.type === "data-orchestration-digest")?.data;
+
+const FILED_FOR_THEM: ReadonlySet<string> = new Set(
+  ["ask_user", "wait_on_user", "notify_user", "forward_question"].map(
+    (name) => `mcp__gram__${name}`,
+  ),
+);
+
+const notedOnly = (
+  turn: ReadonlyArray<Message>,
+  digest: OrchestrationDigest,
+  previous: OrchestrationDigest | undefined,
+  sends: boolean,
+): boolean => {
+  const kinds = streamLinesOf(digest, previous).map((line) => line.kind);
+  if (sends) return !kinds.some((kind) => kind === "failed" || kind === "paused");
+  return (
+    kinds.length === 0 &&
+    digest.variant !== "boot" &&
+    digest.variant !== "away" &&
+    digest.userAwayMinutes === undefined &&
+    !turn.some((message) => message.parts.some((part) => FILED_FOR_THEM.has(toolName(part) ?? "")))
+  );
+};
+
 /**
  * Where each finished turn left its answer in plain words, by message id: the first part of that
  * message's text to show. What the agent wrote before the person wrote into its turn counts only as
- * an answer, not for want of better. The last turn is left out while it runs (`running`), when
- * nobody can say yet which of its words are the answer.
+ * an answer, not for want of better. An orchestrator's notes on a digest are no answer: once it sends
+ * its messages, whatever it closes with, unless the digest told of a failure, which must not
+ * disappear when nobody was told; before it did, what follows a digest that changed nothing for the
+ * person, where it filed nothing for them. The last turn is left out while it runs (`running`), when nobody can say yet which
+ * of its words are the answer.
  */
 export const closingWords = (
   messages: ReadonlyArray<Message>,
@@ -325,7 +373,15 @@ export const closingWords = (
 ): ReadonlyMap<string, number> => {
   const turns = turnsOf(messages);
   const words = new Map<string, number>();
+  let previous: OrchestrationDigest | undefined;
+  let sends = false;
   for (const turn of running ? turns.slice(0, -1) : turns) {
+    const digest = digestIn(turn);
+    const before = previous;
+    previous = digest ?? previous;
+    sends ||= turn.some(told);
+    if (digest !== undefined && !turn.some(isFromPerson) && notedOnly(turn, digest, before, sends))
+      continue;
     const exchanges = splitWhereThePersonWrote(turn);
     exchanges.forEach((exchange, index) => {
       const { closing, answered } = turnReply(exchange);
@@ -334,4 +390,26 @@ export const closingWords = (
     });
   }
   return words;
+};
+
+/**
+ * Reads what each message of a conversation says to the person, as Markdown, for a view that quotes
+ * it: the Inbox, the companion. Where the agent sends its messages, that is what it sent and the
+ * closing words that stand in for it, and `""` for a message that is only its notes. Elsewhere it is
+ * all the message's words.
+ */
+export const wordsToPerson = (messages: ReadonlyArray<Message>): ((message: Message) => string) => {
+  const closings = messages.some(told) ? closingWords(messages, false) : undefined;
+  return (message) =>
+    message.parts
+      .flatMap((part, index) => {
+        const words = wordsOf(part);
+        if (words === undefined) return [];
+        if (closings === undefined || message.role !== "assistant" || part.type !== "text")
+          return [words.trim()];
+        const closing = closings.get(message.id);
+        return closing !== undefined && index >= closing ? [words.trim()] : [];
+      })
+      .filter((words) => words !== "")
+      .join("\n\n");
 };

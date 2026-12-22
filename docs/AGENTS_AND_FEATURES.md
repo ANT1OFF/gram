@@ -798,6 +798,14 @@ archived workers, groups and their stage notes by default, including with
 `detail: true`. Use `includeArchived: true` (or `state: ["archived"]`) to inspect
 that history. Current questions, failures, blockers and PR changes stay visible.
 
+The orchestrator writes to you with `message_user`: results, answers, and what needs you. What it
+writes besides that, its calls, its digests and its messages to workers are its working notes. If a
+digest told of a failure and it sent you nothing about it, its notes on that failure count as a
+message. In a conversation from before orchestrators sent their messages, the closing words of each
+turn count, less those after a digest that changed nothing for you. One rule decides, in
+[sent-replies.ts](../packages/contracts/src/sent-replies.ts), for the simple view, the Inbox and the
+companion.
+
 The orchestrator's chat has no row of counts over it: what runs, what is in review
 and what merged are the sidebar's and the Board's. What needs you is not repeated
 there either: the sidebar's pill is the one count across every workspace, and each
@@ -859,8 +867,8 @@ role prompt lines and core tools share. A **per-tool** cap holds any one tool's 
 a session pays when it fetches it, so a deferred tool's description can grow without cutting a
 role prompt. A **tool-count** cap and a **core** cap (how many tools load up front, and their
 size) keep the core set from growing unnoticed or at the prompt's expense. `message_user` is in
-the core set but bound only for a thread that sends its answers, so its size has a cap of its own
-and no other thread pays for it. Where nothing is
+the core set but bound only for an orchestrator or a thread that sends its answers, so its size has a
+cap of its own and no other thread pays for it. Where nothing is
 deferred (OpenCode, Grok, Antigravity, and Claude with tool search off), a loose **full** ceiling
 holds the prompt and every tool in full. A failure names the role, the measure, how far over it
 is and what counts toward it. Raise a cap only on purpose, in the change that needs the room.

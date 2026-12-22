@@ -9,6 +9,7 @@ import {
   type ThreadSummary,
   type WorkerLedgerEntry,
   wordsOf,
+  wordsToPerson,
 } from "@gram/contracts";
 
 import { isToolPart, toolNameOf, toolPhase, type AnyToolPart } from "@/thread/parts";
@@ -160,6 +161,7 @@ export function lastExchange(messages: readonly GramUIMessage[]): {
   readonly replyId?: string;
 } {
   let reply: { text: string; id: string } | undefined;
+  const saidBy = wordsToPerson(messages);
   const found = (asked: string | undefined) =>
     reply === undefined
       ? { asked, reply: undefined }
@@ -175,7 +177,7 @@ export function lastExchange(messages: readonly GramUIMessage[]): {
       if (text === "") continue;
       return found(text);
     }
-    const text = textOf(message);
+    const text = withoutOpenItems(saidBy(message));
     if (text !== "") reply ??= { text, id: message.id };
   }
   return { asked: undefined, reply: undefined };

@@ -3,6 +3,7 @@ import {
   lastTurnOf,
   REPLY_REMINDER,
   replyDue,
+  sendsReplies,
   sinceAsked,
   type Thread,
   type TurnId,
@@ -22,7 +23,7 @@ const MOST_TURNS = 200;
 const LONGEST_TURN = 5_000;
 
 const endedByItself = (thread: Thread, end: ObservedTurnEnd): boolean =>
-  thread.profile?.replies === "sent" &&
+  sendsReplies(thread) &&
   end.reason === "completed" &&
   !end.synthesized &&
   end.queueEmpty &&
@@ -30,7 +31,7 @@ const endedByItself = (thread: Thread, end: ObservedTurnEnd): boolean =>
   end.idleCompaction === undefined;
 
 /**
- * Reminds a thread that answers with `message_user` (`ThreadProfile.replies`) when its turn ended
+ * Reminds a thread that answers with `message_user` (`sendsReplies`) when its turn ended
  * without telling the person anything (`replyDue`), once for that turn: an agent that forgets the
  * tool and stops would otherwise look, in a transcript of what was sent, as if it never answered.
  * One that wrote its answer in plain words needs no reminder, since those are shown. Decided as the

@@ -48,6 +48,7 @@ import {
   type ThreadId,
   sessionHostOf,
   LOCAL_HOST_ID,
+  sendsReplies,
 } from "@gram/contracts";
 import { UNKNOWN_FAILURE } from "./thread-error.ts";
 import { accountOf, machineAccountScope } from "./limit-wait.ts";
@@ -585,8 +586,7 @@ const sessionLifecycle = (
           });
         const dreamMode = dreamSupport?.mode;
         const everyone = currentAppTools();
-        const sessionAppTools =
-          thread.profile?.replies === "sent" ? (everyone?.replying ?? everyone) : everyone;
+        const sessionAppTools = sendsReplies(thread) ? (everyone?.replying ?? everyone) : everyone;
         const mcp = sessionAppTools === undefined ? Option.none() : yield* mcpEndpoint(rt.threadId);
         const proxied = yield* sharedThroughProxyFor(rt.threadId, policy.sharedMcpServers);
         const givenShared = proxied.servers;
