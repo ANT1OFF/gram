@@ -75,7 +75,7 @@ import { TranscriptReadAppToolsLive } from "../orchestration/transcript-read-too
 import { LOOPBACK_HOST, ServerConfig } from "../config.ts";
 import { Embedding } from "../embedding/embedding.ts";
 import { EmbedInbound, EMBED_PREFIX } from "../embedding/inbound.ts";
-import { RepoEventsInboundLive } from "../embedding/repo-events.ts";
+import { RepoEventsLive } from "../embedding/repo-events.ts";
 import { OnDemand, ON_DEMAND_PATHS, onDemandRequest } from "../embedding/on-demand.ts";
 import { ThreadMessagesInboundLive } from "../embedding/thread-messages.ts";
 import { ConversationFilesInboundLive } from "../embedding/conversation-files.ts";
@@ -855,7 +855,7 @@ export const ServerCore = Layer.unwrap(
       ComputerAppToolsLive,
       VerifyAppToolsLive,
       ThreadAssistLive,
-      RepoEventsInboundLive,
+      RepoEventsLive,
       ThreadNotesInboundLive,
       IdleStopInboundLive,
       ThreadMessagesInboundLive,

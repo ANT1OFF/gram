@@ -75,6 +75,7 @@ import { discoverPrsElsewhere, wantsPrElsewhere } from "./pr-elsewhere.ts";
 import { ThreadVisibility } from "./visibility.ts";
 import { makeKeyedLock } from "./keyed-lock.ts";
 import { makePrWatches, type PrWatch } from "./pr-watches.ts";
+import { repoWaitsOf, type RepoWait } from "./repo-waits.ts";
 import { makeRefreshQueue } from "./refresh-queue.ts";
 import { makeReviewRounds } from "./review-rounds.ts";
 
@@ -194,6 +195,8 @@ export class RepoEvents extends Context.Service<
      * with the hosted features on).
      */
     readonly pushed: (event: PushedRepoEvent) => Effect.Effect<number>;
+    /** The pull requests the threads wait on now, and what about each can end the wait. */
+    readonly waits: Effect.Effect<ReadonlyArray<RepoWait>>;
   }
 >()("@gram/server/RepoEvents") {}
 
@@ -1634,18 +1637,20 @@ export const GitStatePublisherLive = Layer.effectContext(
     const watchPrs: GitStatePublisherShape["watchPrs"] = (owner, watches) =>
       Effect.sync(() => prWatches.replace(owner, watches));
 
-    const watchedBadge: GitStatePublisherShape["watchedBadge"] = (ref) =>
-      Effect.sync(() => {
-        const kept = prWatches.badge(ref);
-        if (kept !== undefined) return kept;
-        for (const state of published.values()) {
-          for (const badge of [state.pr, ...(state.extraPrs ?? [])]) {
-            if (badge !== undefined && badge.stale === undefined && isBadgeOf(badge, ref))
-              return badge;
-          }
+    const badgeOf = (ref: PrRef): PrStatus | undefined => {
+      const kept = prWatches.badge(ref);
+      if (kept !== undefined) return kept;
+      for (const state of published.values()) {
+        for (const badge of [state.pr, ...(state.extraPrs ?? [])]) {
+          if (badge !== undefined && badge.stale === undefined && isBadgeOf(badge, ref))
+            return badge;
         }
-        return undefined;
-      });
+      }
+      return undefined;
+    };
+
+    const watchedBadge: GitStatePublisherShape["watchedBadge"] = (ref) =>
+      Effect.sync(() => badgeOf(ref));
 
     const lookupPr: GitStatePublisherShape["lookupPr"] = (thread, ref) =>
       Effect.gen(function* () {
@@ -1660,6 +1665,12 @@ export const GitStatePublisherLive = Layer.effectContext(
         }
         return found;
       });
+
+    const waits: RepoEvents["Service"]["waits"] = store.listThreads.pipe(
+      Effect.map((threads) =>
+        repoWaitsOf(threads, prWatches.forThread, (ref) => badgeOf(ref)?.headRef),
+      ),
+    );
 
     const service: GitStatePublisherShape = {
       stateFor: (path) =>
@@ -1689,6 +1700,8 @@ export const GitStatePublisherLive = Layer.effectContext(
           }
         }),
     };
-    return Context.make(GitStatePublisher, service).pipe(Context.add(RepoEvents, { pushed }));
+    return Context.make(GitStatePublisher, service).pipe(
+      Context.add(RepoEvents, { pushed, waits }),
+    );
   }),
 );
