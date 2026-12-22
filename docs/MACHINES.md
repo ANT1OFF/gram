@@ -778,7 +778,8 @@ the local app, as the other `/machines/*` routes are.
   machine-lost card says "Saved 08:12 · 6 files changed, not committed" with the first files, and
   the task's card and the worker's rows say "machine lost 08:14 · 6 files saved". View diff reads
   the diff back (`thread.savedDiff`) while the machine is away. The record outlives a restart of
-  Gram; the diff doesn't, and the card then lists the files alone. A host older than this sends
+  Gram; the diff does only with an object store (`docs/EMBEDDING.md`), and without one the card
+  then lists the files alone. A host older than this sends
   no `saved`, and the card says the folder comes back as last saved, as before. A keep that
   fails after a save marks the record (`lastAttemptAt`, `lastFailure`), and the task's card says
   "Last save 08:20 failed: …" until a keep reaches the remote again, so an old save never reads

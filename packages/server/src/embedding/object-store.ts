@@ -17,7 +17,7 @@ import { EventHub, isThreadRemoved } from "../events/event-hub.ts";
 import type { OutsideService } from "./config.ts";
 import { Embedding } from "./embedding.ts";
 import { bytesOf } from "../shared/bytes.ts";
-import { callOutside } from "./outside.ts";
+import { callOutside, OutsideCallFailed } from "./outside.ts";
 import * as Predicate from "effect/Predicate";
 
 /** Where the deployment keeps a thread's agent sessions, by thread: deleted with the thread. */
@@ -55,6 +55,10 @@ export interface ObjectStoreShape {
    * overwrites, and never fails: a store that can't be reached reads as a file still missing.
    */
   readonly fetch: (key: string, path: string) => Effect.Effect<boolean>;
+  /** Keeps `text` under `key`, replacing what it held, before this returns. */
+  readonly write: (key: string, text: string) => Effect.Effect<void, OutsideCallFailed>;
+  /** The text under `key`; undefined when there is none, or it is over `OBJECT_MAX_BYTES`. */
+  readonly read: (key: string) => Effect.Effect<string | undefined, OutsideCallFailed>;
   /** One walk of the mirrored folders, now; the tests' way to wait for it. */
   readonly sweep: Effect.Effect<void>;
 }
@@ -66,6 +70,8 @@ export const ObjectStore = Context.Reference<ObjectStoreShape>("@gram/server/Obj
     on: Effect.succeed(false),
     putStaged: () => Effect.void,
     fetch: () => Effect.succeed(false),
+    write: () => Effect.void,
+    read: () => Effect.succeed(undefined),
     sweep: Effect.void,
   }),
 });
@@ -98,6 +104,9 @@ export const outputKey = (threadId: ThreadId, path: string): string =>
   `outputs/${threadId}/${createHash("sha256").update(path).digest("hex").slice(0, 16)}/${
     basename(path).replaceAll(/[^A-Za-z0-9_.@ -]/g, "_") || "file"
   }`;
+
+/** Where the record of a thread's changes on other machines is kept (`ThreadChanges`). */
+export const changesKey = (threadId: ThreadId): string => `changes/${threadId}/changes.json`;
 
 interface Manifest {
   restored: boolean;
@@ -373,6 +382,42 @@ const make = (service: OutsideService, dataDir: string, on: Effect.Effect<boolea
       ),
     );
 
+    const write: ObjectStoreShape["write"] = (key, text) =>
+      Effect.gen(function* () {
+        if (!safeKey(key)) return yield* skip(key, "its name can't be a key");
+        if (!(yield* on)) return;
+        yield* callOutside(NAME, service, {
+          method: "PUT",
+          path: objectPath(key),
+          bytes: Buffer.from(text, "utf8"),
+          timeoutMs: 60_000,
+        });
+      });
+    const read: ObjectStoreShape["read"] = (key) =>
+      Effect.gen(function* () {
+        if (!safeKey(key) || !(yield* on)) return undefined;
+        const response = yield* callOutside(NAME, service, {
+          method: "GET",
+          path: objectPath(key),
+          accept: [404],
+          timeoutMs: 60_000,
+        });
+        if (response.status === 404) {
+          yield* Effect.promise(async () => response.body?.cancel().catch(() => undefined));
+          return undefined;
+        }
+        const bytes = yield* Effect.tryPromise({
+          try: () => readCapped(response, OBJECT_MAX_BYTES),
+          catch: () =>
+            new OutsideCallFailed({
+              service: NAME,
+              status: undefined,
+              message: `The ${NAME}'s answer was cut off`,
+            }),
+        });
+        return bytes?.toString("utf8");
+      });
+
     const removeUnder = (prefix: string) =>
       Effect.gen(function* () {
         if (!(yield* on)) return;
@@ -469,6 +514,8 @@ const make = (service: OutsideService, dataDir: string, on: Effect.Effect<boolea
     return {
       sweep,
       fetch,
+      write,
+      read,
       restoreDocs,
       removeUnder,
       on,
@@ -507,7 +554,10 @@ export const ObjectStoreLive = Layer.unwrap(
               store.removeUnder(`attachments/${event.threadId}/`),
               Effect.andThen(
                 store.removeUnder(`outputs/${event.threadId}/`),
-                store.removeUnder(`${SESSIONS_PREFIX}${event.threadId}/`),
+                Effect.andThen(
+                  store.removeUnder(`changes/${event.threadId}/`),
+                  store.removeUnder(`${SESSIONS_PREFIX}${event.threadId}/`),
+                ),
               ),
             ),
           ),
@@ -518,6 +568,8 @@ export const ObjectStoreLive = Layer.unwrap(
           on: store.on,
           putStaged: store.putStaged,
           fetch: store.fetch,
+          write: store.write,
+          read: store.read,
           sweep: store.sweep,
         };
       }),

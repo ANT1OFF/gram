@@ -97,7 +97,11 @@ const onMachineServer = <A, E>(
           return {
             connection: (id: HostId) =>
               id === MACHINE ? Effect.succeed(connection) : Effect.die(new Error(`no ${id}`)),
-            stops: { keep: () => undefined, blocked: () => undefined },
+            stops: {
+              keep: () => undefined,
+              changesHeard: () => undefined,
+              blocked: () => undefined,
+            },
           } as never;
         }),
       );

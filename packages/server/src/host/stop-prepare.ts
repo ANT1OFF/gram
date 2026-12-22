@@ -21,6 +21,7 @@ import type { ThreadStore } from "../persistence/thread-store.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
 import { SHARED_FLUSH_MS, STOP_CANCEL_MS } from "./budgets.ts";
+import type { HeardChanges } from "./stop-marks.ts";
 
 const TAKEN_BACK = "The stop was taken back meanwhile.";
 const SHARED_UNSENT =
@@ -148,11 +149,25 @@ export const remember = (
   said: ReadonlyArray<HostStopKept>,
   at: number,
 ) => {
+  const heard = new Map<ThreadId, Array<HeardChanges["folders"][number]>>();
   for (const work of kept) {
-    if (!work.pushed || work.commit === undefined) continue;
+    if (work.commit === undefined) continue;
     const saved = said.find(
       (answer) => answer.threadId === work.threadId && answer.cwd === work.cwd,
     )?.saved;
+    if (saved !== undefined) {
+      const folders = heard.get(work.threadId) ?? [];
+      folders.push({
+        cwd: work.cwd,
+        commit: work.commit,
+        ...(work.branch === undefined ? {} : { branch: work.branch }),
+        pushed: work.pushed,
+        at,
+        saved,
+      });
+      heard.set(work.threadId, folders);
+    }
+    if (!work.pushed) continue;
     deps.hosts.stops.keep(id, work.threadId, work.cwd, {
       commit: work.commit,
       caughtUp: work.caughtUp === true,
@@ -163,6 +178,7 @@ export const remember = (
       ...(saved === undefined ? {} : { saved }),
     });
   }
+  for (const [threadId, folders] of heard) deps.hosts.stops.changesHeard({ threadId, folders });
 };
 
 /**

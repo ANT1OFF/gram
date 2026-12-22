@@ -97,6 +97,8 @@ const kept = (on: boolean) => {
     layer: Layer.succeed(ObjectStore, {
       on: Effect.succeed(on),
       put: () => Effect.void,
+      write: () => Effect.void,
+      read: () => Effect.succeed(undefined),
       fetch: () => Effect.succeed(false),
       sweep: Effect.void,
       putStaged: (key, stamp, stage) =>

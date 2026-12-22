@@ -158,7 +158,8 @@ With `GRAM_OBJECT_STORE_URL` set, attachments, docs and the files threads produc
 - An attachment is sent as it is uploaded. Every minute the attachments and docs folders are walked, and whatever is new or changed since it was last sent is sent: a doc that was saved, an image a tool call returned, a fork's copies.
 - A file a thread produced in its checkout (a report, a screenshot it wrote) is copied to the store when it is recorded as an output, since a checkout doesn't outlive its thread.
 - A thread on another machine: the file is checked and read on that machine, a part at a time through its host, and copied to the store under the same key, so it outlives the machine. Its path in the key is the path on that machine. This needs a host that names the `file-parts` feature; with an older host the file is neither recorded nor copied, as before.
-- A closed thread's attachments and outputs are deleted from the store with it, and so is anything the deployment keeps under `sessions/<threadId>/`. Nothing else is deleted: a file missing on the disk is never taken as a reason to delete it in the store.
+- What a thread on another machine changed is kept each time that machine keeps the thread's work: after a turn, every few minutes of a long one, and as the machine is readied to stop. It is one JSON record per thread (`ThreadChanges` in `@gram/contracts`), replaced whole, with each of the thread's folders: its repository, branch, commit and time, and the diff against where the branch left its base, edits that weren't committed among them. So a deployment can show the changes with the machine and this server both stopped, and `thread.savedDiff` reads it once the server restarted. Whoever may read the thread may read it; Gram checks nothing there.
+- A closed thread's attachments, outputs and changes are deleted from the store with it, and so is anything the deployment keeps under `sessions/<threadId>/`. Nothing else is deleted: a file missing on the disk is never taken as a reason to delete it in the store.
 - A server that starts on a fresh disk lists the docs in the store and brings them back before anything reads them. An attachment is brought back the first time the transcript shows it.
 
 The store is plain HTTP, and every call carries `Authorization: Bearer <GRAM_OBJECT_STORE_TOKEN>` when the token is set. A redirect is refused.
@@ -174,6 +175,7 @@ The store is plain HTTP, and every call carries `Authorization: Bearer <GRAM_OBJ
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `attachments/<threadId>/<file>`                       | A thread's attachment or stored tool image                                                                                                  |
 | `docs/<workspaceId>/<docId>.doc`                      | A doc's record: its metadata line, then its Markdown                                                                                        |
+| `changes/<threadId>/changes.json`                     | What the thread's folders on other machines changed, as last kept                                                                           |
 | `outputs/<threadId>/<16 hex of SHA-256(path)>/<name>` | A file the thread produced outside its attachments                                                                                          |
 | `sessions/<threadId>/…`                               | The deployment's own: a thread's agent sessions it keeps so they outlive a machine. Gram never writes there, and deletes it with the thread |
 
@@ -183,6 +185,7 @@ Limits:
 - What was sent is remembered in `object-store.json` in the data folder. Without it (a fresh disk) everything on the disk is sent again, once.
 - An output on another machine is copied only while that machine is connected and its host names `file-parts`. It is read into `object-store-staging` in the data folder, sent from there and removed; that folder is emptied at each start.
 - An output copied to the store is not read back from it by the Files view; the deployment serves it from the store by its key.
+- A record of changes holds at most 16 folders and 2 MiB of patches, the thread's own folder's first, and 512 KB for one folder: past that, files are listed without their patches. A credential file's patch is never kept. A folder on this server's own machine, or one that wasn't made from a clone, has none. A write that fails is tried three times more, then left for the next time the work is kept.
 - A send that fails is tried again at the next walk, and an output's at the next time it is recorded.
 - A delete the store didn't confirm is kept in `object-store.json` and asked again at each walk.
 - A file is sent only from where it was when it was checked: one whose folder has since become a link is left out, and the log says so.
