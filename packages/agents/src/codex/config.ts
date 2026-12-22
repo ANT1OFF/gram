@@ -36,8 +36,6 @@ export const appServerArgs = (
             : ["-c", `model_provider=${toml(ownProvider)}`]),
           "-c",
           "features.shell_snapshot=false",
-          "-c",
-          "features.exec_policy=true",
         ]
       : ["app-server"];
   const provider = (key: string, value: string) => [
