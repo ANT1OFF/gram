@@ -17,6 +17,8 @@ import * as Clock from "effect/Clock";
 import type * as Semaphore from "effect/Semaphore";
 import {
   derivedTitle,
+  embeddingOn,
+  hostOf,
   type ThreadId,
   InvalidState,
   type AgentUnavailable,
@@ -40,9 +42,10 @@ import {
   type GetRuntime,
 } from "./runtime-state.ts";
 import { discoverDefaultModel } from "./default-model.ts";
-import { slotHereNow } from "./model-slots.ts";
+import { resolveSessionModelForHost, slotHereNow } from "./model-slots.ts";
 import { basename } from "node:path";
 import { samePath } from "@gram/git";
+import type { RemoteHostsShape } from "../host/remote-hosts.ts";
 import type { AgentHosts } from "./agent-hosts.ts";
 import type { McpTokens } from "../app-tools/mcp-tokens.ts";
 import type { SharedProxyTokens } from "../connectors/shared-proxy-tokens.ts";
@@ -70,6 +73,7 @@ export interface ThreadLifecycleDeps {
   readonly hub: EventHubShape;
   readonly checkouts: CheckoutServiceShape;
   readonly hosts: AgentHosts["Service"];
+  readonly remoteHosts?: Pick<RemoteHostsShape, "list"> | undefined;
   readonly plans: ThreadPlansShape;
   readonly mcpTokens: Option.Option<McpTokens["Service"]>;
   readonly proxyTokens: Option.Option<SharedProxyTokens["Service"]>;
@@ -112,6 +116,7 @@ export const makeThreadLifecycle = ({
   hub,
   checkouts,
   hosts,
+  remoteHosts,
   plans,
   mcpTokens,
   proxyTokens,
@@ -226,7 +231,7 @@ export const makeThreadLifecycle = ({
   const create: ThreadRuntimesShape["create"] = (input) =>
     Effect.gen(function* () {
       const settings = yield* store.getSettings;
-      const model =
+      const selected =
         input.model ??
         (yield* slotHereNow(hosts, defaultSlotOf(settings)).pipe(
           Effect.tap((here) =>
@@ -239,6 +244,15 @@ export const makeThreadLifecycle = ({
           Effect.map((here) => here.model),
         )) ??
         (yield* discoverDefaultModel(hosts));
+      const hostId = input.modelHostId ?? input.dreamHost ?? hostOf(input.checkout);
+      const model =
+        input.resumeSessionId === undefined &&
+        input.awaitingMachine === undefined &&
+        input.sentTo === undefined
+          ? yield* resolveSessionModelForHost(hosts, remoteHosts, hostId, selected, {
+              exact: embeddingOn(settings),
+            })
+          : selected;
       const project = yield* store.ensureProject({
         root: input.projectRoot,
         name: basename(input.projectRoot) || input.projectRoot,
@@ -339,6 +353,9 @@ export const makeThreadLifecycle = ({
       if (input.restoreClosedHistory === true) {
         yield* plans.publish(thread.id);
         yield* hub.publishOwn({ type: "messages.replaced", threadId: thread.id });
+      }
+      if (input.modelHostId !== undefined) {
+        (yield* getRuntime(thread.id).pipe(Effect.orDie)).modelHostId = input.modelHostId;
       }
       if (input.input !== undefined) {
         yield* send(thread.id, input.input).pipe(Effect.catchTag("ThreadNotFound", Effect.die));

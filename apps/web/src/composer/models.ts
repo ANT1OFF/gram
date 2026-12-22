@@ -1,10 +1,13 @@
 import {
+  claudeFamilyLabel,
   claudeLabel,
   currentAntigravityModel,
   CUSTOM_MODEL_DESCRIPTION,
   GATEWAY_UNLISTED_WARNING,
+  isClaudeFamily,
   listedRow,
   profileAllowsModel,
+  resolveSessionModel,
   supersededModels,
   type AgentKind,
   type AgentModel,
@@ -25,7 +28,7 @@ import {
 
 import { agentLabel } from "@/agents/agent-label";
 import { useApi } from "@/api/context";
-import type { ShellListedModel } from "@/embed/contract";
+import type { ShellListedModel, ShellModels } from "@/embed/contract";
 import { useEmbedShell } from "@/embed/store";
 
 import { DEFAULT_MODEL_OPTIONS, EFFORT_OPTIONS } from "./options";
@@ -231,7 +234,8 @@ const withPayer = (
 /**
  * The model a draft moves to when the one it has is not offered: the agent's default among those
  * that are, else the first. `undefined` while it may stay: nothing is narrowed, the list is still
- * loading, nothing is offered, or its model is.
+ * loading, nothing is offered, or its model is (including a Claude family alias whose family has an
+ * offered pinned model).
  */
 export const offeredReplacement = (
   listed: readonly AgentModel[] | undefined,
@@ -240,35 +244,128 @@ export const offeredReplacement = (
 ): string | undefined => {
   if (!narrowed || listed === undefined || listed.length === 0 || value === "") return undefined;
   if (listed.some((model) => model.id === value || model.resolvedId === value)) return undefined;
+  if (isClaudeFamily(value) && resolveSessionModel({ agent: "claude", model: value }, listed).ok) {
+    return undefined;
+  }
   return (listed.find((model) => model.isDefault === true) ?? listed[0])!.id;
 };
 
 /**
+ * Resolves a Claude family alias (`opus`, `sonnet`, `haiku`, `fable`) for a fresh start against
+ * the models an embedding app supplies (`ShellModels.listed` / `ShellModels.offered`): when the
+ * agent lists the alias itself, keeps it; when the deployment supplies pinned ids, resolves to the
+ * newest listed and offered pinned id of that family; when the deployment narrows the list and
+ * offers none of that family, refuses naming the family.
+ */
+export const resolveEmbeddedModel = (
+  ref: ModelRef,
+  models: readonly AgentModel[] | undefined,
+  shellModels: Pick<ShellModels, "listed" | "offered">,
+):
+  | { readonly ok: true; readonly model: ModelRef }
+  | { readonly ok: false; readonly message: string } => {
+  if (ref.agent !== "claude" || ref.profileId !== undefined || !isClaudeFamily(ref.model)) {
+    return { ok: true, model: ref };
+  }
+  const deploymentSupplies =
+    shellModels.listed?.[ref.agent] !== undefined || shellModels.offered !== undefined;
+  const source = models ?? servedRows(shellModels.listed?.[ref.agent]);
+  const offered = offeredModels(source, ref.agent, shellModels.offered, ref.profileId);
+  if (offered === undefined) return { ok: true, model: ref };
+  if (!deploymentSupplies && offered.length === 0) return { ok: true, model: ref };
+  const resolved = resolveSessionModel(ref, offered);
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      message: `No ${claudeFamilyLabel(resolved.family)} (${resolved.family}) model is offered here.`,
+    };
+  }
+  if (deploymentSupplies && resolved.listed?.resolvedId !== undefined) {
+    return { ok: true, model: { ...ref, model: resolved.listed.resolvedId } };
+  }
+  return { ok: true, model: resolved.model };
+};
+
+/** `resolveEmbeddedModel` for a draft submission: returns the exact model or throws its refusal. */
+export function resolveDraftModel(
+  ref: ModelRef,
+  models: readonly AgentModel[] | undefined,
+): ModelRef;
+export function resolveDraftModel(
+  ref: ModelRef | undefined,
+  models: readonly AgentModel[] | undefined,
+): ModelRef | undefined;
+export function resolveDraftModel(
+  ref: ModelRef | undefined,
+  models: readonly AgentModel[] | undefined,
+): ModelRef | undefined {
+  if (ref === undefined) return undefined;
+  const resolved = resolveEmbeddedModel(ref, models, useEmbedShell.getState().models);
+  if (!resolved.ok) throw new Error(resolved.message);
+  return resolved.model;
+}
+
+/**
+ * Resolves a New task orchestrator pick once against the browser's listed/offered models so both
+ * `taskPreflight` and `startTask` send the exact same model ref.
+ */
+export function useResolvedOrchestratorPick(pick: ModelRef | undefined): {
+  readonly model: ModelRef | undefined;
+  readonly error?: string;
+} {
+  const shellModels = useEmbedShell((s) => s.models);
+  const query = useModelsQuery(pick?.agent ?? "claude", pick?.profileId, pick !== undefined);
+  const models = query.isError ? undefined : query.data?.models;
+  if (pick === undefined) return { model: undefined };
+  const resolved = resolveEmbeddedModel(pick, models, shellModels);
+  return resolved.ok ? { model: resolved.model } : { model: undefined, error: resolved.message };
+}
+
+const matchedRow = (
+  models: readonly AgentModel[] | undefined,
+  id: string | undefined,
+): AgentModel | undefined => {
+  if (models === undefined || id === undefined) return undefined;
+  const direct = listedRow(models, id);
+  if (direct !== undefined) return direct;
+  if (isClaudeFamily(id)) {
+    const resolved = resolveSessionModel({ agent: "claude", model: id }, models);
+    if (resolved.ok) return resolved.listed;
+  }
+  return undefined;
+};
+
+/**
  * The picker's id for a thread's or roster entry's model: the catalogue row it names (an alias,
- * the pinned id an alias row runs, or its display name; `resolveModel`), else the id as stored. A
- * thread stored on `claude-fable-5-2` shows, with its check and efforts, as the `fable` row
- * while the agent says `fable` runs that id.
+ * the pinned id an alias row runs, a Claude family alias resolved to the newest pinned row, or its
+ * display name), else the id as stored. A thread stored on `claude-fable-5-2` shows, with its
+ * check and efforts, as the `fable` row while the agent says `fable` runs that id.
  */
 export const pickerModelId = (
   models: readonly AgentModel[] | undefined,
   id: string | undefined,
-): string | undefined => (id === undefined ? undefined : (listedRow(models, id)?.id ?? id));
+): string | undefined => (id === undefined ? undefined : (matchedRow(models, id)?.id ?? id));
 
 /**
  * A model's name as the composer's picker shows it: the agent's own display name for the model
- * (`pickerModelId`), else the built-in Claude name, else the id itself ("opus" reads "Claude Opus"
- * wherever it is named, `claude-sonnet-5-6` "Sonnet 5.6").
+ * (`pickerModelId`), else the built-in Claude name, else the id itself ("opus" reads "Opus 5.6"
+ * when resolved against a pinned list or "Claude Opus" before discovery, `claude-sonnet-5-6`
+ * "Sonnet 5.6").
  */
 export const modelDisplayName = (
   models: readonly AgentModel[] | undefined,
   agent: AgentKind,
   id: string,
-): string =>
-  listedRow(models, currentAntigravityModel({ agent, model: id }).model)?.displayName ??
-  (agent === "claude"
-    ? (DEFAULT_MODEL_OPTIONS.find((o) => o.value === id)?.label ?? claudeLabel(id))
-    : undefined) ??
-  id;
+): string => {
+  const current = currentAntigravityModel({ agent, model: id }).model;
+  const row = agent === "claude" ? matchedRow(models, current) : listedRow(models, current);
+  if (row !== undefined) return row.displayName;
+  return (
+    (agent === "claude"
+      ? (DEFAULT_MODEL_OPTIONS.find((o) => o.value === id)?.label ?? claudeLabel(id))
+      : undefined) ?? id
+  );
+};
 
 /**
  * `modelDisplayName` for every model in `refs`, from the same `models.list` answers the composer's
@@ -352,8 +449,9 @@ export const NOT_LISTED_BY_ANTIGRAVITY = "Not listed by Antigravity; it may not 
 
 const baseId = (id: string) => id.replace(/\[1m\]$/i, "");
 
-const isOffered = (models: readonly AgentModel[], id: string): boolean =>
-  listedRow(models, id) !== undefined ||
+/** Whether `id` (or its Claude family alias) is offered by `models`. */
+export const isModelOffered = (models: readonly AgentModel[], id: string): boolean =>
+  matchedRow(models, id) !== undefined ||
   models.some(
     (m) =>
       m.id === id ||
@@ -366,7 +464,7 @@ export const accountModelWarning = (
   models: readonly AgentModel[] | undefined,
   modelId: string | undefined,
 ): string | undefined =>
-  models === undefined || modelId === undefined || isOffered(models, modelId)
+  models === undefined || modelId === undefined || isModelOffered(models, modelId)
     ? undefined
     : NOT_LISTED_BY_ACCOUNT;
 
@@ -417,11 +515,11 @@ export function modelOptions(
         };
       })
     : fallback.map((option) => ({ ...option, ...inGroup(false) }));
-  if (current && !options.some((o) => o.value === current) && !listedRow(models, current)) {
+  if (current && !options.some((o) => o.value === current) && !matchedRow(models, current)) {
     options.push({
       value: current,
       label: claudeLabel(current) ?? current,
-      ...(models && unlisted !== undefined && !isOffered(models, current)
+      ...(models && unlisted !== undefined && !isModelOffered(models, current)
         ? { description: unlisted }
         : {}),
       ...inGroup(false),
@@ -456,7 +554,7 @@ export function effortOptions(
   modelId: string | undefined,
 ): readonly PickerOption<ReasoningVariant>[] {
   if (!models) return EFFORT_OPTIONS;
-  const model = listedRow(models, modelId);
+  const model = matchedRow(models, modelId);
   if (!model?.supportsEffort) return [];
   const efforts = model.efforts;
   const offered = efforts
@@ -484,7 +582,7 @@ export const effortAfterSwitch = (
 export const effortsUnlisted = (
   models: readonly AgentModel[] | undefined,
   modelId: string | undefined,
-): boolean => listedRow(models, modelId)?.effortsUnlisted === true;
+): boolean => matchedRow(models, modelId)?.effortsUnlisted === true;
 
 /** The model `models.list` marks as default, else the first. */
 export const defaultModelId = (models: readonly AgentModel[] | undefined): string | undefined =>

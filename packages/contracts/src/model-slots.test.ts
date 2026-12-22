@@ -352,18 +352,23 @@ const listed = (id: string, resolvedId?: string) => ({
 });
 
 describe("hostListing", () => {
-  it("matches a dated id to its plain candidate, so it fills the tier", () => {
+  it("matches a dated or pinned id to its Claude family candidate, picking the newest", () => {
     expect(hostListing([listed("claude-opus-5-6-20261221")], "claude-opus-5-6")).toBeDefined();
+    expect(hostListing([listed("claude-opus-5-6-20261221")], "opus")).toEqual({
+      id: "claude-opus-5-6-20261221",
+    });
+    expect(hostListing([listed("claude-opus-5-5"), listed("claude-opus-5-6")], "opus")?.id).toBe(
+      "claude-opus-5-6",
+    );
     expect(
       hostCandidates([{ ...listed("claude-opus-5-6-20261221"), supportsEffort: false }]),
-    ).toEqual([{ id: "claude-opus-5-6", displayName: "claude-opus-5-6", supportsEffort: false }]);
+    ).toEqual([{ id: "opus", displayName: "opus", supportsEffort: false }]);
   });
 
-  it("still matches a dated Opus 5.5 pin without offering it for a tier", () => {
+  it("keeps explicit pinned lookups exact while family lookups stay within their family", () => {
     expect(hostListing([listed("claude-opus-5-5-20261001")], "claude-opus-5-5")).toBeDefined();
-    expect(
-      hostCandidates([{ ...listed("claude-opus-5-5-20261001"), supportsEffort: false }]),
-    ).toEqual([]);
+    expect(hostListing([listed("opus", "claude-opus-5-6")], "claude-opus-5-5")).toBeUndefined();
+    expect(hostListing([listed("sonnet", "claude-sonnet-5-6")], "opus")).toBeUndefined();
   });
 
   it("accepts a pin exactly equal to a windowed or dated resolved id", () => {

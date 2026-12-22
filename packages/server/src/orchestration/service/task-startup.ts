@@ -1,7 +1,11 @@
 import {
   autonomyOf,
+  embeddingOn,
   InvalidState,
+  isClaudeFamily,
+  isPinned,
   type ModelRef,
+  type ModelSlot,
   type OrchestratorCharter,
   type StartTaskInput,
   type TaskModelSelection,
@@ -12,7 +16,7 @@ import {
 import * as Effect from "effect/Effect";
 import { moveKindOf } from "../../runtime/agent-switch.ts";
 import { discoverDefaultModel } from "../../runtime/default-model.ts";
-import { slotHereNow } from "../../runtime/model-slots.ts";
+import { resolveSessionModelHere, slotHereNow } from "../../runtime/model-slots.ts";
 import { orchestratorGateRefusal } from "../gate-needs.ts";
 import { subscriptionTaskCharter } from "../task-models.ts";
 import { sameTaskModel, sameTaskSelection } from "../task-selection.ts";
@@ -41,9 +45,35 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
     workspaceStartupKeys,
   } = kit;
 
+  const preservedOrchestratorModel = (
+    saved: ModelSlot | undefined,
+    firstPick: ModelRef,
+  ): Effect.Effect<ModelRef> =>
+    Effect.gen(function* () {
+      if (
+        saved === undefined ||
+        !isPinned(saved) ||
+        saved.agent !== "claude" ||
+        saved.profileId !== undefined ||
+        !isClaudeFamily(saved.model) ||
+        firstPick.agent !== "claude" ||
+        firstPick.profileId !== undefined ||
+        isClaudeFamily(firstPick.model)
+      ) {
+        return firstPick;
+      }
+      const resolved = yield* resolveSessionModelHere(hosts, saved, { exact: true }).pipe(
+        Effect.orElseSucceed(() => undefined),
+      );
+      return resolved !== undefined && resolved.model === firstPick.model
+        ? { ...firstPick, model: saved.model }
+        : firstPick;
+    });
+
   const openModel = (charter: OrchestratorCharter, expected?: ModelRef, fromProfile = false) =>
     Effect.gen(function* () {
       const settings = yield* store.getSettings;
+      const exact = embeddingOn(settings);
       const own = yield* slotHereNow(hosts, charter.orchestratorModel);
       const fallback = defaultSlotOf(settings);
       const app =
@@ -51,7 +81,12 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
           ? yield* slotHereNow(hosts, fallback)
           : {};
       const preferred = own.model ?? app.model;
-      const model = preferred ?? expected ?? (yield* discoverDefaultModel(hosts));
+      const selected = preferred ?? expected ?? (yield* discoverDefaultModel(hosts));
+      const model = yield* resolveSessionModelHere(hosts, selected, { exact });
+      const expectedModel =
+        expected === undefined
+          ? undefined
+          : yield* resolveSessionModelHere(hosts, expected, { exact });
       const missing = own.missing ?? (preferred === undefined ? app.missing : undefined);
       const note =
         missing === undefined
@@ -65,7 +100,7 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
         return yield* new InvalidState({
           message: `${kindName(model.agent)} cannot orchestrate. Choose an admitted harness explicitly in Settings → Workspaces.`,
         });
-      if (expected !== undefined && !sameTaskModel(model, expected))
+      if (expectedModel !== undefined && !sameTaskModel(model, expectedModel))
         return yield* new InvalidState({
           message:
             "The task's selected orchestrator changed. Check the task preview and start again.",
@@ -88,7 +123,7 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
         return yield* new InvalidState({
           message: `The selected task orchestrator is ${kindName(model.agent)}'s ${model.model}. ${gateNeedsReason(needs, model.agent, mode)}${needs === "harness" ? "" : " Prepare the native approval home or choose another harness that holds this approval policy."}`,
         });
-      return { model, mode, ...(note === undefined ? {} : { note }) };
+      return { model, chosen: selected, mode, ...(note === undefined ? {} : { note }) };
     });
 
   const taskContext = (input: Pick<StartTaskInput, "target" | "autonomy">) =>
@@ -145,12 +180,15 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
   const taskPlan = (input: Pick<StartTaskInput, "target" | "autonomy" | "orchestrator">) =>
     Effect.gen(function* () {
       const context = yield* taskContext(input);
-      const { charter, holder } = context;
+      const { settings, charter, holder } = context;
+      const exact = embeddingOn(settings);
       const picked = input.orchestrator;
       if (picked !== undefined && !admittedForRole(picked.agent, "orchestrator"))
         return yield* new InvalidState({
           message: `${kindName(picked.agent)} threads can't be orchestrators yet. Pick another orchestrator model.`,
         });
+      const resolvedPick =
+        picked === undefined ? undefined : yield* resolveSessionModelHere(hosts, picked, { exact });
       const opened =
         holder === undefined
           ? yield* openModel(
@@ -160,29 +198,33 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
       const switching = holder?.sessionSwitch?.target;
       const moves =
         holder !== undefined &&
-        picked !== undefined &&
-        !sameTaskModel(holder.model, picked) &&
-        (switching === undefined || !sameTaskModel(switching, picked));
+        resolvedPick !== undefined &&
+        !sameTaskModel(holder.model, resolvedPick) &&
+        (switching === undefined || !sameTaskModel(switching, resolvedPick));
       if (moves) {
         const why = yield* orchestratorGateRefusal(
-          picked,
+          resolvedPick,
           gateOfAutonomy(autonomyOf(charter)),
           kit.hookOn,
         );
         if (why !== undefined) return yield* new InvalidState({ message: why });
       }
       const move = moves
-        ? yield* moveKindOf(store, hosts, holder, picked).pipe(
+        ? yield* moveKindOf(store, hosts, holder, resolvedPick).pipe(
             Effect.mapError(
               (e) =>
                 new InvalidState({
-                  message: `The orchestrator can't move to ${kindName(picked.agent)} · ${picked.model} as this task starts. ${e.message}`,
+                  message: `The orchestrator can't move to ${kindName(resolvedPick.agent)} · ${resolvedPick.model} as this task starts. ${e.message}`,
                 }),
             ),
           )
         : undefined;
       const orchestrator =
-        holder === undefined ? opened!.model : picked !== undefined ? picked : holder.model;
+        holder === undefined
+          ? opened!.model
+          : resolvedPick !== undefined
+            ? resolvedPick
+            : holder.model;
       const selection: TaskModelSelection = {
         orchestrator,
         ...(holder === undefined ? {} : { orchestratorThreadId: holder.id }),
@@ -197,7 +239,7 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
             message: "The task's selected harness changed. Check the task preview and start again.",
           });
       });
-      return { selection, fresh, state: context.state };
+      return { selection, fresh, state: context.state, resolvedPick };
     });
 
   const taskPreflight: OrchestrationShape["taskPreflight"] = (input) =>
@@ -251,19 +293,23 @@ export const makeTaskStartup = (kit: OrchestrationKit) => {
             if (
               firstPick !== undefined &&
               plan.state !== undefined &&
-              sameTaskModel(firstPick, current.orchestrator)
+              sameTaskModel(plan.resolvedPick ?? firstPick, current.orchestrator)
             ) {
               const id = plan.state.workspace.id;
               const latest = yield* store.getWorkspace(id);
-              const why = yield* orchestratorGateRefusal(
+              const toSave = yield* preservedOrchestratorModel(
+                latest.charter.orchestratorModel,
                 firstPick,
+              );
+              const why = yield* orchestratorGateRefusal(
+                toSave,
                 gateOfAutonomy(autonomyOf(latest.charter)),
                 kit.hookOn,
               );
               if (why !== undefined) return result;
               yield* store.updateWorkspace(id, (state) => ({
                 ...state,
-                charter: { ...state.charter, orchestratorModel: firstPick },
+                charter: { ...state.charter, orchestratorModel: toSave },
               }));
               yield* kit.workspacesChanged;
             }

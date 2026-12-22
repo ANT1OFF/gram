@@ -1116,7 +1116,8 @@ export const makeQueueMethods = ({
           const taken = yield* steerNow(rt, session, turn, itemId).pipe(
             Effect.catchTag("SteerUnconfirmed", Effect.succeed),
           );
-          if (taken !== true)
+          const gone = taken === false && !rt.queue.some((item) => item.id === itemId);
+          if (taken !== true && !gone)
             return yield* new InvalidState({
               message:
                 taken === false

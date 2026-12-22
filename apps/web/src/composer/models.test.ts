@@ -31,6 +31,7 @@ import {
   NOT_LISTED_BY_CODEX,
   NOT_LISTED_BY_GATEWAY,
   pickerModelId,
+  resolveEmbeddedModel,
   servedRows,
   unlistedWarning,
 } from "./models";
@@ -492,6 +493,67 @@ describe("models the embedding app serves", () => {
     expect(modelSection({ value: picked, options, onChange: () => {} }).named).toBe("Sonnet 5.5");
     expect(effortOptions(served, picked).length).toBeGreaterThan(0);
     expect(accountModelWarning(served, "claude-sonnet-5-5")).toBeUndefined();
+  });
+
+  it("resolves a saved Claude family alias to the newest offered pinned id without rewriting it", () => {
+    const listed = [
+      { id: "claude-opus-5-5" },
+      { id: "claude-opus-5-6" },
+      { id: "claude-sonnet-5-6" },
+    ];
+    const rows = servedRows(listed)!;
+    expect(pickerModelId(rows, "opus")).toBe("claude-opus-5-6");
+    expect(modelDisplayName(rows, "claude", "opus")).toBe("Opus 5.6");
+    expect(offeredReplacement(rows, true, "opus")).toBeUndefined();
+    expect(effortOptions(rows, "opus").length).toBeGreaterThan(0);
+
+    const opus = { agent: "claude", model: "opus", variant: "high" } as const;
+    expect(resolveEmbeddedModel(opus, rows, { listed: { claude: listed } })).toEqual({
+      ok: true,
+      model: { agent: "claude", model: "claude-opus-5-6", variant: "high" },
+    });
+    expect(
+      resolveEmbeddedModel(opus, rows, {
+        listed: { claude: listed },
+        offered: (model) => model.runs !== "claude-opus-5-6",
+      }),
+    ).toEqual({
+      ok: true,
+      model: { agent: "claude", model: "claude-opus-5-5", variant: "high" },
+    });
+
+    const upgraded = [...listed, { id: "claude-opus-5-7" }];
+    expect(
+      resolveEmbeddedModel(opus, servedRows(upgraded), { listed: { claude: upgraded } }),
+    ).toEqual({
+      ok: true,
+      model: { agent: "claude", model: "claude-opus-5-7", variant: "high" },
+    });
+
+    const refused = resolveEmbeddedModel(opus, rows, {
+      listed: { claude: listed },
+      offered: (model) => model.runs === "claude-sonnet-5-6",
+    });
+    expect(refused).toEqual({ ok: false, message: expect.stringContaining("opus") });
+
+    const exact = { agent: "claude", model: "claude-opus-5-5" } as const;
+    expect(resolveEmbeddedModel(exact, rows, { listed: { claude: listed } })).toEqual({
+      ok: true,
+      model: exact,
+    });
+
+    const aliasRows = [
+      { id: "opus", displayName: "Opus 5.6", resolvedId: "claude-opus-5-6", supportsEffort: true },
+    ];
+    expect(resolveEmbeddedModel(opus, aliasRows, {})).toEqual({ ok: true, model: opus });
+    expect(
+      resolveEmbeddedModel(opus, aliasRows, {
+        offered: (model) => model.runs === "claude-opus-5-6",
+      }),
+    ).toEqual({
+      ok: true,
+      model: { agent: "claude", model: "claude-opus-5-6", variant: "high" },
+    });
   });
 });
 

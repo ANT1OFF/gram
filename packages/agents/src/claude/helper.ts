@@ -164,10 +164,14 @@ export const makeClaudeHelper = (
             input.end();
             return yield* Effect.tryPromise({
               try: async () => {
+                const namedVersion = /^(opus|sonnet|haiku|fable)\s+(\d+)(?:\.(\d+))?(?:\s|$)/i.exec(
+                  model.displayName.trim(),
+                );
                 const expectedModel =
                   model.resolvedModel ??
-                  (model.value === "haiku" && /^Haiku 5\.5(?:\s|$)/.test(model.displayName)
-                    ? "claude-haiku-5-5"
+                  (namedVersion !== null &&
+                  model.value.toLowerCase() === namedVersion[1]!.toLowerCase()
+                    ? `claude-${namedVersion[1]!.toLowerCase()}-${namedVersion[2]}${namedVersion[3] === undefined ? "" : `-${namedVersion[3]}`}`
                     : model.value);
                 const matchesModel = (actual: string) =>
                   actual === expectedModel ||

@@ -154,6 +154,7 @@ import {
 import { makeMessageReceipts } from "./message-receipts.ts";
 import { makeWaitRows } from "./wait-rows.ts";
 import { MergeFence, type PendingMerge } from "./merge-fence.ts";
+import { makeThreadList, rememberedRows } from "./thread-list.ts";
 import { DAY_MS } from "../zone-time.ts";
 import * as Predicate from "effect/Predicate";
 
@@ -1782,7 +1783,20 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
           return thread;
         });
 
-      let listedThreads: { token: string; threads: ReadonlyArray<Thread> } | undefined;
+      const threadRows = rememberedRows((text) => decodeStored(Thread, text));
+      const listThreads = makeThreadList(sql, (rows) =>
+        readableRows(unreadable, "threads", rows, (r) => r.id, threadRows.decode).pipe(
+          Effect.tap((threads) =>
+            Effect.sync(() => {
+              threadRows.keepOnly(rows);
+              for (const thread of threads) {
+                noteForeignCheckouts(thread);
+                notePrivacy(thread);
+              }
+            }),
+          ),
+        ),
+      );
 
       const readThread = (id: ThreadId) =>
         sql<{ data: string }>`SELECT thread_json AS data FROM threads WHERE id = ${id}`.pipe(
@@ -2165,7 +2179,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
             const threads: Array<Thread> = [];
             const [unknown, unknownParked]: [Array<ThreadId>, Array<ThreadId>] = [[], []];
             for (const row of rows) {
-              const decoded = decodeStored(Thread, row.data);
+              const decoded = threadRows.decode(row);
               if (decoded.ok) {
                 threads.push(decoded.value);
                 continue;
@@ -2604,33 +2618,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
             ),
           ),
         ),
-        listThreads: run(
-          Effect.gen(function* () {
-            const [version] = yield* sql<{
-              token: string;
-            }>`SELECT hex(token) AS token FROM threads_version`;
-            if (version !== undefined && listedThreads?.token === version.token) {
-              return listedThreads.threads;
-            }
-            const rows = yield* sql<{
-              id: string;
-              data: string;
-            }>`SELECT id, thread_json AS data FROM threads ORDER BY sort_order, created_at`;
-            const threads = yield* readableRows(
-              unreadable,
-              "threads",
-              rows,
-              (r) => r.id,
-              (r) => decodeStored(Thread, r.data),
-            );
-            for (const thread of threads) {
-              noteForeignCheckouts(thread);
-              notePrivacy(thread);
-            }
-            listedThreads = version === undefined ? undefined : { token: version.token, threads };
-            return threads;
-          }),
-        ),
+        listThreads: run(listThreads),
         listThreadsForClaims: run(claimRows),
         updateThread,
         removeThread: (id) =>

@@ -140,6 +140,18 @@ export interface UpdateCheck {
 /** What an update needs from the old server's stop before main may kill the rest of it. */
 export type UpdateEssential = "sessions" | "agents" | "database";
 
+/** The agent session whose end failed an update's `agents` essential. */
+export interface UnclosedSession {
+  readonly threadId?: string;
+  /**
+   * `midTurn`: its process ended with a turn still under way; `signalled`: a signal ended it before
+   * it closed by itself; `code`: it exited by itself, with an error; `running`: it hadn't exited.
+   */
+  readonly how: "midTurn" | "signalled" | "code" | "running";
+  /** Its exit code, when it gave one. */
+  readonly code?: number;
+}
+
 /**
  * How the old server stopped for an update: its whole teardown finished (`clean`); its essentials
  * were attested and the rest of its process tree was killed, none of it surviving (`forced`, with
