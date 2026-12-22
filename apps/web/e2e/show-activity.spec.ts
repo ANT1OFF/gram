@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { threadRow } from "./thread-row";
+import { openOrchestrator, threadRow } from "./thread-row";
 
 // "Show activity": the header's switch takes every tool call and fold row out of the transcript
 // and leaves the words, and stays off across a reload.
@@ -54,4 +54,45 @@ test("its shortcut switches it from the keyboard, and the View menu names the ke
   await expect(item).toContainText(/5/);
   await item.click();
   await expect(page.getByTestId("show-activity")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("switched as an answer lands, the chat still follows what arrives", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto("/t/t-flaky");
+  await expect(threadRow(page, "t-flaky")).toBeVisible();
+  const made = await page.evaluate(() => window.gramMock!.simulateOrchestration("board"));
+  await openOrchestrator(page, made.orchestratorThreadId);
+  const toggle = page.getByTestId("show-activity");
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  const answer = (id: string, text: string, press: boolean) =>
+    page.evaluate(
+      async ({ thread, id, text, press }) => {
+        const view = document.querySelector(`[data-thread-view="${thread}"]`)!;
+        const landed = new Promise<void>((resolve) => {
+          new MutationObserver((_, watch) => {
+            if (view.querySelector(`[data-message-id="${id}"]`) === null) return;
+            watch.disconnect();
+            if (press)
+              document.querySelector<HTMLElement>('[data-testid="show-activity"]')!.click();
+            resolve();
+          }).observe(view, { childList: true, subtree: true });
+        });
+        window.gramMock!.simulateMessage(
+          thread as never,
+          {
+            id,
+            role: "assistant",
+            parts: [{ type: "text", text, state: "done" }],
+          } as never,
+        );
+        await landed;
+      },
+      { thread: made.orchestratorThreadId, id, text, press },
+    );
+  const long = Array.from({ length: 40 }, (_, at) => `Paragraph ${at} of the answer.`).join("\n\n");
+  await answer("m-long", long, true);
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("Paragraph 39 of the answer.")).toBeInViewport();
+  await answer("m-next", "The next thing said.", false);
+  await expect(page.getByText("The next thing said.")).toBeInViewport();
 });
