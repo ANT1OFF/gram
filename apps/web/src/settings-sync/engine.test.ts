@@ -88,6 +88,27 @@ afterEach(() => {
 });
 
 describe("createSettingsSync", () => {
+  it("keeps the side chat to this window: the server is never told of it, nor closes it", async () => {
+    const saved: Settings = {
+      ...DEFAULT_SETTINGS,
+      panel: { ...DEFAULT_SETTINGS.panel, tab: "files" },
+    };
+    const api = fakeApi(saved);
+    useLayoutStore.setState({ panelTab: "sideChat" });
+    const { sync } = setup(api);
+    await sync.start();
+    expect(useLayoutStore.getState().panelTab).toBe("sideChat");
+
+    useLayoutStore.getState().setPanelWidth(500);
+    await vi.advanceTimersByTimeAsync(SETTINGS_DEBOUNCE_MS);
+    expect(api.updateSettings).toHaveBeenLastCalledWith({ panel: { width: 500 } });
+
+    useLayoutStore.getState().setPanelTab("pr");
+    await vi.advanceTimersByTimeAsync(SETTINGS_DEBOUNCE_MS);
+    expect(api.updateSettings).toHaveBeenLastCalledWith({ panel: { tab: "pr" } });
+    sync.dispose();
+  });
+
   it("reads the overview sections off, and saves a change as only what differs from the default", async () => {
     useLayoutStore.setState({ overviewHidden: [] });
     const api = fakeApi({

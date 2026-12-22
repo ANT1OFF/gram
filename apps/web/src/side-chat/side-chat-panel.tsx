@@ -2,7 +2,7 @@ import type { SideChatLook, SideChatMessage, ThreadId } from "@gram/contracts";
 import { sendKeyOf, SIDE_CHAT_TEXT_MAX } from "@gram/contracts";
 import { useMutation } from "@tanstack/react-query";
 import { ArrowDown, MessageCircleMore, X } from "lucide-react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 
 import { useApi } from "@/api/context";
 import { errorMessage } from "@/api/errors";
@@ -30,22 +30,22 @@ import { useSideChatDraft, useSideChatStore, type SideChatView } from "./side-ch
 export function SideChatPanel({ threadId }: { threadId: ThreadId }) {
   const api = useApi();
   const view = useSideChatStore((s) => s.views[threadId]);
-  const watch = useMutation({
-    mutationFn: async (signal: AbortSignal) => {
-      const { heard } = useSideChatStore.getState();
-      for await (const event of api.sideChatFeed(threadId, signal)) heard(threadId, event);
-    },
-  });
-  const { mutate } = watch;
+  const [failed, setFailed] = useState<string>();
   useSubscription(() => {
     const ended = new AbortController();
-    mutate(ended.signal);
+    const { heard } = useSideChatStore.getState();
+    const follow = async () => {
+      for await (const event of api.sideChatFeed(threadId, ended.signal)) heard(threadId, event);
+    };
+    follow().catch((error: unknown) => {
+      if (!ended.signal.aborted) setFailed(errorMessage(error));
+    });
     return () => ended.abort();
-  }, [mutate]);
+  }, [api, threadId]);
 
   if (view === undefined)
-    return watch.error ? (
-      <PanelMessage>{errorMessage(watch.error)}</PanelMessage>
+    return failed !== undefined ? (
+      <PanelMessage>{failed}</PanelMessage>
     ) : (
       <PanelMessage loading>Opening the side chat…</PanelMessage>
     );
