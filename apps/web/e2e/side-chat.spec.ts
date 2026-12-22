@@ -71,3 +71,33 @@ test("covers a phone's chat, and adding an answer goes back to it", async ({ pag
   await expect(page.getByTestId("side-chat")).toBeHidden();
   await expect(page.getByTestId("text-note-editor")).toBeVisible();
 });
+
+test('a narrow bar has it in its "…", and the panel\'s More lists it once it has begun', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 600, height: 720 });
+  await page.goto("/t/t-flaky");
+  const bar = page.getByTestId("shell-titlebar");
+  await expect(bar).toHaveAttribute("data-fold", /[234]/);
+  await expect(bar.getByTestId("side-chat-toggle")).toBeHidden();
+  await bar.getByTestId("titlebar-overflow").click();
+  await page.getByTestId("folded-side-chat").click();
+  await expect(page.getByTestId("side-chat")).toBeVisible();
+
+  await page.setViewportSize({ width: 1200, height: 900 });
+  const more = page.getByTestId("panel-more");
+  const files = page.getByRole("tab", { name: "Files", exact: true });
+  await files.click();
+  await more.click();
+  await expect(page.getByTestId("panel-more-menu")).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Side chat" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await page.keyboard.press("ControlOrMeta+Alt+a");
+  await ask(page, "How does the retry back off?");
+  await expect(page.getByTestId("side-chat-add")).toBeVisible();
+  await files.click();
+  await more.click();
+  await page.getByRole("menuitem", { name: "Side chat" }).click();
+  await expect(page.getByTestId("side-chat-answer")).toBeVisible();
+});

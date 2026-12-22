@@ -31,6 +31,7 @@ import { TitlebarOverflow } from "@/shell/titlebar-overflow";
 import {
   FOLD_ALL,
   FOLD_ICONS,
+  FOLD_VIEW,
   useRouteModel,
   useSoloRoute,
   useTitlebarFold,
@@ -346,6 +347,7 @@ export function ShellTitlebar({
             views: !settings && embedTitle === undefined && !soloBar && !pathBar,
             settings: !settings && !sidebarShown && navAway === undefined,
             usage: !beforeSetup && usageKept,
+            sideChat: !settings && panelOffered ? barThreadId : undefined,
           }}
           className="[-webkit-app-region:no-drag]"
         />
@@ -364,7 +366,7 @@ export function ShellTitlebar({
       >
         {!settings && <TitlebarOpenBeside threadId={barThreadId} />}
         {!settings && panelOffered && (
-          <Foldable level={FOLD_ICONS} gap={2}>
+          <Foldable level={FOLD_VIEW} gap={2}>
             <SideChatToggle threadId={barThreadId} />
           </Foldable>
         )}

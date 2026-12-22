@@ -26,6 +26,7 @@ import { Menu } from "@base-ui/react/menu";
 import { Suspense, useEffect, useRef, type ReactNode } from "react";
 
 import { useServes } from "@/api/use-serves";
+import { useSideChatStore } from "@/side-chat/side-chat-store";
 import { Hint } from "@/components/hint";
 import { Button } from "@/components/ui/button";
 import { loadMarkdown } from "@/components/ai-elements/markdown-loader";
@@ -167,6 +168,9 @@ export function RightPanel() {
   const reviewCount = useReviewRequests().data?.requests.length ?? 0;
   const routeThreadId = useRouteThreadId();
   const sideChatHere = useServes("sideChat.ask") && routeThreadId !== undefined;
+  const sideChatBegun = useSideChatStore(
+    (s) => routeThreadId !== undefined && !!s.views[routeThreadId]?.messages.length,
+  );
   const jobsHere = useThreadsStore(
     (s) => routeThreadId !== undefined && !!s.byId[routeThreadId]?.thread.jobs?.length,
   );
@@ -209,6 +213,7 @@ export function RightPanel() {
   const commandOn = useCommandViewStore((s) => s.shown) && command !== undefined;
   const setCommandShown = useCommandViewStore((s) => s.setShown);
   const phone = usePhone();
+  const sideChatListed = sideChatHere && (phone || sideChatBegun || panelTab === "sideChat");
   const over = useLayoutStore((s) => fitShell(s).panel === "over");
   const roomy = useRoomySidebar();
   const phoneHeader = phone && over && routeThreadId !== undefined;
@@ -230,7 +235,7 @@ export function RightPanel() {
       (t) =>
         (t.value !== "jobs" || jobsHere) &&
         (t.value !== "reviews" || reviewsHere) &&
-        (t.value !== "sideChat" || sideChatHere) &&
+        (t.value !== "sideChat" || sideChatListed) &&
         (t.value !== "preview" || previewHere) &&
         (t.value !== "workers" || workersHere) &&
         (t.value !== "pages" || pagesHere) &&
