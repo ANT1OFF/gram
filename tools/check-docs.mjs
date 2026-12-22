@@ -13,6 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import nodePath, { dirname, join, resolve, win32 } from "node:path";
 import { textBoundaryIssues } from "./scaffold-boundaries.mjs";
 
@@ -470,7 +471,7 @@ const selfTest = () => {
 // The fixtures run first on every check, so a change to the verifier that breaks one fails here.
 selfTest();
 if (!process.argv.includes("--self-test")) {
-  const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+  const root = fileURLToPath(new URL("..", import.meta.url));
   const files = execFileSync("git", ["ls-files", "-z", "--", "*.md", "*.mdx"], {
     cwd: root,
     encoding: "utf8",

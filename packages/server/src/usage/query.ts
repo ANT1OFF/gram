@@ -114,23 +114,38 @@ export const readUsageOverview = (query: UsageOverviewQuery, historyInput?: Usag
       message_limit_exceeded, payload_limit_exceeded, model_limit_exceeded, selected_bytes
     FROM period p CROSS JOIN admission CROSS JOIN model_budget
       LEFT JOIN attribution a ON a.id = p.id AND a.closed = p.closed`;
-    const records = yield* readOffLoop<Effect.Success<typeof statement>[number]>(
+    const turns = yield* readOffLoop<Effect.Success<typeof statement>[number]>(
       ...statement.compile(),
     );
+    const besideTurns = sql<UsageRecord & { readonly bytes: number }>`
+      SELECT id, thread_id, started_at, ended_at, reason,
+        CASE WHEN length(CAST(usage AS BLOB)) <= ${USAGE_SNAPSHOT_BYTES} THEN usage END AS usage,
+        COALESCE(length(CAST(usage AS BLOB)), 0) AS bytes, agent,
+        CASE WHEN length(CAST(model AS BLOB)) <= ${USAGE_MODEL_BYTES} THEN model END AS model,
+        source_session, native_ids, model_conflict
+      FROM side_answers WHERE started_at >= ${from} AND started_at < ${to}
+      LIMIT ${USAGE_TURN_LIMIT + 1}`;
+    const answers = yield* readOffLoop<Effect.Success<typeof besideTurns>[number]>(
+      ...besideTurns.compile(),
+    );
+    const records: ReadonlyArray<UsageRecord> = [
+      ...turns,
+      ...answers.map((answer) => ({ ...answer, model_witness: answer.model, side: true })),
+    ];
     if (records.length > USAGE_TURN_LIMIT)
       return yield* new InvalidState({
         message: "This period has more than 50,000 stored turns. Select a shorter period.",
       });
-    if (records.some((record) => record.message_limit_exceeded !== 0))
+    if (turns.some((record) => record.message_limit_exceeded !== 0))
       return yield* new InvalidState({
         message: "This period has more than 50,000 linked messages. Select a shorter period.",
       });
-    if (records.some((record) => record.payload_limit_exceeded !== 0))
+    if (turns.some((record) => record.payload_limit_exceeded !== 0))
       return yield* new InvalidState({
         message:
           "This period exceeds the recorded usage payload budget (1 MiB per attribution projection, 4 KiB per turn snapshot, 32 MiB total). Select a shorter period.",
       });
-    if (records.some((record) => record.model_limit_exceeded !== 0))
+    if (turns.some((record) => record.model_limit_exceeded !== 0))
       return yield* new InvalidState({
         message:
           "This period contains model metadata longer than 256 bytes. Recorded usage cannot be safely grouped.",
@@ -139,7 +154,10 @@ export const readUsageOverview = (query: UsageOverviewQuery, historyInput?: Usag
       typeof historyInput === "function" ? yield* historyInput({ from, to }) : historyInput;
     if (
       history !== undefined &&
-      (records[0]?.selected_bytes ?? 0) + historyMetadataBytes(history) > USAGE_PAYLOAD_BYTES
+      (turns[0]?.selected_bytes ?? 0) +
+        answers.reduce((sum, answer) => sum + answer.bytes, 0) +
+        historyMetadataBytes(history) >
+        USAGE_PAYLOAD_BYTES
     )
       return yield* new InvalidState({
         message:

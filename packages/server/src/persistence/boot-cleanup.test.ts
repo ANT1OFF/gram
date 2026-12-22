@@ -65,6 +65,9 @@ describe("the cleanup of a start", () => {
           yield* sql`INSERT INTO closed_turns (id, thread_id, started_at) VALUES (${id}, ${id}, 1)`;
           yield* sql`INSERT INTO worker_reports (thread_id, workspace_id, at, data)
             VALUES (${id}, 'w', 1, '{}')`;
+          yield* sql`INSERT INTO side_answers
+            (id, thread_id, started_at, ended_at, reason, agent, model_conflict)
+            VALUES (${id}, ${id}, 1, 2, 'completed', 'claude', 0)`;
           yield* sql`INSERT INTO thread_plans (thread_id) VALUES (${id})`;
           yield* sql`INSERT INTO message_receipts (thread_id, client_message_id, fingerprint)
             VALUES (${id}, 'c', 'f')`;
@@ -73,7 +76,7 @@ describe("the cleanup of a start", () => {
       Effect.gen(function* () {
         for (const table of ["closed_messages", "closed_turns"])
           expect(yield* rowsOf(table, "thread_id"), table).toEqual(["closed"]);
-        for (const table of ["worker_reports", "thread_plans", "message_receipts"])
+        for (const table of ["worker_reports", "thread_plans", "message_receipts", "side_answers"])
           expect(yield* rowsOf(table, "thread_id"), table).toEqual(["closed", "open"]);
       }),
     ),

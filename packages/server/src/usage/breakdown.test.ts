@@ -221,6 +221,82 @@ const inWs = (id: string) => ({ workspaceId: id as WorkspaceId });
 
 describe("usage breakdown through the stored threads", () => {
   it.effect(
+    "counts side chats in their threads and on their own, once with the CLI's history",
+    () =>
+      withStore(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(NOW);
+          const store = yield* ThreadStore;
+          const project = yield* store.ensureProject({ root: "/invented/repo", name: "Invented" });
+          yield* store.insertThread(storedThread(project.id)("asked"));
+          yield* turnRecorder()("asked", 1_000);
+          const answer = {
+            id: "answer-1",
+            threadId: "asked" as ThreadId,
+            startedAt: NOW - 900,
+            endedAt: NOW - 800,
+            reason: "completed",
+            usage: { tokens: { inputTokens: 200, outputTokens: 30 } },
+            agent: "claude",
+            model: "invented-large",
+            modelConflict: false,
+            sourceSession: "side-session",
+            nativeIds: ["side-message"],
+          } as const;
+          yield* store.bookSideAnswer(answer);
+          yield* store.bookSideAnswer({
+            ...answer,
+            id: "answer-2",
+            usage: undefined,
+            nativeIds: ["other-message"],
+          });
+          yield* store.bookSideAnswer({ ...answer, id: "answer-3", threadId: "never" as ThreadId });
+
+          const plain = yield* store.usageOverview({ days: 1 });
+          expect(plain.totals.totalTokens).toBe(1_230);
+          expect(plain.missingUsageTurns).toBe(1);
+          expect(plain.breakdown?.threads).toHaveLength(1);
+          expect(plain.breakdown?.threads[0]?.totals.totalTokens).toBe(1_230);
+          expect(plain.breakdown?.sideChats).toMatchObject({
+            answers: 1,
+            totals: { totalTokens: 230 },
+          });
+          conserves(plain.breakdown!, plain);
+
+          const read = yield* store.usageOverview(
+            { days: 1 },
+            {
+              records: [
+                cli({
+                  provider: "claude",
+                  session: "side-session",
+                  id: "side-message",
+                  nativeIds: ["side-message"],
+                  model: "invented-large",
+                  at: NOW - 850,
+                  tokens: {
+                    inputTokens: 200,
+                    outputTokens: 30,
+                    cacheReadTokens: 0,
+                    cacheWriteTokens: 0,
+                  },
+                }),
+              ],
+              sources: [],
+              ambiguous: 0,
+            },
+          );
+          expect(read.breakdown?.outside).toEqual([]);
+          expect(read.breakdown?.sideChats?.totals.totalTokens).toBe(230);
+
+          yield* store.closeThread("asked" as ThreadId, NOW);
+          const closed = yield* store.usageOverview({ days: 1 });
+          expect(closed.breakdown?.sideChats?.answers).toBe(1);
+        }),
+      ),
+  );
+
+  it.effect(
     "names threads and workspaces as stored, open or closed, and keeps the top threads",
     () =>
       withStore(

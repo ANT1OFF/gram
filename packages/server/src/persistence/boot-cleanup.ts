@@ -12,6 +12,10 @@ export const orphanCleanups = (sql: SqlClient.SqlClient) => [
   sql`DELETE FROM closed_turns WHERE rowid IN (
     SELECT rowid FROM closed_turns
     WHERE thread_id NOT IN (SELECT thread_id FROM closed_threads))`,
+  sql`DELETE FROM side_answers WHERE rowid IN (
+    SELECT rowid FROM side_answers
+    WHERE thread_id NOT IN (SELECT id FROM threads)
+      AND thread_id NOT IN (SELECT thread_id FROM closed_threads))`,
   sql`DELETE FROM worker_reports WHERE seq IN (
     SELECT seq FROM worker_reports
     WHERE thread_id NOT IN (SELECT id FROM threads)

@@ -1433,6 +1433,9 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
           yield* sql`DELETE FROM message_receipts WHERE thread_id = ${id}
             AND thread_id NOT IN (SELECT id FROM threads)
             AND thread_id NOT IN (SELECT thread_id FROM closed_threads)`;
+          yield* sql`DELETE FROM side_answers WHERE thread_id = ${id}
+            AND thread_id NOT IN (SELECT id FROM threads)
+            AND thread_id NOT IN (SELECT thread_id FROM closed_threads)`;
           yield* sql`DELETE FROM worker_reports WHERE thread_id = ${id}
             AND thread_id NOT IN (SELECT id FROM threads)`;
           yield* sql`DELETE FROM thread_plans WHERE thread_id = ${id}
@@ -2634,6 +2637,8 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
               yield* rememberHolderIn(sql, id);
               yield* sql`DELETE FROM threads WHERE id = ${id}`;
               yield* sql`DELETE FROM message_receipts WHERE thread_id = ${id}
+                AND thread_id NOT IN (SELECT thread_id FROM closed_threads)`;
+              yield* sql`DELETE FROM side_answers WHERE thread_id = ${id}
                 AND thread_id NOT IN (SELECT thread_id FROM closed_threads)`;
               yield* unlinkOrchestration(id);
             }),

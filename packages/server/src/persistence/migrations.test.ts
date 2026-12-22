@@ -95,6 +95,7 @@ describe("migration ordering gate", () => {
         [30, "default_periods"],
         [31, "withdrawal_outcomes"],
         [32, "side_chats"],
+        [33, "side_answers"],
       ]);
     }).pipe(
       Effect.provide(SqliteMigrator.layer(migratorOptions({})).pipe(Layer.provideMerge(memory))),
@@ -190,6 +191,8 @@ describe("the baseline", () => {
         "index session_leases_host",
         "index shared_log_body",
         "index shared_log_path",
+        "index side_answers_started",
+        "index side_answers_thread",
         "index thread_outputs_at",
         "index thread_wakes_thread",
         "index threads_host",
@@ -246,6 +249,7 @@ describe("the baseline", () => {
         "table settings_audit",
         "table shared_log",
         "table shared_reads",
+        "table side_answers",
         "table side_chats",
         "table tasks",
         "table thread_outputs",
