@@ -17,8 +17,12 @@ import { makeStopMarks } from "./stop-marks.ts";
 const ID = HostId.make("m-one");
 const THREAD = ThreadId.make("t-one");
 
-const setup = (options: { embedding?: boolean; local?: boolean; confirmed?: boolean } = {}) => {
+const setup = (
+  options: { embedding?: boolean; local?: boolean; confirmed?: boolean; putAway?: boolean } = {},
+) => {
   let online = false;
+  let listed = options.putAway !== true;
+  const machine = options.confirmed === false ? { name: "w" } : { name: "w", confirmedAt: 1 };
   const stops = makeStopMarks();
   const thread = {
     id: THREAD,
@@ -28,7 +32,12 @@ const setup = (options: { embedding?: boolean; local?: boolean; confirmed?: bool
     makeMachinePreWake({
       remote: {
         machines: {
-          get: () => (options.confirmed === false ? { name: "w" } : { name: "w", confirmedAt: 1 }),
+          get: () => (listed ? machine : undefined),
+          awayOf: () => (listed ? undefined : machine),
+          takeBack: () => {
+            listed = true;
+            return machine;
+          },
         } as never,
         connection: (id: HostId) =>
           online
@@ -43,11 +52,25 @@ const setup = (options: { embedding?: boolean; local?: boolean; confirmed?: bool
         } as never),
       },
     }),
-    (preWake) => ({ preWake, stops, back: () => (online = true) }),
+    (preWake) => ({ preWake, stops, listed: () => listed, back: () => (online = true) }),
   );
 };
 
 describe("a machine asked for ahead of its work", () => {
+  it.effect("is listed again when it was put away, so it can be started", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { preWake, stops, listed } = yield* setup({ putAway: true });
+        yield* preWake.ahead(THREAD, 0, "wake");
+        expect(listed()).toBe(false);
+        yield* preWake.ahead(THREAD, 120_000, "wake");
+        yield* TestClock.adjust("1 second");
+        expect(listed()).toBe(true);
+        expect(stops.wanted(ID)).toBe(true);
+      }),
+    ),
+  );
+
   it.effect("is wanted until it is back, then let go", () =>
     Effect.scoped(
       Effect.gen(function* () {

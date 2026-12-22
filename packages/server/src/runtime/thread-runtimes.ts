@@ -59,6 +59,7 @@ import { ActivityTracker } from "./activity.ts";
 import type { AgentHosts } from "./agent-hosts.ts";
 import { restoreGateOf, WorkerHosts } from "../host/worker-host.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
+import { connectorsAsked } from "../host/session-connectors.ts";
 import { worktreeHooksOn } from "../host/worktree-hooks.ts";
 import { makeWorktreeActivations, makeWarmWorktreeWake } from "./worktree-activations.ts";
 import { makeIdleDelivery } from "./idle-delivery.ts";
@@ -76,7 +77,7 @@ import type { CloseThreadOptions, ThreadRuntimesShape } from "./thread-runtimes-
 import type { ThreadEdit, ThreadEditWrite } from "./thread-edit.ts";
 import { bootRecordsHere, closeAtBoot, endCutTurns } from "./cut-at-boot.ts";
 import { detachingOutOfSight, makeNoteOutward, whileRunning } from "./outward-chunks.ts";
-import { browserNotReady } from "./browser-status.ts";
+import { browserNotReady, browserServersOf } from "./browser-status.ts";
 
 const BROWSER_READY_TIMEOUT = Duration.seconds(3);
 import { makeDurableWork } from "../durable-work.ts";
@@ -127,6 +128,7 @@ import { makeSessions } from "./session-lifecycle.ts";
 import type { InputUndelivered } from "./undelivered.ts";
 
 const RELOCATABLE: ReadonlySet<ThreadStatus> = new Set(["cold", "idle", "error", "starting"]);
+const SUMMARY_LOCK_WAIT_MS = 200;
 const MOVED_MEANWHILE = "the thread was placed elsewhere meanwhile";
 
 export {
@@ -215,6 +217,11 @@ const otherAgentRefusal = (
         threadId,
         message: `${next.model} is a ${AGENT_NAMES[next.agent]} model and this thread runs in ${AGENT_NAMES[current.agent]}. A model change stays on the thread's agent.`,
       });
+
+const readWithoutWaitingOutTheLock = <A>(rt: Runtime, read: Effect.Effect<A>) =>
+  locked(rt, read).pipe(
+    Effect.timeoutOrElse({ duration: SUMMARY_LOCK_WAIT_MS, orElse: () => read }),
+  );
 
 const make = Effect.gen(function* () {
   const store = yield* ThreadStore;
@@ -1209,7 +1216,7 @@ const make = Effect.gen(function* () {
               activity: undefined,
               compaction: undefined,
             }
-          : yield* locked(
+          : yield* readWithoutWaitingOutTheLock(
               rt,
               Effect.sync(() => ({
                 status: rt.status,
@@ -1592,7 +1599,7 @@ const make = Effect.gen(function* () {
         const connectors = rt.session?.connectors;
         if (connectors === undefined || !rt.sessionBrowser) return undefined;
         const thread = yield* store.getThread(threadId);
-        return yield* connectors.status.pipe(
+        return yield* connectorsAsked(connectors, browserServersOf(thread.model.agent)).pipe(
           Effect.map((servers) => browserNotReady(thread.model.agent, servers)),
           Effect.timeoutOption(BROWSER_READY_TIMEOUT),
           Effect.map(Option.getOrUndefined),

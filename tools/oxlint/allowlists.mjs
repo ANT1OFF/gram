@@ -537,7 +537,6 @@ export const MAX_LINES = {
     "packages/server/src/host/stop-resume.test.ts": 1754,
     "packages/server/src/host/stop-resume.ts": 753,
     "packages/server/src/host/stop.test.ts": 1261,
-    "packages/server/src/http/fronted-sign-in.test.ts": 1406,
     "packages/server/src/http/server.test.ts": 1431,
     "packages/server/src/http/server.ts": 1060,
     "packages/server/src/orchestration/dreams.ts": 1762,

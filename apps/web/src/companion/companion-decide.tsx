@@ -14,7 +14,7 @@ import { useAskStackStore } from "@/orchestration/ask-stack-store";
 import { imageDataUrl, useCheckoutImage } from "@/panels/files/image-preview";
 
 import { ResizeGrip, sizedStyle } from "./companion-resize";
-import { useCompanion } from "./companion-store";
+import { useCompanion, type CompanionSheet } from "./companion-store";
 
 /** The word a kind of ask is named by in the companion. */
 export const KIND_WORD: Record<NeedsYouItem["kind"], string> = {
@@ -40,6 +40,14 @@ export function shownDecision(
   return found >= 0 ? found : Math.max(0, Math.min(shown.index, needs.length - 1));
 }
 
+const decisionAt = (needs: readonly NeedsYouItem[], key: string | undefined) => {
+  const index = Math.max(
+    0,
+    needs.findIndex((item) => item.key === key),
+  );
+  return { key: needs[index]?.key, index };
+};
+
 /**
  * What waits on the person, one decision at a time, in place of the chat: the question in large
  * type with its context, its options as tiles (with their pictures), a typed answer, or an
@@ -50,24 +58,31 @@ export function shownDecision(
  */
 export function Decide({
   needs,
-  start,
+  opened,
   onOpen,
   namesWorkspace = false,
 }: {
   needs: readonly NeedsYouItem[];
-  start: string | undefined;
+  /** The opening: another one, as from a notice, turns to the ask it names. */
+  opened: Extract<CompanionSheet, { kind: "decide" }>;
   onOpen: (threadId?: ThreadId) => void;
   /** Each ask says which workspace it is in, as when the companion follows them all. */
   namesWorkspace?: boolean;
 }) {
   const sheetSize = useCompanion((s) => s.sizes.sheet);
-  const [shown, setShown] = useState(() => {
-    const found = needs.findIndex((item) => item.key === start);
-    return { key: needs[Math.max(0, found)]?.key, index: Math.max(0, found) };
-  });
+  const [shown, setShown] = useState(() => decisionAt(needs, opened.start));
+  const [turnedTo, setTurnedTo] = useState(opened);
+  if (turnedTo !== opened) {
+    setTurnedTo(opened);
+    if (opened.start !== undefined) setShown(decisionAt(needs, opened.start));
+  }
   const index = shownDecision(needs, shown);
   const item = needs[index];
-  if (item !== undefined && (item.key !== shown.key || index !== shown.index))
+  if (
+    turnedTo === opened &&
+    item !== undefined &&
+    (item.key !== shown.key || index !== shown.index)
+  )
     setShown({ key: item.key, index });
   const go = (to: number) => setShown({ key: needs[to]?.key, index: to });
   const section = useRef<HTMLElement>(null);

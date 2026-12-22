@@ -89,10 +89,12 @@ export const makeMachinePreWake = (deps: {
         const checkout = effectiveCheckout(thread);
         if (isLocalHost(checkout)) return;
         const id = hostOf(checkout);
-        if (remote.machines.get(id)?.confirmedAt === undefined) return;
+        if ((remote.machines.get(id) ?? remote.machines.awayOf(id))?.confirmedAt === undefined)
+          return;
         if (yield* isBack(id)) return;
         const now = yield* Clock.currentTimeMillis;
         if (until <= now) return;
+        if ((yield* Effect.try(() => remote.machines.takeBack(id))) === undefined) return;
         yield* Effect.logInfo("a machine is asked for ahead of its work").pipe(
           Effect.annotateLogs({ hostId: id, threadId, why, aheadMs: until - now }),
         );

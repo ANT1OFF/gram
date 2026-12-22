@@ -103,6 +103,7 @@ import { SqlClient, SqlError } from "../platform/unstable.ts";
 import { MigrationsLayer } from "./migrations.ts";
 import { graduatedAppRow, graduatedSuppliedJson, suppliedOverlay } from "./graduated-settings.ts";
 import { noteForeignCheckouts } from "../host/foreign-paths.ts";
+import { orphanCleanups, queuedMessagesCleanup } from "./boot-cleanup.ts";
 import { pruneHistory } from "./history-prune.ts";
 import { armedByOther, reactivatedClaims } from "./pr-claims.ts";
 import { backfillProjectOrigins, originOfRow, originToRecord } from "./project-origins.ts";
@@ -1528,19 +1529,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
 
       yield* tx(
         Effect.gen(function* () {
-          yield* sql`DELETE FROM closed_messages
-            WHERE thread_id NOT IN (SELECT thread_id FROM closed_threads)`;
-          yield* sql`DELETE FROM closed_turns
-            WHERE thread_id NOT IN (SELECT thread_id FROM closed_threads)`;
-          yield* sql`DELETE FROM worker_reports
-            WHERE thread_id NOT IN (SELECT id FROM threads)
-              AND thread_id NOT IN (SELECT thread_id FROM closed_threads)`;
-          yield* sql`DELETE FROM thread_plans
-            WHERE thread_id NOT IN (SELECT id FROM threads)
-              AND thread_id NOT IN (SELECT thread_id FROM closed_threads)`;
-          yield* sql`DELETE FROM message_receipts
-            WHERE thread_id NOT IN (SELECT id FROM threads)
-              AND thread_id NOT IN (SELECT thread_id FROM closed_threads)`;
+          for (const cleanup of orphanCleanups(sql)) yield* cleanup;
           yield* sql`DELETE FROM wait_items
             WHERE resolved_at < ${Date.now() - RESOLVED_WAITS_KEPT_MS}`;
         }),
@@ -2487,10 +2476,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         deleteQueuedMessages: () =>
           tx(
             Effect.gen(function* () {
-              const removed = yield* sql<{ thread_id: string }>`DELETE FROM messages
-                WHERE EXISTS (SELECT 1 FROM queue_items q
-                  WHERE q.thread_id = messages.thread_id AND q.id = messages.id)
-                RETURNING thread_id`;
+              const removed = yield* queuedMessagesCleanup(sql);
               for (const threadId of new Set(removed.map((row) => row.thread_id))) {
                 yield* takeRev(threadId, true);
               }

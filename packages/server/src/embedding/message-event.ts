@@ -1,4 +1,4 @@
-import type { GramUIMessage, ThreadId } from "@gram/contracts";
+import { withSentWords, type GramUIMessage, type ThreadId } from "@gram/contracts";
 import { SINK_MESSAGE_EVENT_MAX_BYTES, type SinkTruncated } from "@gram/contracts/server";
 import type { StoredMessage } from "../persistence/thread-store.ts";
 import type { SinkRecord } from "./event-sink.ts";
@@ -127,13 +127,14 @@ export const fitMessage = (
 /**
  * The `message` event for a stored message. `where` is the thread and its workspace, as the sink
  * scopes every thread's events; `now` stands for a message that doesn't say when it was written.
+ * What the agent sent with `message_user` is in it as text too, for a reader that knows only that.
  */
 export const messageEvent = (
   where: { readonly threadId: ThreadId; readonly workspaceId?: string },
   stored: StoredMessage,
   now: number,
 ): SinkRecord => {
-  const { message } = stored;
+  const message = withSentWords(stored.message);
   const person = message.metadata?.sentBy;
   const build = (fitted: GramUIMessage, truncated: boolean): SinkRecord => ({
     type: "message",

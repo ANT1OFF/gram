@@ -9,9 +9,10 @@ import type * as Stream from "effect/Stream";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { memoryHere } from "./memory-store.ts";
 import { ServerConfig, type ServerConfigShape } from "../config.ts";
 import { EventHub, type OwnEvent } from "../events/event-hub.ts";
-import { OrchestrationMemory, type OrchestrationMemoryShape } from "../orchestration/memory.ts";
+import type { OrchestrationMemoryShape } from "../orchestration/memory.ts";
 import { ThreadStore, type ThreadStoreShape } from "../persistence/thread-store.ts";
 import { type DesktopAsksPortShape, desktopAsksPortHere } from "./desktop-asks-port.ts";
 import {
@@ -262,16 +263,14 @@ export const runDesktopSinks = (
  * none. The service itself records nothing: a desktop has no deployment's sink.
  */
 export const desktopSinkHere = (
-  config: Pick<ServerConfigShape, "dataDir" | "databaseFile">,
+  config: Pick<ServerConfigShape, "dataDir" | "databaseFile" | "embed">,
 ): Effect.Effect<EventSinkShape, never, ThreadStore | EventHub | Scope.Scope> =>
   Effect.gen(function* () {
     const port = desktopAsksPortHere();
     if (port === undefined) return EventSink.off;
     const store = yield* ThreadStore;
     const hub = yield* EventHub;
-    const memory = yield* OrchestrationMemory.pipe(
-      Effect.provide(OrchestrationMemory.layerAt(join(config.dataDir, "orchestration"))),
-    );
+    const memory = yield* memoryHere(config, store);
     const inMemory = config.databaseFile === ":memory:";
     if (!inMemory) mkdirSync(config.dataDir, { recursive: true });
     yield* runDesktopSinks(port, store, memory, {

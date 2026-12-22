@@ -76,9 +76,25 @@ const focusItems = (
         })),
       ];
 
+const hostedItems = (
+  list: CompanionWorkspaces,
+  pick: (id: string) => void,
+): MenuItemConstructorOptions[] =>
+  (list.hosted ?? []).length === 0
+    ? []
+    : [
+        ...(list.hosted ?? []).map((companion) => ({
+          label: companion.name,
+          type: "radio" as const,
+          checked: companion.id === list.current,
+          click: () => pick(companion.id),
+        })),
+        { type: "separator" as const },
+      ];
+
 /**
- * The tray menu: show or hide, the workspace whose orchestrator the companion talks to (marked,
- * once the page has listed them), Open Gram, close and quit.
+ * The tray menu: show or hide, the hosted companion or the workspace whose orchestrator it
+ * talks to (marked, once the page has listed them), Open Gram, close and quit.
  */
 export function trayMenu(
   actions: TrayActions,
@@ -88,12 +104,15 @@ export function trayMenu(
 ): MenuItemConstructorOptions[] {
   const pick = actions.pickWorkspace;
   const workspaces: MenuItemConstructorOptions[] =
-    pick === undefined || list === undefined || list.workspaces.length === 0
+    pick === undefined ||
+    list === undefined ||
+    list.workspaces.length + (list.hosted ?? []).length === 0
       ? []
       : [
           {
             label: "Workspace",
             submenu: [
+              ...hostedItems(list, pick),
               {
                 label: "All workspaces",
                 type: "radio" as const,

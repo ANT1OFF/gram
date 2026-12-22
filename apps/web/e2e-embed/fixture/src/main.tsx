@@ -43,6 +43,8 @@ import { Bot } from "lucide-react";
 import "gram-web/style.css";
 import { useRef, useState } from "react";
 
+import { PLAIN_CHATS, PlainChat } from "./plain-chat";
+
 import "./style.css";
 
 declare global {
@@ -555,6 +557,7 @@ mountGram({
         { role: "assistant", text: "Three stale issues, all older than ninety days." },
       ],
     },
+    ...(new URLSearchParams(location.search).has("plain-chats") ? PLAIN_CHATS : []),
     // Started before its machine, and none came: its Try again asks this page for another. Only
     // for the spec that asks, since a thread that needs someone leads every list.
     ...(new URLSearchParams(location.search).has("waiting-thread")
@@ -683,6 +686,7 @@ mountGram({
       { path: "/govern/members", title: "Members", component: Members },
       { path: "/govern/agents/$agentId", component: Agent },
       { path: "/govern/beside/$threadId", title: "Beside", component: Beside },
+      { path: "/govern/plain/$threadId", title: "Plain chat", component: PlainChat },
       { path: "/govern/changes/$threadId", title: "Changes", component: Changes },
       { path: "/govern/source", title: "Source", component: Source },
       { path: "/govern/people", title: "People", component: People },

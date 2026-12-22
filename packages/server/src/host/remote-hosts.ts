@@ -16,11 +16,10 @@ import { ServerConfig } from "../config.ts";
 import { Socket } from "../platform/unstable.ts";
 import {
   createPairedMachines,
-  dialNoncesLastSeen,
   type DialNonceStore,
   fileMachineStore,
   isProvisioned,
-  fileNonceStore,
+  filePutAwayStore,
   machineView,
   type DialAccess,
   NO_DIALS,
@@ -28,6 +27,7 @@ import {
   type PairedMachines,
   type PairedMachineStore,
 } from "./paired-machines.ts";
+import { dialNoncesLastSeen, fileNonceStore } from "./dial-nonces-file.ts";
 import {
   connectHost,
   HOST_FENCED_CLOSE,
@@ -199,6 +199,11 @@ export interface RemoteHostsShape {
   readonly setAutomaticUpdates: (on: boolean) => void;
   /** Forgets the machine and closes its connection; false when it wasn't joined. */
   readonly remove: (id: HostId) => boolean;
+  /**
+   * Puts a provisioned host away (`PairedMachines.putAway`) and closes its connection. What its
+   * stops kept stays with it. False when it isn't one that can be put away.
+   */
+  readonly putAway: (id: HostId) => boolean;
   /** The address provisioned hosts dial, when this Gram listens for them. */
   readonly provisionedOrigin: string | undefined;
   /**
@@ -289,9 +294,10 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
       const marksStore = options.marks;
       const confirmed = () =>
         machines
-          .list()
+          .known()
           .filter((machine) => machine.confirmedAt !== undefined)
           .map((machine) => machine.id);
+      const known = new Set<string>(machines.known().map((machine) => machine.id));
       const unknownOf = (ids: ReadonlyArray<string>) =>
         Object.fromEntries(ids.map((id) => [id, UNKNOWN_MARKS(now())]));
       const keptMarks: MachineMarksByHost =
@@ -307,8 +313,8 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
               ),
               Effect.map((read) =>
                 Object.fromEntries(
-                  Object.entries({ ...read.machines, ...unknownOf(read.dropped) }).filter(
-                    ([id]) => machines.get(HostId.make(id)) !== undefined,
+                  Object.entries({ ...read.machines, ...unknownOf(read.dropped) }).filter(([id]) =>
+                    known.has(id),
                   ),
                 ),
               ),
@@ -757,6 +763,17 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
         setAutomaticUpdates: (on) => automaticStore.write(on),
         stops,
         moves,
+        putAway: (id) => {
+          const forgotten = machines.putAway(id);
+          if (forgotten === undefined) return false;
+          bump(id);
+          updates.forget(id);
+          words.forget(id);
+          computeIncidents.forget(id);
+          for (const each of forgotten) stops.forget(HostId.make(each));
+          close(id);
+          return true;
+        },
         remove: (id) => {
           bump(id);
           updates.forget(id);
@@ -796,9 +813,12 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
       const config = yield* ServerConfig;
       const { dataDir } = config;
       return yield* RemoteHosts.make(
-        lazyFileStore(dataDir, "machines.json", fileMachineStore, () => [], [
-          "provisioned-hosts.json",
-        ]),
+        {
+          ...lazyFileStore(dataDir, "machines.json", fileMachineStore, () => [], [
+            "provisioned-hosts.json",
+          ]),
+          away: lazyFileStore(dataDir, "put-away-hosts.json", filePutAwayStore, () => []),
+        },
         Date.now,
         {
           ...lazyFileStore(dataDir, "dial-nonces.json", fileNonceStore, () => NO_DIALS),

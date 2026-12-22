@@ -22,7 +22,13 @@ import { ServerConfig } from "../config.ts";
 import { EventHub } from "../events/event-hub.ts";
 import { TEST_CONFIG } from "../runtime/test-harness.ts";
 import { Embedding } from "./embedding.ts";
-import { attachmentKey, ObjectStore, ObjectStoreLive, outputKey } from "./object-store.ts";
+import {
+  attachmentKey,
+  changesKey,
+  ObjectStore,
+  ObjectStoreLive,
+  outputKey,
+} from "./object-store.ts";
 
 const TOKEN = "object-store-token-0123456789abcdef";
 
@@ -141,6 +147,34 @@ const eventually = (what: string, check: () => boolean) =>
 const T1 = "thread-1" as ThreadId;
 
 describe("ObjectStore", () => {
+  it.live("writes a text and reads it back, and says when the store didn't answer", () =>
+    Effect.gen(function* () {
+      const store = yield* bucket;
+      const dir = yield* dataDir;
+      const key = changesKey(T1);
+      yield* withStore(dir, { url: store.url, on: false }, (objects) =>
+        Effect.gen(function* () {
+          yield* objects.write(key, "off");
+          expect(yield* objects.read(key)).toBeUndefined();
+        }),
+      );
+      expect(store.calls).toEqual([]);
+      yield* withStore(dir, { url: store.url }, (objects, hub) =>
+        Effect.gen(function* () {
+          expect(yield* objects.read(key)).toBeUndefined();
+          yield* objects.write(key, "blåbær");
+          expect(yield* objects.read(key)).toBe("blåbær");
+          store.status = 503;
+          expect((yield* Effect.flip(objects.read(key))).status).toBe(503);
+          expect((yield* Effect.flip(objects.write(key, "b"))).status).toBe(503);
+          store.status = undefined;
+          yield* hub.publish({ type: "thread.removed", threadId: T1 });
+          yield* eventually("its changes deleted", () => !store.objects.has(key));
+        }),
+      );
+    }),
+  );
+
   it.live("sends nothing with no store configured, or with the hosted features off", () =>
     Effect.gen(function* () {
       const store = yield* bucket;

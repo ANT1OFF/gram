@@ -3,6 +3,7 @@ import * as Layer from "effect/Layer";
 import { RepoEvents, type PushedRepoEvent } from "../git/publisher.ts";
 import { Embedding } from "./embedding.ts";
 import { answer, EmbedInbound, refusal } from "./inbound.ts";
+import { RepoWaitsLive } from "./repo-waits.ts";
 import * as Predicate from "effect/Predicate";
 
 /** How many events one call may carry. */
@@ -38,8 +39,7 @@ export const parseRepoEvent = (value: unknown): PushedRepoEvent | string => {
   };
 };
 
-/** Serves `repo-events`; provides nothing. */
-export const RepoEventsInboundLive = Layer.effectDiscard(
+const RepoEventsInboundLive = Layer.effectDiscard(
   Effect.gen(function* () {
     const inbound = yield* EmbedInbound;
     const repoEvents = yield* RepoEvents;
@@ -72,3 +72,6 @@ export const RepoEventsInboundLive = Layer.effectDiscard(
     );
   }),
 );
+
+/** Serves `repo-events`, and tells the scheduler which events to start a stopped server for. */
+export const RepoEventsLive = Layer.mergeAll(RepoEventsInboundLive, RepoWaitsLive);

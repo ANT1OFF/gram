@@ -188,7 +188,11 @@ export const machineFor = (
 
 /** Placement over the machines joined now; with no way for a machine to join, there is none. */
 export const headlessPlacement = (
-  remote: Pick<RemoteHostsShape, "list"> | undefined,
+  remote:
+    | (Pick<RemoteHostsShape, "list"> & {
+        readonly machines?: Pick<RemoteHostsShape["machines"], "list" | "known">;
+      })
+    | undefined,
   onDemand = false,
 ): HeadlessPlacement => ({
   machine: Effect.gen(function* () {
@@ -198,7 +202,7 @@ export const headlessPlacement = (
       ? yield* Effect.fail(new InvalidState({ message: picked.error }))
       : picked.id;
   }),
-  ownerOf: ownersOf(remote === undefined ? undefined : { list: () => remote.list() }),
+  ownerOf: ownersOf(remote && (remote.machines ?? { list: () => remote.list() })),
 });
 
 export { NOT_YOUR_MACHINE };

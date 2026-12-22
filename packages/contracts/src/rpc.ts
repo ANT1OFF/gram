@@ -8,6 +8,7 @@ import { ConnectorRpcs } from "./rpc/connectors.ts";
 import { DreamRpcs } from "./rpc/dreams.ts";
 import { FileRpcs } from "./rpc/files.ts";
 import { GitRpcs } from "./rpc/git.ts";
+import { HostedCompanionRpcs } from "./rpc/hosted-companion.ts";
 import { OrchestrationRpcs } from "./rpc/orchestration.ts";
 import { PageRpcs } from "./rpc/pages.ts";
 import { ProjectRpcs } from "./rpc/projects.ts";
@@ -29,6 +30,7 @@ export const GramRpcGroups: readonly [
   typeof DreamRpcs,
   typeof FileRpcs,
   typeof GitRpcs,
+  typeof HostedCompanionRpcs,
   typeof OrchestrationRpcs,
   typeof PageRpcs,
   typeof ProjectRpcs,
@@ -45,6 +47,7 @@ export const GramRpcGroups: readonly [
   DreamRpcs,
   FileRpcs,
   GitRpcs,
+  HostedCompanionRpcs,
   OrchestrationRpcs,
   PageRpcs,
   ProjectRpcs,
@@ -67,6 +70,7 @@ export * from "./rpc/connectors.ts";
 export * from "./rpc/dreams.ts";
 export * from "./rpc/files.ts";
 export * from "./rpc/git.ts";
+export * from "./rpc/hosted-companion.ts";
 export * from "./rpc/orchestration.ts";
 export * from "./rpc/pages.ts";
 export * from "./rpc/projects.ts";

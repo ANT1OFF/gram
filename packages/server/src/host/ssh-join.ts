@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
+import { fingerprintOf } from "./machine-keys.ts";
 
 /**
  * Adding a machine you can already SSH to, from the main Gram: it runs this Gram's installer there
@@ -149,4 +150,40 @@ export const sshConfigHosts = (home = homedir()): ReadonlyArray<string> => {
       if (!/[*?!]/.test(name) && SSH_TARGET.test(name)) hosts.add(name);
   }
   return [...hosts].slice(0, 100);
+};
+
+const MOVED_SERVICE = /^gram-host: This machine already joined \S+; moving its service/m;
+
+/**
+ * The machine an install over SSH joined: the new one whose key has the fingerprint the install
+ * printed into the session; `rejoined` when it printed none and said it moved the service of a
+ * machine already joined; undefined otherwise, which is never confirmed.
+ */
+export const joinedOverSsh = <M extends { readonly id: string; readonly publicKey: string }>(
+  before: ReadonlySet<string>,
+  machines: ReadonlyArray<M>,
+  output: string,
+): M | "rejoined" | undefined => {
+  const printed = printedFingerprint(output);
+  const fresh =
+    printed === undefined
+      ? undefined
+      : machines.find(
+          (machine) => !before.has(machine.id) && fingerprintOf(machine.publicKey) === printed,
+        );
+  if (fresh !== undefined) return fresh;
+  return MOVED_SERVICE.test(output) ? "rejoined" : undefined;
+};
+
+/**
+ * The joined machine whose service an install over SSH moved: the one already here whose key has
+ * the fingerprint it printed after it said so. Undefined when it printed none or another.
+ */
+export const movedOverSsh = <M extends { readonly publicKey: string }>(
+  machines: ReadonlyArray<M>,
+  output: string,
+): M | undefined => {
+  const printed = printedFingerprint(output);
+  if (printed === undefined || !MOVED_SERVICE.test(output)) return undefined;
+  return machines.find((machine) => fingerprintOf(machine.publicKey) === printed);
 };

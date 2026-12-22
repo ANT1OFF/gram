@@ -5,6 +5,7 @@ import {
   SessionTranscriptRole,
   type SessionTranscriptTool,
   type GramUIMessage,
+  wordsOf,
 } from "@gram/contracts";
 import { redactSecrets, redactText } from "../logging/redact.ts";
 import type { SeqMessage } from "../persistence/thread-store.ts";
@@ -242,8 +243,9 @@ export const fromUiMessages = (
     const texts: Array<string> = [];
     const tools: Array<SessionTranscriptTool> = [];
     for (const part of message.parts) {
-      if (part.type === "text") {
-        if (part.text.trim() !== "") texts.push(redactText(part.text.trim()));
+      const words = wordsOf(part);
+      if (words !== undefined) {
+        if (words.trim() !== "") texts.push(redactText(words.trim()));
       } else if (part.type === "dynamic-tool" || part.type.startsWith("tool-")) {
         const named = field(part, "toolName");
         const name = typeof named === "string" ? named : part.type.slice("tool-".length);

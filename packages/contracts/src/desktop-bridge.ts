@@ -612,6 +612,11 @@ export interface CompanionWorkspaces {
    * focus's id is a choice like a workspace's, and `current` when it is the one turned to.
    */
   readonly focuses?: readonly CompanionWorkspace[];
+  /**
+   * The companions hosted servers keep for the person, each named with its workspace and server and
+   * listed first; one's id is a choice like a workspace's.
+   */
+  readonly hosted?: readonly CompanionWorkspace[];
 }
 
 /**
@@ -668,7 +673,7 @@ export interface CompanionSurroundings {
   readonly watched?: boolean;
 }
 
-/** Where the pointer is against the companion's icon, told only when it changes. */
+/** @deprecated Only older shells report pointer proximity. */
 export interface CompanionPointer {
   /** Within reach of the icon, or over it. */
   readonly near: boolean;
@@ -773,7 +778,7 @@ export interface DesktopCompanion {
    * shell has looked), then each change, also after the page reloads. Absent from older shells.
    */
   onSurroundings?(callback: (surroundings: CompanionSurroundings) => void): () => void;
-  /** In the companion window: the pointer came near the icon, left it or rested on it. */
+  /** @deprecated Only older shells offer this subscription. New shells leave it absent. */
   onPointer?(callback: (pointer: CompanionPointer) => void): () => void;
   /** From the companion window: clicks go through it to the window below while `on`. */
   passThrough?(on: boolean): void;

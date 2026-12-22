@@ -96,7 +96,7 @@ const SHARED = {
   confirmed: true,
 };
 const withShared = Layer.succeed(RemoteHosts, {
-  machines: { list: () => [] },
+  machines: { list: () => [], known: () => [] },
   // A send asks whether the machine's resume holds the thread off: nothing is owed here.
   stops: makeStopMarks(),
   // Told of nothing: these tests change no machine while they run.

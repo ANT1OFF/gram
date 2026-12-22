@@ -19,6 +19,8 @@ value stops the server at start rather than half-configuring it.
 | `GRAM_SCHEDULER_TOKEN`     | The bearer token sent to the scheduler (or `GRAM_SCHEDULER_TOKEN_FILE`)           |
 | `GRAM_OBJECT_STORE_URL`    | Where attachments, docs and outputs are kept as well as on the disk               |
 | `GRAM_OBJECT_STORE_TOKEN`  | The bearer token sent to the object store (or `GRAM_OBJECT_STORE_TOKEN_FILE`)     |
+| `GRAM_MEMORY_STORE_URL`    | Where orchestrators' memory is kept, in place of the disk                         |
+| `GRAM_MEMORY_STORE_TOKEN`  | The bearer token sent to the memory store (or `GRAM_MEMORY_STORE_TOKEN_FILE`)     |
 | `GRAM_HOST_PROVIDER_URL`   | Where a person's machine is asked for, on a headless server; needs the token      |
 | `GRAM_HOST_PROVIDER_TOKEN` | The bearer token sent to the host provider (or `GRAM_HOST_PROVIDER_TOKEN_FILE`)   |
 | `GRAM_GITHUB_ROUTE_URL`    | Where a headless server's `gh` reaches GitHub ([A GitHub route](#a-github-route)) |
@@ -138,6 +140,7 @@ What changes while events are pushed:
 - A person opening a thread, and any action that needs a fresh answer (a merge, a rerun), still
   read at once.
 - Watched workflow runs (`run_monitor`), review requests and event routines keep their own timers.
+  An outside scheduler can [watch for a routine's events](#routines) instead.
 
 ## An outside scheduler
 
@@ -190,8 +193,133 @@ What to rely on:
 - **A scheduler that is down delays, and loses nothing.** A registration that fails is retried
   every 30 seconds while the server runs, and a wait whose call never comes ends by itself
   30 seconds after its time.
-- A routine that watches for events registers each of its looks, a few minutes apart, so such a
-  routine keeps waking a server that would otherwise idle.
+- A routine that waits for an event registers each of its looks at GitHub, a few minutes apart,
+  unless the scheduler watches for the event itself.
+
+### Routines
+
+The server also tells the scheduler which routines it has, so a deployment can list them while the
+server is stopped, and can start it when a routine's event comes instead of every few minutes:
+
+```http
+PUT <GRAM_SCHEDULER_URL>/routines
+Authorization: Bearer <GRAM_SCHEDULER_TOKEN>
+
+{ "routines": [
+  { "key": "routine:ws-1:nightly", "workspace": "ws-1", "workspaceName": "Web",
+    "person": "user-7", "name": "Nightly audit", "when": "daily at 02:00", "state": "on",
+    "nextRunAt": "2026-01-02T02:00:00.000Z",
+    "lastRun": { "at": "2026-01-01T02:00:00.000Z", "outcome": "started" } },
+  { "key": "routine:ws-1:ci", "workspace": "ws-1", "workspaceName": "Web",
+    "name": "Fix main", "when": "when CI fails on main", "state": "on",
+    "watch": { "event": "ciFailed", "repo": "acme/web", "branch": "main" } }
+] }
+```
+
+- The body is the whole list, at most 500 routines, sent at start and whenever it changes. A routine
+  that is no longer in it is gone. A routine's brief is never sent.
+- `state` is `on`, `off` or `paused`, the last while its workspace is paused.
+- `watch` names what an event routine waits for: `ciFailed` on a `branch`, or `prReady`, a pull
+  request opened or marked ready for review. A routine without it is looked after by the server.
+- The answer is `{ "watching": ["routine:ws-1:ci"] }`, the routines whose events the scheduler
+  watches for: name only those whose events are known to arrive. The server goes on looking for the
+  others by itself, and for one the scheduler no longer names. A scheduler that keeps no routines
+  answers `404`; it is asked again every 15 minutes, since another may have taken its place.
+
+- `person` is the subject whose machine the workspace's orchestrator is on, where it is someone's: the
+  one the routine runs for. The answer may also carry `"off": ["routine:ws-1:nightly"]`, the
+  routines to stop because that person is gone. The server turns them off as the user's switch does,
+  before it looks at any, and tells the workspace's orchestrator. Someone can turn them on again.
+  To have it ask at once, call it as for an event.
+
+When such an event comes, the scheduler calls the server, starting it if it has to:
+
+```http
+POST /embed/v1/routines/look
+Authorization: Bearer <GRAM_EMBED_TOKEN>
+
+{ "keys": ["routine:ws-1:ci"] }
+```
+
+The call carries 1 to 500 keys and answers `{ "accepted": <keys> }`. It starts no run by itself: the
+server looks at GitHub and decides, as it does after a look of its own, so a call that comes twice
+or for nothing runs nothing twice. A routine that is watched for is still looked at once a day, for
+a call that never came. After a call the server sends the whole list again, so a scheduler that
+begins to watch for a routine's events calls once to say so.
+
+### Pull requests waited on
+
+A stopped server hears no repository event, so an agent waiting on a pull request would be told
+only when its wake's fallback time came, up to a week later. With `GRAM_SCHEDULER_URL` set and
+`GRAM_REPO_EVENTS=pushed`, the server also tells the scheduler which pull requests its agents wait
+on:
+
+```http
+PUT <GRAM_SCHEDULER_URL>/repo-waits
+Authorization: Bearer <GRAM_SCHEDULER_TOKEN>
+
+{ "waits": [ { "repo": "acme/web", "number": 12, "kinds": ["pull_request", "check"] } ] }
+```
+
+- The body is the whole list, and replaces the last one: an empty list is waiting on nothing. It
+  is sent seconds after the server starts and after each change, and carries at most 200, those of
+  the threads last active.
+- A pull request is in it while a wake (`schedule_wake` with `onPr`) or a dependency (`depends_on`)
+  waits on it, and while a thread monitors its checks or reviews, babysits it or merges it when
+  ready. A parked thread waits on nothing, nor does one in a paused workspace, and a pull request
+  that merged or closed is waited on by nobody.
+- `repo` is in lower case; compare it without regard to case.
+- `kinds` are the kinds of [event](#pushed-repository-events) that can end the wait. An event of
+  another kind needn't start the server.
+
+For an event that matches, start the server and send it the event on `/embed/v1/repo-events`. The
+wait stays registered until the server withdraws it: the server reads the pull request and decides
+whether the wait is over, so a mistaken match costs one start and one read. A scheduler that
+doesn't keep these answers `404`; the server carries on without, and offers the list again every ten
+minutes.
+
+GitHub names no number in a check on a fork's pull request, nor in a commit status, so neither
+matches a wait. Those are seen when the server next runs, at the latest at the wake's fallback time.
+
+Watched workflow runs (`run_monitor`), event routines and wakes on other conditions, such as a
+branch moving, aren't in the list. They are looked at while the server runs, and by their own time.
+
+### Pull requests waited on
+
+A stopped server hears no repository event, so an agent waiting on a pull request would be told
+only when its wake's fallback time came, up to a week later. With `GRAM_SCHEDULER_URL` set and
+`GRAM_REPO_EVENTS=pushed`, the server also tells the scheduler which pull requests its agents wait
+on:
+
+```http
+PUT <GRAM_SCHEDULER_URL>/repo-waits
+Authorization: Bearer <GRAM_SCHEDULER_TOKEN>
+
+{ "waits": [ { "repo": "acme/web", "number": 12, "kinds": ["pull_request", "check"] } ] }
+```
+
+- The body is the whole list, and replaces the last one: an empty list is waiting on nothing. It
+  is sent seconds after the server starts and after each change, and carries at most 200, those of
+  the threads last active.
+- A pull request is in it while a wake (`schedule_wake` with `onPr`) or a dependency (`depends_on`)
+  waits on it, and while a thread monitors its checks or reviews, babysits it or merges it when
+  ready. A parked thread waits on nothing, nor does one in a paused workspace, and a pull request
+  that merged or closed is waited on by nobody.
+- `repo` is in lower case; compare it without regard to case.
+- `kinds` are the kinds of [event](#pushed-repository-events) that can end the wait. An event of
+  another kind needn't start the server.
+
+For an event that matches, start the server and send it the event on `/embed/v1/repo-events`. The
+wait stays registered until the server withdraws it: the server reads the pull request and decides
+whether the wait is over, so a mistaken match costs one start and one read. A scheduler that
+doesn't keep these answers `404`; the server carries on without, and offers the list again every ten
+minutes.
+
+GitHub names no number in a check on a fork's pull request, nor in a commit status, so neither
+matches a wait. Those are seen when the server next runs, at the latest at the wake's fallback time.
+
+Watched workflow runs (`run_monitor`), event routines and wakes on other conditions, such as a
+branch moving, aren't in the list. They are looked at while the server runs, and by their own time.
 
 ## An object store
 
@@ -200,7 +328,8 @@ With `GRAM_OBJECT_STORE_URL` set, attachments, docs and the files threads produc
 - An attachment is sent as it is uploaded. Every minute the attachments and docs folders are walked, and whatever is new or changed since it was last sent is sent: a doc that was saved, an image a tool call returned, a fork's copies.
 - A file a thread produced in its checkout (a report, a screenshot it wrote) is copied to the store when it is recorded as an output, since a checkout doesn't outlive its thread.
 - A thread on another machine: the file is checked and read on that machine, a part at a time through its host, and copied to the store under the same key, so it outlives the machine. Its path in the key is the path on that machine. This needs a host that names the `file-parts` feature; with an older host the file is neither recorded nor copied, as before.
-- A closed thread's attachments and outputs are deleted from the store with it, and so is anything the deployment keeps under `sessions/<threadId>/`. Nothing else is deleted: a file missing on the disk is never taken as a reason to delete it in the store.
+- What a thread on another machine changed is kept each time that machine keeps the thread's work: after a turn, every few minutes of a long one, and as the machine is readied to stop. It is one JSON record per thread (`ThreadChanges` in `@gram/contracts`), replaced whole, with each of the thread's folders: its repository, branch, commit and time, and the diff against where the branch left its base, edits that weren't committed among them. Work already in the base is no longer in it, and a checkout with no base at its remote has only the edits that weren't committed. So a deployment can show the changes with the machine and this server both stopped, and `thread.savedDiff` reads it once the server restarted. Whoever may read the thread may read it; Gram checks nothing there.
+- A closed thread's attachments, outputs and changes are deleted from the store with it, and so is anything the deployment keeps under `sessions/<threadId>/`. Nothing else is deleted: a file missing on the disk is never taken as a reason to delete it in the store.
 - A server that starts on a fresh disk lists the docs in the store and brings them back before anything reads them. An attachment is brought back the first time the transcript shows it.
 
 The store is plain HTTP, and every call carries `Authorization: Bearer <GRAM_OBJECT_STORE_TOKEN>` when the token is set. A redirect is refused.
@@ -216,6 +345,7 @@ The store is plain HTTP, and every call carries `Authorization: Bearer <GRAM_OBJ
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `attachments/<threadId>/<file>`                       | A thread's attachment or stored tool image                                                                                                  |
 | `docs/<workspaceId>/<docId>.doc`                      | A doc's record: its metadata line, then its Markdown                                                                                        |
+| `changes/<threadId>/changes.json`                     | What the thread's folders on other machines changed, as last kept                                                                           |
 | `outputs/<threadId>/<16 hex of SHA-256(path)>/<name>` | A file the thread produced outside its attachments                                                                                          |
 | `sessions/<threadId>/…`                               | The deployment's own: a thread's agent sessions it keeps so they outlive a machine. Gram never writes there, and deletes it with the thread |
 
@@ -225,9 +355,55 @@ Limits:
 - What was sent is remembered in `object-store.json` in the data folder. Without it (a fresh disk) everything on the disk is sent again, once.
 - An output on another machine is copied only while that machine is connected and its host names `file-parts`. It is read into `object-store-staging` in the data folder, sent from there and removed; that folder is emptied at each start.
 - An output copied to the store is not read back from it by the Files view; the deployment serves it from the store by its key.
+- A record of changes holds at most 16 folders and 2 MiB of patches, the thread's own folder's first, and 512 KB for one folder: past that, files are listed without their patches. It lists at most 5,000 files of one folder and 2 MiB of names in all, and no file of a folder whose diff is over 8 MiB; its `note` says so. A credential file's patch is never kept, also when the file was renamed. A folder on this server's own machine, or one that wasn't made from a clone, has none. A write that fails is tried again every 30 seconds and as the server stops, for at most 10 seconds; what the store hasn't taken by then is lost with the server.
 - A send that fails is tried again at the next walk, and an output's at the next time it is recorded.
 - A delete the store didn't confirm is kept in `object-store.json` and asked again at each walk.
 - A file is sent only from where it was when it was checked: one whose folder has since become a link is left out, and the log says so.
+
+## A memory store
+
+An orchestrator's memory is Markdown files under `orchestration/<workspaceId>/` in the data folder. With `GRAM_MEMORY_STORE_URL` set it is kept in the deployment's store instead, so the deployment can show, search and change it while the server is stopped. The store is the only copy: nothing is written to the disk. What memory allows doesn't change (paths, sizes, scrubbing, what workers see), and the server checks it before it sends anything. A store that takes changes from elsewhere holds them to the same rules.
+
+The store is plain HTTP and JSON, and every call carries `Authorization: Bearer <GRAM_MEMORY_STORE_TOKEN>` when the token is set. A redirect is refused. `<url>` stands for this server's own memories; one server has several workspaces.
+
+| Call                                           | Meaning                                                                                                            |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `GET <url>/workspaces/<id>`                    | `{ "memory": <memory> }`, or `{ "memory": null }` when there is none                                               |
+| `GET <url>/workspaces/<id>?known=<revision>`   | The same, or `{ "unchanged": true }` when memory is still at that revision                                         |
+| `GET <url>/workspaces/<id>/versions/<version>` | `{ "files": [<file>, …] }` of a kept version, or `404`                                                             |
+| `POST <url>/workspaces/<id>/changes`           | One change, made whole or not at all: `{ "memory": <memory> }` after it, or `409` when memory isn't at `expect`    |
+| `PUT <url>/workspaces/<id>/versions/<version>` | Keep a version carried over from the disk, replacing what an earlier try left. `409` once the workspace has memory |
+
+```json
+{
+  "revision": "0b9c…",
+  "version": "0002",
+  "files": [{ "path": "MEMORY.md", "content": "…", "modifiedAt": 1767258000000 }],
+  "versions": [
+    { "version": "0001", "adoptedAt": 1767000000000, "files": 3 },
+    { "version": "0002", "adoptedAt": 1767200000000, "files": 1, "basedOn": "0001", "source": {} }
+  ]
+}
+```
+
+`files` are the current version's, whole. `versions` lists every kept version with how many files it has; `source` is there when a memory update made it, and is kept as it was sent.
+
+A change names what it expects and what it makes: `{ "expect": <revision or null>, "revision": <new revision>, "at": <epoch ms> }` and one of:
+
+| Field                                                                             | What it does                                                         |
+| --------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `"set": { "path", "content" }`                                                    | Writes one note of the current version                               |
+| `"remove": "<path>"`                                                              | Deletes one note of the current version                              |
+| `"adopt": { "version", "adoptedAt", "basedOn"?, "source"?, "files", "drop": [] }` | Adds a version, makes it current, and deletes the versions in `drop` |
+| `"restore": "<version>"`                                                          | Makes a kept version current                                         |
+
+- The store compares `expect` with the revision memory has (`null`: none yet) and makes the change in one step. After it, memory is at the change's `revision`. A change made elsewhere takes a new revision too, of at most 64 letters, digits, `_` and `-`.
+- On a `409` the server reads memory again and works its change out again from what is there, so neither side overwrites the other. A change whose answer was lost is recognised by its `revision` and not made twice.
+- `set` and `remove` keep the text they replace, at least the newest 20 per note. The server never asks for those.
+- **Memory already on the disk moves by itself.** As the server starts, and whenever a workspace with no memory in the store is used, each version on the disk is sent with `PUT` (`files`, its note, and `history`: up to 4 MB of replaced texts as `{ "path", "at", "content" }`), then a `restore` with `expect: null` makes the current one current. Until that last call the workspace has no memory in the store. A current note that can't be read stops the move until it can; an older version or a replaced text that can't is left on the disk, and the log says so. The files on the disk are left as they were and not read again. A store that takes changes from elsewhere refuses them for a workspace that has no memory yet.
+- While the store can't be reached, memory reads as the server last saw it, and the store is asked again after 15 seconds, and a write fails and says so. A server that hasn't read it yet says memory can't be reached, never that it is empty.
+- Taking the variable away, or turning Hosted features off, goes back to the files on the disk as they were left. What is written there meanwhile stays there: a workspace with memory in the store is not carried over again, so copy such notes by hand before you set the variable again.
+- A body is at most 16 MB, unless files were put in memory's folder by hand; an answer is at most 32 MB.
 
 ## A GitHub route
 
@@ -963,6 +1139,7 @@ POST /embed/v1/thread-messages
 { "threadId": "...", "person": { "id": "user-7", "name": "Ada" }, "key": "m-1", "text": "Look at the tests.", "mode": "queue" }
 → 200 { "queued": false }
 → 200 { "queued": true }
+→ 200 { "queued": false, "unconfirmed": true }
 
 POST /embed/v1/thread-interrupt
 { "threadId": "...", "person": { "id": "user-7" } }
@@ -972,6 +1149,7 @@ POST /embed/v1/thread-interrupt
 - The message is the person's own, as one they typed: it is shown as theirs, recorded as their `thread.send` or `thread.steer`, and `person.id` is the id the proxy's statement gives them ([sign-in through a proxy](DOCKER.md#sign-in-through-a-proxy)). The platform decides that the person may write in the thread; the server trusts it to say who they are, as it does for a thread started for someone.
 - With `person.name`, the agent reads `[Written by <name>.]` above the message (below where it came from, for a conversation's), so it can tell apart several people a platform writes for as one subject, such as a subject no person signs in as that several members write through. The name is put on one line, with brackets and line breaks taken out, at most 120 characters. The transcript keeps the words as they were written. The name is the platform's to vouch for: it names the writer to the agent and grants nothing.
 - `mode` is `queue` (the default: sent now on a thread at rest, else after the running turn, `queued: true`), `steer` (into the running turn, cancelling nothing) or `interrupt` (the turn stops and the agent answers this). A steer the thread can't take now, with no turn running or an agent that can't, is sent as `queue` would send it.
+- `unconfirmed: true` on a `steer` or an `interrupt` means the agent hasn't said, within 20 seconds, whether it took the message. Gram goes on with the message by itself and delivers it at most once, so don't send it again under a new `key`. Under the same one it answers what became of it: delivered, queued, still `unconfirmed`, or `409` when the thread could no longer take it or the server restarted before the agent answered. After a restart, look in the thread before sending it again.
 - `key` names the message, 1 to 128 letters, digits, `_` or `-`. Sent again, it is the same message and answers what the first answered, so a caller that retries delivers once. Unlike a note's, it is kept with the thread.
 - A thread on a machine started for one person is written in and stopped only for that person: anyone else gets `409` with why.
 - A stop is a person's Stop: a thread waiting out a provider limit stops waiting too, and a turn that meets a limit as it stops ends with the limit as its error. Nothing resumes the thread on its own after it; the person's next message does.
@@ -1032,6 +1210,29 @@ POST /embed/v1/thread-fresh-session
 - `threadId` is the orchestrator's thread. `checkpoint` (default `true`) has it save to memory first; `false` is a hard cut: its running turn stops as Stop does and the fresh session starts at once. The answer comes once the handoff is under way, not once it is done.
 - It is recorded as the person's `orchestrator.handoff`, and a thread on a machine started for one person is reached only for that person.
 - `404` for a thread the server doesn't have; `409` for one that isn't its workspace's orchestrator or can't take a fresh session now (another handoff running, parked, ended); `400` for a body that isn't one.
+
+## A thread's open ports
+
+A person's own app can reach a dev server a thread runs on its joined machine, such as to open it on
+their computer's localhost. Both paths are a member's, with their signed statement:
+
+- `GET /threads/ports?thread=<id>` answers `{ports: [{port, command}]}`: what listens on port 1024
+  or above and works in one of the thread's folders there, or was started by something that does.
+  The machine's host, the agents it starts and whatever started the host are never listed, nor is a
+  port where something else answers on loopback. A server in a container the thread started isn't
+  found. `command` is the program, without its options.
+- `GET /threads/ports/connect?thread=<id>&port=<port>`, a WebSocket, is one TCP connection to a port
+  the first lists; any other port is refused. Binary messages carry its bytes both ways. The text
+  message `end` says that a side has no more to send. Each side says how many bytes it has passed on
+  in all with `took <n>`, at least every 256 KiB, and neither sends more than 1 MiB beyond what the
+  other took. It closes with `1000` when the port's side ended, `1011` when the port didn't answer or
+  broke off, and `1008` when the caller didn't keep to this.
+
+Both are refused where a terminal on the thread would be: to a viewer, on another person's machine,
+on a thread the person may not see, and on a machine that also holds one. The first connection of a
+person to a port is in the record (`thread.ports.connect`), and again after 15 minutes. A connection
+ends 15 minutes after it opened, as the app's own does, so a proxy that ends a sign-in needn't close
+it. It ends at once when a private thread the person may not see is placed on the machine. The machine's host names `loopback-tunnels` and `open-ports`; an older one is answered `409`.
 
 ## A person's thread started in repositories
 
@@ -1212,6 +1413,29 @@ The choice is kept in the device's signed settings, by main, never by the server
   `asks:mirror` and bound to the device key, the scope asked only of a server that names the
   endpoint. Batches are at most 16 events and 128 KiB. Offline, they wait and are tried again, up
   to five minutes apart.
+
+### A hosted server's companion
+
+A server that keeps a companion for each person in a workspace can show that same companion in the
+desktop app: its one conversation, its work and what it waits on them for. Gram keeps nothing of it
+and runs nothing for it. The server names three addresses in its discovery, all three or none, each
+on its own origin; the app then asks for the `companion` scope at sign-in.
+
+- **How it stands.** `POST companion_endpoint {workspaceId}` answers a `HostedCompanionView`
+  (`packages/contracts/src/hosted-companion.ts`): its name and figure, a headline, its work as
+  `needs`, `now`, `next` and `finished`, and `page`, where the person decides what waits on them.
+  A `figure` Gram draws is worn here too; any other keeps the look picked on this computer.
+- **Its conversation.** `POST companion_conversation_endpoint {workspaceId, limit}` answers the
+  latest messages, whether a turn runs, and whether there are earlier ones.
+- **A message.** `POST companion_message_endpoint {workspaceId, key, text, from}` sends what the
+  person typed. `from` says which app it came from. A second send of the same `key` must not add a
+  second message: Gram sends an unanswered one again with the key it had.
+- **When.** Read only while a companion shows it: every two seconds while it works or just after a
+  message, every ten at rest, and further apart, up to a minute, while the server can't be reached.
+- **What the server owes.** Ask for `companion` at consent as the person's own choice, off until
+  they tick it; answer `invalid_scope` for a sign-in without it, and the app says to sign in again
+  and tick it; take every message as that person's, never with more than they hold; and keep
+  decisions on its own page.
 
 ### The server's site, signed in, in the app's window
 

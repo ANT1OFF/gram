@@ -64,6 +64,7 @@ import {
 } from "./session-gates.ts";
 import {
   codexMachineWith,
+  eventually,
   layer,
   LISTED,
   MACHINE,
@@ -135,16 +136,6 @@ const MCP = {
   url: "http://127.0.0.1:1/mcp",
   headers: { authorization: "Bearer t" },
 };
-
-const eventually = <A>(check: () => A | undefined, label: string) =>
-  Effect.gen(function* () {
-    for (let i = 0; i < 400; i++) {
-      const value = check();
-      if (value !== undefined) return value;
-      yield* Effect.sleep("10 millis");
-    }
-    return yield* Effect.die(new Error(`timed out waiting for ${label}`));
-  });
 
 describe("a joined machine's current account probe", () => {
   it.effect.each([true, false])(
@@ -604,6 +595,9 @@ describe("agent sessions through the host process", () => {
       expect(session.closeToolGate).toBeUndefined();
       expect(session.connectors?.allowlist).toEqual(["docs"]);
       expect(yield* session.connectors!.status).toEqual([{ name: "docs", status: "connected" }]);
+      expect(yield* session.connectors!.statusOf!(["mail"])).toEqual([
+        { name: "mail", status: "pending" },
+      ]);
       yield* eventually(() => (seen.length > 0 ? true : undefined), "connectors seen");
       expect(seen).toEqual(["docs"]);
 

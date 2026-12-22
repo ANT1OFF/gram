@@ -1,4 +1,3 @@
-import type { CompanionPointer } from "@gram/contracts/desktop-bridge";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 // The companion knowing what the person is in, and looking when asked. The desktop shell is a
@@ -15,30 +14,29 @@ interface Fake {
     look: unknown[];
     awareness: unknown[];
     fit: { width: number; height: number; room?: { width: number; height: number } }[];
+    passThrough: boolean[];
   };
   screen: { app: string; title?: string; hidden?: boolean };
   release: () => void;
-  pointer: (state: CompanionPointer) => void;
 }
 
 const start = async (
   page: Page,
   settings: Record<string, unknown> = {},
-  corner: "top-left" | "top-right" = "top-right",
+  corner: "top-left" | "top-right" | "bottom-right" = "top-right",
 ) => {
   await page.addInitScript(
     ([key, more, png, at]) => {
       sessionStorage.setItem(key, JSON.stringify(more));
       let hold: Promise<void> = Promise.resolve();
       let release: (() => void) | undefined;
-      let pointer: ((state: CompanionPointer) => void) | undefined;
       const fake = {
-        pointer: (state: CompanionPointer) => pointer?.(state),
         calls: {
           focused: [] as unknown[],
           look: [] as unknown[],
           awareness: [] as unknown[],
           fit: [] as { width: number; height: number }[],
+          passThrough: [] as boolean[],
         },
         screen: { app: "Firefox", title: "PR #1188" } as Record<string, unknown>,
         release: () => release?.(),
@@ -82,11 +80,13 @@ const start = async (
           },
           companion: {
             isWindow: true,
-            onPointer: (tell: (state: CompanionPointer) => void) => {
-              pointer = tell;
-              return () => {
-                pointer = undefined;
-              };
+            // Older shells can still report proximity before the pointer enters the button.
+            onPointer(tell: (position: { near: boolean; rested: boolean }) => void) {
+              tell({ near: true, rested: false });
+              return () => {};
+            },
+            passThrough(on: boolean) {
+              fake.calls.passThrough.push(on);
             },
             open: async () => {},
             close: async () => {},
@@ -213,19 +213,6 @@ test("with nothing new the top row is gone and takes no space; Look sits in the 
   const bubble = await start(page);
   const row = bubble.locator(".companion-toprow");
   const icons = row.locator(".companion-icon, .companion-top-mark");
-  const seeAll = async () => {
-    for (let round = 0; round < 4 && (await icons.count()) > 0; round += 1) {
-      const activity = row.getByTestId("companion-activity");
-      if ((await activity.count()) > 0) {
-        await page.getByTestId("companion-bubble").hover();
-        await activity.click();
-        await page.getByTestId("companion-side").getByRole("button", { name: "Minimise" }).click();
-        // Folded on Activity, it comes back by the top row's own Activity icon.
-        await row.getByTestId("companion-activity").click();
-      }
-    }
-  };
-  await seeAll();
   await expect(icons).toHaveCount(0);
   await expect(row).toBeHidden();
   await expect(bubble.getByTestId("companion-peek")).toBeHidden();
@@ -435,22 +422,96 @@ test("Look is an icon in the message box that shows only while the window it wou
   await expect(look).toBeVisible();
 });
 
-test("the top line's peek opens under it, so Activity still opens the side panel", async ({
+for (const corner of ["top-right", "bottom-right"] as const) {
+  test(`${corner}: the top line's peek leaves fresh and folded Activity clickable`, async ({
+    page,
+  }) => {
+    await page.addInitScript((compact) => {
+      sessionStorage.setItem("gram.mock.orchestration", "realistic");
+      if (compact) {
+        localStorage.setItem(
+          "gram.companion",
+          JSON.stringify({ state: { sizes: { chat: { width: 340, height: 270 } } }, version: 1 }),
+        );
+      }
+    }, corner === "bottom-right");
+    const bubble = await start(page, {}, corner);
+    await expect(bubble.getByTestId("companion-activity")).toHaveCount(0);
+    const activity = bubble.getByTestId("companion-activity-tool");
+    await expect(activity).toHaveAttribute("data-mark", "new");
+
+    const line = bubble.getByTestId("companion-topline");
+    await line.hover();
+    const peek = bubble.getByTestId("companion-peek");
+    await expect(peek).toBeVisible();
+    const row = (await line.boundingBox())!;
+    expect((await peek.boundingBox())!.y).toBeGreaterThanOrEqual(row.y + row.height);
+
+    const receivesClick = () =>
+      activity.evaluate((button) => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      });
+    expect(await receivesClick()).toBe(true);
+    const side = page.getByTestId("companion-side");
+    await activity.click({ timeout: 5_000 });
+    await expect(side).toHaveAttribute("data-tab", "activity");
+    await side.getByRole("button", { name: "Minimise" }).click();
+    const input = bubble.locator("#companion-input");
+    await input.fill("A draft\non three\nlines");
+    await line.hover();
+    await expect(peek).toBeVisible();
+    const tasks = peek.getByTestId("companion-task");
+    await expect(tasks.first()).toBeInViewport({ ratio: 0.9 });
+    const lastTask = tasks.last();
+    await lastTask.scrollIntoViewIfNeeded();
+    await expect(lastTask).toBeInViewport();
+    const more = (await bubble.getByTestId("companion-more").boundingBox())!;
+    const folded = (await activity.boundingBox())!;
+    expect(Math.abs(folded.y + folded.height / 2 - (more.y + more.height / 2))).toBeLessThan(4);
+    expect(await receivesClick()).toBe(true);
+    await activity.click({ timeout: 5_000 });
+    await expect(side).toHaveAttribute("data-tab", "activity");
+    await expect(input).toHaveValue("A draft\non three\nlines");
+  });
+}
+
+test("minimum chat keeps the controls inside the bubble with a multiline draft", async ({
   page,
 }) => {
-  await page.addInitScript(() => sessionStorage.setItem("gram.mock.orchestration", "realistic"));
-  const bubble = await start(page);
-  await expect(bubble.getByTestId("companion-activity")).toHaveAttribute("data-mark", "new");
-
+  await page.addInitScript(() => {
+    sessionStorage.setItem("gram.mock.orchestration", "realistic");
+    localStorage.setItem(
+      "gram.companion",
+      JSON.stringify({ state: { sizes: { chat: { width: 280, height: 200 } } }, version: 1 }),
+    );
+  });
+  const bubble = await start(page, {}, "bottom-right");
+  const activity = bubble.getByTestId("companion-activity-tool");
+  await expect(activity).toBeVisible();
+  const height = () => bubble.evaluate((panel: HTMLElement) => panel.offsetHeight);
+  const startHeight = await height();
+  const input = bubble.locator("#companion-input");
+  await input.fill("A draft\non three\nlines");
   const line = bubble.getByTestId("companion-topline");
   await line.hover();
   const peek = bubble.getByTestId("companion-peek");
   await expect(peek).toBeVisible();
-  const row = (await line.boundingBox())!;
-  expect((await peek.boundingBox())!.y).toBeGreaterThanOrEqual(row.y + row.height);
-
-  await bubble.getByTestId("companion-activity").click({ timeout: 5_000 });
-  await expect(page.getByTestId("companion-side")).toHaveAttribute("data-tab", "activity");
+  const inside = async () => {
+    const panel = (await bubble.boundingBox())!;
+    for (const control of [activity, bubble.getByTestId("companion-more")]) {
+      const button = (await control.boundingBox())!;
+      expect(button.y + button.height).toBeLessThanOrEqual(panel.y + panel.height);
+    }
+  };
+  await inside();
+  await activity.click();
+  const side = page.getByTestId("companion-side");
+  await expect(side).toHaveAttribute("data-tab", "activity");
+  await side.getByRole("button", { name: "Minimise" }).click();
+  await inside();
+  await input.fill("");
+  await expect.poll(height).toBe(startHeight);
 });
 
 test("with the chat at its widest, the side panel fits the window's width cap and Minimise stays reachable", async ({
@@ -465,7 +526,7 @@ test("with the chat at its widest, the side panel fits the window's width cap an
   });
   const bubble = await start(page);
   await openTools(bubble);
-  await bubble.getByTestId("companion-activity").click();
+  await bubble.getByTestId("companion-activity-tool").click();
   const side = page.getByTestId("companion-side");
   await expect(side).toHaveAttribute("data-tab", "activity");
 
@@ -491,7 +552,8 @@ test("with the chat at its widest, the side panel fits the window's width cap an
   await side.getByRole("button", { name: "Minimise" }).click();
   await expect(side).toHaveCount(0);
   await expect(bubble.getByTestId("companion-side-chip")).toHaveCount(0);
-  await bubble.getByTestId("companion-activity").click();
+  await expect(bubble.getByTestId("companion-activity")).toHaveCount(0);
+  await bubble.getByTestId("companion-activity-tool").click();
   await expect(side).toHaveAttribute("data-tab", "activity");
 });
 
@@ -624,11 +686,43 @@ const lastFit = (page: Page) =>
 const fitCount = (page: Page) =>
   page.evaluate(() => (window as unknown as { fake: Fake }).fake.calls.fit.length);
 
+for (const corner of ["top-right", "bottom-right"] as const) {
+  test(`hover at ${corner} keeps the button bright and clickable without moving the native window`, async ({
+    page,
+  }) => {
+    await page.clock.install();
+    const bubble = await start(page, {}, corner);
+    const icon = page.getByTestId("companion-avatar");
+    await icon.click();
+    await expect(bubble).toHaveCount(0);
+    await page.setViewportSize({ width: 64, height: 64 });
+    await page.mouse.move(1, 32);
+    await page.clock.runFor(300);
+    const anchor = page.getByTestId("companion-anchor");
+    await expect(anchor).toHaveCSS("opacity", "1");
+    const before = await fitCount(page);
+    for (const duration of [1000, 80]) {
+      await page.mouse.move(32, 32);
+      await page.clock.runFor(duration);
+      await expect(icon).toHaveCSS("opacity", "1");
+      await expect(icon).toHaveAttribute("title", /\S/);
+      expect(await fitCount(page)).toBe(before);
+      if (duration === 1000) await page.mouse.move(1, 32);
+    }
+    expect(
+      await page.evaluate(() => (window as unknown as { fake: Fake }).fake.calls.passThrough),
+    ).not.toContain(true);
+    await page.mouse.click(32, 32);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(bubble).toBeVisible();
+  });
+}
+
 test("a second pass over the desktop icon needs a fresh dwell before the hint resizes the window", async ({
   page,
 }) => {
   await page.clock.install();
-  const bubble = await start(page);
+  const bubble = await start(page, {}, "top-left");
   const icon = page.getByTestId("companion-avatar");
   const hint = page.getByTestId("companion-hint");
   await icon.click();
@@ -647,10 +741,7 @@ test("a second pass over the desktop icon needs a fresh dwell before the hint re
   await expect(hint).toHaveCount(0);
   expect(await fitCount(page)).toBe(before);
 
-  // The shell can report proximity after the button has already received the pointer.
-  await page.evaluate(() =>
-    (window as unknown as { fake: Fake }).fake.pointer({ near: true, rested: false }),
-  );
+  // Passing, resting on and leaving the icon never dims it or lets a click through it.
   await page.clock.runFor(200);
   const anchor = page.getByTestId("companion-anchor");
   await expect(anchor).toHaveCSS("opacity", "1");
@@ -660,7 +751,12 @@ test("a second pass over the desktop icon needs a fresh dwell before the hint re
   await expect(bubble).toHaveCount(0);
   await expect(anchor).toHaveCSS("opacity", "1");
   await page.mouse.move(400, 400);
-  await expect(anchor).toHaveAttribute("data-faded", "true");
+  await page.clock.runFor(1_000);
+  await expect(anchor).toHaveCSS("opacity", "1");
+  await expect(anchor).not.toHaveAttribute("data-faded");
+  expect(
+    await page.evaluate(() => (window as unknown as { fake: Fake }).fake.calls.passThrough),
+  ).not.toContain(true);
 });
 
 const frames = (page: Page, count = 3) =>

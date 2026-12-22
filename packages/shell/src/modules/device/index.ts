@@ -22,4 +22,5 @@ export * from "./hosted-device.ts";
 export * from "./presence.ts";
 export * from "./serve-work.ts";
 export { answerAsks, serveAsksMessage } from "./serve-asks.ts";
+export { answerCompanion, serveCompanionMessage } from "./serve-companion.ts";
 export * from "./serve-machines.ts";

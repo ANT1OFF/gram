@@ -6,6 +6,7 @@ import {
   type LimitScope,
   type LimitWait,
   type ThreadId,
+  type UserInput,
 } from "@gram/contracts";
 
 import { DAY_MS, formatterOf, plusDays, wallDate, zoned } from "../zone-time.ts";
@@ -286,7 +287,7 @@ export const resumeText = (at: number, now: number): string =>
 /** How often a resume a hold kept back asks again. */
 export const LIMIT_HELD_RECHECK_MS = 60_000;
 
-/** What a resumed thread is sent, as the user's own "continue" would be. */
+/** What a resumed thread is sent once its limit has reset. */
 export const LIMIT_RESUME_TEXT = "The usage limit has reset. Continue where you left off.";
 
 /** Provider/profile plus its subscription pool and opaque machine/login scope. Unscoped keys are legacy or synthetic. */
@@ -382,6 +383,15 @@ export const LIMIT_CLEARED_TEXT = "The usage limit no longer applies. Continue w
  */
 export const LIMIT_RETRY_TEXT =
   "Resumed before the usage limit's reset, to try again. Continue where you left off.";
+
+/** The prompt that resumes a thread: Gram's own words, so they don't count as a question of the person's. */
+export const limitResumeInput = (resume: {
+  readonly retry: boolean;
+  readonly early: boolean;
+}): UserInput => ({
+  text: resume.retry ? LIMIT_RETRY_TEXT : resume.early ? LIMIT_CLEARED_TEXT : LIMIT_RESUME_TEXT,
+  author: "server",
+});
 
 /** One window's reading, as `UsageLimitReadings.current` has it. */
 export interface AccountReading {
