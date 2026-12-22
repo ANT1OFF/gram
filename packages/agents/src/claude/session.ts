@@ -929,7 +929,7 @@ export const makeClaudeHost = (
           });
           processId = child.pid;
           ownedChild = child;
-          ownAgentChild(child, "session", () =>
+          ownAgentChild(child, { thread: o.threadId }, () =>
             turnRunning ? undefined : resultFailed === true ? 1 : 0,
           );
           if (o.switchStartup !== undefined)

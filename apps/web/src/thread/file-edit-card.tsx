@@ -77,7 +77,8 @@ export function EditCounts({
 
 /**
  * A tool call that changes files, as one compact row per file: "Edited file-tabs.tsx +4 −1".
- * Opening a row shows its diff; its file name opens the file in the Files panel.
+ * Opening a row shows its diff; its file name opens the file in the Files panel. A call whose file
+ * isn't known yet has its row already, which the name then joins.
  */
 export function FileEditCard({ part }: { part: AnyToolPart }) {
   const phase = toolPhase(
@@ -92,22 +93,23 @@ export function FileEditCard({ part }: { part: AnyToolPart }) {
       : cutOffByInterrupt(part.errorText)
         ? CUT_OFF_REASON
         : part.errorText;
-  if (edits.length === 0) {
+  const working = phase === "pending" || phase === "running";
+  if (edits.length === 0 && !working) {
     return (
       <div
         data-testid="file-edit"
         data-tool-call-id={part.toolCallId}
         className="py-0.5 text-reading text-muted-foreground"
       >
-        {phase === "pending" || phase === "running" ? "Editing…" : (error ?? "Edit")}
+        {error ?? "Edit"}
       </div>
     );
   }
   return (
     <div data-tool-call-id={part.toolCallId}>
-      {edits.map((edit, index) => (
+      {(edits.length === 0 ? [undefined] : edits).map((edit, index) => (
         <FileEditRow
-          key={`${edit.path}:${index}`}
+          key={index}
           edit={edit}
           phase={phase}
           error={index === 0 ? error : undefined}
@@ -122,7 +124,7 @@ function FileEditRow({
   phase,
   error,
 }: {
-  edit: FileEdit;
+  edit: FileEdit | undefined;
   phase: ReturnType<typeof toolPhase>;
   error: string | undefined;
 }) {
@@ -131,6 +133,15 @@ function FileEditRow({
   const bodyId = useId();
   const scope = useFileRefsScope();
   const working = phase === "pending" || phase === "running";
+  if (edit === undefined) {
+    return (
+      <div data-testid="file-edit" data-open={false}>
+        <div className="group flex max-w-full items-center gap-1.5 py-0.5 text-reading text-muted-foreground">
+          <span className="shrink-0">Editing…</span>
+        </div>
+      </div>
+    );
+  }
   const verb = FILE_EDIT_VERB[edit.kind][phase === "done" ? "done" : "doing"];
   const name = basename(edit.movedTo ?? edit.path);
   const display =

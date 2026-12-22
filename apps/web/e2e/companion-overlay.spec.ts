@@ -67,7 +67,10 @@ test("over the page: the page keeps its draft, caret and scroll, and gets the ke
 }) => {
   const composer = await openOverThread(page);
   await expect(composer).toBeFocused();
+  // Once the turn has stopped to ask, the chat is longer than its view and nothing moves it.
+  await expect(page.getByTestId("approval-allow")).toBeInViewport({ timeout: 20_000 });
   const scrolled = await transcriptScroll(page, 60);
+  expect(scrolled).toBe(60);
 
   await page.getByTestId("companion-avatar").click();
   const bubble = page.getByTestId("companion-bubble");

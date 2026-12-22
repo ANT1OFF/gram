@@ -221,6 +221,7 @@ describe("why is it stuck", () => {
     expect(validStuck({ stuck: "x".repeat(STUCK_MAX_CHARS + 1) })).toBeUndefined();
     expect(validStuck({ stuck: "It waits. Then it stops." })).toBeUndefined();
     expect(validStuck({ stuck: "It waits on **CI**." })).toBeUndefined();
+    expect(validStuck({ stuck: "It waits on `bun test`." })).toBe("It waits on bun test.");
     expect(validStuck({ stuck: "It waits on #91's checks." })).toBe("It waits on #91's checks.");
   });
 });

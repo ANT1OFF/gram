@@ -198,6 +198,9 @@ const tree = (found: number | undefined, watch: "read" | "unread" | "unsettled" 
   return { calls, check };
 };
 
+const report = (failed: string, session: unknown) =>
+  essentialsFromMessage({ type: "shutdownEssentials", success: false, failed, session });
+
 describe("createServerHost", () => {
   it("boots from the server's boot message and remembers the URL", async () => {
     const { host, children } = setup();
@@ -571,6 +574,25 @@ describe("createServerHost", () => {
         "Update cancelled before app replacement. An agent process (a Claude Code session or the Codex app-server) did not exit cleanly when stopped. Gram remains on the running version. Check shutdown diagnostics before retrying.",
       );
       expect(refused.teardown).toEqual({ path: "refused", reason: "agents" });
+    });
+
+    it("takes the session a refusal names, bounded, and only for the agents", () => {
+      const session = { threadId: "t1", how: "midTurn", code: 143, title: "Fix the test" };
+      expect(report("agents", session)).toEqual({ failed: "agents", session });
+      expect(report("database", session)).toEqual({ failed: "database" });
+      expect(report("agents", { ...session, how: "vanished" })).toEqual({ failed: "agents" });
+      expect(
+        report("agents", {
+          threadId: "/Users/someone",
+          how: "running",
+          code: "x",
+          title: `two\nlines ${"x".repeat(200)}`,
+          extra: "dropped",
+        }),
+      ).toEqual({
+        failed: "agents",
+        session: { how: "running", title: `two lines ${"x".repeat(69)}…` },
+      });
     });
 
     it("refuses on a failed essential, waiting out the bound as before, and names it", async () => {

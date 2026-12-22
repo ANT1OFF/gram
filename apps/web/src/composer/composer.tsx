@@ -43,7 +43,7 @@ import { RECONNECT_WAIT_MS, whenReconnected } from "@/api/connection";
 import { useApi } from "@/api/context";
 import { hostedSiteGrant } from "@/desktop/hosted-site-grant";
 import { useWindowAttended } from "@/desktop/use-window-attended";
-import { errorMessage } from "@/api/errors";
+import { errorMessage, isKept, steerFailure } from "@/api/errors";
 import { Hint } from "@/components/hint";
 import { worktreeMissing } from "@/components/worktree-missing";
 import {
@@ -412,7 +412,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
   const take = ():
     | {
         input: UserInput;
-        giveBack: () => void;
+        giveBack: (error: unknown) => void;
         release: () => void;
         active: () => boolean;
       }
@@ -448,8 +448,8 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
     attachments.clear();
     setSlashDismissed(false);
     mentions.reset();
-    const giveBack = () => {
-      if (!files.restore()) return;
+    const giveBack = (error: unknown) => {
+      if (isKept(error) || !files.restore()) return;
       const since = (useDraftStore.getState().text[threadId] ?? "").trim();
       setText([typed, since].filter(Boolean).join("\n\n"));
       tray.restore();
@@ -534,7 +534,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
         flash(waits ? WAIT_WORDS.queued : "Queued — sends when the turn ends");
       }
     } catch (error) {
-      giveBack();
+      giveBack(error);
       if (active()) flash(`Couldn't send: ${errorMessage(error)}`);
       return;
     } finally {
@@ -566,8 +566,8 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
         );
       }
     } catch (error) {
-      giveBack();
-      if (active()) flash(`Couldn't steer: ${errorMessage(error)}`);
+      giveBack(error);
+      if (active()) flash(steerFailure(error));
     } finally {
       release();
     }

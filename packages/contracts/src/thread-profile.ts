@@ -456,6 +456,11 @@ export const ProfileMoveRequest = Schema.Struct({
    * it, is ended as interrupted, and the thread moves. Absent: a thread at work stays.
    */
   lost: Schema.optionalKey(Schema.Boolean),
+  /**
+   * With `lost`, false leaves the turn the machine took with it to the thread's people, where the
+   * deployment would carry it on: the platform has given up on that work.
+   */
+  continueTurn: Schema.optionalKey(Schema.Boolean),
 });
 export type ProfileMoveRequest = typeof ProfileMoveRequest.Type;
 

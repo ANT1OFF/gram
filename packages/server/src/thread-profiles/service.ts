@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { ServerConfig } from "../config.ts";
+import { EventSink } from "../embedding/event-sink.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { Orchestration } from "../orchestration/service.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
@@ -12,6 +13,7 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { makeThreadCreator } from "../runtime/create-in-checkout.ts";
 import { CheckoutService } from "../runtime/hooks.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
+import { makeLostContinuation } from "./continue-lost.ts";
 import { makeProfileRepositories } from "./repositories.ts";
 import { makeProfileStarter, type ProfileStarter } from "./start.ts";
 
@@ -30,6 +32,7 @@ export const profileStarterHere = Effect.gen(function* () {
   const remote = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
   const proc = Option.getOrUndefined(yield* Effect.serviceOption(Proc));
   const orchestration = Option.getOrUndefined(yield* Effect.serviceOption(Orchestration));
+  const sink = Option.getOrUndefined(yield* Effect.serviceOption(EventSink));
   const creator = makeThreadCreator({ store, checkouts, runtimes });
   return makeProfileStarter({
     store,
@@ -37,6 +40,7 @@ export const profileStarterHere = Effect.gen(function* () {
     dataDir: config.dataDir,
     hosts,
     orchestration,
+    lostTurn: makeLostContinuation(config, store, runtimes, sink),
     ...(remote === undefined ? {} : { machines: { get: (id) => remote.machines.get(id) } }),
     repositories:
       proc === undefined

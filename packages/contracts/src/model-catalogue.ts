@@ -5,13 +5,15 @@ import type { AgentModel } from "./models.ts";
 export type CatalogueRow = Pick<AgentModel, "id" | "displayName" | "resolvedId">;
 
 /**
- * `claude-haiku-5-5` → "Haiku 5.5": the name Claude Code gives the alias row that runs that id,
- * which is how such a row with no `resolvedId` says which model it runs.
+ * `claude-haiku-5-5` → "Haiku 5.5" (`claude-opus-5` → "Opus 5"): the name Claude Code gives the
+ * alias row that runs that id, which is how such a row with no `resolvedId` says which model it
+ * runs.
  */
 export const claudeLabel = (id: string): string | undefined => {
-  const match = /^claude-([a-z]+)-(\d+)-(\d+)$/.exec(id);
+  const match = /^claude-([a-z]+)-(\d+)(?:[.-](\d+))?$/.exec(id);
   if (match === null) return undefined;
-  return `${match[1]![0]!.toUpperCase()}${match[1]!.slice(1)} ${match[2]}.${match[3]}`;
+  const family = `${match[1]![0]!.toUpperCase()}${match[1]!.slice(1)}`;
+  return match[3] === undefined ? `${family} ${match[2]}` : `${family} ${match[2]}.${match[3]}`;
 };
 
 const LONG = /\[1m\]$/i;

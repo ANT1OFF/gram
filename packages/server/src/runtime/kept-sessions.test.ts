@@ -10,6 +10,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   HOST_PROTOCOL_VERSION,
   HostUnavailable,
+  HostId,
   LOCAL_HOST_ID,
   MessageId,
   type RequestId,
@@ -22,6 +23,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
+import { DETACHED_GRACE_MS } from "../host/dial.ts";
 import { attachmentsOnHost, fileReadsOn } from "../host/file-reads.ts";
 import { filesOn } from "../host/files.ts";
 import { gitOn } from "../host/git.ts";
@@ -43,7 +46,13 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { AgentHosts } from "./agent-hosts.ts";
 import { FakeAgentAdapter, FakeAgentControl } from "./fake-agent.ts";
 import { agentHostThroughHost } from "./host-agent-sessions.ts";
-import { KeptSessions, makeKeptSessions, readRecord } from "./kept-sessions.ts";
+import type { KeptSession } from "./kept-session.ts";
+import {
+  KeptSessions,
+  makeKeptSessions,
+  makeMachineKeptSessions,
+  readRecord,
+} from "./kept-sessions.ts";
 import { makeRuntimeTestLayer, replyStart, respondAsShown } from "./test-harness.ts";
 import { stopForShutdown } from "./shutdown.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
@@ -401,5 +410,557 @@ describe("a session kept running after Gram quits", () => {
         }).pipe(Effect.scoped);
       }).pipe(Effect.scoped, Effect.provide(WorktreesLive.pipe(Layer.provideMerge(ProcLive)))),
     30_000,
+  );
+});
+
+const usage = (costUsd: number) =>
+  ({ type: "usage", tokens: { inputTokens: 1, outputTokens: 1 }, costUsd }) as const;
+const turnsEnded = (threadId: ThreadId, turns: number) =>
+  Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    return yield* eventually(
+      `turn ${turns} ended`,
+      store
+        .listTurns(threadId)
+        .pipe(
+          Effect.map((all) =>
+            all.length === turns && all.every((turn) => turn.endedAt !== undefined)
+              ? all
+              : undefined,
+          ),
+        ),
+    );
+  });
+
+const reply = (id: string, said: string) =>
+  [
+    { type: "status", status: "running" },
+    { type: "chunk", messageId: MessageId.make(id), chunk: replyStart(MessageId.make(id)) },
+    {
+      type: "chunk",
+      messageId: MessageId.make(id),
+      chunk: { type: "text-start", id: "t1" },
+    },
+    {
+      type: "chunk",
+      messageId: MessageId.make(id),
+      chunk: { type: "text-delta", id: "t1", delta: said },
+    },
+    { type: "chunk", messageId: MessageId.make(id), chunk: { type: "text-end", id: "t1" } },
+    { type: "chunk", messageId: MessageId.make(id), chunk: { type: "finish" } },
+  ] as const;
+
+describe("what a session kept running carries to the next Gram", () => {
+  /** One host and one database for the Grams that run in a row. */
+  const setUp = Effect.gen(function* () {
+    const dir = mkdtempSync(join(tmpdir(), "gram-kept-"));
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
+    );
+    const fake = yield* Layer.build(FakeAgentAdapter);
+    const host = yield* keptHost(Context.get(fake, AgentHosts));
+    const control = Context.get(fake, FakeAgentControl);
+    const run = <A, E>(
+      f: Effect.Effect<A, E, ThreadRuntimes | ThreadStore>,
+      through: (sessions: HostConnection["sessions"]) => HostConnection["sessions"] = (s) => s,
+    ) =>
+      Effect.gen(function* () {
+        const connection = yield* host.connect(yield* Effect.scope);
+        const kept = yield* makeKeptSessions(
+          join(dir, "local-host", "sessions.json"),
+          connection.sessions,
+          connection.hello.pid,
+        );
+        const wrapped = { ...connection, sessions: through(connection.sessions) };
+        const context = yield* Layer.build(gramRun(wrapped, kept, fake, join(dir, "gram.db")));
+        return yield* Effect.gen(function* () {
+          const done = yield* f;
+          yield* stopForShutdown(() => {});
+          return done;
+        }).pipe(Effect.provide(context));
+      }).pipe(Effect.scoped);
+    const started = Effect.gen(function* () {
+      const runtimes = yield* ThreadRuntimes;
+      const thread = yield* runtimes.create({
+        projectRoot: "/srv/work/repo",
+        checkout: { kind: "worktree", path: "/srv/work/repo-wt", branch: "w" },
+        input: { text: "build the feature" },
+      } as never);
+      const session = yield* eventually(
+        "the session's first message",
+        Effect.sync(() =>
+          control.sessions.find((s) => s.options.threadId === thread.id && s.sent.length === 1),
+        ),
+      );
+      return { threadId: thread.id, session };
+    });
+    return { run, started, control };
+  });
+  it.live(
+    "counts its cost once: the agent's own counter goes on from where it was",
+    () =>
+      Effect.gen(function* () {
+        const { run, started } = yield* setUp;
+        const { threadId, session } = yield* run(
+          Effect.gen(function* () {
+            const first = yield* started;
+            yield* first.session.emit(
+              { type: "status", status: "running" },
+              usage(1),
+              { type: "turnEnd", reason: "completed" },
+              { type: "status", status: "idle" },
+            );
+            yield* turnsEnded(first.threadId, 1);
+            return first;
+          }),
+        );
+        for (const [turns, counter] of [
+          [2, 3],
+          [3, 4],
+        ] as const) {
+          const cost = yield* run(
+            Effect.gen(function* () {
+              const runtimes = yield* ThreadRuntimes;
+              const store = yield* ThreadStore;
+              yield* runtimes.send(threadId, { text: "go on" });
+              yield* eventually(
+                `message ${turns}`,
+                Effect.sync(() => session.sent.length === turns),
+              );
+              yield* session.emit(
+                usage(counter),
+                { type: "turnEnd", reason: "completed" },
+                { type: "status", status: "idle" },
+              );
+              yield* turnsEnded(threadId, turns);
+              return (yield* store.lastTurnUsage(threadId))?.costUsd;
+            }),
+          );
+          expect(cost).toBe(counter);
+        }
+      }).pipe(Effect.scoped, Effect.provide(WorktreesLive.pipe(Layer.provideMerge(ProcLive)))),
+    60_000,
+  );
+
+  it.live(
+    "gives the answer to a message the agent took as Gram stopped to that message, sent once",
+    () =>
+      Effect.gen(function* () {
+        const { run, started } = yield* setUp;
+        const { threadId, session } = yield* run(started, (sessions) => ({
+          ...sessions,
+          send: (...args) => Effect.andThen(sessions.send(...args), Effect.never),
+        }));
+        yield* session.emit(
+          { type: "status", status: "running" },
+          { type: "chunk", messageId: REPLY, chunk: replyStart(REPLY) },
+          { type: "chunk", messageId: REPLY, chunk: { type: "text-start", id: "t1" } },
+          text("built"),
+          { type: "chunk", messageId: REPLY, chunk: { type: "text-end", id: "t1" } },
+          { type: "chunk", messageId: REPLY, chunk: { type: "finish" } },
+          { type: "turnEnd", reason: "completed" },
+          { type: "status", status: "idle" },
+        );
+        yield* run(
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const runtimes = yield* ThreadRuntimes;
+            yield* runtimes.sendQueuedAtBoot;
+            const turns = yield* turnsEnded(threadId, 2);
+            expect(turns.map((turn) => turn.reason)).toEqual(["interrupted", "completed"]);
+            expect(yield* store.listQueue(threadId)).toEqual([]);
+            const messages = yield* store.listMessages(threadId);
+            expect(messages.map((m) => m.role)).toEqual(["user", "assistant"]);
+            expect(messages[0]?.metadata?.turnId).toBe(turns[1]?.id);
+          }),
+        );
+        expect(session.sent).toHaveLength(1);
+      }).pipe(Effect.scoped, Effect.provide(WorktreesLive.pipe(Layer.provideMerge(ProcLive)))),
+    60_000,
+  );
+
+  it.live(
+    "gives a queued follow-up its own answer when Gram stopped as it went out after a turn's end",
+    () =>
+      Effect.gen(function* () {
+        const { run, started } = yield* setUp;
+        const over = [
+          { type: "turnEnd", reason: "completed" },
+          { type: "status", status: "idle" },
+        ] as const;
+        let sends = 0;
+        const { threadId, session } = yield* run(
+          Effect.gen(function* () {
+            const runtimes = yield* ThreadRuntimes;
+            const first = yield* started;
+            yield* first.session.emit(...reply("reply-one", "built"));
+            yield* eventually(
+              "running",
+              runtimes.status(first.threadId).pipe(Effect.map((s) => s === "running")),
+            );
+            yield* runtimes.send(first.threadId, { text: "and then test it" });
+            yield* runtimes.send(first.threadId, { text: "and then ship it" });
+            yield* first.session.emit(...over);
+            yield* eventually(
+              "the follow-up taken",
+              Effect.sync(() => first.session.sent.length === 2),
+            );
+            return first;
+          }),
+          (sessions) => ({
+            ...sessions,
+            send: (...args) =>
+              ++sends === 1
+                ? sessions.send(...args)
+                : Effect.andThen(sessions.send(...args), Effect.never),
+          }),
+        );
+        yield* run(
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const runtimes = yield* ThreadRuntimes;
+            yield* runtimes.sendQueuedAtBoot;
+            yield* Effect.sleep("300 millis");
+            // The agent is still at work on the follow-up: its turn is open, the next one waits.
+            expect((yield* store.lastTurn(threadId))?.endedAt).toBeUndefined();
+            expect(session.sent).toHaveLength(2);
+            expect(yield* store.listQueue(threadId)).toHaveLength(1);
+            yield* session.emit(...reply("reply-two", "tested"), ...over);
+            yield* eventually(
+              "the last one sent",
+              Effect.sync(() => session.sent.length === 3),
+            );
+            yield* session.emit(...reply("reply-three", "shipped"), ...over);
+            const turns = yield* turnsEnded(threadId, 4);
+            expect(turns.map((turn) => turn.reason)).toEqual([
+              "completed",
+              "interrupted",
+              "completed",
+              "completed",
+            ]);
+            const said = (yield* store.listMessages(threadId)).map((message) =>
+              message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join(""),
+            );
+            expect(said).toEqual([
+              "build the feature",
+              "built",
+              "and then test it",
+              "tested",
+              "and then ship it",
+              "shipped",
+            ]);
+          }),
+        );
+      }).pipe(Effect.scoped, Effect.provide(WorktreesLive.pipe(Layer.provideMerge(ProcLive)))),
+    60_000,
+  );
+
+  it.live(
+    "keeps a steer the agent took as Gram stopped, and never sends it again",
+    () =>
+      Effect.gen(function* () {
+        const { run, started } = yield* setUp;
+        const { threadId, session } = yield* run(
+          Effect.gen(function* () {
+            const runtimes = yield* ThreadRuntimes;
+            const first = yield* started;
+            yield* first.session.emit(...reply("reply-one", "building"));
+            yield* eventually(
+              "running",
+              runtimes.status(first.threadId).pipe(Effect.map((s) => s === "running")),
+            );
+            yield* runtimes
+              .steer(first.threadId, { text: "use the small one" }, { keep: true })
+              .pipe(Effect.ignoreCause, Effect.forkScoped);
+            yield* eventually(
+              "the steer taken",
+              Effect.sync(() => first.session.steered.length === 1),
+            );
+            return first;
+          }).pipe(Effect.scoped),
+          (sessions) => ({
+            ...sessions,
+            steer: (...args) => Effect.andThen(sessions.steer(...args), Effect.never),
+          }),
+        );
+        yield* run(
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const runtimes = yield* ThreadRuntimes;
+            yield* runtimes.sendQueuedAtBoot;
+            yield* session.emit(
+              { type: "turnEnd", reason: "completed" },
+              { type: "status", status: "idle" },
+            );
+            yield* turnsEnded(threadId, 1);
+            yield* Effect.sleep("300 millis");
+            expect(yield* store.listQueue(threadId)).toEqual([]);
+            const steers = (yield* store.listMessages(threadId)).filter(
+              (message) => message.metadata?.delivery === "steer",
+            );
+            expect(steers).toHaveLength(1);
+          }),
+        );
+        expect(session.sent).toHaveLength(1);
+        expect(session.steered).toHaveLength(1);
+      }).pipe(Effect.scoped, Effect.provide(WorktreesLive.pipe(Layer.provideMerge(ProcLive)))),
+    60_000,
+  );
+
+  it.live(
+    "steers a queued message under its own id, so an agent that has it already takes it once",
+    () =>
+      Effect.gen(function* () {
+        const { run, started } = yield* setUp;
+        const ids: Array<string | undefined> = [];
+        let queuedId = "";
+        const { session } = yield* run(
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const runtimes = yield* ThreadRuntimes;
+            const first = yield* started;
+            const { threadId } = first;
+            yield* first.session.emit(...reply("reply-one", "building"));
+            yield* eventually(
+              "running",
+              runtimes.status(threadId).pipe(Effect.map((s) => s === "running")),
+            );
+            yield* runtimes.send(threadId, { text: "and then test it" });
+            const [queued] = yield* store.listQueue(threadId);
+            queuedId = queued!.id;
+            yield* runtimes.steerQueued(threadId, queued!.id);
+            expect(yield* store.listQueue(threadId)).toEqual([]);
+            return first;
+          }),
+          (sessions) => ({
+            ...sessions,
+            // As when a Gram stopped before it heard that the agent took the message.
+            steer: (handle, input, options) => {
+              ids.push(options?.deliveryId);
+              return Effect.andThen(
+                sessions.send(handle, input, { deliveryId: queuedId }),
+                sessions.steer(handle, input, options),
+              );
+            },
+          }),
+        );
+        expect(ids).toEqual([queuedId]);
+        expect(session.sent).toHaveLength(2);
+        expect(session.steered).toEqual([]);
+      }).pipe(Effect.scoped, Effect.provide(WorktreesLive.pipe(Layer.provideMerge(ProcLive)))),
+    60_000,
+  );
+
+  it.live(
+    "ends its open turn when the next Gram can't open the thread's session",
+    () =>
+      Effect.gen(function* () {
+        const { run, started } = yield* setUp;
+        const { threadId } = yield* run(
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const first = yield* started;
+            yield* store.updateThread(first.threadId, (thread) => ({
+              ...thread,
+              sentTo: {
+                origin: "https://gram.example.test",
+                server: "a server",
+                workspaceId: "w",
+                workspace: "work",
+                threadId: "there",
+                at: 1,
+                state: "running" as const,
+              },
+            }));
+            return first;
+          }),
+        );
+        yield* run(
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const runtimes = yield* ThreadRuntimes;
+            expect((yield* turnsEnded(threadId, 1))[0]?.reason).toBe("error");
+            expect(yield* runtimes.status(threadId)).toBe("error");
+            expect((yield* store.getThread(threadId)).lastError).toBeDefined();
+          }),
+        );
+      }).pipe(Effect.scoped, Effect.provide(WorktreesLive.pipe(Layer.provideMerge(ProcLive)))),
+    60_000,
+  );
+});
+
+describe("sessions left on joined machines", () => {
+  const BOX = HostId.make("m-box");
+  const kept = (threadId: string): KeptSession => ({
+    threadId: threadId as ThreadId,
+    handle: `handle-of-${threadId}`,
+    opened: {} as KeptSession["opened"],
+    confirmed: 2,
+    machine: BOX,
+    disk: "disk-1",
+  });
+  /** Each test's own record, and a Gram that starts `at` over it. */
+  const setUp = Effect.gen(function* () {
+    const dir = yield* Effect.acquireRelease(
+      Effect.sync(() => mkdtempSync(join(tmpdir(), "gram-machine-sessions-"))),
+      (made) => Effect.sync(() => rmSync(made, { recursive: true, force: true })),
+    );
+    return makeMachineKeptSessions(join(dir, "remote-access", "sessions.json"));
+  });
+  const one = "thread-1" as ThreadId;
+  const two = "thread-2" as ThreadId;
+
+  it.effect("are the next Gram's to take up, each once and on its own machine", () =>
+    Effect.gen(function* () {
+      const boot = yield* setUp;
+      yield* TestClock.setTime(Date.now());
+      const first = yield* boot;
+      expect(first.survivors.size).toBe(0);
+      first.hooks.record(kept(one));
+      first.hooks.record(kept(two));
+      first.detach();
+      expect(first.hooks.detaching()).toBe(true);
+
+      yield* TestClock.adjust("1 minute");
+      const next = yield* boot;
+      expect([...next.survivors]).toEqual([one, two]);
+      expect(next.take(one, BOX)).toEqual(kept(one));
+      expect(next.take(one, BOX)).toBeUndefined();
+      expect(next.take(two, HostId.make("m-other"))).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("are still left when an event is confirmed, or one ends, after Gram let go", () =>
+    Effect.gen(function* () {
+      const boot = yield* setUp;
+      yield* TestClock.setTime(Date.now());
+      const first = yield* boot;
+      first.hooks.record(kept(one));
+      first.hooks.record(kept(two));
+      first.detach();
+      first.hooks.record({ ...kept(one), confirmed: kept(one).confirmed + 1 });
+      first.hooks.forget(two, kept(two).handle);
+
+      const next = yield* boot;
+      expect([...next.survivors]).toEqual([one]);
+      expect(next.take(one, BOX)?.confirmed).toBe(kept(one).confirmed + 1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("are none's once their machine's host has ended them", () =>
+    Effect.gen(function* () {
+      const boot = yield* setUp;
+      yield* TestClock.setTime(Date.now());
+      const first = yield* boot;
+      first.hooks.record(kept(one));
+      first.detach();
+      yield* TestClock.adjust(DETACHED_GRACE_MS + 1_000);
+      expect((yield* boot).survivors.size).toBe(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("are none's after a Gram that died, or one that ended them", () =>
+    Effect.gen(function* () {
+      const boot = yield* setUp;
+      yield* TestClock.setTime(Date.now());
+      const died = yield* boot;
+      died.hooks.record(kept(one));
+      expect((yield* boot).survivors.size).toBe(0);
+
+      const ended = yield* boot;
+      ended.hooks.record(kept(one));
+      ended.hooks.record(kept(two));
+      ended.hooks.forget(one, "another session's handle");
+      ended.hooks.forget(two, kept(two).handle);
+      ended.detach();
+      yield* TestClock.adjust("1 second");
+      const next = yield* boot;
+      expect([...next.survivors]).toEqual([one]);
+      // And that Gram dying as it starts leaves none.
+      expect((yield* boot).survivors.size).toBe(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keep the time they were left while Gram restarts and their machine is away", () =>
+    Effect.gen(function* () {
+      const boot = yield* setUp;
+      const start = Date.now();
+      yield* TestClock.setTime(start);
+      const first = yield* boot;
+      first.hooks.record(kept(one));
+      first.hooks.record(kept(two));
+      first.detach();
+
+      yield* TestClock.adjust("2 minutes");
+      const second = yield* boot;
+      expect([...second.survivors]).toEqual([one, two]);
+      // Only the second thread's machine came back.
+      second.hooks.record(second.take(two, BOX)!);
+      second.detach();
+
+      yield* TestClock.setTime(start + DETACHED_GRACE_MS + 1_000);
+      expect([...(yield* boot).survivors]).toEqual([two]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("are left to a Gram that started before this one stopped, which took none", () =>
+    Effect.gen(function* () {
+      const boot = yield* setUp;
+      yield* TestClock.setTime(Date.now());
+      const old = yield* boot;
+      old.hooks.record(kept(one));
+      const next = yield* boot;
+      expect(next.survivors.size).toBe(0);
+      next.hooks.record(kept(two));
+      // The old one's agents end with it, and it leaves the new one's record alone.
+      old.hooks.record({ ...kept(one), confirmed: 3 });
+      old.detach();
+      expect(old.hooks.detaching()).toBe(false);
+      expect(old.recorded()).toBe(0);
+      next.detach();
+      yield* TestClock.adjust("1 second");
+      expect([...(yield* boot).survivors]).toEqual([two]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("are not taken up any more once their thread's session couldn't open", () =>
+    Effect.gen(function* () {
+      const boot = yield* setUp;
+      yield* TestClock.setTime(Date.now());
+      const first = yield* boot;
+      first.hooks.record(kept(one));
+      first.hooks.record(kept(two));
+      first.detach();
+      yield* TestClock.adjust("1 second");
+      const next = yield* boot;
+      const taken = next.take(two, BOX)!;
+      yield* next.giveUp(one);
+      yield* next.giveUp(two);
+      expect(next.take(one, BOX)).toBeUndefined();
+      expect(taken.handle).toBe(kept(two).handle);
+      expect(next.recorded()).toBe(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keep where the count of their cost stood, as of the last event confirmed", () =>
+    Effect.gen(function* () {
+      const boot = yield* setUp;
+      yield* TestClock.setTime(Date.now());
+      const first = yield* boot;
+      first.hooks.record(kept(one));
+      first.noteCost(one, { base: 2, session: 0 });
+      first.noteCost(two, { base: 9, session: 1 });
+      first.noteCost(one, { base: 2, session: 3 });
+      expect(first.costAt(one)).toEqual({ base: 2, session: 0 });
+      first.hooks.record({ ...kept(one), confirmed: 4 });
+      expect(first.costAt(one)).toEqual({ base: 2, session: 3 });
+      first.detach();
+      yield* TestClock.adjust("1 second");
+      const next = yield* boot;
+      expect(next.costAt(one)).toEqual({ base: 2, session: 3 });
+      expect(next.costAt(two)).toBeUndefined();
+      next.hooks.record({ ...kept(one), handle: "a new session's handle" });
+      expect(next.costAt(one)).toBeUndefined();
+    }).pipe(Effect.scoped),
   );
 });

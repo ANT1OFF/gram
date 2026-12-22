@@ -11,11 +11,22 @@ describe("subscription helper selection", () => {
     supportsEffort: true,
     efforts: ["low", "high"] as const,
   };
-  it("uses only the requested discovered identities for automatic defaults", () => {
-    const old = { ...haiku, resolvedId: "claude-haiku-4-5", displayName: "Haiku 4.5" };
-    expect(localHelperModel("claude", [old])).toBeUndefined();
+  it("uses the newest discovered Cheap-tier identity for automatic defaults", () => {
+    const old = {
+      id: "claude-haiku-4-5-20251001",
+      displayName: "Haiku 4.5",
+      supportsEffort: false,
+    };
+    const next = {
+      id: "claude-haiku-5-6",
+      displayName: "Haiku 5.6",
+      supportsEffort: true,
+      efforts: ["low", "medium", "high"] as const,
+    };
+    expect(localHelperModel("claude", [codex("claude-opus-5-6")])).toBeUndefined();
     expect(localHelperModel("claude", [old, haiku])).toBe(haiku);
-    expect(localHelperModel("claude", [old], "haiku")).toBe(old);
+    expect(localHelperModel("claude", [old, haiku, next])).toBe(next);
+    expect(localHelperModel("claude", [old, haiku], "claude-haiku-4-5-20251001")).toBe(old);
     // The Cheap tier on Codex: Luna, and the older Luna on a CLI without it; never another tier.
     expect(localHelperModel("codex", [codex("gpt-6-sol")])).toBeUndefined();
     expect(localHelperModel("codex", [codex("gpt-5.6-luna")])?.id).toBe("gpt-5.6-luna");

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import { AgentUnavailable, KEPT_WORK_GONE_CODE } from "@gram/contracts";
-import { failureText, keptWorkGoneError } from "./thread-error.ts";
+import { failureText, keptWorkGoneError, unavailableError } from "./thread-error.ts";
 
 describe("failureText", () => {
   it("states a rate limit without guessing when it clears", () => {
@@ -16,6 +16,23 @@ describe("failureText", () => {
     expect(failureText({ kind: "rateLimit", retryable: true }, "", { gateway: true })).toBe(
       "The gateway is rate limiting requests.",
     );
+  });
+});
+
+describe("unavailableError", () => {
+  it("tells a model the agent doesn't know from an agent that may start next time", () => {
+    const noModel = new AgentUnavailable({
+      agent: "grok",
+      message: "Grok Build didn't change model: Invalid params: unknown model id",
+    });
+    expect(unavailableError(noModel, 1)).toEqual({
+      kind: "modelUnavailable",
+      retryable: false,
+      text: `Grok Build couldn't start: ${noModel.message}`,
+      at: 1,
+    });
+    const missing = new AgentUnavailable({ agent: "codex", message: "codex isn't installed." });
+    expect(unavailableError(missing, 1)).toMatchObject({ kind: "unknown", retryable: true });
   });
 });
 

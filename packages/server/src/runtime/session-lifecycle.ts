@@ -46,14 +46,15 @@ import {
 } from "@gram/contracts";
 import { UNKNOWN_FAILURE } from "./thread-error.ts";
 import { accountOf, machineAccountScope } from "./limit-wait.ts";
-import { renderLostSession, renderMovedSession } from "./switch-handoff.ts";
-import { recentTurnsOf } from "./recent-turns.ts";
+import { makeFreshModelPinner, type FreshModelPinner } from "./model-slots.ts";
+import { lostSessionContextOf } from "./recent-turns.ts";
 
 const agentName = (agent: AgentKind): string => (agent === "codex" ? "Codex" : "Claude");
 import { dreamSupportFor, sequenceEvents, type AppToolRegistryPort } from "@gram/agents";
 import type { ResumeOptions, ResumePlans } from "./history-plans.ts";
 import { dreamRolePromptFor } from "../orchestration/dream-prompt.ts";
-import { openCostSession } from "./cost-ledger.ts";
+import type { KeptSessionsShape } from "./kept-sessions.ts";
+import { SETTLED, countCost, giveUpUntaken, handling } from "./take-up-kept.ts";
 import { randomUUID } from "node:crypto";
 import type { AgentHosts } from "./agent-hosts.ts";
 import type { ClaudeAiSeenShape } from "../connectors/claude-ai-seen.ts";
@@ -81,14 +82,13 @@ import { sessionWorktreeActivation, type makeWorktreeActivations } from "./workt
 import { scopedKeepingFailure } from "./session-scope.ts";
 import { noteEventsHandled } from "./steer-landed.ts";
 
-const SETTLED: AgentEvent = { type: "status", status: "idle" };
-
 const MACHINE_WAIT_DETAIL =
   "The machine stopped answering. Waiting for it to reconnect, then trying once more.";
 const AGENT_KILLED_KEY = "agent-killed";
 
 /** What opening and ending a session read and change beside a thread's `Runtime`. */
 export interface SessionLifecycleDeps {
+  readonly kept: Pick<KeptSessionsShape, "costAt" | "noteCost" | "giveUp">;
   readonly accountScopeFor: (thread: Thread) => Effect.Effect<string | undefined>;
   readonly limitReadings: Option.Option<UsageLimitReadingsShape>;
   readonly store: ThreadStoreShape;
@@ -164,80 +164,72 @@ export interface SessionLifecycleDeps {
 
 /** The sessions `ThreadRuntimes` runs, one per thread, each in `sessions`. */
 export const makeSessions = (deps: SessionLifecycleDeps) =>
-  FiberMap.make<ThreadId, void, never>().pipe(
-    Effect.map((lateRecoveries) => sessionLifecycle({ ...deps, lateRecoveries })),
+  Effect.zip(FiberMap.make<ThreadId, void, never>(), makeFreshModelPinner(deps)).pipe(
+    Effect.map(([lateRecoveries, pinFresh]) =>
+      sessionLifecycle({ ...deps, lateRecoveries }, pinFresh),
+    ),
   );
 
-const sessionLifecycle = ({
-  continuationBudget,
-  accountScopeFor,
-  limitReadings,
-  store,
-  hub,
-  checkouts,
-  hosts,
-  sessions,
-  worktreeActivations,
-  folderStops,
-  recoveries,
-  lateRecoveries,
-  activityTimers,
-  seenConnectors,
-  recordSeen,
-  mcpEndpoint,
-  sharedThroughProxyFor,
-  withdrawMessage,
-  appendChunkLocked,
-  closeOpenMessages,
-  closeLanes,
-  flushUnsaved,
-  appendDataPart,
-  syncQueue,
-  stopSession,
-  recordFailure,
-  finishTurn,
-  publishFailure,
-  setStatus,
-  failUnavailable,
-  publishUpsert,
-  setRetrying,
-  clearPendingRequests,
-  policyFor,
-  openingPolicy,
-  stillAdmitted,
-  opening,
-  setPendingRestart,
-  resumeOptions,
-  handleEvent,
-  setBackground,
-  setLapsedConnectors,
-  isShuttingDown,
-  markShutdownFailed,
-  currentAppTools,
-  outwardLogFor,
-  sharedFolder,
-  namedShared,
-  workerHosts,
-}: SessionLifecycleDeps & {
-  readonly lateRecoveries: FiberMap.FiberMap<ThreadId, void, never>;
-}) => {
+const sessionLifecycle = (
+  {
+    kept: keptSessions,
+    continuationBudget,
+    accountScopeFor,
+    limitReadings,
+    store,
+    hub,
+    checkouts,
+    hosts,
+    sessions,
+    worktreeActivations,
+    folderStops,
+    recoveries,
+    lateRecoveries,
+    activityTimers,
+    seenConnectors,
+    recordSeen,
+    mcpEndpoint,
+    sharedThroughProxyFor,
+    withdrawMessage,
+    appendChunkLocked,
+    closeOpenMessages,
+    closeLanes,
+    flushUnsaved,
+    appendDataPart,
+    syncQueue,
+    stopSession,
+    recordFailure,
+    finishTurn,
+    publishFailure,
+    setStatus,
+    failUnavailable,
+    publishUpsert,
+    setRetrying,
+    clearPendingRequests,
+    policyFor,
+    openingPolicy,
+    stillAdmitted,
+    opening,
+    setPendingRestart,
+    resumeOptions,
+    handleEvent,
+    setBackground,
+    setLapsedConnectors,
+    isShuttingDown,
+    markShutdownFailed,
+    currentAppTools,
+    outwardLogFor,
+    sharedFolder,
+    namedShared,
+    workerHosts,
+  }: SessionLifecycleDeps & {
+    readonly lateRecoveries: FiberMap.FiberMap<ThreadId, void, never>;
+  },
+  pinFresh: FreshModelPinner,
+) => {
   const attachedRules = attachedRulesFor(store, workerHosts);
   const lostSessionContext = (rt: Runtime, agent: AgentKind, movedFrom?: string) =>
-    recentTurnsOf(store, rt).pipe(
-      Effect.map((turns) =>
-        turns === undefined
-          ? undefined
-          : movedFrom === undefined
-            ? renderLostSession(agent, turns)
-            : renderMovedSession(agent, turns, movedFrom),
-      ),
-      Effect.catchCause((cause) =>
-        Effect.logWarning("couldn't read a thread's recent turns for its new session").pipe(
-          Effect.annotateLogs({ threadId: rt.threadId, cause: Cause.pretty(cause) }),
-          Effect.as(undefined),
-        ),
-      ),
-    );
+    lostSessionContextOf(store, rt, agent, movedFrom);
 
   const arrived = makeSessionArrival({ store, publishUpsert, seed: lostSessionContext });
   const continuations = makeSessionContinuations(store, isShuttingDown, continuationBudget);
@@ -337,9 +329,9 @@ const sessionLifecycle = ({
         const turnCut =
           rt.turn !== undefined && (rt.inFlight === undefined || rt.inFlight.turnId !== rt.turn.id);
         if (rt.inFlight !== undefined) {
-          const { id, input } = rt.inFlight;
+          const { id, input, turnId } = rt.inFlight;
           yield* withdrawMessage(rt, id);
-          rt.queue.unshift({ id, input });
+          rt.queue.unshift({ id, input, ...(isShuttingDown() ? { turnId } : {}) });
           rt.inFlight = undefined;
           yield* syncQueue(rt);
         }
@@ -548,6 +540,7 @@ const sessionLifecycle = ({
             "An orchestrator switch is holding this session. Review its status before starting another session.",
         });
       const host = yield* hosts.get(thread.model.agent);
+      thread = yield* pinFresh(thread, resumeAt, rt.modelHostId);
       const project = (yield* store.listProjects).find((p) => p.id === thread.projectId);
       const untrustedTree = untrustedTreeOf(thread, project === undefined ? [] : [project]);
       const resume = yield* resumeOptions(thread, resumeAt);
@@ -736,7 +729,7 @@ const sessionLifecycle = ({
             ) {
               yield* setPendingRestart(rt, undefined);
             }
-            openCostSession(rt.cost);
+            countCost(keptSessions, rt, session.reattached === true);
             if (rt.machineRestart !== undefined) {
               const machineRestart = rt.machineRestart;
               rt.machineRestart = undefined;
@@ -774,7 +767,7 @@ const sessionLifecycle = ({
         );
         const added = settle ? 1 : 0;
         yield* Stream.runForEach(log.subscribe(), ({ seq, event }) =>
-          handleEvent(rt, event).pipe(
+          handling(rt, session, seq - added, handleEvent(rt, event)).pipe(
             Effect.andThen(log.ack(seq)),
             Effect.andThen(noteEventsHandled(rt, session, seq - added)),
           ),
@@ -785,7 +778,8 @@ const sessionLifecycle = ({
           hooks.ended();
           if (isShuttingDown() && Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause))
             markShutdownFailed();
-          return handleSessionExit(rt, exit).pipe(
+          return giveUpUntaken(keptSessions, rt.threadId, exit, isShuttingDown()).pipe(
+            Effect.andThen(handleSessionExit(rt, exit)),
             Effect.ensuring(noteEventsHandled(rt)),
             Effect.onExit((handled) =>
               Effect.sync(() => {

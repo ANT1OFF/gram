@@ -39,7 +39,11 @@ export function whenReconnected(
 
 /** The monitor plus the hooks subscriptions report through. */
 export interface ConnectionControl extends ConnectionMonitor {
-  /** A subscription received its first event. */
+  /**
+   * A subscription received its first event. They share one socket, so the connection is back for
+   * all of them: one still waiting for its own answer, from a server slow or quiet on its stream,
+   * no longer counts as dropped.
+   */
   opened(id: symbol): void;
   /** A subscription dropped and retries at `retryAt`. */
   failed(id: symbol, attempt: number, retryAt: number): void;
@@ -151,7 +155,10 @@ export function withSessionProbe(
   };
 }
 
-/** Aggregates every live subscription: reconnecting while any of them is waiting to retry. */
+/**
+ * Aggregates every live subscription: reconnecting from the first that drops until the first that
+ * is answered again.
+ */
 export function createConnectionMonitor(): ConnectionControl {
   const failing = new Map<symbol, { attempt: number; retryAt: number }>();
   const listeners = new Set<() => void>();
@@ -198,9 +205,9 @@ export function createConnectionMonitor(): ConnectionControl {
     retryNow: () => {
       for (const wake of waiters) wake();
     },
-    opened: (id) => {
+    opened: () => {
       everOpen = true;
-      failing.delete(id);
+      failing.clear();
       publish();
     },
     failed: (id, attempt, retryAt) => {

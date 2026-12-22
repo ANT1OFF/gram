@@ -144,7 +144,7 @@ export const outsideRoots = (
 /**
  * The ways a message could have written `path` literally: as given, absolute, under `~` when it's
  * in the home folder, and with either separator. A link target that percent-encodes it is read
- * decoded, by `writesPath`.
+ * decoded, by `pathsWrittenIn`.
  */
 export const mentionForms = (path: string, home: string = homedir()): string[] => {
   const given = path.trim();
@@ -159,39 +159,28 @@ export const mentionForms = (path: string, home: string = homedir()): string[] =
   ].filter((form) => form !== "");
 };
 
-/**
- * What a message writing one of `forms` holds in its stored text when it doesn't hold the form
- * itself: a `%` from a percent-encoded link target, a `\` from a backslash escape, the only
- * rewrites `writtenFileRefs` undoes, and the file's name, which writing it with `./` or `//`
- * segments leaves as it is. With `forms` they find every message it could read the path in, so a
- * row is never dropped before the comparison decides. For finding the messages to decode, never
- * for deciding.
- */
-export const mentionHints = (forms: ReadonlyArray<string>): string[] =>
-  forms.length === 0
-    ? []
-    : [
-        "%",
-        "\\",
-        ...new Set(forms.map((form) => basename(form.replaceAll("\\", "/"))).filter(Boolean)),
-      ];
-
 const lexical = (path: string): string => {
   const expanded = expandHome(path.trim());
   return isAbsolute(expanded) ? resolve(expanded) : path;
 };
 
 /**
- * Whether `text`, a message's markdown, writes `path` in one of its `mentionForms`: as one of the
- * file references the renderer reads out of it (`writtenFileRefs`), position dropped, either as
- * written or as `fileAnywhere` resolves it (`./` and `//` collapsed). So a path is
- * written only whole, never as the head of `/etc/passwd.bak` or a link to `a.md%23backup`, and a
- * percent-encoded link counts as the path it decodes to.
+ * Every path `text`, a message's markdown, writes: each file reference the renderer reads out of it
+ * (`writtenFileRefs`), position dropped, both as written and as `fileAnywhere` resolves it (`./`
+ * and `//` collapsed). So a path is written only whole, never as the head of `/etc/passwd.bak` or a
+ * link to `a.md%23backup`, and a percent-encoded link counts as the path it decodes to.
  */
-export const writesPath = (text: string, forms: ReadonlyArray<string>): boolean => {
-  const wanted = new Set(forms.flatMap((form) => [form, lexical(form)]));
-  return writtenFileRefs(text).some((ref) => wanted.has(ref.path) || wanted.has(lexical(ref.path)));
-};
+export const pathsWrittenIn = (text: string): string[] =>
+  writtenFileRefs(text).flatMap(({ path }) => {
+    const resolved = lexical(path);
+    return resolved === path ? [path] : [path, resolved];
+  });
+
+/** Whether `written`, paths `pathsWrittenIn` found, holds a path in one of its `mentionForms`. */
+export const writesOneOf = (
+  written: { readonly has: (path: string) => boolean },
+  forms: ReadonlyArray<string>,
+): boolean => forms.some((form) => written.has(form) || written.has(lexical(form)));
 
 const fileAnywhere = (expanded: string): Effect.Effect<Option.Option<string>> => {
   const target = resolve(expanded);

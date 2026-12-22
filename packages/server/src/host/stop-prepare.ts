@@ -30,7 +30,7 @@ export interface StopResumeDeps {
   readonly hosts: Pick<RemoteHostsShape, "connection" | "machines" | "stops">;
   readonly store: Pick<ThreadStore["Service"], "listThreads">;
   readonly runtimes: Pick<ThreadRuntimesShape, "restSession" | "startSession"> &
-    Partial<Pick<ThreadRuntimesShape, "snapshot">>;
+    Partial<Pick<ThreadRuntimesShape, "summaryOf">>;
   /** Sends the machine's shared-folder files up one last time; how many it couldn't, if known. */
   readonly sharedFlush?: (id: HostId) => Effect.Effect<number | undefined>;
 }

@@ -136,7 +136,7 @@ export function RecommendedSetupWelcome({
         <span id={titleId} className="font-medium">
           Recommended setup
         </span>
-        <span className="text-meta text-muted-foreground">
+        <span className="min-h-[2lh] text-meta text-muted-foreground">
           {on && summary !== undefined ? summary : "Gram picks a model for each kind of work."}{" "}
           Change it any time in Settings.
         </span>

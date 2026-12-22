@@ -2,6 +2,7 @@
 import {
   DEFAULT_CHARTER,
   DEFAULT_SETTINGS,
+  type ModelList,
   type ProjectId,
   type WorkspaceId,
   type WorkspaceState,
@@ -12,6 +13,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/re
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMockApi } from "@/api/mock";
+import { useEmbedShell } from "@/embed/store";
 import { renderInRouter } from "@/panels/test-utils";
 import { useServerSettings } from "@/settings-sync/store";
 import { useTaskDraftStore } from "@/orchestration/task-draft-store";
@@ -19,6 +21,7 @@ import { NewTaskDraft } from "./new-task-draft";
 
 afterEach(() => {
   cleanup();
+  useEmbedShell.setState({ models: {} });
   useServerSettings.setState({ settings: undefined });
   useTaskDraftStore.setState({ last: undefined, entry: undefined });
 });
@@ -36,17 +39,23 @@ const workspace: WorkspaceState = {
   charter: DEFAULT_CHARTER,
 };
 const setup = async (
-  selection: () => Promise<TaskModelSelection>,
+  selection: (input?: {
+    readonly orchestrator?: TaskModelSelection["orchestrator"];
+  }) => Promise<TaskModelSelection>,
   observation: (agent: string) => Partial<SelectedHarnessSupport> = () => ({}),
+  list?: () => Promise<ModelList>,
 ) => {
   const api = createMockApi({ speed: 0, autoplay: false, persist: false });
   vi.spyOn(api, "listWorkspaces").mockResolvedValue([workspace]);
   vi.spyOn(api, "listProjects").mockResolvedValue([
     { id: projectId, name: "Synthetic", root: "/synthetic/repo", bookmarked: true },
   ]);
-  vi.spyOn(api, "listModels").mockResolvedValue({
-    models: [{ id: "synthetic-model", displayName: "Synthetic", supportsEffort: false }],
-  });
+  vi.spyOn(api, "listModels").mockImplementation(
+    list ??
+      (async () => ({
+        models: [{ id: "synthetic-model", displayName: "Synthetic", supportsEffort: false }],
+      })),
+  );
   const preview = vi.spyOn(api, "taskPreflight").mockImplementation(selection);
   const start = vi.spyOn(api, "startTask").mockRejectedValue(new Error("Synthetic start boundary"));
   vi.spyOn(api, "agentSupport").mockImplementation(async (model) => ({
@@ -244,5 +253,65 @@ describe("Start while the check runs", () => {
       expect(button.hasAttribute("data-checking")).toBe(false);
       expect(button.textContent).toMatch(/^Send to team/);
     });
+  });
+
+  it("keeps the previewed selection and submitted orchestrator identical in embedded mode after changing only effort", async () => {
+    for (const [shellModels, list] of [
+      [
+        { offered: () => true },
+        async () => ({
+          models: [
+            {
+              id: "opus",
+              displayName: "Opus 5.6",
+              resolvedId: "claude-opus-5-6",
+              supportsEffort: true,
+              efforts: ["low", "medium", "high"] as const,
+              isDefault: true,
+            },
+          ],
+        }),
+      ],
+      [
+        { listed: { claude: [{ id: "claude-opus-5-5" }, { id: "claude-opus-5-6" }] } },
+        async () => {
+          throw new Error("no list");
+        },
+      ],
+    ] as const) {
+      cleanup();
+      useEmbedShell.setState({ models: shellModels });
+      const { start } = await setup(
+        async (input) => ({
+          orchestrator: input?.orchestrator ?? { agent: "claude", model: "opus" },
+        }),
+        () => ({}),
+        list,
+      );
+      await plannedOn(/Opus/i);
+      const user = userEvent.setup();
+      const fields = screen.getByTestId("task-orchestrator-fields");
+      await user.click(await within(fields).findByLabelText(/effort/i));
+      const tab = screen.queryByTestId("choices-effort");
+      if (tab !== null) await user.click(tab);
+      await user.click(await screen.findByRole("option", { name: "High effort" }));
+      fireEvent.change(screen.getByLabelText("What needs doing"), {
+        target: { value: "Synthetic task" },
+      });
+      await waitFor(() =>
+        expect(
+          screen.getByRole<HTMLButtonElement>("button", { name: /Send to team/ }).disabled,
+        ).toBe(false),
+      );
+      fireEvent.submit(screen.getByRole("form", { name: "New task" }));
+      await waitFor(() => expect(start).toHaveBeenCalled());
+      const submitted = start.mock.calls[0]![0];
+      expect(submitted.orchestrator).toEqual({
+        agent: "claude",
+        model: "claude-opus-5-6",
+        variant: "high",
+      });
+      expect(submitted.selection?.orchestrator).toEqual(submitted.orchestrator);
+    }
   });
 });

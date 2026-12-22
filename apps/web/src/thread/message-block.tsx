@@ -65,7 +65,7 @@ import { publishedArtifacts } from "./published-artifacts";
 import { ToolCard, useHasHostCard } from "./tool-cards";
 import { ToolGroup, TurnFoldRow } from "./tool-group";
 import { TurnTimelineButton } from "./turn-timeline";
-import { toolImagesOf, toolRuns, type MessageFold } from "./tool-group-model";
+import { NO_RUNS, toolImagesOf, toolRuns, type MessageFold } from "./tool-group-model";
 import { ToolImages, ToolImagesContext } from "./tool-images";
 import { TurnFilesChip } from "./turn-files-chip";
 import { isUndoReceipt, TurnUndoMarker } from "./turn-undo-marker";
@@ -212,6 +212,8 @@ export interface MessageBlockProps {
   fold?: MessageFold | undefined;
   /** The reader opened that fold. */
   foldOpen?: boolean | undefined;
+  /** Its calls stay as they were while it streamed, each its own row (`keepRows`). */
+  ungrouped?: boolean | undefined;
 }
 
 export const MessageBlock = memo(function MessageBlock({
@@ -225,6 +227,7 @@ export const MessageBlock = memo(function MessageBlock({
   turnUndo,
   fold,
   foldOpen = false,
+  ungrouped = false,
 }: MessageBlockProps) {
   const topLevel = message.metadata?.parentToolUseId === undefined;
   const refPlugins = useRefPlugins();
@@ -282,6 +285,7 @@ export const MessageBlock = memo(function MessageBlock({
             <WaitChip key={part.id} wait={part.data} />
           ))}
           {waitNote && <WaitNoteLine note={waitNote.data} />}
+          {message.metadata?.unconfirmed === true && <DeliveryLine message={message} start />}
           {topLevel && <MessageActions threadId={threadId} message={message} />}
         </Message>
       );
@@ -353,7 +357,10 @@ export const MessageBlock = memo(function MessageBlock({
     />
   );
 
-  const runs = toolRuns(message.parts, folded ? fold.apart : undefined, hasCard);
+  const runs =
+    streaming || ungrouped
+      ? NO_RUNS
+      : toolRuns(message.parts, folded ? fold.apart : undefined, hasCard);
   const reasoningIndex = message.parts.findLastIndex((part) => part.type === "reasoning");
   const reasoningOpen =
     streaming &&
@@ -370,7 +377,7 @@ export const MessageBlock = memo(function MessageBlock({
           <TurnFoldRow
             turn={fold.row}
             open={foldOpen}
-            onToggle={() => useTurnFolds.getState().toggle(threadId, fold.turn)}
+            onToggle={() => useTurnFolds.getState().choose(threadId, fold.turn, !foldOpen)}
           />
           {fold.row.tools > 0 && (
             <TurnTimelineButton threadId={threadId} turn={fold.turn} summary={fold.row} />

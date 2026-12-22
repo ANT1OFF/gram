@@ -641,8 +641,8 @@ export const makeWorkspaces = (kit: OrchestrationKit, deps: WorkspacesDeps) => {
           ? undefined
           : yield* findThread(workspace.orchestratorThreadId);
       if (holder !== undefined) return holder;
-      const { model, mode, note } = yield* openModel(made.state.charter, undefined, true);
-      if (!sameTaskModel(model, input.model))
+      const { model, chosen, mode, note } = yield* openModel(made.state.charter, undefined, true);
+      if (!sameTaskModel(chosen, input.model) && !sameTaskModel(model, input.model))
         return yield* new InvalidState({
           message: `The profile's orchestrator can't run on ${input.model.model} here${note === undefined ? "." : `: ${note}`}`,
         });

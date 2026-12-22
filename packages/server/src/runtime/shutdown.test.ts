@@ -12,6 +12,7 @@ import {
   SESSIONS_TIMEOUT_MS,
   shutdownDiagnostics,
   stopForShutdown,
+  refusedEssentials,
   unattestedEssential,
   UPDATE_ESSENTIALS,
 } from "./shutdown.ts";
@@ -181,6 +182,22 @@ describe("update essentials", () => {
       await failedEssential({ sessions: true, agents: true, database: database(true) }),
     ).toBeUndefined();
     expect(sealed).toHaveLength(3);
+  });
+
+  it("names the session that failed the agents, by its title when that was read in time", () => {
+    const session = { threadId: "t1", how: "midTurn", code: 143 } as const;
+    const refusal = { type: "shutdownEssentials", success: false, failed: "agents" };
+    expect(refusedEssentials("agents", session, new Map([["t1", "Fix the test"]]))).toEqual({
+      ...refusal,
+      session: { ...session, title: "Fix the test" },
+    });
+    expect(refusedEssentials("agents", session, new Map())).toEqual({ ...refusal, session });
+    expect(refusedEssentials("agents", undefined, new Map())).toEqual(refusal);
+    // Its session explains nothing of another essential.
+    expect(refusedEssentials("database", session, new Map())).toEqual({
+      ...refusal,
+      failed: "database",
+    });
   });
 
   it("names the essential a teardown that ended before the seal left unattested", () => {

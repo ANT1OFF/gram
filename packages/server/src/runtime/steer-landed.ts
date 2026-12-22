@@ -6,7 +6,7 @@ import {
   STEER_ANSWER_WITHIN_MS,
   SteerUnconfirmed,
 } from "@gram/agents";
-import type { MessageId, QueuedInput, QueueItemId, ThreadId, UserInput } from "@gram/contracts";
+import type { GramUIMessage, QueuedInput, QueueItemId, UserInput } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import type { ThreadWaitsShape } from "../waits/service.ts";
+import type { FeedWriter } from "./feed-writer.ts";
 import { locked, type Runtime, type Turn } from "./runtime-state.ts";
 
 const UNANSWERED =
@@ -30,7 +31,7 @@ const STOPPED =
 export type Outlive = <A>(effect: Effect.Effect<A>) => Effect.Effect<Fiber.Fiber<A>>;
 
 const outcomeOf = (
-  threadId: ThreadId,
+  { threadId, agent }: Pick<Runtime, "threadId" | "agent">,
   steer: Effect.Effect<void>,
 ): Effect.Effect<boolean | SteerUnconfirmed> =>
   steer.pipe(
@@ -38,12 +39,13 @@ const outcomeOf = (
     Effect.catchDefect((defect): Effect.Effect<boolean | SteerUnconfirmed> =>
       isSteerUnconfirmed(defect)
         ? Effect.logWarning("the agent may or may not have taken a steer").pipe(
-            Effect.annotateLogs({ threadId }),
+            Effect.annotateLogs({ threadId, agent }),
             Effect.as(defect),
           )
         : Effect.logWarning("the agent refused a steer").pipe(
             Effect.annotateLogs({
               threadId,
+              agent,
               kind: defect instanceof Error ? defect.name : typeof defect,
             }),
             Effect.as(false),
@@ -80,6 +82,10 @@ const caughtUp = (rt: Runtime, session: AgentSession) => {
   if (emitted === undefined) return true;
   return (rt.eventsHandled?.emitted === emitted ? rt.eventsHandled.count : 0) >= emitted();
 };
+
+/** Whether a steer into `session` would wait first (`steerSettled`). */
+export const steerWaits = (rt: Runtime, session: AgentSession) =>
+  rt.steering !== undefined || !caughtUp(rt, session);
 
 const settled = (rt: Runtime, session: AgentSession): Effect.Effect<void> =>
   Effect.suspend(() => {
@@ -147,7 +153,7 @@ export const steerLanded = (
     const steering = yield* outlive(
       Effect.suspend(() => {
         sent.started = true;
-        return outcomeOf(rt.threadId, steer);
+        return outcomeOf(rt, steer);
       }).pipe(
         Effect.timeoutOrElse({
           duration: STEER_WAIT,
@@ -244,28 +250,76 @@ export const stopsForInput = (rt: Runtime, input: UserInput): CutOffBy | undefin
     ? senderOf(input)
     : undefined;
 
+const replySoFar = (rt: Runtime, turn: Turn) => {
+  const open = turn.reply === undefined ? undefined : rt.open.get(turn.reply);
+  return open !== undefined &&
+    !open.finished &&
+    !open.nested &&
+    open.accumulator.snapshot().parts.some((part) => part.type !== "step-start")
+    ? open.messageId
+    : undefined;
+};
+
+const unconfirmed = (message: GramUIMessage): GramUIMessage => ({
+  ...message,
+  metadata: { ...message.metadata, unconfirmed: true },
+});
+
+/**
+ * Saves a steer's `message` before the steer goes out, as `unconfirmed` and where it will stay,
+ * telling no client yet; says whether it could.
+ */
+export const saveSteer = (
+  rt: Runtime,
+  turn: Turn,
+  message: GramUIMessage,
+  publish: FeedWriter["publishMessage"],
+) => {
+  const after = replySoFar(rt, turn);
+  return publish(rt, unconfirmed(message), turn.id, {
+    ...(after === undefined ? {} : { after }),
+    untold: true,
+  }).pipe(
+    Effect.as(true),
+    Effect.catchDefect(() =>
+      Effect.logWarning("couldn't save a steer, so it wasn't sent").pipe(
+        Effect.annotateLogs({ threadId: rt.threadId }),
+        Effect.as(false),
+      ),
+    ),
+  );
+};
+
 /**
  * Records a steer of `sent` the agent took into `turn`: the turn's unread steers, and its message,
- * which `publish` places after the turn's reply so far when that reply shows something.
+ * which goes after the turn's reply so far when that reply shows something. One it may or may not
+ * have `taken` is kept as `unconfirmed`, so its text is somewhere once it is off the queue; it
+ * counts as unread, but not as input the turn's next request starts after.
  */
 export const recordTakenSteer = (
   rt: Runtime,
   turn: Turn,
-  sent: UserInput,
-  publish: (after: { readonly after: MessageId } | undefined) => Effect.Effect<void>,
+  {
+    sent,
+    message,
+    taken,
+  }: {
+    readonly sent: UserInput;
+    readonly message: GramUIMessage;
+    readonly taken: true | SteerUnconfirmed;
+  },
+  publish: FeedWriter["publishMessage"],
 ) =>
   Effect.gen(function* () {
-    turn.lastInputAt = yield* Clock.currentTimeMillis;
+    if (taken === true) turn.lastInputAt = yield* Clock.currentTimeMillis;
     if (rt.turn === turn) (rt.unreadSteers ??= []).push({ turnId: turn.id, input: sent });
-    const open = turn.reply === undefined ? undefined : rt.open.get(turn.reply);
-    const reply =
-      open !== undefined &&
-      !open.finished &&
-      !open.nested &&
-      open.accumulator.snapshot().parts.some((part) => part.type !== "step-start")
-        ? open.messageId
-        : undefined;
-    yield* publish(reply === undefined ? undefined : { after: reply }).pipe(
+    const reply = replySoFar(rt, turn);
+    yield* publish(
+      rt,
+      taken === true ? message : unconfirmed(message),
+      turn.id,
+      reply === undefined ? undefined : { after: reply },
+    ).pipe(
       Effect.catchDefect(() =>
         Effect.logWarning("couldn't record a steer the agent took").pipe(
           Effect.annotateLogs({ threadId: rt.threadId }),

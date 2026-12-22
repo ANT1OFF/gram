@@ -172,22 +172,27 @@ export const profileMoveRoute = (
         "Give the thread's id and the machine's, and the profile if it has files.",
         400,
       );
-    const { threadId, hostId, profile, lost } = input.value;
-    return yield* starter.moveOne(threadId, hostId, profile, { lost: lost === true }).pipe(
-      Effect.map(({ thread, moved }) =>
-        HttpServerResponse.jsonUnsafe(
-          { threadId: thread.id, hostId, moved } satisfies ProfileMoveResponse,
-          {
-            headers: {
-              [PROFILE_START_RECORD.thread]: thread.id,
-              [PROFILE_START_RECORD.host]: hostId,
-              [PROFILE_START_RECORD.moved]: String(moved),
+    const { threadId, hostId, profile, lost, continueTurn } = input.value;
+    return yield* starter
+      .moveOne(threadId, hostId, profile, {
+        lost: lost === true,
+        continueTurn: continueTurn !== false,
+      })
+      .pipe(
+        Effect.map(({ thread, moved }) =>
+          HttpServerResponse.jsonUnsafe(
+            { threadId: thread.id, hostId, moved } satisfies ProfileMoveResponse,
+            {
+              headers: {
+                [PROFILE_START_RECORD.thread]: thread.id,
+                [PROFILE_START_RECORD.host]: hostId,
+                [PROFILE_START_RECORD.moved]: String(moved),
+              },
             },
-          },
+          ),
         ),
-      ),
-      Effect.catch((error) => Effect.succeed(refuse(error.message, 409))),
-    );
+        Effect.catch((error) => Effect.succeed(refuse(error.message, 409))),
+      );
   });
 
 /** Answers the wait path. `on` is the hosted features setting, read per request. */
