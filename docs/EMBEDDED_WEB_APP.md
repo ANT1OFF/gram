@@ -587,7 +587,9 @@ handle.update({
     the row's reported `resolvedId` when the agent lists the alias, or the newest listed pinned id
     of that family. If the model list cannot be read, is empty, has no model of that family, or
     lists the alias without an exact id, the server refuses with a retryable error naming the
-    family rather than passing the family name to the agent.
+    family rather than passing the family name to the agent. The one exception is a session already
+    used under a family name whose machine is offline: it opens on that name, since opening it is
+    what starts the machine.
   - **What stays saved:** saved preferences and charters keep the family name and are never
     overwritten with the pinned id; each fresh session stores and keeps its exact pinned id on
     resume, and the next fresh session resolves again. Your deployment's refusal of any disallowed
