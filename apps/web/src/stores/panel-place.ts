@@ -3,6 +3,9 @@ import { fieldsOf } from "@gram/contracts";
 import { oneOf } from "@/lib/one-of";
 
 import type { LayoutState, RightPanelTab, ShellContext } from "./layout";
+import { WORK_LIST_WIDTH } from "./work-width";
+
+const CHAT_BESIDE_FIRST_WORK = 520;
 
 /** Whether the panel is open, and on what: kept apart for orchestrators and for every other thread. */
 export interface PanelPlace {
@@ -10,8 +13,11 @@ export interface PanelPlace {
   readonly tab: RightPanelTab;
 }
 
-/** An orchestrator's panel before it is ever moved: open, on its work. */
+/** An orchestrator's panel before it is ever moved: open, on its work, in a window with room for it. */
 export const FIRST_WORK_PANEL: PanelPlace = { open: true, tab: "workers" };
+
+const hasRoom = (place: PanelPlace, windowWidth: number): boolean =>
+  place !== FIRST_WORK_PANEL || windowWidth >= WORK_LIST_WIDTH + CHAT_BESIDE_FIRST_WORK;
 
 /** The panel beside a coding thread, which settings keep, whichever kind of thread is in view. */
 export const threadPanel = (
@@ -33,7 +39,13 @@ export const panelForKind = (state: LayoutState, context: ShellContext): Partial
     return { ...settled, atOrchestrator, panelElsewhere };
   }
   const { open, tab } = state.panelElsewhere;
-  return { ...settled, atOrchestrator, panelOpen: open, panelTab: tab, panelElsewhere: left };
+  return {
+    ...settled,
+    atOrchestrator,
+    panelOpen: open && hasRoom(state.panelElsewhere, context.windowWidth),
+    panelTab: tab,
+    panelElsewhere: left,
+  };
 };
 
 /** The stored panel of the kind of thread not in view; nothing when it is malformed. */

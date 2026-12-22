@@ -202,9 +202,9 @@ describe("layout store", () => {
   });
 });
 
-const showThread = (threadId: string, orchestrator: boolean) =>
+const showThread = (threadId: string, orchestrator: boolean, windowWidth = 1600) =>
   useLayoutStore.getState().setShellContext({
-    windowWidth: 1600,
+    windowWidth,
     threadInView: true,
     page: `/t/${threadId}`,
     threadId: t(threadId),
@@ -233,6 +233,15 @@ describe("the panel of each kind of thread", () => {
     showThread("orchestrator", true);
     expect(shownPanel().panelOpen).toBe(false);
     expect(threadPanel(useLayoutStore.getState())).toEqual({ open: true, tab: "files" });
+  });
+
+  it("leaves a narrow window to the chat until the Work list is opened there", () => {
+    showThread("orchestrator", true, 700);
+    expect(shownPanel()).toEqual({ panelOpen: false, panelTab: "workers" });
+    useLayoutStore.setState({ panelOpen: true });
+    showThread("solo", false, 700);
+    showThread("orchestrator", true, 700);
+    expect(shownPanel()).toEqual({ panelOpen: true, panelTab: "workers" });
   });
 
   it("keeps a tab asked for before its thread is in view", () => {

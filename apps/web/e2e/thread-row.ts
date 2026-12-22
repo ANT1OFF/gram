@@ -10,8 +10,14 @@ export const threadRow = (page: Page, threadId: string) =>
     `:is([data-testid="overview-sidebar"] [data-testid="overview-solo"], [data-testid="workers-panel-row"])[data-thread-id="${threadId}"]`,
   );
 
-/** Opens a worker in the main view, in its orchestrator's place: ⌘ held on its row. */
+/**
+ * Opens a worker in the main view, in its orchestrator's place: ⌘ held on its row. Finished work
+ * is in the Work list's Done, folded until it is opened.
+ */
 export async function openWorkerFull(page: Page, threadId: string): Promise<void> {
+  const done = page.locator('[data-testid="workers-group-done"] [aria-expanded]');
+  await expect(threadRow(page, threadId).or(done).first()).toBeVisible();
+  if (!(await threadRow(page, threadId).isVisible())) await done.first().click();
   await threadRow(page, threadId).click({ modifiers: ["ControlOrMeta"] });
   await page.waitForURL(new RegExp(`/t/${threadId}$`));
 }

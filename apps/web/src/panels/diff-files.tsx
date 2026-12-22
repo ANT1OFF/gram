@@ -298,7 +298,7 @@ function DiffFileRow({
             aria-controls={bodyId}
             onClick={() => setOpen((o) => !o)}
             onKeyDown={moveBetweenHeaders}
-            className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left text-meta outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset"
+            className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left text-meta @max-md/file:gap-1.5 @max-md/file:px-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset"
           >
             <ChevronRight
               aria-hidden
@@ -386,7 +386,7 @@ function DiffFileRow({
           <Checkbox
             label={<span className="@max-md/file:sr-only">Viewed</span>}
             aria-label={`Viewed ${file.path}`}
-            className="shrink-0 items-center py-1 pe-3 text-meta @max-md/file:gap-0 text-muted-foreground"
+            className="shrink-0 items-center py-1 pe-3 text-meta @max-md/file:gap-0 @max-md/file:pe-2 text-muted-foreground"
             checked={done}
             onCheckedChange={(on) => onViewed?.(on)}
           />
