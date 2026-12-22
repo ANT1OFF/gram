@@ -26,6 +26,8 @@ import {
   panelRow,
   placementWords,
   STATUS_GROUPS,
+  groupedAtOnce,
+  rowGroups,
   statusGroups,
   type StatusGroupId,
 } from "./workers-panel-model";
@@ -185,6 +187,32 @@ describe("the Workers tab's groups", () => {
     const timed = groups.find((group) => group.id === "waiting")!.rows[0]!;
     expect(timed.source.waiting?.kind).toBe("timer");
     expect(timed.line).toContain("18 Oct 14:40");
+  });
+
+  it("keeps a resting worker in the group it was placed in, and one not placed yet by its tone", () => {
+    const tabs = tabsOf([row("a", "idle"), row("b", "idle")]);
+    const placed = new Map([["a" as ThreadId, "running" as const]]);
+    const groups = statusGroups(tabs, {}, NOW, NONE, "", placed);
+    expect(ids(groups, "running")).toEqual(["a"]);
+    expect(ids(groups, "stopped")).toEqual(["b"]);
+    // Its dot is its own all the while.
+    expect(groups.find((group) => group.id === "running")!.rows[0]!.dot).toBe("idle");
+    expect(rowGroups(tabs, needing("b"))).toEqual(
+      new Map([
+        ["a", "stopped"],
+        ["b", "needs"],
+      ]),
+    );
+  });
+
+  it("moves a row at once in and out of Needs you and Done, and never for a rest", () => {
+    expect(groupedAtOnce("running", "needs")).toBe(true);
+    expect(groupedAtOnce("needs", "running")).toBe(true);
+    expect(groupedAtOnce("running", "done")).toBe(true);
+    expect(groupedAtOnce("done", "running")).toBe(true);
+    expect(groupedAtOnce("running", "stopped")).toBe(false);
+    expect(groupedAtOnce("stopped", "running")).toBe(false);
+    expect(groupedAtOnce("running", "waiting")).toBe(false);
   });
 
   it("filters by search over the title, feature and repo", () => {

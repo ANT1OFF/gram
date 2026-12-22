@@ -163,10 +163,29 @@ export const placementWords = (
 export const groupOf = (row: WorkerRow, needing: ReadonlySet<ThreadId>): StatusGroupId =>
   needing.has(row.threadId) ? "needs" : row.tab === "done" ? "done" : TONE_GROUP[row.tone];
 
+/** Each ⌘J row's group by its thread (`groupOf`): what `statusGroups` places it by. */
+export const rowGroups = (
+  tabs: WorkersByTab,
+  needing: ReadonlySet<ThreadId>,
+): ReadonlyMap<ThreadId, StatusGroupId> =>
+  new Map(
+    [...tabs.now, ...tabs.done].flatMap((feature) =>
+      feature.rows.map((row) => [row.threadId, groupOf(row, needing)] as const),
+    ),
+  );
+
+/**
+ * Whether a row takes its new group at once: in or out of Needs you and Done. Between Running,
+ * Waiting and Stopped it moves once it has settled, since a worker rests between two turns.
+ */
+export const groupedAtOnce = (from: StatusGroupId, to: StatusGroupId): boolean =>
+  [from, to].some((group) => group === "needs" || group === "done");
+
 /**
  * Every group in order, each with the rows of `tabs` that are its and that match `query`: Now's in
  * the ledger's feature and spawn order, so rows don't jump as they change, and Done's latest first.
- * `needing` are the threads the workspace's needs-you items are on.
+ * `needing` are the threads the workspace's needs-you items are on. `placed` are the groups rows
+ * keep while they rest between turns; a row it doesn't have goes by `groupOf`.
  */
 export const statusGroups = (
   tabs: WorkersByTab,
@@ -174,11 +193,14 @@ export const statusGroups = (
   now: number,
   needing: ReadonlySet<ThreadId>,
   query = "",
+  placed?: ReadonlyMap<ThreadId, StatusGroupId>,
 ): readonly StatusGroup[] => {
   const all = [...tabs.now, ...tabs.done].flatMap((feature) => feature.rows);
   const rows = new Map<StatusGroupId, PanelRow[]>(STATUS_GROUPS.map((spec) => [spec.id, []]));
   for (const row of searchRows(all, query)) {
-    rows.get(groupOf(row, needing))!.push(panelRow(row, byId[row.threadId], now));
+    rows
+      .get(placed?.get(row.threadId) ?? groupOf(row, needing))!
+      .push(panelRow(row, byId[row.threadId], now));
   }
   return STATUS_GROUPS.map((spec) => ({ ...spec, rows: rows.get(spec.id)! }));
 };

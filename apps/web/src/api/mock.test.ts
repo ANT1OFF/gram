@@ -44,6 +44,16 @@ const independentApproval = (id: string): ApprovalRequest => ({
 });
 
 describe("MockApi", () => {
+  it("shows a steer sent as the turn stops to ask, before the ask is answered", async () => {
+    const api = createMockApi({ speed: 0, autoplay: false });
+    void api.send(T, { text: "Fix the flaky test" });
+    await waitFor(() => api.world.summary(T).pendingRequests.length > 0, "the approval");
+    await api.steer(T, { text: "And the docs" });
+    await api.world.settled(T);
+    expect(api.world.summary(T).pendingRequests).toHaveLength(1);
+    expect(JSON.stringify(api.world.messages(T))).toContain("And the docs");
+  });
+
   it.each([
     ["t-deps", "idle"],
     ["t-grpc", "cold"],

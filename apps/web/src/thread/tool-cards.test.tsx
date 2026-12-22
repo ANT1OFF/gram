@@ -437,8 +437,15 @@ describe("Gram's own events in the orchestrator's chat", () => {
     expect(row.textContent).toContain("Started a worker");
   });
 
-  it("keeps the card for a call still running or failed, and for another server's tool", () => {
+  it("draws a Gram call under way as the line it will be, which says it runs", () => {
     inChat(part("mcp__gram__merge_when_ready", "input-available"));
+    const row = screen.getByTestId("tool-card");
+    expect(row.dataset["quiet"]).toBe("true");
+    expect(row.textContent).toContain("Running");
+  });
+
+  it("keeps the card for a call that failed or was declined, and for another server's tool", () => {
+    inChat(part("mcp__gram__merge_when_ready", "output-denied"));
     inChat(part("mcp__gram__merge_when_ready", "output-error", { errorText: "blocked" }));
     inChat(part("mcp__claude_ai_Linear__list_issues", "output-available", { output: {} }));
     const rows = screen.getAllByTestId("tool-card");
