@@ -116,6 +116,7 @@ const hostsOver = (
   attach: () => Effect.void,
   checkSignIn: () => Promise.resolve(undefined),
   remove: (id) => machines.remove(id),
+  putAway: (id) => machines.putAway(id) !== undefined,
   keepOrigin: () => {},
   states: () => [],
   watch: () => () => {},

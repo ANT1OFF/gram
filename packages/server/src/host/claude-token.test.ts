@@ -414,6 +414,7 @@ const fakeHosts = (
       removed.push(id);
       return machines.remove(id);
     },
+    putAway: (id) => machines.putAway(id) !== undefined,
     keepOrigin: () => {},
     states: () => [],
     watch: () => () => {},

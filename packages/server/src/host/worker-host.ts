@@ -187,9 +187,9 @@ export interface WorkerHostsShape {
   readonly ownerOf: OwnerOf;
   /**
    * Whether `id` is a machine this server still knows: this one, a host it was given, or a joined
-   * machine still paired. A machine removed for good (`POST /machines/remove`) is not, and no session
-   * of a thread placed on it can open again until the thread is moved. Without joined machines to
-   * ask, every id counts as paired.
+   * machine still paired, put away or not. A machine removed for good (`POST /machines/remove`) is
+   * not, and no session of a thread placed on it can open again until the thread is moved. Without
+   * joined machines to ask, every id counts as paired.
    */
   paired(id: HostId): boolean;
 }
@@ -197,6 +197,9 @@ export interface WorkerHostsShape {
 /** How long a session about to open waits for a stopped machine to be started. */
 export { WAKE_WAIT_MS };
 const WAKE_LOOK = "500 millis";
+/** What a session is told whose machine was removed for good. */
+export const MACHINE_FORGOTTEN =
+  "The machine this thread ran on was removed, so it can't go on there. Start a new thread to carry on.";
 
 /**
  * A joined machine's host for a session about to open. With the hosted features on, a machine
@@ -206,7 +209,9 @@ const WAKE_LOOK = "500 millis";
  * no work until it is stopped and started, or its stop is taken back, and one back after a stop
  * until its threads are resumed (`StopMarks.resuming`), whose folders may not be there before.
  * With them off, and for a machine that isn't joined, an absent machine is unavailable at once,
- * as ever; one there that owes a resume (back on another disk) is waited for all the same.
+ * as ever; one there that owes a resume (back on another disk) is waited for all the same. A host
+ * put away (`PairedMachines.putAway`) is taken back first, so whoever runs the machines sees it
+ * listed and wanted, and can start it or move its thread to another.
  *
  * A thread whose folder its machine's resume couldn't put back (`StopMarks.blocked`) opens no
  * session there, and says why at once. Nor does one whose machine's resume made no progress for
@@ -239,10 +244,30 @@ export const awaitedMachines =
           (threadId !== undefined && remote.stops.isThreadBack(id, threadId)));
       if (first.host !== undefined && settled()) return first.host;
       const asIs = first.host === undefined ? Effect.fail(first.away) : Effect.succeed(first.host);
-      const machine = remote.machines.get(id);
+      const machine = remote.machines.get(id) ?? remote.machines.awayOf(id);
+      if (machine === undefined && first.host === undefined)
+        return yield* new HostUnavailable({ hostId: id, message: MACHINE_FORGOTTEN });
       if (machine?.confirmedAt === undefined) return yield* asIs;
       if (!embeddingOn(yield* store.getSettings) && (first.host === undefined || settled()))
         return yield* asIs;
+      if (remote.machines.get(id) === undefined) {
+        const back = yield* Effect.try(() => remote.machines.takeBack(id)).pipe(
+          Effect.tapError((error) =>
+            Effect.logError("machines: a host put away couldn't be taken back").pipe(
+              Effect.annotateLogs({ hostId: id, reason: String(error.cause) }),
+            ),
+          ),
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (back === undefined)
+          return yield* new HostUnavailable({
+            hostId: id,
+            message: remote.machines.whyNotBack(id),
+          });
+        yield* Effect.logInfo("machines: a host put away was taken back for a session").pipe(
+          Effect.annotateLogs({ hostId: id }),
+        );
+      }
       yield* Effect.logInfo("a session waits for its machine to be started").pipe(
         Effect.annotateLogs({ hostId: id }),
       );
@@ -378,9 +403,10 @@ const joinedMachines = Effect.gen(function* () {
   return {
     get: ownedMachines(ownerOf, get),
     forSession: ownedMachines(ownerOf, awaitedMachines(get, remote, store, config?.machineWaitMs)),
-    any: () => placedBefore || remote.machines.list().length > 0,
+    any: () => placedBefore || remote.machines.known().length > 0,
     ownerOf,
-    paired: (id: HostId) => remote.machines.get(id) !== undefined,
+    paired: (id: HostId) =>
+      remote.machines.get(id) !== undefined || remote.machines.awayOf(id) !== undefined,
   };
 });
 
