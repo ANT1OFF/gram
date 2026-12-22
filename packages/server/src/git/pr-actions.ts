@@ -24,6 +24,7 @@ export class PrActions extends Context.Service<
       number: number,
       strategy: MergeStrategy,
       auto: boolean,
+      head?: string,
     ) => Effect.Effect<void, PrActionError>;
     readonly setDraft: (
       workTree: string,
@@ -58,8 +59,8 @@ export class PrActions extends Context.Service<
       const proc = yield* Proc;
       const provide = Effect.provideService(Proc, proc);
       return {
-        merge: (workTree, repo, number, strategy, auto) =>
-          provide(mergePr(workTree, repo, number, strategy, auto)),
+        merge: (workTree, repo, number, strategy, auto, head) =>
+          provide(mergePr(workTree, repo, number, strategy, auto, head)),
         setDraft: (workTree, repo, number, draft) =>
           provide(setPrDraft(workTree, repo, number, draft)),
         close: (workTree, repo, number) => provide(closePr(workTree, repo, number)),

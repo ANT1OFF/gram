@@ -21,8 +21,15 @@ export const pullRequestsRpc = ({ client }: RpcContext): PullRequestsApi => ({
     run(client["git.verifyEvidence"]({ threadId, driver, file })),
   prRerunChecks: (threadId) => run(client["git.prRerunChecks"]({ threadId })),
   prMergeOptions: (threadId) => run(client["pr.mergeOptions"]({ threadId })),
-  prMerge: (threadId, strategy, auto) =>
-    run(client["pr.merge"]({ threadId, strategy, ...(auto === undefined ? {} : { auto }) })),
+  prMerge: (threadId, strategy, auto, head) =>
+    run(
+      client["pr.merge"]({
+        threadId,
+        strategy,
+        ...(auto === undefined ? {} : { auto }),
+        ...(head === undefined ? {} : { head }),
+      }),
+    ),
   prReady: (threadId, draft) => run(client["pr.ready"]({ threadId, draft })),
   prClose: (threadId) => run(client["pr.close"]({ threadId })),
   prReopen: (threadId) => run(client["pr.reopen"]({ threadId })),

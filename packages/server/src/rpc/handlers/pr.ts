@@ -93,7 +93,7 @@ export const prHandlers = Effect.gen(function* () {
         return { ...settings, babysit: found.thread.babysit !== undefined };
       }),
 
-    "pr.merge": ({ threadId, strategy, auto = false }) =>
+    "pr.merge": ({ threadId, strategy, auto = false, head }) =>
       write(threadId, ({ thread, cwd, repo, number }) =>
         auto && thread.babysit !== undefined
           ? Effect.fail(
@@ -108,6 +108,7 @@ export const prHandlers = Effect.gen(function* () {
               {
                 method: strategy,
                 auto,
+                ...(head === undefined ? {} : { head }),
               },
             ).pipe(
               Effect.andThen(
@@ -127,7 +128,7 @@ export const prHandlers = Effect.gen(function* () {
                     ),
                   ),
               ),
-              Effect.andThen(actions.merge(cwd, repo, number, strategy, auto)),
+              Effect.andThen(actions.merge(cwd, repo, number, strategy, auto, head)),
             ),
       ),
 

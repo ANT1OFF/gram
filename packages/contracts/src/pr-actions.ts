@@ -13,11 +13,16 @@ export type PrRerunChecksResult = typeof PrRerunChecksResult.Type;
 export const MergeStrategy = Schema.Literals(["squash", "merge", "rebase"]);
 export type MergeStrategy = typeof MergeStrategy.Type;
 
-/** `pr.merge`: merges now, or with `auto` turns on GitHub auto-merge, which babysit mode refuses. */
+/**
+ * `pr.merge`: merges now, or with `auto` turns on GitHub auto-merge, which babysit mode refuses.
+ * With `head`, GitHub refuses the merge unless that is still the PR's head: what was reviewed is
+ * what merges.
+ */
 export const PrMergePayload = Schema.Struct({
   threadId: ThreadId,
   strategy: MergeStrategy,
   auto: Schema.optionalKey(Schema.Boolean),
+  head: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/i))),
 });
 export type PrMergePayload = typeof PrMergePayload.Type;
 

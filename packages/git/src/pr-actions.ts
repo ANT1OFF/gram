@@ -47,10 +47,20 @@ export const mergePr = (
   number: number,
   strategy: MergeStrategy,
   auto: boolean,
+  head?: string,
 ): Effect.Effect<void, PrActionError, Proc> =>
   write(
     workTree,
-    ["pr", "merge", String(number), `--${strategy}`, ...(auto ? ["--auto"] : []), "--repo", repo],
+    [
+      "pr",
+      "merge",
+      String(number),
+      `--${strategy}`,
+      ...(auto ? ["--auto"] : []),
+      ...(head === undefined ? [] : ["--match-head-commit", head]),
+      "--repo",
+      repo,
+    ],
     "gh pr merge failed",
   );
 
