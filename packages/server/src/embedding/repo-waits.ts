@@ -6,14 +6,17 @@ import { RepoEvents } from "../git/publisher.ts";
 import { Embedding } from "./embedding.ts";
 import { callOutside } from "./outside.ts";
 
-/** How many pull requests one call names; the server keeps looking for the rest while it runs. */
-export const REPO_WAITS_MAX = 200;
+/** How often a scheduler that kept only timers is told again: it may have learnt since. */
+export const REPO_WAITS_REOFFERED_EVERY = Duration.minutes(10);
 
 /** How often what the agents wait on is compared with what the scheduler was last told. */
 export const REPO_WAITS_EVERY = Duration.seconds(5);
 
-/** What a scheduler that keeps only timers answers. It is told again at the next change. */
+/** What a scheduler that keeps only timers answers. */
 export const TIMERS_ALONE = 404;
+
+/** A list told before the stored wakes are armed would leave them out, and drop what is owed them. */
+export const WAKES_ARMED_AFTER = Duration.seconds(5);
 
 const RETRY_EVERY = Duration.seconds(30);
 
@@ -33,15 +36,9 @@ export const RepoWaitsLive = Layer.effectDiscard(
 
     const tell = Effect.gen(function* () {
       if (!(yield* embedding.on)) return REPO_WAITS_EVERY;
-      const all = yield* repoEvents.waits;
-      const waits = all.slice(0, REPO_WAITS_MAX);
+      const waits = yield* repoEvents.waits;
       const now = JSON.stringify(waits);
       if (now === told) return REPO_WAITS_EVERY;
-      if (all.length > waits.length) {
-        yield* Effect.logWarning("more pull requests waited on than the scheduler is told of").pipe(
-          Effect.annotateLogs({ waiting: all.length, told: waits.length }),
-        );
-      }
       const response = yield* callOutside("scheduler", scheduler, {
         method: "PUT",
         path: "/repo-waits",
@@ -51,8 +48,9 @@ export const RepoWaitsLive = Layer.effectDiscard(
       yield* Effect.promise(
         () => response.body?.cancel().catch(() => undefined) ?? Promise.resolve(),
       );
-      told = now;
       failing = false;
+      if (response.status === TIMERS_ALONE) return REPO_WAITS_REOFFERED_EVERY;
+      told = now;
       return REPO_WAITS_EVERY;
     }).pipe(
       Effect.catchCause((cause) =>
@@ -67,6 +65,9 @@ export const RepoWaitsLive = Layer.effectDiscard(
         }),
       ),
     );
-    yield* tell.pipe(Effect.flatMap(Effect.sleep), Effect.forever, Effect.forkScoped);
+    yield* Effect.sleep(WAKES_ARMED_AFTER).pipe(
+      Effect.andThen(tell.pipe(Effect.flatMap(Effect.sleep), Effect.forever)),
+      Effect.forkScoped,
+    );
   }),
 );

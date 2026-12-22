@@ -21,7 +21,6 @@ import {
 import { ciFinishedMessage, ciMessage, markedCi, markedCiRunning, rerunIds } from "./ci-notice.ts";
 import {
   invalidatePrBadges,
-  notARepoState,
   Pr,
   prChecksStamp,
   Proc,
@@ -76,6 +75,7 @@ import { ThreadVisibility } from "./visibility.ts";
 import { makeKeyedLock } from "./keyed-lock.ts";
 import { makePrWatches, type PrWatch } from "./pr-watches.ts";
 import { repoWaitsOf, type RepoWait } from "./repo-waits.ts";
+import { makeOfflineReads, missingState } from "./unread-checkouts.ts";
 import { makeRefreshQueue } from "./refresh-queue.ts";
 import { makeReviewRounds } from "./review-rounds.ts";
 
@@ -888,38 +888,6 @@ export const GitStatePublisherLive = Layer.effectContext(
         }
       });
 
-    const missingState = (
-      previous: GitState | undefined,
-      recorded: { readonly root?: string | undefined; readonly branch?: string | undefined },
-      remote: boolean,
-    ) =>
-      Effect.gen(function* () {
-        const last =
-          previous ??
-          (recorded.branch === undefined
-            ? notARepoState
-            : { ...notARepoState, branch: recorded.branch });
-        const root = recorded.root;
-        const { pr: carried, ...rest } = last;
-        let badge = carried;
-        if (remote && root !== undefined && carried !== undefined && last.origin !== undefined) {
-          const next = yield* pr
-            .status(root, { repo: last.origin, number: carried.number, reviews: true })
-            .pipe(Effect.option);
-          if (Option.isSome(next) && next.value !== undefined) {
-            const same = next.value.headRefOid === carried.headRefOid;
-            badge = {
-              ...next.value,
-              headMatches: same
-                ? carried.headMatches
-                : last.head !== "" && next.value.headRefOid === last.head,
-              aheadOfPr: same ? carried.aheadOfPr : false,
-            };
-          } else if (Option.isSome(next)) badge = undefined;
-        }
-        return { ...rest, ...(badge === undefined ? {} : { pr: badge }), missing: true } as const;
-      });
-
     const recordedOf = (key: string, inventory: ReadonlyArray<Thread> | undefined) =>
       Effect.gen(function* () {
         for (const thread of inventory ?? (yield* store.listThreads)) {
@@ -929,6 +897,15 @@ export const GitStatePublisherLive = Layer.effectContext(
         }
         return {};
       });
+
+    const offline = makeOfflineReads({
+      openThreads,
+      branchOf: (key, inventory) => Effect.map(recordedOf(key, inventory), (found) => found.branch),
+      waitBetween: Effect.map(eventsPushed, (pushed) => (pushed ? PUSHED_RECONCILE_EVERY : 0)),
+      refreshBound,
+      publish: (thread, checkout, badged) =>
+        publishTo(thread, badged(threadState(thread, checkout))),
+    });
 
     const refreshIn = (
       spot: Spot,
@@ -971,9 +948,13 @@ export const GitStatePublisherLive = Layer.effectContext(
                 })
                 .pipe(reads.as, Effect.option)
             : Option.some<GitState>(
-                yield* reads.as(missingState(previous, recorded, reads.remote)),
+                yield* reads.as(missingState(pr, previous, recorded, reads.remote)),
               );
-          if (Option.isNone(next)) return;
+          if (Option.isNone(next)) {
+            if (options.remote && spot.hostId !== LOCAL_HOST_ID)
+              yield* offline.refresh(spot, previous, inventory);
+            return;
+          }
           if (options.remote) reconciledAt.set(key, yield* Clock.currentTimeMillis);
           if (options.reuseLocal !== true) localReadAt.set(key, sweeps);
           const tracked = new Set(open.map((t) => t.id));
@@ -1058,6 +1039,7 @@ export const GitStatePublisherLive = Layer.effectContext(
         localReadAt.delete(key);
         lastRemoteAt.delete(key);
         reconciledAt.delete(key);
+        offline.forget(key);
         pushedReadAt.delete(key);
         expectingUntil.delete(key);
         yield* FiberMap.remove(pushedReads, key);
@@ -1317,6 +1299,7 @@ export const GitStatePublisherLive = Layer.effectContext(
         );
         const now = yield* Clock.currentTimeMillis;
         for (const [key, entry] of touched) {
+          offline.forget(key);
           const wait = Math.max(
             Duration.toMillis(PUSHED_EVENT_SETTLE),
             (pushedReadAt.get(key) ?? -Infinity) + Duration.toMillis(PUSHED_READ_APART) - now,
@@ -1666,11 +1649,20 @@ export const GitStatePublisherLive = Layer.effectContext(
         return found;
       });
 
-    const waits: RepoEvents["Service"]["waits"] = store.listThreads.pipe(
-      Effect.map((threads) =>
-        repoWaitsOf(threads, prWatches.forThread, (ref) => badgeOf(ref)?.headRef),
-      ),
-    );
+    const waits: RepoEvents["Service"]["waits"] = Effect.gen(function* () {
+      const paused = new Set(
+        (yield* store.listWorkspaces)
+          .filter((state) => state.paused !== undefined)
+          .map((state) => state.workspace.id),
+      );
+      const threads = (yield* store.listThreads).filter(
+        (thread) => thread.workspaceId === undefined || !paused.has(thread.workspaceId),
+      );
+      return repoWaitsOf(threads, prWatches.forThread, (ref) => {
+        const badge = badgeOf(ref);
+        return badge !== undefined && badge.state !== "OPEN";
+      });
+    });
 
     const service: GitStatePublisherShape = {
       stateFor: (path) =>

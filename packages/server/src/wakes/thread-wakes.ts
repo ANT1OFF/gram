@@ -133,10 +133,11 @@ export const prWakeWatches = (
     readonly threadId: ThreadId;
     readonly onPr?: PrRef | undefined;
     readonly on?: ReadonlyArray<PrWakeEvent> | undefined;
+    readonly fired?: PrWakeFired | undefined;
   }>,
 ) =>
   wakes.flatMap((wake) =>
-    wake.onPr === undefined
+    wake.onPr === undefined || wake.fired !== undefined
       ? []
       : [
           {

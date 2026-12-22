@@ -8,7 +8,7 @@ import { RepoEvents } from "../git/publisher.ts";
 import type { RepoWait } from "../git/repo-waits.ts";
 import type { EmbedConfigShape } from "./config.ts";
 import { Embedding } from "./embedding.ts";
-import { REPO_WAITS_MAX, RepoWaitsLive } from "./repo-waits.ts";
+import { RepoWaitsLive, WAKES_ARMED_AFTER } from "./repo-waits.ts";
 
 const TOKEN = "scheduler-token-0123456789abcdef0123";
 
@@ -102,25 +102,34 @@ describe("RepoWaitsLive", () => {
     30_000,
   );
 
-  it.live("names at most the number of pull requests one call may carry", () =>
-    Effect.gen(function* () {
-      const { told, url } = yield* scheduler;
-      const now = Array.from({ length: REPO_WAITS_MAX + 5 }, (_, n) => wait(n + 1));
-      yield* running({ scheduler: { url, token: TOKEN }, repoEvents: "pushed" }, { now });
-      yield* toldAt(told, 1);
-      expect(told[0]?.waits).toEqual(now.slice(0, REPO_WAITS_MAX));
-    }).pipe(Effect.scoped),
+  it.live(
+    "holds back while a scheduler keeps only timers, and does not call that a failure",
+    () =>
+      Effect.gen(function* () {
+        const { told, url, answer } = yield* scheduler;
+        answer.status = 404;
+        const waiting = { now: [wait(1)] };
+        yield* running({ scheduler: { url, token: TOKEN }, repoEvents: "pushed" }, waiting);
+        yield* toldAt(told, 1);
+        waiting.now = [wait(2)];
+        yield* Effect.sleep("6 seconds");
+        expect(told).toHaveLength(1);
+      }).pipe(Effect.scoped),
+    30_000,
   );
 
-  it.live("tells nobody without pushed events, or with the hosted features off", () =>
-    Effect.gen(function* () {
-      const { told, url } = yield* scheduler;
-      const waiting = { now: [wait(1)] };
-      yield* running({ scheduler: { url, token: TOKEN } }, waiting);
-      yield* running({ scheduler: { url, token: TOKEN }, repoEvents: "pushed" }, waiting, false);
-      yield* running({ repoEvents: "pushed" }, waiting);
-      yield* Effect.sleep("300 millis");
-      expect(told).toEqual([]);
-    }).pipe(Effect.scoped),
+  it.live(
+    "tells nobody without pushed events, or with the hosted features off",
+    () =>
+      Effect.gen(function* () {
+        const { told, url } = yield* scheduler;
+        const waiting = { now: [wait(1)] };
+        yield* running({ scheduler: { url, token: TOKEN } }, waiting);
+        yield* running({ scheduler: { url, token: TOKEN }, repoEvents: "pushed" }, waiting, false);
+        yield* running({ repoEvents: "pushed" }, waiting);
+        yield* Effect.sleep(Duration.sum(WAKES_ARMED_AFTER, Duration.seconds(1)));
+        expect(told).toEqual([]);
+      }).pipe(Effect.scoped),
+    30_000,
   );
 });

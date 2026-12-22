@@ -6,13 +6,14 @@ import type { PrWatch } from "./pr-watches.ts";
 export const REPO_EVENT_KINDS = ["pull_request", "check", "review", "comment"] as const;
 export type RepoEventKind = (typeof REPO_EVENT_KINDS)[number];
 
+/** How many pull requests a server names; it keeps looking for the rest while it runs. */
+export const REPO_WAITS_MAX = 200;
+
 /** A pull request an agent waits on, and the kinds of event that can end the wait. */
 export interface RepoWait {
   /** `owner/name`, in lower case: GitHub ignores a repository's case. */
   readonly repo: string;
   readonly number: number;
-  /** Its head branch, once known: a check on a fork's pull request names no number. */
-  readonly branch?: string | undefined;
   readonly kinds: ReadonlyArray<RepoEventKind>;
 }
 
@@ -27,31 +28,32 @@ const kindsOf = (on: {
 const boundKinds = (thread: Thread, pr: BoundPr): ReadonlyArray<RepoEventKind> => {
   const merging = pr.mergeWhenReady !== undefined;
   const babysat = thread.babysit?.phase === "watching" && pr === thread.boundPr;
-  const checks = pr.monitor || merging || babysat;
   const reviews = pr.reviewMonitor === true || merging || babysat;
+  const checks = pr.monitor || reviews;
   return checks || reviews ? kindsOf({ checks, reviews }) : [];
 };
 
 /**
  * The pull requests `threads` wait on: those a wake or a dependency watches (`watches`), and those
- * a thread monitors, babysits or merges when ready. A parked thread waits for nothing until it
- * comes back. Sorted, so an unchanged answer reads the same.
+ * a thread monitors, babysits or merges when ready, unless it is `over`. A parked thread waits for
+ * nothing until it comes back. At most `REPO_WAITS_MAX`, those of the threads last active, sorted so
+ * an unchanged answer reads the same.
  */
 export const repoWaitsOf = (
   threads: ReadonlyArray<Thread>,
   watches: (threadId: Thread["id"]) => ReadonlyArray<PrWatch>,
-  branchOf: (ref: PrRef) => string | undefined,
+  over: (ref: PrRef) => boolean,
 ): ReadonlyArray<RepoWait> => {
   const waits = new Map<string, { readonly ref: PrRef; readonly kinds: Set<RepoEventKind> }>();
   const add = (ref: PrRef, kinds: ReadonlyArray<RepoEventKind>) => {
-    if (kinds.length === 0) return;
+    if (kinds.length === 0 || over(ref)) return;
     const repo = ref.repo.toLowerCase();
     const key = `${repo}#${ref.number}`;
     const wait = waits.get(key) ?? { ref: { repo, number: ref.number }, kinds: new Set() };
     for (const kind of kinds) wait.kinds.add(kind);
     waits.set(key, wait);
   };
-  for (const thread of threads) {
+  for (const thread of threads.toSorted((a, b) => b.lastActivityAt - a.lastActivityAt)) {
     if (thread.parked) continue;
     for (const watch of watches(thread.id)) {
       add(
@@ -67,12 +69,11 @@ export const repoWaitsOf = (
     }
   }
   return [...waits.values()]
+    .slice(0, REPO_WAITS_MAX)
     .map(({ ref, kinds }): RepoWait => {
-      const branch = branchOf(ref);
       return {
         repo: ref.repo,
         number: ref.number,
-        ...(branch === undefined ? {} : { branch }),
         kinds: REPO_EVENT_KINDS.filter((kind) => kinds.has(kind)),
       };
     })
