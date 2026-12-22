@@ -20,6 +20,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import { openPortsOn } from "../ports/open-in.ts";
 import { liveScan } from "../ports/scan.ts";
 import { filesOn } from "./files.ts";
 import { foldersOn, gatedSessions } from "./folders.ts";
@@ -375,6 +376,10 @@ const hostService = (
       terminals,
       sessions,
       scan,
+      openPorts: openPortsOn(proc, scan, () => ({
+        pid: process.pid,
+        shells: terminals.shells(),
+      })),
       ...(claude === undefined ? {} : { claude }),
       status: hostStatusOf(
         agents.get("claude").pipe(

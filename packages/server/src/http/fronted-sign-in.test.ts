@@ -43,6 +43,7 @@ import { LOCAL_APP_HEADER } from "./local-app.ts";
 import { generateHostKey, HOST_MCP_PATH } from "../host/machine-keys.ts";
 import { HOST_PATHS, MACHINES_LIST_PATH } from "./machine-routes.ts";
 import { REMOTE_STATUS_PATH } from "./remote-access.ts";
+import { THREAD_PORTS_PATHS } from "../ports/thread-ports-route.ts";
 import { WORKSPACE_TRANSFER_PATHS } from "../transfer/routes.ts";
 import {
   proxy,
@@ -150,6 +151,17 @@ describe("sign-in through a fronting proxy", () => {
         // Phone access and joining machines are the local sign-in's, which isn't here.
         for (const path of [REMOTE_STATUS_PATH, MACHINES_LIST_PATH, ...WORKSPACE_TRANSFER_PATHS])
           expect((yield* get(port, path, signedIn)).status).toBe(403);
+
+        // A thread's open ports are a person's to ask for, at the paths spelled exactly.
+        for (const path of THREAD_PORTS_PATHS) {
+          expect(yield* get(port, `${path}?thread=none&port=5173`, signedIn)).toMatchObject({
+            status: 404,
+            body: expect.stringContaining("NotFound"),
+          });
+          expect((yield* get(port, `${path}/?thread=none&port=5173`, signedIn)).status).toBe(403);
+          expect((yield* get(port, `${path}?thread=none&port=5173`)).status).toBe(401);
+          expect((yield* get(port, `${path}?thread=none&port=5173`, foreign)).status).toBe(403);
+        }
 
         // The platform's own statement reaches a workspace's way in and out, and no person's
         // page or socket.

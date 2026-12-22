@@ -31,6 +31,7 @@ export const HostFeature = /* @__PURE__ */ Schema.Literals([
   "stop-going",
   "app-tools-tunnel",
   "loopback-tunnels",
+  "open-ports",
   "worktree-hooks",
   "repository-check-setup",
   "memory-events",
