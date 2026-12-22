@@ -147,6 +147,24 @@ const eventually = (what: string, check: () => boolean) =>
 const T1 = "thread-1" as ThreadId;
 
 describe("ObjectStore", () => {
+  it.live(
+    "never sends a companion's picture of a window, only the thread's other attachments",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* bucket;
+        const dir = yield* dataDir;
+        const thread = join(dir, "attachments", T1);
+        yield* put(join(thread, "captures", "ab-Firefox.png"), "a picture of a window");
+        yield* put(join(thread, "ab-captures.txt"), "an attachment");
+        yield* put(join(thread, "tool", "captures", "b.png"), "a tool's image");
+        yield* withStore(dir, { url: store.url }, (objects) => objects.sweep);
+        expect([...store.objects.keys()].toSorted()).toEqual([
+          `attachments/${T1}/ab-captures.txt`,
+          `attachments/${T1}/tool/captures/b.png`,
+        ]);
+      }),
+  );
+
   it.live("writes a text and reads it back, and says when the store didn't answer", () =>
     Effect.gen(function* () {
       const store = yield* bucket;
