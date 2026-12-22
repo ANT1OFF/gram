@@ -7,7 +7,7 @@ import { serverBase } from "@/api/server-base";
 import { errorMessage } from "@/api/errors";
 import { respondToCard } from "@/api/respond-to-card";
 import { Button } from "@/components/ui/button";
-import { useExternalSync, useLatest, useLayoutSync, useSubscription } from "@/lib/effects";
+import { useExternalSync, useLatest, useLayoutSync } from "@/lib/effects";
 import { useDelayed } from "@/lib/timers";
 import { cn } from "@/lib/utils";
 import { alwaysInPlace, type AskOption } from "@/orchestration/ask-model";
@@ -16,11 +16,10 @@ import { useAskStackStore } from "@/orchestration/ask-stack-store";
 import type { NeedsYouItem } from "@/orchestration/needs-you-items";
 import { useNeedsYouActions } from "@/orchestration/needs-you-row";
 import { useThreadsStore } from "@/stores/threads";
-import { MachineMarker, useThreadHost } from "@/thread/machine-marker";
+import { useThreadHost } from "@/thread/machine-marker";
 import {
   alwaysAllowLabel,
   alwaysAllowOpenLabel,
-  alwaysRuleLines,
   approvalReceipt,
   limitPauseAsk,
 } from "@/thread/request-model";
@@ -42,6 +41,7 @@ import {
   useDock,
   waitingWords,
 } from "./companion-dock-model";
+import { ApprovalFacts, RuleReview, useRequestVisibility } from "./companion-dock-review";
 import { threadLife } from "./companion-drafts";
 import { clock } from "./companion-dock-receipt";
 
@@ -148,59 +148,6 @@ const placeFocus = (card: HTMLElement, intent: FocusIntent) => {
   target?.focus({ preventScroll: true });
 };
 
-function readableRequest(body: HTMLElement | null) {
-  if (
-    body === null ||
-    body.clientHeight === 0 ||
-    body.scrollHeight > body.clientHeight ||
-    body.scrollWidth > body.clientWidth ||
-    body.querySelector("[data-clamped]") !== null
-  )
-    return false;
-  const panel = body.closest(".companion-panel")?.getBoundingClientRect();
-  const box = body.getBoundingClientRect();
-  return (
-    panel !== undefined &&
-    box.top >= Math.max(0, panel.top) &&
-    box.bottom <= Math.min(innerHeight, panel.bottom) &&
-    box.left >= Math.max(0, panel.left) &&
-    box.right <= Math.min(innerWidth, panel.right)
-  );
-}
-
-function useRequestVisibility() {
-  const body = useRef<HTMLDivElement>(null);
-  const [readable, setReadable] = useState(false);
-  useSubscription(() => {
-    const element = body.current;
-    if (element === null) return undefined;
-    const check = () => setReadable(readableRequest(element));
-    const sizes = new ResizeObserver(check);
-    const observe = () => {
-      sizes.disconnect();
-      sizes.observe(element);
-      for (const child of element.children) sizes.observe(child);
-      check();
-    };
-    const changed = new MutationObserver(observe);
-    changed.observe(element, {
-      childList: true,
-      attributes: true,
-      attributeFilter: ["data-clamped"],
-      subtree: true,
-    });
-    const visible = new IntersectionObserver(check, { threshold: 1 });
-    visible.observe(element);
-    observe();
-    return () => {
-      sizes.disconnect();
-      changed.disconnect();
-      visible.disconnect();
-    };
-  }, []);
-  return { body, readable };
-}
-
 function ApprovalCard({
   item,
   live,
@@ -233,8 +180,7 @@ function ApprovalCard({
   const [refused, setRefused] = useState<string | undefined>();
   const [whole, setWhole] = useState(false);
   const card = useRef<HTMLElement>(null);
-  const { body, readable } = useRequestVisibility();
-  const reviewReady = useDelayed(readable, ARM_MS);
+  const { body, readable, reviewReady, reviewed } = useRequestVisibility();
   const armed = useDelayed(true, ARM_MS);
   const confirmArmed = useDelayed(confirming !== undefined, ARM_MS);
   const arming = !armed || (confirming !== undefined && !confirmArmed);
@@ -267,14 +213,6 @@ function ApprovalCard({
   const verbs = (ask?.options ?? []).filter((option) => option.action.kind === "group");
   const liveKeys = new Set(approvals.map((each) => each.key));
   const latestLive = useLatest(liveKeys);
-  const ruleBox = useRef<HTMLDivElement>(null);
-  useLayoutSync(() => {
-    if (confirming === undefined) return;
-    if (card.current?.contains(document.activeElement) === true)
-      ruleBox.current?.focus({ preventScroll: true });
-    ruleBox.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
-  }, [confirming]);
-
   const settleFocus = (fromComposer: boolean) => {
     const active = document.activeElement;
     const lost = active === null || active === document.body;
@@ -290,31 +228,6 @@ function ApprovalCard({
   const current = () => {
     const now = approvals.find((each) => each.key === item.key);
     return now?.ask === undefined ? undefined : { item: now, ask: now.ask };
-  };
-
-  const reviewed = () => {
-    const element = body.current;
-    if (
-      !reviewReady ||
-      element === null ||
-      !readableRequest(element) ||
-      !element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
-    )
-      return false;
-    const panel = element.closest(".companion-panel");
-    const box = element.getBoundingClientRect();
-    for (const cover of panel?.querySelectorAll(".companion-peek, .companion-tools[data-open]") ??
-      []) {
-      const rect = cover.getBoundingClientRect();
-      if (
-        rect.bottom > box.top &&
-        rect.top < box.bottom &&
-        rect.left < box.right &&
-        rect.right > box.left
-      )
-        return false;
-    }
-    return true;
   };
 
   const send = (option: AskOption, fromComposer: boolean, retrying = false) => {
@@ -584,7 +497,7 @@ function ApprovalCard({
             This needs reading in full, so it opens in Gram.
           </p>
         )}
-        <Facts
+        <ApprovalFacts
           extras={(ask?.extras ?? []).filter((field) => !sameWords(field.value, title))}
           checkouts={checkouts}
           count={ask?.count ?? 1}
@@ -612,39 +525,7 @@ function ApprovalCard({
             {problemText}
           </p>
         )}
-        {confirming !== undefined && always !== undefined && (
-          <div
-            ref={ruleBox}
-            tabIndex={-1}
-            data-testid="companion-dock-rule"
-            role="group"
-            aria-label="What Always allow saves"
-            className="flex shrink-0 flex-col gap-1 rounded-lg border border-edge px-2 py-1.5 text-meta outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {always.rules.map((rule, index) => {
-              const lines = alwaysRuleLines(rule);
-              return (
-                <dl
-                  key={`${rule.rule}:${index}`}
-                  className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5"
-                >
-                  <dt className="text-muted-foreground">Rule</dt>
-                  <dd>
-                    <code className="font-mono break-all">{lines.rule}</code>
-                  </dd>
-                  <dt className="text-muted-foreground">Applies to</dt>
-                  <dd>{lines.appliesTo}</dd>
-                  {lines.savedIn !== undefined && (
-                    <>
-                      <dt className="text-muted-foreground">Saved in</dt>
-                      <dd className="break-all">{lines.savedIn}</dd>
-                    </>
-                  )}
-                </dl>
-              );
-            })}
-          </div>
-        )}
+        {confirming !== undefined && always !== undefined && <RuleReview rules={always.rules} />}
       </div>
       <div
         data-testid="companion-dock-verbs"
@@ -776,50 +657,6 @@ function ApprovalCard({
         )}
       </div>
     </article>
-  );
-}
-
-function Facts({
-  extras,
-  checkouts,
-  count,
-  who,
-  blockedPath,
-  reason,
-  host,
-}: {
-  extras: readonly { readonly label: string; readonly value: string }[];
-  checkouts: readonly string[];
-  count: number;
-  who: readonly string[];
-  blockedPath: string | undefined;
-  reason: string | undefined;
-  host: ReturnType<typeof useThreadHost>;
-}) {
-  const places = [...new Set(checkouts)];
-  const names = [...new Set(who)];
-  const parts = [
-    ...(count > 1 ? [`${count} requests from ${names.join(", ")}`] : []),
-    ...(places.length === 1 ? [`in ${places[0]}`] : []),
-    ...extras.map((field) => `${field.label.toLowerCase()} ${field.value}`),
-  ];
-  if (parts.length === 0 && host === undefined && blockedPath === undefined && reason === undefined)
-    return null;
-  return (
-    <div data-testid="companion-dock-facts" className="flex flex-col gap-0.5 text-meta text-subtle">
-      {(parts.length > 0 || host !== undefined) && (
-        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 [overflow-wrap:anywhere]">
-          {parts.length > 0 && <span className="min-w-0">{parts.join(" · ")}</span>}
-          {host !== undefined && <MachineMarker hostId={host} />}
-        </span>
-      )}
-      {blockedPath !== undefined && (
-        <span className="font-mono text-destructive [overflow-wrap:anywhere]">
-          Outside the workspace: {blockedPath}
-        </span>
-      )}
-      {reason !== undefined && <span>{reason}</span>}
-    </div>
   );
 }
 

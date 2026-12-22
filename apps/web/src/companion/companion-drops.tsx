@@ -30,6 +30,7 @@ import {
   type AwaySummary,
   type FirstSeen,
   type NudgeQueue,
+  type QuietReason,
 } from "./companion-nudges";
 import { useCompanionSetupReady } from "./companion-setup-storage";
 import { useCompanion, type CompanionSheet } from "./companion-store";
@@ -410,7 +411,7 @@ export function noticeUrgent(
 
 /** Shared context exposing unread results to Peek without extra prop drilling through Bubble. */
 export interface UnreadContextValue {
-  readonly quiet?: string | undefined;
+  readonly quiet?: QuietReason | undefined;
   readonly items: readonly UnreadResult[];
   read(key: string): void;
 }
