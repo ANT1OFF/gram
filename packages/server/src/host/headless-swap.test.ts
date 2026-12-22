@@ -5,6 +5,7 @@
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { RemoteAppTools } from "@gram/agents";
 import { afterAll, describe, expect, it } from "@effect/vitest";
@@ -196,6 +197,44 @@ describe.skipIf(!hasGit)("a headless Gram replaced by another over the same data
         );
         expect(resumed.options.threadId).toBe(thread.id);
         expect(resumed.options.resumeId).toBeDefined();
+      }).pipe(Effect.scoped),
+    60_000,
+  );
+
+  it.live(
+    "after a crash, continues the cut turn once its old session on the machine has ended",
+    () =>
+      Effect.gen(function* () {
+        const portNow = { port: 0 };
+        const { identity, machine, thread, session, dataDir, fake } = yield* stoppedMidTurn(
+          "crashed",
+          portNow,
+        );
+        // A Gram that crashed never wrote down what it left running.
+        rmSync(join(dataDir, "remote-access", "sessions.json"));
+        const gram = yield* runningGram(dataDir, undefined, true);
+        portNow.port = gram.port;
+        // The machine dials in after the start has already asked its thread to go on.
+        yield* dialIn(gram.port, identity, machine.service);
+        const resumed = yield* eventually(
+          "the session that goes on",
+          Effect.sync(() => fake.sessions.find((s) => s !== session && s.sent.length > 0)),
+        );
+        expect(resumed.options.threadId).toBe(thread.id);
+        expect(resumed.options.resumeId).toBeDefined();
+        expect(session.closed, "two agents at work on one thread").toBe(true);
+        expect(resumed.sent.map((input) => input.text)).toEqual([
+          expect.stringContaining("Gram restarted while your turn was running"),
+        ]);
+        yield* resumed.completeTurn("Reviewed.");
+        const ended = yield* eventually(
+          "the continued turn's end",
+          Effect.map(ThreadStore.pipe(Effect.flatMap((s) => s.lastTurn(thread.id))), (turn) =>
+            turn?.endedAt === undefined ? undefined : turn,
+          ).pipe(Effect.provideContext(gram.context)),
+        );
+        expect(ended.reason).toBe("completed");
+        expect(fake.sessions).toHaveLength(2);
       }).pipe(Effect.scoped),
     60_000,
   );

@@ -55,13 +55,19 @@ export const isThreadRemoved = (
 
 /**
  * What only the server's own consumers hear (`ownEvents`), never a window: a stored message that
- * is whole, or a thread whose stored messages were all written at once.
+ * is whole, a thread whose stored messages were all written at once, or a turn a restart cut off
+ * that nothing carries on.
  */
 export type OwnEvent =
   | { readonly type: "message.settled"; readonly threadId: ThreadId; readonly messageId: string }
-  | { readonly type: "messages.replaced"; readonly threadId: ThreadId };
+  | { readonly type: "messages.replaced"; readonly threadId: ThreadId }
+  | { readonly type: "turn.leftCut"; readonly threadId: ThreadId };
 
-const OWN_TYPES: ReadonlySet<string> = new Set(["message.settled", "messages.replaced"]);
+const OWN_TYPES: ReadonlySet<string> = new Set([
+  "message.settled",
+  "messages.replaced",
+  "turn.leftCut",
+]);
 
 /** Whether an `ownEvents` item is one only the server's own consumers hear. */
 export const isOwnEvent = (event: ServerEvent | OwnEvent): event is OwnEvent =>

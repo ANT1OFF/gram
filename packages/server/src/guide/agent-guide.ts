@@ -44,6 +44,8 @@ export interface GuideTool {
   readonly description: string;
   /** The roles it is bound for; absent, every role. */
   readonly audience?: ReadonlyArray<ToolAudience>;
+  /** Bound only in a thread whose profile has it send its answers. */
+  readonly replies?: boolean;
   /** Its input's fields: name, whether required, and the description its schema carries. */
   readonly fields: ReadonlyArray<{
     readonly name: string;
@@ -73,6 +75,7 @@ export const guideTools = (definitions: ReadonlyArray<AppToolDefinition>): Array
       class: definition.descriptor.class,
       description: definition.descriptor.description,
       ...(definition.audience === undefined ? {} : { audience: definition.audience }),
+      ...(definition.replies === true ? { replies: true } : {}),
       fields: fieldsOf(definition.input),
     }))
     .toSorted((a, b) => a.name.localeCompare(b.name));
@@ -83,6 +86,7 @@ const variantText = (tool: GuideTool): Array<string> => {
   const roles = (tool.audience ?? AUDIENCES).join(", ");
   const lines = [
     `Class: \`${tool.class}\` (${CLASS_TEXT[tool.class]}). Roles: ${roles}.`,
+    ...(tool.replies === true ? ["Only in a thread whose profile has it send its answers."] : []),
     "",
     tool.description.trim(),
   ];

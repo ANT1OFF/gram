@@ -1,4 +1,4 @@
-import { MessageId, type ThreadId, type WorkspaceId } from "@gram/contracts";
+import { MessageId, type ThreadId, type WorkspaceId, wordsOf } from "@gram/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 
@@ -138,7 +138,7 @@ export function useScopeCommands(
     const snooze = actions.snooze;
     const lastReply = feedLoaded(id)
       ? feedMessages(id).findLast(
-          (m) => m.role === "assistant" && m.parts.some((p) => p.type === "text" && p.text.trim()),
+          (m) => m.role === "assistant" && m.parts.some((p) => wordsOf(p)?.trim()),
         )
       : undefined;
     threadSections.push({

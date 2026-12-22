@@ -1,11 +1,12 @@
-import type {
-  GramUIMessage,
-  Thread,
-  ThreadId,
-  ThreadStatus,
-  ThreadSuggestions,
-  TurnEndReason,
-  TurnId,
+import {
+  wordsOf,
+  type GramUIMessage,
+  type Thread,
+  type ThreadId,
+  type ThreadStatus,
+  type ThreadSuggestions,
+  type TurnEndReason,
+  type TurnId,
 } from "@gram/contracts";
 import { blursApproval, PR_RULES, type PrContext } from "@gram/contracts/server";
 import * as Effect from "effect/Effect";
@@ -68,7 +69,7 @@ export const suggestPrompt = ({ style, plan, prs, reply }: SuggestMaterial): str
 
 const textOf = (message: GramUIMessage | undefined): string =>
   (message?.parts ?? [])
-    .flatMap((part) => (part.type === "text" ? [part.text] : []))
+    .flatMap((part) => wordsOf(part) ?? [])
     .join("\n")
     .trim();
 

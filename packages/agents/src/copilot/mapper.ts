@@ -1,9 +1,11 @@
-import type {
-  AgentEvent,
-  GramUIMessageChunk,
-  MessageId,
-  PendingRequest,
-  TokenUsage,
+import {
+  fieldsOf,
+  type AgentEvent,
+  type ApprovalRequest,
+  type GramUIMessageChunk,
+  type MessageId,
+  type PendingRequest,
+  type TokenUsage,
 } from "@gram/contracts";
 import type { SessionEvent } from "@microsoft/copilot-sdk";
 
@@ -21,6 +23,24 @@ interface Turn {
   readonly streamedMessageIds: Set<string>;
   error: string | undefined;
 }
+
+/** An MCP tool as every agent's calls name it; the SDK joins the server and the tool with a dash. */
+export const copilotToolName = (data: {
+  readonly toolName: string;
+  readonly mcpConfigServerName?: string;
+  readonly mcpServerName?: string;
+  readonly mcpToolName?: string;
+}): string => {
+  const server = data.mcpConfigServerName ?? data.mcpServerName;
+  return server === undefined || data.mcpToolName === undefined
+    ? data.toolName
+    : `mcp__${server}__${data.mcpToolName}`;
+};
+
+const unwrappedInput = (request: ApprovalRequest): unknown =>
+  request.toolName.startsWith("mcp__")
+    ? (fieldsOf(request.input).get("arguments") ?? {})
+    : request.input;
 
 export interface CopilotMapper {
   /** One of the session's events, as the SDK hands it over. */
@@ -233,7 +253,7 @@ export const makeCopilotMapper = (options: {
         break;
       }
       case "tool.execution_start":
-        openTool(e.data.toolCallId, e.data.toolName, e.data.arguments, out);
+        openTool(e.data.toolCallId, copilotToolName(e.data), e.data.arguments, out);
         break;
       case "tool.execution_complete":
         closeTool(
@@ -287,7 +307,7 @@ export const makeCopilotMapper = (options: {
         request.toolUseId !== undefined &&
         turn?.tools.has(request.toolUseId) !== true
       )
-        openTool(request.toolUseId, request.toolName, request.input, out);
+        openTool(request.toolUseId, request.toolName, unwrappedInput(request), out);
       asked.add(request.id);
       out.push({ type: "request", request });
       out.push({

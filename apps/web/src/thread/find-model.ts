@@ -1,6 +1,7 @@
 import type { GramUIMessage } from "@gram/contracts";
 
 import { isToolPart } from "./parts";
+import { shownMessageOf } from "./shown-message";
 
 /** A searchable stretch of a message: its words, or one tool call's input and output. */
 export interface FindSegment {
@@ -36,6 +37,8 @@ export function findSegments(message: GramUIMessage): readonly FindSegment[] {
   for (const part of message.parts) {
     if (part.type === "text" || part.type === "reasoning") {
       if (part.text !== "") segments.push({ text: part.text.toLowerCase() });
+    } else if (shownMessageOf(part) !== undefined) {
+      segments.push({ text: shownMessageOf(part)!.text.toLowerCase() });
     } else if (isToolPart(part)) {
       const output = part.state === "output-available" ? toolText(part.output) : "";
       const error = part.state === "output-error" ? (part.errorText ?? "") : "";

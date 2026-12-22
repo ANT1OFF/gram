@@ -904,10 +904,8 @@ describe("resuming a machine on another disk", () => {
         ...deps,
         runtimes: {
           startSession: () => Effect.succeed("starting"),
-          snapshot: Effect.succeed([
-            { thread: { id: "t-worker" }, status: "error" },
-            { thread: { id: "t-folder" }, status: "idle" },
-          ]),
+          summaryOf: (id: ThreadId) =>
+            Effect.succeed({ thread: { id }, status: id === "t-worker" ? "error" : "idle" }),
         },
       } as unknown as StopResumeDeps;
       const resumed = yield* resumeHost(failing, MACHINE);
@@ -1608,10 +1606,8 @@ describe("resuming a machine on another disk", () => {
           },
           runtimes: {
             startSession: () => Effect.sync(() => void (starts += 1)),
-            snapshot: Effect.sync(() => [
-              { thread: { id: "t-worker" }, status },
-              { thread: { id: "t-folder" }, status: "idle" },
-            ]),
+            summaryOf: (id: ThreadId) =>
+              Effect.sync(() => ({ thread: { id }, status: id === "t-worker" ? status : "idle" })),
           },
           settings: { getSettings: Effect.succeed({ hosting: { enabled: true } } as never) },
         };

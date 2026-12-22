@@ -51,6 +51,7 @@ import {
 } from "../embedding/readable-by.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
 import { makeActionGuard, type ActionGuard } from "../embedding/guard.ts";
+import { messageUserTool } from "./message-user-tool.ts";
 import { savedOutputTool } from "./saved-output.ts";
 import { dreamFileTools } from "./dream-tools.ts";
 import { SharedFolders } from "../shared/shared-folders.ts";
@@ -541,6 +542,8 @@ export interface AppToolRegistryShape extends AppToolRegistryPort {
   ): ReadonlyArray<AppTool>;
   /** Who `threadId` is to the tools, for a transport that has only the thread id to go on. */
   audienceOf(threadId: ThreadId): Effect.Effect<ToolAudience>;
+  /** The registry a thread's tools are bound from: `replying` where its profile says so. */
+  boundFor(threadId: ThreadId): Effect.Effect<Pick<AppToolRegistryShape, "forTransport">>;
 }
 
 export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolRegistryShape>()(
@@ -787,6 +790,7 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
         markCompleted,
         setUnread,
         notifyUser,
+        messageUserTool,
         showPanelTool(hub),
         sendFileTool(runtimes, store, sentFromMachines),
         ...sharedFolderTools(store, sharedFolders),
@@ -807,7 +811,48 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
         store,
         runtimes,
       });
-      const registry = AppToolRegistry.of({
+      const bindings = (
+        replies: boolean,
+      ): Pick<AppToolRegistryShape, "forThread" | "forTransport" | "forSession"> => {
+        const offered = (all: ReadonlyArray<AppToolDefinition>, audience: ToolAudience) =>
+          all.filter((d) => boundFor(d, audience) && (replies || d.replies !== true));
+        return {
+          forThread: (threadId, audience = "plain") =>
+            bindAppTools(
+              offered(definitions, audience),
+              threadId,
+              undefined,
+              undefined,
+              lineage,
+              foldersOf,
+            ),
+          forTransport: (threadId, audience = "plain", localAntigravity = false) =>
+            bindAppTools(
+              offered(
+                localAntigravity && savedOutput ? [...definitions, savedOutput] : definitions,
+                audience,
+              ),
+              threadId,
+              gate,
+              guard,
+              lineage,
+              foldersOf,
+              store.recordPrMergeDecision,
+            ),
+          forSession: (threadId, audience = "plain") =>
+            bindAppTools(
+              offered(definitions, audience),
+              threadId,
+              gate,
+              guard,
+              lineage,
+              foldersOf,
+              store.recordPrMergeDecision,
+            ),
+        };
+      };
+      const replying = bindings(true);
+      const registry: AppToolRegistryShape = AppToolRegistry.of({
         definitions,
         register: (added) =>
           Effect.suspend(() => {
@@ -822,36 +867,12 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
             definitions.push(...added);
             return Effect.void;
           }),
-        forThread: (threadId, audience = "plain") =>
-          bindAppTools(
-            definitions.filter((d) => boundFor(d, audience)),
-            threadId,
-            undefined,
-            undefined,
-            lineage,
-            foldersOf,
-          ),
-        forTransport: (threadId, audience = "plain", localAntigravity = false) =>
-          bindAppTools(
-            (localAntigravity && savedOutput ? [...definitions, savedOutput] : definitions).filter(
-              (d) => boundFor(d, audience),
-            ),
-            threadId,
-            gate,
-            guard,
-            lineage,
-            foldersOf,
-            store.recordPrMergeDecision,
-          ),
-        forSession: (threadId, audience = "plain") =>
-          bindAppTools(
-            definitions.filter((d) => boundFor(d, audience)),
-            threadId,
-            gate,
-            guard,
-            lineage,
-            foldersOf,
-            store.recordPrMergeDecision,
+        ...bindings(false),
+        replying,
+        boundFor: (threadId) =>
+          store.getThread(threadId).pipe(
+            Effect.map((thread) => (thread.profile?.replies === "sent" ? replying : registry)),
+            Effect.orElseSucceed(() => registry),
           ),
         audienceOf: runtimes.audienceOf,
       });

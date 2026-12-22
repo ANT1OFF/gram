@@ -6,6 +6,7 @@ import {
   WaitId,
   waitIsKept,
   type WaitItem,
+  wordsOf,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -75,7 +76,7 @@ export const validResolves = (output: WaitOutput, m: WaitMaterial): ReadonlyArra
 
 const textOf = (message: GramUIMessage | undefined): string =>
   (message?.parts ?? [])
-    .flatMap((part) => (part.type === "text" ? [part.text] : []))
+    .flatMap((part) => wordsOf(part) ?? [])
     .join("\n")
     .trim();
 

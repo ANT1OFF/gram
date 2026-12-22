@@ -119,6 +119,7 @@ export * from "./pr-people.ts";
 export * from "./folder-access.ts";
 export * from "./settings.ts";
 export * from "./hosting-settings.ts";
+export * from "./sent-replies.ts";
 export * from "./settings-chat.ts";
 export * from "./worker-packing.ts";
 export * from "./workspace-chat.ts";

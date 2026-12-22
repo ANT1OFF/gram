@@ -1,4 +1,4 @@
-import type { GramUIMessage } from "@gram/contracts";
+import { type GramUIMessage, REPLY_REMINDER } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 
 import { CONTEXT_TURNS, inboxContextOf } from "./inbox-context-model";
@@ -53,6 +53,15 @@ describe("inboxContextOf", () => {
     expect(context.files).toBe(2);
     expect(context.additions).toBeGreaterThan(0);
     expect(context.deletions).toBeGreaterThan(0);
+  });
+
+  it("leaves out Gram's reminder to answer", () => {
+    const reminder = {
+      ...text("m2", "user", REPLY_REMINDER),
+      metadata: { author: "server" as const },
+    };
+    const context = inboxContextOf([text("m1", "user", "How many?"), reminder]);
+    expect(context.turns.map((turn) => turn.id)).toEqual(["m1"]);
   });
 
   it("is empty for a thread with nothing loaded", () => {

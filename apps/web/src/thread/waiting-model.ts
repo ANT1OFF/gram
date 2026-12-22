@@ -14,6 +14,7 @@ import {
   type WorkspaceId,
   waitEndingOf,
   waitIsKept,
+  wordsOf,
 } from "@gram/contracts";
 
 import type { InboxEntry } from "@/orchestration/inbox-model";
@@ -149,7 +150,7 @@ export const copyTextOf = (
 ): string => {
   if (item.copy !== undefined) return item.copy;
   const text = (message?.parts ?? [])
-    .flatMap((part) => (part.type === "text" ? [part.text] : []))
+    .flatMap((part) => wordsOf(part) ?? [])
     .join("\n\n")
     .trim();
   if (text === "") return item.body ?? item.title;

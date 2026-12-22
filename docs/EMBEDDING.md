@@ -23,6 +23,7 @@ value stops the server at start rather than half-configuring it.
 | `GRAM_HOST_PROVIDER_TOKEN` | The bearer token sent to the host provider (or `GRAM_HOST_PROVIDER_TOKEN_FILE`)   |
 | `GRAM_GITHUB_ROUTE_URL`    | Where a headless server's `gh` reaches GitHub ([A GitHub route](#a-github-route)) |
 | `GRAM_GITHUB_ROUTE_TOKEN`  | The bearer token sent to the GitHub route (or `GRAM_GITHUB_ROUTE_TOKEN_FILE`)     |
+| `GRAM_CONTINUE_CUT_TURNS`  | `1`: turns a restart cut off go on at the next start ([below](#cut-off-turns))    |
 | `GRAM_SECRET_PATHS`        | More places holding the deployment's secrets, which no file preview reads         |
 
 Tokens are at least 32 characters with no whitespace. A `*_TOKEN_FILE` is an absolute path in
@@ -33,6 +34,47 @@ A file a `*_TOKEN_FILE`, `*_SECRET_FILE` or provisioned TLS setting names, and t
 it, are never read by a file preview or a file link, whatever a thread's messages say; so is every
 path in `GRAM_SECRET_PATHS` (absolute, separated by the platform's path delimiter). On a server
 people sign in to, a preview reads only inside a thread's own folders.
+
+## Cut-off turns
+
+When the server crashes, or is away longer than the machines keep its sessions, the turns that were
+running are cut off, and each thread waits for its next message. On a deployment whose threads run
+with nobody watching, that message never comes. With `GRAM_CONTINUE_CUT_TURNS=1` the next start asks
+each of those threads to go on, in the same conversation on the same machine.
+
+- **Nothing outward twice.** The thread is told that a call the restart cut off may have gone
+  through, to look before it repeats anything that reaches outside its folder, and to leave a step
+  it can't check and say so in its answer. This is an instruction to the agent, not a block on its
+  calls. Where the server's own record covers the turn, the note lists what it saw
+  ([workers after a restart](AGENTS_AND_FEATURES.md#workers-after-a-restart)).
+- **One agent at a time.** A machine ends what is left of the old session before it opens the one
+  that goes on.
+- **Asked again.** A turn that waited on an approval, a question or a plan goes on as well, and is
+  told to ask again: a restart drops the card.
+- **Left for its people:** a thread whose turn a person had stopped; one that is archived, done, or
+  waiting for a usage limit, a machine or a session switch; one with a message queued, which opens
+  it anyway; an orchestrator in a paused workspace or in the middle of a handoff; a worker whose
+  workspace is paused or whose orchestrator is gone; and one carried on 3 times in the last hour
+  already, however it was cut.
+- **Workers** go on too, unless **Resume workers on restart** was set, which then decides. Until
+  it is set, the settings page shows it off, though the deployment's choice is on. A worker that
+  waited on a card is left, as that setting always did.
+- **A machine gone for good.** A thread moved to a new one with `lost: true`
+  ([moving a thread](THREAD_PROFILES.md#moving-a-thread-to-another-machine)) carries on the turn the
+  old one took with it the same way: in a new session given the recent turns, told that its files
+  there are gone. A machine lost over an hour ago leaves its turn to the thread's people, and so does
+  `continueTurn: false`, for work the platform has given up on.
+
+The [event sink](DOCKER.md#event-sink) is told of every turn a restart or a lost machine cut off,
+before anything carries it on: `turn.cut` `{id, turnId, startedAt}`. A platform that sits between
+the agents and other services can use it to hold back a call the thread had already made in that
+turn. So nothing is carried on until the receiver has confirmed the event: a restart waits a minute
+for it, a move 20 seconds. Unconfirmed by then, the turns are left for their people.
+
+Unset, only that setting has anything continued. Either way the
+[event sink](DOCKER.md#event-sink) is told of each cut turn that nothing carries on: a
+`thread.status` of `error` whose `detail` says the restart cut it off, so a receiver doesn't show
+the thread at work for good.
 
 ## Calls into the server
 
@@ -202,6 +244,43 @@ server looks at GitHub and decides, as it does after a look of its own, so a cal
 or for nothing runs nothing twice. A routine that is watched for is still looked at once a day, for
 a call that never came. After a call the server sends the whole list again, so a scheduler that
 begins to watch for a routine's events calls once to say so.
+
+### Pull requests waited on
+
+A stopped server hears no repository event, so an agent waiting on a pull request would be told
+only when its wake's fallback time came, up to a week later. With `GRAM_SCHEDULER_URL` set and
+`GRAM_REPO_EVENTS=pushed`, the server also tells the scheduler which pull requests its agents wait
+on:
+
+```http
+PUT <GRAM_SCHEDULER_URL>/repo-waits
+Authorization: Bearer <GRAM_SCHEDULER_TOKEN>
+
+{ "waits": [ { "repo": "acme/web", "number": 12, "kinds": ["pull_request", "check"] } ] }
+```
+
+- The body is the whole list, and replaces the last one: an empty list is waiting on nothing. It
+  is sent seconds after the server starts and after each change, and carries at most 200, those of
+  the threads last active.
+- A pull request is in it while a wake (`schedule_wake` with `onPr`) or a dependency (`depends_on`)
+  waits on it, and while a thread monitors its checks or reviews, babysits it or merges it when
+  ready. A parked thread waits on nothing, nor does one in a paused workspace, and a pull request
+  that merged or closed is waited on by nobody.
+- `repo` is in lower case; compare it without regard to case.
+- `kinds` are the kinds of [event](#pushed-repository-events) that can end the wait. An event of
+  another kind needn't start the server.
+
+For an event that matches, start the server and send it the event on `/embed/v1/repo-events`. The
+wait stays registered until the server withdraws it: the server reads the pull request and decides
+whether the wait is over, so a mistaken match costs one start and one read. A scheduler that
+doesn't keep these answers `404`; the server carries on without, and offers the list again every ten
+minutes.
+
+GitHub names no number in a check on a fork's pull request, nor in a commit status, so neither
+matches a wait. Those are seen when the server next runs, at the latest at the wake's fallback time.
+
+Watched workflow runs (`run_monitor`), event routines and wakes on other conditions, such as a
+branch moving, aren't in the list. They are looked at while the server runs, and by their own time.
 
 ## An object store
 
