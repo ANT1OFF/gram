@@ -126,7 +126,7 @@ test("Archive parks a quiet feature's workers; a busy one says why", async ({ pa
 
   // auth-refresh is merged, with nothing running: its worker is under Done, and Archive parks it.
   const parked = await page.evaluate(async (id) => {
-    const ledger = await window.gramMock!.orchestratorLedger(id as never);
+    const ledger = await window.gramMock!.orchestratorLedger(id);
     return ledger.features.find((each) => each.feature === "auth-refresh")!.workers[0]!.threadId;
   }, made.workspaceId);
   const done = page.getByTestId("workers-group-done");

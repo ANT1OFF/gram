@@ -54,7 +54,7 @@ describe("ship", () => {
   it("merges each at the commit shown, then gives the orchestrator the next step", async () => {
     const calls = api();
     await ship(
-      calls as never,
+      calls,
       WORKSPACE,
       [item("1"), item("2")],
       { strategy: "squash", after: " Deploy it. " },
@@ -77,7 +77,7 @@ describe("ship", () => {
   it("leaves out one that changed since it was shown, and goes on to the next", async () => {
     const calls = api();
     await ship(
-      calls as never,
+      calls,
       WORKSPACE,
       [item("1", "older"), item("2")],
       { after: "Deploy it." },
@@ -94,26 +94,26 @@ describe("ship", () => {
   it("says nothing to the orchestrator when nothing merged or there is no next step", async () => {
     const refused = api();
     refused.prMerge.mockRejectedValue(new Error("Merge refused"));
-    await ship(refused as never, WORKSPACE, [item("1")], { after: "Deploy it." }, ORCHESTRATOR);
+    await ship(refused, WORKSPACE, [item("1")], { after: "Deploy it." }, ORCHESTRATOR);
     expect(run().states["1"]).toEqual({ at: "failed", problem: "Merge refused" });
     expect(refused.send).not.toHaveBeenCalled();
 
     const calls = api();
-    await ship(calls as never, WORKSPACE, [item("1")], { after: "  " }, ORCHESTRATOR);
+    await ship(calls, WORKSPACE, [item("1")], { after: "  " }, ORCHESTRATOR);
     expect(calls.send).not.toHaveBeenCalled();
   });
 
   it("does not start again while it is under way, and stays under way with its sheet closed", async () => {
     const calls = api();
-    let merged = () => {};
-    calls.prMerge.mockReturnValueOnce(new Promise<void>((done) => (merged = done)));
+    const merge = Promise.withResolvers<void>();
+    calls.prMerge.mockReturnValueOnce(merge.promise);
     useShipStore.getState().show(WORKSPACE);
-    const first = ship(calls as never, WORKSPACE, [item("1")], {}, undefined);
-    await ship(calls as never, WORKSPACE, [item("2")], {}, undefined);
+    const first = ship(calls, WORKSPACE, [item("1")], {}, undefined);
+    await ship(calls, WORKSPACE, [item("2")], {}, undefined);
     useShipStore.getState().close();
     useShipStore.getState().show(WORKSPACE);
     expect(run().running).toBe(true);
-    merged();
+    merge.resolve();
     await first;
     expect(calls.prMerge).toHaveBeenCalledTimes(1);
     // Opened again once it is done, it starts clean.

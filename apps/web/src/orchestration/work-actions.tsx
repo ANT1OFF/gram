@@ -149,7 +149,6 @@ export function PhoneWorkBar({ threadId }: { threadId: ThreadId }) {
   const orchestrator = summary?.thread.spawnedBy?.threadId;
   if (orchestrator === undefined) return null;
   if (comments === 0 && reviewablePr(summary) === undefined) return null;
-  const { setPanelExpanded } = useLayoutStore.getState();
   return (
     <div
       ref={bar}
@@ -162,7 +161,7 @@ export function PhoneWorkBar({ threadId }: { threadId: ThreadId }) {
         size="default"
         onNext={() => openThreadPanel(orchestrator, "workers")}
         onAsk={() => {
-          setPanelExpanded(false);
+          useLayoutStore.getState().setPanelExpanded(false);
           focusPaneComposer(useLayoutStore.getState().grid.focused, { always: true });
         }}
       />

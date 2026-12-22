@@ -22,6 +22,9 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { oneOf } from "@/lib/one-of";
 
+import { FIRST_WORK_PANEL, panelForKind, storedPanels, type PanelPlace } from "./panel-place";
+import { openWorkWidth, WORK_LIST_WIDTH } from "./work-width";
+
 export type RightPanelTab = PanelTab;
 
 export interface WidthBounds {
@@ -56,11 +59,6 @@ export const REVIEW_STRIP_WIDTH = 300;
 /** The strip in a window too narrow for it beside a readable review: its way back and title only. */
 export const REVIEW_STRIP_RAIL = 48;
 const REVIEW_FOCUS_MIN = 640;
-/** The Work list's width until the user drags the panel: room for a row's answers. */
-export const WORK_LIST_WIDTH = 408;
-/** The share of the window an open piece of work takes, once the chat has its own minimum. */
-const WORK_OPEN_SHARE = 0.6;
-const WORK_OPEN_MIN = 960;
 
 /** The strip a review in focus leaves the chat in a window this wide. */
 export const reviewStripWidth = (windowWidth: number): number =>
@@ -122,12 +120,6 @@ export const reviewSized = (
 const besideOwnChat = (state: Pick<LayoutState, "panelTab" | "chatBusy">): boolean =>
   isReviewTab(state.panelTab) && state.chatBusy !== true;
 
-const openWorkWidth = (windowWidth: number, sidebarWidth: number): number =>
-  Math.min(
-    windowWidth - sidebarWidth - CHAT_MIN_WIDTH,
-    Math.max(WORK_OPEN_MIN, Math.round(windowWidth * WORK_OPEN_SHARE)),
-  );
-
 /**
  * The width the panel asks for on its tab beside a `sidebarWidth` overview, before the window has
  * its say: a review's own width (the remembered drag, else `REVIEW_WIDTH_SHARE` of the window as far
@@ -142,7 +134,10 @@ export const panelWidthFor = (
 ): number => {
   const { panelWidth, windowWidth } = state;
   if (state.workOpen === true)
-    return state.reviewWidth ?? Math.max(panelWidth, openWorkWidth(windowWidth, sidebarWidth));
+    return (
+      state.reviewWidth ??
+      Math.max(panelWidth, openWorkWidth(windowWidth, sidebarWidth, CHAT_MIN_WIDTH))
+    );
   if (state.panelTab === "workers")
     return panelWidth === PANEL_WIDTH.default ? WORK_LIST_WIDTH : panelWidth;
   return besideOwnChat(state)
@@ -195,7 +190,7 @@ export const panelBoundsFor = (
   sidebar: number,
 ): WidthBounds => panelBounds(state.windowWidth, sidebar, chatMinWidth(state, sidebar));
 
-interface ShellContext {
+export interface ShellContext {
   windowWidth: number;
   threadInView: boolean;
   threadQuiet?: boolean | undefined;
@@ -570,36 +565,6 @@ export interface SidePanels {
 
 const OVERVIEW_SIDEBAR_MODES: readonly OverviewSidebar[] = ["open", "compact", "hidden"];
 
-/** Whether the panel is open, and on what: kept apart for orchestrators and for every other thread. */
-export interface PanelPlace {
-  readonly open: boolean;
-  readonly tab: RightPanelTab;
-}
-
-const FIRST_WORK_PANEL: PanelPlace = { open: true, tab: "workers" };
-
-/** The panel beside a coding thread, which settings keep, whichever kind of thread is in view. */
-export const threadPanel = (
-  state: Pick<LayoutState, "panelOpen" | "panelTab" | "atOrchestrator" | "panelElsewhere">,
-): PanelPlace =>
-  state.atOrchestrator ? state.panelElsewhere : { open: state.panelOpen, tab: state.panelTab };
-
-const panelForKind = (state: LayoutState, context: ShellContext): Partial<LayoutState> => {
-  const atOrchestrator = context.orchestrator === true;
-  const asked = state.panelAskedFor;
-  const settled = context.threadId === asked ? { panelAskedFor: undefined } : {};
-  if (!context.threadInView || atOrchestrator === state.atOrchestrator) return settled;
-  const left = { open: state.panelOpen, tab: state.panelTab };
-  if (asked !== undefined && context.threadId === asked) {
-    const panelElsewhere: PanelPlace = atOrchestrator
-      ? { open: true, tab: "diff" }
-      : FIRST_WORK_PANEL;
-    return { ...settled, atOrchestrator, panelElsewhere };
-  }
-  const { open, tab } = state.panelElsewhere;
-  return { ...settled, atOrchestrator, panelOpen: open, panelTab: tab, panelElsewhere: left };
-};
-
 /** Stored side-panel state; malformed values are dropped so the defaults apply. */
 export function sanitizeSidePanels(
   raw: unknown,
@@ -613,16 +578,8 @@ export function sanitizeSidePanels(
   const panelWidth = r.get("panelWidth");
   const panelTab = oneOf(PANEL_TABS, r.get("panelTab"));
   const overviewSidebar = oneOf(OVERVIEW_SIDEBAR_MODES, r.get("overviewSidebar"));
-  const elsewhere = fieldsOf(r.get("panelElsewhere"));
-  const otherTab = oneOf(PANEL_TABS, elsewhere.get("tab"));
-  const otherOpen = elsewhere.get("open");
   return {
-    ...(otherTab === undefined || typeof otherOpen !== "boolean"
-      ? {}
-      : {
-          panelElsewhere: { open: otherOpen, tab: otherTab },
-          atOrchestrator: r.get("atOrchestrator") === true,
-        }),
+    ...storedPanels(raw, PANEL_TABS),
     ...(typeof sidebarWidth === "number"
       ? { sidebarWidth: clampWidth(sidebarWidth, SIDEBAR_WIDTH) }
       : {}),

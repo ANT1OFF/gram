@@ -229,9 +229,9 @@ test("in the Work list, a worker that asks opens beside the chat on its question
   page,
 }) => {
   const made = await start(page);
-  const row = threadRow(page, made.working);
-  await expect(row).toHaveAttribute("data-asking", "true");
-  await row.click();
+  const asker = threadRow(page, made.working);
+  await expect(asker).toHaveAttribute("data-asking", "true");
+  await asker.click();
   await expect(page.getByTestId("beside-dock")).toHaveAttribute("data-thread-id", made.working);
   await expect(page.getByTestId("beside-tab-thread")).toHaveAttribute("aria-selected", "true");
 });

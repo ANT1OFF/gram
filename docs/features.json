@@ -209,8 +209,22 @@
           {
             "click": {
               "role": "button",
+              "name": "billing-api",
+              "exact": false,
+              "in": {
+                "role": "region",
+                "name": "Orchestrators"
+              }
+            }
+          },
+          {
+            "click": {
+              "role": "button",
               "name": "Idempotent refund webhooks",
-              "exact": false
+              "exact": false,
+              "in": {
+                "testid": "workers-panel"
+              }
             }
           }
         ],
@@ -410,12 +424,28 @@
           {
             "click": {
               "role": "button",
-              "name": "Search in Settings",
+              "name": "Gram",
               "exact": false,
               "in": {
                 "role": "region",
                 "name": "Orchestrators"
               }
+            }
+          },
+          {
+            "click": {
+              "role": "button",
+              "name": "Search in Settings",
+              "exact": false,
+              "in": {
+                "testid": "workers-panel"
+              }
+            }
+          },
+          {
+            "click": {
+              "role": "button",
+              "name": "Open in the main view"
             }
           },
           {
@@ -457,12 +487,28 @@
           {
             "click": {
               "role": "button",
-              "name": "Search in Settings",
+              "name": "Gram",
               "exact": false,
               "in": {
                 "role": "region",
                 "name": "Orchestrators"
               }
+            }
+          },
+          {
+            "click": {
+              "role": "button",
+              "name": "Search in Settings",
+              "exact": false,
+              "in": {
+                "testid": "workers-panel"
+              }
+            }
+          },
+          {
+            "click": {
+              "role": "button",
+              "name": "Open in the main view"
             }
           },
           {
@@ -513,12 +559,28 @@
           {
             "click": {
               "role": "button",
-              "name": "Search in Settings",
+              "name": "Gram",
               "exact": false,
               "in": {
                 "role": "region",
                 "name": "Orchestrators"
               }
+            }
+          },
+          {
+            "click": {
+              "role": "button",
+              "name": "Search in Settings",
+              "exact": false,
+              "in": {
+                "testid": "workers-panel"
+              }
+            }
+          },
+          {
+            "click": {
+              "role": "button",
+              "name": "Open in the main view"
             }
           },
           {
@@ -663,12 +725,28 @@
           {
             "click": {
               "role": "button",
-              "name": "Search in Settings",
+              "name": "Gram",
               "exact": false,
               "in": {
                 "role": "region",
                 "name": "Orchestrators"
               }
+            }
+          },
+          {
+            "click": {
+              "role": "button",
+              "name": "Search in Settings",
+              "exact": false,
+              "in": {
+                "testid": "workers-panel"
+              }
+            }
+          },
+          {
+            "click": {
+              "role": "button",
+              "name": "Open in the main view"
             }
           },
           {

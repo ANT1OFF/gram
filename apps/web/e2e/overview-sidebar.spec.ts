@@ -173,26 +173,28 @@ test("lists the workspaces in the switcher's order, the current one's live worke
   ]);
   const asking = list(page).locator('[data-testid="workers-panel-row"][data-asking="true"]');
   await expect(asking.first()).toBeVisible();
-  await expect(list(page).getByTestId("workers-group-needs").locator(asking)).toHaveCount(
-    await asking.count(),
-  );
+  await expect(
+    list(page)
+      .getByTestId("workers-group-needs")
+      .locator('[data-testid="workers-panel-row"][data-asking="true"]'),
+  ).toHaveCount(await asking.count());
   for (const each of expected) {
     const row = worker(page, each.id);
     await expect(row.getByTestId("overview-worker-title")).toHaveText(each.title);
-    const asking = (await row.getAttribute("data-asking")) === "true";
+    const asks = (await row.getAttribute("data-asking")) === "true";
     // The now line is always in the row's name, or what it waits on in its place (`rowWaiting`);
     // on the row only if it says more than the dot.
     const waits = row.getByTestId("overview-worker-waiting");
     // Its title is the wait's label, then its whole words on the next line.
     const waiting =
       (await waits.count()) === 0 ? undefined : (await waits.getAttribute("title"))?.split("\n")[0];
-    const now = asking ? "Asks you" : (waiting ?? each.now);
+    const now = asks ? "Asks you" : (waiting ?? each.now);
     // At work, it says what it is doing in place of its card's now line, in both lists.
     const doing = await row.getByTestId("overview-worker-doing").count();
     if (doing === 0) expect(await row.getAttribute("aria-label")).toContain(`, ${now}`);
     const line = row.getByTestId("overview-worker-now");
     // An ask says its question, after "Asks you".
-    if (asking) await expect(line).toHaveText(/^Asks you/);
+    if (asks) await expect(line).toHaveText(/^Asks you/);
     else if (["working", "briefed", "in review", "idle"].includes(now)) {
       await expect(line).toHaveCount(0);
     }

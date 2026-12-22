@@ -36,10 +36,7 @@ const sheet = (page: Page) => page.getByTestId("ship-sheet");
 const focusedId = (page: Page) =>
   page.evaluate(() => document.activeElement?.getAttribute("data-thread-id") ?? "");
 const prState = (page: Page, threadId: string) =>
-  page.evaluate(
-    (id) => window.gramMock!.world.summary(id as never).git?.pr?.state,
-    threadId as string,
-  );
+  page.evaluate((id) => window.gramMock!.world.summary(id as never).git?.pr?.state, threadId);
 
 test("work goes from To review to shipped without leaving the orchestrator, by the keys alone", async ({
   page,
@@ -138,8 +135,8 @@ test("a new push after Looks good puts the work back in To review", async ({ pag
   await expect(ship(page)).toHaveText("Ship 1");
   await page.evaluate((id) => {
     const mock = window.gramMock!;
-    const git = mock.world.summary(id as never).git!;
-    mock.world.publishGit(id as never, {
+    const git = mock.world.summary(id).git!;
+    mock.world.publishGit(id, {
       ...git,
       pr: { ...git.pr!, headRefOid: "f".repeat(40) },
     });
@@ -161,22 +158,19 @@ test("a worker's question is answered from its row, with Undo at hand", async ({
   await expect(asking).toBeVisible();
   await expect(answers).toHaveCount(0);
   await page.evaluate((id) => {
-    window.gramMock!.simulateRequest(
-      id as never,
-      {
-        kind: "question",
-        id: "r-bare" as never,
-        toolUseId: "toolu_bare",
-        questions: [
-          {
-            question: "Which queue does it read from?",
-            header: "Queue",
-            multiSelect: false,
-            options: [{ label: "Mail" }, { label: "Jobs" }],
-          },
-        ],
-      } as never,
-    );
+    window.gramMock!.simulateRequest(id, {
+      kind: "question",
+      id: "r-bare" as never,
+      toolUseId: "toolu_bare",
+      questions: [
+        {
+          question: "Which queue does it read from?",
+          header: "Queue",
+          multiSelect: false,
+          options: [{ label: "Mail" }, { label: "Jobs" }],
+        },
+      ],
+    } as never);
   }, made.working);
   await expect(answers).toHaveText(["Mail", "Jobs"]);
   await answers.last().click();

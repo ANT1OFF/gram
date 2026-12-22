@@ -114,6 +114,7 @@ test("taken off the page it closes its connection, and mounts again where it was
       subscriptions++;
     },
   });
+  await page.clock.install();
   await page.goto("/w/acme/govern/limits?session-test");
   await expect(page.getByTestId("fixture-cap")).toBeVisible();
   await expect.poll(() => subscriptions).toBeGreaterThan(0);
@@ -126,7 +127,7 @@ test("taken off the page it closes its connection, and mounts again where it was
     await expect(page.getByTestId("app-shell")).toHaveCount(0);
     await expect.poll(() => open.size).toBe(0);
     const before = { opens, subscriptions };
-    await page.waitForTimeout(1_500);
+    await page.clock.runFor(60_000);
     expect(opens, `redials after unmount ${round}`).toBe(before.opens);
     // Your own pages take the address meanwhile; mounted again it opens on the one there now.
     const path = round === 1 ? "/w/acme/govern/members" : "/w/acme/govern/limits";

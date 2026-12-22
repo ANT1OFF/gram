@@ -583,10 +583,10 @@ test("a new workspace is one sheet, and what it should work on is briefed into a
   await expect(sheet.getByTestId("new-workspace-add")).toHaveAttribute("aria-expanded", "true");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(sheet.getByRole("alert")).toHaveText("Pick at least one repository.");
-  const list = sheet.getByTestId("new-workspace-checklist");
+  const checklist = sheet.getByTestId("new-workspace-checklist");
   // A ticked row becomes a chip and leaves the list, so it is clicked rather than checked.
-  await list.getByRole("checkbox", { name: /^api/ }).click();
-  await list.getByRole("checkbox", { name: /^web/ }).click();
+  await checklist.getByRole("checkbox", { name: /^api/ }).click();
+  await checklist.getByRole("checkbox", { name: /^web/ }).click();
   await expect(sheet.getByTestId("new-workspace-repo")).toHaveText(["api", "web"]);
   await sheet
     .getByLabel("What should it work on?")

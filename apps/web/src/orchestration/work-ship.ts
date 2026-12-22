@@ -28,9 +28,7 @@ interface ShipRun {
 }
 
 interface ShipStore {
-  /** The workspace whose sheet is open. */
   readonly open: WorkspaceId | undefined;
-  /** By workspace id: kept when the sheet closes, since shipping goes on. */
   readonly runs: Readonly<Record<string, ShipRun>>;
   show: (workspaceId: WorkspaceId) => void;
   close: () => void;

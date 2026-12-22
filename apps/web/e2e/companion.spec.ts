@@ -419,6 +419,7 @@ test("Activity opens the agent's steps beside the chat, and they follow the work
   // nor the folded panel's chip beside it.
   const showActivity = page
     .getByRole("button", { name: /show activity/i })
+    .and(page.locator(':not([data-testid="show-activity"])'))
     .filter({ visible: true });
   const activity = page.getByTestId("companion-activity-tool");
   await expect(activity).toHaveAccessibleName("Show activity");
@@ -527,7 +528,9 @@ test("folded Activity can reopen after switching to a workspace without a compos
   await page.keyboard.press("ControlOrMeta+Alt+6");
   const avatar = page.getByTestId("companion-avatar");
   await avatar.click();
-  const activity = page.getByRole("button", { name: "Show activity" });
+  const activity = page
+    .getByRole("button", { name: "Show activity" })
+    .and(page.locator(':not([data-testid="show-activity"])'));
   await activity.click();
   const side = page.getByTestId("companion-side");
   await side.getByRole("button", { name: "Minimise" }).click();

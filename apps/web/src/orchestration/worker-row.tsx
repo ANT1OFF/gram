@@ -670,7 +670,6 @@ function WorkerNow({
   row: OverviewWorkerRow;
   asking: boolean;
   question?: string | undefined;
-  /** The job it runs, or what its next one waits behind. */
   job?: { readonly title: string; readonly line: string } | undefined;
   tone: RailTone;
   prs?: readonly { readonly number: number }[];

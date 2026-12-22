@@ -245,7 +245,7 @@ const openOrchestratorOf = async <Made extends { readonly orchestratorThreadId: 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/t/t-flaky");
   await threadRow(page, "t-flaky").waitFor();
-  const made = (await page.evaluate(seed)) as Made;
+  const made = await page.evaluate<Made>(seed);
   await openOrchestrator(page, made.orchestratorThreadId);
   await page.getByLabel("Message", { exact: true }).waitFor();
   // Past the arrivals' motion, so both runs capture a still frame.

@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { openOrchestrator } from "./thread-row";
+import { openOrchestrator, openWorkerFull } from "./thread-row";
 
 // The user pins a page a worker drafted, from the Preview tab; it opens in the Pages tab under
 // Gram's own header, and an agent's newer version waits for the user's Show it. The mock API keeps
@@ -36,18 +36,14 @@ const shoot = async (page: Page, name: string) => {
   await page.screenshot({ path: join(SHOTS, `${name}.png`) });
 };
 
-/** The report scenario's worker, opened from its orchestrator's feature card as a user would. */
+/** The report scenario's worker, opened from its orchestrator's Work list as a user would. */
 const start = async (page: Page) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/t/t-flaky");
   await page.waitForFunction(() => window.gramMock !== undefined);
   const made = await page.evaluate(() => window.gramMock!.simulateOrchestration("report"));
   await openOrchestrator(page, made.orchestratorThreadId);
-  await page
-    .getByRole("link", { name: "Return rate-limit headers" })
-    .first()
-    .click({ modifiers: ["ControlOrMeta"] });
-  await page.waitForURL(new RegExp(`/t/${made.workerThreadId}$`));
+  await openWorkerFull(page, made.workerThreadId);
   return made;
 };
 

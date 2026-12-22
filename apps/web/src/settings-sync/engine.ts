@@ -12,7 +12,8 @@ import type { StoreApi } from "zustand";
 
 import { isNotImplemented } from "@/api/errors";
 import type { Api } from "@/api/types";
-import { threadPanel, type LayoutState } from "@/stores/layout";
+import type { LayoutState } from "@/stores/layout";
+import { threadPanel } from "@/stores/panel-place";
 import type { ThemeStore } from "@/theme/store";
 
 import {

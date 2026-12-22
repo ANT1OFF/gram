@@ -1,6 +1,7 @@
 import type { ShipSettings, WorkspaceId } from "@gram/contracts";
 import { Check, CircleAlert, Rocket } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { useApi } from "@/api/context";
 import { errorMessage } from "@/api/errors";
@@ -29,13 +30,21 @@ const NO_SHIP: ShipSettings = {};
 /** A workspace's pull requests a person can ship now, those that look good first. */
 export function useShipItems(workspaceId: WorkspaceId): readonly ShipItem[] {
   const { groups } = useWorkerGroups(workspaceId);
-  const byId = useThreadsStore((s) => s.byId);
+  const summaries = useThreadsStore(
+    useShallow((s) =>
+      groups
+        .flatMap((group) => group.rows)
+        .map((row) => s.byId[row.threadId])
+        .filter((summary) => reviewablePr(summary) !== undefined),
+    ),
+  );
   const approved = useLooksGood();
   return useMemo(() => {
+    const byId = new Map(summaries.map((summary) => [summary?.thread.id, summary]));
     const items = groups
       .flatMap((group) => group.rows)
       .flatMap((row): ShipItem[] => {
-        const summary = byId[row.threadId];
+        const summary = byId.get(row.threadId);
         const pr = reviewablePr(summary);
         const stage = reviewStage(summary, approved);
         return pr === undefined || stage === undefined
@@ -46,7 +55,7 @@ export function useShipItems(workspaceId: WorkspaceId): readonly ShipItem[] {
       ...items.filter((item) => item.stage === "ship"),
       ...items.filter((item) => item.stage === "review"),
     ];
-  }, [groups, byId, approved]);
+  }, [groups, summaries, approved]);
 }
 
 /** Ship for one workspace, wherever it stands. */
@@ -120,7 +129,6 @@ function ShipBody({ workspaceId, onClose }: { workspaceId: WorkspaceId; onClose:
   const picked = (item: ShipItem) => picks[item.pr.key] ?? item.stage === "ship";
   const going = offered.filter(picked);
   const bases = [...new Set(items.flatMap(({ pr }) => pr.pr.baseRef ?? []))];
-  useEffect(() => setPicks({}), [workspaceId]);
 
   const start = () => {
     const next: ShipSettings = {

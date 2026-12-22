@@ -1,7 +1,8 @@
 import type { ThreadId } from "@gram/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 
+import { useExternalSync } from "@/lib/effects";
 import { useRouteThreadId } from "@/shell/route-params";
 import { fitShell, useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
@@ -29,21 +30,21 @@ export function useBesideSync() {
     worker === undefined ? false : s.byId[worker] !== undefined,
   );
   const paneShown = useLayoutStore((s) => fitShell(s).panel !== "none");
-  useEffect(() => {
+  useExternalSync(() => {
     if (!paneShown && useBesideStore.getState().current !== undefined) {
       useBesideStore.setState({ current: undefined });
     }
   }, [paneShown]);
   const ready = useThreadsStore((s) => s.ready);
   const route = useRouteThreadId();
-  useEffect(() => {
+  useExternalSync(() => {
     if (ready && restored) checkRestored(route);
   }, [ready, restored, route]);
-  useEffect(() => {
+  useExternalSync(() => {
     if (worker !== undefined && ready && !known && !record) closeBeside();
   }, [worker, ready, known, record]);
   const lastRoute = useRef(route);
-  useEffect(() => {
+  useExternalSync(() => {
     if (lastRoute.current === route) return;
     lastRoute.current = route;
     const open = useBesideStore.getState().worker;
@@ -57,10 +58,6 @@ export function useBesideSync() {
   useWorkAddress(route, ready);
 }
 
-/**
- * Keeps the open piece of work in the address, `/t/<orchestrator>?work=<worker>`: a link or a
- * reload opens it again, and Back closes it. Whichever of the two changed is followed.
- */
 function useWorkAddress(route: ThreadId | undefined, ready: boolean) {
   const { work } = useSearch({ strict: false });
   const shown = useBesideStore(besideShown);
@@ -69,7 +66,7 @@ function useWorkAddress(route: ThreadId | undefined, ready: boolean) {
     work: undefined,
     shown: undefined,
   });
-  useEffect(() => {
+  useExternalSync(() => {
     if (!ready || route === undefined) return;
     const last = synced.current;
     if (shown !== last.shown || (shown !== undefined && shown === work)) {
