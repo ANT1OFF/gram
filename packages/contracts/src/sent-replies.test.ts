@@ -363,6 +363,49 @@ describe("closingWords after a digest", () => {
     expect(shown(old(), digest("t2"), asked)).toBe(true);
   });
 
+  it("judges every digest of a turn, also those steered into it", () => {
+    for (const first of [sends(), old()]) {
+      const failure = reply("t2", LOOK, text("The deploy failed."));
+      const steered = [ask("t1"), first, digest("t2"), reply("t2", LOOK), digest("t2", "error")];
+      expect(closingWords([...steered, failure], false).has(failure.id)).toBe(true);
+      const quietLast = [...steered, digest("t2"), failure];
+      expect(closingWords(quietLast, false).has(failure.id)).toBe(true);
+      const sentBefore = [ask("t1"), first, digest("t2"), reply("t2", send("Search is live."))];
+      const since = [...sentBefore, digest("t2", "error"), failure];
+      expect(closingWords(since, false).has(failure.id)).toBe(true);
+    }
+  });
+
+  it("tells a pause once, whichever turn brought it", () => {
+    const paused = { paused: { reason: "budget" } } as unknown as Partial<OrchestrationDigest>;
+    const noted = [reply("t2", text("Paused.")), reply("t3", text("Still paused."))] as const;
+    const thread = [ask("t1"), sends(), digest("t2", undefined, paused), noted[0]];
+    const words = closingWords([...thread, digest("t3", undefined, paused), noted[1]], false);
+    expect(noted.map(({ id }) => words.has(id))).toEqual([true, false]);
+  });
+
+  it("keeps the words after a message that failed, a final step or a notification", () => {
+    const beside = [
+      refused("Search is live."),
+      tool("mcp__gram__merge_when_ready"),
+      tool("mcp__gram__notify_user"),
+      tool("mcp__gram__forward_question"),
+    ];
+    for (const part of beside) {
+      expect(shown(sends(), digest("t2"), reply("t2", part, text("Done.")))).toBe(true);
+      expect(shown(old(), digest("t2"), reply("t2", part, text("Done.")))).toBe(true);
+    }
+  });
+
+  it("before messages were sent, keeps what was said on a report or a question in triage", () => {
+    const report = { reports: [{}] } as unknown as Partial<OrchestrationDigest>;
+    const triage = { questions: { triage: [{}], closed: [] } } as unknown as typeof report;
+    for (const patch of [report, triage]) {
+      expect(shown(old(), digest("t2", undefined, patch), note())).toBe(true);
+      expect(shown(sends(), digest("t2", undefined, patch), note())).toBe(false);
+    }
+  });
+
   it("shows the answer to a person who wrote into the digest's turn", () => {
     const answer = reply("t2", text("Tuesday."));
     const thread = [ask("t1"), sends(), digest("t2"), ask("t2"), answer];

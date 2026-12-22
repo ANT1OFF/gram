@@ -321,72 +321,107 @@ export const endedUnanswered = (messages: ReadonlyArray<Message>): boolean => {
 export const replyDue = (messages: ReadonlyArray<Message>): boolean =>
   endedUnanswered(messages) && !sinceAsked(messages).some(isReplyReminder);
 
-const splitWhereThePersonWrote = (
+type News = "failed" | "other" | "none";
+
+const digestIn = (message: Message): OrchestrationDigest | undefined =>
+  message.parts.find((part) => part.type === "data-orchestration-digest")?.data;
+
+const newsOf = (digest: OrchestrationDigest, previous: OrchestrationDigest | undefined): News => {
+  const kinds = streamLinesOf(digest, previous).map((line) => line.kind);
+  if (kinds.some((kind) => kind === "failed" || kind === "paused")) return "failed";
+  return kinds.length > 0 ||
+    digest.variant === "boot" ||
+    digest.variant === "away" ||
+    digest.userAwayMinutes !== undefined ||
+    digest.reports.length > 0 ||
+    (digest.questions?.triage.length ?? 0) > 0
+    ? "other"
+    : "none";
+};
+
+const newsByMessage = (messages: ReadonlyArray<Message>): ReadonlyMap<string, News> => {
+  const news = new Map<string, News>();
+  let previous: OrchestrationDigest | undefined;
+  for (const message of messages) {
+    const digest = digestIn(message);
+    if (digest === undefined) continue;
+    news.set(message.id, newsOf(digest, previous));
+    previous = digest;
+  }
+  return news;
+};
+
+const exchangesOf = (
   turn: ReadonlyArray<Message>,
+  news: ReadonlyMap<string, News>,
 ): ReadonlyArray<ReadonlyArray<Message>> => {
   const exchanges: Array<Array<Message>> = [[]];
   for (const message of turn) {
-    if (isFromPerson(message) && exchanges.at(-1)!.length > 0) exchanges.push([]);
+    const opens = isFromPerson(message) || news.get(message.id) === "failed";
+    if (opens && exchanges.at(-1)!.length > 0) exchanges.push([]);
     exchanges.at(-1)!.push(message);
   }
   return exchanges;
 };
 
-const digestIn = (turn: ReadonlyArray<Message>): OrchestrationDigest | undefined =>
-  turn[0]?.parts.find((part) => part.type === "data-orchestration-digest")?.data;
+const gramTools = (...names: ReadonlyArray<string>): ReadonlySet<string> =>
+  new Set(names.map((name) => `mcp__gram__${name}`));
 
-const FILED_FOR_THEM: ReadonlySet<string> = new Set(
-  ["ask_user", "wait_on_user", "notify_user", "forward_question"].map(
-    (name) => `mcp__gram__${name}`,
-  ),
-);
+const ACTS_FOR_GOOD = gramTools("merge_when_ready", "set_auto_merge", "report_issue");
+const RAISED_TO_THEM = gramTools("notify_user", "forward_question");
+const FILED_FOR_THEM = gramTools("ask_user", "wait_on_user");
+
+const calls = (exchange: ReadonlyArray<Message>, names: ReadonlySet<string>): boolean =>
+  exchange.some((message) => message.parts.some((part) => names.has(toolName(part) ?? "")));
+
+const sendFailed = (exchange: ReadonlyArray<Message>): boolean =>
+  exchange.some((message) => message.parts.some((part) => sentMessageOf(part)?.state === "failed"));
 
 const notedOnly = (
-  turn: ReadonlyArray<Message>,
-  digest: OrchestrationDigest,
-  previous: OrchestrationDigest | undefined,
+  exchange: ReadonlyArray<Message>,
+  news: ReadonlyMap<string, News>,
   sends: boolean,
 ): boolean => {
-  const kinds = streamLinesOf(digest, previous).map((line) => line.kind);
-  if (sends) return !kinds.some((kind) => kind === "failed" || kind === "paused");
-  return (
-    kinds.length === 0 &&
-    digest.variant !== "boot" &&
-    digest.variant !== "away" &&
-    digest.userAwayMinutes === undefined &&
-    !turn.some((message) => message.parts.some((part) => FILED_FOR_THEM.has(toolName(part) ?? "")))
+  const brought = exchange.flatMap((message) =>
+    message.role === "user" ? [news.get(message.id)] : [],
   );
+  if (brought.length === 0 || brought.some((each) => each === undefined || each === "failed"))
+    return false;
+  if (sendFailed(exchange) || calls(exchange, ACTS_FOR_GOOD) || calls(exchange, RAISED_TO_THEM))
+    return false;
+  return sends || (brought.every((each) => each === "none") && !calls(exchange, FILED_FOR_THEM));
 };
 
 /**
  * Where each finished turn left its answer in plain words, by message id: the first part of that
  * message's text to show. What the agent wrote before the person wrote into its turn counts only as
- * an answer, not for want of better. An orchestrator's notes on a digest are no answer: once it sends
- * its messages, whatever it closes with, unless the digest told of a failure, which must not
- * disappear when nobody was told; before it did, what follows a digest that changed nothing for the
- * person, where it filed nothing for them. The last turn is left out while it runs (`running`), when nobody can say yet which
- * of its words are the answer.
+ * an answer, not for want of better.
+ *
+ * An orchestrator's notes on its digests are no answer, and are left out: once it sends its
+ * messages, all of them; before it did, those on digests that brought nothing for the person. Kept
+ * whatever the digests say: words on a failure, words after a message that could not be sent, and
+ * words beside a step that can't be undone or a notification. A failure steered into a turn starts
+ * a new stretch of it, so a message sent before doesn't stand for the words on it.
+ *
+ * The last turn is left out while it runs (`running`), when nobody can say yet which of its words
+ * are the answer.
  */
 export const closingWords = (
   messages: ReadonlyArray<Message>,
   running: boolean,
 ): ReadonlyMap<string, number> => {
   const turns = turnsOf(messages);
+  const news = newsByMessage(turns.flat());
   const words = new Map<string, number>();
-  let previous: OrchestrationDigest | undefined;
   let sends = false;
   for (const turn of running ? turns.slice(0, -1) : turns) {
-    const digest = digestIn(turn);
-    const before = previous;
-    previous = digest ?? previous;
     sends ||= turn.some(told);
-    if (digest !== undefined && !turn.some(isFromPerson) && notedOnly(turn, digest, before, sends))
-      continue;
-    const exchanges = splitWhereThePersonWrote(turn);
+    const exchanges = exchangesOf(turn, news);
     exchanges.forEach((exchange, index) => {
+      if (notedOnly(exchange, news, sends)) return;
       const { closing, answered } = turnReply(exchange);
-      if (closing !== undefined && (answered || index === exchanges.length - 1))
-        words.set(closing.messageId, closing.part);
+      const last = index === exchanges.length - 1 || news.get(exchange[0]!.id) === "failed";
+      if (closing !== undefined && (answered || last)) words.set(closing.messageId, closing.part);
     });
   }
   return words;
