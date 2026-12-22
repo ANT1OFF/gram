@@ -120,6 +120,8 @@ export type EventLook =
        * repository (and branch). The engine seeds afresh when it differs from the seeded one.
        */
       readonly target?: string | undefined;
+      /** Epoch ms a release it saw is old enough: nothing it saw fires before then. */
+      readonly dueAt?: number | undefined;
     }
   | { readonly problem: string }
   | undefined;
@@ -313,7 +315,12 @@ export const releaseLookOf = (
     minAgeDays,
   };
   const due = releaseDue(spec, baseline, releases, now);
-  if (due === undefined) return { items: [], baseline };
+  if (due === undefined) {
+    const ages = releases
+      .filter((release) => !release.prerelease && compareVersions(release.version, baseline) > 0)
+      .map((release) => release.publishedAt + minAgeDays * DAY_MS);
+    return { items: [], baseline, ...(ages.length === 0 ? {} : { dueAt: Math.min(...ages) }) };
+  }
   return {
     items: [
       eventOf({
