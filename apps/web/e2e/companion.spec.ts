@@ -458,9 +458,12 @@ test("Activity opens the agent's steps beside the chat, and they follow the work
   await expect(activity).toHaveAccessibleName("Show activity");
   await expect(activity).not.toHaveAttribute("data-mark");
   await expect(activity).toHaveText("");
-  await expect(
-    bubble.getByTestId("companion-tools").getByRole("button", { name: "Show activity" }),
-  ).toBeVisible();
+  await expect(bubble.getByTestId("companion-tools")).toBeHidden();
+  await expect(bubble.locator("form").getByRole("button", { name: "Show activity" })).toBeVisible();
+  const plus = (await more.boundingBox())!;
+  const folded = (await activity.boundingBox())!;
+  expect(Math.abs(folded.y + folded.height / 2 - (plus.y + plus.height / 2))).toBeLessThan(4);
+  expect(folded.x).toBeGreaterThanOrEqual(plus.x + plus.width);
   await expect(showActivity).toHaveCount(1);
 
   // A fresh step while folded marks that same control; it is still the only one.

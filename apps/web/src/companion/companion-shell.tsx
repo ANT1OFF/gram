@@ -411,6 +411,7 @@ function Bubble({
         onOpen={openFull}
       />
     );
+  const pinnedActivity = activity.location === "visible" && <ActivityButton activity={activity} />;
   return (
     <section
       data-testid="companion-bubble"
@@ -487,14 +488,17 @@ function Bubble({
             key={`${target.thread.id}:${target.thread.createdAt}`}
             summary={target}
             label={focus === undefined ? undefined : `Ask about your ${focus.source.name} work`}
+            besideMore={pinnedActivity}
             tools={
-              <ActivityTool
-                activity={activity}
-                threadId={target.thread.id}
-                working={working}
-                plan={plan}
-                tasks={open}
-              />
+              activity.location === "more" && (
+                <ActivityTool
+                  activity={activity}
+                  threadId={target.thread.id}
+                  working={working}
+                  plan={plan}
+                  tasks={open}
+                />
+              )
             }
             to={
               focus === undefined && all && workspace !== undefined
@@ -511,9 +515,9 @@ function Bubble({
             }
           />
         </AskSlot>
-      ) : activity.location === "visible" ? (
-        <ActivityButton activity={activity} />
-      ) : null}
+      ) : (
+        pinnedActivity
+      )}
       {focus !== undefined && <FocusBottom focus={focus} />}
     </section>
   );

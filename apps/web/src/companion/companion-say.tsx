@@ -88,12 +88,15 @@ export function Say({
   summary,
   to,
   label = "Message the orchestrator",
+  besideMore,
   tools,
 }: {
   summary: ThreadSummary;
   to?: SayTo | undefined;
   /** The box's name for a screen reader; the box itself shows no words until typed in. */
   label?: string | undefined;
+  /** A control that stays beside More even when its toolbar is closed. */
+  besideMore?: ReactNode;
   /** Buttons for the composer's row, kept behind its + with its own. */
   tools?: ReactNode;
 }) {
@@ -438,6 +441,7 @@ export function Say({
         >
           <Plus />
         </Button>
+        {besideMore && <span className="order-first self-center">{besideMore}</span>}
         <span
           id="companion-tools"
           data-testid="companion-tools"

@@ -332,12 +332,12 @@ export function ActivityButton({ activity }: { activity: ActivityControl }) {
       mark={activity.fresh ? "new" : undefined}
       testId="companion-activity-tool"
       onClick={() => showActivity(activity.keys)}
-      className={cn("companion-tool", activity.location === "visible" && "companion-tool-on")}
+      className="companion-tool"
     />
   );
 }
 
-/** Work in progress is available under More. New and folded Activity stay in view. */
+/** Work in progress is available under More. */
 export function ActivityTool({
   threadId,
   working,
@@ -352,15 +352,7 @@ export function ActivityTool({
   activity: ActivityControl;
 }) {
   const step = activeTool(useThreadFeed(threadId, (s) => s.messages));
-  if (activity.location === "panel") return null;
-  if (
-    activity.location === "more" &&
-    !working &&
-    step === undefined &&
-    plan === undefined &&
-    tasks.length === 0
-  )
-    return null;
+  if (!working && step === undefined && plan === undefined && tasks.length === 0) return null;
   return <ActivityButton activity={activity} />;
 }
 
