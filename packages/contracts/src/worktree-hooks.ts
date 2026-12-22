@@ -3,6 +3,9 @@ import * as Schema from "effect/Schema";
 export const WorktreeHookKind = Schema.Literals(["setup", "resume"]);
 export type WorktreeHookKind = typeof WorktreeHookKind.Type;
 
+/** The `path` a setup shows when its script is saved with the machine's provider, not committed. */
+export const SAVED_SETUP_PATH = "saved setup script";
+
 export const InspectedWorktreeHook = Schema.Struct({
   status: Schema.Literal("found"),
   path: Schema.String,
@@ -24,6 +27,7 @@ export const WorktreeHookRequest = Schema.Struct({
   checkout: Schema.String,
   kind: WorktreeHookKind,
   revision: Schema.optionalKey(Schema.String),
+  repository: Schema.optionalKey(Schema.String),
 });
 export type WorktreeHookRequest = typeof WorktreeHookRequest.Type;
 
@@ -34,7 +38,6 @@ export const WorktreeHookRun = Schema.Struct({
   budgetMs: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   generation: Schema.optionalKey(Schema.String),
   workspace: Schema.optionalKey(Schema.String),
-  repository: Schema.optionalKey(Schema.String),
   environment: Schema.optionalKey(Schema.String),
 });
 export type WorktreeHookRun = typeof WorktreeHookRun.Type;

@@ -295,6 +295,10 @@ describe.skipIf(process.platform === "win32")("worktree hook activation", () => 
     expect(hook).toContain("fixture setup: .gram/setup ran before this turn and passed in 41 s.");
     expect(hook).toContain("edit .gram/setup in your change");
     expect(hook).not.toContain("synthetic log");
+    const kept = worktreeNotice([passedSetup("saved setup script", 2_000)]);
+    expect(kept).toContain("the setup script saved for this repository ran before this turn");
+    expect(kept).toContain("the person changes it where it is saved");
+    expect(kept).not.toContain(".gram/setup");
     const automatic = worktreeNotice([passedSetup("bun.lock", 300)]);
     expect(automatic).toContain("The locked install for bun.lock ran before this turn and passed,");
     expect(automatic).toContain("commit an executable .gram/setup script");

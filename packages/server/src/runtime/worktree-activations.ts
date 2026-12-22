@@ -2,6 +2,7 @@ import { basename } from "node:path";
 import {
   hostOf,
   LOCAL_HOST_ID,
+  SAVED_SETUP_PATH,
   type Checkout,
   type QueueItemId,
   type ThreadId,
@@ -74,6 +75,8 @@ const committed = (path: string) => /^\.(?:gram|agents)\/setup$/.test(path);
 
 const setupReady = (path: string, result: WorktreeHookOutcome): string => {
   const took = result.durationMs >= 1000 ? ` in ${Math.round(result.durationMs / 1000)} s` : "";
+  if (path === SAVED_SETUP_PATH)
+    return `the setup script saved for this repository ran before this turn and passed${took}. What it installs is ready, so don't install it again. It is not a file in the repository, so you can't change it: end your reply with the exact lines to add or remove, and the person changes it where it is saved.`;
   return committed(path)
     ? `${path} ran before this turn and passed${took}. What it installs is ready, so don't install it again. To change what is ready next time, edit ${path} in your change: new worktrees use it once it is on their base branch.`
     : `The locked install for ${path} ran before this turn and passed${took}, so don't install it again. If this repository needs more than that to build and test, commit an executable .gram/setup script that starts with a #! line and does all of it: it replaces this install in new worktrees once it is on their base branch.`;
@@ -95,7 +98,7 @@ export const worktreeNotice = (items: readonly ThreadWorktreeHook[]): string | u
         ? "A required tool is unavailable on the hook's machine."
         : (result.reason ?? "The hook did not run.");
     const what =
-      kind === "setup" && path !== undefined && !committed(path)
+      kind === "setup" && path !== undefined && path !== SAVED_SETUP_PATH && !committed(path)
         ? `locked install for ${path}`
         : (path ?? kind);
     return [`${sanitizeHookText(basename(checkout)).slice(0, 100)} ${what}: ${reason}`];
@@ -194,6 +197,9 @@ export const makeWorktreeActivations = (deps: {
         checkout: checkout.path,
         kind,
         ...(revision === undefined ? {} : { revision }),
+        ...(!location.hosted || kind !== "setup" || checkout.cloneIdentity === undefined
+          ? {}
+          : { repository: checkout.cloneIdentity }),
       };
       const inspection = yield* location.hooks
         .inspect(request)
@@ -319,9 +325,6 @@ export const makeWorktreeActivations = (deps: {
                     ...(checkout.worktreeSetup === undefined
                       ? {}
                       : { generation: checkout.worktreeSetup.generation }),
-                    ...(checkout.cloneIdentity === undefined
-                      ? {}
-                      : { repository: checkout.cloneIdentity }),
                     ...(workspace === undefined ? {} : { workspace: workspace.id }),
                     ...(workspace?.environment === undefined
                       ? {}

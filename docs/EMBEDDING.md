@@ -1044,6 +1044,12 @@ hook process inside that environment's filesystem, credential and network rules,
 host state on a private executable volume so Gram can stage the approved hook. Gram resolves
 the host's login-shell PATH and injects no service or agent credentials into the hook's
 environment. The hook runs as the host's account and can access the files available to it.
+To set a repository up without a commit to it, put a script in a folder and name the folder in
+`GRAM_HOST_WORKTREE_SETUPS` (an absolute path). The script for `https://github.com/Acme/App` is
+`<folder>/github.com/acme/app/setup`: lower case, at most 64 KiB, with a shebang. Gram reads it as
+each new worktree is set up, so a change applies to the next one, and runs it instead of the
+repository's `.gram/setup` and of the automatic install. Replace the file with a rename, so that a
+half-written script never runs.
 The host can supply
 non-secret data as `GRAM_HOOK_PUBLIC_*` variables. The workspace's environment picker grants
 access to environments under the provider's existing policy.
