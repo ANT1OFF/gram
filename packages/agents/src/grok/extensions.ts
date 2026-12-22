@@ -13,7 +13,7 @@ import { APP_TOOLS_SERVER_NAME } from "../app-tools.ts";
 import { BUILT_IN_TOGGLE_REASON, type ConnectorStatus, type OutwardGate } from "../host.ts";
 import { commandsOf, transcriptOf as acpTranscriptOf } from "../acp/content.ts";
 import { type Json, record, text } from "../acp/json.ts";
-import { answerItself } from "../acp/permissions.ts";
+import { answerItself, asShellJoins } from "../acp/permissions.ts";
 import { grokToolName, toolFor } from "./mapper.ts";
 
 export { promptOf } from "../acp/content.ts";
@@ -136,7 +136,7 @@ export const autoAnswer = (
   });
 };
 
-const WILDCARD_GROK_FOLDER = /(?<![^\s/=])[*?]+\/\.grok(?![\w-])/i;
+const WILDCARD_GROK_FOLDER = /(?<![^\s/=])[*?]+\/(?:\.?\/)*\.grok(?![\w-])/i;
 
 const LEAVES_FOLDER = new RegExp(
   [
@@ -154,7 +154,7 @@ const LEAVES_FOLDER = new RegExp(
 
 const besideSaved = (command: string, saved: RegExp): string => {
   const rest = command.replace(saved, "saved-result");
-  return LEAVES_FOLDER.test(rest) ? command : rest;
+  return [rest, asShellJoins(rest)].some((line) => LEAVES_FOLDER.test(line)) ? command : rest;
 };
 
 const literally = (part: string) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

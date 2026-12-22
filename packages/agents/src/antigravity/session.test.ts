@@ -194,7 +194,15 @@ describe("Antigravity and a workspace's own .agents folder", () => {
         "allow",
       );
     }
-    for (const line of ["ls *", "grep -r foo src/*.ts", "cp *.md docs/", "ls -d *s"]) {
+    for (const line of [
+      "ls *",
+      "grep -r foo src/*.ts",
+      "cp *.md docs/",
+      "ls -d *s",
+      'grep -o \'href="[^"]*"\' index.html',
+      'sed \'s/"[^"]*"/X/g\' a.txt',
+      'rg -n \'data-testid="[^"]*"\' apps',
+    ]) {
       expect(asks(line), line).toBe("allow");
       expect(autoAnswer("bypassPermissions", undefined, command(line), ROOTS, APP, guarded)).toBe(
         "allow",

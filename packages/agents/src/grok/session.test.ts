@@ -97,6 +97,10 @@ describe("Grok Build permissions", () => {
       "python3 write.py /data/grok-own\\\ned-home/x",
       "python3 write.py $'/data/\\x67rok-owned-home/x'",
       "python3 write.py $'/data/grok-own\\145d-home/x'",
+      "python3 write.py $'/data/grok-own\\u0065d-home/x'",
+      "python3 write.py $'/data/grok\\55owned-home/x'",
+      "cp f /data/*//.grok/",
+      "cp f /data/*/./.grok/",
       'd=/data/grok-own; echo x > "${d}ed-home/x"',
       "a=ed-home; echo x > /data/grok-own$a/x",
       "echo x > /data/grok-$(whoami)-home/x",
@@ -112,6 +116,11 @@ describe("Grok Build permissions", () => {
       "awk '{print $1\"s\"}' names.txt",
       "cat $HOME/.grok/config.toml",
       "ls /data/*/src",
+      'grep -o \'href="[^"]*"\' index.html',
+      'grep -oE \'"name": *"[^"]*"\' package.json',
+      'sed -n \'s/.*"version": *"\\([^"]*\\)".*/\\1/p\' package.json',
+      'sed \'s/"[^"]*"/X/g\' a.txt',
+      'rg -n \'data-testid="[^"]*"\' apps',
     ])
       expect(asks(line), line).toBe("allow");
   });
@@ -155,6 +164,7 @@ describe("Grok Build permissions", () => {
         `python3 -c "from pathlib import Path; Path('m').symlink_to('${folder}')"`,
         `env -C ${folder} ls`,
         `env -u X --chdir=${folder} ls`,
+        `c''d ${folder} && c''d .\\./.\\./.\\./.\\. && echo x > x`,
         `cd ${folder}`,
         `cd ${folder} && tar -C.. -cf /tmp/a.tar .`,
         `p=${folder}/; cat $p../updates.jsonl`,

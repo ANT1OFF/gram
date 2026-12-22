@@ -195,10 +195,22 @@ const globsGuarded = (line: string, guarded: ReadonlySet<string>, minSpelled = 0
       );
     });
 
-const asShellJoins = (command: string): string =>
+const QUOTED = /'[^']*'|"(?:[^"\\]|\\[\s\S])*"/g;
+
+const CHARACTER_CODE = /\\x([0-9a-f]{1,2})|\\u([0-9a-f]{1,4})|\\([0-7]{1,3})/gi;
+
+/**
+ * `command` as a shell would join it, so a name split up reads whole: without quotes, backslashes
+ * and line continuations, and with the character codes of `$'…'` read. A wildcard inside quotes is
+ * none to the shell, so it stays no wildcard once the quotes are gone.
+ */
+export const asShellJoins = (command: string): string =>
   command
-    .replace(/\\x([0-9a-f]{2})|\\([0-7]{3})/gi, (_, hex: string | undefined, octal: string) =>
-      String.fromCharCode(hex === undefined ? parseInt(octal, 8) : parseInt(hex, 16)),
+    .replace(QUOTED, (quoted) => quoted.replace(/[*?[\]]/g, "\u0001"))
+    .replace(CHARACTER_CODE, (_, hex?: string, unicode?: string, octal?: string) =>
+      String.fromCharCode(
+        octal === undefined ? parseInt(hex ?? unicode ?? "", 16) : parseInt(octal, 8),
+      ),
     )
     .replace(/\\\r?\n/g, "")
     .replace(/["'\\]/g, "");
@@ -258,7 +270,7 @@ export const touchesGuarded = (
   if (guarded.length === 0) return false;
   const names = new Set(guarded.map((name) => name.toLowerCase()));
   if (command !== undefined && lineGuarded(command, names)) return true;
-  if (command !== undefined && spelling?.test(asShellJoins(command)) === true) return true;
+  if (command !== undefined && spelling?.test(command.replace(/["'\\]/g, "")) === true) return true;
   const kind = text(call["kind"]) ?? "other";
   if (kind === "execute" || READING_KINDS.has(kind)) return false;
   const named = namedPaths(call, keys);
