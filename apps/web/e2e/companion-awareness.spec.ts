@@ -489,7 +489,7 @@ test("minimum chat keeps the controls inside the bubble with a multiline draft",
   const bubble = await start(page, {}, "bottom-right");
   const activity = bubble.getByTestId("companion-activity-tool");
   await expect(activity).toBeVisible();
-  const height = () => bubble.evaluate((panel) => panel.offsetHeight);
+  const height = () => bubble.evaluate((panel: HTMLElement) => panel.offsetHeight);
   const startHeight = await height();
   const input = bubble.locator("#companion-input");
   await input.fill("A draft\non three\nlines");
