@@ -619,6 +619,7 @@ describe("Grok Build host", () => {
     ["Path not found.", tmpdir(), "session-not-found"],
     ["Path not found.", join(tmpdir(), "no-such-folder"), undefined],
     ["The model is overloaded.", tmpdir(), undefined],
+    ["Couldn't load a plugin: path not found.", tmpdir(), undefined],
   ])("a resume that fails with %s in %s is told as %s", async (message, cwd, reason) => {
     const agent = fakeAgent({ resumeFails: new AcpError(-32603, message) });
     const error = await Effect.runPromise(

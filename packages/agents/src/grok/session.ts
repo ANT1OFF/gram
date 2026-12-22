@@ -133,7 +133,7 @@ const GROK: AcpAgentSpec = {
   capabilities: GROK_CAPABILITIES,
   args: GROK_AGENT_ARGS,
   signInMessage: SIGN_IN_MESSAGE,
-  sessionNotFoundPattern: /\b(?:path|session) not found\b/i,
+  sessionNotFoundPattern: /^(?:path|session) not found\.?$/i,
   signIn: withHeadlessSignIn,
   updateMethods: ["session/update", "_x.ai/session_notification"],
   commandsOf: grokCommands,
