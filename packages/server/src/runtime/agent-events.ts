@@ -68,12 +68,14 @@ import type { ThreadPlansShape } from "../plans/service.ts";
 import type { NotifyObservers } from "./runtime-observer.ts";
 import type { UsageLimitReadingsShape } from "../usage/limit-readings.ts";
 import type { FeedWriter } from "./feed-writer.ts";
+import type { KeptSessionsShape } from "./kept-sessions.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import type { LimitResume } from "./limit-resume.ts";
 import type { MessageQueue } from "./message-queue.ts";
 
 /** What an agent's events reach: nearly every other part of `ThreadRuntimes`. */
 export interface AgentEventsDeps {
+  readonly kept: Pick<KeptSessionsShape, "noteCost">;
   readonly rememberAccount: (thread: Thread, login: string, previous: string | undefined) => string;
   readonly store: ThreadStoreShape;
   readonly hub: EventHubShape;
@@ -180,6 +182,7 @@ const startedDuringStop = (rt: Runtime, event: AgentEvent): string | undefined =
 
 /** The handler every live session's events go through, one at a time under the runtime lock. */
 export const makeAgentEvents = ({
+  kept,
   rememberAccount,
   store,
   hub,
@@ -733,6 +736,7 @@ export const makeAgentEvents = ({
           };
           const unchanged =
             rt.usage !== undefined && JSON.stringify(rt.usage) === JSON.stringify(usage);
+          kept.noteCost(rt.threadId, rt.cost);
           if (rt.turn !== undefined) rt.turn.usage = usage;
           rt.usage = usage;
           yield* setRetrying(rt, false);

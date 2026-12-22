@@ -20,6 +20,21 @@ export const openCostSession = (ledger: CostLedger): void => {
   ledger.session = 0;
 };
 
+/** Where a live session's counter stood, and what the thread had cost when it stood at zero. */
+export type CostSession = Pick<CostLedger, "base" | "session">;
+
+/**
+ * An agent session an earlier Gram opened, followed on from `at`: its counter goes on from there, so
+ * one that fell back since counts as a new one. Without `at` it counts as a new session.
+ */
+export const resumeCostSession = (ledger: CostLedger, at: CostSession | undefined): void => {
+  openCostSession(ledger);
+  if (at === undefined) return;
+  ledger.base = at.base;
+  ledger.session = at.session;
+  if (at.session > 0) ledger.settled = at.base + at.session;
+};
+
 /**
  * Books a usage report's session cost and returns what the thread has cost. An estimate moves
  * nothing, so a guess never becomes part of the total; it shows on top of the session's base, and

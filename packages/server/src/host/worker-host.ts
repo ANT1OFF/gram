@@ -44,6 +44,7 @@ import { TerminalGate } from "../terminal/gate.ts";
 export type { HostFiles } from "./files.ts";
 export type { MachineParts } from "./placed.ts";
 import { liveScan, type PortScan } from "../ports/scan.ts";
+import { KeptSessions } from "../runtime/kept-sessions.ts";
 import { AgentHosts } from "../runtime/agent-hosts.ts";
 import { CheckoutService, type CheckoutServiceShape } from "../runtime/hooks.ts";
 import { HostTerminals } from "../terminal/host-terminals.ts";
@@ -354,7 +355,9 @@ const joinedMachines = Effect.gen(function* () {
       : config !== undefined && config.port > 0
         ? config.port
         : undefined;
+  const kept = Option.getOrUndefined(yield* Effect.serviceOption(KeptSessions));
   const get = yield* machineHosts(remote, {
+    ...(kept?.onMachines === true ? { kept: { hooks: kept.hooks, take: kept.take } } : {}),
     store,
     hub,
     proc,
@@ -374,7 +377,7 @@ const joinedMachines = Effect.gen(function* () {
   const ownerOf = ownersOf(remote.machines);
   return {
     get: ownedMachines(ownerOf, get),
-    forSession: ownedMachines(ownerOf, awaitedMachines(get, remote, store)),
+    forSession: ownedMachines(ownerOf, awaitedMachines(get, remote, store, config?.machineWaitMs)),
     any: () => placedBefore || remote.machines.list().length > 0,
     ownerOf,
     paired: (id: HostId) => remote.machines.get(id) !== undefined,
