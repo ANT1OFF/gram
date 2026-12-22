@@ -167,6 +167,10 @@ describe("stepLabel", () => {
     expect(stepLabel(tool("Bash", { command: "pnpm check\necho done" }))).toBe("Bash pnpm check");
     expect(stepLabel(tool("Read", { file_path: "/repo/src/retry.ts" }))).toBe("Read retry.ts");
     expect(stepLabel(tool("Grep", { pattern: "useFakeTimers" }))).toBe("Grep useFakeTimers");
+    // What it looks for, as its card says, whether or not it says where.
+    expect(stepLabel(tool("Grep", { pattern: "useFakeTimers", path: "src" }))).toBe(
+      "Grep useFakeTimers",
+    );
     expect(stepLabel(tool("TodoWrite"))).toBe("Updating the to-do list");
   });
 
@@ -623,5 +627,40 @@ describe("incrementalTurnFolds", () => {
     const afterEnd = incrementalTurnFolds(afterTool, finished, false);
     expect(afterEnd.folds.get("a1")).toBe(initial.folds.get("a1"));
     expect(afterEnd.folds).toEqual(turnFolds(finished, false));
+  });
+});
+
+const arriving = (name: string, input: object, rawInput: string) =>
+  ({
+    type: `tool-${name}`,
+    toolCallId: "c",
+    state: "input-streaming",
+    input,
+    rawInput,
+  }) as unknown as AnyToolPart;
+
+describe("a call whose input still streams in", () => {
+  it("is named by a path only once all of it is there", () => {
+    expect(stepLabel(arriving("Read", { file_path: "/repo/sr" }, '{"file_path":"/repo/sr'))).toBe(
+      "Read",
+    );
+    expect(
+      stepLabel(arriving("Read", { file_path: "/repo/a.ts" }, '{"file_path":"/repo/a.ts"')),
+    ).toBe("Read a.ts");
+    // A quote inside the name doesn't end it.
+    expect(stepLabel(arriving("Read", { file_path: '/repo/a"' }, '{"file_path":"/repo/a\\"'))).toBe(
+      "Read",
+    );
+    const edit = { file_path: "/repo/a.ts", old_string: "x" };
+    expect(stepLabel(arriving("Edit", edit, '{"file_path":"/repo/a.ts","old_string":"x'))).toBe(
+      "Edit a.ts",
+    );
+  });
+
+  it("keeps its command until it runs, rather than swap it for half a description", () => {
+    const input = { command: "pnpm test", description: "Run th" };
+    expect(stepLabel(arriving("Bash", input, '{"command":"pnpm test","description":"Run th'))).toBe(
+      "Bash pnpm test",
+    );
   });
 });

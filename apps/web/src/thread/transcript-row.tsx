@@ -105,6 +105,7 @@ export const Row = memo(function Row({
   turnUndo,
   fold,
   foldOpen,
+  ungrouped,
 }: {
   threadId: ThreadId;
   message: GramUIMessage;
@@ -116,6 +117,7 @@ export const Row = memo(function Row({
   turnUndo: TurnUndoData | undefined;
   fold: MessageFold | undefined;
   foldOpen: boolean;
+  ungrouped: boolean;
 }) {
   const [arriving] = useState(
     () =>
@@ -139,6 +141,7 @@ export const Row = memo(function Row({
           turnUndo={turnUndo}
           fold={fold}
           foldOpen={foldOpen}
+          ungrouped={ungrouped}
         />
       )}
       <StreamExtrasView

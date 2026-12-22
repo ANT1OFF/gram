@@ -16,7 +16,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useMarkdown } from "@/components/ai-elements/markdown-loader";
 import { agentLabel } from "@/agents/agent-label";
 import { useShortcut } from "@/keyboard/registry";
-import { useLayoutSync } from "@/lib/effects";
+import { useLayoutSync, useSubscription } from "@/lib/effects";
 import { useStable } from "@/lib/use-stable";
 import { heldReadingPlace, holdReadingPlace, releaseReadingPlace } from "@/settings/leave-settings";
 import { cn } from "@/lib/utils";
@@ -48,13 +48,20 @@ import { runningSubagents, type RunningSubagent } from "./subagent-strip-model";
 import type { ScrollAnchor } from "./find-bar";
 import { ConversationRail } from "./table-of-contents";
 import { showsInConversation } from "./conversation-only";
-import { incrementalTurnFolds, type MessageFold, type TurnFoldsCache } from "./tool-group-model";
+import { keepRows, NOTHING_KEPT } from "./kept-rows";
+import {
+  incrementalTurnFolds,
+  runningTurnOf,
+  type MessageFold,
+  type TurnFoldsCache,
+} from "./tool-group-model";
 import { useHasHostCard } from "./tool-cards";
 import { useWaitLine, WaitLine } from "./wait-line";
 import { WorkingLine } from "./working-line";
 import {
   beginScrollGesture,
   consumeScrollGesture,
+  createEndWatch,
   holdStill,
   scrollOwner,
   type ScrollGesture,
@@ -64,7 +71,6 @@ const TURN_IN_PROGRESS = new Set(["starting", "running", "needsApproval", "needs
 
 const WORKING = new Set(["starting", "running"]);
 
-const FOLLOW_THRESHOLD = 64;
 const CURRENT_BOTTOM_TOLERANCE = 1.5;
 
 const EARLIER_THRESHOLD = 600;
@@ -249,6 +255,7 @@ export function Transcript({
   const scrollbarPointer = useRef<{ id: number; y: number }>(undefined);
   const touchPosition = useRef<{ id: number; y: number }>(undefined);
   const lastScrollTop = useRef(0);
+  const [endWatch] = useState(createEndWatch);
   const [pressing, setPressing] = useState(false);
   const [readerPaused, setReaderPaused] = useState(false);
   const [scrolledEnd, setScrolledEnd] = useState(true);
@@ -349,18 +356,30 @@ export function Transcript({
     foldCacheRef.current = foldCache;
     retryCacheRef.current = orchestrated ? undefined : { messages, value: retryHidden };
   }, [foldCache, orchestrated, messages, retryHidden]);
-  const openFolds = useTurnFolds((s) => s.open);
+  const chosenFolds = useTurnFolds((s) => s.chosen);
+  const runningTurn = runningTurnOf(foldCache);
+  const [keptRows, setKeptRows] = useState(NOTHING_KEPT);
+  const kept = keepRows(keptRows, {
+    live: streamingIds,
+    running: runningTurn,
+    away: !isFollowing && !scrolledEnd,
+  });
+  if (kept !== keptRows) setKeptRows(kept);
+  const unfolded = (turn: string) => turn === runningTurn || turn === kept.turn;
   const closedFold = (messageId: string) => {
     const fold = folds.get(messageId);
-    return fold === undefined || isFoldOpen(openFolds, threadId, fold.turn) ? undefined : fold;
+    return fold === undefined || isFoldOpen(chosenFolds, threadId, fold.turn, unfolded(fold.turn))
+      ? undefined
+      : fold;
   };
   const revealFold = useCallback(
     (messageId: string | undefined) => {
       const fold = messageId === undefined ? undefined : foldCacheRef.current?.folds.get(messageId);
       if (fold === undefined || fold.hidden.size === 0) return false;
       const store = useTurnFolds.getState();
-      if (isFoldOpen(store.open, threadId, fold.turn)) return false;
-      store.reveal(threadId, fold.turn);
+      const running = fold.turn === runningTurnOf(foldCacheRef.current);
+      if (isFoldOpen(store.chosen, threadId, fold.turn, running)) return false;
+      store.choose(threadId, fold.turn, true);
       return true;
     },
     [threadId],
@@ -720,9 +739,23 @@ export function Transcript({
   });
 
   const totalSize = virtualizer.getTotalSize();
+  const catchUp = useCallback(() => {
+    if (following.current && held.current === undefined && !scrolledToEnd(scrollRef.current))
+      virtualizer.scrollToEnd();
+  }, [virtualizer]);
   useLayoutEffect(() => {
+    const scroller = scrollRef.current;
+    if (scroller !== null) endWatch.laidOut(scroller);
     if (!isFollowing) setScrolledEnd(scrolledToEnd(scrollRef.current));
-  }, [totalSize, isFollowing]);
+    else catchUp();
+  }, [totalSize, isFollowing, catchUp, endWatch]);
+  useSubscription(() => {
+    const scroller = scrollRef.current;
+    if (scroller === null || typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(catchUp);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [catchUp]);
 
   const interruptJump = (reader = true) => {
     pendingJump.current = undefined;
@@ -830,6 +863,7 @@ export function Transcript({
                 turnUndo={rowTurnEnd === undefined ? undefined : turnUndos.get(rowTurnEnd)}
                 fold={folds.get(id)}
                 foldOpen={closed === undefined}
+                ungrouped={kept.replies.has(id)}
               />
             )}
             {cards &&
@@ -1017,10 +1051,12 @@ export function Transcript({
             performance.now(),
           );
           manualGesture.current = input.gesture;
+          const pulledBack = endWatch.pulledBack(el, lastScrollTop.current);
           if (
             following.current &&
-            el.scrollTop <= lastScrollTop.current &&
-            (bottom >= FOLLOW_THRESHOLD || (el.scrollTop < lastScrollTop.current && bottom > 1))
+            !pulledBack &&
+            el.scrollTop < lastScrollTop.current &&
+            bottom > 1
           )
             setFollowing(false);
           else if (!following.current && input.resume) setFollowing(true);

@@ -42,6 +42,7 @@ import { useFinishedWorkerPages } from "./use-finished-workers";
 import { needsYouThreads } from "./needs-you-items";
 import { useNeedsYouIn } from "./use-needs-you";
 import { useOrchestratorLedgers } from "./use-orchestration";
+import { usePlacedGroups } from "./use-placed-groups";
 import { WorkersDocs } from "./workers-docs";
 import { GroupHeading, groupRowMargins, ROW_NOTE, workersPanelRowKeys } from "./workers-group";
 import { workersByTab } from "./workers-model";
@@ -140,9 +141,10 @@ export function useWorkerGroups(workspaceId: WorkspaceId, query = "") {
     () => workersByTab(ledger, { byId, statusDetail, now, asking, answered }, finished),
     [ledger, byId, statusDetail, now, asking, answered, finished],
   );
+  const placed = usePlacedGroups(workspaceId, tabs, needing);
   const groups = useMemo(
-    () => statusGroups(tabs, byId, now, needing, query),
-    [tabs, byId, now, needing, query],
+    () => statusGroups(tabs, byId, now, needing, query, placed),
+    [tabs, byId, now, needing, query, placed],
   );
   return { groups, askKeys };
 }
@@ -331,6 +333,7 @@ export function WorkersPanel({
                       feature={card?.feature ?? row.source.feature}
                       updatedAt={card?.at ?? row.atMs ?? 0}
                       wide={WIDE_ROW_PARTS}
+                      betweenTurns={group.id === "running"}
                       current={current === row.threadId}
                       onOpenThread={openById}
                       {...(done ? { at: row.atMs, mark: row.dot } : {})}
