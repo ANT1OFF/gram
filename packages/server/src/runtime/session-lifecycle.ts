@@ -23,7 +23,12 @@ import {
   machineRestartToolText,
   restartMarkerOf,
 } from "./machine-restart.ts";
-import { makeSessionArrival, sessionMovedPart } from "./session-arrival.ts";
+import {
+  conversationLostNotice,
+  type ConversationLost,
+  makeSessionArrival,
+  takeSessionMarks,
+} from "./session-arrival.ts";
 import { makeSessionContinuations } from "./session-continuations.ts";
 import { queueContinuation, resumeAfterLateReconnect } from "./late-session-recovery.ts";
 import { endMachineMove } from "./machine-move.ts";
@@ -49,13 +54,11 @@ import { accountOf, machineAccountScope } from "./limit-wait.ts";
 import { makeFreshModelPinner, type FreshModelPinner } from "./model-slots.ts";
 import { lostSessionContextOf } from "./recent-turns.ts";
 
-const agentName = (agent: AgentKind): string => (agent === "codex" ? "Codex" : "Claude");
 import { dreamSupportFor, sequenceEvents, type AppToolRegistryPort } from "@gram/agents";
 import type { ResumeOptions, ResumePlans } from "./history-plans.ts";
 import { dreamRolePromptFor } from "../orchestration/dream-prompt.ts";
 import type { KeptSessionsShape } from "./kept-sessions.ts";
 import { SETTLED, countCost, giveUpUntaken, handling } from "./take-up-kept.ts";
-import { randomUUID } from "node:crypto";
 import type { AgentHosts } from "./agent-hosts.ts";
 import type { ClaudeAiSeenShape } from "../connectors/claude-ai-seen.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
@@ -581,7 +584,9 @@ const sessionLifecycle = (
             message: dreamSupport.reason,
           });
         const dreamMode = dreamSupport?.mode;
-        const sessionAppTools = currentAppTools();
+        const everyone = currentAppTools();
+        const sessionAppTools =
+          thread.profile?.replies === "sent" ? (everyone?.replying ?? everyone) : everyone;
         const mcp = sessionAppTools === undefined ? Option.none() : yield* mcpEndpoint(rt.threadId);
         const proxied = yield* sharedThroughProxyFor(rt.threadId, policy.sharedMcpServers);
         const givenShared = proxied.servers;
@@ -663,6 +668,7 @@ const sessionLifecycle = (
             },
           });
         let lost: string | undefined;
+        let conversationLost: ConversationLost | undefined;
         const scrubbing = sharedValueScrubbing(givenShared, policy.sharedKeys);
         const session = yield* open(resume).pipe(
           Effect.catchTag("AgentUnavailable", (error) => {
@@ -679,18 +685,13 @@ const sessionLifecycle = (
               const fresh = yield* open(yield* resumeOptions(marked, resumeAt));
               if (yield* store.hasMessages(rt.threadId)) {
                 lost = yield* lostSessionContext(rt, thread.model.agent);
+                conversationLost = lost === undefined ? "empty" : "rebuilt";
                 yield* Effect.logWarning("an agent's conversation couldn't be resumed").pipe(
                   Effect.annotateLogs({ threadId: rt.threadId, seeded: lost !== undefined }),
                 );
-                yield* hub.publish({
-                  type: "notify",
-                  kind: "info",
-                  title:
-                    lost === undefined
-                      ? `The previous ${agentName(thread.model.agent)} conversation couldn't be found, so this thread continues in a fresh session.`
-                      : `The previous ${agentName(thread.model.agent)} conversation couldn't be found, so this thread continues in a new session given its recent turns.`,
-                  threadId: rt.threadId,
-                });
+                yield* hub.publish(
+                  conversationLostNotice(thread.model.agent, rt.threadId, conversationLost),
+                );
               }
               return fresh;
             });
@@ -711,11 +712,6 @@ const sessionLifecycle = (
                 ? session
                 : withNamedSharedFiles(session, (text, steer) => namedShared(thread, text, steer));
             if (lost !== undefined) rt.lostSession = lost;
-            if (arrival.marker !== undefined)
-              yield* appendDataPart(
-                rt,
-                sessionMovedPart(arrival.marker, yield* Clock.currentTimeMillis),
-              );
             rt.sessionBrowser = policy.browser === true && thread.role !== "dream";
             rt.reopening = false;
             if (
@@ -730,25 +726,9 @@ const sessionLifecycle = (
               yield* setPendingRestart(rt, undefined);
             }
             countCost(keptSessions, rt, session.reattached === true);
-            if (rt.machineRestart !== undefined) {
-              const machineRestart = rt.machineRestart;
-              rt.machineRestart = undefined;
-              yield* appendDataPart(rt, {
-                type: "data-session-restart",
-                id: randomUUID(),
-                data: { at: yield* Clock.currentTimeMillis, machineRestart },
-              });
-            }
-            if (rt.restartMarker !== undefined) {
-              const reason = rt.restartMarker;
-              rt.restartMarker = undefined;
-              const at = yield* Clock.currentTimeMillis;
-              yield* appendDataPart(rt, {
-                type: "data-session-restart",
-                id: randomUUID(),
-                data: reason === "asked" ? { at } : { at, reason },
-              });
-            }
+            const opened = { ...arrival, conversationLost };
+            for (const mark of takeSessionMarks(rt, opened, yield* Clock.currentTimeMillis))
+              yield* appendDataPart(rt, mark);
             const latest = (yield* store.getThread(rt.threadId).pipe(Effect.orDie)).model;
             if (
               latest.model !== thread.model.model ||

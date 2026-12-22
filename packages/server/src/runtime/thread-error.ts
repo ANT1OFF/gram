@@ -61,7 +61,8 @@ export const RETRIES_EXHAUSTED: AgentFailure = {
 const clip = (text: string, max: number): string =>
   text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
 
-const excerpt = (detail: string, room: number): string =>
+/** `detail` in at most `room` characters, with an ellipsis where it was cut. */
+export const excerpt = (detail: string, room: number): string =>
   clip(redactText(detail).replaceAll(/\s+/g, " ").trim(), room);
 
 const AGENT_NAMES: Record<AgentKind, string> = {

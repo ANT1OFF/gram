@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { distanceTo, stepAside, trackWindowDrop } from "./aside.ts";
+import { stepAside, trackWindowDrop } from "./aside.ts";
 import {
   idleSinceOf,
   isSurroundingsEvent,
@@ -142,10 +142,6 @@ describe("stepAside", () => {
   it("stays when the window doesn't cover it, and gives up when nothing beside it fits", () => {
     expect(stepAside(icon, { x: 0, y: 0, width: 100, height: 100 }, area)).toBeUndefined();
     expect(stepAside(icon, area, area)).toBeUndefined();
-  });
-  it("measures the pointer's distance from the icon, 0 over it", () => {
-    expect(distanceTo({ x: 1850, y: 1000 }, icon)).toBe(0);
-    expect(distanceTo({ x: 1800, y: 996 }, icon)).toBe(40);
   });
 });
 

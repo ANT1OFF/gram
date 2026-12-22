@@ -1,4 +1,4 @@
-import { fieldsOf, type GramUIMessage } from "@gram/contracts";
+import { fieldsOf, type GramUIMessage, wordsOf } from "@gram/contracts";
 
 import { redactText } from "../logging/redact.ts";
 
@@ -38,8 +38,9 @@ const messageBlock = (message: GramUIMessage): string | undefined => {
   const lines: Array<string> = [];
   const texts: Array<string> = [];
   for (const part of message.parts) {
-    if (part.type === "text") {
-      if (part.text.trim() !== "") texts.push(part.text.trim());
+    const words = wordsOf(part);
+    if (words !== undefined) {
+      if (words.trim() !== "") texts.push(words.trim());
     } else if (part.type === "dynamic-tool" || part.type.startsWith("tool-")) {
       lines.push(toolLine(part, part.type));
     }

@@ -557,7 +557,9 @@ describe.skipIf(process.platform === "win32")("the runtime's smoke test", () => 
     );
     const wrong = await Effect.runPromiseExit(smokeCopilotRuntime(answers("1.0.99"), "1.0.123"));
     expect(Exit.isFailure(wrong) && String(wrong.cause)).toMatch(/reports 1\.0\.99/);
-    const dies = await Effect.runPromiseExit(smokeCopilotRuntime(script("exit 3"), "1.0.123"));
+    // It reads before it exits: closing its input under the write fails with EPIPE instead.
+    const exits = script("head -c 10 >/dev/null; exit 3");
+    const dies = await Effect.runPromiseExit(smokeCopilotRuntime(exits, "1.0.123"));
     expect(Exit.isFailure(dies) && String(dies.cause)).toMatch(/exited \(3\)/);
   });
 });

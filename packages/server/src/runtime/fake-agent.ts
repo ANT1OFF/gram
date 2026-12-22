@@ -848,6 +848,13 @@ export const makeFakeAgentAdapter = (
                   ),
                 ),
               ),
+              statusOf: (names) =>
+                Effect.sync(() => {
+                  record.connectorCalls.push(`statusOf:${names.join(",")}`);
+                  return names
+                    .filter((name) => options.mcpServers?.has(name) === true)
+                    .map((name) => ({ name, status: "connected" as const }));
+                }),
               reconnect: (name) =>
                 Effect.sync(() => {
                   record.connectorCalls.push(`reconnect:${name}`);

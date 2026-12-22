@@ -171,4 +171,33 @@ describe("a send to a thread on a stopped machine", () => {
       expect(Date.now() - backAt).toBeLessThan(PROMPT_MS);
     }).pipe(Effect.scoped, Effect.provide(onStoppedMachine(machine)));
   });
+
+  it.live("wakes it for a session saved on a model family's name", () => {
+    const machine = stoppedMachine();
+    return Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.updateSettings(
+        (settings) => ({ ...settings, hosting: { ...settings.hosting, enabled: true } }),
+        [["hosting", "enabled"]],
+      );
+      const runtimes = yield* ThreadRuntimes;
+      const thread = yield* runtimes.create({
+        projectRoot: "/srv/work/repo",
+        checkout: { kind: "main", path: "/srv/work/repo", hostId: MACHINE },
+        model: { agent: "claude", model: "opus" },
+        resumeSessionId: "session-from-before",
+      } as never);
+      yield* runtimes.send(thread.id, { text: "carry on" });
+      yield* eventually(
+        "the machine to be asked for",
+        Effect.sync(() => machine.stops.wanted(MACHINE)),
+      );
+
+      machine.back();
+      yield* eventually(
+        "the turn",
+        Effect.map(sentTo(thread.id), (sent) => sent.length === 1),
+      );
+    }).pipe(Effect.scoped, Effect.provide(onStoppedMachine(machine)));
+  });
 });

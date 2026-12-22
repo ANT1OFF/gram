@@ -41,7 +41,9 @@ export const profileStarterHere = Effect.gen(function* () {
     hosts,
     orchestration,
     lostTurn: makeLostContinuation(config, store, runtimes, sink),
-    ...(remote === undefined ? {} : { machines: { get: (id) => remote.machines.get(id) } }),
+    ...(remote === undefined
+      ? {}
+      : { machines: { get: (id) => remote.machines.get(id) ?? remote.machines.awayOf(id) } }),
     repositories:
       proc === undefined
         ? undefined

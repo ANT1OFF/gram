@@ -2,7 +2,6 @@ import type {
   AgentSession,
   ConnectorSignInStart,
   ConnectorsSeen,
-  ConnectorStatus,
   LateSessionReconnect,
   McpEndpoint,
   SendOptions,
@@ -45,6 +44,7 @@ import {
   type HostAppToolsAnswer,
   type HostAppToolsRequest,
   type HostHello,
+  type HostOpenPort,
   type LoopbackEvent,
   type LoopbackHost,
   HostRpcs as BaseHostRpcs,
@@ -68,6 +68,7 @@ import type * as Redacted from "effect/Redacted";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import type { RpcClientError } from "effect/rpc/RpcClientError";
 import type { PortScan } from "../ports/scan.ts";
 import { scanFromWire, scanToWire } from "./port-scan-wire.ts";
 import {
@@ -99,6 +100,12 @@ import {
   STOPPING,
 } from "./stop.ts";
 import { HOST_DROP_MS, HOST_RESTORE_MS, HOST_STOP_MS } from "./budgets.ts";
+import {
+  connectorsAsked,
+  connectorToWire,
+  type HostSessionConnectors,
+  seenToWire,
+} from "./session-connectors.ts";
 import { hostKnowsAgent, openRefusal, readableBy } from "./session-gates.ts";
 import type { HostSessionsService } from "./sessions.ts";
 import { steerDelivered } from "./steer-delivery.ts";
@@ -170,6 +177,10 @@ export interface HostService {
   readonly terminals: HostTerminalsService;
   readonly sessions: HostSessionsService;
   readonly scan: Effect.Effect<PortScan, unknown>;
+  /** The ports open for work in the folders named (`openPortsOn`); a test's host may leave it out. */
+  readonly openPorts?: (
+    folders: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<HostOpenPort>, unknown>;
   /** A joined machine's; the main machine's own host keeps no token. */
   readonly claude?: HostClaudeToken;
   /** What it can run, checked afresh: its Claude sign-in and its tools. */
@@ -241,14 +252,6 @@ const commandToWire = (error: ProcError) =>
     bin: error.bin,
     message: error.message,
   });
-
-const connectorToWire = (status: ConnectorStatus) => defined({ ...status });
-
-const seenToWire = (seen: ConnectorsSeen) => ({
-  detailed: seen.detailed,
-  whole: seen.whole,
-  connectors: seen.connectors.map(connectorToWire),
-});
 
 const noFolders = new HostFailed({ message: "This host doesn't list its folders." });
 const noAppTools = new HostFailed({ message: "This host carries no app-tool calls." });
@@ -349,6 +352,12 @@ const handlersFor = (host: HostService) => {
           Effect.map(scanToWire),
           Effect.mapError((error) => new HostFailed({ message: failureText(error) })),
         ),
+      "host.ports.open": ({ folders }) =>
+        host.openPorts === undefined
+          ? Effect.fail(new HostFailed({ message: "This host lists no open ports." }))
+          : host
+              .openPorts(folders)
+              .pipe(Effect.mapError((error) => new HostFailed({ message: failureText(error) }))),
       "host.loopback.open": ({ tunnelId, host: address, port }) =>
         host.loopback === undefined
           ? Stream.fail(noLoopback)
@@ -445,9 +454,9 @@ const handlersFor = (host: HostService) => {
         withSession(handle, (session) =>
           (session.processId ?? Effect.succeed(undefined)).pipe(Effect.map((pid) => pid ?? null)),
         ),
-      "host.sessions.connectorsStatus": ({ handle }) =>
+      "host.sessions.connectorsStatus": ({ handle, names }) =>
         withConnectors(handle, (connectors) =>
-          connectors.status.pipe(Effect.map((list) => list.map(connectorToWire))),
+          connectorsAsked(connectors, names).pipe(Effect.map((list) => list.map(connectorToWire))),
         ),
       "host.sessions.connectorsReconnect": ({ handle, name }) =>
         withConnectors(handle, (connectors) => connectors.reconnect(name)),
@@ -599,6 +608,11 @@ export interface HostGitConnection {
  * and reads its settings. A host that has gone has no terminals: its reads come back empty, a
  * close finds nothing to do, and a subscription ends with its shell's exit.
  */
+/** Asks a host which ports are open for work in `folders` (`host.ports.open`). */
+export type HostOpenPorts = (
+  folders: ReadonlyArray<string>,
+) => Effect.Effect<ReadonlyArray<HostOpenPort>, HostFailed | HostUnavailable>;
+
 /** A host's loopback tunnels as the control plane reaches them (`host.loopback.*`). */
 export interface HostLoopbackConnection {
   readonly open: (
@@ -700,27 +714,7 @@ export interface HostSessionsConnection {
    * doesn't name `session-retarget`.
    */
   readonly retarget?: (handle: string, mcp: McpEndpoint) => Effect.Effect<void, HostFailed>;
-  readonly connectors: {
-    readonly status: (
-      handle: string,
-    ) => Effect.Effect<ReadonlyArray<ConnectorStatus>, AgentUnavailable | HostFailed>;
-    readonly reconnect: (
-      handle: string,
-      name: string,
-    ) => Effect.Effect<void, AgentUnavailable | HostFailed>;
-    readonly setEnabled: (
-      handle: string,
-      name: string,
-      enabled: boolean,
-    ) => Effect.Effect<"applied" | "restart", AgentUnavailable | HostFailed>;
-    readonly authenticate: (
-      handle: string,
-      name: string,
-    ) => Effect.Effect<
-      { readonly authorizationUrl: string } | "started",
-      AgentUnavailable | HostFailed
-    >;
-  };
+  readonly connectors: HostSessionConnectors;
   readonly close: (handle: string) => Effect.Effect<void>;
   readonly closeConfirmed?: (handle: string) => Effect.Effect<boolean>;
   readonly lateReconnect?: (handle: string) => LateSessionReconnect | undefined;
@@ -814,6 +808,8 @@ export interface HostConnection {
   readonly terminals: HostTerminalsConnection;
   readonly sessions: HostSessionsConnection;
   readonly scan: Effect.Effect<PortScan, unknown>;
+  /** The ports open for work in folders there; absent for a host that doesn't name `open-ports`. */
+  readonly openPorts?: HostOpenPorts | undefined;
   /** Absent for a host from a build that doesn't serve `loopback-tunnels`. */
   readonly loopback?: HostLoopbackConnection | undefined;
   /**
@@ -1293,41 +1289,17 @@ export const connectHost = (
               ),
         ),
     };
-    const hostStream = <A, E>(
-      stream: Stream.Stream<A, E>,
-    ): Stream.Stream<A, Extract<E, NotFound> | HostUnavailable> =>
-      Stream.suspend((): Stream.Stream<A, Extract<E, NotFound> | HostUnavailable> =>
-        ended
-          ? Stream.fail(unavailable("This machine's host has stopped."))
-          : stream.pipe(
-              Stream.catch((error): Stream.Stream<never, Extract<E, NotFound> | HostUnavailable> =>
-                error instanceof NotFound
-                  ? // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a NotFound from this stream is one of its own E's
-                    Stream.fail(error as Extract<E, NotFound>)
-                  : Stream.fromEffect(
-                      Effect.andThen(
-                        markEnded(failureText(error)),
-                        Effect.fail(unavailable(HOST_NOT_ANSWERING)),
-                      ),
-                    ),
-              ),
-              Stream.catchCause((cause) =>
-                Cause.hasInterruptsOnly(cause)
-                  ? Stream.fail(stoppedByHost())
-                  : Stream.failCause(cause),
-              ),
-              Stream.interruptWhen(gone),
-            ),
-      );
-    const loopback: HostLoopbackConnection = {
-      open: (tunnelId, address, port) =>
-        Stream.suspend((): Stream.Stream<LoopbackEvent, HostFailed | HostUnavailable> =>
+    const hostStreamKeeping =
+      <Own>(isOwn: (error: unknown) => error is Own) =>
+      <A, E>(stream: Stream.Stream<A, E>): Stream.Stream<A, Extract<E, Own> | HostUnavailable> =>
+        Stream.suspend((): Stream.Stream<A, Extract<E, Own> | HostUnavailable> =>
           ended
             ? Stream.fail(unavailable("This machine's host has stopped."))
-            : client["host.loopback.open"]({ tunnelId, host: address, port }).pipe(
-                Stream.catch((error): Stream.Stream<never, HostFailed | HostUnavailable> =>
-                  error instanceof HostFailed
-                    ? Stream.fail(error)
+            : stream.pipe(
+                Stream.catch((error): Stream.Stream<never, Extract<E, Own> | HostUnavailable> =>
+                  isOwn(error)
+                    ? // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- an Own from this stream is one of its own E's
+                      Stream.fail(error as Extract<E, Own>)
                     : Stream.fromEffect(
                         Effect.andThen(
                           markEnded(failureText(error)),
@@ -1342,13 +1314,19 @@ export const connectHost = (
                 ),
                 Stream.interruptWhen(gone),
               ),
+        );
+    const hostStream = hostStreamKeeping((error) => error instanceof NotFound);
+    const tunnelStream = hostStreamKeeping((error) => error instanceof HostFailed);
+    const failedOrGone = <A>(call: Effect.Effect<A, HostFailed | RpcClientError>) =>
+      guarded(call).pipe(
+        Effect.mapError((error) =>
+          error._tag === "RpcClientError" ? unavailable(HOST_NOT_ANSWERING) : error,
         ),
-      send: (tunnelId, data) =>
-        guarded(client["host.loopback.send"]({ tunnelId, data })).pipe(
-          Effect.mapError((error) =>
-            error._tag === "RpcClientError" ? unavailable(HOST_NOT_ANSWERING) : error,
-          ),
-        ),
+      );
+    const loopback: HostLoopbackConnection = {
+      open: (tunnelId, address, port) =>
+        tunnelStream(client["host.loopback.open"]({ tunnelId, host: address, port })),
+      send: (tunnelId, data) => failedOrGone(client["host.loopback.send"]({ tunnelId, data })),
       end: (tunnelId) => guarded(client["host.loopback.end"]({ tunnelId })).pipe(Effect.ignore),
     };
     const terminals: HostTerminalsConnection = {
@@ -1492,8 +1470,11 @@ export const connectHost = (
           }
         : {}),
       connectors: {
-        status: (handle) =>
-          sessionCall(client["host.sessions.connectorsStatus"]({ handle }), isAgentUnavailable),
+        status: (handle, names) =>
+          sessionCall(
+            client["host.sessions.connectorsStatus"](defined({ handle, names })),
+            isAgentUnavailable,
+          ),
         reconnect: (handle, name) =>
           sessionCall(
             client["host.sessions.connectorsReconnect"]({ handle, name }),
@@ -1618,6 +1599,9 @@ export const connectHost = (
           }
         : {}),
       loopback: hostServes(hello, "loopback-tunnels") ? loopback : undefined,
+      openPorts: hostServes(hello, "open-ports")
+        ? (within) => failedOrGone(client["host.ports.open"]({ folders: within }))
+        : undefined,
       ...(hostServes(hello, "worktree-hooks")
         ? {
             worktreeHooks: {

@@ -60,6 +60,20 @@ describe("the companion's tray menu", () => {
     expect(pickWorkspace).toHaveBeenCalledWith("focus:source");
   });
 
+  it("lists the hosted companions first, also when there is no workspace", () => {
+    const pickWorkspace = vi.fn();
+    const hosted = [{ id: "hosted:one", name: "Acme on Example" }];
+    const menu = trayMenu(
+      { ...actions, pickWorkspace },
+      { workspaces: [], hosted, current: "hosted:one" },
+    );
+    const submenu = menu.find((item) => item.label === "Workspace")?.submenu;
+    if (!Array.isArray(submenu)) throw new Error("no Workspace submenu");
+    expect(submenu[0]).toMatchObject({ label: "Acme on Example", type: "radio", checked: true });
+    submenu[0]?.click?.(undefined as never, undefined, undefined as never);
+    expect(pickWorkspace).toHaveBeenCalledWith("hosted:one");
+  });
+
   it("has no Workspace menu until the page has listed some", () => {
     expect(
       trayMenu({ ...actions, pickWorkspace: vi.fn() }, undefined).map((i) => i.label),

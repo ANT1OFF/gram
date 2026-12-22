@@ -21,6 +21,8 @@ const protectedPaths = [
   "/threads/from-profile",
   "/threads/move-to-machine",
   "/threads/machine-wait",
+  "/threads/ports",
+  "/threads/ports/connect",
 ] as const;
 const protectedRoutes = FindMyWay.make<string>();
 for (const path of protectedPaths) protectedRoutes.all(path, path);

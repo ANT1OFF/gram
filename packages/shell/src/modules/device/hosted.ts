@@ -30,6 +30,7 @@ import { dpopProof } from "./dpop.ts";
 import { sentDeviceName } from "./device-name.ts";
 import { page, sameText } from "./hosted-loopback.ts";
 import { givesThreads, type HostedScope, scopesAskedOf } from "./hosted-scopes.ts";
+import { sameOrigin } from "./same-origin.ts";
 
 /**
  * The calls a desktop app makes to a hosted server it signs in to (`docs/design/personal-device.md`,
@@ -69,6 +70,8 @@ export type Failed = {
   readonly why: string;
   /** The sign-in there ended, or the person signed out: only signing in again helps. */
   readonly signedOut?: true;
+  /** The sign-in doesn't carry the scope the call needs: signing in again can add it. */
+  readonly uncovered?: true;
 };
 export const failed = (why: string): Failed => ({ ok: false, why });
 
@@ -215,7 +218,10 @@ const tokenCall = async (
       if (error === "invalid_grant")
         return { ...failed("The sign-in has ended."), signedOut: true };
       if (error === "invalid_scope")
-        return failed("Your sign-in there doesn't cover this. Sign in to the server again.");
+        return {
+          ...failed("Your sign-in there doesn't cover this. Sign in to the server again."),
+          uncovered: true,
+        };
       return failed("The server refused the sign-in.");
     }
     const decoded = Schema.decodeUnknownOption(HostedTokenAnswer)(answer);
@@ -1004,18 +1010,4 @@ export const stopHostedThread = async (
   if (response.status !== 200)
     return failed(refusalOf(answer) ?? "The server refused to stop the thread.");
   return { ok: true };
-};
-
-const sameOrigin = (address: string, origin: string): boolean => {
-  try {
-    const url = new URL(address);
-    return (
-      url.origin === origin &&
-      (url.protocol === "https:" || url.protocol === "http:") &&
-      url.username === "" &&
-      url.password === ""
-    );
-  } catch {
-    return false;
-  }
 };

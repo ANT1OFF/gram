@@ -59,6 +59,7 @@ import { ActivityTracker } from "./activity.ts";
 import type { AgentHosts } from "./agent-hosts.ts";
 import { restoreGateOf, WorkerHosts } from "../host/worker-host.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
+import { connectorsAsked } from "../host/session-connectors.ts";
 import { worktreeHooksOn } from "../host/worktree-hooks.ts";
 import { makeWorktreeActivations, makeWarmWorktreeWake } from "./worktree-activations.ts";
 import { makeIdleDelivery } from "./idle-delivery.ts";
@@ -76,7 +77,7 @@ import type { CloseThreadOptions, ThreadRuntimesShape } from "./thread-runtimes-
 import type { ThreadEdit, ThreadEditWrite } from "./thread-edit.ts";
 import { bootRecordsHere, closeAtBoot, endCutTurns } from "./cut-at-boot.ts";
 import { detachingOutOfSight, makeNoteOutward, whileRunning } from "./outward-chunks.ts";
-import { browserNotReady } from "./browser-status.ts";
+import { browserNotReady, browserServersOf } from "./browser-status.ts";
 
 const BROWSER_READY_TIMEOUT = Duration.seconds(3);
 import { makeDurableWork } from "../durable-work.ts";
@@ -1592,7 +1593,7 @@ const make = Effect.gen(function* () {
         const connectors = rt.session?.connectors;
         if (connectors === undefined || !rt.sessionBrowser) return undefined;
         const thread = yield* store.getThread(threadId);
-        return yield* connectors.status.pipe(
+        return yield* connectorsAsked(connectors, browserServersOf(thread.model.agent)).pipe(
           Effect.map((servers) => browserNotReady(thread.model.agent, servers)),
           Effect.timeoutOption(BROWSER_READY_TIMEOUT),
           Effect.map(Option.getOrUndefined),

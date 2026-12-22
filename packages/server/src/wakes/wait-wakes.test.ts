@@ -5,9 +5,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import { MessageId, WAIT_RESOLVE_UNDO_MS, type ThreadId, type WaitId } from "@gram/contracts";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { AppToolRegistry } from "../app-tools/registry.ts";
+import { EventHub } from "../events/event-hub.ts";
 import { hasGit } from "../git/test-repo.ts";
 import {
   completeTurn,
@@ -27,7 +30,12 @@ import { threadWaitHandlers } from "../rpc/handlers/thread-waits.ts";
 import { FakeAgentControl, type FakeSession } from "../runtime/fake-agent.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { ThreadWaits } from "../waits/service.ts";
-import { WAIT_NEWS_TEXT, WAIT_WAKE_MAX_AGE_MS } from "./wait-wakes.ts";
+import {
+  WAIT_NEWS_TEXT,
+  WAIT_WAKE_GAVE_UP,
+  WAIT_WAKE_MAX_AGE_MS,
+  WAIT_WAKE_RETRIES,
+} from "./wait-wakes.ts";
 
 const runTool = (threadId: ThreadId, name: string, input: unknown) =>
   Effect.gen(function* () {
@@ -111,6 +119,49 @@ const busy = (world: World, titles: ReadonlyArray<string>) =>
     yield* runtimes.send(made.threadId, { text: "keep going" });
     yield* waitSent(made.threadId, 2);
     return made;
+  });
+
+const addItem = (threadId: ThreadId, title: string) =>
+  Effect.gen(function* () {
+    const waits = yield* ThreadWaits;
+    return (yield* waits.put(threadId, { kind: "review", title }, "agent")).item.id;
+  });
+
+/** A thread at rest with one item settled, on a server started since, whose sessions can't open. */
+const settledWhereNothingOpens = <E>(
+  world: World,
+  then: (threadId: ThreadId, starts: () => number) => Parameters<typeof withServer<void, E>>[1],
+) =>
+  Effect.gen(function* () {
+    const threadId = yield* withServer(
+      world,
+      Effect.gen(function* () {
+        const made = yield* raised(world, ["Review the plan"]);
+        yield* userResolves(made.threadId, made.ids[0]!);
+        return made.threadId;
+      }),
+    );
+    yield* withServer(
+      world,
+      Effect.gen(function* () {
+        const fake = yield* FakeAgentControl;
+        const hub = yield* EventHub;
+        yield* fake.setUnavailable("Its folder wasn't put back on the machine.");
+        let starts = 0;
+        yield* hub
+          .internalEvents(
+            (event): event is Extract<typeof event, { type: "thread.status" }> =>
+              event.type === "thread.status" && event.status === "starting",
+            "test starts",
+          )
+          .pipe(
+            Stream.runForEach(() => Effect.sync(() => void starts++)),
+            Effect.forkScoped,
+          );
+        yield* settle;
+        yield* then(threadId, () => starts);
+      }),
+    );
   });
 
 describe.skipIf(!hasGit)("Waiting on you wakes", () => {
@@ -286,6 +337,194 @@ describe.skipIf(!hasGit)("Waiting on you wakes", () => {
             m.parts.some((p) => p.type === "text" && p.text.includes(WAIT_NEWS_TEXT)),
           );
           expect(news).toHaveLength(1);
+        }),
+      );
+    }),
+  );
+
+  it.effect("a thread that can't start is tried a few times, further apart, then says so", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* settledWhereNothingOpens(world, (threadId, starts) =>
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const hub = yield* EventHub;
+          const told: Array<{ readonly title: string; readonly body?: string }> = [];
+          yield* hub
+            .internalEvents(
+              (event): event is Extract<typeof event, { type: "notify" }> =>
+                event.type === "notify" && event.threadId === threadId,
+              "test notices",
+            )
+            .pipe(
+              Stream.runForEach((event) => Effect.sync(() => void told.push(event))),
+              Effect.forkScoped,
+            );
+          yield* after(WAIT_RESOLVE_UNDO_MS);
+          expect(starts()).toBe(1);
+          let tries = 1;
+          for (const wait of WAIT_WAKE_RETRIES) {
+            expect(yield* owed(threadId)).toHaveLength(1);
+            expect((yield* store.getThread(threadId)).lastError?.text).not.toContain(
+              WAIT_WAKE_GAVE_UP,
+            );
+            yield* after(Duration.toMillis(wait) - 1_000);
+            expect(starts()).toBe(tries);
+            yield* after(1_000);
+            expect(starts()).toBe(++tries);
+          }
+          expect(yield* owed(threadId)).toEqual([]);
+          const error = (yield* store.getThread(threadId)).lastError?.text;
+          expect(error).toContain("Its folder wasn't put back on the machine.");
+          expect(error).toContain(WAIT_WAKE_GAVE_UP);
+          expect(told).toHaveLength(1);
+          expect(told[0]?.body).toBe(error);
+          yield* after(WAIT_WAKE_MAX_AGE_MS / 4);
+          expect(starts()).toBe(tries);
+          expect(told).toHaveLength(1);
+        }),
+      );
+    }),
+  );
+
+  it.effect("a thread that starts again before the tries run out gets the news once", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* settledWhereNothingOpens(world, (threadId, starts) =>
+        Effect.gen(function* () {
+          const fake = yield* FakeAgentControl;
+          yield* after(WAIT_RESOLVE_UNDO_MS);
+          expect(starts()).toBe(1);
+          yield* fake.setUnavailable(undefined);
+          yield* after(Duration.toMillis(WAIT_WAKE_RETRIES[0]!));
+          const session = yield* waitSent(threadId, 1);
+          expect(session.sent[0]?.text).toContain('The user marked done: "Review the plan"');
+          yield* completeTurn(session);
+          yield* after(Duration.toMillis(WAIT_WAKE_RETRIES[1]!) * 2);
+          expect(yield* newsSent(threadId)).toHaveLength(1);
+          expect(yield* owed(threadId)).toEqual([]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("what a thread couldn't be told goes with its next message", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* settledWhereNothingOpens(world, (threadId) =>
+        Effect.gen(function* () {
+          const fake = yield* FakeAgentControl;
+          const runtimes = yield* ThreadRuntimes;
+          yield* after(WAIT_RESOLVE_UNDO_MS);
+          for (const wait of WAIT_WAKE_RETRIES) yield* after(Duration.toMillis(wait));
+          expect(yield* owed(threadId)).toEqual([]);
+          yield* fake.setUnavailable(undefined);
+          yield* runtimes.send(threadId, { text: "carry on" });
+          const session = yield* waitSent(threadId, 1);
+          expect(session.sent[0]?.text).toContain("carry on");
+          expect(session.sent[0]?.text).toContain('The user marked done: "Review the plan"');
+        }),
+      );
+    }),
+  );
+
+  const firstTries = 3;
+
+  /** Lets the first `firstTries` tries of a thread that can't start fail. */
+  const failFirstTries = Effect.gen(function* () {
+    yield* after(WAIT_RESOLVE_UNDO_MS);
+    for (const wait of WAIT_WAKE_RETRIES.slice(0, firstTries - 1))
+      yield* after(Duration.toMillis(wait));
+  });
+
+  it.effect("a change to the thread's other items doesn't bring the next try forward", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* settledWhereNothingOpens(world, (threadId, starts) =>
+        Effect.gen(function* () {
+          yield* failFirstTries;
+          expect(starts()).toBe(firstTries);
+          yield* addItem(threadId, "Another item");
+          yield* after(1_000);
+          expect(starts()).toBe(firstTries);
+          yield* after(Duration.toMillis(WAIT_WAKE_RETRIES[firstTries - 1]!));
+          expect(starts()).toBe(firstTries + 1);
+        }),
+      );
+    }),
+  );
+
+  it.effect("an item settled while a thread can't start gets all its own tries", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* settledWhereNothingOpens(world, (threadId, starts) =>
+        Effect.gen(function* () {
+          yield* failFirstTries;
+          yield* userResolves(threadId, yield* addItem(threadId, "Approve the rollout"));
+          yield* after(WAIT_RESOLVE_UNDO_MS);
+          expect(starts()).toBe(firstTries + 1);
+          for (const [at, wait] of WAIT_WAKE_RETRIES.entries()) {
+            expect(yield* owed(threadId)).toHaveLength(2);
+            yield* after(Duration.toMillis(wait));
+            expect(starts()).toBe(firstTries + 2 + at);
+          }
+          expect(yield* owed(threadId)).toEqual([]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("a thread archived while it can't start isn't said to have been given up", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* settledWhereNothingOpens(world, (threadId, starts) =>
+        Effect.gen(function* () {
+          const runtimes = yield* ThreadRuntimes;
+          const store = yield* ThreadStore;
+          yield* failFirstTries;
+          yield* runtimes.updateThread(threadId, (t) => ({ ...t, parked: true }));
+          for (const wait of WAIT_WAKE_RETRIES) yield* after(Duration.toMillis(wait));
+          expect(starts()).toBe(firstTries);
+          expect((yield* store.getThread(threadId)).lastError?.text).not.toContain(
+            WAIT_WAKE_GAVE_UP,
+          );
+        }),
+      );
+    }),
+  );
+
+  it.effect("news the agent refuses each time is given up too, and stays given up", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const { threadId, session, ids } = yield* raised(world, ["Review the plan"]);
+          yield* userResolves(threadId, ids[0]!);
+          yield* after(WAIT_RESOLVE_UNDO_MS);
+          for (const wait of [...WAIT_WAKE_RETRIES, Duration.hours(1)]) {
+            // An item added while the news is with the agent, as a spend cap's refusal does.
+            yield* addItem(threadId, "Another item");
+            yield* settle;
+            yield* session.emit(
+              { type: "turnEnd", reason: "error", error: "The provider refused it." },
+              { type: "status", status: "idle" },
+            );
+            yield* settle;
+            yield* catchUp;
+            yield* after(Duration.toMillis(wait));
+          }
+          expect(yield* newsSent(threadId)).toHaveLength(WAIT_WAKE_RETRIES.length + 1);
+          expect(yield* owed(threadId)).toEqual([]);
+          expect((yield* store.getThread(threadId)).lastError?.text).toContain(WAIT_WAKE_GAVE_UP);
         }),
       );
     }),

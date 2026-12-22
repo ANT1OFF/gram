@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, it } from "@effect/vitest";
-import type { GitState, PrStatus } from "@gram/contracts";
-import { GitStateRuntime, Pr, ProcLive, ReviewBots, samePathKey, WorktreesLive } from "@gram/git";
+import { type GitState, HostId, type PrStatus } from "@gram/contracts";
+import {
+  GitStateRuntime,
+  Pr,
+  ProcLive,
+  ProcSpawnError,
+  ReviewBots,
+  samePathKey,
+  WorktreesLive,
+} from "@gram/git";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -10,6 +18,7 @@ import { Embedding } from "../embedding/embedding.ts";
 import { GhBudget } from "../github/budget.ts";
 import { OpenPrs } from "../github/open-prs.ts";
 import { RateLimitMonitor } from "../github/rate-limit-monitor.ts";
+import { type WorkerHost, WorkerHosts } from "../host/worker-host.ts";
 import { RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { AppActivity } from "./activity.ts";
@@ -54,8 +63,15 @@ const snapshot: GitState = {
 let remote: Array<string> = [];
 /** Whether the hosted features setting is on. */
 let hosted = true;
+/** What GitHub says of a pull request looked up by repository and number. */
+let onGithub: PrStatus = badge;
+/** How many times it was asked that. */
+let lookups = 0;
 beforeEach(() => {
   remote = [];
+  onGithub = badge;
+  lookups = 0;
+  awake = false;
   hosted = true;
 });
 
@@ -71,15 +87,46 @@ const FakeGitState = Layer.succeed(GitStateRuntime, {
 });
 
 const FakePr = Layer.succeed(Pr, {
-  status: () => Effect.succeed(badge),
+  status: (_cwd, bound) =>
+    Effect.sync(() => {
+      if (bound === undefined) return badge;
+      lookups++;
+      return onGithub;
+    }),
   checks: () => Effect.succeed([]),
   seenChecks: () => Effect.succeed(undefined),
   prime: () => Effect.void,
   detail: () => Effect.succeed({ available: false }),
 });
 
-const layer = (repoEvents: "poll" | "pushed") =>
+const MACHINE = HostId.make("m-0123456789abcdef01234567");
+/** Whether that machine answers: a sleeping worker's doesn't. */
+let awake = false;
+const machineRead = Effect.suspend(() =>
+  awake
+    ? Effect.succeed(snapshot)
+    : Effect.fail(new ProcSpawnError({ bin: "gram-host", message: "offline" })),
+);
+const machine = {
+  id: MACHINE,
+  git: {
+    local: () => machineRead,
+    snapshot: () => machineRead,
+    present: () => Effect.succeed(true),
+    watch: () => Stream.never,
+  },
+} as unknown as WorkerHost;
+
+const layer = (repoEvents: "poll" | "pushed", machines: ReadonlyArray<WorkerHost> = []) =>
   GitStatePublisherLive.pipe(
+    Layer.provide(
+      Layer.effect(
+        WorkerHosts,
+        Effect.map(Effect.service(WorkerHosts), (hosts) =>
+          WorkerHosts.fromHosts(hosts.local, machines),
+        ),
+      ),
+    ),
     Layer.provideMerge(
       Layer.mergeAll(
         ThreadVisibility.layer,
@@ -245,5 +292,73 @@ describe("pushed repository events", () => {
       yield* pass(Duration.minutes(1));
       expect(remote.length - before).toBeGreaterThanOrEqual(3);
     }).pipe(Effect.scoped, Effect.provide(layer("poll"))),
+  );
+
+  it.effect("reach a thread's pull request while the thread's machine is stopped", () =>
+    Effect.gen(function* () {
+      const runtimes = yield* ThreadRuntimes;
+      const publisher = yield* GitStatePublisher;
+      const created = yield* runtimes.create({
+        projectRoot: "/work/f",
+        checkout: { kind: "main", path: "/work/f" },
+      });
+      const watched = { repo: "acme/web", number: 7 };
+      yield* runtimes.updateThread(created.id, (t) => ({
+        ...t,
+        checkout: { ...t.checkout, hostId: MACHINE },
+        boundPr: { ...watched, url: badge.url, monitor: true },
+      }));
+      yield* publisher.sync;
+      yield* pass(SWEEP);
+      yield* waitFor(
+        "the pull request read",
+        publisher.watchedBadge(watched).pipe(Effect.map((pr) => pr?.checks === "pending")),
+      );
+      onGithub = { ...badge, checks: "failing" };
+      const before = lookups;
+      yield* pass(Duration.minutes(1));
+      expect(lookups).toBe(before);
+      expect(yield* (yield* RepoEvents).pushed(watched)).toBe(1);
+      yield* pass(SWEEP);
+      yield* waitFor(
+        "the failed checks",
+        publisher.watchedBadge(watched).pipe(Effect.map((pr) => pr?.checks === "failing")),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layer("pushed", [machine]))),
+  );
+
+  it.effect("aren't undone by what the machine last said before it stopped", () =>
+    Effect.gen(function* () {
+      awake = true;
+      const runtimes = yield* ThreadRuntimes;
+      const publisher = yield* GitStatePublisher;
+      const created = yield* runtimes.create({
+        projectRoot: "/work/g",
+        checkout: { kind: "main", path: "/work/g" },
+      });
+      const watched = { repo: "acme/web", number: 7 };
+      const thread = yield* runtimes.updateThread(created.id, (t) => ({
+        ...t,
+        checkout: { ...t.checkout, hostId: MACHINE },
+        boundPr: { ...watched, url: badge.url, monitor: true },
+      }));
+      const checksShown = publisher
+        .stateForThread(thread)
+        .pipe(Effect.map((state) => state?.pr?.checks));
+      yield* publisher.sync;
+      yield* pass(SWEEP);
+      expect(yield* checksShown).toBe("pending");
+      awake = false;
+      onGithub = { ...badge, checks: "failing" };
+      yield* (yield* RepoEvents).pushed(watched);
+      yield* pass(SWEEP);
+      yield* waitFor(
+        "the failed checks",
+        checksShown.pipe(Effect.map((checks) => checks === "failing")),
+      );
+      yield* publisher.sync;
+      expect(yield* checksShown).toBe("failing");
+      expect((yield* publisher.watchedBadge(watched))?.checks).toBe("failing");
+    }).pipe(Effect.scoped, Effect.provide(layer("pushed", [machine]))),
   );
 });

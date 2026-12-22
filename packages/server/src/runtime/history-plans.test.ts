@@ -3,7 +3,7 @@ import type { GramUIMessage, Thread, ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
-import { makeResumePlans } from "./history-plans.ts";
+import { beforeHandoff, makeResumePlans } from "./history-plans.ts";
 
 const THREAD = "fork-1" as ThreadId;
 
@@ -83,4 +83,30 @@ describe("a fork's first resume", () => {
       expect(options).toEqual({ sessionId: "own-session" });
     }),
   );
+});
+
+const marked = (data: object) =>
+  ({
+    id: "mark",
+    role: "assistant",
+    parts: [{ type: "data-session-restart", data }],
+  }) as unknown as GramUIMessage;
+const around = (data: object) => [reply("old", "a"), marked(data), reply("new", "b")];
+
+describe("beforeHandoff", () => {
+  it("holds for what a session that replaced a lost conversation never held", () => {
+    for (const data of [
+      { conversationLost: "rebuilt" },
+      { relocated: { from: "a", to: "b", session: "rebuilt" } },
+    ]) {
+      expect(beforeHandoff(around(data), "old")).toBe(true);
+      expect(beforeHandoff(around(data), "new")).toBe(false);
+    }
+  });
+
+  it("doesn't hold where the conversation is the same", () => {
+    expect(beforeHandoff(around({}), "old")).toBe(false);
+    const carried = { relocated: { from: "a", to: "b", session: "carried" } };
+    expect(beforeHandoff(around(carried), "old")).toBe(false);
+  });
 });

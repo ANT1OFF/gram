@@ -1,4 +1,4 @@
-import type { PrStatus, ThreadId } from "@gram/contracts";
+import type { PrStatus, PrWakeEvent, ThreadId } from "@gram/contracts";
 import { repoFromPrUrl } from "@gram/git";
 import type { PrRef } from "./extra-prs.ts";
 
@@ -8,6 +8,8 @@ export interface PrWatch extends PrRef {
   readonly threadId: ThreadId;
   /** Read its reviews too, for a verdict or the bot's rounds, while the allowance affords them. */
   readonly reviews?: boolean | undefined;
+  /** What can end the wait besides a merge, a close or a push (`repoWaitsOf`). */
+  readonly endsOn?: ReadonlyArray<PrWakeEvent> | undefined;
 }
 
 const keyOf = (ref: PrRef) => `${ref.repo.toLowerCase()}#${ref.number}`;
@@ -16,9 +18,12 @@ const combine = (watches: Iterable<PrWatch>): Map<string, PrWatch> => {
   const combined = new Map<string, PrWatch>();
   for (const watch of watches) {
     const key = keyOf(watch);
+    const last = combined.get(key);
+    const endsOn = [...new Set([...(last?.endsOn ?? []), ...(watch.endsOn ?? [])])];
     combined.set(key, {
       ...watch,
-      reviews: combined.get(key)?.reviews === true || watch.reviews === true,
+      reviews: last?.reviews === true || watch.reviews === true,
+      ...(endsOn.length === 0 ? {} : { endsOn }),
     });
   }
   return combined;

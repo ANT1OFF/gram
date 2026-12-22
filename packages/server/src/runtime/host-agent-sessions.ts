@@ -366,6 +366,10 @@ const openOnHost = (
             status: host.connectors
               .status(handle)
               .pipe(Effect.catchTag("HostFailed", (e) => Effect.fail(unavailable(agent, e)))),
+            statusOf: (names) =>
+              host.connectors
+                .status(handle, names)
+                .pipe(Effect.catchTag("HostFailed", (e) => Effect.fail(unavailable(agent, e)))),
             reconnect: (name) =>
               host.connectors
                 .reconnect(handle, name)
