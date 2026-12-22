@@ -475,6 +475,7 @@ export const makeTurnLifecycle = ({
       yield* FiberMap.remove(quietTimers, rt.threadId);
       yield* setRetrying(rt, false);
       const taken = origin === "adapter" && reason !== "error";
+      yield* settleNote(rt, turn.id, taken);
       const steered = rt.carrying?.turnId === turn.id ? rt.carrying.steered : undefined;
       const replaced = steered !== undefined && rt.deliveries.has(steered.key);
       if (
@@ -493,7 +494,6 @@ export const makeTurnLifecycle = ({
           taken ? "accepted" : limited ? "limited" : origin === "adapter" ? "turnError" : origin,
         );
       }
-      yield* settleNote(rt, turn.id, taken);
       if (turn.usage?.costEstimated === true && turn.usage.costUsd !== undefined) {
         settleEstimate(rt.cost, turn.usage.costUsd);
       }
