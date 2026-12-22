@@ -212,45 +212,52 @@ function mount(board) {
     }
     armDock();
   }
-  size.onchange = resize;
+  size.addEventListener("change", resize);
   function applyDensity(height) {
     frame.classList.toggle("mini", height < (dock.hidden ? 260 : 420));
   }
   // The preview gives the free corner room to travel between the two sample widths.
   const grip = find(".grip");
-  grip.ondblclick = () => {
+  grip.addEventListener("dblclick", () => {
     size.selectedIndex = 0;
     resize();
-  };
-  grip.onpointerdown = (event) => {
+  });
+  let drag;
+  grip.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
     event.preventDefault();
     grip.setPointerCapture(event.pointerId);
     const start = chat.getBoundingClientRect();
     const direction = grip.getBoundingClientRect().left < start.left + 20 ? -1 : 1;
-    grip.onpointermove = (move) => {
-      if (!grip.hasPointerCapture(move.pointerId)) return;
-      const width = Math.max(
-        280,
-        Math.min(340, start.width + direction * (move.clientX - event.clientX)),
-      );
-      const height = Math.max(200, Math.min(480, start.height + move.clientY - event.clientY));
-      chat.style.width = width + "px";
-      chat.style.height = height + "px";
-      applyDensity(height);
-      size.selectedIndex = 2;
-    };
-  };
-  grip.onlostpointercapture = () => {
-    grip.onpointermove = null;
+    drag?.abort();
+    drag = new AbortController();
+    grip.addEventListener(
+      "pointermove",
+      (move) => {
+        if (!grip.hasPointerCapture(move.pointerId)) return;
+        const width = Math.max(
+          280,
+          Math.min(340, start.width + direction * (move.clientX - event.clientX)),
+        );
+        const height = Math.max(200, Math.min(480, start.height + move.clientY - event.clientY));
+        chat.style.width = width + "px";
+        chat.style.height = height + "px";
+        applyDensity(height);
+        size.selectedIndex = 2;
+      },
+      { signal: drag.signal },
+    );
+  });
+  grip.addEventListener("lostpointercapture", () => {
+    drag?.abort();
     armDock();
-  };
-  find(".scale").onclick = (event) => {
+  });
+  find(".scale").addEventListener("click", (event) => {
     event.currentTarget.setAttribute("aria-pressed", String(frame.classList.toggle("large")));
     armDock();
-  };
+  });
   for (const button of frame.querySelectorAll("[data-version]")) {
-    button.onclick = () => {
+    button.addEventListener("click", () => {
       frame.classList.toggle("current", button.dataset.version === "current");
       frame
         .querySelectorAll("[data-version]")
@@ -258,7 +265,7 @@ function mount(board) {
       closeExtras();
       paintFace();
       armDock();
-    };
+    });
   }
 
   function hover() {
@@ -270,30 +277,32 @@ function mount(board) {
     face.style.removeProperty("--look-x");
     face.style.removeProperty("--look-y");
   }
-  face.onpointermove = (event) => {
+  face.addEventListener("pointermove", (event) => {
     if (event.pointerType !== "mouse") return;
     hover();
     if (motion.matches || frame.classList.contains("still")) return;
     const box = face.getBoundingClientRect();
     face.style.setProperty("--look-x", (event.clientX - box.x - 20) * 0.105 + "px");
     face.style.setProperty("--look-y", (event.clientY - box.y - 20) * 0.075 + "px");
-  };
-  face.onpointerleave = face.onpointercancel = () => {
+  });
+  const hideHint = () => {
     resetEyes();
     hint.hidden = true;
   };
   motion.addEventListener("change", resetEyes);
-  face.onfocus = () => {
+  face.addEventListener("pointerleave", hideHint);
+  face.addEventListener("pointercancel", hideHint);
+  face.addEventListener("focus", () => {
     if (face.matches(":focus-visible")) hover();
-  };
-  face.onblur = () => (hint.hidden = true);
-  face.onclick = () => showChat(chat.hidden);
-  face.oncontextmenu = (event) => {
+  });
+  face.addEventListener("blur", () => (hint.hidden = true));
+  face.addEventListener("click", () => showChat(chat.hidden));
+  face.addEventListener("contextmenu", (event) => {
     event.preventDefault();
     showChat(false);
     custom.hidden = false;
-  };
-  drop.onclick = () => showChat(true);
+  });
+  drop.addEventListener("click", () => showChat(true));
 
   function enterStatus(event) {
     if (event.pointerType !== "mouse" || pinned) return;
@@ -305,17 +314,19 @@ function mount(board) {
     clearTimeout(timer);
     timer = setTimeout(() => showPeek(false), 160);
   }
-  top.onpointerenter = peek.onpointerenter = enterStatus;
-  top.onpointerleave = peek.onpointerleave = leaveStatus;
-  top.onclick = () => {
+  for (const region of [top, peek]) {
+    region.addEventListener("pointerenter", enterStatus);
+    region.addEventListener("pointerleave", leaveStatus);
+  }
+  top.addEventListener("click", () => {
     pinned = !pinned;
     showPeek(pinned);
-  };
-  more.onclick = () => {
+  });
+  more.addEventListener("click", () => {
     showPeek(false);
     tools(menu.hidden);
-  };
-  activity.onclick = () => {
+  });
+  activity.addEventListener("click", () => {
     previous = [draft.selectionStart, draft.selectionEnd];
     closeExtras();
     side.hidden = false;
@@ -323,7 +334,7 @@ function mount(board) {
     activity.removeAttribute("data-fresh");
     placeActivity();
     find('[data-action="fold"]').focus({ preventScroll: true });
-  };
+  });
   function returnToChat() {
     showChat(true);
     if (previous) draft.setSelectionRange(...previous);
@@ -367,35 +378,35 @@ function mount(board) {
     deny: () => decide(false),
   };
   frame.querySelectorAll("[data-action]").forEach((button) => {
-    button.onclick = actions[button.dataset.action];
+    button.addEventListener("click", actions[button.dataset.action]);
   });
   for (const button of frame.querySelectorAll("[data-skin]")) {
-    button.onclick = () => {
+    button.addEventListener("click", () => {
       skin = button.dataset.skin;
       frame
         .querySelectorAll("[data-skin]")
         .forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
       paintFace();
-    };
+    });
   }
-  custom.onchange = (event) => {
+  custom.addEventListener("change", (event) => {
     frame.classList.toggle(event.target.name, event.target.checked);
     resetEyes();
-  };
-  draft.oninput = () => (send.disabled = !draft.value.trim());
-  draft.onfocus = () => {
+  });
+  draft.addEventListener("input", () => (send.disabled = !draft.value.trim()));
+  draft.addEventListener("focus", () => {
     tools(false);
     showPeek(false);
-  };
-  draft.onkeydown = (event) => {
+  });
+  draft.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
     event.preventDefault();
     if (!event.repeat && !send.disabled) {
       draft.form.requestSubmit();
       if (event.ctrlKey || event.metaKey) showChat(false);
     }
-  };
-  draft.form.onsubmit = (event) => {
+  });
+  draft.form.addEventListener("submit", (event) => {
     event.preventDefault();
     if (!draft.value.trim()) return;
     const text = draft.value;
@@ -406,8 +417,8 @@ function mount(board) {
     send.disabled = true;
     find(".consent").hidden = true;
     draft.focus();
-  };
-  frame.onkeydown = (event) => {
+  });
+  frame.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     event.stopPropagation();
     if (!side.hidden) returnToChat();
@@ -419,7 +430,7 @@ function mount(board) {
       showChat(false);
       face.focus();
     }
-  };
+  });
 
   showState(board.dataset.state);
 }

@@ -102,9 +102,12 @@ function mount(board) {
   }
   board
     .querySelectorAll("[data-glass]")
-    .forEach((b) => (b.onclick = () => setMaterial(b.dataset.glass)));
+    .forEach((b) => b.addEventListener("click", () => setMaterial(b.dataset.glass)));
   setMaterial("native");
-  find("#landscape").onchange = (event) => (frame.dataset.backdrop = event.target.value);
+  find("#landscape").addEventListener(
+    "change",
+    (event) => (frame.dataset.backdrop = event.target.value),
+  );
   activity.innerHTML = activityGlyph + "<span>Activity</span>";
 
   function paintFace() {
@@ -242,65 +245,74 @@ function mount(board) {
     armDock();
     showLatest();
   }
-  size.onchange = resize;
+  size.addEventListener("change", resize);
   function applyDensity(height) {
     frame.classList.toggle("mini", height < (dock.hidden ? 260 : 420));
   }
   // The preview gives the free corner room to travel between the two sample widths.
   const grip = find(".grip");
-  grip.ondblclick = () => {
+  grip.addEventListener("dblclick", () => {
     size.selectedIndex = 0;
     resize();
-  };
-  grip.onpointerdown = (event) => {
+  });
+  let drag;
+  grip.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
     event.preventDefault();
     grip.setPointerCapture(event.pointerId);
     const start = chat.getBoundingClientRect();
     const direction = grip.getBoundingClientRect().left < start.left + 20 ? -1 : 1;
-    grip.onpointermove = (move) => {
-      if (!grip.hasPointerCapture(move.pointerId)) return;
-      const width = Math.max(
-        280,
-        Math.min(340, start.width + direction * (move.clientX - event.clientX)),
-      );
-      const height = Math.max(200, Math.min(480, start.height + move.clientY - event.clientY));
-      chat.style.width = width + "px";
-      chat.style.height = height + "px";
-      applyDensity(height);
-      size.selectedIndex = 2;
-    };
-  };
-  grip.onlostpointercapture = () => {
-    grip.onpointermove = null;
+    drag?.abort();
+    drag = new AbortController();
+    grip.addEventListener(
+      "pointermove",
+      (move) => {
+        if (!grip.hasPointerCapture(move.pointerId)) return;
+        const width = Math.max(
+          280,
+          Math.min(340, start.width + direction * (move.clientX - event.clientX)),
+        );
+        const height = Math.max(200, Math.min(480, start.height + move.clientY - event.clientY));
+        chat.style.width = width + "px";
+        chat.style.height = height + "px";
+        applyDensity(height);
+        size.selectedIndex = 2;
+      },
+      { signal: drag.signal },
+    );
+  });
+  grip.addEventListener("lostpointercapture", () => {
+    drag?.abort();
     armDock();
     showLatest();
-  };
-  find(".scale").onclick = (event) => {
+  });
+  find(".scale").addEventListener("click", (event) => {
     event.currentTarget.setAttribute("aria-pressed", String(frame.classList.toggle("large")));
     armDock();
     showLatest();
-  };
+  });
   function hover() {
     if (!chat.hidden || !custom.hidden || !drop.hidden) return;
     hint.hidden = false;
     drop.hidden = true;
   }
-  face.onpointerenter = (event) => {
+  face.addEventListener("pointerenter", (event) => {
     if (event.pointerType === "mouse") hover();
-  };
-  face.onpointerleave = face.onpointercancel = () => (hint.hidden = true);
-  face.onfocus = () => {
+  });
+  const hideHint = () => (hint.hidden = true);
+  face.addEventListener("pointerleave", hideHint);
+  face.addEventListener("pointercancel", hideHint);
+  face.addEventListener("focus", () => {
     if (face.matches(":focus-visible")) hover();
-  };
-  face.onblur = () => (hint.hidden = true);
-  face.onclick = () => showChat(chat.hidden);
-  face.oncontextmenu = (event) => {
+  });
+  face.addEventListener("blur", () => (hint.hidden = true));
+  face.addEventListener("click", () => showChat(chat.hidden));
+  face.addEventListener("contextmenu", (event) => {
     event.preventDefault();
     showChat(false);
     custom.hidden = false;
-  };
-  drop.onclick = () => showChat(true);
+  });
+  drop.addEventListener("click", () => showChat(true));
 
   function enterStatus(event) {
     if (event.pointerType !== "mouse" || pinned) return;
@@ -312,22 +324,24 @@ function mount(board) {
     clearTimeout(timer);
     timer = setTimeout(() => showPeek(false), 160);
   }
-  top.onpointerenter = peek.onpointerenter = enterStatus;
-  top.onpointerleave = peek.onpointerleave = leaveStatus;
-  top.onclick = () => {
+  for (const region of [top, peek]) {
+    region.addEventListener("pointerenter", enterStatus);
+    region.addEventListener("pointerleave", leaveStatus);
+  }
+  top.addEventListener("click", () => {
     pinned = !pinned;
     showPeek(pinned);
-  };
-  more.onclick = () => {
+  });
+  more.addEventListener("click", () => {
     showPeek(false);
     tools(menu.hidden);
     if (!menu.hidden && more.matches(":focus-visible")) menu.querySelector("button").focus();
-  };
+  });
   frame.addEventListener("pointerdown", (event) => {
     if (!event.target.closest(".tools")) tools(false);
     if (!event.target.closest(".peek, .status")) showPeek(false);
   });
-  activity.onclick = () => {
+  activity.addEventListener("click", () => {
     previous = [draft.selectionStart, draft.selectionEnd];
     closeExtras();
     side.hidden = false;
@@ -335,7 +349,7 @@ function mount(board) {
     activity.removeAttribute("data-fresh");
     placeActivity();
     find('[data-action="fold"]').focus({ preventScroll: true });
-  };
+  });
   function returnToChat() {
     showChat(true);
     if (previous) draft.setSelectionRange(...previous);
@@ -379,30 +393,30 @@ function mount(board) {
     deny: () => decide(false),
   };
   frame.querySelectorAll("[data-action]").forEach((button) => {
-    button.onclick = actions[button.dataset.action];
+    button.addEventListener("click", actions[button.dataset.action]);
   });
   for (const button of frame.querySelectorAll("[data-skin]")) {
-    button.onclick = () => {
+    button.addEventListener("click", () => {
       skin = button.dataset.skin;
       frame
         .querySelectorAll("[data-skin]")
         .forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
       paintFace();
-    };
+    });
   }
-  custom.onchange = (event) => {
+  custom.addEventListener("change", (event) => {
     if (event.target.name === "solid") setMaterial(event.target.checked ? "solid" : "native");
     else frame.classList.toggle("still", event.target.checked);
-  };
-  draft.oninput = () => {
+  });
+  draft.addEventListener("input", () => {
     send.disabled = !draft.value.trim();
     previous = undefined;
-  };
-  draft.onfocus = () => {
+  });
+  draft.addEventListener("focus", () => {
     tools(false);
     showPeek(false);
-  };
-  draft.onkeydown = (event) => {
+  });
+  draft.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
     event.preventDefault();
     if (!event.repeat && !send.disabled) {
@@ -410,9 +424,11 @@ function mount(board) {
       draft.form.requestSubmit();
       if (event.ctrlKey || event.metaKey) showChat(false);
     }
-  };
-  draft.onkeyup = draft.onblur = () => send.classList.remove("pressed");
-  draft.form.onsubmit = (event) => {
+  });
+  const releaseSend = () => send.classList.remove("pressed");
+  draft.addEventListener("keyup", releaseSend);
+  draft.addEventListener("blur", releaseSend);
+  draft.form.addEventListener("submit", (event) => {
     event.preventDefault();
     if (!draft.value.trim()) return;
     const text = draft.value;
@@ -424,8 +440,8 @@ function mount(board) {
     find(".consent").hidden = true;
     draft.focus();
     showLatest();
-  };
-  frame.onkeydown = (event) => {
+  });
+  frame.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && event.repeat && event.target.closest("button"))
       event.preventDefault();
     if (event.key !== "Escape") return;
@@ -439,7 +455,7 @@ function mount(board) {
       showChat(false);
       face.focus();
     }
-  };
+  });
 
   showState(board.dataset.state);
 }
@@ -447,15 +463,16 @@ function mount(board) {
 document.querySelectorAll(".board").forEach(mount);
 
 // A still wallpaper, drawn once. No sampled pixels or desktop access.
+const layer = (id, markup) => (document.getElementById(id).innerHTML = markup);
+const repeat = (n, draw) => Array.from({ length: n }, (_, i) => draw(i)).join("");
+const coord = (n) => n.toFixed(1);
+
 function drawLandscape() {
   let seed = 254;
   function random() {
     seed = (seed * 48271) % 2147483647;
     return seed / 2147483647;
   }
-  const layer = (id, markup) => (document.getElementById(id).innerHTML = markup);
-  const repeat = (n, draw) => Array.from({ length: n }, (_, i) => draw(i)).join("");
-  const coord = (n) => n.toFixed(1);
   layer(
     "stars",
     repeat(
