@@ -73,7 +73,8 @@ export interface HomeWorker {
   readonly profile: ThreadProfile;
   /**
    * What the worker keeps of the profile: its MCP server, level and source, and none of its
-   * charter, which is the orchestrator's. The worker is told its work in its brief.
+   * charter, which is the orchestrator's, nor its way of answering the person, whom a worker
+   * doesn't answer. The worker is told its work in its brief.
    */
   readonly binding: ThreadProfileBinding;
 }
@@ -98,5 +99,6 @@ export const readHomeProfile = (home: string): Effect.Effect<HomeWorker, Invalid
         message: `This workspace's profile can't be applied. ${decoded.problems.join(" ")}`,
       });
     const profile = decoded.profile;
-    return { profile, binding: { ...profileBindingOf(profile), charter: "" } };
+    const { replies: _, ...kept } = profileBindingOf(profile);
+    return { profile, binding: { ...kept, charter: "" } };
   });

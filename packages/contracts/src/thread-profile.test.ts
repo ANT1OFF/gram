@@ -276,6 +276,7 @@ describe("ThreadProfile", () => {
         connectors: { server: { name: "w", url: "https://mcp.example.test" } },
         autonomy: "full",
         input: "Go.",
+        replies: "sent",
       }),
     ).toEqual({
       name: "Triage",
@@ -284,6 +285,7 @@ describe("ThreadProfile", () => {
       autonomy: "full",
       server: { name: "w", url: "https://mcp.example.test" },
       fallbacks: [{ model: "n" }],
+      replies: "sent",
     });
   });
 

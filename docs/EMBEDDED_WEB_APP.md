@@ -400,6 +400,17 @@ for a conversation beside what your page shows, such as a panel at the side. `pl
 words in its empty prompt box ("Steer this thread…" when left out), for a page that shows two
 threads and has to say which one a message goes to.
 
+`view` says how much of the thread the transcript draws. `"detailed"` is everything the agent did.
+`"simple"` is a plain chat: what the person said, what the agent sent them with `message_user`, your
+own `toolCards`, files and pages it published, questions with what they answered, approvals and
+errors, and one "Working" line while it works. Tool calls, reasoning, the words between steps, the plan and the pull request
+strip are left out. An agent that forgot `message_user` still gets its closing words shown, and a
+turn that ended with none says "The agent stopped without sending an answer." `onShowDetails` gives
+that line a button, for a page with a switch between the two views. Without `view` the transcript
+goes by the reader's own **Conversation only**. The view changes nothing in the thread, so the
+switch works on old conversations too. For agents that answer with `message_user` in the first
+place, start their threads with [`replies: "sent"`](THREAD_PROFILES.md#answers-that-are-sent).
+
 `ShellThreadPanel` puts the same thread's working panels inside a page of yours: `<ShellThreadPanel
 threadId={id} />` draws its Diff, Pull request, Files and Terminal under a row of tabs, and fills
 the element you put it in. They are the right panel's own, so a comment on a line, a file opened or

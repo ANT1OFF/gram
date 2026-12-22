@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { Thread, ThreadId } from "@gram/contracts";
+import { MESSAGE_USER, type Thread, type ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { SqlClient } from "../platform/unstable.ts";
@@ -8,6 +8,14 @@ import { ThreadStore } from "./thread-store.ts";
 
 const id = "t" as ThreadId;
 const text = (value: string) => ({ type: "text", text: value });
+const call = (type: string, toolName: string, state: string, input: object) => ({
+  type,
+  ...(type === "dynamic-tool" ? { toolName } : {}),
+  toolCallId: `${toolName}-${state}`,
+  state,
+  input,
+  output: "ok",
+});
 
 const seeded = Effect.gen(function* () {
   const store = yield* ThreadStore;
@@ -61,6 +69,24 @@ describe("messageTextsAfter", () => {
           ["u2", ["hi again"]],
           ["a2", ["Wrote C:\\tmp\\r.md", "yo"]],
         ]);
+      }),
+    ),
+  );
+
+  it.effect("counts a message sent to the person, and no other tool's text", () =>
+    withStore(
+      Effect.gen(function* () {
+        const { store, say } = yield* seeded;
+        yield* say("a3", "assistant", [
+          text("Done."),
+          call("dynamic-tool", MESSAGE_USER, "output-available", { text: "See /tmp/a.md" }),
+          call(`tool-${MESSAGE_USER}`, MESSAGE_USER, "output-available", { text: "And /tmp/b.md" }),
+          call("dynamic-tool", MESSAGE_USER, "output-error", { text: "/tmp/refused.md" }),
+          call("dynamic-tool", MESSAGE_USER, "output-available", { text: ["/tmp/list.md"] }),
+          call("dynamic-tool", "mcp__crm__send", "output-available", { text: "/tmp/other.md" }),
+        ]);
+        const said = yield* store.messageTextsAfter(id, TEXTS_START, 10);
+        expect(said.at(-1)?.texts).toEqual(["Done.", "See /tmp/a.md", "And /tmp/b.md"]);
       }),
     ),
   );

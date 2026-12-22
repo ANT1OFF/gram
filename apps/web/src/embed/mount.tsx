@@ -10,7 +10,7 @@ import {
   type AnyRoute,
 } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { StrictMode } from "react";
+import { StrictMode, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 
 import { ApiProvider, createApi } from "@/api/context";
@@ -21,6 +21,7 @@ import { setAppBasePath, appBasePath } from "@/lib/app-path";
 import { PanelMessage } from "@/panels/panel-message";
 import { keepAppearanceOn } from "@/settings-sync";
 import { createAppRouter } from "@/router";
+import { TranscriptViewContext } from "@/thread/transcript-view";
 import { routeTree } from "@/routeTree.gen";
 import { whenIdleAfterPaint } from "@/shell/preload-after-paint";
 
@@ -215,15 +216,25 @@ export const ShellLink: ShellLinkComponent = ({ to, className, children }) => (
 );
 
 /** A thread for the embedding app's pages: beside what the page shows, as a worker's is in a dock. */
-export const ShellThread: ShellThreadComponent = ({ threadId, placeholder }) => (
-  <div className="flex h-full min-h-0 flex-col" data-testid="shell-thread">
-    {isThreadId(threadId) ? (
-      <ChatScreen key={threadId} threadId={threadId} placeholder={placeholder} />
-    ) : (
-      <PanelMessage>This thread no longer exists.</PanelMessage>
-    )}
-  </div>
-);
+export const ShellThread: ShellThreadComponent = ({
+  threadId,
+  placeholder,
+  view,
+  onShowDetails,
+}) => {
+  const shows = useMemo(() => ({ view, showDetails: onShowDetails }), [view, onShowDetails]);
+  return (
+    <TranscriptViewContext value={shows}>
+      <div className="flex h-full min-h-0 flex-col" data-testid="shell-thread">
+        {isThreadId(threadId) ? (
+          <ChatScreen key={threadId} threadId={threadId} placeholder={placeholder} />
+        ) : (
+          <PanelMessage>This thread no longer exists.</PanelMessage>
+        )}
+      </div>
+    </TranscriptViewContext>
+  );
+};
 
 /** Where the window is under the app, and a way to move it, for the embedding app's components. */
 export const useShellLocation: UseShellLocation = () => {

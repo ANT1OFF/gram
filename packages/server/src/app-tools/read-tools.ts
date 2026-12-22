@@ -13,6 +13,7 @@ import {
   threadSender,
   ThreadStatus,
   type ThreadSummary,
+  wordsOf,
 } from "@gram/contracts";
 import { hiddenThreads, readableOnly } from "../embedding/readable-by.ts";
 import { checkpointRef, Checkpoints, Proc, tryRepoTop } from "@gram/git";
@@ -79,14 +80,14 @@ const firstLine = (text: string) =>
 
 const messageText = (message: GramUIMessage): string =>
   message.parts
-    .flatMap((part) =>
-      part.type === "text"
-        ? [part.text]
-        : part.type.startsWith("tool-")
+    .flatMap(
+      (part) =>
+        wordsOf(part) ??
+        (part.type.startsWith("tool-")
           ? [`[tool ${part.type.slice("tool-".length)}]`]
           : part.type === "data-agent-error"
             ? [`[turn failed: ${part.data.text}]`]
-            : [],
+            : []),
     )
     .join("\n");
 

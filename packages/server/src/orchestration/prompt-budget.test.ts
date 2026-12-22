@@ -72,8 +72,18 @@ const TOOL_COUNT: Readonly<Record<Role, number>> = {
   plain: 44,
 };
 
-/** `CORE_APP_TOOLS`, at its size on 2026-12-10: a tool moved in takes one moved out, or a raise. */
-const CORE_TOOLS = 11;
+/**
+ * `CORE_APP_TOOLS`: a tool moved in takes one moved out, or a raise. 11 on 2026-12-10; 12 for
+ * `message_user`, which is how a thread whose profile has `replies: "sent"` answers, so it can't
+ * wait behind tool search. No other thread is bound with it (`SENT_REPLIES`), so none pays for it.
+ */
+const CORE_TOOLS = 12;
+
+/**
+ * What a thread that sends its answers may add to its role's limits: `message_user`'s definition,
+ * 374 on 2026-12-21.
+ */
+const SENT_REPLIES = 390;
 
 /** The core tools a role is bound with, in full: 3,910, 5,906 and 5,906 on 2026-12-10. */
 const CORE: Readonly<Record<Role, number>> = {
@@ -241,22 +251,28 @@ describe.skipIf(!hasGit)("prompt size budget", () => {
           // Sessions get `wrap_up`, a core tool, from the server's own layer.
           yield* Layer.build(WrapUpAppToolsLive);
           const registry = yield* AppToolRegistry;
-          const failures = ROLES.flatMap((role) =>
-            overruns(
-              role,
-              registry.forThread("caller" as ThreadId, role).map((tool) => ({
-                name: tool.descriptor.name,
-                size:
-                  tool.descriptor.name.length +
-                  tool.descriptor.description.length +
-                  JSON.stringify(listedInputSchema(Schema.toJsonSchemaDocument(tool.input).schema))
-                    .length,
-                stub: appToolName(tool.descriptor.name).length + 1,
-                core: CORE_APP_TOOLS.has(tool.descriptor.name),
-              })),
-            ),
-          );
+          const toolsOf = (from: Pick<typeof registry, "forThread">, role: Role) =>
+            from.forThread("caller" as ThreadId, role).map((tool) => ({
+              name: tool.descriptor.name,
+              size:
+                tool.descriptor.name.length +
+                tool.descriptor.description.length +
+                JSON.stringify(listedInputSchema(Schema.toJsonSchemaDocument(tool.input).schema))
+                  .length,
+              stub: appToolName(tool.descriptor.name).length + 1,
+              core: CORE_APP_TOOLS.has(tool.descriptor.name),
+            }));
+          const failures = ROLES.flatMap((role) => overruns(role, toolsOf(registry, role)));
           expect(failures, failures.join("\n\n")).toEqual([]);
+
+          const replying = registry.replying;
+          if (replying === undefined) throw new Error("the registry binds no sent replies");
+          for (const role of ROLES) {
+            const usual = new Set(toolsOf(registry, role).map((tool) => tool.name));
+            const added = toolsOf(replying, role).filter((tool) => !usual.has(tool.name));
+            expect(added.map((tool) => tool.name)).toEqual(["message_user"]);
+            expect(sum(added, (tool) => tool.size)).toBeLessThanOrEqual(SENT_REPLIES);
+          }
         }),
       );
     }),

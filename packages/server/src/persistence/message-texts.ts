@@ -1,4 +1,4 @@
-import type { ThreadId } from "@gram/contracts";
+import { MESSAGE_USER, type ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import type { SqlClient, SqlError } from "../platform/unstable.ts";
 import { readOffLoop } from "./read-worker.ts";
@@ -11,17 +11,25 @@ export interface TextCursor {
 
 export const TEXTS_START: TextCursor = { rev: -1, seq: -1 };
 
-/** What one message says: its text parts, and nothing of its tools or files. */
+/** What one message says, as `wordsOf` reads it: nothing else of its tools or files. */
 export interface MessageTexts extends TextCursor {
   readonly id: string;
   readonly texts: ReadonlyArray<string>;
 }
 
+const SENT = `json_extract(p.value, '$.state') = 'output-available' AND (
+        json_extract(p.value, '$.type') = 'tool-${MESSAGE_USER}'
+        OR (json_extract(p.value, '$.type') = 'dynamic-tool'
+          AND json_extract(p.value, '$.toolName') = '${MESSAGE_USER}'))`;
+
 const TEXTS = `SELECT m.id AS id, m.rev AS rev, m.seq AS seq,
     CASE WHEN json_valid(m.message) THEN (
-      SELECT json_group_array(json_extract(p.value, '$.text'))
+      SELECT json_group_array(
+        CASE json_extract(p.value, '$.type') WHEN 'text' THEN json_extract(p.value, '$.text')
+          ELSE json_extract(p.value, '$.input.text') END)
       FROM json_each(m.message, '$.parts') p
-      WHERE json_extract(p.value, '$.type') = 'text' AND json_type(p.value, '$.text') = 'text'
+      WHERE (json_extract(p.value, '$.type') = 'text' AND json_type(p.value, '$.text') = 'text')
+        OR (${SENT} AND json_type(p.value, '$.input.text') = 'text')
     ) ELSE '[]' END AS texts
   FROM messages m
   WHERE m.rowid IN (

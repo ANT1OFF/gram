@@ -3,6 +3,7 @@ import type { SessionEvent, SessionMetadata } from "@microsoft/copilot-sdk";
 
 import { previewLine } from "../session-preview.ts";
 import { cutToolText } from "../transcript-text.ts";
+import { copilotToolName } from "./mapper.ts";
 
 const textOf = (value: unknown): string | undefined => {
   if (value === undefined || value === null) return undefined;
@@ -39,7 +40,10 @@ export const transcriptOf = (
         break;
       case "tool.execution_start": {
         const input = textOf(event.data.arguments);
-        const call = { name: event.data.toolName, ...(input === undefined ? {} : { input }) };
+        const call = {
+          name: copilotToolName(event.data),
+          ...(input === undefined ? {} : { input }),
+        };
         calls.set(event.data.toolCallId, call);
         tools.push(call);
         break;
