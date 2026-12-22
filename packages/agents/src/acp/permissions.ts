@@ -184,7 +184,7 @@ const globsGuarded = (line: string, guarded: ReadonlySet<string>, minSpelled = 0
     .split(/[\s;&|()<>'"`=]+/)
     .flatMap((word) => word.split(/[\\/]/))
     .filter((step) => GLOB.test(step) && !/^[*?]+$/.test(step))
-    .filter((step) => step.replace(/\[[^\]]*\]|[*?{},]/g, "").length >= minSpelled)
+    .filter((step) => step.replace(/\[[^[\]]*\]|[*?{},]/g, "").length >= minSpelled)
     .some((step) => {
       const pattern = shellGlobAsPattern(step);
       return (
@@ -195,7 +195,7 @@ const globsGuarded = (line: string, guarded: ReadonlySet<string>, minSpelled = 0
       );
     });
 
-const QUOTED = /'[^']*'|"(?:[^"\\]|\\[\s\S])*"/g;
+const QUOTED = /'[^']*(?:'|$)|"(?:[^"\\]|\\[\s\S])*(?:"|\\?$)/g;
 
 const CHARACTER_CODE = /\\x([0-9a-f]{1,2})|\\u([0-9a-f]{1,4})|\\([0-7]{1,3})/gi;
 
