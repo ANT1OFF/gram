@@ -415,8 +415,8 @@ test("Activity opens the agent's steps beside the chat, and they follow the work
   await page.getByTestId("companion-avatar").click();
   const bubble = page.getByTestId("companion-bubble");
   await openTools(bubble);
-  // One way to Activity at a time, however it is spelled: never the top row's and the composer's
-  // at once, nor the folded panel's chip beside them.
+  // One way to Activity at a time, however it is spelled: the composer's, never a top-row icon
+  // nor the folded panel's chip beside it.
   const showActivity = page
     .getByRole("button", { name: /show activity/i })
     .filter({ visible: true });
@@ -445,22 +445,25 @@ test("Activity opens the agent's steps beside the chat, and they follow the work
   await openTools(bubble);
   await expect(showActivity).toHaveCount(0);
 
-  // Folded, Activity comes back by the top row's one icon: no chip, no composer copy.
+  // Folded, Activity comes back by the composer's own control, kept in view without the +: no
+  // chip, no top-row icon.
   await side.getByRole("button", { name: "Minimise" }).click();
   await expect(side).toHaveCount(0);
   await expect(chip).toHaveCount(0);
-  const top = page.getByTestId("companion-activity");
-  await expect(top).toHaveAccessibleName("Show activity");
-  await expect(top).toHaveText("");
-  await expect(top).not.toHaveAttribute("data-mark");
-  await bubble.locator("#companion-input").hover();
-  await openTools(bubble);
+  await expect(page.getByTestId("companion-activity")).toHaveCount(0);
+  const more = bubble.getByTestId("companion-more");
+  if ((await more.getAttribute("aria-expanded")) === "true") await more.click();
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  await expect(activity).toBeVisible();
+  await expect(activity).toHaveAccessibleName("Show activity");
+  await expect(activity).not.toHaveAttribute("data-mark");
+  await expect(activity).toHaveText("");
+  await expect(
+    bubble.getByTestId("companion-tools").getByRole("button", { name: "Show activity" }),
+  ).toBeVisible();
   await expect(showActivity).toHaveCount(1);
-  const row = (await page.getByTestId("companion-topline").boundingBox())!;
-  const icon = (await top.boundingBox())!;
-  expect(Math.abs(icon.y + icon.height / 2 - (row.y + row.height / 2))).toBeLessThan(4);
 
-  // A fresh step while folded marks that same icon; it is still the only one.
+  // A fresh step while folded marks that same control; it is still the only one.
   await page.evaluate(() =>
     window.gramMock!.simulatePlan(
       "t-flaky" as never,
@@ -476,15 +479,67 @@ test("Activity opens the agent's steps beside the chat, and they follow the work
       } as never,
     ),
   );
-  await expect(top).toHaveAttribute("data-mark", "new");
+  await expect(activity).toHaveAttribute("data-mark", "new");
   await expect(chip).toHaveCount(0);
+  await expect(page.getByTestId("companion-activity")).toHaveCount(0);
   await expect(showActivity).toHaveCount(1);
 
-  await top.click();
+  // A live screen keeps Watch and Stop. Its Activity tab takes over the unread mark.
+  await page.evaluate(() =>
+    window.gramMock!.simulateComputerScreen({ threadId: "t-flaky" as never, action: "Typed" }),
+  );
+  await expect(chip).toHaveAccessibleName("Watch screen · live");
+  await expect(showActivity).toHaveCount(1);
+  await chip.click();
+  await expect(side).toHaveAttribute("data-tab", "screen");
+  await expect(showActivity).toHaveCount(0);
+  const tab = side.getByRole("tab", { name: /Activity/ });
+  await expect(tab).toHaveAccessibleName(/New activity/);
+  await tab.click();
+  await expect(tab).toHaveAccessibleName("Activity");
+  await side.getByRole("button", { name: "Stop" }).click();
+  await side.getByRole("button", { name: "Minimise" }).click();
+  await activity.click();
   await expect(side).toHaveAttribute("data-tab", "activity");
   await expect(chip).toHaveCount(0);
-  await expect(top).toHaveCount(0);
+  await expect(activity).toHaveCount(0);
   await expect(showActivity).toHaveCount(0);
+});
+
+test("folded Activity can reopen after switching to a workspace without a composer", async ({
+  page,
+}) => {
+  await page.addInitScript(() => sessionStorage.setItem("gram.mock.orchestration", "realistic"));
+  await page.goto("/");
+  await expect(page.getByTestId("app-shell")).toBeVisible();
+  await page.evaluate(async () => {
+    const mock = window.gramMock!;
+    const [home] = await mock.listProjects();
+    await mock.saveWorkspace({
+      name: "No composer",
+      projectIds: [home!.id],
+      homeProjectId: home!.id,
+    });
+  });
+  await page.keyboard.press("ControlOrMeta+Alt+6");
+  const avatar = page.getByTestId("companion-avatar");
+  await avatar.click();
+  const activity = page.getByRole("button", { name: "Show activity" });
+  await activity.click();
+  const side = page.getByTestId("companion-side");
+  await side.getByRole("button", { name: "Minimise" }).click();
+  await page.keyboard.press("Escape");
+  await avatar.click({ button: "right" });
+  await page.getByRole("radio", { name: /No composer/ }).click();
+  await page.keyboard.press("Escape");
+  await avatar.click();
+  await expect(page.getByRole("button", { name: "Start orchestrator" })).toBeVisible();
+  await expect(page.locator("#companion-input")).toHaveCount(0);
+  await expect(activity).toHaveCount(1);
+  await expect(page.getByTestId("companion-activity")).toHaveCount(0);
+  await activity.press("Enter");
+  await expect(side).toHaveAttribute("data-tab", "activity");
+  await expect(activity).toHaveCount(0);
 });
 
 const openWithRun = async (page: Page) => {

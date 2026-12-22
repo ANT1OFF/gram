@@ -86,20 +86,11 @@ function ThreadPeek({
   return <PeekView {...rest} own={activeTool(messages)} todos={todos} />;
 }
 
-/**
- * The one Activity control a chat shows, and where: the top row's icon when there is something new
- * to see or the panel is folded on Activity (its mark says what is new), else the composer's,
- * behind its +, while work runs. None while the panel already shows Activity's tab.
- */
+/** An open Activity tab owns its unread mark. Otherwise offer one way to reach it. */
 export interface ActivityControl {
-  /** What Activity covers now, seen once it is shown. */
   readonly keys: readonly string[];
-  /** The top row's icon is up. */
-  readonly top: boolean;
-  /** Something in it is new: the icon's mark. */
   readonly fresh: boolean;
-  /** The composer may offer it. */
-  readonly tool: boolean;
+  readonly location: "panel" | "visible" | "more";
 }
 
 export function useActivityControl({
@@ -107,6 +98,7 @@ export function useActivityControl({
   plan,
   folded,
   inPanel,
+  selected,
 }: {
   tasks: readonly CompanionTask[];
   plan: CompanionPlan | undefined;
@@ -114,20 +106,18 @@ export function useActivityControl({
   folded: boolean;
   /** The panel is up with an Activity tab. */
   inPanel: boolean;
+  selected: boolean;
 }): ActivityControl {
   const keys = activityKeys(tasks, plan);
   const seen = useCompanion((s) => s.seen);
-  const watching = useCompanion(
-    (s) => s.side.activity && s.side.tab === "activity" && !s.side.minimised,
-  );
+  const watching = useCompanion((s) => selected && s.open && s.sheet === undefined);
   const unseen = keys.filter((key) => !seen.includes(key));
   const freshKey = unseen.join("\n");
   useExternalSync(() => {
     if (watching && freshKey !== "") useCompanion.getState().see(freshKey.split("\n"));
   }, [watching, freshKey]);
   const fresh = unseen.length > 0 && !watching;
-  const top = !watching && (fresh || folded);
-  return { keys, top, fresh, tool: !top && !watching && !inPanel };
+  return { keys, fresh, location: inPanel ? "panel" : fresh || folded ? "visible" : "more" };
 }
 
 const showActivity = (keys: readonly string[]) => {
@@ -136,7 +126,6 @@ const showActivity = (keys: readonly string[]) => {
 };
 
 interface PeekProps {
-  activity: ActivityControl;
   needs: readonly NeedsYouItem[];
   hosts: readonly ThreadSummary[];
   tasks: readonly CompanionTask[];
@@ -148,18 +137,7 @@ interface PeekProps {
   working: boolean;
 }
 
-function PeekView({
-  activity,
-  needs,
-  hosts,
-  tasks,
-  plan,
-  todos,
-  busy,
-  own,
-  icons,
-  working,
-}: PeekProps) {
+function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, working }: PeekProps) {
   const unread = useUnreadResults();
   const unreadReplies = unread.items.filter((item) => item.tone === "reply").length;
   const unreadDone = unread.items.length - unreadReplies;
@@ -322,17 +300,6 @@ function PeekView({
           )}
         </button>
         {icons}
-        {activity.top && (
-          <CompanionIcon
-            kind="activity"
-            label="Show activity"
-            mark={activity.fresh ? "new" : undefined}
-            testId="companion-activity"
-            live={line?.tone === "working"}
-            onClick={() => showActivity(activity.keys)}
-            className="data-[live]:text-status-working"
-          />
-        )}
       </div>
       {shown && hasMore && (
         <div
@@ -356,11 +323,21 @@ function PeekView({
   );
 }
 
-/**
- * The composer's way to Activity while anything runs or is planned, shown on hover, for when
- * nothing in it is new, the top row has no Activity icon and the panel shows no Activity tab. It is
- * a plain button: whether work runs shows in the top row, never inside the chat.
- */
+/** Also used below the chat when there is no composer to hold the button. */
+export function ActivityButton({ activity }: { activity: ActivityControl }) {
+  return (
+    <CompanionIcon
+      kind="activity"
+      label="Show activity"
+      mark={activity.fresh ? "new" : undefined}
+      testId="companion-activity-tool"
+      onClick={() => showActivity(activity.keys)}
+      className={cn("companion-tool", activity.location === "visible" && "companion-tool-on")}
+    />
+  );
+}
+
+/** Work in progress is available under More. New and folded Activity stay in view. */
 export function ActivityTool({
   threadId,
   working,
@@ -375,17 +352,16 @@ export function ActivityTool({
   activity: ActivityControl;
 }) {
   const step = activeTool(useThreadFeed(threadId, (s) => s.messages));
-  if (!activity.tool) return null;
-  if (!working && step === undefined && plan === undefined && tasks.length === 0) return null;
-  return (
-    <CompanionIcon
-      kind="activity"
-      label="Show activity"
-      testId="companion-activity-tool"
-      onClick={() => showActivity(activity.keys)}
-      className="companion-tool"
-    />
-  );
+  if (activity.location === "panel") return null;
+  if (
+    activity.location === "more" &&
+    !working &&
+    step === undefined &&
+    plan === undefined &&
+    tasks.length === 0
+  )
+    return null;
+  return <ActivityButton activity={activity} />;
 }
 
 function UnreadList({

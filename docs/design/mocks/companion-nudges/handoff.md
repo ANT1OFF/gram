@@ -4,7 +4,7 @@
 
 ## Target
 
-`v1.html`, direction **A Drop card**, with "Out of the way" as drawn:
+`v1.html`, direction **A Drop card**, with the pointer change below.
 
 - An urgent item drops out of the icon as a card that can be answered there.
 - Do not disturb lives in the right-click menu and the tray, with a clock mark on the icon.
@@ -12,8 +12,8 @@
 
 ## Decisions
 
-- Resting the pointer on the faded icon for 0.7 s brings it back, so it can still be hovered
-  and clicked.
+- As of 2026-12-22 the icon stays at full brightness and accepts clicks immediately, even
+  while the pointer approaches. This supersedes the fade and wake delay in v1.
 
 ## Parts
 
@@ -21,7 +21,6 @@
 - Do not disturb: `companion-quiet.tsx`, `companion-quiet-store.ts`, the tray in
   `apps/desktop/src/main/companion-*.ts`.
 - Away summary: `companion-away.tsx`.
-- Fading out of the way: the shell's `ambient.ts` and `companion-avatar.tsx`.
 
 ## Deviations allowed
 

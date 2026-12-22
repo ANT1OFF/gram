@@ -221,22 +221,6 @@ export function awaySummary(
 /** Idle this long before a return earns a summary. */
 export const AWAY_AFTER_MS = 10 * 60_000;
 
-/** The cursor this close to the icon, with nothing urgent, fades it out of the way. */
-export const NEAR_PX = 48;
-/** Resting on the faded icon this long brings it back, so it can still be hovered and clicked. */
-export const WAKE_DWELL_MS = 700;
-
-/**
- * Whether the icon steps back for the cursor: only when nothing urgent shows, nothing is open, and
- * the cursor hasn't rested on it long enough to mean it.
- */
-export const fades = (state: {
-  readonly near: boolean;
-  readonly restedMs: number;
-  readonly urgent: boolean;
-  readonly open: boolean;
-}): boolean => state.near && !state.urgent && !state.open && state.restedMs < WAKE_DWELL_MS;
-
 /** When each item was first seen (epoch ms), 0 for what was there when the companion started. */
 export type FirstSeen = Readonly<Record<string, number>>;
 

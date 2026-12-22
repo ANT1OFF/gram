@@ -43,7 +43,13 @@ import { useFocusThread, type FocusThread } from "./companion-focus-thread";
 import { ResizeGrip, sizedStyle } from "./companion-resize";
 import { Sheet } from "./companion-sheet";
 import * as Side from "./companion-side";
-import { ActivityTool, Peek, useActivityControl } from "./companion-peek";
+import {
+  ActivityButton,
+  ActivityTool,
+  Peek,
+  useActivityControl,
+  type ActivityControl,
+} from "./companion-peek";
 import {
   avatarState,
   hostThreads,
@@ -257,6 +263,15 @@ function GramCompanion({ windowed }: { windowed: boolean }) {
 
   const screen = Side.useSharedScreen();
   const side = { ...Side.useSideView(screen), screen };
+  const sideState = useCompanion((s) => s.side);
+  const visibleTab = Side.visibleTab(sideState, side.tabs);
+  const activity = useActivityControl({
+    tasks: open,
+    plan,
+    folded: Side.foldedTab(sideState, side.tabs, side.screen) === "activity",
+    inPanel: visibleTab !== undefined && side.tabs.includes("activity"),
+    selected: visibleTab === "activity",
+  });
 
   return (
     <>
@@ -276,9 +291,17 @@ function GramCompanion({ windowed }: { windowed: boolean }) {
             ? { name: workspace.workspace.name, id: workspace.workspace.id }
             : undefined
         }
-        beside={<Side.SidePanel {...side} talkTo={target?.thread.id} tasks={tasks} />}
+        beside={
+          <Side.SidePanel
+            {...side}
+            talkTo={target?.thread.id}
+            tasks={tasks}
+            freshActivity={activity.fresh}
+          />
+        }
         panel={
           <Bubble
+            activity={activity}
             workspace={workspace}
             all={scope.all}
             target={target}
@@ -299,6 +322,7 @@ function GramCompanion({ windowed }: { windowed: boolean }) {
 }
 
 function Bubble({
+  activity,
   workspace,
   all,
   target,
@@ -315,6 +339,7 @@ function Bubble({
   working: boolean;
   focus?: FocusThread | undefined;
   side: Side.SideView;
+  activity: ActivityControl;
   open: readonly CompanionTask[];
   workspace: WorkspaceState | undefined;
   all: boolean;
@@ -334,13 +359,6 @@ function Bubble({
   const [decided, setDecided] = useState<CompanionSheet>();
   const sized = useCompanion((s) => s.sizes.chat);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
-  const sideState = useCompanion((s) => s.side);
-  const activity = useActivityControl({
-    tasks: open,
-    plan,
-    folded: Side.foldedTab(sideState, side.tabs, side.screen) === "activity",
-    inPanel: Side.activityInPanel(sideState, side.tabs),
-  });
   const asked = useMemo(() => newestFirst(needs), [needs]);
   const approvals = useMemo(() => asked.filter((item) => item.kind === "approval"), [asked]);
   const others = useMemo(() => asked.filter((item) => item.kind !== "approval"), [asked]);
@@ -416,7 +434,6 @@ function Bubble({
         routed={toDock || (sheet?.kind === "decide" && sheet === decided)}
       />
       <Peek
-        activity={activity}
         threadId={target?.thread.id}
         needs={needs}
         hosts={hosts}
@@ -464,7 +481,7 @@ function Bubble({
         namesWorkspace={all}
         onOpen={openFull}
       />
-      {target !== undefined && (
+      {target !== undefined ? (
         <AskSlot value={slot}>
           <Say
             key={`${target.thread.id}:${target.thread.createdAt}`}
@@ -494,7 +511,9 @@ function Bubble({
             }
           />
         </AskSlot>
-      )}
+      ) : activity.location === "visible" ? (
+        <ActivityButton activity={activity} />
+      ) : null}
       {focus !== undefined && <FocusBottom focus={focus} />}
     </section>
   );

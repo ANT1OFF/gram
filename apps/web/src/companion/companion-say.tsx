@@ -444,7 +444,7 @@ export function Say({
           data-open={toolsOpen || undefined}
           className="companion-tools order-first shrink-0 items-center gap-0.5 self-center"
           onKeyDown={(event) => {
-            if (event.key !== "Escape") return;
+            if (event.key !== "Escape" || !toolsOpen) return;
             event.stopPropagation();
             setToolsOpen(false);
           }}
