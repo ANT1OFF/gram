@@ -60,8 +60,8 @@ export function RowMenuItems({
 }
 
 /**
- * A worker row's own group, before its thread verbs: Clean up once its PR merged. Its board and
- * orchestrator are a click away in More….
+ * A worker row's own group, before its thread verbs: Clean up once its PR merged. Its
+ * orchestrator is a click away in More….
  */
 export function WorkerMenuItems({
   threadId,
@@ -93,7 +93,7 @@ export function WorkerMenuItems({
   );
 }
 
-/** A worker's whole row menu: its feature first, whose sheet has the plan and the other workers. */
+/** A worker's whole row menu: Clean up once merged, then its feature, whose sheet has the plan. */
 export function WorkerRowMenuItems({ threadId }: { threadId: ThreadId }) {
   const summary = useThreadsStore((s) => s.byId[threadId]);
   const workspaceId = summary?.thread.workspaceId;
@@ -108,13 +108,13 @@ export function WorkerRowMenuItems({ threadId }: { threadId: ThreadId }) {
       menuItems={
         cleanable || (feature !== undefined && workspaceId != null) ? (
           <>
+            <WorkerMenuItems threadId={threadId} cleanable={cleanable} />
             {feature !== undefined && workspaceId != null && (
               <ContextMenuItem onClick={() => openFeatureSheet(workspaceId, feature)}>
                 <Layers aria-hidden className="size-icon-row" />
                 Open {feature}
               </ContextMenuItem>
             )}
-            <WorkerMenuItems threadId={threadId} cleanable={cleanable} />
           </>
         ) : undefined
       }

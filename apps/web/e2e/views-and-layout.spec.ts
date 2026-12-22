@@ -43,6 +43,13 @@ test("the Work list and the Inbox come and go beside the chat, and the composer 
   await expect(page.getByTestId("view-board")).toBeHidden();
   await expect(page.getByTestId("shell-titlebar")).toHaveAttribute("data-solo-thread", "true");
   await expect(page.getByTestId("shell-titlebar").getByTestId("view-switcher")).toHaveCount(0);
+
+  // From a page of its own, ⌘⌥1 goes back to the last chat.
+  await page.keyboard.press("ControlOrMeta+Comma");
+  await expect(page).toHaveURL(/\/settings/);
+  await page.keyboard.press("ControlOrMeta+Alt+1");
+  await expect(page).toHaveURL(/\/t\/t-flaky$/);
+  await expect(composer(page)).toBeVisible();
 });
 
 test("Quiet covers the window until Esc", async ({ page }) => {
