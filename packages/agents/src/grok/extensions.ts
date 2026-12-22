@@ -140,7 +140,9 @@ const LEAVES_FOLDER = new RegExp(
     String.raw`(?<!\.)\.\.(?![\w.])`,
     String.raw`\b(?:dirname|pardir|parents?|path\.split)\b`,
     String.raw`\$\{\w+[^\w}]`,
-    String.raw`\b(?:cd|pushd|chdir|ln|symlink)\b`,
+    String.raw`\b(?:cd|pushd|chdir|ln|symlink\w*)\b`,
+    String.raw`\bcp\b[^;|&\n]*\s--?\w*s`,
+    String.raw`\benv\b[^;|&\n]*\s-\w*C`,
     String.raw`/sessions`,
     String.raw`\b(?:config|permission\w*)\.toml`,
   ].join("|"),
@@ -156,14 +158,14 @@ const literally = (part: string) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
  * Where session `sessionId` finds the connector answers too long for its context: Grok saves each
- * whole under its own home, as `mcp/call-….txt` in the session's folder, and tells the model to read
- * it there. Matches that folder, or its files, as a whole path on a command line. `autoAnswer` still
- * asks when the rest of the line spells a way from there to the folders above, a link or `cd` that a
- * later command could climb from included.
+ * whole under its own home, as `mcp/call-….txt` or `….json` in the session's folder, and tells the
+ * model to read it there. Matches that folder, or its files, as a whole path on a command line.
+ * `autoAnswer` still asks when the rest of the line spells a way from there to the folders above, a
+ * link or `cd` that a later command could climb from included.
  */
 export const savedResults = (homeFolder: string, sessionId: string): RegExp =>
   new RegExp(
-    `(?<![\\w./-])${literally(homeFolder)}/\\.grok/sessions/[\\w%.-]+/${literally(sessionId)}/mcp(?:/(?:call-)?(?:[\\w-]+|\\*)\\.txt|/\\*?)?(?![^\\s"';|&()<>])`,
+    `(?<![\\w./-])${literally(homeFolder)}/\\.grok/sessions/[\\w%.-]+/${literally(sessionId)}/mcp(?:/(?:call-)?(?:[\\w-]+|\\*)\\.(?:txt|json)|/\\*?)?(?![^\\s"';|&()<>])`,
     "g",
   );
 
