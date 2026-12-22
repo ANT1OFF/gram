@@ -1,10 +1,11 @@
 import type { ShipSettings, WorkspaceId } from "@gram/contracts";
-import { Check, CircleAlert, Rocket } from "lucide-react";
+import { Check, CircleAlert, Clock, Rocket } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useApi } from "@/api/context";
 import { errorMessage } from "@/api/errors";
+import { useServes } from "@/api/use-serves";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -68,18 +69,20 @@ export function ShipButton({
 }) {
   const items = useShipItems(workspaceId);
   const ready = items.filter((item) => item.stage === "ship").length;
+  const pinned = useServes("pr.mergeReviewed");
   const run = useShipStore((s) => s.runs[workspaceId]);
   const workOpen = useLayoutStore((s) => s.workOpen);
   const keys = useShortcutHint("work.ship");
   const show = () => useShipStore.getState().show(workspaceId);
   const running = run?.running === true;
+  const offered = pinned && (ready > 0 || running);
   useShortcut(
     { id: "work.ship", keys: "s", label: "Ship", group: "Navigation", run: show },
-    ready > 0 || running,
+    offered,
   );
-  if (ready === 0 && !running) return null;
+  if (!offered) return null;
   const done = Object.values(run?.states ?? {}).filter(
-    ({ at }) => at === "merged" || at === "failed",
+    ({ at }) => at !== "waiting" && at !== "merging",
   ).length;
   return (
     <Button
@@ -137,8 +140,7 @@ function ShipBody({ workspaceId, onClose }: { workspaceId: WorkspaceId; onClose:
       ...(after.trim() === "" ? {} : { after: after.trim() }),
     };
     if (next.after !== settings.after) {
-      const all = useServerSettings.getState().settings?.work?.ship;
-      save({ work: { ship: { ...all, [workspaceId]: next } } }).catch((error: unknown) =>
+      save({ work: { ship: { [workspaceId]: next } } }).catch((error: unknown) =>
         useThreadDialogs.getState().fail(`Couldn't keep the next step: ${errorMessage(error)}`),
       );
     }
@@ -252,12 +254,20 @@ function ShipRow({
             {state.problem}
           </span>
         )}
+        {state?.at === "queued" && (
+          <span className="text-meta text-muted-foreground">
+            GitHub merges it later.
+            {state.untold && " The orchestrator isn't told."}
+          </span>
+        )}
       </span>
       {state === undefined && item.stage === "review" && (
         <span className="shrink-0 text-meta leading-[1lh] text-muted-foreground">Not reviewed</span>
       )}
-      {state?.at === "merged" && (
-        <span className="shrink-0 text-meta leading-[1lh] text-muted-foreground">Merged</span>
+      {(state?.at === "merged" || state?.at === "queued") && (
+        <span className="shrink-0 text-meta leading-[1lh] text-muted-foreground">
+          {state.at === "merged" ? "Merged" : "Queued"}
+        </span>
       )}
     </li>
   );
@@ -271,6 +281,8 @@ function ShipMark({ state }: { state: ShipState }) {
       return <Spinner aria-label="Merging" className="size-icon-row" />;
     case "merged":
       return <Check aria-label="Merged" className="size-icon-row text-success" />;
+    case "queued":
+      return <Clock aria-label="Queued" className="size-icon-row text-muted-foreground" />;
     case "failed":
       return <CircleAlert aria-label="Failed" className="size-icon-row text-destructive" />;
   }

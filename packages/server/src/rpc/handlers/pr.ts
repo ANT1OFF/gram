@@ -1,4 +1,10 @@
-import { effectiveCheckout, InvalidState, type Thread, type ThreadId } from "@gram/contracts";
+import {
+  effectiveCheckout,
+  InvalidState,
+  type MergeStrategy,
+  type Thread,
+  type ThreadId,
+} from "@gram/contracts";
 import type { PrActionError } from "@gram/git";
 import * as Effect from "effect/Effect";
 import {
@@ -22,7 +28,7 @@ interface Target {
   readonly number: number;
 }
 
-/** `pr.mergeOptions`, `pr.merge`, `pr.ready`, `pr.close`, `pr.reopen` and `pr.updateBranch`. */
+/** Every `pr.*` RPC that acts on the thread's own pull request on GitHub, and `pr.mergeOptions`. */
 export const prHandlers = Effect.gen(function* () {
   const store = yield* ThreadStore;
   const threadPr = yield* ThreadPrLookup;
@@ -69,19 +75,51 @@ export const prHandlers = Effect.gen(function* () {
       return { thread, cwd, ...found } satisfies Target;
     });
 
-  const write = (
+  const write = <A>(
     threadId: ThreadId,
-    act: (target: Target) => Effect.Effect<void, PrActionError | InvalidState>,
+    act: (target: Target) => Effect.Effect<A, PrActionError | InvalidState>,
   ) =>
     Effect.gen(function* () {
       const found = yield* target(threadId);
-      yield* act(found).pipe(
+      return yield* act(found).pipe(
         Effect.catchTag("PrActionError", (e) => Effect.fail(toGitError(e))),
         Effect.ensuring(
           refreshes.request(effectiveCheckout(found.thread).path, true, { expectChange: true }),
         ),
       );
     });
+
+  const merge = (
+    { thread, cwd, repo, number }: Target,
+    how: { readonly strategy: MergeStrategy; readonly auto: boolean; readonly head?: string },
+  ) => {
+    const { strategy, auto, head } = how;
+    return decided(
+      thread.id,
+      "pr.merge",
+      { thread, cwd, repo, number },
+      { method: strategy, auto, ...(head === undefined ? {} : { head }) },
+    ).pipe(
+      Effect.andThen(
+        store
+          .recordPrMergeDecision({
+            ...decisionTarget(thread, { repo, number }),
+            kind: "dispatched",
+            actor: "user",
+          })
+          .pipe(
+            Effect.mapError(
+              (lost) =>
+                new InvalidState({
+                  message: `Nothing was sent to GitHub: Gram records a merge before sending it.${unrecordedNote(lost)}`,
+                  threadId: thread.id,
+                }),
+            ),
+          ),
+      ),
+      Effect.andThen(actions.merge(cwd, repo, number, strategy, auto, head)),
+    );
+  };
 
   return {
     "pr.mergeOptions": ({ threadId }) =>
@@ -93,43 +131,27 @@ export const prHandlers = Effect.gen(function* () {
         return { ...settings, babysit: found.thread.babysit !== undefined };
       }),
 
-    "pr.merge": ({ threadId, strategy, auto = false, head }) =>
-      write(threadId, ({ thread, cwd, repo, number }) =>
-        auto && thread.babysit !== undefined
+    "pr.merge": ({ threadId, strategy, auto = false }) =>
+      write(threadId, (found) =>
+        auto && found.thread.babysit !== undefined
           ? Effect.fail(
               new InvalidState({
                 message: "Auto-merge isn't allowed in babysit mode; merge by hand.",
               }),
             )
-          : decided(
-              threadId,
-              "pr.merge",
-              { thread, cwd, repo, number },
-              {
-                method: strategy,
-                auto,
-                ...(head === undefined ? {} : { head }),
-              },
-            ).pipe(
-              Effect.andThen(
-                store
-                  .recordPrMergeDecision({
-                    ...decisionTarget(thread, { repo, number }),
-                    kind: "dispatched",
-                    actor: "user",
-                  })
-                  .pipe(
-                    Effect.mapError(
-                      (lost) =>
-                        new InvalidState({
-                          message: `Nothing was sent to GitHub: Gram records a merge before sending it.${unrecordedNote(lost)}`,
-                          threadId,
-                        }),
-                    ),
-                  ),
-              ),
-              Effect.andThen(actions.merge(cwd, repo, number, strategy, auto, head)),
-            ),
+          : merge(found, { strategy, auto }),
+      ),
+
+    "pr.mergeReviewed": ({ threadId, strategy, head }) =>
+      write(threadId, (found) =>
+        merge(found, { strategy, auto: false, head }).pipe(
+          Effect.andThen(
+            actions
+              .merged(found.cwd, found.repo, found.number)
+              .pipe(Effect.catch(() => Effect.succeed(false))),
+          ),
+          Effect.map((merged) => ({ merged })),
+        ),
       ),
 
     "pr.ready": ({ threadId, draft }) =>

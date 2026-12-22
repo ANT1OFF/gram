@@ -384,6 +384,23 @@ test("Show activity brings back what the clean chat leaves out, at the same plac
   await expect(work).toHaveCount(0);
 });
 
+test("a server that can't merge only what was reviewed offers no Ship", async ({ page }) => {
+  await page.addInitScript(() =>
+    sessionStorage.setItem("gram.mock.serverLacks", "pr.mergeReviewed"),
+  );
+  await page.setViewportSize({ width: 1680, height: 1000 });
+  const made = await realistic(page);
+  await openOrchestrator(page, made.orchestratorThreadId);
+  await rows(page, "review").first().click();
+  await pane(page).getByTestId("work-looks-good").click();
+  await threadRow(page, made.searchWorker)
+    .or(pane(page).getByTestId("beside-back"))
+    .first()
+    .click();
+  await expect(rows(page, "ship")).toHaveCount(1);
+  await expect(ship(page)).toHaveCount(0);
+});
+
 test.describe("on a phone", () => {
   test.use(PHONE);
 

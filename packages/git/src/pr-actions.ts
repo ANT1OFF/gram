@@ -64,6 +64,18 @@ export const mergePr = (
     "gh pr merge failed",
   );
 
+/** Whether GitHub has merged the PR: it accepts a merge that then waits in a merge queue. */
+export const prMerged = (
+  workTree: string,
+  repo: string,
+  number: number,
+): Effect.Effect<boolean, PrActionError, Proc> =>
+  run(
+    workTree,
+    ["pr", "view", String(number), "--json", "state", "--jq", ".state", "--repo", repo],
+    "gh pr view failed",
+  ).pipe(Effect.map((state) => state.trim() === "MERGED"));
+
 /** `draft: false` marks the PR ready for review; `true` converts it back to a draft. */
 export const setPrDraft = (
   workTree: string,

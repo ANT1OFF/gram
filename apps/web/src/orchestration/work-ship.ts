@@ -5,7 +5,7 @@ import { errorMessage } from "@/api/errors";
 import type { Api } from "@/api/types";
 import { useThreadsStore } from "@/stores/threads";
 
-import { openPrOf, type ReviewablePr, type ReviewStage } from "./work-review";
+import { openPrOf, reviewablePr, type ReviewablePr, type ReviewStage } from "./work-review";
 
 /** One pull request the Ship sheet offers. */
 export interface ShipItem {
@@ -16,9 +16,13 @@ export interface ShipItem {
   readonly stage: ReviewStage;
 }
 
-/** Where one pull request stands in a ship: `problem` says why it did not go. */
+/**
+ * Where one pull request stands in a ship: `problem` says why it did not go, and `untold` that the
+ * next step was sent without it, or not at all.
+ */
 export type ShipState =
   | { readonly at: "waiting" | "merging" | "merged" }
+  | { readonly at: "queued"; readonly untold: boolean }
   | { readonly at: "failed"; readonly problem: string };
 
 interface ShipRun {
@@ -56,11 +60,12 @@ export const shippedMessage = (items: readonly ShipItem[], after: string): strin
   ].join("\n\n");
 
 /**
- * Merges `items` one after another, each only at the commit the person was shown, and goes on past
- * one that fails. Then sends the workspace's own next step to its orchestrator, if it has one.
+ * Merges `items` one after another, each only while it stands as the person was shown it, and goes
+ * on past one that fails. Then sends the workspace's own next step to its orchestrator, if it has
+ * one, naming only what GitHub has merged: a merge queue takes a pull request and merges it later.
  */
 export async function ship(
-  api: Pick<Api, "prMerge" | "prMergeOptions" | "send">,
+  api: Pick<Api, "prMergeReviewed" | "prMergeOptions" | "send">,
   workspaceId: WorkspaceId,
   items: readonly ShipItem[],
   settings: ShipSettings,
@@ -79,23 +84,21 @@ export async function ship(
     states: Object.fromEntries(items.map((item) => [item.threadId, { at: "waiting" }])),
     running: true,
   }));
+  const after = settings.after?.trim() ?? "";
   const merged: ShipItem[] = [];
   for (const item of items) {
     mark(item, { at: "merging" });
     try {
-      const now = openPrOf(useThreadsStore.getState().byId[item.threadId]);
-      if (now !== undefined && now.head !== item.pr.head) {
-        throw new Error("It changed since you looked at it. Look again before you ship it.");
-      }
       const strategy = await strategyFor(api, item.threadId, settings.strategy);
-      await api.prMerge(item.threadId, strategy, false, item.pr.head);
-      merged.push(item);
-      mark(item, { at: "merged" });
+      const changed = changedSince(item);
+      if (changed !== undefined) throw new Error(changed);
+      const done = await api.prMergeReviewed(item.threadId, strategy, item.pr.head);
+      if (done.merged) merged.push(item);
+      mark(item, done.merged ? { at: "merged" } : { at: "queued", untold: after !== "" });
     } catch (error) {
       mark(item, { at: "failed", problem: errorMessage(error) });
     }
   }
-  const after = settings.after?.trim() ?? "";
   try {
     if (after !== "" && merged.length > 0 && orchestrator !== undefined) {
       await api.send(orchestrator, { text: shippedMessage(merged, after) });
@@ -111,6 +114,14 @@ export async function ship(
     patch((run) => ({ ...run, running: false }));
   }
 }
+
+const changedSince = ({ threadId, pr }: ShipItem): string | undefined => {
+  const summary = useThreadsStore.getState().byId[threadId];
+  if (reviewablePr(summary)?.key === pr.key) return undefined;
+  return openPrOf(summary)?.key === pr.key
+    ? "It isn't ready any more. Its checks, its review or how it merges changed."
+    : "It changed since you looked at it. Look again before you ship it.";
+};
 
 const strategyFor = async (
   api: Pick<Api, "prMergeOptions">,

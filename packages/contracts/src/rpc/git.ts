@@ -24,6 +24,8 @@ import { BranchList, Diff, DiffScope, GitState, PrChecksResult, PrDetailResult }
 import {
   PrMergeOptions,
   PrMergePayload,
+  PrMergeReviewedPayload,
+  PrMergeReviewedResult,
   PrReadyPayload,
   PrRerunChecksResult,
 } from "../pr-actions.ts";
@@ -150,6 +152,11 @@ export const GitRpcs = RpcGroup.make(
   }),
   Rpc.make("pr.merge", {
     payload: PrMergePayload,
+    error: errors(ThreadNotFound, GitError, InvalidState),
+  }),
+  Rpc.make("pr.mergeReviewed", {
+    payload: PrMergeReviewedPayload,
+    success: PrMergeReviewedResult,
     error: errors(ThreadNotFound, GitError, InvalidState),
   }),
   Rpc.make("pr.ready", {

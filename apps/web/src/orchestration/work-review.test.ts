@@ -1,7 +1,12 @@
-import { LOOKS_GOOD_LIMIT, type PrStatus, type ThreadSummary } from "@gram/contracts";
+import {
+  LOOKS_GOOD_LIMIT,
+  withLooksGood,
+  type PrStatus,
+  type ThreadSummary,
+} from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 
-import { openPrOf, reviewablePr, reviewStage, withLooksGood } from "./work-review";
+import { openPrOf, reviewablePr, reviewStage } from "./work-review";
 
 // When finished work reaches the person, and what "Looks good" stands for: one commit, not a branch.
 

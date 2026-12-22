@@ -12,17 +12,34 @@ import { GitStatePublisherLive } from "./publisher.ts";
 import { eventually, hasGit, makeRepo, removeDir, tempDir } from "./test-repo.ts";
 
 const calls: Array<ReadonlyArray<unknown>> = [];
+/** What GitHub says of the PR after a merge it accepted. */
+let mergedNow: Effect.Effect<boolean, PrActionError> = Effect.succeed(true);
 const settings: RepoMergeSettings = { strategies: ["squash", "rebase"], autoMerge: true };
 
 const FakeActions = Layer.succeed(PrActions, {
-  merge: (workTree, repo, number, strategy, auto) =>
-    Effect.sync(() => void calls.push(["merge", workTree, repo, number, strategy, auto])).pipe(
+  merge: (workTree, repo, number, strategy, auto, head) =>
+    Effect.sync(
+      () =>
+        void calls.push([
+          "merge",
+          workTree,
+          repo,
+          number,
+          strategy,
+          auto,
+          ...(head === undefined ? [] : [head]),
+        ]),
+    ).pipe(
       // Like `gh pr merge` timing out after GitHub merged: it acts, then exits non-zero.
       Effect.andThen(
         strategy === "merge"
           ? Effect.fail(new PrActionError({ message: "gh pr merge timed out" }))
           : Effect.void,
       ),
+    ),
+  merged: (workTree, repo, number) =>
+    Effect.sync(() => void calls.push(["merged", workTree, repo, number])).pipe(
+      Effect.andThen(Effect.suspend(() => mergedNow)),
     ),
   setDraft: (workTree, repo, number, draft) =>
     Effect.sync(() => void calls.push(["setDraft", workTree, repo, number, draft])),
@@ -120,6 +137,38 @@ describe.skipIf(!hasGit)("pr.* RPCs", () => {
         "a badge refresh after the failed merge",
         Effect.sync(() => statusCalls > lookupsBefore),
       );
+    }).pipe(Effect.provide(TestLayer)),
+  );
+
+  it.live("merges the commit reviewed, and says merged only of what GitHub has merged", () =>
+    Effect.gen(function* () {
+      const { repo, thread, handlers, runtimes } = yield* setup;
+      const threadId = thread.id;
+      const head = "a".repeat(40);
+      yield* runtimes.updateThread(threadId, (t) => ({
+        ...t,
+        boundPr: { repo: "acme/web", number: 12, monitor: false },
+      }));
+      calls.length = 0;
+      const merge = handlers["pr.mergeReviewed"]({ threadId, strategy: "squash", head });
+      expect(yield* merge).toEqual({ merged: true });
+      expect(calls).toEqual([
+        ["merge", repo, "acme/web", 12, "squash", false, head],
+        ["merged", repo, "acme/web", 12],
+      ]);
+      mergedNow = Effect.succeed(false);
+      expect(yield* merge).toEqual({ merged: false });
+      mergedNow = Effect.fail(new PrActionError({ message: "gh pr view failed" }));
+      expect(yield* merge).toEqual({ merged: false });
+      mergedNow = Effect.succeed(true);
+
+      calls.length = 0;
+      expect(
+        yield* handlers["pr.mergeReviewed"]({ threadId, strategy: "merge", head }).pipe(
+          Effect.flip,
+        ),
+      ).toMatchObject({ _tag: "GitError", message: "gh pr merge timed out" });
+      expect(calls).toHaveLength(1);
     }).pipe(Effect.provide(TestLayer)),
   );
 

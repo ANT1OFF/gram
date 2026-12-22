@@ -1,12 +1,11 @@
 import {
-  LOOKS_GOOD_LIMIT,
   requiredChecksGreen,
+  withLooksGood,
   type PrStatus,
-  type Settings,
-  type SettingsPatch,
   type ThreadSummary,
 } from "@gram/contracts";
 import { useCallback, useMemo } from "react";
+import { create } from "zustand";
 
 import { identityOf, targetBadge } from "@/panels/pr-identity";
 import { useSaveSettings } from "@/settings/use-save-settings";
@@ -62,47 +61,36 @@ export const reviewStage = (
   return found === undefined ? undefined : approved.has(found.key) ? "ship" : "review";
 };
 
-/** `entries` with `key` approved, or no longer: once each, the latest last, the oldest let go. */
-export const withLooksGood = (
-  entries: readonly string[] | undefined,
-  key: string,
-  good: boolean,
-): readonly string[] => {
-  const pr = key.slice(0, key.lastIndexOf(" ") + 1);
-  const others = (entries ?? []).filter((entry) => !entry.startsWith(pr));
-  return [...others, ...(good ? [key] : [])].slice(-LOOKS_GOOD_LIMIT);
-};
+const useUnsaved = create<Readonly<Record<string, { readonly good: boolean }>>>()(() => ({}));
 
 /** What people said looks good, by pull request and commit, on every device. */
 export function useLooksGood(): ReadonlySet<string> {
   const entries = useServerSettings((s) => s.settings?.work?.looksGood);
-  return useMemo(() => new Set(entries ?? []), [entries]);
+  const pending = useUnsaved();
+  return useMemo(
+    () =>
+      new Set(
+        Object.entries(pending).reduce<readonly string[]>(
+          (all, [key, { good }]) => withLooksGood(all, key, good),
+          entries ?? [],
+        ),
+      ),
+    [entries, pending],
+  );
 }
 
-const apply = (settings: Settings, patch: NonNullable<SettingsPatch["work"]>): Settings => ({
-  ...settings,
-  work: { ...settings.work, ...patch },
-});
-
-/** Says a pull request looks good at one commit, or takes that back; put back if the save fails. */
+/** Says a pull request looks good at one commit, or takes that back; undone if the save fails. */
 export function useSetLooksGood(): (key: string, good: boolean) => Promise<void> {
   const save = useSaveSettings();
   return useCallback(
     async (key, good) => {
-      const { settings } = useServerSettings.getState();
-      const before = settings?.work?.looksGood;
-      const looksGood = withLooksGood(before, key, good);
-      if (settings !== undefined) {
-        useServerSettings.setState({ settings: apply(settings, { looksGood }) });
-      }
+      const said = { good };
+      useUnsaved.setState({ [key]: said });
       try {
-        await save({ work: { looksGood } });
-      } catch (error) {
-        const now = useServerSettings.getState().settings;
-        if (now !== undefined) {
-          useServerSettings.setState({ settings: apply(now, { looksGood: before ?? [] }) });
-        }
-        throw error;
+        await save({ work: { looksGood: { key, good } } });
+      } finally {
+        const { [key]: latest, ...others } = useUnsaved.getState();
+        if (latest === said) useUnsaved.setState(others, true);
       }
     },
     [save],

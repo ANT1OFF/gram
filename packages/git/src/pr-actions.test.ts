@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import {
   closePr,
   mergePr,
+  prMerged,
   reopenPr,
   repoMergeSettings,
   setPrDraft,
@@ -32,7 +33,16 @@ const fakeGh = (reply: Reply | ((args: ReadonlyArray<string>) => Reply) = {}) =>
   return { calls, provide };
 };
 
+const mergedFrom = (stdout: string) => fakeGh({ stdout }).provide(prMerged("/wt", "acme/web", 12));
+
 describe("pr actions", () => {
+  it.effect("says merged only once GitHub has merged it, not while it waits in a queue", () =>
+    Effect.gen(function* () {
+      expect(yield* mergedFrom("MERGED\n")).toBe(true);
+      expect(yield* mergedFrom("OPEN\n")).toBe(false);
+    }),
+  );
+
   it.effect("merge, ready, close and reopen name the PR and its repo", () =>
     Effect.gen(function* () {
       const { calls, provide } = fakeGh();

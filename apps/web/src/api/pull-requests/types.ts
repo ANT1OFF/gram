@@ -16,6 +16,7 @@ import type {
   PrDetailResult,
   PrDraft,
   PrMergeOptions,
+  PrMergeReviewedResult,
   PrRerunChecksResult,
   PrReview,
   PushResult,
@@ -46,16 +47,14 @@ export interface PullRequestsApi {
   prRerunChecks(threadId: ThreadId): Promise<PrRerunChecksResult>;
   /** What the merge dialog may offer: the repository's strategies, auto-merge, and babysit mode. */
   prMergeOptions(threadId: ThreadId): Promise<PrMergeOptions>;
-  /**
-   * Merges now, or with `auto` turns on auto-merge, which babysit mode refuses. With `head`, only
-   * while that is still the PR's head.
-   */
-  prMerge(
+  /** Merges now, or with `auto` turns on auto-merge, which babysit mode refuses. */
+  prMerge(threadId: ThreadId, strategy: MergeStrategy, auto?: boolean): Promise<void>;
+  /** Merges only while `head` is still the PR's head, and says whether GitHub has merged it yet. */
+  prMergeReviewed(
     threadId: ThreadId,
     strategy: MergeStrategy,
-    auto?: boolean,
-    head?: string,
-  ): Promise<void>;
+    head: string,
+  ): Promise<PrMergeReviewedResult>;
   /** `draft: false` marks the PR ready for review; `true` converts it to a draft. */
   prReady(threadId: ThreadId, draft: boolean): Promise<void>;
   prClose(threadId: ThreadId): Promise<void>;

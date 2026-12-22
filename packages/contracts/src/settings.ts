@@ -14,8 +14,8 @@ import {
   type HelperKind,
 } from "./helper.ts";
 import { DocsArchiveKeep } from "./docs.ts";
-import { MergeStrategy } from "./pr-actions.ts";
 import { PaletteId, ThreadId } from "./ids.ts";
+import { applyWorkPatch, WorkSettings, WorkSettingsPatch } from "./work-settings.ts";
 import type { ReviewRequestHolds } from "./review-requests.ts";
 import { DEFAULT_REVIEW_BOTS, ReviewBot } from "./review.ts";
 import { SpeechMode, SpeechPerformanceStop } from "./speech.ts";
@@ -603,29 +603,6 @@ export const InboxSettings = Schema.Struct({
   cleared: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type InboxSettings = typeof InboxSettings.Type;
-
-/** What a workspace's Ship button does. */
-export const ShipSettings = Schema.Struct({
-  /** How it merges each pull request; the repository's first allowed way when absent. */
-  strategy: Schema.optionalKey(MergeStrategy),
-  /** Sent to the orchestrator once they are merged: how to deploy, what to check. */
-  after: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4_000))),
-});
-export type ShipSettings = typeof ShipSettings.Type;
-
-/** What people decided about finished work: shared, so any window or phone ships the same. */
-export const WorkSettings = Schema.Struct({
-  /**
-   * The pull requests a person said look good, as `<owner/repo>#<number> <head>`: a later push has
-   * another head, so it wants another look. Capped at `LOOKS_GOOD_LIMIT`, the oldest dropped first.
-   */
-  looksGood: Schema.optionalKey(Schema.Array(Schema.String)),
-  /** By workspace id. */
-  ship: Schema.optionalKey(Schema.Record(Schema.String, ShipSettings)),
-});
-export type WorkSettings = typeof WorkSettings.Type;
-
-export const LOOKS_GOOD_LIMIT = 200;
 
 /** The most snoozes, and the most cleared failures, the Inbox keeps. */
 export const INBOX_SET_ASIDE_LIMIT = 200;
@@ -1321,8 +1298,8 @@ export const SettingsPatch = Schema.Struct({
       cleared: Schema.optionalKey(InboxSettings.fields.cleared),
     }),
   ),
-  /** Each field replaces the whole of it. */
-  work: Schema.optionalKey(WorkSettings),
+  /** One pull request's approval, and the workspaces named: two windows never undo each other. */
+  work: Schema.optionalKey(WorkSettingsPatch),
 });
 export type SettingsPatch = typeof SettingsPatch.Type;
 
@@ -1336,7 +1313,9 @@ export const settingsPatchPaths = (patch: SettingsPatch): ReadonlyArray<Readonly
 
 export const applySettingsPatch = (settings: Settings, patch: SettingsPatch): Settings => {
   const next: Record<string, unknown> = { ...settings };
-  for (const [key, value] of Object.entries(patch)) {
+  const { work, ...sections } = patch;
+  if (work !== undefined) next["work"] = applyWorkPatch(settings.work, work);
+  for (const [key, value] of Object.entries(sections)) {
     if (typeof value !== "object" || value === null || Array.isArray(value)) {
       next[key] = value;
       continue;

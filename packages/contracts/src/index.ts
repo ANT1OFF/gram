@@ -121,6 +121,7 @@ export * from "./review-monitor.ts";
 export * from "./pr-people.ts";
 export * from "./folder-access.ts";
 export * from "./settings.ts";
+export * from "./work-settings.ts";
 export * from "./hosting-settings.ts";
 export * from "./sent-replies.ts";
 export * from "./settings-chat.ts";

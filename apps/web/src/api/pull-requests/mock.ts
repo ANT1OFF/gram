@@ -138,11 +138,16 @@ export function createPullRequestsMock(world: MockWorld, deps: PullRequestsDeps)
       autoMerge: true,
       babysit: world.summary(threadId).thread.babysit !== undefined,
     }),
-    prMerge: async (threadId, _strategy, auto, head) => {
-      const { thread, git } = world.summary(threadId);
-      if (head !== undefined && git?.pr?.headRefOid !== undefined && git.pr.headRefOid !== head) {
+    prMergeReviewed: async (threadId, strategy, head) => {
+      const at = world.summary(threadId).git?.pr?.headRefOid;
+      if (at !== undefined && at !== head) {
         throw new Error("The pull request has newer commits than the ones you reviewed.");
       }
+      await api.prMerge(threadId, strategy);
+      return { merged: true };
+    },
+    prMerge: async (threadId, _strategy, auto) => {
+      const { thread, git } = world.summary(threadId);
       if (auto && thread.babysit !== undefined) {
         throw new Error("Auto-merge isn't allowed in babysit mode; merge by hand.");
       }

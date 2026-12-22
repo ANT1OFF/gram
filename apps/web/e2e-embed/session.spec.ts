@@ -95,6 +95,28 @@ test("an embedded session renews after a rejected reconnect, preserving its page
   await expect(page).toHaveURL(address);
 });
 
+test("a thread open when the app is taken off the page answers once it is mounted again", async ({
+  page,
+}) => {
+  await page.goto("/t/t-flaky");
+  const said = page.getByTestId("message-user");
+  await expect(said.first()).toBeVisible();
+  await page.evaluate(() => {
+    document.documentElement.dataset["witness"] = "same page";
+    window.embed!.unmount();
+  });
+  await expect(page.getByTestId("app-shell")).toHaveCount(0);
+  await page.evaluate(() => window.embedMount!());
+  await expect(said.first()).toBeVisible();
+
+  const composer = page.getByLabel("Message", { exact: true });
+  await composer.fill("Said after mounting again");
+  await composer.press("Enter");
+  await expect(said.filter({ hasText: "Said after mounting again" })).toBeVisible();
+  await expect(page.getByTestId("message-assistant").last()).toContainText("The test passes");
+  await expect(page.locator("html")).toHaveAttribute("data-witness", "same page");
+});
+
 test("taken off the page it closes its connection, and mounts again where it was without loading", async ({
   page,
 }) => {

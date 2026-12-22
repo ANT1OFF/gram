@@ -34,6 +34,7 @@ const FakeActions = Layer.succeed(PrActions, {
             : Effect.void,
         ),
       ),
+  merged: () => Effect.succeed(true),
   setDraft: () => Effect.void,
   close: () => Effect.void,
   reopen: () => Effect.void,
