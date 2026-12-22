@@ -269,13 +269,17 @@ export const HostPortScan = Schema.Struct({
 });
 export type HostPortScan = typeof HostPortScan.Type;
 
-/** A port open on the host, and what listens on it: a command line cut short, secrets left out. */
-export const HostOpenPort = Schema.Struct({ port: Schema.Int, command: Schema.String });
-export type HostOpenPort = typeof HostOpenPort.Type;
-
 /** A loopback address `host.loopback.open` connects to; `localhost` tries IPv4, then IPv6. */
 export const LoopbackHost = Schema.Literals(["127.0.0.1", "::1", "localhost"]);
 export type LoopbackHost = typeof LoopbackHost.Type;
+
+/** A port open on the host, where on its loopback it answers, and the program that listens on it. */
+export const HostOpenPort = Schema.Struct({
+  port: Schema.Int,
+  host: LoopbackHost,
+  command: Schema.String,
+});
+export type HostOpenPort = typeof HostOpenPort.Type;
 
 /** The ports a loopback tunnel reaches: a dev server's, never a system service's. */
 export const LoopbackPort = Schema.Int.check(Schema.isBetween({ minimum: 1024, maximum: 65_535 }));

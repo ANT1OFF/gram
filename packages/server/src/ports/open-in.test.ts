@@ -21,9 +21,23 @@ const swept = (
   return {
     processes,
     children: childrenOf(processes),
+    listeners: rows.flatMap(([pid, , , ports]) =>
+      ports.map((port) => ({ pid, address: "127.0.0.1", port })),
+    ),
     listening: new Map(rows.filter((row) => row[3].length > 0).map((row) => [row[0], row[3]])),
   };
 };
+
+const named = (command: string) =>
+  openPortsIn(
+    swept([
+      [200, HOST, "claude", []],
+      [201, 200, command, [5000]],
+    ]),
+    new Map([[201, "/w"]]),
+    ["/w"],
+    { pid: HOST, shells: [] },
+  )[0]?.command;
 
 describe("the ports open for a thread's work", () => {
   const scan = swept([
@@ -61,10 +75,10 @@ describe("the ports open for a thread's work", () => {
 
   it("are what its agent and its terminals started, wherever that went, and what was left behind", () => {
     expect(openPortsIn(scan, workingIn, ["/work/one"], host)).toEqual([
-      { port: 4000, command: "bun dev" },
-      { port: 5173, command: "vite --port 5173" },
-      { port: 6006, command: "node left-behind.js" },
-      { port: 8000, command: "python3 -m http.server 8000" },
+      { port: 4000, host: "127.0.0.1", command: "bun dev" },
+      { port: 5173, host: "127.0.0.1", command: "vite" },
+      { port: 6006, host: "127.0.0.1", command: "node left-behind.js" },
+      { port: 8000, host: "127.0.0.1", command: "python3" },
     ]);
   });
 
@@ -80,24 +94,53 @@ describe("the ports open for a thread's work", () => {
     for (const own of [3128, 3129, 4100, 4200]) expect(all).not.toContain(own);
   });
 
-  it("keep a secret on the command line out of what is said to listen", () => {
-    const key = `sk-ant-${"a".repeat(40)}`;
-    const [only] = openPortsIn(
-      swept([
-        [200, HOST, "claude", []],
-        [201, 200, `serve --key ${key}`, [5000]],
-      ]),
-      new Map([[201, "/w"]]),
-      ["/w"],
-      host,
-    );
-    expect(only?.command).toMatch(/^serve --key /);
-    expect(only?.command).not.toContain(key);
+  it("name what listens by its program, never by what could be a secret", () => {
+    expect(named("serve --password hunter2")).toBe("serve");
+    expect(named("serve web TOKEN=hunter2 x")).toBe("serve web");
+    expect(named("serve postgres://u:pw@h/db")).toBe("serve");
+    expect(named(`serve sk-ant-${"a".repeat(40)}`)).not.toContain("aaaa");
+  });
+
+  it("are where the thread's own server answers, and left out where another's does", () => {
+    const rows = swept([
+      [201, 1, "mine", [5000]],
+      [401, 1, "theirs", [5000]],
+    ]);
+    const at = (mine: string, theirs?: string) =>
+      openPortsIn(
+        {
+          ...rows,
+          listeners: [
+            { pid: 201, address: mine, port: 5000 },
+            ...(theirs === undefined ? [] : [{ pid: 401, address: theirs, port: 5000 }]),
+          ],
+        },
+        new Map([[201, "/w"]]),
+        ["/w"],
+        host,
+      )[0]?.host;
+    expect(at("*")).toBe("localhost");
+    expect(at("::1")).toBe("::1");
+    expect(at("::1", "127.0.0.1")).toBe("::1");
+    expect(at("*", "127.0.0.1")).toBe("::1");
+    expect(at("127.0.0.1", "*")).toBe("127.0.0.1");
+    expect(at("10.0.0.4")).toBeUndefined();
+    expect(at("10.0.0.4", "127.0.0.1")).toBeUndefined();
+    expect(at("10.0.0.4", "*")).toBeUndefined();
   });
 
   it("read the folders of the listeners and those above them alone", () => {
     expect(new Set(listenersAndAbove(scan, host))).toEqual(
       new Set([200, 201, 202, 203, 300, 301, 400, 401, 500, 501]),
+    );
+  });
+
+  it("read a folder's accents where lsof has no locale to print them in", () => {
+    expect(parseWorkingFolders("p12\nfcwd\nn/x/jos\\xc3\\xa9\np13\nfcwd\nn/x/a\\\\xc3\n")).toEqual(
+      new Map([
+        [12, "/x/josé"],
+        [13, "/x/a\\xc3"],
+      ]),
     );
   });
 

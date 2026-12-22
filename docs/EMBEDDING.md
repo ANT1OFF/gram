@@ -998,19 +998,21 @@ their computer's localhost. Both paths are a member's, with their signed stateme
 
 - `GET /threads/ports?thread=<id>` answers `{ports: [{port, command}]}`: what listens on port 1024
   or above and works in one of the thread's folders there, or was started by something that does.
-  The machine's host, its agents and whatever started the host are never listed. A server in a
-  container the thread started isn't found.
+  The machine's host, the agents it starts and whatever started the host are never listed, nor is a
+  port where something else answers on loopback. A server in a container the thread started isn't
+  found. `command` is the program, without its options.
 - `GET /threads/ports/connect?thread=<id>&port=<port>`, a WebSocket, is one TCP connection to a port
   the first lists; any other port is refused. Binary messages carry its bytes both ways. The text
-  message `end` says that a side has no more to send. The caller says how many bytes it has passed
-  on in all with `took <n>`, and is sent at most 1 MiB beyond that. It closes with `1000` when the
-  port's side ended and `1011` when the port didn't answer.
+  message `end` says that a side has no more to send. Each side says how many bytes it has passed on
+  in all with `took <n>`, at least every 256 KiB, and neither sends more than 1 MiB beyond what the
+  other took. It closes with `1000` when the port's side ended, `1011` when the port didn't answer or
+  broke off, and `1008` when the caller didn't keep to this.
 
 Both are refused where a terminal on the thread would be: to a viewer, on another person's machine,
 on a thread the person may not see, and on a machine that also holds one. The first connection of a
 person to a port is in the record (`thread.ports.connect`), and again after 15 minutes. A connection
 ends 15 minutes after it opened, as the app's own does, so a proxy that ends a sign-in needn't close
-it. The machine's host names `loopback-tunnels` and `open-ports`; an older one is answered `409`.
+it. It ends at once when a private thread the person may not see is placed on the machine. The machine's host names `loopback-tunnels` and `open-ports`; an older one is answered `409`.
 
 ## A person's thread started in repositories
 

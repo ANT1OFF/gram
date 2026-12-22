@@ -1,10 +1,10 @@
 import { homedir } from "node:os";
 import { sep } from "node:path";
-import type { HostOpenPort } from "@gram/contracts/host";
+import type { HostOpenPort, LoopbackHost } from "@gram/contracts/host";
 import { type ProcShape, realPathOrOwned } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { redactText } from "../logging/redact.ts";
-import { shortCommand, type ProcessRow } from "./pure.ts";
+import { type Listener, shortCommand, type ProcessRow } from "./pure.ts";
 import type { PortScan } from "./scan.ts";
 
 const LOWEST_TUNNEL_PORT = 1024;
@@ -54,13 +54,40 @@ export const listenersAndAbove = (scan: PortScan, host: PortsHost): ReadonlyArra
 const within = (folder: string, path: string) =>
   path === folder || path.startsWith(folder.endsWith(sep) ? folder : folder + sep);
 
+const LOOPBACKS = ["127.0.0.1", "::1"] as const;
+
+const loopbackWhereTheirsAnswers = (
+  listeners: ReadonlyArray<Listener>,
+  theirs: ReadonlySet<number>,
+  port: number,
+): LoopbackHost | undefined => {
+  const on = (address: string) =>
+    listeners.filter((each) => each.port === port && each.address === address);
+  const everywhere = on("*");
+  const alone = LOOPBACKS.every((address) => on(address).length === 0);
+  if (alone) return everywhere.some(({ pid }) => theirs.has(pid)) ? "localhost" : undefined;
+  return LOOPBACKS.find((address) => {
+    const own = on(address);
+    return (own.length > 0 ? own : everywhere).some(({ pid }) => theirs.has(pid));
+  });
+};
+
+const MAY_HOLD_A_SECRET = /^-|[=@]|:\/\//;
+
+const withoutWhatCouldBeSecret = (command: string): string => {
+  const [program = "", ...rest] = redactText(shortCommand(redactText(command))).split(" ");
+  const end = rest.findIndex((word) => MAY_HOLD_A_SECRET.test(word));
+  return [program, ...(end === -1 ? rest : rest.slice(0, end))].join(" ");
+};
+
 /**
  * The ports open for work in `folders`: those of each process that works in one of them, or that
  * one working there started. An agent works in its thread's checkout, so what it starts is found
  * wherever that goes; a server left behind when its shell ended has no such process above it, and
  * is found by its own working folder. Never among them are the ports of the host, of whatever
- * started it (which may serve it on loopback) and of the agents it runs, its direct children but
- * for a terminal's shell, some of which listen for the host alone.
+ * started it (which may serve it on loopback) and of the host's direct children but for a
+ * terminal's shell: the agents it runs, some of which listen for the host alone. A port is left out
+ * where something else answers on loopback under the same number.
  */
 export const openPortsIn = (
   scan: PortScan,
@@ -70,22 +97,55 @@ export const openPortsIn = (
 ): ReadonlyArray<HostOpenPort> => {
   const processes = scan.processes ?? new Map<number, ProcessRow>();
   const { above, own } = hostsOwn(processes, host);
+  const theirs = new Set(
+    [...scan.listening.keys()].filter(
+      (pid) =>
+        !own.has(pid) &&
+        upFrom(processes, pid, (at) => above.has(at)).some((each) => {
+          const path = workingIn.get(each);
+          return path !== undefined && folders.some((folder) => within(folder, path));
+        }),
+    ),
+  );
   const found = new Map<number, HostOpenPort>();
-  for (const [pid, ports] of scan.listening) {
-    if (own.has(pid)) continue;
-    const here = upFrom(processes, pid, (at) => above.has(at)).some((each) => {
-      const path = workingIn.get(each);
-      return path !== undefined && folders.some((folder) => within(folder, path));
-    });
-    if (!here) continue;
-    const command = redactText(shortCommand(redactText(processes.get(pid)?.command ?? "")));
-    for (const port of ports)
-      if (port >= LOWEST_TUNNEL_PORT && !found.has(port)) found.set(port, { port, command });
-  }
+  for (const pid of theirs)
+    for (const port of scan.listening.get(pid) ?? []) {
+      if (port < LOWEST_TUNNEL_PORT || found.has(port)) continue;
+      const at = loopbackWhereTheirsAnswers(scan.listeners ?? [], theirs, port);
+      if (at === undefined) continue;
+      found.set(port, {
+        port,
+        host: at,
+        command: withoutWhatCouldBeSecret(processes.get(pid)?.command ?? ""),
+      });
+    }
   return [...found.values()].toSorted((a, b) => a.port - b.port).slice(0, OPEN_PORTS_MAX);
 };
 
-/** pid → working folder from `lsof -a -d cwd -p <pids> -F pn`. */
+const NAMED_ESCAPES: Readonly<Record<string, string>> = {
+  b: "\b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  "\\": "\\",
+};
+
+const withoutEscapes = (path: string): string =>
+  path.includes("\\")
+    ? Buffer.concat(
+        (path.match(/\\x[0-9a-f]{2}|\\[bfnrt\\]|[^\\]+|\\/gi) ?? []).map((part) =>
+          /^\\x/i.test(part)
+            ? Buffer.from(part.slice(2), "hex")
+            : Buffer.from(part.startsWith("\\") ? (NAMED_ESCAPES[part.slice(1)] ?? part) : part),
+        ),
+      ).toString()
+    : path;
+
+/**
+ * pid → working folder from `lsof -a -d cwd -p <pids> -F pn`, which writes what its locale can't
+ * print as `\\xNN`, byte by byte: every accent, where a service has no locale.
+ */
 export const parseWorkingFolders = (stdout: string): ReadonlyMap<number, string> => {
   const found = new Map<number, string>();
   let pid: number | undefined;
@@ -93,7 +153,8 @@ export const parseWorkingFolders = (stdout: string): ReadonlyMap<number, string>
     if (line.startsWith("p")) {
       const parsed = Number(line.slice(1));
       pid = Number.isInteger(parsed) ? parsed : undefined;
-    } else if (line.startsWith("n") && pid !== undefined) found.set(pid, line.slice(1));
+    } else if (line.startsWith("n") && pid !== undefined)
+      found.set(pid, withoutEscapes(line.slice(1)));
   }
   return found;
 };

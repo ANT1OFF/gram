@@ -108,6 +108,10 @@ const connected = (features = HOST_FEATURES, loopback = hostLoopback()) =>
       sessions: yield* sessionsOnHost(noAgents),
       scan: Effect.die("not scanned"),
       loopback,
+      openPorts: (folders) =>
+        folders.includes("/gone")
+          ? Effect.fail(new Error("lsof is gone"))
+          : Effect.succeed([{ port: 5173, host: "::1", command: folders.join(" ") }]),
     };
     yield* Effect.forkScoped(
       serveHost(yield* NodeSocket.fromDuplex(Effect.succeed(host)), service),
@@ -121,6 +125,23 @@ const text = (events: ReadonlyArray<LoopbackEvent>) =>
     .join("");
 
 const onHost = Effect.provide(WorktreesLive.pipe(Layer.provideMerge(ProcLive)));
+
+describe("a host's open ports", () => {
+  it.live(
+    "are asked for by folder over its connection, and only of a host that says it lists them",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* connected();
+        expect(yield* host.openPorts!(["/work/one", "/work/two"])).toEqual([
+          { port: 5173, host: "::1", command: "/work/one /work/two" },
+        ]);
+        const failed = yield* host.openPorts!(["/gone"]).pipe(Effect.flip);
+        expect(failed).toMatchObject({ _tag: "HostFailed" });
+        const old = yield* connected(HOST_FEATURES.filter((f) => f !== "open-ports"));
+        expect(old.openPorts).toBeUndefined();
+      }).pipe(Effect.scoped, onHost),
+  );
+});
 
 describe("a host's loopback tunnels", () => {
   it.live("carries bytes both ways to a port on the machine, and its close back", () =>

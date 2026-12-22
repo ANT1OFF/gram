@@ -30,7 +30,7 @@ export interface HostLoopback {
   readonly end: (tunnelId: string) => Effect.Effect<void>;
 }
 
-type Connect = (options: { host: string; port: number }) => Socket;
+type Connect = (options: { host: string; port: number; noDelay: boolean }) => Socket;
 
 const addressesOf = (host: LoopbackHost): ReadonlyArray<string> =>
   host === "localhost" ? ["127.0.0.1", "::1"] : [host];
@@ -86,7 +86,14 @@ export const hostLoopback = (connect: Connect = netConnect): HostLoopback => {
                 });
                 socket.once("end", () => Queue.endUnsafe(queue));
                 socket.once("close", () => Queue.endUnsafe(queue));
-                socket.once("error", () => Queue.endUnsafe(queue));
+                socket.once("error", (error) => {
+                  void Effect.runPromise(
+                    Queue.fail(
+                      queue,
+                      new HostFailed({ message: `The port broke off: ${error.message}` }),
+                    ),
+                  );
+                });
                 return socket;
               },
               catch: (error) =>

@@ -1,17 +1,25 @@
 import { randomBytes } from "node:crypto";
-import { hostOf, LOCAL_HOST_ID, sessionHostOf, type Thread, ThreadId } from "@gram/contracts";
-import { type HostOpenPort, LOOPBACK_CHUNK_BYTES } from "@gram/contracts/host";
+import {
+  type HostId,
+  hostOf,
+  LOCAL_HOST_ID,
+  sessionHostOf,
+  type Thread,
+  ThreadId,
+} from "@gram/contracts";
+import { HostFailed, type HostOpenPort, LOOPBACK_CHUNK_BYTES } from "@gram/contracts/host";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { ActingPerson } from "../embedding/person.ts";
 import {
   machineHoldsUnreadable,
   NOT_READABLE,
+  onPrivatePlaced,
   readableByOf,
   readerMay,
 } from "../embedding/readable-by.ts";
@@ -22,6 +30,7 @@ import {
   ownersOf,
   RoutedFor,
 } from "../host/ownership.ts";
+import { makeKeyedLock } from "../git/keyed-lock.ts";
 import type { HostLoopbackConnection } from "../host/protocol.ts";
 import { type WorkerHost, WorkerHosts, type WorkerHostsShape } from "../host/worker-host.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
@@ -39,8 +48,8 @@ export const THREAD_PORTS_PATH = "/threads/ports";
 /**
  * A WebSocket, `?thread=<id>&port=<port>`, that is one connection to a port `THREAD_PORTS_PATH`
  * lists. Binary messages carry its bytes both ways. Text messages are about them: `end` says that
- * a side has no more to send, and the caller's `took <n>` says how many bytes it has passed on in
- * all, without which no more than `WINDOW_BYTES` are sent.
+ * a side has no more to send, and `took <n>` how many bytes a side has passed on in all. Neither
+ * side sends more than `WINDOW_BYTES` past what the other took.
  */
 export const THREAD_PORTS_CONNECT_PATH = "/threads/ports/connect";
 export const THREAD_PORTS_PATHS: ReadonlySet<string> = new Set([
@@ -48,9 +57,10 @@ export const THREAD_PORTS_PATHS: ReadonlySet<string> = new Set([
   THREAD_PORTS_CONNECT_PATH,
 ]);
 
-/** The most bytes sent to a caller that hasn't passed them on: a slow one mustn't fill memory. */
+/** The most bytes either side sends that the other hasn't passed on: a slow one mustn't fill memory. */
 export const WINDOW_BYTES = 1024 * 1024;
 const LISTING_REUSED_MS = 5_000;
+const LISTING_MS = 25_000;
 const RECORDED_AS_ONE_MS = 15 * 60_000;
 const KEPT_MAX = 512;
 
@@ -86,6 +96,11 @@ const foldersOnSessionHost = (thread: Thread) => {
   ];
 };
 
+const listingKey = (thread: Thread) => `${sessionHostOf(thread)} ${thread.id}`;
+
+const openAmong = (ports: ReadonlyArray<HostOpenPort>, port: number) =>
+  ports.find((each) => each.port === port);
+
 const dropOldest = (kept: Map<string, unknown>) => {
   for (const key of kept.keys()) {
     if (kept.size <= KEPT_MAX) return;
@@ -94,20 +109,28 @@ const dropOldest = (kept: Map<string, unknown>) => {
 };
 
 /**
- * Carries one connection between `socket` and the machine's `port`. It ends when the port's side
- * ends, when the caller goes, or when the tunnel fails.
+ * Carries one connection between `socket` and the machine's port. It ends when the port's side
+ * ends, when the caller goes, or when the tunnel fails. What the caller sends is held, up to
+ * `WINDOW_BYTES`, while the port doesn't read, so that what it says and its leaving are still heard.
  */
-export const bridge = (socket: Socket.Socket, tunnels: HostLoopbackConnection, port: number) =>
+export const bridge = (
+  socket: Socket.Socket,
+  tunnels: HostLoopbackConnection,
+  { host, port }: Pick<HostOpenPort, "host" | "port">,
+) =>
   Effect.gen(function* () {
     const { pull } = yield* socket.reader;
     const { write } = yield* socket.writer;
     const tunnelId = randomBytes(12).toString("base64url");
+    const held = yield* Queue.unbounded<Uint8Array | "end">();
     const connected = yield* Deferred.make<void>();
     let sent = 0;
     let took = 0;
     let room = yield* Deferred.make<void>();
+    let received = 0;
+    let passedOn = 0;
 
-    const fromPort = tunnels.open(tunnelId, "localhost", port).pipe(
+    const fromPort = tunnels.open(tunnelId, host, port).pipe(
       Stream.runForEach((event) =>
         Effect.gen(function* () {
           if (event.type === "connected") return yield* Deferred.succeed(connected, undefined);
@@ -126,39 +149,65 @@ export const bridge = (socket: Socket.Socket, tunnels: HostLoopbackConnection, p
       Effect.andThen(write(new Socket.CloseEvent(1000, "ended"))),
     );
 
-    const fromCaller = Effect.gen(function* () {
+    const toPort = Effect.gen(function* () {
+      yield* Deferred.await(connected);
+      let told = 0;
       for (;;) {
-        for (const frame of yield* pull) {
-          if (typeof frame === "string") {
-            if (frame === "end") {
-              yield* Deferred.await(connected);
-              yield* tunnels.end(tunnelId);
-              continue;
-            }
-            const said = /^took (\d{1,15})$/.exec(frame);
-            const count = said === null ? undefined : Number(said[1]);
-            if (count === undefined || count < took || count > sent)
-              return yield* write(new Socket.CloseEvent(1008, "not a message this takes"));
-            took = count;
-            yield* Deferred.succeed(room, undefined);
-            continue;
-          }
-          yield* Deferred.await(connected);
-          for (let at = 0; at < frame.length; at += LOOPBACK_CHUNK_BYTES)
-            yield* tunnels.send(
-              tunnelId,
-              Buffer.from(frame.subarray(at, at + LOOPBACK_CHUNK_BYTES)).toString("base64"),
-            );
+        const next = yield* Queue.take(held);
+        if (next === "end") {
+          yield* tunnels.end(tunnelId);
+          continue;
+        }
+        for (let at = 0; at < next.length; at += LOOPBACK_CHUNK_BYTES) {
+          const chunk = Buffer.from(next.subarray(at, at + LOOPBACK_CHUNK_BYTES));
+          yield* tunnels.send(tunnelId, chunk.toString("base64"));
+          passedOn += chunk.length;
+          if (passedOn - told < WINDOW_BYTES / 4) continue;
+          told = passedOn;
+          yield* write(`took ${passedOn}`);
         }
       }
     });
 
-    yield* Effect.raceFirst(fromPort, fromCaller).pipe(
+    const refused = write(new Socket.CloseEvent(1008, "not a message this takes"));
+    const fromCaller = Effect.gen(function* () {
+      for (;;) {
+        for (const frame of yield* pull) {
+          if (typeof frame !== "string") {
+            received += frame.length;
+            if (received - passedOn > WINDOW_BYTES) return yield* refused;
+            yield* Queue.offer(held, frame);
+            continue;
+          }
+          if (frame === "end") {
+            yield* Queue.offer(held, frame);
+            continue;
+          }
+          const said = /^took (\d{1,15})$/.exec(frame);
+          const count = said === null ? undefined : Number(said[1]);
+          if (count === undefined || count < took || count > sent) return yield* refused;
+          took = count;
+          yield* Deferred.succeed(room, undefined);
+        }
+      }
+    });
+
+    yield* Effect.raceFirst(Effect.raceFirst(fromPort, toPort), fromCaller).pipe(
       Effect.catch(() =>
         write(new Socket.CloseEvent(1011, "the port didn't answer")).pipe(Effect.ignore),
       ),
     );
   }).pipe(Effect.scoped, Effect.ignore);
+
+const untilMachineHoldsUnreadable = (reader: { readonly subject: string }, hostId: HostId) =>
+  Effect.callback<void>((resume) => {
+    const look = () => {
+      if (machineHoldsUnreadable(reader, hostId)) resume(Effect.void);
+    };
+    const stop = onPrivatePlaced(look);
+    look();
+    return Effect.sync(stop);
+  });
 
 /**
  * A thread's open ports for the person who may use its terminals: a member who may see the thread
@@ -167,28 +216,56 @@ export const bridge = (socket: Socket.Socket, tunnels: HostLoopbackConnection, p
  * from reaching the machine's own services, not as the boundary between people.
  */
 export const threadPortsRoutes = (deps: ThreadPortsDeps) => {
-  const listed = new Map<string, { readonly at: number; readonly ports: ReadonlySet<number> }>();
+  const listed = new Map<
+    string,
+    { readonly at: number; readonly ports: ReadonlyArray<HostOpenPort> }
+  >();
   const recorded = new Map<string, number>();
-  const listing = Semaphore.makeUnsafe(4);
 
-  const list = (thread: Thread, host: WorkerHost) =>
+  const listings = makeKeyedLock<string>();
+
+  const sweep = (thread: Thread, host: WorkerHost) =>
     Effect.gen(function* () {
-      if (host.openPorts === undefined || host.loopback === undefined) return undefined;
-      const ports = yield* listing.withPermit(host.openPorts(foldersOnSessionHost(thread)));
+      if (host.openPorts === undefined) return [];
       const at = yield* Clock.currentTimeMillis;
-      listed.delete(thread.id);
-      listed.set(thread.id, { at, ports: new Set(ports.map(({ port }) => port)) });
+      const ports = yield* host
+        .openPorts(foldersOnSessionHost(thread))
+        .pipe(
+          Effect.raceFirst(
+            Effect.sleep(LISTING_MS).pipe(
+              Effect.andThen(Effect.fail(new HostFailed({ message: "No answer in time." }))),
+            ),
+          ),
+        );
+      listed.delete(listingKey(thread));
+      listed.set(listingKey(thread), { at, ports });
       dropOldest(listed);
       return ports;
     });
+  const list = (thread: Thread, host: WorkerHost) =>
+    listings.withLock(host.id, sweep(thread, host));
 
-  const isOpen = (thread: Thread, host: WorkerHost, port: number) =>
+  const recentlyOpen = (thread: Thread, port: number) =>
+    Effect.map(Clock.currentTimeMillis, (now) => {
+      const known = listed.get(listingKey(thread));
+      return known !== undefined && now - known.at < LISTING_REUSED_MS
+        ? openAmong(known.ports, port)
+        : undefined;
+    });
+  const openAt = (thread: Thread, host: WorkerHost, port: number) =>
     Effect.gen(function* () {
-      const known = listed.get(thread.id);
-      const now = yield* Clock.currentTimeMillis;
-      if (known !== undefined && now - known.at < LISTING_REUSED_MS && known.ports.has(port))
-        return true;
-      return (yield* list(thread, host))?.some((each: HostOpenPort) => each.port === port) ?? false;
+      const asked = yield* Clock.currentTimeMillis;
+      const known = yield* recentlyOpen(thread, port);
+      if (known !== undefined) return known;
+      return yield* listings.withLock(
+        host.id,
+        Effect.gen(function* () {
+          const since = listed.get(listingKey(thread));
+          const ports =
+            since !== undefined && since.at >= asked ? since.ports : yield* sweep(thread, host);
+          return openAmong(ports, port);
+        }),
+      );
     });
 
   const record = (actor: Actor, thread: Thread, port: number) =>
@@ -251,7 +328,12 @@ export const threadPortsRoutes = (deps: ThreadPortsDeps) => {
         return refusal(409, "InvalidState", "This thread's machine is too old to open its ports.");
 
       if (path === THREAD_PORTS_PATH)
-        return json(200, { ports: (yield* list(thread, host)) ?? [] });
+        return json(200, {
+          ports: (yield* list(thread, host)).map(({ port, command }) => ({
+            port,
+            command,
+          })),
+        });
 
       const asked = params.getAll("port");
       const port = /^[1-9]\d{3,4}$/.test(asked[0] ?? "") ? Number(asked[0]) : undefined;
@@ -262,14 +344,18 @@ export const threadPortsRoutes = (deps: ThreadPortsDeps) => {
         !/(?:^|,)\s*upgrade\s*(?:,|$)/i.test(request.headers["connection"] ?? "")
       )
         return refusal(400, "BadRequest", "WebSocket required");
-      if (!(yield* isOpen(thread, host, port)))
+      const open = yield* openAt(thread, host, port);
+      if (open === undefined)
         return refusal(404, "NotFound", "Nothing of this thread's is open on that port.");
       yield* record(actor, thread, port);
       const socket = yield* request.upgrade.pipe(Effect.orElseSucceed(() => undefined));
       if (socket === undefined) return refusal(400, "BadRequest", "WebSocket required");
       yield* Effect.raceFirst(
-        bridge(socket, host.loopback, port),
-        Effect.sleep(identity.socketLifetimeMs ?? SOCKET_LIFETIME_MS),
+        Effect.raceFirst(
+          untilMachineHoldsUnreadable({ subject: actor.id }, hostId),
+          Effect.sleep(identity.socketLifetimeMs ?? SOCKET_LIFETIME_MS),
+        ),
+        bridge(socket, host.loopback, open),
       );
       return HttpServerResponse.empty();
     }).pipe(

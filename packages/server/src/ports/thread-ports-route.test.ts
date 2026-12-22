@@ -6,8 +6,10 @@ import { describe, expect, it } from "@effect/vitest";
 import { HostId, LOCAL_HOST_ID, type Thread, type ThreadId } from "@gram/contracts";
 import { HostFailed, type HostOpenPort } from "@gram/contracts/host";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { notePrivacy } from "../embedding/readable-by.ts";
 import { hostLoopback } from "../host/loopback.ts";
@@ -102,7 +104,9 @@ const serving = (world: World) =>
       } as never,
       hosts: {
         get: (id: HostId) =>
-          id === MACHINE ? Effect.succeed(host) : Effect.fail(new Error("offline")),
+          id === MACHINE || id === "machine-placed"
+            ? Effect.succeed({ ...host, id })
+            : Effect.fail(new Error("offline")),
       } as never,
       ownerOf: () => world.ownerOf ?? (() => undefined),
     });
@@ -145,7 +149,7 @@ const dial = (serverPort: number, path: string, options: { actor?: Actor; took?:
     () =>
       new Promise<{
         readonly socket: WebSocket;
-        readonly got: { bytes: Buffer[]; length: number; ended: boolean };
+        readonly got: { bytes: Buffer[]; length: number; ended: boolean; took: number };
         readonly closed: Promise<number>;
         readonly opened: boolean;
       }>((resolve) => {
@@ -156,13 +160,14 @@ const dial = (serverPort: number, path: string, options: { actor?: Actor; took?:
           headers: { "x-actor": JSON.stringify(options.actor ?? ADA) },
         });
         socket.binaryType = "arraybuffer";
-        const got = { bytes: [] as Buffer[], length: 0, ended: false };
+        const got = { bytes: [] as Buffer[], length: 0, ended: false, took: 0 };
         const closed = new Promise<number>((done) =>
           socket.addEventListener("close", (event) => done(event.code)),
         );
         socket.addEventListener("message", (event) => {
           if (typeof event.data === "string") {
             if (event.data === "end") got.ended = true;
+            else got.took = Number(/^took (\d+)$/.exec(event.data)?.[1]);
             return;
           }
           const bytes = Buffer.from(event.data as ArrayBuffer);
@@ -182,6 +187,15 @@ const until = (what: () => boolean) =>
     while (!what()) yield* Effect.sleep("5 millis");
   }).pipe(Effect.timeout("10 seconds"), Effect.orDie);
 
+/** Sends `bytes` as the port takes them, never more than the window past that. */
+const upload = (to: { socket: WebSocket; got: { took: number } }, bytes: Buffer) =>
+  Effect.gen(function* () {
+    for (let at = 0; at < bytes.length; at += 65_536) {
+      yield* until(() => at + 65_536 - to.got.took <= WINDOW_BYTES);
+      to.socket.send(bytes.subarray(at, at + 65_536));
+    }
+  });
+
 const listOf = (thread: string) => `${THREAD_PORTS_PATH}?thread=${thread}`;
 
 describe("a thread's open ports", () => {
@@ -197,7 +211,7 @@ describe("a thread's open ports", () => {
             ],
           }),
         ],
-        open: () => [{ port: 5173, command: "vite" }],
+        open: () => [{ port: 5173, host: "localhost", command: "vite" }],
       });
       expect(yield* ask(listOf("one"))).toEqual({
         status: 200,
@@ -217,7 +231,7 @@ describe("a thread's open ports", () => {
           threadOn("away", HostId.make("machine-9")),
           hers,
         ],
-        open: () => [{ port: 5173, command: "vite" }],
+        open: () => [{ port: 5173, host: "localhost", command: "vite" }],
         ownerOf: (id: HostId) => (id === MACHINE ? "ada" : undefined),
       });
       const status = (thread: string, actor?: Actor) =>
@@ -236,6 +250,26 @@ describe("a thread's open ports", () => {
       expect(yield* status("hers")).toBe(404);
       expect(yield* status("one")).toBe(409);
       expect(asked.length).toBe(before);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("don't wait for another machine's", () =>
+    Effect.gen(function* () {
+      const slow = yield* Deferred.make<ReadonlyArray<HostOpenPort>>();
+      const { ask } = yield* serving({
+        threads: [threadOn("slow", HostId.make("machine-placed")), threadOn("two", MACHINE)],
+        open: () => [],
+        host: {
+          openPorts: (folders) =>
+            folders.includes("/work/slow") ? Deferred.await(slow) : Effect.succeed([]),
+        },
+      });
+      for (let turn = 0; turn < 6; turn += 1)
+        yield* Effect.forkScoped(ask(listOf("slow"), GRACE).pipe(Effect.ignore));
+      yield* Effect.sleep("100 millis");
+      const answered = yield* ask(listOf("two"), GRACE).pipe(Effect.timeoutOption("3 seconds"));
+      yield* Deferred.succeed(slow, []);
+      expect(Option.getOrUndefined(answered)?.status).toBe(200);
     }).pipe(Effect.scoped),
   );
 
@@ -282,7 +316,7 @@ describe("a connection to one of them", () => {
       });
       const { port, events } = yield* serving({
         threads: [threadOn("one", MACHINE)],
-        open: () => [{ port: at, command: "vite" }],
+        open: () => [{ port: at, host: "localhost", command: "vite" }],
       });
       for (let turn = 0; turn < 2; turn += 1) {
         const { socket, got, closed } = yield* dial(port, connectPath("one", at), asGrace);
@@ -311,7 +345,7 @@ describe("a connection to one of them", () => {
       const { port: at } = yield* portServer((socket) => socket.end(answer));
       const { port } = yield* serving({
         threads: [threadOn("one", MACHINE)],
-        open: () => [{ port: at, command: "vite" }],
+        open: () => [{ port: at, host: "localhost", command: "vite" }],
       });
       const whole = yield* dial(port, connectPath("one", at), asGrace);
       expect(yield* Effect.promise(() => whole.closed)).toBe(1000);
@@ -334,7 +368,7 @@ describe("a connection to one of them", () => {
       });
       const { port } = yield* serving({
         threads: [threadOn("one", MACHINE)],
-        open: () => [{ port: at, command: "vite" }],
+        open: () => [{ port: at, host: "localhost", command: "vite" }],
         lifetimeMs: 1_500,
       });
       const left = yield* dial(port, connectPath("one", at), asGrace);
@@ -361,8 +395,109 @@ describe("a connection to one of them", () => {
       for (const bad of ["80", "0", "70000", "5173x", "", "1e4", "05173"])
         expect([bad, (yield* ask(connectPath("one", bad), GRACE)).status]).toEqual([bad, 400]);
       // One opened since the last listing is found.
-      open = [{ port: at, command: "vite" }];
+      open = [{ port: at, host: "localhost", command: "vite" }];
       expect((yield* dial(port, connectPath("one", at), asGrace)).opened).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("carries both ways at once, more than any buffer between holds", () =>
+    Effect.gen(function* () {
+      const { port: at } = yield* portServer((socket) => socket.pipe(socket));
+      const { port } = yield* serving({
+        threads: [threadOn("one", MACHINE)],
+        open: () => [{ port: at, host: "localhost", command: "echo" }],
+      });
+      const both = yield* dial(port, connectPath("one", at), asGrace);
+      const bytes = randomBytes(32 * 1024 * 1024);
+      yield* upload(both, bytes);
+      both.socket.send("end");
+      expect(yield* Effect.promise(() => both.closed)).toBe(1000);
+      expect(sum(Buffer.concat(both.got.bytes))).toBe(sum(bytes));
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("hears a caller go while the port doesn't read, and holds it to its window", () =>
+    Effect.gen(function* () {
+      const { port: at, sockets } = yield* portServer((socket) =>
+        socket.on("end", () => socket.destroy()).pause(),
+      );
+      const { port } = yield* serving({
+        threads: [threadOn("one", MACHINE)],
+        open: () => [{ port: at, host: "localhost", command: "stopped" }],
+      });
+      const over = yield* dial(port, connectPath("one", at), asGrace);
+      for (let sent = 0; sent < 64; sent += 1) over.socket.send(Buffer.alloc(1024 * 1024));
+      expect(yield* Effect.promise(() => over.closed)).toBe(1008);
+      const allGone = () => {
+        for (const socket of sockets) socket.resume();
+        return until(() => sockets.size === 0);
+      };
+      yield* allGone();
+
+      const left = yield* dial(port, connectPath("one", at), asGrace);
+      yield* until(() => sockets.size === 1);
+      let sent = 0;
+      let took = -1;
+      while (took !== left.got.took) {
+        took = left.got.took;
+        for (; sent + 65_536 - took <= WINDOW_BYTES; sent += 65_536)
+          left.socket.send(Buffer.alloc(65_536));
+        yield* Effect.sleep("300 millis");
+      }
+      left.socket.close();
+      yield* Effect.promise(() => left.closed);
+      yield* allGone();
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("says that a port broke off, so a cut answer isn't taken for a whole one", () =>
+    Effect.gen(function* () {
+      const { port: at } = yield* portServer((socket) => {
+        socket.write(Buffer.alloc(100_000));
+        socket.once("data", () => socket.resetAndDestroy());
+      });
+      const { port } = yield* serving({
+        threads: [threadOn("one", MACHINE)],
+        open: () => [{ port: at, host: "localhost", command: "vite" }],
+      });
+      const { socket, got, closed } = yield* dial(port, connectPath("one", at), asGrace);
+      yield* until(() => got.length === 100_000);
+      socket.send(Buffer.from("x"));
+      expect(yield* Effect.promise(() => closed)).toBe(1011);
+      expect(got.ended).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("ends when a private thread is placed on the machine, for whoever may not see it", () =>
+    Effect.gen(function* () {
+      const { port: at, sockets } = yield* portServer((socket) => socket.pipe(socket));
+      const machine = HostId.make("machine-placed");
+      const { port } = yield* serving({
+        threads: [threadOn("one", machine)],
+        open: () => [{ port: at, host: "localhost", command: "vite" }],
+      });
+      const hers = yield* dial(port, connectPath("one", at), asGrace);
+      const his = yield* dial(port, connectPath("one", at), { actor: ADA });
+      yield* until(() => sockets.size === 2);
+      notePrivacy(threadOn("placed", machine, { readableBy: "grace" }));
+      yield* Effect.promise(() => his.closed);
+      yield* until(() => sockets.size === 1);
+      hers.socket.send(Buffer.from("still"));
+      yield* until(() => hers.got.length === 5);
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("is judged by the machine the thread is on now, not one it was listed on", () =>
+    Effect.gen(function* () {
+      const { port: at, sockets } = yield* portServer(() => {});
+      const threads = [threadOn("one", MACHINE)];
+      let open: ReadonlyArray<HostOpenPort> = [{ port: at, host: "localhost", command: "vite" }];
+      const { port } = yield* serving({ threads, open: () => open });
+      expect((yield* dial(port, connectPath("one", at), asGrace)).opened).toBe(true);
+      yield* until(() => sockets.size === 1);
+      threads[0] = threadOn("one", HostId.make("machine-placed"));
+      open = [];
+      expect((yield* dial(port, connectPath("one", at), asGrace)).opened).toBe(false);
     }).pipe(Effect.scoped),
   );
 });
