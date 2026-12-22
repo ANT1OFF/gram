@@ -12,6 +12,7 @@ const POLL_MS = 50;
 const MIN_LOOKS = 3;
 const KILLED_WAIT_MS = 1_000;
 const LOOK_AGAIN_MS = 2_000;
+const MAX_LOOK_AGAIN_MS = 60_000;
 
 const readProcesses = (args: ReadonlyArray<string>): Promise<ReadonlyArray<string> | undefined> =>
   new Promise((resolve) => {
@@ -168,16 +169,22 @@ export const endLaunchedAgent = async (
 
 /**
  * Goes on looking for an agent `endLaunchedAgent` left `running`, for as long as Gram runs, and
- * ends it once it is seen: SIGTERM, then SIGKILL if a later look still finds it. Resolves once it
- * is gone.
+ * ends it once it is seen: SIGTERM, then SIGKILL if a later look still finds it. It looks every
+ * `everyMs`, and waits twice as long after each look that fails, up to a minute. Resolves once the
+ * agent is gone.
  */
-export const endOnceSeen = async (agent: LaunchedAgent): Promise<void> => {
+export const endOnceSeen = async (agent: LaunchedAgent, everyMs = LOOK_AGAIN_MS): Promise<void> => {
   let next: NodeJS.Signals = "SIGTERM";
+  let waitMs = everyMs;
   for (;;) {
-    await sleep(LOOK_AGAIN_MS, undefined, { ref: false });
+    await sleep(waitMs, undefined, { ref: false });
     const seen = await look(agent);
     if (seen === "gone") return;
-    if (seen === "unknown") continue;
+    if (seen === "unknown") {
+      waitMs = Math.min(waitMs * 2, MAX_LOOK_AGAIN_MS);
+      continue;
+    }
+    waitMs = everyMs;
     signal(agent.pid, next);
     next = "SIGKILL";
   }
