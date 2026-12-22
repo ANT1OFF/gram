@@ -1325,17 +1325,16 @@ export const makeDreamsLive = (options: DreamsOptions = {}) =>
                 Effect.uninterruptible(
                   Effect.gen(function* () {
                     const base = yield* marksOf(state, found.memoryVersion);
-                    const made = yield* store.withDreamFileCommit(
+                    const fresh = yield* store.withDreamFileCommit(
                       Effect.gen(function* () {
-                        const fresh = yield* store.getDream(dream.id);
+                        const now = yield* store.getDream(dream.id);
                         if (
-                          fresh.workspaceId !== dream.workspaceId ||
-                          fresh.status !== "completed" ||
-                          fresh.adoptedVersion !== undefined ||
-                          fresh.mode !== dream.mode ||
+                          now.workspaceId !== dream.workspaceId ||
+                          now.status !== "completed" ||
+                          now.adoptedVersion !== undefined ||
+                          now.mode !== dream.mode ||
                           (automatic &&
-                            (fresh.threadId !== dream.threadId ||
-                              fresh.adoptionFailure !== undefined))
+                            (now.threadId !== dream.threadId || now.adoptionFailure !== undefined))
                         ) {
                           return yield* refuse(
                             "The memory update changed before adoption could commit.",
@@ -1343,33 +1342,34 @@ export const makeDreamsLive = (options: DreamsOptions = {}) =>
                         }
                         if (automatic) {
                           const thread =
-                            fresh.threadId === undefined
+                            now.threadId === undefined
                               ? undefined
                               : yield* store
-                                  .getThread(fresh.threadId)
+                                  .getThread(now.threadId)
                                   .pipe(Effect.orElseSucceed(() => undefined));
                           if (
                             thread === undefined ||
-                            thread.workspaceId !== fresh.workspaceId ||
+                            thread.workspaceId !== now.workspaceId ||
                             thread.role !== "dream" ||
-                            thread.checkout.path !== fresh.outputDir
+                            thread.checkout.path !== now.outputDir
                           ) {
                             return yield* refuse(
                               "The automatic memory update no longer owns its workspace thread and output folder.",
                             );
                           }
                         }
-                        return yield* memory.adopt(dream.workspaceId, set.files, {
-                          basedOn: found.memoryVersion,
-                          basedOnDigest: found.memoryDigest,
-                          source: {
-                            dreamId: dream.id,
-                            mode: automatic ? "auto" : "review",
-                            ...(fresh.summary === undefined ? {} : { summary: fresh.summary }),
-                          },
-                        });
+                        return now;
                       }),
                     );
+                    const made = yield* memory.adopt(dream.workspaceId, set.files, {
+                      basedOn: found.memoryVersion,
+                      basedOnDigest: found.memoryDigest,
+                      source: {
+                        dreamId: dream.id,
+                        mode: automatic ? "auto" : "review",
+                        ...(fresh.summary === undefined ? {} : { summary: fresh.summary }),
+                      },
+                    });
                     if (dream.inputs.recent !== undefined) {
                       yield* store.advanceDreamCursor(
                         dream.workspaceId,

@@ -273,7 +273,9 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
       const boot =
         variant === "boot"
           ? bootContext({
-              memoryIndex: yield* memory.index(workspaceId).pipe(Effect.orElseSucceed(() => "")),
+              memoryIndex: yield* memory
+                .index(workspaceId)
+                .pipe(Effect.catch((e) => Effect.succeed({ unreadable: e.message }))),
               decisions: yield* memory.read(workspaceId, DECISIONS_FILE).pipe(
                 Effect.catchTag("NotFound", () => Effect.succeed("")),
                 Effect.catch((e) => Effect.succeed({ unreadable: e.message })),

@@ -1,5 +1,5 @@
 import { withAnchoredFiles } from "./anchored-files.ts";
-import { errnoCode, FsError, InvalidState, type MemoryWrite, NotFound } from "@gram/contracts";
+import { errnoCode, FsError, type InvalidState, type MemoryWrite, NotFound } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -30,40 +30,52 @@ export { workerMayEnter, workerMayRead, workerReadProblem, workerView } from "./
 export { MEMORY_INDEX_TEMPLATE } from "./memory-template.ts";
 export type { MemoryVersionSource } from "./memory-versions.ts";
 import { MEMORY_INDEX_TEMPLATE } from "./memory-template.ts";
+import {
+  changedSince,
+  heldToRemover,
+  heldToWriter,
+  memoryFull,
+  movedOn,
+  nextVersion,
+  workerMayChange,
+  keptFromWorkerReads,
+  refuse,
+  MEMORY_INDEX,
+  MEMORY_MAX_FILES,
+  type MemoryChangeOptions,
+} from "./memory-writer.ts";
+export {
+  DECISIONS_FILE,
+  labelWorkerLines,
+  MEMORY_INDEX,
+  MEMORY_MAX_FILES,
+  type MemoryChangeOptions,
+  WORKER_LINE_LABEL,
+} from "./memory-writer.ts";
 import { adoptedNote, adoptionNote, type MemoryVersionSource } from "./memory-versions.ts";
 
-/** The index every orchestrator session starts from. */
-export const MEMORY_INDEX = "MEMORY.md";
-/**
- * The user's standing decisions, which every boot digest carries whole beside the index: rulings
- * that hold until they say otherwise, such as "visual PRs merge when green", in the user's words.
- * Not `decisions.md`, which records what was decided by anyone, the orchestrator and dreams too.
- */
-export const DECISIONS_FILE = "standing-decisions.md";
 /** Cap on `MEMORY.md`, which is loaded into context at every boot. */
 export const MEMORY_INDEX_MAX_BYTES = 8 * 1024;
 /** Cap on any one memory file. */
 export const MEMORY_FILE_MAX_BYTES = 32 * 1024;
-/** Cap on the files of one version. */
-export const MEMORY_MAX_FILES = 40;
 /** Folders below the version root a file may sit in, counting the file itself. */
 export const MEMORY_MAX_DEPTH = 3;
 /** Previous versions kept per file. */
 export const MEMORY_HISTORY_KEEP = 20;
 /** Cap on each side of the diff a write reports; the file itself holds the full text. */
 export const MEMORY_DIFF_MAX_BYTES = 8 * 1024;
-const MEMORY_READ_MAX_BYTES = 256 * 1024;
+export const MEMORY_READ_MAX_BYTES = 256 * 1024;
 
 /** Adopted versions kept besides the current one; older ones are pruned at the next adoption. */
 export const MEMORY_VERSIONS_KEEP = 20;
 
-const FIRST_VERSION = "0001";
-const HISTORY_DIR = ".history";
+export const FIRST_VERSION = "0001";
+export const HISTORY_DIR = ".history";
 const ADOPTED_FILE = ".adopted";
-const VERSION = /^\d{4}$/;
+export const VERSION = /^\d{4}$/;
 const SEGMENT_MAX_LENGTH = 100;
 
-const byPath = (a: { readonly path: string }, b: { readonly path: string }) =>
+export const byPath = (a: { readonly path: string }, b: { readonly path: string }) =>
   a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
 
 /**
@@ -81,15 +93,6 @@ export interface MemoryFile {
   readonly bytes: number;
   /** Epoch ms. */
   readonly modifiedAt: number;
-}
-
-/**
- * How a change is made. `asWorker` holds a worker to what it can see: it may change only a file
- * `workerMayRead` shows it, and only into text `workerMayRead` would still show every worker, so a
- * worker's write never touches, or becomes, what is kept from workers.
- */
-export interface MemoryChangeOptions {
-  readonly asWorker?: boolean;
 }
 
 /**
@@ -250,66 +253,6 @@ export const memorySnapshotDigest = (snapshot: MemorySnapshot): string => {
   return hash.digest("hex");
 };
 
-const refuse = (message: string) => new InvalidState({ message });
-
-const keptFromWorkers = (path: string) =>
-  `kept_from_workers: ${path} is kept from workers, whole or in part, by its name or its text, so only the orchestrator can change it.`;
-
-const keptFromWorkerReads = (path: string, reason: string) =>
-  `kept_from_workers: Workers can't read ${path}: ${reason}. The orchestrator reads it in full, so ask it for what you need; the user can reword that line in the memory editor.`;
-
-const WORKER_WRITE_UNPLAIN =
-  "kept_from_workers: Every worker reads what a worker writes, so it has to be plain prose under plain front matter: no credential, token, encoded blob or `private` marker. Leave that out, or ask your orchestrator.";
-
-const workerMayChange = (path: string, text: string | undefined) =>
-  workerMayRead(path, text) ? Effect.void : Effect.fail(refuse(keptFromWorkers(path)));
-
-const AUTHORITY_FILES: ReadonlySet<string> = new Set([DECISIONS_FILE, "questions.md"]);
-
-const WORKER_WRITE_AUTHORITY = (path: string) =>
-  `kept_from_workers: ${path} holds the user's or your orchestrator's words, so only the orchestrator changes it. Put what you found in a note of your own, or in your report's \`learned\`.`;
-
-const WORKER_INDEX_LINES =
-  "kept_from_workers: A worker only adds lines to MEMORY.md, each `- [[name]]: what it holds` on one line, and changes none already there.";
-
-const INDEX_LINE = /^- \[\[[a-z0-9-]+(?:\/[a-z0-9-]+)*\]\]: [^\n]{1,200}$/;
-
-const workerIndexChangeOk = (current: string | undefined, next: string): boolean => {
-  const kept = (current ?? "").split("\n");
-  let at = 0;
-  for (const line of next.split("\n")) {
-    if (at < kept.length && line === kept[at]) {
-      at += 1;
-      continue;
-    }
-    if (line.trim() !== "" && !INDEX_LINE.test(line)) return false;
-  }
-  return kept.slice(at).every((line) => line.trim() === "");
-};
-
-/** What a worker's index line carries, so a session booting with the index tells it apart. */
-export const WORKER_LINE_LABEL = " (added by a worker)";
-
-/** `next` with every index line a worker added beside `current` labelled as a worker's. */
-export const labelWorkerLines = (current: string | undefined, next: string): string => {
-  const kept = new Set((current ?? "").split("\n"));
-  return next
-    .split("\n")
-    .map((line) =>
-      kept.has(line) || !INDEX_LINE.test(line) || line.endsWith(WORKER_LINE_LABEL)
-        ? line
-        : `${line}${WORKER_LINE_LABEL}`,
-    )
-    .join("\n");
-};
-
-const workerMayWrite = (path: string, current: string | undefined, next: string | undefined) => {
-  if (AUTHORITY_FILES.has(path)) return Effect.fail(refuse(WORKER_WRITE_AUTHORITY(path)));
-  if (path === MEMORY_INDEX && (next === undefined || !workerIndexChangeOk(current, next)))
-    return Effect.fail(refuse(WORKER_INDEX_LINES));
-  return Effect.void;
-};
-
 const codeOf = (error: unknown): unknown => errnoCode(error);
 
 const fsError = (rel: string, error: unknown) => {
@@ -399,7 +342,7 @@ const validatePath = (path: string): Effect.Effect<string, InvalidState> => {
   return problem === undefined ? Effect.succeed(path) : Effect.fail(refuse(problem));
 };
 
-const capForDiff = (text: string): string => {
+export const capForDiff = (text: string): string => {
   const buffer = Buffer.from(text, "utf8");
   if (buffer.byteLength <= MEMORY_DIFF_MAX_BYTES) return text;
   const head = buffer
@@ -443,12 +386,15 @@ export const editPassage = (
     : current.replace(edit.old, () => edit.new);
 };
 
-const historyKey = (path: string): string => path.replaceAll("%", "%25").replaceAll("/", "%2F");
+/** The folder a file's replaced texts are kept in, below `.history`. */
+export const historyKey = (path: string): string =>
+  path.replaceAll("%", "%25").replaceAll("/", "%2F");
 
-const HISTORY_ENTRY = /^\d{15}\.md$/;
+/** A replaced text's file name: when it was replaced, epoch ms. */
+export const HISTORY_ENTRY = /^\d{15}\.md$/;
 const historyName = (at: number): string => `${String(at).padStart(15, "0")}.md`;
 
-const capProblem = (path: string, bytes: number): string | undefined => {
+export const capProblem = (path: string, bytes: number): string | undefined => {
   const cap = path === MEMORY_INDEX ? MEMORY_INDEX_MAX_BYTES : MEMORY_FILE_MAX_BYTES;
   if (bytes <= cap) return undefined;
   const what = path === MEMORY_INDEX ? "the index" : "one memory file";
@@ -500,10 +446,10 @@ export const checkMemorySet = (
   return { ok: true, files: scrubbed };
 };
 
-const versionMissing = (version: string) =>
+export const versionMissing = (version: string) =>
   new NotFound({ entity: "file", id: version, message: `No memory version ${version} is kept` });
 
-const versionRel = (version: string): string => `versions/${version}`;
+export const versionRel = (version: string): string => `versions/${version}`;
 
 /** Where a path in a workspace's tree leads, once the resolver has let it through. */
 export interface Resolved {
@@ -813,7 +759,8 @@ export const confinedTree = (
   };
 };
 
-const guarded = <A, E = never>(
+/** `run`, once the workspace id and the path are ones memory takes. */
+export const guarded = <A, E = never>(
   workspaceId: string,
   path: string | undefined,
   run: () => Effect.Effect<A, MemoryError | E>,
@@ -1030,10 +977,7 @@ const make = (root: string): OrchestrationMemoryShape => {
       const { ensureDir: ensureAdoptionDir, writeAtomic: writeAdoption, removeTree } = adoptionTree;
       const current = yield* adopted(workspaceId, adoptionTree);
       if (basedOn !== undefined && basedOn !== (current ?? "")) {
-        return yield* refuse(
-          `Memory is at version ${current ?? "none"}, not the ${basedOn === "" ? "empty memory" : basedOn} this was based on. ` +
-            "Another version was adopted or restored in between; review against the current one.",
-        );
+        return yield* movedOn(current, basedOn);
       }
       if (basedOnDigest !== undefined) {
         const live: Record<string, { sha256: string; bytes: number }> = {};
@@ -1063,18 +1007,14 @@ const make = (root: string): OrchestrationMemoryShape => {
           yield* visit("", 1);
         }
         if (memorySnapshotDigest({ version: current ?? "", files: live }) !== basedOnDigest) {
-          return yield* refuse(
-            "Memory files changed before adoption could commit. Nothing was adopted; review against the current memory.",
-          );
+          return yield* changedSince();
         }
       }
       yield* ensureAdoptionDir(workspaceId, "versions", "");
       const newest = [...(yield* versionNames(workspaceId, adoptionTree)), current ?? "0000"]
         .toSorted()
         .at(-1)!;
-      const number = Number.parseInt(newest, 10) + 1;
-      if (number > 9999) return yield* refuse("This workspace has run out of memory versions");
-      const version = String(number).padStart(4, "0");
+      const version = yield* nextVersion(newest);
       const within = versionRel(version);
       const now = yield* Clock.currentTimeMillis;
       const writeAll = Effect.gen(function* () {
@@ -1121,10 +1061,7 @@ const make = (root: string): OrchestrationMemoryShape => {
       if (target.kind === "missing") {
         const count = (yield* listVersion(workspaceId, version)).length;
         if (count >= MEMORY_MAX_FILES) {
-          return yield* refuse(
-            `Memory already holds ${count} files; the cap is ${MEMORY_MAX_FILES}. ` +
-              "Consolidate: fold a file into another and delete it, or ask the user to start a memory update.",
-          );
+          return yield* memoryFull(count);
         }
       }
       const before =
@@ -1261,14 +1198,7 @@ const make = (root: string): OrchestrationMemoryShape => {
             const current = raw === undefined ? undefined : redactText(raw);
             const changed = yield* change(current);
             const { result } = changed;
-            if (options?.asWorker === true && !workerMayRead(path, changed.content)) {
-              return yield* refuse(WORKER_WRITE_UNPLAIN);
-            }
-            if (options?.asWorker === true) yield* workerMayWrite(path, current, changed.content);
-            const content =
-              options?.asWorker === true && path === MEMORY_INDEX
-                ? labelWorkerLines(current, changed.content)
-                : changed.content;
+            const content = yield* heldToWriter(path, current, changed.content, options);
             const write = yield* writeLocked(workspaceId, path, content);
             return { write, result, revision: memoryRevision(redactText(redactText(content))) };
           }),
@@ -1285,8 +1215,7 @@ const make = (root: string): OrchestrationMemoryShape => {
             const within = versionRel(version);
             const rel = `${within}/${path}`;
             const before = yield* readText(workspaceId, rel, within, path);
-            if (options?.asWorker === true) yield* workerMayChange(path, before);
-            if (options?.asWorker === true) yield* workerMayWrite(path, before, undefined);
+            yield* heldToRemover(path, before, options);
             if (options?.check !== undefined) yield* options.check(redactText(before));
             yield* archive(workspaceId, version, path, before);
             const target = yield* resolveInTree(workspaceId, rel, within);

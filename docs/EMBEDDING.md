@@ -19,6 +19,8 @@ value stops the server at start rather than half-configuring it.
 | `GRAM_SCHEDULER_TOKEN`     | The bearer token sent to the scheduler (or `GRAM_SCHEDULER_TOKEN_FILE`)           |
 | `GRAM_OBJECT_STORE_URL`    | Where attachments, docs and outputs are kept as well as on the disk               |
 | `GRAM_OBJECT_STORE_TOKEN`  | The bearer token sent to the object store (or `GRAM_OBJECT_STORE_TOKEN_FILE`)     |
+| `GRAM_MEMORY_STORE_URL`    | Where orchestrators' memory is kept, in place of the disk                         |
+| `GRAM_MEMORY_STORE_TOKEN`  | The bearer token sent to the memory store (or `GRAM_MEMORY_STORE_TOKEN_FILE`)     |
 | `GRAM_HOST_PROVIDER_URL`   | Where a person's machine is asked for, on a headless server; needs the token      |
 | `GRAM_HOST_PROVIDER_TOKEN` | The bearer token sent to the host provider (or `GRAM_HOST_PROVIDER_TOKEN_FILE`)   |
 | `GRAM_GITHUB_ROUTE_URL`    | Where a headless server's `gh` reaches GitHub ([A GitHub route](#a-github-route)) |
@@ -228,6 +230,51 @@ Limits:
 - A send that fails is tried again at the next walk, and an output's at the next time it is recorded.
 - A delete the store didn't confirm is kept in `object-store.json` and asked again at each walk.
 - A file is sent only from where it was when it was checked: one whose folder has since become a link is left out, and the log says so.
+
+## A memory store
+
+An orchestrator's memory is Markdown files under `orchestration/<workspaceId>/` in the data folder. With `GRAM_MEMORY_STORE_URL` set it is kept in the deployment's store instead, so the deployment can show, search and change it while the server is stopped. The store is the only copy: nothing is written to the disk. What memory allows doesn't change (paths, sizes, scrubbing, what workers see), and the server checks it before it sends anything. A store that takes changes from elsewhere holds them to the same rules.
+
+The store is plain HTTP and JSON, and every call carries `Authorization: Bearer <GRAM_MEMORY_STORE_TOKEN>` when the token is set. A redirect is refused. `<url>` stands for this server's own memories; one server has several workspaces.
+
+| Call                                           | Meaning                                                                                                            |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `GET <url>/workspaces/<id>`                    | `{ "memory": <memory> }`, or `{ "memory": null }` when there is none                                               |
+| `GET <url>/workspaces/<id>?known=<revision>`   | The same, or `{ "unchanged": true }` when memory is still at that revision                                         |
+| `GET <url>/workspaces/<id>/versions/<version>` | `{ "files": [<file>, …] }` of a kept version, or `404`                                                             |
+| `POST <url>/workspaces/<id>/changes`           | One change, made whole or not at all: `{ "memory": <memory> }` after it, or `409` when memory isn't at `expect`    |
+| `PUT <url>/workspaces/<id>/versions/<version>` | Keep a version carried over from the disk, replacing what an earlier try left. `409` once the workspace has memory |
+
+```json
+{
+  "revision": "0b9c…",
+  "version": "0002",
+  "files": [{ "path": "MEMORY.md", "content": "…", "modifiedAt": 1767258000000 }],
+  "versions": [
+    { "version": "0001", "adoptedAt": 1767000000000, "files": 3 },
+    { "version": "0002", "adoptedAt": 1767200000000, "files": 1, "basedOn": "0001", "source": {} }
+  ]
+}
+```
+
+`files` are the current version's, whole. `versions` lists every kept version with how many files it has; `source` is there when a memory update made it, and is kept as it was sent.
+
+A change names what it expects and what it makes: `{ "expect": <revision or null>, "revision": <new revision>, "at": <epoch ms> }` and one of:
+
+| Field                                                                             | What it does                                                         |
+| --------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| `"set": { "path", "content" }`                                                    | Writes one note of the current version                               |
+| `"remove": "<path>"`                                                              | Deletes one note of the current version                              |
+| `"adopt": { "version", "adoptedAt", "basedOn"?, "source"?, "files", "drop": [] }` | Adds a version, makes it current, and deletes the versions in `drop` |
+| `"restore": "<version>"`                                                          | Makes a kept version current                                         |
+
+- The store compares `expect` with the revision memory has (`null`: none yet) and makes the change in one step. After it, memory is at the change's `revision`. A change made elsewhere takes a new revision too, of at most 64 letters, digits, `_` and `-`.
+- On a `409` the server reads memory again and works its change out again from what is there, so neither side overwrites the other. A change whose answer was lost is recognised by its `revision` and not made twice.
+- `set` and `remove` keep the text they replace, at least the newest 20 per note. The server never asks for those.
+- **Memory already on the disk moves by itself.** As the server starts, and whenever a workspace with no memory in the store is used, each version on the disk is sent with `PUT` (`files`, its note, and `history`: up to 4 MB of replaced texts as `{ "path", "at", "content" }`), then a `restore` with `expect: null` makes the current one current. Until that last call the workspace has no memory in the store. A current note that can't be read stops the move until it can; an older version or a replaced text that can't is left on the disk, and the log says so. The files on the disk are left as they were and not read again. A store that takes changes from elsewhere refuses them for a workspace that has no memory yet.
+- While the store can't be reached, memory reads as the server last saw it, and the store is asked again after 15 seconds, and a write fails and says so. A server that hasn't read it yet says memory can't be reached, never that it is empty.
+- Taking the variable away, or turning Hosted features off, goes back to the files on the disk as they were left. What is written there meanwhile stays there: a workspace with memory in the store is not carried over again, so copy such notes by hand before you set the variable again.
+- A body is at most 16 MB, unless files were put in memory's folder by hand; an answer is at most 32 MB.
 
 ## A GitHub route
 

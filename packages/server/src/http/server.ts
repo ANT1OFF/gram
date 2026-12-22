@@ -59,7 +59,7 @@ import { WorktreeSweepLive } from "../git/worktree-gc.ts";
 import { ThreadArchive, ThreadArchiverLive } from "../orchestration/archive.ts";
 import { DreamFiles } from "../orchestration/dream-files.ts";
 import { DreamsLive } from "../orchestration/dreams.ts";
-import { OrchestrationMemory } from "../orchestration/memory.ts";
+import { OrchestrationMemoryLive } from "../embedding/memory-store.ts";
 import { questionAnswerer } from "../orchestration/dream-handler.ts";
 import { Orchestration, OrchestrationLive } from "../orchestration/service.ts";
 import { WorkerMachineReleaseLive } from "../embedding/worker-machine-release.ts";
@@ -891,7 +891,7 @@ export const ServerCore = Layer.unwrap(
         Layer.provideMerge(Layer.mergeAll(DreamFiles.layer, ThreadArchive.layer)),
         Layer.provideMerge(OrchestrationLive.pipe(Layer.provideMerge(WorkerMachineSourcesLive))),
         Layer.provideMerge(LocalChecksLive.pipe(Layer.provide(LocalCheckRunner.layer))),
-        Layer.provideMerge(OrchestrationMemory.layer),
+        Layer.provideMerge(OrchestrationMemoryLive),
         Layer.provideMerge(
           Layer.mergeAll(BabysitLive, PrCommentWakesLive, RunMonitorLive, ThreadWakesLive).pipe(
             Layer.provide(PrCommentReads.layer),

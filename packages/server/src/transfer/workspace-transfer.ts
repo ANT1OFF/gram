@@ -424,8 +424,9 @@ export class WorkspaceTransfer extends Context.Service<WorkspaceTransfer, Worksp
           }
 
           const files: Array<WorkspaceBundle["memory"][number]> = [];
-          const memoryFiles = yield* memory.list(workspaceId).pipe(Effect.orElseSucceed(() => []));
-          for (const file of memoryFiles) {
+          const memoryFiles = yield* memory.list(workspaceId).pipe(Effect.option);
+          if (memoryFiles._tag === "None") notes.push("The workspace's memory couldn't be read.");
+          for (const file of Option.getOrElse(memoryFiles, () => [])) {
             const content = yield* memory
               .read(workspaceId, file.path)
               .pipe(Effect.orElseSucceed(() => undefined));

@@ -35,6 +35,11 @@ export interface EmbedConfigShape {
    */
   readonly objectStore?: OutsideService;
   /**
+   * Where orchestrators' memory is kept in place of the data folder (`GRAM_MEMORY_STORE_URL`, with
+   * `GRAM_MEMORY_STORE_TOKEN` or `GRAM_MEMORY_STORE_TOKEN_FILE`; see `memory-store.ts`).
+   */
+  readonly memoryStore?: OutsideService;
+  /**
    * Where a person's machine is asked for, for a headless server whose deployment provisions hosts
    * on demand (`GRAM_HOST_PROVIDER_URL`, with `GRAM_HOST_PROVIDER_TOKEN` or
    * `GRAM_HOST_PROVIDER_TOKEN_FILE`; see `on-demand.ts`).
@@ -101,6 +106,7 @@ const SECRET_VARIABLES = [
   "GRAM_EMBED_TOKEN",
   "GRAM_SCHEDULER_TOKEN",
   "GRAM_OBJECT_STORE_TOKEN",
+  "GRAM_MEMORY_STORE_TOKEN",
   "GRAM_HOST_PROVIDER_TOKEN",
 ];
 
@@ -123,6 +129,7 @@ export const embedFromEnv = (
   const inboundToken = tokenOf("GRAM_EMBED_TOKEN", env["GRAM_EMBED_TOKEN"]);
   const scheduler = service(env, "GRAM_SCHEDULER");
   const objectStore = service(env, "GRAM_OBJECT_STORE");
+  const memoryStore = service(env, "GRAM_MEMORY_STORE");
   const hostProvider = service(env, "GRAM_HOST_PROVIDER");
   const events = env["GRAM_REPO_EVENTS"];
   if (events !== undefined && events !== "" && events !== "pushed" && events !== "poll") {
@@ -141,6 +148,7 @@ export const embedFromEnv = (
     inboundToken === undefined &&
     scheduler === undefined &&
     objectStore === undefined &&
+    memoryStore === undefined &&
     hostProvider === undefined &&
     events !== "pushed"
   ) {
@@ -151,6 +159,7 @@ export const embedFromEnv = (
     ...(inboundToken === undefined ? {} : { inboundToken }),
     ...(scheduler === undefined ? {} : { scheduler }),
     ...(objectStore === undefined ? {} : { objectStore }),
+    ...(memoryStore === undefined ? {} : { memoryStore }),
     ...(hostProvider === undefined ? {} : { hostProvider }),
   };
 };
