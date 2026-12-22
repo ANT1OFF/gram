@@ -131,11 +131,15 @@ export interface Turn {
   idleCompaction?: { compacted: boolean; readonly workspaceId: WorkspaceId | undefined };
   /** The agent may have taken a system delivery steered into it, so it gets no other. */
   unconfirmedDelivery?: true;
+  /** Messages steered straight into it that stayed queued: a later one waits behind them. */
+  queuedSteers?: Set<QueueItemId>;
 }
 
 /** The key a system delivery was steered under; `superseded` once replaced or cancelled there. */
 export interface SteeredKey {
   readonly key: string;
+  /** The keys that waited ahead of it, where it goes back behind them (`waitAgain`). */
+  readonly ahead: ReadonlySet<string>;
   superseded: boolean;
 }
 

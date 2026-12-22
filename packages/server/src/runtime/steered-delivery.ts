@@ -32,12 +32,16 @@ export const supersedeSteered = (rt: Runtime, key: string) => {
     if (steered?.key === key) steered.superseded = true;
 };
 
-/** Puts a delivery the agent didn't get back under its key, ahead of those asked for after it. */
-export const waitAgain = (rt: Runtime, key: string, delivery: SystemDelivery) => {
-  const later = [...rt.deliveries];
+/**
+ * Puts a delivery the agent didn't get back under its key, where it was: behind those that waited
+ * ahead of it and ahead of those asked for after it.
+ */
+export const waitAgain = (rt: Runtime, { key, ahead }: SteeredKey, delivery: SystemDelivery) => {
+  const waiting = [...rt.deliveries];
+  const later = waiting.findIndex(([other]) => !ahead.has(other));
+  waiting.splice(later < 0 ? waiting.length : later, 0, [key, delivery]);
   rt.deliveries.clear();
-  rt.deliveries.set(key, delivery);
-  for (const [other, each] of later) rt.deliveries.set(other, each);
+  for (const [other, each] of waiting) rt.deliveries.set(other, each);
 };
 
 /**
@@ -84,7 +88,7 @@ export const makeSteerDeliveries = ({
           "system delivery failed",
           delivery.failed(turn.id, taken === undefined ? "sendFailed" : lost),
         );
-      } else if (!out.superseded) waitAgain(rt, out.key, delivery);
+      } else if (!out.superseded) waitAgain(rt, out, delivery);
       if (over) yield* sendWaiting(rt);
     });
 
@@ -106,8 +110,12 @@ export const makeSteerDeliveries = ({
           (yield* queueHeld(rt))
         )
           return;
+        const ahead = new Set<string>();
         for (const [key, delivery] of rt.deliveries) {
-          if (delivery.steer !== true) continue;
+          if (delivery.steer !== true) {
+            ahead.add(key);
+            continue;
+          }
           rt.deliveries.delete(key);
           const built = yield* Effect.exit(
             delivery.build(turn.id, {
@@ -129,7 +137,7 @@ export const makeSteerDeliveries = ({
             continue;
           }
           if (built.value === undefined) continue;
-          const out: SteeredKey = { key, superseded: false };
+          const out: SteeredKey = { key, ahead, superseded: false };
           let sent = false;
           const still = () => (sent = !out.superseded && !rt.closing);
           rt.steeredDelivery = out;
