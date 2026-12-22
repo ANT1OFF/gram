@@ -7,6 +7,9 @@ import type { McpServerStatus } from "./protocol/v2/McpServerStatus.ts";
 export const switchedOff = (keys: ReadonlyArray<string>) =>
   Object.fromEntries(keys.map((name) => [name, { enabled: false }]));
 
+/** What Codex runs without in the home Gram owns. */
+export const OWNED_FEATURES = { shell_snapshot: false, hooks: false, plugins: false, apps: false };
+
 /**
  * The thread config that switches off every MCP server and ChatGPT app `config/read` names for
  * `cwd`, project layers included, except `own`: Gram's app tools, which the session states

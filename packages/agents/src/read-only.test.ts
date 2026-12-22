@@ -89,6 +89,19 @@ describe("a read-only Claude session", () => {
 });
 
 describe("a read-only Codex session", () => {
+  it.effect("keeps what Gram's own Codex home leaves off", () =>
+    Effect.gen(function* () {
+      const h = codex.harness({ statuses: [] });
+      yield* codex
+        .openSession({ readOnly: true, codexHome: "owned" })
+        .pipe(Effect.provide(h.layer));
+      const start = h.calls.find(([method]) => method === "thread/start")?.[1];
+      expect(start).toMatchObject({
+        config: { features: { shell_snapshot: false, hooks: false, plugins: false, apps: false } },
+      });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("runs in Codex's read-only sandbox, whatever mode is set later", () =>
     Effect.gen(function* () {
       const h = codex.harness({ statuses: [] });
@@ -99,7 +112,10 @@ describe("a read-only Codex session", () => {
       expect(start).toMatchObject({
         sandbox: "read-only",
         approvalPolicy: "never",
-        config: { web_search: "disabled" },
+        config: {
+          web_search: "disabled",
+          features: { hooks: false, plugins: false, apps: false },
+        },
       });
       yield* session.setMode("bypassPermissions");
       yield* session.send({ text: "why?" });

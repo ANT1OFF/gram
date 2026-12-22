@@ -10,6 +10,7 @@ export const CONFINED_DISALLOWED: ReadonlyArray<string> = [
   "Bash",
   "BashOutput",
   "KillShell",
+  "PowerShell",
   "WebFetch",
   "WebSearch",
   "Task",

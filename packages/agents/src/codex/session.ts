@@ -92,6 +92,7 @@ import { isServerRequest, type CodexRpc } from "./rpc.ts";
 import { makeCodexHelper } from "./helper.ts";
 import {
   confinedConfig,
+  OWNED_FEATURES,
   leftOutConfig,
   loadedProjectLayers,
   switchedOff,
@@ -878,12 +879,7 @@ export const makeCodexHost = (
                     cli_auth_credentials_store: "file",
                   }
                 : { model_provider: server.ownProvider }),
-              features: {
-                shell_snapshot: false,
-                hooks: false,
-                plugins: false,
-                apps: false,
-              },
+              features: OWNED_FEATURES,
             }
           : {}),
         ...(Object.keys(mcpServers).length === 0 ? {} : { mcp_servers: mcpServers }),
@@ -893,7 +889,16 @@ export const makeCodexHost = (
           : { plugins: narrowedSurfaces.plugins }),
         ...(lent && o.browserScope !== undefined ? scopeConfig(o.browserScope) : {}),
         ...narrowedSurfaces?.config,
-        ...(confined === undefined ? {} : { apps: confined.apps, features: confined.features }),
+        ...(confined === undefined
+          ? {}
+          : {
+              apps: confined.apps,
+              features: {
+                ...(home === "owned" ? OWNED_FEATURES : {}),
+                ...confined.features,
+                ...(o.readOnly === true ? { hooks: false } : {}),
+              },
+            }),
         ...(o.readOnly === true ? { web_search: "disabled" } : {}),
         ...(roots.length === 0 ? {} : { sandbox_workspace_write: { writable_roots: [...roots] } }),
         ...tmpConfig(o.tmpDir),
