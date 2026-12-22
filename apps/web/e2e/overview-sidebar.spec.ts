@@ -1407,8 +1407,8 @@ test("a calm worker and its orchestrator say what they wait on, the whole list o
     /^Waiting · checks on #341\nCI is running on #341 in example\/[\w-]+\.$/,
   );
   await expect(waits(made.ci)).toHaveAttribute("data-kind", "checks");
-  await ownPr(made.reviewing, "#343", "Waiting · review");
-  await expect(waits(made.reviewing)).toHaveAttribute("title", /^Waiting · review on #343\n/);
+  await ownPr(made.reviewing, "#343", "Waiting · bot review");
+  await expect(waits(made.reviewing)).toHaveAttribute("title", /^Waiting · bot review on #343\n/);
   await says(made.stacked, "Waiting · #341 to merge");
   await expect(waits(made.stacked)).toHaveAttribute("title", /^Waiting · #341 to merge\n/);
   await ownPr(made.merging, "#345", "Waiting · merge");
