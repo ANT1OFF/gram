@@ -1,13 +1,15 @@
 import { chmodSync, readFileSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
+import { SAVED_SETUP_PATH } from "@gram/contracts";
 import { Proc, ProcLive } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { makeRepo, removeDir, run, tempDir, write } from "../git/test-repo.ts";
+import { cloneIdentityOf } from "./repos.ts";
 import { runWorktreeHook } from "./worktree-hook-runner.ts";
 import { resolveWorktreeHook } from "./worktree-hook-source.ts";
 import { automaticSetupFor, hostedToolVariables } from "./worktree-automatic-setup.ts";
-import { worktreeHooksOn, type ReusableSetup } from "./worktree-hooks.ts";
+import { hostedHooksFrom, worktreeHooksOn, type ReusableSetup } from "./worktree-hooks.ts";
 
 const fixture = Effect.gen(function* () {
   const dir = tempDir();
@@ -27,6 +29,15 @@ const commit = (repo: string) => {
 };
 
 const onGit = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(ProcLive));
+
+const identityOf = (url: string) => {
+  const identity = cloneIdentityOf(url);
+  if (identity === undefined) throw new Error("No identity");
+  return identity;
+};
+
+const setupsIn = (folder: string) =>
+  hostedHooksFrom({ GRAM_HOST_WORKTREE_SETUPS: folder }).savedSetups;
 
 describe.skipIf(process.platform === "win32")("committed worktree hooks", () => {
   it.live("falls back to Amp, ignores pending edits, and refuses an invalid preferred hook", () =>
@@ -354,6 +365,59 @@ printf '%s=%s\\n' password fixture-sensitive-text
         putHook(repo, ".gram/setup", "#!/bin/sh\nexit 0\n");
         commit(repo);
         expect(yield* host.inspect(target)).toMatchObject({ status: "found", path: ".gram/setup" });
+      }),
+    ),
+  );
+
+  it.live("runs the setup its provider saved for the repository ahead of the committed one", () =>
+    onGit(
+      Effect.gen(function* () {
+        const { dir, repo } = yield* fixture;
+        putHook(repo, ".gram/setup", "#!/bin/sh\necho committed\n");
+        commit(repo);
+        const saved = join(dir, "saved");
+        const file = join(saved, "github.com", "acme", "app", "setup");
+        write(file, "#!/bin/sh\necho from the provider\n");
+        const proc = yield* Proc;
+        const hooks = (enabled = true) =>
+          worktreeHooksOn({
+            proc,
+            loginPath: Effect.succeed("/usr/bin:/bin"),
+            stagingRoot: join(dir, "staging"),
+            hosted: { enabled, savedSetups: saved },
+          });
+        const at = {
+          checkout: repo,
+          kind: "setup" as const,
+          repository: identityOf("https://github.com/Acme/App.git"),
+        };
+        const found = yield* hooks().inspect(at);
+        expect(found).toMatchObject({ status: "found", path: SAVED_SETUP_PATH });
+        if (found.status !== "found") throw new Error("Missing saved setup");
+        const { revision, fingerprint } = found;
+        const ran = yield* hooks().run({ ...at, revision, fingerprint });
+        expect(ran).toMatchObject({ status: "passed" });
+        expect(ran.log).toContain("from the provider");
+        write(file, "#!/bin/sh\necho changed\n");
+        expect(yield* hooks().run({ ...at, revision, fingerprint })).toMatchObject({
+          status: "failed",
+          reason: expect.stringContaining("changed before it could run"),
+        });
+        const committed = { status: "found", path: ".gram/setup" };
+        const other = identityOf("git@github.com:acme/other.git");
+        expect(yield* hooks().inspect({ ...at, repository: other })).toMatchObject(committed);
+        expect(yield* hooks().inspect({ checkout: repo, kind: "setup" })).toMatchObject(committed);
+        expect(yield* hooks().inspect({ ...at, kind: "resume" })).toEqual({ status: "absent" });
+        expect(yield* hooks(false).inspect(at)).toMatchObject({ status: "skipped" });
+        write(file, "echo no shebang\n");
+        expect(yield* hooks().inspect(at)).toMatchObject({ status: "invalid" });
+        write(file, `#!/bin/sh\n${"#".repeat(64 * 1024)}`);
+        expect(yield* hooks().inspect(at)).toMatchObject({
+          status: "invalid",
+          reason: expect.stringContaining("exceeds"),
+        });
+        expect(setupsIn("/run/setups")).toBe("/run/setups");
+        expect(setupsIn("setups")).toBeUndefined();
       }),
     ),
   );

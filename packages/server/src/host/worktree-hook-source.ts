@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { hidesText, type Checkout, type WorktreeHookKind } from "@gram/contracts";
+import { hidesText, SAVED_SETUP_PATH, type Checkout, type WorktreeHookKind } from "@gram/contracts";
 import { git, realPath, type Proc } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { isolatedGitOptions } from "../git/isolated-git.ts";
 import { automaticSetupFor } from "./worktree-automatic-setup.ts";
+import { MAX_SCRIPT_BYTES } from "./worktree-saved-setup.ts";
 
 export const WORKTREE_HOOK_VERSION = 1;
-const MAX_SCRIPT_BYTES = 64 * 1024;
 const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const ENTRY = /^([0-7]+) (tree|blob|commit) ([0-9a-f]+)\t(.+)$/;
 
@@ -26,6 +26,9 @@ export type WorktreeHookLookup =
   | { readonly status: "found"; readonly source: WorktreeHookSource }
   | { readonly status: "absent" }
   | { readonly status: "invalid"; readonly reason: string };
+
+const interpreterOf = (script: string): string | undefined =>
+  /^#![ \t]*(\/[^\s]+)/.exec(script.split("\n", 1)[0] ?? "")?.[1];
 
 const invalid = (reason: string): WorktreeHookLookup => ({ status: "invalid", reason });
 
@@ -53,7 +56,7 @@ export const resolveWorktreeHook = (
   kind: WorktreeHookKind,
   expectedRevision?: string,
   sourceAllowed?: (entry: { path: string; mode: string; oid: string }) => boolean,
-  lookup: { readonly automatic?: boolean } = {},
+  lookup: { readonly automatic?: boolean; readonly saved?: string } = {},
 ): Effect.Effect<WorktreeHookLookup, never, Proc> =>
   Effect.gen(function* () {
     const options = {
@@ -78,6 +81,19 @@ export const resolveWorktreeHook = (
       return invalid("The worktree revision changed before the hook could run.");
     const tree = (yield* gitText(["rev-parse", "--verify", `${revision}^{tree}`]))?.trim();
     if (tree === undefined || !OID.test(tree)) return invalid("The committed tree is unavailable.");
+
+    if (lookup.saved !== undefined) {
+      const script = lookup.saved;
+      const interpreter = interpreterOf(script);
+      if (interpreter === undefined)
+        return invalid("The saved setup script needs a shebang with an absolute interpreter path.");
+      const fingerprint = worktreeHookFingerprint(SAVED_SETUP_PATH, script);
+      const path = SAVED_SETUP_PATH;
+      return {
+        status: "found",
+        source: { kind, path, revision, tree, fingerprint, script, interpreter },
+      };
+    }
 
     const listed = yield* gitText(["ls-tree", "-z", tree, "--", ".gram", ".agents"]);
     if (listed === undefined) return invalid("The committed hook directories are unavailable.");
@@ -108,8 +124,7 @@ export const resolveWorktreeHook = (
       if (actual !== oid || script.includes("\0")) return invalid(`${path} must be UTF-8 text.`);
       if (hidesText(script))
         return invalid(`${path} contains characters Gram cannot show faithfully for approval.`);
-      const shebang = script.split("\n", 1)[0] ?? "";
-      const interpreter = /^#![ \t]*(\/[^\s]+)/.exec(shebang)?.[1];
+      const interpreter = interpreterOf(script);
       if (interpreter === undefined)
         return invalid(`${path} needs a shebang with an absolute interpreter path.`);
       const fingerprint = worktreeHookFingerprint(path, script);
