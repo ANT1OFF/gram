@@ -11,7 +11,8 @@ import {
   privateKeyFrom,
   signedConnectHeaders,
 } from "./machine-keys.ts";
-import { createPairedMachines, fileMachineStore, fileNonceStore } from "./paired-machines.ts";
+import { createPairedMachines, fileMachineStore } from "./paired-machines.ts";
+import { fileNonceStore } from "./dial-nonces-file.ts";
 
 /** Whether setting a file's times fails, as a fault between writing and stamping would. */
 const fault = vi.hoisted(() => {
