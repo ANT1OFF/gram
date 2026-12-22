@@ -95,6 +95,7 @@ const kept = (on: boolean) => {
   return {
     objects,
     layer: Layer.succeed(ObjectStore, {
+      removeUnder: () => Effect.void,
       on: Effect.succeed(on),
       put: () => Effect.void,
       write: () => Effect.void,

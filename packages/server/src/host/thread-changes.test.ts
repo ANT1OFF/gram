@@ -9,7 +9,9 @@ import { OutsideCallFailed } from "../embedding/outside.ts";
 import { cloneIdentityOf } from "./repos.ts";
 import { type HeardChanges, makeStopMarks } from "./stop-marks.ts";
 import { remember } from "./stop-prepare.ts";
+import { moreFilesNote } from "./stop.ts";
 import {
+  CHANGES_LIST_BYTES,
   CHANGES_PATCH_BYTES,
   startThreadChanges,
   storedDiffOf,
@@ -64,7 +66,13 @@ const heard = (
 
 const world = Effect.gen(function* () {
   const objects = new Map<string, string>();
-  const state = { on: true, failing: 0, thread: THREAD as Thread | undefined };
+  const state = {
+    on: true,
+    failing: 0,
+    writes: 0,
+    thread: THREAD as Thread | undefined,
+    writing: () => {},
+  };
   const stops = makeStopMarks();
   const answer = <T>(value: () => T) =>
     Effect.suspend(() => {
@@ -87,7 +95,16 @@ const world = Effect.gen(function* () {
     objects: {
       on: Effect.sync(() => state.on),
       read: (key: string) => answer(() => objects.get(key)),
-      write: (key: string, text: string) => answer(() => void objects.set(key, text)),
+      write: (key: string, text: string) =>
+        answer(() => {
+          state.writes += 1;
+          state.writing();
+          objects.set(key, text);
+        }),
+      removeUnder: (prefix: string) =>
+        Effect.sync(() => {
+          for (const key of objects.keys()) if (key.startsWith(prefix)) objects.delete(key);
+        }),
     },
   } as unknown as ThreadChangesDeps;
   yield* startThreadChanges(deps);
@@ -155,14 +172,45 @@ describe("a thread's changes in the object store", () => {
     Effect.gen(function* () {
       const { hear, kept, state } = yield* world;
       yield* hear(heard(MAIN, saved(file("a.ts"))), heard(DOCS, saved(file("guide.md"))));
-      state.failing = 2;
+      state.failing = Infinity;
       yield* hear(heard(MAIN, saved(file("b.ts"))));
+      yield* TestClock.adjust("1 hour");
+      expect(kept()?.folders.map(({ files }) => files[0]?.path)).toEqual(["a.ts", "guide.md"]);
+      state.failing = 0;
+      yield* TestClock.adjust("30 seconds");
       expect(kept()?.folders.map(({ files }) => files[0]?.path)).toEqual(["b.ts", "guide.md"]);
-      state.failing = 4;
-      yield* hear(heard(MAIN, saved(file("c.ts"))));
+      yield* TestClock.adjust("1 hour");
+      expect(state.writes).toBe(2);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps what is still to be written as it closes, once, with the newest word", () =>
+    Effect.gen(function* () {
+      const { kept, state } = yield* Effect.gen(function* () {
+        const made = yield* world;
+        made.state.failing = 1;
+        yield* made.hear(heard(MAIN, saved(file("a.ts"))), heard(DOCS, saved(file("guide.md"))));
+        made.stops.changesHeard({ threadId: THREAD.id, folders: [heard(MAIN, saved())] });
+        made.stops.changesHeard({
+          threadId: THREAD.id,
+          folders: [heard(MAIN, saved(file("b.ts")))],
+        });
+        return made;
+      }).pipe(Effect.scoped);
       expect(kept()?.folders.map(({ files }) => files[0]?.path)).toEqual(["b.ts", "guide.md"]);
-      yield* hear(heard(MAIN, saved(file("d.ts"))));
-      expect(kept()?.folders.map(({ files }) => files[0]?.path)).toEqual(["d.ts", "guide.md"]);
+      expect(state.writes).toBe(1);
+    }),
+  );
+
+  it.effect("leaves nothing of a thread removed while its record is written", () =>
+    Effect.gen(function* () {
+      const { hear, objects, state } = yield* world;
+      state.writing = () => {
+        state.thread = undefined;
+      };
+      yield* hear(heard(MAIN, saved(file("a.ts"))));
+      expect(state.writes).toBe(1);
+      expect(objects.size).toBe(0);
     }).pipe(Effect.scoped),
   );
 
@@ -181,16 +229,42 @@ describe("a thread's changes in the object store", () => {
   it.effect("never keeps a credential file's patch, and cuts patches past the limit", () =>
     Effect.gen(function* () {
       const { hear, kept } = yield* world;
-      const large = "+x\n".repeat(Math.floor(CHANGES_PATCH_BYTES / 3) - 2);
+      // Each line is four bytes as JSON.
+      const large = "+x\n".repeat(Math.floor(CHANGES_PATCH_BYTES / 4) - 10);
+      const renamed = { ...file("settings.txt"), status: "renamed" as const };
       yield* hear(
-        heard(MAIN, saved(file(".env"), file("large.ts", large))),
+        heard(
+          MAIN,
+          saved(
+            file(".env"),
+            file("large.ts", large),
+            { ...renamed, oldPath: ".env" },
+            { ...renamed, oldPath: "notes.txt" },
+            // From a host that doesn't say what a file was renamed from.
+            renamed,
+          ),
+        ),
         heard(DOCS, saved(file("guide.md"))),
       );
       const [main, docs] = kept()!.folders;
       expect(main!.files[0]).toMatchObject({ path: ".env", patch: "", additions: 1 });
       expect(main!.files[1]!.patch).toBe(large);
+      expect(main!.files.slice(2).map(({ patch }) => patch === "")).toEqual([true, false, true]);
       expect(docs!.files[0]).toMatchObject({ patch: "", tooLarge: true, additions: 1 });
       expect(docs!.note).toBeDefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("lists files only as far as the record may grow, and says how many it left out", () =>
+    Effect.gen(function* () {
+      const { hear, objects, kept } = yield* world;
+      const many = Array.from({ length: 5000 }, (_, n) => file(`${"d/".repeat(300)}${n}.ts`));
+      yield* hear(heard(MAIN, saved(...many)));
+      const [main] = kept()!.folders;
+      expect(main!.note).toBe(moreFilesNote(5000 - main!.files.length));
+      expect(objects.get(KEY)!.length).toBeLessThan(
+        CHANGES_PATCH_BYTES + CHANGES_LIST_BYTES + 10_000,
+      );
     }).pipe(Effect.scoped),
   );
 

@@ -22,12 +22,14 @@ export type DiffFileStatus = "modified" | "new" | "deleted" | "renamed";
 
 export interface DiffFile {
   readonly path: string;
+  /** What a renamed file was called before. */
+  readonly oldPath?: string;
   readonly status: DiffFileStatus;
   readonly added: number;
   readonly removed: number;
   /** From the first `@@` hunk onward. */
   readonly diff: string;
-  /** `diff` is empty then: a body past the view cap, or an untracked binary file. */
+  /** `diff` is empty then: a body past the view cap, or a binary file. */
   readonly note?: "too large" | "binary";
 }
 
@@ -46,10 +48,12 @@ export interface DiffResponse {
 
 interface Building {
   path: string;
+  oldPath?: string;
   status: DiffFileStatus;
   added: number;
   removed: number;
   diff: string;
+  note?: "binary";
 }
 
 const C_ESCAPES: Readonly<Record<string, number>> = {
@@ -161,6 +165,10 @@ export const parseGitDiff = (text: string): Array<DiffFile> => {
       else if (line.startsWith("rename to ")) {
         current.status = "renamed";
         current.path = unquoteGitPath(line.slice("rename to ".length));
+      } else if (line.startsWith("rename from ")) {
+        current.oldPath = unquoteGitPath(line.slice("rename from ".length));
+      } else if (line.startsWith("Binary files ") && line.endsWith(" differ")) {
+        current.note = "binary";
       } else if (line.startsWith("+++ ")) {
         current.path = sidePath(line.slice(4), "b/") ?? current.path;
       } else if (line.startsWith("--- ") && current.status === "deleted") {

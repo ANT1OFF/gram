@@ -59,6 +59,8 @@ export interface ObjectStoreShape {
   readonly write: (key: string, text: string) => Effect.Effect<void, OutsideCallFailed>;
   /** The text under `key`; undefined when there is none, or it is over `OBJECT_MAX_BYTES`. */
   readonly read: (key: string) => Effect.Effect<string | undefined, OutsideCallFailed>;
+  /** Deletes everything under `prefix`, asked again at each walk until the store confirms it. */
+  readonly removeUnder: (prefix: string) => Effect.Effect<void>;
   /** One walk of the mirrored folders, now; the tests' way to wait for it. */
   readonly sweep: Effect.Effect<void>;
 }
@@ -72,6 +74,7 @@ export const ObjectStore = Context.Reference<ObjectStoreShape>("@gram/server/Obj
     fetch: () => Effect.succeed(false),
     write: () => Effect.void,
     read: () => Effect.succeed(undefined),
+    removeUnder: () => Effect.void,
     sweep: Effect.void,
   }),
 });
@@ -106,7 +109,9 @@ export const outputKey = (threadId: ThreadId, path: string): string =>
   }`;
 
 /** Where the record of a thread's changes on other machines is kept (`ThreadChanges`). */
-export const changesKey = (threadId: ThreadId): string => `changes/${threadId}/changes.json`;
+export const changesKey = (threadId: ThreadId): string => `${changesPrefix(threadId)}changes.json`;
+/** Everything the store holds of a thread's changes. */
+export const changesPrefix = (threadId: ThreadId): string => `changes/${threadId}/`;
 
 interface Manifest {
   restored: boolean;
@@ -555,7 +560,7 @@ export const ObjectStoreLive = Layer.unwrap(
               Effect.andThen(
                 store.removeUnder(`outputs/${event.threadId}/`),
                 Effect.andThen(
-                  store.removeUnder(`changes/${event.threadId}/`),
+                  store.removeUnder(changesPrefix(event.threadId)),
                   store.removeUnder(`${SESSIONS_PREFIX}${event.threadId}/`),
                 ),
               ),
@@ -570,6 +575,7 @@ export const ObjectStoreLive = Layer.unwrap(
           fetch: store.fetch,
           write: store.write,
           read: store.read,
+          removeUnder: store.removeUnder,
           sweep: store.sweep,
         };
       }),

@@ -9,31 +9,36 @@ import {
   ThreadChanges,
   type ThreadChangesFolder,
   THREAD_CHANGES_VERSION,
+  type ThreadId,
 } from "@gram/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-import { changesKey, type ObjectStoreShape } from "../embedding/object-store.ts";
+import { changesKey, changesPrefix, type ObjectStoreShape } from "../embedding/object-store.ts";
 import type { ThreadStore } from "../persistence/thread-store.ts";
 import { repositoryOfIdentity } from "./repos.ts";
 import type { HeardChanges, StopMarks } from "./stop-marks.ts";
+import { moreFilesNote } from "./stop.ts";
 import { checkoutsOf } from "./stop-prepare.ts";
 
-/** The patches one thread's record holds at most, its own folder's first. */
+/** The patches one thread's record holds at most, as JSON, its own folder's first. */
 export const CHANGES_PATCH_BYTES = 2 * 2 ** 20;
+/** What one thread's record lists of files at most, as JSON, beside their patches. */
+export const CHANGES_LIST_BYTES = 2 * 2 ** 20;
 /** The most folders one thread's record holds. */
 export const CHANGES_FOLDERS_MAX = 16;
 
+const TRY_AGAIN = "30 seconds";
+const LAST_TRY = "10 seconds";
 const CUT = "Some files are listed without their changes.";
 
 export interface ThreadChangesDeps {
   readonly stops: Pick<StopMarks, "onChanges">;
   readonly store: Pick<ThreadStore["Service"], "getThread">;
-  readonly objects: Pick<ObjectStoreShape, "on" | "read" | "write">;
+  readonly objects: Pick<ObjectStoreShape, "on" | "read" | "write" | "removeUnder">;
 }
 
 const decode = Schema.decodeUnknownOption(Schema.fromJsonString(ThreadChanges));
@@ -109,7 +114,8 @@ const foldersOf = (thread: Thread) => {
 
 const secret = (file: SavedDiff["files"][number]) =>
   file.patch !== "" &&
-  (isCredentialPath(file.path) || (file.oldPath !== undefined && isCredentialPath(file.oldPath)));
+  (isCredentialPath(file.path) ||
+    (file.oldPath === undefined ? file.status === "renamed" : isCredentialPath(file.oldPath)));
 
 const withoutSecrets = (saved: SavedDiff): SavedDiff =>
   saved.files.some(secret)
@@ -120,22 +126,29 @@ const withoutSecrets = (saved: SavedDiff): SavedDiff =>
       }
     : saved;
 
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+
 const within = (
   folders: ReadonlyArray<ThreadChangesFolder>,
 ): ReadonlyArray<ThreadChangesFolder> => {
-  let left = CHANGES_PATCH_BYTES;
+  let patches = CHANGES_PATCH_BYTES;
+  let entries = CHANGES_LIST_BYTES;
   return folders.map((folder) => {
-    const bytes = folder.files.reduce((sum, file) => sum + Buffer.byteLength(file.patch), 0);
-    if (bytes <= left) {
-      left -= bytes;
-      return folder;
-    }
+    const files = folder.files.filter((file) => {
+      entries -= jsonBytes({ ...file, patch: "" }) + 1;
+      return entries >= 0;
+    });
+    const more = folder.files.length - files.length;
+    const bytes = files.reduce((sum, { patch }) => sum + jsonBytes(patch), 0);
+    const fits = bytes <= patches;
+    if (fits) patches -= bytes;
+    const note = more > 0 ? moreFilesNote(more) : (folder.note ?? (fits ? undefined : CUT));
     return {
       ...folder,
-      files: folder.files.map((file) =>
-        file.patch === "" ? file : { ...file, patch: "", tooLarge: true },
-      ),
-      note: folder.note ?? CUT,
+      files: fits
+        ? files
+        : files.map((file) => (file.patch === "" ? file : { ...file, patch: "", tooLarge: true })),
+      ...(note === undefined ? {} : { note }),
     };
   });
 };
@@ -144,26 +157,26 @@ const within = (
  * Keeps what a thread's folders on other machines changed in the deployment's object store, each
  * time a machine says so: after a turn, while a long one runs, and as the machine is readied to
  * stop. One record per thread, replaced whole; a folder its machine said nothing of this time
- * stays as it was recorded, and one the thread no longer has goes.
+ * stays as it was recorded, and one the thread no longer has goes. What the store didn't take is
+ * tried again until it does, the newest word on each folder, and once more as the scope closes.
  */
 export const startThreadChanges = (
   deps: ThreadChangesDeps,
 ): Effect.Effect<void, never, Scope.Scope> =>
   Effect.gen(function* () {
-    const pending = yield* Queue.unbounded<HeardChanges>();
-    const off = deps.stops.onChanges((heard) => void Queue.offerUnsafe(pending, heard));
-    yield* Effect.addFinalizer(() => Effect.sync(off));
+    type Said = ReadonlyMap<string, HeardChanges["folders"][number]>;
+    const pending = new Map<ThreadId, Said>();
+    const wake = yield* Queue.sliding<void>(1);
 
-    const record = (heard: HeardChanges) =>
+    const record = (threadId: ThreadId, fresh: Said) =>
       Effect.gen(function* () {
         if (!(yield* deps.objects.on)) return;
-        const thread = yield* deps.store.getThread(heard.threadId).pipe(Effect.option);
+        const thread = yield* deps.store.getThread(threadId).pipe(Effect.option);
         if (thread._tag === "None") return;
         const places = foldersOf(thread.value);
-        const fresh = new Map(heard.folders.map((folder) => [folder.cwd, folder]));
         const before = places.every(({ path }) => fresh.has(path))
           ? undefined
-          : yield* readThreadChanges(deps.objects, heard.threadId);
+          : yield* readThreadChanges(deps.objects, threadId);
         const folders = places.flatMap(({ path, repository }): Array<ThreadChangesFolder> => {
           const said = fresh.get(path);
           if (said === undefined) return before?.folders.filter((each) => each.path === path) ?? [];
@@ -181,15 +194,42 @@ export const startThreadChanges = (
         });
         if (folders.length === 0) return;
         const kept: ThreadChanges = { version: THREAD_CHANGES_VERSION, folders: within(folders) };
-        yield* deps.objects.write(changesKey(heard.threadId), JSON.stringify(kept));
-      }).pipe(
-        Effect.retry({ schedule: Schedule.exponential("1 second"), times: 3 }),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("couldn't keep a thread's changes in the object store").pipe(
-            Effect.annotateLogs({ threadId: heard.threadId, cause: Cause.pretty(cause) }),
-          ),
-        ),
-      );
+        yield* deps.objects.write(changesKey(threadId), JSON.stringify(kept));
+        const still = yield* deps.store.getThread(threadId).pipe(Effect.option);
+        if (still._tag === "None") yield* deps.objects.removeUnder(changesPrefix(threadId));
+      });
 
-    yield* Queue.take(pending).pipe(Effect.flatMap(record), Effect.forever, Effect.forkScoped);
+    const recordPending = Effect.suspend(() =>
+      Effect.forEach(
+        [...pending],
+        ([threadId, said]) =>
+          record(threadId, said).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                if (pending.get(threadId) === said) pending.delete(threadId);
+              }),
+            ),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("couldn't keep a thread's changes in the object store yet").pipe(
+                Effect.annotateLogs({ threadId, cause: Cause.pretty(cause) }),
+              ),
+            ),
+          ),
+        { discard: true },
+      ),
+    );
+
+    yield* Effect.addFinalizer(() => recordPending.pipe(Effect.timeoutOption(LAST_TRY)));
+    const off = deps.stops.onChanges(({ threadId, folders }) => {
+      const said = new Map(pending.get(threadId));
+      for (const folder of folders) said.set(folder.cwd, folder);
+      pending.set(threadId, said);
+      Queue.offerUnsafe(wake, undefined);
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(off));
+    yield* Effect.suspend(() =>
+      pending.size === 0
+        ? Queue.take(wake)
+        : Queue.take(wake).pipe(Effect.timeoutOption(TRY_AGAIN), Effect.asVoid),
+    ).pipe(Effect.andThen(recordPending), Effect.forever, Effect.forkScoped);
   });
