@@ -903,8 +903,9 @@ export const GitStatePublisherLive = Layer.effectContext(
       branchOf: (key, inventory) => Effect.map(recordedOf(key, inventory), (found) => found.branch),
       waitBetween: Effect.map(eventsPushed, (pushed) => (pushed ? PUSHED_RECONCILE_EVERY : 0)),
       refreshBound,
-      publish: (thread, checkout, badged) =>
-        publishTo(thread, badged(threadState(thread, checkout))),
+      stateOf: threadState,
+      keep: (key, state) => states.set(key, state),
+      publish: publishTo,
     });
 
     const refreshIn = (

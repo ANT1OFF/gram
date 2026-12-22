@@ -66,11 +66,11 @@ export const makeOfflineReads = <E, R>(deps: {
     inventory: Inventory,
     cwd: string,
   ) => Effect.Effect<boolean, E, R>;
-  readonly publish: (
-    thread: Thread,
-    checkout: GitState,
-    badged: (state: GitState) => GitState,
-  ) => Effect.Effect<void, E, R>;
+  /** What `thread` shows of its pull request, on a checkout read as `checkout`. */
+  readonly stateOf: (thread: Thread, checkout: GitState) => GitState;
+  /** Replaces the checkout's last read state, which every thread on it is shown from. */
+  readonly keep: (key: string, state: GitState) => void;
+  readonly publish: (thread: Thread, state: GitState) => Effect.Effect<void, E, R>;
 }) => {
   const readAt = new Map<string, number>();
   return {
@@ -90,10 +90,18 @@ export const makeOfflineReads = <E, R>(deps: {
           repo: true,
         };
         if (!(yield* deps.refreshBound(spot.path, key, checkout, inventory, tmpdir()))) return;
-        for (const thread of inventory ?? (yield* deps.openThreads)) {
-          if (checkoutKey(thread) === key && thread.boundPr !== undefined)
-            yield* deps.publish(thread, checkout, standingOf(carried));
-        }
+        const shown = (inventory ?? (yield* deps.openThreads))
+          .filter((thread) => checkoutKey(thread) === key && thread.boundPr !== undefined)
+          .map((thread) => ({
+            thread,
+            state: standingOf(carried)(deps.stateOf(thread, checkout)),
+          }));
+        const newer = shown.find(
+          ({ state }) => carried !== undefined && state.pr?.url === carried.url,
+        );
+        if (previous !== undefined && newer?.state.pr !== undefined)
+          deps.keep(key, { ...previous, pr: newer.state.pr });
+        for (const { thread, state } of shown) yield* deps.publish(thread, state);
       }),
   };
 };

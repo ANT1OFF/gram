@@ -71,6 +71,7 @@ beforeEach(() => {
   remote = [];
   onGithub = badge;
   lookups = 0;
+  awake = false;
   hosted = true;
 });
 
@@ -99,12 +100,18 @@ const FakePr = Layer.succeed(Pr, {
 });
 
 const MACHINE = HostId.make("m-0123456789abcdef01234567");
-/** A machine that joined and has stopped since, as a sleeping worker's has. */
-const stoppedMachine = {
+/** Whether that machine answers: a sleeping worker's doesn't. */
+let awake = false;
+const machineRead = Effect.suspend(() =>
+  awake
+    ? Effect.succeed(snapshot)
+    : Effect.fail(new ProcSpawnError({ bin: "gram-host", message: "offline" })),
+);
+const machine = {
   id: MACHINE,
   git: {
-    local: () => Effect.fail(new ProcSpawnError({ bin: "gram-host", message: "offline" })),
-    snapshot: () => Effect.fail(new ProcSpawnError({ bin: "gram-host", message: "offline" })),
+    local: () => machineRead,
+    snapshot: () => machineRead,
     present: () => Effect.succeed(true),
     watch: () => Stream.never,
   },
@@ -317,6 +324,41 @@ describe("pushed repository events", () => {
         "the failed checks",
         publisher.watchedBadge(watched).pipe(Effect.map((pr) => pr?.checks === "failing")),
       );
-    }).pipe(Effect.scoped, Effect.provide(layer("pushed", [stoppedMachine]))),
+    }).pipe(Effect.scoped, Effect.provide(layer("pushed", [machine]))),
+  );
+
+  it.effect("aren't undone by what the machine last said before it stopped", () =>
+    Effect.gen(function* () {
+      awake = true;
+      const runtimes = yield* ThreadRuntimes;
+      const publisher = yield* GitStatePublisher;
+      const created = yield* runtimes.create({
+        projectRoot: "/work/g",
+        checkout: { kind: "main", path: "/work/g" },
+      });
+      const watched = { repo: "acme/web", number: 7 };
+      const thread = yield* runtimes.updateThread(created.id, (t) => ({
+        ...t,
+        checkout: { ...t.checkout, hostId: MACHINE },
+        boundPr: { ...watched, url: badge.url, monitor: true },
+      }));
+      const checksShown = publisher
+        .stateForThread(thread)
+        .pipe(Effect.map((state) => state?.pr?.checks));
+      yield* publisher.sync;
+      yield* pass(SWEEP);
+      expect(yield* checksShown).toBe("pending");
+      awake = false;
+      onGithub = { ...badge, checks: "failing" };
+      yield* (yield* RepoEvents).pushed(watched);
+      yield* pass(SWEEP);
+      yield* waitFor(
+        "the failed checks",
+        checksShown.pipe(Effect.map((checks) => checks === "failing")),
+      );
+      yield* publisher.sync;
+      expect(yield* checksShown).toBe("failing");
+      expect((yield* publisher.watchedBadge(watched))?.checks).toBe("failing");
+    }).pipe(Effect.scoped, Effect.provide(layer("pushed", [machine]))),
   );
 });
