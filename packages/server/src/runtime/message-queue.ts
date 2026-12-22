@@ -6,7 +6,6 @@ import * as Clock from "effect/Clock";
 import * as Exit from "effect/Exit";
 import {
   type Runtime,
-  type Turn,
   type StopClaim,
   stopHeld,
   makeTurnId,
@@ -37,7 +36,6 @@ import {
 import {
   typedText,
   userMessage,
-  userParts,
   authored,
   sendResultOf,
   typedInput,
@@ -46,7 +44,7 @@ import {
   withSender,
   inputForAgent,
 } from "./user-input.ts";
-import type { AgentSession, CutOffBy, SteerOptions, SteerUnconfirmed } from "@gram/agents";
+import type { AgentSession, CutOffBy, SteerUnconfirmed } from "@gram/agents";
 import { randomUUID } from "node:crypto";
 import type { JoinQueued, JoinResult, ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
 import { missingThreadFolder } from "../fs/folders.ts";
@@ -58,16 +56,9 @@ import type { ThreadWaitsShape } from "../waits/service.ts";
 import type { FeedWriter } from "./feed-writer.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import type { LimitResume } from "./limit-resume.ts";
-import {
-  type Outlive,
-  putFirst,
-  recordTakenSteer,
-  steerLanded,
-  steerSettled,
-  stopsForInput,
-  takeQueued,
-  untakenSteer,
-} from "./steer-landed.ts";
+import { type Outlive, putFirst, stopsForInput } from "./steer-landed.ts";
+import { makeSteerNow } from "./steer-now.ts";
+import { makeSteerDeliveries, supersedeSteered } from "./steered-delivery.ts";
 import { isUndelivered } from "./undelivered.ts";
 import { SWITCH_HANDOFF_KEY, type SystemDelivery } from "./system-delivery.ts";
 import { hasWorkerWorktree, isWorktreeWake } from "./worktree-activations.ts";
@@ -298,60 +289,6 @@ export const makeMessageQueue = ({
       return yield* lost;
     });
 
-  const steerNow = (
-    rt: Runtime,
-    session: AgentSession,
-    turn: Turn,
-    queued: UserInput | QueueItemId,
-    options?: SteerOptions,
-  ) =>
-    Effect.gen(function* () {
-      if ((yield* switchHold(rt)) !== undefined)
-        return yield* new InvalidState({
-          threadId: rt.threadId,
-          message:
-            "Input is held for the orchestrator switch. Wait for it to finish or cancel it before steering.",
-        });
-      if (options?.interrupt !== true && rt.capabilities?.steer !== true) return false;
-      if (!(yield* steerSettled(rt, session, () => rt.turn === turn && rt.session === session)))
-        return false;
-      return yield* Effect.gen(function* () {
-        const item = typeof queued === "string" ? takeQueued(rt, queued) : undefined;
-        const sent = typeof queued === "string" ? item?.item.input : queued;
-        if (sent === undefined) return false;
-        if (item !== undefined) yield* syncQueue(rt);
-        const before = rt.noteHeard;
-        const input = yield* withWaitNote(rt, sent, turn.id);
-        const messageId = randomUUID();
-        const now = yield* Clock.currentTimeMillis;
-        const message = yield* withSender({
-          id: messageId,
-          role: "user",
-          parts: userParts(input, messageId),
-          metadata: {
-            turnId: turn.id,
-            createdAt: now,
-            ...(input.author === undefined ? {} : { author: input.author }),
-            delivery: options?.interrupt === true ? "interrupt" : "steer",
-          },
-        });
-        const read = yield* inputForAgent(store, rt.threadId, input);
-        const taken = yield* steerLanded(
-          rt,
-          session.steer(read, { ...options, deliveryId: item?.item.id }),
-          untakenSteer(waits, rt, before),
-          outlive,
-        );
-        if (taken === false && item !== undefined)
-          yield* Effect.andThen(item.putBack, syncQueue(rt));
-        if (taken !== true) return taken === false ? false : yield* taken;
-        yield* recordTakenSteer(rt, turn, sent, (after) =>
-          publishMessage(rt, message, turn.id, after),
-        );
-        return true;
-      }).pipe(Effect.uninterruptible);
-    });
-
   const deliverNext = (rt: Runtime, session: AgentSession, only?: string): Effect.Effect<boolean> =>
     Effect.gen(function* () {
       for (;;) {
@@ -402,62 +339,14 @@ export const makeMessageQueue = ({
       }
     });
 
-  const steerDeliveries = (rt: Runtime): Effect.Effect<void> =>
-    Effect.gen(function* () {
-      const session = rt.session;
-      const turn = rt.turn;
-      if (
-        session === undefined ||
-        turn === undefined ||
-        turn.idleCompaction !== undefined ||
-        rt.capabilities?.steer !== true ||
-        rt.carrying !== undefined ||
-        rt.steering !== undefined ||
-        rt.queue.length > 0 ||
-        (yield* queueHeld(rt))
-      )
-        return;
-      for (const [key, delivery] of rt.deliveries) {
-        if (delivery.steer !== true) continue;
-        rt.deliveries.delete(key);
-        const built = yield* Effect.exit(
-          delivery.build(turn.id, {
-            status: rt.status,
-            background: rt.background.length,
-            subagentsRunning: rt.activity.subagentsRunning,
-            waiting: rt.deliveries.size,
-          }),
-        );
-        if (Exit.isFailure(built)) {
-          yield* Effect.logWarning("system delivery build failed").pipe(
-            Effect.annotateLogs({ threadId: rt.threadId, key, cause: Cause.pretty(built.cause) }),
-          );
-          yield* dispatch(
-            rt.threadId,
-            "system delivery failed",
-            delivery.failed(undefined, "buildFailed"),
-          );
-          continue;
-        }
-        if (built.value === undefined) continue;
-        const taken = yield* steerNow(rt, session, turn, { ...built.value, author: "server" }).pipe(
-          Effect.catchDefect(() => Effect.succeed(false)),
-          Effect.catchTag("SteerUnconfirmed", () => Effect.succeed(undefined)),
-          Effect.catch(() => Effect.succeed(false)),
-        );
-        if (taken === undefined) {
-          const failure = delivery.failed(turn.id, "sendFailed");
-          yield* dispatch(rt.threadId, "system delivery failed", failure);
-          continue;
-        }
-        if (!taken) {
-          rt.deliveries.set(key, delivery);
-          return;
-        }
-        rt.carrying = { turnId: turn.id, delivery, steered: { key } };
-        return;
-      }
-    });
+  const steerDeliveries = makeSteerDeliveries({
+    dispatch,
+    queueHeld,
+    failPendingDeliveries,
+    steer: (rt, session, turn, input, still) =>
+      steerNow(rt, session, turn, input, undefined, still),
+    pump: (rt) => pumpDeliveries(rt),
+  });
 
   const switchHold = (rt: Runtime) =>
     store.getThread(rt.threadId).pipe(
@@ -470,6 +359,18 @@ export const makeMessageQueue = ({
       }),
       Effect.orDie,
     );
+
+  const steerNow = makeSteerNow({
+    store,
+    waits,
+    outlive,
+    publishMessage,
+    withdrawMessage,
+    switchHold,
+    persistQueue,
+    syncQueue,
+    withWaitNote,
+  });
 
   const pumpDeliveries = (rt: Runtime): Effect.Effect<void> =>
     Effect.gen(function* () {
@@ -1100,13 +1001,7 @@ export const makeQueueMethods = ({
                 status: rt.status,
               }),
             );
-          return steerNow(
-            rt,
-            session,
-            turn,
-            input,
-            interrupting ? { interrupt: true } : undefined,
-          ).pipe(
+          return steerNow(rt, session, turn, input, options).pipe(
             Effect.flatMap((taken) =>
               taken
                 ? Effect.succeed(undefined)
@@ -1125,6 +1020,12 @@ export const makeQueueMethods = ({
     }).pipe(
       Effect.flatMap(({ rt, claim }) => (claim === undefined ? Effect.void : runStop(rt, claim))),
       Effect.tap(() => userTyped(threadId, sent)),
+      Effect.tapError((error) =>
+        error._tag === "SteerUnconfirmed" ||
+        (error._tag === "InvalidState" && error.kept !== undefined)
+          ? userTyped(threadId, sent)
+          : Effect.void,
+      ),
     ),
   editQueued: (threadId, itemId, input) =>
     withQueue(threadId, (rt) =>
@@ -1220,7 +1121,7 @@ export const makeQueueMethods = ({
               message:
                 taken === false
                   ? "the agent couldn't take it mid-turn; it stays queued"
-                  : `${taken.message} It is off the queue, so it isn't sent twice.`,
+                  : `${taken.message} It is off the queue, so it isn't sent twice; the conversation keeps it.`,
               threadId,
               status: rt.status,
             });
@@ -1233,6 +1134,7 @@ export const makeQueueMethods = ({
       yield* locked(
         rt,
         Effect.suspend(() => {
+          supersedeSteered(rt, key);
           rt.deliveries.set(key, delivery);
           return pumpDeliveries(rt);
         }),
@@ -1245,7 +1147,10 @@ export const makeQueueMethods = ({
         ? Effect.void
         : locked(
             rt,
-            Effect.sync(() => void rt.deliveries.delete(key)),
+            Effect.sync(() => {
+              supersedeSteered(rt, key);
+              rt.deliveries.delete(key);
+            }),
           );
     }),
 });

@@ -129,6 +129,14 @@ export interface Turn {
   lastInputAt: number;
   /** Gram opened it to compact the idle thread (`IdleCompactNotice`); see `idleCompaction`. */
   idleCompaction?: { compacted: boolean; readonly workspaceId: WorkspaceId | undefined };
+  /** The agent may have taken a system delivery steered into it, so it gets no other. */
+  unconfirmedDelivery?: true;
+}
+
+/** The key a system delivery was steered under; `superseded` once replaced or cancelled there. */
+export interface SteeredKey {
+  readonly key: string;
+  superseded: boolean;
 }
 
 export interface Runtime {
@@ -326,16 +334,22 @@ export interface Runtime {
   /** System deliveries waiting for the thread to be free, by key, oldest first. Never in `queue`. */
   readonly deliveries: Map<string, SystemDelivery>;
   /**
+   * The key of the delivery out on a steer the agent hasn't answered, in neither `deliveries` nor
+   * `carrying`; `superseded` once that request was replaced or cancelled (`supersedeSteered`).
+   */
+  steeredDelivery?: SteeredKey | undefined;
+  /**
    * The delivery the open turn carries, until the adapter shows it has it or the turn is lost. One
    * `steered` into the turn (under its key) settles only as the turn ends, since what streams after
    * the steer may be the agent's work from before it; a turn the adapter ends in error puts it
-   * back to wait under its key, as it would have waited behind the turn unsteered.
+   * back to wait under its key, as it would have waited behind the turn unsteered, unless that
+   * request was replaced or cancelled.
    */
   carrying:
     | {
         readonly turnId: TurnId;
         readonly delivery: SystemDelivery;
-        readonly steered?: { readonly key: string };
+        readonly steered?: SteeredKey;
         /** The agent natively began the turn (`SystemDelivery.started`), told once. */
         readonly started?: true;
       }

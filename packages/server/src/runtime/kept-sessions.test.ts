@@ -656,6 +656,102 @@ describe("what a session kept running carries to the next Gram", () => {
   );
 
   it.live(
+    "keeps a steer the agent took as Gram stopped, and never sends it again",
+    () =>
+      Effect.gen(function* () {
+        const { run, started } = yield* setUp;
+        const { threadId, session } = yield* run(
+          Effect.gen(function* () {
+            const runtimes = yield* ThreadRuntimes;
+            const first = yield* started;
+            yield* first.session.emit(...reply("reply-one", "building"));
+            yield* eventually(
+              "running",
+              runtimes.status(first.threadId).pipe(Effect.map((s) => s === "running")),
+            );
+            yield* runtimes
+              .steer(first.threadId, { text: "use the small one" }, { keep: true })
+              .pipe(Effect.ignoreCause, Effect.forkScoped);
+            yield* eventually(
+              "the steer taken",
+              Effect.sync(() => first.session.steered.length === 1),
+            );
+            return first;
+          }).pipe(Effect.scoped),
+          (sessions) => ({
+            ...sessions,
+            steer: (...args) => Effect.andThen(sessions.steer(...args), Effect.never),
+          }),
+        );
+        yield* run(
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const runtimes = yield* ThreadRuntimes;
+            yield* runtimes.sendQueuedAtBoot;
+            yield* session.emit(
+              { type: "turnEnd", reason: "completed" },
+              { type: "status", status: "idle" },
+            );
+            yield* turnsEnded(threadId, 1);
+            yield* Effect.sleep("300 millis");
+            expect(yield* store.listQueue(threadId)).toEqual([]);
+            const steers = (yield* store.listMessages(threadId)).filter(
+              (message) => message.metadata?.delivery === "steer",
+            );
+            expect(steers).toHaveLength(1);
+          }),
+        );
+        expect(session.sent).toHaveLength(1);
+        expect(session.steered).toHaveLength(1);
+      }).pipe(Effect.scoped, Effect.provide(WorktreesLive.pipe(Layer.provideMerge(ProcLive)))),
+    60_000,
+  );
+
+  it.live(
+    "steers a queued message under its own id, so an agent that has it already takes it once",
+    () =>
+      Effect.gen(function* () {
+        const { run, started } = yield* setUp;
+        const ids: Array<string | undefined> = [];
+        let queuedId = "";
+        const { session } = yield* run(
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const runtimes = yield* ThreadRuntimes;
+            const first = yield* started;
+            const { threadId } = first;
+            yield* first.session.emit(...reply("reply-one", "building"));
+            yield* eventually(
+              "running",
+              runtimes.status(threadId).pipe(Effect.map((s) => s === "running")),
+            );
+            yield* runtimes.send(threadId, { text: "and then test it" });
+            const [queued] = yield* store.listQueue(threadId);
+            queuedId = queued!.id;
+            yield* runtimes.steerQueued(threadId, queued!.id);
+            expect(yield* store.listQueue(threadId)).toEqual([]);
+            return first;
+          }),
+          (sessions) => ({
+            ...sessions,
+            // As when a Gram stopped before it heard that the agent took the message.
+            steer: (handle, input, options) => {
+              ids.push(options?.deliveryId);
+              return Effect.andThen(
+                sessions.send(handle, input, { deliveryId: queuedId }),
+                sessions.steer(handle, input, options),
+              );
+            },
+          }),
+        );
+        expect(ids).toEqual([queuedId]);
+        expect(session.sent).toHaveLength(2);
+        expect(session.steered).toEqual([]);
+      }).pipe(Effect.scoped, Effect.provide(WorktreesLive.pipe(Layer.provideMerge(ProcLive)))),
+    60_000,
+  );
+
+  it.live(
     "ends its open turn when the next Gram can't open the thread's session",
     () =>
       Effect.gen(function* () {
@@ -731,6 +827,23 @@ describe("sessions left on joined machines", () => {
       expect(next.take(one, BOX)).toEqual(kept(one));
       expect(next.take(one, BOX)).toBeUndefined();
       expect(next.take(two, HostId.make("m-other"))).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("are still left when an event is confirmed, or one ends, after Gram let go", () =>
+    Effect.gen(function* () {
+      const boot = yield* setUp;
+      yield* TestClock.setTime(Date.now());
+      const first = yield* boot;
+      first.hooks.record(kept(one));
+      first.hooks.record(kept(two));
+      first.detach();
+      first.hooks.record({ ...kept(one), confirmed: kept(one).confirmed + 1 });
+      first.hooks.forget(two, kept(two).handle);
+
+      const next = yield* boot;
+      expect([...next.survivors]).toEqual([one]);
+      expect(next.take(one, BOX)?.confirmed).toBe(kept(one).confirmed + 1);
     }).pipe(Effect.scoped),
   );
 

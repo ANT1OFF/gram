@@ -919,6 +919,7 @@ describe("title watcher on a long thread", () => {
     history: ReadonlyArray<GramUIMessage>,
     turns: number,
     phases: ReadonlyArray<TitleMoment["phase"]>,
+    named: Partial<Pick<Thread, "userNamed" | "agentNamed">> = {},
   ) =>
     Effect.gen(function* () {
       const reads: Array<number> = [];
@@ -935,7 +936,12 @@ describe("title watcher on a long thread", () => {
         },
         moments: Stream.fromQueue(moments),
         getThread: () =>
-          Effect.succeed({ id: THREAD, title: heuristicTitle(prompt), userNamed: false } as Thread),
+          Effect.succeed({
+            id: THREAD,
+            title: heuristicTitle(prompt),
+            userNamed: false,
+            ...named,
+          } as Thread),
         turnCount: () => Effect.succeed(turns),
         messages: (_threadId, limit) =>
           Effect.sync(() => (reads.push(limit), history.slice(0, limit))),
@@ -960,6 +966,24 @@ describe("title watcher on a long thread", () => {
       ]);
       expect(reads).toEqual([OPENING_WINDOW]);
       expect(asked).toEqual([]);
+    }),
+  );
+
+  it.effect("doesn't read on when the first answer was tools alone", () =>
+    Effect.gen(function* () {
+      const silent = long.map((message, i) => (i === 1 ? { ...message, parts: [] } : message));
+      const { reads } = yield* watch(silent, 200, ["settled", "settled"]);
+      expect(reads).toEqual([OPENING_WINDOW]);
+    }),
+  );
+
+  it.effect("reads nothing of a thread the user or the agent has named", () =>
+    Effect.gen(function* () {
+      for (const named of [{ userNamed: true }, { agentNamed: true }]) {
+        const { reads, asked } = yield* watch(long, 1, ["started", "settled"], named);
+        expect(reads).toEqual([]);
+        expect(asked).toEqual([]);
+      }
     }),
   );
 

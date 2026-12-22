@@ -118,6 +118,7 @@ const mib = (bytes: number) => Math.round(bytes / 2 ** 20).toLocaleString("en-US
 export const storeNotice = (
   workspaceId: WorkspaceId,
   trouble: SharedStoreTrouble,
+  paths: readonly string[],
 ): SharedNotice => ({
   workspaceId,
   kind: "store",
@@ -129,8 +130,67 @@ export const storeNotice = (
   text:
     trouble === "full"
       ? `The control plane's store of earlier versions of the shared folder holds ${mib(SHARED_STORE_MAX_BYTES)} MiB, its limit, and dropping the earlier versions it may drop didn't free enough room. Changes are still logged, but what they replace isn't kept and can't be restored. The folder itself syncs as before.`
-      : "The control plane couldn't keep an earlier version of a file in the shared folder (see the log for why): what was replaced may not be restorable. The folder itself syncs as before.",
+      : `The control plane couldn't keep all versions of ${namedFew(paths.map((path) => `“${path}”`))} in the shared folder. Some changes may not be restorable. For details, open the desktop log or, for a standalone server, the server log. The folder itself syncs as before.`,
 });
+
+export const storeLosses = (
+  publish: (notice: SharedNotice) => Effect.Effect<unknown>,
+  remember: (workspaceId: WorkspaceId, paths: readonly string[]) => Effect.Effect<void> = () =>
+    Effect.void,
+) =>
+  Effect.gen(function* () {
+    const scope = yield* Effect.scope;
+    const pending = new Map<WorkspaceId, { paths: Set<string>; changes: number }>();
+    const outages = new Set<WorkspaceId>();
+    const reported = new Map<string, string>();
+    const flush = (workspaceId: WorkspaceId) =>
+      Effect.suspend(() => {
+        const batch = pending.get(workspaceId);
+        if (batch === undefined) return Effect.void;
+        pending.delete(workspaceId);
+        return Effect.asVoid(publish(storeNotice(workspaceId, "failing", [...batch.paths])));
+      });
+
+    return (workspaceId: WorkspaceId, path: string, version: string | undefined, outage = false) =>
+      Effect.gen(function* () {
+        const key = JSON.stringify([workspaceId, path]);
+        if (version === undefined) {
+          outages.delete(workspaceId);
+          reported.delete(key);
+          return;
+        }
+        if (reported.get(key) === version) return;
+        reported.set(key, version);
+        if (reported.size > SHARED_FILES_MAX) {
+          const first = reported.keys().next();
+          if (!first.done) reported.delete(first.value);
+        }
+        const followUp = outage && outages.has(workspaceId);
+        if (outage) outages.add(workspaceId);
+        const current = pending.get(workspaceId);
+        if (current !== undefined) {
+          current.paths.add(path);
+          current.changes++;
+          return yield* remember(workspaceId, [path]);
+        }
+        const batch = { paths: new Set([path]), changes: 1 };
+        pending.set(workspaceId, batch);
+        yield* remember(workspaceId, [path]);
+        yield* Effect.forkIn(
+          Effect.gen(function* () {
+            const interval = followUp ? 5000 : 500;
+            const maxWait = followUp ? 120000 : 10000;
+            for (let elapsed = 0; elapsed < maxWait; elapsed += interval) {
+              const before = batch.changes;
+              yield* Effect.sleep(interval);
+              if (before === batch.changes) break;
+            }
+            yield* flush(workspaceId);
+          }),
+          scope,
+        );
+      });
+  });
 
 /** Tells `key`'s new `state` once, with `notice` when there is one to give. */
 export type SharedTell = (

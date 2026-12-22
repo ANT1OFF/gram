@@ -14,6 +14,7 @@ import { useMemo, useRef, useState, type ReactNode } from "react";
 
 import { agentLabel } from "@/agents/agent-display";
 import { useApi } from "@/api/context";
+import { errorMessage } from "@/api/errors";
 import { Hint } from "@/components/hint";
 import { Button } from "@/components/ui/button";
 import { useLayoutSync } from "@/lib/effects";
@@ -25,8 +26,6 @@ import { WAIT_WORDS } from "./awaiting-machine-model";
 import { ROLE_ICON } from "./role-chip";
 
 const EMPTY: readonly QueuedInput[] = [];
-
-const run = (op: Promise<void>) => void op.catch((error: unknown) => console.error("queue", error));
 
 /** What a queued message's Steer button says, enabled. */
 export const STEER_LABEL = "Steer now: deliver before the turn ends";
@@ -226,10 +225,35 @@ export function QueueList({ threadId }: { threadId: ThreadId }) {
   const sendLabel = queueSendLabel(status);
   const [editing, setEditing] = useState<{ id: string; text: string }>();
 
+  const [failed, setFailed] = useState<{
+    threadId: ThreadId;
+    status: typeof status;
+    text: string;
+  }>();
+
   const getState = useThreadsStore.getState;
+
+  const latest = useRef(0);
+
+  const run = (op: Promise<void>, refused: string) => {
+    const press = ++latest.current;
+    setFailed(undefined);
+    op.catch((error: unknown) => {
+      console.error("queue", error);
+      if (press === latest.current)
+        setFailed({ threadId, status, text: `${refused}: ${errorMessage(error)}` });
+    });
+  };
 
   return (
     <PresenceList>
+      {failed !== undefined && failed.threadId === threadId && failed.status === status && (
+        <PresenceItem key="queue-failed" className="my-2">
+          <p role="alert" className="text-meta wrap-anywhere text-destructive">
+            {failed.text}
+          </p>
+        </PresenceItem>
+      )}
       {queue.length > 0 && (
         <PresenceItem key="queue" className="my-2">
           <section
@@ -267,6 +291,7 @@ export function QueueList({ threadId }: { threadId: ThreadId }) {
                                   ...item.input,
                                   text: editing.text,
                                 }),
+                                "Couldn't save the edit",
                               );
                               setEditing(undefined);
                             }}
@@ -309,7 +334,12 @@ export function QueueList({ threadId }: { threadId: ThreadId }) {
                                   blocked={blocked ?? pastCardBlocked(status, item.input)}
                                   sendLabel={sendLabel}
                                   onSteer={() =>
-                                    run(queueOps.steer(api, getState, threadId, item.id))
+                                    run(
+                                      queueOps.steer(api, getState, threadId, item.id),
+                                      NOTHING_RUNNING.has(status ?? "running")
+                                        ? "Couldn't send"
+                                        : "Couldn't steer",
+                                    )
                                   }
                                 />
                               )}
@@ -322,7 +352,10 @@ export function QueueList({ threadId }: { threadId: ThreadId }) {
                                     aria-label="Move up"
                                     disabled={index === 0}
                                     onClick={() =>
-                                      run(queueOps.move(api, getState, threadId, item.id, -1))
+                                      run(
+                                        queueOps.move(api, getState, threadId, item.id, -1),
+                                        "Couldn't move it",
+                                      )
                                     }
                                   />
                                 }
@@ -338,7 +371,10 @@ export function QueueList({ threadId }: { threadId: ThreadId }) {
                                     aria-label="Move down"
                                     disabled={index === queue.length - 1}
                                     onClick={() =>
-                                      run(queueOps.move(api, getState, threadId, item.id, 1))
+                                      run(
+                                        queueOps.move(api, getState, threadId, item.id, 1),
+                                        "Couldn't move it",
+                                      )
                                     }
                                   />
                                 }
@@ -368,7 +404,10 @@ export function QueueList({ threadId }: { threadId: ThreadId }) {
                                     variant="ghost"
                                     aria-label="Remove"
                                     onClick={() =>
-                                      run(queueOps.remove(api, getState, threadId, item.id))
+                                      run(
+                                        queueOps.remove(api, getState, threadId, item.id),
+                                        "Couldn't remove it",
+                                      )
                                     }
                                   />
                                 }

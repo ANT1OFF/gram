@@ -242,7 +242,6 @@ export const makeMachineKeptSessions = (file: string): Effect.Effect<KeptSession
     }
     const survivors = new Set(live.keys());
     const untaken = new Map(live);
-    let detaching = false;
     const owner = randomUUID();
     const write = (sessions: ReadonlyArray<LeftSession>) => {
       try {
@@ -253,8 +252,14 @@ export const makeMachineKeptSessions = (file: string): Effect.Effect<KeptSession
       const last = readOwner(file);
       return last !== undefined && last !== owner;
     };
+    let detachedAt: number | undefined;
     const save = () => {
-      if (!replaced()) write([...live.values()]);
+      if (replaced()) return;
+      const at = detachedAt;
+      const all = [...live.values()];
+      write(
+        at === undefined ? all : all.map((k) => ({ ...k, leftAt: leftAt.get(k.threadId) ?? at })),
+      );
     };
     write([...live.values()]);
     const { record, forget, costAt, noteCost } = recordedIn(live, save);
@@ -278,13 +283,12 @@ export const makeMachineKeptSessions = (file: string): Effect.Effect<KeptSession
           record(kept);
         },
         forget,
-        detaching: () => detaching,
+        detaching: () => detachedAt !== undefined,
       },
       detach: () => {
-        if (detaching || replaced()) return;
-        detaching = true;
-        const at = clock.currentTimeMillisUnsafe();
-        write([...live.values()].map((k) => ({ ...k, leftAt: leftAt.get(k.threadId) ?? at })));
+        if (detachedAt !== undefined || replaced()) return;
+        detachedAt = clock.currentTimeMillisUnsafe();
+        save();
       },
       discard,
       giveUp: (threadId) =>

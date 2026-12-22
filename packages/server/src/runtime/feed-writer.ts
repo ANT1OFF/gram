@@ -112,7 +112,7 @@ export const makeFeedWriter = ({
     rt: Runtime,
     message: GramUIMessage,
     turnId?: TurnId,
-    options?: { readonly after?: MessageId },
+    options?: { readonly after?: MessageId; readonly untold?: boolean },
   ) =>
     feedLocked(
       rt,
@@ -124,8 +124,13 @@ export const makeFeedWriter = ({
         }
       }).pipe(
         Effect.andThen(store.upsertMessage(rt.threadId, message, turnId)),
-        Effect.flatMap((rev) => publishFeed(rt, { type: "message", message, rev })),
-        Effect.tap(() => settled(rt, message.id)),
+        Effect.flatMap((rev) =>
+          options?.untold === true
+            ? Effect.void
+            : publishFeed(rt, { type: "message", message, rev }).pipe(
+                Effect.andThen(settled(rt, message.id)),
+              ),
+        ),
       ),
     );
 
