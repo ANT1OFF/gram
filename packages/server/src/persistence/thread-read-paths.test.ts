@@ -2,6 +2,9 @@ import { describe, expect, it } from "@effect/vitest";
 import type { RequestId, Thread, ThreadId, TurnId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SqlClient } from "../platform/unstable.ts";
 import { sqliteProbe } from "../perf/sqlite-probe.ts";
 import { findUserMessages, ThreadStore } from "./thread-store.ts";
@@ -240,6 +243,21 @@ describe("recentMessages", () => {
   );
 });
 
+const onDisk = <A, E>(effect: Effect.Effect<A, E, ThreadStore | SqlClient.SqlClient>) =>
+  Effect.acquireUseRelease(
+    Effect.promise(() => mkdtemp(join(tmpdir(), "gram-thread-list-"))),
+    (dir) =>
+      effect.pipe(
+        Effect.provide(
+          ThreadStore.layerSqlite(join(dir, "t.db"), { writerOffLoop: true }).pipe(Layer.orDie),
+        ),
+      ),
+    (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
+  );
+
+const tableReads = (calls: ReadonlyArray<{ readonly sql: string }>) =>
+  calls.filter((call) => /SELECT id, thread_json AS data FROM threads/.test(call.sql)).length;
+
 describe("listThreads", () => {
   it.effect("decodes the threads once until one of them is written", () =>
     withStore(
@@ -290,6 +308,88 @@ describe("listThreads", () => {
           .pipe(Effect.flip);
         expect(inside).toEqual(["undone"]);
         expect(titles(yield* store.listThreads)).toEqual(["kept"]);
+      }),
+    ),
+  );
+
+  it.live("reads the table once for everyone who asks at the same time", () =>
+    onDisk(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const t1 = yield* addThread("t1", "one");
+          yield* addThread("t2", "two");
+          const before = yield* store.listThreads;
+          yield* store.updateThread(t1, (t) => ({ ...t, title: "renamed" }));
+          const probe = yield* Effect.acquireRelease(Effect.sync(sqliteProbe), (p) =>
+            Effect.sync(p.restore),
+          );
+          probe.start();
+          const lists = yield* Effect.all(
+            Array.from({ length: 40 }, () => store.listThreads),
+            { concurrency: "unbounded" },
+          );
+          expect(tableReads(probe.stop().calls)).toBe(1);
+          expect(new Set(lists).size).toBe(1);
+          expect(titles(lists[0]!)).toEqual(["renamed", "two"]);
+          // Only the thread that changed was decoded again.
+          expect(lists[0]![1]).toBe(before[1]);
+          expect(lists[0]![0]).not.toBe(before[0]);
+        }),
+      ),
+    ),
+  );
+
+  it.live("never answers with a read that began before the asker's own write", () =>
+    onDisk(
+      Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        const t1 = yield* addThread("t1", "one");
+        for (let i = 0; i < 25; i++) {
+          const title = `title ${i}`;
+          const [, seen] = yield* Effect.all(
+            [
+              Effect.all(
+                Array.from({ length: 5 }, () => store.listThreads),
+                { concurrency: "unbounded" },
+              ),
+              store
+                .updateThread(t1, (t) => ({ ...t, title }))
+                .pipe(Effect.andThen(store.listThreads)),
+            ],
+            { concurrency: "unbounded" },
+          );
+          expect(titles(seen)).toEqual([title]);
+        }
+      }),
+    ),
+  );
+
+  it.live("reads inside a transaction while others wait for the shared read", () =>
+    onDisk(
+      Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        const sql = yield* SqlClient.SqlClient;
+        yield* addThread("t1", "one");
+        const [inside] = yield* Effect.all(
+          [
+            sql.withTransaction(
+              Effect.gen(function* () {
+                yield* sql`UPDATE threads SET thread_json = json_set(thread_json, '$.title', 'mine')`;
+                yield* Effect.sleep("20 millis");
+                return titles(yield* store.listThreads);
+              }),
+            ),
+            Effect.sleep("5 millis").pipe(
+              Effect.andThen(
+                Effect.all([store.listThreads, store.listThreads], { concurrency: "unbounded" }),
+              ),
+            ),
+          ],
+          { concurrency: "unbounded" },
+        ).pipe(Effect.timeout("5 seconds"));
+        expect(inside).toEqual(["mine"]);
+        expect(titles(yield* store.listThreads)).toEqual(["mine"]);
       }),
     ),
   );

@@ -10,11 +10,9 @@ import {
   type QueueItemId,
   type ThreadId,
   type TurnId,
-  fastSelectionProblem,
   InterruptHung,
   InvalidState,
   NotFound,
-  AgentUnavailable,
   type ModelRef,
   type GitError,
   type Thread,
@@ -115,6 +113,7 @@ import { makeTurnLifecycle } from "./turn-lifecycle.ts";
 import { makeMessageQueue, makeQueueMethods } from "./message-queue.ts";
 import { unreadInputOf } from "./unread-input.ts";
 import { makeThreadLifecycle, makeCloseMethods } from "./thread-lifecycle.ts";
+import { checkFastSelection, resolveThreadModelSwitch } from "./model-slots.ts";
 import { makeAgentEvents } from "./agent-events.ts";
 import { SHARED_NAMED_STEER_WAIT, sessionFolder, SharedFolders } from "../shared/shared-folders.ts";
 import { DecisionHook } from "../embedding/decision-hook.ts";
@@ -964,6 +963,7 @@ const make = Effect.gen(function* () {
     hub,
     checkouts,
     hosts,
+    remoteHosts,
     plans,
     mcpTokens,
     proxyTokens,
@@ -980,8 +980,7 @@ const make = Effect.gen(function* () {
     stopSession,
     failPendingDeliveries,
     send,
-    openSession: (rt, thread, resumeAt, switchAttempt) =>
-      openSession(rt, thread, resumeAt, switchAttempt),
+    openSession,
   });
   const claimStop = (
     rt: Runtime,
@@ -1475,6 +1474,7 @@ const make = Effect.gen(function* () {
                 }),
               )
               .pipe(Effect.mapError(() => busy("the thread is gone")));
+            rt.modelHostId = undefined;
             yield* publishUpsert(thread);
             return thread;
           }),
@@ -1605,10 +1605,11 @@ const make = Effect.gen(function* () {
         return yield* locked(
           rt,
           Effect.gen(function* () {
-            const thread = yield* store.updateThread(threadId, ({ currentCheckout, ...t }) => {
-              void currentCheckout;
-              return { ...t, checkout };
-            });
+            rt.modelHostId = undefined;
+            const thread = yield* store.updateThread(threadId, ({ currentCheckout: _c, ...t }) => ({
+              ...t,
+              checkout,
+            }));
             yield* publishUpsert(thread);
             yield* reopenWhenIdle(rt);
             return thread;
@@ -1749,6 +1750,15 @@ const make = Effect.gen(function* () {
           });
         const otherAgent = otherAgentRefusal(threadId, before.model, model);
         if (otherAgent !== undefined) return yield* otherAgent;
+        const rt = yield* getRuntime(threadId);
+        model = yield* resolveThreadModelSwitch(
+          hosts,
+          remoteHosts,
+          store,
+          before,
+          model,
+          rt.modelHostId,
+        );
         if (!profileAllowsModel(before.profile, model.model)) {
           const listed = yield* selectableModels(store, hosts, model.agent, model.profileId).pipe(
             Effect.orElseSucceed(() => undefined),
@@ -1758,18 +1768,7 @@ const make = Effect.gen(function* () {
             Effect.mapError((e) => new InvalidState({ threadId, message: e.message })),
           );
         }
-        if (model.speed === "fast") {
-          const host = yield* hosts.get(model.agent);
-          const problem = fastSelectionProblem(
-            model,
-            yield* host.listModels(
-              model.profileId === undefined ? {} : { profileId: model.profileId },
-            ),
-          );
-          if (problem !== undefined)
-            return yield* new AgentUnavailable({ agent: model.agent, message: problem });
-        }
-        const rt = yield* getRuntime(threadId);
+        yield* checkFastSelection(hosts, model);
         yield* locked(
           rt,
           Effect.gen(function* () {

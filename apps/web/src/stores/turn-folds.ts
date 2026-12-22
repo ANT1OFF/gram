@@ -4,30 +4,27 @@ import { create } from "zustand";
 const keyOf = (threadId: ThreadId, turn: string) => `${threadId}:${turn}`;
 
 interface TurnFoldsState {
-  open: ReadonlySet<string>;
-  toggle(threadId: ThreadId, turn: string): void;
-  reveal(threadId: ThreadId, turn: string): void;
+  chosen: ReadonlyMap<string, boolean>;
+  choose(threadId: ThreadId, turn: string, open: boolean): void;
 }
 
 /**
- * The finished turns a reader opened. Here rather than in the row, which the transcript's list
+ * The turns a reader opened (`true`) or folded (`false`) themselves. Here rather than in the row, which the transcript's list
  * unmounts on scroll and on leaving the thread, and only for as long as the app is open.
  */
 export const useTurnFolds = create<TurnFoldsState>()((set) => ({
-  open: new Set(),
-  toggle: (threadId, turn) =>
-    set((s) => {
-      const key = keyOf(threadId, turn);
-      const open = new Set(s.open);
-      if (!open.delete(key)) open.add(key);
-      return { open };
-    }),
-  reveal: (threadId, turn) =>
-    set((s) => {
-      const key = keyOf(threadId, turn);
-      return s.open.has(key) ? s : { open: new Set(s.open).add(key) };
-    }),
+  chosen: new Map(),
+  choose: (threadId, turn, open) =>
+    set((s) => ({ chosen: new Map(s.chosen).set(keyOf(threadId, turn), open) })),
 }));
 
-export const isFoldOpen = (open: ReadonlySet<string>, threadId: ThreadId, turn: string): boolean =>
-  open.has(keyOf(threadId, turn));
+/**
+ * Whether a turn shows its steps: as the reader chose, else as `unfolded` says. A finished turn is
+ * folded; one still running isn't, so what it has shown stays put, and it folds once, as it ends.
+ */
+export const isFoldOpen = (
+  chosen: TurnFoldsState["chosen"],
+  threadId: ThreadId,
+  turn: string,
+  unfolded: boolean,
+): boolean => chosen.get(keyOf(threadId, turn)) ?? unfolded;

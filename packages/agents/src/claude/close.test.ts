@@ -221,7 +221,14 @@ describe.skipIf(process.platform === "win32")("closing a Claude session's CLI", 
         yield* Scope.close(scope, Exit.void);
         expect(yield* exitOf(child, 3_000)).toEqual({ code: 1, signal: null });
         expect(notOrderlyExits()).toEqual([
-          { kind: "session", code: 1, signal: null, forced: false },
+          {
+            kind: "session",
+            code: 1,
+            signal: null,
+            forced: false,
+            threadId: "close",
+            ...(said === "nothing" ? { midTurn: true } : {}),
+          },
         ]);
         expect(orderly()).toBe(false);
       }),
@@ -250,7 +257,14 @@ describe.skipIf(process.platform === "win32")("closing a Claude session's CLI", 
         yield* Scope.close(scope, Exit.void);
         expect(yield* exitOf(child, 3_000)).toEqual({ code: 143, signal: null });
         expect(notOrderlyExits()).toEqual([
-          { kind: "session", code: 143, signal: null, forced: false },
+          {
+            kind: "session",
+            code: 143,
+            signal: null,
+            forced: false,
+            threadId: "close",
+            midTurn: true,
+          },
         ]);
         expect(orderly()).toBe(false);
       }),

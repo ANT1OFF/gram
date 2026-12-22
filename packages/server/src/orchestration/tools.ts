@@ -89,7 +89,12 @@ import { MAX_WORKER_REPOS, Orchestration } from "./service.ts";
 import { attachUserWords, USER_MESSAGES_MAX, withBriefFooter } from "./user-words.ts";
 import { makeWorkerMachineTools } from "./worker-machines-tool.ts";
 import { waitingWorkerWakes } from "./waiting-worker-wakes.ts";
-import { givingBack, makeWorkerSandbox, type SandboxPrepared } from "./worker-sandbox.ts";
+import {
+  givingBack,
+  makeWorkerSandbox,
+  withPlaced,
+  type SandboxPrepared,
+} from "./worker-sandbox.ts";
 import { spawnRepositories } from "./worker-repositories.ts";
 import { machineClaimsFor } from "../embedding/worker-machine-claims.ts";
 import { ServerConfig } from "../config.ts";
@@ -203,10 +208,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
             ...(asked.alsoIn ?? []),
           ]);
           const placed = yield* workerSandbox(caller, { ...asked, repositories }, sandbox);
-          const input =
-            placed === undefined
-              ? asked
-              : { ...asked, machine: placed.name, placement: placed.placement };
+          const input = withPlaced(asked, placed);
           if (placed?.arrives !== true) yield* orchestration.checkSpawnMachine(caller, input);
           const brief = yield* attachUserWords(
             store,

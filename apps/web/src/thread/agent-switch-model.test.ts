@@ -521,10 +521,10 @@ describe("defaultTarget", () => {
     });
   });
 
-  it("uses the target default when switching from a pinned Opus 5.5 outside the tiers", () => {
+  it("maps a pinned older Opus to the opus family's tier", () => {
     expect(defaultTarget({ current: CLAUDE, to: "codex", models: CODEX_MODELS })).toEqual({
       agent: "codex",
-      model: "gpt-5.5",
+      model: "gpt-6.1-sol",
       variant: "high",
     });
   });

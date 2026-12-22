@@ -472,7 +472,8 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
           adaWrote("Skip the lint step."),
         );
 
-        // One the agent refuses is queued once; one it may have taken is refused, and not queued.
+        // One the agent may have taken is refused, and not queued; one it refuses is queued once, and
+        // a later one waits behind it.
         const steering = (key: string, text: string) =>
           call(at, "/embed/v1/thread-messages", {
             token: TOKEN,
@@ -483,15 +484,18 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
             store.listQueue(thread.id),
             (queue) => queue.filter((item) => item.input.text.includes(text)).length,
           );
-        yield* control.setSteerFails(true);
-        const refusedSteer = yield* steering("m-r", "Refused mid-turn.");
-        expect(JSON.parse(refusedSteer.body)).toEqual({ queued: true });
-        expect(yield* queuedTimes("Refused mid-turn.")).toBe(1);
         yield* control.setSteerFails("unconfirmed");
         const unsure = yield* steering("m-u", "Perhaps taken.");
         expect(unsure.status).toBe(409);
         expect(yield* queuedTimes("Perhaps taken.")).toBe(0);
+        yield* control.setSteerFails(true);
+        const refusedSteer = yield* steering("m-r", "Refused mid-turn.");
+        expect(JSON.parse(refusedSteer.body)).toEqual({ queued: true });
+        expect(yield* queuedTimes("Refused mid-turn.")).toBe(1);
         yield* control.setSteerFails(false);
+        const behind = yield* steering("m-b", "Sent after it.");
+        expect(JSON.parse(behind.body)).toEqual({ queued: true });
+        expect(yield* queuedTimes("Sent after it.")).toBe(1);
 
         // From one of the platform's conversations: the thread owns it as the message goes in.
         const conversation = { id: "slack:T1/C2/1700000000.000100", label: "Slack · #runbooks" };

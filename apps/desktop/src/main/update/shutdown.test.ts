@@ -62,6 +62,32 @@ describe("update shutdown refusal", () => {
   );
 
   it.each([
+    [{ how: "midTurn", code: 143 }, "was still in a turn when it was stopped", " (exit code 143)"],
+    [{ how: "signalled", code: 143 }, "was cut off before it closed by itself", " (exit code 143)"],
+    [{ how: "signalled" }, "was cut off before it closed by itself", ""],
+    [{ how: "code", code: 3 }, "exited with an error (code 3)", ""],
+    [{ how: "running" }, "didn't close in time", ""],
+  ] as const)("names the session and how it ended: %o", async (ended, words, exit) => {
+    const refused = async (title?: string) =>
+      (await stopForUpdate({
+        stop: async () => "unconfirmed",
+        updateStop: () => ({
+          outcome: "unconfirmed",
+          failed: "agents",
+          session: { threadId: "t1", ...ended, ...(title === undefined ? {} : { title }) },
+        }),
+      }).catch((error: unknown) => error)) as UpdateTeardownRefused;
+    const named = await refused("Fix the test");
+    // The title is for the user: the log and the receipt get the thread's id at most.
+    expect(named.message).toBe(
+      `Update cancelled before app replacement. The Claude Code session of thread t1 ${words}${exit}. Gram remains on the running version. Check shutdown diagnostics before retrying.`,
+    );
+    expect(named.shown).toBe(`the Claude Code session in “Fix the test” ${words}`);
+    expect(named.teardown).toEqual({ path: "refused", reason: "agents" });
+    expect((await refused()).shown).toBe(`a Claude Code session ${words}`);
+  });
+
+  it.each([
     ["survived", "survivor"],
     ["unverified", "unverified"],
     ["forced", "teardown"],

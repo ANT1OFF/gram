@@ -4,6 +4,7 @@ import {
   localHelperModel,
   localHelperEffort,
   localHelperEffortSupported,
+  tierModelName,
   type Settings,
   type SettingsPatch,
   type HelperSource,
@@ -229,12 +230,12 @@ function LocalProviderRows({
   const model = localHelperModel(provider, models, saved);
   const effort = localHelperEffort(model, savedEffort);
   const preferred = localHelperModel(provider, models);
-  const target = provider === "claude" ? "Haiku 5.5" : "GPT-6 Luna";
+  const target = provider === "claude" ? "Haiku" : "GPT-6 Luna";
   const options = [
     {
       value: "automatic",
       label: preferred
-        ? `Automatic — ${preferred.displayName}`
+        ? `Automatic — ${tierModelName({ agent: provider, listed: preferred })}`
         : `Automatic — ${target} unavailable`,
     },
     ...models

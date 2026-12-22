@@ -51,6 +51,7 @@ import { UpdatePill } from "@/updates/update-pill";
 import { useSwitchWorkspace } from "@/shell/workspace-switcher";
 import { OrderHeld, useHeldOrder, useOrderHold } from "@/sidebar/order-hold";
 import { settledRow, threadStatusOf } from "@/sidebar/status";
+import { useHeldStatuses } from "@/sidebar/use-held-statuses";
 import { fitShell, overviewFoldKey, useLayoutStore, type ShellFit } from "@/stores/layout";
 import { useHasThreads, useThreadLastActivityAt, useThreadTitle } from "@/stores/thread-selectors";
 import { useThreadsStore } from "@/stores/threads";
@@ -95,6 +96,8 @@ import {
   handedOverItems,
   overviewItems,
   overviewState,
+  placedAtOnce,
+  rowTones,
   type OverviewItem,
   soloDisplay,
   stateWordShown,
@@ -778,13 +781,17 @@ const WorkspaceFeatures = memo(function WorkspaceFeatures({
         .map((each) => each.id),
     ),
   );
+  const placed = useHeldStatuses(
+    useMemo(() => rowTones(features), [features]),
+    placedAtOnce,
+  );
   const listed = useMemo(() => {
     const away = new Set<string>(snoozed);
-    const shown = overviewItems(features).filter(
+    const shown = overviewItems(features, (row) => placed.get(row.threadId) ?? "idle").filter(
       (item) => item.kind !== "worker" || !away.has(item.row.threadId),
     );
     return handedOver ? handedOverItems(shown) : shown;
-  }, [features, snoozed, handedOver]);
+  }, [features, placed, snoozed, handedOver]);
   const items = useHeldOrder(listed, overviewItemKey);
   if (items.length === 0) {
     if (empty || handedOver) return null;
@@ -808,6 +815,7 @@ const WorkspaceFeatures = memo(function WorkspaceFeatures({
                 row={item.row}
                 feature={item.feature}
                 updatedAt={item.updatedAt}
+                betweenTurns={placed.get(item.row.threadId) === "working"}
                 {...(paneCurrent === item.row.threadId ? { current: true } : {})}
                 {...(handedOver ? { onOpenThread: openInPane } : {})}
               />

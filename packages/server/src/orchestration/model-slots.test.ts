@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   AgentUnavailable,
+  applySettingsPatch,
   DEFAULT_CHARTER,
   DEFAULT_SETTINGS,
   HostId,
@@ -14,7 +15,7 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { hasGit } from "../git/test-repo.ts";
+import { eventually, hasGit } from "../git/test-repo.ts";
 import { RemoteHosts, type RemoteHostsShape } from "../host/remote-hosts.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { AgentHosts } from "../runtime/agent-hosts.ts";
@@ -463,16 +464,24 @@ const spawnOnBox = (
   models?: ReadonlyArray<AgentModel>,
   roster: OrchestratorCharter["workerModels"] = [{ tier: "lead", default: true }],
   effort?: string,
+  here: AgentModel[] = CLAUDE,
+  hosted = false,
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
       const world = yield* makeWorld;
-      // This machine lists Opus; the box's own Claude Code lists what it is given.
+      // This machine lists `here`; the box's own Claude Code lists what it is given.
       const context = yield* Layer.build(
-        serverLayer(world, {}, adapters({ claude: CLAUDE })).pipe(Layer.provide(box(models))),
+        serverLayer(world, {}, adapters({ claude: here })).pipe(Layer.provide(box(models))),
       );
       return yield* Effect.gen(function* () {
         const { session, workspaceId } = yield* openOrchestrator(world);
+        if (hosted) {
+          yield* (yield* ThreadStore).updateSettings(
+            (s) => applySettingsPatch(s, { hosting: { enabled: true } }),
+            [["hosting", "enabled"]],
+          );
+        }
         yield* (yield* Orchestration).setCharter(workspaceId, {
           ...DEFAULT_CHARTER,
           autonomy: "publish",
@@ -506,9 +515,7 @@ describe.skipIf(!hasGit)("a worker placed on a joined machine resolves its tier 
       // The box has Sonnet alone: Lead can't run there, though Opus runs here.
       const refused = yield* spawnOnBox([row("sonnet", "claude-sonnet-5-6")]);
       expect(refused.made).toBeUndefined();
-      expect(refused.said).toContain(
-        "nothing here fills the Lead tier: Claude Code (claude-opus-5-6)",
-      );
+      expect(refused.said).toContain("nothing here fills the Lead tier: Claude Code (Opus)");
     }),
   );
 
@@ -526,7 +533,7 @@ describe.skipIf(!hasGit)("a worker placed on a joined machine resolves its tier 
       // A forged row: an id of its own, claiming to run Opus 5.6.
       const forged = { ...row("arbitrary-unapproved-model", "claude-opus-5-6"), displayName: "x" };
       const spawned = yield* spawnOnBox([forged]);
-      expect(spawned.made).toMatchObject({ agent: "claude", model: "claude-opus-5-6" });
+      expect(spawned.made).toMatchObject({ agent: "claude", model: "opus" });
       expect(spawned.said).not.toContain("arbitrary-unapproved-model");
     }),
   );
@@ -547,7 +554,7 @@ describe.skipIf(!hasGit)("a worker placed on a joined machine resolves its tier 
       // Here Opus takes high; on the box only low.
       const lowOnly = { ...row("opus", "claude-opus-5-6"), efforts: ["low"] as const };
       const spawned = yield* spawnOnBox([lowOnly], undefined, "high");
-      expect(spawned.made).toMatchObject({ model: "claude-opus-5-6", variant: "low" });
+      expect(spawned.made).toMatchObject({ model: "opus", variant: "low" });
       expect(spawned.said).toContain("doesn't take effort high");
     }),
   );
@@ -559,4 +566,202 @@ describe.skipIf(!hasGit)("a worker placed on a joined machine resolves its tier 
       expect(refused.said).toContain("Lead tier");
     }),
   );
+
+  it.effect("resolves against the worker's machine, never this machine's list", () =>
+    Effect.gen(function* () {
+      const pinnedHere = [row("claude-opus-5-5"), row("claude-opus-5-6"), row("claude-sonnet-5-6")];
+      const savedOpus: OrchestratorCharter["workerModels"] = [
+        { agent: "claude", model: "opus", default: true },
+      ];
+      // Box lists alias `opus` running 5.5 while this machine is pinned-only 5.6: never pins to 5.6.
+      const keepBoxAlias = yield* spawnOnBox(
+        [row("opus", "claude-opus-5-5")],
+        savedOpus,
+        undefined,
+        pinnedHere,
+      );
+      expect(keepBoxAlias.made).toMatchObject({ agent: "claude", model: "opus" });
+
+      // Box lists `opus`, this machine lists Claude without Opus: never refused against this machine.
+      const noOpusHere = yield* spawnOnBox([row("opus", "claude-opus-5-6")], savedOpus, undefined, [
+        row("claude-sonnet-5-6"),
+      ]);
+      expect(noOpusHere.made).toMatchObject({ agent: "claude", model: "opus" });
+
+      // Box's list is not known yet (older host): leaves the family name alone instead of pinning here.
+      const unknownBox = yield* spawnOnBox(undefined, savedOpus, undefined, pinnedHere);
+      expect(unknownBox.made).toMatchObject({ agent: "claude", model: "opus" });
+
+      // Hosted: a machine that hasn't reported its models is refused rather than starting on `opus`.
+      const hostedUnknownSaved = yield* spawnOnBox(undefined, savedOpus, undefined, CLAUDE, true);
+      expect(hostedUnknownSaved.made).toBeUndefined();
+      expect(hostedUnknownSaved.said).toContain("couldn't be read on build box");
+
+      const hostedUnknownTier = yield* spawnOnBox(
+        undefined,
+        [{ tier: "lead", default: true }],
+        undefined,
+        CLAUDE,
+        true,
+      );
+      expect(hostedUnknownTier.made).toBeUndefined();
+      expect(hostedUnknownTier.said).toContain("couldn't be read on build box");
+    }),
+  );
+
+  it.live("uses the destination machine's list after a worker moves off its old machine", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const context = yield* Layer.build(
+          serverLayer(world, {}, adapters({ claude: CLAUDE })).pipe(
+            Layer.provide(box([row("opus", "claude-opus-5-5")])),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const runtimes = yield* ThreadRuntimes;
+          const control = yield* FakeAgentControl;
+          const { session, workspaceId } = yield* openOrchestrator(world);
+          yield* store.updateSettings(
+            (s) => applySettingsPatch(s, { hosting: { enabled: true } }),
+            [["hosting", "enabled"]],
+          );
+          yield* (yield* Orchestration).setCharter(workspaceId, {
+            ...DEFAULT_CHARTER,
+            autonomy: "publish",
+            workerModels: [{ agent: "claude", model: "opus", default: true }],
+          });
+          const spawned = (yield* session.callTool("spawn_worker", {
+            project: "shop",
+            feature: "moved-worker",
+            title: "Moved worker",
+            brief: "Synthetic work",
+            machine: "build box",
+          })) as { readonly threadId: ThreadId };
+          const id = spawned.threadId;
+          const first = yield* waitSent(id, 1);
+          expect(first.options.model?.model).toBe("claude-opus-5-5");
+
+          // Relocate to this machine (`checkout.hostId === undefined`) and start fresh on `opus`.
+          const beforeMove = yield* store.getThread(id);
+          yield* runtimes.relocate(id, {
+            from: beforeMove.checkout,
+            prepare: Effect.succeed(beforeMove.checkout),
+            endWork: true,
+          });
+          yield* runtimes.startFreshOn(id, { agent: "claude", model: "opus" });
+          yield* runtimes.send(id, { text: "Continue on this machine" });
+          const afterMove = yield* eventually(
+            "fresh session on this machine",
+            Effect.sync(() =>
+              control.sessions.find(
+                (s) =>
+                  s !== first &&
+                  s.options.threadId === id &&
+                  s.sent.some((input) => input.text.includes("Continue on this machine")),
+              ),
+            ),
+          );
+          expect(afterMove.options.model?.model).toBe("claude-opus-5-6");
+          expect((yield* store.getThread(id)).model.model).toBe("claude-opus-5-6");
+          yield* afterMove.completeTurn();
+        }).pipe(Effect.provide(context));
+      }),
+    ),
+  );
 });
+
+describe.skipIf(!hasGit)(
+  "task startup keeps saved Claude family names apart from session pins",
+  () => {
+    const pinnedOnly = [row("claude-opus-5-5"), row("claude-opus-5-6"), row("claude-sonnet-5-6")];
+
+    it.effect(
+      "preserves a workspace's saved opus when only effort changes, and saves an opus API pick",
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const world = yield* makeWorld;
+            const context = yield* Layer.build(
+              serverLayer(world, {}, adapters({ claude: pinnedOnly })),
+            );
+            yield* Effect.gen(function* () {
+              const store = yield* ThreadStore;
+              const orchestration = yield* Orchestration;
+              const handlers = yield* orchestrationHandlers;
+              const project = yield* openProject(world);
+
+              // Workspace saved on `opus`: preview answers `claude-opus-5-6`; changing only effort
+              // starts on `claude-opus-5-6` at `high` while keeping `opus` saved on the charter.
+              const wsKeep = yield* orchestration.saveWorkspace({
+                name: "Keep family",
+                projectIds: [project.id],
+                homeProjectId: project.id,
+                charter: charter({ orchestratorModel: { agent: "claude", model: "opus" } }),
+              });
+              const keepTarget = { workspaceId: wsKeep.workspace.id };
+              const firstPreview = yield* handlers["workspace.taskPreflight"]({
+                target: keepTarget,
+              });
+              expect(firstPreview.orchestrator).toEqual({
+                agent: "claude",
+                model: "claude-opus-5-6",
+              });
+              const effortPick = { ...firstPreview.orchestrator, variant: "high" as const };
+              const shown = yield* handlers["workspace.taskPreflight"]({
+                target: keepTarget,
+                orchestrator: effortPick,
+              });
+              const started = yield* handlers["workspace.startTask"]({
+                target: keepTarget,
+                input: { text: "Start with high effort" },
+                selection: { orchestrator: shown.orchestrator },
+                orchestrator: effortPick,
+              });
+              expect(started.model).toEqual({
+                agent: "claude",
+                model: "claude-opus-5-6",
+                variant: "high",
+              });
+              expect(
+                (yield* store.getWorkspace(wsKeep.workspace.id)).charter.orchestratorModel,
+              ).toEqual({
+                agent: "claude",
+                model: "opus",
+                variant: "high",
+              });
+
+              // Reverse: workspace holds `claude-sonnet-5-6`, API picks `opus` -> opens on
+              // `claude-opus-5-6` and saves `opus` on the charter.
+              const wsPick = yield* orchestration.saveWorkspace({
+                name: "Pick family",
+                projectIds: [project.id],
+                homeProjectId: project.id,
+                charter: charter({
+                  orchestratorModel: { agent: "claude", model: "claude-sonnet-5-6" },
+                }),
+              });
+              const pickTarget = { workspaceId: wsPick.workspace.id };
+              const opusPick = { agent: "claude", model: "opus" } as const;
+              const pickShown = yield* handlers["workspace.taskPreflight"]({
+                target: pickTarget,
+                orchestrator: opusPick,
+              });
+              expect(pickShown.orchestrator).toEqual({ agent: "claude", model: "claude-opus-5-6" });
+              const pickedThread = yield* handlers["workspace.startTask"]({
+                target: pickTarget,
+                input: { text: "Switch to opus" },
+                selection: { orchestrator: pickShown.orchestrator },
+                orchestrator: opusPick,
+              });
+              expect(pickedThread.model).toEqual({ agent: "claude", model: "claude-opus-5-6" });
+              expect(
+                (yield* store.getWorkspace(wsPick.workspace.id)).charter.orchestratorModel,
+              ).toEqual(opusPick);
+            }).pipe(Effect.provide(context));
+          }),
+        ),
+    );
+  },
+);
