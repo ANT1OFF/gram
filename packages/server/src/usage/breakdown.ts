@@ -84,6 +84,7 @@ const roleOf = (thread: BreakdownThread | undefined): UsageThreadRole =>
  */
 export function breakdownCollector() {
   const threads = new Map<string, Tally>();
+  const beside = { tally: tally(), answers: 0 };
   const outside = new Map<UsageHistoryProvider, { tally: Tally; sessions: Set<string> }>();
   return {
     onCounted: (record: UsageRecord, provider: UsageProvider, totals: UsageTotals) => {
@@ -98,6 +99,9 @@ export function breakdownCollector() {
       const entry = threads.get(record.thread_id) ?? tally();
       countInto(entry, provider, record.model, totals);
       threads.set(record.thread_id, entry);
+      if (record.side !== true) return;
+      countInto(beside.tally, provider, record.model, totals);
+      beside.answers++;
     },
     threadIds: (): string[] => [...threads.keys()],
     build: (
@@ -143,6 +147,9 @@ export function breakdownCollector() {
             ...shown(entry.tally),
           })),
         ),
+        ...(beside.answers === 0
+          ? {}
+          : { sideChats: { answers: beside.answers, ...shown(beside.tally) } }),
       };
     },
   };

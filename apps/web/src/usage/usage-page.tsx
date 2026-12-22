@@ -172,6 +172,7 @@ function UsageSnapshot({ data }: { data: UsageOverview }) {
   );
   const cache = cacheShare(data.totals);
   const outside = data.breakdown?.outside ?? [];
+  const sideChats = data.breakdown?.sideChats;
   return (
     <>
       <section aria-labelledby="usage-tokens-title">
@@ -202,6 +203,14 @@ function UsageSnapshot({ data }: { data: UsageOverview }) {
             detail="of input"
           />
           <Stat label="Output" value={data.totals.outputTokens} />
+          {sideChats !== undefined && (
+            <Stat
+              label="Side chats"
+              value={sideChats.totals.totalTokens}
+              testId="usage-side-chats"
+              detail={`${wholeTokens(sideChats.answers)} ${sideChats.answers === 1 ? "answer" : "answers"}`}
+            />
+          )}
           {busiest !== undefined && days.length > 1 && (
             <Stat label="Busiest day" value={busiest.total} detail={dayLabel(busiest.day)} />
           )}

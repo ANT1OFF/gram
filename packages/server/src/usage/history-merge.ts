@@ -34,6 +34,7 @@ const fromHistory = (record: HistoryRecord, source?: UsageRecord): UsageRecord =
   reason: source?.reason ?? "completed",
   agent: record.provider,
   model: record.model,
+  ...(source?.side === true ? { side: true } : {}),
   ...(record.cacheIncomplete === true ? { cache_incomplete: true } : {}),
   usage: JSON.stringify({
     tokens: record.tokens,

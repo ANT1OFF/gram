@@ -73,6 +73,11 @@ const HALF_ANSWER: ReadonlyArray<AgentEvent> = [
   { type: "chunk", messageId: M, chunk: { type: "text-delta", id: "t", delta: "half an ans" } },
 ];
 
+const usage = (inputTokens: number): AgentEvent => ({
+  type: "usage",
+  tokens: { inputTokens, outputTokens: 5 },
+});
+
 describe("a side chat", () => {
   it.effect("answers while the thread's agent works, and nothing reaches that agent", () =>
     Effect.gen(function* () {
@@ -271,6 +276,35 @@ describe("a side chat", () => {
       yield* runtimes.sideChats.ask(thread.id, { text: "two" });
       const next = yield* sideSession(1, [side]);
       expect(next.options.fork).toBe(true);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("adds what each answer used to the usage overview, a cleared one's included", () =>
+    Effect.gen(function* () {
+      const { runtimes, thread } = yield* answered;
+      const store = yield* ThreadStore;
+      const used = store
+        .usageOverview({ days: 1 })
+        .pipe(Effect.map((overview) => overview.breakdown?.sideChats));
+      yield* TestClock.adjust("1 second");
+      yield* runtimes.sideChats.ask(thread.id, { text: "one" });
+      const side = yield* sideSession();
+      yield* side.emit(usage(10), usage(100));
+      yield* side.completeTurn("first");
+      yield* settled(thread.id, 2);
+      yield* TestClock.adjust("1 second");
+      expect(yield* used).toMatchObject({ answers: 1, totals: { totalTokens: 105 } });
+
+      yield* runtimes.sideChats.ask(thread.id, { text: "two" });
+      yield* sideSession(2);
+      yield* side.emit(...HALF_ANSWER, usage(40));
+      yield* waitFor(
+        "the half answer",
+        stateOf(thread.id).pipe(Effect.map((state) => last(state)?.text === "half an ans")),
+      );
+      yield* runtimes.sideChats.clear(thread.id);
+      yield* TestClock.adjust("1 second");
+      expect(yield* used).toMatchObject({ answers: 2, totals: { totalTokens: 150 } });
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 

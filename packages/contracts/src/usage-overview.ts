@@ -139,6 +139,11 @@ export const UsageBreakdown = Schema.Struct({
   outside: Schema.Array(
     Schema.Struct({ provider: UsageHistoryProvider, sessions: Schema.Int, ...breakdownFields }),
   ),
+  /**
+   * What side chats used, already counted in their threads and workspaces above. Absent when there
+   * was none, and from servers that predate it.
+   */
+  sideChats: Schema.optionalKey(Schema.Struct({ answers: Schema.Int, ...breakdownFields })),
 });
 export type UsageBreakdown = typeof UsageBreakdown.Type;
 export const UsageOverview = Schema.Struct({

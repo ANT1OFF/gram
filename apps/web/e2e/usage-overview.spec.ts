@@ -143,3 +143,17 @@ test("history switches save usageHistory and read the overview again", async ({ 
     .toEqual({ codex: true });
   await expect(claude).toBeChecked();
 });
+
+test("side chats show what they used, and only where there were any", async ({ page }) => {
+  await seed(page, "showcase");
+  await page.goto("/usage");
+  const sideChats = page.getByTestId("usage-side-chats");
+  await expect(sideChats).toHaveText("412K");
+  await expect(page.getByText("14 answers", { exact: true })).toBeVisible();
+  await pick(page, "Provider", "Codex");
+  await expect(sideChats).toBeHidden();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await pick(page, "Provider", "All");
+  await sideChats.scrollIntoViewIfNeeded();
+  await expect(sideChats).toBeInViewport({ ratio: 1 });
+});

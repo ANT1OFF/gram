@@ -26,6 +26,8 @@ export interface UsageRecord {
   readonly model_witness?: string | null;
   /** Server-only virtual history evidence; never a stored or RPC field. */
   readonly cache_incomplete?: boolean;
+  /** Set on a side chat's answer; `thread_id` is the thread it was asked beside. */
+  readonly side?: boolean;
 }
 export const emptyTotals = (): UsageTotals => ({
   totalTokens: 0,
