@@ -227,6 +227,7 @@ import {
   type MockFeedEvent,
   type ThreadRuntime,
 } from "./mock-thread-runtime";
+import { createSideChatsMock } from "./side-chats/mock";
 import type { ThreadsApi } from "./threads/types";
 import { createWorktreesMock, PENDING_RULES } from "./worktrees/mock";
 import type { DataPart, MockWorld } from "./mock-world";
@@ -3086,6 +3087,7 @@ export function createMockApi(options: MockApiOptions = {}) {
     ...createLabelsMock(world),
     ...createPeopleMock(),
     ...createSessionsMock(world),
+    ...createSideChatsMock(world),
     ...speech,
     /** Local browser-shell stand-ins; hosted flags never change available bridge members. */
     shell: {

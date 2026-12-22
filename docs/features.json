@@ -440,6 +440,28 @@
       }
     },
     {
+      "name": "Side chat",
+      "purpose": "Questions about a thread, answered beside it by a read-only session while its agent works; an answer can go to the agent as a note.",
+      "code": [
+        "apps/web/src/side-chat/**",
+        "apps/web/src/api/side-chats/**",
+        "packages/server/src/runtime/side-chat*",
+        "packages/agents/src/read-only.ts"
+      ],
+      "tests": [
+        "packages/server/src/runtime/side-chat*.test.ts",
+        "packages/agents/src/read-only.test.ts",
+        "apps/web/e2e/side-chat.spec.ts"
+      ],
+      "docs": ["docs/AGENTS_AND_FEATURES.md#side-chats"],
+      "ui": {
+        "where": "The title bar's speech bubble, or ⌘⌥A: the right panel's Side chat tab",
+        "route": "/t/t-flaky",
+        "steps": [{ "click": { "testid": "side-chat-toggle" } }],
+        "landmark": { "testid": "side-chat" }
+      }
+    },
+    {
       "name": "Diff and review panel",
       "purpose": "A thread's changes by file and turn, with comments a person sends back to the agent.",
       "code": [

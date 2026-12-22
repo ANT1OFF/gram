@@ -22,7 +22,8 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { oneOf } from "@/lib/one-of";
 
-export type RightPanelTab = PanelTab;
+/** The panel's tabs. `sideChat` is the window's own: neither the settings nor an agent names it. */
+export type RightPanelTab = PanelTab | "sideChat";
 
 export interface WidthBounds {
   min: number;
@@ -88,6 +89,7 @@ export const overviewShown = (
 ): OverviewSidebar => mode ?? (windowWidth >= OVERVIEW_OPEN_FROM ? "open" : "compact");
 
 const PANEL_TABS: readonly RightPanelTab[] = [
+  "sideChat",
   "diff",
   "pr",
   "files",

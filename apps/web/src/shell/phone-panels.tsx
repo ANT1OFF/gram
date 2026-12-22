@@ -22,6 +22,7 @@ export const PHONE_PANELS: readonly { readonly tab: RightPanelTab; readonly labe
 /** The panel's name for the phone header, for a tab the row doesn't carry too. */
 export const phonePanelName = (tab: string): string =>
   PHONE_PANELS.find((panel) => panel.tab === tab)?.label ??
+  (tab === "sideChat" ? "Side chat" : undefined) ??
   `${tab.slice(0, 1).toUpperCase()}${tab.slice(1)}`;
 
 /** One segment of a phone's row under a title: the chat's row, a workspace's, an open panel's. */
