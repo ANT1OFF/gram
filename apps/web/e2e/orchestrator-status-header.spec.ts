@@ -98,14 +98,15 @@ test("the chat is only what is meant for the reader until its activity is shown,
   const updates = transcript.getByTestId("update-block");
   // The reply to the merge stands in the chat; the digests are left out.
   await expect(transcript.getByText("Search in Settings is on main.")).toBeVisible();
+  const nothingNew = transcript.getByText("Still building, 12 minutes in with no failures.");
   await expect(updates).toHaveCount(0);
+  await expect(nothingNew).toHaveCount(0);
   await toggleActivity(page);
   await expect(updates.first()).toBeVisible();
-  await expect(
-    transcript.getByText("Still building, 12 minutes in with no failures."),
-  ).toBeVisible();
+  await expect(nothingNew).toBeVisible();
   await toggleActivity(page);
   await expect(updates).toHaveCount(0);
+  await expect(nothingNew).toHaveCount(0);
   await expect(transcript.getByText("Search in Settings is on main.")).toBeVisible();
 });
 
@@ -120,6 +121,8 @@ test("finding a reply far back lands on it", async ({ page }) => {
   await expect(
     page.getByTestId("transcript").getByText(/Clippy passed about 19 minutes/),
   ).toBeInViewport();
+  // It was left out of the clean chat, so finding it turned the activity on.
+  await expect(await activityItem(page)).toHaveAttribute("aria-checked", "true");
 });
 
 test.describe(() => {
