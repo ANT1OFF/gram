@@ -76,7 +76,7 @@ import { peek } from "./peek-store";
 import { ANSWERED, nowBesidePrs, TONE_DOT, workerStarting, type RailTone } from "./rail-model";
 import { RAIL_TONES } from "./rail-tones";
 import { StatusDot } from "./status-dot";
-import { STARTING, type DotState } from "./status-words";
+import { STARTING, STATUS_WORDS, type DotState } from "./status-words";
 import { threadWorking } from "./tree-model";
 import { PAUSE_WORD, useWorkerPause, WorkerPauseMark, type WorkerPauseState } from "./worker-pause";
 import { besideRuns, watchedRuns, type WaitingOn } from "./waiting-on";
@@ -149,6 +149,7 @@ export const WorkerRow = memo(function WorkerRow({
   onOpenThread,
   at,
   mark,
+  betweenTurns = false,
 }: {
   row: OverviewWorkerRow;
   feature: string;
@@ -172,6 +173,11 @@ export const WorkerRow = memo(function WorkerRow({
   at?: number | undefined;
   /** Its mark, where a finished worker's says more than its tone (done, archived). */
   mark?: DotState | undefined;
+  /**
+   * It works, or did a moment ago: its second line stays while it rests between two turns, with
+   * its age or its state's word, so the rows under it don't move up and down again.
+   */
+  betweenTurns?: boolean;
 }) {
   const openThread = useOpenThread();
   const parts = wide;
@@ -234,7 +240,7 @@ export const WorkerRow = memo(function WorkerRow({
           useBesideStore.getState().setTab("pr");
         }
       : undefined;
-  const twoLines = edgeSays || (!isWide && prChips.length > 0);
+  const twoLines = edgeSays || (!isWide && (betweenTurns || prChips.length > 0));
   const said =
     question !== undefined ? asksYouLine(question) : (doing ?? waiting?.label ?? row.now);
   const facts = [
@@ -371,7 +377,7 @@ export const WorkerRow = memo(function WorkerRow({
         {isWide && age}
       </span>
       {isWide
-        ? (edgeSays || hasChips) && (
+        ? (edgeSays || hasChips || betweenTurns) && (
             <span
               data-testid="overview-worker-line"
               className={cn("col-span-2 col-start-2 min-w-0 text-meta", WRAPPED)}
@@ -390,7 +396,9 @@ export const WorkerRow = memo(function WorkerRow({
                   className="mr-1.5 inline-flex h-lh items-center align-top"
                 />
               )}
-              {edgeSays && words}
+              {edgeSays
+                ? words
+                : !hasChips && <span className="text-muted-foreground">{STATUS_WORDS[tone]}</span>}
             </span>
           )
         : twoLines && (

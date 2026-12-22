@@ -18,7 +18,7 @@ import {
   Hand,
   type LucideIcon,
 } from "lucide-react";
-import { Fragment, use, type MouseEvent, type ReactNode } from "react";
+import { Fragment, use, useMemo, type MouseEvent, type ReactNode } from "react";
 
 import { useApi } from "@/api/context";
 import { openExternalUrl } from "@/api/open-external";
@@ -32,6 +32,7 @@ import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 import { PulseOnce, Swap } from "@/motion";
 import { useOpenThread } from "@/shell/thread-switcher";
+import { useHeldStatuses } from "@/sidebar/use-held-statuses";
 import { ThreadMachineMarker } from "@/thread/machine-marker";
 import { SavedWorkLine } from "@/thread/saved-work";
 import { lostAt as machineLostAt, machineLostLine } from "@/thread/saved-work-words";
@@ -39,9 +40,10 @@ import { useThreadsStore } from "@/stores/threads";
 
 import { useBesideLink } from "./beside-link";
 import {
-  calmCard,
   CardFactsContext,
+  cardShape,
   cardWorkerTone,
+  reshapedAtOnce,
   stageLineShown,
   useCardWorkerTone,
 } from "./card-tones";
@@ -429,6 +431,7 @@ function MergedFeatureLine({ card }: { card: FeatureCard }) {
 }
 
 function CalmFeatureLine({ card, worker }: { card: FeatureCard; worker: FeatureCardWorker }) {
+  const tone = useCardWorkerTone(worker);
   return (
     <div
       role="group"
@@ -443,10 +446,10 @@ function CalmFeatureLine({ card, worker }: { card: FeatureCard; worker: FeatureC
       <span
         data-testid="feature-card-worker"
         data-station={worker.station}
-        data-dot="working"
+        data-dot={tone}
         className="flex min-w-0 flex-1 items-center gap-2"
       >
-        <StatusDot state="working" still />
+        <StatusDot state={tone} still />
         <span className="flex min-w-0" title={worker.model}>
           <WorkerLink threadId={worker.threadId}>{worker.title}</WorkerLink>
         </span>
@@ -483,7 +486,12 @@ function LiveFeatureCard({
   workerTitle?: (threadId: ThreadId) => string | undefined;
 }) {
   const facts = use(CardFactsContext);
-  const calm = calmCard(card, (worker) => cardWorkerTone(worker, facts));
+  const shape = cardShape(card, (worker) => cardWorkerTone(worker, facts));
+  const shapes = useHeldStatuses(
+    useMemo(() => new Map([[card.feature, shape]]), [card.feature, shape]),
+    reshapedAtOnce,
+  );
+  const calm = shape !== "card" && shapes.get(card.feature) === "line";
   const summary = useFeatureSummary(card, !calm);
   const overlaps = overlapsOf(card);
   const foreign = foreignOverlaps(card);

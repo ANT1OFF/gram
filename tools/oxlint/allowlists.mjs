@@ -319,7 +319,6 @@ export const ALLOWLISTS = {
       "apps/web/src/orchestration/use-board-actions.ts": 1,
       "apps/web/src/orchestration/use-focus-on-open.ts": 1,
       "apps/web/src/orchestration/use-needs-you.ts": 1,
-      "apps/web/src/orchestration/use-workspace-statuses.ts": 2,
       "apps/web/src/orchestration/worker-pane.tsx": 4,
       "apps/web/src/orchestration/worker-row.tsx": 1,
       "apps/web/src/orchestration/workers-panel.tsx": 2,

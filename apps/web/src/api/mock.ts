@@ -1361,9 +1361,9 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Th
     }
     runtime.steer = input;
     runtime.steerDelivery = options?.interrupt === true ? "interrupt" : "steer";
-    if (options?.interrupt === true && runtime.summary.pendingRequests.length > 0) {
-      await this.interrupt(threadId);
-    }
+    if (runtime.summary.pendingRequests.length === 0) return;
+    if (options?.interrupt === true) await this.interrupt(threadId);
+    else this.#takeSteer(runtime);
   }
 
   async interrupt(threadId: ThreadId) {

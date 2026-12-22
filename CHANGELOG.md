@@ -1,5 +1,36 @@
 # Changelog
 
+## [2.1.1](https://github.com/ANT1OFF/gram/compare/v2.1.0...v2.1.1) (2026-12-22)
+
+
+### Features
+
+* **web:** let an embedding app keep a person's mode and palette ([#1438](https://github.com/ANT1OFF/gram/issues/1438)) ([b26fa6e](https://github.com/ANT1OFF/gram/commit/b26fa6ec441c672af76a0cb3442a9a1724b64d05))
+
+
+### Bug Fixes
+
+* count exit code 143 as a clean stop when Gram asked for it ([#1431](https://github.com/ANT1OFF/gram/issues/1431)) ([336ff19](https://github.com/ANT1OFF/gram/commit/336ff19b26d7dcb89d83c9d37fbf7a220e60c40d))
+* end the OpenCode server a launcher script leaves behind ([#1446](https://github.com/ANT1OFF/gram/issues/1446)) ([19a4f37](https://github.com/ANT1OFF/gram/commit/19a4f378131c60c75c833b634a3c159114b4f06e))
+* keep a queued message whose steer the agent never confirmed ([#1439](https://github.com/ANT1OFF/gram/issues/1439)) ([d6e3e84](https://github.com/ANT1OFF/gram/commit/d6e3e847ff7e16c7f26dbf8bc0cc7dd6542cd405))
+* keep conflicting shared files through brief disconnects ([#1426](https://github.com/ANT1OFF/gram/issues/1426)) ([67fd04f](https://github.com/ANT1OFF/gram/commit/67fd04ff649b0340b6e9c39061cfe99454f39250))
+* keep helper sentences that put a file name in backticks ([#1432](https://github.com/ANT1OFF/gram/issues/1432)) ([cf2fe42](https://github.com/ANT1OFF/gram/commit/cf2fe428db9d85af63ef71c5d51b2335a18e5179))
+* keep steered messages and notices in the order they were asked for ([#1451](https://github.com/ANT1OFF/gram/issues/1451)) ([8679254](https://github.com/ANT1OFF/gram/commit/86792542758c1007b94d1db84b5ee59d679c7ec9))
+* log GitHub's allowance once per window, not at every answer ([#1433](https://github.com/ANT1OFF/gram/issues/1433)) ([37fd249](https://github.com/ANT1OFF/gram/commit/37fd249c88fe2d2ffc0e828d7e010d6e05c3df56))
+* look less often for a leftover agent while ps keeps failing ([#1452](https://github.com/ANT1OFF/gram/issues/1452)) ([c096c81](https://github.com/ANT1OFF/gram/commit/c096c81766b94a38b6c016b99644ada9b9a9e725))
+* name the session that kept Gram from restarting for an update ([#1453](https://github.com/ANT1OFF/gram/issues/1453)) ([1c74cdf](https://github.com/ANT1OFF/gram/commit/1c74cdf673fe3597a190e23eee82ba3e04a04532))
+* save a person's steer before it goes out ([#1440](https://github.com/ANT1OFF/gram/issues/1440)) ([96d8363](https://github.com/ANT1OFF/gram/commit/96d83635540dedd4700294a3a3b8ac06ab647736))
+* **server:** read the thread list once for everyone who asks at the same time ([#1441](https://github.com/ANT1OFF/gram/issues/1441)) ([68ef505](https://github.com/ANT1OFF/gram/commit/68ef50564cd209670cf61c5b4fcb315671716c4b))
+* settle a notice whose steer was overtaken before the agent answered ([#1436](https://github.com/ANT1OFF/gram/issues/1436)) ([5ba9279](https://github.com/ANT1OFF/gram/commit/5ba92791c308564237031f7bb06a1bdc8c66bc5b))
+* use Claude family aliases in recommended models and settings ([#1427](https://github.com/ANT1OFF/gram/issues/1427)) ([cb8518e](https://github.com/ANT1OFF/gram/commit/cb8518e9fdd762034ab8184fde9f7e02e5623468))
+* **web:** streamed text, tool calls and busy lists no longer flicker ([#1447](https://github.com/ANT1OFF/gram/issues/1447)) ([5f7caa4](https://github.com/ANT1OFF/gram/commit/5f7caa4289a55108c98864cde79831df09dc9aae))
+
+
+### Performance Improvements
+
+* check a transcript's file links without rereading the thread ([#1430](https://github.com/ANT1OFF/gram/issues/1430)) ([4510ff0](https://github.com/ANT1OFF/gram/commit/4510ff0619b7fb53a1afa7e09a0f3ac44ef1985d))
+* read only a thread's opening to name it ([#1434](https://github.com/ANT1OFF/gram/issues/1434)) ([9fd47bf](https://github.com/ANT1OFF/gram/commit/9fd47bf358da314d8c2dada3a683a895325d3b46))
+
 ## [2.1.0](https://github.com/ANT1OFF/gram/compare/v2.0.0...v2.1.0) (2026-12-21)
 
 

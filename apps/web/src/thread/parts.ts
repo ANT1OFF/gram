@@ -31,11 +31,34 @@ export function isToolPart(part: MessagePart): part is AnyToolPart {
 export const toolNameOf = (part: AnyToolPart) =>
   part.type === "dynamic-tool" ? part.toolName : part.type.slice("tool-".length);
 
+const PATH_FIELDS: ReadonlySet<string> = new Set([
+  "file_path",
+  "filePath",
+  "notebook_path",
+  "path",
+]);
+
+const CLOSED_STRING = /(?:^|[^\\])(?:\\\\)*"\s*$/;
+
+/**
+ * A tool call as its card reads it: while its input streams in, less a path that hasn't all
+ * arrived. Half a path names another file or folder, which a card would show and take back with
+ * every delta.
+ */
+export function readablePart<P extends AnyToolPart>(part: P): P {
+  if (part.state !== "input-streaming") return part;
+  const { input, rawInput } = part as { input?: unknown; rawInput?: unknown };
+  if (typeof input !== "object" || input === null || typeof rawInput !== "string") return part;
+  const last = Object.keys(input).at(-1);
+  if (last === undefined || !PATH_FIELDS.has(last) || CLOSED_STRING.test(rawInput)) return part;
+  return { ...part, input: { ...input, [last]: undefined } };
+}
+
 /** The files a tool call changed, read into the shared shape; `[]` for a call that changes none. */
 export const partEdits = (part: AnyToolPart): FileEdit[] =>
   fileEditsOf(
     toolNameOf(part),
-    part.input,
+    readablePart(part).input,
     part.state === "output-available" ? part.output : undefined,
   );
 
