@@ -963,6 +963,7 @@ POST /embed/v1/thread-messages
 { "threadId": "...", "person": { "id": "user-7", "name": "Ada" }, "key": "m-1", "text": "Look at the tests.", "mode": "queue" }
 → 200 { "queued": false }
 → 200 { "queued": true }
+→ 200 { "queued": false, "unconfirmed": true }
 
 POST /embed/v1/thread-interrupt
 { "threadId": "...", "person": { "id": "user-7" } }
@@ -972,6 +973,7 @@ POST /embed/v1/thread-interrupt
 - The message is the person's own, as one they typed: it is shown as theirs, recorded as their `thread.send` or `thread.steer`, and `person.id` is the id the proxy's statement gives them ([sign-in through a proxy](DOCKER.md#sign-in-through-a-proxy)). The platform decides that the person may write in the thread; the server trusts it to say who they are, as it does for a thread started for someone.
 - With `person.name`, the agent reads `[Written by <name>.]` above the message (below where it came from, for a conversation's), so it can tell apart several people a platform writes for as one subject, such as a subject no person signs in as that several members write through. The name is put on one line, with brackets and line breaks taken out, at most 120 characters. The transcript keeps the words as they were written. The name is the platform's to vouch for: it names the writer to the agent and grants nothing.
 - `mode` is `queue` (the default: sent now on a thread at rest, else after the running turn, `queued: true`), `steer` (into the running turn, cancelling nothing) or `interrupt` (the turn stops and the agent answers this). A steer the thread can't take now, with no turn running or an agent that can't, is sent as `queue` would send it.
+- `unconfirmed: true` on a `steer` or an `interrupt` means the agent hasn't said, within 20 seconds, whether it took the message. Gram goes on with the message by itself and delivers it at most once, so don't send it again under a new `key`. Under the same one it answers what became of it: delivered, queued, still `unconfirmed`, or `409` when the thread could no longer take it or the server restarted before the agent answered. After a restart, look in the thread before sending it again.
 - `key` names the message, 1 to 128 letters, digits, `_` or `-`. Sent again, it is the same message and answers what the first answered, so a caller that retries delivers once. Unlike a note's, it is kept with the thread.
 - A thread on a machine started for one person is written in and stopped only for that person: anyone else gets `409` with why.
 - A stop is a person's Stop: a thread waiting out a provider limit stops waiting too, and a turn that meets a limit as it stops ends with the limit as its error. Nothing resumes the thread on its own after it; the person's next message does.
