@@ -217,8 +217,12 @@ export const WorkerRow = memo(function WorkerRow({
   const hostId = useThreadHost(row.threadId);
   const sent = useThreadSent(row.threadId);
   const machine = useMachineMark(hostId, sent);
+  const job = useRowJob(row.threadId);
+  const busyJob = job?.active === true && !asking && !row.failed && !starting ? job : undefined;
   const edgeSays =
-    starting || (routine ? doing !== undefined : waiting !== undefined || nowLineShown(row));
+    starting ||
+    busyJob !== undefined ||
+    (routine ? doing !== undefined : waiting !== undefined || nowLineShown(row));
   const cardChips = useWorkerPrChips(row.threadId, row.prs);
   const prChips = parts === undefined ? cardChips : parts.order(cardChips);
   const chipMax = isWide ? WIDE_PR_CHIPS : MAX_PR_CHIPS;
@@ -243,7 +247,9 @@ export const WorkerRow = memo(function WorkerRow({
       : undefined;
   const twoLines = edgeSays || (!isWide && (betweenTurns || prChips.length > 0));
   const said =
-    question !== undefined ? asksYouLine(question) : (doing ?? waiting?.label ?? row.now);
+    question !== undefined
+      ? asksYouLine(question)
+      : (busyJob?.title ?? doing ?? waiting?.label ?? row.now);
   const facts = [
     row.title,
     ...(unread ? ["unread"] : []),
@@ -304,14 +310,14 @@ export const WorkerRow = memo(function WorkerRow({
     >
       {STARTING}
     </span>
-  ) : doing !== undefined ? (
+  ) : busyJob === undefined && doing !== undefined ? (
     <span
       data-testid="overview-worker-doing"
       className={cn("min-w-0 text-meta text-muted-foreground", !isWide && "truncate")}
     >
       {doing}
     </span>
-  ) : waiting !== undefined ? (
+  ) : busyJob === undefined && waiting !== undefined ? (
     lineWait !== undefined && (
       <WaitingLine
         waiting={lineWait}
@@ -325,6 +331,7 @@ export const WorkerRow = memo(function WorkerRow({
       row={row}
       asking={asking}
       question={question}
+      job={busyJob}
       tone={tone}
       prs={shownPrs}
       wrap={isWide}
@@ -655,6 +662,7 @@ function WorkerNow({
   row,
   asking,
   question,
+  job,
   tone,
   prs = NO_PRS,
   wrap = false,
@@ -662,13 +670,14 @@ function WorkerNow({
   row: OverviewWorkerRow;
   asking: boolean;
   question?: string | undefined;
+  /** The job it runs, or what its next one waits behind. */
+  job?: { readonly title: string; readonly line: string } | undefined;
   tone: RailTone;
   prs?: readonly { readonly number: number }[];
   wrap?: boolean;
 }) {
   const cut = wrap ? "inline" : "truncate";
-  const job = useRowJob(row.threadId);
-  if (job?.active !== true && !nowLineShown(row)) {
+  if (job === undefined && !nowLineShown(row)) {
     return (
       <span
         data-testid="overview-worker-state"
@@ -681,7 +690,7 @@ function WorkerNow({
   const words =
     question !== undefined
       ? asksYouLine(question)
-      : job?.active === true
+      : job !== undefined
         ? job.title
         : nowBesidePrs(edgeWords(row.now), prs);
   return (
@@ -693,11 +702,7 @@ function WorkerNow({
         asking ? "text-status-needs" : row.failed ? "text-destructive" : "text-muted-foreground",
       )}
     >
-      <span
-        data-testid="overview-worker-now"
-        title={job?.active === true ? job.line || undefined : undefined}
-        className={cut}
-      >
+      <span data-testid="overview-worker-now" title={job?.line || undefined} className={cut}>
         {words}
       </span>
     </Swap>

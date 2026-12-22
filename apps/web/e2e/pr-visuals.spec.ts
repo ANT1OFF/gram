@@ -192,70 +192,45 @@ const shot = async (name: string, target: ReturnType<Page["locator"]>) => {
 
 // One mode: the marks are data attributes and names, the same in either palette.
 for (const mode of ["dark"] as const) {
-  test(`PRs read at a glance in the overview and on the feature card, ${mode}`, async ({
+  test(`PRs read at a glance in the Work list and on the feature card, ${mode}`, async ({
     page,
   }) => {
     const made = await start(page, mode);
     await seedPrs(page, made);
-    const overview = page.getByTestId("overview-sidebar");
-    // A row's chips sit after its title only while the whole title fits beside them (the title
-    // wins), so the overview is given room to show the live worker's chips read here.
-    await page.getByTestId("left-resize").focus();
-    for (let i = 0; i < 12; i++) await page.keyboard.press("ArrowRight");
-    const chips = overview.locator(
-      `[data-testid="overview-pr-chips"][data-thread-id="${made.live}"] [data-testid="overview-pr-chip"]`,
-    );
-    await expect(chips).toHaveCount(2);
-    const chipOf = (threadId: string) =>
-      overview.locator(
-        `[data-testid="overview-pr-chips"][data-thread-id="${threadId}"] [data-testid="overview-pr-chip"]`,
-      );
-    // Each chip leads with its state's glyph; the live worker's failing CI is its own to fix and
-    // its merge is armed.
-    await expect(chips.nth(0).locator('[data-pr-mark="state"]')).toHaveAttribute(
-      "data-kind",
-      "open",
-    );
-    await expect(chips.nth(1).locator('[data-pr-mark="state"]')).toHaveAttribute(
-      "data-kind",
-      "draft",
-    );
-    await expect(chips.nth(0).locator("[data-checks]")).toHaveAttribute("data-checks", "fixing");
-    await expect(chips.nth(0)).toHaveAttribute("data-merge", "armed");
-    await expect(chips.nth(0)).toHaveAttribute("data-tone", "plain");
+    const list = page.getByTestId("workers-panel");
+    const chipsOf = (threadId: string) =>
+      list.locator(`[data-testid="overview-pr-chips"][data-thread-id="${threadId}"]`);
+    const chipOf = (threadId: string) => chipsOf(threadId).getByTestId("overview-pr-chip");
+    // One chip a row, the pull request that most needs someone, and a count of the rest. It leads
+    // with its state's glyph; the live worker's failing CI is its own to fix and its merge is armed.
+    const chip = chipOf(made.live);
+    await expect(chip).toHaveCount(1);
+    await expect(chipsOf(made.live).getByTestId("overview-pr-more")).toHaveText("+1");
+    await expect(chip.locator('[data-pr-mark="state"]')).toHaveAttribute("data-kind", "open");
+    await expect(chip.locator("[data-checks]")).toHaveAttribute("data-checks", "fixing");
+    await expect(chip).toHaveAttribute("data-merge", "armed");
+    await expect(chip).toHaveAttribute("data-tone", "plain");
     // The held worker, at work, conflicts and waits on #214.
     await expect(chipOf(made.held)).toHaveAttribute("data-merge", "conflicts");
     await expect(chipOf(made.held)).toHaveAccessibleName(/merges after acme\/api#214/);
-    // The asking one's words and its chip share its second line; the Workers tab, a status line
-    // wide, shows its held merge too.
-    await expect(chipOf(made.asking)).toHaveCount(1);
-    await shot(`${mode}-overview`, overview);
-    const panel = page.getByTestId("workers-panel");
-    const panelChipOf = (threadId: string) =>
-      panel.locator(
-        `[data-testid="overview-pr-chips"][data-thread-id="${threadId}"] [data-testid="overview-pr-chip"]`,
-      );
-    await page.getByLabel("Message", { exact: true }).focus();
-    await page.keyboard.press("ControlOrMeta+KeyJ");
-    await expect(panel).toBeVisible();
-    await expect(panelChipOf(made.asking)).toHaveAttribute("data-merge", "held");
-    await expect(panelChipOf(made.asking)).toHaveAccessibleName(
+    // The asking one's chip is under its words, with its held merge.
+    await expect(chipOf(made.asking)).toHaveAttribute("data-merge", "held");
+    await expect(chipOf(made.asking)).toHaveAccessibleName(
       /merge paused by the orchestrator: after the 0\.2\.0 release/,
     );
-    await expect(panelChipOf(made.asking).locator('[data-pr-mark="review"]')).toHaveAttribute(
+    await expect(chipOf(made.asking).locator('[data-pr-mark="review"]')).toHaveAttribute(
       "data-kind",
       "approved",
     );
-    await page.keyboard.press("ControlOrMeta+KeyJ");
-    await expect(panel).toBeHidden();
-    await chips.nth(0).hover();
+    await shot(`${mode}-work`, list);
+    await chip.hover();
     const card = page.getByTestId("overview-pr-card");
     await expect(card).toContainText("Retry the queue with backoff");
     await expect(card).toContainText("acme/api#214");
     await expect(card.getByTestId("pr-mark-lines")).toContainText("its worker is fixing them");
     await expect(card.getByTestId("pr-mark-lines")).toContainText("Merges when ready");
     await expect(card.getByTestId("pr-diff-stat")).toHaveText("+120−146 files");
-    await shot(`${mode}-overview-card`, card);
+    await shot(`${mode}-work-card`, card);
     await page.mouse.move(800, 10);
     await shot(`${mode}-feature-card`, page.getByTestId("feature-card").first());
   });

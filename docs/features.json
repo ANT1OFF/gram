@@ -58,7 +58,7 @@
         "docs/AGENTS_AND_FEATURES.md#other-worker-models"
       ],
       "ui": {
-        "where": "An orchestrator's Workers list: Ctrl+J, or the right panel's Workers",
+        "where": "An orchestrator's Work list: Ctrl+J, or the right panel's Work",
         "route": "/",
         "steps": [
           {

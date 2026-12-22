@@ -155,16 +155,38 @@ test("a worker's question is answered from its row, with Undo at hand", async ({
   await openOrchestrator(page, made.orchestratorThreadId);
   const asking = threadRow(page, made.choosing);
   await expect(group(page, "needs")).toContainText(/Needs you/);
-  const answers = asking.locator("xpath=ancestor-or-self::*[1]/..").getByTestId("work-answer");
-  await expect(answers).toHaveText(["uv only", "Keep both"]);
+  // Each choice explains itself there, so its row doesn't offer them bare: the person sees all of
+  // what they agree to, or opens it.
+  const answers = group(page, "needs").getByTestId("work-answer");
+  await expect(asking).toBeVisible();
+  await expect(answers).toHaveCount(0);
+  await page.evaluate((id) => {
+    window.gramMock!.simulateRequest(
+      id as never,
+      {
+        kind: "question",
+        id: "r-bare" as never,
+        toolUseId: "toolu_bare",
+        questions: [
+          {
+            question: "Which queue does it read from?",
+            header: "Queue",
+            multiSelect: false,
+            options: [{ label: "Mail" }, { label: "Jobs" }],
+          },
+        ],
+      } as never,
+    );
+  }, made.working);
+  await expect(answers).toHaveText(["Mail", "Jobs"]);
   await answers.last().click();
-  await expect(page.getByTestId("inbox-line-undo")).toContainText("Keep both");
+  await expect(page.getByTestId("inbox-line-undo")).toContainText("Jobs");
   await expect
     .poll(
       () =>
         page.evaluate(
           (id) => window.gramMock!.world.summary(id as never).pendingRequests.length,
-          made.choosing as string,
+          made.working as string,
         ),
       { timeout: 15_000 },
     )
@@ -305,6 +327,8 @@ test("a stopped worker waits under Needs you, a red build stays its worker's, an
   await expect(needs.locator(`[data-thread-id="${made.stopped}"]`)).toHaveCount(1);
   await expect(needs.locator(`[data-thread-id="${made.failing}"]`)).toHaveCount(0);
 
+  await page.goto("/t/t-flaky");
+  await expect(threadRow(page, "t-flaky")).toBeVisible();
   const quiet = await page.evaluate(() => window.gramMock!.simulateNoCi());
   await openOrchestrator(page, quiet.orchestratorThreadId);
   await expect(list(page).getByTestId("board-no-ci")).toContainText(
@@ -381,8 +405,13 @@ test.describe("on a phone", () => {
     await expect(rows(page, "ship")).toHaveCount(1);
     await page.getByTestId("ship").tap();
     await expect(sheet(page).getByTestId("ship-row")).toHaveCount(2);
-    const box = (await sheet(page).boundingBox())!;
-    expect(Math.round(box.width)).toBe(page.viewportSize()!.width);
-    expect(Math.round(box.y + box.height)).toBe(page.viewportSize()!.height);
+    // Along the bottom, the window's whole width, once it has risen.
+    const { width, height } = page.viewportSize()!;
+    await expect
+      .poll(async () => {
+        const box = (await sheet(page).boundingBox())!;
+        return [Math.round(box.width), Math.round(box.y + box.height)];
+      })
+      .toEqual([width, height]);
   });
 });

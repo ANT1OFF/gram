@@ -97,8 +97,8 @@ const IN_PANEL = { reviewRequestsPlacement: "panel", openPrsPlacement: "panel" }
 
 /** Shows the right panel on its Reviews tab, where the lists placed there are. */
 const toPanel = async (page: Page) => {
-  await page.keyboard.press("ControlOrMeta+Alt+b");
   const panel = page.getByTestId("right-panel");
+  if (!(await panel.isVisible())) await page.keyboard.press("ControlOrMeta+Alt+b");
   await openPanelTab(panel, /Reviews/);
   await expect(panel.getByRole("tab", { name: /Reviews/ })).toHaveAttribute(
     "aria-selected",
@@ -306,6 +306,7 @@ test("⌘J puts the keys in the Work list, again hides it, and opens it from any
   await expect(overview(page)).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+KeyJ");
   await expect(list).toBeVisible();
+  await expect.poll(focused).toBe("workers-panel-row");
   await page.keyboard.press("ControlOrMeta+KeyJ");
   await expect(list).toBeHidden();
 });

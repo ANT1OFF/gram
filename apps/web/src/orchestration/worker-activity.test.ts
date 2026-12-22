@@ -19,7 +19,7 @@ import { railTone, TONE_DOT } from "./rail-model";
 import { isBusy, workerActivity } from "./wait-model";
 import { triagedQuestions, workerActivities, workerRow, workerTones } from "./workers-model";
 
-// The one busy selector Quiet, the sidebar's worker rows and the Board share: a live turn and a
+// The one busy selector Quiet, the sidebar's worker rows and the Work list share: a live turn and a
 // wait on automation are busy, a stop that needs somebody is attention, finished work is done.
 
 const NOW = new Date(2026, 9, 20, 17, 16).getTime();
@@ -168,7 +168,7 @@ describe("the busy selector", () => {
   });
 });
 
-/** A worker's line on its feature card, as the Board and the sidebar read it. */
+/** A worker's line on its feature card, as the Work list and the sidebar read it. */
 const card = (entry: WorkerLedgerEntry): FeatureCardWorker => ({
   threadId: entry.threadId,
   title: entry.title,
@@ -181,7 +181,7 @@ const card = (entry: WorkerLedgerEntry): FeatureCardWorker => ({
   overlapFiles: [],
 });
 
-describe("Quiet, the Board and the sidebar", () => {
+describe("Quiet, the Work list and the sidebar", () => {
   const cases: readonly { name: string; entry: WorkerLedgerEntry; busy: boolean }[] = [
     { name: "live turn", entry: worker("working", {}, "running"), busy: true },
     {
@@ -212,7 +212,7 @@ describe("Quiet, the Board and the sidebar", () => {
     const quiet = dotTone(row);
     expect(quiet === "working" || quiet === "waiting").toBe(busy);
 
-    // The Board's chip.
+    // The Work list's chip.
     const board = railTone(card(entry), {
       asking: new Set(),
       status: () => entry.status,

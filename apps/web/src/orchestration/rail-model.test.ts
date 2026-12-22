@@ -206,7 +206,7 @@ const staged = (current: string) => ({
   stage: { plan: ["merge", "verify", "publish"], current },
 });
 
-describe("the Board's groups", () => {
+describe("the Work list's groups", () => {
   it("lists every group a feature can move to, the workspace's first", () => {
     expect(
       groupNames({ release: { features: [] } }, [{ group: "spike" }, {}, { group: "release" }]),
@@ -230,7 +230,7 @@ describe("a line still going", () => {
   });
 });
 
-describe("lines that leave the Board", () => {
+describe("lines that leave the Work list", () => {
   const closed = worker("c", { title: "Release notes", state: "done", station: "review" });
 
   it("keeps a worker that reported done while it has a PR open or something pending, as the sidebar does", () => {

@@ -22,7 +22,7 @@ test("the palette opens short on destinations, filters by kind and lists a group
   const groups = palette.getByRole("group");
   await expect(groups.first()).toHaveAccessibleName("Go to");
   const suggested = palette.getByRole("group", { name: "Go to" }).getByRole("option");
-  await expect(suggested.nth(0)).toContainText("Workers");
+  await expect(suggested.nth(0)).toContainText("Work");
   await expect(suggested.nth(0).locator("kbd")).toHaveText(/J$/);
   await expect(suggested.nth(1)).toContainText("Memory");
   await expect(suggested.nth(2)).toContainText("Focus");

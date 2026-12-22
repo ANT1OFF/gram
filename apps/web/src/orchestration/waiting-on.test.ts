@@ -31,7 +31,7 @@ import {
 import { workerRow, workerTones, workerWaitings } from "./workers-model";
 
 // The one "waiting on" model: what a calm worker or orchestrator waits on, as one short label and
-// a hover that lists every wait, read the same by the sidebar, the Board and ⌘J.
+// a hover that lists every wait, read the same by the sidebar, the Work list and ⌘J.
 
 const NOW = Date.UTC(2026, 10, 3, 7, 0);
 const clock = waitClock(NOW, { timeZone: "UTC" });
@@ -558,7 +558,7 @@ describe("waiting is never needs you", () => {
     }
   });
 
-  it("gives the Board's chip the same label and hover", () => {
+  it("gives the Work list's chip the same label and hover", () => {
     const card = {
       feature: "waits",
       station: "checks" as const,

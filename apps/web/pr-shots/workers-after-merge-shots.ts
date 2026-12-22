@@ -66,7 +66,7 @@ const openReleaseAfterMerge = async (page: Page, running: boolean) => {
   }, running);
   await openOrchestrator(page, made.orchestratorThreadId);
   await page.waitForLoadState("networkidle");
-  await openPanelTab(page.getByTestId("right-panel"), "Workers");
+  await openPanelTab(page.getByTestId("right-panel"), "Work");
   await expect(panel(page).getByTestId("workers-panel-row").first()).toBeVisible();
   await page.waitForLoadState("networkidle");
 };

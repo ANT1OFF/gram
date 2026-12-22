@@ -543,10 +543,7 @@ export const createThreadsSlice = (
   },
 });
 
-const withReconciledSlices = <T extends Partial<ThreadsState>>(
-  state: ThreadsState,
-  update: T,
-): T =>
+const withReconciledSlices = <T extends Partial<ThreadsState>>(state: ThreadsState, update: T): T =>
   update !== state &&
   "byId" in update &&
   update.byId !== undefined &&

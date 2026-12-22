@@ -1237,7 +1237,10 @@ export interface GramHandle {
   readonly look: PersonLookHandle;
   /** Moves the window to a path under the app. */
   navigate(to: string): Promise<void>;
-  /** Takes the app off the page. A page mounts it once: after this, load the page again. */
+  /**
+   * Takes the app off the page and closes its connection. The same page can mount it again, against
+   * the same server, without loading: what it knew of the threads is there at once.
+   */
   unmount(): void;
 }
 

@@ -79,13 +79,17 @@ export function workersPanelRowKeys(event: KeyboardEvent<HTMLElement>): void {
   if (movePanelRow(event.currentTarget, event.target, event.key)) event.preventDefault();
 }
 
-/** Moves the focus from the row `target` is in as `key` (an arrow, Home or End) does, if it does. */
+const precedes = (target: Element) => (row: HTMLElement) =>
+  (row.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+
+/** Moves the focus from the row `target` is in, or under, as `key` (an arrow, Home or End) does, if it does. */
 export function movePanelRow(list: HTMLElement, target: unknown, key: string): boolean {
-  const from = target instanceof Element ? target.closest<HTMLElement>(KEYED_ROWS) : null;
-  if (from === null) return false;
+  if (!(target instanceof Element) || !list.contains(target)) return false;
   const rows = [...list.querySelectorAll<HTMLElement>(KEYED_ROWS)].filter(
     (row) => row.closest("[hidden]") === null,
   );
+  const from = target.closest<HTMLElement>(KEYED_ROWS) ?? rows.findLast(precedes(target));
+  if (from === undefined) return false;
   const at = rows.indexOf(from);
   const next =
     key === "ArrowDown"

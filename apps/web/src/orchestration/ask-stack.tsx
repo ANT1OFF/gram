@@ -68,7 +68,7 @@ export const askedQuestions = (asks: readonly Ask[]): AskedQuestions => ({
 });
 
 /**
- * `workspaceId`'s open questions as its stack still asks them: the Board's band, the orchestrator's
+ * `workspaceId`'s open questions as its stack still asks them: the Work list's band, the orchestrator's
  * banner and the workspace's status count these, so an answered or snoozed one leaves them all.
  */
 export function useAskedQuestions(workspaceId: WorkspaceId | undefined): AskedQuestions {

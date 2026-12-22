@@ -1,24 +1,23 @@
 import { DEFAULT_SETTINGS } from "@gram/contracts";
-import { expect, test, type WebSocketRoute } from "@playwright/test";
+import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 
 // A synthetic cell speaking the real RPC wire to the built package. Authentication stays at
 // the host's HTTP boundary; the refresh callback never supplies a credential to Gram.
-test("an embedded session renews after a rejected reconnect, preserving its page", async ({
-  page,
-}) => {
-  let socket: WebSocketRoute | undefined;
-  let accepting = true;
-  let renewals = 0;
-  let subscriptions = 0;
-  await page.route("**/cell/?boot=0", (route) => route.fulfill({ status: accepting ? 200 : 401 }));
-  await page.route("**/renew", async (route) => {
-    renewals++;
-    accepting = true;
-    await route.fulfill({ status: 200 });
-  });
+const fakeCell = async (
+  page: Page,
+  {
+    accepts = () => true,
+    opened = () => {},
+    subscribed = () => {},
+  }: {
+    accepts?: () => boolean;
+    opened?: (ws: WebSocketRoute) => void;
+    subscribed?: () => void;
+  },
+) => {
   await page.routeWebSocket("**/cell/ws", async (ws) => {
-    socket = ws;
-    if (!accepting) {
+    opened(ws);
+    if (!accepts()) {
       await ws.close({ code: 1008 });
       return;
     }
@@ -37,7 +36,7 @@ test("an embedded session renews after a rejected reconnect, preserving its page
           success({ ...DEFAULT_SETTINGS, hosting: { enabled: true } });
           break;
         case "events.subscribe":
-          subscriptions++;
+          subscribed();
           send({
             _tag: "Chunk",
             requestId: frame.id,
@@ -56,6 +55,30 @@ test("an embedded session renews after a rejected reconnect, preserving its page
       }
     });
   });
+};
+
+test("an embedded session renews after a rejected reconnect, preserving its page", async ({
+  page,
+}) => {
+  let socket: WebSocketRoute | undefined;
+  let accepting = true;
+  let renewals = 0;
+  let subscriptions = 0;
+  await page.route("**/cell/?boot=0", (route) => route.fulfill({ status: accepting ? 200 : 401 }));
+  await page.route("**/renew", async (route) => {
+    renewals++;
+    accepting = true;
+    await route.fulfill({ status: 200 });
+  });
+  await fakeCell(page, {
+    accepts: () => accepting,
+    opened: (ws) => {
+      socket = ws;
+    },
+    subscribed: () => {
+      subscriptions++;
+    },
+  });
   await page.goto("/w/acme/govern/limits?session-test");
   const draft = page.getByTestId("fixture-cap");
   await draft.fill("321");
@@ -70,4 +93,54 @@ test("an embedded session renews after a rejected reconnect, preserving its page
   await expect(page.getByTestId("session-expired")).toHaveCount(0);
   await expect(draft).toHaveValue("321");
   await expect(page).toHaveURL(address);
+});
+
+test("taken off the page it closes its connection, and mounts again where it was without loading", async ({
+  page,
+}) => {
+  let opens = 0;
+  const open = new Set<WebSocketRoute>();
+  let subscriptions = 0;
+  await page.route("**/cell/?boot=0", (route) => route.fulfill({ status: 200 }));
+  await fakeCell(page, {
+    opened: (ws) => {
+      opens++;
+      open.add(ws);
+      ws.onClose(() => {
+        open.delete(ws);
+      });
+    },
+    subscribed: () => {
+      subscriptions++;
+    },
+  });
+  await page.goto("/w/acme/govern/limits?session-test");
+  await expect(page.getByTestId("fixture-cap")).toBeVisible();
+  await expect.poll(() => subscriptions).toBeGreaterThan(0);
+  await page.evaluate(() => {
+    document.documentElement.dataset["witness"] = "same page";
+  });
+
+  for (const round of [1, 2]) {
+    await page.evaluate(() => window.embed!.unmount());
+    await expect(page.getByTestId("app-shell")).toHaveCount(0);
+    await expect.poll(() => open.size).toBe(0);
+    const before = { opens, subscriptions };
+    await page.waitForTimeout(1_500);
+    expect(opens, `redials after unmount ${round}`).toBe(before.opens);
+    // Your own pages take the address meanwhile; mounted again it opens on the one there now.
+    const path = round === 1 ? "/w/acme/govern/members" : "/w/acme/govern/limits";
+    await page.evaluate(async (to) => {
+      window.history.pushState({}, "", `${to}?session-test`);
+      await window.embedMount!();
+    }, path);
+    await expect(page.locator(`[data-testid="embed-page"]`)).toHaveAttribute(
+      "data-path",
+      path.replace("/w/acme", ""),
+    );
+    await expect.poll(() => subscriptions).toBeGreaterThan(before.subscriptions);
+    await expect.poll(() => open.size).toBe(1);
+  }
+  await expect(page.locator("html")).toHaveAttribute("data-witness", "same page");
+  await expect(page.locator("html")).not.toHaveAttribute("data-embed-error", /.*/);
 });

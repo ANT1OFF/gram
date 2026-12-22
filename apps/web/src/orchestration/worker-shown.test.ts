@@ -142,7 +142,7 @@ describe("workerShown", () => {
   });
 });
 
-describe("the sidebar and the Board", () => {
+describe("the sidebar and the Work list", () => {
   it("show the same workers from the same ledger and cards", () => {
     const askKeys = new Map([[id("asking"), "ask-1"]]);
     const sidebar = overviewFeatures([card], askKeys, over, [
@@ -155,7 +155,7 @@ describe("the sidebar and the Board", () => {
     expect(tally.live).toBe(SHOWN.length);
   });
 
-  it("let a feature with nothing left to show leave both, the Board's line for Done", () => {
+  it("let a feature with nothing left to show leave both, the Work list's line for Done", () => {
     const finished: FeatureCard = {
       ...card,
       feature: "shipped",

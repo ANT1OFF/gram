@@ -183,9 +183,11 @@ test("a worker a routine started says so under its header", async ({ page }) => 
   const line = page.getByTestId("worker-banner-routine");
   await expect(line).toHaveText(/From routine Daily CI triage/);
   // Any other worker says nothing of routines.
+  await openOrchestrator(page, made.orchestratorThreadId);
   await openWorkerFull(page, made.working);
   await expect(page.getByRole("heading", { name: /^Worker: / })).toBeVisible();
   await expect(page.getByTestId("worker-banner-routine")).toHaveCount(0);
+  await openOrchestrator(page, made.orchestratorThreadId);
   await openWorkerFull(page, made.briefed);
   await line.getByTestId("worker-banner-routines").click();
   await expect(page).toHaveURL(/\/settings\/routines/);

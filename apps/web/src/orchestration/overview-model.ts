@@ -91,7 +91,7 @@ export interface OverviewWorkerRow {
   readonly tone?: RailTone | undefined;
   /** Its last report, from the ledger. */
   readonly report?: ReportNext | undefined;
-  /** What it waits on at rest (`workerWaitings`), as the Board and ⌘J say it. */
+  /** What it waits on at rest (`workerWaitings`), as the Work list and ⌘J say it. */
   readonly waiting?: WaitingOn | undefined;
 }
 
@@ -122,7 +122,7 @@ export interface RunningWorker {
  * brief, the workers that show in the card's order. `askKeys` maps a worker to the ask of its in
  * the stack.
  *
- * Which workers show is `workerShown`, the Board's rule too. `over` is the workers the workspace's
+ * Which workers show is `workerShown`, the Work list's rule too. `over` is the workers the workspace's
  * ledger still has and whether each one's work is over (`ledgerWorkersOver`), once it is read. A
  * worker closed with its worktree leaves the ledger, but its feature's card keeps it as it last
  * was, so only a worker the ledger has shows. The feature's station is the least advanced of those
@@ -238,7 +238,7 @@ export function reuseOverviewFeatures(
 /**
  * The server's activity line ("Running grep -n x src/a.ts", "Reading /Users/…/a.ts", "Thinking")
  * in the overview's plain words: what kind of thing it does ("Running a command", "Reading code",
- * "Thinking"), never the command or a path. The words are the Board's (`activityGist`).
+ * "Thinking"), never the command or a path. The words are the Work list's (`activityGist`).
  */
 export const plainActivity = (activity: string): string => {
   const gist = activityGist(activity);
@@ -259,7 +259,7 @@ export interface RowLive {
 }
 
 /**
- * A worker row's tone: its live tone (`workerTones`), the one the Board, ⌘J and Quiet read; before
+ * A worker row's tone: its live tone (`workerTones`), the one the Work list, ⌘J and Quiet read; before
  * the ledger is read, its card's by `workerTone`.
  */
 export const rowTone = (

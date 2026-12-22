@@ -315,7 +315,7 @@ function NewGroupDialog({
   );
 }
 
-/** "Paused", beside a feature's name on the Board and in its sheet. */
+/** "Paused", beside a feature's name on the Work list and in its sheet. */
 export function PausedBadge({ testId }: { testId: string }) {
   return (
     <span

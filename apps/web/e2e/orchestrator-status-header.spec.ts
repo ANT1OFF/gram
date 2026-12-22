@@ -1,12 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { openOrchestrator, threadRow } from "./thread-row";
+import { openOrchestrator } from "./thread-row";
 
 // The line over the orchestrator's chat and its quiet stream, over the realistic scenario: the line
-// says only what nothing else does (Since you left), digests that changed nothing for the user fold
-// into one update with the orchestrator's replies to them, a merge still stands in the chat, and
-// Show all activity, a view option in the title bar's "…" (or finding a folded reply), brings every
-// digest and reply back.
+// says only what nothing else does (Since you left), the chat leaves out digests and the replies to
+// those that changed nothing for the user, and Show activity (or finding such a reply) brings them.
 
 /** The realistic "Gram" orchestrator, opened from the overview; what the scenario made. */
 const openRealistic = async (page: Page) => {
@@ -29,27 +27,18 @@ const openRealistic = async (page: Page) => {
   return made;
 };
 
-const quietUpdates = (page: Page) =>
-  page.locator('[data-testid="update-block"][data-quiet="true"]');
-
-/** Opens a thread from its sidebar row. */
-const openThreadRow = async (page: Page, threadId: string) => {
-  await threadRow(page, threadId).click();
-  await page.waitForURL(new RegExp(`/t/${threadId}$`));
-};
-
-/** Show all activity, from the title bar's "…" under View, where the window's view options are. */
-const allActivityItem = async (page: Page) => {
+/** Show activity, from the title bar's "…" under View, where the window's view options are. */
+const activityItem = async (page: Page) => {
   await page.getByTestId("titlebar-overflow").click();
   await page.getByTestId("menu-view").click();
-  const item = page.getByTestId("menu-all-activity");
+  const item = page.getByTestId("menu-activity");
   await expect(item).toBeVisible();
   return item;
 };
 
-/** Turns Show all activity over; one toggle, the menu closes on it. */
-const toggleAllActivity = async (page: Page) => {
-  await (await allActivityItem(page)).click();
+/** Turns Show activity over; one toggle, the menu closes on it. */
+const toggleActivity = async (page: Page) => {
+  await (await activityItem(page)).click();
   await expect(page.getByTestId("titlebar-overflow-menu")).toHaveCount(0);
 };
 
@@ -61,13 +50,13 @@ const closeMenu = async (page: Page) => {
   await expect(page.getByTestId("titlebar-overflow-menu")).toHaveCount(0);
 };
 
-test("the line over the chat says only Since you left; the counts are the sidebar's", async ({
+test("the line over the chat says only Since you left; the counts are the Work list's", async ({
   page,
 }) => {
   const made = await openRealistic(page);
   const header = page.getByTestId("status-header");
-  // No running, review or merged counts: the sidebar and the Board say them. No switch either:
-  // Show all activity is a view option in the "…".
+  // No running, review or merged counts: the Work list says them. No switch either:
+  // Show activity is a view option in the "…".
   for (const gone of ["status-running", "status-review", "status-merged", "status-all-activity"])
     await expect(page.getByTestId(gone)).toHaveCount(0);
   await expect(header).toHaveText(/^\s*Since you left\s*2 merged\s*$/);
@@ -95,62 +84,35 @@ test("the line over the chat says only Since you left; the counts are the sideba
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("inbox")).toBeHidden();
 
-  // The menu's item is unchecked until it is turned on, and only an orchestrator's chat has it.
-  await expect(await allActivityItem(page)).toHaveAttribute("aria-checked", "false");
+  // The menu's item is unchecked until it is turned on.
+  await expect(await activityItem(page)).toHaveAttribute("aria-checked", "false");
   await closeMenu(page);
-  await openThreadRow(page, made.searchWorker);
-  await page.getByTestId("titlebar-overflow").click();
-  await page.getByTestId("menu-view").click();
-  await expect(page.getByTestId("titlebar-menu-view")).toBeVisible();
-  await expect(page.getByTestId("menu-all-activity")).toHaveCount(0);
 });
 
-test("digests that changed nothing fold into one update; a merge stands; the toggle shows all", async ({
+test("the chat is only what is meant for the reader until its activity is shown, and again after", async ({
   page,
 }) => {
   await openRealistic(page);
   await page.evaluate(() => window.gramMock!.simulateDigestStream());
   const transcript = page.getByTestId("transcript");
-  // The run before the merge and the run after it are one update each, reading the newest reply.
-  const last = quietUpdates(page).last();
-  await expect(last).toHaveAttribute("data-digests", "5");
-  await expect(last).toHaveAttribute("data-replies", "5");
-  await expect(last.getByTestId("update-block-preview")).toContainText(
-    "The ARM build is linking. Nothing is needed from you.",
-  );
-  await expect(transcript.getByText("Still on the ARM build, about 31 minutes in.")).toHaveCount(0);
-  // The merge, and the orchestrator's reply to it, stand in the chat.
+  const updates = transcript.getByTestId("update-block");
+  // The reply to the merge stands in the chat; the digests are left out.
   await expect(transcript.getByText("Search in Settings is on main.")).toBeVisible();
-
-  // A cut preview ends in words that say the line opens, and they turn to "Less" once it has.
-  await expect(last.getByTestId("update-block-fold")).toHaveText("More");
-  await expect(last.getByTestId("update-block-fold")).toBeVisible();
-
-  // Opened, the update shows every reply it folded.
-  await last.getByTestId("update-block-toggle").click();
-  await expect(last.getByTestId("update-block-fold")).toHaveText("Less");
-  await expect(last.getByTestId("update-block-reply")).toHaveCount(5);
-  await expect(
-    last
-      .getByTestId("update-block-reply")
-      .getByText("Still on the ARM build, about 31 minutes in."),
-  ).toBeVisible();
-
-  // Show all activity: no quiet update, every reply in the chat again.
-  await toggleAllActivity(page);
-  await expect(quietUpdates(page)).toHaveCount(0);
-  // The transcript draws what is in view: the earlier run's replies, each in the chat again.
+  await expect(updates).toHaveCount(0);
+  await toggleActivity(page);
+  await expect(updates.first()).toBeVisible();
   await expect(
     transcript.getByText("Still building, 12 minutes in with no failures."),
   ).toBeVisible();
-  await toggleAllActivity(page);
-  await expect(quietUpdates(page).last()).toHaveAttribute("data-replies", "5");
+  await toggleActivity(page);
+  await expect(updates).toHaveCount(0);
+  await expect(transcript.getByText("Search in Settings is on main.")).toBeVisible();
 });
 
-test("finding a folded reply shows all activity and lands on it", async ({ page }) => {
+test("finding a reply far back lands on it", async ({ page }) => {
   await openRealistic(page);
   await page.evaluate(() => window.gramMock!.simulateDigestStream());
-  await expect(quietUpdates(page).last()).toBeVisible();
+  await expect(page.getByText("Search in Settings is on main.")).toBeVisible();
   await page.getByLabel("Message", { exact: true }).click();
   await page.keyboard.press("ControlOrMeta+f");
   await page.getByLabel("Find in thread").fill("Clippy passed");
@@ -158,9 +120,6 @@ test("finding a folded reply shows all activity and lands on it", async ({ page 
   await expect(
     page.getByTestId("transcript").getByText(/Clippy passed about 19 minutes/),
   ).toBeInViewport();
-  await expect(quietUpdates(page)).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await expect(await allActivityItem(page)).toHaveAttribute("aria-checked", "true");
 });
 
 test.describe(() => {

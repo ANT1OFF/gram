@@ -175,7 +175,7 @@ for (let group = 0; group < WORKER_GROUPS; group++) {
       await button.click();
     };
     await more.click();
-    await expect(button).toHaveText(/^Workers\d+ now/);
+    await expect(button).toHaveText(/^Work\d+ now/);
     await button.click();
     const list = page.getByTestId("workers-panel");
     await expect(list).toBeVisible();

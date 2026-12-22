@@ -218,7 +218,7 @@ describe("when the title bar folds", () => {
     expect(nextFold({ ...wide, barWidth: 500 })).toBe(2);
     expect(nextFold({ ...wide, overflow: true })).toBe(1);
     expect(nextFold({ ...wide, fold: 1, overflow: true })).toBe(2);
-    // Still spilling, the icons go, then Chat · Board and Settings, and no further.
+    // Still spilling, the icons go, then Settings, and no further.
     expect(nextFold({ ...wide, fold: 2, overflow: true })).toBe(3);
     expect(nextFold({ ...wide, fold: 3, overflow: true })).toBe(4);
     expect(nextFold({ ...wide, fold: 4, overflow: true })).toBe(4);
@@ -230,11 +230,11 @@ describe("when the title bar folds", () => {
   });
 
   it("folds past the view's actions only for a title short of its least, never to show it whole", () => {
-    // The icons 66 wide with their gaps, Chat · Board and Settings 150.
+    // The icons 66 wide with their gaps, Settings 150.
     const all = { ...wide, fold: 2, widths: [0, 114, 66, 150] } as const;
     // The title is cut (short of what it needs whole) but keeps its least: the icons stay.
     expect(nextFold({ ...all, spare: -80, tight: 10 })).toBe(2);
-    // Short of its least, the icons go first, then Chat · Board.
+    // Short of its least, the icons go first, then Settings.
     expect(nextFold({ ...all, spare: -80, tight: -1 })).toBe(3);
     expect(nextFold({ ...all, spare: -200, tight: -67 })).toBe(4);
     // Back once each step's buttons fit with the slack over, the least kept.

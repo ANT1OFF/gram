@@ -240,7 +240,7 @@ export const replyDone = (ask: Pick<Ask, "worker">): string =>
 
 /**
  * Each worker an ask in the stack waits on, with that ask's key (the first, when several do): the
- * threads of a group's requests and the worker of a forwarded question. What the Board's chips,
+ * threads of a group's requests and the worker of a forwarded question. What the Work list's chips,
  * the sidebar's rows and lines and their tones read as asking.
  */
 export const askKeysByThread = (asks: readonly Ask[]): ReadonlyMap<ThreadId, string> => {

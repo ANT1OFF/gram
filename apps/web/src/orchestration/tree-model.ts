@@ -182,7 +182,7 @@ const workerWorking = (
 
 /**
  * How many of a workspace's workers are mid-turn (`inTurn`): what a pause lets finish its step, as
- * its confirm, the Board's paused line and the orchestrator's banner count, and as each paused
+ * its confirm, the Work list's paused line and the orchestrator's banner count, and as each paused
  * worker's row marks "stopping".
  */
 export const midTurnWorkers = (

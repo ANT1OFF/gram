@@ -23,7 +23,7 @@ export function viewWorkspace(
 
 /**
  * Whether the thread in view is a solo thread, outside every workspace. The window still has a
- * workspace for its Board (`viewWorkspace`), but where the thread is shown it is in none: the
+ * workspace for its Work list (`viewWorkspace`), but where the thread is shown it is in none: the
  * header says Solo and no workspace's line is marked as the one the window is on.
  */
 export const viewSolo = (thread: Pick<Thread, "workspaceId"> | undefined): boolean =>

@@ -67,13 +67,22 @@ configured pass.
   its worktrees (`.claude/settings.local.json` at the repository root), the project's shared
   settings, or every project on the machine. It saves only on a separate confirming press, and a
   held key never answers a second card. Codex cards offer no "always", as they carry no rule.
-- **The Board.** A workspace's features, workers and pull requests on one surface, with each pull
-  request's checks, reviews and merge readiness, read through the GitHub CLI. Behind fronted sign-in,
-  where more than one person's work is on a Board, it says whose each line is (`Thread.startedBy`:
-  who started a thread, and its spawner's person for what it spawns), puts a card per person
-  above the lines that shows only their lines when picked, and names the first place two people's
-  workers change the same files. A Board that is one person's work, as the desktop app's always
-  is, shows none of it.
+- **Work.** Everything a workspace has under way is one list beside its orchestrator's chat (⌘J
+  puts the keys in it), in the order it needs someone. **Needs you** has each worker's question or
+  approval, answered in its row, and the workers that stopped. **To review** has open pull requests
+  whose checks passed. **Ready to ship** has those someone said look good. Then come **Working** and
+  **Shipped today**. An item opens in the same place, on its changes when they can be reviewed, at an
+  address of its own (`?work=`): J and K go to the next and previous, A says Looks good and goes on,
+  R asks for changes, Esc goes back. Looks good stands for one commit (`work.looksGood` in the
+  settings, so on every device): a new push brings the pull request back to review.
+- **Ship.** One button in the title bar (S) counts what is ready. Its sheet lists each pull request,
+  the branch it merges into and what the orchestrator should do afterwards, merges them one by one,
+  each only at the commit that was reviewed, and says which did not go and why.
+- **Whose work it is.** Behind fronted sign-in, where more than one person's work is in a Work list,
+  it says whose each line is (`Thread.startedBy`: who started a thread, and its spawner's person for
+  what it spawns), shows one person's lines when they are picked, and names the first place two
+  people's workers change the same files. One person's work, as the desktop app's always is, shows
+  none of it.
 - **Inbox.** Questions, approvals, plans, review requests, drafts, errors and steps from every
   workspace and solo thread collect in one list by kind, each answered in a pane beside it. Each
   row is two lines: what the item is about, wrapping before it is cut, then its workspace, its kind
@@ -807,7 +816,7 @@ turn count, less those after a digest that changed nothing for you. One rule dec
 companion.
 
 The orchestrator's chat has no row of counts over it: what runs, what is in review
-and what merged are the sidebar's and the Board's. What needs you is not repeated
+and what merged are the Work list's. What needs you is not repeated
 there either: the sidebar's pill is the one count across every workspace, and each
 workspace's line carries its own share as a badge. Hovering the pill says how much is
 here and how much is in each other workspace, by kind, and clicking it opens the Inbox
@@ -817,23 +826,18 @@ the item you left, or to the newest of the kind you last looked at. When you com
 back after merges or failures, **Since you left** is one quiet line over the chat:
 click it for the time range and each pull request, or dismiss it for that absence,
 and the line goes. The
-subscription limit lives in the title bar only. Digests that changed nothing for you fold into one update line, together
-with the orchestrator's replies to them. These always stand on their own:
-merges, deliveries, failures, questions, boot and away digests, and replies that
-ask you something. **Show all activity** (the title bar's "…", under View) shows
-everything, and so does finding a folded reply with ⌘F. Only the view changes: the orchestrator
-still receives every digest.
+subscription limit lives in the title bar only.
 
-**Conversation only** (the thread header's speech-bubble button, pressed while on; View in the
-title bar's "…" or a pane's "…"; or ⌘⌥5) takes the
-agent's tool calls, commands and reasoning out of every transcript and leaves what was said, the
-plan, questions, approvals, errors, images (attached ones, and the screenshots and pictures a tool
-call returned, as thumbnails) and the pages and files it published. It is a focused mode, so it
-also leaves out what Gram writes around the conversation: the orchestrator's digests, review
-monitor notices, a turn's changed-files card, recaps and catch-ups, compaction, restart, undo and
-wait markers, monitor and dream reports, handoffs, and the strip of running subagents. A running
-turn shows one "Working" line with its time, in place of a compaction's or a start's steps. It is one switch for every thread, kept across
-launches, and it only changes the view: the trace and the side panels still show the work.
+**Show activity** (the thread header's button, pressed while on; View in the title bar's "…" or a
+pane's "…"; or ⌘⌥5) starts off in an orchestrator's chat and on in every other thread, and each keeps
+your choice across launches. Off, every transcript is the conversation: what was
+said, the plan, questions, approvals, errors, images (attached ones, and the screenshots and pictures
+a tool call returned, as thumbnails) and the pages and files it published. It leaves out the agent's
+tool calls, commands and reasoning, and what Gram writes around the conversation: the orchestrator's
+digests, review monitor notices, a turn's changed-files card, recaps and catch-ups, compaction,
+restart, undo and wait markers, monitor and dream reports, handoffs, and the strip of running
+subagents. A running turn shows one "Working" line with its time. On, all of it shows as it happens.
+Questions, approvals and failures always show. Finding something left out with ⌘F turns it on. Turning it on or off keeps your place in the conversation. It only changes the view: the orchestrator still receives every digest, and the trace and the side panels always show the work.
 A page that embeds a thread can ask for less still, only what the agent sent the person
 ([`ShellThread`'s `view`](EMBEDDED_WEB_APP.md)).
 
@@ -1858,7 +1862,7 @@ the shared folder rethink.
 
 ## Pausing a workspace
 
-Only the user pauses or resumes a workspace (title bar, Board, sidebar, palette); no
+Only the user pauses or resumes a workspace (title bar, sidebar, palette); no
 agent tool can. The user's pause stops the orchestrator and every live worker without
 interrupting anything: Claude Code refuses every further tool call, Codex is asked to
 end its turn, and each agent ends its turn itself once the step it is on finishes. So

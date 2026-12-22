@@ -105,7 +105,7 @@ const QUESTION_MAX = 96;
 
 /** The question's own answers, when the row shows all there is to know before picking one. */
 export const answersInRow = (ask: Ask | undefined): readonly AskOption[] => {
-  if (ask?.worker === undefined || ask.description !== undefined) return NO_OPTIONS;
+  if (ask?.icon !== "question" || ask.description !== undefined) return NO_OPTIONS;
   const whole = ask.lead.length <= QUESTION_MAX && (ask.visuals?.options ?? []).length === 0;
   const { options } = ask;
   return whole && answerRule(options) === "pick" && choiceLayout(options) === "row"

@@ -96,7 +96,7 @@ test("a click on a worker's name opens it beside the chat, holding nothing", asy
   await expect(beside).toHaveAttribute("data-thread-id", made.live);
   await expect(beside.getByTestId("beside-title")).toHaveText("Retry with backoff");
   // The chat stays, and no sheet opens over it.
-  await expect(page).toHaveURL(new RegExp(`/t/${made.orchestratorThreadId}$`));
+  await expect(page).toHaveURL(new RegExp(`/t/${made.orchestratorThreadId}\\?work=${made.live}$`));
   await expect(sheet(page)).toHaveCount(0);
   expect(await workerFacts(page, made, made.live)).toEqual(before);
   // Another worker's name swaps it.

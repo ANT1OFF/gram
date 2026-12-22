@@ -60,7 +60,7 @@ const TONE_GROUP: Readonly<Record<RailTone, StatusGroupId>> = {
 export interface PanelRow {
   readonly threadId: ThreadId;
   readonly title: string;
-  /** Its dot, the one the sidebar and the Board draw for it. */
+  /** Its dot, the one the sidebar and the Work list draw for it. */
   readonly dot: DotState;
   /** Its state in words, for a screen reader and the row's hover: "Waiting · checks on #142". */
   readonly status: string;

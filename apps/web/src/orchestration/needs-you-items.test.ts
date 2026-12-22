@@ -416,7 +416,7 @@ describe("briefTitle", () => {
 });
 
 describe("what may take amber", () => {
-  // Round 16 review: the compact rail's count and the Board's waiting chip turned amber for errors
+  // Round 16 review: the compact rail's count and the Work list's waiting chip turned amber for errors
   // alone, a second alarm beside the error's card and red dot.
   it("tells errors from what asks, by kind word and by item", () => {
     expect(isErrorPart("1 error")).toBe(true);

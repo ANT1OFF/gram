@@ -1,11 +1,17 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { openOrchestrator, pressFirstWorkspaceKey, threadRow } from "../e2e/thread-row";
+import {
+  openFeatureOf,
+  openOrchestrator,
+  openWorkerFull,
+  pressFirstWorkspaceKey,
+  threadRow,
+} from "../e2e/thread-row";
 import { seedNativeUpdate } from "../e2e/native-update-fixture";
 import { seedDesktopShell } from "../e2e/desktop-shell-fixture";
 import { openOverviewDensity } from "../e2e/overview-density";
 import { openPanelTab } from "../e2e/panel-tab";
-import { openBoardSidebar, openBoardView } from "./board";
+import { openBoardSidebar, openWorkList } from "./board";
 import { seedModelsWorkspace } from "./models-workspace";
 import { MACHINE_MARKER_SHOTS } from "./machine-marker-shots";
 import { QUESTION_REFS_SHOTS } from "./question-refs-shots";
@@ -230,20 +236,21 @@ const openHistory = async (page: Page) => {
   await page.waitForTimeout(400);
 };
 
-const openOrchestratorOf = async (
+const openOrchestratorOf = async <Made extends { readonly orchestratorThreadId: string }>(
   page: Page,
-  seed: () => Promise<{ readonly orchestratorThreadId: string }>,
-) => {
+  seed: () => Promise<Made>,
+): Promise<Made> => {
   // The default appearance is dark whatever the system says; light shots need it to follow.
   await seedMockSettings(page, { appearance: { mode: "system" } });
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/t/t-flaky");
   await threadRow(page, "t-flaky").waitFor();
-  const { orchestratorThreadId } = await page.evaluate(seed);
-  await openOrchestrator(page, orchestratorThreadId);
+  const made = (await page.evaluate(seed)) as Made;
+  await openOrchestrator(page, made.orchestratorThreadId);
   await page.getByLabel("Message", { exact: true }).waitFor();
   // Past the arrivals' motion, so both runs capture a still frame.
   await page.waitForTimeout(800);
+  return made;
 };
 
 /**
@@ -298,7 +305,7 @@ const README_PARKED = ["t-flaky", "t-question", "t-plan", "t-background", "t-edi
 /**
  * The README's scene (`simulateReadme`): `storefront`'s orchestrator in the default look, the right
  * panel closed and no usage limits reported, at `width` × `height`. The README's images in
- * `docs/assets/` are `readme-hero`, `readme-board`, `readme-inbox`, `readme-quiet` (`openReadmeQuiet`),
+ * `docs/assets/` are `readme-hero`, `readme-work`, `readme-inbox`, `readme-quiet` (`openReadmeQuiet`),
  * `readme-beside`, `readme-steer`, `readme-new-task` and `readme-palettes`, resized to at most 1600 px
  * wide and palette-quantised (256 colours, fast octree, no dither), all but `readme-inbox`: its
  * blurred backdrop bands into blobs when quantised, so it stays full colour. `bun run --filter
@@ -1304,24 +1311,11 @@ const EMPTY_STATE_SHOTS: readonly Shot[] = [
     },
   },
   {
-    name: "empty-board",
-    title: "A new workspace's Board, with no features yet",
-    open: async (page) => {
-      await openEmptyWorkspace(page, false);
-      await page
-        .getByRole("radiogroup", { name: "View" })
-        .getByRole("radio", { name: /^Board\b/ })
-        .click();
-      await page.getByTestId("rail-board").waitFor();
-      await page.waitForTimeout(600);
-    },
-  },
-  {
     name: "empty-workers-panel",
     title: "A new workspace's Workers tab, with no workers yet",
     open: async (page) => {
       await openEmptyWorkspace(page, true);
-      await openPanelTab(page.getByTestId("right-panel"), "Workers");
+      await openPanelTab(page.getByTestId("right-panel"), "Work");
       await page.getByTestId("workers-panel").waitFor();
       await page.waitForTimeout(600);
     },
@@ -1732,7 +1726,7 @@ const STATE_TRUTH_SHOTS: readonly Shot[] = [
       'Gram\'s Workers panel beside the sidebar\'s pill: the panel names its workspace and says what needs you elsewhere (before: a bare "Needs you 0" beside "2 need you")',
     open: async (page) => {
       await openRealisticPanel(page);
-      await openPanelTab(page.getByTestId("right-panel"), "Workers");
+      await openPanelTab(page.getByTestId("right-panel"), "Work");
       await page.getByTestId("workers-panel-row").first().waitFor();
       await page.mouse.move(1700, 1080);
       await page.waitForTimeout(400);
@@ -1785,7 +1779,7 @@ const STATE_TRUTH_SHOTS: readonly Shot[] = [
       const made = await page.evaluate(() => window.gramMock!.simulateOrchestration("board"));
       await openOrchestrator(page, made.orchestratorThreadId);
       await threadRow(page, made.briefed).waitFor();
-      await openPanelTab(page.getByTestId("right-panel"), "Workers");
+      await openPanelTab(page.getByTestId("right-panel"), "Work");
       await page.getByTestId("workers-panel-row").first().waitFor();
       await page.mouse.move(1700, 1080);
       await page.waitForTimeout(400);
@@ -3119,12 +3113,7 @@ export const SHOTS: readonly Shot[] = [
     title: "Worker thread with queue tests in progress",
     open: async (page) => {
       const { working } = await openBoardSidebar(page);
-      await openBoardView(page);
-      await page
-        .locator(`[data-testid="rail-worker"][data-thread-id="${working}"]`)
-        .getByRole("button")
-        .click();
-      await page.waitForURL(`**/t/${working}`);
+      await openWorkerFull(page, working);
       const card = page.locator('[data-job-id="suite"]');
       await card.or(page.getByTestId("worker-jobs")).first().waitFor();
       if (await card.isVisible()) {
@@ -3988,24 +3977,29 @@ export const SHOTS: readonly Shot[] = [
   {
     name: "readme-hero",
     title:
-      "README: `storefront`'s orchestrator, its workers in the sidebar and one question for you",
-    modes: ["dark"],
-    open: (page) => openReadme(page, 1280, 1000),
-  },
-  {
-    name: "readme-board",
-    title: "README: `storefront` on the Board",
+      "README: `storefront`'s orchestrator, its Work list beside the chat and one question for you",
     modes: ["dark"],
     open: async (page) => {
-      // Narrow and without the sidebar, which the hero shows, so the rows read at README width;
-      // tall enough for the grid's every row.
-      await openReadme(page, 1120, 580);
-      await page.getByRole("button", { name: "Hide sidebar" }).click();
-      await openBoardView(page);
-      // The merged workers too, so the grid runs from briefed to merged.
-      await page.getByTestId("rail-show-archived").click();
-      await page.getByTestId("rail-worker").first().waitFor();
-      await page.mouse.move(1116, 576);
+      await openReadme(page, 1440, 900);
+      await openWorkList(page);
+      await page.mouse.move(1436, 896);
+      await page.waitForTimeout(800);
+    },
+  },
+  {
+    name: "readme-work",
+    title: "README: `storefront`'s Work list, a worker's changes open to review",
+    modes: ["dark"],
+    open: async (page) => {
+      await openReadme(page, 1440, 900);
+      await openWorkList(page);
+      await page
+        .getByTestId("workers-group-review")
+        .getByTestId("workers-panel-row")
+        .first()
+        .click();
+      await page.getByTestId("beside-dock").getByTestId("diff-file").first().waitFor();
+      await page.mouse.move(1436, 896);
       await page.waitForTimeout(800);
     },
   },
@@ -4119,8 +4113,8 @@ export const SHOTS: readonly Shot[] = [
       await seedMockSettings(page, { panel: { open: true } });
       await openWaitingOn(page, true);
       await page.setViewportSize({ width: 1728, height: 1095 });
-      await openPanelTab(page.getByTestId("right-panel"), "Workers");
-      await page.getByTestId("workers-group-waiting").getByText("Retire the old export").waitFor();
+      await openPanelTab(page.getByTestId("right-panel"), "Work");
+      await page.getByTestId("workers-group-working").getByText("Retire the old export").waitFor();
       await page.mouse.move(1700, 1080);
     },
   },
@@ -4182,16 +4176,6 @@ export const SHOTS: readonly Shot[] = [
     },
   },
   {
-    name: "board-waiting-kinds",
-    title: "The same waits on the Board's chips, in the sidebar's words",
-    open: async (page) => {
-      await openWaitingOn(page, true);
-      await openBoardView(page);
-      await page.getByTestId("rail-worker").first().waitFor();
-      await page.waitForTimeout(600);
-    },
-  },
-  {
     name: "workers-list-waiting",
     title: "⌘J's Workers tab says the same",
     modes: ["dark"],
@@ -4199,16 +4183,6 @@ export const SHOTS: readonly Shot[] = [
       await openWaitingOn(page, true);
       await pressWorkersList(page);
       await page.waitForTimeout(400);
-    },
-  },
-  {
-    name: "quiet-busy-board",
-    title: "The same `casefiles` workers on the Board: the chips agree with Quiet's dots",
-    open: async (page) => {
-      await openOrchestratorOf(page, () => window.gramMock!.simulateQuietBusy());
-      await openBoardView(page);
-      await page.getByTestId("rail-worker").first().waitFor();
-      await page.waitForTimeout(600);
     },
   },
   {
@@ -4281,12 +4255,11 @@ export const SHOTS: readonly Shot[] = [
     },
   },
   {
-    name: "workspace-paused-board",
-    title: "A paused workspace's Board: Resume, and what the pause does to its workers",
+    name: "workspace-paused-work",
+    title: "A paused workspace's Work list: what the pause does to its workers",
     open: async (page) => {
       await openPausedOrchestrator(page);
-      await openBoardView(page);
-      await page.getByTestId("rail-paused-line").waitFor();
+      await openWorkList(page);
       await page.waitForTimeout(600);
     },
   },
@@ -4470,77 +4443,20 @@ export const SHOTS: readonly Shot[] = [
     },
   },
   {
-    name: "board-view",
-    title: "Board: the ask stack's scenario as feature lines, the stack docked below",
+    name: "work-list",
+    title: "The Work list: the ask stack's scenario, each question answered in its worker's row",
     open: async (page) => {
       await openOrchestratorOf(page, () => window.gramMock!.simulateAsks());
-      await page
-        .getByRole("radiogroup", { name: "View" })
-        .getByRole("radio", { name: /^Board\b/ })
-        .click();
-      await page.getByTestId("view-board").waitFor();
+      await openWorkList(page);
       await page.waitForTimeout(800);
     },
   },
   {
-    name: "board-waiting",
-    title: "Board: the header's controls, and its waiting chip unfolding Waiting on you",
-    open: async (page) => {
-      await openOrchestratorOf(page, () => window.gramMock!.simulateWorkerWaits());
-      await openBoardView(page);
-      // A base without the chip shows its Board as it was.
-      const chip = page.getByTestId("rail-waiting-chip");
-      if ((await chip.count()) > 0) await chip.click();
-      await page.waitForTimeout(800);
-    },
-  },
-  {
-    name: "board-groups",
-    title: "Board: one line per feature, its plan in the Stage cell and its group as a tag",
-    open: async (page) => {
-      await openOrchestratorOf(page, async () => {
-        const made = await window.gramMock!.simulateReleaseGroup();
-        await window.gramMock!.setOrchestratorStage(made.workspaceId, {
-          feature: "mail-trigger",
-          plan: ["contract", "build", "rollout"],
-          stage: "build",
-          note: "Contract agreed with the payments team.",
-        });
-        return made;
-      });
-      await openBoardView(page);
-      await page.waitForTimeout(800);
-    },
-  },
-  {
-    name: "overview-board",
-    title:
-      "The sidebar's workers under their orchestrator, plain status lines, and the Board beside",
-    open: async (page) => {
-      const made = await openBoardSidebar(page);
-      await page.evaluate((id) => {
-        window.gramMock!.simulateStatus(
-          id.working,
-          "running",
-          "Running grep -n needle src/mail/trigger.ts",
-        );
-        window.gramMock!.simulateStatus(
-          id.ungrouped,
-          "running",
-          "Reading /tmp/[scratch]/docs/guide.md",
-        );
-      }, made);
-      await openBoardView(page);
-      await page.getByTestId("rail-worker").first().waitFor();
-      await page.waitForTimeout(800);
-    },
-  },
-  {
-    name: "board-finished",
-    title: "Board: finished work gone to Done, Show finished in the bar brings it back",
+    name: "work-finished",
+    title: "The Work list with finished work: what shipped today folds under its heading",
     open: async (page) => {
       await openOrchestratorOf(page, () => window.gramMock!.simulateFinishedWork());
-      await openBoardView(page);
+      await openWorkList(page);
       await page.waitForTimeout(800);
     },
   },
@@ -4553,49 +4469,29 @@ export const SHOTS: readonly Shot[] = [
     },
   },
   {
-    name: "board-no-ci",
-    title: "Board: a repo that runs no CI, one calm note under the header instead of a mark per PR",
+    name: "work-no-ci",
+    title: "The Work list for a repo that runs no CI: one calm note instead of a mark per PR",
     open: async (page) => {
       await openOrchestratorOf(page, () => window.gramMock!.simulateNoCi());
-      await openBoardView(page);
+      await openWorkList(page);
       await page.waitForTimeout(800);
     },
   },
   {
-    name: "board-failing",
-    title:
-      "Board: the failure card above the lines, a stopped worker with its step; a worker's red CI stays on its line",
+    name: "work-failing",
+    title: "The Work list: a stopped worker under Needs you; a worker's red CI stays on its row",
     open: async (page) => {
       await openOrchestratorOf(page, seedFailures);
-      await openBoardView(page);
-      await page.waitForTimeout(800);
-    },
-  },
-  {
-    name: "board-group-menu",
-    title: "A feature's menu on the Board, with Edit plan… and Move to group",
-    open: async (page) => {
-      await openOrchestratorOf(page, () => window.gramMock!.simulateReleaseGroup());
-      await openBoardView(page);
-      const line = page.locator('[data-testid="rail-row"][data-feature="mail-trigger"]');
-      await line.hover();
-      await line.getByTestId("feature-menu").click();
+      await openWorkList(page);
       await page.waitForTimeout(800);
     },
   },
   {
     name: "feature-sheet",
-    title: "A feature opened from its Board line: stations, PRs and workers, with its menu",
+    title: "A feature opened from its worker's menu: stations, PRs and workers, with its menu",
     open: async (page) => {
-      await openOrchestratorOf(page, () => window.gramMock!.simulateAsks());
-      await page
-        .getByRole("radiogroup", { name: "View" })
-        .getByRole("radio", { name: /^Board\b/ })
-        .click();
-      await page
-        .locator('[data-testid="rail-row"][data-feature="mail-trigger"]')
-        .getByTestId("rail-feature")
-        .click();
+      const made = await openOrchestratorOf(page, () => window.gramMock!.simulateAsks());
+      await openFeatureOf(page, made.inReview);
       await page.getByTestId("feature-sheet").waitFor();
       await page.waitForTimeout(800);
     },
@@ -4630,11 +4526,7 @@ export const SHOTS: readonly Shot[] = [
     open: async (page) => {
       await openNeedsYouSeeded(page);
       await page.getByTestId("overview-needs-you").click();
-      await page
-        .locator(
-          '[data-testid="needs-you-popover"], [data-testid="view-board"], [data-testid="inbox"]',
-        )
-        .waitFor();
+      await page.locator('[data-testid="needs-you-popover"], [data-testid="inbox"]').waitFor();
       // Past the arrivals' motion, so both runs capture a still frame.
       await page.waitForTimeout(800);
     },
@@ -5744,7 +5636,7 @@ export const SHOTS: readonly Shot[] = [
     return [
       {
         name: `titlebar-usage-${state}`,
-        title: `The orchestrator's title bar with ${what}: the usage button and Memory beside Chat · Board`,
+        title: `The orchestrator's title bar with ${what}: the usage button beside Memory`,
         open,
         element: (page: Page) => page.getByTestId("shell-titlebar"),
       },
@@ -6294,7 +6186,7 @@ export const SHOTS: readonly Shot[] = [
       await seedMockSettings(page, { panel: { open: true } });
       await openWaitingOn(page, true);
       // From the strip or from More, where a short strip folds it.
-      await openPanelTab(page.getByTestId("right-panel"), "Workers");
+      await openPanelTab(page.getByTestId("right-panel"), "Work");
       await page.getByTestId("workers-panel-row").first().waitFor();
       await page.mouse.move(1430, 890);
       await page.waitForTimeout(400);

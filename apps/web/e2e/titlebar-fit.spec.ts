@@ -173,12 +173,16 @@ for (const width of [1024, 1440]) {
     // Settings is at the bar's left, or folded from there into the "…".
     await routeTo(page, `/t/${made.inReview}`);
     await expect(bar).toHaveAttribute("data-carries", "thread");
-    if ((await settledFold(page)) === "4") {
-      await expect(bar.getByTestId("top-left-nav")).toBeHidden();
+    const nav = bar.getByTestId("top-left-nav");
+    await expect(async () => {
+      const folded = (await settledFold(page)) === "4";
+      await expect(nav).toBeVisible({ visible: !folded, timeout: 500 });
+    }).toPass();
+    if (await nav.isVisible()) {
+      await expect(bar.getByRole("link", { name: "Settings" })).toBeVisible();
+    } else {
       await page.getByTestId("titlebar-overflow").click();
       await expect(page.getByTestId("phone-menu-settings")).toBeVisible();
-    } else {
-      await expect(bar.getByRole("link", { name: "Settings" })).toBeVisible();
     }
   });
 }

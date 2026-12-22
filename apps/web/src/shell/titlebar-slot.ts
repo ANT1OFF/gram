@@ -12,7 +12,7 @@ const TITLEBAR_FOLD_PX = 560;
 /**
  * How far the title bar has folded into "…": 0 not at all, 1 its lesser buttons (none carry it
  * today), 2 the view's own actions too (Board's layout), 3 the bar's icons that have a "…" item
- * (Show activity, usage), 4 Chat · Board and Settings. The lesser go first, so a laptop's bar
+ * (Show activity, usage), 4 Settings. The lesser go first, so a laptop's bar
  * keeps the view's actions. A title folds the bar as far as `FOLD_VIEW` to show itself whole; the
  * steps past it fold only for a bar that doesn't fit: one that spills, or a title short of its
  * least. Workers, Tidy up and the rest are always the "…"'s.
@@ -22,7 +22,7 @@ export type TitlebarFold = 0 | 1 | 2 | 3 | 4;
 export const FOLD_VIEW = 2 satisfies TitlebarFold;
 /** The fold that takes the bar's icons with a "…" item: Show activity and the usage meter. */
 export const FOLD_ICONS = 3 satisfies TitlebarFold;
-/** The bar's last fold, where everything that folds has: Chat · Board and Settings too. */
+/** The bar's last fold, where everything that folds has: Settings too. */
 export const FOLD_ALL = 4 satisfies TitlebarFold;
 
 const TITLEBAR_ROOM = "data-titlebar-room";

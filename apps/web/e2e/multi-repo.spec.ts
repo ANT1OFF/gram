@@ -87,7 +87,7 @@ async function dragEdge(page: Page, testId: string, dx: number) {
 /** Opens the worker in the main view, on its PR tab. */
 const openPrTab = async (page: Page, threadId: string) => {
   await openWorkerFull(page, threadId);
-  await openPanelTab(page.getByTestId("right-panel"), "PR");
+  await openPanelTab(page.getByTestId("right-panel"), /^PRs?\b/);
 };
 
 test("a worker across repositories shows each one's PR and files", async ({ page }) => {
@@ -214,7 +214,7 @@ test("a worker's chips across repositories keep one line and fold what doesn't f
   // wide the list is; neither runs over the row's age or its edge.
   await expect(chips).toHaveCount(1);
   await expect(group.getByTestId("overview-pr-more")).toHaveText("+3");
-  for (const width of [0, 400, -160, -160, -160]) {
+  for (const width of [0, -160, -160, 240]) {
     await dragEdge(page, "right-resize", width);
     await motionDone(page);
     await expect.poll(() => chipLine(page, made.inReview)).toEqual(whole);

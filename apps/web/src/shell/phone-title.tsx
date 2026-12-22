@@ -144,7 +144,7 @@ export function PhoneTitle({
   className?: string;
   /**
    * Centred between round buttons, as the `roomy` look's header has it: a page says only its
-   * name, and a thread or the Board its state under it.
+   * name, and a thread or the Work list its state under it.
    */
   centred?: boolean;
 }) {

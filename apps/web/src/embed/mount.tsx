@@ -82,6 +82,7 @@ const withHostedMock = async (api: Api): Promise<void> => {
 };
 
 let mounted = false;
+let pageServer: string | undefined;
 
 /**
  * Mounts the whole app in `options.element`, against the server the options name. What `shell`
@@ -90,9 +91,14 @@ let mounted = false;
  */
 export const mountGram: MountGram = async (options) => {
   if (mounted) throw new Error("gram: the app is already mounted on this page");
+  const mock = options.server === "mock";
+  const server = mock ? "mock" : (options.server?.base ?? "");
+  if (pageServer !== undefined && pageServer !== server) {
+    throw new Error("gram: load the page again to show another server");
+  }
   mounted = true;
+  pageServer = server;
   try {
-    const mock = options.server === "mock";
     setServerBase(mock ? undefined : options.server?.base);
     setAppBasePath(options.basePath);
     installHostTheme(document, options.theme);
@@ -199,6 +205,9 @@ export const mountGram: MountGram = async (options) => {
         root.unmount();
         useEmbedShell.setState(EMPTY_SHELL);
         clearThreadNotices();
+        queryClient.clear();
+        gram.close?.();
+        mounted = false;
       },
     };
     return handle;

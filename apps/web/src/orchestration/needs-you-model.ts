@@ -118,7 +118,7 @@ const failuresOf = (
   );
 
 /**
- * The workspace's failures as the Board's strip lists them: each once, less those dismissed or
+ * The workspace's failures as the Work list's strip lists them: each once, less those dismissed or
  * otherwise set aside (`hidden`).
  */
 export const standingFailures = (

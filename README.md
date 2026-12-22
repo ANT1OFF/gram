@@ -96,9 +96,11 @@ its title opens that memory to read or edit.
 - **Usage.** The title bar's usage button shows how close you are to your Claude Code and Codex
   limits. Settings → Usage has each limit with its reset time and your pace, Codex credits, and
   the last 7 or 30 days.
-- **The Board.** Each feature's workers and pull requests on one line, from briefed to merged.
+- **Work.** Everything under way in one list beside the orchestrator's chat: what needs you, what to
+  review, what is ready to ship, and what runs. Review a change there, say Looks good, and ship what
+  you approved with one button.
 
-![Gram's Board as a grid with the columns Task, Stage, Now and Pull request. Three features are rows: Order email needs you, its template drafted; saved-addresses heads its three workers, Cart summary working, Address picker in review on #142 and Addresses API merged as #418; search-typos heads Typo tolerance waiting on checks for #424 and Search suggestions merged as #421. Each row's stage is a bar from briefed to merged, with the stage named under it. The title bar reads 1 waiting · Open Inbox, beside Hide finished.](docs/assets/gram-board.png)
+![WORKALT](docs/assets/gram-work.png)
 
 The Inbox opens over your work, so you can answer without leaving your place.
 

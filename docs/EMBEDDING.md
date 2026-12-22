@@ -1193,7 +1193,7 @@ POST /embed/v1/conversation-files
 A platform whose model gateway caps what a thread may spend answers a call past the cap with **HTTP 402 Payment Required**, its reason in the error's message. Claude Code and Codex print a 402's message as it is and don't retry it; a 403 they read as a refused sign-in. Gram reads any 402 from the model API as a spend cap (`isSpendCap`: kind `costGuard`, `httpStatus` 402, not retryable):
 
 - **The thread** says "Spend cap reached", then the platform's own words, with the CLI's wrapping (`API Error: 402`, `unexpected status 402 …, url: …`) taken off. Nothing offers a retry or a sign-in.
-- **Where it is raised.** `GRAM_SPEND_CAP_URL` is an http(s) URL with `$threadId` for the thread's id. Given, the error carries it as `action: { label: "Raise cap", url }`, which the transcript, the Board's failures and the Inbox offer, and the thread puts one `action` item on its Waiting on you, which reaches the platform as an ask like any other (see Waiting on you as asks). A later refusal updates that item rather than adding one, and the thread's next completed turn settles it.
+- **Where it is raised.** `GRAM_SPEND_CAP_URL` is an http(s) URL with `$threadId` for the thread's id. Given, the error carries it as `action: { label: "Raise cap", url }`, which the transcript, the Work list and the Inbox offer, and the thread puts one `action` item on its Waiting on you, which reaches the platform as an ask like any other (see Waiting on you as asks). A later refusal updates that item rather than adding one, and the thread's next completed turn settles it.
 - **The orchestrator** reads "paused at spend cap" in its ledger and digests, never an error kind and status.
 - On the host protocol it is the `costGuard` kind every release already takes, so joined machines of older releases carry it as a spending limit.
 
@@ -1338,7 +1338,7 @@ With sign-in through a fronting proxy, an item of Waiting on you names the perso
 
 An item keeps who it waits on when it is updated, kept, resolved or reopened.
 
-- A signed-in person is sent, and `thread.listWaits` answers them, their own items and the ones for anyone: in `threads.snapshot`, in `thread.waits` and in what the helper resolved lately. So the tray, the sidebar count and the board hold nobody else's.
+- A signed-in person is sent, and `thread.listWaits` answers them, their own items and the ones for anyone: in `threads.snapshot`, in `thread.waits` and in what the helper resolved lately. So the tray, the sidebar count and the Work list hold nobody else's.
 - The chip an item draws in the transcript is the thread's, and everyone who reads the thread sees it, but only the person an item waits on (or anyone, for an item for anyone) may settle it: `thread.resolveWait` and a Done through `asks/answer` refuse another's item as not found.
 - The agent's side is the thread's: `list_waits`, the note it gets with the next message and the limit of open items count every item, whoever each waits on.
 - Where nobody signs in that way, which is the desktop app, no item names a person and nothing differs from before.

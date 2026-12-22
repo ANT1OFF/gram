@@ -33,7 +33,7 @@ The theme stylesheet is the source of truth; this page explains it and the habit
   - **A pull request stays quiet:** its chip or link is muted words in a neutral or outlined box,
     and the colour is on its glyphs only (merged on the state glyph, red on a failing check's), so a
     failing or merged PR adds one coloured mark, not a tinted pill or a second red line.
-  - **One dot per state, and few states**, the same in the sidebar, on the Board and in Workers
+  - **One dot per state, and few states**, the same in the sidebar and the Work list
     (`StatusDot`, whose hover says what each means, so the dots need no legend). Waiting on
     something outside it is a hollow accent ring, still in every motion setting (`PendingRing`
     as a glyph): only a turn under way turns.
@@ -63,10 +63,9 @@ The theme stylesheet is the source of truth; this page explains it and the habit
 - **Spacing is on a 4 px step:** 4 or 8 px inside a row or card, 8 px between cards, 12 px
   around a list's rows and headings and between a reply's blocks, 16 px between sections and at a
   pane's edges. A settings row takes 8 px above and below, and a page's groups sit 24 px apart
-  (`SETTINGS_STACK`) on every page. A table fills its pane (the Board's grid): a column of fixed
-  content (a stage bar, a date) keeps its width and the columns of words share the rest, so a wide
-  window leaves no dead gutter after the table. A table cell says a thing once: the Board's Stage
-  is its bar alone, the station's name on its hover, beside a Now cell that says the state.
+  (`SETTINGS_STACK`) on every page. A table fills its pane: a column of fixed content (a
+  date, a count) keeps its width and the columns of words share the rest, so a wide window leaves
+  no dead gutter after the table. A table cell says a thing once.
 - **Separate by surface and space before lines.** A group of rows is a raised card whose fill is
   the step off the page; in dark it takes no outline (`border-edge-group` is transparent there),
   and light keeps a hairline round its white card. Inside it a hairline between rows is
@@ -115,7 +114,7 @@ The theme stylesheet is the source of truth; this page explains it and the habit
     `Wrench` (the banner's lead and its folded title-bar button, never a warning sign with a count
     beside the needs-you pill's), a question `MessageCircleQuestion`, an approval
     `ShieldQuestion`, a plan `ListChecks`, effort the gauge, usage and limits
-    `ChartNoAxesCombined`, Board `Columns3`, the orchestrator `Network`, a worker `Workflow`,
+    `ChartNoAxesCombined`, the orchestrator `Network`, a worker `Workflow`,
     Memory updates `MoonStar`, Focus `Moon`, Terminal `SquareTerminal`, History `History`, a wait
     `Hourglass`, another machine `Server` and one nothing reaches `ServerOff`. A row a chevron already folds needs no second glyph (an orchestrator's update is
     its chevron and time, and no rule: the transcript's 12 px block step sets it apart).
@@ -160,7 +159,12 @@ The theme stylesheet is the source of truth; this page explains it and the habit
     one delivery button before Stop, never a Steer and a Queue button side by side (ruling of
     2026-11-16). A way the turn can't take stays listed, greyed, its line saying why, so an option
     never silently goes.
-- **One worker list:** the right panel's Workers tab. There is no second list in a dialog.
+- **One Work list:** everything a workspace has under way is the right panel's Work tab beside its
+  orchestrator, in the order it needs someone: Needs you, To review, Ready to ship, Working,
+  Shipped today. The sidebar lists workspaces and solo threads, never workers, and there is no
+  second list on a page or in a dialog.
+- **Review happens beside the chat.** An item opens in the same region, on its changes when they can
+  be reviewed; Looks good goes on to the next one, and one Ship button merges what was approved.
 - **Icon-only chrome names itself on hover** with the instant tooltip (`Hint`), never a native
   title. A hint opens when the pointer moves onto its trigger, never for one that appears under a
   resting pointer.

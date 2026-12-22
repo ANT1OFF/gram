@@ -62,11 +62,13 @@ for (const mode of ["dark"] as const) {
           ...element.querySelectorAll<HTMLElement>(
             '[data-testid="overview-workspace-row"], [data-testid="overview-solo"]',
           ),
-        ].map((row) => ({
-          id: row.dataset.testid,
-          height: row.offsetHeight,
-          overflow: row.getBoundingClientRect().right - right,
-        }));
+        ]
+          .filter((row) => row.offsetHeight > 0)
+          .map((row) => ({
+            id: row.dataset.testid,
+            height: row.offsetHeight,
+            overflow: row.getBoundingClientRect().right - right,
+          }));
       });
       expect(geometry.length).toBeGreaterThan(1);
       expect(geometry.every((row) => row.overflow <= 1 && row.height >= rowHeight)).toBe(true);

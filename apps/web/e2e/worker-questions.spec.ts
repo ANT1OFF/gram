@@ -133,10 +133,6 @@ test("answered elsewhere, the orchestrator's forward card shows it; Update answe
 }) => {
   const made = await start(page);
   // The forward's card in the orchestrator's transcript, drawn while it was open.
-  await page
-    .getByRole("radiogroup", { name: "View" })
-    .getByRole("radio", { name: /^Chat\b/ })
-    .click();
   const forward = page.locator('[data-testid="worker-question-card"][data-question="WQ1"]');
   await expect(forward).toHaveAttribute("data-stage", "forwarded");
   await expect(forward.getByRole("button", { name: "Answer" })).toBeVisible();

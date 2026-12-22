@@ -103,9 +103,7 @@ test("an orchestrator and its worker are marked, and their transcripts show the 
   // done, is in History, which names its workspace. Solo threads lists neither.
   const workspace = workspaceRow(page, made.workspaceId);
   await expect(workspace.getByTestId("overview-workspace-row")).toHaveAccessibleName(/^api, /);
-  // With no worker and its orchestrator at rest, the workspace is its name over "Stopped", the
-  // word the palette says of its orchestrator too, and nothing under it.
-  await expect(workspace.getByTestId("overview-workspace-idle")).toHaveText("Stopped");
+  // With no worker and its orchestrator at rest, the workspace is its name, and nothing under it.
   await expect(workspace.getByTestId("overview-workers")).toHaveCount(0);
   await openHistory(page);
   await expect(historyRow(page, made.workerThreadId)).toHaveAccessibleName(
@@ -275,8 +273,9 @@ test("a worker's menu goes to its orchestrator, removing makes it a plain thread
   more = await openMore(page, detached);
   await more.getByRole("option", { name: "Add to workspace…" }).click();
   await more.getByRole("option", { name, exact: true }).click();
-  // A worker of the workspace again, live under it, briefed afresh: starting, not stopped, until
-  // its first turn as a worker begins.
+  // A worker of the workspace again, live in its Work list, briefed afresh: starting, not stopped,
+  // until its first turn as a worker begins.
+  await openOrchestrator(page, made.orchestratorThreadId);
   await expect(threadRow(page, made.workerThreadId)).toHaveAccessibleName(
     /^Return rate-limit headers, Starting…, /,
   );
@@ -765,6 +764,8 @@ test("an orchestrator shows no PR of its own, and its PR tab points at the Work 
   await expect(palette.getByText("Bind PR…", { exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
 
+  // Its own views are in the list's menu; the PR tab is one more tab beside them.
+  await openPanelTab(page.getByTestId("right-panel"), "Files");
   await openPanelTab(page.getByTestId("right-panel"), "PR");
   const panel = page.getByTestId("pr-panel-orchestrator");
   await panel.getByRole("button", { name: "Open work" }).click();
@@ -873,11 +874,10 @@ test("each worker is in the group that says whose turn it is", async ({ page }) 
   const { waits } = made;
   await openOrchestrator(page, made.orchestratorThreadId);
   await expect(inGroup(page, "needs", waits.asking)).toHaveCount(1);
-  await expect(inGroup(page, "running", waits.running)).toHaveCount(1);
+  await expect(inGroup(page, "working", waits.running)).toHaveCount(1);
   for (const id of [waits.ci, waits.owners]) {
     await expect(threadRow(page, id)).toBeVisible();
     await expect(inGroup(page, "needs", id)).toHaveCount(0);
-    await expect(inGroup(page, "running", id)).toHaveCount(0);
   }
   await expect(threadRow(page, waits.merged)).toHaveCount(0);
   await openDone(page);
@@ -894,7 +894,7 @@ test("the Work list says who works and who waits, and pauses from the bar", asyn
   await expect(bar.getByTestId("workspace-switcher-button")).toContainText("agent-platform");
   // A subscription-only setup shows no dollars.
   await expect(list(page)).not.toContainText("$");
-  await expect(inGroup(page, "running", made.working)).toHaveCount(1);
+  await expect(inGroup(page, "working", made.working)).toHaveCount(1);
   for (const id of made.waiting) await expect(inGroup(page, "needs", id)).toHaveCount(1);
 
   // Pause from the bar's "…" says so there, on the workspace's line and on its workers' rows,

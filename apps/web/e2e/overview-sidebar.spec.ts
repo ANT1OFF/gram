@@ -164,13 +164,18 @@ test("lists the workspaces in the switcher's order, the current one's live worke
   expect(live.length).toBeGreaterThan(1);
   const expected = live.flatMap((feature) => feature.workers);
   for (const each of expected) await expect(worker(page, each.id)).toBeVisible();
-  // Most urgent first: needs you, then working, then waiting, then the rest.
-  const rank: Record<string, number> = { needs: 0, attention: 0, error: 0, working: 1, waiting: 2 };
-  const tones = await list(page)
-    .getByTestId("overview-worker-dot")
-    .evaluateAll((dots) => dots.map((dot) => dot.getAttribute("data-tone") ?? ""));
-  const ranks = tones.map((tone) => rank[tone] ?? 3);
-  expect(ranks).toEqual(ranks.toSorted((a, b) => a - b));
+  // What needs someone first, and only there; then what works, then what stopped.
+  await expect(list(page).getByRole("heading", { level: 3 })).toHaveText([
+    /^Needs you/,
+    /^Working/,
+    /^Stopped/,
+    /^Done/,
+  ]);
+  const asking = list(page).locator('[data-testid="workers-panel-row"][data-asking="true"]');
+  await expect(asking.first()).toBeVisible();
+  await expect(list(page).getByTestId("workers-group-needs").locator(asking)).toHaveCount(
+    await asking.count(),
+  );
   for (const each of expected) {
     const row = worker(page, each.id);
     await expect(row.getByTestId("overview-worker-title")).toHaveText(each.title);
@@ -241,7 +246,7 @@ test("an idle row fades after a day and comes back on hover; one needing you nev
   await expect(row).not.toHaveCSS("filter", /grayscale\(1\)/);
 });
 
-test("opening a worker closes its hover card until a fresh hover; a focus still opens it", async ({
+test("opening a worker closes its hover card until a fresh hover, and the keys open none", async ({
   page,
 }) => {
   const made = await start(page);
@@ -249,30 +254,30 @@ test("opening a worker closes its hover card until a fresh hover; a focus still 
   const card = page.getByTestId("overview-worker-card");
   await row.hover();
   await expect(card).toBeVisible();
+  const box = (await row.boundingBox())!;
   await row.click();
   await expect(page).toHaveURL(new RegExp(`work=${made.inReview}$`));
   await expect(card).toHaveCount(0);
-  // The pointer resting or moving on the row it picked brings nothing back over the thread, past
-  // the row's hover card delay (250 ms, `worker-row.tsx`) on the installed clock.
-  const box = (await row.boundingBox())!;
+  // The pointer moving on where the row was brings nothing back over the thread, past the row's
+  // hover card delay (250 ms, `worker-row.tsx`) on the installed clock.
   await page.clock.install();
   await page.mouse.move(box.x + box.width / 2 + 4, box.y + box.height / 2);
   await page.clock.runFor(600);
   await expect(card).toHaveCount(0);
-  // Leaving the row and coming back is a fresh hover.
-  await page.mouse.move(1200, 400);
+  // Back in the list, a fresh hover shows it again.
+  await page.mouse.move(700, 400);
+  await page.getByTestId("beside-back").click();
+  await page.mouse.move(700, 400);
   await row.hover();
   await expect(card).toBeVisible();
 
-  // From the keyboard: arriving on the row opens the card, Enter opens the worker and closes it.
-  await page.mouse.move(1200, 400);
+  // From the keyboard the rows stay plain, so J and K run down them with nothing over the list.
+  await page.mouse.move(700, 400);
   await expect(card).toHaveCount(0);
   await row.focus();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowUp");
   await expect(row).toBeFocused();
-  await expect(card).toBeVisible();
-  await page.keyboard.press("Enter");
   await expect(card).toHaveCount(0);
 });
 
@@ -1137,7 +1142,7 @@ test("⌘B hides an automatic compact overview, the focus going to the composer,
   await page.keyboard.press("Escape");
   await page.mouse.move(800, 450);
   await expect(overlay(page)).toHaveCount(0);
-  await page.getByTestId("shell-titlebar").click({ position: { x: 600, y: 10 } });
+  await page.getByTestId("shell-titlebar").click({ position: { x: 320, y: 10 } });
   const onPage = () =>
     page.evaluate(() => document.activeElement === document.getElementById("content"));
   await expect.poll(onPage).toBe(true);
@@ -1288,18 +1293,22 @@ test("a worker's PRs show as chips under its row, with checks and the review bot
   const chips = list(page).locator(
     `[data-testid="overview-pr-chips"][data-thread-id="${made.live}"] [data-testid="overview-pr-chip"]`,
   );
-  // At work it says what it is doing, never its card's now line; its chips take a second line
-  // under its title, beside how long ago it was last active.
+  // At work it says what it is doing, never its card's now line. Its row has the chip that most
+  // needs someone and a count of the rest, beside how long ago it was last active.
   await expect(worker(page, made.live).getByTestId("overview-worker-now")).toHaveCount(0);
   await expect(worker(page, made.live).getByTestId("overview-worker-dot")).toHaveAttribute(
     "data-tall",
     "true",
   );
   await expect(worker(page, made.live).getByTestId("overview-worker-age")).toBeVisible();
-  await expect(chips).toHaveCount(2);
-  // Its own first, red for what blocks the merge; the draft stays grey while its round runs. The
-  // worker runs, so its failing CI is its own to fix: a wrench, not the user's red ×. The bot's
-  // blockers still tint the chip.
+  await expect(chips).toHaveCount(1);
+  await expect(
+    list(page)
+      .locator(`[data-testid="overview-pr-chips"][data-thread-id="${made.live}"]`)
+      .getByTestId("overview-pr-more"),
+  ).toHaveText("+1");
+  // Its own, red for what blocks the merge. The worker runs, so its failing CI is its own to fix: a
+  // wrench, not the user's red ×. The bot's blockers still tint the chip.
   await expect(chips.nth(0)).toHaveAttribute("data-pr", "214");
   await expect(chips.nth(0)).toHaveAttribute("data-tone", "danger");
   await expect(chips.nth(0).locator("[data-checks]")).toHaveAttribute("data-checks", "fixing");
@@ -1307,11 +1316,6 @@ test("a worker's PRs show as chips under its row, with checks and the review bot
   await expect(chips.nth(0)).toHaveAccessibleName(
     /PR acme\/api#214 checks failing; its worker is fixing them.*2 blocking findings/,
   );
-  await expect(chips.nth(1)).toHaveAttribute("data-pr", "48");
-  await expect(chips.nth(1)).toHaveAttribute("data-state", "draft");
-  await expect(chips.nth(1)).toHaveAttribute("data-tone", "plain");
-  await expect(chips.nth(1).locator("[data-checks]")).toHaveAttribute("data-checks", "pending");
-  await expect(chips.nth(1).locator("[data-review]")).toHaveAttribute("data-review", "inFlight");
   // Hovering one shows its card.
   await chips.nth(0).hover();
   await expect(page.getByTestId("overview-pr-card")).toContainText("Retry the queue with backoff");
@@ -1385,52 +1389,47 @@ test("a calm worker and its orchestrator say what they wait on, the whole list o
     page.locator(`[data-testid="workers-panel-row"][data-thread-id="${threadId}"]`);
   const waits = (threadId: string) => row(threadId).getByTestId("overview-worker-waiting");
 
-  // A wait on a PR is its glyph and the PR's number, which a row's edge always has room for; a
-  // limit its glyph and the time it resets. Its words are the edge's hover, the whole label.
-  const edge = async (threadId: string, glyph: string, text: string | RegExp) => {
-    await expect(waits(threadId)).toHaveText(text);
-    await expect(waits(threadId)).toHaveAttribute("data-glyph", glyph);
-  };
-  // A wait on its own PR, which its chip names already, says the wait in words: the PR once.
+  // Its words are the line under its title, whole; on a wait on its own PR, which its chip names
+  // already, the PR is said once.
+  const says = async (threadId: string, text: string | RegExp) =>
+    expect(waits(threadId)).toHaveText(text);
   const ownPr = async (threadId: string, pr: string, text: string) => {
     await expect(
       page.locator(`[data-testid="overview-pr-chips"][data-thread-id="${threadId}"]`),
     ).toContainText(pr);
-    await expect(waits(threadId)).toHaveText(text);
-    await expect(waits(threadId)).not.toHaveAttribute("data-glyph");
+    await says(threadId, text);
   };
-  await ownPr(made.ci, "#341", "checks");
+  await ownPr(made.ci, "#341", "Waiting · checks");
   await expect(waits(made.ci)).toHaveAttribute(
     "title",
     /^Waiting · checks on #341\nCI is running on #341 in example\/[\w-]+\.$/,
   );
   await expect(waits(made.ci)).toHaveAttribute("data-kind", "checks");
-  await ownPr(made.reviewing, "#343", "review");
+  await ownPr(made.reviewing, "#343", "Waiting · review");
   await expect(waits(made.reviewing)).toHaveAttribute("title", /^Waiting · review on #343\n/);
-  await edge(made.stacked, "dependency", "#341");
+  await says(made.stacked, "Waiting · #341 to merge");
   await expect(waits(made.stacked)).toHaveAttribute("title", /^Waiting · #341 to merge\n/);
-  await ownPr(made.merging, "#345", "merge");
-  await edge(made.rebase, "dependency", "#341");
-  await edge(made.limited, "limit", /^(\w{3} )?\d{2}:\d{2}$/);
+  await ownPr(made.merging, "#345", "Waiting · merge");
+  await says(made.rebase, "Waiting · #341 to merge");
+  await says(made.limited, /^Paused · limit until (\w{3} )?\d{2}:\d{2}$/);
   await expect(waits(made.limited)).toHaveAttribute(
     "title",
     /^Paused · limit until (\w{3} )?\d{2}:\d{2}\n/,
   );
-  // A timed wake is its alarm clock and its time, the date once it is over a day away.
-  await edge(made.timed, "timer", /^(\w{3} )?\d{2}:\d{2}$/);
+  // A timed wake says its time, with the date once it is over a day away.
+  await says(made.timed, /^Waiting · until (\w{3} )?\d{2}:\d{2}$/);
   await expect(waits(made.timed)).toHaveAttribute(
     "title",
     /^Waiting · until (\w{3} )?\d{2}:\d{2}\n/,
   );
-  await edge(made.later, "timer", /^\d{1,2} \w{3} \d{2}:\d{2}$/);
-  // A condition wake is its kind's glyph alone, its words on the hover.
-  await edge(made.exportPresets, "branch", "");
+  await says(made.later, /^Waiting · until \d{1,2} \w{3} \d{2}:\d{2}$/);
+  await says(made.exportPresets, "Waiting · main to move");
   await expect(waits(made.exportPresets)).toHaveAttribute("data-kind", "condition");
   await expect(waits(made.exportPresets)).toHaveAttribute(
     "title",
     /^Waiting · main to move\nWakes when example\/[\w-]+ main gets a new head, else at /,
   );
-  await edge(made.bump, "release", "");
+  await says(made.bump, "Waiting · search-lib release");
   await expect(waits(made.bump)).toHaveAttribute(
     "title",
     /^Waiting · search-lib release\nWakes when example\/search-lib on GitHub has a new release/,

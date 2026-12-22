@@ -3,7 +3,7 @@ import { expect, type Page } from "@playwright/test";
 import { seedDesktopShell } from "../e2e/desktop-shell-fixture";
 import { motionDone } from "../e2e/settled";
 import { threadRow } from "../e2e/thread-row";
-import { openBoardSidebar, openBoardView } from "./board";
+import { openBoardSidebar, openWorkList } from "./board";
 import type { Shot } from "./shots";
 
 // A worker sent to a server (`send_worker`): the workspace setting that lets the orchestrator ask,
@@ -190,10 +190,10 @@ export const SENT_WORKER_SHOTS: readonly Shot[] = [
   },
   {
     name: "sent-worker-sidebar",
-    title: "The sent worker, at work on the server, in the sidebar and on the Board",
+    title: "The sent worker, at work on the server, in the Work list",
     open: async (page) => {
       await openSent(page);
-      await openBoardView(page);
+      await openWorkList(page);
       await page.mouse.move(0, 0);
       await motionDone(page);
     },

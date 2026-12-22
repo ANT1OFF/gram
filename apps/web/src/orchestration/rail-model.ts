@@ -56,7 +56,7 @@ export interface RailRow {
   /** Every worker merged or delivered and its work over (`workerOver`): the line is done. */
   readonly finished: boolean;
   /**
-   * Its work is over and it has left the Board for Done: none of its workers shows by the
+   * Its work is over and it has left the Work list for Done: none of its workers shows by the
    * sidebar's rule (`workerShown`) and it has no brief held. Show finished brings it back.
    */
   readonly settled: boolean;
@@ -152,7 +152,7 @@ export const workerStarting = (
   (facts.state === "briefed" || facts.status === "starting");
 
 /**
- * A worker's tone, the one selector the Board's chips and the overview sidebar's rows and counts
+ * A worker's tone, the one selector the Work list's chips and the overview sidebar's rows and counts
  * read: an ask or a failure first, then the end of the road, then whether it works right now (or
  * is starting: `workerStarting`), then what the shared activity says of it at rest: waiting on
  * automation, needing attention, or idle.
@@ -230,7 +230,7 @@ export type RailDraw = "shown" | "unarchived" | "all";
 
 /**
  * The workspace's feature lines, in the cards' order with finished lines last, each drawing its
- * workers by `draw`. A line none of whose workers shows and with no brief held has left the Board
+ * workers by `draw`. A line none of whose workers shows and with no brief held has left the Work list
  * for Done (`settled`); a feature whose workers are all archived has no line unless all are drawn.
  *
  * A line is named by its only worker's title, or by its feature when it draws several.

@@ -12,6 +12,7 @@ import {
   openThreadIn,
   resizeFractions,
   swapPanes,
+  threadPanel,
   toggleSplitIn,
   useLayoutStore,
   withPreset,
@@ -198,5 +199,48 @@ describe("layout store", () => {
     useLayoutStore.getState().openThread(t("a"));
     useLayoutStore.getState().toggleMaximize();
     expect(useLayoutStore.getState().grid.maximized).toBe(false);
+  });
+});
+
+describe("the panel of each kind of thread", () => {
+  const show = (threadId: string, orchestrator: boolean) =>
+    useLayoutStore.getState().setShellContext({
+      windowWidth: 1600,
+      threadInView: true,
+      page: `/t/${threadId}`,
+      threadId: t(threadId),
+      orchestrator,
+    });
+  const panel = () => {
+    const { panelOpen, panelTab } = useLayoutStore.getState();
+    return { panelOpen, panelTab };
+  };
+  beforeEach(() => {
+    useLayoutStore.setState(useLayoutStore.getInitialState(), true);
+  });
+
+  it("opens on the work beside an orchestrator, and each keeps its own", () => {
+    useLayoutStore.getState().setPanelTab("files");
+    show("solo", false);
+    expect(panel()).toEqual({ panelOpen: true, panelTab: "files" });
+    show("orchestrator", true);
+    expect(panel()).toEqual({ panelOpen: true, panelTab: "workers" });
+    useLayoutStore.setState({ panelOpen: false });
+    show("solo", false);
+    expect(panel()).toEqual({ panelOpen: true, panelTab: "files" });
+    expect(threadPanel(useLayoutStore.getState())).toEqual({ open: true, tab: "files" });
+    show("orchestrator", true);
+    expect(panel().panelOpen).toBe(false);
+    expect(threadPanel(useLayoutStore.getState())).toEqual({ open: true, tab: "files" });
+  });
+
+  it("keeps a tab asked for before its thread is in view", () => {
+    show("orchestrator", true);
+    useLayoutStore.getState().openThread(t("worker"));
+    useLayoutStore.getState().revealPanel("diff", { thread: true });
+    show("worker", false);
+    expect(panel()).toEqual({ panelOpen: true, panelTab: "diff" });
+    show("orchestrator", true);
+    expect(panel()).toEqual({ panelOpen: true, panelTab: "workers" });
   });
 });

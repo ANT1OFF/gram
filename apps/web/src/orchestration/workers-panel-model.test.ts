@@ -149,7 +149,7 @@ describe("the Work list's groups", () => {
     );
   });
 
-  it("reads tones from the shared selector, so its counts are the sidebar's and the Board's", () => {
+  it("reads tones from the shared selector, so its counts are the sidebar's and the Work list's", () => {
     const ledger = ledgerOf([
       worker("ask", "needsUser", { status: "needsInput" }),
       worker("run", "working", { status: "running" }),
