@@ -39,7 +39,7 @@ export const adoptedNote = (
         dreamId: source["dreamId"],
         mode: source["mode"],
         ...(typeof source["summary"] === "string"
-          ? { summary: redactText(source["summary"]).slice(0, SOURCE_SUMMARY_MAX) }
+          ? { summary: redactText(source["summary"]).slice(0, SOURCE_SUMMARY_MAX).toWellFormed() }
           : {}),
       };
     }
@@ -64,7 +64,7 @@ export const adoptionNote = (
           ...source,
           ...(source.summary === undefined
             ? {}
-            : { summary: redactText(source.summary).slice(0, SOURCE_SUMMARY_MAX) }),
+            : { summary: redactText(source.summary).slice(0, SOURCE_SUMMARY_MAX).toWellFormed() }),
         },
       }),
 });

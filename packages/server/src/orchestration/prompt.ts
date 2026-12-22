@@ -420,7 +420,8 @@ const BOOT_DECISIONS_MAX = 8_000;
  * the user's standing decisions, which are authority and so are read whole rather than on demand.
  */
 export const bootContext = (input: {
-  readonly memoryIndex: string;
+  /** `MEMORY.md`, empty when there is none, or why it couldn't be read. */
+  readonly memoryIndex: string | { readonly unreadable: string };
   readonly charterLines: ReadonlyArray<string>;
   /** The standing decisions file, empty when there is none, or why it couldn't be read. */
   readonly decisions?: string | { readonly unreadable: string } | undefined;
@@ -436,9 +437,11 @@ export const bootContext = (input: {
     "This is the start of a session. Your role is in your system prompt; below is what you need to pick up where the last session left off.",
     `Your charter (set by the user; you cannot change it):\n${input.charterLines.map((line) => `- ${line}`).join("\n")}`,
     "New workspaces start with only `MEMORY.md`. The starter index suggests optional topic files; it does not mean they exist. Use `memory_list` to see which files exist before reading them. A missing suggested file has no recorded content yet. Create a topic file only when you have something to record, then update the index; never invent goals or decisions to fill it.",
-    input.memoryIndex.trim() === ""
-      ? "Your memory is empty. Ask the user what they want from this workspace, and record it."
-      : `MEMORY.md:\n${input.memoryIndex.trim()}`,
+    typeof input.memoryIndex === "object"
+      ? `MEMORY.md couldn't be read: ${input.memoryIndex.unreadable}. Your memory is not empty as far as anyone knows, so don't start it afresh: read it with \`memory_read\` before you rely on it, and tell the user if that fails too.`
+      : input.memoryIndex.trim() === ""
+        ? "Your memory is empty. Ask the user what they want from this workspace, and record it."
+        : `MEMORY.md:\n${input.memoryIndex.trim()}`,
     ...(decisions === ""
       ? []
       : [
