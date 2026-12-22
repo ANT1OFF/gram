@@ -77,3 +77,34 @@ export const savedWorkOf = (diff: SavedDiff, at: number): SavedWork => ({
 
 /** How many files a saved record counts. */
 export const savedFileCount = (saved: SavedWork): number => saved.files.length + saved.more;
+
+/** The version of the record a deployment's object store keeps of a thread's changes. */
+export const THREAD_CHANGES_VERSION = 1;
+
+/** One folder of a thread on another machine, with what it held when its work was last kept. */
+export const ThreadChangesFolder = Schema.Struct({
+  /** The folder's path on its machine. */
+  path: Schema.String,
+  /** The repository it is a checkout of, as `host/owner/name`, when that is known. */
+  repository: Schema.optionalKey(Schema.String),
+  branch: Schema.optionalKey(Schema.String),
+  /** The commit the files are read from: a hidden one when edits weren't committed. */
+  commit: Schema.String,
+  /** Whether the remote has that commit. */
+  pushed: Schema.Boolean,
+  /** Epoch ms of the save. */
+  at: Schema.Number,
+  ...SavedDiff.fields,
+});
+export type ThreadChangesFolder = typeof ThreadChangesFolder.Type;
+
+/**
+ * What a thread's folders on other machines changed against their base, kept in the deployment's
+ * object store under `changes/<threadId>/changes.json` so it can be read with the machine stopped.
+ */
+export const ThreadChanges = Schema.Struct({
+  version: Schema.Literal(THREAD_CHANGES_VERSION),
+  /** The thread's own folder first. */
+  folders: Schema.Array(ThreadChangesFolder),
+});
+export type ThreadChanges = typeof ThreadChanges.Type;

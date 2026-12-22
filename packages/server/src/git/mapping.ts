@@ -17,6 +17,7 @@ export const toDiffFile = (
   untracked: ReadonlySet<string>,
 ): DiffFile => ({
   path: file.path,
+  ...(file.oldPath === undefined ? {} : { oldPath: file.oldPath }),
   status: file.status === "new" ? (untracked.has(file.path) ? "untracked" : "added") : file.status,
   additions: file.added,
   deletions: file.removed,

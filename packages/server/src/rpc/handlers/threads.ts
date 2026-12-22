@@ -59,6 +59,8 @@ import { CheckoutService } from "../../runtime/hooks.ts";
 import { WorkerHosts } from "../../host/worker-host.ts";
 import { RemoteHosts } from "../../host/remote-hosts.ts";
 import { restoreFromBranch, savedDiffOf } from "../../host/stop-resume.ts";
+import { storedDiffOf } from "../../host/thread-changes.ts";
+import { ObjectStore } from "../../embedding/object-store.ts";
 import { isLocalApp } from "../../http/local-app.ts";
 import { profileStarter } from "../../thread-profiles/service.ts";
 
@@ -106,6 +108,7 @@ export const threadHandlers = Effect.gen(function* () {
     sent.screen === undefined
       ? go(clientInput(sent))
       : Effect.flatMap(store.getSettings, (settings) => go(screenedInput(sent, settings)));
+  const objects = yield* ObjectStore;
   const plans = yield* ThreadPlans;
   const hub = yield* EventHub;
   const checkouts = yield* CheckoutService;
@@ -395,7 +398,10 @@ export const threadHandlers = Effect.gen(function* () {
       Effect.gen(function* () {
         const thread = yield* store.getThread(threadId);
         const saved =
-          remoteHosts === undefined ? undefined : savedDiffOf(remoteHosts.stops, thread);
+          remoteHosts === undefined
+            ? undefined
+            : (savedDiffOf(remoteHosts.stops, thread) ??
+              (yield* storedDiffOf(objects, remoteHosts.stops, thread)));
         return saved === undefined ? {} : { saved };
       }),
     "thread.stopTask": ({ threadId, taskId }) => runtimes.stopTask(threadId, taskId),
