@@ -34,6 +34,7 @@ import {
   MAX_PUT_AWAY,
   memoryMachineStore,
   memoryNonceStore,
+  NAME_TAKEN_SINCE,
   NO_DIALS,
   type PairedMachines,
 } from "./paired-machines.ts";
@@ -999,6 +1000,7 @@ describe("provisioned hosts put away", () => {
     machines.putAway(id);
     const next = runHost(machines);
     expect(machines.takeBack(id)).toBeUndefined();
+    expect(machines.whyNotBack(id)).toBe(NAME_TAKEN_SINCE);
     machines.remove(next.id);
     expect(machines.takeBack(id)).toBeDefined();
   });

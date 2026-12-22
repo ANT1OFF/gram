@@ -281,6 +281,9 @@ const NAME = HOST_NAME;
 /** What is said of a host put away that can't be listed again now. */
 export const NO_ROOM_TO_TAKE_BACK =
   "This machine was put away, and there's no room to take it back yet. Try again in a few minutes.";
+/** What is said of a host put away whose name another took since: nothing lists it again. */
+export const NAME_TAKEN_SINCE =
+  "This machine was put away and another has its name now, so this thread can't go on there. Start a new thread to carry on.";
 /** Names that mean this machine, in any case: `spawn_worker` runs here on them, and none can join. */
 export const LOCAL_MACHINE_NAMES = ["local", "this machine"] as const;
 export const namesThisMachine = (name: string) =>
@@ -453,13 +456,18 @@ export const createPairedMachines = (
     store.away?.write(next);
     away = [...next];
   };
+  const nameTaken = ({ name }: PairedMachine) => machines.some((each) => sameName(each, name));
+  const whyNotBack = (id: string): string => {
+    const machine = awayById(id);
+    return machine !== undefined && nameTaken(machine) ? NAME_TAKEN_SINCE : NO_ROOM_TO_TAKE_BACK;
+  };
   const takeBack = (id: string): PairedMachine | undefined => {
     const listed = byId(id);
     if (listed !== undefined) return listed;
     const machine = awayById(id);
     if (
       machine === undefined ||
-      machines.some((each) => sameName(each, machine.name)) ||
+      nameTaken(machine) ||
       machines.filter(isProvisioned).length >= MAX_PROVISIONED
     )
       return undefined;
@@ -638,7 +646,7 @@ export const createPairedMachines = (
             message: `That key is already registered as "${existing.name}". Remove it first to change that.`,
           };
         if (known === undefined && takeBack(id) === undefined)
-          return { kind: "refused", status: 409, message: NO_ROOM_TO_TAKE_BACK };
+          return { kind: "refused", status: 409, message: whyNotBack(id) };
         return { kind: "provisioned", machine: existing, created: false };
       }
       if (
@@ -756,6 +764,8 @@ export const createPairedMachines = (
      * (`MAX_PROVISIONED`).
      */
     takeBack,
+    /** What a thread whose host `takeBack` couldn't list again is told. */
+    whyNotBack,
     /** Forgets the machine and its key, put away or not; the caller closes its connection. */
     remove: (id: string): boolean => {
       const wasAway = awayById(id) !== undefined;

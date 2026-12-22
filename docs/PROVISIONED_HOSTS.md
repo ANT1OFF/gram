@@ -142,7 +142,8 @@ with a browser's `Origin`.
    thread to another with `POST /threads/move-to-machine`. The call answers `409` while a thread
    already waits for the host. `POST /machines/list` with `{ "putAway": true }` names the hosts put
    away. Gram keeps the last 2,048 hosts put away in `put-away-hosts.json`,
-   and forgets the oldest past that. A Gram from before `keep` ignores it and removes the host.
+   and forgets
+   the oldest past that, as if it had been removed: its threads then have no owner on record. A Gram from before `keep` ignores it and removes the host.
 
 A registered host is listed in Settings → Machines like any other and takes the same work: a
 thread or worker is placed on it by its name or id.

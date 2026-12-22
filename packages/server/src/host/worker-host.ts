@@ -25,7 +25,6 @@ import type { HostFolders } from "./folders.ts";
 import { type HeadlessPlacement, headlessLocal, headlessPlacement } from "./headless.ts";
 import { LocalHostProcess } from "./local-process.ts";
 import { type OwnerOf, ownedMachines, ownersOf } from "./ownership.ts";
-import { NO_ROOM_TO_TAKE_BACK } from "./paired-machines.ts";
 import { Embedding } from "../embedding/embedding.ts";
 import { RemoteHosts, type RemoteHostsShape } from "./remote-hosts.ts";
 import { RESUME_STALL_MS, type StopMarks } from "./stop-marks.ts";
@@ -261,7 +260,10 @@ export const awaitedMachines =
           Effect.orElseSucceed(() => undefined),
         );
         if (back === undefined)
-          return yield* new HostUnavailable({ hostId: id, message: NO_ROOM_TO_TAKE_BACK });
+          return yield* new HostUnavailable({
+            hostId: id,
+            message: remote.machines.whyNotBack(id),
+          });
         yield* Effect.logInfo("machines: a host put away was taken back for a session").pipe(
           Effect.annotateLogs({ hostId: id }),
         );
@@ -401,7 +403,7 @@ const joinedMachines = Effect.gen(function* () {
   return {
     get: ownedMachines(ownerOf, get),
     forSession: ownedMachines(ownerOf, awaitedMachines(get, remote, store, config?.machineWaitMs)),
-    any: () => placedBefore || remote.machines.list().length > 0,
+    any: () => placedBefore || remote.machines.known().length > 0,
     ownerOf,
     paired: (id: HostId) =>
       remote.machines.get(id) !== undefined || remote.machines.awayOf(id) !== undefined,
