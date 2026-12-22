@@ -11,7 +11,7 @@ import { isCompanionWindow, leaveCompanion } from "@/companion/desktop-companion
 import { keyLabel, registerShortcut, useShortcut } from "@/keyboard/registry";
 import { besideToggle, closeBeside, keepBeside } from "@/orchestration/beside-store";
 import { boardWorkspaceFor } from "@/orchestration/board-model";
-import { useOpenBoard } from "@/orchestration/open-board";
+import { useOpenWork } from "@/orchestration/open-work";
 import { useWorkspaces } from "@/orchestration/use-orchestration";
 import { toggleWorkersTab } from "@/orchestration/workers-tab";
 import { useOpenSettings } from "@/settings/open-settings";
@@ -130,31 +130,25 @@ export function useGlobalShortcuts() {
   });
 
   const workspaces = useWorkspaces();
-  const openBoard = useOpenBoard();
+  const openWork = useOpenWork();
   const boardWorkspace = () =>
     boardWorkspaceFor(
       currentId === undefined ? undefined : useThreadsStore.getState().byId[currentId]?.thread,
       workspaces,
     );
   useShortcut({
-    id: "orchestration.board",
-    keys: "mod+shift+d",
-    label: "Open board",
-    group: "Navigation",
-    when: () => boardWorkspace() !== undefined,
-    run: () => {
-      const workspaceId = boardWorkspace();
-      if (workspaceId !== undefined) openBoard(workspaceId);
-    },
-  });
-
-  useShortcut({
     id: "workers.open",
     keys: "mod+j",
-    label: "Workers",
+    label: "Work",
     group: "Navigation",
     when: () => inNoDialogBut("") && boardWorkspace() !== undefined,
-    run: toggleWorkersTab,
+    run: () => {
+      const workspaceId = boardWorkspace();
+      if (workspaceId === undefined) return;
+      const here = currentId === undefined ? undefined : useThreadsStore.getState().byId[currentId];
+      if (here?.thread.workspaceId === workspaceId) toggleWorkersTab();
+      else openWork(workspaceId);
+    },
   });
 
   useShortcut({

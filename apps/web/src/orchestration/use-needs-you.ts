@@ -123,9 +123,7 @@ export function useNeedsYouJump(): (item: NeedsYouItem) => void {
     if (target.kind === "card" && target.requestId !== undefined) {
       useRequestRevealStore.getState().reveal(threadId, target.requestId);
     }
-    const view = useViewStore.getState();
-    view.setQuiet(false);
-    if (view.view !== "chat") view.setView("chat");
+    useViewStore.getState().setQuiet(false);
     useLayoutStore.getState().openThread(threadId);
     const pathname = `/t/${threadId}`;
     if (appPathname() !== pathname) {

@@ -18,7 +18,6 @@ import {
 } from "@/stores/layout";
 import { DEFAULT_NAVIGATION, useNavigationLayout } from "@/stores/navigation";
 import { useThreadsStore } from "@/stores/threads";
-import { useViewStore } from "@/views/view-store";
 
 /**
  * The shell's columns, laid out from this render's window and route: the store's copy, which this
@@ -63,9 +62,8 @@ export function useShellLayout() {
       orchestrator,
     },
   );
-  const board = useViewStore((s) => s.view === "board");
   const grid = useLayoutStore((s) => s.grid.preset !== "1" && !s.grid.maximized);
-  const chatBusy = board || orchestrator || grid;
+  const chatBusy = orchestrator || grid;
   const page = useRouterState({
     select: (state) => shellPage((state.resolvedLocation ?? state.location).pathname),
   });

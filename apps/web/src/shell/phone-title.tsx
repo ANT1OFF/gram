@@ -17,7 +17,6 @@ import { threadStatusOf } from "@/sidebar/status";
 import { useThreadsStore } from "@/stores/threads";
 import { threadDisplayTitle } from "@/thread/thread-title";
 import { isNewForm, newFormName } from "@/shell/new-form-name";
-import { useViewStore } from "@/views/view-store";
 import { useViewSolo, useViewWorkspace } from "@/views/view-workspace";
 
 /** The words under the phone header's title, and whether they ask for you (amber then). */
@@ -27,7 +26,7 @@ export interface PhonePlace {
   readonly heading?: string | undefined;
   readonly line: string;
   readonly asks: boolean;
-  /** A thread or the Board, whose line says its state; a page's line only says where it is listed. */
+  /** A thread, whose line says its state; a page's line only says where it is listed. */
   readonly live?: boolean;
 }
 
@@ -66,7 +65,7 @@ export const phoneState = ({
 
 /**
  * Where the phone header says you are: a thread's title over its workspace (or Solo) and its state,
- * the Board as its workspace's name over "Board", and any other page by its name.
+ * and any other page by its name.
  */
 export function usePhonePlace(): PhonePlace {
   const threadId = useRouteThreadId();
@@ -76,7 +75,6 @@ export function usePhonePlace(): PhonePlace {
   const soloWord = useSoloWord();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const noun = useThreadsWorkspaceNoun();
-  const board = useViewStore((s) => s.view === "board");
   const workspace = useViewWorkspace();
   const solo = useViewSolo();
   const summary = useThreadsStore((s) => (threadId === undefined ? undefined : s.byId[threadId]));
@@ -99,9 +97,6 @@ export function usePhonePlace(): PhonePlace {
       ? undefined
       : s.threadsPage.places?.find((each) => each.ids.includes(threadId))?.name,
   );
-  if (board && workspace !== undefined) {
-    return { title: workspace.workspace.name, line: "Board", asks: false, live: true };
-  }
   if (summary !== undefined) {
     const { thread, status } = summary;
     const orchestrator = thread.role === "orchestrator";

@@ -11,12 +11,11 @@ import type {
 import { describe, expect, it } from "vitest";
 
 import { overviewFeatures } from "./overview-model";
-import { boardRows, railRows } from "./rail-model";
 import { workerShown, type ShownFacts } from "./worker-shown";
 import { ledgerWorkersOver, workerTones } from "./workers-model";
 
-// One rule for whether a worker shows, which the overview sidebar, its orchestrator line's count
-// and the Board all go by: the same ledger and cards give the same workers on each.
+// One rule for whether a worker shows, which the orchestrator's cards and its line's count
+// all go by: the same ledger and cards give the same workers on each.
 
 const ws = "ws-1" as WorkspaceId;
 const id = (each: string) => each as ThreadId;
@@ -122,11 +121,6 @@ describe("workerShown", () => {
         over,
       ).flatMap((feature) => feature.rows.map((row) => row.threadId)),
     ).not.toContain(missing.threadId);
-    expect(
-      boardRows(railRows([card], { ...stale, status: () => undefined }), false).flatMap((row) =>
-        Object.values(row.cells).flatMap((cell) => cell.map((worker) => worker.threadId)),
-      ),
-    ).not.toContain(missing.threadId);
   });
 
   it("goes by Done's rule: what is over is what Done lists", () => {
@@ -154,14 +148,9 @@ describe("the sidebar and the Board", () => {
     const sidebar = overviewFeatures([card], askKeys, over, [
       { threadId: id("again"), title: "again", feature: "mail-trigger" },
     ]).flatMap((feature) => feature.rows.map((row) => row.threadId));
-    const board = boardRows(
-      railRows([card], { asking, running, over, status: () => undefined }),
-      false,
-    ).flatMap((row) => Object.values(row.cells).flatMap((cell) => cell.map((w) => w.threadId)));
     const tally = workerTones(ledger, [...running], { byId: {}, statusDetail: {}, asking });
 
     expect(new Set(sidebar)).toEqual(new Set(SHOWN));
-    expect(new Set(board)).toEqual(new Set(SHOWN));
     // The orchestrator line's "N workers" counts the same.
     expect(tally.live).toBe(SHOWN.length);
   });
@@ -172,10 +161,6 @@ describe("the sidebar and the Board", () => {
       feature: "shipped",
       workers: card.workers.filter((worker) => !SHOWN.includes(worker.threadId)),
     };
-    const facts = { asking, running, over, status: () => undefined };
     expect(overviewFeatures([finished], new Map(), over)).toEqual([]);
-    expect(boardRows(railRows([finished], facts), false)).toEqual([]);
-    // Show finished brings it back.
-    expect(boardRows(railRows([finished], facts, "all"), true)).toHaveLength(1);
   });
 });

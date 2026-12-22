@@ -7,13 +7,7 @@ import { useRouteThreadId, useRouteWorkspaceId } from "@/shell/route-params";
 import { fitShell, useLayoutStore, type RightPanelTab } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 
-import {
-  backToWorkers,
-  besideShown,
-  narrowFromWorkers,
-  useBesideStore,
-  widenForWorkers,
-} from "./beside-store";
+import { besideShown, narrowFromWorkers, useBesideStore, widenForWorkers } from "./beside-store";
 import { boardWorkspaceFor } from "./board-model";
 import { useOrchestratorLedgers, useWorkspaces } from "./use-orchestration";
 import { tabCount, workersByTab } from "./workers-model";
@@ -46,19 +40,6 @@ export function showWorkersTab(): void {
   layout.revealPanel("workers");
   widenForWorkers();
   void focusWorkers();
-}
-
-/**
- * The sidebar's "N in Workers": the pane's list, with the keys on its current row. From a worker
- * open there, that is Back: the list as it was, the worker's row current and holding the keys.
- */
-export function focusWorkersPane(): void {
-  const layout = useLayoutStore.getState();
-  if (fitShell(layout).panel !== "none" && besideShown(useBesideStore.getState()) !== undefined) {
-    backToWorkers();
-    return;
-  }
-  showWorkersTab();
 }
 
 /**

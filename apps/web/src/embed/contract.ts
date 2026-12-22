@@ -383,17 +383,17 @@ export interface ShellThreadsPage {
   /** The New form's Who does it, worded by the app. Gram's two choices in its own words when left out. */
   readonly newForm?: ShellNewForm;
   /**
-   * How the title bar starts on a thread, a Board and the New form. `path` draws a path from this
+   * How the title bar starts on a thread and the New form. `path` draws a path from this
    * page (its `title`, a link back to it), then the workspace, still its switcher, then the
-   * thread; a workspace's orchestrator and Board are two buttons beside it, and the New form names
+   * thread; a workspace's orchestrator and Memory are two buttons beside it, and the New form names
    * itself. For an app whose own pages say where they are that way, and that has a Chat of its
-   * own. `views`, the default, is Gram's workspace switcher and Chat · Board.
+   * own. `views`, the default, is Gram's workspace switcher.
    */
   readonly bar?: "views" | "path";
   /**
    * Given, the page opens on a list of the workspaces in place of every thread, in the embedding
    * app's word for one: each workspace's repositories, what waits on you, what runs, its open pull
-   * requests and its autonomy, with a task for it, its Board, its settings and its pause beside
+   * requests and its autonomy, with a task for it, its work, its settings and its pause beside
    * them. The threads are one click away, on a switch in the page's head that counts both, and the
    * head gains a button that starts a workspace. For an app whose people start from a workspace.
    * Left out, the page lists the threads alone, as Gram's own does.
@@ -444,9 +444,8 @@ export interface ShellThreadKinds {
   /** A thread an orchestrator started, alone or before "of <its orchestrator>": "Worker". */
   readonly worker?: string;
   /**
-   * Those threads together, "Workers" when left out: the right pane's list of an orchestrator's
-   * workers, the way back to it from one of them, its switcher and empty state, and the sidebar's
-   * "4 in Workers".
+   * The list of a workspace's work, "Work" when left out: its place on the right, the way back to
+   * it from one piece of work, its switcher and its empty state.
    */
   readonly workers?: string;
 }

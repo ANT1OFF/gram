@@ -349,7 +349,7 @@ export function ThreadConversation({
     if (!showsRowInSimple(hiddenHit, closing, hasCard)) {
       useActivity.getState().set("orchestrator", true);
     }
-  }, [hiddenHit, chosen]);
+  }, [hiddenHit, chosen, shown, status, hasCard]);
 
   useShortcut(
     {

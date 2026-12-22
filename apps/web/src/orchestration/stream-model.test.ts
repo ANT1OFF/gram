@@ -1,11 +1,11 @@
-import {
-  type FeatureCard,
-  type FeatureLedgerEntry,
-  type GramUIMessage,
-  type OrchestrationDigest,
-  type ThreadId,
-  type WorkerLedgerEntry,
-  type WorkspaceId,
+import type {
+  FeatureCard,
+  FeatureLedgerEntry,
+  GramUIMessage,
+  OrchestrationDigest,
+  ThreadId,
+  WorkerLedgerEntry,
+  WorkspaceId,
 } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 
@@ -318,7 +318,7 @@ describe("the clean chat", () => {
     expect(plan.messages).toBe(messages);
     expect([...plan.extras.keys()]).toEqual(["d2", "d3"]);
     expect(
-      [...plan.extras.values()].map((each) => each.lines.map(({ line }) => line.kind)),
+      [...plan.extras.values()].map((each) => each.lines.map((shown) => shown.line.kind)),
     ).toEqual([["failed"], ["ask"]]);
     expect([...plan.extras.values()].every((each) => each.cards.length === 0)).toBe(true);
     expect(plan.digests).toHaveLength(3);

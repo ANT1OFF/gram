@@ -15,7 +15,7 @@ import {
 } from "@gram/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { CirclePause, CirclePlay, Columns3, CopyPlus, Settings2, Trash2 } from "lucide-react";
+import { CirclePause, CirclePlay, ListChecks, CopyPlus, Settings2, Trash2 } from "lucide-react";
 import { useId, useMemo, useState } from "react";
 
 import { agentLabel } from "@/agents/agent-display";
@@ -32,7 +32,7 @@ import { useServerSettings } from "@/settings-sync/store";
 import { showUndo } from "@/stores/undo-toasts";
 import { useThreadDialogs } from "@/thread/thread-dialogs-store";
 
-import { useOpenBoard } from "@/orchestration/open-board";
+import { useOpenWork } from "@/orchestration/open-work";
 import { SettingRow, Toggle, inputCls } from "./fields";
 import { OrchestratorConnectorsField } from "./orchestrator-connectors-field";
 import { RowContextMenu, RowMenuButton, type RowAction } from "./row-menu";
@@ -121,7 +121,7 @@ function WorkspaceRow({
   projects: readonly Project[];
 }) {
   const navigate = useNavigate();
-  const openBoard = useOpenBoard();
+  const openWork = useOpenWork();
   const { workspace, charter, paused } = state;
   const changes = useWorkspaceChanges(state);
   const ledger = useOrchestratorLedger(workspace.id).data;
@@ -148,9 +148,9 @@ function WorkspaceRow({
         }),
     },
     {
-      label: "Open board",
-      icon: Columns3,
-      onSelect: () => openBoard(workspace.id),
+      label: "Open work",
+      icon: ListChecks,
+      onSelect: () => openWork(workspace.id),
     },
     {
       label: paused === undefined ? "Pause" : "Resume",

@@ -1,8 +1,6 @@
 import type {
   FeatureCard,
   FeatureCardWorker,
-  FeatureGroup,
-  FeatureStage,
   ThreadId,
   ThreadStatus,
   WorkspaceId,
@@ -10,19 +8,11 @@ import type {
 import { describe, expect, it } from "vitest";
 
 import {
-  boardRows,
-  groupChoices,
   groupNames,
-  hiddenWorkerCount,
   edgeBesidePrs,
   nowBesidePrs,
-  overlapHint,
-  lineStage,
-  pickIn,
   railRows,
   railTone,
-  rowsInGroup,
-  stageBehind,
   type RailFacts,
 } from "./rail-model";
 
@@ -148,8 +138,6 @@ describe("railRows", () => {
     );
     const [a] = row?.cells.working ?? [];
     expect(a?.overlaps).toEqual(["Retry"]);
-    expect(overlapHint(a!)).toBe("Shares files with Retry: q.ts");
-    expect(overlapHint({ overlaps: [], overlapFiles: [] })).toBeUndefined();
   });
 
   it("tells a live turn and a wait on automation from attention and idle", () => {
@@ -203,10 +191,6 @@ describe("archived work", () => {
     card("kept", [worker("b"), worker("c", { state: "archived", station: "review" })]),
   ];
 
-  it("counts the archived workers the lines leave out", () => {
-    expect(hiddenWorkerCount(cards, boardRows(railRows(cards, facts()), false))).toBe(2);
-  });
-
   it("puts them back as finished when shown", () => {
     const rows = railRows(cards, facts(), "all");
     expect(rows.map((row) => row.feature)).toEqual(["kept", "gone"]);
@@ -217,88 +201,12 @@ describe("archived work", () => {
   });
 });
 
-const plan = (stage: string, steps: string[]): FeatureStage => ({
-  plan: steps,
-  stage,
-  setBy: "orchestrator",
-  setAt: 1,
-});
-
-const grouped = (
-  feature: string,
-  group: string | undefined,
-  over: Partial<FeatureCardWorker> = {},
-) => ({
-  ...card(feature, [worker(`${feature}-w`, over)]),
-  ...(group === undefined ? {} : { group }),
-});
-
 const staged = (current: string) => ({
   ...card("f", [worker("a", { state: "merged", station: "merged" })]),
   stage: { plan: ["merge", "verify", "publish"], current },
 });
 
 describe("the Board's groups", () => {
-  it("draws a line's own stage, else its group's, with what moving it sets", () => {
-    const own = plan("merge", ["build", "merge"]);
-    const whole = plan("ship", ["merge", "ship"]);
-    const groups: Record<string, FeatureGroup> = { release: { features: ["api"], stage: whole } };
-    expect(lineStage({ feature: "api", group: "release" }, { api: own }, groups)).toEqual({
-      stage: own,
-      target: { feature: "api" },
-    });
-    expect(lineStage({ feature: "api", group: "release" }, {}, groups)).toEqual({
-      stage: whole,
-      target: { group: "release" },
-    });
-    expect(lineStage({ feature: "api", group: undefined }, {}, groups)).toBeUndefined();
-    expect(lineStage({ feature: "api", group: "spike" }, undefined, groups)).toBeUndefined();
-  });
-
-  it("calls a stage behind once the line has reported since it was set", () => {
-    expect(stageBehind({ setAt: 100 }, 200)).toBe(true);
-    expect(stageBehind({ setAt: 200 }, 100)).toBe(false);
-    expect(stageBehind({ setAt: 100 }, undefined)).toBe(false);
-  });
-
-  it("offers a choice per group with a line, in the lines' order, and none without a group", () => {
-    const rows = railRows(
-      [
-        grouped("solo", undefined),
-        grouped("notes", "release"),
-        grouped("lint", "cleanup"),
-        grouped("api", "release"),
-      ],
-      facts(),
-    );
-    const choices = groupChoices(rows);
-    expect(choices).toEqual({
-      groups: [
-        { group: "release", count: 2 },
-        { group: "cleanup", count: 1 },
-      ],
-      ungrouped: 1,
-    });
-    expect(rowsInGroup(rows, { group: "release" }).map((row) => row.feature)).toEqual([
-      "notes",
-      "api",
-    ]);
-    expect(rowsInGroup(rows, "ungrouped").map((row) => row.feature)).toEqual(["solo"]);
-    expect(rowsInGroup(rows, undefined)).toBe(rows);
-    // No line in a group: no filter to draw.
-    expect(groupChoices(railRows([grouped("solo", undefined)], facts()))).toEqual({
-      groups: [],
-      ungrouped: 0,
-    });
-  });
-
-  it("gives every line back when the picked group's last line leaves", () => {
-    const choices = { groups: [{ group: "release", count: 1 }], ungrouped: 0 };
-    expect(pickIn(choices, { group: "release" })).toEqual({ group: "release" });
-    expect(pickIn(choices, { group: "cleanup" })).toBeUndefined();
-    expect(pickIn(choices, "ungrouped")).toBeUndefined();
-  });
-
   it("lists every group a feature can move to, the workspace's first", () => {
     expect(
       groupNames({ release: { features: [] } }, [{ group: "spike" }, {}, { group: "release" }]),
@@ -309,16 +217,6 @@ describe("the Board's groups", () => {
 
 describe("a line still going", () => {
   const merged = worker("a", { state: "merged", station: "merged" });
-
-  it("keeps a finished worker with a live job in view without masking an ask", () => {
-    const jobs = new Set([merged.threadId]);
-    const rows = railRows([card("f", [merged])], { ...facts(), jobs });
-    expect(boardRows(rows, false)).toHaveLength(1);
-    expect(rows[0]?.finished).toBe(false);
-    expect(rows[0]?.cells.merged[0]?.tone).toBe("waiting");
-    const asked = railRows([card("f", [merged])], { ...facts(["a"]), jobs });
-    expect(asked[0]?.cells.merged[0]?.tone).toBe("needs");
-  });
 
   it("isn't finished while the ledger sees its merged worker at work", () => {
     const ongoing = { ...facts(), ongoing: new Set(["a" as ThreadId]) };
@@ -333,45 +231,7 @@ describe("a line still going", () => {
 });
 
 describe("lines that leave the Board", () => {
-  const merged = worker("m", { state: "merged", station: "merged" });
   const closed = worker("c", { title: "Release notes", state: "done", station: "review" });
-
-  it("drops a finished line, and one whose workers the ledger no longer has, unless shown", () => {
-    const cards = [
-      card("shipped", [merged]),
-      card("closed", [closed]),
-      card("going", [worker("g")]),
-    ];
-    const live = { ...facts(), over: new Map([["g" as ThreadId, false]]) };
-    const rows = railRows(cards, live);
-    expect(rows.map((row) => [row.feature, row.settled])).toEqual([
-      ["closed", true],
-      ["going", false],
-      ["shipped", true],
-    ]);
-    expect(boardRows(rows, false).map((row) => row.feature)).toEqual(["going"]);
-    expect(boardRows(rows, true).map((row) => row.feature)).toEqual(["closed", "going", "shipped"]);
-    expect(hiddenWorkerCount(cards, boardRows(rows, false))).toBe(2);
-  });
-
-  it("keeps a line while its worker runs, but drops a missing worker despite a stale ask", () => {
-    const going = worker("c", { title: "Release notes", state: "inReview", station: "review" });
-    const cards = [card("closed", [going])];
-    const over = new Map<ThreadId, boolean>();
-    expect(railRows(cards, facts())[0]?.settled).toBe(false);
-    expect(railRows(cards, { ...facts(), over })[0]?.settled).toBe(true);
-    expect(railRows(cards, { ...facts([], { c: "running" }), over })[0]?.settled).toBe(false);
-    expect(railRows(cards, { ...facts(["c"]), over })[0]?.settled).toBe(true);
-    expect(boardRows(railRows(cards, { ...facts(["c"]), over }), false)).toEqual([]);
-    expect(
-      railRows(cards, { ...facts(["c"]), over: new Map([["c" as ThreadId, true]]) })[0]?.settled,
-    ).toBe(false);
-    expect(
-      railRows(cards, { ...facts(), running: new Set(["c" as ThreadId]), over })[0]?.settled,
-    ).toBe(false);
-    // Before the ledger is read, a card that says its work is over has it leave too.
-    expect(railRows([card("closed", [closed])], facts())[0]?.settled).toBe(true);
-  });
 
   it("keeps a worker that reported done while it has a PR open or something pending, as the sidebar does", () => {
     const cards = [card("reported", [closed])];

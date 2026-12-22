@@ -28,8 +28,7 @@ import {
 import { embedPaletteItems } from "./embed-palette";
 import { showInbox } from "@/inbox/inbox-store";
 import { boardWorkspaceFor } from "@/orchestration/board-model";
-import { useOpenBoard } from "@/orchestration/open-board";
-import { showWorkersTab } from "@/orchestration/workers-tab";
+import { useOpenWork } from "@/orchestration/open-work";
 import { openFeatureSheet } from "@/orchestration/feature-sheet-store";
 import { keepBeside } from "@/orchestration/beside-store";
 import { peek } from "@/orchestration/peek-store";
@@ -213,7 +212,7 @@ export function PaletteBody({
   const [picked, setPicked] = useState<PaletteKind>("all");
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const recentDestinations = useRecentDestinations((s) => s.ids);
-  const openBoard = useOpenBoard();
+  const openWork = useOpenWork();
   const [scope, setScope] = useState(initialScope);
   const [picker, setPicker] = useState<PalettePicker>();
   const [picking, setPicking] = useState<{ threadId?: ThreadId }>();
@@ -464,11 +463,11 @@ export function PaletteBody({
       ? []
       : [
           {
-            id: "go:workers",
-            label: "Workers",
+            id: "go:work",
+            label: "Work",
             ...shortcut("workers.open"),
-            keywords: "workers list live running features",
-            run: go("go:workers", showWorkersTab),
+            keywords: "work workers board list running review ship features",
+            run: go("go:work", () => openWork(boardWorkspace)),
           },
           {
             id: "go:memory",
@@ -500,9 +499,9 @@ export function PaletteBody({
             ...shortcut("view.activity"),
             keywords: "hide tool calls commands reasoning work transcript clean conversation only",
             run: go("view:activity", () => {
-              const scope = viewThread.role === "orchestrator" ? "orchestrator" : "thread";
+              const kind = viewThread.role === "orchestrator" ? "orchestrator" : "thread";
               const activity = useActivity.getState();
-              activity.set(scope, !activity[scope]);
+              activity.set(kind, !activity[kind]);
             }),
           },
         ]),
@@ -520,17 +519,6 @@ export function PaletteBody({
       keywords: "done finished archived parked past old threads workers sessions imported search",
       run: go("go:history", () => useHistoryStore.getState().show()),
     },
-    ...(boardWorkspace === undefined
-      ? []
-      : [
-          {
-            id: "go:board",
-            label: "Board",
-            ...shortcut("orchestration.board"),
-            keywords: "board kanban features grid",
-            run: go("go:board", () => openBoard(boardWorkspace)),
-          },
-        ]),
     {
       id: "go:routines",
       label: "Routines",
@@ -655,7 +643,7 @@ export function PaletteBody({
           {
             id: "action:scopeWorkspace",
             label: "This workspace…",
-            keywords: "workspace commands board memory settings pause repos more",
+            keywords: "workspace commands work memory settings pause repos more",
             stay: true,
             run: () => enterScope({ kind: "workspace", workspaceId: boardWorkspace }),
           },

@@ -251,17 +251,17 @@
       }
     },
     {
-      "name": "Board",
-      "purpose": "A workspace's features, workers and pull requests on one surface, with checks, reviews and merge readiness.",
+      "name": "Work",
+      "purpose": "Everything an orchestrator has under way in one list beside its chat: answer, review, approve and ship it from there.",
       "code": [
-        "apps/web/src/views/board-*",
-        "apps/web/src/orchestration/{board,feature}-*",
+        "apps/web/src/orchestration/work*",
+        "apps/web/src/orchestration/workers-panel*",
         "apps/web/src/orchestration/feature-*"
       ],
-      "tests": ["apps/web/src/views/board-*.test.{ts,tsx}", "apps/web/e2e/board*.spec.ts"],
+      "tests": ["apps/web/src/orchestration/work*.test.{ts,tsx}", "apps/web/e2e/work*.spec.ts"],
       "docs": ["docs/AGENTS_AND_FEATURES.md#overview"],
       "ui": {
-        "where": "Board beside Chat in an orchestrator's title bar",
+        "where": "Work in the panel beside an orchestrator's chat, or Ctrl+J",
         "route": "/",
         "steps": [
           {
@@ -275,15 +275,11 @@
             }
           },
           {
-            "click": {
-              "role": "radio",
-              "name": "Board",
-              "exact": false
-            }
+            "key": "ControlOrMeta+KeyJ"
           }
         ],
         "landmark": {
-          "testid": "rail-board"
+          "testid": "workers-panel"
         }
       }
     },

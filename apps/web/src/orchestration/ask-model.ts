@@ -40,7 +40,7 @@ export type AskAction =
   | { readonly kind: "memory"; readonly answer: string }
   | { readonly kind: "worker"; readonly answer: string }
   | { readonly kind: "open"; readonly threadId: ThreadId; readonly always?: true }
-  | { readonly kind: "board"; readonly workspaceId: WorkspaceId };
+  | { readonly kind: "work"; readonly workspaceId: WorkspaceId };
 
 export interface AskOption {
   readonly label: string;
@@ -463,7 +463,7 @@ export const memoryAskOf = (
   if (question.multiSelect === true) {
     return {
       ...base,
-      options: [{ label: "Open", done: "Opened", action: { kind: "board", workspaceId } }],
+      options: [{ label: "Open", done: "Opened", action: { kind: "work", workspaceId } }],
     };
   }
   if (options.length === 0) return { ...base, options: [], freeForm: { question: question.text } };
@@ -522,7 +522,7 @@ export const workerAskOf = (workspaceId: WorkspaceId, question: WorkerQuestion):
   if (question.multiSelect === true) {
     return {
       ...base,
-      options: [{ label: "Open", done: "Opened", action: { kind: "board", workspaceId } }],
+      options: [{ label: "Open", done: "Opened", action: { kind: "work", workspaceId } }],
     };
   }
   if (options.length === 0) {

@@ -7,8 +7,6 @@ import { useWorkspaces } from "@/orchestration/use-orchestration";
 import { useRouteThreadId } from "@/shell/route-params";
 import { useThreadsStore } from "@/stores/threads";
 
-import { useViewStore } from "./view-store";
-
 /**
  * The workspace the window is on: the one of the thread in view, else the one whose orchestrator
  * was shown last, else the first. `undefined` without workspaces.
@@ -37,11 +35,10 @@ export const viewSolo = (thread: Pick<Thread, "workspaceId"> | undefined): boole
  */
 export function useViewSolo(): boolean {
   const threadId = useRouteThreadId();
-  const chat = useViewStore((s) => s.view === "chat");
   const solo = useThreadsStore((s) =>
     viewSolo(threadId === undefined ? undefined : s.byId[threadId]?.thread),
   );
-  return chat && solo;
+  return solo;
 }
 
 /**

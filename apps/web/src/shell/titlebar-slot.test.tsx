@@ -7,7 +7,6 @@ import { createMockApi, type MockApi } from "@/api/mock";
 import { renderInRouter } from "@/panels/test-utils";
 import { EMPTY_GRID, useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
-import { useViewStore } from "@/views/view-store";
 
 import { Foldable } from "./foldable";
 import { TitlebarOverflow } from "./titlebar-fold";
@@ -32,7 +31,6 @@ beforeEach(async () => {
     if (event.type === "threads.snapshot") break;
   }
   abort.abort();
-  useViewStore.setState({ view: "chat" });
   useLayoutStore.setState({ grid: { ...EMPTY_GRID, panes: [FLAKY] } });
   // The shell's title bar offers this place while it carries a thread.
   slot = document.createElement("div");
@@ -164,15 +162,9 @@ describe("a thread's header in the title bar", () => {
     view.unmount();
   });
 
-  it("stays in the pane for a second pane, Board, or no title bar to go to", async () => {
+  it("stays in the pane for a second pane or no title bar to go to", async () => {
     const view = await renderInRouter(<ThreadGrid />, { api, path: `/t/${FLAKY}` });
     await within(slot).findByTestId("pane-header");
-
-    act(() => useViewStore.setState({ view: "board" }));
-    expect(within(slot).queryByTestId("pane-header")).toBeNull();
-    expect(within(pane()).getByTestId("pane-header")).toBeTruthy();
-    act(() => useViewStore.setState({ view: "chat" }));
-    expect(within(slot).getByTestId("pane-header")).toBeTruthy();
 
     act(() => {
       useLayoutStore.setState({

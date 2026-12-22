@@ -8,47 +8,15 @@ import {
   snoozedSoloThreads,
   soloThreads,
 } from "./solo-threads";
-import { chatRoute, switcherChecked, useViewStore } from "./view-store";
+import { chatRoute, useViewStore } from "./view-store";
 import { viewWorkspace } from "./view-workspace";
 
 const s = useViewStore.getState;
 
-beforeEach(() =>
-  useViewStore.setState({ view: "chat", quiet: false, carry: undefined, lastChat: undefined }),
-);
+beforeEach(() => useViewStore.setState({ quiet: false, lastChat: undefined }));
 
 describe("the view", () => {
-  it("goes back to Chat on a route change, unless a workspace switch carries it there", () => {
-    s().setView("board");
-    s().routeChanged("/t/worker");
-    expect(s().view).toBe("chat");
-
-    s().setView("board");
-    s().carryView("/t/orch-b");
-    s().routeChanged("/t/orch-b");
-    expect(s().view).toBe("board");
-    // Carried once: the next route change resets it.
-    s().routeChanged("/settings");
-    expect(s().view).toBe("chat");
-
-    s().setView("board");
-    s().carryView("/t/orch-b");
-    s().routeChanged("/t/somewhere-else");
-    expect(s()).toMatchObject({ view: "chat", carry: undefined });
-  });
-
-  it("counts every pick, the view already shown included", () => {
-    const before = s().picks;
-    s().setView("board");
-    s().setView("board");
-    expect(s()).toMatchObject({ view: "board", picks: before + 2 });
-    // A route change isn't a pick.
-    s().routeChanged("/settings");
-    expect(s()).toMatchObject({ view: "chat", picks: before + 2 });
-  });
-
-  it("marks Chat only on a chat route, so Settings, Memory and New never read as Chat", () => {
-    // Round 8 found Chat highlighted on Memory, Settings, New and New workspace.
+  it("knows a chat from a page of its own, so Settings, Memory and New never read as Chat", () => {
     for (const page of [
       "/settings/general",
       "/w/ws-1/memory",
@@ -58,12 +26,9 @@ describe("the view", () => {
       "/usage",
     ]) {
       expect(chatRoute(page)).toBe(false);
-      expect(switcherChecked("chat", page)).toBeUndefined();
-      // Board draws over any route, and is marked wherever it shows.
-      expect(switcherChecked("board", page)).toBe("board");
     }
-    expect(switcherChecked("chat", "/t/t-1")).toBe("chat");
-    expect(switcherChecked("chat", "/")).toBe("chat");
+    expect(chatRoute("/t/t-1")).toBe(true);
+    expect(chatRoute("/")).toBe(true);
   });
 
   it("remembers the last chat route, which Chat goes back to from a page of its own", () => {
@@ -74,14 +39,6 @@ describe("the view", () => {
     expect(s().lastChat).toBe("/t/t-1");
     s().routeChanged("/t/t-2");
     expect(s().lastChat).toBe("/t/t-2");
-  });
-
-  it("keeps Quiet apart from the view", () => {
-    s().setView("board");
-    s().toggleQuiet();
-    expect(s()).toMatchObject({ view: "board", quiet: true });
-    s().setQuiet(false);
-    expect(s()).toMatchObject({ view: "board", quiet: false });
   });
 });
 

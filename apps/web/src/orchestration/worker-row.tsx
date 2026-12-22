@@ -463,7 +463,7 @@ export const WorkerRow = memo(function WorkerRow({
       )
     );
   const pictures =
-    parts !== undefined && row.askKey !== undefined ? <parts.Pictures askKey={row.askKey} /> : null;
+    parts !== undefined && row.askKey !== undefined ? <parts.Ask askKey={row.askKey} /> : null;
   if (!card) {
     return (
       <RowMenu menu={<WorkerRowMenuItems threadId={row.threadId} />}>
@@ -552,10 +552,10 @@ function useRoomAt(
   return on ? at : undefined;
 }
 
-/** The parts only the pane's wide row has: its last line, an ask's pictures, and its PRs' order and list. */
+/** The parts only the pane's wide row has: its last line, an ask's answers or pictures, and its PRs' order and list. */
 export interface WideParts {
   readonly Foot: ComponentType<WideFootProps>;
-  readonly Pictures: ComponentType<{ readonly askKey: string }>;
+  readonly Ask: ComponentType<{ readonly askKey: string }>;
   /** Its PR chips in the order it draws them, the one that most needs someone first. */
   readonly order: (chips: readonly RowPrChip[]) => readonly RowPrChip[];
   /** Every one of its PRs, on its card, once it has more than one. */

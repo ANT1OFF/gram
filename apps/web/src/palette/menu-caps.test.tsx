@@ -300,8 +300,8 @@ describe("palette commands", () => {
     await openPalette("");
     const sections = paletteSections();
     expect(Object.keys(sections)).toEqual(["Go to", "Threads", "Workers"]);
-    // Workers, Memory and Quiet are first-class, not only in the title bar's "…".
-    expect(sections["Go to"]!.slice(0, 3)).toEqual(["Workers", "Memory", "Focus"]);
+    // Work, Memory and Quiet are first-class, not only in the title bar's "…".
+    expect(sections["Go to"]!.slice(0, 3)).toEqual(["Work", "Memory", "Focus"]);
     expect(Object.keys(sections)).not.toContain("Commands");
   });
 });
@@ -335,7 +335,7 @@ describe("what left the menus", () => {
           "Label…",
           "Restart session",
           "Go to orchestrator",
-          "Open board",
+          "Open work",
           "Remove from workspace",
           "Bind PR…",
         ]),

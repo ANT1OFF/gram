@@ -609,7 +609,7 @@ export const ShipSettings = Schema.Struct({
   /** How it merges each pull request; the repository's first allowed way when absent. */
   strategy: Schema.optionalKey(MergeStrategy),
   /** Sent to the orchestrator once they are merged: how to deploy, what to check. */
-  then: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4_000))),
+  after: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4_000))),
 });
 export type ShipSettings = typeof ShipSettings.Type;
 

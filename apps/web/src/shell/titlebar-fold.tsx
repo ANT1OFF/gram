@@ -1,6 +1,6 @@
 import { Menu } from "@base-ui/react/menu";
 import type { GridPreset, ProjectId, ThreadId, WorkspaceState } from "@gram/contracts";
-import { useLocation, useNavigate } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import {
   BookOpen,
   Brain,
@@ -11,7 +11,7 @@ import {
   CirclePlay,
   Ellipsis,
   History,
-  LayoutDashboard,
+  ListChecks,
   MessageSquare,
   Moon,
   Network,
@@ -19,7 +19,6 @@ import {
   Play,
   Settings2,
   Telescope,
-  Workflow,
 } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -47,7 +46,7 @@ import { useThreadsStore } from "@/stores/threads";
 import { pauseClock } from "@/thread/orchestration-model";
 import { ActivityItem } from "@/thread/activity-toggle";
 import { useThreadMenu } from "@/thread/thread-menu";
-import { chatRoute, switcherChecked, useViewStore, type AppView } from "@/views/view-store";
+import { useViewStore } from "@/views/view-store";
 import { useViewWorkspace } from "@/views/view-workspace";
 
 import { PresetGlyph } from "./preset-glyph";
@@ -338,8 +337,8 @@ function WorkersItem() {
   const { count } = useWorkersNow();
   return (
     <Menu.Item data-testid="folded-workers" className={MENU_ITEM} onClick={showWorkersTab}>
-      <Workflow aria-hidden />
-      Workers
+      <ListChecks aria-hidden />
+      Work
       {count > 0 && (
         <span className="text-meta text-muted-foreground tabular-nums">{count} now</span>
       )}
@@ -500,7 +499,6 @@ function PhonePlaces() {
   const switchTo = useSwitchWorkspace();
   return (
     <>
-      <ViewPlaces />
       {workspaces.length > 1 && (
         <Submenu
           label="Switch workspace"
@@ -530,50 +528,8 @@ function PhonePlaces() {
           </Menu.RadioGroup>
         </Submenu>
       )}
-      {workspaces.length > 0 && SEPARATOR}
+      {workspaces.length > 1 && SEPARATOR}
     </>
-  );
-}
-
-function ViewPlaces() {
-  const navigate = useNavigate();
-  const pathname = useLocation({ select: (location) => location.pathname });
-  const view = useViewStore((s) => s.view);
-  const workspaces = useWorkspaces();
-  const current = useViewWorkspace();
-  const checked = switcherChecked(view, pathname) ?? "";
-  const pickView = (next: AppView) => {
-    useViewStore.getState().setView(next);
-    if (next === "chat" && !chatRoute(pathname)) {
-      void navigate({ to: useViewStore.getState().lastChat ?? "/" });
-    }
-  };
-  if (workspaces.length === 0) return null;
-  return (
-    <Menu.RadioGroup
-      data-testid="phone-menu-view"
-      aria-label="Chat or Board"
-      value={checked}
-      onValueChange={(next: AppView | "") => {
-        if (next !== "") pickView(next);
-      }}
-    >
-      <Menu.RadioItem value="chat" closeOnClick className={MENU_ITEM}>
-        <MessageSquare aria-hidden />
-        Chat
-        <Check />
-      </Menu.RadioItem>
-      <Menu.RadioItem
-        value="board"
-        closeOnClick
-        disabled={current === undefined}
-        className={MENU_ITEM}
-      >
-        <LayoutDashboard aria-hidden />
-        Board
-        <Check />
-      </Menu.RadioItem>
-    </Menu.RadioGroup>
   );
 }
 
@@ -593,8 +549,6 @@ function PhoneWindowItems() {
  * Folded, it is here in words, where the phone's "…" has it.
  */
 export interface TitlebarFolds {
-  /** Chat · Board. */
-  readonly views: boolean;
   /** Settings, at the bar's left while the overview is hidden. */
   readonly settings: boolean;
   /** The usage meter. */
@@ -604,7 +558,6 @@ export interface TitlebarFolds {
 function useFolded(folds: TitlebarFolds | undefined) {
   const fold = useTitlebarSlot((s) => s.fold);
   return {
-    views: folds?.views === true && fold >= FOLD_ALL,
     settings: folds?.settings === true && fold >= FOLD_ALL,
     usage: folds?.usage === true && fold >= FOLD_ICONS,
   };
@@ -637,12 +590,6 @@ function OverflowPortal({
         >
           <div data-testid="titlebar-folded" role="group" aria-label="Title bar">
             {phone && <PhonePlaces />}
-            {!phone && folded.views && (
-              <>
-                <ViewPlaces />
-                {SEPARATOR}
-              </>
-            )}
             {thread !== undefined && <ThreadItems threadId={thread.id} items={thread.items} />}
             {workspace && (
               <>

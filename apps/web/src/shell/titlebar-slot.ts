@@ -6,7 +6,6 @@ import { useRouteThreadId } from "@/shell/route-params";
 import { useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 import { threadRoleOf } from "@/thread/orchestration-model";
-import { useViewStore } from "@/views/view-store";
 
 const TITLEBAR_FOLD_PX = 560;
 
@@ -167,14 +166,13 @@ export const useTitlebarSlot = create<TitlebarSlotState>()((set) => ({
 }));
 
 /**
- * The thread whose header the title bar carries: the route's thread, when the grid shows it alone
- * and Chat is the view. A second pane brings each pane's header back, and Board has its own.
+ * The thread whose header the title bar carries: the route's thread, when the grid shows it alone.
+ * A second pane brings each pane's header back.
  */
 export function useTitlebarThread(): ThreadId | undefined {
   const route = useRouteThreadId();
   const alone = useLayoutStore((s) => (s.grid.panes.length === 1 ? s.grid.panes[0] : null));
-  const chat = useViewStore((s) => s.view === "chat");
-  return chat && route !== undefined && alone === route ? route : undefined;
+  return route !== undefined && alone === route ? route : undefined;
 }
 
 /**

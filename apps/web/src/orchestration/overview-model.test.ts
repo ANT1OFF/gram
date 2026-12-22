@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 
 import { ANSWERED } from "./rail-model";
 import {
-  handedOverItems,
   answeredCards,
   ASKS_YOU,
   foldByKey,
@@ -12,9 +11,6 @@ import {
   orchestratorHover,
   orchestratorLine,
   overviewFeatures,
-  overviewItems,
-  placedAtOnce,
-  rowTones,
   overviewState,
   plainActivity,
   plainRunning,
@@ -28,7 +24,6 @@ import {
   featureAddsToTitle,
   waitShort,
   workLineText,
-  workspaceWorkersText,
   type OverviewWorkerRow,
 } from "./overview-model";
 
@@ -458,13 +453,6 @@ describe("an orchestrator's line", () => {
     expect(foldedSummaryText({ live: 0, working: 0, asks: 0 })).toBe("0 workers");
   });
 
-  it("says its workers in the few words its row's edge has room for", () => {
-    expect(workspaceWorkersText({ live: 4, working: 3, inTab: false })).toBe("3 working");
-    expect(workspaceWorkersText({ live: 1, working: 0, inTab: false })).toBe("1 worker");
-    expect(workspaceWorkersText({ live: 4, working: 0, inTab: false })).toBe("4 workers");
-    expect(workspaceWorkersText({ live: 7, working: 2, inTab: true })).toBe("7 in Workers");
-  });
-
   it("leaves a wait's word to the hollow dot beside it", () => {
     expect(waitShort("Waiting · checks on #69")).toBe("checks on #69");
     expect(waitShort("Waiting")).toBe("Waiting");
@@ -510,131 +498,6 @@ describe("tileWorking", () => {
     expect(tileWorking("paused", 2)).toBe(false);
     expect(tileWorking("parked", 1)).toBe(false);
     expect(tileWorking("in review", 0)).toBe(false);
-  });
-});
-
-describe("overviewItems", () => {
-  it("lists the workers straight under the orchestrator, needs you first, then working, then waiting", () => {
-    const held = {
-      id: "held-1",
-      title: "Refresh docs",
-      project: "docs",
-      agent: "codex",
-      window: "fiveHour" as const,
-      usedPct: 85,
-      until: 5_000,
-    };
-    const features = overviewFeatures(
-      [
-        card("release", [
-          worker("idle", { state: "inReview", station: "review", now: "in review" }),
-          worker("ci", { state: "inReview", station: "review" }),
-        ]),
-        card("docs", [worker("asker"), worker("busy")]),
-        { ...card("later", []), held: [held] },
-      ],
-      new Map([["asker" as ThreadId, "ask-1"]]),
-      undefined,
-      [],
-      new Set(),
-      {},
-      new Map(),
-      { ci: "waiting", busy: "working", idle: "idle" },
-    );
-    const items = overviewItems(features);
-    expect(
-      items.map((item) => (item.kind === "worker" ? item.row.threadId : `held:${item.held.id}`)),
-    ).toEqual(["asker", "busy", "ci", "idle", "held:held-1"]);
-    // Each keeps its feature, for its hover card.
-    expect(items[0]).toMatchObject({ kind: "worker", feature: "docs" });
-  });
-
-  it("keeps the cards' order within a tone", () => {
-    const features = overviewFeatures(
-      [card("a", [worker("one")]), card("b", [worker("two")]), card("c", [worker("three")])],
-      new Map(),
-    );
-    expect(
-      overviewItems(features).map((item) => (item.kind === "worker" ? item.row.threadId : "")),
-    ).toEqual(["one", "two", "three"]);
-  });
-});
-
-const atRest = (tones: Record<string, "working" | "idle">) =>
-  overviewFeatures(
-    [card("a", [worker("one"), worker("two"), worker("three")])],
-    new Map(),
-    undefined,
-    [],
-    new Set(),
-    {},
-    new Map(),
-    tones,
-  );
-const threadOrder = (items: ReturnType<typeof overviewItems>) =>
-  items.map((item) => (item.kind === "worker" ? item.row.threadId : ""));
-
-describe("where a worker stands between turns", () => {
-  it("goes by the tone it was placed by, not the one its dot shows this instant", () => {
-    const working = atRest({ one: "working", two: "working", three: "idle" });
-    const placed = rowTones(working);
-    const resting = atRest({ one: "idle", two: "working", three: "idle" });
-    // Its row says idle at once, and by that alone it would drop under the ones at work.
-    expect(rowTones(resting).get("one" as ThreadId)).toBe("idle");
-    expect(threadOrder(overviewItems(resting))).toEqual(["two", "one", "three"]);
-    expect(threadOrder(overviewItems(resting, (each) => placed.get(each.threadId)!))).toEqual([
-      "one",
-      "two",
-      "three",
-    ]);
-  });
-
-  it("moves at once only to need you, and back to work once answered", () => {
-    expect(placedAtOnce("working", "needs")).toBe(true);
-    expect(placedAtOnce("idle", "error")).toBe(true);
-    expect(placedAtOnce("needs", "working")).toBe(true);
-    expect(placedAtOnce("working", "idle")).toBe(false);
-    expect(placedAtOnce("idle", "working")).toBe(false);
-    expect(placedAtOnce("working", "waiting")).toBe(false);
-  });
-});
-
-describe("the hand-over to the right pane", () => {
-  it("keeps only the workers that need you under the orchestrator's line, and says where the rest are", () => {
-    const held = {
-      id: "held-1",
-      title: "Refresh docs",
-      project: "docs",
-      agent: "codex",
-      window: "fiveHour" as const,
-      usedPct: 85,
-      until: 5_000,
-    };
-    const features = overviewFeatures(
-      [
-        card("docs", [worker("asker"), worker("busy"), worker("failing")]),
-        card("release", [worker("ci", { state: "inReview", station: "review" })]),
-        { ...card("later", []), held: [held] },
-      ],
-      new Map([["asker" as ThreadId, "ask-1"]]),
-      undefined,
-      [],
-      new Set(),
-      {},
-      new Map(),
-      { busy: "working", ci: "waiting", failing: "needs" },
-    );
-    const kept = handedOverItems(overviewItems(features));
-    // An ask waiting in the stack, or a tone that says it needs you: nothing else, no held brief.
-    expect(kept.map((item) => (item.kind === "worker" ? item.row.threadId : "held"))).toEqual([
-      "asker",
-      "failing",
-    ]);
-    expect(workspaceWorkersText({ live: 4, working: 1, inTab: true })).toBe("4 in Workers");
-    // An embedding app's word for them.
-    expect(workspaceWorkersText({ live: 4, working: 1, inTab: true, word: "Team" })).toBe(
-      "4 in Team",
-    );
   });
 });
 

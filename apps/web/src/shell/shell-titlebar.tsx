@@ -45,8 +45,6 @@ import { WorkspaceSwitcher } from "@/shell/workspace-switcher";
 import { useBeforeSetup } from "@/welcome/welcome-state";
 import { useLayoutStore } from "@/stores/layout";
 import { toggleOverviewSidebar } from "@/views/shell-layout";
-import { ViewSwitcher } from "@/views/view-frame";
-import { useViewStore } from "@/views/view-store";
 
 function FocusModeToggle() {
   const focusMode = useLayoutStore((s) => s.focusMode);
@@ -67,11 +65,11 @@ const CLUSTER_GAP = "ml-3 @max-2xl/titlebar:ml-1";
 
 /**
  * The chat column's title bar, icon-only and few: the workspace and its views, the thread's header
- * or Board's controls in the slot, then what wants your attention (the Inbox while no column to
+ * in the slot, then what wants your attention (the Inbox while no column to
  * the left shows the needs-you pill, a setup problem folded from its banner, a paused workspace,
  * and the thread's agent's usage), one "…" with
  * everything else in words, and the panel. Narrow, what the slot carries folds into "…" too, then
- * the icons that have an item there (Show activity, usage), and last Chat · Board and Settings,
+ * the icons that have an item there (Show activity, usage), and last Settings,
  * so nothing runs over anything at the chat's narrowest. Each destination has one entry here or in
  * the sidebar, never both.
  */
@@ -111,8 +109,7 @@ export function ShellTitlebar({
   const beforeSetup = useBeforeSetup();
   const barThreadId = useTitlebarThread();
   const barThread = barThreadId !== undefined;
-  const board = useViewStore((s) => s.view === "board");
-  const carried = barThread || board;
+  const carried = barThread;
   const soloRoute = useSoloRoute();
   const soloBar = barThread && soloRoute;
   const activeModel = useRouteModel();
@@ -144,7 +141,7 @@ export function ShellTitlebar({
         data-phone=""
         data-look="roomy"
         data-solo-thread={soloBar || undefined}
-        data-carries={barThread ? "thread" : board ? "board" : undefined}
+        data-carries={barThread ? "thread" : undefined}
         data-folded={folded || undefined}
         data-fold={fold || undefined}
         className="relative flex h-17 shrink-0 items-center gap-2 bg-transparent! px-3 [backdrop-filter:none]!"
@@ -186,7 +183,7 @@ export function ShellTitlebar({
         data-testid="shell-titlebar"
         data-phone=""
         data-solo-thread={soloBar || undefined}
-        data-carries={barThread ? "thread" : board ? "board" : undefined}
+        data-carries={barThread ? "thread" : undefined}
         data-folded={folded || undefined}
         data-fold={fold || undefined}
         className="relative flex h-14 shrink-0 items-center gap-1 border-b border-border px-1"
@@ -228,7 +225,7 @@ export function ShellTitlebar({
       data-surface="titlebar"
       data-testid="shell-titlebar"
       data-solo-thread={soloBar || undefined}
-      data-carries={barThread ? "thread" : board ? "board" : undefined}
+      data-carries={barThread ? "thread" : undefined}
       data-folded={folded || undefined}
       data-fold={fold || undefined}
       className={cn(
@@ -283,12 +280,7 @@ export function ShellTitlebar({
             />
           )}
           {embedTitle === undefined && !soloBar && !pathBar && (
-            <>
-              <Foldable level={FOLD_ALL} gap={4}>
-                <ViewSwitcher className="shrink-0 [-webkit-app-region:no-drag]" />
-              </Foldable>
-              <FakeAgentBadge className="[-webkit-app-region:no-drag]" />
-            </>
+            <FakeAgentBadge className="[-webkit-app-region:no-drag]" />
           )}
           <div
             ref={setTitlebarSlot}
@@ -342,7 +334,6 @@ export function ShellTitlebar({
           orchestration={!soloBar && hostedShown === undefined}
           hostPage={hostPage}
           folds={{
-            views: !settings && embedTitle === undefined && !soloBar && !pathBar,
             settings: !settings && !sidebarShown && navAway === undefined,
             usage: !beforeSetup && usageKept,
           }}

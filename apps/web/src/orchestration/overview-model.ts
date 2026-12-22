@@ -235,72 +235,6 @@ export function reuseOverviewFeatures(
   return keepSame(previous, reused);
 }
 
-/** One line under a workspace in the overview: a live worker, or a brief held for a limit. */
-export type OverviewItem =
-  | {
-      readonly kind: "worker";
-      readonly row: OverviewWorkerRow;
-      /** The feature it works on, for its hover card. */
-      readonly feature: string;
-      /** Its feature card's last change, for its hover card. */
-      readonly updatedAt: number;
-    }
-  | { readonly kind: "held"; readonly held: FeatureCardHeld; readonly feature: string };
-
-const TONE_RANK: Readonly<Record<RailTone, number>> = {
-  needs: 0,
-  attention: 0,
-  error: 0,
-  working: 1,
-  waiting: 2,
-  idle: 3,
-  merged: 4,
-};
-
-/**
- * Whether a worker takes its new tone's place at once: up to the ones that need you, and from
- * there to the ones at work once it is answered.
- */
-export const placedAtOnce = (from: RailTone, to: RailTone): boolean =>
-  TONE_RANK[to] === 0 || (TONE_RANK[from] === 0 && to === "working");
-
-/** Each row's tone as its dot shows it, by its thread: what `overviewItems` places it by. */
-export const rowTones = (features: readonly OverviewFeature[]): ReadonlyMap<ThreadId, RailTone> =>
-  new Map(
-    features.flatMap((feature) =>
-      feature.rows.map((row) => [row.threadId, rowTone(row, { working: false })] as const),
-    ),
-  );
-
-/**
- * The overview's workers under their orchestrator, with no feature between them: needs you first,
- * then working, then waiting on CI or a review, then the rest, each band in the cards' order; the
- * held briefs last. `toneOf` is the tone each row is placed by: the one its dot shows (`rowTone`),
- * or the one it was last placed by while it rests between turns (`useHeldStatuses`).
- */
-export const overviewItems = (
-  features: readonly OverviewFeature[],
-  toneOf: (row: OverviewWorkerRow) => RailTone = (row) => rowTone(row, { working: false }),
-): readonly OverviewItem[] => {
-  const workers = features.flatMap((feature) =>
-    feature.rows.map((row): OverviewItem => ({
-      kind: "worker",
-      row,
-      feature: feature.feature,
-      updatedAt: feature.updatedAt,
-    })),
-  );
-  const rank = (item: OverviewItem) => (item.kind === "worker" ? TONE_RANK[toneOf(item.row)] : 5);
-  const held = features.flatMap((feature) =>
-    feature.held.map((each): OverviewItem => ({
-      kind: "held",
-      held: each,
-      feature: feature.feature,
-    })),
-  );
-  return [...workers.toSorted((a, b) => rank(a) - rank(b)), ...held];
-};
-
 /**
  * The server's activity line ("Running grep -n x src/a.ts", "Reading /Users/…/a.ts", "Thinking")
  * in the overview's plain words: what kind of thing it does ("Running a command", "Reading code",
@@ -353,20 +287,6 @@ export const rowWaiting = (
   tone: RailTone,
 ): WaitingOn | undefined =>
   row.askKey === undefined && !row.failed && calmTone(tone) ? row.waiting : undefined;
-
-/**
- * Whether a worker row needs you: an ask of its waits in the stack, or its tone says so. The rows
- * the sidebar keeps under its orchestrator's line while the right pane has the rest.
- */
-export const needsYouRow = (row: Pick<OverviewWorkerRow, "askKey" | "tone">): boolean =>
-  row.askKey !== undefined || row.tone === "needs";
-
-/**
- * What stays under an orchestrator's line while the right pane shows its workers: the workers that
- * need you, in the overview's order; no held brief, no worker at work or at rest.
- */
-export const handedOverItems = (items: readonly OverviewItem[]): readonly OverviewItem[] =>
-  items.filter((item) => item.kind === "worker" && needsYouRow(item.row));
 
 const DOT_WORDS: ReadonlySet<string> = new Set(["working", "briefed", "in review", "idle"]);
 
@@ -491,29 +411,6 @@ export interface FoldedSummary {
   /** What waits on the user there, the orchestrator's own and its workers'. */
   readonly asks: number;
 }
-
-/**
- * A workspace row's workers in the few words its edge has room for, so its name keeps the row:
- * "3 working", "4 workers" with none at work, and "4 in Workers" while the Workers tab lists them.
- * Its hover and name keep the full summary (`orchestratorHover`).
- */
-export const workspaceWorkersText = ({
-  live,
-  working,
-  inTab,
-  word = "Workers",
-}: {
-  readonly live: number;
-  readonly working: number;
-  readonly inTab: boolean;
-  /** What the pane's list is called: "Workers", or an embedding app's word. */
-  readonly word?: string;
-}): string =>
-  inTab
-    ? `${live} in ${word}`
-    : working > 0
-      ? `${working} working`
-      : `${live} ${live === 1 ? "worker" : "workers"}`;
 
 const EDGE_WORDS: Readonly<Record<string, string>> = {
   "stopped on an error": "failed",
