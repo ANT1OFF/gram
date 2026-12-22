@@ -112,7 +112,8 @@ export const permissionParams = (permission: "ask" | "auto" | "always-approve"):
 /**
  * The answer Gram gives a permission request itself, without a card (`answerItself`): Gram's own
  * app tools are the calls Grok names `gram__…`. A change under one of `guarded` (Gram's home for
- * Grok, by name, and `GROK_HOME`) shows its card outside Bypass.
+ * Grok, by name, and `GROK_HOME`) shows its card outside Bypass; the session's own `saved` results
+ * in there (`savedResults`) are none of its config, so a command naming only those doesn't.
  */
 export const autoAnswer = (
   mode: PermissionMode,
@@ -120,14 +121,53 @@ export const autoAnswer = (
   call: Json,
   roots: ReadonlyArray<string>,
   guarded: ReadonlyArray<string> = [],
-): "allow" | "deny" | undefined =>
-  answerItself(mode, gate, call, roots, {
+  saved?: RegExp,
+): "allow" | "deny" | undefined => {
+  const command = text(record(call["rawInput"])["command"]);
+  return answerItself(mode, gate, call, roots, {
     appTool:
       text(record(call["rawInput"])["tool_name"])?.startsWith(`${APP_TOOLS_SERVER_NAME}__`) ===
       true,
-    command: text(record(call["rawInput"])["command"]),
+    command,
     guarded,
+    guardedLine:
+      command === undefined || saved === undefined ? undefined : besideSaved(command, saved),
   });
+};
+
+const LEAVES_FOLDER = new RegExp(
+  [
+    String.raw`(?<!\.)\.\.(?![\w.])`,
+    String.raw`\b(?:dirname|pardir|parents?|path\.split)\b`,
+    String.raw`\$\{\w+[^\w}]`,
+    String.raw`\b(?:cd|pushd|chdir|ln|symlink\w*)\b`,
+    String.raw`\bcp\b[^;|&\n]*\s--?\w*s`,
+    String.raw`\benv\b[^;|&\n]*\s-\w*C`,
+    String.raw`/sessions`,
+    String.raw`\b(?:config|permission\w*)\.toml`,
+  ].join("|"),
+  "i",
+);
+
+const besideSaved = (command: string, saved: RegExp): string => {
+  const rest = command.replace(saved, "saved-result");
+  return LEAVES_FOLDER.test(rest) ? command : rest;
+};
+
+const literally = (part: string) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Where session `sessionId` finds the connector answers too long for its context: Grok saves each
+ * whole under its own home, as `mcp/call-….txt` or `….json` in the session's folder, and tells the
+ * model to read it there. Matches that folder, or its files, as a whole path on a command line.
+ * `autoAnswer` still asks when the rest of the line spells a way from there to the folders above, a
+ * link or `cd` that a later command could climb from included.
+ */
+export const savedResults = (homeFolder: string, sessionId: string): RegExp =>
+  new RegExp(
+    `(?<![\\w./-])${literally(homeFolder)}/\\.grok/sessions/[\\w%.-]+/${literally(sessionId)}/mcp(?:/(?:call-)?(?:[\\w-]+|\\*)\\.(?:txt|json)|/\\*?)?(?![^\\s"';|&()<>])`,
+    "g",
+  );
 
 /** What Grok's `autoAnswer` guards for Gram's home of its own at `homeFolder`. */
 export const guardedHome = (homeFolder: string): ReadonlyArray<string> => [

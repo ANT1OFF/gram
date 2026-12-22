@@ -21,6 +21,7 @@ import {
   grokCommands,
   grokPermission,
   guardedHome,
+  savedResults,
   type Json,
   permissionParams,
   promptOf,
@@ -84,6 +85,70 @@ describe("Grok Build permissions", () => {
         guarded,
       ),
     ).toBeUndefined();
+  });
+
+  describe("a long connector answer Grok saved under its own home", () => {
+    const home = "/data/grok-owned-home";
+    const folder = `${home}/.grok/sessions/%2Fdata%2Fthreads%2Ft1/s-1/mcp`;
+    const file = `${folder}/call-0d8f-8.txt`;
+    const asks = (line: string, mode: PermissionMode = "auto", session = "s-1") =>
+      autoAnswer(mode, "all", command(line), ROOTS, guardedHome(home), savedResults(home, session));
+
+    it("is read with a command without a card in Auto", () => {
+      for (const line of [
+        `head -c 4000 ${file}`,
+        `jq '.comments[] | .body' "${file}" | head; ls ${folder}/`,
+        `grep -l x ${folder}/* && grep -n x ${folder}/call-*.txt`,
+        `head -5 ${file}>/tmp/top.txt`,
+        `python3 -c "\nimport json\np='${folder}/call-0d8f-2.json'\nwith open(p) as f:\n    data=json.load(f)\n# find messages\ndef walk(o, path=''):\n    return o.get('messages')\nprint(len(walk(data)))\n"`,
+        `jq length ${folder}/*.json`,
+        `python3 -c "\nimport json\np='${file}'\nprint(json.loads(open(p).read())['a'][:400] + '...')\n"`,
+        `python3 - << 'PY'\nimport os\nbase="${folder}"\nprint(open(os.path.join(base, "call-1.txt")).read())\nPY`,
+      ])
+        expect(asks(line)).toBe("allow");
+    });
+
+    it("still shows the card for the rest of that home, another session's, or a way out", () => {
+      for (const line of [
+        `cat ${file} > ${home}/.grok/config.toml`,
+        `cat ${home}/.grok/sessions/x/s-1/chat.jsonl`,
+        `cat ${folder}x/call-1.txt`,
+        `cat ${folder}/call-1.json5 ${folder}/../auth.json`,
+        `cat ${folder}/call-1.json/../../auth.json`,
+        `cp -r ${folder}/plugins /tmp`,
+        `echo x > ${folder}/../../../../config.toml`,
+        `cd ${folder} && cat ../updates.jsonl`,
+        `echo x > "$(dirname ${folder})/notes"`,
+        `p=${folder}; echo x > \${p%/*}/notes`,
+        `ln -s ${folder} ./m`,
+        `cp -s ${folder} ./m`,
+        `cp -r --symbolic-link ${folder} ./m`,
+        `python3 -c "from pathlib import Path; Path('m').symlink_to('${folder}')"`,
+        `env -C ${folder} ls`,
+        `env -u X --chdir=${folder} ls`,
+        `cd ${folder}`,
+        `cd ${folder} && tar -C.. -cf /tmp/a.tar .`,
+        `p=${folder}/; cat $p../updates.jsonl`,
+        `p=${folder}; cat "\${p%%sessions*}config.toml"`,
+        `p=${folder}; echo x > "\${p%%s-1*}notes"`,
+        `p=${folder}; echo x > \${p:0:26}/notes`,
+        `python3 -c "import os; os.listdir(os.path.join('${folder}', os.pardir))"`,
+        `python3 -c "from pathlib import Path; print(Path('${folder}').parent)"`,
+        `python3 -c "p='${folder}'; open(p.split('/sessions')[0] + '/notes')"`,
+        `python3 -c "p='${folder}'; open(p.replace('s-1/mcp', 'permission.toml'), 'w')"`,
+        `echo ${folder} | sed 's|/sessions.*|/notes|' | xargs cat`,
+        `cat ${file} $GROK_HOME/config.toml`,
+        `cat ${file} /data/grok-own*/x`,
+      ])
+        expect(asks(line)).toBeUndefined();
+      expect(asks(`cat ${file}`, "auto", "s-2")).toBeUndefined();
+    });
+
+    it("stays under the outward gate and the other modes", () => {
+      expect(asks(`git push origin main # ${file}`)).toBeUndefined();
+      expect(asks(`cat ${file}`, "default")).toBeUndefined();
+      expect(asks(`cat ${file}`, "dontAsk")).toBe("deny");
+    });
   });
 
   it("lets Gram's own app tools through in every mode, and no other server's", () => {
@@ -342,6 +407,9 @@ const given = (calls: ReadonlyArray<{ method: string; params: Record<string, unk
 
 const HOME_FOLDER = "/data/grok-owned-home";
 
+const savedIn = (session: string) =>
+  `cat ${HOME_FOLDER}/.grok/sessions/%2Fwork/${session}/mcp/call-1.txt`;
+
 const runs = (line: string) => ({
   toolCallId: "call-1",
   kind: "execute",
@@ -503,6 +571,16 @@ describe("Grok Build host", () => {
     }
     const events = await turnIn(fakeAgent(), "bypassPermissions");
     expect(events.some((event) => event.type === "request")).toBe(false);
+  });
+
+  it("runs a command over its own session's saved results in Auto, and asks over another's", async () => {
+    for (const [session, asks] of [
+      ["new-session", false],
+      ["old-session", true],
+    ] as const) {
+      const events = await turnIn(fakeAgent({ asksAbout: runs(savedIn(session)) }), "auto");
+      expect(events.some((event) => event.type === "request")).toBe(asks);
+    }
   });
 
   it("tells Grok why a call was declined, which its reject option can't carry", async () => {

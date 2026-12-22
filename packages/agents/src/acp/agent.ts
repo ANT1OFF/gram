@@ -111,13 +111,17 @@ export interface AcpAgentSpec {
   ) => AcpMapper;
   /** The name Gram's app tools server takes in a session the agent runs. */
   readonly appToolsServer: () => string;
-  /** Gram's own answer to a permission request, or `undefined` for a card. */
+  /**
+   * Gram's own answer to a permission request, or `undefined` for a card. `sessionId` is the
+   * agent's own id of the session that asks.
+   */
   readonly autoAnswer: (
     mode: PermissionMode,
     gate: OutwardGate | undefined,
     call: Json,
     roots: ReadonlyArray<string>,
     appToolsServer: string,
+    sessionId: string | undefined,
   ) => "allow" | "deny" | undefined;
   /**
    * What `session/new`, `session/resume` and `session/load` carry beside the folder, the servers and
