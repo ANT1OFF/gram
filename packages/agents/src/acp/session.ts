@@ -350,7 +350,14 @@ export const openAcpSession = (
         const params = withinScopes(asked, spec.capabilities.approvalScopes);
         const call = record(params["toolCall"]);
         const offered = offeredOptions(params);
-        const own = spec.autoAnswer(approvalMode(), gate, call, roots, appToolsServer);
+        const own = spec.autoAnswer(
+          approvalMode(),
+          gate,
+          call,
+          roots,
+          appToolsServer,
+          text(params["sessionId"]),
+        );
         if (own !== undefined) {
           const option = optionFor(offered, own, "once");
           return Promise.resolve(

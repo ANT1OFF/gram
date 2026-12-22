@@ -509,6 +509,11 @@ refuses its agent's own edits to that config, and commands that name a config pa
 mode. Bypass removes Gram's own card for those paths. Grok's native refusals still apply.
 In Grok Auto, with or without an outward gate, Gram checks shell command text. A symlink
 outside the home or a path computed at run time can hide the target from that check.
+Connector answers too long for Grok's context are saved whole in that home, in the session's
+`mcp` folder. Auto lets a command that names only its own session's folder there through without
+a card, whether it reads or changes those answers. It still asks when the command names anything
+else in the home, enters or links to that folder, or spells a usual way out of it. A path computed
+from the folder at run time can hide its target here too.
 Grok can still write to its subagents' worktrees.
 Leaving Bypass does not undo configuration changes. Gram resets the configuration the next
 time Grok starts. Grok threads share that home, so a change by a Bypass thread can also affect

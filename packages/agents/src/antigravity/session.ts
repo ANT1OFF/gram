@@ -247,7 +247,7 @@ const ANTIGRAVITY: AcpAgentSpec = {
       promptUsage,
       log,
     }),
-  autoAnswer,
+  autoAnswer: (mode, gate, call, roots, server) => autoAnswer(mode, gate, call, roots, server),
   modeIdFor: antigravityMode,
   sessionParams: (options) => {
     const extra = options.additionalDirectories ?? [];
