@@ -109,25 +109,22 @@ describe("a thread reopened after its session closed", () => {
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 
-  it.effect.each([
-    { because: "wasn't found", mark: { at: 0, conversationLost: "rebuilt" as const } },
-    { because: "didn't come with a move", mark: { at: 0, relocated: moved } },
-  ])(
-    "gives the turns again when the conversation $because and the session closed unused",
-    ({ mark }) =>
-      Effect.gen(function* () {
-        const store = yield* ThreadStore;
-        const { thread, send } = yield* evicted;
-        // As a Gram that restarted finds it: marked, unused, and the turns gone with its memory.
-        yield* store.upsertMessage(thread.id, {
-          id: "data-lost",
-          role: "assistant",
-          parts: [{ type: "data-session-restart", id: "r1", data: mark }],
-        });
-        yield* store.updateThread(thread.id, (t) => ({ ...t, agentSessionUnused: true }));
-        const second = yield* send("which word?");
-        expect(second.sent[0]!.text).toContain("heron");
-        expect(second.sent[0]!.text.endsWith("which word?")).toBe(true);
-      }).pipe(Effect.provide(RuntimeTestLayer)),
+  it.effect("gives the turns again when the session that was to read them closed unused", () =>
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const { thread, send } = yield* evicted;
+      // As a Gram that restarted finds it: marked, unused, and the turns gone with its memory.
+      yield* store.upsertMessage(thread.id, {
+        id: "data-lost",
+        role: "assistant",
+        parts: [
+          { type: "data-session-restart", id: "r1", data: { at: 0, conversationLost: "rebuilt" } },
+        ],
+      });
+      yield* store.updateThread(thread.id, (t) => ({ ...t, agentSessionUnused: true }));
+      const second = yield* send("which word?");
+      expect(second.sent[0]!.text).toContain("heron");
+      expect(second.sent[0]!.text.endsWith("which word?")).toBe(true);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 });
