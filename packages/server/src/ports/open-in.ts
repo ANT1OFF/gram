@@ -54,22 +54,23 @@ export const listenersAndAbove = (scan: PortScan, host: PortsHost): ReadonlyArra
 const within = (folder: string, path: string) =>
   path === folder || path.startsWith(folder.endsWith(sep) ? folder : folder + sep);
 
-const LOOPBACKS = ["127.0.0.1", "::1"] as const;
-
 const loopbackWhereTheirsAnswers = (
   listeners: ReadonlyArray<Listener>,
   theirs: ReadonlySet<number>,
   port: number,
 ): LoopbackHost | undefined => {
-  const on = (address: string) =>
-    listeners.filter((each) => each.port === port && each.address === address);
-  const everywhere = on("*");
-  const alone = LOOPBACKS.every((address) => on(address).length === 0);
-  if (alone) return everywhere.some(({ pid }) => theirs.has(pid)) ? "localhost" : undefined;
-  return LOOPBACKS.find((address) => {
-    const own = on(address);
-    return (own.length > 0 ? own : everywhere).some(({ pid }) => theirs.has(pid));
-  });
+  const on = (address: string, ipv6: boolean) =>
+    listeners.filter(
+      (each) =>
+        each.port === port && each.address === address && (address !== "*" || each.ipv6 === ipv6),
+    );
+  const answering = (...nearestFirst: ReadonlyArray<ReadonlyArray<Listener>>) =>
+    (nearestFirst.find((each) => each.length > 0) ?? []).some(({ pid }) => theirs.has(pid));
+  const everyIpv6 = on("*", true);
+  const ipv4 = answering(on("127.0.0.1", false), on("*", false), everyIpv6);
+  const ipv6 = answering(on("::1", true), everyIpv6);
+  if (ipv4 && ipv6) return "localhost";
+  return ipv4 ? "127.0.0.1" : ipv6 ? "::1" : undefined;
 };
 
 const MAY_HOLD_A_SECRET = /^-|[=@]|:\/\//;

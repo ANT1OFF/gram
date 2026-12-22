@@ -41,12 +41,12 @@ describe("parseLsof", () => {
 describe("parseLsofListeners", () => {
   it("keeps where each socket listens", () => {
     const out =
-      "p501\nf23\nn*:3000\nf24\nn[::1]:3000\np777\nn127.0.0.1:5173\nn[::ffff:127.0.0.1]:81\nnx";
+      "p501\nf23\ntIPv4\nn*:3000\nf24\ntIPv6\nn[::1]:3000\np777\nf3\ntIPv4\nn127.0.0.1:5173\nf4\ntIPv6\nn[::ffff:127.0.0.1]:81\nnx";
     expect(parseLsofListeners(out)).toEqual([
-      { pid: 501, address: "*", port: 3000 },
-      { pid: 501, address: "::1", port: 3000 },
-      { pid: 777, address: "127.0.0.1", port: 5173 },
-      { pid: 777, address: "127.0.0.1", port: 81 },
+      { pid: 501, address: "*", ipv6: false, port: 3000 },
+      { pid: 501, address: "::1", ipv6: true, port: 3000 },
+      { pid: 777, address: "127.0.0.1", ipv6: false, port: 5173 },
+      { pid: 777, address: "127.0.0.1", ipv6: true, port: 81 },
     ]);
   });
 });

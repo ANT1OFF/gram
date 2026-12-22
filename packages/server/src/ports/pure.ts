@@ -58,10 +58,11 @@ export const parseLsof = (stdout: string): Map<number, Array<number>> => {
   return sortedPorts(byPid);
 };
 
-/** A socket something listens on: `*` is every address the machine has. */
+/** A socket something listens on: `*` is every address of its family, and an IPv6 one's may be both. */
 export interface Listener {
   readonly pid: number;
   readonly address: string;
+  readonly ipv6: boolean;
   readonly port: number;
 }
 
@@ -69,16 +70,18 @@ export interface Listener {
 export const parseLsofListeners = (stdout: string): ReadonlyArray<Listener> => {
   const found: Listener[] = [];
   let pid: number | undefined;
+  let ipv6 = false;
   for (const line of lines(stdout)) {
     if (line.startsWith("p")) {
       const parsed = Number(line.slice(1));
       pid = Number.isInteger(parsed) ? parsed : undefined;
-    } else if (line.startsWith("n") && pid !== undefined) {
+    } else if (line.startsWith("t")) ipv6 = line === "tIPv6";
+    else if (line.startsWith("n") && pid !== undefined) {
       const port = portOf(line.slice(1));
       const address = line
         .slice(1, line.lastIndexOf(":"))
         .replace(/^\[(?:::ffff:(?=\d+\.))?(.*)\]$/i, "$1");
-      if (port !== undefined) found.push({ pid, address, port });
+      if (port !== undefined) found.push({ pid, address, ipv6, port });
     }
   }
   return found;
@@ -206,7 +209,7 @@ export const scanCommands = (platform: NodeJS.Platform): ScanCommands =>
         parseProcesses: parseCimProcesses,
       }
     : {
-        listeners: { file: "lsof", args: ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pn"] },
+        listeners: { file: "lsof", args: ["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pnt"] },
         processes: { file: "ps", args: ["-axo", "pid=,ppid=,pgid=,tpgid=,args="] },
         parseListeners: parseLsof,
         parseProcesses: parsePsProcesses,

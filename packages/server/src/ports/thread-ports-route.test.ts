@@ -352,9 +352,9 @@ describe("a connection to one of them", () => {
       expect(sum(Buffer.concat(whole.got.bytes))).toBe(sum(answer));
 
       const held = yield* dial(port, connectPath("one", at), { ...asGrace, took: false });
-      yield* until(() => held.got.length >= WINDOW_BYTES);
+      yield* until(() => held.got.length > WINDOW_BYTES - 64 * 1024);
       yield* Effect.sleep("200 millis");
-      expect(held.got.length).toBeLessThan(WINDOW_BYTES + 64 * 1024);
+      expect(held.got.length).toBeLessThanOrEqual(WINDOW_BYTES);
       held.socket.send(`took ${held.got.length + 1}`);
       expect(yield* Effect.promise(() => held.closed)).toBe(1008);
     }).pipe(Effect.scoped),
@@ -447,6 +447,32 @@ describe("a connection to one of them", () => {
       left.socket.close();
       yield* Effect.promise(() => left.closed);
       yield* allGone();
+    }).pipe(Effect.scoped),
+  );
+
+  it.live("carries an early answer whole to a caller that is still sending", () =>
+    Effect.gen(function* () {
+      const answer = randomBytes(WINDOW_BYTES + 200_000);
+      const { port: at, sockets } = yield* portServer((socket) => {
+        socket.resume();
+        socket.end(answer, () => socket.destroy());
+      });
+      const { port } = yield* serving({
+        threads: [threadOn("one", MACHINE)],
+        open: () => [{ port: at, host: "localhost", command: "vite" }],
+      });
+      const { socket, got, closed } = yield* dial(port, connectPath("one", at), {
+        ...asGrace,
+        took: false,
+      });
+      yield* until(() => sockets.size === 0 && got.length > WINDOW_BYTES - 64 * 1024);
+      for (let turn = 0; turn < 3; turn += 1) {
+        socket.send(Buffer.alloc(1000));
+        yield* Effect.sleep("30 millis");
+      }
+      socket.send(`took ${got.length}`);
+      expect(yield* Effect.promise(() => closed)).toBe(1000);
+      expect(sum(Buffer.concat(got.bytes))).toBe(sum(answer));
     }).pipe(Effect.scoped),
   );
 

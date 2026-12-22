@@ -112,6 +112,7 @@ const dropOldest = (kept: Map<string, unknown>) => {
  * Carries one connection between `socket` and the machine's port. It ends when the port's side
  * ends, when the caller goes, or when the tunnel fails. What the caller sends is held, up to
  * `WINDOW_BYTES`, while the port doesn't read, so that what it says and its leaving are still heard.
+ * What it sends once the port reads no more is dropped: the port's answer may still be on its way.
  */
 export const bridge = (
   socket: Socket.Socket,
@@ -138,7 +139,7 @@ export const bridge = (
           for (;;) {
             const nextTook = yield* Deferred.make<void>();
             room = nextTook;
-            if (sent - took < WINDOW_BYTES) break;
+            if (sent + bytes.length - took <= WINDOW_BYTES) break;
             yield* Deferred.await(nextTook);
           }
           sent += bytes.length;
@@ -152,15 +153,20 @@ export const bridge = (
     const toPort = Effect.gen(function* () {
       yield* Deferred.await(connected);
       let told = 0;
+      let portReads = true;
+      const whilePortReads = <R>(effect: Effect.Effect<void, unknown, R>) =>
+        Effect.suspend(() => (portReads ? effect : Effect.void)).pipe(
+          Effect.catch(() => Effect.sync(() => void (portReads = false))),
+        );
       for (;;) {
         const next = yield* Queue.take(held);
         if (next === "end") {
-          yield* tunnels.end(tunnelId);
+          yield* whilePortReads(tunnels.end(tunnelId));
           continue;
         }
         for (let at = 0; at < next.length; at += LOOPBACK_CHUNK_BYTES) {
           const chunk = Buffer.from(next.subarray(at, at + LOOPBACK_CHUNK_BYTES));
-          yield* tunnels.send(tunnelId, chunk.toString("base64"));
+          yield* whilePortReads(tunnels.send(tunnelId, chunk.toString("base64")));
           passedOn += chunk.length;
           if (passedOn - told < WINDOW_BYTES / 4) continue;
           told = passedOn;
@@ -202,7 +208,9 @@ export const bridge = (
 const untilMachineHoldsUnreadable = (reader: { readonly subject: string }, hostId: HostId) =>
   Effect.callback<void>((resume) => {
     const look = () => {
-      if (machineHoldsUnreadable(reader, hostId)) resume(Effect.void);
+      if (!machineHoldsUnreadable(reader, hostId)) return;
+      stop();
+      resume(Effect.void);
     };
     const stop = onPrivatePlaced(look);
     look();
@@ -228,44 +236,42 @@ export const threadPortsRoutes = (deps: ThreadPortsDeps) => {
     Effect.gen(function* () {
       if (host.openPorts === undefined) return [];
       const at = yield* Clock.currentTimeMillis;
-      const ports = yield* host
-        .openPorts(foldersOnSessionHost(thread))
-        .pipe(
-          Effect.raceFirst(
-            Effect.sleep(LISTING_MS).pipe(
-              Effect.andThen(Effect.fail(new HostFailed({ message: "No answer in time." }))),
-            ),
-          ),
-        );
+      const ports = yield* host.openPorts(foldersOnSessionHost(thread));
       listed.delete(listingKey(thread));
       listed.set(listingKey(thread), { at, ports });
       dropOldest(listed);
       return ports;
     });
-  const list = (thread: Thread, host: WorkerHost) =>
-    listings.withLock(host.id, sweep(thread, host));
 
-  const recentlyOpen = (thread: Thread, port: number) =>
-    Effect.map(Clock.currentTimeMillis, (now) => {
-      const known = listed.get(listingKey(thread));
-      return known !== undefined && now - known.at < LISTING_REUSED_MS
-        ? openAmong(known.ports, port)
-        : undefined;
-    });
-  const openAt = (thread: Thread, host: WorkerHost, port: number) =>
+  const list = (thread: Thread, host: WorkerHost) =>
     Effect.gen(function* () {
       const asked = yield* Clock.currentTimeMillis;
-      const known = yield* recentlyOpen(thread, port);
-      if (known !== undefined) return known;
       return yield* listings.withLock(
         host.id,
-        Effect.gen(function* () {
-          const since = listed.get(listingKey(thread));
-          const ports =
-            since !== undefined && since.at >= asked ? since.ports : yield* sweep(thread, host);
-          return openAmong(ports, port);
+        Effect.suspend(() => {
+          const known = listed.get(listingKey(thread));
+          return known !== undefined && known.at >= asked
+            ? Effect.succeed(known.ports)
+            : sweep(thread, host);
         }),
       );
+    }).pipe(
+      Effect.raceFirst(
+        Effect.sleep(LISTING_MS).pipe(
+          Effect.andThen(Effect.fail(new HostFailed({ message: "No answer in time." }))),
+        ),
+      ),
+    );
+
+  const openAt = (thread: Thread, host: WorkerHost, port: number) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const known = listed.get(listingKey(thread));
+      const recent =
+        known !== undefined && now - known.at < LISTING_REUSED_MS
+          ? openAmong(known.ports, port)
+          : undefined;
+      return recent ?? openAmong(yield* list(thread, host), port);
     });
 
   const record = (actor: Actor, thread: Thread, port: number) =>

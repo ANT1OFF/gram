@@ -22,11 +22,18 @@ const swept = (
     processes,
     children: childrenOf(processes),
     listeners: rows.flatMap(([pid, , , ports]) =>
-      ports.map((port) => ({ pid, address: "127.0.0.1", port })),
+      ports.map((port) => ({ pid, address: "127.0.0.1", ipv6: false, port })),
     ),
     listening: new Map(rows.filter((row) => row[3].length > 0).map((row) => [row[0], row[3]])),
   };
 };
+
+const listener = (pid: number, said: string) => ({
+  pid,
+  address: said.replace(/^\*.$/, "*"),
+  ipv6: said === "*6" || said.includes("::"),
+  port: 5000,
+});
 
 const named = (command: string) =>
   openPortsIn(
@@ -111,22 +118,26 @@ describe("the ports open for a thread's work", () => {
         {
           ...rows,
           listeners: [
-            { pid: 201, address: mine, port: 5000 },
-            ...(theirs === undefined ? [] : [{ pid: 401, address: theirs, port: 5000 }]),
+            listener(201, mine),
+            ...(theirs === undefined ? [] : [listener(401, theirs)]),
           ],
         },
         new Map([[201, "/w"]]),
         ["/w"],
         host,
       )[0]?.host;
-    expect(at("*")).toBe("localhost");
+    expect(at("*6")).toBe("localhost");
+    expect(at("*4")).toBe("127.0.0.1");
     expect(at("::1")).toBe("::1");
     expect(at("::1", "127.0.0.1")).toBe("::1");
-    expect(at("*", "127.0.0.1")).toBe("::1");
-    expect(at("127.0.0.1", "*")).toBe("127.0.0.1");
+    expect(at("*6", "127.0.0.1")).toBe("::1");
+    expect(at("*6", "*4")).toBe("::1");
+    expect(at("*4", "*6")).toBe("127.0.0.1");
+    expect(at("*4", "127.0.0.1")).toBeUndefined();
+    expect(at("127.0.0.1", "*4")).toBe("127.0.0.1");
     expect(at("10.0.0.4")).toBeUndefined();
     expect(at("10.0.0.4", "127.0.0.1")).toBeUndefined();
-    expect(at("10.0.0.4", "*")).toBeUndefined();
+    expect(at("10.0.0.4", "*6")).toBeUndefined();
   });
 
   it("read the folders of the listeners and those above them alone", () => {
