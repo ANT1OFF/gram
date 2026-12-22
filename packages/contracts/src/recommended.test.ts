@@ -3,15 +3,21 @@ import { describe, expect, it } from "vitest";
 import type { AgentModel } from "./models.ts";
 import {
   clampEffort,
+  claudeFamilyLabel,
+  findListed,
+  isClaudeFamily,
   RECOMMENDED,
   RECOMMENDED_HISTORY,
   recommendedChanges,
   RecommendationTable,
+  resolveSessionModel,
   resolveTier,
   setupOf,
   slotModel,
   tableDiff,
   TIERS,
+  tierMissingWhy,
+  tierModelName,
   type Tier,
 } from "./recommended.ts";
 import data from "./recommended/table.json" with { type: "json" };
@@ -74,7 +80,7 @@ describe("the recommendation table", () => {
     }
   });
 
-  it("names Claude models by the full id of a family Claude Code aliases", () => {
+  it("names Claude models by the family alias Claude Code offers", () => {
     const families: Record<Tier, string> = {
       cheap: "haiku",
       scoped: "sonnet",
@@ -82,9 +88,7 @@ describe("the recommendation table", () => {
       top: "fable",
     };
     for (const tier of TIERS) {
-      for (const id of RECOMMENDED.tiers[tier].claude.models) {
-        expect(id).toMatch(new RegExp(`^claude-${families[tier]}-\\d+-\\d+$`));
-      }
+      expect(RECOMMENDED.tiers[tier].claude.models).toEqual([families[tier]]);
     }
   });
 
@@ -95,32 +99,76 @@ describe("the recommendation table", () => {
 });
 
 describe("resolveTier", () => {
-  it("recommends only 5.6 for Claude Lead and Scoped, even on an older CLI", () => {
-    const older = [
+  it("resolves Claude family aliases and pinned-only lists to the newest model, never an older one", () => {
+    // Deliberate older pins stay exact even while aliases move on.
+    for (const pinnedId of ["claude-opus-5-5", "claude-sonnet-5-5"]) {
+      const pinned = { agent: "claude", model: pinnedId, variant: "high" } as const;
+      expect(slotModel(pinned, { claude })).toEqual(pinned);
+    }
+
+    // Alias rows resolve to the alias itself, carrying the resolved version for labels.
+    const lead = resolveTier(RECOMMENDED, { tier: "lead" }, { claude });
+    expect(lead?.ref.model).toBe("opus");
+    expect(lead?.listed.resolvedId).toBe("claude-opus-5-6");
+    expect(tierModelName(lead!)).toBe("Opus 5.6");
+    const scoped = resolveTier(RECOMMENDED, { tier: "scoped" }, { claude });
+    expect(scoped?.ref.model).toBe("sonnet");
+    expect(scoped?.listed.resolvedId).toBe("claude-sonnet-5-6");
+    expect(tierModelName(scoped!)).toBe("Sonnet 5.6");
+
+    // When an alias points to an older version while a newer pinned row is listed, the newest wins.
+    const olderAliases = [
       { ...codexRow("opus"), resolvedId: "claude-opus-5-5" },
       { ...codexRow("sonnet"), resolvedId: "claude-sonnet-5-5" },
     ];
-    for (const { resolvedId } of older) {
-      const pinned = { agent: "claude", model: resolvedId, variant: "high" } as const;
-      expect(slotModel(pinned, { claude })).toEqual(pinned);
-    }
-    expect(resolveTier(RECOMMENDED, { tier: "lead" }, { claude })?.listed.resolvedId).toBe(
-      "claude-opus-5-6",
-    );
-    expect(resolveTier(RECOMMENDED, { tier: "scoped" }, { claude })?.listed.resolvedId).toBe(
-      "claude-sonnet-5-6",
-    );
-    for (const tier of ["lead", "scoped"] as const) {
-      expect(resolve(tier, { claude: older })).toBeUndefined();
-      expect(resolve(tier, { claude: older, codex })?.model).toBe("gpt-6.1-sol");
-    }
-    const both = [
-      ...older,
+    const mixed = [
+      ...olderAliases,
       { ...codexRow("claude-opus-5-6"), displayName: "Opus 5.6" },
       { ...codexRow("claude-sonnet-5-6"), displayName: "Sonnet 5.6" },
     ];
-    expect(resolve("lead", { claude: both })?.model).toBe("claude-opus-5-6");
-    expect(resolve("scoped", { claude: both })?.model).toBe("claude-sonnet-5-6");
+    expect(resolve("lead", { claude: mixed })?.model).toBe("claude-opus-5-6");
+    expect(resolve("scoped", { claude: mixed })?.model).toBe("claude-sonnet-5-6");
+
+    // Pinned-only lists (no alias rows) pick the newest of each family regardless of list order.
+    const pinnedOnly = [
+      codexRow("claude-opus-4-8"),
+      codexRow("claude-opus-5-6"),
+      codexRow("claude-opus-5-5"),
+      codexRow("claude-opus-5"),
+      codexRow("claude-sonnet-5-5"),
+      codexRow("claude-sonnet-5-6"),
+      codexRow("claude-haiku-4-5-20251001"),
+      codexRow("claude-haiku-5-5"),
+      codexRow("claude-fable-5-1"),
+      codexRow("claude-fable-5-2"),
+    ];
+    expect(resolve("lead", { claude: pinnedOnly })?.model).toBe("claude-opus-5-6");
+    expect(resolve("scoped", { claude: pinnedOnly })?.model).toBe("claude-sonnet-5-6");
+    expect(resolve("cheap", { claude: pinnedOnly })?.model).toBe("claude-haiku-5-5");
+    expect(resolve("top", { claude: pinnedOnly })?.model).toBe("claude-fable-5-2");
+    expect(tierModelName(resolveTier(RECOMMENDED, { tier: "lead" }, { claude: pinnedOnly })!)).toBe(
+      "Opus 5.6",
+    );
+
+    // Adding a newer model moves the resolved default with no table change.
+    const withNextPinned = [
+      ...pinnedOnly,
+      codexRow("claude-opus-5-7"),
+      codexRow("claude-sonnet-6"),
+    ];
+    const nextLead = resolveTier(RECOMMENDED, { tier: "lead" }, { claude: withNextPinned });
+    const nextScoped = resolveTier(RECOMMENDED, { tier: "scoped" }, { claude: withNextPinned });
+    expect(nextLead?.ref.model).toBe("claude-opus-5-7");
+    expect(tierModelName(nextLead!)).toBe("Opus 5.7");
+    expect(nextScoped?.ref.model).toBe("claude-sonnet-6");
+    expect(tierModelName(nextScoped!)).toBe("Sonnet 6");
+
+    const movedAlias = claude.map((row) =>
+      row.id === "opus" ? { ...row, resolvedId: "claude-opus-5-7" } : row,
+    );
+    const movedLead = resolveTier(RECOMMENDED, { tier: "lead" }, { claude: movedAlias });
+    expect(movedLead?.ref.model).toBe("opus");
+    expect(tierModelName(movedLead!)).toBe("Opus 5.7");
   });
 
   it("prefers the current subscription models while keeping older CLI fallbacks", () => {
@@ -173,16 +221,129 @@ describe("resolveTier", () => {
     expect(resolve("top", { claude: old, codex })).toMatchObject({ model: "gpt-6-astra" });
   });
 
-  it("matches dated snapshots and an alias's label, not another version", () => {
-    const dated = [{ ...codexRow("claude-haiku-5-5-20261001"), displayName: "Haiku" }];
-    expect(resolve("cheap", { claude: dated })?.model).toBe("claude-haiku-5-5-20261001");
-    const older = [{ id: "haiku", displayName: "Haiku 4.5", supportsEffort: false }];
-    expect(resolve("cheap", { claude: older })).toBeUndefined();
+  it("ranks dated snapshots and alias labels, while keeping pinned lookups exact", () => {
+    const dated = [
+      { ...codexRow("claude-haiku-4-5-20251001"), displayName: "Haiku 4.5" },
+      { ...codexRow("claude-haiku-5-5-20261001"), displayName: "Haiku" },
+      { ...codexRow("claude-haiku-5-5-20261101"), displayName: "Haiku" },
+    ];
+    expect(resolve("cheap", { claude: dated })?.model).toBe("claude-haiku-5-5-20261101");
+    expect(tierModelName(resolveTier(RECOMMENDED, { tier: "cheap" }, { claude: dated })!)).toBe(
+      "Haiku 5.5",
+    );
+    const withUndated = [...dated, { ...codexRow("claude-haiku-5-5"), displayName: "Haiku 5.5" }];
+    expect(resolve("cheap", { claude: withUndated })?.model).toBe("claude-haiku-5-5");
+
+    // An alias row without resolvedId still reports its version from displayName.
+    const aliasOnly = [{ id: "haiku", displayName: "Haiku 4.5", supportsEffort: false }];
+    expect(resolve("cheap", { claude: aliasOnly })?.model).toBe("haiku");
+    expect(tierModelName(resolveTier(RECOMMENDED, { tier: "cheap" }, { claude: aliasOnly })!)).toBe(
+      "Haiku 4.5",
+    );
+
+    // Pinned lookup still requires the exact version requested, never another version.
+    expect(findListed("claude", aliasOnly, "claude-haiku-5-5")).toBeUndefined();
+    expect(findListed("claude", claude, "claude-opus-5-5")).toBeUndefined();
+  });
+
+  it("formats missing-tier messages with capitalized Claude family names", () => {
+    const noFable = claude.filter((row) => row.id !== "fable");
+    expect(tierMissingWhy(RECOMMENDED, { tier: "top" }, { claude: noFable })).toContain(
+      "nothing here fills the Top tier: Claude Code (Fable) isn't listed",
+    );
   });
 
   it("finds nothing on a machine with no harness", () => {
     expect(setupOf({ claude: [], codex: undefined })).toBe("none");
     expect(resolve("lead", {})).toBeUndefined();
+  });
+});
+
+describe("resolveSessionModel", () => {
+  it("keeps the alias when the agent lists it, pins to the newest on pinned-only lists, and refuses when none offered", () => {
+    const opus = { agent: "claude", model: "opus", variant: "high" } as const;
+    expect(resolveSessionModel(opus, claude)).toMatchObject({ ok: true, model: opus });
+
+    const pinnedOnly = [
+      codexRow("claude-opus-5-5"),
+      codexRow("claude-opus-5-6"),
+      codexRow("claude-sonnet-5-6"),
+    ];
+    expect(resolveSessionModel(opus, pinnedOnly)).toMatchObject({
+      ok: true,
+      model: { agent: "claude", model: "claude-opus-5-6", variant: "high" },
+    });
+
+    expect(resolveSessionModel(opus, [...pinnedOnly, codexRow("claude-opus-5-7")])).toMatchObject({
+      ok: true,
+      model: { agent: "claude", model: "claude-opus-5-7", variant: "high" },
+    });
+
+    expect(resolveSessionModel(opus, [codexRow("claude-sonnet-5-6")])).toEqual({
+      ok: false,
+      family: "opus",
+      reason: "missing",
+    });
+
+    const olderPin = { agent: "claude", model: "claude-opus-5-5" } as const;
+    expect(resolveSessionModel(olderPin, pinnedOnly)).toEqual({ ok: true, model: olderPin });
+
+    const forged = [{ ...codexRow("arbitrary-unapproved-model"), resolvedId: "claude-opus-5-6" }];
+    expect(resolveSessionModel(opus, forged)).toMatchObject({ ok: true, model: opus });
+  });
+
+  it("enforces exact pinned ids in embedded/hosted mode and handles [1m] family variants", () => {
+    const opus = { agent: "claude", model: "opus", variant: "high" } as const;
+    expect(resolveSessionModel(opus, claude, { exact: true })).toMatchObject({
+      ok: true,
+      model: { agent: "claude", model: "claude-opus-5-6", variant: "high" },
+    });
+    expect(resolveSessionModel(opus, undefined, { exact: true })).toEqual({
+      ok: false,
+      family: "opus",
+      reason: "unavailable",
+    });
+    expect(resolveSessionModel(opus, [], { exact: true })).toEqual({
+      ok: false,
+      family: "opus",
+      reason: "empty",
+    });
+    expect(
+      resolveSessionModel(opus, [{ id: "opus", displayName: "Opus", supportsEffort: true }], {
+        exact: true,
+      }),
+    ).toEqual({ ok: false, family: "opus", reason: "unresolved" });
+
+    expect(isClaudeFamily("opus[1m]")).toBe(true);
+    expect(claudeFamilyLabel("opus[1m]")).toBe("Opus");
+    const opusLong = { agent: "claude", model: "opus[1m]" } as const;
+    const pinnedWithLong = [codexRow("claude-opus-5-6"), codexRow("claude-opus-5-6[1m]")];
+    expect(resolveSessionModel(opusLong, pinnedWithLong)).toMatchObject({
+      ok: true,
+      model: { agent: "claude", model: "claude-opus-5-6[1m]" },
+    });
+    expect(resolveSessionModel(opusLong, [codexRow("claude-opus-5-6")])).toEqual({
+      ok: false,
+      family: "opus",
+      reason: "missing",
+    });
+    const aliasWithLong: ReadonlyArray<AgentModel> = [
+      { id: "opus", displayName: "Opus 5.6", resolvedId: "claude-opus-5-6", supportsEffort: true },
+      {
+        id: "opus[1m]",
+        displayName: "Opus 5.6 (1M context)",
+        resolvedId: "claude-opus-5-6[1m]",
+        supportsEffort: true,
+      },
+    ];
+    expect(resolveSessionModel(opusLong, aliasWithLong)).toMatchObject({
+      ok: true,
+      model: opusLong,
+    });
+    expect(resolveSessionModel(opusLong, aliasWithLong, { exact: true })).toMatchObject({
+      ok: true,
+      model: { agent: "claude", model: "claude-opus-5-6[1m]" },
+    });
   });
 });
 
@@ -222,7 +383,7 @@ describe("tableDiff", () => {
     expect(tableDiff(RECOMMENDED, next)).toEqual([
       "Scoped on Codex: gpt-6.2-sol · medium → gpt-6.3-sol · medium",
       "Scoped with both installed: Codex → Claude",
-      "Top on Claude: claude-fable-5-2 · medium → claude-fable-5-2 · high",
+      "Top on Claude: latest Fable · medium → latest Fable · high",
       "Top on Codex: gpt-6.3-astra · medium → gpt-6.3-astra · high",
     ]);
     expect(tableDiff(RECOMMENDED, RECOMMENDED)).toEqual([]);
@@ -257,9 +418,17 @@ describe("recommendedChanges", () => {
     expect(recommendedChanges(RECOMMENDED.version, next, history)).toEqual([
       "Scoped on Codex: gpt-6.2-sol · medium → gpt-6.3-sol · medium",
     ]);
+    expect(recommendedChanges("2026.12.21")).toEqual([
+      "Cheap on Claude: Haiku 5.5 · medium → latest Haiku · medium",
+      "Scoped on Claude: Sonnet 5.6 · medium → latest Sonnet · medium",
+      "Lead on Claude: Opus 5.6 · medium → latest Opus · medium",
+      "Top on Claude: Fable 5.2 · medium → latest Fable · medium",
+    ]);
     expect(recommendedChanges("2026.12.12")).toEqual([
-      "Scoped on Claude: claude-sonnet-5-5 · medium → claude-sonnet-5-6 · medium",
-      "Lead on Claude: claude-opus-5-5 · medium → claude-opus-5-6 · medium",
+      "Cheap on Claude: Haiku 5.5 · medium → latest Haiku · medium",
+      "Scoped on Claude: Sonnet 5.5 · medium → latest Sonnet · medium",
+      "Lead on Claude: Opus 5.5 · medium → latest Opus · medium",
+      "Top on Claude: Fable 5.2 · medium → latest Fable · medium",
     ]);
   });
 

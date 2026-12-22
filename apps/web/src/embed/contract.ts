@@ -1176,6 +1176,25 @@ export interface ShellThreadNotice {
   readonly onDismiss?: () => void;
 }
 
+/** The part of a person's look an embedding app may keep for them, to show it on every device. */
+export interface PersonLook {
+  readonly mode: "system" | "light" | "dark";
+  /** A built-in palette's id. Left out while the person uses a palette they made themselves. */
+  readonly palette?: string;
+}
+
+/** Reads, applies and follows the person's look in this page. */
+export interface PersonLookHandle {
+  get(): PersonLook;
+  /**
+   * Applies `look` as if the person had picked it. Without a palette, or with one this version
+   * does not have, theirs stays. The rest of Settings → Appearance is untouched.
+   */
+  set(look: PersonLook): void;
+  /** Told of each look the person picks, never of one `set` applied. Answers what ends it. */
+  onChange(listener: (look: PersonLook) => void): () => void;
+}
+
 export interface GramHandle {
   /**
    * Whether the server has its hosted features on. While it is off the app mounts as it is on its
@@ -1212,6 +1231,11 @@ export interface GramHandle {
   setThreadNotice(threadId: string, notice: ShellThreadNotice): void;
   /** Takes the thread's notice away, if it has one. */
   clearThreadNotice(threadId: string): void;
+  /**
+   * The person's mode and palette, for an app that keeps them with its own account. Use it with
+   * `appearance: "device"`, so Gram's server does not keep them as well.
+   */
+  readonly look: PersonLookHandle;
   /** Moves the window to a path under the app. */
   navigate(to: string): Promise<void>;
   /** Takes the app off the page. A page mounts it once: after this, load the page again. */

@@ -218,6 +218,79 @@ describe("a person's steer", () => {
       }),
   );
 
+  it.effect("waits behind an earlier one the agent refused, so the two go in order", () =>
+    Effect.gen(function* () {
+      const { live } = yield* databases;
+      yield* Effect.gen(function* () {
+        const { runtimes, fake, thread, session, asked, release } = yield* running;
+        yield* fake.setSteerFails(true);
+        const earlier = yield* Effect.forkScoped(
+          Effect.flip(runtimes.steer(thread.id, { text: "W" }, KEEP)),
+        );
+        yield* asked;
+        yield* fake.setSteerHold(fake.setSteerFails(false));
+        const later = yield* Effect.forkScoped(
+          Effect.exit(runtimes.steer(thread.id, { text: "X" }, KEEP)),
+        );
+        yield* settle;
+        yield* release;
+        expect(yield* Fiber.join(earlier)).toMatchObject({ kept: "queue" });
+        yield* Fiber.join(later);
+        expect(session.steered).toEqual([]);
+        expect((yield* runtimes.snapshot)[0]!.queue.map((item) => item.input.text)).toEqual([
+          "W",
+          "X",
+        ]);
+        expect(yield* whereIsX(thread.id)).toMatchObject({ conversation: [] });
+      }).pipe(Effect.scoped, Effect.provide(layerAt(live)));
+    }),
+  );
+
+  it.effect(
+    "goes once, and nothing fails, when it is also steered from the queue as it waits",
+    () =>
+      Effect.gen(function* () {
+        const { live } = yield* databases;
+        yield* Effect.gen(function* () {
+          const { runtimes, thread, session, asked, release } = yield* running;
+          const earlier = yield* Effect.forkScoped(runtimes.steer(thread.id, { text: "W" }, KEEP));
+          yield* asked;
+          const steering = yield* Effect.forkScoped(runtimes.steer(thread.id, { text: "X" }, KEEP));
+          yield* settle;
+          const waiting = (yield* runtimes.snapshot)[0]!.queue[0]!;
+          expect(waiting.input.text).toBe("X");
+          const pressed = yield* Effect.forkScoped(runtimes.steerQueued(thread.id, waiting.id));
+          yield* settle;
+          yield* release;
+          yield* Fiber.join(earlier);
+          yield* Fiber.join(steering);
+          yield* Fiber.join(pressed);
+          expect(session.steered.map((input) => input.text)).toEqual(["W", "X"]);
+        }).pipe(Effect.scoped, Effect.provide(layerAt(live)));
+      }),
+  );
+
+  it.effect("fails, kept nowhere, when the thread closes as it waits behind an earlier steer", () =>
+    Effect.gen(function* () {
+      const { live } = yield* databases;
+      yield* Effect.gen(function* () {
+        const { runtimes, thread, session, asked, release } = yield* running;
+        yield* Effect.forkScoped(Effect.exit(runtimes.steer(thread.id, { text: "W" }, KEEP)));
+        yield* asked;
+        const steering = yield* Effect.forkScoped(
+          Effect.flip(runtimes.steer(thread.id, { text: "X" }, KEEP)),
+        );
+        yield* settle;
+        yield* runtimes.close(thread.id);
+        yield* release;
+        const failed = yield* Fiber.join(steering);
+        expect(failed).toMatchObject({ _tag: "InvalidState" });
+        expect(failed).not.toHaveProperty("kept");
+        expect(session.steered.map((input) => input.text)).not.toContain("X");
+      }).pipe(Effect.scoped, Effect.provide(layerAt(live)));
+    }),
+  );
+
   it.effect("stays in the conversation, marked, when the agent never answers", () =>
     Effect.gen(function* () {
       const { live } = yield* databases;

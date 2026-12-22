@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { beginScrollGesture, consumeScrollGesture } from "./transcript-scroll";
+import { beginScrollGesture, consumeScrollGesture, createEndWatch } from "./transcript-scroll";
 
 const viewport = (scrollTop = 500) => ({
   scrollTop,
@@ -75,5 +75,40 @@ describe("outer follow gesture", () => {
       resume: false,
       gesture: undefined,
     });
+  });
+});
+
+const at = (scrollTop: number, end: number, clientHeight = 467) => ({
+  scrollTop,
+  clientHeight,
+  scrollHeight: end + clientHeight,
+});
+
+describe("createEndWatch", () => {
+  it("knows a position pulled back as the content shrank, though it has grown again since", () => {
+    const watch = createEndWatch();
+    expect(watch.pulledBack(at(297, 297), 273)).toBe(false);
+    // An answered approval leaves, and the next text is in before the scroll event is.
+    watch.laidOut(at(133, 133));
+    watch.laidOut(at(133, 264));
+    expect(watch.pulledBack(at(133, 264), 297)).toBe(true);
+    // Said once: the same place again is somebody's.
+    expect(watch.pulledBack(at(133, 264), 264)).toBe(false);
+  });
+
+  it("knows a position pulled back as the view got taller", () => {
+    const watch = createEndWatch();
+    watch.pulledBack(at(648, 648, 455), 588);
+    expect(watch.pulledBack(at(636, 812), 648)).toBe(true);
+  });
+
+  it("leaves every other move up to the reader", () => {
+    const watch = createEndWatch();
+    watch.pulledBack(at(297, 297), 273);
+    watch.laidOut(at(297, 340));
+    expect(watch.pulledBack(at(250, 340), 297)).toBe(false);
+    // Further than the shrink accounts for.
+    watch.laidOut(at(200, 220));
+    expect(watch.pulledBack(at(100, 220), 250)).toBe(false);
   });
 });

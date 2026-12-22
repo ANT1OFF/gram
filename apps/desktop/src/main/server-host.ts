@@ -1,4 +1,4 @@
-import type { UpdateEssential } from "@gram/contracts";
+import type { UnclosedSession, UpdateEssential } from "@gram/contracts";
 import { createInterface } from "node:readline";
 
 import { bootUrlFromLine, bootUrlFromMessage, isBootLine } from "./boot.ts";
@@ -132,6 +132,8 @@ export interface UpdateStopReport {
   readonly outcome: StopOutcome;
   /** The essential the server reported it couldn't attest. */
   readonly failed?: UpdateEssential;
+  /** For `agents`, the session that failed it, when one did. */
+  readonly session?: NamedSession;
   /** What the server's teardown still waited on when it sealed its essentials. */
   readonly waitingOn?: Readonly<Record<string, number>>;
   readonly killed?: ForcedKill;
@@ -222,7 +224,7 @@ interface Running {
   readonly exited: Promise<number>;
   readonly shutdown: { requested: boolean; complete: boolean; forced: boolean };
   readonly essentials: {
-    report?: { readonly failed: UpdateEssential } | { readonly waitingOn: Record<string, number> };
+    report?: EssentialsReport;
     readonly attested: PromiseWithResolvers<void>;
   };
 }
@@ -233,14 +235,48 @@ const isEssential = (failed: unknown): failed is UpdateEssential =>
 const RESOURCE_KIND = /^[A-Za-z][A-Za-z0-9_]{0,39}$/;
 const MAX_RESOURCE_KINDS = 16;
 
+/** An `UnclosedSession` with its thread's title, which is for the user to read, never for a log. */
+export type NamedSession = UnclosedSession & { readonly title?: string };
+
+type EssentialsReport =
+  | { readonly failed: UpdateEssential; readonly session?: NamedSession }
+  | { readonly waitingOn: Record<string, number> };
+
+const SESSION_ENDS: ReadonlyArray<UnclosedSession["how"]> = [
+  "midTurn",
+  "signalled",
+  "code",
+  "running",
+];
+const THREAD_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const MAX_TITLE = 80;
+
+const sessionFrom = (value: unknown): NamedSession | undefined => {
+  if (!Predicate.isObject(value)) return undefined;
+  const { threadId, how, code, title } = value;
+  const ended = SESSION_ENDS.find((each) => each === how);
+  if (ended === undefined) return undefined;
+  const line = typeof title === "string" ? title.replaceAll(/\s+/g, " ").trim() : "";
+  return {
+    how: ended,
+    ...(typeof threadId === "string" && THREAD_ID.test(threadId) ? { threadId } : {}),
+    ...(typeof code === "number" && Number.isSafeInteger(code) ? { code } : {}),
+    ...(line === ""
+      ? {}
+      : { title: line.length > MAX_TITLE ? `${line.slice(0, MAX_TITLE - 1).trimEnd()}…` : line }),
+  };
+};
+
 /** The server's `shutdownEssentials` report, bounded to known essentials and handle kinds. */
-export function essentialsFromMessage(
-  message: unknown,
-): { readonly failed: UpdateEssential } | { readonly waitingOn: Record<string, number> } | null {
+export function essentialsFromMessage(message: unknown): EssentialsReport | null {
   if (!Predicate.isObject(message)) return null;
-  const { type, success, failed, waitingOn } = message;
+  const { type, success, failed, waitingOn, session } = message;
   if (type !== "shutdownEssentials") return null;
-  if (success === false) return isEssential(failed) ? { failed } : null;
+  if (success === false) {
+    if (!isEssential(failed)) return null;
+    const unclosed = failed === "agents" ? sessionFrom(session) : undefined;
+    return { failed, ...(unclosed === undefined ? {} : { session: unclosed }) };
+  }
   if (success !== true) return null;
   const kinds: Record<string, number> = {};
   if (typeof waitingOn === "object" && waitingOn !== null) {
@@ -577,7 +613,7 @@ export function createServerHost(options: ServerHostOptions): ServerHost {
       const code = typeof first === "number" ? first : undefined;
       let update: Omit<UpdateStopReport, "outcome"> = {};
       const report = stopping.essentials.report;
-      if (report !== undefined && "failed" in report) update = { failed: report.failed };
+      if (report !== undefined && "failed" in report) update = report;
       if (code === undefined && why === "update" && report !== undefined && "waitingOn" in report) {
         const { pid } = stopping.child;
         log.warn(

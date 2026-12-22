@@ -22,6 +22,9 @@ import {
 import type { ThreadSteerOptions } from "./thread-runtimes-shape.ts";
 import { inputForAgent, userParts, withSender } from "./user-input.ts";
 
+const unlessClosed = (rt: Runtime, write: Effect.Effect<void>) =>
+  write.pipe(Effect.catchDefect((defect) => (rt.closing ? Effect.void : Effect.die(defect))));
+
 /** What sending a steer reads and changes beside the thread's `Runtime`. */
 export interface SteerNowDeps {
   readonly store: ThreadStoreShape;
@@ -50,8 +53,10 @@ export interface SteerNowDeps {
  * knows the steer hadn't gone out (`deleteQueuedMessages`).
  *
  * Input to `keep` (`ThreadSteerOptions`) is on the stored queue until then, and stays there when
- * the agent doesn't take it, which fails as `InvalidState` with `kept`. It succeeds too when the
- * turn ended first and the queue sent it.
+ * the agent doesn't take it, which fails as `InvalidState` with `kept`. So does input sent after it
+ * in the same turn, unless it interrupts, so messages reach the agent in the order they were sent.
+ * It succeeds too when the turn ended first and the queue sent it. A thread that closes meanwhile
+ * keeps nothing: that fails without `kept`, and the input leaves the queue.
  */
 export const makeSteerNow = ({
   store,
@@ -104,8 +109,9 @@ export const makeSteerNow = ({
         const read = yield* inputForAgent(store, rt.threadId, input);
         const keeps = item !== undefined || sent.author !== "server";
         const refused = Effect.gen(function* () {
-          if (item !== undefined) yield* Effect.andThen(item.putBack, syncQueue(rt));
-          if (keeps) yield* withdrawMessage(rt, messageId);
+          if (item !== undefined)
+            yield* Effect.andThen(item.putBack, unlessClosed(rt, syncQueue(rt)));
+          if (keeps) yield* unlessClosed(rt, withdrawMessage(rt, messageId));
           return false;
         });
         if (keeps && !(yield* saveSteer(rt, turn, message, publishMessage))) {
@@ -142,13 +148,45 @@ export const makeSteerNow = ({
       rt.actors.set(id, yield* storedActor);
       rt.queuedAt.set(id, { at: yield* Clock.currentTimeMillis, messages: 1 });
       yield* steerWaits(rt, session) ? syncQueue(rt) : persistQueue(rt);
-      const taken = yield* send(rt, session, turn, id, options).pipe(
+      const waiting = () => rt.queue.some((queued) => queued.id === id);
+      const behindAnother = () =>
+        options?.interrupt !== true &&
+        rt.queue
+          .slice(
+            0,
+            rt.queue.findIndex((queued) => queued.id === id),
+          )
+          .some((queued) => turn.queuedSteers?.has(queued.id) === true);
+      const taken = yield* send(
+        rt,
+        session,
+        turn,
+        id,
+        options,
+        () => !rt.closing && !behindAnother(),
+      ).pipe(
         Effect.catchTag("InvalidState", () => Effect.succeed(false)),
+        Effect.onExit(() =>
+          Effect.sync(() => {
+            if (waiting()) (turn.queuedSteers ??= new Set()).add(id);
+          }),
+        ),
       );
-      if (taken || !rt.queue.some((queued) => queued.id === id)) return true;
+      if (taken || !waiting()) return true;
+      if (rt.closing) {
+        rt.queue = rt.queue.filter((queued) => queued.id !== id);
+        yield* unlessClosed(rt, syncQueue(rt));
+        return yield* new InvalidState({
+          message: "The thread was closed before the agent got it.",
+          threadId: rt.threadId,
+          status: rt.status,
+        });
+      }
       yield* syncQueue(rt);
       return yield* new InvalidState({
-        message: "The agent couldn't take it mid-turn, so it's queued for when the turn ends.",
+        message: behindAnother()
+          ? "An earlier message is still queued, so this one waits behind it for when the turn ends."
+          : "The agent couldn't take it mid-turn, so it's queued for when the turn ends.",
         threadId: rt.threadId,
         status: rt.status,
         kept: "queue",

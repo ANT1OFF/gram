@@ -1,3 +1,4 @@
+import type { OfferedModel } from "../../embedding/worker-machines.ts";
 import type { UsageWindow } from "../subscription-usage.ts";
 import type { MemoryQuestionsShape } from "./memory-questions.ts";
 import type {
@@ -107,6 +108,8 @@ export interface SpawnWorkerInput {
    * pinned it before the card (`repoIdentity`); set by the tool's `resolve`, never by the agent.
    */
   readonly identities?: Readonly<Record<string, string>> | undefined;
+  /** The worker-machine provider's offered models (`OfferedModel`), set by `workerSandbox`. */
+  readonly offeredModels?: ReadonlyArray<OfferedModel> | undefined;
   /** `low` may be held near a subscription limit until it resets (`HeldBrief`). */
   readonly priority?: BriefPriority | undefined;
   /**

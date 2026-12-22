@@ -25,6 +25,7 @@ import {
   CUT_OFF_REASON,
   cutOffByInterrupt,
   PHASE_DISPLAY,
+  readablePart,
   toolNameOf,
   toolPhase,
   type AnyToolPart,
@@ -101,12 +102,13 @@ export function HostToolCard({ part }: { part: AnyToolPart }) {
 }
 
 function ToolCardRow({
-  part,
+  part: arriving,
   subagents,
   subagentUsage,
   streamingIds,
   renderSubagent,
 }: ToolCardProps) {
+  const part = readablePart(arriving);
   if (FILE_EDIT_TOOLS.has(toolNameOf(part))) return <FileEditCard part={part} />;
   if (part.type === "tool-WebSearch") return <WebSearchCard part={part} />;
   if (part.type === "tool-WebFetch") return <WebFetchCard part={part} />;
@@ -147,6 +149,8 @@ function ToolCardRow({
   }
 }
 
+const QUIET_PHASES: ReadonlySet<ToolPhase> = new Set(["pending", "running", "done"]);
+
 function ToolShell({
   part,
   name,
@@ -182,7 +186,7 @@ function ToolShell({
   const words = labelOf?.(phase) ?? { label: name, raw: undefined };
   const quiet =
     useOrchestratorStreamContext() !== undefined &&
-    phase === "done" &&
+    QUIET_PHASES.has(phase) &&
     isGramTool(toolNameOf(part));
   const [open, setOpen] = useState(defaultOpen);
   const [opened, setOpened] = useState(defaultOpen);
@@ -218,7 +222,9 @@ function ToolShell({
             <span className="min-w-0 flex-1 truncate">· {summary}</span>
           )}
           {meta}
-          <span className="sr-only">{display.label}</span>
+          <span className={phase === "done" ? "sr-only" : cn("shrink-0", display.tone)}>
+            {display.label}
+          </span>
         </CollapsibleTrigger>
       ) : (
         <div className="flex items-center">

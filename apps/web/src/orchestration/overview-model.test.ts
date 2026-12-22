@@ -13,6 +13,8 @@ import {
   orchestratorLine,
   overviewFeatures,
   overviewItems,
+  placedAtOnce,
+  rowTones,
   overviewState,
   plainActivity,
   plainRunning,
@@ -555,6 +557,45 @@ describe("overviewItems", () => {
     expect(
       overviewItems(features).map((item) => (item.kind === "worker" ? item.row.threadId : "")),
     ).toEqual(["one", "two", "three"]);
+  });
+});
+
+const atRest = (tones: Record<string, "working" | "idle">) =>
+  overviewFeatures(
+    [card("a", [worker("one"), worker("two"), worker("three")])],
+    new Map(),
+    undefined,
+    [],
+    new Set(),
+    {},
+    new Map(),
+    tones,
+  );
+const threadOrder = (items: ReturnType<typeof overviewItems>) =>
+  items.map((item) => (item.kind === "worker" ? item.row.threadId : ""));
+
+describe("where a worker stands between turns", () => {
+  it("goes by the tone it was placed by, not the one its dot shows this instant", () => {
+    const working = atRest({ one: "working", two: "working", three: "idle" });
+    const placed = rowTones(working);
+    const resting = atRest({ one: "idle", two: "working", three: "idle" });
+    // Its row says idle at once, and by that alone it would drop under the ones at work.
+    expect(rowTones(resting).get("one" as ThreadId)).toBe("idle");
+    expect(threadOrder(overviewItems(resting))).toEqual(["two", "one", "three"]);
+    expect(threadOrder(overviewItems(resting, (each) => placed.get(each.threadId)!))).toEqual([
+      "one",
+      "two",
+      "three",
+    ]);
+  });
+
+  it("moves at once only to need you, and back to work once answered", () => {
+    expect(placedAtOnce("working", "needs")).toBe(true);
+    expect(placedAtOnce("idle", "error")).toBe(true);
+    expect(placedAtOnce("needs", "working")).toBe(true);
+    expect(placedAtOnce("working", "idle")).toBe(false);
+    expect(placedAtOnce("idle", "working")).toBe(false);
+    expect(placedAtOnce("working", "waiting")).toBe(false);
   });
 });
 

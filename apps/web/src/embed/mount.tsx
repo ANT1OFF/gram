@@ -40,8 +40,10 @@ import { clearThreadNotice, clearThreadNotices, setThreadNotice } from "./thread
 import { useNavigationStore } from "@/stores/navigation";
 import { installHostTheme } from "@/theme/host-theme";
 import { installLookDefaults } from "@/theme/look-defaults";
+import { themeStore } from "@/theme/store";
 import { installHostedSkins } from "@/companion/skin-store";
 
+import { personLook } from "./person-look";
 import { bootTheme } from "./theme-boot";
 
 const isThreadId = Schema.is(ThreadId);
@@ -186,6 +188,7 @@ export const mountGram: MountGram = async (options) => {
         if (hosted) setThreadNotice(threadId, notice);
       },
       clearThreadNotice,
+      look: personLook(themeStore),
       navigate: (to) => router.navigate({ to }),
       unmount: () => {
         stopKeyboard();

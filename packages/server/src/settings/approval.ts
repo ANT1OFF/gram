@@ -153,14 +153,18 @@ export const checkModels = (
   });
 
 const ROSTER_KEYS: ReadonlySet<string> = new Set(["workspace.workerModels", "agents.workerModels"]);
+const MODEL_KEYS: ReadonlySet<string> = new Set([
+  "workspace.orchestratorModel",
+  "agents.defaultModel",
+]);
 
 /**
- * `changes` with each worker model they add or set named as the picker would store it
- * (`canonicalModelId`): `claude:fable` or `claude:Fable 5.2` as the catalogue's `fable`, and a
- * pinned id such as `claude-fable-5-2` kept pinned, so it doesn't move when the alias does. Only
- * entries on the agent's own login, whose catalogue is its own list; a gateway entry, one that
- * follows a tier, or one whose agent can't list its models just now is left as named, and
- * `checkModels` says what it finds of it.
+ * `changes` with each worker, orchestrator or default model they add or set named as the picker
+ * would store it (`canonicalModelId`): `claude:fable` or `claude:Fable 5.2` as the catalogue's
+ * `fable`, and a pinned id such as `claude-fable-5-2` kept pinned, so it doesn't move when the
+ * alias does. Only entries on the agent's own login, whose catalogue is its own list; a gateway
+ * entry, one that follows a tier, or one whose agent can't list its models just now is left as
+ * named, and `checkModels` says what it finds of it.
  */
 export const canonicalRosterChanges = (
   store: Pick<ThreadStore["Service"], "listProfiles" | "getSettings">,
@@ -197,7 +201,10 @@ export const canonicalRosterChanges = (
       });
     const out: Array<SettingsChange> = [];
     for (const change of changes) {
-      if (!ROSTER_KEYS.has(change.key)) {
+      if (MODEL_KEYS.has(change.key) && change.op === "set") {
+        const value = yield* canonical(change.value);
+        out.push({ ...change, value });
+      } else if (!ROSTER_KEYS.has(change.key)) {
         out.push(change);
       } else if (change.op === "add" || change.op === "update") {
         const item = yield* canonical(change.item);

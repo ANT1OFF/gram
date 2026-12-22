@@ -94,3 +94,37 @@ export function holdStill(
   virtualizer.scrollToOffset(list.scrollTop);
   virtualizer.cancelScroll();
 }
+
+type EndViewport = Pick<Element, "scrollTop" | "scrollHeight" | "clientHeight">;
+
+const endOf = (viewport: EndViewport) => viewport.scrollHeight - viewport.clientHeight;
+
+export interface EndWatch {
+  /** Notes how far the list can scroll, on each layout. */
+  laidOut(viewport: EndViewport): void;
+  /**
+   * Whether the browser, not a person, moved the list up to where it is on this scroll event. When
+   * the content gets shorter or the view taller than the position allows, it pulls the position
+   * back, and says so a frame later, by when the content may have grown again. Read as a person
+   * scrolling up, that stopped the chat from following: an answered approval leaving was enough.
+   */
+  pulledBack(viewport: EndViewport, previousTop: number): boolean;
+}
+
+export function createEndWatch(): EndWatch {
+  let shortest = Infinity;
+  let height = 0;
+  return {
+    laidOut(viewport) {
+      shortest = Math.min(shortest, endOf(viewport));
+    },
+    pulledBack(viewport, previousTop) {
+      const grew = height === 0 ? 0 : Math.max(0, viewport.clientHeight - height);
+      const end = Math.min(shortest, previousTop - grew);
+      const pulled = end < previousTop && viewport.scrollTop >= end - 1;
+      shortest = endOf(viewport);
+      height = viewport.clientHeight;
+      return pulled;
+    },
+  };
+}

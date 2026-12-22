@@ -486,7 +486,7 @@ export const makeTurnLifecycle = ({
       ) {
         const delivery = rt.carrying!.delivery;
         rt.carrying = undefined;
-        if (!replaced) waitAgain(rt, steered.key, delivery);
+        if (!replaced) waitAgain(rt, steered, delivery);
       } else if (rt.carrying?.turnId === turn.id) {
         yield* settleDelivery(
           rt,

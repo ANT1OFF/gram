@@ -67,28 +67,48 @@ describe("this machine's recommendation", () => {
     expect(recommendedSummary({})).toBeUndefined();
   });
 
-  it("leaves Lead and Scoped empty when Claude lists only 5.5", () => {
-    const older = {
+  it("shows the resolved version on both alias lists and pinned-only lists, moving when a newer model appears", () => {
+    const pinnedOnly = {
       claude: [
-        row("opus", "claude-opus-5-5", "Opus"),
-        row("sonnet", "claude-sonnet-5-5", "Sonnet"),
-        row("haiku", "claude-haiku-5-5", "Haiku"),
+        row("claude-opus-5-5", undefined, "claude-opus-5-5"),
+        row("claude-opus-5-6", undefined, "claude-opus-5-6"),
+        row("claude-sonnet-5-5", undefined, "claude-sonnet-5-5"),
+        row("claude-sonnet-5-6", undefined, "claude-sonnet-5-6"),
+        row("claude-haiku-5-5", undefined, "claude-haiku-5-5"),
+        row("claude-fable-5-1", undefined, "claude-fable-5-1"),
+        row("claude-fable-5-2", undefined, "claude-fable-5-2"),
       ],
     };
-    expect(tierRows(older).map((each) => [each.name, each.runsOn])).toEqual([
+    expect(tierRows(pinnedOnly).map((each) => [each.name, each.runsOn])).toEqual([
       ["Cheap", "Haiku 5.5 · Medium"],
-      ["Scoped", undefined],
-      ["Lead", undefined],
-      ["Top", undefined],
+      ["Scoped", "Sonnet 5.6 · Medium"],
+      ["Lead", "Opus 5.6 · Medium"],
+      ["Top", "Fable 5.2 · Medium"],
     ]);
+    expect(recommendedSummary(pinnedOnly)).toBe(
+      "Opus 5.6 leads, Sonnet 5.6 does scoped work, Haiku 5.5 helps.",
+    );
+
+    // Adding a newer version moves the recommendation with no table change.
+    const upgraded = {
+      claude: [...pinnedOnly.claude, row("claude-opus-5-7", undefined, "claude-opus-5-7")],
+    };
+    expect(tierRows(upgraded).find((each) => each.tier === "lead")?.runsOn).toBe(
+      "Opus 5.7 · Medium",
+    );
+    expect(recommendedSummary(upgraded)).toBe(
+      "Opus 5.7 leads, Sonnet 5.6 does scoped work, Haiku 5.5 helps.",
+    );
   });
 
-  it("prefers Opus 5.6 and Sonnet 5.6 when listed", () => {
+  it("prefers Opus 5.6 and Sonnet 5.6 when listed alongside older versions", () => {
     const claude56 = {
       claude: [
-        { ...row("default", "claude-opus-5-6", "Default"), isDefault: true },
+        { ...row("default", "claude-opus-5-5", "Default"), isDefault: true },
         row("opus", "claude-opus-5-6", "Opus"),
+        row("claude-opus-5-5", undefined, "Opus 5.5"),
         row("sonnet", "claude-sonnet-5-6", "Sonnet"),
+        row("claude-sonnet-5-5", undefined, "Sonnet 5.5"),
         row("haiku", "claude-haiku-5-5", "Haiku"),
       ],
     };

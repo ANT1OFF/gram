@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { spawnServe, stopChild } from "../child-process.ts";
+import { followLaunchedAgent, spawnServe, stopChild } from "../child-process.ts";
 import { isTokenChildStripped } from "../claude/env.ts";
 import { makeOpenCodeClient, type OpenCodeClient } from "./client.ts";
 import * as Predicate from "effect/Predicate";
@@ -107,6 +107,8 @@ export const withShell = (config: string | undefined, shell: string): string | u
   return JSON.stringify({ ...value, shell });
 };
 
+const SERVE_ARGS = ["serve", "--hostname", "127.0.0.1", "--port", "0"];
+
 const systemShell = (): string => (existsSync("/bin/bash") ? "/bin/bash" : "/bin/sh");
 
 const writeWrapper = (): { readonly path: string; readonly remove: () => void } | undefined => {
@@ -148,7 +150,7 @@ export const startOpenCodeServer = ({
     const base = openCodeEnv(env);
     const child = spawnServe(
       binary,
-      ["serve", "--hostname", "127.0.0.1", "--port", "0"],
+      SERVE_ARGS,
       {
         ...base,
         ...(content === undefined ? {} : { OPENCODE_CONFIG_CONTENT: content }),
@@ -172,7 +174,7 @@ export const startOpenCodeServer = ({
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      void stopChild(child);
+      void followLaunchedAgent(child, SERVE_ARGS).then(() => stopChild(child));
       reject(error);
     };
     const read = (bytes: Buffer) => {
@@ -182,12 +184,13 @@ export const startOpenCodeServer = ({
       if (url === undefined) return;
       settled = true;
       clearTimeout(timer);
+      const followed = followLaunchedAgent(child, SERVE_ARGS);
       resolve({
         url,
         client: makeOpenCodeClient({ baseUrl: url, password }),
         pid: child.pid,
         alive: () => child.exitCode === null && child.signalCode === null,
-        stop: () => stopChild(child),
+        stop: () => followed.then(() => stopChild(child)),
       });
     };
     child.stdout?.on("data", read);
