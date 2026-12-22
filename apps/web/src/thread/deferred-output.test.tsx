@@ -41,6 +41,12 @@ const answer = (stdout: string) =>
     calls.map((call) => ({ ...call, output: shell(stdout, { exitCode: 1 }) })),
   );
 
+const watchNothing = (_: ThreadId, __: ToolCallRef, signal: AbortSignal) => {
+  const channel = createChannel<ToolOutputEvent>(signal, () => {});
+  channel.close();
+  return channel;
+};
+
 function Row({ parts }: { parts: readonly AnyToolPart[] }) {
   const [at, setAt] = useState(0);
   return (
@@ -84,6 +90,21 @@ it("says when the output can't be read, and tries again", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
   expect(await screen.findByText(/3 failed/)).toBeTruthy();
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("says so when the server no longer has the output", async () => {
+  const gone = vi.fn(async (_: ThreadId, calls: readonly ToolCallRef[]) =>
+    calls.map((call) => ({ ...call })),
+  );
+  renderWithApi(<Row parts={[ended]} />, { toolOutputs: gone });
+  toggle();
+  expect((await screen.findByRole("alert")).textContent).toContain("Couldn't load the output.");
+});
+
+it("says so when a running command's output is gone", async () => {
+  renderWithApi(<Row parts={[running]} />, { watchToolOutput: watchNothing });
+  toggle();
+  expect((await screen.findByRole("alert")).textContent).toContain("Couldn't load the output.");
 });
 
 it("follows a running command only while its row is open, then shows what it returned", async () => {

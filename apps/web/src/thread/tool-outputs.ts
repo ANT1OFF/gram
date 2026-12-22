@@ -115,7 +115,9 @@ export function readOutputs(
             );
             return [
               callKey(call),
-              { status: "read", output: answer?.output, errorText: answer?.errorText },
+              answer?.output === undefined && answer?.errorText === undefined
+                ? { status: "failed" }
+                : { status: "read", output: answer.output, errorText: answer.errorText },
             ];
           }),
         ),
@@ -142,6 +144,7 @@ export function watchOutput(api: Pick<Api, "watchToolOutput">, call: DeferredCal
         output = applyToolOutput(output, event);
         put([[key, { status: "read", output }]]);
       }
+      if (output === undefined && !abort.signal.aborted) put([[key, { status: "failed" }]]);
     } catch {
       if (!abort.signal.aborted) put([[key, { status: "failed" }]]);
     }
