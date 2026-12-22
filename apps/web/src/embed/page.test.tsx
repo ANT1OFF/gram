@@ -8,6 +8,12 @@ afterEach(cleanup);
 
 const heading = () => document.querySelector('[data-slot="page-heading"]')!.className;
 
+const titled = (title: string) => (
+  <Page title={title} above={<button>Overview</button>}>
+    <input aria-label="Find" />
+  </Page>
+);
+
 describe("Page", () => {
   it("is titled by an h1 shown everywhere, with nothing above it, by default", () => {
     render(<Page title="Members">Rows</Page>);
@@ -82,5 +88,18 @@ describe("Page", () => {
     const page = document.querySelector('[data-slot="page"]')!;
     expect(page.className).not.toContain("settings-column");
     expect(page.className).toContain("w-full");
+  });
+
+  it("keeps what is typed and focused in it when its title changes", () => {
+    const { rerender } = render(titled("Loading"));
+    const find = screen.getByRole<HTMLInputElement>("textbox", { name: "Find" });
+    find.value = "ada";
+    const tab = screen.getByRole("button", { name: "Overview" });
+    tab.focus();
+    rerender(titled("Ada Lovelace"));
+    expect(screen.getByRole("heading", { name: "Ada Lovelace" })).toBeDefined();
+    expect(screen.getByRole("textbox", { name: "Find" })).toBe(find);
+    expect(find.value).toBe("ada");
+    expect(document.activeElement).toBe(tab);
   });
 });
