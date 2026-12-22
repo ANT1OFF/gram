@@ -402,6 +402,14 @@ export const makeOpenCodeHost = (
             : yield* attempt("Couldn't read the OpenCode session", () =>
                 client.getSession(options.resumeId!),
               );
+        if (options.resumeId !== undefined && resumed === undefined)
+          return yield* Effect.fail(
+            new AgentUnavailable({
+              agent: "opencode",
+              reason: "session-not-found",
+              message: "Couldn't resume the OpenCode session: OpenCode doesn't have it.",
+            }),
+          );
         const session =
           resumed ??
           (yield* attempt("Couldn't start an OpenCode session", () =>
