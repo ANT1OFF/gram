@@ -34,7 +34,7 @@ const agents = Layer.effect(
 ).pipe(Layer.provideMerge(FakeAgentAdapter));
 /** No machine's link is registered, so a call for this machine's own paths looks nothing up. */
 const NO_LINKS = {
-  machines: { list: () => [] },
+  machines: { list: () => [], known: () => [] },
   // A send asks whether the machine's resume holds the thread off: nothing is owed here.
   stops: makeStopMarks(),
   // Told of nothing: these tests change no machine while they run.
