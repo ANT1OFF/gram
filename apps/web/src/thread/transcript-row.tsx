@@ -105,6 +105,7 @@ export const Row = memo(function Row({
   turnUndo,
   fold,
   foldOpen,
+  closing,
   ungrouped,
 }: {
   threadId: ThreadId;
@@ -117,6 +118,7 @@ export const Row = memo(function Row({
   turnUndo: TurnUndoData | undefined;
   fold: MessageFold | undefined;
   foldOpen: boolean;
+  closing: number | undefined;
   ungrouped: boolean;
 }) {
   const [arriving] = useState(
@@ -141,6 +143,7 @@ export const Row = memo(function Row({
           turnUndo={turnUndo}
           fold={fold}
           foldOpen={foldOpen}
+          closing={closing}
           ungrouped={ungrouped}
         />
       )}

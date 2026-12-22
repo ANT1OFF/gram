@@ -1,4 +1,4 @@
-import type { GramUIMessage } from "@gram/contracts";
+import { type GramUIMessage, REPLY_REMINDER } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 
 import { latestSaid } from "./review-strip";
@@ -27,5 +27,16 @@ describe("latestSaid", () => {
       text: "Done.",
     });
     expect(latestSaid([])).toBeUndefined();
+  });
+
+  it("passes over Gram's reminder to answer", () => {
+    const reminder = {
+      ...message("user", REPLY_REMINDER),
+      metadata: { author: "server" as const },
+    };
+    expect(latestSaid([message("user", "Fix it"), reminder])).toEqual({
+      role: "user",
+      text: "Fix it",
+    });
   });
 });

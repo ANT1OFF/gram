@@ -13,6 +13,7 @@ import {
   type ThreadId,
   type ThreadStatus,
   type TurnId,
+  wordsOf,
 } from "@gram/contracts";
 import { PR_LEAD_RULE, PR_RULES, blursApproval, type PrContext } from "@gram/contracts/server";
 import * as Clock from "effect/Clock";
@@ -130,7 +131,7 @@ const openingText = (text: string) => text !== "" && !text.startsWith("/");
 
 const textOf = (message: GramUIMessage | undefined): string =>
   (message?.parts ?? [])
-    .flatMap((part) => (part.type === "text" ? [part.text] : []))
+    .flatMap((part) => wordsOf(part) ?? [])
     .join("\n")
     .trim();
 

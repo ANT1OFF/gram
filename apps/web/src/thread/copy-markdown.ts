@@ -1,6 +1,7 @@
 import { fieldsOf, type GramUIMessage } from "@gram/contracts";
 
 import { isToolPart, toolNameOf, type AnyToolPart } from "./parts";
+import { shownMessageOf } from "./shown-message";
 
 export interface CopyOptions {
   /** Include thinking blocks as blockquotes; left out by default. */
@@ -38,7 +39,8 @@ const fileName = (part: { readonly filename?: string | undefined; readonly url: 
   part.url;
 
 /**
- * A message as Markdown for the clipboard: text as written (code fences included), each tool call as
+ * A message as Markdown for the clipboard: text as written (code fences included), a message the
+ * agent sent the person among it, each other tool call as
  * one line, attachments by file name. Thinking is left out unless asked for; other data parts
  * (chips, usage, chapters) aren't content.
  */
@@ -50,6 +52,12 @@ export function messageMarkdown(message: GramUIMessage, options: CopyOptions = {
     tools = [];
   };
   for (const part of message.parts) {
+    const sent = shownMessageOf(part);
+    if (sent !== undefined) {
+      flushTools();
+      blocks.push(sent.text.trim());
+      continue;
+    }
     if (isToolPart(part)) {
       tools.push(toolLine(part));
       continue;

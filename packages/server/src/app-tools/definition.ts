@@ -88,6 +88,11 @@ export interface AppToolDefinition<S extends ToolInput = ToolInput, T = S["Type"
   /** The threads the tool is bound for; absent means every thread. */
   readonly audience?: ReadonlyArray<ToolAudience>;
   /**
+   * Bound only for a thread whose profile has it send its answers (`ThreadProfile.replies`),
+   * through the registry's `replying`.
+   */
+  readonly replies?: true;
+  /**
    * Whether this call needs an approval card, when the class can't say: `false` lets a
    * *crossThread* call through (delegation), `true` raises a card for a class that normally has
    * none. An *outward* tool is never asked (`approvalFor`). `target` is what `resolve` made of the

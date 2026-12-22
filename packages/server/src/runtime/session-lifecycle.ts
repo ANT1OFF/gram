@@ -581,7 +581,9 @@ const sessionLifecycle = (
             message: dreamSupport.reason,
           });
         const dreamMode = dreamSupport?.mode;
-        const sessionAppTools = currentAppTools();
+        const everyone = currentAppTools();
+        const sessionAppTools =
+          thread.profile?.replies === "sent" ? (everyone?.replying ?? everyone) : everyone;
         const mcp = sessionAppTools === undefined ? Option.none() : yield* mcpEndpoint(rt.threadId);
         const proxied = yield* sharedThroughProxyFor(rt.threadId, policy.sharedMcpServers);
         const givenShared = proxied.servers;

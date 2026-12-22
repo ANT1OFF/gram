@@ -1,11 +1,12 @@
-import type {
-  FeatureCard,
-  FeatureLedgerEntry,
-  GramUIMessage,
-  OrchestrationDigest,
-  ThreadId,
-  WorkerLedgerEntry,
-  WorkspaceId,
+import {
+  MESSAGE_USER,
+  type FeatureCard,
+  type FeatureLedgerEntry,
+  type GramUIMessage,
+  type OrchestrationDigest,
+  type ThreadId,
+  type WorkerLedgerEntry,
+  type WorkspaceId,
 } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 
@@ -486,6 +487,35 @@ const withReport = (generation: number) =>
       { threadId: A, feature: "f", title: "Queue worker", state: "progress", summary: "Halfway." },
     ],
   } as unknown as Partial<OrchestrationDigest>);
+
+describe("an orchestrator that sends its answers", () => {
+  const answered: GramUIMessage = {
+    id: "m1",
+    role: "assistant",
+    metadata: { createdAt: 3 },
+    parts: [
+      {
+        type: "dynamic-tool",
+        toolName: MESSAGE_USER,
+        toolCallId: "c1",
+        state: "output-available",
+        input: { text: "The build **passed**." },
+        output: "ok",
+      },
+    ],
+  };
+
+  it("keeps a message to the person out of a quiet update's fold", () => {
+    const messages = [said("u1", 1, "user"), digestMessage("d1", 2, digest(1)), answered];
+    const plan = planStream(messages, [], { quiet: true });
+    expect(plan.messages.map((message) => message.id)).toContain("m1");
+    expect(plan.foldedInto.has("m1")).toBe(false);
+  });
+
+  it("previews what it sent", () => {
+    expect(replyPreview([answered])).toBe("The build passed.");
+  });
+});
 
 describe("runs of quiet rows", () => {
   it("collapses updates with nothing between them into one row on the last, and says where each went", () => {

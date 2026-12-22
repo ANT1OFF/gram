@@ -8,6 +8,7 @@ import {
   type ThreadPlan,
   type ThreadSummary,
   type WorkerLedgerEntry,
+  wordsOf,
 } from "@gram/contracts";
 
 import { isToolPart, toolNameOf, toolPhase, type AnyToolPart } from "@/thread/parts";
@@ -140,7 +141,7 @@ export function workersLine(
 export const textOf = (message: GramUIMessage): string =>
   withoutOpenItems(
     message.parts
-      .flatMap((part) => (part.type === "text" ? [part.text] : []))
+      .flatMap((part) => wordsOf(part) ?? [])
       .join("\n\n")
       .trim(),
   );
