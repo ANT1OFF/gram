@@ -425,7 +425,10 @@ function Bubble({
         if (event.pointerType === "mouse") setInside(false);
       }}
       style={sizedStyle(sized)}
-      className="companion-glass companion-panel relative flex max-h-[min(36rem,calc(100dvh-6rem))] w-85 max-w-full flex-col gap-2 p-3 pt-1.5"
+      className={cn(
+        "companion-glass companion-panel relative flex max-h-[min(36rem,calc(100dvh-6rem))] w-85 max-w-full flex-col gap-2 p-3 pt-1.5",
+        sized !== undefined && "min-h-min",
+      )}
     >
       <ResizeGrip surface="chat" />
       <div ref={setSlot} className="contents" />
@@ -453,7 +456,7 @@ function Bubble({
       <div
         className={cn(
           "flex min-h-0 flex-col gap-2 overflow-y-auto empty:hidden",
-          sized !== undefined && "flex-1",
+          sized !== undefined && "flex-1 [contain:size]",
         )}
       >
         {focus !== undefined && target === undefined ? null : target !== undefined ? (

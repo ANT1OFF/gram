@@ -476,6 +476,44 @@ for (const corner of ["top-right", "bottom-right"] as const) {
   });
 }
 
+test("minimum chat keeps the controls inside the bubble with a multiline draft", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    sessionStorage.setItem("gram.mock.orchestration", "realistic");
+    localStorage.setItem(
+      "gram.companion",
+      JSON.stringify({ state: { sizes: { chat: { width: 280, height: 200 } } }, version: 1 }),
+    );
+  });
+  const bubble = await start(page, {}, "bottom-right");
+  const activity = bubble.getByTestId("companion-activity-tool");
+  await expect(activity).toBeVisible();
+  const height = () => bubble.evaluate((panel) => panel.offsetHeight);
+  const startHeight = await height();
+  const input = bubble.locator("#companion-input");
+  await input.fill("A draft\non three\nlines");
+  const line = bubble.getByTestId("companion-topline");
+  await line.hover();
+  const peek = bubble.getByTestId("companion-peek");
+  await expect(peek).toBeVisible();
+  const inside = async () => {
+    const panel = (await bubble.boundingBox())!;
+    for (const control of [activity, bubble.getByTestId("companion-more")]) {
+      const button = (await control.boundingBox())!;
+      expect(button.y + button.height).toBeLessThanOrEqual(panel.y + panel.height);
+    }
+  };
+  await inside();
+  await activity.click();
+  const side = page.getByTestId("companion-side");
+  await expect(side).toHaveAttribute("data-tab", "activity");
+  await side.getByRole("button", { name: "Minimise" }).click();
+  await inside();
+  await input.fill("");
+  await expect.poll(height).toBe(startHeight);
+});
+
 test("with the chat at its widest, the side panel fits the window's width cap and Minimise stays reachable", async ({
   page,
 }) => {
