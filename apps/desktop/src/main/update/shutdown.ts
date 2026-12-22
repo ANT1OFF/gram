@@ -1,5 +1,5 @@
 import type { UpdateEssential, UpdateTeardown } from "@gram/contracts";
-import type { ServerHost, StopOutcome, UpdateStopReport } from "../server-host.ts";
+import type { NamedSession, ServerHost, StopOutcome, UpdateStopReport } from "../server-host.ts";
 
 const ESSENTIAL_FAILURE: Readonly<Record<UpdateEssential, string>> = {
   sessions: "Agent sessions did not stop and save their state in time.",
@@ -8,14 +8,45 @@ const ESSENTIAL_FAILURE: Readonly<Record<UpdateEssential, string>> = {
   database: "The database could not be closed or sealed with nothing writing to it.",
 };
 
-/** A refused update stop, carrying what the receipt records of it. */
+const howItEnded = ({ how, code }: NamedSession): string => {
+  switch (how) {
+    case "midTurn":
+      return "was still in a turn when it was stopped";
+    case "signalled":
+      return "was cut off before it closed by itself";
+    case "code":
+      return code === undefined ? "exited with an error" : `exited with an error (code ${code})`;
+    case "running":
+      return "didn't close in time";
+  }
+};
+
+/**
+ * A refused update stop, carrying what the receipt records of it. Its message is for the log;
+ * `shown` is what the user reads instead of the receipt's reason when a session is to blame, and
+ * may hold its thread's title.
+ */
 export class UpdateTeardownRefused extends Error {
   readonly teardown: Extract<UpdateTeardown, { path: "refused" }>;
-  constructor(message: string, teardown: Extract<UpdateTeardown, { path: "refused" }>) {
+  readonly shown: string | undefined;
+  constructor(
+    message: string,
+    teardown: Extract<UpdateTeardown, { path: "refused" }>,
+    session?: NamedSession,
+  ) {
     super(message);
     this.teardown = teardown;
+    this.shown =
+      session === undefined
+        ? undefined
+        : `${session.title === undefined ? "a Claude Code session" : `the Claude Code session in “${session.title}”`} ${howItEnded(session)}`;
   }
 }
+
+const loggedReason = (session: NamedSession): string =>
+  `The Claude Code session of ${session.threadId === undefined ? "an unknown thread" : `thread ${session.threadId}`} ${howItEnded(session)}${
+    session.how !== "code" && session.code !== undefined ? ` (exit code ${session.code})` : ""
+  }.`;
 
 const refusal = (
   outcome: StopOutcome,
@@ -23,7 +54,10 @@ const refusal = (
 ): { readonly reason: string; readonly teardown: Extract<UpdateTeardown, { path: "refused" }> } => {
   if (report?.failed !== undefined)
     return {
-      reason: ESSENTIAL_FAILURE[report.failed],
+      reason:
+        report.session === undefined
+          ? ESSENTIAL_FAILURE[report.failed]
+          : loggedReason(report.session),
       teardown: { path: "refused", reason: report.failed },
     };
   switch (outcome) {
@@ -75,5 +109,6 @@ export async function stopForUpdate(
   throw new UpdateTeardownRefused(
     `Update cancelled before app replacement. ${reason} Gram remains on the running version. Check shutdown diagnostics before retrying.`,
     teardown,
+    report?.session,
   );
 }

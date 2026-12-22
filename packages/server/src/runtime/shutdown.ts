@@ -1,10 +1,11 @@
-import { fieldsOf } from "@gram/contracts";
+import { fieldsOf, type UnclosedSession } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 
+import { ThreadStore } from "../persistence/thread-store.ts";
 import { KeptSessions } from "./kept-sessions.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
 
@@ -67,7 +68,39 @@ export type ShutdownEssentials =
       readonly type: "shutdownEssentials";
       readonly success: false;
       readonly failed: UpdateEssential;
+      /** For `agents`, the session to name, with its thread's title for the user to read. */
+      readonly session?: UnclosedSession & { readonly title?: string };
     };
+
+/** The refusal main is told: `session` only explains `agents`. */
+export const refusedEssentials = (
+  failed: UpdateEssential,
+  session: UnclosedSession | undefined,
+  titles: ReadonlyMap<string, string>,
+): Extract<ShutdownEssentials, { success: false }> => {
+  const title = session?.threadId === undefined ? undefined : titles.get(session.threadId);
+  return {
+    type: "shutdownEssentials",
+    success: false,
+    failed,
+    ...(failed !== "agents" || session === undefined
+      ? {}
+      : { session: { ...session, ...(title === undefined ? {} : { title }) } }),
+  };
+};
+
+/**
+ * Notes the title of each thread with an agent process in `titles`, while the store can still be
+ * read. Run beside the stop, never ahead of it: a title it misses is only left out of the refusal.
+ */
+export const noteSessionTitles = (titles: Map<string, string>) =>
+  Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    for (const [threadId] of yield* (yield* ThreadRuntimes).processIds) {
+      const thread = yield* Effect.option(store.getThread(threadId));
+      if (Option.isSome(thread)) titles.set(threadId, thread.value.title);
+    }
+  });
 
 /** The first essential that isn't attested, in `UPDATE_ESSENTIALS` order; undefined when all are. */
 export const failedEssential = (attested: {

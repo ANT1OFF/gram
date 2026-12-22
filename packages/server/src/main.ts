@@ -2,6 +2,7 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import {
   beginChildShutdownCheck,
   notOrderlyExits,
+  unclosedSession,
   runningOwnedAgents,
   stopOwnedAgentsForUpdate,
 } from "@gram/agents";
@@ -66,6 +67,8 @@ import {
   shutdownDiagnostics,
   SIGNAL_STOP_DEADLINE_MS,
   stopForShutdown,
+  noteSessionTitles,
+  refusedEssentials,
   unattestedEssential,
   type ShutdownEssentials,
 } from "./runtime/shutdown.ts";
@@ -210,6 +213,7 @@ let sessionsStopped: boolean | undefined;
 let forUpdate = false;
 const agentsStopped = Promise.withResolvers<number | undefined>();
 let essentialsSealed = false;
+const sessionTitles = new Map<string, string>();
 
 const sealEssentials = async (requestedAt: number) => {
   const left = await agentsStopped.promise;
@@ -228,9 +232,15 @@ const sealEssentials = async (requestedAt: number) => {
       "shutdown: essentials attested; main kills the rest of the teardown",
     );
   } else {
-    message = { type: "shutdownEssentials", success: false, failed };
+    message = refusedEssentials(failed, unclosedSession(), sessionTitles);
     logger.error(
-      { ms, failed, ...(failed === "agents" ? { notOrderly: notOrderlyExits() } : {}) },
+      {
+        ms,
+        failed,
+        ...(failed === "agents"
+          ? { notOrderly: notOrderlyExits(), session: unclosedSession() }
+          : {}),
+      },
       "shutdown: essential not attested; update refused",
     );
   }
@@ -336,7 +346,11 @@ const program = Effect.gen(function* () {
   yield* Effect.promise(() => shutdownRequested.promise).pipe(
     Effect.onInterrupt(() => (signalled ? Effect.asVoid(Effect.exit(stopSessions)) : Effect.void)),
   );
-  const stopped = yield* stopSessions;
+  const stopped = yield* forUpdate
+    ? Effect.scoped(
+        Effect.forkScoped(noteSessionTitles(sessionTitles)).pipe(Effect.andThen(stopSessions)),
+      )
+    : stopSessions;
   if (forUpdate) {
     const left = yield* Effect.promise(() => stopOwnedAgentsForUpdate(AGENTS_STOP_TIMEOUT_MS));
     agentsStopped.resolve(left);
@@ -397,7 +411,7 @@ program.pipe(
           const fields = {
             ms: Date.now() - shutdownRequestedAt,
             ...diagnostics,
-            ...(orderly ? {} : { notOrderly: notOrderlyExits() }),
+            ...(orderly ? {} : { notOrderly: notOrderlyExits(), session: unclosedSession() }),
           };
           if (diagnostics.result === "complete") logger.info(fields, "shutdown: completed");
           else logger.error(fields, "shutdown: incomplete or failed; update refused");
@@ -405,11 +419,7 @@ program.pipe(
             ? unattestedEssential(exit, sessionsStopped, orderly)
             : undefined;
           if (failed !== undefined) {
-            const message: ShutdownEssentials = {
-              type: "shutdownEssentials",
-              success: false,
-              failed,
-            };
+            const message = refusedEssentials(failed, unclosedSession(), sessionTitles);
             // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Electron MessagePortMain
             parentPort?.postMessage(message);
           }
