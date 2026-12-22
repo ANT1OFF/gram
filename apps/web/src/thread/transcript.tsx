@@ -48,7 +48,7 @@ import {
   useTranscriptProvided,
 } from "./transcript-row";
 import { runningSubagents, type RunningSubagent } from "./subagent-strip-model";
-import type { ScrollAnchor } from "./find-bar";
+import type { ScrollAnchor } from "./scroll-anchor";
 import { ConversationRail } from "./table-of-contents";
 import { showsInConversation } from "./conversation-only";
 import { showsRowInSimple } from "./simple-view";
@@ -313,12 +313,14 @@ export function Transcript({
     [simple, messages, inProgress],
   );
   const sendsReplies = useThreadsStore((s) => s.byId[threadId]?.thread.profile?.replies === "sent");
-  const orchestrated = useOrchestratorStreamContext() !== undefined;
+  const stream = useOrchestratorStreamContext();
+  const orchestrated = stream !== undefined;
   const background = useThreadsStore((s) => s.byId[threadId]?.background);
   const hasCard = useHasHostCard();
   const drawsRow = (message: GramUIMessage) =>
     simple
-      ? showsRowInSimple(message, closings.get(message.id), hasCard)
+      ? showsRowInSimple(message, closings.get(message.id), hasCard) ||
+        stream?.plan.extras.has(message.id) === true
       : !conversationOnly || showsInConversation(message);
   const workingCalls = useStable(
     useMemo(() => {

@@ -5,13 +5,11 @@ import {
   type GramUIMessage,
   type OrchestrationDigest,
   type StreamLine,
-  wordsOf,
 } from "@gram/contracts";
 import * as Predicate from "effect/Predicate";
 
 import { formatStamp } from "@/lib/time";
 import { digestTitle } from "@/thread/orchestration-model";
-import { shownMessageOf } from "@/thread/shown-message";
 import { isToolPart, toolNameOf } from "@/thread/parts";
 
 /** One digest of the orchestrator's transcript, as its quiet line tells it. */
@@ -34,21 +32,7 @@ interface StreamExtras {
   readonly lines: readonly TimedLine[];
   readonly cards: readonly string[];
   readonly digests: readonly StreamDigest[];
-  readonly replies?: readonly GramUIMessage[];
-  readonly run?: readonly RunPart[];
 }
-
-/** One row of a run of quiet rows: an update, or a merged feature's line. */
-export type RunPart =
-  | {
-      readonly kind: "update";
-      /** The message the update stood on. */
-      readonly messageId: string;
-      readonly lines: readonly TimedLine[];
-      readonly digests: readonly StreamDigest[];
-      readonly replies?: readonly GramUIMessage[];
-    }
-  | { readonly kind: "merged"; readonly feature: string };
 
 /**
  * Whether a feature's card is a quiet line rather than a card: merged, with no brief held for it,
@@ -67,19 +51,6 @@ export interface StreamPlan {
   readonly extras: ReadonlyMap<string, StreamExtras>;
   /** The digests in the transcript with when each was delivered, for "Since you left". */
   readonly digests: readonly DeliveredDigest[];
-  /**
-   * In a quiet stream, the anchor each folded message went to, by its id: what a search or a jump
-   * to a folded message opens. Empty with folding off.
-   */
-  readonly foldedInto: ReadonlyMap<string, string>;
-}
-
-export interface PlanOptions {
-  /**
-   * Fold what changed nothing for the user (`quietEpisodes`): the default view of an
-   * orchestrator's chat. Off, "Show all activity", every reply stands as it was.
-   */
-  readonly quiet?: boolean;
 }
 
 /** A message's orchestration digest, if it is one. */
@@ -145,7 +116,6 @@ export function digestLineWords(
 export function planStream(
   messages: readonly GramUIMessage[],
   cards: readonly FeatureCard[],
-  { quiet = false }: PlanOptions = {},
 ): StreamPlan {
   const known = new Set(cards.map((card) => card.feature));
   const anchored = new Set<string>();
@@ -196,9 +166,7 @@ export function planStream(
     kept.push(message);
   }
   closeRun();
-  const unfolded = folded.size === 0 ? kept : kept.filter((message) => !folded.has(message.id));
-  const foldedInto = new Map<string, string>();
-  const shown = quiet ? foldQuiet(unfolded, extras, foldedInto) : unfolded;
+  const shown = folded.size === 0 ? kept : kept.filter((message) => !folded.has(message.id));
   const first = shown[0];
   const since = first?.metadata?.createdAt ?? 0;
   const loose = cards
@@ -208,172 +176,32 @@ export function planStream(
     const there = extras.get(first.id) ?? NOTHING;
     extras.set(first.id, { ...there, cards: [...loose, ...there.cards] });
   }
-  return { messages: shown, extras, digests, foldedInto };
+  return { messages: shown, extras, digests };
 }
+
+const TELLS_THE_READER: ReadonlySet<StreamLine["kind"]> = new Set(["failed", "ask", "paused"]);
 
 /**
- * The quiet stream's plan with each run of quiet rows as one row (`foldRuns`): the default view of
- * an orchestrator's chat, over `planStream`'s quiet plan. `cards` say which features are merged
- * lines. The plan it is given is left as it was.
+ * An orchestrator's chat without its coordination: every message, for the transcript to choose from,
+ * and of the digests only the lines that say a worker failed, asks or was paused. So nothing that
+ * went wrong or waits on the reader depends on the orchestrator telling them.
  */
-export function planRuns(plan: StreamPlan, cards: readonly FeatureCard[]): StreamPlan {
-  const extras = new Map(plan.extras);
-  const foldedInto = new Map(plan.foldedInto);
-  const merged = new Set(cards.filter(quietCard).map((card) => card.feature));
-  const messages = foldRuns(plan.messages, extras, merged, foldedInto);
-  return messages === undefined ? plan : { ...plan, messages, extras, foldedInto };
-}
-
-function foldRuns(
-  messages: readonly GramUIMessage[],
-  extras: Map<string, StreamExtras>,
-  merged: ReadonlySet<string>,
-  foldedInto: Map<string, string>,
-): readonly GramUIMessage[] | undefined {
-  let runs = 0;
-  let pending: { readonly part: RunPart; readonly from: string }[] = [];
-  const removed = new Map<string, string>();
-  const flush = () => {
-    const run = pending;
-    pending = [];
-    const anchor = run.findLast(({ part }) => part.kind === "update")?.from;
-    if (run.length < 2 || anchor === undefined) return;
-    runs += 1;
-    const taken = new Map<string, Set<string>>();
-    for (const { part, from } of run) {
-      if (part.kind === "update" && from !== anchor) removed.set(from, anchor);
-      if (part.kind === "merged") {
-        const features = taken.get(from) ?? new Set<string>();
-        features.add(part.feature);
-        taken.set(from, features);
-      }
-    }
-    for (const [from, features] of taken) {
-      if (removed.has(from) || from === anchor) continue;
-      const own = extras.get(from);
-      if (own !== undefined)
-        extras.set(from, { ...own, cards: own.cards.filter((card) => !features.has(card)) });
-    }
-    const own = extras.get(anchor) ?? NOTHING;
-    const inRun = taken.get(anchor) ?? new Set<string>();
-    extras.set(anchor, {
-      lines: [],
-      digests: [],
-      cards: own.cards.filter((card) => !inRun.has(card)),
-      run: run.map(({ part }) => part),
-    });
-  };
+export function planClean(messages: readonly GramUIMessage[]): StreamPlan {
+  const extras = new Map<string, StreamExtras>();
+  const digests: DeliveredDigest[] = [];
+  let previous: OrchestrationDigest | undefined;
   for (const message of messages) {
-    const own = extras.get(message.id);
-    const update = digestOf(message) !== undefined && own !== undefined && own.digests.length > 0;
-    if (!update) flush();
-    else
-      pending.push({
-        from: message.id,
-        part: {
-          kind: "update",
-          messageId: message.id,
-          lines: own.lines,
-          digests: own.digests,
-          ...(own.replies === undefined ? {} : { replies: own.replies }),
-        },
-      });
-    for (const feature of own?.cards ?? []) {
-      if (merged.has(feature))
-        pending.push({ from: message.id, part: { kind: "merged", feature } });
-      else flush();
-    }
+    const digest = digestOf(message);
+    if (digest === undefined) continue;
+    const at = message.metadata?.createdAt;
+    if (at !== undefined) digests.push({ digest, at });
+    const lines = streamLinesOf(digest, previous).flatMap((line) =>
+      TELLS_THE_READER.has(line.kind) ? [{ line, at }] : [],
+    );
+    previous = digest;
+    if (lines.length > 0) extras.set(message.id, { ...NOTHING, lines });
   }
-  flush();
-  if (runs === 0) return undefined;
-  for (const [id, target] of foldedInto) {
-    const moved = removed.get(target);
-    if (moved !== undefined) foldedInto.set(id, moved);
-  }
-  for (const [id, target] of removed) {
-    foldedInto.set(id, target);
-    extras.delete(id);
-  }
-  return messages.filter((message) => !removed.has(message.id));
-}
-
-const NOTABLE: ReadonlySet<StreamLine["kind"]> = new Set(["merged", "delivered", "failed", "ask"]);
-
-const asksUser = (message: GramUIMessage): boolean =>
-  message.parts.some((part) => isToolPart(part) && toolNameOf(part).endsWith("ask_user"));
-
-const sentUser = (message: GramUIMessage): boolean =>
-  message.parts.some((part) => shownMessageOf(part) !== undefined);
-
-/**
- * Whether a run of digests, with the orchestrator's replies to it, changed nothing for the user:
- * no line merged, delivered, failed or asks, none of its digests is a boot or an away digest (the
- * reply to one is what the user reads when they come back), and no reply asks them anything or
- * sends them a message.
- */
-export const quietEpisode = (extras: StreamExtras, replies: readonly GramUIMessage[]): boolean =>
-  extras.digests.length > 0 &&
-  !extras.lines.some(({ line }) => NOTABLE.has(line.kind)) &&
-  !extras.digests.some(
-    ({ digest }) =>
-      digest.variant === "boot" ||
-      digest.variant === "away" ||
-      digest.userAwayMinutes !== undefined,
-  ) &&
-  !replies.some((reply) => asksUser(reply) || sentUser(reply));
-
-function foldQuiet(
-  messages: readonly GramUIMessage[],
-  extras: Map<string, StreamExtras>,
-  foldedInto: Map<string, string>,
-): readonly GramUIMessage[] {
-  const shown: GramUIMessage[] = [];
-  let group: GramUIMessage[] = [];
-  const closeGroup = () => {
-    const anchors = group.filter((message) => digestOf(message) !== undefined);
-    const anchor = anchors.at(-1);
-    if (anchor === undefined) return;
-    const lines: TimedLine[] = [];
-    const cards: string[] = [];
-    const digests: StreamDigest[] = [];
-    const replies: GramUIMessage[] = [];
-    for (const message of group) {
-      const own = extras.get(message.id);
-      lines.push(...(own?.lines ?? []));
-      cards.push(...(own?.cards ?? []));
-      digests.push(...(own?.digests ?? []));
-      if (digestOf(message) === undefined) replies.push(message);
-      if (message !== anchor) {
-        foldedInto.set(message.id, anchor.id);
-        extras.delete(message.id);
-      }
-    }
-    extras.set(anchor.id, { lines, cards, digests, ...(replies.length > 0 ? { replies } : {}) });
-    shown.push(anchor);
-    group = [];
-  };
-  for (let index = 0; index < messages.length;) {
-    const message = messages[index]!;
-    const own = extras.get(message.id);
-    if (digestOf(message) === undefined || own === undefined) {
-      closeGroup();
-      shown.push(message);
-      index += 1;
-      continue;
-    }
-    let end = index + 1;
-    while (end < messages.length && messages[end]!.role !== "user") end += 1;
-    const replies = messages.slice(index + 1, end);
-    if (quietEpisode(own, replies)) {
-      group.push(message, ...replies);
-    } else {
-      closeGroup();
-      shown.push(message, ...replies);
-    }
-    index = end;
-  }
-  closeGroup();
-  return shown;
+  return { messages, extras, digests };
 }
 
 /** One count in an update's header: "2 merged", toned as its lines are. */
@@ -432,121 +260,4 @@ export function updateWords(
     time: Number.isFinite(newest) ? clock(newest) : undefined,
     needsYou: byKind.has("ask") || byKind.has("failed"),
   };
-}
-
-/** A message's cards as they show: each live card, and each run of merged lines as one row. */
-export type CardRow =
-  | { readonly kind: "card"; readonly feature: string }
-  | { readonly kind: "run"; readonly parts: readonly RunPart[] };
-
-/**
- * A message's cards in order, with two or more merged lines in a row as one run (`UpdateRun`), as a
- * run of updates is: a page that opens on a morning's merges reads one line, "6 merged", rather than
- * a stack of them. A lone merged line, and every live card, stands as it is.
- */
-export function cardRows(
-  features: readonly string[],
-  merged: (feature: string) => boolean,
-): CardRow[] {
-  const rows: CardRow[] = [];
-  let quiet: string[] = [];
-  const flush = () => {
-    if (quiet.length === 1) rows.push({ kind: "card", feature: quiet[0]! });
-    if (quiet.length > 1)
-      rows.push({ kind: "run", parts: quiet.map((feature) => ({ kind: "merged", feature })) });
-    quiet = [];
-  };
-  for (const feature of features) {
-    if (merged(feature)) quiet.push(feature);
-    else {
-      flush();
-      rows.push({ kind: "card", feature });
-    }
-  }
-  flush();
-  return rows;
-}
-
-/** What a run's one row says: "09:56–09:59 Updates · 1 waiting on you · 3 merged · 1 report". */
-export interface RunWords {
-  /** As an update's: what needs the user first, each toned as its lines are. */
-  readonly counts: readonly UpdateCount[];
-  /** Its digests' reports, else their changes: "1 report"; absent when they carry neither. */
-  readonly digest: string | undefined;
-  /** When its first and last updates came, "09:56–09:59", or one time when they are the same. */
-  readonly time: string | undefined;
-  /** An update in it asks for the user or failed: its words say so, in amber or red. */
-  readonly needsYou: boolean;
-}
-
-/**
- * The words of a run's one row, summed over every row it holds, so nothing in it goes unsaid: an
- * ask or a failure inside it is counted on the row, toned. A merged line counts as merged unless
- * an update in the run already said that feature merged.
- */
-export function runWords(
-  parts: readonly RunPart[],
-  clock: (at: number) => string = formatStamp,
-  endWord?: (feature: string) => "merged" | "delivered",
-): RunWords {
-  const updates = parts.flatMap((part) => (part.kind === "update" ? [part] : []));
-  const lines = updates.flatMap((part) => part.lines);
-  const digests = updates.flatMap((part) => part.digests);
-  const said = new Set(
-    lines.flatMap(({ line }) =>
-      line.kind === "merged" && line.feature !== "" ? [line.feature] : [],
-    ),
-  );
-  const byKind = new Map<StreamLine["kind"], number>();
-  for (const { line } of lines) byKind.set(line.kind, (byKind.get(line.kind) ?? 0) + 1);
-  for (const part of parts) {
-    if (part.kind === "merged" && !said.has(part.feature)) {
-      const kind = endWord?.(part.feature) ?? "merged";
-      byKind.set(kind, (byKind.get(kind) ?? 0) + 1);
-    }
-  }
-  const counts = COUNT_ORDER.flatMap((kind) => {
-    const n = byKind.get(kind);
-    return n === undefined ? [] : [{ kind, text: `${n} ${COUNT_WORDS[kind]}` }];
-  });
-  const times = updates.flatMap((part) => [
-    ...part.lines.flatMap(({ at }) => (at === undefined ? [] : [at])),
-    ...part.digests.flatMap(({ at }) => (at === undefined ? [] : [at])),
-    ...(part.replies ?? []).flatMap((reply) => reply.metadata?.createdAt ?? []),
-  ]);
-  const first = times.length === 0 ? undefined : clock(Math.min(...times));
-  const last = times.length === 0 ? undefined : clock(Math.max(...times));
-  return {
-    counts,
-    digest: digestLineWords(digests, clock).count,
-    time: first === last ? first : `${first}–${last}`,
-    needsYou: byKind.has("ask") || byKind.has("failed"),
-  };
-}
-
-const PREVIEW_MAX = 160;
-
-/**
- * A quiet update's preview: the first line the newest of its replies says, in plain words (its
- * markdown marks and link targets dropped), so the one updating line reads where things stand,
- * "The release build is 23 minutes in…". Undefined when no reply says anything yet.
- */
-export function replyPreview(replies: readonly GramUIMessage[] | undefined): string | undefined {
-  for (const reply of (replies ?? []).toReversed()) {
-    const text = reply.parts.flatMap((part) => wordsOf(part) ?? []).join("\n");
-    const line = text
-      .split("\n")
-      .map((each) =>
-        each
-          .replace(/!?\[([^\]]*)\]\([^)]*\)/gu, "$1")
-          .replace(/[*_`~]+/gu, "")
-          .replace(/^\s*(?:#+|>|[-+]|\d+\.)\s+/u, "")
-          .replace(/\s+/gu, " ")
-          .trim(),
-      )
-      .find((each) => each !== "");
-    if (line !== undefined)
-      return line.length > PREVIEW_MAX ? `${line.slice(0, PREVIEW_MAX - 1)}…` : line;
-  }
-  return undefined;
 }

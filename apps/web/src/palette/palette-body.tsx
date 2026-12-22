@@ -84,7 +84,7 @@ import { threadDisplayTitle } from "@/thread/thread-title";
 import { toggleOverviewSidebar } from "@/views/shell-layout";
 import { inHistory } from "@/views/solo-threads";
 import { useSettleRule } from "@/views/use-settle-rule";
-import { useConversationOnly } from "@/stores/conversation-only";
+import { useActivity } from "@/stores/activity";
 import { useViewStore } from "@/views/view-store";
 
 import { useReportIssueDialog } from "@/report-issue/report-issue-dialog";
@@ -491,13 +491,21 @@ export function PaletteBody({
       keywords: "focus quiet calm hide activity",
       run: go("go:quiet", () => useViewStore.getState().setQuiet(true)),
     },
-    {
-      id: "view:conversation-only",
-      label: "Conversation only",
-      ...shortcut("view.conversationOnly"),
-      keywords: "hide tool calls commands reasoning work transcript clean",
-      run: go("view:conversation-only", () => useConversationOnly.getState().toggle()),
-    },
+    ...(viewThread === undefined
+      ? []
+      : [
+          {
+            id: "view:activity",
+            label: "Show activity",
+            ...shortcut("view.activity"),
+            keywords: "hide tool calls commands reasoning work transcript clean conversation only",
+            run: go("view:activity", () => {
+              const scope = viewThread.role === "orchestrator" ? "orchestrator" : "thread";
+              const activity = useActivity.getState();
+              activity.set(scope, !activity[scope]);
+            }),
+          },
+        ]),
     {
       id: "go:inbox",
       label: "Inbox",

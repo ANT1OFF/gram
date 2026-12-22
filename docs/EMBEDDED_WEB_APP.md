@@ -407,7 +407,7 @@ errors, and one "Working" line while it works. Tool calls, reasoning, the words 
 strip are left out. An agent that forgot `message_user` still gets its closing words shown, and a
 turn that ended with none says "The agent stopped without sending an answer." `onShowDetails` gives
 that line a button, for a page with a switch between the two views. Without `view` the transcript
-goes by the reader's own **Conversation only**. The view changes nothing in the thread, so the
+goes by the reader's own **Show activity**. The view changes nothing in the thread, so the
 switch works on old conversations too. For agents that answer with `message_user` in the first
 place, start their threads with [`replies: "sent"`](THREAD_PROFILES.md#answers-that-are-sent).
 

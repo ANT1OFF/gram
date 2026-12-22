@@ -2,7 +2,6 @@ import { Menu } from "@base-ui/react/menu";
 import type { ThreadId } from "@gram/contracts";
 import {
   ArrowLeftRight,
-  Check,
   CloudUpload,
   Ellipsis,
   GitFork,
@@ -15,11 +14,10 @@ import { Button } from "@/components/ui/button";
 import { useOpenInEditor, useOpensLocally } from "@/editor/use-open-in-editor";
 import { MENU_ITEM, MENU_POPUP } from "@/lib/selection";
 import { lazyPart } from "@/lib/lazy-part";
-import { useAllActivity } from "@/stores/all-activity";
 import { useThreadsStore } from "@/stores/threads";
 
 import { continueLabel, freshLabel } from "./agent-switch-model";
-import { ConversationOnlyItem } from "./conversation-only-toggle";
+import { ActivityItem } from "./activity-toggle";
 import { threadMoveRefusal } from "./move-thread-model";
 import { ThreadMenuItems } from "./thread-action-items";
 import { useThreadDialogs } from "./thread-dialogs-store";
@@ -182,42 +180,8 @@ export function useThreadMenu(threadId: ThreadId): {
 }
 
 /**
- * "Show all activity", an orchestrator chat's view option: off, what changed nothing for the user
- * folds into its update; checked, every digest and reply as it was sent. It lives with the thread's
- * other view options (the title bar's View, a pane's "…"), not as a switch over the chat. Nothing on
- * any other thread.
- */
-export function AllActivityItem({
-  threadId,
-  className,
-}: {
-  threadId: ThreadId;
-  className: string;
-}) {
-  const orchestrator = useThreadsStore((s) => s.byId[threadId]?.thread.role === "orchestrator");
-  const on = useAllActivity((s) => s.shown.has(threadId));
-  if (!orchestrator) return null;
-  return (
-    <Menu.CheckboxItem
-      data-testid="menu-all-activity"
-      closeOnClick
-      className={className}
-      checked={on}
-      onCheckedChange={(checked) => useAllActivity.getState().set(threadId, checked)}
-    >
-      <span className="flex size-icon-row shrink-0 items-center justify-center">
-        <Menu.CheckboxItemIndicator>
-          <Check aria-hidden className="size-icon-row" />
-        </Menu.CheckboxItemIndicator>
-      </span>
-      Show all activity
-    </Menu.CheckboxItem>
-  );
-}
-
-/**
  * The pane header's "…" menu: "Continue in Codex…" first, then opening the folder in the
- * editor (in More… while Continue-in is offered), forking the thread, its own verbs and More…, then an orchestrator chat's Show all
+ * editor (in More… while Continue-in is offered), forking the thread, its own verbs and More…, then Show
  * activity (the title bar keeps it under View). More… has the rest: the branch to copy and
  * push (the agents' working detail, kept out of the bar and its menu), the worker's or
  * orchestrator's links, other windows, revealing the folder, forking into a worktree. A thread the
@@ -247,8 +211,7 @@ export function ThreadMenu({ threadId, label }: { threadId: ThreadId; label?: st
           <Menu.Positioner align="end" sideOffset={4} className="isolate z-50 outline-none">
             <Menu.Popup data-testid="thread-menu" className={MENU_POPUP}>
               {items(MENU_ITEM)}
-              <AllActivityItem threadId={threadId} className={MENU_ITEM} />
-              <ConversationOnlyItem className={MENU_ITEM} />
+              <ActivityItem threadId={threadId} className={MENU_ITEM} />
             </Menu.Popup>
           </Menu.Positioner>
         </Menu.Portal>

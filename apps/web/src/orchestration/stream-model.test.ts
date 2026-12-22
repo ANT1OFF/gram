@@ -1,5 +1,4 @@
 import {
-  MESSAGE_USER,
   type FeatureCard,
   type FeatureLedgerEntry,
   type GramUIMessage,
@@ -11,12 +10,9 @@ import {
 import { describe, expect, it } from "vitest";
 
 import {
-  cardRows,
   digestLineWords,
-  planRuns,
+  planClean,
   planStream,
-  replyPreview,
-  runWords,
   spawnedFeatures,
   updateWords,
 } from "./stream-model";
@@ -297,403 +293,34 @@ describe("the calm stream", () => {
   });
 });
 
-/** The orchestrator's words, as a reply says them. */
-const reply = (id: string, at: number, text: string): GramUIMessage => ({
-  id,
-  role: "assistant",
-  metadata: { createdAt: at },
-  parts: [{ type: "text", text }],
-});
-
-/** A digest whose worker merged #431: something the user should read. */
-const mergedDigest = (generation: number) =>
-  digest(generation, {
-    changes: [
-      {
-        threadId: A,
-        feature: "rate-headers",
-        title: "Queue worker",
-        from: "readyToMerge",
-        to: "merged",
-      },
-    ],
-    features: [
-      feature("rate-headers", [
-        worker({
-          state: "merged",
-          pr: { repo: "acme/api", number: 431, state: "merged", checks: "passing" },
-        }),
-      ]),
-    ],
-  });
-
-const ids = (messages: readonly GramUIMessage[]) => messages.map((message) => message.id);
-
-describe("the quiet stream", () => {
-  it("folds digests that changed nothing for the user, and the replies to them, into one update", () => {
-    const messages = [
-      said("u1", 1, "user"),
-      reply("a1", 2, "Started the release build."),
-      digestMessage("d1", 3, digest(1)),
-      reply("r1", 4, "Nothing is needed from you. Still building, 12 minutes in."),
-      digestMessage("d2", 5, digest(2)),
-      reply("r2", 6, "Still building, 16 minutes in."),
-      digestMessage("d3", 7, digest(3)),
-      reply("r3", 8, "**The release build** is 23 minutes in. Nothing is needed from you."),
-    ];
-    const plan = planStream(messages, [], { quiet: true });
-    // The user's message and the reply to it stand; three digests and their replies are one line.
-    expect(ids(plan.messages)).toEqual(["u1", "a1", "d3"]);
-    const update = plan.extras.get("d3");
-    expect(update?.digests.map((each) => each.message.id)).toEqual(["d1", "d2", "d3"]);
-    expect(update?.replies?.map((each) => each.id)).toEqual(["r1", "r2", "r3"]);
-    // Nothing is lost: every folded message says where it went.
-    expect([...plan.foldedInto]).toEqual([
-      ["d1", "d3"],
-      ["r1", "d3"],
-      ["d2", "d3"],
-      ["r2", "d3"],
-      ["r3", "d3"],
-    ]);
-    expect(replyPreview(update?.replies)).toBe(
-      "The release build is 23 minutes in. Nothing is needed from you.",
-    );
-  });
-
-  it("keeps every digest and reply as it was with all activity shown", () => {
-    const messages = [
-      digestMessage("d1", 1, digest(1)),
-      reply("r1", 2, "Still building."),
-      digestMessage("d2", 3, digest(2)),
-      reply("r2", 4, "Still building."),
-    ];
-    const plan = planStream(messages, [], { quiet: false });
-    expect(ids(plan.messages)).toEqual(["d1", "r1", "d2", "r2"]);
-    expect(plan.extras.get("d2")?.replies).toBeUndefined();
-    expect(plan.foldedInto.size).toBe(0);
-  });
-
-  it("never folds a merge, a failure, a question or the reply to one", () => {
-    const failed = digest(3, {
+describe("the clean chat", () => {
+  it("keeps every message and only the lines that say what went wrong or waits on the reader", () => {
+    const working = { feature: "f", state: "working", workers: [worker()] } as const;
+    const failed = digest(2, {
       changes: [{ threadId: A, feature: "f", title: "Queue worker", from: "working", to: "error" }],
       features: [feature("f", [worker({ state: "error" })])],
     });
-    const asks = digest(4, {
+    const asks = digest(3, {
       changes: [
         { threadId: A, feature: "f", title: "Queue worker", from: "error", to: "question" },
       ],
       features: [feature("f", [worker({ state: "question" })])],
     });
     const messages = [
-      digestMessage("d1", 1, digest(1)),
-      reply("r1", 2, "Still building."),
-      digestMessage("d2", 3, mergedDigest(2)),
-      reply("r2", 4, "#431 merged."),
-      digestMessage("d3", 5, failed),
-      reply("r3", 6, "The queue worker stopped on an error."),
-      digestMessage("d4", 7, asks),
-      reply("r4", 8, "It asks you which retry policy to keep."),
-      digestMessage("d5", 9, digest(5)),
-      reply("r5", 10, "Still going."),
-    ];
-    const plan = planStream(messages, [], { quiet: true });
-    expect(ids(plan.messages)).toEqual(["d1", "d2", "r2", "d3", "r3", "d4", "r4", "d5"]);
-    expect(plan.extras.get("d1")?.replies?.map((each) => each.id)).toEqual(["r1"]);
-    expect(plan.extras.get("d2")?.replies).toBeUndefined();
-    expect(plan.extras.get("d5")?.replies?.map((each) => each.id)).toEqual(["r5"]);
-  });
-
-  it("never folds a boot or away digest, nor a reply that asks the user", () => {
-    const asking: GramUIMessage = {
-      id: "r3",
-      role: "assistant",
-      metadata: { createdAt: 6 },
-      parts: [
-        {
-          type: "dynamic-tool",
-          toolName: "mcp__gram__ask_user",
-          toolCallId: "call-ask",
-          state: "input-available",
-          input: { question: "Ship it?" },
-        },
-      ],
-    };
-    const messages = [
-      digestMessage("d1", 1, digest(1, { variant: "boot" })),
-      reply("r1", 2, "Here is where things stand."),
-      digestMessage("d2", 3, digest(2, { variant: "away", userAwayMinutes: 40 })),
-      reply("r2", 4, "While you were away: nothing failed."),
-      digestMessage("d3", 5, digest(3)),
-      asking,
-    ];
-    const plan = planStream(messages, [], { quiet: true });
-    expect(ids(plan.messages)).toEqual(["d1", "r1", "d2", "r2", "d3", "r3"]);
-    expect(plan.foldedInto.size).toBe(0);
-  });
-
-  it("leaves digests no reply answered as their update was", () => {
-    const messages = [digestMessage("d1", 1, digest(1)), digestMessage("d2", 2, digest(2))];
-    const plan = planStream(messages, [], { quiet: true });
-    expect(ids(plan.messages)).toEqual(["d2"]);
-    expect(plan.extras.get("d2")).not.toHaveProperty("replies");
-    expect(plan.extras.get("d2")?.digests.map((each) => each.message.id)).toEqual(["d1", "d2"]);
-  });
-
-  it("takes a folded reply's cards along to the update", () => {
-    const messages = [
-      digestMessage("d1", 1, digest(1)),
-      spawning("s1", 2, "rate-headers"),
-      said("u1", 3, "user"),
-    ];
-    const plan = planStream(messages, [card("rate-headers")], { quiet: true });
-    expect(ids(plan.messages)).toEqual(["d1", "u1"]);
-    expect(plan.extras.get("d1")?.cards).toEqual(["rate-headers"]);
-    expect(plan.extras.get("s1")).toBeUndefined();
-  });
-
-  it("previews a reply's first line in plain words, and says nothing for a reply with no text", () => {
-    expect(
-      replyPreview([reply("r", 1, "\n## Status\n[#431](https://example.test/431) **merged**.")]),
-    ).toBe("Status");
-    expect(replyPreview([reply("r", 1, "- `ci` is green")])).toBe("ci is green");
-    expect(replyPreview([spawning("s", 1, "f")])).toBeUndefined();
-    expect(replyPreview([reply("a", 1, "Older."), spawning("s", 2, "f")])).toBe("Older.");
-    expect(replyPreview([reply("r", 1, "x".repeat(400))])?.length).toBe(160);
-  });
-});
-
-/** The quiet stream as an orchestrator's chat shows it: quiet episodes folded, then runs. */
-const quietPlan = (messages: readonly GramUIMessage[], cards: readonly FeatureCard[] = []) =>
-  planRuns(planStream(messages, cards, { quiet: true }), cards);
-
-const mergedCard = (name: string): FeatureCard => ({ ...card(name), station: "merged" });
-
-/** A digest whose worker now asks the user something. */
-const askingDigest = (generation: number) =>
-  digest(generation, {
-    changes: [
-      { threadId: A, feature: "f", title: "Queue worker", from: "working", to: "question" },
-    ],
-    features: [feature("f", [worker({ state: "question" })])],
-  });
-
-/** In `cardRows`' tests, a feature named m-something is merged. */
-const namedMerged = (name: string) => name.startsWith("m");
-
-/** A digest carrying one worker's progress report. */
-const withReport = (generation: number) =>
-  digest(generation, {
-    reports: [
-      { threadId: A, feature: "f", title: "Queue worker", state: "progress", summary: "Halfway." },
-    ],
-  } as unknown as Partial<OrchestrationDigest>);
-
-describe("an orchestrator that sends its answers", () => {
-  const answered: GramUIMessage = {
-    id: "m1",
-    role: "assistant",
-    metadata: { createdAt: 3 },
-    parts: [
-      {
-        type: "dynamic-tool",
-        toolName: MESSAGE_USER,
-        toolCallId: "c1",
-        state: "output-available",
-        input: { text: "The build **passed**." },
-        output: "ok",
-      },
-    ],
-  };
-
-  it("keeps a message to the person out of a quiet update's fold", () => {
-    const messages = [said("u1", 1, "user"), digestMessage("d1", 2, digest(1)), answered];
-    const plan = planStream(messages, [], { quiet: true });
-    expect(plan.messages.map((message) => message.id)).toContain("m1");
-    expect(plan.foldedInto.has("m1")).toBe(false);
-  });
-
-  it("previews what it sent", () => {
-    expect(replyPreview([answered])).toBe("The build passed.");
-  });
-});
-
-describe("runs of quiet rows", () => {
-  it("collapses updates with nothing between them into one row on the last, and says where each went", () => {
-    const messages = [
       said("u1", 1, "user"),
-      digestMessage("d1", 2, digest(1)),
-      reply("r1", 3, "Still building."),
-      digestMessage("d2", 4, mergedDigest(2)),
-      reply("r2", 5, "#431 merged."),
-    ];
-    const plan = quietPlan(messages);
-    // The quiet update (d1 with its reply) and the merge's update stood one under the other.
-    expect(ids(plan.messages)).toEqual(["u1", "d2", "r2"]);
-    const run = plan.extras.get("d2")?.run;
-    expect(run?.map((part) => (part.kind === "update" ? part.messageId : part.feature))).toEqual([
-      "d1",
-      "d2",
-    ]);
-    // The row is the run alone: its own update is in it, not beside it.
-    expect(plan.extras.get("d2")).toMatchObject({ lines: [], digests: [], cards: [] });
-    expect(plan.extras.has("d1")).toBe(false);
-    // A search for what the run holds lands on its row, including what d1 had folded.
-    expect(plan.foldedInto.get("d1")).toBe("d2");
-    expect(plan.foldedInto.get("r1")).toBe("d2");
-    // Nothing it folded is lost: d1's reply is still in its part.
-    const first = run?.[0];
-    expect(first?.kind === "update" ? first.replies?.map((each) => each.id) : undefined).toEqual([
-      "r1",
-    ]);
-    expect(runWords(run ?? [], clock)).toEqual({
-      counts: [{ kind: "merged", text: "1 merged" }],
-      // Its digests carry no report; the merge's carries one change.
-      digest: "1 change",
-      time: "t2–t4",
-      needsYou: false,
-    });
-  });
-
-  it("leaves a single update as it is, and the plan it was given untouched", () => {
-    const messages = [
-      said("u1", 1, "user"),
-      digestMessage("d1", 2, mergedDigest(1)),
+      digestMessage("d1", 2, digest(1, { features: [working] })),
       said("r1", 3),
+      digestMessage("d2", 4, failed),
+      digestMessage("d3", 5, asks),
+      said("r3", 6),
     ];
-    const quiet = planStream(messages, [], { quiet: true });
-    expect(planRuns(quiet, [])).toBe(quiet);
-    expect(quiet.extras.get("d1")?.run).toBeUndefined();
-  });
-
-  it("never runs across a reply or a message of the user's", () => {
-    const messages = [
-      digestMessage("d1", 1, mergedDigest(1)),
-      reply("r1", 2, "#431 merged."),
-      digestMessage("d2", 3, mergedDigest(2)),
-      said("u1", 4, "user"),
-      digestMessage("d3", 5, mergedDigest(3)),
-    ];
-    const plan = quietPlan(messages);
-    expect(ids(plan.messages)).toEqual(["d1", "r1", "d2", "u1", "d3"]);
-    for (const id of ["d1", "d2", "d3"]) expect(plan.extras.get(id)?.run).toBeUndefined();
-  });
-
-  it("takes merged features' lines next to an update into its run, and leaves the reply they followed", () => {
-    const messages = [
-      said("u1", 1, "user"),
-      spawning("s1", 2, "history-sort"),
-      digestMessage("d1", 3, mergedDigest(1)),
-      reply("r1", 4, "#431 merged."),
-    ];
-    const plan = quietPlan(messages, [mergedCard("history-sort")]);
-    expect(ids(plan.messages)).toEqual(["u1", "s1", "d1", "r1"]);
-    // The spawn's reply stands; the merged line under it joins the update below.
-    expect(plan.extras.get("s1")?.cards).toEqual([]);
-    const run = plan.extras.get("d1")?.run;
-    expect(run?.map((part) => part.kind)).toEqual(["merged", "update"]);
-    expect(runWords(run ?? [], clock).counts).toEqual([{ kind: "merged", text: "2 merged" }]);
-  });
-
-  it("counts a merged line once when an update in the run already said it merged", () => {
-    const messages = [
-      digestMessage("d1", 1, digest(1)),
-      reply("r1", 2, "Still going."),
-      digestMessage("d2", 3, mergedDigest(2)),
-    ];
-    const plan = quietPlan(messages, [mergedCard("rate-headers")]);
-    const run = plan.extras.get("d2")?.run;
-    expect(run?.map((part) => part.kind)).toEqual(["update", "update", "merged"]);
-    expect(runWords(run ?? [], clock).counts).toEqual([{ kind: "merged", text: "1 merged" }]);
-  });
-
-  it("counts a finished feature with nothing merged as delivered, not merged", () => {
-    const parts = [
-      { kind: "merged" as const, feature: "probe-a" },
-      { kind: "merged" as const, feature: "probe-b" },
-    ];
-    expect(runWords(parts, clock, () => "delivered").counts).toEqual([
-      { kind: "delivered", text: "2 delivered" },
-    ]);
-  });
-
-  it("ends a run at a live card, which stays a card under the run's row", () => {
-    const merging = mergedDigest(2);
-    const messages = [
-      digestMessage("d1", 1, digest(1)),
-      reply("r1", 2, "Still going."),
-      // The merge's digest also carries a live feature, whose card it anchors.
-      digestMessage("d2", 3, {
-        ...merging,
-        features: [...merging.features, feature("mail-trigger")],
-      }),
-      reply("r2", 4, "#431 merged; mail trigger is working."),
-    ];
-    const plan = quietPlan(messages, [card("mail-trigger")]);
-    expect(ids(plan.messages)).toEqual(["d2", "r2"]);
-    expect(plan.extras.get("d2")?.run?.map((part) => part.kind)).toEqual(["update", "update"]);
-    expect(plan.extras.get("d2")?.cards).toEqual(["mail-trigger"]);
-  });
-
-  it("says an ask or a failure inside a run on its row, first and toned", () => {
-    const messages = [
-      digestMessage("d1", 1, digest(1)),
-      reply("r1", 2, "Still going."),
-      digestMessage("d2", 3, askingDigest(2)),
-      reply("r2", 4, "It asks you which retry policy to keep."),
-    ];
-    const plan = quietPlan(messages);
-    expect(ids(plan.messages)).toEqual(["d2", "r2"]);
-    const words = runWords(plan.extras.get("d2")?.run ?? [], clock);
-    expect(words.counts[0]).toEqual({ kind: "ask", text: "1 waiting on you" });
-    expect(words.needsYou).toBe(true);
-  });
-
-  it("folds two or more merged lines in a row among a message's cards, never a live card", () => {
-    expect(cardRows(["m1", "m2", "m3", "live", "m4", "live2", "m5", "m6"], namedMerged)).toEqual([
-      {
-        kind: "run",
-        parts: [
-          { kind: "merged", feature: "m1" },
-          { kind: "merged", feature: "m2" },
-          { kind: "merged", feature: "m3" },
-        ],
-      },
-      { kind: "card", feature: "live" },
-      // A lone merged line stays a line.
-      { kind: "card", feature: "m4" },
-      { kind: "card", feature: "live2" },
-      {
-        kind: "run",
-        parts: [
-          { kind: "merged", feature: "m5" },
-          { kind: "merged", feature: "m6" },
-        ],
-      },
-    ]);
-    // Merged lines alone read as their count, with no time.
-    const words = runWords(
-      [
-        { kind: "merged", feature: "m1" },
-        { kind: "merged", feature: "m2" },
-      ],
-      clock,
-    );
-    expect(words).toEqual({
-      counts: [{ kind: "merged", text: "2 merged" }],
-      digest: undefined,
-      time: undefined,
-      needsYou: false,
-    });
-  });
-
-  it("gives a run one time when its updates came at once, and its digests' reports summed", () => {
-    const words = runWords(
-      [
-        { kind: "update", messageId: "d1", lines: [], digests: [entry("d1", 5, withReport(1))] },
-        { kind: "update", messageId: "d2", lines: [], digests: [entry("d2", 5, withReport(2))] },
-      ],
-      clock,
-    );
-    expect(words).toEqual({ counts: [], digest: "2 reports", time: "t5", needsYou: false });
+    const plan = planClean(messages);
+    expect(plan.messages).toBe(messages);
+    expect([...plan.extras.keys()]).toEqual(["d2", "d3"]);
+    expect(
+      [...plan.extras.values()].map((each) => each.lines.map(({ line }) => line.kind)),
+    ).toEqual([["failed"], ["ask"]]);
+    expect([...plan.extras.values()].every((each) => each.cards.length === 0)).toBe(true);
+    expect(plan.digests).toHaveLength(3);
   });
 });

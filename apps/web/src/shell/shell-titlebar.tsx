@@ -71,7 +71,7 @@ const CLUSTER_GAP = "ml-3 @max-2xl/titlebar:ml-1";
  * the left shows the needs-you pill, a setup problem folded from its banner, a paused workspace,
  * and the thread's agent's usage), one "…" with
  * everything else in words, and the panel. Narrow, what the slot carries folds into "…" too, then
- * the icons that have an item there (Conversation only, usage), and last Chat · Board and Settings,
+ * the icons that have an item there (Show activity, usage), and last Chat · Board and Settings,
  * so nothing runs over anything at the chat's narrowest. Each destination has one entry here or in
  * the sidebar, never both.
  */

@@ -48,7 +48,6 @@ vi.mock("@/orchestration/stream-context", async (original) => ({
           messages: messages.slice(1),
           extras: new Map(),
           digests: [],
-          foldedInto: new Map(),
         },
       };
       seen.streams.set(messages, stream);

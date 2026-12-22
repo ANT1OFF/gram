@@ -1269,7 +1269,7 @@ export type ShellThreadComponent = ComponentType<{
    * sent them with `message_user` (or its closing words, for a turn that sent nothing), what it asks
    * or leaves them, your own tool cards, and one line for a turn that is working, stopped, failed or
    * ended without an answer. `detailed` is everything the agent did. It changes the view alone, so
-   * it can be switched at any time on any thread. The reader's own "Conversation only" when left
+   * it can be switched at any time on any thread. The reader's own "Show activity" when left
    * out.
    */
   view?: "simple" | "detailed";

@@ -1,14 +1,15 @@
-import type {
-  BackgroundTask,
-  DeliveredDigest,
-  GramUIMessage,
-  Thread,
-  ThreadId,
-  ThreadStatus,
-  TurnId,
-  TurnUndoData,
+import {
+  closingWords,
+  type BackgroundTask,
+  type DeliveredDigest,
+  type GramUIMessage,
+  type Thread,
+  type ThreadId,
+  type ThreadStatus,
+  type TurnId,
+  type TurnUndoData,
 } from "@gram/contracts";
-import { useCallback, useMemo, useRef, useState, type ComponentType } from "react";
+import { use, useCallback, useMemo, useRef, useState, type ComponentType } from "react";
 import { useStore } from "zustand";
 import { createStore, type StoreApi } from "zustand/vanilla";
 
@@ -21,7 +22,7 @@ import { StatusHeader } from "@/orchestration/status-header";
 import { OrchestratorStreamProvider, useOrchestratorStream } from "@/orchestration/stream-context";
 import { incrementalTurnEndMessages } from "@/panels/turn-diff";
 import { useTitlebarOutline } from "@/shell/titlebar-outline";
-import { useAllActivity } from "@/stores/all-activity";
+import { useActivity } from "@/stores/activity";
 import { loadEarlier, useThreadFeed } from "@/stores/feeds";
 import { useRevealStore } from "@/stores/reveal";
 
@@ -39,11 +40,13 @@ import {
   type RunningSubagent,
   type StripRow,
 } from "./subagent-strip-model";
+import { useHasHostCard } from "./tool-cards";
 import { TableOfContents } from "./table-of-contents";
 import type { TraceView } from "./trace-view";
 import { useTraceViewStore } from "./trace-view-store";
 import { Transcript, transcriptScroller, type JumpRequest, type ScrollRestore } from "./transcript";
-import { useTranscriptView } from "./transcript-view";
+import { showsRowInSimple } from "./simple-view";
+import { TranscriptViewContext, useTranscriptView } from "./transcript-view";
 import { incrementalTurnUndos } from "./turn-undo-marker";
 import { useUnseenFrom } from "./unread";
 import { useSplitSubagents } from "./use-split-subagents";
@@ -150,7 +153,8 @@ export function ThreadConversation({
 
   const { top, children, subagentUsage } = useSplitSubagents(messages);
   const { simple } = useTranscriptView();
-  const stream = useOrchestratorStream(simple ? undefined : thread, top);
+  const chosen = use(TranscriptViewContext).chosen === true;
+  const stream = useOrchestratorStream(thread, top, simple);
   const shown = stream?.plan.messages ?? top;
   const returns = useReturns();
   const unreadFrom = useUnseenFrom(
@@ -337,13 +341,15 @@ export function ThreadConversation({
     };
   }, [revealNonce]);
 
-  const foldedHit =
-    revealRequest?.threadId === threadId && revealIndex === -1
-      ? stream?.plan.foldedInto.has(revealRequest.messageId)
-      : false;
+  const hasCard = useHasHostCard();
+  const hiddenHit = simple && revealIndex !== -1 ? shown[revealIndex] : undefined;
   useExternalSync(() => {
-    if (foldedHit === true) useAllActivity.getState().set(threadId, true);
-  }, [foldedHit, threadId]);
+    if (hiddenHit === undefined || !chosen) return;
+    const closing = closingWords(shown, status === "running").get(hiddenHit.id);
+    if (!showsRowInSimple(hiddenHit, closing, hasCard)) {
+      useActivity.getState().set("orchestrator", true);
+    }
+  }, [hiddenHit, chosen]);
 
   useShortcut(
     {
