@@ -410,6 +410,7 @@ export function noticeUrgent(
 
 /** Shared context exposing unread results to Peek without extra prop drilling through Bubble. */
 export interface UnreadContextValue {
+  readonly quiet?: string | undefined;
   readonly items: readonly UnreadResult[];
   read(key: string): void;
 }

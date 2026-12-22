@@ -1,12 +1,20 @@
-/*
- * Companion mode. The icon is Pebble: a filled circle with one inner mark per state, calm by
- * default. Its dropdown, hint and drops are liquid glass: a translucent, blurred surface with a
- * specular top edge, over whatever is behind. Glass falls back to the solid raised surface where
- * the browser can't blur, where Surfaces is Solid, and where the person asks for more contrast or
- * less transparency. Colour comes only from palette tokens.
- */
+/* Floating Companion. Mist and its approval colours stay local to the anchor. */
 
 .companion-anchor {
+  --companion-gap: 8px;
+  --companion-small: calc(var(--type-meta-size) * 12 / 13);
+  --companion-hair: color-mix(in srgb, var(--fg) 13%, transparent);
+  --companion-paper: light-dark(
+    color-mix(in srgb, var(--selection) 13%, var(--surface-3)),
+    color-mix(in srgb, var(--surface-3) 91%, var(--selection))
+  );
+  --companion-iris: color-mix(in srgb, var(--accent) 72%, var(--merged));
+  --companion-action: light-dark(
+    var(--companion-iris),
+    color-mix(in srgb, var(--companion-iris) 52%, var(--on-accent))
+  );
+  --status-needs: var(--fg);
+  --status-needs-mark: var(--fg);
   z-index: 20;
   width: var(--companion-size, 40px);
   height: var(--companion-size, 40px);
@@ -30,19 +38,56 @@
 /* In its own window the panels size to themselves and the window grows to fit them, up to the
    widest the shell lets it grow: past that, the chat and the side panel narrow to fit inside. */
 :root[data-companion-window] .companion-beside {
-  max-width: var(--companion-room, none);
+  max-width: calc(var(--companion-room) - var(--companion-size) - var(--companion-gap));
 }
 /* Customize fits under the window's height cap beside the icon, and scrolls inside past that. */
 :root[data-companion-window] .companion-customize {
   max-height: calc(var(--companion-room-height, 100dvh) - var(--companion-size, 40px) - 0.5rem);
 }
 :root[data-companion-window] .companion-beside:has(> .companion-side) > .companion-panel {
-  min-width: 17.5rem;
+  min-width: 280px;
 }
-:root[data-companion-window] .companion-panel {
-  width: 21.25rem;
-  max-width: none;
-  max-height: 36rem;
+/* The native frame is measured from the anchor. Its viewport starts at 64px,
+   so only the in-app version uses viewport breakpoints and dock-relative limits. */
+.companion-beside {
+  --offset: calc(var(--companion-size) + var(--companion-gap));
+  max-width: calc(var(--companion-span) - var(--offset));
+  margin: 0;
+}
+.companion-beside[data-placement^="below"] {
+  top: 0;
+}
+.companion-beside[data-placement^="above"] {
+  bottom: 0;
+}
+.companion-beside[data-placement$="start"] {
+  left: var(--offset);
+}
+.companion-beside[data-placement$="end"] {
+  right: var(--offset);
+}
+@media (width < 416px) {
+  .companion-anchor:not([data-windowed]) {
+    --companion-gap: 4px;
+  }
+}
+@media (width < 356px) {
+  .companion-anchor:not([data-windowed]) .companion-beside {
+    max-width: var(--companion-span);
+    inset-inline: auto;
+  }
+  .companion-anchor:not([data-windowed]) [data-placement^="above"] {
+    bottom: var(--offset);
+  }
+  .companion-anchor:not([data-windowed]) [data-placement^="below"] {
+    top: var(--offset);
+  }
+  .companion-anchor:not([data-windowed]) [data-placement$="end"] {
+    right: 0;
+  }
+  .companion-anchor:not([data-windowed]) [data-placement$="start"] {
+    left: 0;
+  }
 }
 :root[data-companion-window] .companion-sheet {
   width: 34rem;
@@ -58,7 +103,6 @@
 .companion-beside:has(> .companion-side) {
   flex-direction: row-reverse;
   align-items: flex-start;
-  max-width: calc(100vw - 2rem);
 }
 .companion-beside[data-placement$="-start"]:has(> .companion-side) {
   flex-direction: row;
@@ -72,8 +116,18 @@
 }
 :root[data-companion-window] .companion-side {
   width: 35rem;
-  min-width: 18rem;
+  min-width: 288px;
   max-width: none;
+}
+.companion-beside > .companion-side[data-tab="activity"] {
+  width: 320px;
+}
+@media (width < 760px) {
+  .companion-anchor:not([data-windowed])
+    .companion-beside:has(> .companion-side)
+    > .companion-panel {
+    display: none;
+  }
 }
 /* A screen is shared: the icon says so whether or not the chat is open. */
 :root[data-companion-sharing] .companion-anchor::after {
@@ -243,29 +297,41 @@
   }
 }
 
-/* Nothing may draw past what it covers in the companion window: the window is clipped square, so
-   any shadow or halo there shows as a square edge on the desktop. */
-:root[data-companion-window] .companion-glass {
-  box-shadow:
-    inset 0 1px 0 color-mix(in oklab, var(--surface-3) 85%, var(--fg) 15%),
-    inset 0 -1px 0 color-mix(in oklab, var(--fg) 8%, transparent);
+/* The art is inert. Only the two eyes move, once on hover. */
+.companion-astra {
+  position: relative;
+  background: url("../companion/astra.svg") center / contain no-repeat;
 }
-:root[data-companion-window] .companion-pebble:focus-visible {
-  outline: none;
-  box-shadow: none;
+.companion-astra::before,
+.companion-astra::after {
+  content: "";
+  position: absolute;
+  top: 42.5%;
+  width: 5.75%;
+  height: 15%;
+  border-radius: 9999px;
+  background: light-dark(var(--surface-3), var(--on-accent));
+}
+.companion-astra::before {
+  left: 37%;
+}
+.companion-astra::after {
+  right: 37%;
+}
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  .companion-astra:not([data-intensity="still"])::before,
+  .companion-astra:not([data-intensity="still"])::after {
+    transition: transform var(--dur-fast) ease-out;
+    transform: translate(var(--gaze-x, 0), var(--gaze-y, 0));
+  }
+  .companion-pebble:hover {
+    --gaze-x: -1.4px;
+    --gaze-y: 0.5px;
+  }
 }
 
-/* The opacity the person picks in Customize (`--companion-backdrop` on the root) outranks both
-   defaults below. */
-/* On the desktop the companion is glass whatever the app's Surfaces setting, which is about
-   Gram's own backdrop. Nothing behind a transparent window can be blurred, so the tint is strong
-   enough to read over a busy desktop; contrast, transparency and forced-colour fallbacks stay. */
-:root[data-companion-window] .companion-glass {
-  --companion-glass-alpha: 95%;
-}
-
-/* Liquid glass. */
-.companion-glass {
+.companion-glass:not(.companion-anchor *) {
+  border-radius: var(--companion-glass-radius, 18px);
   color: var(--fg);
   background: color-mix(
     in oklab,
@@ -281,67 +347,64 @@
   -webkit-backdrop-filter: blur(var(--companion-glass-blur, 22px)) saturate(1.8) brightness(1.04);
   backdrop-filter: blur(var(--companion-glass-blur, 22px)) saturate(1.8) brightness(1.04);
 }
-.companion-panel,
-.companion-customize,
-.companion-drop {
-  position: relative;
+
+/* A single tint over the desktop. Blur only works within Gram's own page.
+   The edge paints inside the card without taking a pixel from its contents. */
+.companion-glass {
+  color: var(--fg);
+  background: var(--surface-3);
   border-radius: var(--companion-glass-radius, 18px);
 }
-.companion-glass::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  background: radial-gradient(
-    120% 60% at 20% -10%,
-    color-mix(in oklab, var(--surface-3) 40%, transparent),
-    transparent 60%
+.companion-anchor .companion-glass {
+  --companion-edge: color-mix(in srgb, var(--companion-paper) 68%, var(--companion-hair));
+  --companion-fill: color-mix(
+    in srgb,
+    var(--companion-paper) var(--companion-backdrop, 90%),
+    transparent
   );
+  background: var(--companion-fill);
+  box-shadow: inset 0 0 0 1px var(--companion-edge);
 }
-.companion-glass > * {
-  position: relative;
+.companion-anchor:not([data-windowed]) .companion-glass {
+  backdrop-filter: blur(22px) saturate(145%);
+  box-shadow:
+    inset 0 0 0 1px var(--companion-edge),
+    0 8px 20px -8px color-mix(in srgb, light-dark(var(--fg), var(--surface-1)) 10%, transparent);
+}
+.companion-anchor .companion-hint {
+  border-radius: 9999px;
 }
 .companion-inset {
   background: color-mix(in oklab, var(--surface-1) 55%, transparent);
   border: 1px solid color-mix(in oklab, var(--fg) 8%, transparent);
 }
-
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .companion-glass {
+@supports not (backdrop-filter: blur(1px)) {
+  .companion-anchor:not([data-windowed]) .companion-glass {
     background: var(--surface-3);
   }
-  .companion-glass::before {
-    display: none;
-  }
 }
-:root[data-surfaces="solid"]:not([data-companion-window]) .companion-glass {
+:root .companion-anchor[data-solid] .companion-glass,
+:root[data-contrast="more"] .companion-anchor .companion-glass {
   background: var(--surface-3);
-  border-color: var(--border-subtle);
-  -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-:root[data-surfaces="solid"]:not([data-companion-window]) .companion-glass::before {
-  display: none;
-}
-@media (prefers-contrast: more), (prefers-reduced-transparency: reduce) {
-  .companion-glass {
+@media (prefers-contrast: more), (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .companion-anchor .companion-glass,
+  .companion-anchor:not([data-windowed]) .companion-glass {
     background: var(--surface-3);
-    border-color: var(--border-strong);
-    -webkit-backdrop-filter: none;
+    box-shadow: inset 0 0 0 1px var(--border-strong);
     backdrop-filter: none;
-  }
-  .companion-glass::before {
-    display: none;
   }
   .companion-inset {
     background: var(--surface-1);
   }
 }
 @media (forced-colors: active) {
-  .companion-glass {
-    background: Canvas;
-    border-color: CanvasText;
+  .companion-anchor .companion-glass {
+    outline: 1px solid CanvasText;
+  }
+  .companion-astra {
+    forced-color-adjust: none;
   }
 }
 
@@ -388,75 +451,296 @@
   display: none;
 }
 
-/* The bubble's top line: what runs, an ask, a failure and what is ready show at rest, in words
-   beside their mark; a quiet line is empty until the pointer is over the bubble. Its overlay sits over the chat inside the bubble, so the chat and the window never move. */
-.companion-topline > * {
-  opacity: 0;
-  transition: opacity var(--dur-fast, 120ms) ease-out;
+/* The panel uses fixed geometry and relative type. History surrenders space
+   first. Exceptional stacks of requests or attachments can scroll as a unit. */
+.companion-panel {
+  width: 340px;
+  min-width: 0;
+  max-width: 100%;
+  max-height: min(576px, var(--companion-height, 576px));
+  padding: 12px 16px 6px;
+  gap: 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 26px;
 }
-.companion-topline > .companion-top-mark,
-.companion-panel:hover .companion-topline > *,
-.companion-topline[data-rest] > *,
-.companion-topline[aria-expanded="true"] > *,
-.companion-topline:focus-visible > * {
-  opacity: 1;
+.companion-panel[data-compact] {
+  padding: 6px 10px;
+  gap: 4px;
 }
-.companion-panel:hover .companion-topline:not(:disabled):hover,
+[data-placement="below-end"] > .companion-panel {
+  border-top-right-radius: 14px;
+}
+[data-placement="above-end"] > .companion-panel {
+  border-bottom-right-radius: 14px;
+}
+[data-placement="below-start"] > .companion-panel {
+  border-top-left-radius: 14px;
+}
+[data-placement="above-start"] > .companion-panel {
+  border-bottom-left-radius: 14px;
+}
+.companion-anchor
+  :is(
+    .companion-topline,
+    .companion-topic,
+    .companion-drop,
+    .companion-hint,
+    .companion-peek,
+    .companion-tool,
+    .companion-count,
+    .companion-side[data-tab="activity"],
+    .companion-write,
+    .companion-request,
+    .companion-toprow
+  )
+  :is(.text-meta, .text-body, .text-body-strong),
+.companion-anchor
+  :is(.companion-topline, .companion-drop, .companion-hint, .companion-tool, .companion-count),
+.companion-request button {
+  font-size: var(--companion-small);
+  line-height: 1.625;
+}
+.companion-topline {
+  min-height: 32px;
+  padding: 0 4px;
+  color: color-mix(in srgb, var(--fg-muted) 55%, var(--fg));
+}
+.companion-topic {
+  max-width: 45%;
+}
+.companion-topline:not(:disabled):is(:hover, :focus-visible) .companion-topic {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .companion-topline[aria-expanded="true"] {
-  background: color-mix(in oklab, var(--surface-1) 55%, transparent);
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
 }
 .companion-peek {
-  background: var(--surface-2);
+  background: var(--surface-3);
   box-shadow:
-    inset 0 1px 0 color-mix(in oklab, var(--surface-3) 85%, var(--fg) 15%),
-    0 8px 24px color-mix(in oklab, black 35%, transparent);
+    inset 0 0 0 1px var(--companion-hair),
+    var(--shadow-overlay);
 }
-/* The top row is there only while one of its icons has something to show. */
-.companion-toprow:not(:has(.companion-icon, .companion-top-mark)) {
+.companion-panel[data-compact]:has(.companion-dock) .companion-topline {
+  min-height: 24px;
+  height: 24px;
+}
+.companion-panel[data-compact] .companion-topic {
+  display: none;
+}
+.companion-panel[data-compact]:has(.companion-dock, [data-testid="companion-look-ask"])
+  .companion-exchange,
+.companion-panel[data-compact]:has(.companion-dock):has(.companion-write)
+  .companion-toprow:not(
+    :has(
+      .companion-icon,
+      [data-stack],
+      [data-testid="companion-unread-count"],
+      [data-testid="companion-looking"]
+    )
+  ) {
   display: none;
 }
 
-/* The composer's own buttons (attach, the talk, activity, a look, what goes with a message) sit
-   behind its +: they take no room until the + opens them. One that is on stays in view, so it can
-   be turned off. */
+/* Keep the verbs in view while long commands, rules and consequences scroll. */
+.companion-dock {
+  max-height: 352px;
+  flex-shrink: 0;
+}
+.companion-request {
+  padding: 8px;
+  gap: 8px;
+  border-radius: 16px;
+  border-color: color-mix(in srgb, var(--companion-iris) 18%, transparent);
+  --wash: light-dark(
+    color-mix(in srgb, var(--companion-iris) 12%, var(--surface-3)),
+    color-mix(in srgb, var(--companion-iris) 15%, var(--surface-3))
+  );
+  background: color-mix(in srgb, var(--wash) 88%, transparent);
+}
+.companion-request-body {
+  gap: 4px;
+  min-height: 3.5rem;
+}
+.companion-request-body > * {
+  flex-shrink: 0;
+}
+.companion-request .bg-primary {
+  color: var(--surface-3);
+  background: var(--companion-action);
+}
+.companion-request .bg-primary:hover {
+  background: color-mix(in srgb, var(--companion-action) 92%, var(--on-accent));
+}
+.companion-request button:focus-visible,
+.companion-write button:focus-visible {
+  outline: 2px solid var(--companion-action);
+  outline-offset: 2px;
+}
+.companion-panel[data-compact] .companion-dock {
+  flex: 1 0 0;
+  min-height: 76px;
+}
+.companion-panel[data-compact] .companion-request {
+  flex: 1;
+  gap: 4px;
+  padding: 6px;
+  overflow-y: auto;
+}
+.companion-panel[data-compact] .companion-request-body {
+  min-height: 1lh;
+  flex: 1 1 auto;
+  font-size: var(--companion-small);
+  line-height: 1.25;
+  justify-content: safe center;
+  gap: 0;
+}
+.companion-panel[data-compact]
+  .companion-request-body
+  :is(.text-meta, .text-body, .text-body-strong) {
+  line-height: 1.25;
+}
+.companion-request [data-testid="companion-dock-verbs"] button {
+  height: 32px;
+  padding-inline: 12px;
+  border-radius: 999px;
+}
+.companion-panel[data-compact] [data-testid="companion-dock-verbs"] button {
+  padding-inline: 8px;
+  height: 28px;
+}
+@media (pointer: coarse) {
+  .companion-request button,
+  .companion-topline {
+    min-height: 44px;
+  }
+}
+
+/* The rule covers the full form, including the 4px on either side outside
+   the history column. Its box and ink stay the same while the field is focused. */
+.companion-write {
+  position: relative;
+  margin-inline: -4px;
+  padding-top: 4px;
+}
+.companion-write::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  background: var(--companion-hair);
+  transform: scaleY(0.5);
+  pointer-events: none;
+}
+.companion-write-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: end;
+}
+.companion-field {
+  grid-column: 2;
+  display: grid;
+  padding-block: max(0px, calc(22px - 0.5lh));
+  cursor: text;
+  color: var(--fg);
+  font-size: var(--type-meta-size);
+  line-height: 1.5;
+}
+.companion-field:first-child {
+  grid-column: 1 / 3;
+}
+.companion-field .companion-input {
+  font: inherit;
+  padding: 0 4px;
+  min-height: 1lh;
+  max-height: 3lh;
+  caret-color: var(--companion-action);
+}
+.companion-panel[data-compact] .companion-input {
+  max-height: 2lh;
+}
+.companion-panel[data-compact]:has(.companion-dock):has(
+    [data-testid="companion-send-to"],
+    [data-testid="attachment-chip"],
+    [data-testid="companion-sends"]
+  )
+  .companion-input,
+.companion-panel:has([data-testid="companion-look-ask"]) .companion-input {
+  max-height: 1lh;
+}
+.companion-input::placeholder {
+  color: var(--fg-muted);
+  opacity: 1;
+}
+:root[data-contrast="more"] .companion-input:focus-visible {
+  outline: 2px solid var(--companion-action);
+  outline-offset: 2px;
+}
+@media (prefers-contrast: more), (forced-colors: active) {
+  .companion-input:focus-visible {
+    outline: 2px solid var(--companion-action);
+    outline-offset: 2px;
+  }
+}
+.companion-more,
+.companion-send {
+  width: 44px;
+  height: 44px;
+  background: none;
+  border: none;
+  box-shadow: none;
+  color: var(--fg-muted);
+}
+.companion-send {
+  color: var(--companion-action);
+}
+.companion-send:disabled {
+  visibility: hidden;
+}
+.companion-send:is(:hover, :focus-visible, :active) {
+  color: color-mix(in srgb, var(--companion-action) 74%, var(--fg));
+}
+.companion-write-row :is(.companion-more, .companion-send) svg {
+  width: 20px;
+  height: 20px;
+}
+.companion-controls {
+  position: relative;
+}
 .companion-tools {
   display: none;
+  position: absolute;
+  z-index: 15;
+  bottom: 46px;
+  left: 0;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--surface-3);
+  box-shadow:
+    inset 0 0 0 1px var(--companion-hair),
+    var(--shadow-overlay);
 }
 .companion-tools[data-open] {
   display: flex;
-  animation: companion-tools-open var(--dur-fast, 120ms) ease-out;
+  align-items: center;
 }
-.companion-tools:not([data-open]):has([aria-pressed="true"], .companion-tool-on) {
-  display: flex;
+.companion-tool {
+  min-width: 36px;
+  min-height: 36px;
 }
-.companion-tools:not([data-open]) > :not([aria-pressed="true"], .companion-tool-on) {
-  display: none;
-}
-@keyframes companion-tools-open {
-  from {
-    opacity: 0;
-    transform: translateX(-4px);
+@media (pointer: coarse) {
+  .companion-tool {
+    min-width: 44px;
+    min-height: 44px;
   }
-}
-.companion-more svg {
-  transition: transform var(--dur-fast, 120ms) ease-out;
 }
 .companion-more[aria-expanded="true"] svg {
   transform: rotate(45deg);
 }
-@media (prefers-reduced-motion: reduce) {
-  .companion-topline > *,
-  .companion-more svg {
-    transition: none;
-  }
-  .companion-tools[data-open] {
-    animation: none;
-  }
-}
 
-/* How many things wait on the person: a neutral chip on the icon's edge with the count in amber,
-   never an amber fill (DESIGN.md: a needs-you count is a neutral outline). */
-/* The count says what it counts by colour: amber for asks, red for blocked or failed work. */
+/* The count retains its own failure tone. */
 .companion-count {
   background: var(--surface-3);
   box-shadow: inset 0 0 0 1px var(--border-subtle);
@@ -541,11 +825,33 @@
   animation: companion-fade var(--dur-base) ease-out both;
 }
 
-/* The chat's first line fades in under the top edge instead of being cut mid-glyph, and inline
-   code in replies sits close to the text at the bubble's narrow width. */
 [data-testid="companion-history"] {
-  mask-image: linear-gradient(to bottom, transparent, black 14px);
-  padding-top: 6px;
+  font-size: var(--type-meta-size);
+  line-height: calc(24 / 13);
+  gap: 12px;
+  padding-bottom: 6px;
+}
+[data-testid="companion-own"] {
+  font-size: var(--companion-small);
+  line-height: calc(1.45 * 14 / 12);
+  padding: 6px 12px;
+  border-radius: 16px 16px 5px 16px;
+  border: none;
+  color: var(--fg);
+  background: light-dark(
+    color-mix(in srgb, var(--companion-iris) 20%, var(--surface-3)),
+    color-mix(in srgb, var(--companion-iris) 36%, var(--surface-3))
+  );
+}
+.companion-panel[data-compact] [data-testid="companion-history"] {
+  font-size: var(--companion-small);
+  line-height: calc(1.44 * 14 / 12);
+  gap: 6px;
+  padding-bottom: 2px;
+}
+.companion-panel[data-compact] [data-testid="companion-own"] {
+  padding: 3px 8px;
+  line-height: calc(1.45 * 13 / 12);
 }
 .companion-panel :not(pre) > code {
   font-size: 0.86em;
@@ -647,7 +953,7 @@
 }
 
 /* The companion's dot glyphs (companion-glyphs.tsx): lit dots in the text colour over a ghost of
-   the grid. The mark dot is amber only for what needs you, else the text colour. Activity's
+   the grid. The mark dot names what needs you. Activity's
    columns breathe while work runs and a new mark blinks twice, only where motion is on. */
 .companion-glyph {
   --glyph-ghost: 0.22;

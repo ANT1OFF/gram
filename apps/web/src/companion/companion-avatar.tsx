@@ -14,6 +14,7 @@ import { useExternalSync, useLatest, useSubscription } from "@/lib/effects";
 import { useDelayed } from "@/lib/timers";
 import { cn } from "@/lib/utils";
 import type { NeedsYouItem } from "@/orchestration/needs-you-items";
+import { useThemeStore } from "@/theme/store";
 import { useThreadFeed } from "@/stores/feeds";
 
 import { useAvatarDrag } from "./companion-drag";
@@ -168,7 +169,7 @@ export function CompanionPresence({
   workspace?: { readonly name: string; readonly id: string } | undefined;
   /** What the threads say: failed, working or at rest. Asks and replies are laid over it. */
   state: AvatarMood;
-  /** Something waits on the person: the amber mark. */
+  /** Something waits on the person: the waiting mark. */
   asks: boolean;
   /** A running worker's line, for the hint when the companion's own turn names no tool. */
   busy: ActiveTool | undefined;
@@ -347,15 +348,21 @@ function ThreadPresence({
 const dockStyle = ({ edge, t }: Dock): CSSProperties => {
   const along = `calc(${EDGE_GAP}px + ${t} * (100% - ${2 * EDGE_GAP + ICON_SIZE}px))`;
   const far = `calc(100% - ${EDGE_GAP + ICON_SIZE}px)`;
+  const alongEdge = Math.max(t, 1 - t);
+  const horizontal = edge === "top" || edge === "bottom";
+  const room = {
+    "--companion-span": `calc(${ICON_SIZE}px + ${horizontal ? alongEdge : 1} * (100vw - ${2 * EDGE_GAP + ICON_SIZE}px))`,
+    "--companion-height": `calc(${ICON_SIZE}px + ${horizontal ? 1 : alongEdge} * (100dvh - ${2 * EDGE_GAP + ICON_SIZE}px))`,
+  };
   switch (edge) {
     case "top":
-      return { left: along, top: EDGE_GAP };
+      return { ...room, left: along, top: EDGE_GAP };
     case "bottom":
-      return { left: along, top: far };
+      return { ...room, left: along, top: far };
     case "left":
-      return { left: EDGE_GAP, top: along };
+      return { ...room, left: EDGE_GAP, top: along };
     case "right":
-      return { left: far, top: along };
+      return { ...room, left: far, top: along };
   }
 };
 
@@ -453,6 +460,7 @@ function Presence({
   };
   const listening = useCompanion((s) => s.listening);
   const worn = useCurrentSkin();
+  const solid = useThemeStore((s) => s.surfaces === "solid");
   const skin = hosted?.skin ?? worn;
   const state = companionState({
     mood,
@@ -544,10 +552,11 @@ function Presence({
   const readUnread = useLatest(drop.read);
   const unreadContext = useMemo(
     () => ({
+      quiet,
       items: drop.unseen,
       read: (key: string) => readUnread.current(key),
     }),
-    [drop.unseen, readUnread],
+    [quiet, drop.unseen, readUnread],
   );
   const files = {
     onDragEnter: (event: DragEvent<HTMLButtonElement>) => {
@@ -580,6 +589,7 @@ function Presence({
       data-dragging={dragging !== undefined || undefined}
       data-hidden={(windowed && around?.fullscreen === true) || undefined}
       data-quiet={quiet}
+      data-solid={solid || undefined}
       className="companion-anchor absolute"
       style={{
         ...skinStyle(skin),

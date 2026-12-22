@@ -38,6 +38,8 @@ export function stepBack(host: CompanionHost): void {
   const companion = useCompanion.getState();
   if (companion.customizing) companion.setCustomizing(false);
   else if (companion.sheet !== undefined) companion.showSheet(undefined);
+  else if (companion.open && companion.side.tab === "activity" && !companion.side.minimised)
+    companion.minimiseSide();
   else if (companion.open) {
     companion.setOpen(false);
     handBack(host);

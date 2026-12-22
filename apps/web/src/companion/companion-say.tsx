@@ -88,15 +88,12 @@ export function Say({
   summary,
   to,
   label = "Message the orchestrator",
-  besideMore,
   tools,
 }: {
   summary: ThreadSummary;
   to?: SayTo | undefined;
-  /** The box's name for a screen reader; the box itself shows no words until typed in. */
+  /** The box's name for a screen reader; the visible prompt stays short. */
   label?: string | undefined;
-  /** A control that stays beside More even when its toolbar is closed. */
-  besideMore?: ReactNode;
   /** Buttons for the composer's row, kept behind its + with its own. */
   tools?: ReactNode;
 }) {
@@ -132,6 +129,16 @@ export function Say({
   const [skipScreen, setSkipScreen] = useState(false);
   const [screenShown, setScreenShown] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const controls = useRef<HTMLDivElement>(null);
+  useSubscription(() => {
+    if (!toolsOpen) return undefined;
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !controls.current?.contains(event.target))
+        setToolsOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [toolsOpen]);
   const lookedFor = useRef<string | undefined>(undefined);
   const heldUrl = useRef<string | undefined>(undefined);
   const mounted = useRef(false);
@@ -288,6 +295,8 @@ export function Say({
     put(key, { text: "", caret: undefined });
     setListening(false);
     void deliver(message, capture?.file);
+    setToolsOpen(false);
+    if (!andReturn) input.current?.focus({ preventScroll: true });
     if (!andReturn) return;
     useCompanion.getState().setOpen(false);
     handBack(host);
@@ -306,7 +315,14 @@ export function Say({
         if (event.dataTransfer.types.includes("Files")) event.preventDefault();
       }}
       onDrop={onDrop}
-      className="companion-inset flex flex-col gap-1.5 rounded-xl p-1"
+      className="companion-write flex shrink-0 flex-col gap-1"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !toolsOpen || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        setToolsOpen(false);
+        input.current?.focus({ preventScroll: true });
+      }}
     >
       {to !== undefined && (
         <label className="flex items-center gap-1.5 px-2 pt-1 text-meta text-muted-foreground">
@@ -367,7 +383,7 @@ export function Say({
           onRemove={() => holdCapture(undefined)}
         />
       )}
-      <div className="flex items-end gap-1">
+      <div className="companion-write-row">
         <input
           ref={picker}
           type="file"
@@ -380,13 +396,63 @@ export function Say({
           }}
         />
 
-        <span className="flex min-w-0 flex-1 self-center">
+        <div ref={controls} className="companion-controls">
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            className="companion-more rounded-full"
+            aria-label={toolsOpen ? "Hide more" : "More"}
+            aria-expanded={toolsOpen}
+            aria-controls="companion-tools"
+            data-testid="companion-more"
+            onClick={() => setToolsOpen(!toolsOpen)}
+          >
+            <Plus />
+          </Button>
+
+          <span
+            id="companion-tools"
+            data-testid="companion-tools"
+            data-open={toolsOpen || undefined}
+            className="companion-tools"
+            onClick={() => setToolsOpen(false)}
+          >
+            <CompanionIcon
+              kind="attach"
+              label="Attach files"
+              testId="companion-attach"
+              onClick={() => picker.current?.click()}
+              className="companion-tool"
+            />
+            {tools}
+            <LookTool />
+            {(sees || allowedShown) && (
+              <CompanionIcon
+                kind="screen"
+                label={
+                  skipScreen
+                    ? "Not sending what you're in this time"
+                    : sees
+                      ? "What your message carries of your screen"
+                      : "Looks allowed in this thread"
+                }
+                testId="companion-screen"
+                pressed={screenShown}
+                onClick={() => setScreenShown(!screenShown)}
+                className={cn("companion-tool", skipScreen && "companion-tool-on")}
+              />
+            )}
+          </span>
+        </div>
+        <label className="companion-field">
           <textarea
             id="companion-input"
             ref={input}
             rows={1}
             autoComplete="off"
             aria-label={label}
+            placeholder="Message"
             value={text}
             onChange={(event) => {
               dictation.typed();
@@ -425,69 +491,18 @@ export function Say({
             onPaste={(event) => {
               if (attachments.add(event.clipboardData.files)) event.preventDefault();
             }}
-            className="companion-input max-h-24 min-w-0 flex-1 resize-none bg-transparent py-1 text-body leading-snug outline-none [field-sizing:content]"
+            className="companion-input min-w-0 resize-none bg-transparent outline-none [field-sizing:content]"
           />
-        </span>
-        <span className="order-first flex shrink-0 items-center gap-1">
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            className="companion-more rounded-full"
-            aria-label={toolsOpen ? "Hide more" : "More"}
-            aria-expanded={toolsOpen}
-            aria-controls="companion-tools"
-            data-testid="companion-more"
-            onClick={() => setToolsOpen(!toolsOpen)}
-          >
-            <Plus />
-          </Button>
-          {besideMore}
-        </span>
-        <span
-          id="companion-tools"
-          data-testid="companion-tools"
-          data-open={toolsOpen || undefined}
-          className="companion-tools order-first shrink-0 items-center gap-0.5 self-center"
-          onKeyDown={(event) => {
-            if (event.key !== "Escape" || !toolsOpen) return;
-            event.stopPropagation();
-            setToolsOpen(false);
-          }}
-        >
-          <CompanionIcon
-            kind="attach"
-            label="Attach files"
-            testId="companion-attach"
-            onClick={() => picker.current?.click()}
-            className="companion-tool"
-          />
-          {tools}
-          <LookTool />
-          {(sees || allowedShown) && (
-            <CompanionIcon
-              kind="screen"
-              label={
-                skipScreen
-                  ? "Not sending what you're in this time"
-                  : sees
-                    ? "What your message carries of your screen"
-                    : "Looks allowed in this thread"
-              }
-              testId="companion-screen"
-              pressed={screenShown}
-              onClick={() => setScreenShown(!screenShown)}
-              className={cn("companion-tool", skipScreen && "companion-tool-on")}
-            />
-          )}
-        </span>
+        </label>
         <Button
           type="submit"
           size="icon-sm"
-          className="rounded-full"
+          variant="ghost"
+          className="companion-send rounded-full"
           aria-label="Send"
+          onMouseDown={(event) => event.preventDefault()}
           title={`Send · ${formatKeys(SEND_AND_RETURN)} sends and puts the companion away`}
-          disabled={!canSend}
+          disabled={!canSend || asking !== undefined}
         >
           <ArrowUp />
         </Button>

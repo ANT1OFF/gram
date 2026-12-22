@@ -2,7 +2,7 @@ import { decodeCompanionSkin } from "@gram/contracts";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
-import { BUILT_IN_SKINS, DEFAULT_SKIN_ID, MOTE, type CompanionSkin } from "./companion-skin";
+import { BUILT_IN_SKINS, DEFAULT_SKIN_ID, ASTRA, type CompanionSkin } from "./companion-skin";
 import { setupStorage } from "./companion-setup-storage";
 import { useCompanion } from "./companion-store";
 import { importSkinValue } from "./skin-import";
@@ -77,14 +77,14 @@ export const allSkins = (
   s: Pick<CompanionSkinsState, "own" | "hosted">,
 ): readonly CompanionSkin[] => [...BUILT_IN_SKINS, ...s.hosted, ...s.own];
 
-/** The skin the companion draws: the one worn, else the embedder's default, else Mote. */
+/** The skin the companion draws: the one worn, else the embedder's default, else Astra. */
 export const currentSkin = (
   s: Pick<CompanionSkinsState, "own" | "hosted" | "hostDefault">,
   worn: string,
 ): CompanionSkin => {
   const all = allSkins(s);
   return (
-    all.find((skin) => skin.id === worn) ?? all.find((skin) => skin.id === s.hostDefault) ?? MOTE
+    all.find((skin) => skin.id === worn) ?? all.find((skin) => skin.id === s.hostDefault) ?? ASTRA
   );
 };
 

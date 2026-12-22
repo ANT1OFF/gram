@@ -8,6 +8,7 @@ import { ParamsFace } from "./avatar-face";
 import type { AvatarSignals } from "./companion-model";
 import { useCompanion } from "./companion-store";
 import {
+  ASTRA,
   fallbackParams,
   kitRolesOf,
   motionOf,
@@ -146,6 +147,21 @@ export function CompanionFigure({
   const fallback = <Fallback skin={skin} signals={signals} size={size} intensity={intensity} />;
   const { renderer } = skin;
   const drawn = (() => {
+    if (skin === ASTRA)
+      return {
+        kind: "astra",
+        node: (
+          <span
+            aria-hidden
+            data-testid="companion-face"
+            data-renderer="astra"
+            data-state={signals.state}
+            data-intensity={intensity}
+            className="companion-astra"
+            style={{ width: size, height: size }}
+          />
+        ),
+      };
     switch (renderer.kind) {
       case "params":
         return {

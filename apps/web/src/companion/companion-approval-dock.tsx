@@ -108,7 +108,7 @@ export function CompanionApprovalDock({
       data-testid="companion-dock"
       data-count={shown.length}
       aria-label="Approvals"
-      className="flex max-h-[min(22rem,calc((100dvh-6rem)*0.62))] min-h-0 shrink-0 flex-col"
+      className="companion-dock flex min-h-0 flex-col"
     >
       <span role="status" aria-live="polite" className="sr-only">
         {waitingWords(approvals.length)}
@@ -223,7 +223,7 @@ function ApprovalCard({
   const ruleBox = useRef<HTMLDivElement>(null);
   useLayoutSync(() => {
     if (confirming !== undefined && card.current?.contains(document.activeElement) === true)
-      ruleBox.current?.focus({ preventScroll: true });
+      ruleBox.current?.focus();
   }, [confirming]);
 
   const settleFocus = (fromComposer: boolean) => {
@@ -387,65 +387,65 @@ function ApprovalCard({
       data-confirming={confirming !== undefined || undefined}
       onKeyDown={onKeyDown}
       className={cn(
-        "flex min-h-0 flex-col gap-1.5 rounded-xl border bg-surface-2 px-2.5 py-2",
+        "companion-request flex min-h-0 flex-col border",
         live ? "border-status-needs-mark" : "border-edge",
       )}
     >
-      <header className="flex min-h-5.5 shrink-0 items-start gap-1.5 text-meta text-muted-foreground">
-        <span
-          data-testid="companion-dock-where"
-          className="min-w-0 flex-1 [overflow-wrap:anywhere]"
-        >
-          {where}
-          {live && (
-            <>
-              {where === "" ? "" : " · "}
-              <span className="text-status-needs">Approval</span>
-            </>
-          )}
-        </span>
-        {position.of > 1 ? (
-          <span data-dock-stepper className="flex shrink-0 items-center gap-0.5 font-mono">
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Previous approval"
-              data-dock-step="prev"
-              disabled={position.at === 0}
-              onMouseDown={keepFocus}
-              onClick={() => step(-1)}
-              className="size-5.5"
-            >
-              <ChevronLeft />
-            </Button>
-            <span data-testid="companion-dock-position">
-              {position.at + 1} of {position.of}
-            </span>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Next approval"
-              data-dock-step="next"
-              disabled={position.at === position.of - 1}
-              onMouseDown={keepFocus}
-              onClick={() => step(1)}
-              className="size-5.5"
-            >
-              <ChevronRight />
-            </Button>
+      <div className="companion-request-body flex flex-col overflow-y-auto overscroll-contain">
+        <header className="flex shrink-0 items-start gap-1.5 text-meta text-muted-foreground">
+          <span
+            data-testid="companion-dock-where"
+            className="min-w-0 flex-1 [overflow-wrap:anywhere]"
+          >
+            {where}
+            {live && (
+              <>
+                {where === "" ? "" : " · "}
+                <span className="text-status-needs">Approval</span>
+              </>
+            )}
           </span>
-        ) : (
-          item.at !== undefined && (
-            <time
-              dateTime={new Date(item.at).toISOString()}
-              className="shrink-0 font-mono text-subtle"
-            >
-              {clock(item.at)}
-            </time>
-          )
-        )}
-      </header>
-      <div className="flex min-h-0 flex-col gap-1.5 overflow-y-auto overscroll-contain">
+          {position.of > 1 ? (
+            <span data-dock-stepper className="flex shrink-0 items-center gap-0.5 font-mono">
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Previous approval"
+                data-dock-step="prev"
+                disabled={position.at === 0}
+                onMouseDown={keepFocus}
+                onClick={() => step(-1)}
+                className="size-5.5"
+              >
+                <ChevronLeft />
+              </Button>
+              <span data-testid="companion-dock-position">
+                {position.at + 1} of {position.of}
+              </span>
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Next approval"
+                data-dock-step="next"
+                disabled={position.at === position.of - 1}
+                onMouseDown={keepFocus}
+                onClick={() => step(1)}
+                className="size-5.5"
+              >
+                <ChevronRight />
+              </Button>
+            </span>
+          ) : (
+            item.at !== undefined && (
+              <time
+                dateTime={new Date(item.at).toISOString()}
+                className="shrink-0 font-mono text-subtle"
+              >
+                {clock(item.at)}
+              </time>
+            )
+          )}
+        </header>
         <h3
           id={titleId}
           tabIndex={-1}
@@ -461,7 +461,7 @@ function ApprovalCard({
               data-testid="companion-dock-command"
               data-clamped={(clamp.clamped && !whole) || undefined}
               className={cn(
-                "companion-inset shrink-0 rounded-md px-2 py-1.5 font-mono text-meta leading-5 whitespace-pre-wrap [overflow-wrap:anywhere]",
+                "shrink-0 font-mono text-meta whitespace-pre-wrap [overflow-wrap:anywhere]",
                 clamp.clamped && !whole && "max-h-[5.875rem] overflow-hidden",
               )}
             >
@@ -525,40 +525,40 @@ function ApprovalCard({
             {problemText}
           </p>
         )}
+        {confirming !== undefined && always !== undefined && (
+          <div
+            ref={ruleBox}
+            tabIndex={-1}
+            data-testid="companion-dock-rule"
+            role="group"
+            aria-label="What Always allow saves"
+            className="flex shrink-0 flex-col gap-1 rounded-lg border border-edge px-2 py-1.5 text-meta outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {always.rules.map((rule, index) => {
+              const lines = alwaysRuleLines(rule);
+              return (
+                <dl
+                  key={`${rule.rule}:${index}`}
+                  className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5"
+                >
+                  <dt className="text-muted-foreground">Rule</dt>
+                  <dd>
+                    <code className="font-mono break-all">{lines.rule}</code>
+                  </dd>
+                  <dt className="text-muted-foreground">Applies to</dt>
+                  <dd>{lines.appliesTo}</dd>
+                  {lines.savedIn !== undefined && (
+                    <>
+                      <dt className="text-muted-foreground">Saved in</dt>
+                      <dd className="break-all">{lines.savedIn}</dd>
+                    </>
+                  )}
+                </dl>
+              );
+            })}
+          </div>
+        )}
       </div>
-      {confirming !== undefined && always !== undefined && (
-        <div
-          ref={ruleBox}
-          tabIndex={-1}
-          data-testid="companion-dock-rule"
-          role="group"
-          aria-label="What Always allow saves"
-          className="flex shrink-0 flex-col gap-1 rounded-lg border border-edge px-2 py-1.5 text-meta outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {always.rules.map((rule, index) => {
-            const lines = alwaysRuleLines(rule);
-            return (
-              <dl
-                key={`${rule.rule}:${index}`}
-                className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5"
-              >
-                <dt className="text-muted-foreground">Rule</dt>
-                <dd>
-                  <code className="font-mono break-all">{lines.rule}</code>
-                </dd>
-                <dt className="text-muted-foreground">Applies to</dt>
-                <dd>{lines.appliesTo}</dd>
-                {lines.savedIn !== undefined && (
-                  <>
-                    <dt className="text-muted-foreground">Saved in</dt>
-                    <dd className="break-all">{lines.savedIn}</dd>
-                  </>
-                )}
-              </dl>
-            );
-          })}
-        </div>
-      )}
       <div
         data-testid="companion-dock-verbs"
         className="flex shrink-0 flex-wrap items-center gap-1.5"
