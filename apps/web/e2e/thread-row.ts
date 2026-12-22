@@ -1,15 +1,20 @@
 import { expect, type Page } from "@playwright/test";
 
 /**
- * A thread's row in the overview sidebar: a solo thread under Solo threads (a parked one once its
- * Parked line is open), or a live worker of the workspace the window is on. A click opens the thread, a right-click its menu, and it drags onto a grid pane.
+ * A thread's row: a solo thread's in the overview under Solo threads (a parked one once its Parked
+ * line is open), a worker's in the Work list beside its orchestrator. A click opens a solo thread,
+ * and a worker beside the chat; a right-click its menu, and it drags onto a grid pane.
  */
 export const threadRow = (page: Page, threadId: string) =>
-  page
-    .getByTestId("overview-sidebar")
-    .locator(
-      `:is([data-testid="overview-solo"], [data-testid="overview-worker"])[data-thread-id="${threadId}"]`,
-    );
+  page.locator(
+    `:is([data-testid="overview-sidebar"] [data-testid="overview-solo"], [data-testid="workers-panel-row"])[data-thread-id="${threadId}"]`,
+  );
+
+/** Opens a worker in the main view, in its orchestrator's place: ⌘ held on its row. */
+export async function openWorkerFull(page: Page, threadId: string): Promise<void> {
+  await threadRow(page, threadId).click({ modifiers: ["ControlOrMeta"] });
+  await page.waitForURL(new RegExp(`/t/${threadId}$`));
+}
 
 /**
  * Opens a workspace's orchestrator from its row in the overview, as a user would: by the
@@ -57,4 +62,14 @@ export async function upToOrchestrator(page: Page, orchestratorThreadId: string)
   await page.getByTestId("workspace-switcher-button").click();
   await page.getByTestId("workspace-switcher").locator('[aria-current="true"]').click();
   await page.waitForURL(new RegExp(`/t/${orchestratorThreadId}$`));
+}
+
+/** Opens the sheet of a worker's feature, from its row's menu. */
+export async function openFeatureOf(page: Page, threadId: string): Promise<void> {
+  await threadRow(page, threadId).click({ button: "right" });
+  await page
+    .getByRole("menuitem", { name: /^Open \S+$/ })
+    .first()
+    .click();
+  await expect(page.getByTestId("feature-sheet")).toBeVisible();
 }

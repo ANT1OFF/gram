@@ -1,11 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { withActivity } from "./activity";
+
 import type { MockOneThreadSimulation } from "../src/api/mock-asks";
 import { dragAndDrop } from "./drag";
 import { setLayout } from "./layout";
 import { openMore } from "./more-menu";
 import { openOrchestrator, pressFirstWorkspaceKey, threadRow } from "./thread-row";
 import { flakyAsked, flakyAsks, parkSeedAsks } from "./seed-asks";
+
+test.beforeEach(({ page }) => withActivity(page));
 
 // The overview sidebar, the Orchestrator layout's left
 // column: what needs you, one line per workspace with the current one opened into its cards' live

@@ -1,6 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { openOrchestrator, threadRow } from "./thread-row";
+import { withActivity } from "./activity";
+
+import { openWorkerFull, openOrchestrator } from "./thread-row";
+
+test.beforeEach(({ page }) => withActivity(page));
 
 // The orchestrator's quiet stream over the realistic scenario: updates with nothing between them,
 // and merged features' lines, read as one quiet row that opens on each by click or by key; a
@@ -139,7 +143,7 @@ test("a feature with nothing to report is one line, and one that waits keeps its
 
 test("Jump to latest shows only with something below the view", async ({ page }) => {
   const made = await openRealistic(page);
-  await threadRow(page, made.searchWorker).click();
+  await openWorkerFull(page, made.searchWorker);
   await page.waitForURL(new RegExp(`/t/${made.searchWorker}$`));
   const card = page.getByTestId("turn-files-card");
   await expect(card).toContainText("3 files changed");

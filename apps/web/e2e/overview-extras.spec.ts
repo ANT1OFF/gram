@@ -1,8 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { withActivity } from "./activity";
+
 import type { MockOneThreadSimulation } from "../src/api/mock-asks";
 import { pressFirstWorkspaceKey } from "./thread-row";
 import { openPanelTab } from "./panel-tab";
+
+test.beforeEach(({ page }) => withActivity(page));
 
 // The overview sidebar's extras: Pull requests, folded until opened, the way into History, the usage
 // meters and worker slots at its foot, off by default, and Settings → General's Sidebar sections.

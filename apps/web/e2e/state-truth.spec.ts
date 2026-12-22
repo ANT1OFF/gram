@@ -1,7 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { withActivity } from "./activity";
+
 import { openPanelTab } from "./panel-tab";
 import { openOrchestrator, threadRow } from "./thread-row";
+
+test.beforeEach(({ page }) => withActivity(page));
 
 // One moment, every surface: what needs you is counted once (`needsYouIn`) and each surface reads
 // its scope of that count, saying the scope when it is not the whole. Round 11 found the Workers

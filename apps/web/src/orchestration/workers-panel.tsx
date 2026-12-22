@@ -11,6 +11,8 @@ import { useNow } from "@/lib/use-now";
 import { scrollVirtualRow, virtualCurrent, virtualLists, VirtualRows } from "@/lib/virtual-rows";
 import { focusWhenRendered } from "@/shell/focus-regions";
 import { useOpenThread } from "@/shell/thread-switcher";
+import { useInboxStore } from "@/inbox/inbox-store";
+import { useRouteThreadId } from "@/shell/route-params";
 import { useThreadsStore } from "@/stores/threads";
 
 import { askKeysByThread } from "./ask-model";
@@ -145,7 +147,7 @@ export function useOpenWorker(): (
 /**
  * The Workers list for the workspace the open thread is in. `orchestrator` is the orchestrator's
  * own views, for the menu in its head; left out (a phone's strip, or an app that offers the pane
- * for workers alone) there is none. `closable` puts ✕ in its head, the pane's own close.
+ * for workers alone) there is none. `closable` puts ✕ in its head, the pane's own close: beside a chat, not over it as on a phone.
  */
 export function WorkersPanel({
   workspaceId,
@@ -187,6 +189,12 @@ export function WorkersPanel({
   const current = useBesideStore((s) => s.current);
   const scroller = useRef<HTMLDivElement>(null);
   const openWorker = useOpenWorker();
+  const inboxOpen = useInboxStore((s) => s.open);
+  const viewed = useRouteThreadId();
+  const byOrchestrator = useThreadsStore(
+    (s) => viewed !== undefined && s.byId[viewed]?.thread.role === "orchestrator",
+  );
+  const undoElsewhere = inboxOpen || (closable && byOrchestrator);
   const doneCount = all.find((group) => group.id === "done")?.rows.length ?? 0;
   const liveCount = all.reduce((sum, group) => sum + group.rows.length, 0) - doneCount;
   usePlaceKept(scroller, all, current);
@@ -339,7 +347,9 @@ export function WorkersPanel({
           <WorkersDocs workspaceId={workspaceId} folded={docsFolded} onToggle={toggleDocs} />
         )}
       </div>
-      <NeedsYouUndo className="shrink-0 border-t border-border px-section py-tight" />
+      {!undoElsewhere && (
+        <NeedsYouUndo className="shrink-0 border-t border-border px-section py-tight" />
+      )}
     </div>
   );
 }

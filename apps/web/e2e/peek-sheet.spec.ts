@@ -1,7 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { withActivity } from "./activity";
+
 import type { MockOneThreadSimulation } from "../src/api/mock-asks";
 import { pressFirstWorkspaceKey } from "./thread-row";
+
+test.beforeEach(({ page }) => withActivity(page));
 
 // The peek sheet: ⌥-click on a worker's name, or a click on a PR chip, on a live card opens a sheet
 // over the orchestrator's pane, Esc closes it and gives focus back, and the full view is one more

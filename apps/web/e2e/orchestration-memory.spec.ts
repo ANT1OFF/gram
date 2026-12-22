@@ -1,23 +1,13 @@
 import { expect, test, type Page } from "@playwright/test";
+
+import { withActivity } from "./activity";
 import type { SelectedHarnessSupport } from "@gram/contracts";
 
 import { slowdown } from "./slowdown";
 import { openOrchestrator, threadRow } from "./thread-row";
 import { shot } from "./shots";
 
-/** The workspace's Board view, from its orchestrator: ⌘⇧D opens the Board of the workspace in view. */
-const openBoard = async (page: Page, orchestratorThreadId: string) => {
-  await openOrchestrator(page, orchestratorThreadId);
-  await page.keyboard.press("ControlOrMeta+Shift+KeyD");
-  await expect(page).toHaveURL(new RegExp(`/t/${orchestratorThreadId}$`));
-  await expect(page.getByTestId("rail-board")).toBeVisible();
-};
-
-const pickChat = (page: Page) =>
-  page
-    .getByRole("radiogroup", { name: "View" })
-    .getByRole("radio", { name: /^Chat\b/ })
-    .click();
+test.beforeEach(({ page }) => withActivity(page));
 
 /** A board's worth of orchestration, and the Memory view of its workspace open. */
 const openMemory = async (page: Page) => {
@@ -323,28 +313,20 @@ test("an answer picks a choice or says it in words, closes the question, and rea
   );
 });
 
-test("the Board's chip and the orchestrator's banner open the Inbox on the open questions", async ({
+test("the sidebar's pill opens the Inbox on the orchestrator's open questions", async ({
   page,
 }) => {
   const made = await openMemory(page);
-  await openBoard(page, made.orchestratorThreadId);
-  // The workspace's share of the Inbox, its two open questions among it.
-  const chip = page.getByTestId("rail-waiting-chip");
-  await expect(chip).toBeVisible();
-  const before = Number(await chip.getAttribute("data-count"));
-  expect(before).toBeGreaterThanOrEqual(2);
-  await chip.click();
   const inbox = page.getByTestId("inbox");
-  await expect(inbox).toBeVisible();
   const item = (id: string) =>
     inbox.locator(`[data-testid="inbox-item"][data-key="ask:memory:${made.workspaceId}:${id}"]`);
-  await expect(item("Q1")).toHaveCount(1);
-  await expect(item("Q3")).toHaveCount(1);
-  await page.keyboard.press("Escape");
-
-  // So does the sidebar's pill from the orchestrator, whose header has no second way in.
-  await pickChat(page);
   await openOrchestrator(page, made.orchestratorThreadId);
+  const before = Number(
+    await page
+      .locator('[data-testid="overview-workspace"][data-current]')
+      .getAttribute("data-asks"),
+  );
+  expect(before).toBeGreaterThanOrEqual(2);
   await expect(page.getByTestId("banner-questions")).toHaveCount(0);
   await page.getByTestId("overview-needs-you").click();
   await expect(inbox).toBeVisible();
@@ -361,8 +343,6 @@ test("the Board's chip and the orchestrator's banner open the Inbox on the open 
     String(before - 1),
   );
   await expect(page.getByTestId("waiting-questions")).toHaveCount(0);
-  await page.keyboard.press("ControlOrMeta+Shift+KeyD");
-  await expect(chip).toHaveAttribute("data-count", String(before - 1));
 });
 
 for (const selected of [false, true]) {

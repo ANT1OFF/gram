@@ -34,6 +34,7 @@ import {
 import { useThreadsStore } from "@/stores/threads";
 import { workerPauseHint } from "@/thread/orchestration-model";
 import { useThreadHeadline } from "@/thread/plan-ui";
+import { useRowJob } from "@/thread/worker-jobs";
 import { threadDragProps, WorkerRowMenuItems, rowMenuKeys } from "@/thread/row-menu";
 import type { MachineMark } from "@/thread/machine-mark";
 import {
@@ -666,7 +667,8 @@ function WorkerNow({
   wrap?: boolean;
 }) {
   const cut = wrap ? "inline" : "truncate";
-  if (!nowLineShown(row)) {
+  const job = useRowJob(row.threadId);
+  if (job?.active !== true && !nowLineShown(row)) {
     return (
       <span
         data-testid="overview-worker-state"
@@ -677,7 +679,11 @@ function WorkerNow({
     );
   }
   const words =
-    question !== undefined ? asksYouLine(question) : nowBesidePrs(edgeWords(row.now), prs);
+    question !== undefined
+      ? asksYouLine(question)
+      : job?.active === true
+        ? job.title
+        : nowBesidePrs(edgeWords(row.now), prs);
   return (
     <Swap
       swapKey={words}
@@ -687,7 +693,11 @@ function WorkerNow({
         asking ? "text-status-needs" : row.failed ? "text-destructive" : "text-muted-foreground",
       )}
     >
-      <span data-testid="overview-worker-now" className={cut}>
+      <span
+        data-testid="overview-worker-now"
+        title={job?.active === true ? job.line || undefined : undefined}
+        className={cut}
+      >
         {words}
       </span>
     </Swap>

@@ -1,8 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { withActivity } from "./activity";
+
 import type { MockOneThreadSimulation } from "../src/api/mock-asks";
 import { pressFirstWorkspaceKey } from "./thread-row";
 import { motionDone } from "./settled";
+
+test.beforeEach(({ page }) => withActivity(page));
 
 // The shared pull request vocabulary where the Orchestrator layout shows PRs: a worker's chips under
 // its overview row, their hover card and the feature card. Three workers hold PRs in different

@@ -1,10 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { MENU_CAP } from "../src/palette/menu-caps";
-import { pressFirstWorkspaceKey, threadRow } from "./thread-row";
+import { openWorkerFull, pressFirstWorkspaceKey } from "./thread-row";
 
 // The orchestrator composer's "/" verbs: "/" on the
-// orchestrator opens Task, Pause, Memory, Board, Files, Repo, Fresh and More…, each the action Gram
+// orchestrator opens Task, Pause, Memory, Work, Files, Repo, Fresh and More…, each the action Gram
 // has elsewhere; a worker's composer keeps the slash menu. Mock state lives in memory, so every step
 // after the seed stays inside the app.
 
@@ -52,7 +52,7 @@ test("/ on the orchestrator opens its verbs, seven and More…, one word each", 
   await page.keyboard.type("/");
   await expect(verbMenu(page)).toBeVisible();
   const labels = (await verbMenu(page).getByRole("option").allTextContents()).map((t) => t.trim());
-  expect(labels).toEqual(["Task", "Pause", "Memory", "Board", "Files", "Repo", "Fresh", "More…"]);
+  expect(labels).toEqual(["Task", "Pause", "Memory", "Work", "Files", "Repo", "Fresh", "More…"]);
   expect(labels.filter((label) => label !== "More…").length).toBeLessThanOrEqual(MENU_CAP);
   await expect(slashMenu(page)).toHaveCount(0);
 
@@ -68,10 +68,10 @@ test("each verb does what Gram does for it elsewhere", async ({ page }) => {
   const made = await home(page);
   const orchestrator = made.orchestratorThreadId;
 
-  await pick(page, "b");
-  await expect(page.getByTestId("view-board")).toBeVisible();
-  await page.keyboard.press("ControlOrMeta+Alt+1");
-  await expect(page.getByTestId("view-board")).toHaveCount(0);
+  await pick(page, "work", true);
+  await expect
+    .poll(() => page.evaluate(() => document.activeElement?.getAttribute("data-testid")))
+    .toBe("workers-panel-row");
 
   await pick(page, "memory", true);
   await expect(page).toHaveURL(/\/w\/[^/]+\/memory$/);
@@ -121,7 +121,7 @@ test("each verb does what Gram does for it elsewhere", async ({ page }) => {
 
 test("a worker's composer keeps the slash menu in the Orchestrator layout", async ({ page }) => {
   const made = await home(page);
-  await threadRow(page, made.asking).click();
+  await openWorkerFull(page, made.asking);
   await expect(page).toHaveURL(new RegExp(`/t/${made.asking}$`));
   await composer(page).click();
   await page.keyboard.type("/");

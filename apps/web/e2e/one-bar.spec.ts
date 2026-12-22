@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { closeMenus } from "./titlebar-menu";
 
 // One bar, everywhere: the title bar carries a thread's header when the grid shows it alone in
-// Chat, an orchestrator's and a worker's as well as a solo thread's, and Board's controls on Board.
+// Chat, an orchestrator's and and a worker's as well as a solo thread's.
 // The branch is the agents' working detail and stays out of it and its menu, in More…. The bar's
 // right end is few icons: what wants you (usage, the bell) and the view (one "…" and the panel).
 // The "…" holds, in words with their shortcuts, the thread's menu and Contents, the workspace's
@@ -106,7 +106,7 @@ const fitsTheBar = async (page: Page) => {
   }
 };
 
-test("an orchestrator, a worker, Board and a solo thread each have one bar with every control", async ({
+test("an orchestrator, a worker and a solo thread each have one bar with every control", async ({
   page,
 }) => {
   // Wide enough for every control unfolded beside the worker's feature crumb.
@@ -125,12 +125,7 @@ test("an orchestrator, a worker, Board and a solo thread each have one bar with 
   const barBox = (await bar.boundingBox())!;
   const paneBox = (await pane(page).boundingBox())!;
   expect(Math.round(paneBox.y)).toBeLessThanOrEqual(Math.round(barBox.y + barBox.height) + 1);
-  for (const testId of [
-    "workspace-switcher-button",
-    "view-switcher",
-    "usage-meter",
-    "titlebar-overflow",
-  ]) {
+  for (const testId of ["workspace-switcher-button", "usage-meter", "titlebar-overflow"]) {
     await expect(bar.getByTestId(testId)).toBeVisible();
   }
   // Few controls: Workers, Tidy up, Pause, the workspace's settings, Contents and the thread's menu
@@ -184,7 +179,7 @@ test("an orchestrator, a worker, Board and a solo thread each have one bar with 
   const more = page.getByTestId("titlebar-overflow-menu");
   await expect(more.getByRole("menuitem")).toHaveText([
     /^Orchestrator/,
-    /^Workers.*\d+ now.*J$/,
+    /^Work.*\d+ now.*J$/,
     /^Workspace/,
     /^View/,
   ]);
@@ -227,8 +222,6 @@ test("an orchestrator, a worker, Board and a solo thread each have one bar with 
   // no second, unlabelled warning sits beside them. Its words stay for screen readers.
   await expect(header.getByTestId("pane-status")).toHaveAttribute("data-quiet", "true");
   await expect(header.getByTestId("pane-status")).toBeHidden();
-  // Chat · Board are right there, so the header has no board button of its own.
-  await expect(header.getByRole("button", { name: "Open board" })).toHaveCount(0);
   // The waiting strip is the thread's content, under the bar.
   await expect(pane(page).getByTestId("waiting-tray")).toBeVisible();
   await expect(bar.getByTestId("branch-chip")).toHaveCount(0);
@@ -237,24 +230,7 @@ test("an orchestrator, a worker, Board and a solo thread each have one bar with 
   expect(await appRegion(page, "shell-titlebar")).toBe("drag");
   expect(await appRegion(page, "pane-header-chips")).toBe("no-drag");
   expect(await appRegion(page, "pane-status")).toBe("no-drag");
-  expect(await appRegion(page, "view-switcher")).toBe("no-drag");
   await fitsTheBar(page);
-
-  // Board: its controls are the bar's, and the "…"'s Tidy up and Pause are Board's.
-  await page.keyboard.press("ControlOrMeta+Alt+2");
-  await expect(bar).toHaveAttribute("data-carries", "board");
-  await expect(bar.getByTestId("board-header").getByTestId("rail-waiting-chip")).toBeVisible();
-  await expect(bar.getByTestId("pane-header")).toHaveCount(0);
-  await bar.getByTestId("titlebar-overflow").click();
-  await expect(more.getByTestId("menu-thread")).toHaveCount(0);
-  await more.getByTestId("menu-workspace").click();
-  await expect(page.getByTestId("folded-tidy")).toBeVisible();
-  await expect(page.getByTestId("folded-pause")).toBeVisible();
-  await closeMenus(page);
-  await expect(page.getByTestId("board-header")).toHaveCount(1);
-  await expect(page.getByTestId("rail-board").getByTestId("board-header")).toHaveCount(0);
-  await fitsTheBar(page);
-  await page.keyboard.press("ControlOrMeta+Alt+1");
 
   // A worker: its crumbs in the bar, Open beside in the panels' group beside the panel's toggle,
   // and its branch in More… only.
@@ -266,7 +242,6 @@ test("an orchestrator, a worker, Board and a solo thread each have one bar with 
   await expect(panels.getByTestId("worker-keep-beside")).toHaveAccessibleName(
     "Open beside the chat",
   );
-  await expect(bar.getByTestId("view-switcher")).toBeVisible();
   await expect(bar.getByTestId("branch-chip")).toHaveCount(0);
   await bar.getByTestId("titlebar-overflow").click();
   await more.getByTestId("menu-thread").click();
@@ -281,7 +256,6 @@ test("an orchestrator, a worker, Board and a solo thread each have one bar with 
   await expect(bar.getByTestId("pane-header").getByRole("heading", { level: 1 })).toContainText(
     "Fix flaky retry test",
   );
-  await expect(bar.getByTestId("view-switcher")).toHaveCount(0);
   await expect(bar.getByTestId("workers-button")).toHaveCount(0);
   await expect(bar.getByTestId("titlebar-tidy")).toHaveCount(0);
   await expect(bar.getByTestId("titlebar-pause")).toHaveCount(0);
@@ -300,17 +274,6 @@ test("an orchestrator, a worker, Board and a solo thread each have one bar with 
   await expect(palette.getByRole("option", { name: "Copy fix/flaky-retry" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(palette).toBeHidden();
-
-  // Board brings Chat · Board back for a solo thread too, to go back by.
-  await page.keyboard.press("ControlOrMeta+Alt+2");
-  await expect(bar.getByTestId("view-switcher")).toBeVisible();
-  await expect(bar).not.toHaveAttribute("data-solo-thread");
-  await bar
-    .getByTestId("view-switcher")
-    .getByRole("radio", { name: /^Chat\b/ })
-    .click();
-  await expect(bar.getByTestId("pane-header")).toBeVisible();
-  await expect(bar.getByTestId("view-switcher")).toHaveCount(0);
 });
 
 test("narrow, the title truncates, a worker's actions fold into the bar's \"…\", and nothing leaves the bar", async ({
@@ -326,7 +289,6 @@ test("narrow, the title truncates, a worker's actions fold into the bar's \"…\
   await routeTo(page, `/t/${made.orchestratorThreadId}`);
   await expect(bar.getByTestId("pane-header")).toBeVisible();
   await expect(bar).not.toHaveAttribute("data-fold");
-  await expect(bar.getByTestId("view-switcher")).toBeVisible();
   await expect(bar.getByTestId("titlebar-tidy")).toHaveCount(0);
   await expect(bar.getByRole("button", { name: /^Workers\b/ })).toHaveCount(0);
   await fitsTheBar(page);
@@ -348,7 +310,6 @@ test("narrow, the title truncates, a worker's actions fold into the bar's \"…\
   // Narrower, the bar folds all it can, and still holds its few controls.
   await page.setViewportSize({ width: 600, height: 720 });
   await expect(bar).toHaveAttribute("data-fold", "2");
-  await expect(bar.getByTestId("view-switcher")).toBeVisible();
   await fitsTheBar(page);
   await overflow.click();
   await expect(folded.getByTestId("menu-workspace")).toBeVisible();
@@ -367,20 +328,6 @@ test("narrow, the title truncates, a worker's actions fold into the bar's \"…\
   expect((await worker.boundingBox())!.width).toBeGreaterThanOrEqual(40);
   await expect(bar.getByTestId("titlebar-panels").getByTestId("worker-keep-beside")).toBeVisible();
   await fitsTheBar(page);
-
-  // Board's Tidy up is in the same "…".
-  await page.keyboard.press("ControlOrMeta+Alt+2");
-  await expect(bar.getByTestId("board-header")).toBeVisible();
-  await expect(bar).toHaveAttribute("data-fold", "2");
-  await fitsTheBar(page);
-  await overflow.click();
-  await page.getByTestId("menu-workspace").click();
-  await expect(
-    page.getByTestId("titlebar-menu-workspace").getByTestId("folded-tidy"),
-  ).toBeVisible();
-  await closeMenus(page);
-  await page.keyboard.press("ControlOrMeta+Alt+1");
-  await page.setViewportSize({ width: 640, height: 720 });
 
   // A solo thread's title truncates first.
   await routeTo(page, "/t/t-flaky");

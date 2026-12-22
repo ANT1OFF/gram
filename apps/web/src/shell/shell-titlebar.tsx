@@ -15,7 +15,7 @@ import { TitlebarOpenBeside } from "@/orchestration/worker-header";
 import { usePhone } from "@/lib/use-phone";
 import { cn } from "@/lib/utils";
 import { useHostedRowShown } from "@/orchestration/hosted-workspace-rows";
-import { TitlebarShip } from "@/orchestration/work-ship-sheet";
+import { TitlebarShip } from "@/orchestration/work-lazy";
 import { TitlebarPause } from "@/orchestration/workspace-pause-button";
 import { HostedMark } from "@/thread/machine-marker";
 import { FakeAgentBadge } from "@/shell/fake-agent-badge";

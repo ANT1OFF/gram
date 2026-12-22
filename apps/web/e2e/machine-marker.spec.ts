@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openPanelTab } from "./panel-tab";
-import { openOrchestrator, threadRow } from "./thread-row";
+import { openWorkerFull, openOrchestrator, threadRow } from "./thread-row";
 
 // Where a thread runs when that isn't this machine, wherever the thread is listed. Synthetic
 // machines, as the server sends them on its event stream: no host, tailnet or account behind them.
@@ -68,7 +68,7 @@ test("the sidebar names the machine a thread runs on, and nothing for one on thi
   );
 
   // Opened, its header says the machine and the folder there.
-  await threadRow(page, made.working).click();
+  await openWorkerFull(page, made.working);
   const chip = page.getByTestId("pane-machine").first();
   await expect(chip).toContainText("atlas");
   await expect(chip).toHaveAttribute("data-machine-state", "online");
@@ -87,7 +87,7 @@ test("a machine that drops shows offline at once, with no reload", async ({ page
   );
 });
 
-test("the Board and the Workers tab name the machine too", async ({ page }) => {
+test("the Work list names the machine, offline or not", async ({ page }) => {
   const made = await start(page);
 
   await openPanelTab(page.getByTestId("right-panel"), "Workers");
@@ -98,15 +98,4 @@ test("the Board and the Workers tab name the machine too", async ({ page }) => {
     `[data-testid="workers-panel-row"][data-thread-id="${made.inReview}"]`,
   );
   await expect(offline.getByTestId("overview-worker-machine")).toHaveText("studiooffline");
-
-  await page
-    .getByRole("radiogroup", { name: "View" })
-    .getByRole("radio", { name: /^Board\b/ })
-    .click();
-  const board = page.getByTestId("rail-board");
-  await expect(board.getByTestId("rail-machine").filter({ hasText: "sandbox-1" })).toBeVisible();
-  await expect(board.getByTestId("rail-machine").filter({ hasText: "studio" })).toHaveAttribute(
-    "data-machine-state",
-    "offline",
-  );
 });

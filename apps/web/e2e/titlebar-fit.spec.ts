@@ -5,8 +5,8 @@ import { seedDesktopShell } from "./desktop-shell-fixture";
 // The title bar at its narrowest: both side panes open and dragged to their limits, so the chat is
 // as narrow as the panes leave it, in a macOS window whose buttons take the bar's left while no
 // sidebar is beside it. Narrowing, the bar folds into its "…" (a worker's actions, then the icons
-// with an item there, then Chat · Board and Settings) and nothing in it runs over anything else,
-// past its end or under the window's buttons, with Conversation only on or off. Mock state lives
+// with an item there, then Settings) and nothing in it runs over anything else,
+// past its end or under the window's buttons, with Show activity on or off. Mock state lives
 // in memory, so every step after the seed stays in the app.
 
 const MOCK_SETTINGS_KEY = "gram.mock.settings";
@@ -105,7 +105,7 @@ const clashes = (page: Page) =>
 
 /**
  * The bar's fold once it has held for a few frames. The bar refits a frame after what it carries
- * changes (a route, Conversation only), so a fold read sooner can be one it is about to leave.
+ * changes (a route, Show activity), so a fold read sooner can be one it is about to leave.
  */
 const settledFold = (page: Page) =>
   page.getByTestId("shell-titlebar").evaluate(async (bar) => {
@@ -119,27 +119,27 @@ const settledFold = (page: Page) =>
     return last;
   });
 
-/** Each kind of thread the bar carries, with Conversation only off and on. */
+/** Each kind of thread the bar carries, with Show activity off and on. */
 const expectFitsForEach = async (page: Page, threads: readonly string[]) => {
   for (const threadId of threads) {
     await routeTo(page, `/t/${threadId}`);
     await expect(page.getByTestId("shell-titlebar")).toHaveAttribute("data-carries", "thread");
     for (const on of [false, true]) {
       // Folded, the button is inert and out of the accessibility tree: by its test id.
-      const toggle = page.getByTestId("shell-titlebar").getByTestId("conversation-only");
+      const toggle = page.getByTestId("shell-titlebar").getByTestId("show-activity");
       const menu = page.getByTestId("titlebar-overflow");
-      // Folded, the switch is View ▸ Conversation only in the "…".
+      // Folded, the switch is View ▸ Show activity in the "…".
       await settledFold(page);
       if ((await toggle.getAttribute("aria-pressed")) !== String(on)) {
         if (await toggle.isVisible()) await toggle.click();
         else {
           await menu.click();
           await page.getByTestId("menu-view").click();
-          await page.getByTestId("menu-conversation-only").click();
+          await page.getByTestId("menu-activity").click();
         }
       }
       await expect
-        .poll(() => clashes(page), { message: `${threadId}, Conversation only ${on}` })
+        .poll(() => clashes(page), { message: `${threadId}, Show activity ${on}` })
         .toEqual([]);
     }
   }
@@ -158,13 +158,10 @@ for (const width of [1024, 1440]) {
     await dragEdge(page, "right-resize", -width);
     await expect.poll(async () => (await bar.boundingBox())!.width).toBeLessThanOrEqual(361);
     await expectFitsForEach(page, threads);
-    // Folded all the way, Chat · Board are the "…"'s, in words.
     await routeTo(page, `/t/${made.inReview}`);
     await expect(bar).toHaveAttribute("data-fold", "4");
     await page.getByTestId("titlebar-overflow").click();
-    await expect(
-      page.getByTestId("titlebar-overflow-menu").getByRole("menuitemradio", { name: "Board" }),
-    ).toBeVisible();
+    await expect(page.getByTestId("titlebar-overflow-menu")).toBeVisible();
     await page.keyboard.press("Escape");
 
     // The overview hidden: the bar starts after the window's buttons and Show sidebar, and the

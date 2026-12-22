@@ -1,8 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { withActivity } from "./activity";
+
 import { MENU_CAP } from "../src/palette/menu-caps";
 import { seedTheme } from "./seed-theme";
 import { pressFirstWorkspaceKey } from "./thread-row";
+
+test.beforeEach(({ page }) => withActivity(page));
 
 // The One thread proof: on one workspace with live cards, asks and done workers,
 // the orchestrator's home stays under 150 words, no menu on it goes over 7 items, an ask takes one

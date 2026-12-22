@@ -1,7 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { withActivity } from "./activity";
+
 import { flakyAsked } from "./seed-asks";
-import { openOrchestrator, threadRow } from "./thread-row";
+import { openWorkerFull, openOrchestrator, threadRow } from "./thread-row";
+
+test.beforeEach(({ page }) => withActivity(page));
 
 // Answering asks in the Inbox, where the Asks dock's answers moved: one answer rule (a number or a
 // click picks, ⌘⏎ or Send answer sends, an approval's verbs act on a click), Undo, the settle
@@ -289,13 +293,13 @@ test("an answer held in the Inbox hides the worker's own card until Undo brings 
   await expect(undoLine(page)).toHaveCount(0);
   // The worker's own card: answered, so not offered a second time while Undo stands.
   await openOrchestrator(page, made.orchestratorThreadId);
-  await threadRow(page, made.pushers[0]).click();
+  await openWorkerFull(page, made.pushers[0]);
   await expect(page).toHaveURL(new RegExp(`/t/${made.pushers[0]}$`));
   await expect(page.getByTestId("approval-card")).toHaveCount(0);
   // The Undo line above the orchestrator's composer keeps it; taken back, the card is there again.
   await openOrchestrator(page, made.orchestratorThreadId);
   await page.getByTestId("inbox-line-undo-button").click();
-  await threadRow(page, made.pushers[0]).click();
+  await openWorkerFull(page, made.pushers[0]);
   await expect(page.getByTestId("approval-card")).toBeVisible();
   await page.clock.runFor(SENT_MS);
   expect(await sentAnswers(page)).toEqual([]);

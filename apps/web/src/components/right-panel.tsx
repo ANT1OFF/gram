@@ -50,8 +50,7 @@ import { useThreadsStore } from "@/stores/threads";
 import { usePrTally } from "@/panels/use-pr-tally";
 import { usePages } from "@/pages/page-queries";
 import { besideShown, useBesideStore } from "@/orchestration/beside-store";
-import { PhoneWorkBar } from "@/orchestration/work-actions";
-import { ShipButton } from "@/orchestration/work-ship-sheet";
+import { PhoneWorkBar, ShipButton } from "@/orchestration/work-lazy";
 import { useCommandViewStore } from "@/thread/command-view-store";
 
 import { LoadedPart } from "./loaded-part";

@@ -245,18 +245,6 @@ for (const mode of ["dark", "light"] as const) {
     await dragEdge(page, "left-resize", -1440);
     await motionDone(page);
     await shot(page.getByTestId("overview-sidebar"), { path: `${DIR}/${mode}-chips-narrow.png` });
-    await page
-      .getByRole("radiogroup", { name: "View" })
-      .getByRole("radio", { name: /^Board\b/ })
-      .click();
-    await expect(page.getByTestId("rail-board")).toBeVisible();
-    await motionDone(page);
-    await shot(page, { path: `${DIR}/${mode}-chips-board.png` });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await motionDone(page);
-    await page.getByRole("radio", { name: /^Waiting\b/ }).click();
-    await motionDone(page);
-    await shot(page, { path: `${DIR}/${mode}-chips-board-phone.png` });
   });
 
   test(`pictures of a worker across repositories, ${mode}`, async ({ page }) => {

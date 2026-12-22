@@ -5,7 +5,7 @@ import { closeMenus } from "./titlebar-menu";
 import { slowdown } from "./slowdown";
 import { pressFirstWorkspaceKey } from "./thread-row";
 
-// Tidy up in the title bar's "…", for the workspace the window is on: the board's button, in words,
+// Tidy up in the title bar's "…", for the workspace the window is on: in words,
 // beside Workers and Pause, which a solo thread's "…" leaves out. Mock state lives in memory, so
 // every step after the seed stays inside the app.
 
@@ -41,9 +41,7 @@ const openTidy = async (page: Page) => {
   return page.getByTestId("titlebar-menu-workspace").getByTestId("folded-tidy");
 };
 
-test("Tidy up in the title bar says why it can't go while there is nobody to ask", async ({
-  page,
-}) => {
+test("a solo thread's title bar offers no Tidy up", async ({ page }) => {
   await start(page);
   await page.evaluate(async () => {
     const mock = window.gramMock!;
@@ -56,27 +54,16 @@ test("Tidy up in the title bar says why it can't go while there is nobody to ask
   });
   const switcher = titlebar(page).getByTestId("workspace-switcher-button");
   await expect(switcher).toHaveAttribute("data-workspaces", "1");
-  // In Chat on a solo thread the window is in no workspace; Board shows the workspace's.
+  // On a solo thread the window is in no workspace.
   await expect(switcher).toHaveText("Solo");
-  // A solo thread's one bar leaves the workspace's tidy-up to Board, where the "…" has it again.
   await expect(titlebar(page).getByTestId("pane-header")).toBeVisible();
   await titlebar(page).getByTestId("titlebar-overflow").click();
   await expect(page.getByTestId("titlebar-overflow-menu")).toBeVisible();
   await expect(page.getByTestId("menu-workspace")).toHaveCount(0);
   await expect(page.getByTestId("folded-tidy")).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("ControlOrMeta+Alt+2");
-  await expect(titlebar(page).getByTestId("view-switcher")).toBeVisible();
-  await expect(switcher).toHaveText("no-orchestrator");
-  const idle = await openTidy(page);
-  await expect(idle).toHaveAttribute("aria-disabled", "true");
-  // A disabled item shows no tooltip, so it says why in words.
-  await expect(idle).toContainText("No orchestrator yet: open it first");
-  await idle.click({ force: true });
-  await expect(idle).not.toHaveAttribute("data-sent", /.*/);
 });
 
-test("Tidy up in the title bar asks the orchestrator, as the board's does", async ({ page }) => {
+test("Tidy up in the title bar asks the orchestrator", async ({ page }) => {
   await start(page);
   const made = await page.evaluate(() => window.gramMock!.simulateOneThread());
   await pressFirstWorkspaceKey(page);
@@ -103,6 +90,6 @@ test("Tidy up in the title bar asks the orchestrator, as the board's does", asyn
       await closeMenus(page);
     }
   }).toPass({ timeout: 6_000 * slowdown });
-  // The same message the board sends, once: an ordinary message of the user's in the thread.
+  // Its message, once: an ordinary message of the user's in the thread.
   await expect(page.locator('[data-testid="board-request"][data-kind="tidyUp"]')).toHaveCount(1);
 });

@@ -13,7 +13,6 @@ import { cn } from "@/lib/utils";
 import { Spinner } from "@/motion";
 import { useServerSettings } from "@/settings-sync/store";
 import { useSaveSettings } from "@/settings/use-save-settings";
-import { useRouteThreadId } from "@/shell/route-params";
 import { useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 import { Sheet } from "@/thread/dialog-shell";
@@ -48,21 +47,6 @@ export function useShipItems(workspaceId: WorkspaceId): readonly ShipItem[] {
       ...items.filter((item) => item.stage === "review"),
     ];
   }, [groups, byId, approved]);
-}
-
-/**
- * The title bar's Ship on an orchestrator with something ready: how many a person said look good,
- * and the way into the sheet. The one filled button there, until a piece of work is open.
- */
-export function TitlebarShip({ className }: { className?: string }) {
-  const threadId = useRouteThreadId();
-  const thread = useThreadsStore((s) =>
-    threadId === undefined ? undefined : s.byId[threadId]?.thread,
-  );
-  const workspaceId = thread?.role === "orchestrator" ? thread.workspaceId : undefined;
-  return workspaceId === undefined ? null : (
-    <ShipButton key={workspaceId} workspaceId={workspaceId} className={className} />
-  );
 }
 
 /** Ship for one workspace, wherever it stands. */
