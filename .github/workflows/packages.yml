@@ -241,7 +241,13 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s' "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
-          docker push "ghcr.io/${OWNER,,}/$IMAGE:$VERSION-$ARCH"
+          # GitHub's registry now and then refuses a layer it was just sent ("unknown blob"). A second
+          # push sends only what is missing.
+          for attempt in 1 2 3; do
+            docker push "ghcr.io/${OWNER,,}/$IMAGE:$VERSION-$ARCH" && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep $((attempt * 15))
+          done
           docker logout ghcr.io
 
   manifest:
