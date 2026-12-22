@@ -78,10 +78,12 @@ const setup = () => {
   loads.length = 0;
   cleared.length = 0;
   const asked: Array<string> = [];
+  const visited: Array<string> = [];
   const windows = makeSiteWindows({
     preload: "/site-preload.js",
     turnGrant: () => undefined,
     openLink: () => undefined,
+    visited: (origin, workspace) => visited.push(`${origin} ${workspace}`),
     signIn: async (origin, workspace) => {
       asked.push(`${origin} ${workspace}`);
       return SIGN_IN;
@@ -90,7 +92,7 @@ const setup = () => {
   // The app's own page that asks for the window, as Electron makes it.
   const app = new FakeContents();
   appEvents.emit("web-contents-created", {}, app);
-  return { windows, app, asked };
+  return { windows, app, asked, visited };
 };
 
 describe("a server's site window", () => {
@@ -112,6 +114,16 @@ describe("a server's site window", () => {
     await vi.waitFor(() => expect(loads).toHaveLength(2));
     expect(loads.at(-1)).toEqual({ url: PAGE });
     expect(asked).toHaveLength(1);
+  });
+
+  it("says that the person is at the workspace as its page opens and as they come back to it", async () => {
+    const { windows, app, visited } = setup();
+    windows.open(ORIGIN, "hw-1", PAGE, app as never);
+    expect(visited).toEqual([]);
+    FakeWindow.made.at(-1)!.webContents.fire("did-navigate");
+    expect(visited).toEqual([`${ORIGIN} hw-1`]);
+    windows.open(ORIGIN, "hw-1", PAGE, app as never);
+    expect(visited).toHaveLength(2);
   });
 
   it("takes no click from before the app's page went elsewhere", async () => {
