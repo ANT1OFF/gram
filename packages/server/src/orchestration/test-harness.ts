@@ -1,5 +1,5 @@
 import { Conversations } from "../embedding/conversations.ts";
-import { EventSink } from "../embedding/event-sink.ts";
+import { EventSink, type EventSinkShape } from "../embedding/event-sink.ts";
 import {
   DEFAULT_CHARTER,
   repoFromPrUrl,
@@ -136,6 +136,8 @@ export interface World {
    * fiber, so what is offered meanwhile queues behind it.
    */
   stall: Effect.Effect<void> | undefined;
+  /** What the server tells its event sink; absent, it has none. */
+  eventSink?: EventSinkShape | undefined;
   /** Runs before each event the server publishes, for a test to hold one. */
   onPublish?: ((event: ServerEvent) => Effect.Effect<void>) | undefined;
   /** As `onPublish`, for what only the server's own consumers hear. */
@@ -552,7 +554,9 @@ export const serverLayer = (
         ThreadRuntimes.layerOnLocalHost.pipe(Layer.provideMerge(UsageLimitReadings.layer)),
       ),
       Layer.provideMerge(GitCheckoutLive),
-      Layer.provideMerge(hubOf(world)),
+      Layer.provideMerge(
+        Layer.merge(hubOf(world), Layer.succeed(EventSink)(world.eventSink ?? EventSink.off)),
+      ),
       Layer.provideMerge(ThreadStore.layerSqlite(nodePath.join(world.dir, "gram.db"), store)),
       Layer.provideMerge(agents),
       Layer.provideMerge(

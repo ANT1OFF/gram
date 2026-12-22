@@ -5,6 +5,7 @@ import {
   type Thread,
   type ThreadId,
 } from "@gram/contracts";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type { ServerConfigShape } from "../../config.ts";
 import { takeBootContinuation } from "../../runtime/continuation-budget.ts";
@@ -80,14 +81,32 @@ export const leftToItsPeople = (
     );
   });
 
-/** Tells the event sink of each turn the restart cut off, before anything carries one on. */
-export const tellCut = ({ runtimes, hub }: Pick<OrchestrationKit, "runtimes" | "hub">) =>
-  Effect.forEach(
-    runtimes.cutAtBoot,
-    ({ threadId, id, startedAt }) =>
-      hub.publishOwn({ type: "turn.cut", threadId, turnId: id, startedAt }),
-    { discard: true },
-  );
+/** How long boot waits for the event sink's receiver to confirm the cut turns. */
+export const CUT_HEARD_WITHIN = Duration.seconds(60);
+
+/**
+ * Tells the event sink of each turn the restart cut off, before anything carries one on. Where the
+ * deployment has them carried on, waits for the receiver to have heard, and answers whether it
+ * did: it may hold back what such a turn had already sent, so unheard, no turn goes on.
+ */
+export const tellCut = (
+  { runtimes, eventSink }: Pick<OrchestrationKit, "runtimes" | "eventSink">,
+  carriesOn: boolean,
+): Effect.Effect<boolean> =>
+  Effect.gen(function* () {
+    if (eventSink === undefined) return true;
+    const cuts = runtimes.cutAtBoot.map(({ threadId, id, startedAt }) => ({
+      threadId,
+      turnId: id,
+      startedAt,
+    }));
+    const heard = yield* eventSink.turnsCut(cuts, carriesOn ? CUT_HEARD_WITHIN : Duration.zero);
+    if (heard || !carriesOn) return true;
+    yield* Effect.logWarning(
+      "the event sink's receiver did not confirm the turns the restart cut off; none is carried on",
+    ).pipe(Effect.annotateLogs({ turns: cuts.length }));
+    return false;
+  });
 
 /**
  * Asks each thread the restart cut off mid-turn that is no workspace's worker (those are

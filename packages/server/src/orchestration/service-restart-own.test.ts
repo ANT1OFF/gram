@@ -5,6 +5,7 @@ import type { RequestId, ThreadId, TurnId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as nodePath from "node:path";
 import type { ServerConfigShape } from "../config.ts";
+import { EventSink } from "../embedding/event-sink.ts";
 import { hasGit } from "../git/test-repo.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { continuationBudgetAt } from "../runtime/continuation-budget.ts";
@@ -263,8 +264,15 @@ describe.skipIf(!hasGit)("a deployment that continues cut turns", () => {
       world.onPublishOwn = (event) =>
         Effect.sync(() => {
           if (event.type === "turn.leftCut") told.push(event.threadId);
-          if (event.type === "turn.cut") cuts.push([event.threadId, event.turnId, event.startedAt]);
         });
+      world.eventSink = {
+        ...EventSink.off,
+        turnsCut: (turns) =>
+          Effect.sync(() => {
+            cuts.push(...turns.map((turn) => [turn.threadId, turn.turnId, turn.startedAt]));
+            return true;
+          }),
+      };
       expect(yield* sentAfterRestart(world, cut.goesOn)).toHaveLength(1);
       expect(told).toEqual([cut.left]);
       expect(new Set(cuts)).toEqual(
@@ -282,6 +290,22 @@ describe.skipIf(!hasGit)("a deployment that continues cut turns", () => {
         Effect.sync(() => event.type === "turn.leftCut" && toldThere.push(event.threadId));
       expect(yield* sentAfterRestart(plain, left, {})).toEqual([]);
       expect(toldThere).toEqual([left]);
+    }),
+  );
+
+  it.effect("carries on no turn the event sink's receiver has not heard was cut", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const own = yield* withServer(
+        world,
+        hosted(true).pipe(Effect.andThen(cutThread(world, "unheard"))),
+      );
+      const left: Array<unknown> = [];
+      world.onPublishOwn = (event) =>
+        Effect.sync(() => event.type === "turn.leftCut" && left.push(event.threadId));
+      world.eventSink = { ...EventSink.off, turnsCut: () => Effect.succeed(false) };
+      expect(yield* sentAfterRestart(world, own)).toEqual([]);
+      expect(left).toEqual([own]);
     }),
   );
 

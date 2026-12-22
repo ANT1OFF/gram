@@ -3,7 +3,6 @@ import {
   type ServerEvent,
   type ThreadFeedEvent,
   ThreadId,
-  type TurnId,
   waitsFor,
 } from "@gram/contracts";
 import * as Context from "effect/Context";
@@ -56,25 +55,17 @@ export const isThreadRemoved = (
 
 /**
  * What only the server's own consumers hear (`ownEvents`), never a window: a stored message that
- * is whole, a thread whose stored messages were all written at once, a turn that a restart or the
- * loss of its machine cut off, or one a restart cut off that nothing carries on.
+ * is whole, a thread whose stored messages were all written at once, or a turn a restart cut off
+ * that nothing carries on.
  */
 export type OwnEvent =
   | { readonly type: "message.settled"; readonly threadId: ThreadId; readonly messageId: string }
   | { readonly type: "messages.replaced"; readonly threadId: ThreadId }
-  | {
-      readonly type: "turn.cut";
-      readonly threadId: ThreadId;
-      readonly turnId: TurnId;
-      /** When the turn began, epoch ms. */
-      readonly startedAt: number;
-    }
   | { readonly type: "turn.leftCut"; readonly threadId: ThreadId };
 
 const OWN_TYPES: ReadonlySet<string> = new Set([
   "message.settled",
   "messages.replaced",
-  "turn.cut",
   "turn.leftCut",
 ]);
 

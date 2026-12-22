@@ -68,7 +68,8 @@ each of those threads to go on, in the same conversation on the same machine.
 The [event sink](DOCKER.md#event-sink) is told of every turn a restart or a lost machine cut off,
 before anything carries it on: `turn.cut` `{id, turnId, startedAt}`. A platform that sits between
 the agents and other services can use it to hold back a call the thread had already made in that
-turn.
+turn. So nothing is carried on until the receiver has confirmed the event: a restart waits a minute
+for it, a move 20 seconds. Unconfirmed by then, the turns are left for their people.
 
 Unset, only that setting has anything continued. Either way the
 [event sink](DOCKER.md#event-sink) is told of each cut turn that nothing carries on: a

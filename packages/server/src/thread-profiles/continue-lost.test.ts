@@ -6,7 +6,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import type { TurnId } from "@gram/contracts";
-import type { OwnEvent } from "../events/event-hub.ts";
+import type { CutTurn } from "../embedding/event-sink.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ContinuationBudget } from "../runtime/continuation-budget.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
@@ -32,9 +32,16 @@ const running = (continueCutTurns = true) =>
       "the first send",
       fake.latest(thread.id).pipe(Effect.map((s) => s.sent.length === 1 && s)),
     );
-    const told: Array<OwnEvent> = [];
-    const hub = { publishOwn: (event: OwnEvent) => Effect.sync(() => void told.push(event)) };
-    const lost = makeLostContinuation({ continueCutTurns }, store, runtimes, hub);
+    const told: Array<CutTurn> = [];
+    const receiver = { hears: true };
+    const sink = {
+      turnsCut: (cuts: ReadonlyArray<CutTurn>) =>
+        Effect.sync(() => {
+          told.push(...cuts);
+          return receiver.hears;
+        }),
+    };
+    const lost = makeLostContinuation({ continueCutTurns }, store, runtimes, sink);
     const move = runtimes.relocate(thread.id, {
       from: thread.checkout,
       prepare: Effect.succeed({ ...thread.checkout, path: "/work/new-machine" }),
@@ -44,7 +51,7 @@ const running = (continueCutTurns = true) =>
       "a send on the new machine",
       fake.latest(thread.id).pipe(Effect.map((s) => s !== session && s.sent.length > 0 && s)),
     );
-    return { runtimes, store, fake, thread, session, lost, move, sentAfter, told, hub };
+    return { runtimes, store, fake, thread, session, lost, move, sentAfter, told, sink, receiver };
   });
 
 describe("carrying on a turn its machine took with it", () => {
@@ -53,9 +60,7 @@ describe("carrying on a turn its machine took with it", () => {
       const { store, thread, lost, move, sentAfter, told } = yield* running();
       const cut = yield* store.lastTurn(thread.id);
       expect(yield* lost.owed(thread)).toBe(true);
-      expect(told).toEqual([
-        { type: "turn.cut", threadId: thread.id, turnId: cut?.id, startedAt: cut?.startedAt },
-      ]);
+      expect(told).toEqual([{ threadId: thread.id, turnId: cut?.id, startedAt: cut?.startedAt }]);
       yield* move;
       yield* lost.send(thread.id);
       const next = yield* sentAfter;
@@ -81,8 +86,8 @@ describe("carrying on a turn its machine took with it", () => {
 
   it.effect("owes nothing without the option, or once the turn has ended", () =>
     Effect.gen(function* () {
-      const { store, thread, lost, move, hub } = yield* running();
-      expect(yield* makeLostContinuation({}, store, yield* ThreadRuntimes, hub).owed(thread)).toBe(
+      const { store, thread, lost, move, sink } = yield* running();
+      expect(yield* makeLostContinuation({}, store, yield* ThreadRuntimes, sink).owed(thread)).toBe(
         false,
       );
       yield* move;
@@ -136,6 +141,16 @@ describe("carrying on a turn its machine took with it", () => {
       yield* lost.send(thread.id);
       expect((yield* sentAfter).sent).toHaveLength(1);
       expect(yield* lost.owed(yield* store.getThread(thread.id))).toBe(true);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("owes nothing the event sink's receiver has not heard of", () =>
+    Effect.gen(function* () {
+      const { thread, lost, receiver } = yield* running();
+      receiver.hears = false;
+      expect(yield* lost.owed(thread)).toBe(false);
+      receiver.hears = true;
+      expect(yield* lost.owed(thread)).toBe(true);
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 

@@ -1,8 +1,9 @@
 import type { Thread, ThreadId, TurnId } from "@gram/contracts";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type { ServerConfigShape } from "../config.ts";
-import type { EventHubShape } from "../events/event-hub.ts";
+import type { EventSinkShape } from "../embedding/event-sink.ts";
 import { continuesCutTurns, leftToItsPeople } from "../orchestration/service/cut-threads.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import { takeBootContinuation } from "../runtime/continuation-budget.ts";
@@ -23,12 +24,14 @@ export interface LostContinuation {
   /**
    * Whether the thread's lost turn is to be carried on: one still open, or ended within the hour
    * because its machine was lost, and not left to its people (`leftToItsPeople`). Tells the event
-   * sink of the turn either way.
+   * sink of the turn either way, and owes nothing its receiver has not confirmed.
    */
   readonly owed: (thread: Thread) => Effect.Effect<boolean>;
   /** Asks the moved thread to go on. A message in its queue opens it instead. */
   readonly send: (threadId: ThreadId) => Effect.Effect<void>;
 }
+
+const LOST_HEARD_WITHIN = Duration.seconds(20);
 
 const lostRecently = (thread: Thread, now: number): boolean => {
   const lost = thread.machineIncident ?? thread.lastError?.machineLost;
@@ -50,7 +53,7 @@ export const makeLostContinuation = (
     | "wakeStopOf"
   >,
   runtimes: Pick<ThreadRuntimesShape, "continuationBudget" | "cutAtBoot" | "sendNotice">,
-  hub: Pick<EventHubShape, "publishOwn"> | undefined,
+  sink: Pick<EventSinkShape, "turnsCut"> | undefined,
 ): LostContinuation => {
   const endedByAFailedMove = new Map<ThreadId, TurnId>();
   return {
@@ -63,15 +66,22 @@ export const makeLostContinuation = (
           endedByAFailedMove.get(thread.id) === last.id ||
           lostRecently(thread, yield* Clock.currentTimeMillis);
         if (!cut) return false;
-        if (hub !== undefined)
-          yield* hub.publishOwn({
-            type: "turn.cut",
-            threadId: thread.id,
-            turnId: last.id,
-            startedAt: last.startedAt,
-          });
-        if (!continuesCutTurns(config, yield* store.getSettings)) return false;
-        if (yield* leftToItsPeople(store, thread)) return false;
+        const carriesOn =
+          continuesCutTurns(config, yield* store.getSettings) &&
+          !(yield* leftToItsPeople(store, thread));
+        const heard =
+          sink === undefined ||
+          (yield* sink.turnsCut(
+            [{ threadId: thread.id, turnId: last.id, startedAt: last.startedAt }],
+            carriesOn ? LOST_HEARD_WITHIN : Duration.zero,
+          ));
+        if (!carriesOn) return false;
+        if (!heard) {
+          yield* Effect.logWarning(
+            "the event sink's receiver did not confirm a turn lost with its machine; it is not carried on",
+          ).pipe(Effect.annotateLogs({ threadId: thread.id }));
+          return false;
+        }
         endedByAFailedMove.set(thread.id, last.id);
         return true;
       }),

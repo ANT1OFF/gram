@@ -11,6 +11,7 @@ import {
   type ServerEvent,
   type Thread,
   ThreadId,
+  type TurnId,
   type WorkerQuestion,
   type WorkspaceId,
 } from "@gram/contracts";
@@ -88,9 +89,23 @@ export interface AnswerNote {
 
 const ANSWER_NOTES_KEPT = 1000;
 
+/** A turn that a restart or the loss of its machine cut off. */
+export interface CutTurn {
+  readonly threadId: ThreadId;
+  readonly turnId: TurnId;
+  /** When the turn began, epoch ms. */
+  readonly startedAt: number;
+}
+
 export interface EventSinkShape {
   /** Records one event, if the sink is on. Never fails: a sink that can't write logs it. */
   record(event: SinkRecord): Effect.Effect<void>;
+  /**
+   * Tells of turns that were cut off (`turn.cut`), and waits up to `within` until the receiver has
+   * confirmed it. True when it has, or when the sink is off, with nobody to tell. A receiver may
+   * hold back a call such a turn had made, so nothing carries one on before this is true.
+   */
+  turnsCut(cuts: ReadonlyArray<CutTurn>, within: Duration.Duration): Effect.Effect<boolean>;
   /**
    * Kept for the `ask.opened` of the approval `requestId` of `threadId`, which is published after
    * this. A card's note is its thread's: another thread's card of the same id never reads it.
@@ -242,6 +257,8 @@ const askTitle = (request: PendingRequest): string => {
   if (request.kind === "question") return request.questions[0]?.question ?? "Question";
   return "Plan";
 };
+
+const CONFIRMED_LOOK = Duration.millis(50);
 
 const IDLE_STATUSES: ReadonlySet<string> = new Set(["idle", "cold"]);
 
@@ -794,14 +811,6 @@ export const makeEventSink = (
           Effect.gen(function* () {
             if (!(yield* isOn)) return;
             if (isOwnEvent(event)) {
-              if (event.type === "turn.cut")
-                return yield* write([
-                  {
-                    type: "turn.cut",
-                    ...scoped(event.threadId),
-                    data: { id: event.threadId, turnId: event.turnId, startedAt: event.startedAt },
-                  },
-                ]);
               if (event.type !== "turn.leftCut") return yield* recordMessages(event);
               return yield* write(
                 eventsOf({
@@ -979,6 +988,33 @@ export const makeEventSink = (
 
     return {
       record,
+      turnsCut: (cuts, within) =>
+        Effect.gen(function* () {
+          if (cuts.length === 0 || !(yield* isOn)) return true;
+          const events = cuts.map(({ threadId, turnId, startedAt }) => ({
+            type: "turn.cut" as const,
+            ...scoped(threadId),
+            data: { id: threadId, turnId, startedAt },
+          }));
+          if (options.keep?.(events).length === 0) return true;
+          const before = { source: outbox.source(), last: outbox.last() };
+          yield* write(events);
+          const last = outbox.last();
+          const same = () => outbox.source() === before.source;
+          if (last < before.last + events.length) return false;
+          return yield* Effect.gen(function* () {
+            while (same() && outbox.confirmed() < last) yield* Effect.sleep(CONFIRMED_LOOK);
+            return same();
+          }).pipe(Effect.timeoutOption(within), Effect.map(Option.getOrElse(() => false)));
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.failCause(cause)
+              : Effect.logError("event sink: cut turns could not be told of", cause).pipe(
+                  Effect.as(false),
+                ),
+          ),
+        ),
       noteAsk: (requestId, note, threadId) =>
         Effect.sync(() => void askNotes.set(noteKey(requestId, threadId), note)),
       noteCreator: (threadId, person) =>
@@ -1048,6 +1084,7 @@ export class EventSink extends Context.Service<EventSink, EventSinkShape>()(
   /** Records nothing: what a server with no endpoint runs. */
   static readonly off: EventSinkShape = {
     record: () => Effect.void,
+    turnsCut: () => Effect.succeed(true),
     noteAsk: () => Effect.void,
     noteAnswer: () => Effect.void,
     noteCreator: () => Effect.void,
@@ -1085,9 +1122,7 @@ export class EventSink extends Context.Service<EventSink, EventSinkShape>()(
           events: hub.ownEvents(
             (event) =>
               isOwnEvent(event)
-                ? config.eventSinkMessages === true ||
-                  event.type === "turn.cut" ||
-                  event.type === "turn.leftCut"
+                ? config.eventSinkMessages === true || event.type === "turn.leftCut"
                 : recorded(event),
             "event sink",
           ),
