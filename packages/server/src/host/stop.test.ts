@@ -13,12 +13,11 @@ import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import { describe, expect, it } from "@effect/vitest";
 import { HOST_PROTOCOL_VERSION, LOCAL_HOST_ID, ThreadId } from "@gram/contracts";
 import type { HostBusy } from "@gram/contracts/host";
-import { Proc, ProcLive, pushWip, snapshotWip, wipRef, Worktrees, WorktreesLive } from "@gram/git";
+import { Proc, pushWip, snapshotWip, wipRef, Worktrees } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
-import { hasGit, makeRepo, removeDir, run, tempDir, write } from "../git/test-repo.ts";
+import { hasGit, removeDir, run, write } from "../git/test-repo.ts";
 import { makeAdmission } from "./admission.ts";
 import { HOST_RESTORE_MS, HOST_STEP_MARGIN_MS } from "./budgets.ts";
 import { attachmentsOnHost, fileReadsOn } from "./file-reads.ts";
@@ -34,55 +33,10 @@ import {
 import { reposOn } from "./repos.ts";
 import { noAgents, sessionsOnHost } from "./sessions.ts";
 import { STOPPING, stopOn } from "./stop.ts";
+import { FILE, IDLE, live, replaced, THREAD, worktree } from "./stop-test-fixtures.ts";
 import { terminalsOnHost } from "./terminals.ts";
 import { streamPair } from "./test-stream.ts";
 
-const IDLE: HostBusy = { turns: 0, terminals: 0, clones: 0, checks: 0 };
-const THREAD = ThreadId.make("thread-1");
-/** The tests' remote is a bare repository on disk. */
-const FILE = "file";
-const live = Effect.provide(WorktreesLive.pipe(Layer.provideMerge(ProcLive)));
-
-/** A repository with uncommitted work and a bare `origin` beside it, removed with the scope. */
-const worktree = Effect.gen(function* () {
-  const dir = tempDir();
-  yield* Effect.addFinalizer(() => Effect.sync(() => removeDir(dir)));
-  const repo = makeRepo(dir);
-  const origin = join(dir, "origin.git");
-  run(dir, "init", "--bare", "--quiet", origin);
-  run(repo, "remote", "add", "origin", origin);
-  write(join(repo, "tracked.txt"), "work in progress\n");
-  write(join(repo, "new.txt"), "untracked\n");
-  return { repo, origin };
-});
-
-/**
- * A stop on another disk, whose clones of the tests' remote are made under `disk`, or at `at`: the
- * path the machine's clone had on the disk that was lost.
- */
-const replaced = (origin: string, at?: string) =>
-  Effect.gen(function* () {
-    const disk = tempDir();
-    yield* Effect.addFinalizer(() => Effect.sync(() => removeDir(disk)));
-    const clone = at ?? join(disk, "clones", "widgets");
-    const asked: Array<string> = [];
-    const stop = stopOn({
-      proc: yield* Proc,
-      busy: Effect.succeed(IDLE),
-      admission: makeAdmission(),
-      protocols: FILE,
-      ensure: (url) =>
-        Effect.sync(() => {
-          asked.push(url);
-          if (!existsSync(clone)) {
-            mkdirSync(join(clone, ".."), { recursive: true });
-            run(disk, "clone", "--quiet", "--branch", "main", origin, clone);
-          }
-          return { path: realpathSync(clone) };
-        }),
-    });
-    return { disk, clone, asked, stop };
-  });
 /**
  * Keeps `repo`'s work as the thread's folder Gram names `as`, as a machine whose gate finds that
  * folder at `repo` does: each folder's work is kept under its own ref, and put back at `as`.
