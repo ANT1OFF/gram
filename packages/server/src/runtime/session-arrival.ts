@@ -8,6 +8,7 @@ import type {
 import * as Effect from "effect/Effect";
 import { randomUUID } from "node:crypto";
 import type { ThreadStore } from "../persistence/thread-store.ts";
+import { AGENT_NAMES } from "./agent-names.ts";
 import { relocatedText } from "./relocated-note.ts";
 import type { Runtime } from "./runtime-state.ts";
 import { isRestartMarker } from "./session-restarts.ts";
@@ -117,7 +118,7 @@ export const conversationLostNotice = (
 ) => ({
   type: "notify" as const,
   kind: "info" as const,
-  title: `The previous ${agent === "codex" ? "Codex" : "Claude"} conversation couldn't be found, so this thread continues in a ${conversationLost === "empty" ? "fresh session" : "new session given its recent turns"}.`,
+  title: `The previous ${agent === "claude" ? "Claude" : AGENT_NAMES[agent]} conversation couldn't be found, so this thread continues in a ${conversationLost === "empty" ? "fresh session" : "new session given its recent turns"}.`,
   threadId,
 });
 

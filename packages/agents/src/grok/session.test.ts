@@ -249,6 +249,7 @@ describe("Grok Build session content", () => {
 const fakeAgent = (
   options: {
     readonly promptFails?: AcpError;
+    readonly resumeFails?: AcpError;
     readonly asksAbout?: Json;
     readonly offers?: ReadonlyArray<string>;
   } = {},
@@ -284,6 +285,7 @@ const fakeAgent = (
               throw new AcpError(-32602, "Invalid params", "unknown model id");
             return {};
           case "session/resume":
+            if (options.resumeFails !== undefined) throw options.resumeFails;
             return { models: { currentModelId: "grok-4.7" } };
           case "_x.ai/mcp/list":
             return {
@@ -611,6 +613,27 @@ describe("Grok Build host", () => {
       "/tmp/b",
       undefined,
     ]);
+  });
+
+  it.each([
+    ["Path not found.", tmpdir(), "session-not-found"],
+    ["Path not found.", join(tmpdir(), "no-such-folder"), undefined],
+    ["The model is overloaded.", tmpdir(), undefined],
+    ["Couldn't load a plugin: path not found.", tmpdir(), undefined],
+  ])("a resume that fails with %s in %s is told as %s", async (message, cwd, reason) => {
+    const agent = fakeAgent({ resumeFails: new AcpError(-32603, message) });
+    const error = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const host = yield* hostWith(agent);
+          return yield* host
+            .open({ threadId: ThreadId.make("t"), cwd, resumeId: "old-session" })
+            .pipe(Effect.flip);
+        }),
+      ),
+    );
+    expect(error.reason).toBe(reason);
+    expect(error.message).toBe(`Couldn't resume the Grok Build session: ${message}`);
   });
 
   it("resumes the thread's own session rather than starting another", async () => {
