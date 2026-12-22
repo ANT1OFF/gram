@@ -40,7 +40,6 @@ export const missingState = (
     return { ...rest, ...(badge === undefined ? {} : { pr: badge }), missing: true } as const;
   });
 
-/** How the last checkout read stood to the PR, kept while GitHub still names the same head. */
 const standingOf = (carried: PrStatus | undefined) => (state: GitState) => {
   if (state.pr === undefined || carried === undefined) return state;
   if (state.pr.headRefOid !== carried.headRefOid) return state;
