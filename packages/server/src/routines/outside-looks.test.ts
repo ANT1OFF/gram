@@ -7,6 +7,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import {
+  type KeptRoutines,
   RoutineRegistry,
   type RoutineRegistryShape,
   type RoutineWatch,
@@ -41,12 +42,7 @@ const sees = (world: World, ...items: ReadonlyArray<RoutineEvent>) =>
 
 /** A scheduler that watches for every event it is told of. */
 const makeRegistry = () => {
-  let serving:
-    | {
-        readonly routines: Effect.Effect<ReadonlyArray<ToldRoutine>>;
-        readonly look: (key: string) => Effect.Effect<void>;
-      }
-    | undefined;
+  let serving: KeptRoutines | undefined;
   let told: ReadonlyArray<ToldRoutine> = [];
   let watching = true;
   const since = new Map<string, { readonly watch: string; readonly at: number }>();
@@ -67,9 +63,9 @@ const makeRegistry = () => {
       return found?.watch === JSON.stringify(watch) ? found.at : undefined;
     },
     changed: Effect.suspend(() => learn),
-    serve: (routines, look) =>
+    serve: (kept) =>
       Effect.suspend(() => {
-        serving = { routines, look };
+        serving = kept;
         return learn;
       }),
   };
@@ -80,6 +76,7 @@ const makeRegistry = () => {
       watching = false;
       since.clear();
     },
+    turnOff: (key: string) => Effect.suspend(() => serving!.turnOff(new Set([key]))),
     event: (key: string) => Effect.suspend(() => serving!.look(key)),
   };
 };
@@ -198,6 +195,13 @@ describe.skipIf(!hasGit)("event routines watched for outside", () => {
                   : undefined,
               ),
             );
+            const { nextRunAt } = yield* routineNow(id);
+            yield* TestClock.adjust(nextRunAt! - (yield* Clock.currentTimeMillis));
+            yield* settle;
+            const looks = world.eventLooks.length;
+            yield* TestClock.adjust("2 hours");
+            yield* settle;
+            expect(world.eventLooks.length).toBe(looks);
             yield* sees(world, ev(1), ev(2));
             yield* orchestration.setPaused(workspaceId, false);
             yield* workersAt(id, 1);
@@ -318,6 +322,48 @@ describe.skipIf(!hasGit)("a release's look across a restart", () => {
   );
 });
 
+describe.skipIf(!hasGit)("a routine whose person is gone", () => {
+  it.effect(
+    "is told of with its person, and once turned off runs for neither its time nor its event",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const registry = makeRegistry();
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const { id, workspaceId, project, key } = yield* quietRoutine(world);
+            const nightly = yield* addRoutine(workspaceId, {
+              name: "Nightly",
+              brief: "Audit.",
+              project: project.id,
+              schedule: { every: "hours", hours: 1 },
+            });
+            world.owners = new Map([["local", "person-1"]]);
+            yield* registry.shape.changed;
+            expect(registry.told().map(({ person }) => person)).toEqual(["person-1", "person-1"]);
+
+            yield* registry.turnOff(key);
+            yield* registry.turnOff(`routine:${workspaceId}:${nightly.id}`);
+            yield* waitReal(
+              "both off",
+              Effect.sync(() =>
+                registry.told().every(({ state }) => state === "off") ? true : undefined,
+              ),
+            );
+            yield* sees(world, ev(1), ev(2));
+            yield* registry.event(key);
+            yield* TestClock.adjust("3 hours");
+            yield* settle;
+            expect(yield* workersOf(id)).toEqual([]);
+            expect(yield* workersOf(nightly.id)).toEqual([]);
+          }),
+        ).pipe(Effect.provideService(RoutineRegistry, registry.shape));
+      }),
+    SLOW,
+  );
+});
+
 describe("lookedElsewhere", () => {
   const on = { event: "prReady" } as const;
   const trigger = { seeded: true, target: "o/r" } as const;
@@ -340,6 +386,7 @@ describe("outsideLookAt", () => {
     known: Partial<Parameters<typeof outsideLookAt>[2]> = {},
   ) =>
     outsideLookAt({ on, trigger }, now, {
+      paused: false,
       since: undefined,
       toldAt: undefined,
       dueAt: undefined,

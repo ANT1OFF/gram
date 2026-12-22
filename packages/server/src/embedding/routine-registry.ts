@@ -34,6 +34,8 @@ export interface ToldRoutine {
   readonly key: string;
   readonly workspace: string;
   readonly workspaceName: string;
+  /** Whose machine its workspace's orchestrator is on, where it is someone's: whom it runs for. */
+  readonly person?: string | undefined;
   readonly name: string;
   /** "weekdays at 09:00", "when CI fails on main". */
   readonly when: string;
@@ -42,6 +44,13 @@ export interface ToldRoutine {
   readonly nextRunAt?: string | undefined;
   readonly lastRun?: { readonly at: string; readonly outcome: RoutineRunOutcome } | undefined;
   readonly watch?: RoutineWatch | undefined;
+}
+
+/** The routines where they are kept, for the registry to read and act on. */
+export interface KeptRoutines {
+  readonly routines: Effect.Effect<ReadonlyArray<ToldRoutine>>;
+  readonly look: (key: string) => Effect.Effect<void>;
+  readonly turnOff: (keys: ReadonlySet<string>) => Effect.Effect<void>;
 }
 
 export interface RoutineRegistryShape {
@@ -54,13 +63,10 @@ export interface RoutineRegistryShape {
   /**
    * Tells the scheduler `routines` now and at every change, and hands `look` each routine whose
    * event it saw, or whose event it stopped watching for. A look asked for has it told again, so it
-   * can say what it watches for by now.
-   * Called once, when the routines are armed.
+   * can say what it watches for by now, and which are to be turned off, which `turnOff` does before
+   * any look. Called once, when the routines are armed.
    */
-  readonly serve: (
-    routines: Effect.Effect<ReadonlyArray<ToldRoutine>>,
-    look: (key: string) => Effect.Effect<void>,
-  ) => Effect.Effect<void>;
+  readonly serve: (kept: KeptRoutines) => Effect.Effect<void>;
 }
 
 /**
@@ -81,8 +87,8 @@ export const RoutineRegistry = Context.Reference<RoutineRegistryShape>(
 
 const watchKey = (watch: RoutineWatch) => JSON.stringify([watch.event, watch.repo, watch.branch]);
 
-const watchingIn = (body: unknown): ReadonlySet<string> => {
-  const keys = Predicate.isObject(body) ? body["watching"] : undefined;
+const keysIn = (body: unknown, list: "watching" | "off"): ReadonlySet<string> => {
+  const keys = Predicate.isObject(body) ? body[list] : undefined;
   return new Set(Array.isArray(keys) ? keys.filter((key) => typeof key === "string") : []);
 };
 
@@ -139,7 +145,7 @@ export const RoutineRegistryLive = Layer.effect(
       );
     });
 
-    const tell = (current: Effect.Effect<ReadonlyArray<ToldRoutine>>) =>
+    const tell = ({ routines: current, turnOff }: KeptRoutines) =>
       Effect.gen(function* () {
         if (scheduler === undefined || !(yield* embedding.on)) return;
         const asked = looksAsked;
@@ -153,7 +159,9 @@ export const RoutineRegistryLive = Layer.effect(
           accept: [KEEPS_NO_ROUTINES],
         });
         const body = yield* Effect.promise(() => response.json().catch(() => undefined));
-        const watching = response.ok ? watchingIn(body) : new Set<string>();
+        const watching = response.ok ? keysIn(body, "watching") : new Set<string>();
+        const off = response.ok ? keysIn(body, "off") : new Set<string>();
+        if (off.size > 0) yield* turnOff(off);
         const at = yield* Clock.currentTimeMillis;
         const last = new Map(watched);
         watched.clear();
@@ -189,31 +197,31 @@ export const RoutineRegistryLive = Layer.effect(
         return found?.watch === watchKey(watch) ? found.since : undefined;
       },
       changed,
-      serve: (routines, look) =>
+      serve: (kept) =>
         Effect.gen(function* () {
           if (scheduler === undefined) return;
           yield* changed;
-          yield* Queue.take(stale).pipe(
-            Effect.andThen(tell(routines)),
-            Effect.forever,
-            Effect.forkIn(scope),
-          );
-          yield* Queue.take(seen).pipe(
-            Effect.flatMap((key) =>
-              look(key).pipe(
+          const lookAt = (key: string) =>
+            kept
+              .look(key)
+              .pipe(
                 Effect.catchCause((cause) =>
                   Effect.logWarning("routine not looked at for its event; trying again").pipe(
                     Effect.annotateLogs({ key, cause: Cause.pretty(cause) }),
                     Effect.andThen(
                       Effect.sleep(RETRY_EVERY).pipe(
                         Effect.andThen(Queue.offer(seen, key)),
+                        Effect.andThen(changed),
                         Effect.forkIn(scope),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ),
+              );
+          yield* Queue.take(stale).pipe(
+            Effect.andThen(tell(kept)),
+            Effect.andThen(Queue.clear(seen)),
+            Effect.flatMap((keys) => Effect.forEach(new Set(keys), lookAt, { discard: true })),
             Effect.forever,
             Effect.forkIn(scope),
           );

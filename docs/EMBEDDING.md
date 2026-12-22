@@ -163,7 +163,7 @@ Authorization: Bearer <GRAM_SCHEDULER_TOKEN>
 
 { "routines": [
   { "key": "routine:ws-1:nightly", "workspace": "ws-1", "workspaceName": "Web",
-    "name": "Nightly audit", "when": "daily at 02:00", "state": "on",
+    "person": "user-7", "name": "Nightly audit", "when": "daily at 02:00", "state": "on",
     "nextRunAt": "2026-01-02T02:00:00.000Z",
     "lastRun": { "at": "2026-01-01T02:00:00.000Z", "outcome": "started" } },
   { "key": "routine:ws-1:ci", "workspace": "ws-1", "workspaceName": "Web",
@@ -181,6 +181,12 @@ Authorization: Bearer <GRAM_SCHEDULER_TOKEN>
   watches for: name only those whose events are known to arrive. The server goes on looking for the
   others by itself, and for one the scheduler no longer names. A scheduler that keeps no routines
   answers `404`; it is asked again every 15 minutes, since another may have taken its place.
+
+- `person` is the subject whose machine the workspace's orchestrator is on, where it is someone's: the
+  one the routine runs for. The answer may also carry `"off": ["routine:ws-1:nightly"]`, the
+  routines to stop because that person is gone. The server turns them off as the user's switch does,
+  before it looks at any, and tells the workspace's orchestrator. Someone can turn them on again.
+  To have it ask at once, call it as for an event.
 
 When such an event comes, the scheduler calls the server, starting it if it has to:
 

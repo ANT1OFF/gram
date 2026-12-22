@@ -9,7 +9,12 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { Embedding } from "./embedding.ts";
 import { EmbedInbound, type EmbedHandler } from "./inbound.ts";
-import { RoutineRegistry, RoutineRegistryLive, type ToldRoutine } from "./routine-registry.ts";
+import {
+  type KeptRoutines,
+  RoutineRegistry,
+  RoutineRegistryLive,
+  type ToldRoutine,
+} from "./routine-registry.ts";
 
 interface Call {
   readonly path: string;
@@ -85,6 +90,13 @@ const withRegistry = <A, E, R>(
   );
 };
 
+const serve = (
+  registry: (typeof RoutineRegistry)["Service"],
+  routines: KeptRoutines["routines"],
+  look: KeptRoutines["look"],
+  turnOff: KeptRoutines["turnOff"] = () => Effect.void,
+) => registry.serve({ routines, look, turnOff });
+
 /** Waits for what the registry learnt from an answer it has just been sent. */
 const until = (label: string, done: () => boolean) =>
   Effect.gen(function* () {
@@ -104,7 +116,7 @@ describe("RoutineRegistry", () => {
           const routines = yield* Ref.make<ReadonlyArray<ToldRoutine>>([ci]);
           yield* TestClock.setTime(1000);
           const looked: Array<string> = [];
-          yield* registry.serve(Ref.get(routines), (key) =>
+          yield* serve(registry, Ref.get(routines), (key) =>
             Effect.sync(() => void looked.push(key)),
           );
           expect(yield* Queue.take(calls)).toEqual({
@@ -150,7 +162,7 @@ describe("RoutineRegistry", () => {
       answer.status = 503;
       yield* withRegistry(url, (registry) =>
         Effect.gen(function* () {
-          yield* registry.serve(Effect.succeed([ci]), () => Effect.void);
+          yield* serve(registry, Effect.succeed([ci]), () => Effect.void);
           yield* Queue.take(calls);
           expect(registry.watchedSince(ci.key, watch)).toBeUndefined();
           answer.status = 200;
@@ -178,7 +190,7 @@ describe("RoutineRegistry", () => {
           // Before the routines are armed, as a server started for the event gets it.
           expect((yield* look({ keys: ["routine:w:ci", "routine:w:ci"] })).status).toBe(200);
           const looked = yield* Deferred.make<string>();
-          yield* registry.serve(Effect.succeed([]), (key) =>
+          yield* serve(registry, Effect.succeed([]), (key) =>
             Deferred.succeed(looked, key).pipe(Effect.asVoid),
           );
           expect(yield* Deferred.await(looked)).toBe("routine:w:ci");
@@ -195,7 +207,8 @@ describe("RoutineRegistry", () => {
           const look = routes.get("POST routines/look")!;
           let lists = 0;
           let looks = 0;
-          yield* registry.serve(
+          yield* serve(
+            registry,
             Effect.suspend(() => (++lists === 1 ? Effect.die("no list") : Effect.succeed([ci]))),
             () => Effect.suspend(() => (++looks === 1 ? Effect.die("no look") : Effect.void)),
           );
@@ -214,11 +227,34 @@ describe("RoutineRegistry", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("turns off what the scheduler says to, before it looks at any", () =>
+    Effect.gen(function* () {
+      const { url, answer } = yield* scheduler;
+      yield* withRegistry(url, (registry, routes) =>
+        Effect.gen(function* () {
+          const did: Array<string> = [];
+          yield* serve(
+            registry,
+            Effect.succeed([ci]),
+            (key) => Effect.sync(() => void did.push(`look ${key}`)),
+            (keys) => Effect.sync(() => void did.push(`off ${[...keys].join()}`)),
+          );
+          yield* until("watched", () => registry.watchedSince(ci.key, watch) !== undefined);
+          expect(did).toEqual([]);
+          answer.body = { watching: [], off: [ci.key] };
+          expect((yield* routes.get("POST routines/look")!({ keys: [ci.key] })).status).toBe(200);
+          yield* until("looked at", () => did.length > 1);
+          expect(did[0]).toBe(`off ${ci.key}`);
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("is nothing without a scheduler", () =>
     withRegistry(undefined, (registry) =>
       Effect.gen(function* () {
         expect(yield* registry.outside).toBe(false);
-        yield* registry.serve(Effect.die("asked for the routines"), () => Effect.void);
+        yield* serve(registry, Effect.die("asked for the routines"), () => Effect.void);
       }),
     ),
   );

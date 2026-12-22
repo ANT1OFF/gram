@@ -46,6 +46,7 @@ export const routineWatchOf = (routine: {
  * When an event routine looks next on a server that is started for its waits, where every look
  * costs a start: seldom, once its events are watched for outside (`since`) and it has looked since
  * that began and since the last event it was told of (`toldAt`). Until then, as often as anywhere.
+ * Seldom too while `paused`: nothing would run, and its workspace's resuming has it look at once.
  */
 export const outsideLookAt = (
   routine: {
@@ -54,6 +55,7 @@ export const outsideLookAt = (
   },
   now: number,
   known: {
+    readonly paused: boolean;
     readonly since: number | undefined;
     readonly toldAt: number | undefined;
     readonly dueAt: number | undefined;
@@ -62,6 +64,7 @@ export const outsideLookAt = (
   const every = Duration.toMillis(pollEveryOf(routine.on));
   const slow = Duration.toMillis(ROUTINE_SLOW_LOOK);
   const seldom = Duration.toMillis(ROUTINE_FALLBACK_LOOK);
+  if (known.paused) return now + seldom;
   const { misses = 0, problem, lookedAt } = routine.trigger ?? {};
   if (misses > 0) return now + Math.min(every * 2 ** Math.min(misses - 1, 10), seldom);
   if (problem !== undefined) {
@@ -104,6 +107,7 @@ export const toldRoutineOf = (
   key: string,
   routine: WorkspaceRoutine,
   runs: RoutineState,
+  person: string | undefined,
 ): ToldRoutine => {
   const state = routine.off === true ? "off" : paused === undefined ? "on" : "paused";
   const armed = state === "on" && runs.scheduleKey === routineWhenKey(routine);
@@ -112,6 +116,7 @@ export const toldRoutineOf = (
     key,
     workspace: workspace.id,
     workspaceName: workspace.name,
+    ...(person === undefined ? {} : { person }),
     name: routine.name,
     when: routineWhenText(routine),
     state,

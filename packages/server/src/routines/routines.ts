@@ -37,6 +37,8 @@ import * as Stream from "effect/Stream";
 import { RoutineRegistry, type ToldRoutine } from "../embedding/routine-registry.ts";
 import { Timers } from "../embedding/timers.ts";
 import { EventHub } from "../events/event-hub.ts";
+import { ownerSubject, threadOwner } from "../host/ownership.ts";
+import { WorkerHosts } from "../host/worker-host.ts";
 import { redactText } from "../logging/redact.ts";
 import { isLiveWorker } from "../orchestration/ledger.ts";
 import { readOutbox, workerThreadId } from "../orchestration/outbox.ts";
@@ -51,6 +53,7 @@ import { mergeLook, requeued } from "./event-queue.ts";
 import { lookContextOf, pollEveryOf, RoutineEventSources } from "./events.ts";
 import { lookedElsewhere, outsideLookAt, routineWatchOf, toldRoutineOf } from "./outside-looks.ts";
 import { nextRunAfter, runStamp } from "./schedule.ts";
+import { turnOffRoutines } from "./turn-off.ts";
 
 /** How long after the server starts a run it missed while Gram was closed runs. */
 export const ROUTINE_CATCH_UP_DELAY = Duration.minutes(1);
@@ -276,6 +279,7 @@ export const RoutinesLive = Layer.effect(
     const sources = yield* RoutineEventSources;
     const clock = yield* Timers;
     const registry = yield* RoutineRegistry;
+    const { ownerOf } = yield* WorkerHosts;
     const toldAt = new Map<string, number>();
     const pausedSeen = new Set<WorkspaceId>();
     const timers = yield* FiberMap.make<string>();
@@ -801,6 +805,7 @@ export const RoutinesLive = Layer.effect(
           looked === undefined && stored.nextRunAt! > now ? stored.nextRunAt : undefined;
         const look = (yield* registry.outside)
           ? outsideLookAt({ ...routine, on: stored.on! }, now, {
+              paused: state.paused !== undefined,
               since:
                 watch === undefined
                   ? undefined
@@ -1170,15 +1175,26 @@ export const RoutinesLive = Layer.effect(
       }),
     );
 
+    const personOf = (state: WorkspaceState) =>
+      Effect.gen(function* () {
+        const holder = yield* holderOf(state);
+        if (holder === undefined) return undefined;
+        const thread = yield* store.getThread(holder).pipe(Effect.option);
+        return thread._tag === "Some"
+          ? ownerSubject(threadOwner(ownerOf, thread.value))
+          : undefined;
+      });
+
     const told = Effect.gen(function* () {
       const states = yield* store.listWorkspaces;
       const all: Array<ToldRoutine> = [];
       for (const state of states) {
         const workspaceId = state.workspace.id;
+        const person = yield* personOf(state);
         for (const { routine, id, state: runs } of yield* list(workspaceId).pipe(
           Effect.orElseSucceed(() => []),
         )) {
-          all.push(toldRoutineOf(state, outsideKey(workspaceId, id), routine, runs));
+          all.push(toldRoutineOf(state, outsideKey(workspaceId, id), routine, runs, person));
         }
       }
       return all;
@@ -1205,7 +1221,11 @@ export const RoutinesLive = Layer.effect(
       if (started) return;
       yield* sync(undefined, true);
       started = true;
-      yield* registry.serve(told, lookNow);
+      yield* registry.serve({
+        routines: told,
+        look: lookNow,
+        turnOff: (keys) => turnOffRoutines(store, orchestration, outsideKey, keys),
+      });
     });
 
     return Routines.of({ list, runNow, start });
