@@ -30,11 +30,16 @@ import {
 const PEEK_OPEN_MS = 220;
 const PEEK_CLOSE_MS = 160;
 const PEEK_FOOT = 10;
+const PEEK_HEADING_AND_ROW = 72;
 
 const placePeek = (peek: HTMLDivElement | null) => {
   const row = peek?.previousElementSibling;
   if (peek === null || !(row instanceof HTMLElement)) return undefined;
   const bubble = peek.closest<HTMLElement>("[data-testid=companion-bubble]");
+  const footer = bubble?.querySelector<HTMLElement>(
+    ":scope > form, :scope > [data-testid=companion-activity-tool]",
+  );
+  const more = footer?.querySelector<HTMLElement>(".companion-more");
   const below = peek
     .closest<HTMLElement>("[data-placement]")
     ?.dataset["placement"]?.startsWith("below");
@@ -46,12 +51,20 @@ const placePeek = (peek: HTMLDivElement | null) => {
     }
     const top = row.offsetTop + row.offsetHeight;
     peek.style.top = `${top}px`;
-    peek.style.maxHeight = `calc(100% - ${top + PEEK_FOOT}px)`;
+    if (footer) {
+      const aboveFooter = footer.offsetTop - top - 4;
+      const aboveButtons = aboveFooter + (more?.offsetTop ?? 0);
+      const room = Math.min(aboveButtons, Math.max(aboveFooter, PEEK_HEADING_AND_ROW));
+      peek.style.maxHeight = `${Math.max(0, room)}px`;
+    } else {
+      peek.style.maxHeight = `calc(100% - ${top + PEEK_FOOT}px)`;
+    }
     if (below === true && bubble !== null)
       bubble.style.minHeight = `${Math.ceil(top + peek.scrollHeight + 12)}px`;
   };
   const observer = new ResizeObserver(fit);
   observer.observe(row);
+  if (footer) observer.observe(footer);
   if (peek.offsetParent !== null) observer.observe(peek.offsetParent);
   for (const child of peek.children) observer.observe(child);
   fit();

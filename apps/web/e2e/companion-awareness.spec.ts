@@ -422,25 +422,59 @@ test("Look is an icon in the message box that shows only while the window it wou
   await expect(look).toBeVisible();
 });
 
-test("the top line's peek opens under it, so Activity still opens the side panel", async ({
-  page,
-}) => {
-  await page.addInitScript(() => sessionStorage.setItem("gram.mock.orchestration", "realistic"));
-  const bubble = await start(page);
-  await expect(bubble.getByTestId("companion-activity")).toHaveCount(0);
-  await expect(bubble.getByTestId("companion-activity-tool")).toHaveAttribute("data-mark", "new");
+for (const corner of ["top-right", "bottom-right"] as const) {
+  test(`${corner}: the top line's peek leaves fresh and folded Activity clickable`, async ({
+    page,
+  }) => {
+    await page.addInitScript((compact) => {
+      sessionStorage.setItem("gram.mock.orchestration", "realistic");
+      if (compact) {
+        localStorage.setItem(
+          "gram.companion",
+          JSON.stringify({ state: { sizes: { chat: { width: 340, height: 270 } } }, version: 1 }),
+        );
+      }
+    }, corner === "bottom-right");
+    const bubble = await start(page, {}, corner);
+    await expect(bubble.getByTestId("companion-activity")).toHaveCount(0);
+    const activity = bubble.getByTestId("companion-activity-tool");
+    await expect(activity).toHaveAttribute("data-mark", "new");
 
-  const line = bubble.getByTestId("companion-topline");
-  await line.hover();
-  const peek = bubble.getByTestId("companion-peek");
-  await expect(peek).toBeVisible();
-  const row = (await line.boundingBox())!;
-  expect((await peek.boundingBox())!.y).toBeGreaterThanOrEqual(row.y + row.height);
+    const line = bubble.getByTestId("companion-topline");
+    await line.hover();
+    const peek = bubble.getByTestId("companion-peek");
+    await expect(peek).toBeVisible();
+    const row = (await line.boundingBox())!;
+    expect((await peek.boundingBox())!.y).toBeGreaterThanOrEqual(row.y + row.height);
 
-  await page.mouse.move(5, 790);
-  await bubble.getByTestId("companion-activity-tool").click({ timeout: 5_000 });
-  await expect(page.getByTestId("companion-side")).toHaveAttribute("data-tab", "activity");
-});
+    const receivesClick = () =>
+      activity.evaluate((button) => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+      });
+    expect(await receivesClick()).toBe(true);
+    const side = page.getByTestId("companion-side");
+    await activity.click({ timeout: 5_000 });
+    await expect(side).toHaveAttribute("data-tab", "activity");
+    await side.getByRole("button", { name: "Minimise" }).click();
+    const input = bubble.locator("#companion-input");
+    await input.fill("A draft\non three\nlines");
+    await line.hover();
+    await expect(peek).toBeVisible();
+    const tasks = peek.getByTestId("companion-task");
+    await expect(tasks.first()).toBeInViewport({ ratio: 0.9 });
+    const lastTask = tasks.last();
+    await lastTask.scrollIntoViewIfNeeded();
+    await expect(lastTask).toBeInViewport();
+    const more = (await bubble.getByTestId("companion-more").boundingBox())!;
+    const folded = (await activity.boundingBox())!;
+    expect(Math.abs(folded.y + folded.height / 2 - (more.y + more.height / 2))).toBeLessThan(4);
+    expect(await receivesClick()).toBe(true);
+    await activity.click({ timeout: 5_000 });
+    await expect(side).toHaveAttribute("data-tab", "activity");
+    await expect(input).toHaveValue("A draft\non three\nlines");
+  });
+}
 
 test("with the chat at its widest, the side panel fits the window's width cap and Minimise stays reachable", async ({
   page,

@@ -428,20 +428,22 @@ export function Say({
             className="companion-input max-h-24 min-w-0 flex-1 resize-none bg-transparent py-1 text-body leading-snug outline-none [field-sizing:content]"
           />
         </span>
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost"
-          className="companion-more order-first rounded-full"
-          aria-label={toolsOpen ? "Hide more" : "More"}
-          aria-expanded={toolsOpen}
-          aria-controls="companion-tools"
-          data-testid="companion-more"
-          onClick={() => setToolsOpen(!toolsOpen)}
-        >
-          <Plus />
-        </Button>
-        {besideMore && <span className="order-first self-center">{besideMore}</span>}
+        <span className="order-first flex shrink-0 items-center gap-1">
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            className="companion-more rounded-full"
+            aria-label={toolsOpen ? "Hide more" : "More"}
+            aria-expanded={toolsOpen}
+            aria-controls="companion-tools"
+            data-testid="companion-more"
+            onClick={() => setToolsOpen(!toolsOpen)}
+          >
+            <Plus />
+          </Button>
+          {besideMore}
+        </span>
         <span
           id="companion-tools"
           data-testid="companion-tools"
