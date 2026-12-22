@@ -1,0 +1,55 @@
+{
+  "title": "Companion orb and cards",
+  "slug": "companion-orb-and-cards",
+  "status": "approved",
+  "template": "options",
+  "current": 7,
+  "approved": 7,
+  "directions": [
+    {
+      "name": "A Edge",
+      "board": "a-edge",
+      "shots": {
+        "dark": "shots/a-edge-v7-dark.png",
+        "light": "shots/a-edge-v7-light.png"
+      }
+    }
+  ],
+  "versions": [
+    {
+      "n": 1,
+      "file": "v1.html",
+      "created": "2026-12-22"
+    },
+    {
+      "n": 2,
+      "file": "v2.html",
+      "created": "2026-12-22"
+    },
+    {
+      "n": 3,
+      "file": "v3.html",
+      "created": "2026-12-22"
+    },
+    {
+      "n": 4,
+      "file": "v4.html",
+      "created": "2026-12-22"
+    },
+    {
+      "n": 5,
+      "file": "v5.html",
+      "created": "2026-12-22"
+    },
+    {
+      "n": 6,
+      "file": "v6.html",
+      "created": "2026-12-22"
+    },
+    {
+      "n": 7,
+      "file": "v7.html",
+      "created": "2026-12-22"
+    }
+  ]
+}

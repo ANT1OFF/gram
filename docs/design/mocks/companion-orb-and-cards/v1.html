@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Companion orb and cards · v1</title>
+    <link rel="stylesheet" href="kit/tokens.css" />
+    <link rel="stylesheet" href="kit/kit.css" />
+    <link rel="stylesheet" href="v1.css" />
+    <script src="kit/kit.js" defer></script>
+    <script src="v1.js" defer></script>
+  </head>
+  <body class="mock">
+    <main class="mock-canvas">
+      <p class="mock-note">
+        Compare at 40 px. Click the face to close chat, hover to peek, then open it again. Try
+        Activity beside +, or choose Rest then Approval to see a drop. Right-click to customize.
+      </p>
+      <section
+        class="board"
+        data-name="A Edge"
+        data-size="560x440"
+        data-states="Reply,Working,Approval,Failed,Quiet,Rest"
+      >
+        <div class="board-frame"></div>
+      </section>
+      <section
+        class="board"
+        data-name="B Header"
+        data-size="560x440"
+        data-states="Reply,Working,Approval,Failed,Quiet,Rest"
+      >
+        <div class="board-frame"></div>
+      </section>
+    </main>
+
+    <template id="example">
+      <div class="compare row between wrap">
+        <div class="choices row" role="group" aria-label="Compare at actual size">
+          <button type="button" data-version="current" aria-pressed="false">
+            <span class="mote"></span>Today
+          </button>
+          <button type="button" data-version="proposed" aria-pressed="true">
+            <span class="orb"></span>Proposed
+          </button>
+        </div>
+        <div class="row">
+          <select aria-label="Chat size">
+            <option>340 px</option>
+            <option>280 × 200</option>
+            <option hidden>Custom</option>
+          </select>
+          <button type="button" class="scale" aria-pressed="false">125% text</button>
+        </div>
+      </div>
+      <div class="desk">
+        <div class="anchor">
+          <button type="button" class="face" aria-expanded="true">
+            <span class="art orb"></span>
+            <span class="count" hidden>1</span>
+            <span class="dnd" hidden><i data-icon="clock"></i></span>
+          </button>
+          <div class="hint glass" role="tooltip" hidden></div>
+          <button type="button" class="drop glass" hidden>
+            <span class="meta"></span><span class="summary"></span>
+          </button>
+          <div class="custom glass stack" hidden>
+            <h3>Customize</h3>
+            <div class="row between">
+              <span>Skin</span>
+              <div class="segmented">
+                <button type="button" data-skin="orb" aria-pressed="true">Orb</button>
+                <button type="button" data-skin="mote" aria-pressed="false">Mote</button>
+              </div>
+            </div>
+            <label class="row between">Still <input type="checkbox" name="still" /></label>
+            <label class="row between"
+              >Solid background <input type="checkbox" name="solid"
+            /></label>
+            <button type="button" class="btn" data-action="reset">Reset size</button>
+          </div>
+          <section class="chat glass" aria-label="Gram companion">
+            <span class="grip" aria-hidden="true"></span>
+            <div class="top">
+              <button type="button" class="status" aria-expanded="false">
+                <span class="topic">Search</span>
+                <span class="meta row"
+                  ><span class="mark"></span><span class="line truncate"></span
+                ></span>
+                <i data-icon="down"></i>
+              </button>
+            </div>
+            <div class="history">
+              <div class="exchange">
+                <p class="mine">Where does Esc take me?</p>
+                <p class="answer"></p>
+                <p class="receipt meta" hidden></p>
+              </div>
+              <div class="peek" hidden>
+                <span class="detail"></span>
+                <button
+                  type="button"
+                  class="btn ghost icon"
+                  data-action="back"
+                  aria-label="Back to chat"
+                >
+                  <i data-icon="x"></i>
+                </button>
+              </div>
+            </div>
+            <article class="approval" hidden>
+              <div class="request">
+                <div class="meta">Orchestrator · <span>Approval</span></div>
+                <strong>Run the search tests?</strong>
+                <code>bun run test search</code>
+              </div>
+              <div class="row verbs">
+                <button type="button" class="btn primary" data-action="allow">Allow once</button>
+                <button type="button" class="btn ghost" data-action="deny">Deny</button>
+              </div>
+            </article>
+            <form class="write">
+              <textarea rows="1" aria-label="Message" spellcheck="false">
+Keep the scroll position too.</textarea>
+              <div class="tools row">
+                <button
+                  type="button"
+                  class="btn ghost icon more"
+                  aria-label="More"
+                  aria-expanded="false"
+                >
+                  <i data-icon="plus"></i>
+                </button>
+                <button
+                  type="button"
+                  class="btn ghost activity"
+                  aria-label="Show activity"
+                ></button>
+                <div class="menu glass" hidden>
+                  <button type="button" class="btn ghost" data-action="look">Look at this</button>
+                  <button type="button" class="btn ghost" data-action="custom">Customize</button>
+                </div>
+              </div>
+              <button type="submit" class="btn primary icon send" aria-label="Send">
+                <i data-icon="up"></i>
+              </button>
+              <div class="consent meta" hidden>
+                Window picture · Not sent yet
+                <button type="button" class="btn ghost" data-action="omit">Not this time</button>
+              </div>
+            </form>
+          </section>
+          <aside class="side glass" aria-label="Activity" hidden>
+            <div class="row between">
+              <h3>Activity</h3>
+              <button
+                type="button"
+                class="btn ghost icon"
+                data-action="fold"
+                aria-label="Back to chat"
+              >
+                <i data-icon="x"></i>
+              </button>
+            </div>
+            <div class="steps stack">
+              <strong>Search</strong>
+              <div class="row"><i data-icon="check"></i>Read keyboard shortcuts</div>
+              <div class="row"><i data-icon="check"></i>Check focus after closing a result</div>
+              <div class="last row"></div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </template>
+  </body>
+</html>

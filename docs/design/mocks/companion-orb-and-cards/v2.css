@@ -1,0 +1,613 @@
+/* The v1 stylesheet holds Edge's geometry, typescale, resizing and still orb. */
+.mock-canvas {
+  padding-inline: 0;
+}
+.board {
+  width: 656px;
+  margin: auto;
+}
+.board-label,
+.settings,
+.notes {
+  padding-inline: 8px;
+}
+html[data-mock-focus] .board[data-focused] :is(.board-label, .settings, .notes) {
+  width: min(100%, 672px);
+  margin-inline: auto;
+  padding: 8px;
+}
+html[data-mock-focus] .board[data-focused] .board-frame {
+  margin-block: 8px;
+}
+.settings {
+  font-size: 13px;
+  justify-content: space-between;
+}
+.settings select,
+.scale {
+  font: inherit;
+  padding: 6px 8px;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--fg-muted);
+  border: 1px solid var(--border-subtle);
+  cursor: pointer;
+}
+.settings option,
+.scale[aria-pressed="true"] {
+  background: var(--surface-3);
+  color: var(--fg);
+}
+.settings .segmented button {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.notes {
+  color: var(--fg-muted);
+  font-size: 13px;
+  display: grid;
+  gap: 4px;
+}
+@media (max-width: 580px) {
+  .settings {
+    justify-content: center;
+  }
+  .settings .segmented {
+    flex-basis: 100%;
+    justify-content: center;
+  }
+  .settings .segmented button {
+    flex: 1;
+  }
+}
+
+/* Illustration only. Pair a pale evening and a deep blue night with the same shoreline. */
+.board-frame {
+  --snow: light-dark(var(--surface-3), var(--on-accent));
+  --ink: color-mix(in oklab, light-dark(var(--fg),var(--surface-1)) 85%,var(--accent));
+  --deep: color-mix(in oklab, var(--ink) 72%,var(--info));
+  --near: color-mix(in oklab,var(--deep) 72%,var(--selection));
+  --mid: color-mix(in oklab,var(--near) 64%,var(--selection));
+  --far: color-mix(in oklab,var(--mid) 58%,var(--dusk));
+  --mist: color-mix(in oklab,var(--sunlight) 72%,var(--selection));
+  --sunlight: light-dark(
+    color-mix(in oklab,var(--snow) 84%,var(--warning)),color-mix(
+      in oklab,var(--merged) 50%,var(--info)
+    )
+  );
+  --dusk: light-dark(
+    color-mix(in oklab,var(--selection) 42%,var(--surface-2)),color-mix(
+      in oklab,var(--accent) 42%,var(--deep)
+    )
+  );
+  --zenith: light-dark(color-mix(in oklab,var(--selection) 62%,var(--info)), var(--ink));
+  isolation: isolate;
+  box-shadow: 0 0 0 1px var(--hair);
+}
+.wallpaper,
+.pattern {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: -1;
+}
+#stars {
+  opacity: 0.64;
+}
+[data-backdrop="pale"] .pattern {
+  background: var(--snow);
+}
+[data-backdrop="dark"] .pattern {
+  background: var(--ink);
+}
+[data-backdrop="busy"] .pattern {
+  background: repeating-linear-gradient(
+    115deg,
+    var(--ink) 0 9px,
+    var(--accent) 9px 18px,
+    var(--snow) 18px 26px,
+    var(--info) 26px 27px
+  );
+}
+.board-frame .desk {
+  padding: 76px 4px 44px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.board-frame.edge .anchor {
+  width: min(340px, calc(100% - 48px));
+  margin-right: 48px;
+  max-width: none;
+  --face-x: calc(100% + 8px);
+  --face-y: 0px;
+  --start: 0px;
+}
+.board-frame .chat {
+  max-width: 100%;
+}
+@container (width < 404px) {
+  .board-frame .desk {
+    padding-inline: 2px 4px;
+  }
+  .board-frame.edge .anchor {
+    width: min(340px, calc(100% - 44px));
+    margin-right: 44px;
+    --face-x: calc(100% + 4px);
+  }
+}
+@container (width < 330px) {
+  .board-frame.edge .anchor {
+    width: min(280px, 100%);
+    margin-right: 0;
+    --start: 48px;
+    --face-x: calc(100% - 40px);
+  }
+}
+.edge .anchor :is(.hint, .drop, .custom) {
+  width: min(280px, 100%);
+  margin-inline: auto 0;
+}
+@container (width < 330px) {
+  .edge .anchor :is(.hint, .drop, .custom) {
+    width: calc(100% - 48px);
+    margin-inline: 0 auto;
+  }
+}
+.board-frame .orb {
+  filter: none;
+}
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  .board-frame:not(.still) .face:hover {
+    --look-x: -1.4px;
+    --look-y: .5px;
+  }
+}
+
+/* In a transparent window, the desktop is unsampled. The bevel is inside the
+   silhouette, including the contact shadow. Only the optional app view needs blur. */
+.edge {
+  --light: light-dark(var(--surface-3),var(--on-accent));
+  --shadow: light-dark(var(--fg),var(--surface-1));
+  --film: light-dark(
+    color-mix(in srgb,var(--selection) 13%,var(--surface-3)),color-mix(
+      in srgb,var(--surface-3) 91%,var(--selection)
+    )
+  );
+  --tint: color-mix(in srgb,var(--selection) 25%,transparent);
+  --shine: light-dark(
+    color-mix(in srgb,var(--light) 96%,transparent),color-mix(in srgb,var(--light) 46%,transparent)
+  );
+  --glint: color-mix(in srgb,var(--light) 76%,transparent);
+  --cast: color-mix(in srgb,var(--accent) 24%,transparent);
+  --edge: color-mix(in srgb,var(--shadow) 28%,transparent);
+  --fade: color-mix(in srgb,var(--light) 12%,transparent);
+  --inset: color-mix(in srgb,var(--shadow) 10%,transparent);
+  --soft: color-mix(in srgb,var(--fg) 6%,transparent);
+}
+.edge .anchor .glass {
+  --density: 95%;
+  position: relative;
+  isolation: isolate;
+  border-radius: 26px 14px 26px 26px;
+  background: var(--surface-3);
+  box-shadow: inset 0 0 0 1px var(--hair);
+  backdrop-filter: none;
+}
+.edge .anchor .side,
+.edge .anchor .menu {
+  position: absolute;
+}
+.edge .anchor .menu {
+  border-radius: 16px;
+}
+.edge .anchor .hint {
+  border-radius: 20px 12px 20px 20px;
+}
+@media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) {
+  .edge:not(.solid) .anchor .glass {
+    background: linear-gradient(
+      165deg,
+      var(--fade),
+      transparent 38%,
+      var(--inset) 68%,
+      var(--fade) 84%,
+      var(--edge)
+    );
+    box-shadow:
+      inset 0 0 0 1px var(--edge),
+      inset 0 2px 2px var(--fade),
+      inset 1px 0 4px var(--fade),
+      inset 0 -2px 2px var(--inset),
+      inset 0 -6px 10px -7px var(--edge);
+  }
+  .edge:not(.solid) .glass::before,
+  .edge:not(.solid) .glass::after {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+    inset: 1px;
+    border-radius: inherit;
+  }
+  .edge:not(.solid) .glass::before {
+    padding: 2px 1px 2px 1.5px;
+    background: linear-gradient(
+      138deg,
+      var(--glint),
+      transparent 24%,
+      var(--tint) 46%,
+      transparent 62%,
+      var(--shine) 84%,
+      transparent 94%
+    );
+    mask:
+      linear-gradient(var(--fg) 0 0) content-box,
+      linear-gradient(var(--fg) 0 0);
+    mask-composite: exclude;
+  }
+  .edge:not(.solid) .glass::after {
+    inset: 3px 3px 4px;
+    border-radius: 23px 11px 22px 22px;
+    z-index: -2;
+    background:
+      radial-gradient(ellipse 32% 80px at 102% 5px, var(--cast), transparent),
+      radial-gradient(
+        ellipse 96% 67px at 10% -29px,
+        color-mix(in srgb, var(--light) 22%, transparent),
+        transparent
+      ),
+      radial-gradient(ellipse 75% 58% at -12% 105%, var(--tint), transparent),
+      color-mix(in srgb, var(--film) var(--density), transparent);
+    box-shadow:
+      inset 0 1px 1px var(--shine),
+      inset 0 -1px 1px var(--fade),
+      inset -4px 2px 5px -4px var(--cast),
+      inset 0 -5px 7px -5px var(--edge),
+      0 0 2px 1px var(--fade);
+  }
+  .edge:not(.solid) .anchor .menu::after {
+    border-radius: 14px;
+  }
+  .edge:not(.solid) .anchor .hint::after {
+    border-radius: 18px 10px 18px 18px;
+  }
+  @supports (backdrop-filter: blur(20px)) {
+    .edge[data-material="app"] .anchor .glass {
+      --density: 86%;
+      backdrop-filter: blur(22px) saturate(145%);
+      box-shadow:
+        inset 0 0 0 1px var(--edge),
+        inset 0 -3px 6px var(--inset),
+        0 2px 4px var(--inset),
+        0 18px 42px -12px var(--edge);
+    }
+  }
+  .edge[data-material] .anchor .menu {
+    --density: 100%;
+    background: var(--film);
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .edge .anchor .glass {
+    border: 1px solid var(--border-strong);
+    box-shadow: none;
+  }
+}
+
+/* One uninterrupted slab. The lower surface changes depth at the writing line. */
+.edge .chat {
+  padding: 12px 16px 6px;
+  gap: 10px;
+}
+.edge .chat .top {
+  min-height: 28px;
+}
+.edge .topic {
+  font-weight: 600;
+}
+.edge .anchor :is(.status, .drop) .meta {
+  color: color-mix(in srgb, var(--fg-muted) 76%, var(--fg));
+}
+[data-state="Approval"] .edge .anchor :is(.status, .drop) .meta,
+.edge .request .meta span {
+  color: color-mix(in srgb, var(--status-needs) 82%, var(--fg));
+}
+[data-state="Failed"] .edge .anchor :is(.status, .drop) .meta {
+  color: color-mix(in srgb, var(--danger-text) 50%, var(--fg));
+}
+.edge .status:is(:hover, :focus-visible) .topic {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.edge .status:hover {
+  background: none;
+}
+.edge .mine {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+  border-radius: 16px 16px 5px 16px;
+}
+.edge .exchange {
+  gap: 12px;
+  padding-bottom: 6px;
+}
+.edge .answer {
+  text-wrap: pretty;
+}
+.edge .anchor .write {
+  position: relative;
+  padding: 6px 0 0;
+  margin-inline: -4px;
+  grid-template-columns: auto minmax(0, 1fr) 44px;
+  gap: 0;
+  background: none;
+  box-shadow: none;
+  border-radius: 0;
+}
+.edge .write::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: 0;
+  border-radius: 0 0 24px 24px;
+  background: linear-gradient(180deg, var(--soft), transparent);
+  box-shadow:
+    inset 0 1px var(--hair),
+    inset 0 2px color-mix(in srgb, var(--light) 6%, transparent);
+  mask-image: linear-gradient(90deg, transparent, var(--fg) 15%, var(--fg) 82%, transparent);
+  z-index: -1;
+}
+.edge .write:has(textarea:focus-visible) {
+  outline: none;
+}
+.edge .write:has(textarea:focus-visible)::before {
+  box-shadow: inset 0 2px color-mix(in oklab, var(--focus-ring) 58%, transparent);
+}
+.edge .write textarea {
+  padding-inline: 8px;
+  font-size: var(--read);
+  line-height: 1.5;
+  min-height: 30px;
+}
+.edge .tools {
+  gap: 0;
+  margin-left: -4px;
+}
+.edge .anchor .write .btn {
+  font-size: var(--meta);
+  border-radius: var(--radius-sm);
+  min-height: 44px;
+  min-width: 44px;
+}
+.edge .tools .btn.ghost:hover,
+.edge .tools .btn.ghost:focus-visible {
+  background: var(--soft);
+}
+.edge .tools .btn.activity {
+  padding-inline: 4px 8px;
+  width: auto;
+}
+.edge:not(.mini) .anchor .tools .btn.activity::before {
+  display: none;
+}
+.edge .tools > .activity span {
+  display: inline;
+}
+.edge .tools > .activity svg {
+  display: none;
+}
+.edge .tools .activity[data-fresh]::after {
+  position: static;
+  margin-left: 1px;
+  width: 5px;
+  height: 5px;
+  background: var(--fg-muted);
+  box-shadow: none;
+}
+.edge .menu {
+  bottom: 48px;
+  padding: 6px;
+  z-index: 5;
+}
+.edge .anchor .menu {
+  width: max-content;
+  min-width: 152px;
+}
+.edge .tools .menu button {
+  padding-inline: 12px;
+  width: 100%;
+  justify-content: flex-start;
+}
+.edge .tools .menu svg {
+  display: none;
+}
+.edge .anchor .write .send {
+  width: 44px;
+  height: 44px;
+  background: transparent;
+  color: var(--fg-muted);
+  opacity: 1;
+  justify-self: end;
+}
+.key {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 23px;
+  border-radius: 7px;
+  background: var(--soft);
+  box-shadow:
+    inset 0 0 0 1px var(--hair),
+    inset 0 -2px 0 var(--hair),
+    inset 0 2px var(--fade);
+}
+.edge .anchor .btn.send:enabled:is(:hover, :focus-visible) .key {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 11%, transparent);
+}
+.send:disabled .key {
+  opacity: 0.45;
+  box-shadow: inset 0 0 0 1px var(--hair);
+}
+.edge .anchor .send:is(:active, .pressed) .key {
+  box-shadow: inset 0 2px 2px var(--hair);
+  opacity: 1;
+  transform: translateY(1px);
+}
+.edge .anchor .btn.icon:is(.more, .send)::before {
+  bottom: 44px;
+}
+.edge .anchor .btn.icon.send::before {
+  content: "Send · Enter";
+}
+.edge .anchor .btn.icon:is(.more, .send)::before {
+  white-space: nowrap;
+}
+.edge .chat .btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.edge .anchor .btn.icon:is(.more, .send):disabled::before {
+  display: none;
+}
+@media (pointer: coarse) {
+  .edge .anchor .btn.icon::before {
+    display: none !important;
+  }
+  .anchor .btn,
+  .edge .status {
+    min-height: 44px;
+  }
+  .anchor .btn.icon {
+    min-width: 44px;
+  }
+}
+.edge.mini .chat {
+  padding: 6px 10px;
+  gap: 4px;
+}
+.edge.mini .anchor .write {
+  padding: 4px 0 0;
+  margin: 0;
+}
+.edge.mini .anchor .write textarea {
+  padding-inline: 4px;
+  max-height: calc(2lh + 4px);
+}
+.edge.mini .exchange {
+  gap: 6px;
+  padding-bottom: 2px;
+}
+.edge.mini .mine {
+  padding: 3px 8px;
+  font-size: var(--meta);
+}
+.edge.mini .answer {
+  font-size: var(--ui);
+  line-height: 1.44;
+}
+.edge.mini .tools > .activity span {
+  display: none;
+}
+.edge.mini .tools > .activity svg {
+  display: block;
+}
+.edge.mini .tools > .activity[data-fresh]::after {
+  position: absolute;
+  top: 10px;
+  right: 9px;
+}
+.edge.mini .tools > .btn.activity {
+  padding: 0;
+  width: 44px;
+}
+.edge.mini .tools > .activity::before {
+  content: "Activity";
+  display: none;
+}
+.edge.mini .tools > .activity:is(:hover, :focus-visible)::before {
+  display: block;
+  position: absolute;
+  bottom: 44px;
+  background: var(--surface-3);
+  color: var(--fg);
+  padding: 4px 8px;
+  border-radius: var(--radius-xs);
+  box-shadow: var(--shadow-overlay);
+  pointer-events: none;
+}
+.edge.mini .write:has(.consent:not([hidden])) textarea {
+  max-height: 32px;
+}
+.edge .anchor .consent {
+  align-items: center;
+  padding-inline: 4px;
+  gap: 4px;
+  font-size: var(--meta);
+}
+.edge .anchor .consent .btn {
+  font-size: inherit;
+  min-height: 28px;
+}
+.edge .anchor .peek {
+  background: var(--soft);
+}
+.edge .anchor .custom {
+  padding-block: 16px;
+}
+.edge .anchor .custom .segmented button {
+  min-height: 32px;
+}
+.edge.mini .anchor .side {
+  width: 280px;
+  left: auto;
+  right: 0;
+}
+.edge .anchor .side {
+  padding-block: 16px;
+}
+@media (min-width: 1100px) {
+  .board:has(.side:not([hidden])),
+  .board .board-frame:has(.side:not([hidden])) {
+    width: 1080px;
+  }
+  .board:has(.side:not([hidden])) :is(.board-label, .settings, .notes) {
+    width: min(100%, 672px);
+    margin-inline: auto;
+  }
+  .board .edge .anchor:has(.side:not([hidden])) .chat {
+    visibility: visible;
+  }
+  .board .edge .anchor .side {
+    right: calc(100% + 12px);
+    left: auto;
+    width: 320px;
+  }
+  .board .edge.mini .anchor .side {
+    right: calc(280px + 12px);
+  }
+}
+.edge .approval {
+  border-radius: 16px;
+}
+.edge .grip {
+  width: 14px;
+  height: 14px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .edge:not(.still) .key {
+    transition:
+      transform 100ms var(--ease-out),
+      background 120ms var(--ease-out);
+  }
+}
+@media (forced-colors: active) {
+  .edge .anchor .glass {
+    background: Canvas;
+    border: 1px solid CanvasText;
+    box-shadow: none;
+  }
+  .key {
+    border: 1px solid ButtonText;
+  }
+}
