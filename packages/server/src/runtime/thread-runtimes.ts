@@ -127,6 +127,7 @@ import { makeSessions } from "./session-lifecycle.ts";
 import type { InputUndelivered } from "./undelivered.ts";
 
 const RELOCATABLE: ReadonlySet<ThreadStatus> = new Set(["cold", "idle", "error", "starting"]);
+const SUMMARY_LOCK_WAIT_MS = 200;
 const MOVED_MEANWHILE = "the thread was placed elsewhere meanwhile";
 
 export {
@@ -215,6 +216,11 @@ const otherAgentRefusal = (
         threadId,
         message: `${next.model} is a ${AGENT_NAMES[next.agent]} model and this thread runs in ${AGENT_NAMES[current.agent]}. A model change stays on the thread's agent.`,
       });
+
+const readWithoutWaitingOutTheLock = <A>(rt: Runtime, read: Effect.Effect<A>) =>
+  locked(rt, read).pipe(
+    Effect.timeoutOrElse({ duration: SUMMARY_LOCK_WAIT_MS, orElse: () => read }),
+  );
 
 const make = Effect.gen(function* () {
   const store = yield* ThreadStore;
@@ -1209,7 +1215,7 @@ const make = Effect.gen(function* () {
               activity: undefined,
               compaction: undefined,
             }
-          : yield* locked(
+          : yield* readWithoutWaitingOutTheLock(
               rt,
               Effect.sync(() => ({
                 status: rt.status,
