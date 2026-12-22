@@ -7,7 +7,7 @@
 A desktop app for macOS and Linux where an orchestrator agent runs a team of Claude Code and Codex
 workers for you, each in its own git worktree, from task to merged pull request.
 
-![Gram on a workspace's orchestrator. The sidebar has a 1 question pill, then the storefront workspace and its four workers: Order email asks you, Cart summary is working, Address picker has pull request #142 with checks passed and review to come, and Typo tolerance has #424 with checks running; then a few solo threads. The title bar holds Chat and Board, Fresh session and the orchestrator's Memory, with the usage button on the right. In the chat, the task given to the orchestrator, its reply that it started six workers, and a card per feature with each worker's state and pull request, two of them merged.](docs/assets/gram-orchestrator.png)
+![Gram on a workspace's orchestrator. The sidebar has a 1 question pill, the storefront workspace and a few solo threads. In the chat, the task given to the orchestrator and its reply that it started six workers. Beside it, the Work list: under Needs you, Order email asks whether the confirmation email should show a delivery date; under Working, Address picker has pull request #142 waiting on a review, Cart summary is editing code and Typo tolerance has #424 waiting on checks; two more are done.](docs/assets/gram-orchestrator.png)
 
 - **An orchestrator per workspace.** You give it tasks; it writes a brief for each, starts a
   worker on it and answers what it can, passing the rest to you. New task (⌘N) goes either to an
@@ -100,7 +100,9 @@ its title opens that memory to read or edit.
   review, what is ready to ship, and what runs. Review a change there, say Looks good, and ship what
   you approved with one button.
 
-![WORKALT](docs/assets/gram-work.png)
+![The change Search in Settings open to review beside the orchestrator's chat. Its head has Ask for changes and Looks good, then tabs for the conversation, changes, pull request #142, proof, terminal and files. Under them the changes, three files with 71 lines added and one removed, source first and the test last, each with a Viewed box.](docs/assets/gram-work.png)
+
+![Ship's sheet over the chat. Search in Settings, #142, is ticked; Inline comments in the diff, #143, is not, and reads Not reviewed. Under them, a field for what to ask the orchestrator to do next, then the Ship 1 button beside "Merges into main. Undoing it takes a new pull request."](docs/assets/gram-ship.png)
 
 The Inbox opens over your work, so you can answer without leaving your place.
 
@@ -115,7 +117,7 @@ that message each other, or with the orchestrator calling on one worker for one 
 Open a worker beside the orchestrator's chat (⌘\\) to read its transcript and pull request and to
 steer it, without leaving the orchestrator.
 
-![Gram with the orchestrator's chat on the left and the worker Search in Settings open beside it on the right. The chat has merged pull requests, an update from the worker, and the orchestrator's note that #142 waits on checks. The worker's side shows the end of its finished turn: what it changed in three files, 48 tests passed, 3 files changed with Undo and View changes, then "Looks right. Open the PR." and its reply that it opened #142 and fixed the review bot's two nits. Under it, #142's bar waiting on checks and a composer that reads Steer this thread.](docs/assets/gram-beside.png)
+![Gram with the orchestrator's chat on the left and the worker Search in Settings open beside it on the right. The chat has merged pull requests and the orchestrator's note that #142 waits on checks. The worker's side shows the end of its finished turn: what it changed in three files, 48 tests passed, 3 files changed with Undo and View changes, then "Looks right. Open the PR." and its reply that it opened #142 and fixed the review bot's two nits. Under it, #142's bar waiting on checks and a composer that reads Steer Search in Settings.](docs/assets/gram-beside.png)
 
 A message sent into a running turn steers it after the current tool call (↵). The chevron beside
 Steer queues it for the end of the turn instead (⌥↵), or interrupts the turn (⌘.).

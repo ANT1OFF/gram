@@ -178,7 +178,7 @@ function Repos({ repos }: { repos: WorkerHeadRepos }) {
     return (
       <span
         data-testid="beside-repos"
-        className="ml-auto flex h-6 max-w-[40%] shrink-0 items-center gap-1"
+        className="ml-auto flex h-6 max-w-48 shrink-0 items-center gap-1"
       >
         {glyph}
         <span className="truncate">{repos.primary}</span>
@@ -191,7 +191,7 @@ function Repos({ repos }: { repos: WorkerHeadRepos }) {
       trigger={{
         testId: "beside-repos",
         label: `Works in ${all.length} repositories: ${all.join(", ")}`,
-        className: "ml-auto max-w-[40%] shrink-0",
+        className: "ml-auto max-w-48 shrink-0",
         content: (
           <>
             {glyph}

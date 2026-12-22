@@ -397,6 +397,20 @@ const openReadmeRealistic = async (page: Page, width: number, height: number) =>
   return made;
 };
 
+/** The realistic orchestrator with two pull requests whose checks passed, waiting for a review. */
+const openReadyToReview = async (page: Page, width: number, height: number) => {
+  const made = await openReadmeRealistic(page, width, height);
+  await page.evaluate(
+    (ready) => window.gramMock!.simulateReadyPrs(ready as never),
+    [
+      { threadId: made.searchWorker, number: 142 },
+      { threadId: made.running[0]!.threadId, number: 143 },
+    ],
+  );
+  await openOrchestrator(page, made.orchestratorThreadId);
+  return made;
+};
+
 /** Goes to `path` in the page, so the mock's in-memory scenario stays. */
 const goInApp = async (page: Page, path: string) => {
   await page.evaluate((to) => {
@@ -3988,18 +4002,18 @@ export const SHOTS: readonly Shot[] = [
   },
   {
     name: "readme-work",
-    title: "README: `storefront`'s Work list, a worker's changes open to review",
+    title: "README: a worker's changes open to review beside the orchestrator's chat, another next",
     modes: ["dark"],
     open: async (page) => {
-      await openReadme(page, 1440, 900);
+      const made = await openReadyToReview(page, 1520, 900);
+      await page.getByRole("button", { name: "Hide sidebar" }).click();
       await openWorkList(page);
       await page
         .getByTestId("workers-group-review")
-        .getByTestId("workers-panel-row")
-        .first()
+        .locator(`[data-testid="workers-panel-row"][data-thread-id="${made.searchWorker}"]`)
         .click();
       await page.getByTestId("beside-dock").getByTestId("diff-file").first().waitFor();
-      await page.mouse.move(1436, 896);
+      await page.mouse.move(1516, 896);
       await page.waitForTimeout(800);
     },
   },
@@ -4448,6 +4462,24 @@ export const SHOTS: readonly Shot[] = [
     open: async (page) => {
       await openOrchestratorOf(page, () => window.gramMock!.simulateAsks());
       await openWorkList(page);
+      await page.waitForTimeout(800);
+    },
+  },
+  {
+    name: "work-ship",
+    title: "The Work list with one change that looks good, and Ship's sheet open over the chat",
+    open: async (page) => {
+      const made = await openReadyToReview(page, 1520, 900);
+      await openWorkList(page);
+      await page
+        .locator(`[data-testid="workers-panel-row"][data-thread-id="${made.searchWorker}"]`)
+        .click();
+      await page.getByTestId("beside-dock").getByTestId("work-looks-good").click();
+      await page.keyboard.press("Escape");
+      await page.getByTestId("workers-group-ship").waitFor();
+      await page.getByTestId("shell-titlebar").getByTestId("ship").click();
+      await page.getByTestId("ship-row").first().waitFor();
+      await page.mouse.move(1516, 896);
       await page.waitForTimeout(800);
     },
   },
