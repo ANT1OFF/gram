@@ -912,7 +912,7 @@ export const refusal = (code: RefusalCode, message: string): string => `${code}:
 export { USER_HOLD_IDLE_MS };
 
 /**
- * Epoch ms at which the board stops showing the user as talking to a worker, if the worker is idle
+ * Epoch ms at which the Work list stops showing the user as talking to a worker, if the worker is idle
  * or cold by then; `undefined` when they aren't. Counted from the user's latest typed input, so
  * writing again restarts it. It is information only: the worker stays its orchestrator's
  * throughout, and nothing it or its orchestrator sends waits for it.
@@ -1692,7 +1692,7 @@ const stageShort = (stage: FeatureStage | undefined): stage is FeatureStage =>
   stage !== undefined && (stage.plan === undefined || stage.stage !== stage.plan.at(-1));
 
 /**
- * What is left over on the board, as notes for a digest that goes anyway, each said once while
+ * What is left over in the Work list, as notes for a digest that goes anyway, each said once while
  * it stays true: workers of merged or delivered work that reported done and wait on nothing, a
  * merged feature or group whose stage reads as unfinished, and a group whose every worker is
  * archived. `noted` is the conditions the last acknowledged digest had seen, as keys; one that has

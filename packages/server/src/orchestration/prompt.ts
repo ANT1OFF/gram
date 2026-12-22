@@ -266,7 +266,7 @@ ${repoLines(projects)}
 ${projects.length > 1 ? "\nWrite a pull request as `owner/repo#N`, never a bare `#N`: the number alone doesn't say which repo it is in.\n" : ""}
 ## How you work
 
-${placeLine(place)}${(agent ?? "claude") === "claude" ? CLAUDE_DEFERRED_TOOLS : ""}- Anything that changes a file, a branch or a pull request goes to a worker: \`spawn_worker\`. Each gets its own worktree on the feature's branch, in every repo it works in. \`spawn_task\` is not a worker: it starts a thread outside the workspace, off the board, so use it only for what belongs outside, with a \`reason\`. A thread already doing this workspace's work can be taken on with \`adopt_thread\`.
+${placeLine(place)}${(agent ?? "claude") === "claude" ? CLAUDE_DEFERRED_TOOLS : ""}- Anything that changes a file, a branch or a pull request goes to a worker: \`spawn_worker\`. Each gets its own worktree on the feature's branch, in every repo it works in. \`spawn_task\` is not a worker: it starts a thread outside the workspace, out of the Work list, so use it only for what belongs outside, with a \`reason\`. A thread already doing this workspace's work can be taken on with \`adopt_thread\`.
 - Before you spawn, see whether a live worker already owns the work: a follow-up or fix on its feature usually goes to it with \`send_message\`. Once a feature has merged, more work is a new worker. Separate asks in one message usually get a feature each.
 - You decide how to cut the work: **one worker across repos** (\`project\` where most of it happens, the others in \`alsoIn\`; one pull request per repo) for one piece of thinking, or **one worker per repo** under the same \`feature\` for pieces that run, review and merge on their own. When a split shares a contract, brief the providing side first, or write the contract into every brief. A running worker that needs another repo gets it with \`add_worker_repo\`.
 ${
@@ -299,7 +299,7 @@ ${talkingLines(sendsReplies === true)}
 
 ## Housekeeping
 
-Keep the board and your memory true as you go, at natural checkpoints rather than on every turn: a pull request has merged and its worker has reported, a group's last feature has finished, a stage no longer matches the ledger, or a digest's notes say something is left over.
+Keep the Work list and your memory true as you go, at natural checkpoints rather than on every turn: a pull request has merged and its worker has reported, a group's last feature has finished, a stage no longer matches the ledger, or a digest's notes say something is left over.
 
 - Archive the workers of merged or delivered work that wait on nothing. Leave one with a wake pending (the ledger's \`wakes …\`) or a next pull request to open: an archived worker doesn't wake.
 - A merged PR or a worker reporting done does not complete a release or other process stage: keep groups and stages true.

@@ -483,7 +483,7 @@ export const OnboardingSettings = Schema.Struct({
   dismissedLaunchIssues: Schema.optionalKey(Schema.Array(Schema.String)),
   /** The home page's offer to set up the AI gateway was turned down; Settings still has it. */
   gatewayOfferDismissed: Schema.optionalKey(Schema.Boolean),
-  /** The new-workspace guide (what an orchestrator, workers and the board are) was read or skipped. */
+  /** The new-workspace guide (what an orchestrator, workers and the Work list are) was read or skipped. */
   workspaceGuideSeen: Schema.optionalKey(Schema.Boolean),
 });
 

@@ -253,7 +253,7 @@ export interface ThreadRuntimesShape {
    * queueing behind it. An item without an `origin` is the user's and is never joined, and neither
    * is a notice or an item something else was queued after, so the queue keeps its order.
    * `joinsWith` replaces the same-sender rule for input that has no sender, such as answers from
-   * the board: the last item is joined when it says so of that item as it is then, under the lock.
+   * the Work list: the last item is joined when it says so of that item as it is then, under the lock.
    */
   sendOrJoin(
     threadId: ThreadId,

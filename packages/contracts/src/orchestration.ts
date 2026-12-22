@@ -139,7 +139,7 @@ export const OrchestrationPause = Schema.Struct({
 export type OrchestrationPause = typeof OrchestrationPause.Type;
 
 /**
- * How long the board shows the user as talking to a worker once its turn is over and it sits idle
+ * How long the Work list shows the user as talking to a worker once its turn is over and it sits idle
  * or cold with nothing more from them. It is information only: the worker stays its
  * orchestrator's throughout, and the orchestrator's messages reach it as usual.
  */
@@ -638,7 +638,7 @@ export const WorkerLedgerEntry = Schema.Struct({
     }),
   ),
   /**
-   * The user typed into the worker since its last report: information for the board and the
+   * The user typed into the worker since its last report: information for the Work list and the
    * orchestrator. The worker stays the orchestrator's, whose messages reach it as usual.
    */
   userIntervened: Schema.Boolean,
@@ -723,7 +723,7 @@ export const FeatureLedgerEntry = Schema.Struct({
   /** The group this feature was put in, when the orchestrator runs several as one effort. */
   group: Schema.optionalKey(Schema.String),
   state: WorkerState,
-  /** Absent until somebody sets one (`set_stage`, or the user on the board). */
+  /** Absent until somebody sets one (`set_stage`, or the user in the Work list). */
   stage: Schema.optionalKey(FeatureStage),
   /** The user paused it (`WorkspaceState.pausedFeatures`): nothing wakes, messages or spawns for it. */
   paused: Schema.optionalKey(Schema.Literal(true)),

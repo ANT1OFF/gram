@@ -238,7 +238,7 @@ export const WaitViewKind = Schema.Literals([
 export type WaitViewKind = typeof WaitViewKind.Type;
 
 /**
- * One row of Waiting on you, the read model the tray, the sidebar count and the board all list.
+ * One row of Waiting on you, the read model the tray, the sidebar count and the Work list all list.
  * Each action still goes to its source's own answer path.
  */
 export const WaitView = Schema.Struct({

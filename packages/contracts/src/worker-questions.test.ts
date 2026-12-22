@@ -38,7 +38,7 @@ describe("askQuestionProblem", () => {
     expect(askQuestionProblem(question)).toBeUndefined();
   });
 
-  it("refuses what the board couldn't show", () => {
+  it("refuses what the Work list couldn't show", () => {
     expect(askQuestionProblem({ question: "  " })).toBe("Say what the question is.");
     expect(askQuestionProblem({ question: "x".repeat(301) })).toContain("300 characters");
     expect(askQuestionProblem({ question: "q", options: [{ label: "a" }] })).toContain(

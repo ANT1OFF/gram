@@ -1045,7 +1045,7 @@ describe.skipIf(!hasGit)("worker questions", () => {
           .pipe(Effect.flip);
         expect(forwardDetached.message).toMatch(/^not_your_worker: /);
 
-        // A worker's question must be one the board can show.
+        // A worker's question must be one the Work list can show.
         const tooMany = yield* sibling.session
           .callTool("ask_question", {
             question: "Which?",
@@ -1123,95 +1123,103 @@ describe.skipIf(!hasGit)("worker questions", () => {
         }),
       ),
   );
-  it.effect("a worker withdraws its own question, off the user's board, and nobody else's", () =>
-    inServer((world) =>
-      Effect.gen(function* () {
-        const orchestration = yield* Orchestration;
-        const { session, workspaceId, worker } = yield* withWorker(world);
-        const sibling = yield* spawn(session, { feature: "cart-client", title: "Cart client" });
-        yield* completeTurn(session);
-        yield* asked(worker.session);
-        yield* session.callTool("forward_question", { questionId: "WQ1" });
-        yield* asked(worker.session, { question: "Rename the table?" });
-        yield* settle;
+  it.effect(
+    "a worker withdraws its own question, off the user's Work list, and nobody else's",
+    () =>
+      inServer((world) =>
+        Effect.gen(function* () {
+          const orchestration = yield* Orchestration;
+          const { session, workspaceId, worker } = yield* withWorker(world);
+          const sibling = yield* spawn(session, { feature: "cart-client", title: "Cart client" });
+          yield* completeTurn(session);
+          yield* asked(worker.session);
+          yield* session.callTool("forward_question", { questionId: "WQ1" });
+          yield* asked(worker.session, { question: "Rename the table?" });
+          yield* settle;
 
-        // Without a reason, or with nothing at all, it is refused and nothing moves.
-        const bare = yield* worker.session
-          .callTool("ask_question", { withdraw: "WQ1" })
-          .pipe(Effect.flip);
-        expect(bare.message).toContain("Say why it no longer needs an answer");
-        const empty = yield* worker.session.callTool("ask_question", {}).pipe(Effect.flip);
-        expect(empty.message).toContain("Give the `question`, or `withdraw` and a `reason`");
-        // Another worker's question isn't its to withdraw.
-        const notYours = yield* sibling.session
-          .callTool("ask_question", { withdraw: "WQ1", reason: "Settled." })
-          .pipe(Effect.flip);
-        expect(notYours.message).toMatch(/^not_yours: WQ1 isn't your question/);
-        expect((yield* stored(workspaceId, "WQ1"))?.stage).toBe("forwarded");
+          // Without a reason, or with nothing at all, it is refused and nothing moves.
+          const bare = yield* worker.session
+            .callTool("ask_question", { withdraw: "WQ1" })
+            .pipe(Effect.flip);
+          expect(bare.message).toContain("Say why it no longer needs an answer");
+          const empty = yield* worker.session.callTool("ask_question", {}).pipe(Effect.flip);
+          expect(empty.message).toContain("Give the `question`, or `withdraw` and a `reason`");
+          // Another worker's question isn't its to withdraw.
+          const notYours = yield* sibling.session
+            .callTool("ask_question", { withdraw: "WQ1", reason: "Settled." })
+            .pipe(Effect.flip);
+          expect(notYours.message).toMatch(/^not_yours: WQ1 isn't your question/);
+          expect((yield* stored(workspaceId, "WQ1"))?.stage).toBe("forwarded");
 
-        const steered = worker.session.steered.length;
-        expect(
-          yield* worker.session.callTool("ask_question", {
-            withdraw: "wq1",
+          const steered = worker.session.steered.length;
+          expect(
+            yield* worker.session.callTool("ask_question", {
+              withdraw: "wq1",
+              reason: "The API team settled it in the spec.",
+            }),
+          ).toEqual({ withdrawn: "WQ1" });
+          yield* settle;
+          const record = yield* stored(workspaceId, "WQ1");
+          expect(record).toMatchObject({
+            stage: "dismissed",
             reason: "The API team settled it in the spec.",
-          }),
-        ).toEqual({ withdrawn: "WQ1" });
-        yield* settle;
-        const record = yield* stored(workspaceId, "WQ1");
-        expect(record).toMatchObject({
-          stage: "dismissed",
-          reason: "The API team settled it in the spec.",
-          withdrawal: { by: "worker", how: "withdrawn" },
-        });
-        // The worker closed it itself: no `closedBy` a released build would read as the user, no
-        // notice to the worker, no copy for the orchestrator.
-        expect(record?.closedBy).toBeUndefined();
-        expect(record?.deliveryOwed).toBeUndefined();
-        expect(record?.copyOwed).toBeUndefined();
-        expect(worker.session.steered).toHaveLength(steered);
-        expect(questionStatusLine(record!)).toMatch(/^Withdrawn by the worker · \d\d:\d\d$/);
-        // Off the board and the needs-you count at once; the card says why.
-        const ledger = yield* orchestration.ledger(workspaceId);
-        expect(ledger.questions?.filter(isOpenQuestion).map((q) => q.id)).toEqual(["WQ2"]);
-        expect((yield* questionCards(worker.thread.id)).find((q) => q.id === "WQ1")).toMatchObject({
-          stage: "dismissed",
-          withdrawal: { by: "worker", how: "withdrawn" },
-        });
+            withdrawal: { by: "worker", how: "withdrawn" },
+          });
+          // The worker closed it itself: no `closedBy` a released build would read as the user, no
+          // notice to the worker, no copy for the orchestrator.
+          expect(record?.closedBy).toBeUndefined();
+          expect(record?.deliveryOwed).toBeUndefined();
+          expect(record?.copyOwed).toBeUndefined();
+          expect(worker.session.steered).toHaveLength(steered);
+          expect(questionStatusLine(record!)).toMatch(/^Withdrawn by the worker · \d\d:\d\d$/);
+          // Off the Work list and the needs-you count at once; the card says why.
+          const ledger = yield* orchestration.ledger(workspaceId);
+          expect(ledger.questions?.filter(isOpenQuestion).map((q) => q.id)).toEqual(["WQ2"]);
+          expect(
+            (yield* questionCards(worker.thread.id)).find((q) => q.id === "WQ1"),
+          ).toMatchObject({
+            stage: "dismissed",
+            withdrawal: { by: "worker", how: "withdrawn" },
+          });
 
-        // Closed stays closed: the user, the worker and the orchestrator alike.
-        const late = yield* orchestration
-          .answerQuestionAsUser({ workspaceId, questionId: "WQ1", answer: "410" })
-          .pipe(Effect.flip);
-        expect(late).toMatchObject({ _tag: "InvalidState" });
-        expect(late.message).toContain("WQ1 is closed already: withdrawn, says the worker.");
-        const twice = yield* worker.session
-          .callTool("ask_question", { withdraw: "WQ1", reason: "Again." })
-          .pipe(Effect.flip);
-        expect(twice.message).toMatch(/^closed: /);
-        const relay = yield* session
-          .callTool("send_message", {
-            threadId: worker.thread.id,
-            text: "Follow this.",
-            userAnswers: ["WQ1"],
-          })
-          .pipe(Effect.flip);
-        expect(String((relay as { message?: string }).message)).toContain(
-          "closed as withdrawn by its worker",
-        );
+          // Closed stays closed: the user, the worker and the orchestrator alike.
+          const late = yield* orchestration
+            .answerQuestionAsUser({ workspaceId, questionId: "WQ1", answer: "410" })
+            .pipe(Effect.flip);
+          expect(late).toMatchObject({ _tag: "InvalidState" });
+          expect(late.message).toContain("WQ1 is closed already: withdrawn, says the worker.");
+          const twice = yield* worker.session
+            .callTool("ask_question", { withdraw: "WQ1", reason: "Again." })
+            .pipe(Effect.flip);
+          expect(twice.message).toMatch(/^closed: /);
+          const relay = yield* session
+            .callTool("send_message", {
+              threadId: worker.thread.id,
+              text: "Follow this.",
+              userAnswers: ["WQ1"],
+            })
+            .pipe(Effect.flip);
+          expect(String((relay as { message?: string }).message)).toContain(
+            "closed as withdrawn by its worker",
+          );
 
-        // The user's answer, once given, can't be withdrawn over.
-        yield* orchestration.answerQuestionAsUser({ workspaceId, questionId: "WQ2", answer: "No" });
-        const answered = yield* worker.session
-          .callTool("ask_question", { withdraw: "WQ2", reason: "Moot." })
-          .pipe(Effect.flip);
-        expect(answered.message).toMatch(/^closed: WQ2 is answered already by the user\./);
-        expect(yield* stored(workspaceId, "WQ2")).toMatchObject({
-          stage: "answered",
-          answer: "No",
-          closedBy: "user",
-        });
-      }),
-    ),
+          // The user's answer, once given, can't be withdrawn over.
+          yield* orchestration.answerQuestionAsUser({
+            workspaceId,
+            questionId: "WQ2",
+            answer: "No",
+          });
+          const answered = yield* worker.session
+            .callTool("ask_question", { withdraw: "WQ2", reason: "Moot." })
+            .pipe(Effect.flip);
+          expect(answered.message).toMatch(/^closed: WQ2 is answered already by the user\./);
+          expect(yield* stored(workspaceId, "WQ2")).toMatchObject({
+            stage: "answered",
+            answer: "No",
+            closedBy: "user",
+          });
+        }),
+      ),
   );
 
   it.effect("a worker's corrected question supersedes its old one in one call", () =>
@@ -1294,7 +1302,7 @@ describe.skipIf(!hasGit)("worker questions", () => {
         yield* settle;
         expect((yield* stored(workspaceId, "WQ1"))?.stage).toBe("dismissed");
 
-        // Forwarded: answered elsewhere, off the user's board, the card in both transcripts.
+        // Forwarded: answered elsewhere, off the user's Work list, the card in both transcripts.
         yield* session.callTool("close_question", {
           id: "WQ2",
           answer: "The user said keep the name, in our chat.",

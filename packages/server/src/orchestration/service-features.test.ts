@@ -675,7 +675,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
             project: "shop",
             feature: "board",
             title: "Form",
-            brief: "Do the board work.",
+            brief: "Do the Work list work.",
             clientRequestId: "form-1",
           }),
         ).toMatchObject({ threadId: form.thread.id, existing: true });

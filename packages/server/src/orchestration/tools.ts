@@ -351,7 +351,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         name: "adopt_thread",
         class: "crossThread",
         description:
-          "Take an existing thread on as one of your workers: one the user started outside the workspace, or a worker of another workspace, which leaves that one. From then on it is on the board and in your digests, you message it without a card, and you follow its pull request as a worker's. It keeps its conversation, checkout, mode and model; it gets no brief, so read it (get_thread) before you message it. `feature` names the feature it goes under; without one it is named from its branch, or joins the feature of a worker already on that branch. `group` puts the feature in a group. `worktree` is for a thread that made a git worktree with its shell and works there rather than in its checkout: the absolute path of that worktree, in a repo Gram knows, which it moves into once idle. Always asks the user, at every autonomy level: it is their thread. Refused for an orchestrator or a memory update, a thread already yours, one in a repo's main checkout or outside git (unless `worktree` names one to move into), and while orchestration is paused. A repo of the thread's outside the workspace joins it with the user's yes.",
+          "Take an existing thread on as one of your workers: one the user started outside the workspace, or a worker of another workspace, which leaves that one. From then on it is in the Work list and in your digests, you message it without a card, and you follow its pull request as a worker's. It keeps its conversation, checkout, mode and model; it gets no brief, so read it (get_thread) before you message it. `feature` names the feature it goes under; without one it is named from its branch, or joins the feature of a worker already on that branch. `group` puts the feature in a group. `worktree` is for a thread that made a git worktree with its shell and works there rather than in its checkout: the absolute path of that worktree, in a repo Gram knows, which it moves into once idle. Always asks the user, at every autonomy level: it is their thread. Refused for an orchestrator or a memory update, a thread already yours, one in a repo's main checkout or outside git (unless `worktree` names one to move into), and while orchestration is paused. A repo of the thread's outside the workspace joins it with the user's yes.",
       },
       audience: ["orchestrator"],
       input: Schema.Struct({
@@ -589,7 +589,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
       descriptor: {
         name: "set_stage",
         class: "self",
-        description: `Say where a feature, or a group of features, stands in the team's own process: the steps the ledger can't see, such as a contract agreed, a preview deployed, the repos merged in order, a release candidate cut. Name exactly one of \`feature\` and \`group\`. \`plan\` is an optional ordered list of up to ${FEATURE_PLAN_MAX_STAGES} short stage names you make up for it, and \`stage\` the current one, which must be in the plan; without a plan it is a free label. To advance, pass only the new \`stage\`: the plan is kept. An empty \`plan\` drops it. \`note\` is an optional line of context shown with the stage, at most ${FEATURE_STAGE_NOTE_MAX} characters (a longer one is refused, never cut), and a stage set again without one drops it. The user sees the stage on the board with who set it, and may move it themselves. Set it when it has actually changed.`,
+        description: `Say where a feature, or a group of features, stands in the team's own process: the steps the ledger can't see, such as a contract agreed, a preview deployed, the repos merged in order, a release candidate cut. Name exactly one of \`feature\` and \`group\`. \`plan\` is an optional ordered list of up to ${FEATURE_PLAN_MAX_STAGES} short stage names you make up for it, and \`stage\` the current one, which must be in the plan; without a plan it is a free label. To advance, pass only the new \`stage\`: the plan is kept. An empty \`plan\` drops it. \`note\` is an optional line of context shown with the stage, at most ${FEATURE_STAGE_NOTE_MAX} characters (a longer one is refused, never cut), and a stage set again without one drops it. The user sees the stage in the Work list with who set it, and may move it themselves. Set it when it has actually changed.`,
       },
       audience: ["orchestrator"],
       input: Schema.Struct({
@@ -770,7 +770,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         name: "forward_question",
         class: "crossThread",
         description:
-          "Forward one of your workers' questions from the digest's triage list to the user, unchanged: they see it as the worker wrote it, on the board, in the needs-you count and in an away notification. Add at most one line of `context` (200 characters): your recommendation, or which other workers the answer affects. Forward what the brief, the standing decisions and your memory don't settle; answer what they do with `answer_worker`. The user's answer goes straight to the worker; you get a copy in your next digest.",
+          "Forward one of your workers' questions from the digest's triage list to the user, unchanged: they see it as the worker wrote it, in the Work list, in the needs-you count and in an away notification. Add at most one line of `context` (200 characters): your recommendation, or which other workers the answer affects. Forward what the brief, the standing decisions and your memory don't settle; answer what they do with `answer_worker`. The user's answer goes straight to the worker; you get a copy in your next digest.",
       },
       audience: ["orchestrator"],
       input: Schema.Struct({
@@ -1034,7 +1034,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         name: "ask_user",
         class: "self",
         description:
-          "Ask the user a question without waiting for the answer. It is kept in questions.md in your memory and shown on the board and in Memory with an Answer button; the answer reaches you as a message naming its id, with the entry already closed. Give `options` (2–4, each a short `label` and a `description`) when the answer is a choice, `multiSelect` when several may be picked, and `recommended`, the label you would pick; the user can always answer in their own words. Put what the user needs to decide in `context`. An existing `id`, or an open question's words, updates that entry, and a closed one's `id` reopens it." +
+          "Ask the user a question without waiting for the answer. It is kept in questions.md in your memory and shown in the Work list and in Memory with an Answer button; the answer reaches you as a message naming its id, with the entry already closed. Give `options` (2–4, each a short `label` and a `description`) when the answer is a choice, `multiSelect` when several may be picked, and `recommended`, the label you would pick; the user can always answer in their own words. Put what the user needs to decide in `context`. An existing `id`, or an open question's words, updates that entry, and a closed one's `id` reopens it." +
           VISUALS_HELP +
           ' A question picking a mock\'s direction always carries it this way, never as a bare path in `context`; `mock: ""` takes it away.',
       },
@@ -1071,7 +1071,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
         name: "close_question",
         class: "self",
         description:
-          "Close an entry of questions.md yourself. `how` is `decided` when you settled it without the user (say what and why in `answer`), `withdrawn` when it no longer matters, `superseded` when another question replaced it (name that one), or `answered` when the user answered it some other way, in this conversation say. An answer given with Gram's Answer button closes its entry by itself; there is nothing to close then. A worker's open question (`WQ7`) closes the same way, but never as `decided`; it leaves the user's board, and its worker is told.",
+          "Close an entry of questions.md yourself. `how` is `decided` when you settled it without the user (say what and why in `answer`), `withdrawn` when it no longer matters, `superseded` when another question replaced it (name that one), or `answered` when the user answered it some other way, in this conversation say. An answer given with Gram's Answer button closes its entry by itself; there is nothing to close then. A worker's open question (`WQ7`) closes the same way, but never as `decided`; it leaves the user's Work list, and its worker is told.",
       },
       audience: ["orchestrator"],
       input: Schema.Struct({

@@ -1046,7 +1046,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
           recommended: "MSI",
         });
         expect(asked).toEqual({ id: "Q1", updated: false, reopened: false });
-        // Every window hears of it at once, not when the board next reads questions.md.
+        // Every window hears of it at once, not when the Work list next reads questions.md.
         yield* settle;
         expect(events).toEqual([{ type: "memory.changed", workspaceId }]);
         // The same words again are the same question, not a second one.

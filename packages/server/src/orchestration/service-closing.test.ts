@@ -322,7 +322,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
             yield* settle;
             const after = yield* outboxOf(workspaceId);
             expect(after.archivedRemovals).toEqual([worker.thread.id]);
-            // Gone from the board with its thread, archived or not.
+            // Gone from the Work list with its thread, archived or not.
             const orchestration = yield* Orchestration;
             expect((yield* orchestration.ledger(workspaceId)).features).toEqual([]);
             expect(after.inFlight).toEqual(flight);
@@ -458,7 +458,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
           const messages = (yield* store.listMessages(worker.thread.id)).map((m) => m.id);
           expect(messages.length).toBeGreaterThan(0);
           const path = worker.thread.checkout.path;
-          // "Clean up worktree…" on the board: the close removes the worktree, keeping the branch.
+          // "Clean up worktree…" in the Work list: the close removes the worktree, keeping the branch.
           yield* runtimes.close(worker.thread.id, { removeWorktree: { force: true } });
           expect(fs.existsSync(path)).toBe(false);
           const opened = (yield* sessionsOf(worker.thread.id)).length;
@@ -689,7 +689,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
         );
         expect(digest.text).toContain("What changed (1)");
 
-        // Resuming a parked workspace from the board or Settings unparks its orchestrator too.
+        // Resuming a parked workspace from the Work list or Settings unparks its orchestrator too.
         yield* runtimes.updateThread(thread.id, (t) => ({ ...t, parked: true }));
         yield* waitReal(
           "the second park's pause",

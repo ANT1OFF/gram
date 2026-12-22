@@ -528,7 +528,7 @@ export const bindAppTools = (
 /** What `spawn_task` answers an orchestrator that gives no `reason`. */
 export const SPAWN_TASK_NEEDS_REASON =
   "You're an orchestrator: hand work to a worker with spawn_worker (it gets a worktree, a PR and " +
-  "a place on the board). Use spawn_task only for work that belongs outside this workspace, and " +
+  "a place in the Work list). Use spawn_task only for work that belongs outside this workspace, and " +
   "pass `reason`.";
 
 export interface AppToolRegistryShape extends AppToolRegistryPort {
@@ -681,7 +681,7 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
           class: "self",
           description:
             "Offer the user a chip that starts an independent thread, outside this workspace: not " +
-            "a worker, so it has no place on the board, and you get no reports or digests from it. " +
+            "a worker, so it has no place in the Work list, and you get no reports or digests from it. " +
             "Work for this workspace goes to `spawn_worker` instead. Use this only for work that " +
             "belongs outside it, and say why in `reason`, which the chip shows. " +
             whereTaskStarts,
