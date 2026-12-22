@@ -22,6 +22,7 @@ import { CommandPanel } from "@/thread/command-panel";
 import { FilePreviewPlace } from "@/thread/preview-file-card";
 import type { OpenCommand } from "@/thread/command-view-model";
 import { ReviewRequestsPanel } from "@/reviews/review-requests";
+import { SideChatPanel } from "@/side-chat/side-chat-panel";
 import { useThreadsStore } from "@/stores/threads";
 import { sentHost } from "@/thread/machine-mark";
 
@@ -146,6 +147,9 @@ export function RightPanelTabs({
         ) : (
           <NoThread />
         )}
+      </TabsContent>
+      <TabsContent value="sideChat" className="flex min-h-0 flex-col">
+        {threadId && <SideChatPanel key={threadId} threadId={threadId} />}
       </TabsContent>
       {previewHere && (
         <TabsContent value="preview" className="flex min-h-0 flex-col">

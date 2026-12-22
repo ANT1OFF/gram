@@ -73,6 +73,7 @@ import {
   useLayoutStore,
   type PaletteScope,
 } from "@/stores/layout";
+import { toggleSideChat } from "@/side-chat/side-chat-store";
 import { useRevealStore } from "@/stores/reveal";
 import { useThreadsStore } from "@/stores/threads";
 import { recentlyResolved } from "@/thread/waiting-model";
@@ -124,7 +125,12 @@ const PANE_ACTIONS = new Set([
   "action:maximize",
 ]);
 
-const PANEL_ACTIONS = new Set(["action:panel", "action:panelExpand", "action:reviewFocus"]);
+const PANEL_ACTIONS = new Set([
+  "action:sideChat",
+  "action:panel",
+  "action:panelExpand",
+  "action:reviewFocus",
+]);
 
 const KEEPS_OPEN = /^(pick:|action:openInPane$|action:resume$)/;
 const MESSAGE_LIMIT = 20;
@@ -832,6 +838,17 @@ export function PaletteBody({
       ...shortcut("panel.toggle"),
       run: () => useLayoutStore.getState().togglePanel(),
     },
+    ...(currentId === undefined || !api.served.serves("sideChat.ask")
+      ? []
+      : [
+          {
+            id: "action:sideChat",
+            label: "Side chat",
+            ...shortcut("sideChat.toggle"),
+            keywords: "ask question btw",
+            run: () => toggleSideChat(currentId),
+          },
+        ]),
     {
       id: "action:panelExpand",
       label: "Expand / restore right panel",

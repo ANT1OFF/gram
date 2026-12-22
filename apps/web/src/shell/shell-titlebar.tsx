@@ -12,6 +12,7 @@ import { preloadRightPanel } from "@/components/right-panel";
 import { InboxButton } from "@/inbox/inbox-button";
 import { LaunchIssuesChip } from "@/launch-checks/banner";
 import { TitlebarOpenBeside } from "@/orchestration/worker-header";
+import { SideChatToggle } from "@/side-chat/side-chat-toggle";
 import { usePhone } from "@/lib/use-phone";
 import { cn } from "@/lib/utils";
 import { useHostedRowShown } from "@/orchestration/hosted-workspace-rows";
@@ -31,6 +32,7 @@ import { TitlebarOverflow } from "@/shell/titlebar-overflow";
 import {
   FOLD_ALL,
   FOLD_ICONS,
+  FOLD_VIEW,
   useRouteModel,
   useSoloRoute,
   useTitlebarFold,
@@ -338,6 +340,7 @@ export function ShellTitlebar({
           folds={{
             settings: !settings && !sidebarShown && navAway === undefined,
             usage: !beforeSetup && usageKept,
+            sideChat: !settings && panelOffered ? barThreadId : undefined,
           }}
           className="[-webkit-app-region:no-drag]"
         />
@@ -355,6 +358,11 @@ export function ShellTitlebar({
         className="ml-1 flex shrink-0 items-center gap-0.5"
       >
         {!settings && <TitlebarOpenBeside threadId={barThreadId} />}
+        {!settings && panelOffered && (
+          <Foldable level={FOLD_VIEW} gap={2}>
+            <SideChatToggle threadId={barThreadId} />
+          </Foldable>
+        )}
         <FocusModeToggle />
         {panelOffered && (
           <ShellToggle

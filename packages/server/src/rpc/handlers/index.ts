@@ -13,6 +13,7 @@ import { HostedCompanionHandlersLive } from "./hosted-companion.ts";
 import { PageHandlersLive } from "./pages.ts";
 import { ProjectHandlersLive } from "./projects.ts";
 import { SettingsHandlersLive } from "./settings.ts";
+import { SideChatHandlersLive } from "./side-chat.ts";
 import { TerminalHandlersLive } from "./terminal.ts";
 import { ThreadHandlersLive } from "./threads-layer.ts";
 
@@ -36,6 +37,7 @@ export const RpcHandlersLayer = Layer.mergeAll(
   PageHandlersLive,
   ProjectHandlersLive,
   SettingsHandlersLive,
+  SideChatHandlersLive,
   TerminalHandlersLive,
   ThreadHandlersLive,
 );

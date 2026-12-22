@@ -1,4 +1,5 @@
 import {
+  type PanelTab,
   applySettingsPatch,
   overviewHiddenOf,
   overviewSidebarOf,
@@ -12,7 +13,7 @@ import type { StoreApi } from "zustand";
 
 import { isNotImplemented } from "@/api/errors";
 import type { Api } from "@/api/types";
-import type { LayoutState } from "@/stores/layout";
+import type { LayoutState, RightPanelTab } from "@/stores/layout";
 import { threadPanel } from "@/stores/panel-place";
 import type { ThemeStore } from "@/theme/store";
 
@@ -80,18 +81,32 @@ export function createSettingsSync(options: SettingsSyncOptions) {
   let syncedPalettes: readonly Palette[] | undefined;
   let confirmedPalettes: readonly Palette[] | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let savedTab: PanelTab | undefined;
   let disposed = false;
   let pulling = false;
   let holding = false;
   let pushing: Promise<unknown> = Promise.resolve();
   const unsubscribe: (() => void)[] = [];
 
+  const tabToSave = (): PanelTab => {
+    const { tab } = threadPanel(layout.getState());
+    if (tab !== "sideChat") savedTab = tab;
+    return savedTab ?? "diff";
+  };
+  const tabToShow = (saved: PanelTab): RightPanelTab => {
+    const stays =
+      threadPanel(layout.getState()).tab === "sideChat" &&
+      (savedTab === undefined || savedTab === saved);
+    savedTab = saved;
+    return stays ? "sideChat" : saved;
+  };
+
   const current = (): SyncedSettings => ({
     ...(onServer ? { appearance: appearanceFromPrefs(theme.getState()) } : {}),
     sidebarWidth: layout.getState().sidebarWidth,
     panelOpen: threadPanel(layout.getState()).open,
     panelWidth: layout.getState().panelWidth,
-    panelTab: threadPanel(layout.getState()).tab,
+    panelTab: tabToSave(),
     focusMode: layout.getState().focusMode,
     overviewSidebar: layout.getState().overviewSidebar,
     overviewHidden: layout.getState().overviewHidden,
@@ -101,7 +116,7 @@ export function createSettingsSync(options: SettingsSyncOptions) {
     if (onServer) theme.getState().setTheme(prefsFromAppearance(settings.appearance));
     const { sidebar, panel } = settings;
     layout.getState().setSidebarWidth(sidebar.width);
-    layout.getState().setPanel({ open: panel.open, width: panel.width, tab: panel.tab });
+    layout.getState().setPanel({ open: panel.open, width: panel.width, tab: tabToShow(panel.tab) });
     layout.getState().setFocusMode(settings.layout?.focusMode ?? false);
     layout.getState().setOverviewSidebar(overviewSidebarOf(settings));
     layout.getState().setOverviewHidden(overviewHiddenOf(settings));

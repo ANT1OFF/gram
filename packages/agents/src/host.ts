@@ -151,6 +151,18 @@ export interface OpenSessionOptions {
    * sandbox) still drops the user's MCP servers, which neither holds, whatever `mcpAllowlist` says.
    */
   readonly confineWrites?: boolean;
+  /**
+   * Look, never touch: the session reads the files of its folders and answers, with no shell, no
+   * write, no network and no MCP server, Gram's own included, and it never asks for anything. For a
+   * side chat, which runs beside its thread's own session in the same checkout. An agent that can't
+   * hold it (`readOnlyRefusal`) refuses to open.
+   */
+  readonly readOnly?: boolean;
+  /**
+   * The thread this session is a side chat of. `threadId` is then the side chat's own, which no
+   * thread has: the session opens on the machine that thread's sessions open on.
+   */
+  readonly sideOf?: ThreadId;
   /** Only the bounded Dream MCP file bridge; no native tools. Unsupported hosts refuse. */
   readonly dreamFilesOnly?: boolean;
   /**

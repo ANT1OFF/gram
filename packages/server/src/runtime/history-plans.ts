@@ -35,6 +35,15 @@ export interface ResumeOptions {
   readonly codexHome?: NonNullable<Thread["codexHome"]>;
 }
 
+/** Whether the thread went on in a new agent session after `message`: a handoff, or a lost conversation. */
+export const replacesSession = (message: GramUIMessage): boolean =>
+  message.parts.some(
+    (part) =>
+      part.type === "data-handoff" ||
+      (part.type === "data-session-restart" &&
+        (part.data.conversationLost !== undefined || part.data.relocated?.session === "rebuilt")),
+  );
+
 /**
  * Whether `messageId` was written before the thread's latest handoff, or before the latest new
  * session that replaced a conversation that wasn't found, marker included. Such a message's `agentMessageIds` belong to the agent session the handoff left behind, while
@@ -45,14 +54,7 @@ export const beforeHandoff = (
   messages: ReadonlyArray<GramUIMessage>,
   messageId: string,
 ): boolean => {
-  const marker = messages.findLastIndex((message) =>
-    message.parts.some(
-      (part) =>
-        part.type === "data-handoff" ||
-        (part.type === "data-session-restart" &&
-          (part.data.conversationLost !== undefined || part.data.relocated?.session === "rebuilt")),
-    ),
-  );
+  const marker = messages.findLastIndex(replacesSession);
   const at = messages.findIndex((message) => message.id === messageId);
   return marker >= 0 && at >= 0 && at <= marker;
 };

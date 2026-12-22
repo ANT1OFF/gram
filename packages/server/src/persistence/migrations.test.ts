@@ -94,6 +94,7 @@ describe("migration ordering gate", () => {
         [29, "default_attempts"],
         [30, "default_periods"],
         [31, "withdrawal_outcomes"],
+        [32, "side_chats"],
       ]);
     }).pipe(
       Effect.provide(SqliteMigrator.layer(migratorOptions({})).pipe(Layer.provideMerge(memory))),
@@ -245,6 +246,7 @@ describe("the baseline", () => {
         "table settings_audit",
         "table shared_log",
         "table shared_reads",
+        "table side_chats",
         "table tasks",
         "table thread_outputs",
         "table thread_plans",

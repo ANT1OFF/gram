@@ -12,6 +12,7 @@ import {
   GitPullRequest,
   Globe,
   Maximize2,
+  MessageCircleMore,
   Minimize2,
   Plug,
   SquareChevronRight,
@@ -24,6 +25,8 @@ import {
 import { Menu } from "@base-ui/react/menu";
 import { Suspense, useEffect, useRef, type ReactNode } from "react";
 
+import { useServes } from "@/api/use-serves";
+import { useSideChatStore } from "@/side-chat/side-chat-store";
 import { Hint } from "@/components/hint";
 import { Button } from "@/components/ui/button";
 import { loadMarkdown } from "@/components/ai-elements/markdown-loader";
@@ -74,6 +77,7 @@ const TABS: PanelTab[] = [
   { value: "pr", label: "PR", icon: GitPullRequest, primary: true },
   { value: "files", label: "Files", icon: FolderTree, primary: true },
   { value: "terminal", label: "Terminal", icon: SquareTerminal, primary: true },
+  { value: "sideChat", label: "Side chat", icon: MessageCircleMore },
   { value: "preview", label: "Preview", icon: Globe },
   { value: "docs", label: "Docs", icon: FileText },
   { value: "pages", label: "Pages", icon: AppWindow },
@@ -120,6 +124,8 @@ const PANEL_PART = {
   testId: "right-panel-unloaded",
 };
 
+const WORKERS_ONLY_TABS: ReadonlySet<ShownTab> = new Set(["workers", "thread", "sideChat"]);
+
 const NOT_ORCHESTRATOR_VIEWS: ReadonlySet<ShownTab> = new Set([
   "workers",
   "thread",
@@ -162,6 +168,10 @@ export function RightPanel() {
   const notificationCount = useNotificationHistory(unreadNotifications);
   const reviewCount = useReviewRequests().data?.requests.length ?? 0;
   const routeThreadId = useRouteThreadId();
+  const sideChatHere = useServes("sideChat.ask") && routeThreadId !== undefined;
+  const sideChatBegun = useSideChatStore(
+    (s) => routeThreadId !== undefined && !!s.views[routeThreadId]?.messages.length,
+  );
   const jobsHere = useThreadsStore(
     (s) => routeThreadId !== undefined && !!s.byId[routeThreadId]?.thread.jobs?.length,
   );
@@ -179,10 +189,11 @@ export function RightPanel() {
     );
   });
   const panelTab =
-    workersOnly && workersHere
+    workersOnly && workersHere && !(storedTab === "sideChat" && sideChatHere)
       ? "workers"
       : (storedTab === "jobs" && !jobsHere) ||
           (storedTab === "reviews" && !reviewsHere) ||
+          (storedTab === "sideChat" && !sideChatHere) ||
           (storedTab === "preview" && !previewHere) ||
           (storedTab === "workers" && !workersHere) ||
           (storedTab === "pages" && !pagesHere) ||
@@ -203,6 +214,7 @@ export function RightPanel() {
   const commandOn = useCommandViewStore((s) => s.shown) && command !== undefined;
   const setCommandShown = useCommandViewStore((s) => s.setShown);
   const phone = usePhone();
+  const sideChatListed = sideChatHere && (phone || sideChatBegun || panelTab === "sideChat");
   const over = useLayoutStore((s) => fitShell(s).panel === "over");
   const roomy = useRoomySidebar();
   const phoneHeader = phone && over && routeThreadId !== undefined;
@@ -224,10 +236,11 @@ export function RightPanel() {
       (t) =>
         (t.value !== "jobs" || jobsHere) &&
         (t.value !== "reviews" || reviewsHere) &&
+        (t.value !== "sideChat" || sideChatListed) &&
         (t.value !== "preview" || previewHere) &&
         (t.value !== "workers" || workersHere) &&
         (t.value !== "pages" || pagesHere) &&
-        (!workersOnly || t.value === "workers" || t.value === "thread"),
+        (!workersOnly || WORKERS_ONLY_TABS.has(t.value)),
     )
     .map((t) => (t.value === "workers" ? { ...t, label: word } : t));
   const expanded = useLayoutStore((s) => s.panelExpanded);
@@ -322,7 +335,7 @@ export function RightPanel() {
                 record={besideRecord}
                 closable={!phoneWork}
                 orchestrator={
-                  phoneWork || workersOnly || views.length === 0
+                  phoneWork || views.length === 0
                     ? undefined
                     : {
                         views,

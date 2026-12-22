@@ -26,6 +26,15 @@ export const ownedRuntimes = (
     );
   return {
     ...runtimes,
+    sideChats: {
+      ...runtimes.sideChats,
+      ask: (threadId, question) =>
+        Effect.andThen(admit(threadId), runtimes.sideChats.ask(threadId, question)),
+      stop: (threadId) =>
+        Effect.andThen(admitOrAbsent(threadId), runtimes.sideChats.stop(threadId)),
+      clear: (threadId) =>
+        Effect.andThen(admitOrAbsent(threadId), runtimes.sideChats.clear(threadId)),
+    },
     send: (threadId, ...rest) => Effect.andThen(admit(threadId), runtimes.send(threadId, ...rest)),
     sendOrJoin: (threadId, ...rest) =>
       Effect.andThen(admit(threadId), runtimes.sendOrJoin(threadId, ...rest)),

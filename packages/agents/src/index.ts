@@ -9,6 +9,7 @@ export * from "./mcp-native.ts";
 export * from "./outward.ts";
 export * from "./outward-log.ts";
 export * from "./pause.ts";
+export * from "./read-only.ts";
 export * from "./steering.ts";
 
 export {

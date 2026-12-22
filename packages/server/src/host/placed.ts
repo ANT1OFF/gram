@@ -490,10 +490,10 @@ export const placedHost = (
         const through: typeof agent = {
           ...agent,
           open: (options) =>
-            Effect.flatMap(hostIdOfThread(options.threadId), (id) =>
+            Effect.flatMap(hostIdOfThread(options.sideOf ?? options.threadId), (id) =>
               id === LOCAL_HOST_ID
                 ? agent.open(options)
-                : sessionHost(options.threadId, id).pipe(
+                : sessionHost(options.sideOf ?? options.threadId, id).pipe(
                     Effect.mapError(
                       (error) =>
                         new AgentUnavailable({
@@ -506,17 +506,19 @@ export const placedHost = (
                       host.sessions.get(kind).pipe(
                         Effect.flatMap((onMachine) => onMachine.open(options)),
                         Effect.tap(() =>
-                          Effect.flatMap(hostIdOfThread(options.threadId), (now) =>
-                            now === on
-                              ? Effect.void
-                              : Effect.fail(
-                                  new AgentUnavailable({
-                                    agent: kind,
-                                    reason: "startup-failed",
-                                    message:
-                                      "The thread moved to another machine while its session opened.",
-                                  }),
-                                ),
+                          Effect.flatMap(
+                            hostIdOfThread(options.sideOf ?? options.threadId),
+                            (now) =>
+                              now === on
+                                ? Effect.void
+                                : Effect.fail(
+                                    new AgentUnavailable({
+                                      agent: kind,
+                                      reason: "startup-failed",
+                                      message:
+                                        "The thread moved to another machine while its session opened.",
+                                    }),
+                                  ),
                           ),
                         ),
                       ),

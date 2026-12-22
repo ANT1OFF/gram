@@ -25,7 +25,8 @@ import { oneOf } from "@/lib/one-of";
 import { FIRST_WORK_PANEL, panelForKind, storedPanels, type PanelPlace } from "./panel-place";
 import { openWorkWidth, WORK_LIST_WIDTH } from "./work-width";
 
-export type RightPanelTab = PanelTab;
+/** The panel's tabs. `sideChat` is the window's own: neither the settings nor an agent names it. */
+export type RightPanelTab = PanelTab | "sideChat";
 
 export interface WidthBounds {
   min: number;
@@ -91,6 +92,7 @@ export const overviewShown = (
 ): OverviewSidebar => mode ?? (windowWidth >= OVERVIEW_OPEN_FROM ? "open" : "compact");
 
 const PANEL_TABS: readonly RightPanelTab[] = [
+  "sideChat",
   "diff",
   "pr",
   "files",

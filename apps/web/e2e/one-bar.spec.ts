@@ -152,7 +152,8 @@ test("an orchestrator, a worker and a solo thread each have one bar with every c
   await expect(attentionButtons).toHaveCount(2);
   await expect(attentionButtons.first()).toHaveAttribute("data-testid", "companion-enter");
   await expect(bar.getByTestId("titlebar-view").getByRole("button")).toHaveCount(1);
-  await expect(bar.getByTestId("titlebar-panels").getByRole("button")).toHaveCount(2);
+  await expect(bar.getByTestId("titlebar-panels").getByRole("button")).toHaveCount(3);
+  await expect(bar.getByTestId("titlebar-panels").getByTestId("side-chat-toggle")).toBeVisible();
   const box = async (testId: string) => (await bar.getByTestId(testId).boundingBox())!;
   const attention = await box("titlebar-attention");
   const view = await box("titlebar-view");
@@ -238,7 +239,7 @@ test("an orchestrator, a worker and a solo thread each have one bar with every c
   await expect(bar.getByTestId("worker-crumbs")).toBeVisible();
   await expect(bar.getByTestId("worker-crumb-feature")).toBeVisible();
   const panels = bar.getByTestId("titlebar-panels");
-  await expect(panels.getByRole("button")).toHaveCount(3);
+  await expect(panels.getByRole("button")).toHaveCount(4);
   await expect(panels.getByTestId("worker-keep-beside")).toHaveAccessibleName(
     "Open beside the chat",
   );
