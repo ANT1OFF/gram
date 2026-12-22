@@ -8,6 +8,7 @@ import { ArrowUp, Plus } from "lucide-react";
 import { useRef, useState, type DragEvent, type FormEvent, type ReactNode } from "react";
 
 import { useApi } from "@/api/context";
+import { errorMessage, isKept } from "@/api/errors";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { AttachmentChips } from "@/composer/attachment-chips";
@@ -42,6 +43,7 @@ import { AllowedLine, CaptureChip, LookAsk, LookTool, SendsLine } from "./compan
 import {
   draftKey,
   failSend,
+  noteKept,
   restoreFailed,
   stillThere,
   threadLife,
@@ -254,6 +256,7 @@ export function Say({
       };
       await (summary.status === "running" ? api.steer(threadId, sent) : api.send(threadId, sent));
     } catch (error) {
+      if (isKept(error)) return noteKept(sentTo, errorMessage(error), life);
       console.error("companion: send", error);
       const here = stillThere(sentTo, life);
       if (here && held.length > 0) files.restore();

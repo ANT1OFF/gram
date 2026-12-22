@@ -391,6 +391,26 @@ describe("the shared store", () => {
           (found) => found.length > 0,
         );
         expect(told).toHaveLength(1);
+        expect(told[0]?.text).toContain("report.md");
+        yield* Effect.promise(() => writeFile(join(s.there, "report.md"), "again"));
+        yield* s.inStep;
+        expect((yield* s.entries("report.md", 2)).at(-1)?.kept).toBe(false);
+        expect(
+          yield* eventually(Effect.sync(s.storeNotices), (all) => all.length === 2),
+        ).toHaveLength(2);
+        yield* Effect.promise(() => rm(join(dir, "data", SHARED_STORE_DIR)));
+        yield* Effect.promise(() => writeFile(join(s.there, "report.md"), "recovered"));
+        yield* s.inStep;
+        expect((yield* s.logged("report.md", "recovered")).at(-1)?.kept).toBe(true);
+        yield* Effect.promise(async () => {
+          await rm(join(dir, "data", SHARED_STORE_DIR), { recursive: true });
+          await writeFile(join(dir, "data", SHARED_STORE_DIR), "blocked again");
+          await writeFile(join(s.there, "report.md"), "new failure");
+        });
+        yield* s.inStep;
+        expect(
+          yield* eventually(Effect.sync(s.storeNotices), (all) => all.length === 3),
+        ).toHaveLength(3);
       }),
     );
   });
@@ -443,6 +463,8 @@ describe("the shared store", () => {
             [sha("done"), REMOTE, false, false],
           ]);
           expect(yield* Effect.promise(() => kept(sha("done")))).toBe(false);
+          const notices = yield* eventually(Effect.sync(s.storeNotices), (all) => all.length > 0);
+          expect(notices[0]?.text).toContain("report.md");
           expect(s.storeNotices()).toHaveLength(1);
         }),
       );
@@ -972,6 +994,70 @@ describe("the shared store's lifetime and its machines", () => {
       }),
     );
   });
+
+  for (const mode of ["reconnect", "already kept", "unreadable"] as const)
+    it(`keeps syncing through a lost conflict read: ${mode}`, async () => {
+      let reads = 0;
+      let offline = false;
+      const machine = (shared: HostShared): HostShared => ({
+        ...shared,
+        read: (...args) => {
+          if (args[1] === "verdict.md" && offline && (++reads <= 3 || mode !== "reconnect"))
+            return Effect.fail(new HostUnavailable({ hostId: REMOTE, message: "away" }));
+          offline = false;
+          return shared.read(...args);
+        },
+        write: (id, write) =>
+          offline && mode === "reconnect" && write.path === "verdict.md"
+            ? Effect.fail(new HostUnavailable({ hostId: REMOTE, message: "away" }))
+            : shared.write(id, write),
+      });
+      await run(
+        Effect.gen(function* () {
+          const s = yield* folders({ machine });
+          yield* Effect.promise(() => writeFile(join(s.own, "verdict.md"), "agreed"));
+          yield* s.f.forSession(threadOn(REMOTE));
+          yield* s.logged("verdict.md", "agreed");
+          if (mode === "already kept") {
+            yield* Effect.promise(() => writeFile(join(s.own, "other.md"), "there"));
+            yield* s.logged("other.md", "there");
+          }
+          yield* Effect.promise(async () => {
+            await writeFile(join(s.there, "verdict.md"), "there");
+            await at(join(s.there, "verdict.md"), 1_800_000_000);
+            await writeFile(join(s.own, "verdict.md"), "here");
+            await at(join(s.own, "verdict.md"), 1_800_000_100);
+            await writeFile(join(s.own, "next.md"), "also");
+          });
+          offline = true;
+          yield* s.inStep;
+          expect(yield* Effect.promise(() => readFile(join(s.there, "next.md"), "utf8"))).toBe(
+            "also",
+          );
+          for (let n = 1; n < 10 && reads === n; n++) yield* s.inStep;
+          expect(reads).toBeGreaterThanOrEqual(3);
+          expect(yield* Effect.promise(() => readFile(join(s.there, "verdict.md"), "utf8"))).toBe(
+            "here",
+          );
+          const versions = yield* s.entries("verdict.md", 4);
+          const lost = versions.filter((v) => v.sha256 === sha("there"));
+          expect(lost).toHaveLength(1);
+          expect(lost[0]).toMatchObject({
+            hostId: REMOTE,
+            conflict: true,
+            kept: mode !== "unreadable",
+          });
+          if (mode === "unreadable") {
+            const notices = yield* eventually(Effect.sync(s.storeNotices), (all) => all.length > 0);
+            expect(notices).toHaveLength(1);
+            expect(notices[0]?.text).toContain("verdict.md");
+          } else {
+            expect(yield* Effect.promise(() => keptText(sha("there")))).toBe("there");
+            expect(s.storeNotices()).toHaveLength(0);
+          }
+        }),
+      );
+    });
 
   it("logs no conflict for a copy the machine refused", async () => {
     let refusing = false;

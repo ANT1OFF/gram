@@ -119,6 +119,7 @@ import { isLockWait, SearchCatchUp } from "../search/catch-up.ts";
 import type { WaitResolution, WaitRows } from "./wait-resolution.ts";
 import * as UpdateSeal from "./update-seal.ts";
 import * as WalCheckpointer from "./wal-checkpointer.ts";
+import { messageTextsAfter, type MessageTexts, type TextCursor } from "./message-texts.ts";
 import { captureReadWorker, layer as readWorkerLayer, withReadWorker } from "./read-worker.ts";
 import { readUsageOverview } from "../usage/query.ts";
 import type { UsageHistoryInput } from "../usage/history-reader.ts";
@@ -726,11 +727,12 @@ export interface ThreadStoreShape extends PrCreationStore {
   messageCount(threadId: ThreadId): Effect.Effect<number>;
   /** Whether the thread has a message, or one in `role`, reading and decoding none of them. */
   hasMessages(threadId: ThreadId, role?: GramUIMessage["role"]): Effect.Effect<boolean>;
-  /** The text parts of `messagesWith`'s messages, in order. */
-  messageTextsWith(
+  /** `messageTextsAfter`: what the messages changed after `after` say, in the order they changed. */
+  messageTextsAfter(
     threadId: ThreadId,
-    needles: ReadonlyArray<string>,
-  ): Effect.Effect<ReadonlyArray<string>>;
+    after: TextCursor,
+    limit: number,
+  ): Effect.Effect<ReadonlyArray<MessageTexts>>;
   /** The conversation `closeThread` kept for a closed thread; empty once it left the closed list. */
   listClosedMessages(threadId: ThreadId): Effect.Effect<ReadonlyArray<GramUIMessage>>;
   /**
@@ -2915,12 +2917,11 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                   WHERE thread_id = ${threadId} AND role = ${role}) AS found`
             ).pipe(Effect.map(([row]) => Number(row?.found) === 1)),
           ),
-        messageTextsWith: (threadId, needles) =>
-          messagesWith(threadId, needles).pipe(
-            Effect.map((messages) =>
-              messages.flatMap((message) =>
-                message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])),
-              ),
+        messageTextsAfter: (threadId, after, limit) =>
+          run(
+            messageTextsAfter(threadId, after, limit).pipe(
+              reads,
+              Effect.provideService(SqlClient.SqlClient, sql),
             ),
           ),
         messageMarks: (threadId, closed = false) =>

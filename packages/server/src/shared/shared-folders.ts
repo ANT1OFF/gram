@@ -17,7 +17,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Semaphore from "effect/Semaphore";
-import * as Stream from "effect/Stream";
+import type * as Stream from "effect/Stream";
 import { mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ServerConfig } from "../config.ts";
@@ -35,9 +35,16 @@ import {
   type SharedRoundsSeen,
   type SharedStatus,
 } from "./copy-status.ts";
+import { pendingStoreNotices } from "./store-pending.ts";
 import { sharedTrees, sideOf } from "./host-shared.ts";
 import { foldCopyLevels } from "./limit-levels.ts";
-import { type SharedNotice, sideThatNotes, speakOf, storeNotice } from "./limit-notices.ts";
+import {
+  type SharedNotice,
+  sideThatNotes,
+  speakOf,
+  storeNotice,
+  storeLosses,
+} from "./limit-notices.ts";
 import { type SharedManage, sharedManage } from "./manage.ts";
 import { tidyNotice } from "./tidy.ts";
 import { namedSharedPaths } from "../runtime/named-shared.ts";
@@ -291,7 +298,10 @@ export const makeSharedFolders = (
           mode: 0o600,
         });
         await rename(`${toldFile}.partial`, toldFile);
-      }).pipe(Effect.ignore),
+      }).pipe(
+        Effect.catch(() => Effect.logWarning("shared folder: could not save notice state")),
+        Effect.uninterruptible,
+      ),
     );
     if (foldedAtStart) yield* saveTold;
     const flushing = new Map<string, number>();
@@ -359,11 +369,14 @@ export const makeSharedFolders = (
       });
     const speak = speakOf(tell, told);
     const log = versions === undefined ? undefined : sharedLog(versions.sql);
+    const pending = pendingStoreNotices(told, saveTold, noticeHub, log);
+    const loss = yield* storeLosses(pending.publish, pending.remember);
     const store =
       versions === undefined
         ? undefined
         : yield* makeSharedStore(dataDir, {
             ...versions,
+            stopped: pending.remember,
             every: versions.every ?? every,
             swept: (workspaceId, latest, now) =>
               Effect.gen(function* () {
@@ -371,12 +384,14 @@ export const makeSharedFolders = (
                 const tidy = tidyNotice(workspaceId, latest, reads, now);
                 yield* tell(`tidy server ${workspaceId}`, tidy?.state ?? "ok", tidy?.notice);
               }).pipe(Effect.ignore),
-            trouble: (workspaceId, trouble, holds) =>
-              tell(
-                `store-${trouble} server ${workspaceId}`,
-                holds ? trouble : "",
-                holds ? storeNotice(workspaceId, trouble) : undefined,
-              ),
+            trouble: (workspaceId, trouble, holds, path, version, outage) =>
+              trouble === "failing"
+                ? loss(workspaceId, path, holds ? (version ?? "") : undefined, outage)
+                : tell(
+                    `store-${trouble} server ${workspaceId}`,
+                    holds ? trouble : "",
+                    holds ? storeNotice(workspaceId, trouble, [path]) : undefined,
+                  ),
           });
 
     const dropGoneMachines: SharedFoldersShape["dropGoneMachines"] = Effect.gen(function* () {
@@ -775,7 +790,7 @@ export const makeSharedFolders = (
       folderOf,
       flush,
       placesOf,
-      notices: Stream.fromPubSub(noticeHub),
+      notices: pending.notices,
       dropGoneMachines,
     });
   });

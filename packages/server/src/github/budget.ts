@@ -111,7 +111,10 @@ export class GhBudget extends Context.Service<
 >()("@gram/server/GhBudget") {
   static readonly layer = Layer.sync(GhBudget, () => {
     const windows = new Map<string, BudgetWindow>();
-    const logged = new Map<string, { readonly at: number; readonly band: number }>();
+    const logged = new Map<
+      string,
+      { readonly at: number; readonly band: number; readonly resetAt: number }
+    >();
     let heldUntilMs = 0;
 
     const current = (resource: string, now: number): BudgetWindow | undefined => {
@@ -136,10 +139,14 @@ export class GhBudget extends Context.Service<
           }
           const window: BudgetWindow = { ...reading, at: now };
           windows.set(reading.resource, window);
-          const last = logged.get(reading.resource);
+          for (const [key, { resetAt }] of logged) {
+            if (now >= resetAt * 1000 + RESET_SLACK_MS) logged.delete(key);
+          }
+          const key = `${reading.resource} ${reading.resetAt}`;
+          const last = logged.get(key);
           const band = bandOf(window);
           if (last !== undefined && last.band === band && now - last.at < LOG_EVERY_MS) return;
-          logged.set(reading.resource, { at: now, band });
+          logged.set(key, { at: now, band, resetAt: reading.resetAt });
           yield* Effect.logInfo("github allowance").pipe(
             Effect.annotateLogs({
               resource: reading.resource,

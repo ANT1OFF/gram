@@ -15,12 +15,12 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 
 import { redactText } from "../logging/redact.ts";
-import { fenceConversation } from "./material.ts";
+import { fenceConversation, withoutCodeMarks } from "./material.ts";
 import { basisHash, type HelperScheduler } from "./scheduler.ts";
 import * as Predicate from "effect/Predicate";
 
 /** Bumped whenever the prompt or the output shape changes, so stored sentences are made again. */
-export const STUCK_PROMPT_VERSION = 1;
+export const STUCK_PROMPT_VERSION = 2;
 
 const STUCK_TURNS = 2;
 const CONVERSATION_MAX_CHARS = 8_000;
@@ -31,7 +31,7 @@ export const STUCK_SYSTEM = [
   "",
   'Reply with JSON only: {"stuck": string}',
   "",
-  '- stuck: one sentence, present tense, "it" for the worker. Say what it waits on or what went wrong, naming concrete things (a check, a file, a PR number, a question). If the facts show no clear cause, say what it last did. No advice, no greeting, no markdown.',
+  '- stuck: one sentence, at most 160 characters, present tense, "it" for the worker. Say what it waits on or what went wrong, naming concrete things (a check, a file, a PR number, a question). If the facts show no clear cause, say what it last did. No advice, no greeting, no markdown, no backticks.',
 ].join("\n");
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -98,10 +98,10 @@ const stuckPrompt = (facts: StuckFacts, conversation: string, now: number): stri
 
 /** The sentence as the view may show it: too long, over one sentence or with markup, it is dropped. */
 export const validStuck = (raw: WorkerStuck): string | undefined => {
-  const text = oneLine(raw.stuck);
+  const text = oneLine(withoutCodeMarks(raw.stuck));
   if (text === "" || text.length > STUCK_MAX_CHARS) return undefined;
   if (text.split(/(?<=[.!?])\s+/).filter((s) => s.trim() !== "").length > 1) return undefined;
-  if (/[*`]|#(?!\d)/.test(text)) return undefined;
+  if (/[*]|#(?!\d)/.test(text)) return undefined;
   return text;
 };
 
