@@ -21,8 +21,8 @@ import { setAppBasePath, appBasePath } from "@/lib/app-path";
 import { PanelMessage } from "@/panels/panel-message";
 import { keepAppearanceOn } from "@/settings-sync";
 import { createAppRouter } from "@/router";
-import { ThreadView } from "@/thread/thread-view";
 import { routeTree } from "@/routeTree.gen";
+import { whenIdleAfterPaint } from "@/shell/preload-after-paint";
 
 import type {
   GramHandle,
@@ -34,6 +34,7 @@ import type {
   UseShellLocation,
 } from "./contract";
 import { carryMessages } from "./carried-messages";
+import { ChatScreen, preloadChatScreen } from "./chat-screen";
 import { EMPTY_SHELL, routeProblem, shellFor, useEmbedShell } from "./store";
 import { clearThreadNotice, clearThreadNotices, setThreadNotice } from "./thread-notice";
 import { useNavigationStore } from "@/stores/navigation";
@@ -165,6 +166,8 @@ export const mountGram: MountGram = async (options) => {
       </StrictMode>,
     );
 
+    const stopWarming = whenIdleAfterPaint(preloadChatScreen);
+
     const handle: GramHandle = {
       shell: hosted ? "on" : "off",
       update: (next) => {
@@ -190,6 +193,7 @@ export const mountGram: MountGram = async (options) => {
       look: personLook(themeStore),
       navigate: (to) => router.navigate({ to }),
       unmount: () => {
+        stopWarming();
         stopKeyboard();
         root.unmount();
         useEmbedShell.setState(EMPTY_SHELL);
@@ -214,15 +218,7 @@ export const ShellLink: ShellLinkComponent = ({ to, className, children }) => (
 export const ShellThread: ShellThreadComponent = ({ threadId, placeholder }) => (
   <div className="flex h-full min-h-0 flex-col" data-testid="shell-thread">
     {isThreadId(threadId) ? (
-      <ThreadView
-        key={threadId}
-        threadId={threadId}
-        focused
-        beside={{
-          header: null,
-          ...(placeholder === undefined ? {} : { placeholder }),
-        }}
-      />
+      <ChatScreen key={threadId} threadId={threadId} placeholder={placeholder} />
     ) : (
       <PanelMessage>This thread no longer exists.</PanelMessage>
     )}

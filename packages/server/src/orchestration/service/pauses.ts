@@ -51,10 +51,19 @@ export const RECOVERY_DELAYS: ReadonlyArray<Duration.Duration> = [
   Duration.minutes(10),
   Duration.minutes(30),
 ];
+/**
+ * How long an orchestrator whose agent can't run its model is left alone before a look tries it
+ * again. Another try starts the agent only to be refused the same way, until someone picks another
+ * model or the model is granted.
+ */
+export const MODEL_ERROR_REST_MS = Duration.toMillis(Duration.days(1));
 /** The `sendNotice` key of what a worker the user's pause stopped is told as it resumes. */
 export const PAUSE_RESUME_KEY = "pause-resume";
 const pauseResumeText = (entry: PauseResume) =>
   `The user paused this workspace at ${clockText(entry.pausedAt)} and resumed it at ${clockText(entry.resumedAt)}. You were asked to stop while it was paused, and nothing was cut off. Continue where you left off.`;
+
+const restsOnModel = (error: Thread["lastError"], now: number): boolean =>
+  error?.kind === "modelUnavailable" && !error.retryable && now - error.at < MODEL_ERROR_REST_MS;
 
 /** What pauses take from the rest of the service. */
 export interface PausesDeps {
@@ -247,6 +256,10 @@ export const makePauses = (kit: OrchestrationKit, deps: PausesDeps) => {
       const thread = holder === undefined ? undefined : yield* findThread(holder);
       if (thread === undefined) return yield* endRecovery(workspaceId);
       if (thread.parked) return yield* armRecovery(workspaceId);
+      if (restsOnModel(thread.lastError, yield* Clock.currentTimeMillis)) {
+        recovering.set(workspaceId, (recovering.get(workspaceId) ?? 0) + 1);
+        return yield* armRecovery(workspaceId);
+      }
       const status = yield* runtimes
         .status(thread.id)
         .pipe(Effect.orElseSucceed((): WorkerFacts["status"] => "cold"));
