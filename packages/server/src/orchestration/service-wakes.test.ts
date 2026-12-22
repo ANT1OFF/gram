@@ -167,8 +167,20 @@ describe.skipIf(!hasGit)("orchestration service", () => {
           });
           // One lookup in the worker's sweeps, one in the orchestrator's; `Pr`'s cache makes them one.
           expect(world.prWatches.get(`orchestration ${workspaceId}`)).toEqual([
-            { threadId: worker.thread.id, repo: "acme/app", number: 99, reviews: false },
-            { threadId: orchestrator, repo: "acme/app", number: 99, reviews: false },
+            {
+              threadId: worker.thread.id,
+              repo: "acme/app",
+              number: 99,
+              reviews: false,
+              endsOn: ["merged"],
+            },
+            {
+              threadId: orchestrator,
+              repo: "acme/app",
+              number: 99,
+              reviews: false,
+              endsOn: ["headChanged"],
+            },
           ]);
           const listed = (yield* session.callTool("list_workers", {})) as OrchestratorLedger;
           expect(listed.features[0]?.workers[0]?.wakes?.[0]).toMatchObject({
