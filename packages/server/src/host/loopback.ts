@@ -13,6 +13,13 @@ import * as Stream from "effect/Stream";
 /** The most tunnels a host keeps open at once: a page opens a handful per origin. */
 export const LOOPBACK_TUNNELS_MAX = 256;
 
+/**
+ * How many chunks a tunnel holds for a control plane that hasn't taken them; the port isn't read
+ * past them. What is held goes out as one message on the connection every session on the machine
+ * shares, so an unread download must stay small there.
+ */
+const LOOPBACK_CHUNKS_HELD = 8;
+
 export interface HostLoopback {
   readonly open: (
     tunnelId: string,
@@ -61,38 +68,42 @@ export const hostLoopback = (connect: Connect = netConnect): HostLoopback => {
   const open = new Map<string, Socket>();
   return {
     open: (tunnelId, host, port) =>
-      Stream.callback<LoopbackEvent, HostFailed>((queue) =>
-        Effect.acquireRelease(
-          Effect.tryPromise({
-            try: async () => {
-              if (open.has(tunnelId)) throw new Error(`Tunnel ${tunnelId} is already open.`);
-              if (open.size >= LOOPBACK_TUNNELS_MAX)
-                throw new Error("This machine has as many loopback tunnels open as it keeps.");
-              const socket = await connectFirst(connect, addressesOf(host), port);
-              open.set(tunnelId, socket);
-              Queue.offerUnsafe(queue, { type: "connected" });
-              socket.on("data", (chunk: Buffer) => {
-                for (const data of encoded(chunk)) Queue.offerUnsafe(queue, { type: "data", data });
-              });
-              socket.once("end", () => Queue.endUnsafe(queue));
-              socket.once("close", () => Queue.endUnsafe(queue));
-              socket.once("error", () => Queue.endUnsafe(queue));
-              return socket;
-            },
-            catch: (error) =>
-              new HostFailed({
-                message: `Nothing answered on ${host} port ${port} on this machine: ${error instanceof Error ? error.message : String(error)}`,
-              }),
-          }),
-          (socket) =>
-            Effect.sync(() => {
-              if (open.get(tunnelId) === socket) open.delete(tunnelId);
-              socket.destroy();
+      Stream.callback<LoopbackEvent, HostFailed>(
+        (queue) =>
+          Effect.acquireRelease(
+            Effect.tryPromise({
+              try: async () => {
+                if (open.has(tunnelId)) throw new Error(`Tunnel ${tunnelId} is already open.`);
+                if (open.size >= LOOPBACK_TUNNELS_MAX)
+                  throw new Error("This machine has as many loopback tunnels open as it keeps.");
+                const socket = await connectFirst(connect, addressesOf(host), port);
+                open.set(tunnelId, socket);
+                Queue.offerUnsafe(queue, { type: "connected" });
+                socket.on("data", (chunk: Buffer) => {
+                  socket.pause();
+                  const events = encoded(chunk).map((data) => ({ type: "data" as const, data }));
+                  void Effect.runPromise(Queue.offerAll(queue, events)).then(() => socket.resume());
+                });
+                socket.once("end", () => Queue.endUnsafe(queue));
+                socket.once("close", () => Queue.endUnsafe(queue));
+                socket.once("error", () => Queue.endUnsafe(queue));
+                return socket;
+              },
+              catch: (error) =>
+                new HostFailed({
+                  message: `Nothing answered on ${host} port ${port} on this machine: ${error instanceof Error ? error.message : String(error)}`,
+                }),
             }),
-        ).pipe(
-          Effect.catch((error) => Queue.fail(queue, error)),
-          Effect.asVoid,
-        ),
+            (socket) =>
+              Effect.sync(() => {
+                if (open.get(tunnelId) === socket) open.delete(tunnelId);
+                socket.destroy();
+              }),
+          ).pipe(
+            Effect.catch((error) => Queue.fail(queue, error)),
+            Effect.asVoid,
+          ),
+        { bufferSize: LOOPBACK_CHUNKS_HELD },
       ),
     send: (tunnelId, data) =>
       Effect.suspend((): Effect.Effect<void, HostFailed> => {

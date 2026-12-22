@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server, type Socket } from "node:net";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
@@ -55,6 +56,35 @@ const upperServer = Effect.acquireRelease(
       return new Promise<void>((resolve) => server.close(() => resolve()));
     }),
 );
+
+/** A TCP server on the machine's loopback that answers every connection with `answer`, then ends it. */
+const answerServer = (answer: Buffer) =>
+  Effect.acquireRelease(
+    Effect.promise(
+      () =>
+        new Promise<{ server: Server; port: number; sockets: Set<Socket> }>((resolve) => {
+          const sockets = new Set<Socket>();
+          const server = createServer((socket) => {
+            sockets.add(socket);
+            socket.on("error", () => {});
+            socket.end(answer);
+          });
+          server.listen(0, "127.0.0.1", () => {
+            const address = server.address();
+            resolve({
+              server,
+              port: typeof address === "object" && address ? address.port : 0,
+              sockets,
+            });
+          });
+        }),
+    ),
+    ({ server, sockets }) =>
+      Effect.promise(() => {
+        for (const socket of sockets) socket.destroy();
+        return new Promise<void>((resolve) => server.close(() => resolve()));
+      }),
+  );
 
 const connected = (features = HOST_FEATURES, loopback = hostLoopback()) =>
   Effect.gen(function* () {
@@ -137,6 +167,30 @@ describe("a host's loopback tunnels", () => {
         .pipe(Stream.runDrain, Effect.flip);
       expect(failure._tag).toBe("HostFailed");
       expect(host.gone()).toBe(false);
+    }).pipe(Effect.scoped, onHost),
+  );
+
+  it.live("carries every byte of an answer larger than the connection takes at once", () =>
+    Effect.gen(function* () {
+      const answer = randomBytes(24 * 1024 * 1024);
+      const { port } = yield* answerServer(answer);
+      const host = yield* connected();
+      const hash = createHash("sha256");
+      let bytes = 0;
+      yield* host.loopback!.open("tunnel-large", "127.0.0.1", port).pipe(
+        Stream.runForEach((event) =>
+          Effect.gen(function* () {
+            if (event.type !== "data") return;
+            const chunk = Buffer.from(event.data, "base64");
+            // A reader slower than the port, as a browser across a network is.
+            if (bytes % 7 === 0) yield* Effect.sleep("1 millis");
+            bytes += chunk.length;
+            hash.update(chunk);
+          }),
+        ),
+      );
+      expect(bytes).toBe(answer.length);
+      expect(hash.digest("hex")).toBe(createHash("sha256").update(answer).digest("hex"));
     }).pipe(Effect.scoped, onHost),
   );
 
