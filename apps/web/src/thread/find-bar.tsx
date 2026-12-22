@@ -2,13 +2,16 @@ import type { GramUIMessage, ThreadId } from "@gram/contracts";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useMemo, useState, type KeyboardEvent } from "react";
 
+import { useApi } from "@/api/context";
 import { Button } from "@/components/ui/button";
 import { imeComposing } from "@/composer/send-key";
 import { keyLabel } from "@/keyboard/registry";
+import { useSubscription } from "@/lib/effects";
 import { useReturnFocus } from "@/lib/use-return-focus";
 
 import { useFindHighlight, type FindTarget } from "./find-highlight";
 import { findMatches, startIndex, stepMatch } from "./find-model";
+import { callsKey, deferredCallsOf, readOutputs, useFilledMessages } from "./tool-outputs";
 import { useThreadSearch } from "./use-thread-search";
 
 /** Where the transcript stood when find opened, to go back to on Esc. */
@@ -39,9 +42,12 @@ export function scrollAnchor(scroller: HTMLElement | null | undefined): ScrollAn
 
 const OLDER_LIMIT = 200;
 
+const NOT_YET: ReturnType<typeof findMatches> = { matches: [], truncated: false };
+
 /**
  * ⌘F within a thread: finds the words in every loaded message, its tool calls' input and output
  * included, whether the transcript has drawn its row or not, and the server's hits in older history.
+ * Output the feed left out is read first, and no match shows until it is in: they would shift.
  * Matches are marked where drawn; ⏎ steps up to older ones and ⇧⏎ down, from the newest. Esc closes
  * it and puts the transcript back where it was; the close button leaves it on the match.
  */
@@ -65,11 +71,31 @@ export function FindBar({
   onClose: (restore: ScrollAnchor | undefined) => void;
 }) {
   useReturnFocus();
+  const api = useApi();
   const [query, setQuery] = useState("");
   const [currentKey, setCurrentKey] = useState<string>();
   const [anchor] = useState(() => scrollAnchor(getScroller()));
 
-  const local = useMemo(() => findMatches(messages, query), [messages, query]);
+  const asked = query.trim() !== "";
+  const whole = useFilledMessages(threadId, messages);
+  const deferred = useMemo(
+    () => messages.flatMap((message) => deferredCallsOf(threadId, message)),
+    [messages, threadId],
+  );
+  const reading = asked && whole.loading;
+  const wantedKey = !asked
+    ? ""
+    : `${callsKey(deferred)} ${deferred.some((call) => call.running) ? query : ""}`;
+  const [wanted, setWanted] = useState({ key: "", calls: deferred });
+  if (wanted.key !== wantedKey) setWanted({ key: wantedKey, calls: asked ? deferred : [] });
+  useSubscription(
+    () => (wanted.key === "" ? undefined : readOutputs(api, threadId, wanted.calls)),
+    [api, threadId, wanted],
+  );
+  const local = useMemo(
+    () => (reading ? NOT_YET : findMatches(whole.messages, query)),
+    [reading, whole.messages, query],
+  );
   const older = useThreadSearch(earlier ? query : "", {
     threadId,
     limit: OLDER_LIMIT,
@@ -96,7 +122,8 @@ export function FindBar({
   }
   const index = at === -1 ? startIndex(count) : at;
   const target = index === -1 ? undefined : matches[index];
-  const truncated = local.truncated || (older.status === "done" && older.truncated);
+  const truncated =
+    local.truncated || (asked && whole.failed) || (older.status === "done" && older.truncated);
 
   useFindHighlight(getScroller, query.trim() === "" ? "" : query, target, onReveal);
 
@@ -120,7 +147,7 @@ export function FindBar({
     query.trim() === ""
       ? ""
       : count === 0
-        ? older.status === "searching"
+        ? reading || older.status === "searching"
           ? "Searching…"
           : "No matches"
         : `${index + 1} of ${count}${truncated ? "+" : ""}`;
@@ -152,7 +179,7 @@ export function FindBar({
       <span
         aria-live="polite"
         data-testid="find-status"
-        aria-busy={older.status === "searching" || undefined}
+        aria-busy={reading || older.status === "searching" || undefined}
         className="shrink-0 text-meta text-muted-foreground tabular-nums"
       >
         {status}

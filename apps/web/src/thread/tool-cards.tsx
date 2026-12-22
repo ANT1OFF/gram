@@ -1,12 +1,13 @@
 import {
   FILE_EDIT_TOOLS,
+  isOutputDeferred,
   splitToolImageOutput,
   type SubagentUsageData,
   type GramUIMessage,
 } from "@gram/contracts";
 import * as Predicate from "effect/Predicate";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { createElement, useId, useMemo, useState, type ReactNode } from "react";
+import { createElement, use, useId, useMemo, useState, type ReactNode } from "react";
 
 import { Tool } from "@/components/ai-elements/tool";
 import { HighlightedCommand } from "@/components/ai-elements/code-block";
@@ -32,10 +33,12 @@ import {
   type ToolPartOf,
   type ToolPhase,
 } from "./parts";
+import { DeferredCallContext, DeferredOutput, OutputSourceContext } from "./deferred-output";
 import { shownMessageOf } from "./shown-message";
 import { isGramTool, toolLabel, type ToolLabel } from "./tool-labels";
 import { FileEditCard } from "./file-edit-card";
 import { ToolImages } from "./tool-images";
+import { deferredCallOf, useFilledPart } from "./tool-outputs";
 import { toolDetail, type HasCard } from "./tool-group-model";
 
 export interface ToolCardProps {
@@ -90,10 +93,14 @@ export function useHasHostCard(): HasCard {
   );
 }
 
-export function HostToolCard({ part }: { part: AnyToolPart }) {
+export function HostToolCard({ part: arriving }: { part: AnyToolPart }) {
+  const source = use(OutputSourceContext);
+  const part = useFilledPart(source, arriving, false);
   const name = toolNameOf(part);
   const Card = useHostToolCard(name);
   if (!Card || part.state !== "output-available" || part.preliminary === true) return null;
+  const call = deferredCallOf(source, part);
+  if (call !== undefined) return <DeferredOutput call={call} />;
   return (
     <div data-testid="host-tool-card" data-tool={name} className="min-w-0">
       {createElement(Card, { name, input: part.input, output: answered(part.output) })}
@@ -101,7 +108,16 @@ export function HostToolCard({ part }: { part: AnyToolPart }) {
   );
 }
 
-function ToolCardRow({
+function ToolCardRow({ part, ...props }: ToolCardProps) {
+  const source = use(OutputSourceContext);
+  return (
+    <DeferredCallContext value={deferredCallOf(source, part)}>
+      <ToolCardOf part={useFilledPart(source, part)} {...props} />
+    </DeferredCallContext>
+  );
+}
+
+function ToolCardOf({
   part: arriving,
   subagents,
   subagentUsage,
@@ -191,6 +207,7 @@ function ToolShell({
   const [open, setOpen] = useState(defaultOpen);
   const [opened, setOpened] = useState(defaultOpen);
   const bodyId = useId();
+  const deferred = use(DeferredCallContext);
   return (
     <Tool
       open={open}
@@ -277,6 +294,7 @@ function ToolShell({
               </p>
             )}
             <ApprovalSlotsOpen open={open}>{children}</ApprovalSlotsOpen>
+            {deferred !== undefined && open && <DeferredOutput call={deferred} />}
             <ToolImages part={part} size="large" className="flex flex-wrap items-start gap-2" />
             {cutOff ? (
               <p data-testid="tool-cut-off" className="text-meta text-muted-foreground">
@@ -308,7 +326,9 @@ const Pre = ({ children, className }: { children: ReactNode; className?: string 
 );
 
 const splitOutput = <T,>(output: T | string | undefined) =>
-  typeof output === "string" ? { output: undefined, text: output } : { output, text: undefined };
+  typeof output === "string"
+    ? { output: undefined, text: output === "" ? undefined : output }
+    : { output, text: undefined };
 
 function ShellCommand({ command, streaming }: { command: string; streaming: boolean }) {
   return (
@@ -369,7 +389,7 @@ function ReadCard({ part }: { part: ToolPartOf<"Read"> }) {
           <p className="text-meta text-muted-foreground">
             {output.file.numLines} of {output.file.totalLines} lines
           </p>
-          <Pre>{output.file.content}</Pre>
+          {!isOutputDeferred(part) && <Pre>{output.file.content}</Pre>}
         </>
       )}
       {output?.type === "image" && <Pre>{json(output)}</Pre>}
@@ -530,7 +550,7 @@ function WebFetchCard({ part }: { part: ToolPartOf<"WebFetch"> }) {
           <p className="text-meta text-muted-foreground">
             {output.code} {output.codeText} · {formatCount(output.bytes)} bytes
           </p>
-          <Pre>{output.result}</Pre>
+          {!isOutputDeferred(part) && <Pre>{output.result}</Pre>}
         </>
       )}
       {text !== undefined && <Pre>{text}</Pre>}
@@ -648,7 +668,7 @@ function GenericCard({ part, children }: { part: AnyToolPart; children?: ReactNo
           })}
         </div>
       )}
-      {output !== undefined && !emptyRead && !codexAgent && (
+      {output !== undefined && !isOutputDeferred(part) && !emptyRead && !codexAgent && (
         <Pre>
           <JsonText
             text={typeof output === "string" ? output : json(output)}

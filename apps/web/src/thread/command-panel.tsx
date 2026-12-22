@@ -1,3 +1,4 @@
+import { isOutputDeferred } from "@gram/contracts";
 import { ArrowDown, Check, CircleX, Square, X, type LucideIcon } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 
@@ -11,15 +12,18 @@ import { useThreadFeed } from "@/stores/feeds";
 import { useThreadsStore } from "@/stores/threads";
 
 import {
+  commandCall,
   commandSnapshot,
   stateLabel,
   type CommandState,
   type OpenCommand,
 } from "./command-view-model";
 import { useCommandViewStore } from "./command-view-store";
+import { DeferredOutput } from "./deferred-output";
 import { CopyButton } from "./copy-command";
 import { StopButton } from "./subagent-strip";
 import { formatElapsed } from "./subagent-strip-model";
+import { deferredCallOf, useFilledPart } from "./tool-outputs";
 import { useSplitSubagents } from "./use-split-subagents";
 import { useStopTask } from "./use-stop-task";
 
@@ -48,9 +52,16 @@ export function CommandPanel({ open }: { open: OpenCommand }) {
   const { subagentUsage } = useSplitSubagents(messages);
   const background = summary?.background ?? NONE;
   const backgroundOutput = summary?.backgroundOutput ?? NONE;
+  const found = useMemo(
+    () => commandCall({ open, messages, background, backgroundOutput }),
+    [open, messages, background, backgroundOutput],
+  );
+  const source = found === undefined ? undefined : { threadId, messageId: found.messageId };
+  const deferred = deferredCallOf(source, found?.part);
+  const part = useFilledPart(source, found?.part);
   const snapshot = useMemo(
-    () => commandSnapshot({ open, messages, background, backgroundOutput, usage: subagentUsage }),
-    [open, messages, background, backgroundOutput, subagentUsage],
+    () => commandSnapshot({ open, part, background, backgroundOutput, usage: subagentUsage }),
+    [open, part, background, backgroundOutput, subagentUsage],
   );
   const running = snapshot.state === "running";
   const [kept, setKept] = useState(snapshot.output);
@@ -141,7 +152,12 @@ export function CommandPanel({ open }: { open: OpenCommand }) {
         )}
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
-        {output === "" ? (
+        {deferred !== undefined && (
+          <div className="px-3 not-empty:pt-2">
+            <DeferredOutput call={deferred} />
+          </div>
+        )}
+        {output === "" && part !== undefined && isOutputDeferred(part) ? null : output === "" ? (
           <PanelMessage>
             <span data-testid="command-view-empty" className="flex flex-col gap-1">
               {running ? "No output yet" : "No output"}

@@ -1,5 +1,6 @@
 import {
   ThreadRpcs,
+  deferOutputs,
   effectiveCheckout,
   GitError,
   hideDoc,
@@ -38,6 +39,7 @@ import { attachmentsDir, withDraftAttachments } from "../../attachments/attachme
 import { ServerConfig } from "../../config.ts";
 import { LentDeviceTurns } from "../../device/turns.ts";
 import { ActingPerson } from "../../embedding/person.ts";
+import { deferredFeed } from "../../events/deferred-feed.ts";
 import { EventHub } from "../../events/event-hub.ts";
 import { expandHome, resolveFolder } from "../../fs/folders.ts";
 import { deleteMergedBranch } from "../../git/branch-cleanup.ts";
@@ -566,13 +568,24 @@ export const threadHandlers = Effect.gen(function* () {
       }),
     "thread.markCompleted": ({ threadId, completed }) =>
       runtimes.markCompleted(threadId, completed ? "user" : undefined).pipe(Effect.asVoid),
-    "thread.subscribe": ({ threadId, afterRev, from }) =>
-      hub.threadFeed(
+    "thread.subscribe": ({ threadId, afterRev, from, deferOutputs: defer }) => {
+      const feed = hub.threadFeed(
         threadId,
         runtimes.replay(threadId, afterRev, from),
         runtimes.replay(threadId),
-      ),
-    "thread.history": ({ threadId, before }) => runtimes.history(threadId, before),
+      );
+      return defer === true ? deferredFeed(feed) : feed;
+    },
+    "thread.history": ({ threadId, before, deferOutputs: defer }) =>
+      runtimes
+        .history(threadId, before)
+        .pipe(
+          Effect.map((page) =>
+            defer === true ? { ...page, messages: page.messages.map(deferOutputs) } : page,
+          ),
+        ),
+    "thread.toolOutputs": ({ threadId, calls }) => runtimes.toolOutputs(threadId, calls),
+    "thread.watchToolOutput": ({ threadId, ...call }) => runtimes.watchToolOutput(threadId, call),
     "thread.rewind": ({ threadId, toMessageId, files }) =>
       Effect.gen(function* () {
         const target = yield* runtimes.rewindTarget(threadId, toMessageId);
