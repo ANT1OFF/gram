@@ -9,6 +9,7 @@ import type { HostFailed } from "@gram/contracts/host";
 import { Proc, type ProcShape } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { AUTOMATIC_SETUP_TIMEOUT_MS, hostedToolVariables } from "./worktree-automatic-setup.ts";
+import { savedSetupFor, savedSetupsFrom } from "./worktree-saved-setup.ts";
 import { runWorktreeHook } from "./worktree-hook-runner.ts";
 import { resolveWorktreeHook, WORKTREE_HOOK_VERSION } from "./worktree-hook-source.ts";
 
@@ -42,6 +43,7 @@ export interface ReusableSetup extends PreparedSetupTarget {
 
 interface HostedHooks {
   readonly enabled: boolean;
+  readonly savedSetups?: string;
   readonly publicVariables?: Readonly<Record<string, string>>;
   readonly toolVariables?: Readonly<Record<string, string>>;
   readonly preparation?: {
@@ -55,6 +57,7 @@ interface HostedHooks {
 /** The opt-in comes from the host's launch configuration, outside the worker's checkout. */
 export const hostedHooksFrom = (env: NodeJS.ProcessEnv): HostedHooks => ({
   enabled: env["GRAM_HOST_WORKTREE_HOOKS"] === "1" && (process.getuid?.() ?? 0) !== 0,
+  ...savedSetupsFrom(env),
   publicVariables: Object.fromEntries(
     Object.entries(env).flatMap(([key, value]) =>
       key.startsWith("GRAM_HOOK_PUBLIC_") && value !== undefined ? [[key, value]] : [],
@@ -105,8 +108,17 @@ export const worktreeHooksOn = (options: {
 }): HostWorktreeHooks => {
   const checkoutOf = (path: string) => options.admit?.(path) ?? Effect.succeed(path);
   const lookup = (checkout: string, req: WorktreeHookRequest) =>
-    resolveWorktreeHook(checkout, req.kind, req.revision, undefined, {
-      automatic: options.hosted?.enabled === true,
+    Effect.gen(function* () {
+      const folder = options.hosted?.savedSetups;
+      const saved =
+        req.kind !== "setup" || folder === undefined
+          ? undefined
+          : yield* Effect.promise(() => savedSetupFor(folder, req.repository));
+      if (saved?.status === "invalid") return saved;
+      return yield* resolveWorktreeHook(checkout, req.kind, req.revision, undefined, {
+        automatic: options.hosted?.enabled === true,
+        ...(saved === undefined ? {} : { saved: saved.script }),
+      });
     }).pipe(Effect.provideService(Proc, options.proc));
 
   return {

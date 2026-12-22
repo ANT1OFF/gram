@@ -279,6 +279,20 @@ describe("the OpenCode host", () => {
   );
 
   it.live(
+    "says a session OpenCode doesn't have isn't there, rather than starting an empty one",
+    () =>
+      Effect.gen(function* () {
+        const stand = standIn();
+        const host = yield* hostWith(stand);
+        const refused = yield* Effect.flip(
+          host.open({ threadId: THREAD, cwd: "/w", resumeId: "ses_gone" }),
+        );
+        expect(refused).toMatchObject({ _tag: "AgentUnavailable", reason: "session-not-found" });
+        expect(stand.calls.map(([name]) => name)).toEqual(["getSession"]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.live(
     "puts a new session's instructions before its first message only, and a resumed one's nowhere",
     () =>
       Effect.gen(function* () {

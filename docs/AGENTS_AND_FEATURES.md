@@ -2180,6 +2180,10 @@ the repository didn't commit. Install scripts of the packages themselves run whe
 manager allows them (npm does by default), before any agent has chosen to install anything. They
 have the machine's network rules and no agent or clone credentials.
 
+A hosted machine's provider can keep a setup script for a repository outside it
+([Embedding](EMBEDDING.md#worktree-hooks-in-an-environment)). That one runs instead of
+`.gram/setup` and the automatic install. The thread shows it as "saved setup script".
+
 Hooks run from the checkout root using the machine's login-shell PATH, with stdin closed.
 `GRAM_WORKTREE` names that directory and `GRAM_SETUP=1` or `GRAM_RESUME=1` names the phase.
 Use foreground processes. Gram stops the process group after the hook. A script that detaches

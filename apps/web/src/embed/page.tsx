@@ -68,7 +68,6 @@ export function Page({
   return (
     <div className="@container/settings">
       <div
-        key={title}
         data-slot="page"
         className={cn(
           "gram-stagger flex flex-col gap-6 px-8 py-6 @max-2xl/settings:p-4",
