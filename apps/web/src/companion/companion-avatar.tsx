@@ -48,7 +48,7 @@ import {
   type FollowedReply,
   type SeenReply,
 } from "./companion-model";
-import type { QuietReason } from "./companion-nudges";
+import { quietLabel, type QuietReason } from "./companion-nudges";
 import { EDGE_GAP, ICON_SIZE, placementOf, type Dock, type Placement } from "./companion-position";
 import { Customize } from "./companion-customize";
 import { skinStyle } from "./companion-skin";
@@ -105,15 +105,9 @@ export function avatarHint({
 
   if (quiet !== undefined) {
     const base =
-      quiet === "dnd"
-        ? dndUntil === undefined
-          ? "Do not disturb"
-          : `Do not disturb ${dndUntil}`
-        : quiet === "sharing"
-          ? "Quiet while sharing"
-          : quiet === "meeting"
-            ? "Quiet during meeting"
-            : "Quiet";
+      quiet === "dnd" && dndUntil !== undefined
+        ? `${quietLabel.dnd} ${dndUntil}`
+        : quietLabel[quiet];
     const parts = [base];
     if (waiting > 0) parts.push(`${waiting} waiting`);
     else if (asking > 0) parts.push(asking === 1 ? "1 ask" : `${asking} asks`);

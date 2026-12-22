@@ -761,3 +761,140 @@ test("a held Enter that confirms Always on the last card never sends the draft e
   await expect(input).toHaveValue(DRAFT);
   expect(await said(page)).toEqual([]);
 });
+
+const shrinkDock = async (page: Page) => {
+  const bubble = page.getByTestId("companion-bubble");
+  const handle = bubble.getByTestId("companion-resize");
+  await handle.hover();
+  const grip = (await handle.boundingBox())!;
+  const box = (await bubble.boundingBox())!;
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 100, grip.y - box.height + 185, { steps: 8 });
+  await page.mouse.up();
+  await expect(bubble).toHaveCSS("width", "280px");
+  await expect(bubble).toHaveCSS("height", "200px");
+};
+
+const biggerText = (page: Page) =>
+  page.evaluate(() => document.documentElement.style.setProperty("font-size", "20px", "important"));
+
+for (const method of ["pointer", "keyboard"] as const) {
+  test(`approval visibility: ${method} confirmation cannot save an obscured rule after resize`, async ({
+    page,
+  }) => {
+    await open(page);
+    await biggerText(page);
+    await approve(page, "r-visibility", { command: "git push" }, RULE);
+    const card = await toCard(page, "r-visibility");
+    const input = page.locator("#companion-input");
+    await input.fill(DRAFT);
+    await input.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(2, 5));
+    const always = card.getByTestId("companion-dock-always");
+    await expect(always).toBeEnabled();
+    if (method === "pointer") await always.click();
+    else await always.press("Enter");
+    const rule = card.getByTestId("companion-dock-rule");
+    await expect(method === "pointer" ? input : rule).toBeFocused();
+    await expect(rule).toContainText("Bash(git push:*)");
+    await expect(rule).toContainText("Applies to");
+    await expect(always).toHaveAttribute("aria-disabled", "true");
+    await expect(always).toBeEnabled();
+    await expect(rule).toBeInViewport({ ratio: 0.99 });
+    await expect(card.getByTestId("companion-dock-command")).toBeInViewport({ ratio: 0.99 });
+    await shrinkDock(page);
+    const body = card.locator(".companion-request-body");
+    await body.evaluate((element) => {
+      element.scrollTop = 0;
+    });
+    await expect(rule).not.toBeInViewport({ ratio: 0.99 });
+    if (await always.isVisible()) {
+      if (method === "pointer") await always.click();
+      else await always.press("Enter");
+    }
+    expect(await sent(page)).toEqual([]);
+    await expect(always).toBeHidden();
+    await expect(card.getByTestId("companion-dock-open")).toBeInViewport();
+    await body.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+    await expect(always).toBeHidden();
+    await always.dispatchEvent("click");
+    expect(await sent(page)).toEqual([]);
+    await expect(input).toHaveValue(DRAFT);
+    await page.getByTestId("companion-bubble").getByTestId("companion-resize").dblclick();
+    await expect(always).toBeEnabled();
+    await expect(rule).toBeInViewport({ ratio: 0.99 });
+    await expect(card.getByTestId("companion-dock-command")).toBeInViewport({ ratio: 0.99 });
+    await card.getByTestId("companion-dock-always-back").click();
+    await expect(rule).toHaveCount(0);
+    expect(await sent(page)).toEqual([]);
+    expect(
+      await input.evaluate((field: HTMLTextAreaElement) => [
+        field.selectionStart,
+        field.selectionEnd,
+      ]),
+    ).toEqual([2, 5]);
+  });
+}
+
+test("approval visibility: a clamped or scrolling command requires full review", async ({
+  page,
+}) => {
+  await open(page);
+  await biggerText(page);
+  const command = Array.from({ length: 24 }, (_, i) => `echo step ${i + 1}`).join("\n");
+  await approve(page, "r-long-visible", { command }, RULE);
+  const card = await toCard(page, "r-long-visible");
+  const input = page.locator("#companion-input");
+  await input.fill(DRAFT);
+  await settled(page);
+  const allow = card.getByTestId("companion-dock-allow");
+  const all = card.getByTestId("companion-dock-always");
+  const full = card.getByTestId("companion-dock-open");
+  await expect(full).toBeInViewport();
+  await expect(allow).toBeHidden();
+  await expect(all).toBeHidden();
+  await card.getByTestId("companion-dock-more").click();
+  await expect(card.getByTestId("companion-dock-command")).toHaveText(command);
+  await shrinkDock(page);
+  const body = card.locator(".companion-request-body");
+  await body.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+  });
+  await expect(card.getByTestId("companion-dock-title")).not.toBeInViewport();
+  await expect(full).toBeInViewport();
+  await expect(allow).toBeHidden();
+  await expect(all).toBeHidden();
+  await allow.dispatchEvent("click");
+  await all.dispatchEvent("click");
+  await expect(card.getByTestId("companion-dock-rule")).toHaveCount(0);
+  await expect(page.getByTestId("companion-receipt")).toHaveCount(0);
+  await expect(input).toHaveValue(DRAFT);
+  await full.press("Enter");
+  await expect(page.getByTestId("companion-bubble")).toHaveCount(0);
+  expect(await sent(page)).toEqual([]);
+});
+
+test("approval visibility: a failed approval cannot retry a clipped command", async ({ page }) => {
+  await open(page);
+  await approve(page, "r-clipped-retry", { command: "echo one\necho two\necho three" });
+  const card = await toCard(page, "r-clipped-retry");
+  const input = page.locator("#companion-input");
+  await input.fill(DRAFT);
+  await settled(page);
+  await failNext(page);
+  await card.getByTestId("companion-dock-allow").click();
+  const receipt = page.getByTestId("companion-receipt").last();
+  await expect(receipt).toHaveAttribute("data-state", "failed", { timeout: 15_000 });
+  await receipt.getByRole("button", { name: "Show" }).click();
+  const retry = card.getByTestId("companion-dock-retry");
+  await expect(retry).toBeEnabled();
+  await shrinkDock(page);
+  await biggerText(page);
+  await expect(card.getByTestId("companion-dock-open")).toBeInViewport();
+  await expect(retry).toBeHidden();
+  await retry.dispatchEvent("click");
+  await expect(card.getByRole("alert")).toContainText("didn't reach Gram");
+  await expect(input).toHaveValue(DRAFT);
+  expect(await sent(page)).toEqual([]);
+});

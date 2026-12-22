@@ -15,6 +15,7 @@ import { X } from "lucide-react";
 
 import { useUnreadResults, type UnreadResult } from "./companion-drops";
 import { CompanionGlyph } from "./companion-glyphs";
+import { quietLabel } from "./companion-nudges";
 import { unreadCountPhrase } from "./companion-pebble";
 
 import {
@@ -192,7 +193,7 @@ function PeekView({
   const quiet = unread.quiet;
   const status =
     quiet !== undefined
-      ? { tone: "quiet" as const, text: quiet === "dnd" ? "Do not disturb" : "Quiet" }
+      ? { tone: "quiet" as const, text: quietLabel[quiet] }
       : needs.some((item) => item.kind === "approval") ||
           (stack && needs.some((item) => item.kind !== "failure"))
         ? { tone: "needs" as const, text: "Needs you" }

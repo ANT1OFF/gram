@@ -1,21 +1,13 @@
 import type { ThreadId } from "@gram/contracts";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import {
-  Fragment,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type MouseEvent,
-} from "react";
+import { useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 
 import { useApi } from "@/api/context";
 import { serverBase } from "@/api/server-base";
 import { errorMessage } from "@/api/errors";
 import { respondToCard } from "@/api/respond-to-card";
 import { Button } from "@/components/ui/button";
-import { useExternalSync, useLatest, useLayoutSync } from "@/lib/effects";
+import { useExternalSync, useLatest, useLayoutSync, useSubscription } from "@/lib/effects";
 import { useDelayed } from "@/lib/timers";
 import { cn } from "@/lib/utils";
 import { alwaysInPlace, type AskOption } from "@/orchestration/ask-model";
@@ -156,6 +148,59 @@ const placeFocus = (card: HTMLElement, intent: FocusIntent) => {
   target?.focus({ preventScroll: true });
 };
 
+function readableRequest(body: HTMLElement | null) {
+  if (
+    body === null ||
+    body.clientHeight === 0 ||
+    body.scrollHeight > body.clientHeight ||
+    body.scrollWidth > body.clientWidth ||
+    body.querySelector("[data-clamped]") !== null
+  )
+    return false;
+  const panel = body.closest(".companion-panel")?.getBoundingClientRect();
+  const box = body.getBoundingClientRect();
+  return (
+    panel !== undefined &&
+    box.top >= Math.max(0, panel.top) &&
+    box.bottom <= Math.min(innerHeight, panel.bottom) &&
+    box.left >= Math.max(0, panel.left) &&
+    box.right <= Math.min(innerWidth, panel.right)
+  );
+}
+
+function useRequestVisibility() {
+  const body = useRef<HTMLDivElement>(null);
+  const [readable, setReadable] = useState(false);
+  useSubscription(() => {
+    const element = body.current;
+    if (element === null) return undefined;
+    const check = () => setReadable(readableRequest(element));
+    const sizes = new ResizeObserver(check);
+    const observe = () => {
+      sizes.disconnect();
+      sizes.observe(element);
+      for (const child of element.children) sizes.observe(child);
+      check();
+    };
+    const changed = new MutationObserver(observe);
+    changed.observe(element, {
+      childList: true,
+      attributes: true,
+      attributeFilter: ["data-clamped"],
+      subtree: true,
+    });
+    const visible = new IntersectionObserver(check, { threshold: 1 });
+    visible.observe(element);
+    observe();
+    return () => {
+      sizes.disconnect();
+      changed.disconnect();
+      visible.disconnect();
+    };
+  }, []);
+  return { body, readable };
+}
+
 function ApprovalCard({
   item,
   live,
@@ -188,6 +233,8 @@ function ApprovalCard({
   const [refused, setRefused] = useState<string | undefined>();
   const [whole, setWhole] = useState(false);
   const card = useRef<HTMLElement>(null);
+  const { body, readable } = useRequestVisibility();
+  const reviewReady = useDelayed(readable, ARM_MS);
   const armed = useDelayed(true, ARM_MS);
   const confirmArmed = useDelayed(confirming !== undefined, ARM_MS);
   const arming = !armed || (confirming !== undefined && !confirmArmed);
@@ -222,8 +269,10 @@ function ApprovalCard({
   const latestLive = useLatest(liveKeys);
   const ruleBox = useRef<HTMLDivElement>(null);
   useLayoutSync(() => {
-    if (confirming !== undefined && card.current?.contains(document.activeElement) === true)
-      ruleBox.current?.focus();
+    if (confirming === undefined) return;
+    if (card.current?.contains(document.activeElement) === true)
+      ruleBox.current?.focus({ preventScroll: true });
+    ruleBox.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
   }, [confirming]);
 
   const settleFocus = (fromComposer: boolean) => {
@@ -243,6 +292,31 @@ function ApprovalCard({
     return now?.ask === undefined ? undefined : { item: now, ask: now.ask };
   };
 
+  const reviewed = () => {
+    const element = body.current;
+    if (
+      !reviewReady ||
+      element === null ||
+      !readableRequest(element) ||
+      !element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+    )
+      return false;
+    const panel = element.closest(".companion-panel");
+    const box = element.getBoundingClientRect();
+    for (const cover of panel?.querySelectorAll(".companion-peek, .companion-tools[data-open]") ??
+      []) {
+      const rect = cover.getBoundingClientRect();
+      if (
+        rect.bottom > box.top &&
+        rect.top < box.bottom &&
+        rect.left < box.right &&
+        rect.right > box.left
+      )
+        return false;
+    }
+    return true;
+  };
+
   const send = (option: AskOption, fromComposer: boolean, retrying = false) => {
     if (arming || saving) return;
     const now = current();
@@ -256,6 +330,7 @@ function ApprovalCard({
         each.action.decision === option.action.decision,
     );
     if (now === undefined || chosen === undefined || chosen.action.kind !== "group") return;
+    if ((retrying || chosen.action.decision !== "deny") && !reviewed()) return;
     actions.answer(now.item, chosen);
     answeredInDock(
       now.item.key,
@@ -280,7 +355,7 @@ function ApprovalCard({
   };
 
   const saveAlways = async (fromComposer: boolean) => {
-    if (arming || saving || confirming === undefined) return;
+    if (arming || saving || confirming === undefined || !reviewed()) return;
     const now = current();
     const eligible = now === undefined ? undefined : alwaysInPlace(now.ask);
     if (now === undefined || eligible === undefined) return;
@@ -354,6 +429,15 @@ function ApprovalCard({
       "transition-opacity duration-500 data-[arming]:cursor-default data-[arming]:opacity-50 motion-reduce:transition-none",
   });
 
+  const approvalProps = (testId: string) => ({
+    ...verbProps(testId),
+    "aria-disabled": arming || saving || !reviewReady || undefined,
+    "data-arming": arming || !reviewReady || undefined,
+  });
+  const deny = verbs.find(
+    (option) => option.action.kind === "group" && option.action.decision === "deny",
+  );
+
   const where = [item.where, namesWorkspace ? item.workspace : undefined]
     .filter((part) => part !== undefined && part !== "")
     .join(" · ");
@@ -391,7 +475,10 @@ function ApprovalCard({
         live ? "border-status-needs-mark" : "border-edge",
       )}
     >
-      <div className="companion-request-body flex flex-col overflow-y-auto overscroll-contain">
+      <div
+        ref={body}
+        className="companion-request-body flex flex-col overflow-y-auto overscroll-contain"
+      >
         <header className="flex shrink-0 items-start gap-1.5 text-meta text-muted-foreground">
           <span
             data-testid="companion-dock-where"
@@ -574,87 +661,117 @@ function ApprovalCard({
           >
             Dismiss
           </Button>
-        ) : opens ? (
-          <Button
-            {...verbProps("companion-dock-open")}
-            variant="outline"
-            onClick={press(() => onOpen(item.threadId))}
-          >
-            Open in Gram
-          </Button>
-        ) : pause !== undefined ? (
-          verbs.map((option, index) => (
-            <Button
-              key={option.label}
-              {...verbProps("companion-dock-verb")}
-              variant={index === 0 ? "default" : "outline"}
-              onClick={press((fromComposer) => send(option, fromComposer))}
-            >
-              {option.label}
-            </Button>
-          ))
         ) : (
           <>
-            {retry !== undefined && (
+            <div className="companion-choices grid min-w-0">
+              {(opens || !readable) && (
+                <Button
+                  {...verbProps("companion-dock-open")}
+                  variant="outline"
+                  className="col-start-1 row-start-1 self-start justify-self-start"
+                  onClick={press(() => onOpen(item.threadId))}
+                >
+                  Open in Gram
+                </Button>
+              )}
+              {!opens && (
+                <div
+                  inert={!readable}
+                  className={cn(
+                    "col-start-1 row-start-1 flex flex-wrap items-center gap-1.5",
+                    !readable && "invisible",
+                  )}
+                >
+                  {pause !== undefined ? (
+                    verbs.map((option, index) => (
+                      <Button
+                        key={option.label}
+                        {...approvalProps("companion-dock-verb")}
+                        variant={index === 0 ? "default" : "outline"}
+                        onClick={press((fromComposer) => send(option, fromComposer))}
+                      >
+                        {option.label}
+                      </Button>
+                    ))
+                  ) : (
+                    <>
+                      {retry !== undefined && (
+                        <Button
+                          {...approvalProps("companion-dock-retry")}
+                          variant="default"
+                          onClick={press((fromComposer) => send(retry, fromComposer, true))}
+                        >
+                          Retry
+                        </Button>
+                      )}
+                      {(ask?.options ?? []).map((option) => {
+                        if (option.action.kind === "open") {
+                          if (
+                            option.action.always !== true ||
+                            always === undefined ||
+                            retry !== undefined
+                          )
+                            return null;
+                          return (
+                            <Button
+                              key={option.label}
+                              {...approvalProps("companion-dock-always")}
+                              variant="outline"
+                              aria-expanded={confirming !== undefined}
+                              pending={saving}
+                              pendingLabel="Saving…"
+                              onKeyDown={ignoreRepeat}
+                              onClick={press((fromComposer) => {
+                                if (!reviewed()) return;
+                                if (confirming === undefined) setConfirming(true);
+                                else void saveAlways(fromComposer);
+                              })}
+                            >
+                              {confirming === undefined
+                                ? alwaysAllowOpenLabel(always.rules.length)
+                                : alwaysAllowLabel(always.rules.length)}
+                            </Button>
+                          );
+                        }
+                        if (option.action.kind !== "group" || option === retry) return null;
+                        if (option === deny || confirming !== undefined) return null;
+                        return (
+                          <Button
+                            key={option.label}
+                            {...approvalProps("companion-dock-allow")}
+                            variant={retry === undefined ? "default" : "outline"}
+                            onClick={press((fromComposer) => send(option, fromComposer))}
+                          >
+                            {option.label}
+                          </Button>
+                        );
+                      })}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+            {confirming !== undefined && (
               <Button
-                {...verbProps("companion-dock-retry")}
-                variant="default"
-                onClick={press((fromComposer) => send(retry, fromComposer, true))}
+                {...verbProps("companion-dock-always-back")}
+                variant="ghost"
+                onClick={press(() => {
+                  setConfirming(undefined);
+                  setRefused(undefined);
+                })}
               >
-                Retry
+                Back
               </Button>
             )}
-            {(ask?.options ?? []).map((option) => {
-              if (option.action.kind === "open") {
-                if (option.action.always !== true || always === undefined || retry !== undefined)
-                  return null;
-                return (
-                  <Button
-                    key={option.label}
-                    {...verbProps("companion-dock-always")}
-                    variant="outline"
-                    aria-expanded={confirming !== undefined}
-                    pending={saving}
-                    pendingLabel="Saving…"
-                    onKeyDown={ignoreRepeat}
-                    onClick={press((fromComposer) => {
-                      if (confirming === undefined) setConfirming(true);
-                      else void saveAlways(fromComposer);
-                    })}
-                  >
-                    {confirming === undefined
-                      ? alwaysAllowOpenLabel(always.rules.length)
-                      : alwaysAllowLabel(always.rules.length)}
-                  </Button>
-                );
-              }
-              if (option.action.kind !== "group" || option === retry) return null;
-              const deny = option.action.decision === "deny";
-              if (confirming !== undefined && !deny) return null;
-              return (
-                <Fragment key={option.label}>
-                  {deny && confirming !== undefined && (
-                    <Button
-                      {...verbProps("companion-dock-always-back")}
-                      variant="ghost"
-                      onClick={press(() => {
-                        setConfirming(undefined);
-                        setRefused(undefined);
-                      })}
-                    >
-                      Back
-                    </Button>
-                  )}
-                  <Button
-                    {...verbProps(deny ? "companion-dock-deny" : "companion-dock-allow")}
-                    variant={deny ? "ghost" : retry === undefined ? "default" : "outline"}
-                    onClick={press((fromComposer) => send(option, fromComposer))}
-                  >
-                    {option.label}
-                  </Button>
-                </Fragment>
-              );
-            })}
+            {!opens && pause === undefined && deny !== undefined && deny !== retry && (
+              <Button
+                {...verbProps("companion-dock-deny")}
+                variant="ghost"
+                onClick={press((fromComposer) => send(deny, fromComposer))}
+              >
+                {deny.label}
+              </Button>
+            )}
           </>
         )}
       </div>
@@ -697,7 +814,7 @@ function Facts({
         </span>
       )}
       {blockedPath !== undefined && (
-        <span className="font-mono text-warning [overflow-wrap:anywhere]">
+        <span className="font-mono text-destructive [overflow-wrap:anywhere]">
           Outside the workspace: {blockedPath}
         </span>
       )}

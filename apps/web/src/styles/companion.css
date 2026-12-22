@@ -543,10 +543,13 @@
   display: none;
 }
 
-/* Keep the verbs in view while long commands, rules and consequences scroll. */
+/* Clipped requests keep a route to the full review in place of local approval. */
 .companion-dock {
   max-height: 352px;
   flex-shrink: 0;
+}
+.companion-dock:has([data-confirming]) {
+  max-height: 424px;
 }
 .companion-request {
   padding: 8px;
@@ -559,9 +562,13 @@
   );
   background: color-mix(in srgb, var(--wash) 88%, transparent);
 }
-.companion-request-body {
+.companion-panel .companion-request-body {
+  scrollbar-width: thin;
   gap: 4px;
   min-height: 3.5rem;
+}
+.companion-panel .companion-request-body::-webkit-scrollbar {
+  display: block;
 }
 .companion-request-body > * {
   flex-shrink: 0;
