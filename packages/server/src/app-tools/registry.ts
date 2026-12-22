@@ -8,6 +8,7 @@ import {
   type TaskChipData,
   type ThreadId,
   agentTitle,
+  sendsReplies,
 } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -871,7 +872,7 @@ export class AppToolRegistry extends Context.Service<AppToolRegistry, AppToolReg
         replying,
         boundFor: (threadId) =>
           store.getThread(threadId).pipe(
-            Effect.map((thread) => (thread.profile?.replies === "sent" ? replying : registry)),
+            Effect.map((thread) => (sendsReplies(thread) ? replying : registry)),
             Effect.orElseSucceed(() => registry),
           ),
         audienceOf: runtimes.audienceOf,

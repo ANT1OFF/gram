@@ -74,8 +74,8 @@ const TOOL_COUNT: Readonly<Record<Role, number>> = {
 
 /**
  * `CORE_APP_TOOLS`: a tool moved in takes one moved out, or a raise. 11 on 2026-12-10; 12 for
- * `message_user`, which is how a thread whose profile has `replies: "sent"` answers, so it can't
- * wait behind tool search. No other thread is bound with it (`SENT_REPLIES`), so none pays for it.
+ * `message_user`, which is how an orchestrator, or a thread whose profile has `replies: "sent"`,
+ * answers, so it can't wait behind tool search. No other thread is bound with it (`SENT_REPLIES`), so none pays for it.
  */
 const CORE_TOOLS = 12;
 
@@ -122,6 +122,7 @@ const promptOf = (role: Role, autonomy: Autonomy, agent: AgentKind): string => {
         autonomy,
         agent,
         gated: true,
+        sendsReplies: true,
         workerMachines: "Example hosted server",
       });
     case "worker":

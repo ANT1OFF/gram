@@ -743,7 +743,8 @@ export type ProfileAutonomy = typeof ProfileAutonomy.Type;
 /**
  * How a thread started from a profile answers the person: `sent` gives it `message_user`, tells it
  * that only what it sends with that reaches them, and reminds it once when a turn ends without
- * (`sent-replies.ts`). For a host whose transcript shows only what was sent.
+ * (`sent-replies.ts`). For a host whose transcript shows only what was sent. An orchestrator without
+ * a profile always answers so (`sendsReplies`).
  */
 export const ProfileReplies = Schema.Literals(["sent"]);
 export type ProfileReplies = typeof ProfileReplies.Type;
