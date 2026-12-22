@@ -10,13 +10,13 @@ import {
   type AgentCapabilities,
   type AgentEvent,
   type AgentKind,
-  type ThreadId,
+  type HostId,
   AgentUnavailable,
   AnswerUndelivered,
   ModeRefused,
   type UserInput,
 } from "@gram/contracts";
-import { type HostSessionOpened, HostFailed, type HostSessionOpen } from "@gram/contracts/host";
+import { HostFailed, type HostSessionOpen } from "@gram/contracts/host";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -27,6 +27,7 @@ import { LocalHostProcess } from "../host/local-process.ts";
 import * as Option from "effect/Option";
 import { KeptSessions } from "./kept-sessions.ts";
 import { REATTACH_WITHIN_MS } from "../host/following-sessions.ts";
+import { type KeepHooks, type KeepSessions, type KeptSession, keepFor } from "./kept-session.ts";
 import { HOST_MCP_PATH } from "../host/machine-keys.ts";
 import { HOST_COPILOT_MISSING } from "../host/session-gates.ts";
 import { type AttachmentsOnMachine, carryAttachments } from "../host/carry-attachments.ts";
@@ -211,29 +212,6 @@ const logFailed = (call: string) => (error: HostFailed) =>
     Effect.annotateLogs({ call, reason: error.message }),
   );
 
-/**
- * A session of this machine's host kept running after Gram quits, as the app records it, so the
- * Gram that opens next can follow it on from where this one left it.
- */
-export interface KeptSession {
-  readonly threadId: ThreadId;
-  readonly handle: string;
-  readonly opened: HostSessionOpened;
-  /**
-   * The host's last event this Gram handled with the agent at rest (between turns): what it has
-   * confirmed. The next Gram replays everything after it, the open turn whole.
-   */
-  readonly confirmed: number;
-}
-
-/** How a session in a kept-running host tells the app's record of it how it stands. */
-export interface KeepHooks {
-  readonly record: (kept: KeptSession) => void;
-  readonly forget: (threadId: ThreadId, handle: string) => void;
-  /** True once the app is quitting: its sessions are left running, not closed. */
-  readonly detaching: () => boolean;
-}
-
 const AT_REST: ReadonlySet<string> = new Set(["idle", "error", "starting"]);
 
 const turnStateAfter = (event: AgentEvent, inTurn: boolean): boolean =>
@@ -246,7 +224,11 @@ const openOnHost = (
   o: OpenSessionOptions,
   machine?: string,
   carry: (input: UserInput) => Effect.Effect<UserInput> = Effect.succeed,
-  keep?: { readonly hooks: KeepHooks; readonly attach?: KeptSession },
+  keep?: {
+    readonly hooks: KeepHooks;
+    readonly attach?: KeptSession;
+    readonly machine?: HostId;
+  },
 ) =>
   Effect.gen(function* () {
     const attach = keep?.attach;
@@ -276,6 +258,8 @@ const openOnHost = (
           ),
         ),
       ));
+    if (attach !== undefined) host.adopt?.(handle, attach.disk);
+    const disk = attach?.disk ?? host.diskOf?.(handle);
     const mcp = o.mcp;
     if (attach !== undefined && mcp !== undefined) {
       const retarget = host.retarget;
@@ -304,7 +288,14 @@ const openOnHost = (
     let confirmed = attach?.confirmed ?? 0;
     const remember = () => {
       if (keep !== undefined && threadId !== undefined)
-        keep.hooks.record({ threadId, handle, opened, confirmed });
+        keep.hooks.record({
+          threadId,
+          handle,
+          opened,
+          confirmed,
+          ...(keep.machine === undefined ? {} : { machine: keep.machine }),
+          ...(disk === undefined ? {} : { disk }),
+        });
     };
     remember();
     const onSeen = o.onConnectorsSeen;
@@ -375,6 +366,10 @@ const openOnHost = (
             status: host.connectors
               .status(handle)
               .pipe(Effect.catchTag("HostFailed", (e) => Effect.fail(unavailable(agent, e)))),
+            statusOf: (names) =>
+              host.connectors
+                .status(handle, names)
+                .pipe(Effect.catchTag("HostFailed", (e) => Effect.fail(unavailable(agent, e)))),
             reconnect: (name) =>
               host.connectors
                 .reconnect(handle, name)
@@ -457,7 +452,7 @@ const openOnHost = (
                 Effect.flatMap((carried) =>
                   whileOpen(
                     host.steer(handle, carried, {
-                      deliveryId: randomUUID(),
+                      deliveryId: steerOptions?.deliveryId ?? randomUUID(),
                       interrupt: steerOptions?.interrupt === true,
                     }),
                     new HostFailed({ message: "The session ended.", steerUnconfirmed: true }),
@@ -542,10 +537,7 @@ export const agentHostThroughHost = (
   host: HostSessionsConnection,
   gone: () => boolean,
   inServer: AgentHost,
-  keep?: {
-    readonly hooks: KeepHooks;
-    readonly take: (threadId: ThreadId) => KeptSession | undefined;
-  },
+  keep?: KeepSessions,
 ): AgentHost => {
   const kind = inServer.kind;
   const invalidateRuntime = inServer.invalidateRuntime;
@@ -564,15 +556,7 @@ export const agentHostThroughHost = (
               options,
               undefined,
               undefined,
-              keep === undefined
-                ? undefined
-                : (() => {
-                    const attach =
-                      options.threadId === undefined ? undefined : keep.take(options.threadId);
-                    return attach === undefined
-                      ? { hooks: keep.hooks }
-                      : { hooks: keep.hooks, attach };
-                  })(),
+              keepFor(keep, options.threadId),
             ).pipe(Effect.catch((error) => (gone() ? inServer.open(options) : Effect.fail(error)))),
       ),
     ...(invalidateRuntime === undefined
@@ -696,6 +680,7 @@ export const agentHostOnMachine = (
   carriedFrom?: string,
   unreachable?: () => string | undefined,
   startRetry?: StartRetry,
+  keep?: KeepSessions & { readonly machine: HostId },
 ): AgentHost => {
   const kind = inServer.kind;
   const failedThere = (error: AgentUnavailable) =>
@@ -773,6 +758,7 @@ export const agentHostOnMachine = (
                             undefined,
                             carriedFrom,
                           ),
+                        keepFor(keep, options.threadId, keep?.machine),
                       ),
                       startRetry,
                       machineName,

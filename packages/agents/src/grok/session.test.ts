@@ -247,7 +247,12 @@ describe("Grok Build session content", () => {
 
 /** A stand-in Grok Build: records what Gram sends and answers like the CLI does. */
 const fakeAgent = (
-  options: { readonly promptFails?: AcpError; readonly asksAbout?: Json } = {},
+  options: {
+    readonly promptFails?: AcpError;
+    readonly resumeFails?: AcpError;
+    readonly asksAbout?: Json;
+    readonly offers?: ReadonlyArray<string>;
+  } = {},
 ) => {
   const started: Array<StartAcpAgent> = [];
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
@@ -266,8 +271,21 @@ const fakeAgent = (
               _meta: { modelState: { availableModels: [] } },
             };
           case "session/new":
-            return { sessionId: "new-session", models: { currentModelId: "grok-4.7" } };
+            return {
+              sessionId: "new-session",
+              models: {
+                currentModelId: options.offers?.[0] ?? "grok-4.7",
+                ...(options.offers === undefined
+                  ? {}
+                  : { availableModels: options.offers.map((modelId) => ({ modelId })) }),
+              },
+            };
+          case "session/set_model":
+            if (options.offers?.includes(String(params["modelId"])) === false)
+              throw new AcpError(-32602, "Invalid params", "unknown model id");
+            return {};
           case "session/resume":
+            if (options.resumeFails !== undefined) throw options.resumeFails;
             return { models: { currentModelId: "grok-4.7" } };
           case "_x.ai/mcp/list":
             return {
@@ -597,6 +615,27 @@ describe("Grok Build host", () => {
     ]);
   });
 
+  it.each([
+    ["Path not found.", tmpdir(), "session-not-found"],
+    ["Path not found.", join(tmpdir(), "no-such-folder"), undefined],
+    ["The model is overloaded.", tmpdir(), undefined],
+    ["Couldn't load a plugin: path not found.", tmpdir(), undefined],
+  ])("a resume that fails with %s in %s is told as %s", async (message, cwd, reason) => {
+    const agent = fakeAgent({ resumeFails: new AcpError(-32603, message) });
+    const error = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const host = yield* hostWith(agent);
+          return yield* host
+            .open({ threadId: ThreadId.make("t"), cwd, resumeId: "old-session" })
+            .pipe(Effect.flip);
+        }),
+      ),
+    );
+    expect(error.reason).toBe(reason);
+    expect(error.message).toBe(`Couldn't resume the Grok Build session: ${message}`);
+  });
+
   it("resumes the thread's own session rather than starting another", async () => {
     const agent = fakeAgent();
     await Effect.runPromise(
@@ -613,6 +652,27 @@ describe("Grok Build host", () => {
       sessionId: "old-session",
       cwd: "/work",
     });
+  });
+
+  it("says which models Grok Build offers, and what is likely wrong, when the thread's isn't one", async () => {
+    const agent = fakeAgent({ offers: ["grok-4.6", "grok-4.5"] });
+    const failed = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const host = yield* hostWith(agent);
+          return yield* Effect.flip(
+            host.open({
+              threadId: ThreadId.make("t"),
+              cwd: "/work",
+              model: { agent: "grok", model: "grok-4.7" },
+            }),
+          );
+        }),
+      ),
+    );
+    expect(failed.message).toBe(
+      "Grok Build offers only grok-4.6, grok-4.5 here, not grok-4.7. If that model should be there, its Grok login is missing or was refused: Invalid params: unknown model id",
+    );
   });
 
   it("attributes the initial model and updated model after mid-session setModel switches", async () => {

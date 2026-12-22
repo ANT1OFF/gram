@@ -104,9 +104,10 @@ describe("a focus among the companion's choices", () => {
       focus: (id: string) => done.push(`focus ${id}`),
       all: () => done.push("all"),
       workspace: (id: string) => done.push(`workspace ${id}`),
+      hosted: (pick: { workspaceId: string }) => done.push(`hosted ${pick.workspaceId}`),
     };
     for (const pick of ["focus:src", "focus:gone", "*", "ws-1", "ws-gone"])
-      applyChoice(pick, { workspaces, focuses }, act);
+      applyChoice(pick, { workspaces, focuses, hosted: [] }, act);
     expect(done).toEqual(["focus src", "all", "workspace ws-1"]);
     expect(focusOfChoice("ws-1")).toBeUndefined();
   });

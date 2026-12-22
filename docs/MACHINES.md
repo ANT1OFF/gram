@@ -507,6 +507,24 @@ in the host's log, and the sessions get no machine server.
 A dropped connection that comes back within 2 minutes changes nothing: the host keeps its sessions
 and terminals for 3 minutes without one, and each session picks up where it was.
 
+A [headless Gram](DOCKER.md#a-headless-control-plane) that stops in order and starts again over the
+same data folder within those 3 minutes is such a drop too. It leaves its sessions running on the
+machines, and an agent in the middle of a turn works on while no Gram runs. The next Gram takes each
+session up as its machine dials in: it gets the open turn whole, and the session's app tools answer
+from the new Gram. An app tool the agent calls while no Gram runs fails. Until a turn ends, the
+machine keeps in memory what the turn streamed.
+
+Stop the old Gram before the new one starts: run one at a time over a data folder. A Gram started
+while the old one still runs takes none of its sessions up, and the old one then ends them as it
+stops.
+
+Sessions still end with a headless Gram that crashes or stays away longer, and on a machine whose
+`gram-host` is too old to point a running session's app tools elsewhere (`session-retarget`). A turn
+whose machine never dials in again ends with an error that names the machine, after the 5 minutes a
+session waits for one. A deployment can have the turns a crash cut off
+[go on at the next start](EMBEDDING.md#cut-off-turns). The desktop app has a setting of its own for the agents on its computer:
+[agents after Gram quits](AGENTS_AND_FEATURES.md#agents-after-gram-quits).
+
 When `gram-host` itself restarts (an update, a reboot, a crash or a service restart), its sessions
 and shells end with it. Once the machine dials in again and no longer has a session a thread was
 following, Gram resumes that thread's Claude conversation on the same machine, by its session id
@@ -761,7 +779,8 @@ the local app, as the other `/machines/*` routes are.
   machine-lost card says "Saved 08:12 · 6 files changed, not committed" with the first files, and
   the task's card and the worker's rows say "machine lost 08:14 · 6 files saved". View diff reads
   the diff back (`thread.savedDiff`) while the machine is away. The record outlives a restart of
-  Gram; the diff doesn't, and the card then lists the files alone. A host older than this sends
+  Gram; the diff does only with an object store (`docs/EMBEDDING.md`), and without one the card
+  then lists the files alone. A host older than this sends
   no `saved`, and the card says the folder comes back as last saved, as before. A keep that
   fails after a save marks the record (`lastAttemptAt`, `lastFailure`), and the task's card says
   "Last save 08:20 failed: …" until a keep reaches the remote again, so an old save never reads
@@ -1030,13 +1049,17 @@ ref gets its branch.
 
 ### When the kept work is gone
 
-A folder whose stop kept a commit, when the remote no longer has its ref (deleted by whoever runs
-the remote, say), is made from its branch only if that branch holds the commit: work committed and
-pushed since is all there. So is a caught-up folder whose branch moved on; one whose branch was
-pushed over is made from the thread's ref when that names exactly the commit the stop found. A
-branch that doesn't hold it (the ref gone and the work uncommitted, or the branch pushed over
-since) would be the folder without that work, so nothing is put back: the thread doesn't open on
-the machine, and its reason says so and names the two ways out.
+A folder whose stop kept a commit, when the remote no longer has its ref (deleted by whoever
+runs the remote, say), is made from its branch only if that branch holds the commit: work
+committed and pushed since is all there. So is a caught-up folder whose branch moved on; one
+whose branch was pushed over is made from the thread's ref when that names exactly the commit
+the stop found. When the branch is gone too, as it is once its pull request is merged and it is
+deleted, the host asks the remote for the kept commit by its id: GitHub still has it through the
+pull request. `note` says so. A remote that doesn't have the commit, or doesn't give one out by
+id, leaves nothing to put back. A branch that doesn't hold it (the ref gone and the work
+uncommitted, or the branch pushed over since) would be the folder without that work, so nothing
+is put back: the thread doesn't open on the machine, and its reason says so and names the two
+ways out.
 
 - **Put the work back at the remote**: push `refs/gram/wip/<thread>` at the kept commit from
   wherever it still is (another clone, or the old disk). The next resume puts it back as usual;
@@ -1063,7 +1086,7 @@ nothing more for a stop and a resume:
 
 - Read: listing and fetching `refs/gram/wip/<thread>--<folder>` (and `refs/gram/wip/<thread>`,
   which older hosts kept) and `refs/heads/<branch>`, and the clone and fetch of the
-  repository itself.
+  repository itself. Fetching a commit by its id lets a thread whose branch was deleted open again.
 - Write `refs/gram/wip/<thread>--<folder>`: create it, and replace it with a commit that isn't a
   descendant of the one it named (a forced update).
 - Delete `refs/gram/wip/<thread>--<folder>`, and `refs/gram/wip/<thread>` when the thread is
@@ -1132,6 +1155,9 @@ or `gram-host service install`.
   a thread on a joined machine browses that machine's loopback, so its tools reach the dev server
   it started there. This needs a host that names `loopback-tunnels`. The desktop app's Preview
   pane still reaches only this computer's loopback.
+- Behind a sign-in proxy, a person's own app can list the ports open for a thread's work on its
+  joined machine and connect to one ([Embedding](EMBEDDING.md#a-threads-open-ports)). This needs a
+  host that names `open-ports` as well.
 - A conversation forks only onto the machine it ran on, since its history is kept there: a fork of
   a joined machine's thread goes into a worktree on that machine, and a fork of one of this
   machine's threads stays here.

@@ -151,7 +151,8 @@ export const resolveSessionModelForHost = (
 /**
  * Pins a thread's Claude family alias to the exact model id on the machine it runs on before a
  * session opens. On hosted/embedded servers (`hosting.enabled`), also resolves a family alias
- * saved on a resumed thread so the agent always receives an exact id.
+ * saved on a resumed thread, while the thread's machine is online. While it is offline, a session
+ * that has been used opens on the name it already ran on: opening it is what starts the machine.
  */
 export const pinFreshSessionModel = (
   hosts: AgentHosts["Service"],
@@ -164,14 +165,16 @@ export const pinFreshSessionModel = (
 ): Effect.Effect<Thread, AgentUnavailable> =>
   Effect.gen(function* () {
     const exact = embeddingOn(yield* store.getSettings);
-    if (!exact && (thread.agentSessionId !== undefined || resumeAt !== undefined)) return thread;
-    const pinned = yield* resolveSessionModelForHost(
-      hosts,
-      remoteHosts,
-      effectiveModelHost(thread, hostId),
-      thread.model,
-      { exact },
-    );
+    const resumed = thread.agentSessionId !== undefined || resumeAt !== undefined;
+    if (!exact && resumed) return thread;
+    const host = effectiveModelHost(thread, hostId);
+    if (resumed && thread.agentSessionUnused !== true && host !== LOCAL_HOST_ID) {
+      const machine = remoteHosts?.list().find((each) => each.id === host);
+      if (machine?.onlineSince === undefined) return thread;
+    }
+    const pinned = yield* resolveSessionModelForHost(hosts, remoteHosts, host, thread.model, {
+      exact,
+    });
     if (pinned.model === thread.model.model) return thread;
     const updated = yield* store
       .updateThread(thread.id, (current) =>

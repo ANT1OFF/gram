@@ -819,7 +819,7 @@ describe("CodexSession under the outward gate", () => {
           allowProviderModelFallback: false,
           approvalPolicy: "untrusted",
           approvalsReviewer: "user",
-          config: { features: { exec_policy: true, hooks: false } },
+          config: { features: { hooks: false } },
         });
         for (const account of ["signedOut", "apiKey", "localProvider"] as const) {
           const h = harness({ nativeGateReady: true, account });

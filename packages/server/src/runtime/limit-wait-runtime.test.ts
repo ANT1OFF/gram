@@ -479,6 +479,9 @@ describe("limit wait", () => {
       yield* TestClock.setTime(FIRST_BATCH);
       yield* waitSent(thread.id, 2);
       expect(yield* sentTo(thread.id)).toEqual(["one", LIMIT_RESUME_TEXT]);
+      const store = yield* ThreadStore;
+      const prompts = (yield* store.listMessages(thread.id)).filter((m) => m.role === "user");
+      expect(prompts.map((m) => m.metadata?.author)).toEqual(["user", "server"]);
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 

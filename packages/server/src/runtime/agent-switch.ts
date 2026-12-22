@@ -20,6 +20,7 @@ import {
   type ThreadNotFound,
   type TurnId,
   type UserInput,
+  wordsOf,
 } from "@gram/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -304,9 +305,7 @@ export const replyOf = (messages: ReadonlyArray<GramUIMessage>): string =>
     .filter(
       (message) => message.role === "assistant" && message.metadata?.parentToolUseId === undefined,
     )
-    .flatMap((message) =>
-      message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])),
-    )
+    .flatMap((message) => message.parts.flatMap((part) => wordsOf(part) ?? []))
     .join("\n\n");
 
 const noteModeOf = (

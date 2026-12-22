@@ -132,7 +132,18 @@ with a browser's `Origin`.
    `NODE_EXTRA_CA_CERTS` to that authority's PEM file where the host starts.
 
 4. **Remove it when its work is done:** `POST /machines/remove` with `{ "id": "<hostId>" }`. Its
-   connection closes and its key is unknown again.
+   connection closes and its key is unknown again. Its threads can't go on after that: nothing says
+   whose they are any more.
+
+   To make room while its threads may still be written to, put it away instead: the same call with
+   `"keep": true`. It is no longer listed, no longer counts toward the 256 hosts Gram takes, and its
+   dials are refused, but its threads stay its owner's. A message to one of them lists the host
+   again and marks it `wanted` in `POST /machines/stop/status`, so you can start it, or move the
+   thread to another with `POST /threads/move-to-machine`. The call answers `409` while a thread
+   already waits for the host. `POST /machines/list` with `{ "putAway": true }` names the hosts put
+   away. Gram keeps the last 2,048 hosts put away in `put-away-hosts.json`,
+   and forgets
+   the oldest past that, as if it had been removed: its threads then have no owner on record. A Gram from before `keep` ignores it and removes the host.
 
 A registered host is listed in Settings → Machines like any other and takes the same work: a
 thread or worker is placed on it by its name or id.

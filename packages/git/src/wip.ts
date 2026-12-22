@@ -1,17 +1,28 @@
 import { errnoCode } from "@gram/contracts";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
-import { devNull } from "node:os";
 import * as Effect from "effect/Effect";
 import { headOid, readRef, repoTopOrFail, run } from "./checkpoint-git.ts";
 import { IDENTITY_ENV, isValidCheckpointId, writeWorktreeTree } from "./checkpoints.ts";
-import { CheckpointError, type ProcError } from "./errors.ts";
+import { CheckpointError } from "./errors.ts";
 import { git, gitFailMsg, STRICT_STATUS_ARGS } from "./exec.ts";
 import { samePath } from "./paths.ts";
 import { MAX_DIFF_READ_BYTES, parseGitDiffCapped, type DiffFile, withinViewCap } from "./diff.ts";
-import type { Proc } from "./proc.ts";
 import { localBaseRef } from "./refs.ts";
 import { remoteGit } from "./remote-git.ts";
+import {
+  fail,
+  isPushRemote,
+  keptAt,
+  network,
+  networkGit,
+  OID,
+  QUIET,
+  WIP_PUSH_PROTOCOLS,
+  type WipKept,
+} from "./wip-kept.ts";
+
+export { fetchKeptCommit, isPushRemote, WIP_PUSH_PROTOCOLS, type WipKept } from "./wip-kept.ts";
 
 export const WIP_REF_PREFIX = "refs/gram/wip";
 
@@ -70,10 +81,6 @@ const fetchedRef = (ref: string) => `refs/gram/wip-fetched/${ref.slice(WIP_REF_P
 export const WIP_LEASE_REFUSED =
   "The thread's work saved at the remote didn't come from this folder, so it wasn't replaced: this folder's work is kept here only.";
 
-const PUSH_TIMEOUT_MS = 120_000;
-
-const fail = (message: string) => Effect.fail(new CheckpointError({ message }));
-
 export interface WipSnapshot {
   readonly ref: string;
   /** The commit the ref now names: HEAD itself when nothing is uncommitted. */
@@ -91,8 +98,6 @@ export interface WipSnapshot {
    */
   readonly lease?: string;
 }
-
-const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
 const isAncestor = (top: string, ancestor: string, commit: string) =>
   git(top, ["merge-base", "--is-ancestor", ancestor, commit]).pipe(
@@ -166,13 +171,6 @@ export const snapshotWip = (repo: string, threadId: string, folder?: string) =>
     } satisfies WipSnapshot;
   });
 
-/** A remote as `git push` takes it: a remote's name or a URL, never something read as an option. */
-export const isPushRemote = (remote: string): boolean =>
-  remote !== "" && !remote.startsWith("-") && !/[\s\0]/.test(remote);
-
-/** The transports a push may use, as a clone on a host may: never a helper, a file or `git://`. */
-export const WIP_PUSH_PROTOCOLS = "https:ssh";
-
 const threadOfWipRef = (ref: string): string | undefined => {
   const prefix = `${WIP_REF_PREFIX}/`;
   if (ref.slice(0, prefix.length) !== prefix) return undefined;
@@ -234,27 +232,6 @@ export const pushWip = (
     if (out.status !== 0) return yield* fail(gitFailMsg(out, "git push failed"));
     yield* run(top, ["update-ref", "--no-deref", leaseRef(snapshot.ref), snapshot.commit]);
   });
-
-/** What a remote kept of a thread's work, once fetched into a repository here. */
-export interface WipKept {
-  readonly ref: string;
-  /** The commit the ref names. */
-  readonly commit: string;
-  /** The branch's tip when the work was kept; absent when the repository had no commit yet. */
-  readonly head: string | undefined;
-  /** Whether `commit` holds files beyond `head`: the working tree as it was. */
-  readonly uncommitted: boolean;
-}
-
-const QUIET = ["-c", `core.hooksPath=${devNull}`, "-c", "credential.interactive=false"];
-
-const network = (protocols: string) => ({
-  timeoutMs: PUSH_TIMEOUT_MS,
-  env: { GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: protocols },
-});
-
-const networkGit = <A>(out: Effect.Effect<A, ProcError, Proc>) =>
-  out.pipe(Effect.mapError((e) => new CheckpointError({ message: e.message })));
 
 const remoteRef = (top: string, remote: string, ref: string, protocols: string) =>
   Effect.gen(function* () {
@@ -332,25 +309,7 @@ export const fetchWip = (
     }
     if (isOwnWipRef(ref, threadId))
       yield* run(top, ["update-ref", "--no-deref", fetchedRef(ref), kept.oid]);
-    const [committer, parents, subject] = (yield* run(top, [
-      "log",
-      "-1",
-      "--format=%ce%x00%P%x00%s",
-      kept.oid,
-    ])).stdout
-      .replace(/\n$/, "")
-      .split("\0");
-    const above = (parents ?? "").split(" ").filter((parent) => parent !== "");
-    const made =
-      committer === IDENTITY_ENV.GIT_COMMITTER_EMAIL &&
-      subject === `work in progress ${threadId}` &&
-      above.length <= 1;
-    return {
-      ref,
-      commit: kept.oid,
-      head: made ? above[0] : kept.oid,
-      uncommitted: made,
-    } satisfies WipKept;
+    return yield* keptAt(top, threadId, ref, kept.oid);
   });
 
 const isBranchName = (top: string, branch: string) =>

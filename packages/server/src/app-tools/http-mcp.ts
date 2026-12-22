@@ -188,7 +188,8 @@ export const McpRoute = Layer.unwrap(
           if (!response.writableEnded) disconnected.abort();
         };
         response.once("close", onClose);
-        const tools = () => registry.forTransport(threadId, audience, localAntigravity);
+        const bound = yield* registry.boundFor(threadId);
+        const tools = () => bound.forTransport(threadId, audience, localAntigravity);
         const server = makeMcpServer(tools, {
           offerHold:
             audience !== "orchestrator" || !store

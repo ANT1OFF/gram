@@ -100,6 +100,8 @@ export const scriptedAgent = (kind: AgentKind, where: string) =>
             processId: Effect.succeed(4242),
             connectors: {
               status: Effect.succeed([{ name: "docs", status: "connected" }]),
+              statusOf: (names) =>
+                Effect.succeed(names.map((name) => ({ name, status: "pending" as const }))),
               reconnect: () => Effect.void,
               setEnabled: () => Effect.succeed("applied"),
               allowlist: ["docs"],
@@ -169,4 +171,15 @@ export const codexMachineWith = (features: ReadonlyArray<string>, kind: AgentKin
       () => "http://100.64.0.1:4317",
     );
     return { onHost, inServer, agent };
+  });
+
+/** `check`'s first answer that isn't `undefined`, looked for until it has clearly not come. */
+export const eventually = <A>(check: () => A | undefined, label: string) =>
+  Effect.gen(function* () {
+    for (let i = 0; i < 400; i++) {
+      const value = check();
+      if (value !== undefined) return value;
+      yield* Effect.sleep("10 millis");
+    }
+    return yield* Effect.die(new Error(`timed out waiting for ${label}`));
   });

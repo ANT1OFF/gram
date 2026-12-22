@@ -32,6 +32,7 @@ import {
   type ToolPartOf,
   type ToolPhase,
 } from "./parts";
+import { shownMessageOf } from "./shown-message";
 import { isGramTool, toolLabel, type ToolLabel } from "./tool-labels";
 import { FileEditCard } from "./file-edit-card";
 import { ToolImages } from "./tool-images";
@@ -75,17 +76,21 @@ const answered = (output: unknown): unknown => {
   }
 };
 
-/** Whether a call shows the embedding app's card (`HasCard`), as `HostToolCard` draws it. */
+/**
+ * Whether a call shows more than its row (`HasCard`): the embedding app's card, as `HostToolCard`
+ * draws it, or the message it sent the person.
+ */
 export function useHasHostCard(): HasCard {
   const cards = useHostToolCards();
   return useMemo(
     () => (part: AnyToolPart) =>
-      cards.length > 0 && toolCardFor(cards, toolNameOf(part)) !== undefined,
+      (cards.length > 0 && toolCardFor(cards, toolNameOf(part)) !== undefined) ||
+      shownMessageOf(part) !== undefined,
     [cards],
   );
 }
 
-function HostToolCard({ part }: { part: AnyToolPart }) {
+export function HostToolCard({ part }: { part: AnyToolPart }) {
   const name = toolNameOf(part);
   const Card = useHostToolCard(name);
   if (!Card || part.state !== "output-available" || part.preliminary === true) return null;

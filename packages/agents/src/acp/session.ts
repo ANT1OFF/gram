@@ -28,6 +28,7 @@ import {
   FORMS_INITIALIZE_PARAMS,
   formsOffered,
   messageOf,
+  resumeFailure,
   SESSION_INITIALIZE_PARAMS,
   type AcpAgentSpec,
   type AcpHostConfig,
@@ -381,10 +382,16 @@ export const openAcpSession = (
 
     const mcpServers = mcpServersOf(options, appToolsServer);
     const scrub = scrubberFor(mcpServers);
-    const call = (what: string, method: string, params: Record<string, unknown>) =>
+    const call = (
+      what: string,
+      method: string,
+      params: Record<string, unknown>,
+      failureOf: typeof resumeFailure = acpFailure,
+    ) =>
       Effect.tryPromise({
         try: () => connection.request(method, params),
-        catch: (error) => withoutServerConfig(acpFailure(spec, what, error), mcpServers),
+        catch: (error) =>
+          withoutServerConfig(failureOf(spec, what, error, options.cwd), mcpServers),
       });
 
     const initialized = record(
@@ -409,6 +416,7 @@ export const openAcpSession = (
           `Couldn't resume the ${name} session`,
           resumable ? "session/resume" : "session/load",
           { ...base, sessionId: options.resumeId },
+          resumeFailure,
         ),
       );
       sessionId = options.resumeId;

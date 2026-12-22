@@ -18,9 +18,7 @@ import {
   resumePlan,
   LIMIT_HELD_RECHECK_MS,
   releaseSlot,
-  LIMIT_CLEARED_TEXT,
-  LIMIT_RESUME_TEXT,
-  LIMIT_RETRY_TEXT,
+  limitResumeInput,
   type EarlyReleases,
   type ReleaseWave,
 } from "./limit-wait.ts";
@@ -587,12 +585,7 @@ export const makeLimitResume = ({
           );
           if (wait.turnId !== undefined && rt.deliveries.size === 0) {
             const id = makeQueueItemId();
-            rt.queue.unshift({
-              id,
-              input: {
-                text: retry ? LIMIT_RETRY_TEXT : early ? LIMIT_CLEARED_TEXT : LIMIT_RESUME_TEXT,
-              },
-            });
+            rt.queue.unshift({ id, input: limitResumeInput({ retry, early }) });
             rt.noticeKeys.set(id, LIMIT_RESUME_KEY);
             rt.actors.set(id, "server");
             yield* syncQueue(rt);

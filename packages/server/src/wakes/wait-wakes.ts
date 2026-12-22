@@ -1,4 +1,10 @@
-import type { ThreadId, UserInput, WaitId } from "@gram/contracts";
+import {
+  THREAD_ERROR_TEXT_MAX,
+  type ThreadError,
+  type ThreadId,
+  type UserInput,
+  type WaitId,
+} from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -9,7 +15,8 @@ import * as Stream from "effect/Stream";
 import type { TimersShape } from "../embedding/timers.ts";
 import type { EventHubShape } from "../events/event-hub.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
-import type { SystemDelivery } from "../runtime/system-delivery.ts";
+import type { SystemDelivery, SystemDeliveryFailure } from "../runtime/system-delivery.ts";
+import { excerpt } from "../runtime/thread-error.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import { DAY_MS } from "../zone-time.ts";
 
@@ -27,6 +34,38 @@ export const WAIT_NEWS_TEXT =
 export const WAIT_WAKE_MAX_AGE_MS = DAY_MS;
 
 const HELD_RETRY = Duration.minutes(1);
+
+/**
+ * How long after each failed try the news is tried again. Every try opens the thread's session and
+ * changes its status, which a hosted platform reads as the server being in use, so one that keeps
+ * failing (a folder that can't be put back) ends after the last of these: the news then waits for
+ * the thread's next message, and the user is told.
+ */
+export const WAIT_WAKE_RETRIES: ReadonlyArray<Duration.Duration> = [
+  Duration.minutes(1),
+  Duration.minutes(2),
+  Duration.minutes(5),
+  Duration.minutes(10),
+];
+
+const COUNT_LAPSES_MS = Duration.toMillis(Duration.hours(1));
+
+/** What a thread that couldn't be told says after its own error. */
+export const WAIT_WAKE_GAVE_UP = `Gram tried ${WAIT_WAKE_RETRIES.length + 1} times, then stopped. Send a message to try again.`;
+
+const withGaveUp = (error: ThreadError): ThreadError =>
+  error.text.includes(WAIT_WAKE_GAVE_UP)
+    ? error
+    : {
+        ...error,
+        text: `${excerpt(error.text, THREAD_ERROR_TEXT_MAX - WAIT_WAKE_GAVE_UP.length - 1)} ${WAIT_WAKE_GAVE_UP}`,
+      };
+
+interface Failing {
+  readonly ids: ReadonlySet<WaitId>;
+  readonly tries: number;
+  readonly notBefore: number;
+}
 
 const owedStillDue = (store: ThreadStoreShape, threadId: ThreadId) =>
   Effect.gen(function* () {
@@ -69,7 +108,10 @@ const owedStillDue = (store: ThreadStoreShape, threadId: ThreadId) =>
  * can take it: by then an Undo, a message that carried the news first, `list_waits`, an archive, a
  * stop of the thread's turn (`ThreadStore.wakeStopOf`) or `WAIT_WAKE_MAX_AGE_MS` may have ended
  * what it owed, and then nothing is sent. An orchestrator is never woken: its digest tells it.
- * What is owed is stored, so a restart arms it again.
+ * What is owed is stored, so a restart arms it again. A delivery that fails is tried again after each
+ * of `WAIT_WAKE_RETRIES`, then given up; the tries are counted anew for an item settled since, and
+ * after a restart, when a machine may still be on its way back. The wait between tries isn't
+ * registered with an outside scheduler, so a stopped server isn't started for one.
  */
 export const makeWaitWakes = ({
   store,
@@ -78,14 +120,18 @@ export const makeWaitWakes = ({
   timers,
 }: {
   readonly store: ThreadStoreShape;
-  readonly runtimes: Pick<ThreadRuntimesShape, "requestSystemDelivery" | "queueHoldsFor">;
-  readonly hub: Pick<EventHubShape, "internalEvents">;
+  readonly runtimes: Pick<
+    ThreadRuntimesShape,
+    "requestSystemDelivery" | "queueHoldsFor" | "updateThread"
+  >;
+  readonly hub: Pick<EventHubShape, "internalEvents" | "publish">;
   readonly timers: TimersShape;
 }) =>
   Effect.gen(function* () {
     const alarms = yield* FiberMap.make<ThreadId>();
     const telling = yield* FiberSet.make<void>();
     const lock = yield* Semaphore.make(1);
+    const failing = new Map<ThreadId, Failing>();
     let started = false;
 
     const arm = (threadId: ThreadId): Effect.Effect<void> =>
@@ -93,12 +139,19 @@ export const makeWaitWakes = ({
         const owed = yield* store.listWaitWakes(threadId);
         if (owed.length === 0) return yield* FiberMap.remove(alarms, threadId);
         const at = Math.max(...owed.map((each) => each.at));
+        const now = yield* Clock.currentTimeMillis;
+        const held = failing.get(threadId);
+        const wait =
+          held !== undefined && owed.every((each) => held.ids.has(each.id))
+            ? held.notBefore - now
+            : 0;
         yield* FiberMap.run(
           alarms,
           threadId,
-          timers
-            .until(`wait-news:${threadId}`, at)
-            .pipe(Effect.andThen(FiberSet.run(telling, tell(threadId)))),
+          (wait > 0
+            ? Effect.sleep(Duration.millis(wait))
+            : timers.until(`wait-news:${threadId}`, at)
+          ).pipe(Effect.andThen(FiberSet.run(telling, tell(threadId)))),
         );
       });
 
@@ -109,11 +162,58 @@ export const makeWaitWakes = ({
         Effect.sleep(HELD_RETRY).pipe(Effect.andThen(FiberSet.run(telling, tell(threadId)))),
       ).pipe(Effect.asVoid);
 
-    const delivery = (threadId: ThreadId): SystemDelivery => ({
+    const giveUp = (threadId: ThreadId, tried: ReadonlySet<WaitId>) =>
+      Effect.gen(function* () {
+        failing.delete(threadId);
+        const owed = (yield* owedStillDue(store, threadId)).ids.filter((id) => tried.has(id));
+        if (owed.length === 0) return yield* arm(threadId);
+        yield* store.clearWaitWakes(threadId, owed);
+        const thread = yield* runtimes.updateThread(threadId, (current) =>
+          current.lastError === undefined
+            ? current
+            : { ...current, lastError: withGaveUp(current.lastError) },
+        );
+        yield* hub.publish({
+          type: "notify",
+          kind: "error",
+          threadId,
+          title: `${thread.title}: couldn't be told that you settled an item`,
+          body: thread.lastError?.text ?? WAIT_WAKE_GAVE_UP,
+        });
+        yield* arm(threadId);
+      }).pipe(Effect.catchTag("ThreadNotFound", () => Effect.void));
+
+    const failed = (
+      threadId: ThreadId,
+      tried: ReadonlySet<WaitId>,
+      reason: SystemDeliveryFailure,
+    ) =>
+      Effect.gen(function* () {
+        if (reason === "limited") return yield* retry(threadId);
+        const now = yield* Clock.currentTimeMillis;
+        const before = failing.get(threadId);
+        const again =
+          before !== undefined &&
+          now < before.notBefore + COUNT_LAPSES_MS &&
+          [...tried].every((id) => before.ids.has(id));
+        const tries = again ? before.tries + 1 : 1;
+        const wait = WAIT_WAKE_RETRIES[tries - 1];
+        yield* Effect.logWarning(
+          wait === undefined
+            ? "Waiting on you news not delivered; left for the next message"
+            : "Waiting on you news not delivered; kept for later",
+        ).pipe(Effect.annotateLogs({ threadId, reason, tries }));
+        if (wait === undefined) return yield* giveUp(threadId, tried);
+        failing.set(threadId, { ids: tried, tries, notBefore: now + Duration.toMillis(wait) });
+        yield* arm(threadId);
+      });
+
+    const delivery = (threadId: ThreadId, tried: ReadonlySet<WaitId>): SystemDelivery => ({
       steer: true,
       build: () =>
         Effect.gen(function* () {
           const { ids, due } = yield* owedStillDue(store, threadId);
+          if (ids.length === 0) failing.delete(threadId);
           if (ids.length === 0 || !due) return undefined;
           if (yield* runtimes.queueHoldsFor(threadId)) {
             yield* retry(threadId);
@@ -121,23 +221,22 @@ export const makeWaitWakes = ({
           }
           return { text: WAIT_NEWS_TEXT } satisfies UserInput;
         }),
-      accepted: () => Effect.void,
-      failed: (_turnId, reason) =>
-        Effect.logWarning("Waiting on you news not delivered; kept for later").pipe(
-          Effect.annotateLogs({ threadId, reason }),
-          Effect.andThen(retry(threadId)),
-        ),
+      accepted: () => Effect.sync(() => void failing.delete(threadId)),
+      failed: (_turnId, reason) => failed(threadId, tried, reason),
     });
 
     const tell = (threadId: ThreadId): Effect.Effect<void> =>
       lock.withPermits(1)(
         Effect.gen(function* () {
           const { ids, due } = yield* owedStillDue(store, threadId);
-          if (ids.length === 0) return;
+          if (ids.length === 0) {
+            failing.delete(threadId);
+            return;
+          }
           if (!due) return yield* arm(threadId);
           if (yield* runtimes.queueHoldsFor(threadId)) return yield* retry(threadId);
           yield* runtimes
-            .requestSystemDelivery(threadId, WAIT_NEWS_KEY, delivery(threadId))
+            .requestSystemDelivery(threadId, WAIT_NEWS_KEY, delivery(threadId, new Set(ids)))
             .pipe(Effect.catchTag("ThreadNotFound", () => Effect.void));
         }),
       );

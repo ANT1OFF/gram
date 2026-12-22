@@ -6,6 +6,7 @@ import {
   PROFILE_CHARTER_MAX,
   ProfileAutonomy,
   ProfileConnectorServer,
+  ProfileReplies,
   ReasoningVariant,
   type ThreadProfileBinding,
 } from "./domain.ts";
@@ -155,6 +156,8 @@ export const ThreadProfile = Schema.Struct({
   input: Schema.optionalKey(Schema.String),
   /** Absent is `worker`. */
   role: Schema.optionalKey(ProfileRole),
+  /** Absent: whatever the thread writes is its answer. */
+  replies: Schema.optionalKey(ProfileReplies),
 });
 export type ThreadProfile = typeof ThreadProfile.Type;
 
@@ -338,6 +341,7 @@ export const profileBindingOf = (profile: ThreadProfile): ThreadProfileBinding =
           ),
         ],
       }),
+  ...(profile.replies === undefined ? {} : { replies: profile.replies }),
 });
 
 /**
@@ -456,6 +460,11 @@ export const ProfileMoveRequest = Schema.Struct({
    * it, is ended as interrupted, and the thread moves. Absent: a thread at work stays.
    */
   lost: Schema.optionalKey(Schema.Boolean),
+  /**
+   * With `lost`, false leaves the turn the machine took with it to the thread's people, where the
+   * deployment would carry it on: the platform has given up on that work.
+   */
+  continueTurn: Schema.optionalKey(Schema.Boolean),
 });
 export type ProfileMoveRequest = typeof ProfileMoveRequest.Type;
 

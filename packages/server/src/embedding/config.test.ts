@@ -19,12 +19,15 @@ describe("embedFromEnv", () => {
         GRAM_SCHEDULER_URL: "http://scheduler.platform.svc:8080/v1/",
         GRAM_SCHEDULER_TOKEN: `s${TOKEN}`,
         GRAM_OBJECT_STORE_URL: "https://objects.example.com/workspace-1",
+        GRAM_MEMORY_STORE_URL: "http://memory.platform.svc/v1/",
+        GRAM_MEMORY_STORE_TOKEN: `m${TOKEN}`,
       }),
     ).toEqual({
       inboundToken: TOKEN,
       repoEvents: "pushed",
       scheduler: { url: "http://scheduler.platform.svc:8080/v1", token: `s${TOKEN}` },
       objectStore: { url: "https://objects.example.com/workspace-1" },
+      memoryStore: { url: "http://memory.platform.svc/v1", token: `m${TOKEN}` },
     });
     expect(ServerConfig.fromEnv({ GRAM_EMBED_TOKEN: TOKEN }).embed).toEqual({
       inboundToken: TOKEN,
@@ -77,11 +80,16 @@ describe("embedFromEnv", () => {
       GRAM_SCHEDULER_URL: "http://s.svc",
       GRAM_SCHEDULER_TOKEN: TOKEN,
       GRAM_OBJECT_STORE_TOKEN: TOKEN,
+      GRAM_MEMORY_STORE_TOKEN: TOKEN,
       GRAM_REPO_EVENTS: "pushed",
       PATH: "/usr/bin",
     };
     // Reading a given environment leaves it alone; only the server's own is scrubbed.
-    ServerConfig.fromEnv({ ...env, GRAM_OBJECT_STORE_TOKEN: undefined });
+    ServerConfig.fromEnv({
+      ...env,
+      GRAM_OBJECT_STORE_TOKEN: undefined,
+      GRAM_MEMORY_STORE_TOKEN: undefined,
+    });
     scrubEmbedSecrets(env);
     expect(env).toEqual({
       GRAM_SCHEDULER_URL: "http://s.svc",

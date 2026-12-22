@@ -28,6 +28,38 @@ was applied that this version doesn't know. A profile that is refused leaves not
 | `workplace`  | `none`, `scratch`, or one to eight repositories                | `none` and `scratch` get a new folder of the thread's own under the data folder. Repositories are cloned and the thread works in worktrees of them (below).                       |
 | `input`      | The first message                                              | Sent once the thread exists. Without it the session opens and waits.                                                                                                              |
 | `role`       | `worker`, or `orchestrator` with the workspace's name          | `worker` when absent. `orchestrator` starts the orchestrator of a workspace made for it ([An orchestrator](#an-orchestrator)).                                                    |
+| `replies`    | `sent`, or absent                                              | The agent sends what it tells the person with `message_user` ([below](#answers-that-are-sent)).                                                                                   |
+
+## Answers that are sent
+
+A person who only wants the answer reads a chat of nothing but what they were told
+([`ShellThread`'s `view`](EMBEDDED_WEB_APP.md)). `replies: "sent"` makes the agent write for that
+reader: its sessions have one more app tool, `message_user`, and its instructions say that only what
+it sends with it reaches the person. A call takes the message as Markdown in `text`, and `more: true`
+where another message follows.
+
+An agent can forget. When a turn ends and nothing since the person's last message answered it,
+neither a sent message nor closing words, Gram asks the thread for its answer, once for that
+message. That holds for a later turn the agent opened by itself, where the first only promised more.
+Left alone are:
+
+- a question after which the person stopped a turn, or whose last prompted turn failed;
+- a command that prints nothing, such as `/compact`, which asks for no answer of its own;
+- a turn with a background task or a subagent still running;
+- a turn that told the person something and left work that brings the thread back: a wake, a worker,
+  a monitor, a merge on its way;
+- a turn that a digest or another thread's message opened, once the person was told something. So an
+  orchestrator that promised more and then lets a digest pass in silence isn't asked, and one that
+  has told them nothing yet still is.
+
+If the reminder brings nothing either, the simple view says that the agent stopped without an
+answer. A promise of more counts as something there, so it isn't followed up. While a background
+task or a subagent still runs, the view says that the agent is working.
+
+The workers an orchestrator starts don't take this over: they answer the orchestrator. What counts
+as an answer is one rule, in
+[sent-replies.ts](../packages/contracts/src/sent-replies.ts), that the reminder and the transcript
+both go by.
 
 ## An orchestrator
 
@@ -302,7 +334,10 @@ Content-Type: application/json
 - **A machine gone for good.** With `"lost": true` the platform says the machine's compute is
   deleted, not away for a while. A turn still counted as running there (the machine took it with
   it) is ended as interrupted, and the thread moves; what was queued behind it goes on the new
-  machine. Without it, a thread at work stays.
+  machine. With `GRAM_CONTINUE_CUT_TURNS=1` ([cut-off turns](EMBEDDING.md#cut-off-turns)) and
+  nothing queued, the thread is asked to carry that turn on there, told to look before it repeats
+  anything that reaches outside; `"continueTurn": false` leaves the turn to the thread's people.
+  Without `lost`, a thread at work stays.
 - **The answer.** `{ "threadId": "...", "hostId": "...", "moved": true }`. `moved` is false for a
   thread on that machine already. Refusals are as for a start: `409` with `{ "error": "..." }`,
   `400` for a body that isn't the shape, `404` with the hosted features off.

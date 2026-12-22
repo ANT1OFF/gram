@@ -340,6 +340,14 @@ export type ConnectorSignInStart = { readonly authorizationUrl: string } | "star
 /** The session's MCP connectors. */
 export interface AgentConnectors {
   readonly status: Effect.Effect<ReadonlyArray<ConnectorStatus>, AgentUnavailable>;
+  /**
+   * `status` for the named servers, for a caller that asks again and again: it opens no connection
+   * to any other server. It may still list others, and leaves out a name the session doesn't have.
+   * Absent when `status` itself opens none.
+   */
+  statusOf?(
+    names: ReadonlyArray<string>,
+  ): Effect.Effect<ReadonlyArray<ConnectorStatus>, AgentUnavailable>;
   reconnect(name: string): Effect.Effect<void, AgentUnavailable>;
   /** `restart` when the change only applies once the session reopens. */
   setEnabled(
@@ -426,6 +434,11 @@ export interface SendOptions {
 export interface SteerOptions {
   /** Stop the turn now and deliver: the one way to cut off tool calls. */
   readonly interrupt?: boolean;
+  /**
+   * The input's own id, when it may have been handed over before: a session in a host process takes
+   * one id once.
+   */
+  readonly deliveryId?: string | undefined;
 }
 
 export type LateSessionReconnect = Effect.Effect<
@@ -679,4 +692,6 @@ export interface AppToolRegistryPort {
    * registry's approval gate inside `run`, so the host raises no card of its own for them.
    */
   forSession(threadId: ThreadId, audience?: ToolAudience): ReadonlyArray<AppTool>;
+  /** The same registry for a thread that answers its person with `message_user`, bound as well. */
+  readonly replying?: AppToolRegistryPort;
 }

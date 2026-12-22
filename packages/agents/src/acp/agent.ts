@@ -8,6 +8,7 @@ import {
   type SlashCommand,
 } from "@gram/contracts";
 import type * as Effect from "effect/Effect";
+import { existsSync } from "node:fs";
 
 import type { AgentConnectors, OpenSessionOptions, OutwardGate } from "../host.ts";
 import { AcpError, type AcpConnection, type StartAcpAgent } from "./connection.ts";
@@ -79,6 +80,8 @@ export interface AcpAgentSpec {
   readonly signInMessage: string;
   /** What the agent's errors say when it has no usable sign-in; `SIGN_IN_PATTERN` by default. */
   readonly signInPattern?: RegExp;
+  /** What the agent answers when it is asked to resume a session its home doesn't hold. */
+  readonly sessionNotFoundPattern?: RegExp;
   /**
    * The connection the session uses, signing in headless where the environment says how, and
    * telling `notice` what the person should know about the sign-in it fell back on.
@@ -189,6 +192,25 @@ export const acpFailure = (spec: AcpAgentSpec, what: string, error: unknown) => 
       ? spec.signInMessage
       : `${what}: ${messageOf(error)}`,
   });
+};
+
+/**
+ * `acpFailure` for a session of `spec`'s agent that couldn't be resumed in `cwd`: told apart as
+ * `session-not-found` where the agent says it doesn't have it, as on a new machine, so the thread
+ * goes on in a new session given its recent turns. A missing `cwd` is no such thing: agents name
+ * both the same way.
+ */
+export const resumeFailure = (spec: AcpAgentSpec, what: string, error: unknown, cwd: string) => {
+  const failed = acpFailure(spec, what, error);
+  return error instanceof AcpError &&
+    spec.sessionNotFoundPattern?.test(messageOf(error)) === true &&
+    existsSync(cwd)
+    ? new AgentUnavailable({
+        agent: failed.agent,
+        reason: "session-not-found",
+        message: failed.message,
+      })
+    : failed;
 };
 
 const CLIENT_INFO = { name: "gram", version: "1" } as const;

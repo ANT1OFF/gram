@@ -1542,10 +1542,8 @@ describe.skipIf(!hasGit)("departed workers' questions", () => {
             Effect.gen(function* () {
               yield* waitReal(
                 "startup orphan cleanup",
-                stored(savedWorkspaceId, "WQ1").pipe(
-                  Effect.map((question) =>
-                    question?.stage === "dismissed" ? question : undefined,
-                  ),
+                Effect.all([stored(savedWorkspaceId, "WQ1"), stored(savedWorkspaceId, "WQ3")]).pipe(
+                  Effect.map((orphans) => orphans.every((each) => each?.stage === "dismissed")),
                 ),
               );
               expect(yield* stored(savedWorkspaceId, "WQ1")).toMatchObject({

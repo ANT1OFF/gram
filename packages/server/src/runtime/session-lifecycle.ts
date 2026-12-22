@@ -23,7 +23,12 @@ import {
   machineRestartToolText,
   restartMarkerOf,
 } from "./machine-restart.ts";
-import { makeSessionArrival, sessionMovedPart } from "./session-arrival.ts";
+import {
+  conversationLostNotice,
+  type ConversationLost,
+  makeSessionArrival,
+  takeSessionMarks,
+} from "./session-arrival.ts";
 import { makeSessionContinuations } from "./session-continuations.ts";
 import { queueContinuation, resumeAfterLateReconnect } from "./late-session-recovery.ts";
 import { endMachineMove } from "./machine-move.ts";
@@ -49,12 +54,11 @@ import { accountOf, machineAccountScope } from "./limit-wait.ts";
 import { makeFreshModelPinner, type FreshModelPinner } from "./model-slots.ts";
 import { lostSessionContextOf } from "./recent-turns.ts";
 
-const agentName = (agent: AgentKind): string => (agent === "codex" ? "Codex" : "Claude");
 import { dreamSupportFor, sequenceEvents, type AppToolRegistryPort } from "@gram/agents";
 import type { ResumeOptions, ResumePlans } from "./history-plans.ts";
 import { dreamRolePromptFor } from "../orchestration/dream-prompt.ts";
-import { openCostSession } from "./cost-ledger.ts";
-import { randomUUID } from "node:crypto";
+import type { KeptSessionsShape } from "./kept-sessions.ts";
+import { SETTLED, countCost, giveUpUntaken, handling } from "./take-up-kept.ts";
 import type { AgentHosts } from "./agent-hosts.ts";
 import type { ClaudeAiSeenShape } from "../connectors/claude-ai-seen.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
@@ -81,14 +85,13 @@ import { sessionWorktreeActivation, type makeWorktreeActivations } from "./workt
 import { scopedKeepingFailure } from "./session-scope.ts";
 import { noteEventsHandled } from "./steer-landed.ts";
 
-const SETTLED: AgentEvent = { type: "status", status: "idle" };
-
 const MACHINE_WAIT_DETAIL =
   "The machine stopped answering. Waiting for it to reconnect, then trying once more.";
 const AGENT_KILLED_KEY = "agent-killed";
 
 /** What opening and ending a session read and change beside a thread's `Runtime`. */
 export interface SessionLifecycleDeps {
+  readonly kept: Pick<KeptSessionsShape, "costAt" | "noteCost" | "giveUp">;
   readonly accountScopeFor: (thread: Thread) => Effect.Effect<string | undefined>;
   readonly limitReadings: Option.Option<UsageLimitReadingsShape>;
   readonly store: ThreadStoreShape;
@@ -172,6 +175,7 @@ export const makeSessions = (deps: SessionLifecycleDeps) =>
 
 const sessionLifecycle = (
   {
+    kept: keptSessions,
     continuationBudget,
     accountScopeFor,
     limitReadings,
@@ -328,9 +332,9 @@ const sessionLifecycle = (
         const turnCut =
           rt.turn !== undefined && (rt.inFlight === undefined || rt.inFlight.turnId !== rt.turn.id);
         if (rt.inFlight !== undefined) {
-          const { id, input } = rt.inFlight;
+          const { id, input, turnId } = rt.inFlight;
           yield* withdrawMessage(rt, id);
-          rt.queue.unshift({ id, input });
+          rt.queue.unshift({ id, input, ...(isShuttingDown() ? { turnId } : {}) });
           rt.inFlight = undefined;
           yield* syncQueue(rt);
         }
@@ -580,7 +584,9 @@ const sessionLifecycle = (
             message: dreamSupport.reason,
           });
         const dreamMode = dreamSupport?.mode;
-        const sessionAppTools = currentAppTools();
+        const everyone = currentAppTools();
+        const sessionAppTools =
+          thread.profile?.replies === "sent" ? (everyone?.replying ?? everyone) : everyone;
         const mcp = sessionAppTools === undefined ? Option.none() : yield* mcpEndpoint(rt.threadId);
         const proxied = yield* sharedThroughProxyFor(rt.threadId, policy.sharedMcpServers);
         const givenShared = proxied.servers;
@@ -662,6 +668,7 @@ const sessionLifecycle = (
             },
           });
         let lost: string | undefined;
+        let conversationLost: ConversationLost | undefined;
         const scrubbing = sharedValueScrubbing(givenShared, policy.sharedKeys);
         const session = yield* open(resume).pipe(
           Effect.catchTag("AgentUnavailable", (error) => {
@@ -678,18 +685,13 @@ const sessionLifecycle = (
               const fresh = yield* open(yield* resumeOptions(marked, resumeAt));
               if (yield* store.hasMessages(rt.threadId)) {
                 lost = yield* lostSessionContext(rt, thread.model.agent);
+                conversationLost = lost === undefined ? "empty" : "rebuilt";
                 yield* Effect.logWarning("an agent's conversation couldn't be resumed").pipe(
                   Effect.annotateLogs({ threadId: rt.threadId, seeded: lost !== undefined }),
                 );
-                yield* hub.publish({
-                  type: "notify",
-                  kind: "info",
-                  title:
-                    lost === undefined
-                      ? `The previous ${agentName(thread.model.agent)} conversation couldn't be found, so this thread continues in a fresh session.`
-                      : `The previous ${agentName(thread.model.agent)} conversation couldn't be found, so this thread continues in a new session given its recent turns.`,
-                  threadId: rt.threadId,
-                });
+                yield* hub.publish(
+                  conversationLostNotice(thread.model.agent, rt.threadId, conversationLost),
+                );
               }
               return fresh;
             });
@@ -710,11 +712,6 @@ const sessionLifecycle = (
                 ? session
                 : withNamedSharedFiles(session, (text, steer) => namedShared(thread, text, steer));
             if (lost !== undefined) rt.lostSession = lost;
-            if (arrival.marker !== undefined)
-              yield* appendDataPart(
-                rt,
-                sessionMovedPart(arrival.marker, yield* Clock.currentTimeMillis),
-              );
             rt.sessionBrowser = policy.browser === true && thread.role !== "dream";
             rt.reopening = false;
             if (
@@ -728,26 +725,10 @@ const sessionLifecycle = (
             ) {
               yield* setPendingRestart(rt, undefined);
             }
-            openCostSession(rt.cost);
-            if (rt.machineRestart !== undefined) {
-              const machineRestart = rt.machineRestart;
-              rt.machineRestart = undefined;
-              yield* appendDataPart(rt, {
-                type: "data-session-restart",
-                id: randomUUID(),
-                data: { at: yield* Clock.currentTimeMillis, machineRestart },
-              });
-            }
-            if (rt.restartMarker !== undefined) {
-              const reason = rt.restartMarker;
-              rt.restartMarker = undefined;
-              const at = yield* Clock.currentTimeMillis;
-              yield* appendDataPart(rt, {
-                type: "data-session-restart",
-                id: randomUUID(),
-                data: reason === "asked" ? { at } : { at, reason },
-              });
-            }
+            countCost(keptSessions, rt, session.reattached === true);
+            const opened = { ...arrival, conversationLost };
+            for (const mark of takeSessionMarks(rt, opened, yield* Clock.currentTimeMillis))
+              yield* appendDataPart(rt, mark);
             const latest = (yield* store.getThread(rt.threadId).pipe(Effect.orDie)).model;
             if (
               latest.model !== thread.model.model ||
@@ -766,7 +747,7 @@ const sessionLifecycle = (
         );
         const added = settle ? 1 : 0;
         yield* Stream.runForEach(log.subscribe(), ({ seq, event }) =>
-          handleEvent(rt, event).pipe(
+          handling(rt, session, seq - added, handleEvent(rt, event)).pipe(
             Effect.andThen(log.ack(seq)),
             Effect.andThen(noteEventsHandled(rt, session, seq - added)),
           ),
@@ -777,7 +758,8 @@ const sessionLifecycle = (
           hooks.ended();
           if (isShuttingDown() && Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause))
             markShutdownFailed();
-          return handleSessionExit(rt, exit).pipe(
+          return giveUpUntaken(keptSessions, rt.threadId, exit, isShuttingDown()).pipe(
+            Effect.andThen(handleSessionExit(rt, exit)),
             Effect.ensuring(noteEventsHandled(rt)),
             Effect.onExit((handled) =>
               Effect.sync(() => {

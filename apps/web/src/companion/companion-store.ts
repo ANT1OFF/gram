@@ -10,6 +10,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
 import { readFocuses, type FocusSource } from "./companion-focus";
+import { readHosted, type HostedPick } from "./companion-hosted";
 import { DEFAULT_DOCK, readDock, type Dock } from "./companion-position";
 import { setupStorage } from "./companion-setup-storage";
 
@@ -142,6 +143,11 @@ export interface CompanionState {
    * or last written to.
    */
   readonly sendTo: string | undefined;
+  /**
+   * The companion a hosted server keeps for the person, when that is the one this computer shows,
+   * in place of a workspace's orchestrator or a focus.
+   */
+  readonly hosted: HostedPick | undefined;
   /** The skin it wears, by id: one Gram ships, an embedder's, or one the person made. */
   readonly skin: string;
   /** The connected sources the person set up to focus on, kept on this machine. */
@@ -196,6 +202,8 @@ export interface CompanionState {
   setWorkspace(workspaceId: string): void;
   /** Follows every workspace's orchestrator at once. */
   setAll(): void;
+  /** Shows the companion a hosted server keeps, in place of an orchestrator. */
+  setHosted(hosted: HostedPick): void;
   /** Turns to the focus with this id; `undefined` goes back to the workspaces. */
   setFocus(id: string | undefined): void;
   /** Adds the focus, or replaces the one with its id. */
@@ -205,6 +213,8 @@ export interface CompanionState {
   setSendTo(workspaceId: string): void;
   /** Saves the setup: which orchestrator, which skin, and whether it pings. */
   link(setup: { workspaceId: string; skin: string; pings: boolean }): void;
+  /** Saves the setup for a hosted companion. */
+  linkHosted(setup: { hosted: HostedPick; skin: string; pings: boolean }): void;
   setListening(listening: boolean): void;
 }
 
@@ -225,6 +235,7 @@ export const useCompanion = create<CompanionState>()(
       workspaceId: undefined,
       all: true,
       sendTo: undefined,
+      hosted: undefined,
       skin: "mote",
       focuses: [],
       focus: undefined,
@@ -285,12 +296,19 @@ export const useCompanion = create<CompanionState>()(
       setSetupOpen: (setupOpen) => set({ setupOpen }),
       setSkin: (skin) => set({ skin }),
       setWorkspace: (workspaceId) =>
-        set({ workspaceId, all: false, focus: undefined, sheet: undefined }),
-      setAll: () => set({ all: true, focus: undefined, sheet: undefined }),
+        set({
+          workspaceId,
+          all: false,
+          focus: undefined,
+          hosted: undefined,
+          sheet: undefined,
+        }),
+      setAll: () => set({ all: true, focus: undefined, hosted: undefined, sheet: undefined }),
+      setHosted: (hosted) => set({ hosted, focus: undefined, sheet: undefined }),
       setFocus: (focus) =>
         set((s) =>
           focus === undefined || s.focuses.some((f) => f.id === focus)
-            ? { focus, sheet: undefined }
+            ? { focus, hosted: undefined, sheet: undefined }
             : {},
         ),
       saveFocus: (source) =>
@@ -305,7 +323,8 @@ export const useCompanion = create<CompanionState>()(
           ...(s.focus === id ? { focus: undefined } : {}),
         })),
       setSendTo: (sendTo) => set({ sendTo }),
-      link: ({ workspaceId, skin, pings }) => set({ workspaceId, skin, pings }),
+      link: ({ workspaceId, skin, pings }) => set({ workspaceId, hosted: undefined, skin, pings }),
+      linkHosted: ({ hosted, skin, pings }) => set({ hosted, focus: undefined, skin, pings }),
       listening: false,
       setListening: (listening) => set({ listening }),
     }),
@@ -328,6 +347,7 @@ export const useCompanion = create<CompanionState>()(
         workspaceId,
         all,
         sendTo,
+        hosted,
         skin,
         pings,
         sizes,
@@ -348,6 +368,7 @@ export const useCompanion = create<CompanionState>()(
         },
         all,
         sendTo,
+        hosted,
         backdrop,
         animations,
         dismissed,
@@ -367,6 +388,7 @@ export const useCompanion = create<CompanionState>()(
           workspaceId,
           all,
           sendTo,
+          hosted,
           skin,
           pings,
           sizes,
@@ -384,6 +406,7 @@ export const useCompanion = create<CompanionState>()(
           globalKeys?: { summon?: unknown; talk?: unknown };
           all?: unknown;
           sendTo?: unknown;
+          hosted?: unknown;
           backdrop?: unknown;
           animations?: unknown;
           dismissed?: unknown;
@@ -408,6 +431,7 @@ export const useCompanion = create<CompanionState>()(
           ...(typeof workspaceId === "string" ? { workspaceId } : {}),
           all: all !== false,
           ...(typeof sendTo === "string" ? { sendTo } : {}),
+          hosted: readHosted(hosted),
           skin: typeof skin === "string" ? skin : current.skin,
           pings: pings !== false,
           backdrop: readBackdrop(backdrop),
