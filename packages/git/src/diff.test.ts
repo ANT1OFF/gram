@@ -54,7 +54,11 @@ describe("parseGitDiff", () => {
     const files = parseGitDiff(
       "diff --git a/old name.txt b/new name.txt\nsimilarity index 100%\nrename from old name.txt\nrename to new name.txt\n",
     );
-    expect(files[0]).toMatchObject({ path: "new name.txt", status: "renamed" });
+    expect(files[0]).toMatchObject({
+      path: "new name.txt",
+      oldPath: "old name.txt",
+      status: "renamed",
+    });
   });
 
   it("keeps a deletion's path despite +++ /dev/null", () => {

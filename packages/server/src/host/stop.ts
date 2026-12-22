@@ -46,19 +46,30 @@ import { HOST_DROP_MS, HOST_RESTORE_MS, HOST_STEP_MARGIN_MS, HOST_STOP_MS } from
 import { redactUrlCredentials } from "./remote-url.ts";
 import { toDiffFile } from "../git/mapping.ts";
 
+const SAVED_FILES_MAX = 5000;
 const NO_UNTRACKED: ReadonlySet<string> = new Set();
+
+/** A diff's note when it leaves whole files out. */
+export const moreFilesNote = (more: number) =>
+  `${more} more changed ${more === 1 ? "file isn't" : "files aren't"} listed.`;
 
 const savedOf = (
   top: string,
   snapshot: { readonly commit: string; readonly uncommitted: boolean },
 ): Effect.Effect<SavedDiff | undefined, never, Proc> =>
   wipChanges(top, snapshot, SAVED_DIFF_BYTES).pipe(
-    Effect.map((changes): SavedDiff => ({
-      ...(changes.base === undefined ? {} : { base: changes.base.slice(0, 1024) }),
-      files: changes.files.slice(0, 5000).map((file) => toDiffFile(file, NO_UNTRACKED)),
-      uncommitted: snapshot.uncommitted,
-      ...(changes.note === undefined ? {} : { note: changes.note.slice(0, 1024) }),
-    })),
+    Effect.map((changes): SavedDiff => {
+      const more = changes.files.length - SAVED_FILES_MAX;
+      const note = more > 0 ? moreFilesNote(more) : changes.note;
+      return {
+        ...(changes.base === undefined ? {} : { base: changes.base.slice(0, 1024) }),
+        files: changes.files
+          .slice(0, SAVED_FILES_MAX)
+          .map((file) => toDiffFile(file, NO_UNTRACKED)),
+        uncommitted: snapshot.uncommitted,
+        ...(note === undefined ? {} : { note: note.slice(0, 1024) }),
+      };
+    }),
     Effect.orElseSucceed(() => undefined),
     Effect.catchDefect(() => Effect.succeed(undefined)),
   );

@@ -58,7 +58,7 @@ import {
   orchestratorQuestionHow,
 } from "./orchestrator-question-asks.ts";
 import { cacheExpiresAtOf } from "../orchestration/idle-compact.ts";
-import { OrchestrationMemory } from "../orchestration/memory.ts";
+import { memoryHere } from "./memory-store.ts";
 import type { OpenAsk } from "./open-asks.ts";
 import { makeWaitAsks, type SinkWaits, type WaitAskRecord } from "./wait-ask-tracker.ts";
 import { storeSinkReaders } from "./sink-readers.ts";
@@ -1108,9 +1108,7 @@ export class EventSink extends Context.Service<EventSink, EventSinkShape>()(
         }
         const store = yield* ThreadStore;
         const hub = yield* EventHub;
-        const memory = yield* Effect.gen(function* () {
-          return yield* OrchestrationMemory;
-        }).pipe(Effect.provide(OrchestrationMemory.layerAt(join(config.dataDir, "orchestration"))));
+        const memory = yield* memoryHere(config, store);
         const inMemory = config.databaseFile === ":memory:";
         if (!inMemory) mkdirSync(config.dataDir, { recursive: true });
         return yield* makeEventSink({

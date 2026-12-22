@@ -51,11 +51,12 @@ export const worktreeHookEnv = (
   loginPath: string,
   base: NodeJS.ProcessEnv,
   publicVariables: Readonly<Record<string, string>> = {},
+  toolVariables: Readonly<Record<string, string>> = {},
 ): Record<string, string> => {
   const allowed = Object.entries(publicVariables).filter(
     ([name]) => PUBLIC_VARIABLE.test(name) && !SECRET_KEY.test(name),
   );
-  const env = Object.fromEntries(allowed);
+  const env = { ...toolVariables, ...Object.fromEntries(allowed) };
   for (const name of BASE_ENV) {
     const value = base[name];
     if (value !== undefined) env[name] = value;
@@ -73,6 +74,7 @@ interface HookRunnerOptions {
   readonly stagingRoot?: string;
   readonly base?: NodeJS.ProcessEnv;
   readonly publicVariables?: Readonly<Record<string, string>>;
+  readonly toolVariables?: Readonly<Record<string, string>>;
   readonly budgetMs?: number;
   readonly interrupted?: (outcome: WorktreeHookResult) => Effect.Effect<void>;
 }
@@ -202,6 +204,7 @@ export const runWorktreeHook = (
               options.loginPath,
               options.base ?? process.env,
               options.publicVariables,
+              options.toolVariables,
             );
             return startHook(file, checkout, env, budget);
           });
