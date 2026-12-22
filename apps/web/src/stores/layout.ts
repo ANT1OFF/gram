@@ -56,6 +56,11 @@ export const REVIEW_STRIP_WIDTH = 300;
 /** The strip in a window too narrow for it beside a readable review: its way back and title only. */
 export const REVIEW_STRIP_RAIL = 48;
 const REVIEW_FOCUS_MIN = 640;
+/** The Work list's width until the user drags the panel: room for a row's answers. */
+export const WORK_LIST_WIDTH = 408;
+/** The share of the window an open piece of work takes, once the chat has its own minimum. */
+const WORK_OPEN_SHARE = 0.6;
+const WORK_OPEN_MIN = 960;
 
 /** The strip a review in focus leaves the chat in a window this wide. */
 export const reviewStripWidth = (windowWidth: number): number =>
@@ -106,12 +111,22 @@ const PANEL_TABS: readonly RightPanelTab[] = [
 export const isReviewTab = (tab: RightPanelTab): boolean => tab === "diff" || tab === "pr";
 
 /**
- * The panel is sized as a review: a review tab beside a thread's chat. Beside a board, a grid of
- * panes or an orchestrator's chat (`chatBusy`), which need the room themselves, it keeps the other
- * tabs' width.
+ * The panel is sized as a review: a review tab beside a thread's chat, or a piece of work open
+ * beside the orchestrator's (`workOpen`). Beside a grid of panes or an orchestrator's chat with
+ * nothing open (`chatBusy`), which need the room themselves, it keeps the other tabs' width.
  */
-export const reviewSized = (state: Pick<LayoutState, "panelTab" | "chatBusy">): boolean =>
+export const reviewSized = (
+  state: Pick<LayoutState, "panelTab" | "chatBusy" | "workOpen">,
+): boolean => state.workOpen === true || besideOwnChat(state);
+
+const besideOwnChat = (state: Pick<LayoutState, "panelTab" | "chatBusy">): boolean =>
   isReviewTab(state.panelTab) && state.chatBusy !== true;
+
+const openWorkWidth = (windowWidth: number, sidebarWidth: number): number =>
+  Math.min(
+    windowWidth - sidebarWidth - CHAT_MIN_WIDTH,
+    Math.max(WORK_OPEN_MIN, Math.round(windowWidth * WORK_OPEN_SHARE)),
+  );
 
 /**
  * The width the panel asks for on its tab beside a `sidebarWidth` overview, before the window has
@@ -119,19 +134,28 @@ export const reviewSized = (state: Pick<LayoutState, "panelTab" | "chatBusy">): 
  * as it leaves the chat `REVIEW_CHAT_WIDTH`, never narrower than the other tabs'), or `panelWidth`.
  */
 export const panelWidthFor = (
-  state: Pick<LayoutState, "panelTab" | "panelWidth" | "reviewWidth" | "windowWidth" | "chatBusy">,
+  state: Pick<
+    LayoutState,
+    "panelTab" | "panelWidth" | "reviewWidth" | "windowWidth" | "chatBusy" | "workOpen"
+  >,
   sidebarWidth: number,
-): number =>
-  reviewSized(state)
+): number => {
+  const { panelWidth, windowWidth } = state;
+  if (state.workOpen === true)
+    return state.reviewWidth ?? Math.max(panelWidth, openWorkWidth(windowWidth, sidebarWidth));
+  if (state.panelTab === "workers")
+    return panelWidth === PANEL_WIDTH.default ? WORK_LIST_WIDTH : panelWidth;
+  return besideOwnChat(state)
     ? (state.reviewWidth ??
-      Math.max(
-        state.panelWidth,
-        Math.min(
-          Math.round(state.windowWidth * REVIEW_WIDTH_SHARE),
-          state.windowWidth - sidebarWidth - REVIEW_CHAT_WIDTH,
-        ),
-      ))
+        Math.max(
+          state.panelWidth,
+          Math.min(
+            Math.round(state.windowWidth * REVIEW_WIDTH_SHARE),
+            state.windowWidth - sidebarWidth - REVIEW_CHAT_WIDTH,
+          ),
+        ))
     : state.panelWidth;
+};
 
 export const clampWidth = (width: number, bounds: WidthBounds): number =>
   Number.isFinite(width)
@@ -156,16 +180,18 @@ export const panelBounds = (
  * while the window holds it and the panel's minimum, else `CHAT_MIN_WIDTH`.
  */
 export const chatMinWidth = (
-  state: Pick<LayoutState, "panelTab" | "chatBusy" | "windowWidth">,
+  state: Pick<LayoutState, "panelTab" | "chatBusy" | "windowWidth" | "workOpen">,
   sidebar: number,
 ): number =>
-  reviewSized(state) && state.windowWidth - sidebar - REVIEW_CHAT_MIN_WIDTH >= PANEL_WIDTH.min
+  state.workOpen !== true &&
+  besideOwnChat(state) &&
+  state.windowWidth - sidebar - REVIEW_CHAT_MIN_WIDTH >= PANEL_WIDTH.min
     ? REVIEW_CHAT_MIN_WIDTH
     : CHAT_MIN_WIDTH;
 
 /** `panelBounds` for the panel's tab: a review leaves the chat more room than the other tabs. */
 export const panelBoundsFor = (
-  state: Pick<LayoutState, "panelTab" | "chatBusy" | "windowWidth">,
+  state: Pick<LayoutState, "panelTab" | "chatBusy" | "windowWidth" | "workOpen">,
   sidebar: number,
 ): WidthBounds => panelBounds(state.windowWidth, sidebar, chatMinWidth(state, sidebar));
 
@@ -176,6 +202,8 @@ interface ShellContext {
   panelBarred?: boolean | undefined;
   page: string;
   chatBusy?: boolean | undefined;
+  /** The thread in view is an orchestrator, which keeps a panel of its own: `panelElsewhere`. */
+  orchestrator?: boolean | undefined;
   lightsInset?: number | undefined;
 }
 
@@ -195,7 +223,7 @@ export const shellPage = (pathname: string): string =>
   pathname === "/settings" || pathname.startsWith("/settings/") ? "/settings" : pathname;
 
 /** The inputs `fitShell` reads. */
-export type ShellFitInput = Omit<ShellContext, "page"> &
+export type ShellFitInput = Omit<ShellContext, "page" | "orchestrator"> &
   Pick<
     LayoutState,
     | "focusMode"
@@ -209,6 +237,7 @@ export type ShellFitInput = Omit<ShellContext, "page"> &
     | "panelTab"
     | "reviewWidth"
     | "reviewFocus"
+    | "workOpen"
     | "reviewRequestsPlacement"
     | "openPrsPlacement"
   >;
@@ -311,7 +340,7 @@ export function fitShell(input: ShellFitInput): ShellFit {
       : panel === "over"
         ? beside
         : 0;
-  const reviewNarrow = panel === "side" && reviewSized(input) && panelWidth < REVIEW_READ_WIDTH;
+  const reviewNarrow = panel === "side" && besideOwnChat(input) && panelWidth < REVIEW_READ_WIDTH;
   const reviewCramped = reviewNarrow && panelWidth >= bounds.max;
   return {
     sidebar,
@@ -539,8 +568,40 @@ export interface SidePanels {
 
 const OVERVIEW_SIDEBAR_MODES: readonly OverviewSidebar[] = ["open", "compact", "hidden"];
 
+/** Whether the panel is open, and on what: kept apart for orchestrators and for every other thread. */
+export interface PanelPlace {
+  readonly open: boolean;
+  readonly tab: RightPanelTab;
+}
+
+const FIRST_WORK_PANEL: PanelPlace = { open: true, tab: "workers" };
+
+/** The panel beside a coding thread, which settings keep, whichever kind of thread is in view. */
+export const threadPanel = (
+  state: Pick<LayoutState, "panelOpen" | "panelTab" | "atOrchestrator" | "panelElsewhere">,
+): PanelPlace =>
+  state.atOrchestrator ? state.panelElsewhere : { open: state.panelOpen, tab: state.panelTab };
+
+const panelForKind = (state: LayoutState, context: ShellContext): Partial<LayoutState> => {
+  const atOrchestrator = context.orchestrator === true;
+  const asked = state.panelAskedFor;
+  const settled = state.page === context.page ? {} : { panelAskedFor: undefined };
+  if (!context.threadInView || atOrchestrator === state.atOrchestrator) return settled;
+  const left = { open: state.panelOpen, tab: state.panelTab };
+  if (asked !== undefined && context.page === `/t/${asked}`) {
+    const panelElsewhere: PanelPlace = atOrchestrator
+      ? { open: true, tab: "diff" }
+      : FIRST_WORK_PANEL;
+    return { ...settled, atOrchestrator, panelElsewhere };
+  }
+  const { open, tab } = state.panelElsewhere;
+  return { ...settled, atOrchestrator, panelOpen: open, panelTab: tab, panelElsewhere: left };
+};
+
 /** Stored side-panel state; malformed values are dropped so the defaults apply. */
-export function sanitizeSidePanels(raw: unknown): Partial<SidePanels> {
+export function sanitizeSidePanels(
+  raw: unknown,
+): Partial<SidePanels & Pick<LayoutState, "atOrchestrator" | "panelElsewhere">> {
   const r = fieldsOf(raw);
   const flag = (key: "panelOpen" | "focusMode") => {
     const value = r.get(key);
@@ -550,7 +611,16 @@ export function sanitizeSidePanels(raw: unknown): Partial<SidePanels> {
   const panelWidth = r.get("panelWidth");
   const panelTab = oneOf(PANEL_TABS, r.get("panelTab"));
   const overviewSidebar = oneOf(OVERVIEW_SIDEBAR_MODES, r.get("overviewSidebar"));
+  const elsewhere = fieldsOf(r.get("panelElsewhere"));
+  const otherTab = oneOf(PANEL_TABS, elsewhere.get("tab"));
+  const otherOpen = elsewhere.get("open");
   return {
+    ...(otherTab === undefined || typeof otherOpen !== "boolean"
+      ? {}
+      : {
+          panelElsewhere: { open: otherOpen, tab: otherTab },
+          atOrchestrator: r.get("atOrchestrator") === true,
+        }),
     ...(typeof sidebarWidth === "number"
       ? { sidebarWidth: clampWidth(sidebarWidth, SIDEBAR_WIDTH) }
       : {}),
@@ -711,42 +781,6 @@ export function sanitizeReviewRequestsView(raw: unknown): Partial<ReviewRequests
   return out;
 }
 
-/** The Board's folds, and the overview's folded orchestrators, as they were left. */
-export interface WorkspacesView {
-  /** Collapsed board groups, by `board:` keys, and folded orchestrators, by `overviewFoldKey`. */
-  workspacesCollapsedNodes: readonly string[];
-}
-
-/** The fold key of an orchestrator's workers in the overview sidebar, listed while folded. */
-export const overviewFoldKey = (workspaceId: string): string => `overview:${workspaceId}`;
-
-/** Stored fold state; a field of the wrong type leaves its default in place. */
-export function sanitizeWorkspacesView(raw: unknown): Partial<WorkspacesView> {
-  const nodes = fieldsOf(raw).get("workspacesCollapsedNodes");
-  return Array.isArray(nodes)
-    ? {
-        workspacesCollapsedNodes: nodes.filter((node) => typeof node === "string"),
-      }
-    : {};
-}
-
-/** What each workspace's board leaves out. */
-export interface BoardFilters {
-  /** Workspaces whose board shows archived workers; every other board hides them. */
-  boardArchivedShown: readonly string[];
-}
-
-/**
- * Stored board filters; a field of the wrong type leaves its default in place. A `boardLayout` from
- * when the Board also had lanes is left behind: the grid is its only layout.
- */
-export function sanitizeBoardFilters(raw: unknown): Partial<BoardFilters> {
-  const shown = fieldsOf(raw).get("boardArchivedShown");
-  return Array.isArray(shown)
-    ? { boardArchivedShown: shown.filter((id) => typeof id === "string") }
-    : {};
-}
-
 /** How the Diff panel shows a patch: one column, or old and new side by side. */
 export type DiffLayout = "unified" | "split";
 
@@ -826,18 +860,19 @@ export function routePanelRequests(route: typeof panelRequestsElsewhere): void {
 }
 
 export interface LayoutState
-  extends
-    SidePanels,
-    ReviewRequestsView,
-    WorkspacesView,
-    OverviewView,
-    BoardFilters,
-    DiffView,
-    ShellContext {
+  extends SidePanels, ReviewRequestsView, OverviewView, DiffView, ShellContext {
   /** The right panel fills the space beside the sidebar, over the chat. Local, not persisted. */
   panelExpanded: boolean;
   /** The panel was opened on a page without a thread; until the route next changes. Local. */
   panelPeek: boolean;
+  /** A piece of work is open beside the orchestrator's chat, which gives it the room. Local. */
+  workOpen: boolean;
+  /** The panel's state is the orchestrators'; `panelElsewhere` holds the other threads'. */
+  atOrchestrator: boolean;
+  /** The panel of the kind of thread not in view, put back when one of them is. */
+  panelElsewhere: PanelPlace;
+  /** The thread a panel was asked for before it came into view, so it opens on that. Local. */
+  panelAskedFor: ThreadId | undefined;
   /** The Diff or PR tab takes the window but for a strip of the chat; see `fitShell`. Local. */
   reviewFocus: boolean;
   /** The overview was shown in a window too narrow for it beside the chat. Local. */
@@ -868,10 +903,6 @@ export interface LayoutState
   toggleOpenPrsCollapsed(): void;
   setOpenPrsGrouped(grouped: boolean): void;
   toggleOpenPrsRepoCollapsed(repo: string): void;
-  /** Folds or unfolds a board group or an overview orchestrator; `collapsed` forces a side. */
-  toggleWorkspaceNode(key: string, collapsed?: boolean): void;
-  /** Shows or hides the archived workers on one workspace's board. */
-  toggleBoardArchived(workspaceId: string): void;
   setDiffLayout(layout: DiffLayout): void;
   toggleDiffTree(): void;
   toggleDiffWrap(): void;
@@ -1009,12 +1040,10 @@ export const useLayoutStore = create<LayoutState>()(
         openPrsCollapsed: false,
         openPrsGrouped: true,
         openPrsCollapsedRepos: [],
-        workspacesCollapsedNodes: [],
         overviewFolded: [],
         overviewUnfolded: [],
         overviewHidden: OVERVIEW_HIDDEN_BY_DEFAULT,
         doneGrouping: "date",
-        boardArchivedShown: [],
         diffLayout: "unified",
         diffTreeShown: true,
         diffWrap: true,
@@ -1037,6 +1066,10 @@ export const useLayoutStore = create<LayoutState>()(
         panelTab: "diff",
         panelExpanded: false,
         panelPeek: false,
+        workOpen: false,
+        atOrchestrator: false,
+        panelElsewhere: FIRST_WORK_PANEL,
+        panelAskedFor: undefined,
         sidebarPeek: false,
         focusMode: false,
         windowWidth: typeof window === "undefined" ? 0 : window.innerWidth,
@@ -1087,22 +1120,6 @@ export const useLayoutStore = create<LayoutState>()(
             openPrsCollapsedRepos: s.openPrsCollapsedRepos.includes(repo)
               ? s.openPrsCollapsedRepos.filter((r) => r !== repo)
               : [...s.openPrsCollapsedRepos, repo],
-          })),
-        toggleWorkspaceNode: (key, collapsed) =>
-          set((s) => {
-            const was = s.workspacesCollapsedNodes.includes(key);
-            if ((collapsed ?? !was) === was) return {};
-            return {
-              workspacesCollapsedNodes: was
-                ? s.workspacesCollapsedNodes.filter((node) => node !== key)
-                : [...s.workspacesCollapsedNodes, key],
-            };
-          }),
-        toggleBoardArchived: (workspaceId) =>
-          set((s) => ({
-            boardArchivedShown: s.boardArchivedShown.includes(workspaceId)
-              ? s.boardArchivedShown.filter((id) => id !== workspaceId)
-              : [...s.boardArchivedShown, workspaceId],
           })),
         setDiffLayout: (diffLayout) => set({ diffLayout }),
         toggleDiffTree: () => set((s) => ({ diffTreeShown: !s.diffTreeShown })),
@@ -1167,14 +1184,21 @@ export const useLayoutStore = create<LayoutState>()(
           })),
         setPrPanelTab: (prPanelTab) => set({ prPanelTab }),
         setPanel: ({ open, width, tab }) =>
-          set((s) => ({
-            panelOpen: open,
-            panelWidth: clampWidth(width, PANEL_WIDTH),
-            panelTab: tab,
-            panelExpanded: open && s.panelExpanded,
-            ...reviewFocusFor(s, tab),
-            ...(open ? {} : { reviewFocus: false }),
-          })),
+          set((s) => {
+            if (s.atOrchestrator)
+              return {
+                panelWidth: clampWidth(width, PANEL_WIDTH),
+                panelElsewhere: { open, tab },
+              };
+            return {
+              panelOpen: open,
+              panelWidth: clampWidth(width, PANEL_WIDTH),
+              panelTab: tab,
+              panelExpanded: open && s.panelExpanded,
+              ...reviewFocusFor(s, tab),
+              ...(open ? {} : { reviewFocus: false }),
+            };
+          }),
         setPanelExpanded: (panelExpanded) =>
           set({ panelExpanded, ...(panelExpanded ? { reviewFocus: false } : {}) }),
         setFocusMode: (focusMode) =>
@@ -1183,24 +1207,26 @@ export const useLayoutStore = create<LayoutState>()(
             panelExpanded: !focusMode && s.panelExpanded,
             reviewFocus: !focusMode && s.reviewFocus,
           })),
-        setShellContext: ({
-          windowWidth,
-          threadInView,
-          threadQuiet,
-          panelBarred,
-          page,
-          chatBusy,
-          lightsInset,
-        }) =>
-          set((s) =>
-            s.lightsInset === lightsInset &&
-            s.windowWidth === windowWidth &&
-            s.threadInView === threadInView &&
-            s.threadQuiet === threadQuiet &&
-            s.panelBarred === panelBarred &&
-            s.page === page &&
-            s.chatBusy === chatBusy
-              ? {}
+        setShellContext: (context) =>
+          set((s) => {
+            const {
+              windowWidth,
+              threadInView,
+              threadQuiet,
+              panelBarred,
+              page,
+              chatBusy,
+              lightsInset,
+            } = context;
+            const kind = panelForKind(s, context);
+            return s.lightsInset === lightsInset &&
+              s.windowWidth === windowWidth &&
+              s.threadInView === threadInView &&
+              s.threadQuiet === threadQuiet &&
+              s.panelBarred === panelBarred &&
+              s.page === page &&
+              s.chatBusy === chatBusy
+              ? kind
               : {
                   windowWidth,
                   threadInView,
@@ -1209,6 +1235,7 @@ export const useLayoutStore = create<LayoutState>()(
                   page,
                   chatBusy,
                   lightsInset,
+                  ...kind,
                   ...(s.page === page
                     ? {}
                     : {
@@ -1216,8 +1243,8 @@ export const useLayoutStore = create<LayoutState>()(
                         reviewFocus: false,
                         ...(s.panelPeek ? { panelExpanded: false } : {}),
                       }),
-                },
-          ),
+                };
+          }),
         revealPanel: (tab, options) =>
           set((s) => {
             const patch = {
@@ -1225,6 +1252,9 @@ export const useLayoutStore = create<LayoutState>()(
               ...(tab === undefined ? {} : { panelTab: tab, ...reviewFocusFor(s, tab) }),
             };
             if (options?.thread) {
+              const target = s.grid.panes[s.grid.focused] ?? undefined;
+              const asked =
+                tab === undefined || s.page === `/t/${target}` ? {} : { panelAskedFor: target };
               const next = {
                 ...s,
                 ...patch,
@@ -1234,6 +1264,7 @@ export const useLayoutStore = create<LayoutState>()(
               };
               return {
                 ...patch,
+                ...asked,
                 panelOpen: true,
                 panelPeek: quietDiff({ ...s, ...patch }),
                 panelExpanded: s.panelExpanded || !fitShell(next).panelRoom,
@@ -1440,6 +1471,8 @@ export const useLayoutStore = create<LayoutState>()(
         panelOpen,
         panelWidth,
         panelTab,
+        atOrchestrator,
+        panelElsewhere,
         focusMode,
         overviewSidebar,
         overviewBeforeHide,
@@ -1455,8 +1488,6 @@ export const useLayoutStore = create<LayoutState>()(
         openPrsCollapsed,
         openPrsGrouped,
         openPrsCollapsedRepos,
-        workspacesCollapsedNodes,
-        boardArchivedShown,
         diffLayout,
         diffTreeShown,
         diffWrap,
@@ -1467,6 +1498,8 @@ export const useLayoutStore = create<LayoutState>()(
         panelOpen,
         panelWidth,
         panelTab,
+        atOrchestrator,
+        panelElsewhere,
         focusMode,
         overviewSidebar,
         overviewBeforeHide,
@@ -1482,8 +1515,6 @@ export const useLayoutStore = create<LayoutState>()(
         openPrsCollapsed,
         openPrsGrouped,
         openPrsCollapsedRepos,
-        workspacesCollapsedNodes,
-        boardArchivedShown,
         diffLayout,
         diffTreeShown,
         diffWrap,
@@ -1494,9 +1525,7 @@ export const useLayoutStore = create<LayoutState>()(
         ...current,
         ...sanitizeSidePanels(persisted),
         ...sanitizeReviewRequestsView(persisted),
-        ...sanitizeWorkspacesView(persisted),
         ...sanitizeOverviewView(persisted),
-        ...sanitizeBoardFilters(persisted),
         ...sanitizeDiffView(persisted),
       }),
     },

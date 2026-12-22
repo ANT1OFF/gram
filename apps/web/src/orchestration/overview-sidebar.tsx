@@ -37,7 +37,7 @@ import { UpdatePill } from "@/updates/update-pill";
 import { useSwitchWorkspace } from "@/shell/workspace-switcher";
 import { OrderHeld, useHeldOrder, useOrderHold } from "@/sidebar/order-hold";
 import { settledRow, threadStatusOf } from "@/sidebar/status";
-import { overviewFoldKey, useLayoutStore, type ShellFit } from "@/stores/layout";
+import { useLayoutStore, type ShellFit } from "@/stores/layout";
 import { useHasThreads } from "@/stores/thread-selectors";
 import { useRouteThreadId } from "@/shell/route-params";
 import { useThreadsStore } from "@/stores/threads";
@@ -173,9 +173,7 @@ function useRevealViewed() {
   useEffect(() => {
     if (viewed === undefined || section === undefined || revealed.current === viewed) return;
     revealed.current = viewed;
-    const layout = useLayoutStore.getState();
-    if (section === "solo") layout.unfoldOverviewSection("solo");
-    else layout.toggleWorkspaceNode(overviewFoldKey(section), false);
+    if (section === "solo") useLayoutStore.getState().unfoldOverviewSection("solo");
   }, [viewed, section]);
 }
 

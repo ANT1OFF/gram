@@ -5,18 +5,21 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { currentWindow } from "@/desktop/window-identity";
 import { panelOffered, useEmbedShell } from "@/embed/store";
+import { appPathname } from "@/lib/app-path";
 import { isTouch } from "@/lib/use-phone";
 import { focusPaneComposer } from "@/shell/pane-focus";
 import { fitShell, routePanelRequests, useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 
+import { reviewablePr } from "./work-review";
+
+/** The worker pane's own element, which a panel request checks the keys against. */
+export const WORKER_PANE_TEST_ID = "beside-dock";
+
 /**
  * The worker's own tools, in the pane's one row under its title: its conversation, its changes, its
  * pull request, its terminal (read only) and its files.
  */
-/** The worker pane's own element, which a panel request checks the keys against. */
-export const WORKER_PANE_TEST_ID = "beside-dock";
-
 export type BesideTab = "thread" | "changes" | "pr" | "proof" | "terminal" | "files";
 
 interface PanelBefore {
@@ -34,7 +37,6 @@ interface BesideState {
   readonly shown: boolean;
   readonly focused: boolean;
   readonly before: PanelBefore | undefined;
-  readonly widenedFrom: number | undefined;
   readonly restored: boolean;
   readonly takeKeys: boolean;
   readonly toolKeys: boolean;
@@ -45,6 +47,7 @@ interface BesideState {
       readonly record?: boolean;
       readonly keepTool?: boolean;
       readonly takeKeys?: boolean;
+      readonly tab?: BesideTab;
     },
   ) => void;
   close: () => void;
@@ -55,9 +58,6 @@ interface BesideState {
 }
 
 const TABS: readonly BesideTab[] = ["thread", "changes", "pr", "proof", "terminal", "files"];
-
-/** The least a worker's conversation and composer open at, as wide as the read-only dock was. */
-export const BESIDE_WIDTH = 480;
 
 const isThreadId = Schema.is(ThreadId);
 const storedId = (value: unknown): ThreadId | undefined => (isThreadId(value) ? value : undefined);
@@ -89,7 +89,6 @@ export const useBesideStore = create<BesideState>()(
       shown: false,
       focused: false,
       before: undefined,
-      widenedFrom: undefined,
       restored: false,
       takeKeys: false,
       toolKeys: false,
@@ -109,7 +108,7 @@ export const useBesideStore = create<BesideState>()(
             ? {}
             : options?.keepTool === true
               ? {}
-              : { tab: "thread" as const, focused: false }),
+              : { tab: options?.tab ?? ("thread" as const), focused: false }),
         })),
       close: () =>
         set({
@@ -119,7 +118,6 @@ export const useBesideStore = create<BesideState>()(
           shown: false,
           focused: false,
           before: undefined,
-          widenedFrom: undefined,
           restored: false,
           takeKeys: false,
           toolKeys: false,
@@ -154,6 +152,15 @@ export const useBesideStore = create<BesideState>()(
 export const besideShown = (s: Pick<BesideState, "worker" | "shown" | "restored">) =>
   s.worker !== undefined && s.shown && !s.restored ? s.worker : undefined;
 
+useBesideStore.subscribe((state) => {
+  const workOpen = besideShown(state) !== undefined;
+  if (useLayoutStore.getState().workOpen !== workOpen) useLayoutStore.setState({ workOpen });
+});
+
+/** What a worker opens on: its changes once they wait for a person's look, else its conversation. */
+const firstTool = (worker: ThreadId): BesideTab =>
+  reviewablePr(useThreadsStore.getState().byId[worker]) === undefined ? "thread" : "changes";
+
 const TOOL_FOR: Partial<Record<string, BesideTab>> = {
   diff: "changes",
   pr: "pr",
@@ -182,31 +189,6 @@ function revealThreadTab() {
   }
   if (layout.reviewFocus) layout.setReviewFocus(false);
   if (hidden) layout.revealPanel(undefined, { thread: true });
-  if (layout.panelWidth < BESIDE_WIDTH && useBesideStore.getState().widenedFrom === undefined) {
-    useBesideStore.setState({ widenedFrom: layout.panelWidth });
-    layout.setPanelWidth(BESIDE_WIDTH);
-  }
-}
-
-/**
- * Gives the pane's Workers mode the room a worker's conversation needs, as opening one does: at
- * least `BESIDE_WIDTH`, until the pane closes or goes back to how it stood.
- */
-export function widenForWorkers(): void {
-  const layout = useLayoutStore.getState();
-  if (layout.panelWidth < BESIDE_WIDTH && useBesideStore.getState().widenedFrom === undefined) {
-    useBesideStore.setState({ widenedFrom: layout.panelWidth });
-    layout.setPanelWidth(BESIDE_WIDTH);
-  }
-}
-
-/** Puts back the width `widenForWorkers` or opening a worker took, unless dragged since. */
-export function narrowFromWorkers(): void {
-  const { widenedFrom } = useBesideStore.getState();
-  if (widenedFrom === undefined) return;
-  useBesideStore.setState({ widenedFrom: undefined });
-  const layout = useLayoutStore.getState();
-  if (layout.panelWidth === BESIDE_WIDTH) layout.setPanelWidth(widenedFrom);
 }
 
 /**
@@ -269,8 +251,11 @@ export function keepBeside(
   if (grid.panes[grid.focused] === worker && !grid.panes.includes(orchestrator)) {
     openInPane(orchestrator, grid.focused);
   }
-  open(orchestrator);
+  if (appPathname() !== `/t/${orchestrator}` || grid.panes[grid.focused] !== orchestrator) {
+    open(orchestrator);
+  }
   useBesideStore.getState().dock(worker, {
+    tab: firstTool(worker),
     takeKeys: options.keepFocus === true,
     keepTool: options.keepTool === true,
   });
@@ -310,7 +295,6 @@ export function backToWorkers(): void {
 /** Closes the pane: the worker in it, if any, and the panel itself, however it was opened. */
 export function closePane(): void {
   closeBeside();
-  narrowFromWorkers();
   const layout = useLayoutStore.getState();
   if (fitShell(layout).panel !== "none") layout.togglePanel();
 }
@@ -322,7 +306,7 @@ export function closePane(): void {
  */
 export function openBesideFrom(orchestrator: ThreadId, worker: ThreadId): boolean {
   if (orchestratorOf(worker) !== orchestrator || !besideOffered(orchestrator)) return false;
-  useBesideStore.getState().dock(worker);
+  useBesideStore.getState().dock(worker, { tab: firstTool(worker) });
   revealThreadTab();
   return true;
 }
@@ -332,12 +316,8 @@ export function openBesideFrom(orchestrator: ThreadId, worker: ThreadId): boolea
  * focus where it is: in the orchestrator's composer when that is where you type.
  */
 export function closeBeside() {
-  const { before, widenedFrom } = useBesideStore.getState();
+  const { before } = useBesideStore.getState();
   useBesideStore.getState().close();
-  const layout = useLayoutStore.getState();
-  if (widenedFrom !== undefined && layout.panelWidth === BESIDE_WIDTH) {
-    layout.setPanelWidth(widenedFrom);
-  }
   if (before !== undefined) {
     useLayoutStore.setState({
       panelOpen: before.open,

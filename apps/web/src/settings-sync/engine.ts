@@ -12,7 +12,7 @@ import type { StoreApi } from "zustand";
 
 import { isNotImplemented } from "@/api/errors";
 import type { Api } from "@/api/types";
-import type { LayoutState } from "@/stores/layout";
+import { threadPanel, type LayoutState } from "@/stores/layout";
 import type { ThemeStore } from "@/theme/store";
 
 import {
@@ -88,9 +88,9 @@ export function createSettingsSync(options: SettingsSyncOptions) {
   const current = (): SyncedSettings => ({
     ...(onServer ? { appearance: appearanceFromPrefs(theme.getState()) } : {}),
     sidebarWidth: layout.getState().sidebarWidth,
-    panelOpen: layout.getState().panelOpen,
+    panelOpen: threadPanel(layout.getState()).open,
     panelWidth: layout.getState().panelWidth,
-    panelTab: layout.getState().panelTab,
+    panelTab: threadPanel(layout.getState()).tab,
     focusMode: layout.getState().focusMode,
     overviewSidebar: layout.getState().overviewSidebar,
     overviewHidden: layout.getState().overviewHidden,

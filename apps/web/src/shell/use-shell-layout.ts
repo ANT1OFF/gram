@@ -33,6 +33,7 @@ export function useShellLayout() {
   const panelExpanded = useLayoutStore((s) => s.panelExpanded);
   const panelPeek = useLayoutStore((s) => s.panelPeek);
   const panelTab = useLayoutStore((s) => s.panelTab);
+  const workOpen = useLayoutStore((s) => s.workOpen);
   const reviewWidth = useLayoutStore((s) => s.reviewWidth);
   const reviewFocus = useLayoutStore((s) => s.reviewFocus);
   const reviewRequestsPlacement = useLayoutStore((s) => s.reviewRequestsPlacement);
@@ -90,6 +91,7 @@ export function useShellLayout() {
     panelPeek,
     panelTab,
     chatBusy,
+    workOpen,
     reviewWidth,
     reviewFocus,
     reviewRequestsPlacement,
@@ -106,6 +108,7 @@ export function useShellLayout() {
       panelBarred,
       page,
       chatBusy,
+      orchestrator,
       lightsInset,
     });
   }, [
@@ -115,19 +118,23 @@ export function useShellLayout() {
     panelBarred,
     page,
     chatBusy,
+    orchestrator,
     lightsInset,
     setShellContext,
   ]);
 
   const left = fit.sidebarWidth;
   const chatStart = (sidebar: number) => chatBarStart(sidebar, lightsInset);
-  const bounds = panelBoundsFor({ panelTab, chatBusy, windowWidth }, chatStart(left));
+  const bounds = panelBoundsFor({ panelTab, chatBusy, windowWidth, workOpen }, chatStart(left));
   const shownWidth = clampWidth(
     panelWidthFor(
-      { panelTab, panelWidth, reviewWidth, windowWidth, chatBusy },
+      { panelTab, panelWidth, reviewWidth, windowWidth, chatBusy, workOpen },
       unfocused.sidebarWidth,
     ),
-    panelBoundsFor({ panelTab, chatBusy, windowWidth }, chatStart(unfocused.sidebarWidth)),
+    panelBoundsFor(
+      { panelTab, chatBusy, windowWidth, workOpen },
+      chatStart(unfocused.sidebarWidth),
+    ),
   );
   return {
     fit,

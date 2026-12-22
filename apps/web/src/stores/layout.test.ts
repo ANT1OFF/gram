@@ -10,9 +10,7 @@ import {
   MIN_PANE_SHARE,
   moveFocusIn,
   openThreadIn,
-  overviewFoldKey,
   resizeFractions,
-  sanitizeWorkspacesView,
   swapPanes,
   toggleSplitIn,
   useLayoutStore,
@@ -200,40 +198,5 @@ describe("layout store", () => {
     useLayoutStore.getState().openThread(t("a"));
     useLayoutStore.getState().toggleMaximize();
     expect(useLayoutStore.getState().grid.maximized).toBe(false);
-  });
-});
-
-describe("an orchestrator's fold in the overview", () => {
-  const key = overviewFoldKey("ws-1");
-  beforeEach(() => useLayoutStore.setState({ workspacesCollapsedNodes: [] }));
-
-  it("is listed while folded, beside the board's folds, and a forced side holds", () => {
-    const s = useLayoutStore.getState;
-    useLayoutStore.setState({ workspacesCollapsedNodes: ["board:ws-1/group:billing"] });
-    s().toggleWorkspaceNode(key);
-    expect(s().workspacesCollapsedNodes).toEqual(["board:ws-1/group:billing", "overview:ws-1"]);
-    s().toggleWorkspaceNode(key, true);
-    expect(s().workspacesCollapsedNodes).toEqual(["board:ws-1/group:billing", "overview:ws-1"]);
-    s().toggleWorkspaceNode(key);
-    expect(s().workspacesCollapsedNodes).toEqual(["board:ws-1/group:billing"]);
-    s().toggleWorkspaceNode(key, false);
-    expect(s().workspacesCollapsedNodes).toEqual(["board:ws-1/group:billing"]);
-    // Each workspace keeps its own.
-    expect(overviewFoldKey("ws-2")).not.toBe(key);
-  });
-
-  it("is kept across a reload with the rest of the layout", async () => {
-    useLayoutStore.getState().toggleWorkspaceNode(key);
-    const saved = localStorage.getItem("gram.layout") ?? "{}";
-    const stored = JSON.parse(saved) as { state?: { workspacesCollapsedNodes?: unknown } };
-    expect(stored.state?.workspacesCollapsedNodes).toEqual([key]);
-    useLayoutStore.setState({ workspacesCollapsedNodes: [] });
-    localStorage.setItem("gram.layout", saved);
-    await useLayoutStore.persist.rehydrate();
-    expect(useLayoutStore.getState().workspacesCollapsedNodes).toEqual([key]);
-    // A stored key that is not a string is dropped.
-    expect(sanitizeWorkspacesView({ workspacesCollapsedNodes: [key, 7] })).toEqual({
-      workspacesCollapsedNodes: [key],
-    });
   });
 });
