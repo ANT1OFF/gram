@@ -542,11 +542,10 @@ describe.skipIf(process.platform === "win32")("Codex homes over real app-servers
             expect(identities[0]).toMatchObject({ codexHome: "owned" });
             const owned = requests().filter((each) => each.home === ownedHome);
             const args = owned.find((each) => each.args !== undefined)?.args ?? [];
-            // Its own provider, with the exec-policy backstop, and none of ChatGPT's settings.
+            // Its own provider, and none of ChatGPT's settings.
             expect(args).toEqual(
               expect.arrayContaining([
                 'model_provider="embedder"',
-                "features.exec_policy=true",
                 "features.shell_snapshot=false",
               ]),
             );
@@ -562,7 +561,7 @@ describe.skipIf(process.platform === "win32")("Codex homes over real app-servers
               allowProviderModelFallback: false,
               config: {
                 model_provider: "embedder",
-                features: { exec_policy: true, hooks: false, plugins: false, apps: false },
+                features: { hooks: false, plugins: false, apps: false },
               },
             });
             expect(JSON.stringify(start)).not.toMatch(/chatgpt|forced_login_method/);
@@ -605,11 +604,7 @@ describe.skipIf(process.platform === "win32")("Codex homes over real app-servers
           const owned = requests().filter((each) => each.home === ownedHome);
           const args = owned.find((each) => each.args !== undefined)?.args ?? [];
           expect(args).toEqual(
-            expect.arrayContaining([
-              'model_provider="openai"',
-              'forced_login_method="chatgpt"',
-              "features.exec_policy=true",
-            ]),
+            expect.arrayContaining(['model_provider="openai"', 'forced_login_method="chatgpt"']),
           );
           expect(owned.map((each) => each.method)).toContain("account/read");
           expect(owned.find((each) => each.method === "thread/start")?.params).toMatchObject({

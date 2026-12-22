@@ -881,7 +881,6 @@ export const makeCodexHost = (
                   }
                 : { model_provider: server.ownProvider }),
               features: {
-                exec_policy: true,
                 shell_snapshot: false,
                 hooks: false,
                 plugins: false,
