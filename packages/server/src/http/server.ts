@@ -76,6 +76,7 @@ import { LOOPBACK_HOST, ServerConfig } from "../config.ts";
 import { Embedding } from "../embedding/embedding.ts";
 import { EmbedInbound, EMBED_PREFIX } from "../embedding/inbound.ts";
 import { RepoEventsInboundLive } from "../embedding/repo-events.ts";
+import { RoutineRegistryLive } from "../embedding/routine-registry.ts";
 import { OnDemand, ON_DEMAND_PATHS, onDemandRequest } from "../embedding/on-demand.ts";
 import { ThreadMessagesInboundLive } from "../embedding/thread-messages.ts";
 import { ConversationFilesInboundLive } from "../embedding/conversation-files.ts";
@@ -982,7 +983,7 @@ export const ServerCore = Layer.unwrap(
                 PageFiles.layer,
                 AppActivityLive,
                 ProcessRoots.layer,
-                TimersLive.pipe(
+                Layer.mergeAll(TimersLive, RoutineRegistryLive).pipe(
                   Layer.provideMerge(EmbedInbound.layer),
                   Layer.provideMerge(Embedding.layer),
                 ),

@@ -1,0 +1,187 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { Embedding } from "./embedding.ts";
+import { EmbedInbound, type EmbedHandler } from "./inbound.ts";
+import { RoutineRegistry, RoutineRegistryLive, type ToldRoutine } from "./routine-registry.ts";
+
+interface Call {
+  readonly path: string;
+  readonly auth: string | undefined;
+  readonly body: { readonly routines: ReadonlyArray<ToldRoutine> };
+}
+
+const TOKEN = "scheduler-token-0123456789abcdef0123";
+
+/** A scheduler that hands over each call it gets, answering `answer`. */
+const scheduler = Effect.gen(function* () {
+  const calls = yield* Queue.unbounded<Call>();
+  const answer = { status: 200, body: { watching: ["routine:w:ci"] } as unknown };
+  const server = yield* Effect.acquireRelease(
+    Effect.promise(
+      () =>
+        new Promise<Server>((resolve) => {
+          const made = createServer((req, res) => {
+            let text = "";
+            req.on("data", (chunk: Buffer) => (text += chunk.toString()));
+            req.on("end", () => {
+              res.writeHead(answer.status, { "content-type": "application/json" });
+              res.end(JSON.stringify(answer.body), () =>
+                Queue.offerUnsafe(calls, {
+                  path: `${req.method} ${req.url}`,
+                  auth: req.headers.authorization,
+                  body: JSON.parse(text) as Call["body"],
+                }),
+              );
+            });
+          });
+          made.listen(0, "127.0.0.1", () => resolve(made));
+        }),
+    ),
+    (made) => Effect.promise(() => new Promise((resolve) => made.close(resolve))),
+  );
+  return { calls, answer, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1` };
+});
+
+const watch = { event: "ciFailed", repo: "acme/web", branch: "main" } as const;
+const ci: ToldRoutine = {
+  key: "routine:w:ci",
+  workspace: "w",
+  workspaceName: "Web",
+  name: "CI triage",
+  when: "when CI fails on main",
+  state: "on",
+  watch,
+};
+
+const withRegistry = <A, E, R>(
+  url: string | undefined,
+  use: (
+    registry: (typeof RoutineRegistry)["Service"],
+    routes: ReadonlyMap<string, EmbedHandler>,
+  ) => Effect.Effect<A, E, R>,
+) => {
+  const routes = new Map<string, EmbedHandler>();
+  const inbound = Layer.succeed(EmbedInbound, {
+    route: (method, name, handler) =>
+      Effect.sync(() => void routes.set(`${method} ${name}`, handler)),
+    respond: () => Effect.succeed(undefined),
+  });
+  return Effect.flatMap(RoutineRegistry, (registry) => use(registry, routes)).pipe(
+    Effect.provide(
+      RoutineRegistryLive.pipe(
+        Layer.provide(inbound),
+        Layer.provide(
+          Embedding.layerOf(url === undefined ? {} : { scheduler: { url, token: TOKEN } }),
+        ),
+      ),
+    ),
+  );
+};
+
+/** Waits for what the registry learnt from an answer it has just been sent. */
+const until = (label: string, done: () => boolean) =>
+  Effect.gen(function* () {
+    for (let n = 0; n < 5000; n++) {
+      if (done()) return;
+      yield* Effect.promise(() => new Promise((resolve) => setImmediate(resolve)));
+    }
+    return yield* Effect.die(new Error(`never: ${label}`));
+  });
+
+describe("RoutineRegistry", () => {
+  it.effect("tells the whole list at start and when it changed, and learns what is watched", () =>
+    Effect.gen(function* () {
+      const { calls, url, answer } = yield* scheduler;
+      yield* withRegistry(url, (registry) =>
+        Effect.gen(function* () {
+          const routines = yield* Ref.make<ReadonlyArray<ToldRoutine>>([ci]);
+          yield* TestClock.setTime(1000);
+          yield* registry.serve(Ref.get(routines), () => Effect.void);
+          expect(yield* Queue.take(calls)).toEqual({
+            path: "PUT /v1/routines",
+            auth: `Bearer ${TOKEN}`,
+            body: { routines: [ci] },
+          });
+          yield* until("watched", () => registry.watchedSince(ci.key, watch) !== undefined);
+          expect(registry.watchedSince(ci.key, watch)).toBe(1000);
+          // Another branch than the one the scheduler took isn't watched.
+          expect(registry.watchedSince(ci.key, { ...watch, branch: "dev" })).toBeUndefined();
+
+          // The same list isn't told again; a changed one is, and an unchanged watch keeps its time.
+          yield* TestClock.setTime(2000);
+          yield* registry.changed;
+          yield* Ref.set(routines, [{ ...ci, name: "Renamed" }]);
+          yield* registry.changed;
+          expect((yield* Queue.take(calls)).body.routines[0]?.name).toBe("Renamed");
+          expect(registry.watchedSince(ci.key, watch)).toBe(1000);
+
+          // A scheduler that no longer takes it: the routine is back on its own looks.
+          answer.status = 404;
+          yield* Ref.set(routines, [ci]);
+          yield* registry.changed;
+          yield* Queue.take(calls);
+          yield* until("unwatched", () => registry.watchedSince(ci.key, watch) === undefined);
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("tells a scheduler that was down again, until it answers", () =>
+    Effect.gen(function* () {
+      const { calls, url, answer } = yield* scheduler;
+      answer.status = 503;
+      yield* withRegistry(url, (registry) =>
+        Effect.gen(function* () {
+          yield* registry.serve(Effect.succeed([ci]), () => Effect.void);
+          yield* Queue.take(calls);
+          expect(registry.watchedSince(ci.key, watch)).toBeUndefined();
+          answer.status = 200;
+          yield* Effect.gen(function* () {
+            while (registry.watchedSince(ci.key, watch) === undefined) {
+              yield* TestClock.adjust("30 seconds");
+              yield* Effect.promise(() => new Promise((resolve) => setImmediate(resolve)));
+            }
+          });
+          expect((yield* Queue.take(calls)).body.routines).toEqual([ci]);
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("hands each routine whose event came to its look, one that came early included", () =>
+    Effect.gen(function* () {
+      const { url } = yield* scheduler;
+      yield* withRegistry(url, (registry, routes) =>
+        Effect.gen(function* () {
+          const look = routes.get("POST routines/look")!;
+          for (const keys of [undefined, [], "routine:w:ci", [1]]) {
+            expect((yield* look({ keys })).status).toBe(400);
+          }
+          // Before the routines are armed, as a server started for the event gets it.
+          expect((yield* look({ keys: ["routine:w:ci", "routine:w:ci"] })).status).toBe(200);
+          const looked = yield* Deferred.make<string>();
+          yield* registry.serve(Effect.succeed([]), (key) =>
+            Deferred.succeed(looked, key).pipe(Effect.asVoid),
+          );
+          expect(yield* Deferred.await(looked)).toBe("routine:w:ci");
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("is nothing without a scheduler", () =>
+    withRegistry(undefined, (registry) =>
+      Effect.gen(function* () {
+        expect(yield* registry.outside).toBe(false);
+        yield* registry.serve(Effect.die("asked for the routines"), () => Effect.void);
+      }),
+    ),
+  );
+});

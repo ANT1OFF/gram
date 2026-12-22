@@ -96,6 +96,7 @@ What changes while events are pushed:
 - A person opening a thread, and any action that needs a fresh answer (a merge, a rerun), still
   read at once.
 - Watched workflow runs (`run_monitor`), review requests and event routines keep their own timers.
+  An outside scheduler can [watch for a routine's events](#routines) instead.
 
 ## An outside scheduler
 
@@ -148,8 +149,51 @@ What to rely on:
 - **A scheduler that is down delays, and loses nothing.** A registration that fails is retried
   every 30 seconds while the server runs, and a wait whose call never comes ends by itself
   30 seconds after its time.
-- A routine that watches for events registers each of its looks, a few minutes apart, so such a
-  routine keeps waking a server that would otherwise idle.
+- A routine that waits for an event registers each of its looks at GitHub, a few minutes apart,
+  unless the scheduler watches for the event itself.
+
+### Routines
+
+The server also tells the scheduler which routines it has, so a deployment can list them while the
+server is stopped, and can start it when a routine's event comes instead of every few minutes:
+
+```http
+PUT <GRAM_SCHEDULER_URL>/routines
+Authorization: Bearer <GRAM_SCHEDULER_TOKEN>
+
+{ "routines": [
+  { "key": "routine:ws-1:nightly", "workspace": "ws-1", "workspaceName": "Web",
+    "name": "Nightly audit", "when": "daily at 02:00", "state": "on",
+    "nextRunAt": "2026-01-02T02:00:00.000Z",
+    "lastRun": { "at": "2026-01-01T02:00:00.000Z", "outcome": "started" } },
+  { "key": "routine:ws-1:ci", "workspace": "ws-1", "workspaceName": "Web",
+    "name": "Fix main", "when": "when CI fails on main", "state": "on",
+    "watch": { "event": "ciFailed", "repo": "acme/web", "branch": "main" } }
+] }
+```
+
+- The body is the whole list, at most 500 routines, sent at start and whenever it changes. A routine
+  that is no longer in it is gone. A routine's brief is never sent.
+- `state` is `on`, `off` or `paused`, the last while its workspace is paused.
+- `watch` names what an event routine waits for: `ciFailed` on a `branch`, or `prReady`, a pull
+  request opened or marked ready for review. A routine without it is looked after by the server.
+- The answer is `{ "watching": ["routine:ws-1:ci"] }`, the routines whose events the scheduler
+  watches for. A scheduler that keeps no routines answers `404`, and the server goes on looking by
+  itself.
+
+When such an event comes, the scheduler calls the server, starting it if it has to:
+
+```http
+POST /embed/v1/routines/look
+Authorization: Bearer <GRAM_EMBED_TOKEN>
+
+{ "keys": ["routine:ws-1:ci"] }
+```
+
+The call carries 1 to 500 keys and answers `{ "accepted": <keys> }`. It starts no run by itself: the
+server looks at GitHub and decides, as it does after a look of its own, so a call that comes twice
+or for nothing runs nothing twice. A routine that is watched for is still looked at once a day, for
+a call that never came.
 
 ## An object store
 
