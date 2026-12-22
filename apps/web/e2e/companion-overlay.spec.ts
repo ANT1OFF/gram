@@ -315,6 +315,38 @@ const total = async (page: Page) =>
     )?.[1],
   );
 
+test("once the last decision is settled elsewhere, a later one waits in the chat and never opens over it", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const workspace = await turnOn(page, "Decide elsewhere");
+  await page.evaluate(async () => {
+    for (const id of ["t-question", "t-plan", "t-flaky"])
+      await window.gramMock!.closeThread(id as never);
+  });
+  await page.getByTestId("companion-avatar").click();
+  await expect(page.getByTestId("companion-bubble")).toBeVisible();
+  await expect(page.getByTestId("companion-ask")).toHaveCount(0);
+  const first = await ask(page, workspace, "Settled elsewhere?");
+  await openAsk(page, "Settled elsewhere?");
+  const decide = page.getByTestId("companion-decide");
+  await expect(decide).toBeVisible();
+  await page.evaluate(
+    ([id, question]) => window.gramMock!.simulateCloseQuestion(id as never, question, "Ship"),
+    [workspace, first] as const,
+  );
+  const bubble = page.getByTestId("companion-bubble");
+  await expect(bubble).toBeVisible();
+  await bubble.getByLabel("Message the orchestrator").fill("Half a thought");
+
+  await ask(page, workspace, "Came later?");
+  await expect(
+    bubble.getByTestId("companion-ask").filter({ hasText: "Came later?" }),
+  ).toBeVisible();
+  await expect(decide).toHaveCount(0);
+  await expect(bubble.getByLabel("Message the orchestrator")).toHaveValue("Half a thought");
+});
+
 test("a decision opens on its heading, keeps its place as asks arrive, and Escape answers nothing", async ({
   page,
 }) => {

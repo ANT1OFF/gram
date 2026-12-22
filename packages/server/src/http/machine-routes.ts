@@ -27,6 +27,8 @@ import {
   HOST_MCP_PATH,
 } from "../host/machine-keys.ts";
 import {
+  joinedOverSsh,
+  movedOverSsh,
   printedFingerprint,
   runOverSsh,
   sshConfigHosts,
@@ -44,9 +46,18 @@ import { bearerToken } from "./auth.ts";
 import type { RemoteAccess } from "./remote-access.ts";
 import * as Predicate from "effect/Predicate";
 
+/**
+ * The machines this Gram lists. With `{ putAway: true }` also the hosts put away, each by its `id`
+ * and `name`: a thread on one can go on, though no machine listed is its own.
+ */
 export const MACHINES_LIST_PATH = "/machines/list";
 export const MACHINES_JOIN_LINK_PATH = "/machines/join-link";
 export const MACHINES_CONFIRM_PATH = "/machines/confirm";
+/**
+ * Forgets a machine: `{ id, keep? }`. With `keep: true` a provisioned host is put away instead
+ * (`PairedMachines.putAway`): no longer listed or counted, and taken back when a thread on it needs
+ * it. Refused with a 409 while something waits for the host to be started.
+ */
 export const MACHINES_REMOVE_PATH = "/machines/remove";
 export const MACHINES_SSH_HOSTS_PATH = "/machines/ssh-hosts";
 export const MACHINES_SSH_JOIN_PATH = "/machines/ssh-join";
@@ -299,42 +310,6 @@ export const provisionedRoute = <E, R>(
     return refuse("forbidden");
   });
 
-const MOVED_SERVICE = /^gram-host: This machine already joined \S+; moving its service/m;
-
-/**
- * The machine an install over SSH joined: the new one whose key has the fingerprint the install
- * printed into the session; `rejoined` when it printed none and said it moved the service of a
- * machine already joined; undefined otherwise, which is never confirmed.
- */
-export const joinedOverSsh = <M extends { readonly id: string; readonly publicKey: string }>(
-  before: ReadonlySet<string>,
-  machines: ReadonlyArray<M>,
-  output: string,
-): M | "rejoined" | undefined => {
-  const printed = printedFingerprint(output);
-  const fresh =
-    printed === undefined
-      ? undefined
-      : machines.find(
-          (machine) => !before.has(machine.id) && fingerprintOf(machine.publicKey) === printed,
-        );
-  if (fresh !== undefined) return fresh;
-  return MOVED_SERVICE.test(output) ? "rejoined" : undefined;
-};
-
-/**
- * The joined machine whose service an install over SSH moved: the one already here whose key has
- * the fingerprint it printed after it said so. Undefined when it printed none or another.
- */
-export const movedOverSsh = <M extends { readonly publicKey: string }>(
-  machines: ReadonlyArray<M>,
-  output: string,
-): M | undefined => {
-  const printed = printedFingerprint(output);
-  if (printed === undefined || !MOVED_SERVICE.test(output)) return undefined;
-  return machines.find((machine) => fingerprintOf(machine.publicKey) === printed);
-};
-
 let sshJoinRunning = false;
 const SSH_JOIN_BUSY = {
   reason: "ssh-running",
@@ -393,8 +368,12 @@ export const machineManagement = (
     if (request.method !== "POST" || request.headers["origin"] === undefined)
       return refuse("forbidden");
     switch (path) {
-      case MACHINES_LIST_PATH:
-        return json(machinesStatus(hosts, remote, appVersion, access));
+      case MACHINES_LIST_PATH: {
+        const status = machinesStatus(hosts, remote, appVersion, access);
+        return (yield* jsonBody(256))?.["putAway"] === true
+          ? json({ ...status, putAway: hosts.machines.putAwayNow() })
+          : json(status);
+      }
       case MACHINES_FOLDERS_BROWSE_PATH:
       case MACHINES_FOLDERS_CHECK_PATH: {
         const body = yield* jsonBody(FOLDER_BODY_MAX);
@@ -644,11 +623,22 @@ export const machineManagement = (
       }
       case MACHINES_CONFIRM_PATH:
       case MACHINES_REMOVE_PATH: {
-        const id = (yield* jsonBody(256))?.["id"];
-        const machine = typeof id === "string" ? hosts.machines.get(id) : undefined;
+        const body = yield* jsonBody(256);
+        const id = body?.["id"];
+        const keep = path === MACHINES_REMOVE_PATH && body?.["keep"] === true;
+        const listed = typeof id === "string" ? hosts.machines.get(id) : undefined;
+        const machine =
+          listed ??
+          (typeof id === "string" && path === MACHINES_REMOVE_PATH
+            ? hosts.machines.awayOf(id)
+            : undefined);
         if (typeof id !== "string" || machine === undefined) return refuse("no such machine", 404);
         if (provisionedOnly && machine.kind !== "provisioned")
           return refuse("no such machine", 404);
+        if (keep && listed === undefined)
+          return json(machinesStatus(hosts, remote, appVersion, access));
+        if (keep && (machine.kind !== "provisioned" || machine.via !== undefined))
+          return json({ message: "Only a provisioned host can be put away." }, 400);
         if (path === MACHINES_CONFIRM_PATH) {
           try {
             hosts.machines.confirm(id);
@@ -660,8 +650,11 @@ export const machineManagement = (
         const removal = Effect.gen(function* () {
           const forgot = yield* forgetOn(hosts, id);
           const tokenLeft = !forgot && hosts.machines.get(id)?.claudeTokenSetAt !== undefined;
+          if (keep && hosts.stops.wanted(HostId.make(id)))
+            return json({ message: "A thread waits for this machine to be started." }, 409);
           try {
-            hosts.remove(HostId.make(id));
+            if (keep) hosts.putAway(HostId.make(id));
+            else hosts.remove(HostId.make(id));
           } catch {
             return json({ message: "The change couldn't be saved." }, 500);
           }

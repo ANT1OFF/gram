@@ -7,6 +7,7 @@ import {
   HostId,
   InvalidState,
   NotFound,
+  ThreadId,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { removeDir, tempDir } from "../git/test-repo.ts";
@@ -20,6 +21,7 @@ import {
   MACHINES_FOLDERS_CHECK_PATH,
   MACHINES_LIST_PATH,
   MACHINES_READMIT_PATH,
+  MACHINES_REMOVE_PATH,
   MACHINES_SSH_JOIN_PATH,
   MACHINES_UPDATE_PATH,
   machineManagement,
@@ -251,6 +253,58 @@ describe("Settings → Machines", () => {
       expect(names((yield* post(hosts, MACHINES_LIST_PATH, {})).body)).toEqual([
         "worker-0123456789",
       ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "puts a provisioned host away when asked to keep it, unless a thread waits for it",
+    () =>
+      Effect.gen(function* () {
+        const hosts = yield* RemoteHosts.make(memoryMachineStore());
+        const provisioned = hosts.machines.provision({
+          name: "sandbox",
+          publicKey: generateHostKey().publicKey,
+          platform: "linux",
+          onDemand: "thread",
+          owner: "run/1",
+        });
+        if (provisioned.kind !== "provisioned") throw new Error(provisioned.message);
+        const { id } = provisioned.machine;
+        const keep = post(hosts, MACHINES_REMOVE_PATH, { id, keep: true });
+
+        const refused = yield* hosts.stops.wanting(id, keep);
+        expect(refused.status).toBe(409);
+        expect(hosts.machines.get(id)).toBeDefined();
+
+        // What its last stop kept of the thread's folder stays with it.
+        const thread = ThreadId.make("t-one");
+        hosts.stops.keep(id, thread, "/work", { commit: "c1", caughtUp: true });
+        const kept = yield* keep;
+        expect(kept.status).toBe(200);
+        expect(names(kept.body)).toEqual([]);
+        expect(hosts.machines.awayOf(id)).toMatchObject({ owner: "run/1" });
+        expect((yield* post(hosts, MACHINES_LIST_PATH, { putAway: true })).body).toMatchObject({
+          machines: [],
+          putAway: [{ id, name: "sandbox" }],
+        });
+        expect((yield* post(hosts, MACHINES_LIST_PATH, {})).body).not.toHaveProperty("putAway");
+        expect(hosts.stops.keptOf(id, thread, "/work")).toMatchObject({ commit: "c1" });
+        expect((yield* keep).status).toBe(200);
+
+        // Removed for good, nothing is kept of it.
+        expect((yield* post(hosts, MACHINES_REMOVE_PATH, { id })).status).toBe(200);
+        expect(hosts.machines.awayOf(id)).toBeUndefined();
+        expect(hosts.stops.keptOf(id, thread, "/work")).toBeUndefined();
+        expect((yield* keep).status).toBe(404);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("never puts a person's own machine away", () =>
+    Effect.gen(function* () {
+      const hosts = yield* RemoteHosts.make(memoryMachineStore());
+      const { id } = joined(hosts);
+      expect((yield* post(hosts, MACHINES_REMOVE_PATH, { id, keep: true })).status).toBe(400);
+      expect(hosts.machines.get(id)).toBeDefined();
     }).pipe(Effect.scoped),
   );
 

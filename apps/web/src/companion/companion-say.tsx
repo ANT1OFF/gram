@@ -13,14 +13,9 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { AttachmentChips } from "@/composer/attachment-chips";
 import { useAttachments } from "@/composer/use-attachments";
-import {
-  DictationNotes,
-  DictationStrip,
-  useComposerDictation,
-} from "@/dictation/composer-dictation";
-import { HOLD_MS } from "@/dictation/push-to-talk";
+import { DictationNotes, DictationStrip } from "@/dictation/composer-dictation";
 import { formatKeys, isMac } from "@/keyboard/registry";
-import { useExternalSync, useLatest, useMountEffect, useSubscription } from "@/lib/effects";
+import { useLatest, useMountEffect, useSubscription } from "@/lib/effects";
 
 import {
   asksToLook,
@@ -51,14 +46,8 @@ import {
   useDraft,
 } from "./companion-drafts";
 import { useCompanion } from "./companion-store";
-import {
-  commandEffect,
-  hush,
-  requestTalk,
-  takeTalk,
-  useCompanionMic,
-  type MicPhase,
-} from "./companion-voice";
+import { useTalk } from "./companion-talk";
+import { commandEffect, requestTalk } from "./companion-voice";
 import { desktopCompanion } from "./desktop-companion";
 
 /** Sends and puts the companion away, giving the keyboard back to what the person was in. */
@@ -157,69 +146,7 @@ export function Say({
       heldUrl.current = undefined;
     };
   });
-  const inserting = useRef(false);
-  const sendWhenHeard = useRef(false);
-  const dictation = useComposerDictation({
-    fieldRef: input,
-    text,
-    setText,
-    insertingRef: inserting,
-    enabled: true,
-    threadId,
-    onHoldEnd: () => {
-      sendWhenHeard.current = true;
-    },
-  });
-  const voice = useLatest(dictation);
-  const phase = dictation.state.phase;
-  const mic: MicPhase =
-    phase === "starting" || phase === "listening"
-      ? "listening"
-      : phase === "stopping"
-        ? "finishing"
-        : "off";
-  useExternalSync(() => {
-    useCompanionMic.getState().set(mic, () => voice.current.level());
-    if (mic === "listening") hush();
-    if (mic !== "off") return undefined;
-    const send = sendWhenHeard.current;
-    sendWhenHeard.current = false;
-    if (send && phase === "idle") form.current?.requestSubmit();
-    return undefined;
-  }, [mic, phase, voice]);
-  useMountEffect(() => () => useCompanionMic.getState().set("off"));
-  useMountEffect(() => {
-    let release: (() => void) | undefined;
-    const stopAndSend = () => {
-      release?.();
-      release = undefined;
-      if (!voice.current.active) return;
-      sendWhenHeard.current = true;
-      voice.current.stop();
-    };
-    const untilKeyUp = () => {
-      const at = performance.now();
-      const up = () => {
-        if (performance.now() - at >= HOLD_MS) stopAndSend();
-        else release = undefined;
-      };
-      window.addEventListener("keyup", up, { capture: true, once: true });
-      release = () => window.removeEventListener("keyup", up, { capture: true });
-    };
-    const stopTaking = takeTalk((request) => {
-      input.current?.focus({ preventScroll: true });
-      const active = voice.current.active;
-      if (request === "stop" || (request === "toggle" && active)) return stopAndSend();
-      if (active) return;
-      sendWhenHeard.current = false;
-      voice.current.toggle();
-      if (request === "toggle") untilKeyUp();
-    });
-    return () => {
-      release?.();
-      stopTaking();
-    };
-  });
+  const dictation = useTalk({ input, form, text, setText, threadId });
   const ready = attachments.ready;
   const canSend =
     setupIn &&

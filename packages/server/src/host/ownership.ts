@@ -115,37 +115,44 @@ export const isClosed = (holder: string | undefined): boolean =>
 export const ownerSubject = (holder: string | undefined): string | undefined =>
   isClosed(holder) ? undefined : holder;
 
+interface MachineOwner {
+  readonly id: string;
+  readonly owner?: string | undefined;
+  readonly person?: string | undefined;
+  readonly answeredBy?: "members" | undefined;
+  readonly onDemand?: string | undefined;
+  readonly via?: string | undefined;
+}
+
 /** Owners as the joined machines record them, as the rule compares them (`holderOf`). */
 export const ownersOf = (
   machines:
     | {
-        readonly list: () => ReadonlyArray<{
-          readonly id: string;
-          readonly owner?: string | undefined;
-          readonly person?: string | undefined;
-          readonly answeredBy?: "members" | undefined;
-          readonly onDemand?: string | undefined;
-          readonly via?: string | undefined;
-        }>;
+        readonly list: () => ReadonlyArray<MachineOwner>;
+        /** The machines listed and those put away, whose threads are still their owner's. */
+        readonly known?: () => ReadonlyArray<MachineOwner>;
       }
     | undefined,
-): OwnerOf =>
-  Object.assign(
+): OwnerOf => {
+  const recordOf = (hostId: HostId) =>
+    (machines?.known?.() ?? machines?.list())?.find((each) => each.id === hostId);
+  return Object.assign(
     (hostId: HostId) => {
-      const machine = machines?.list().find((each) => each.id === hostId);
+      const machine = recordOf(hostId);
       return machine === undefined ? undefined : holderOf(machine);
     },
     {
       personOf: (hostId: HostId) => {
-        const machine = machines?.list().find((each) => each.id === hostId);
+        const machine = recordOf(hostId);
         return machine?.owner === undefined ? undefined : machine.person;
       },
       answeredByMembers: (hostId: HostId) => {
-        const machine = machines?.list().find((each) => each.id === hostId);
+        const machine = recordOf(hostId);
         return machine?.owner !== undefined && machine.answeredBy === "members";
       },
     },
   );
+};
 
 /**
  * The rule. Whether this fiber's caller may reach `hostId`: a machine open to every caller (no

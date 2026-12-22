@@ -521,7 +521,8 @@ stops.
 Sessions still end with a headless Gram that crashes or stays away longer, and on a machine whose
 `gram-host` is too old to point a running session's app tools elsewhere (`session-retarget`). A turn
 whose machine never dials in again ends with an error that names the machine, after the 5 minutes a
-session waits for one. The desktop app has a setting of its own for the agents on its computer:
+session waits for one. A deployment can have the turns a crash cut off
+[go on at the next start](EMBEDDING.md#cut-off-turns). The desktop app has a setting of its own for the agents on its computer:
 [agents after Gram quits](AGENTS_AND_FEATURES.md#agents-after-gram-quits).
 
 When `gram-host` itself restarts (an update, a reboot, a crash or a service restart), its sessions
@@ -1047,13 +1048,17 @@ ref gets its branch.
 
 ### When the kept work is gone
 
-A folder whose stop kept a commit, when the remote no longer has its ref (deleted by whoever runs
-the remote, say), is made from its branch only if that branch holds the commit: work committed and
-pushed since is all there. So is a caught-up folder whose branch moved on; one whose branch was
-pushed over is made from the thread's ref when that names exactly the commit the stop found. A
-branch that doesn't hold it (the ref gone and the work uncommitted, or the branch pushed over
-since) would be the folder without that work, so nothing is put back: the thread doesn't open on
-the machine, and its reason says so and names the two ways out.
+A folder whose stop kept a commit, when the remote no longer has its ref (deleted by whoever
+runs the remote, say), is made from its branch only if that branch holds the commit: work
+committed and pushed since is all there. So is a caught-up folder whose branch moved on; one
+whose branch was pushed over is made from the thread's ref when that names exactly the commit
+the stop found. When the branch is gone too, as it is once its pull request is merged and it is
+deleted, the host asks the remote for the kept commit by its id: GitHub still has it through the
+pull request. `note` says so. A remote that doesn't have the commit, or doesn't give one out by
+id, leaves nothing to put back. A branch that doesn't hold it (the ref gone and the work
+uncommitted, or the branch pushed over since) would be the folder without that work, so nothing
+is put back: the thread doesn't open on the machine, and its reason says so and names the two
+ways out.
 
 - **Put the work back at the remote**: push `refs/gram/wip/<thread>` at the kept commit from
   wherever it still is (another clone, or the old disk). The next resume puts it back as usual;
@@ -1080,7 +1085,7 @@ nothing more for a stop and a resume:
 
 - Read: listing and fetching `refs/gram/wip/<thread>--<folder>` (and `refs/gram/wip/<thread>`,
   which older hosts kept) and `refs/heads/<branch>`, and the clone and fetch of the
-  repository itself.
+  repository itself. Fetching a commit by its id lets a thread whose branch was deleted open again.
 - Write `refs/gram/wip/<thread>--<folder>`: create it, and replace it with a commit that isn't a
   descendant of the one it named (a forced update).
 - Delete `refs/gram/wip/<thread>--<folder>`, and `refs/gram/wip/<thread>` when the thread is

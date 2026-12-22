@@ -71,7 +71,7 @@ import { turnsHere } from "./turns-here.ts";
 import { accountOf, type EarlyReleases, type ReleaseWave } from "./limit-wait.ts";
 import { makeRateLimitGate } from "./rate-limits.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
-import { RETRIES_EXHAUSTED } from "./thread-error.ts";
+import { RETRIES_EXHAUSTED, withoutModelError } from "./thread-error.ts";
 import type { CloseThreadOptions, ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
 import type { ThreadEdit, ThreadEditWrite } from "./thread-edit.ts";
 import { bootRecordsHere, closeAtBoot, endCutTurns } from "./cut-at-boot.ts";
@@ -1787,7 +1787,7 @@ const make = Effect.gen(function* () {
             const session = rt.session;
             yield* confirmSelection(session, threadId, model);
             const thread = yield* store.updateThread(threadId, (t) => ({
-              ...t,
+              ...withoutModelError(t),
               model,
               speedState: { speed: "unknown", detail: "Awaiting the CLI speed report." },
             }));

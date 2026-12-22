@@ -66,6 +66,7 @@ import {
   pausedFeatureOf,
   type OrchestrationKit,
 } from "./kit.ts";
+import { stoppedByPerson } from "./cut-threads.ts";
 import type { LedgerWatch } from "./ledger-watch.ts";
 import type { Digests } from "./digests.ts";
 import type { HandoffPart } from "./handoff.ts";
@@ -816,6 +817,7 @@ export const makeObservers = (kit: OrchestrationKit, deps: ObserversDeps) => {
           pausedFeatureOf(state, worker) === undefined &&
           memo?.userIntervened !== true &&
           (yield* store.listQueue(worker.id)).length === 0 &&
+          !(yield* stoppedByPerson(store, worker.id)) &&
           (yield* takeBootContinuation(runtimes, worker.id));
         const continued =
           eligible && (yield* continueCutWorker(runtimes, publisher.stateFor, worker, lost));

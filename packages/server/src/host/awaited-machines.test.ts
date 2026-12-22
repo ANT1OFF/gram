@@ -5,8 +5,15 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import { makeStopMarks, RESUME_STALL_MS } from "./stop-marks.ts";
 import { stopStatus } from "./stop-resume.ts";
-import type { SignedOut } from "./remote-hosts.ts";
-import { awaitedMachines, type WorkerHost } from "./worker-host.ts";
+import { generateHostKey } from "./machine-keys.ts";
+import {
+  createPairedMachines,
+  MAX_PROVISIONED,
+  memoryMachineStore,
+  NO_ROOM_TO_TAKE_BACK,
+} from "./paired-machines.ts";
+import type { RemoteHostsShape, SignedOut } from "./remote-hosts.ts";
+import { awaitedMachines, MACHINE_FORGOTTEN, type WorkerHost } from "./worker-host.ts";
 
 // A session about to open on a joined machine that was stopped and started on another disk waits
 // for the machine's threads to be resumed: until then its folder may not be there.
@@ -272,6 +279,93 @@ describe("the stop status of a machine back after a stop", () => {
       // A later resume that puts it back lifts it.
       stops.threadBack(ID, ThreadId.make("t-one"));
       expect((yield* stopStatus(deps))[0]?.blocked).toBeUndefined();
+    }),
+  );
+});
+
+const onPutAwayHost = (options: { readonly embedding?: boolean; readonly full?: boolean } = {}) => {
+  const machines = createPairedMachines(memoryMachineStore());
+  const provisioned = machines.provision({
+    name: "sandbox",
+    platform: "linux",
+    publicKey: generateHostKey().publicKey,
+    owner: "run/1",
+    onDemand: "thread",
+  });
+  if (provisioned.kind !== "provisioned") throw new Error(provisioned.message);
+  const { id } = provisioned.machine;
+  machines.putAway(id);
+  if (options.full === true)
+    for (let n = 0; n < MAX_PROVISIONED; n++)
+      machines.provision({
+        name: `other ${n}`,
+        platform: "linux",
+        publicKey: generateHostKey().publicKey,
+      });
+  const stops = makeStopMarks();
+  let online = false;
+  const connection = (hostId: HostId) =>
+    Effect.suspend(() =>
+      online ? Effect.succeed(HOST) : Effect.fail(new HostUnavailable({ hostId, message: "away" })),
+    );
+  const hosts = { machines, stops, connection } as unknown as RemoteHostsShape;
+  return {
+    id,
+    machines,
+    hosts,
+    forSession: awaitedMachines(
+      connection,
+      hosts,
+      {
+        getSettings: Effect.succeed({
+          hosting: { enabled: options.embedding ?? true },
+        } as never),
+      },
+      60_000,
+    ),
+    start: () => (online = true),
+  };
+};
+
+describe("a session on a host put away", () => {
+  it.effect("has it listed and wanted again, and opens once it is there", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { id, hosts, forSession, start } = onPutAwayHost();
+        expect(yield* stopStatus({ hosts })).toEqual([]);
+        const opening = yield* Effect.forkScoped(forSession(id));
+        yield* TestClock.adjust("5 seconds");
+        expect(yield* stopStatus({ hosts })).toMatchObject([
+          { id, name: "sandbox", online: false, wanted: true },
+        ]);
+        start();
+        yield* TestClock.adjust("1 second");
+        expect(yield* Fiber.join(opening)).toBe(HOST);
+      }),
+    ),
+  );
+
+  it.effect("says there is no room when it can't be listed again, and leaves it put away", () =>
+    Effect.gen(function* () {
+      const { id, machines, forSession } = onPutAwayHost({ full: true });
+      expect((yield* Effect.flip(forSession(id))).message).toBe(NO_ROOM_TO_TAKE_BACK);
+      expect(machines.awayOf(id)).toBeDefined();
+    }),
+  );
+
+  it.effect("leaves it put away where nobody starts machines", () =>
+    Effect.gen(function* () {
+      const { id, machines, forSession } = onPutAwayHost({ embedding: false });
+      expect((yield* Effect.flip(forSession(id))).message).toBe("away");
+      expect(machines.awayOf(id)).toBeDefined();
+    }),
+  );
+
+  it.effect("says a removed machine is gone, and how to carry on", () =>
+    Effect.gen(function* () {
+      const { id, machines, forSession } = onPutAwayHost();
+      machines.remove(id);
+      expect((yield* Effect.flip(forSession(id))).message).toBe(MACHINE_FORGOTTEN);
     }),
   );
 });

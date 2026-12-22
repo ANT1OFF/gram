@@ -694,18 +694,15 @@ export const REOPEN_WITHIN = Duration.millis(REOPEN_MS);
 const OPEN: ReadonlySet<string> = new Set(["idle", "running", "needsApproval", "needsInput"]);
 
 const sessionOpened = (
-  runtimes: Partial<Pick<ThreadRuntimesShape, "snapshot">>,
+  runtimes: Partial<Pick<ThreadRuntimesShape, "summaryOf">>,
   threadId: ThreadId,
 ): Effect.Effect<boolean> => {
-  const snapshot = runtimes.snapshot;
-  if (snapshot === undefined) return Effect.succeed(true);
-  const look = snapshot.pipe(
-    Effect.map((all) => all.find((summary) => summary.thread.id === threadId)?.status),
+  if (runtimes.summaryOf === undefined) return Effect.succeed(true);
+  return runtimes.summaryOf(threadId).pipe(
+    Effect.map((summary) => summary?.status),
     Effect.flatMap((status) =>
       status === "starting" ? Effect.fail("starting" as const) : Effect.succeed(status),
     ),
-  );
-  return look.pipe(
     Effect.retry(Schedule.spaced("250 millis")),
     Effect.timeoutOrElse({ duration: REOPEN_WITHIN, orElse: () => Effect.succeed(undefined) }),
     Effect.map((status) => status !== undefined && OPEN.has(status)),

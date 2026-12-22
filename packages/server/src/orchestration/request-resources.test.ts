@@ -82,7 +82,7 @@ describe.skipIf(!hasGit)("request_resources on a machine from an embedder's host
         ]);
         const provider = yield* fakeProvider;
         const remote = Layer.succeed(RemoteHosts, {
-          machines: { list: () => [], get: () => undefined },
+          machines: { list: () => [], known: () => [], get: () => undefined },
           stops: makeStopMarks(),
           watch: () => () => undefined,
           list: () => [

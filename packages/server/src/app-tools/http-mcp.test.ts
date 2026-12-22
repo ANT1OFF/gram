@@ -110,6 +110,7 @@ const stubRegistry = {
   forTransport: stubTools,
   forSession: stubTools,
   audienceOf: () => Effect.succeed("plain" as const),
+  boundFor: () => Effect.succeed({ forTransport: stubTools }),
 };
 const StubRegistry = Layer.succeed(AppToolRegistry, AppToolRegistry.of(stubRegistry));
 

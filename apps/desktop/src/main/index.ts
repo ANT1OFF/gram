@@ -85,6 +85,7 @@ import {
   makeHostedDevice,
   makeWorkerMachineRelays,
   serveAsksMessage,
+  serveCompanionMessage,
   serveSentWorkMessage,
   serveWorkerMachineMessage,
   vaultSecrets,
@@ -381,6 +382,7 @@ const server = createServerHost({
     servePaneMessage(message, agentPanes, reply);
     serveSentWorkMessage(message, deviceHost.device(), reply);
     serveAsksMessage(message, deviceHost.device(), reply);
+    serveCompanionMessage(message, deviceHost.device(), reply);
     serveWorkerMachineMessage(message, deviceHost.device(), workerMachineRelays, reply);
     const announced = pagesOriginFromMessage(message);
     if (announced !== undefined) {

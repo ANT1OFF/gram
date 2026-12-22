@@ -44,6 +44,7 @@ import { HOST_THREADS_DIR } from "../host/thread-places.ts";
 import { WAKE_WAIT_MS, type WorkerHostsShape } from "../host/worker-host.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { CreateThreadInput, ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
+import type { LostContinuation } from "./continue-lost.ts";
 import { layProfileFiles } from "./lay.ts";
 import {
   homeCharter,
@@ -228,6 +229,8 @@ export interface ProfileStarterDeps {
   readonly orchestration?:
     | Pick<OrchestrationShape, "openFromProfile" | "removeWorkspace">
     | undefined;
+  /** Carries on the turn a machine gone for good took with it; absent, such a turn only ends. */
+  readonly lostTurn?: LostContinuation | undefined;
 }
 
 const refuse = (message: string) => new InvalidState({ message });
@@ -242,6 +245,7 @@ export const makeProfileStarter = ({
   hosts,
   machines,
   orchestration,
+  lostTurn,
 }: ProfileStarterDeps) => {
   const placesOn = (hostId: HostId) => sharedPlacesOn(hosts, hostId);
 
@@ -672,7 +676,7 @@ export const makeProfileStarter = ({
     threadId: ThreadId,
     to: HostId,
     value?: unknown,
-    options: { readonly lost?: boolean } = {},
+    options: { readonly lost?: boolean; readonly continueTurn?: boolean } = {},
   ): Effect.Effect<ProfileMoved, InvalidState> =>
     Effect.gen(function* () {
       if (!embeddingOn(yield* store.getSettings)) return yield* refuse(PROFILES_OFF);
@@ -748,6 +752,11 @@ export const makeProfileStarter = ({
             if (!(yield* away)) return yield* refuse(MACHINE_STILL_THERE);
             return { ...checkout, hostId: to };
           });
+          const carryOn =
+            options.lost === true &&
+            lostTurn !== undefined &&
+            (yield* lostTurn.owed(thread)) &&
+            options.continueTurn !== false;
           const moved = yield* relocate(threadId, {
             from: checkout,
             prepare,
@@ -765,6 +774,7 @@ export const makeProfileStarter = ({
           yield* Effect.logInfo("a thread was moved to another machine").pipe(
             Effect.annotateLogs({ threadId, from, to }),
           );
+          if (carryOn) yield* lostTurn.send(threadId);
           return { thread: moved, moved: true };
         }),
       );

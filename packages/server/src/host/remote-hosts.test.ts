@@ -2,7 +2,7 @@ import { MOVE_WITHIN_MS } from "./following-sessions.ts";
 import { createServer } from "node:http";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import { HOST_PROTOCOL_VERSION, HostId, type ServerEvent } from "@gram/contracts";
+import { HOST_PROTOCOL_VERSION, HostId, type ServerEvent, ThreadId } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -1122,6 +1122,31 @@ describe("the disk a joined machine's host says it is on", () => {
         marks,
       });
       expect(removed.stops.disk(hostId)).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps a put-away host's stop record across a restart, for when it is taken back", () =>
+    Effect.gen(function* () {
+      const marks = memoryMarks();
+      const store = memoryMachineStore();
+      const before = yield* RemoteHosts.make(store, undefined, undefined, { marks });
+      const provisioned = before.machines.provision({
+        name: "sandbox",
+        platform: "linux",
+        publicKey: generateHostKey().publicKey,
+      });
+      if (provisioned.kind !== "provisioned") throw new Error(provisioned.message);
+      const { id } = provisioned.machine;
+      const thread = ThreadId.make("t-one");
+      before.stops.arrive(id, diskA);
+      before.stops.keep(id, thread, "/work", { commit: "c1", caughtUp: true });
+      expect(before.putAway(id)).toBe(true);
+      expect(before.putAway(id)).toBe(false);
+
+      const after = yield* RemoteHosts.make(store, undefined, undefined, { marks });
+      expect(after.machines.takeBack(id)).toBeDefined();
+      expect(after.stops.disk(id)).toBe(diskA.diskId);
+      expect(after.stops.keptOf(id, thread, "/work")).toMatchObject({ commit: "c1" });
     }).pipe(Effect.scoped),
   );
 

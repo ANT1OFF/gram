@@ -13,10 +13,19 @@ const gateOf = (autonomy: ProfileAutonomy): OutwardGate | undefined =>
 const stricter = (a: OutwardGate | undefined, b: OutwardGate | undefined) =>
   a === "all" || b === "all" ? "all" : (a ?? b);
 
+const REPLIES_ARE_SENT = `# Answering the person
+
+The person reads this conversation as a plain chat. They see what you send with \`message_user\`, on the MCP server named \`gram\` (search for it by that name if it isn't listed), and may see nothing else: not your other words, your reasoning or your tool calls.
+
+- Send every answer, question and result with \`message_user\`. Write it to stand on its own, since they haven't seen the work behind it.
+- When the work will take a while, send one short line first with \`more\` set, then the result when you have it. Don't narrate each step.
+- End every turn having sent the answer, or what stopped you and what you need. After it, end the turn without repeating it. Where you are asked for a closing message, this is it.`;
+
 /**
  * `policy` for a thread started from a profile; the same policy for any other thread.
  *
- * - The charter follows the instructions the policy already has, so it reads as the more specific.
+ * - The charter follows the instructions the policy already has, so it reads as the more specific,
+ *   and how the thread answers the person (`ThreadProfile.replies`) follows the charter.
  * - The gate is the profile's level, or the policy's own where that is stricter.
  * - The session is held to the profile's one MCP server, by its address, or to none. What the
  *   policy already keeps out stays out: its denylist is kept, and a server its allowlist or its
@@ -29,7 +38,11 @@ export const withProfile = (
   const profile = thread.profile;
   if (profile === undefined) return policy;
   const charter = profile.charter.trim();
-  const instructions = [policy.instructions, charter === "" ? undefined : charter]
+  const instructions = [
+    policy.instructions,
+    charter === "" ? undefined : charter,
+    profile.replies === "sent" ? REPLIES_ARE_SENT : undefined,
+  ]
     .filter((part) => part !== undefined)
     .join("\n\n");
   const server =

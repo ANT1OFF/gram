@@ -23,6 +23,7 @@ value stops the server at start rather than half-configuring it.
 | `GRAM_HOST_PROVIDER_TOKEN` | The bearer token sent to the host provider (or `GRAM_HOST_PROVIDER_TOKEN_FILE`)   |
 | `GRAM_GITHUB_ROUTE_URL`    | Where a headless server's `gh` reaches GitHub ([A GitHub route](#a-github-route)) |
 | `GRAM_GITHUB_ROUTE_TOKEN`  | The bearer token sent to the GitHub route (or `GRAM_GITHUB_ROUTE_TOKEN_FILE`)     |
+| `GRAM_CONTINUE_CUT_TURNS`  | `1`: turns a restart cut off go on at the next start ([below](#cut-off-turns))    |
 | `GRAM_SECRET_PATHS`        | More places holding the deployment's secrets, which no file preview reads         |
 
 Tokens are at least 32 characters with no whitespace. A `*_TOKEN_FILE` is an absolute path in
@@ -33,6 +34,47 @@ A file a `*_TOKEN_FILE`, `*_SECRET_FILE` or provisioned TLS setting names, and t
 it, are never read by a file preview or a file link, whatever a thread's messages say; so is every
 path in `GRAM_SECRET_PATHS` (absolute, separated by the platform's path delimiter). On a server
 people sign in to, a preview reads only inside a thread's own folders.
+
+## Cut-off turns
+
+When the server crashes, or is away longer than the machines keep its sessions, the turns that were
+running are cut off, and each thread waits for its next message. On a deployment whose threads run
+with nobody watching, that message never comes. With `GRAM_CONTINUE_CUT_TURNS=1` the next start asks
+each of those threads to go on, in the same conversation on the same machine.
+
+- **Nothing outward twice.** The thread is told that a call the restart cut off may have gone
+  through, to look before it repeats anything that reaches outside its folder, and to leave a step
+  it can't check and say so in its answer. This is an instruction to the agent, not a block on its
+  calls. Where the server's own record covers the turn, the note lists what it saw
+  ([workers after a restart](AGENTS_AND_FEATURES.md#workers-after-a-restart)).
+- **One agent at a time.** A machine ends what is left of the old session before it opens the one
+  that goes on.
+- **Asked again.** A turn that waited on an approval, a question or a plan goes on as well, and is
+  told to ask again: a restart drops the card.
+- **Left for its people:** a thread whose turn a person had stopped; one that is archived, done, or
+  waiting for a usage limit, a machine or a session switch; one with a message queued, which opens
+  it anyway; an orchestrator in a paused workspace or in the middle of a handoff; a worker whose
+  workspace is paused or whose orchestrator is gone; and one carried on 3 times in the last hour
+  already, however it was cut.
+- **Workers** go on too, unless **Resume workers on restart** was set, which then decides. Until
+  it is set, the settings page shows it off, though the deployment's choice is on. A worker that
+  waited on a card is left, as that setting always did.
+- **A machine gone for good.** A thread moved to a new one with `lost: true`
+  ([moving a thread](THREAD_PROFILES.md#moving-a-thread-to-another-machine)) carries on the turn the
+  old one took with it the same way: in a new session given the recent turns, told that its files
+  there are gone. A machine lost over an hour ago leaves its turn to the thread's people, and so does
+  `continueTurn: false`, for work the platform has given up on.
+
+The [event sink](DOCKER.md#event-sink) is told of every turn a restart or a lost machine cut off,
+before anything carries it on: `turn.cut` `{id, turnId, startedAt}`. A platform that sits between
+the agents and other services can use it to hold back a call the thread had already made in that
+turn. So nothing is carried on until the receiver has confirmed the event: a restart waits a minute
+for it, a move 20 seconds. Unconfirmed by then, the turns are left for their people.
+
+Unset, only that setting has anything continued. Either way the
+[event sink](DOCKER.md#event-sink) is told of each cut turn that nothing carries on: a
+`thread.status` of `error` whose `detail` says the restart cut it off, so a receiver doesn't show
+the thread at work for good.
 
 ## Calls into the server
 
@@ -1193,6 +1235,29 @@ The choice is kept in the device's signed settings, by main, never by the server
   `asks:mirror` and bound to the device key, the scope asked only of a server that names the
   endpoint. Batches are at most 16 events and 128 KiB. Offline, they wait and are tried again, up
   to five minutes apart.
+
+### A hosted server's companion
+
+A server that keeps a companion for each person in a workspace can show that same companion in the
+desktop app: its one conversation, its work and what it waits on them for. Gram keeps nothing of it
+and runs nothing for it. The server names three addresses in its discovery, all three or none, each
+on its own origin; the app then asks for the `companion` scope at sign-in.
+
+- **How it stands.** `POST companion_endpoint {workspaceId}` answers a `HostedCompanionView`
+  (`packages/contracts/src/hosted-companion.ts`): its name and figure, a headline, its work as
+  `needs`, `now`, `next` and `finished`, and `page`, where the person decides what waits on them.
+  A `figure` Gram draws is worn here too; any other keeps the look picked on this computer.
+- **Its conversation.** `POST companion_conversation_endpoint {workspaceId, limit}` answers the
+  latest messages, whether a turn runs, and whether there are earlier ones.
+- **A message.** `POST companion_message_endpoint {workspaceId, key, text, from}` sends what the
+  person typed. `from` says which app it came from. A second send of the same `key` must not add a
+  second message: Gram sends an unanswered one again with the key it had.
+- **When.** Read only while a companion shows it: every two seconds while it works or just after a
+  message, every ten at rest, and further apart, up to a minute, while the server can't be reached.
+- **What the server owes.** Ask for `companion` at consent as the person's own choice, off until
+  they tick it; answer `invalid_scope` for a sign-in without it, and the app says to sign in again
+  and tick it; take every message as that person's, never with more than they hold; and keep
+  decisions on its own page.
 
 ### The server's site, signed in, in the app's window
 

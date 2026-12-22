@@ -49,6 +49,7 @@ import { cornerStyle, findPlacement, placementAt, useWindowFit } from "./compani
 import { openTask, useCompanion } from "./companion-store";
 import { useCurrentSkin } from "./skin-store";
 import { stepBack, useCompanionHost } from "./companion-host";
+import type { HostedSource } from "./companion-hosted";
 import {
   DropHeading,
   ReplyWatch,
@@ -150,8 +151,11 @@ export function CompanionPresence({
   windowed = false,
   others,
   workspace,
+  hosted,
 }: {
   threadId: ThreadId | undefined;
+  /** The companion a hosted server keeps, in place of a thread of Gram's. */
+  hosted?: HostedSource | undefined;
   /** In "All workspaces": every orchestrator it follows, whose replies are tracked. */
   others?: readonly FollowedThread[] | undefined;
   /** In "All workspaces": the workspace `threadId` is in. */
@@ -180,9 +184,12 @@ export function CompanionPresence({
       needs={needs}
       tasks={tasks}
       tool={busy}
-      reply={undefined}
-      settled
-      loaded
+      hosted={hosted}
+      reply={hosted?.reply}
+      ownReply={hosted?.reply === undefined ? undefined : { ...hosted.reply, settled }}
+      ownLoaded={hosted?.loaded}
+      settled={hosted === undefined || settled}
+      loaded={hosted?.loaded ?? true}
       panel={panel}
       beside={beside}
       windowed={windowed}
@@ -355,6 +362,7 @@ const besideStyle = ({ vertical, horizontal }: Placement): string =>
 
 function Presence({
   threadId,
+  hosted,
   state: mood,
   asks,
   needs,
@@ -373,6 +381,7 @@ function Presence({
   onFiles,
 }: {
   threadId?: ThreadId;
+  hosted?: HostedSource | undefined;
   onFiles?: (files: FileList) => boolean;
   state: AvatarMood;
   asks: boolean;
@@ -381,7 +390,7 @@ function Presence({
   tool: ActiveTool | undefined;
   reply: SeenReply | undefined;
   ownReply?: FollowedReply | undefined;
-  ownLoaded?: boolean;
+  ownLoaded?: boolean | undefined;
   replies?: readonly FollowedReply[] | undefined;
   observed?: readonly ObservedThread[] | undefined;
   settled: boolean;
@@ -403,7 +412,7 @@ function Presence({
   const drop = useDrop({
     open,
     sheet,
-    activeThreadId: threadId,
+    activeThreadId: hosted?.threadId ?? threadId,
     loaded,
     reply,
     replies,
@@ -436,7 +445,8 @@ function Presence({
     unreadDone,
   };
   const listening = useCompanion((s) => s.listening);
-  const skin = useCurrentSkin();
+  const worn = useCurrentSkin();
+  const skin = hosted?.skin ?? worn;
   const state = companionState({
     mood,
     asks,
@@ -524,6 +534,10 @@ function Presence({
     state,
     tasksSummary: tasksLine(shownTasks),
   });
+  const decide = (key: string) => {
+    if (hosted === undefined) useCompanion.getState().showSheet({ kind: "decide", start: key });
+    else setOpen(true);
+  };
   const readUnread = useLatest(drop.read);
   const unreadContext = useMemo(
     () => ({
@@ -654,7 +668,7 @@ function Presence({
                 onDismiss={drop.dismissAway}
                 onAnswer={(key) => {
                   drop.dismissAway();
-                  useCompanion.getState().showSheet({ kind: "decide", start: key });
+                  decide(key);
                 }}
                 onOpen={() => {
                   drop.dismissAway();
@@ -671,7 +685,7 @@ function Presence({
                   onClick={() => {
                     drop.dismiss();
                     if (dropShown.tone === "needs") {
-                      useCompanion.getState().showSheet({ kind: "decide", start: dropShown.key });
+                      decide(dropShown.key);
                     } else if (dropShown.tone === "failed" && dropShown.threadId !== undefined) {
                       openTask({
                         id: dropShown.threadId,

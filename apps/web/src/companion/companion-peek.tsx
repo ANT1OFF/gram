@@ -257,7 +257,7 @@ function PeekView({
           type="button"
           data-testid="companion-topline"
           data-tone={displayLine?.tone}
-          data-rest={displayLine?.tone === "stuck" || unread.items.length > 0 || undefined}
+          data-rest={showStatusMark || unread.items.length > 0 || undefined}
           aria-expanded={shown}
           aria-label={accessibleTopLine}
           disabled={displayLine === undefined && !hasMore}
