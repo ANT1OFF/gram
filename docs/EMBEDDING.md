@@ -178,8 +178,9 @@ Authorization: Bearer <GRAM_SCHEDULER_TOKEN>
 - `watch` names what an event routine waits for: `ciFailed` on a `branch`, or `prReady`, a pull
   request opened or marked ready for review. A routine without it is looked after by the server.
 - The answer is `{ "watching": ["routine:ws-1:ci"] }`, the routines whose events the scheduler
-  watches for. A scheduler that keeps no routines answers `404`, and the server goes on looking by
-  itself.
+  watches for: name only those whose events are known to arrive. The server goes on looking for the
+  others by itself, and for one the scheduler no longer names. A scheduler that keeps no routines
+  answers `404`; it is asked again every 15 minutes, since another may have taken its place.
 
 When such an event comes, the scheduler calls the server, starting it if it has to:
 
@@ -193,7 +194,8 @@ Authorization: Bearer <GRAM_EMBED_TOKEN>
 The call carries 1 to 500 keys and answers `{ "accepted": <keys> }`. It starts no run by itself: the
 server looks at GitHub and decides, as it does after a look of its own, so a call that comes twice
 or for nothing runs nothing twice. A routine that is watched for is still looked at once a day, for
-a call that never came.
+a call that never came. After a call the server sends the whole list again, so a scheduler that
+begins to watch for a routine's events calls once to say so.
 
 ## An object store
 

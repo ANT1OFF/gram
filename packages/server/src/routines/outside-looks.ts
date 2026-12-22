@@ -19,6 +19,8 @@ import { pollEveryOf } from "./events.ts";
 export const ROUTINE_FALLBACK_LOOK = Duration.hours(24);
 /** How often one looks that can't: its look says why, or a release is taken at any age. */
 export const ROUTINE_SLOW_LOOK = Duration.hours(6);
+/** How often one looks that never could yet: what comes before its first look is never run for. */
+export const ROUTINE_FIRST_LOOK = Duration.hours(1);
 /** How long GitHub's own answers may trail the event it sent: a look sooner is followed by another. */
 export const ROUTINE_EVENT_LAG = Duration.minutes(1);
 
@@ -62,7 +64,9 @@ export const outsideLookAt = (
   const seldom = Duration.toMillis(ROUTINE_FALLBACK_LOOK);
   const { misses = 0, problem, lookedAt } = routine.trigger ?? {};
   if (misses > 0) return now + Math.min(every * 2 ** Math.min(misses - 1, 10), seldom);
-  if (problem !== undefined) return now + slow;
+  if (problem !== undefined) {
+    return now + (routine.trigger?.seeded === true ? slow : Duration.toMillis(ROUTINE_FIRST_LOOK));
+  }
   if (routine.on.event === "releasePublished") {
     const wait = (routine.on.minAgeDays ?? RELEASE_MIN_AGE_DAYS) >= 1 ? seldom : slow;
     return Math.max(now + 1, Math.min(now + wait, known.dueAt ?? Number.POSITIVE_INFINITY));
@@ -73,6 +77,25 @@ export const outsideLookAt = (
     lookedAt >= known.since &&
     (known.toldAt === undefined || lookedAt >= known.toldAt + Duration.toMillis(ROUTINE_EVENT_LAG));
   return now + (settled ? seldom : every);
+};
+
+/**
+ * An event routine's project is now of another repository, `repo`, than the one its looks settled
+ * on, so the scheduler watches the wrong one until it looks. Not while its looks don't get through.
+ */
+export const lookedElsewhere = (
+  routine: { readonly on?: RoutineTrigger | undefined; readonly trigger?: RoutineTriggerState },
+  repo: string | undefined,
+): boolean => {
+  const { problem, misses } = routine.trigger ?? {};
+  const watch = routineWatchOf(routine);
+  return (
+    watch !== undefined &&
+    repo !== undefined &&
+    problem === undefined &&
+    misses === undefined &&
+    watch.repo !== repo.toLowerCase()
+  );
 };
 
 /** `routine` as the outside scheduler is told of it. */

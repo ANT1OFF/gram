@@ -49,7 +49,7 @@ import { localZone } from "../zone-time.ts";
 import { routineBrief, routineEventBlock, routineNote } from "./brief.ts";
 import { mergeLook, requeued } from "./event-queue.ts";
 import { lookContextOf, pollEveryOf, RoutineEventSources } from "./events.ts";
-import { outsideLookAt, routineWatchOf, toldRoutineOf } from "./outside-looks.ts";
+import { lookedElsewhere, outsideLookAt, routineWatchOf, toldRoutineOf } from "./outside-looks.ts";
 import { nextRunAfter, runStamp } from "./schedule.ts";
 
 /** How long after the server starts a run it missed while Gram was closed runs. */
@@ -797,6 +797,8 @@ export const RoutinesLive = Layer.effect(
         const routine: Routine = merged === undefined ? stored : { ...stored, trigger: merged };
         const pending = merged?.pending ?? [];
         const watch = routineWatchOf(routine);
+        const unlooked =
+          looked === undefined && stored.nextRunAt! > now ? stored.nextRunAt : undefined;
         const look = (yield* registry.outside)
           ? outsideLookAt({ ...routine, on: stored.on! }, now, {
               since:
@@ -807,7 +809,7 @@ export const RoutinesLive = Layer.effect(
               dueAt:
                 fits && looked.look !== undefined && "dueAt" in looked.look
                   ? looked.look.dueAt
-                  : undefined,
+                  : unlooked,
             })
           : nextAfter(routine, now);
         const cooled = (merged?.firedAt ?? Number.NEGATIVE_INFINITY) + COOLDOWN_MS;
@@ -946,6 +948,7 @@ export const RoutinesLive = Layer.effect(
           const now = yield* Clock.currentTimeMillis;
           const outside = yield* registry.outside;
           const states = yield* store.listWorkspaces;
+          const projects = outside ? yield* store.listProjects : [];
           const live = new Set<string>();
           for (const state of states) {
             const workspaceId = state.workspace.id;
@@ -988,12 +991,21 @@ export const RoutinesLive = Layer.effect(
                 (routine.waiting === "paused" && state.paused === undefined) ||
                 (outside && unpaused && routine.on !== undefined);
               const unheard = outside && routine.on !== undefined;
-              if (unheard && unpaused) toldAt.set(timerKey(workspaceId, routine.id), now);
+              const moved =
+                unheard &&
+                lookedElsewhere(
+                  routine,
+                  lookContextOf(state.workspace, routine, projects).projectRepo,
+                );
+              if (unheard && (unpaused || moved)) {
+                toldAt.set(timerKey(workspaceId, routine.id), now);
+              }
               if (catchUp && (missed || routine.claim !== undefined || unheard)) {
                 yield* arm(routine, { after: ROUTINE_CATCH_UP_DELAY });
               } else if (
                 started &&
                 (resumed ||
+                  moved ||
                   (outside &&
                     routine.trigger?.blocked !== undefined &&
                     state.paused === undefined &&

@@ -103,7 +103,10 @@ describe("RoutineRegistry", () => {
         Effect.gen(function* () {
           const routines = yield* Ref.make<ReadonlyArray<ToldRoutine>>([ci]);
           yield* TestClock.setTime(1000);
-          yield* registry.serve(Ref.get(routines), () => Effect.void);
+          const looked: Array<string> = [];
+          yield* registry.serve(Ref.get(routines), (key) =>
+            Effect.sync(() => void looked.push(key)),
+          );
           expect(yield* Queue.take(calls)).toEqual({
             path: "PUT /v1/routines",
             auth: `Bearer ${TOKEN}`,
@@ -122,12 +125,20 @@ describe("RoutineRegistry", () => {
           expect((yield* Queue.take(calls)).body.routines[0]?.name).toBe("Renamed");
           expect(registry.watchedSince(ci.key, watch)).toBe(1000);
 
-          // A scheduler that no longer takes it: the routine is back on its own looks.
+          // A scheduler that keeps none any more: the routine is looked at, back on its own looks.
           answer.status = 404;
           yield* Ref.set(routines, [ci]);
           yield* registry.changed;
           yield* Queue.take(calls);
           yield* until("unwatched", () => registry.watchedSince(ci.key, watch) === undefined);
+          yield* until("looked at", () => looked.length === 1);
+          expect(looked).toEqual([ci.key]);
+
+          // Replaced since by one that keeps them, it is told the same list again.
+          answer.status = 200;
+          yield* TestClock.adjust("15 minutes");
+          expect((yield* Queue.take(calls)).body.routines).toEqual([ci]);
+          yield* until("watched again", () => registry.watchedSince(ci.key, watch) !== undefined);
         }),
       );
     }).pipe(Effect.scoped),
@@ -171,6 +182,33 @@ describe("RoutineRegistry", () => {
             Deferred.succeed(looked, key).pipe(Effect.asVoid),
           );
           expect(yield* Deferred.await(looked)).toBe("routine:w:ci");
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("tells the list again after a look, and goes on past a look or a list that fails", () =>
+    Effect.gen(function* () {
+      const { calls, url } = yield* scheduler;
+      yield* withRegistry(url, (registry, routes) =>
+        Effect.gen(function* () {
+          const look = routes.get("POST routines/look")!;
+          let lists = 0;
+          let looks = 0;
+          yield* registry.serve(
+            Effect.suspend(() => (++lists === 1 ? Effect.die("no list") : Effect.succeed([ci]))),
+            () => Effect.suspend(() => (++looks === 1 ? Effect.die("no look") : Effect.void)),
+          );
+          yield* until("the first list", () => lists === 1);
+          yield* TestClock.adjust("30 seconds");
+          expect((yield* Queue.take(calls)).body.routines).toEqual([ci]);
+          yield* until("watched", () => registry.watchedSince(ci.key, watch) !== undefined);
+
+          expect((yield* look({ keys: [ci.key] })).status).toBe(200);
+          expect((yield* Queue.take(calls)).body.routines).toEqual([ci]);
+          yield* until("the first look", () => looks === 1);
+          yield* TestClock.adjust("30 seconds");
+          yield* until("the look tried again", () => looks === 2);
         }),
       );
     }).pipe(Effect.scoped),

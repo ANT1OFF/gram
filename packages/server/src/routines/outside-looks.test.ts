@@ -12,7 +12,7 @@ import {
   type RoutineWatch,
   type ToldRoutine,
 } from "../embedding/routine-registry.ts";
-import { hasGit } from "../git/test-repo.ts";
+import { hasGit, removeDirStrict, run, tempDir } from "../git/test-repo.ts";
 import { Orchestration } from "../orchestration/service.ts";
 import {
   makeWorld,
@@ -25,8 +25,9 @@ import {
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { releaseLookOf } from "./events.ts";
-import { outsideLookAt, routineWatchOf } from "./outside-looks.ts";
-import { addRoutine, routineNow } from "./test-kit.ts";
+import { lookedElsewhere, outsideLookAt, routineWatchOf } from "./outside-looks.ts";
+import { Routines } from "./routines.ts";
+import { addRoutine, editRoutine, routineNow } from "./test-kit.ts";
 
 const SLOW = { timeout: 90_000 } as const;
 const MINUTE = 60_000;
@@ -47,6 +48,7 @@ const makeRegistry = () => {
       }
     | undefined;
   let told: ReadonlyArray<ToldRoutine> = [];
+  let watching = true;
   const since = new Map<string, { readonly watch: string; readonly at: number }>();
   const learn = Effect.gen(function* () {
     if (serving === undefined) return;
@@ -54,7 +56,7 @@ const makeRegistry = () => {
     const now = yield* Clock.currentTimeMillis;
     for (const { key, watch } of told) {
       const named = JSON.stringify(watch);
-      if (watch === undefined) since.delete(key);
+      if (watch === undefined || !watching) since.delete(key);
       else if (since.get(key)?.watch !== named) since.set(key, { watch: named, at: now });
     }
   });
@@ -74,6 +76,10 @@ const makeRegistry = () => {
   return {
     shape,
     told: () => told,
+    stop: () => {
+      watching = false;
+      since.clear();
+    },
     event: (key: string) => Effect.suspend(() => serving!.look(key)),
   };
 };
@@ -124,7 +130,7 @@ const quietRoutine = (world: World) =>
         return nextRunAt! - now > 23 * HOUR ? true : undefined;
       }),
     );
-    return { id, workspaceId, key: `routine:${workspaceId}:${id}` };
+    return { id, workspaceId, project, key: `routine:${workspaceId}:${id}` };
   });
 
 describe.skipIf(!hasGit)("event routines watched for outside", () => {
@@ -202,6 +208,129 @@ describe.skipIf(!hasGit)("event routines watched for outside", () => {
   );
 });
 
+describe.skipIf(!hasGit)("what the scheduler watches for", () => {
+  it.effect(
+    "follows a routine moved to a project of another repository at once",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const registry = makeRegistry();
+        run(world.repo, "remote", "add", "origin", "https://github.com/o/r.git");
+        const other = tempDir();
+        run(other, "init", "-q");
+        run(other, "remote", "add", "origin", "https://github.com/o/other.git");
+        yield* Effect.addFinalizer(() => Effect.sync(() => removeDirStrict(other)));
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const { id, workspaceId, project } = yield* quietRoutine(world);
+            const store = yield* ThreadStore;
+            const orchestration = yield* Orchestration;
+            const moved = yield* store.ensureProject({ root: other, name: "other" });
+            yield* orchestration.saveWorkspace({
+              id: workspaceId,
+              name: "shop",
+              projectIds: [project.id, moved.id],
+              homeProjectId: project.id,
+            });
+            world.routineEvents.set("prReady", { items: [], target: "o/other" });
+            yield* editRoutine(id, (routine) => ({ ...routine, project: moved.id }));
+            yield* waitReal(
+              "the scheduler told of the other repository",
+              Effect.sync(() => (registry.told()[0]?.watch?.repo === "o/other" ? true : undefined)),
+            );
+          }),
+        ).pipe(Effect.provideService(RoutineRegistry, registry.shape));
+      }).pipe(Effect.scoped),
+    SLOW,
+  );
+
+  it.effect(
+    "is looked for as before once the scheduler stops watching",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const registry = makeRegistry();
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const { id, key } = yield* quietRoutine(world);
+            registry.stop();
+            yield* registry.event(key);
+            yield* waitReal(
+              "its own looks again",
+              Effect.gen(function* () {
+                const now = yield* Clock.currentTimeMillis;
+                return (yield* routineNow(id)).nextRunAt! - now <= 10 * MINUTE ? true : undefined;
+              }),
+            );
+            yield* sees(world, ev(1), ev(2));
+            yield* TestClock.adjust("10 minutes");
+            yield* workersAt(id, 1);
+          }),
+        ).pipe(Effect.provideService(RoutineRegistry, registry.shape));
+      }),
+    SLOW,
+  );
+});
+
+describe.skipIf(!hasGit)("a release's look across a restart", () => {
+  it.effect(
+    "stays when the release is first old enough",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const start = yield* Clock.currentTimeMillis;
+        const dueAt = start + 3 * HOUR;
+        world.routineEvents.set("releasePublished", { items: [], baseline: "1.0.0", dueAt });
+        const id = yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const { project, workspaceId } = yield* openOrchestrator(world);
+            const routine = yield* addRoutine(workspaceId, {
+              name: "Upgrade",
+              brief: "Upgrade pkg.",
+              project: project.id,
+              on: { event: "releasePublished", source: "npm", name: "pkg" },
+            });
+            yield* waitReal(
+              "the look armed",
+              routineNow(routine.id).pipe(
+                Effect.map((each) => (each.nextRunAt === dueAt ? true : undefined)),
+              ),
+            );
+            return routine.id;
+          }),
+        ).pipe(Effect.provideService(RoutineRegistry, makeRegistry().shape));
+        const looks = world.eventLooks.length;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            yield* (yield* Routines).start;
+            yield* TestClock.adjust("2 minutes");
+            yield* settle;
+            expect(world.eventLooks.length).toBe(looks);
+            expect((yield* routineNow(id)).nextRunAt).toBe(dueAt);
+          }),
+        ).pipe(Effect.provideService(RoutineRegistry, makeRegistry().shape));
+      }),
+    SLOW,
+  );
+});
+
+describe("lookedElsewhere", () => {
+  const on = { event: "prReady" } as const;
+  const trigger = { seeded: true, target: "o/r" } as const;
+
+  it("is so for another repository only, while looks get through", () => {
+    expect(lookedElsewhere({ on, trigger }, "O/R")).toBe(false);
+    expect(lookedElsewhere({ on, trigger }, "o/other")).toBe(true);
+    expect(lookedElsewhere({ on, trigger }, undefined)).toBe(false);
+    expect(lookedElsewhere({ on, trigger: { ...trigger, misses: 1 } }, "o/other")).toBe(false);
+    expect(lookedElsewhere({ on, trigger: { ...trigger, problem: "No." } }, "o/other")).toBe(false);
+  });
+});
+
 describe("outsideLookAt", () => {
   const now = 100 * DAY;
   const pr = { event: "prReady" } as const;
@@ -231,7 +360,8 @@ describe("outsideLookAt", () => {
     expect(at(pr, { misses: 1 }, known)).toBe(10 * MINUTE);
     expect(at(pr, { misses: 3 }, known)).toBe(40 * MINUTE);
     expect(at(pr, { misses: 500 }, known)).toBe(DAY);
-    expect(at(pr, { problem: "No such repository." }, known)).toBe(6 * HOUR);
+    expect(at(pr, { seeded: true, problem: "No such repository." }, known)).toBe(6 * HOUR);
+    expect(at(pr, { problem: "No such repository." }, known)).toBe(HOUR);
   });
 
   it("looks for a release when it can first be old enough", () => {
