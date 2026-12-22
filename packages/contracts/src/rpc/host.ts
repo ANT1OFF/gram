@@ -1041,7 +1041,14 @@ export const HostRpcs = RpcGroup.make(
     error: HostFailed,
   }),
   Rpc.make("host.sessions.connectorsStatus", {
-    payload: session,
+    payload: {
+      ...session,
+      /**
+       * Only these servers are asked about, and no other is connected to (`AgentConnectors.statusOf`).
+       * A host built before this field, or an agent that can't, answers with every server.
+       */
+      names: Schema.optionalKey(Schema.Array(Schema.String)),
+    },
     success: Schema.Array(Connector),
     error: sessionErrors,
   }),

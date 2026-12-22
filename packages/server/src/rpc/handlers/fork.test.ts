@@ -224,6 +224,13 @@ describe.skipIf(!hasGit)("a cold fork's browser", () => {
       expect(session.options).not.toHaveProperty("resumeId");
       expect(session.options).not.toHaveProperty("codexHome");
       expect(session.options).toMatchObject({ browser: true });
+
+      // Whether the browser is ready is asked again and again, so only of the browser's own servers.
+      expect(yield* handlers["thread.browserStatus"]({ threadId: fork.id })).toEqual({
+        state: "on",
+        notReady: expect.stringContaining("no computer-use server"),
+      });
+      expect(session.connectorCalls).toEqual(["statusOf:cua_repl,node_repl,computer-use"]);
     }).pipe(Effect.provide(TestLayer)),
   );
 });

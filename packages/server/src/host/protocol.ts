@@ -2,7 +2,6 @@ import type {
   AgentSession,
   ConnectorSignInStart,
   ConnectorsSeen,
-  ConnectorStatus,
   LateSessionReconnect,
   McpEndpoint,
   SendOptions,
@@ -101,6 +100,12 @@ import {
   STOPPING,
 } from "./stop.ts";
 import { HOST_DROP_MS, HOST_RESTORE_MS, HOST_STOP_MS } from "./budgets.ts";
+import {
+  connectorsAsked,
+  connectorToWire,
+  type HostSessionConnectors,
+  seenToWire,
+} from "./session-connectors.ts";
 import { hostKnowsAgent, openRefusal, readableBy } from "./session-gates.ts";
 import type { HostSessionsService } from "./sessions.ts";
 import { steerDelivered } from "./steer-delivery.ts";
@@ -247,14 +252,6 @@ const commandToWire = (error: ProcError) =>
     bin: error.bin,
     message: error.message,
   });
-
-const connectorToWire = (status: ConnectorStatus) => defined({ ...status });
-
-const seenToWire = (seen: ConnectorsSeen) => ({
-  detailed: seen.detailed,
-  whole: seen.whole,
-  connectors: seen.connectors.map(connectorToWire),
-});
 
 const noFolders = new HostFailed({ message: "This host doesn't list its folders." });
 const noAppTools = new HostFailed({ message: "This host carries no app-tool calls." });
@@ -457,9 +454,9 @@ const handlersFor = (host: HostService) => {
         withSession(handle, (session) =>
           (session.processId ?? Effect.succeed(undefined)).pipe(Effect.map((pid) => pid ?? null)),
         ),
-      "host.sessions.connectorsStatus": ({ handle }) =>
+      "host.sessions.connectorsStatus": ({ handle, names }) =>
         withConnectors(handle, (connectors) =>
-          connectors.status.pipe(Effect.map((list) => list.map(connectorToWire))),
+          connectorsAsked(connectors, names).pipe(Effect.map((list) => list.map(connectorToWire))),
         ),
       "host.sessions.connectorsReconnect": ({ handle, name }) =>
         withConnectors(handle, (connectors) => connectors.reconnect(name)),
@@ -717,27 +714,7 @@ export interface HostSessionsConnection {
    * doesn't name `session-retarget`.
    */
   readonly retarget?: (handle: string, mcp: McpEndpoint) => Effect.Effect<void, HostFailed>;
-  readonly connectors: {
-    readonly status: (
-      handle: string,
-    ) => Effect.Effect<ReadonlyArray<ConnectorStatus>, AgentUnavailable | HostFailed>;
-    readonly reconnect: (
-      handle: string,
-      name: string,
-    ) => Effect.Effect<void, AgentUnavailable | HostFailed>;
-    readonly setEnabled: (
-      handle: string,
-      name: string,
-      enabled: boolean,
-    ) => Effect.Effect<"applied" | "restart", AgentUnavailable | HostFailed>;
-    readonly authenticate: (
-      handle: string,
-      name: string,
-    ) => Effect.Effect<
-      { readonly authorizationUrl: string } | "started",
-      AgentUnavailable | HostFailed
-    >;
-  };
+  readonly connectors: HostSessionConnectors;
   readonly close: (handle: string) => Effect.Effect<void>;
   readonly closeConfirmed?: (handle: string) => Effect.Effect<boolean>;
   readonly lateReconnect?: (handle: string) => LateSessionReconnect | undefined;
@@ -1493,8 +1470,11 @@ export const connectHost = (
           }
         : {}),
       connectors: {
-        status: (handle) =>
-          sessionCall(client["host.sessions.connectorsStatus"]({ handle }), isAgentUnavailable),
+        status: (handle, names) =>
+          sessionCall(
+            client["host.sessions.connectorsStatus"](defined({ handle, names })),
+            isAgentUnavailable,
+          ),
         reconnect: (handle, name) =>
           sessionCall(
             client["host.sessions.connectorsReconnect"]({ handle, name }),

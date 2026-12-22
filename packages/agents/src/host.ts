@@ -340,6 +340,14 @@ export type ConnectorSignInStart = { readonly authorizationUrl: string } | "star
 /** The session's MCP connectors. */
 export interface AgentConnectors {
   readonly status: Effect.Effect<ReadonlyArray<ConnectorStatus>, AgentUnavailable>;
+  /**
+   * `status` for the named servers, for a caller that asks again and again: it opens no connection
+   * to any other server. It may still list others, and leaves out a name the session doesn't have.
+   * Absent when `status` itself opens none.
+   */
+  statusOf?(
+    names: ReadonlyArray<string>,
+  ): Effect.Effect<ReadonlyArray<ConnectorStatus>, AgentUnavailable>;
   reconnect(name: string): Effect.Effect<void, AgentUnavailable>;
   /** `restart` when the change only applies once the session reopens. */
   setEnabled(

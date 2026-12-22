@@ -50,3 +50,13 @@ export const CODEX_AUTO_REVIEW_VERSION = "0.166.0";
 /** Whether `cliVersion` takes Codex's automatic approvals reviewer (`CODEX_AUTO_REVIEW_VERSION`). */
 export const codexAutoReviewSupported = (cliVersion: string | undefined): boolean =>
   compareCodexVersion(cliVersion, CODEX_AUTO_REVIEW_VERSION) >= 0;
+
+/**
+ * The oldest Codex CLI whose `mcpServerStatus/list` takes a `serverName` and answers it from the
+ * thread's own connection. An older one ignores the name and lists every server.
+ */
+export const CODEX_ONE_SERVER_STATUS_VERSION = "0.159.0";
+
+/** Whether `cliVersion` can be asked for one server's status (`CODEX_ONE_SERVER_STATUS_VERSION`). */
+export const codexOneServerStatusSupported = (cliVersion: string | undefined): boolean =>
+  compareCodexVersion(cliVersion, CODEX_ONE_SERVER_STATUS_VERSION) >= 0;
