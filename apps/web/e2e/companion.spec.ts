@@ -860,7 +860,7 @@ test("a right-click on the icon opens Customize; the background opacity applies 
 
   const backdrop = () =>
     page.evaluate(() => document.documentElement.style.getPropertyValue("--companion-backdrop"));
-  await expect(customize.getByText("58%")).toBeVisible();
+  await expect(customize.getByText("90%")).toBeVisible();
   await page.getByTestId("companion-backdrop").fill("0.45");
   await expect(customize.getByText("45%")).toBeVisible();
   await expect.poll(backdrop).toBe("45%");
@@ -881,7 +881,7 @@ test("a right-click on the icon opens Customize; the background opacity applies 
   await page.getByTestId("companion-reconnect").click();
   await expect(customize.getByText(/^Reconnect(ed|s after this turn)$/)).toBeVisible();
   await page.getByTestId("companion-reset-backdrop").click();
-  await expect(customize.getByText("58%")).toBeVisible();
+  await expect(customize.getByText("90%")).toBeVisible();
   await expect.poll(backdrop).toBe("");
   await expect(page.getByTestId("companion-reset-backdrop")).toBeDisabled();
 });

@@ -396,55 +396,6 @@ export function Say({
           }}
         />
 
-        <div ref={controls} className="companion-controls">
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            className="companion-more rounded-full"
-            aria-label={toolsOpen ? "Hide more" : "More"}
-            aria-expanded={toolsOpen}
-            aria-controls="companion-tools"
-            data-testid="companion-more"
-            onClick={() => setToolsOpen(!toolsOpen)}
-          >
-            <Plus />
-          </Button>
-
-          <span
-            id="companion-tools"
-            data-testid="companion-tools"
-            data-open={toolsOpen || undefined}
-            className="companion-tools"
-            onClick={() => setToolsOpen(false)}
-          >
-            <CompanionIcon
-              kind="attach"
-              label="Attach files"
-              testId="companion-attach"
-              onClick={() => picker.current?.click()}
-              className="companion-tool"
-            />
-            {tools}
-            <LookTool />
-            {(sees || allowedShown) && (
-              <CompanionIcon
-                kind="screen"
-                label={
-                  skipScreen
-                    ? "Not sending what you're in this time"
-                    : sees
-                      ? "What your message carries of your screen"
-                      : "Looks allowed in this thread"
-                }
-                testId="companion-screen"
-                pressed={screenShown}
-                onClick={() => setScreenShown(!screenShown)}
-                className={cn("companion-tool", skipScreen && "companion-tool-on")}
-              />
-            )}
-          </span>
-        </div>
         <label className="companion-field">
           <textarea
             id="companion-input"
@@ -494,6 +445,55 @@ export function Say({
             className="companion-input min-w-0 resize-none bg-transparent outline-none [field-sizing:content]"
           />
         </label>
+        <div ref={controls} className="companion-controls">
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            className="companion-more rounded-full"
+            aria-label={toolsOpen ? "Hide more" : "More"}
+            aria-expanded={toolsOpen}
+            aria-controls="companion-tools"
+            data-testid="companion-more"
+            onClick={() => setToolsOpen(!toolsOpen)}
+          >
+            <Plus />
+          </Button>
+
+          <span
+            id="companion-tools"
+            data-testid="companion-tools"
+            data-open={toolsOpen || undefined}
+            className="companion-tools"
+            onClick={() => setToolsOpen(false)}
+          >
+            <CompanionIcon
+              kind="attach"
+              label="Attach files"
+              testId="companion-attach"
+              onClick={() => picker.current?.click()}
+              className="companion-tool"
+            />
+            {tools}
+            <LookTool />
+            {(sees || allowedShown) && (
+              <CompanionIcon
+                kind="screen"
+                label={
+                  skipScreen
+                    ? "Not sending what you're in this time"
+                    : sees
+                      ? "What your message carries of your screen"
+                      : "Looks allowed in this thread"
+                }
+                testId="companion-screen"
+                pressed={screenShown}
+                onClick={() => setScreenShown(!screenShown)}
+                className={cn("companion-tool", skipScreen && "companion-tool-on")}
+              />
+            )}
+          </span>
+        </div>
         <Button
           type="submit"
           size="icon-sm"

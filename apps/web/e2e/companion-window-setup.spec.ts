@@ -74,9 +74,13 @@ test("the companion's window waits for the carried setup before it holds keys or
   await page.getByTestId("companion-avatar").click();
   const input = page.getByTestId("companion-bubble").getByLabel("Message the orchestrator");
   await input.fill("Not before the setup is in");
-  await expect(
-    page.getByTestId("companion-bubble").getByRole("button", { name: "Send" }),
-  ).toBeDisabled();
+  const blocked = page
+    .getByTestId("companion-bubble")
+    .getByRole("button", { name: "Send", exact: true, includeHidden: true });
+  await expect(blocked).toBeDisabled();
+  await expect(blocked).toBeHidden();
+  await input.press("Enter");
+  await expect(input).toHaveValue("Not before the setup is in");
   expect(await held(page)).toEqual([]);
 
   const carried = await setupWith(page, { summon: "", talk: "Control+Alt+V", pings: false });
