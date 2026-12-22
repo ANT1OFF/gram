@@ -1,5 +1,52 @@
 # Changelog
 
+## [2.2.0](https://github.com/ANT1OFF/gram/compare/v2.1.1...v2.2.0) (2026-12-22)
+
+
+### Features
+
+* **companion:** show a hosted server's companion in the desktop window ([#1437](https://github.com/ANT1OFF/gram/issues/1437)) ([5215b64](https://github.com/ANT1OFF/gram/commit/5215b648288080079cb69d2fd715c74987faca5d))
+* **hosts:** let a chat go on after its cleaned-up machine was removed ([#1468](https://github.com/ANT1OFF/gram/issues/1468)) ([a99c9ea](https://github.com/ANT1OFF/gram/commit/a99c9ea68542518e10b0049e16dcab0659215665))
+* install a repository's dependencies before an agent's first turn ([#1476](https://github.com/ANT1OFF/gram/issues/1476)) ([2deb53a](https://github.com/ANT1OFF/gram/commit/2deb53a523a6386def2d046214d0e033df0a46b5))
+* keep in the transcript that an agent's conversation wasn't found ([#1443](https://github.com/ANT1OFF/gram/issues/1443)) ([0bfc872](https://github.com/ANT1OFF/gram/commit/0bfc872a07a56500455dae9cc1b754d3e2f84dda))
+* **orchestrator:** send the person only what is meant for them ([#1480](https://github.com/ANT1OFF/gram/issues/1480)) ([9e9acc9](https://github.com/ANT1OFF/gram/commit/9e9acc9bd523c2355559277db5afba7b27b8cc64))
+* run a setup script that a hosted machine's provider saved for a repository ([#1478](https://github.com/ANT1OFF/gram/issues/1478)) ([f89405d](https://github.com/ANT1OFF/gram/commit/f89405d20e897de481fb2eca46a09b3dfad4c0fe))
+* **server:** carry on a turn that a restart or a lost machine cut off ([#1448](https://github.com/ANT1OFF/gram/issues/1448)) ([5c735bc](https://github.com/ANT1OFF/gram/commit/5c735bc28ebc76de502aa094f3da7ca71af84b75))
+* **server:** keep a thread's changes in the object store ([#1462](https://github.com/ANT1OFF/gram/issues/1462)) ([6e12013](https://github.com/ANT1OFF/gram/commit/6e120135e174de6060fc47c8e65dbcc2a76d3a29))
+* **server:** keep joined machines' agents working while a headless Gram restarts ([#1444](https://github.com/ANT1OFF/gram/issues/1444)) ([81f44ac](https://github.com/ANT1OFF/gram/commit/81f44ac59718154451c97ac3fc835601a0b84073))
+* **server:** keep orchestrator memory in a deployment's own store ([#1465](https://github.com/ANT1OFF/gram/issues/1465)) ([af81538](https://github.com/ANT1OFF/gram/commit/af81538a16a4e5cf2db4b14fc85aa6306276f4bc))
+* **server:** let an outside scheduler list routines and watch for their events ([#1463](https://github.com/ANT1OFF/gram/issues/1463)) ([6809a8b](https://github.com/ANT1OFF/gram/commit/6809a8bc13c609a9f05fbab0e636973ed55eec58))
+* **server:** open a thread's dev server on the person's own computer ([#1460](https://github.com/ANT1OFF/gram/issues/1460)) ([d53f6e4](https://github.com/ANT1OFF/gram/commit/d53f6e46eae0fc8386bfd83699786cfc7a402d6e))
+* **server:** tell an outside scheduler which pull requests agents wait on ([#1461](https://github.com/ANT1OFF/gram/issues/1461)) ([b1c2eab](https://github.com/ANT1OFF/gram/commit/b1c2eab663520379d7c2b47593c9feae5f41668a))
+* side chats, questions beside a thread that a read-only session answers ([#1481](https://github.com/ANT1OFF/gram/issues/1481)) ([276e8c0](https://github.com/ANT1OFF/gram/commit/276e8c0dd51e3bc632121c80092f4b37afa10cc4))
+* **threads:** a plain chat view, with answers sent through message_user ([#1435](https://github.com/ANT1OFF/gram/issues/1435)) ([a58a50a](https://github.com/ANT1OFF/gram/commit/a58a50a597725f8128d75c527ba4cc9ef7b35458))
+
+
+### Bug Fixes
+
+* **agents:** stop passing Codex the removed exec_policy setting ([#1458](https://github.com/ANT1OFF/gram/issues/1458)) ([775620c](https://github.com/ANT1OFF/gram/commit/775620c6079f9a305f9e654c766955487b9af7e6))
+* **companion:** keep the icon bright on hover and move Activity out of the top row ([#1469](https://github.com/ANT1OFF/gram/issues/1469)) ([7f80ff8](https://github.com/ANT1OFF/gram/commit/7f80ff8010c46bdaea6f4e9c5c67a0ae06368aee))
+* **device:** dial a lent workspace again as soon as the person opens it ([#1455](https://github.com/ANT1OFF/gram/issues/1455)) ([253acf1](https://github.com/ANT1OFF/gram/commit/253acf16abbf345c9127c3998ac24ee0d710dc1a))
+* **grok:** go on in a new session when a new machine lacks the old conversation ([#1474](https://github.com/ANT1OFF/gram/issues/1474)) ([8bb3297](https://github.com/ANT1OFF/gram/commit/8bb32970129c9d0ed52d7ea417de5ef5f9788336))
+* **grok:** read a long connector answer in Auto without a card ([#1483](https://github.com/ANT1OFF/gram/issues/1483)) ([d105f84](https://github.com/ANT1OFF/gram/commit/d105f84d3c52010fc201d777b5d4e2bd3985ad18))
+* leave an orchestrator alone whose agent doesn't know its model ([942da4a](https://github.com/ANT1OFF/gram/commit/942da4a6bc854178f1ac05cdd34ee390b43134f4))
+* **opencode:** go on with the recent turns when a new machine lacks the old conversation ([#1479](https://github.com/ANT1OFF/gram/issues/1479)) ([b29b37b](https://github.com/ANT1OFF/gram/commit/b29b37b55399b2edbb8ee141539243caf1351c4c))
+* **server:** check the lent browser without reconnecting Codex's other servers ([#1473](https://github.com/ANT1OFF/gram/issues/1473)) ([fd42e7e](https://github.com/ANT1OFF/gram/commit/fd42e7e42b28ccdd9a78f03974bf5ccf243a933b))
+* **server:** keep companion pictures out of the object store ([#1456](https://github.com/ANT1OFF/gram/issues/1456)) ([d0acac8](https://github.com/ANT1OFF/gram/commit/d0acac84c1979270323b106fbad9e4b4672b1350))
+* **server:** open a thread again after its merged branch was deleted ([#1467](https://github.com/ANT1OFF/gram/issues/1467)) ([ce4110f](https://github.com/ANT1OFF/gram/commit/ce4110f462ae2e73084a755b7d357c3f710af490))
+* **server:** open the app while one thread's machine is away ([#1471](https://github.com/ANT1OFF/gram/issues/1471)) ([c53d2e1](https://github.com/ANT1OFF/gram/commit/c53d2e1c2e33ad5f4625f9dc8a84e68160a8dad5))
+* stop retrying a thread that can't start, and say why Grok Build doesn't know its model ([#1472](https://github.com/ANT1OFF/gram/issues/1472)) ([d8d6062](https://github.com/ANT1OFF/gram/commit/d8d6062d87dd0e695f2f6a7ecfb3fdd395d38dca))
+* wake a stopped machine for a family-named session, and answer an unconfirmed steer ([#1464](https://github.com/ANT1OFF/gram/issues/1464)) ([c8a170a](https://github.com/ANT1OFF/gram/commit/c8a170a59c36f0b071b2a89aa8e8424b756aabce))
+* **web:** keep an embedder's page when its title changes ([#1466](https://github.com/ANT1OFF/gram/issues/1466)) ([c5c436b](https://github.com/ANT1OFF/gram/commit/c5c436b41d699b340996331e45613e0fd240324d))
+* **web:** keep the app up when code doesn't load ([942da4a](https://github.com/ANT1OFF/gram/commit/942da4a6bc854178f1ac05cdd34ee390b43134f4))
+
+
+### Performance Improvements
+
+* send tool output when its row is open ([#1477](https://github.com/ANT1OFF/gram/issues/1477)) ([888dcfb](https://github.com/ANT1OFF/gram/commit/888dcfb113aad66ef55d94b7f0ce8dda6512e11f))
+* serve reconnecting windows and the embedded first page sooner ([#1457](https://github.com/ANT1OFF/gram/issues/1457)) ([942da4a](https://github.com/ANT1OFF/gram/commit/942da4a6bc854178f1ac05cdd34ee390b43134f4))
+* start a server with a long history sooner ([#1470](https://github.com/ANT1OFF/gram/issues/1470)) ([3481235](https://github.com/ANT1OFF/gram/commit/3481235f128d56d603e38161e0f4961b588970d7))
+
 ## [2.1.1](https://github.com/ANT1OFF/gram/compare/v2.1.0...v2.1.1) (2026-12-22)
 
 
