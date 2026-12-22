@@ -158,7 +158,14 @@ const GROK: AcpAgentSpec = {
       const applyModel = (wanted: string | undefined, effort: ReasoningVariant | undefined) =>
         Effect.gen(function* () {
           if (wanted !== undefined && wanted !== "" && wanted !== "default" && wanted !== model) {
-            yield* call("Grok Build didn't change model", "session/set_model", {
+            const offered = records(modelState["availableModels"]).flatMap(
+              (each) => text(each["modelId"]) ?? [],
+            );
+            const what =
+              offered.length === 0 || offered.includes(wanted)
+                ? "Grok Build didn't change model"
+                : `Grok Build offers only ${offered.join(", ")} here, not ${wanted}. If that model should be there, its Grok login is missing or was refused`;
+            yield* call(what, "session/set_model", {
               sessionId: id,
               modelId: wanted,
             });
