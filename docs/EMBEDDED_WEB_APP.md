@@ -785,6 +785,18 @@ await mountGram({ element, server, appearance: "device" });
 
 The rest of the settings (the sidebar and panel, the overview) are still the server's.
 
+An app with accounts of its own can carry the mode and the built-in palette between a person's
+devices through the handle's `look`. `set` applies what you saved and `onChange` tells you of each
+choice the person makes, not of what `set` applied:
+
+```tsx
+const { look } = await mountGram({ element, server, appearance: "device" });
+look.set(saved);
+look.onChange((picked) => save(picked));
+```
+
+A palette the person made themselves stays on their device: `look` then names no palette.
+
 ### Gram's palette as data
 
 An app that draws its own pages in Gram's colours, and would rather not run Gram's code to learn
