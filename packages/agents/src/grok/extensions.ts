@@ -130,10 +130,13 @@ export const autoAnswer = (
       true,
     command,
     guarded,
+    ...(guarded.length === 0 ? {} : { guardedSpelling: WILDCARD_GROK_FOLDER }),
     guardedLine:
       command === undefined || saved === undefined ? undefined : besideSaved(command, saved),
   });
 };
+
+const WILDCARD_GROK_FOLDER = /(?<![^\s/=])[*?]+\/\.grok(?![\w-])/i;
 
 const LEAVES_FOLDER = new RegExp(
   [

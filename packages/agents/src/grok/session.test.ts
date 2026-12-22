@@ -87,6 +87,35 @@ describe("Grok Build permissions", () => {
     ).toBeUndefined();
   });
 
+  it("reads a name split up in a command as the shell would join it", () => {
+    const guarded = guardedHome("/data/grok-owned-home");
+    const asks = (line: string) => autoAnswer("auto", "all", command(line), ROOTS, guarded);
+    for (const line of [
+      "echo x > /data/grok-own''ed-home/x",
+      'python3 write.py /data/grok-own""ed-home/x',
+      "python3 write.py /data/grok-own\\ed-home/x",
+      "python3 write.py /data/grok-own\\\ned-home/x",
+      "python3 write.py $'/data/\\x67rok-owned-home/x'",
+      "python3 write.py $'/data/grok-own\\145d-home/x'",
+      'd=/data/grok-own; echo x > "${d}ed-home/x"',
+      "a=ed-home; echo x > /data/grok-own$a/x",
+      "echo x > /data/grok-$(whoami)-home/x",
+      "echo x > /data/grok-`whoami`-home/x",
+      "cat $GROK_HO''ME/config.toml",
+      "echo x | tee /data/*/.grok/hooks/x",
+      "python3 -c \"import glob; print(glob.glob('/data/*/.grok/hooks'))\"",
+    ])
+      expect(asks(line), line).toBeUndefined();
+    for (const line of [
+      'echo "$HOME/notes" ${PWD}/src/*.ts',
+      'for f in *.ts; do wc -l "$f" "${f%.ts}.js"; done',
+      "awk '{print $1\"s\"}' names.txt",
+      "cat $HOME/.grok/config.toml",
+      "ls /data/*/src",
+    ])
+      expect(asks(line), line).toBe("allow");
+  });
+
   describe("a long connector answer Grok saved under its own home", () => {
     const home = "/data/grok-owned-home";
     const folder = `${home}/.grok/sessions/%2Fdata%2Fthreads%2Ft1/s-1/mcp`;

@@ -177,11 +177,14 @@ const shellGlobAsPattern = (step: string): RegExp | undefined => {
   }
 };
 
-const globsGuarded = (line: string, guarded: ReadonlySet<string>) =>
+const MIN_SPELLED_BY_SUBSTITUTION = 4;
+
+const globsGuarded = (line: string, guarded: ReadonlySet<string>, minSpelled = 0) =>
   line
     .split(/[\s;&|()<>'"`=]+/)
     .flatMap((word) => word.split(/[\\/]/))
     .filter((step) => GLOB.test(step) && !/^[*?]+$/.test(step))
+    .filter((step) => step.replace(/\[[^\]]*\]|[*?{},]/g, "").length >= minSpelled)
     .some((step) => {
       const pattern = shellGlobAsPattern(step);
       return (
@@ -191,6 +194,27 @@ const globsGuarded = (line: string, guarded: ReadonlySet<string>) =>
         )
       );
     });
+
+const asShellJoins = (command: string): string =>
+  command
+    .replace(/\\x([0-9a-f]{2})|\\([0-7]{3})/gi, (_, hex: string | undefined, octal: string) =>
+      String.fromCharCode(hex === undefined ? parseInt(octal, 8) : parseInt(hex, 16)),
+    )
+    .replace(/\\\r?\n/g, "")
+    .replace(/["'\\]/g, "");
+
+const SHELL_SUBSTITUTION = /\$\([^()]*\)|`[^`]*`|\$\{[^{}]*\}|\$(?:\w+|[@*#?!$-])/g;
+
+const lineGuarded = (command: string, guarded: ReadonlySet<string>): boolean => {
+  const joined = asShellJoins(command).toLowerCase();
+  const named = [command.toLowerCase(), joined].some(
+    (line) => [...guarded].some((name) => line.includes(name)) || globsGuarded(line, guarded),
+  );
+  return (
+    named ||
+    globsGuarded(joined.replace(SHELL_SUBSTITUTION, "*"), guarded, MIN_SPELLED_BY_SUBSTITUTION)
+  );
+};
 
 const guardedLanding = (path: string): string | undefined => {
   const real = landing(path);
@@ -215,10 +239,11 @@ const namedPaths = (call: Json, keys: ReadonlyArray<string>) => {
 
 /**
  * Whether a call that may change files touches one of the `guarded` folders, whose contents the
- * agent loads as its own config: its `command` line mentions one, or has a shell glob step that
- * would match one (`antigravity-own*`, `.agen?s`; a step of wildcards alone names nothing in
- * particular and, as in the shell, only a step starting with a dot matches a name that does), a
- * path it names (its `locations`
+ * agent loads as its own config: its `command` line names one, as it stands or as the shell would
+ * join it (quotes, backslashes and `$'…'` codes read), or a variable completes a name (`conf$x`), or
+ * matches `spelling`, or has a shell glob step that would match one (`antigravity-own*`, `.agen?s`; a step of wildcards
+ * alone names nothing in particular and, as in the shell, only a step starting with a dot matches a
+ * name that does), a path it names (its `locations`
  * and its input's `keys`) runs through one, cannot be resolved safely, or a writing
  * call, or one of kind `other` with no command line, names no path at all.
  */
@@ -228,17 +253,17 @@ export const touchesGuarded = (
   keys: ReadonlyArray<string>,
   guarded: ReadonlyArray<string>,
   command?: string,
+  spelling?: RegExp,
 ): boolean => {
   if (guarded.length === 0) return false;
   const names = new Set(guarded.map((name) => name.toLowerCase()));
-  const line = command?.toLowerCase();
-  if (line !== undefined && [...names].some((name) => line.includes(name))) return true;
-  if (line !== undefined && globsGuarded(line, names)) return true;
+  if (command !== undefined && lineGuarded(command, names)) return true;
+  if (command !== undefined && spelling?.test(asShellJoins(command)) === true) return true;
   const kind = text(call["kind"]) ?? "other";
   if (kind === "execute" || READING_KINDS.has(kind)) return false;
   const named = namedPaths(call, keys);
   if (named.length === 0)
-    return WRITING_KINDS.has(kind) || (kind === "other" && line === undefined);
+    return WRITING_KINDS.has(kind) || (kind === "other" && command === undefined);
   const cwd = roots[0] ?? "/";
   return named.some((path) => {
     const absolute = resolve(cwd, path);
@@ -266,6 +291,8 @@ export interface CallFacts {
   readonly guarded?: ReadonlyArray<string>;
   /** The command line `guarded` is looked for in, when not `command` as it stands. */
   readonly guardedLine?: string | undefined;
+  /** A way to a guarded folder that spells none of its `guarded` names. */
+  readonly guardedSpelling?: RegExp;
 }
 
 /**
@@ -289,7 +316,14 @@ export const answerItself = (
   const keys = [...EDIT_PATH_KEYS, ...(facts.editKeys ?? [])];
   if (
     mode !== "bypassPermissions" &&
-    touchesGuarded(call, roots, keys, facts.guarded ?? [], facts.guardedLine ?? facts.command)
+    touchesGuarded(
+      call,
+      roots,
+      keys,
+      facts.guarded ?? [],
+      facts.guardedLine ?? facts.command,
+      facts.guardedSpelling,
+    )
   )
     return undefined;
   const kind = text(call["kind"]) ?? "other";
