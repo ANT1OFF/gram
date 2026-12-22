@@ -820,7 +820,8 @@ field with a `prefix` or `suffix` such as a unit), `Meter` (a share from 0 to 1,
 and red when spent, or the `tone` you give it), `Popover` (hung from a `trigger` button, as the
 title bar's are), `AgentIcon` (an agent's mark in its provider's brand colour) and the class
 joiner `cn`. For a page of settings it has the pieces Settings is
-built from: `Page` (the column with the page's title, a line on what it is for and its actions),
+built from: `Page` (the column with the page's title, a line on what it is for and its actions; it
+keeps its content when the title changes, so give it a `key` where another record should start afresh),
 `SettingsGroup` (a titled card), `SettingRow` (a setting's name and description with its control
 at the right, and an `error` under it), `Field` (a label over its control), `OptionGroup` (a
 segmented control) and `Toggle` (a row with a switch). They are the
