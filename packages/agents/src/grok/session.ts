@@ -36,6 +36,7 @@ import {
   grokModels,
   grokPermission,
   guardedHome,
+  savedResults,
   permissionParams,
 } from "./extensions.ts";
 import { grokToolName, makeGrokMapper, toolFor } from "./mapper.ts";
@@ -287,10 +288,21 @@ const readBilling = (config: GrokHostConfig) =>
  * the Agent Client Protocol. Grok keeps the session; Gram resumes it by id.
  */
 export const makeGrokHost = (config: GrokHostConfig): Effect.Effect<AgentHost> => {
-  const guarded = config.homeFolder === undefined ? [] : guardedHome(config.homeFolder);
+  const { homeFolder } = config;
+  const guarded = homeFolder === undefined ? [] : guardedHome(homeFolder);
   const spec: AcpAgentSpec = {
     ...GROK,
-    autoAnswer: (mode, gate, call, roots) => autoAnswer(mode, gate, call, roots, guarded),
+    autoAnswer: (mode, gate, call, roots, _server, sessionId) =>
+      autoAnswer(
+        mode,
+        gate,
+        call,
+        roots,
+        guarded,
+        homeFolder === undefined || sessionId === undefined
+          ? undefined
+          : savedResults(homeFolder, sessionId),
+      ),
   };
   return Effect.succeed(
     makeAcpHost(config, spec, {

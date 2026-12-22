@@ -264,6 +264,8 @@ export interface CallFacts {
   readonly autoAsks?: boolean;
   /** Folders the agent loads its own config from, so a change in one shows its card outside Bypass. */
   readonly guarded?: ReadonlyArray<string>;
+  /** The command line `guarded` is looked for in, when not `command` as it stands. */
+  readonly guardedLine?: string | undefined;
 }
 
 /**
@@ -287,7 +289,7 @@ export const answerItself = (
   const keys = [...EDIT_PATH_KEYS, ...(facts.editKeys ?? [])];
   if (
     mode !== "bypassPermissions" &&
-    touchesGuarded(call, roots, keys, facts.guarded ?? [], facts.command)
+    touchesGuarded(call, roots, keys, facts.guarded ?? [], facts.guardedLine ?? facts.command)
   )
     return undefined;
   const kind = text(call["kind"]) ?? "other";
