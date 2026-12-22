@@ -3,6 +3,7 @@ import { hidesText, type Checkout, type WorktreeHookKind } from "@gram/contracts
 import { git, realPath, type Proc } from "@gram/git";
 import * as Effect from "effect/Effect";
 import { isolatedGitOptions } from "../git/isolated-git.ts";
+import { automaticSetupFor } from "./worktree-automatic-setup.ts";
 
 export const WORKTREE_HOOK_VERSION = 1;
 const MAX_SCRIPT_BYTES = 64 * 1024;
@@ -17,6 +18,8 @@ export interface WorktreeHookSource {
   readonly fingerprint: string;
   readonly script: string;
   readonly interpreter: string;
+  /** Gram chose this install from the committed lockfiles; the repository commits no setup hook. */
+  readonly automatic?: true;
 }
 
 export type WorktreeHookLookup =
@@ -50,6 +53,7 @@ export const resolveWorktreeHook = (
   kind: WorktreeHookKind,
   expectedRevision?: string,
   sourceAllowed?: (entry: { path: string; mode: string; oid: string }) => boolean,
+  lookup: { readonly automatic?: boolean } = {},
 ): Effect.Effect<WorktreeHookLookup, never, Proc> =>
   Effect.gen(function* () {
     const options = {
@@ -114,5 +118,29 @@ export const resolveWorktreeHook = (
         source: { kind, path, revision, tree, fingerprint, script, interpreter },
       };
     }
-    return { status: "absent" };
+    if (kind !== "setup" || lookup.automatic !== true) return { status: "absent" };
+
+    const root = yield* gitText(["ls-tree", "-z", tree]);
+    if (root === undefined) return { status: "absent" };
+    const automatic = automaticSetupFor(
+      root.split("\0").flatMap((row) => {
+        const entry = ENTRY.exec(row);
+        return entry?.[2] === "blob" && entry[4] !== undefined ? [entry[4]] : [];
+      }),
+    );
+    if (automatic === undefined) return { status: "absent" };
+    const { path, script } = automatic;
+    return {
+      status: "found",
+      source: {
+        kind,
+        path,
+        revision,
+        tree,
+        fingerprint: worktreeHookFingerprint(path, script),
+        script,
+        interpreter: "/bin/sh",
+        automatic: true,
+      },
+    };
   });

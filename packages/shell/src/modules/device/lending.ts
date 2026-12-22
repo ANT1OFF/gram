@@ -6,6 +6,7 @@ import {
   type DeviceId,
   type HostedDiscovery,
 } from "@gram/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
@@ -93,6 +94,11 @@ export interface ServerLending {
   /** Starts a connection for each workspace lent now, and ends the others. Call on any change. */
   readonly sync: () => void;
   /**
+   * Dials a workspace again at once if it is waiting to, and waits briefly between the dials
+   * after it: the person is looking at the workspace, so one that was asleep is starting.
+   */
+  readonly dialSoon: (workspace: string) => void;
+  /**
    * Ends every connection, with what was waiting on the person refused for `why`. "paused" when
    * the server was paused; "away" for everything else.
    */
@@ -105,6 +111,8 @@ interface Running {
   gate?: DeviceGate | undefined;
   fiber?: Fiber.Fiber<void> | undefined;
   closing?: boolean;
+  nextWaitMs: number;
+  dialsAgain?: Deferred.Deferred<void> | undefined;
 }
 
 /**
@@ -211,16 +219,19 @@ export const makeServerLending = (
 
     const loop = (id: string, entry: Running) =>
       Effect.gen(function* () {
-        let wait = first;
         for (;;) {
           if (!mayLend() || lentNow(id) === undefined) return;
           const end = yield* once(id, entry).pipe(
             Effect.catchCause(() => Effect.succeed("failed" as const)),
           );
           if (end === "signed-out") return;
-          if (end === "lasted") wait = first;
-          yield* Effect.sleep(wait);
-          wait = Math.min(wait * 2, LENDING_RETRY_MOST_MS);
+          if (end === "lasted") entry.nextWaitMs = first;
+          const wait = entry.nextWaitMs;
+          entry.nextWaitMs = Math.min(wait * 2, LENDING_RETRY_MOST_MS);
+          const dialsAgain = Deferred.makeUnsafe<void>();
+          entry.dialsAgain = dialsAgain;
+          yield* Effect.raceFirst(Effect.sleep(wait), Deferred.await(dialsAgain));
+          entry.dialsAgain = undefined;
         }
       });
 
@@ -265,7 +276,7 @@ export const makeServerLending = (
           void end(id, options.limits.paused() ? "paused" : "away").catch(() => undefined);
       for (const id of lent) {
         if (running.has(id)) continue;
-        const entry: Running = {};
+        const entry: Running = { nextWaitMs: first };
         running.set(id, entry);
         entry.fiber = runIn(
           id,
@@ -284,6 +295,13 @@ export const makeServerLending = (
       sync: () => {
         stopped = false;
         lendAgain();
+      },
+      dialSoon: (id) => {
+        const entry = running.get(id);
+        if (entry === undefined) return;
+        entry.nextWaitMs = first;
+        if (entry.dialsAgain !== undefined)
+          Effect.runSync(Deferred.succeed(entry.dialsAgain, undefined));
       },
       stop: async (why) => {
         stopped = true;

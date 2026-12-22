@@ -269,6 +269,8 @@ export interface HostedDevice
     workspace: string,
     thread: string,
   ) => SignedTurnGrant | undefined;
+  /** The person opened `workspace`: a lent connection to it that waits to dial again dials now. */
+  readonly dialSoon: (origin: string, workspace: string) => void;
   /** Where the server's own site shows `workspace`, for its window or, where it names one, a pane. */
   readonly sitePage: (
     origin: string,
@@ -1176,6 +1178,8 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
         return undefined;
       return server.grants.mint({ origin, workspace, thread });
     },
+
+    dialSoon: (origin, workspace) => known(origin)?.lending?.dialSoon(workspace),
 
     sitePage: (origin, workspace, place = "window") => {
       const server = known(origin);

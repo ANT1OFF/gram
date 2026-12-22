@@ -115,6 +115,8 @@ export interface SiteWindowsOptions {
     workspace: string,
     thread: string,
   ) => SignedTurnGrant | undefined;
+  /** The person opened a page of `workspace` on `origin`'s site, or came back to its window. */
+  readonly visited?: (origin: string, workspace: string) => void;
   /** A link the site opens elsewhere, through the app's link-trust prompt. */
   readonly openLink: (url: string, from: BrowserWindow) => void;
   /**
@@ -301,7 +303,10 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
     contents.on("did-start-navigation", (navigation) => {
       if (navigation.isMainFrame && !navigation.isSameDocument) moved();
     });
-    contents.on("did-navigate", moved);
+    contents.on("did-navigate", () => {
+      moved();
+      options.visited?.(origin, workspace);
+    });
     sites.set(contents, { origin, workspace, gestures, owner, shown });
     return {
       ...gestures,
@@ -341,6 +346,7 @@ export const makeSiteWindows = (options: SiteWindowsOptions) => {
       if (there !== undefined && !there.isDestroyed()) {
         there.show();
         there.focus();
+        options.visited?.(origin, workspace);
         return;
       }
       const partition = partitionOf(origin);

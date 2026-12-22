@@ -33,6 +33,9 @@ import type {
   ThreadStatus,
   ThreadSummary,
   ThreadHistoryPage,
+  ToolCallRef,
+  ToolOutput,
+  ToolOutputEvent,
   ApprovalRequest,
   RestartMidTurn,
   RestartSessionResult,
@@ -42,6 +45,7 @@ import type {
 } from "@gram/contracts";
 import type { HistoryRewind, ThreadStoreShape } from "../persistence/thread-store.ts";
 import type * as Effect from "effect/Effect";
+import type * as Stream from "effect/Stream";
 import type { ResumeHold, QueueHold, TurnHold } from "./turn-holds.ts";
 import type * as Scope from "effect/Scope";
 import type { ThreadReplay } from "../events/event-hub.ts";
@@ -546,6 +550,19 @@ export interface ThreadRuntimesShape {
   ): Effect.Effect<ThreadReplay, ThreadNotFound>;
   /** A page of the thread's history before `before`, for a feed scrolled back to its start. */
   history(threadId: ThreadId, before: string): Effect.Effect<ThreadHistoryPage, ThreadNotFound>;
+  /** What the named tool calls returned, whole, for a feed that left it out (`deferOutputs`). */
+  toolOutputs(
+    threadId: ThreadId,
+    calls: ReadonlyArray<ToolCallRef>,
+  ): Effect.Effect<ReadonlyArray<ToolOutput>, ThreadNotFound>;
+  /**
+   * A running call's output as it comes, at most every `TOOL_OUTPUT_EVERY`, until the call ends:
+   * `toolOutputs` has what it then returned. Nothing is read or sent for a call nobody watches.
+   */
+  watchToolOutput(
+    threadId: ThreadId,
+    call: ToolCallRef,
+  ): Stream.Stream<ToolOutputEvent, ThreadNotFound>;
   /**
    * The thread's messages still streaming, as they stand now: a big one is stored less often than
    * its parts complete (`PERSIST_SPACING`), so what is stored can be behind. Empty for a thread at rest.

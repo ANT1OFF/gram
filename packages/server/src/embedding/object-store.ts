@@ -11,7 +11,7 @@ import { link, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "no
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fieldsOf, type ThreadId } from "@gram/contracts";
 import { tryRealPath } from "@gram/git";
-import { attachmentsDir } from "../attachments/attachments.ts";
+import { attachmentsDir, isCaptureFile } from "../attachments/attachments.ts";
 import { ServerConfig } from "../config.ts";
 import { EventHub, isThreadRemoved } from "../events/event-hub.ts";
 import type { OutsideService } from "./config.ts";
@@ -245,7 +245,8 @@ const make = (service: OutsideService, dataDir: string, on: Effect.Effect<boolea
       {
         prefix: "attachments",
         dir: attachmentsDir(dataDir),
-        keep: (relative: string) => !relative.startsWith("_"),
+        keep: (relative: string) =>
+          !relative.startsWith("_") && !isCaptureFile(join(attachmentsDir(dataDir), relative)),
       },
       {
         prefix: "docs",

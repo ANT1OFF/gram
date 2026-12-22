@@ -27,6 +27,9 @@ import type {
   ThreadLabels,
   ThreadPlan,
   ThreadSearchResult,
+  ToolCallRef,
+  ToolOutput,
+  ToolOutputEvent,
   TurnId,
   TurnUndoData,
   UserInput,
@@ -59,6 +62,14 @@ export interface ThreadsApi {
   ): AsyncIterable<ApiThreadFeedEvent>;
   /** The page of history before `before` (`thread.history`). */
   threadHistory(threadId: ThreadId, before: string): Promise<ThreadHistoryPage>;
+  /** What tool calls returned, whole, where the feed left it out (`thread.toolOutputs`). */
+  toolOutputs(threadId: ThreadId, calls: readonly ToolCallRef[]): Promise<readonly ToolOutput[]>;
+  /** A running call's output as it comes, resumed after a drop, until the call ends. */
+  watchToolOutput(
+    threadId: ThreadId,
+    call: ToolCallRef,
+    signal: AbortSignal,
+  ): AsyncIterable<ToolOutputEvent>;
   createThread(input: CreateThreadInput): Promise<Thread>;
   /**
    * `deviceGrant`: the grant a device the person lends signed for this message, which lets the

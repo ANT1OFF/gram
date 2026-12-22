@@ -1,6 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
 import * as FiberMap from "effect/FiberMap";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import {
   type Runtime,
   feedLocked,
@@ -25,6 +27,10 @@ import {
   type TurnEnd,
   type TurnId,
   type UsageSummary,
+  type ThreadNotFound,
+  type ToolOutput,
+  type ToolOutputEvent,
+  toolOutputEvent,
 } from "@gram/contracts";
 import { chunkOutput } from "../outputs/observed.ts";
 import { MessageAccumulator } from "./message-accumulator.ts";
@@ -41,6 +47,9 @@ export const SEARCH_REFRESH_MS = 5_000;
 
 /** The waits between a timed refresh's tries while another connection holds the write lock. */
 export const SEARCH_REFRESH_RETRY_MS = [100, 200, 400, 800, 1_600, 3_200] as const;
+
+/** How often a watched tool call's new output is sent. */
+export const TOOL_OUTPUT_EVERY = "100 millis";
 
 const monotonicMs = Effect.map(Clock.monotonicTimeNanos, (nanos) => Number(nanos / 1_000_000n));
 
@@ -513,96 +522,154 @@ export const makeFeedMethods = ({
   | "replay"
   | "liveMessages"
   | "history"
+  | "toolOutputs"
+  | "watchToolOutput"
   | "commandThreadsOn"
-> => ({
-  emitChunk: (threadId, chunk) =>
-    getRuntime(threadId).pipe(Effect.flatMap((rt) => locked(rt, appendDataPart(rt, chunk)))),
-  whileIdle: (threadId, effect, receipt) =>
+> => {
+  const partsOf = (threadId: ThreadId, messageId: MessageId) =>
     Effect.gen(function* () {
-      const rt = yield* getRuntime(threadId);
-      return yield* locked(
-        rt,
-        Effect.gen(function* () {
-          const busy =
-            rt.closing ||
-            rt.reserved ||
-            rt.reopening ||
-            rt.reopenOnIdle ||
-            rt.agentRunning ||
-            rt.launch !== undefined ||
-            rt.deliveries.size > 0 ||
-            !atRest(rt, true) ||
-            (yield* store.listRequests(threadId)).length > 0;
-          if (busy) {
-            return yield* new InvalidState({
-              message: "the thread is working, so its worktree was left alone",
-              threadId,
-              status: rt.status,
+      const open = runtimes.get(threadId)?.open.get(messageId);
+      if (open !== undefined) return (id: string) => open.accumulator.toolPart(id);
+      const stored = yield* store.getMessage(threadId, messageId);
+      const parts = new Map<string, Readonly<Record<string, unknown>>>();
+      for (const part of stored?.parts ?? [])
+        if ("toolCallId" in part) parts.set(part.toolCallId, { ...part });
+      return (id: string) => parts.get(id);
+    });
+
+  return {
+    emitChunk: (threadId, chunk) =>
+      getRuntime(threadId).pipe(Effect.flatMap((rt) => locked(rt, appendDataPart(rt, chunk)))),
+    whileIdle: (threadId, effect, receipt) =>
+      Effect.gen(function* () {
+        const rt = yield* getRuntime(threadId);
+        return yield* locked(
+          rt,
+          Effect.gen(function* () {
+            const busy =
+              rt.closing ||
+              rt.reserved ||
+              rt.reopening ||
+              rt.reopenOnIdle ||
+              rt.agentRunning ||
+              rt.launch !== undefined ||
+              rt.deliveries.size > 0 ||
+              !atRest(rt, true) ||
+              (yield* store.listRequests(threadId)).length > 0;
+            if (busy) {
+              return yield* new InvalidState({
+                message: "the thread is working, so its worktree was left alone",
+                threadId,
+                status: rt.status,
+              });
+            }
+            const result = yield* effect;
+            const chunk = receipt?.(result);
+            if (chunk !== undefined) yield* appendDataPart(rt, chunk);
+            return result;
+          }),
+        );
+      }),
+    updateDataPart: (threadId, messageId, chunk) =>
+      Effect.gen(function* () {
+        const rt = yield* getRuntime(threadId);
+        yield* locked(
+          rt,
+          Effect.gen(function* () {
+            const open = rt.open.get(MessageId.make(messageId));
+            if (open !== undefined) return yield* appendChunk(rt, open.messageId, chunk);
+            const message = yield* store.getMessage(threadId, messageId);
+            if (message !== undefined) yield* publishMessage(rt, withDataPart(message, chunk));
+          }),
+        );
+      }),
+    replay: (threadId, afterRev, from) =>
+      Effect.gen(function* () {
+        const rt = yield* getRuntime(threadId);
+        return yield* feedLocked(
+          rt,
+          Effect.gen(function* () {
+            const revision = yield* store.feedRevision(threadId);
+            const since =
+              afterRev !== undefined &&
+              revision !== undefined &&
+              afterRev >= revision.resetRev &&
+              afterRev <= revision.rev
+                ? yield* store.messagesSince(threadId, afterRev, RESUME_MAX_MESSAGES, from)
+                : undefined;
+            const recent =
+              since === undefined
+                ? yield* store.recentMessages(threadId, FEED_WINDOW_TURNS)
+                : undefined;
+            const messages = since ?? recent!.messages;
+            return {
+              messages: messages.filter((m) => !rt.open.has(MessageId.make(m.id))),
+              ...(since === undefined ? {} : { resumed: true }),
+              ...(recent?.earlier === true ? { earlier: true } : {}),
+              inFlight: [...rt.open.values()]
+                .flatMap((inFlight) => inFlight.items)
+                .toSorted((a, b) => a.seq - b.seq),
+              lastSeq: rt.seq,
+              rev: revision?.rev ?? 0,
+            };
+          }),
+        );
+      }),
+    commandThreadsOn: (host, since) =>
+      Effect.sync(() => commandThreadsOn(runtimes.values(), host, since)),
+    liveMessages: (threadId) =>
+      Effect.sync(() => {
+        const rt = runtimes.get(threadId);
+        return rt === undefined
+          ? []
+          : [...rt.open.values()].map((inFlight) => inFlight.accumulator.snapshot());
+      }),
+    history: (threadId, before) =>
+      getRuntime(threadId).pipe(
+        Effect.andThen(store.recentMessages(threadId, FEED_WINDOW_TURNS, before)),
+      ),
+    toolOutputs: (threadId, calls) =>
+      Effect.gen(function* () {
+        yield* getRuntime(threadId);
+        const byMessage = Map.groupBy(calls, (call) => call.messageId);
+        const outputs: Array<ToolOutput> = [];
+        for (const [messageId, named] of byMessage) {
+          const partOf = yield* partsOf(threadId, messageId);
+          for (const { toolCallId } of named) {
+            const part = partOf(toolCallId);
+            outputs.push({
+              messageId,
+              toolCallId,
+              ...(part?.["output"] === undefined ? {} : { output: part["output"] }),
+              ...(typeof part?.["errorText"] === "string" ? { errorText: part["errorText"] } : {}),
             });
           }
-          const result = yield* effect;
-          const chunk = receipt?.(result);
-          if (chunk !== undefined) yield* appendDataPart(rt, chunk);
-          return result;
-        }),
-      );
-    }),
-  updateDataPart: (threadId, messageId, chunk) =>
-    Effect.gen(function* () {
-      const rt = yield* getRuntime(threadId);
-      yield* locked(
-        rt,
+        }
+        return outputs;
+      }),
+    watchToolOutput: (threadId, { messageId, toolCallId }) =>
+      Stream.callback<ToolOutputEvent, ThreadNotFound>((queue) =>
         Effect.gen(function* () {
-          const open = rt.open.get(MessageId.make(messageId));
-          if (open !== undefined) return yield* appendChunk(rt, open.messageId, chunk);
-          const message = yield* store.getMessage(threadId, messageId);
-          if (message !== undefined) yield* publishMessage(rt, withDataPart(message, chunk));
-        }),
-      );
-    }),
-  replay: (threadId, afterRev, from) =>
-    Effect.gen(function* () {
-      const rt = yield* getRuntime(threadId);
-      return yield* feedLocked(
-        rt,
-        Effect.gen(function* () {
-          const revision = yield* store.feedRevision(threadId);
-          const since =
-            afterRev !== undefined &&
-            revision !== undefined &&
-            afterRev >= revision.resetRev &&
-            afterRev <= revision.rev
-              ? yield* store.messagesSince(threadId, afterRev, RESUME_MAX_MESSAGES, from)
-              : undefined;
-          const recent =
-            since === undefined
-              ? yield* store.recentMessages(threadId, FEED_WINDOW_TURNS)
-              : undefined;
-          const messages = since ?? recent!.messages;
-          return {
-            messages: messages.filter((m) => !rt.open.has(MessageId.make(m.id))),
-            ...(since === undefined ? {} : { resumed: true }),
-            ...(recent?.earlier === true ? { earlier: true } : {}),
-            inFlight: [...rt.open.values()]
-              .flatMap((inFlight) => inFlight.items)
-              .toSorted((a, b) => a.seq - b.seq),
-            lastSeq: rt.seq,
-            rev: revision?.rev ?? 0,
-          };
-        }),
-      );
-    }),
-  commandThreadsOn: (host, since) =>
-    Effect.sync(() => commandThreadsOn(runtimes.values(), host, since)),
-  liveMessages: (threadId) =>
-    Effect.sync(() => {
-      const rt = runtimes.get(threadId);
-      return rt === undefined
-        ? []
-        : [...rt.open.values()].map((inFlight) => inFlight.accumulator.snapshot());
-    }),
-  history: (threadId, before) =>
-    getRuntime(threadId).pipe(
-      Effect.andThen(store.recentMessages(threadId, FEED_WINDOW_TURNS, before)),
-    ),
-});
+          yield* getRuntime(threadId);
+          let sent: unknown;
+          for (;;) {
+            const part = (yield* partsOf(threadId, messageId))(toolCallId);
+            const over =
+              part === undefined ||
+              part["state"] === "output-error" ||
+              part["state"] === "output-denied" ||
+              (part["state"] === "output-available" && part["preliminary"] !== true);
+            if (over) break;
+            const output = part["output"];
+            if (output !== undefined && output !== sent) {
+              yield* Queue.offer(queue, toolOutputEvent(sent, output));
+              sent = output;
+            }
+            if (runtimes.get(threadId)?.open.has(messageId) !== true) break;
+            yield* Effect.sleep(TOOL_OUTPUT_EVERY);
+          }
+          yield* Queue.end(queue);
+        }).pipe(Effect.catchCause((cause) => Queue.failCause(queue, cause))),
+      ),
+  };
+};

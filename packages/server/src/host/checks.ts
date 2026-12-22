@@ -321,6 +321,9 @@ export const checksOn = (
                   ...(hostedHooks?.publicVariables === undefined
                     ? {}
                     : { publicVariables: hostedHooks.publicVariables }),
+                  ...(hostedHooks?.toolVariables === undefined
+                    ? {}
+                    : { toolVariables: hostedHooks.toolVariables }),
                   retain: () => {
                     retain = true;
                     markRetained(src);

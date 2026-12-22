@@ -39,43 +39,60 @@ export interface CommandSnapshot {
   readonly background: boolean;
 }
 
-const callOf = (
-  messages: readonly GramUIMessage[],
-  toolCallId: string,
-): AnyToolPart | undefined => {
-  for (const message of messages.toReversed()) {
-    for (const part of message.parts) {
-      if (isToolPart(part) && part.toolCallId === toolCallId) return part;
-    }
-  }
-  return undefined;
-};
-
-/**
- * The command `open` names as the thread has it now: its tool call (anywhere in the feed, a
- * subagent's lane included), its background task while one is listed, the output the adapter last
- * read back for that task, and how the agent said the task ended (`usage`, by tool call).
- */
-export function commandSnapshot({
+/** The tool call `open` names, and the message it is in. */
+export const commandCall = ({
   open,
   messages,
   background,
   backgroundOutput,
-  usage,
 }: {
   open: OpenCommand;
   messages: readonly GramUIMessage[];
   background: readonly BackgroundTask[];
   backgroundOutput: readonly BackgroundOutput[];
+}): { readonly messageId: string; readonly part: AnyToolPart } | undefined => {
+  const toolCallId =
+    open.toolCallId ??
+    background.find((each) => isFor(open, each))?.toolCallId ??
+    backgroundOutput.find((each) => isFor(open, each))?.toolCallId;
+  if (toolCallId === undefined) return undefined;
+  for (const message of messages.toReversed()) {
+    for (const part of message.parts) {
+      if (isToolPart(part) && part.toolCallId === toolCallId)
+        return { messageId: message.id, part };
+    }
+  }
+  return undefined;
+};
+
+const isFor = (
+  open: OpenCommand,
+  each: { taskId: string; toolCallId?: string | undefined },
+): boolean =>
+  (open.taskId !== undefined && each.taskId === open.taskId) ||
+  (open.toolCallId !== undefined && each.toolCallId === open.toolCallId);
+
+/**
+ * The command `open` names as the thread has it now: its tool call (`commandCall`: anywhere in the
+ * feed, a subagent's lane included), its background task while one is listed, the output the adapter last
+ * read back for that task, and how the agent said the task ended (`usage`, by tool call).
+ */
+export function commandSnapshot({
+  open,
+  part,
+  background,
+  backgroundOutput,
+  usage,
+}: {
+  open: OpenCommand;
+  part: AnyToolPart | undefined;
+  background: readonly BackgroundTask[];
+  backgroundOutput: readonly BackgroundOutput[];
   usage: ReadonlyMap<string, SubagentUsageData>;
 }): CommandSnapshot {
-  const ours = (each: { taskId: string; toolCallId?: string | undefined }) =>
-    (open.taskId !== undefined && each.taskId === open.taskId) ||
-    (open.toolCallId !== undefined && each.toolCallId === open.toolCallId);
-  const task = background.find(ours);
-  const beside = backgroundOutput.find(ours);
-  const toolCallId = open.toolCallId ?? task?.toolCallId ?? beside?.toolCallId;
-  const part = toolCallId === undefined ? undefined : callOf(messages, toolCallId);
+  const task = background.find((each) => isFor(open, each));
+  const beside = backgroundOutput.find((each) => isFor(open, each));
+  const toolCallId = part?.toolCallId ?? open.toolCallId ?? task?.toolCallId ?? beside?.toolCallId;
   const phase =
     part === undefined
       ? undefined

@@ -144,6 +144,7 @@ export function createMessageFold(
       errorText: update.errorText,
       rawInput: update.rawInput,
       preliminary: c["preliminary"],
+      outputDeferred: c["outputDeferred"],
       title: update.title ?? existing?.["title"],
       toolMetadata: update.toolMetadata ?? existing?.["toolMetadata"],
       providerExecuted: c["providerExecuted"] ?? existing?.["providerExecuted"],

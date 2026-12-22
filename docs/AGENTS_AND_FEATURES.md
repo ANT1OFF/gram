@@ -2171,20 +2171,33 @@ wake and on a session restart. Keep resume short and safe to repeat. It has a 10
 In a thread with more than one worktree, each repository supplies its own hooks. If a Gram
 path is absent, Gram looks for the corresponding `.agents/setup` or `.agents/resume` file.
 
+On a hosted machine whose provider allows hooks, a repository with no setup hook still gets its
+locked dependencies. Gram reads the lockfiles at the root of the commit and runs the matching
+install: Bun, pnpm, Yarn or npm, then uv, Cargo and Go. Two JavaScript lockfiles say nothing about
+which is current, so neither runs. This install has a 10-minute limit. Commit `.gram/setup` to
+replace it, or a script that only exits to turn it off. A personal machine runs no install that
+the repository didn't commit. Install scripts of the packages themselves run where the package
+manager allows them (npm does by default), before any agent has chosen to install anything. They
+have the machine's network rules and no agent or clone credentials.
+
 Hooks run from the checkout root using the machine's login-shell PATH, with stdin closed.
 `GRAM_WORKTREE` names that directory and `GRAM_SETUP=1` or `GRAM_RESUME=1` names the phase.
 Use foreground processes. Gram stops the process group after the hook. A script that detaches
 or starts a daemon can leave that group, so put ongoing services in a managed service or Preview.
 The hook inherits the account's file permissions. Gram supplies no agent or clone credentials
 in its environment.
+On a hosted machine the hook also gets the machine's proxy, certificate and Rust folder settings,
+so an install reaches the registries the machine may reach. A proxy address with a sign-in in it
+is left out.
 
 On a personal machine, the project folder must be trusted. Gram asks to run a new or changed
 committed hook and remembers the decision for that repository, hook and machine. Answer in
 the local Gram app. Paired browsers can view the request. On a hosted machine, the host
 provider's environment policy decides. The thread shows the latest result and its log.
 An unsuccessful hook leaves the worktree available so the worker can diagnose it.
-The worker's brief includes the setup failure and identifies missing prerequisites when Gram
-can distinguish them. Worktree hook design
+The agent's first message says what setup made ready, so it doesn't install it again, and which
+file to change so the next worktree starts with more. It includes a setup failure and identifies
+missing prerequisites when Gram can distinguish them. Worktree hook design
 
 ## Project scripts
 
