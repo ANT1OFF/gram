@@ -75,8 +75,9 @@ test("work goes from To review to shipped without leaving the orchestrator, by t
   await expect(pane(page)).toHaveAttribute("data-thread-id", second);
   await page.keyboard.press("r");
   await expect(pane(page).getByLabel("Message", { exact: true })).toBeFocused();
+  // Esc with nothing typed goes back to the list.
   await page.keyboard.press("Escape");
-  await pane(page).getByTestId("beside-back").click();
+  await expect(pane(page)).toHaveCount(0);
   await expect(rows(page, "review")).toHaveCount(1);
   await expect(rows(page, "ship")).toHaveAttribute("data-thread-id", first);
 

@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openThreadMenu } from "./more-menu";
 
-import { openOrchestrator, threadRow } from "./thread-row";
+import { openOrchestrator, openWorkerFull, threadRow } from "./thread-row";
 
 // Getting around: Esc from a worker to its orchestrator,
 // ⌘[ and ⌘] through the window's history, and the Inbox's keys right after opening it. Mock
@@ -85,9 +85,9 @@ test("a worker with an approval waiting: Esc goes back and leaves it waiting, 3 
   await expect(threadRow(page, "t-flaky")).toBeVisible();
   const made = await page.evaluate(() => window.gramMock!.simulateAsks());
   const pusher = made.pushers[0];
-  // The pusher's row is under its workspace, which opens on its orchestrator.
+  // The pusher's row is in the Work list beside its orchestrator.
   await openOrchestrator(page, made.orchestratorThreadId);
-  await threadRow(page, pusher).click();
+  await openWorkerFull(page, pusher);
   await expect(page).toHaveURL(url(pusher));
   const card = page.getByTestId("approval-card");
   await expect(card).toBeVisible();
@@ -96,7 +96,7 @@ test("a worker with an approval waiting: Esc goes back and leaves it waiting, 3 
   await blur(page);
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(url(made.orchestratorThreadId));
-  await threadRow(page, pusher).click();
+  await openWorkerFull(page, pusher);
   await expect(page).toHaveURL(url(pusher));
   await expect(
     page.locator(`[data-testid="approval-card"][data-request-id="${request}"]`),

@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { openOrchestrator, openWorkerFull } from "./thread-row";
+
 // New task starts where you are: the thread you were in (its workspace, or its repo's), or the
 // workspace whose page you were on. The last destination used only comes in from neither. While
 // the form is open, the title bar names the workspace it goes to, not the one shown before.
@@ -49,9 +51,8 @@ test("from a workspace's page, New task goes to that workspace, not the thread l
 }) => {
   const made = await realistic(page);
   // A Gram worker in the pane: New task from it goes to Gram.
-  await page
-    .locator(`[data-testid="overview-worker"][data-thread-id="${made.searchWorker}"]`)
-    .click();
+  await openOrchestrator(page, made.orchestratorThreadId);
+  await openWorkerFull(page, made.searchWorker);
   await page.waitForURL(new RegExp(`/t/${made.searchWorker}$`));
   let { target } = await newTask(page);
   await expect(target).toHaveText("Gram");

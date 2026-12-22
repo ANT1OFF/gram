@@ -60,7 +60,7 @@ test("next and previous thread follow the sidebar, and ⌘D shows and hides the 
       ({ step, onMac }) => {
         const rows = [
           ...document.querySelectorAll<HTMLElement>(
-            '[data-testid="overview-sidebar"] :is([data-testid="overview-workspace-row"], [data-testid="overview-worker"], [data-testid="overview-solo"], [data-testid="overview-done"])',
+            '[data-testid="overview-sidebar"] :is([data-testid="overview-workspace-row"], [data-testid="overview-solo"], [data-testid="overview-done"])',
           ),
         ]
           // Visible rows only, as the step does: a folded section's (Done's) rows are skipped.

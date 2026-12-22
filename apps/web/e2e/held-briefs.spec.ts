@@ -62,7 +62,7 @@ test("a held brief waits in the Work list with its reset, and Release now starts
   await expect(chip).toBeVisible();
   await expect(chip).toHaveAttribute("data-held-id", id);
   await expect(chip).toContainText("Nightly docs");
-  await expect(chip.getByTestId("held-until")).toHaveText("until 6 Nov 02:59");
+  await expect(chip.getByTestId("held-until")).toHaveText("Paused until 6 Nov 02:59");
   await expect(chip.getByTestId("held-until")).not.toHaveText(/AM|PM/);
   await expect(chip).toHaveAttribute("title", /^Codex is at 85% of its 5-hour limit/);
   await chip.getByRole("button", { name: "Release Nightly docs now" }).click();

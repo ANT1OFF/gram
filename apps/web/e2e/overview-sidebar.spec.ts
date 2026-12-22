@@ -72,7 +72,9 @@ const soloTile = (page: Page) => rail(page).locator('[data-tile="solo"]');
 /** The open sidebar over the page beside the compact strip. */
 const overlay = (page: Page) => page.getByTestId("overview-rail-overlay");
 const worker = (page: Page, threadId: string) =>
-  overview(page).locator(`[data-testid="overview-worker"][data-thread-id="${threadId}"]`);
+  page.locator(`[data-testid="workers-panel-row"][data-thread-id="${threadId}"]`);
+/** The Work list beside the orchestrator, where its workers are. */
+const list = (page: Page) => page.getByTestId("workers-panel");
 const workspaceRow = (page: Page, workspaceId: string) =>
   overview(page).locator(`[data-testid="overview-workspace"][data-workspace-id="${workspaceId}"]`);
 /** The solo rows outside the Parked line, the ones Solo threads counts. */
@@ -124,7 +126,7 @@ const workerFacts = (page: Page, made: MockOneThreadSimulation, threadId: string
     { workspaceId: made.workspaceId, target: threadId },
   );
 
-test("lists the workspaces in the switcher's order, the current one opened into its cards' live workers", async ({
+test("lists the workspaces in the switcher's order, the current one's live workers in the Work list beside it", async ({
   page,
 }) => {
   const made = await start(page);
@@ -147,40 +149,30 @@ test("lists the workspaces in the switcher's order, the current one opened into 
     await expect(rows.nth(index).locator("button").first()).toContainText(name);
   }
 
-  // The current one is marked; every one opens into its cards' live workers, its line the same
-  // form: the other's count of one worker, and its ask.
+  // The current one is marked, each line the same form: the other's count of one worker, and its ask.
   const here = workspaceRow(page, made.workspaceId);
   await expect(here.locator("button[aria-current]").first()).toBeVisible();
   const other = workspaceRow(page, made.asks.other.workspaceId);
   await expect(other.locator("button[aria-current]")).toHaveCount(0);
   await expect(other.getByTestId("overview-workspace-asks")).toHaveText("1");
   await expect(other.getByTestId("overview-workspace-row")).toHaveAttribute("data-live", "1");
-  // Its worker sits straight under its orchestrator: no feature heading between them.
-  await expect(other.getByRole("heading")).toHaveCount(0);
-  await expect(other.getByTestId("overview-worker")).toHaveAttribute(
-    "data-thread-id",
-    made.asks.other.asking,
-  );
+  // No worker is listed under any: they are in the Work list of the one in view.
+  await expect(overview(page).getByTestId("overview-worker")).toHaveCount(0);
 
-  // Its workers are the cards' live workers, straight under the orchestrator with no feature
-  // heading between, with the cards' now lines.
+  // Those are the cards' live workers, with the cards' now lines.
   const live = await liveFromCards(page, made.workspaceId);
   expect(live.length).toBeGreaterThan(1);
-  await expect(here.getByTestId("overview-workers")).toBeVisible();
-  await expect(here.getByTestId("overview-workers").getByRole("heading")).toHaveCount(0);
-  await expect(here.getByTestId("overview-stage")).toHaveCount(0);
   const expected = live.flatMap((feature) => feature.workers);
-  const workers = here.getByTestId("overview-worker");
-  await expect(workers).toHaveCount(expected.length);
+  for (const each of expected) await expect(worker(page, each.id)).toBeVisible();
   // Most urgent first: needs you, then working, then waiting, then the rest.
   const rank: Record<string, number> = { needs: 0, attention: 0, error: 0, working: 1, waiting: 2 };
-  const tones = await here
+  const tones = await list(page)
     .getByTestId("overview-worker-dot")
     .evaluateAll((dots) => dots.map((dot) => dot.getAttribute("data-tone") ?? ""));
   const ranks = tones.map((tone) => rank[tone] ?? 3);
   expect(ranks).toEqual(ranks.toSorted((a, b) => a - b));
   for (const each of expected) {
-    const row = here.locator(`[data-testid="overview-worker"][data-thread-id="${each.id}"]`);
+    const row = worker(page, each.id);
     await expect(row.getByTestId("overview-worker-title")).toHaveText(each.title);
     const asking = (await row.getAttribute("data-asking")) === "true";
     // The now line is always in the row's name, or what it waits on in its place (`rowWaiting`);
@@ -218,7 +210,8 @@ test("lists the workspaces in the switcher's order, the current one opened into 
   await expect(page).toHaveURL(new RegExp(`/t/${made.asks.other.orchestratorThreadId}$`));
   await expect(other.locator("button[aria-current]")).toHaveCount(1);
   await expect(here.locator("button[aria-current]")).toHaveCount(0);
-  await expect(here.getByTestId("overview-worker").first()).toBeVisible();
+  await expect(worker(page, made.asks.other.asking)).toBeVisible();
+  await expect(worker(page, made.live)).toHaveCount(0);
   await expect(page.getByTestId("workspace-switcher-button")).toHaveAccessibleName(
     new RegExp(names[1]!),
   );
@@ -257,7 +250,7 @@ test("opening a worker closes its hover card until a fresh hover; a focus still 
   await row.hover();
   await expect(card).toBeVisible();
   await row.click();
-  await expect(page).toHaveURL(new RegExp(`/t/${made.inReview}`));
+  await expect(page).toHaveURL(new RegExp(`work=${made.inReview}$`));
   await expect(card).toHaveCount(0);
   // The pointer resting or moving on the row it picked brings nothing back over the thread, past
   // the row's hover card delay (250 ms, `worker-row.tsx`) on the installed clock.
@@ -283,7 +276,7 @@ test("opening a worker closes its hover card until a fresh hover; a focus still 
   await expect(card).toHaveCount(0);
 });
 
-test("a worker closed with its worktree leaves the overview, and the others stay", async ({
+test("a worker closed with its worktree leaves the Work list, and the others stay", async ({
   page,
 }) => {
   const made = await start(page);
@@ -309,7 +302,9 @@ const dotAnimations = (page: Page) =>
   page.evaluate(() =>
     [...document.querySelectorAll<HTMLElement>('[data-testid="overview-worker-dot"]')].map(
       (dot) => ({
-        threadId: dot.closest<HTMLElement>('[data-testid="overview-worker"]')?.dataset["threadId"],
+        threadId: dot.closest<HTMLElement>('[data-testid="workers-panel-row"]')?.dataset[
+          "threadId"
+        ],
         working: dot.hasAttribute("data-working"),
         animation: getComputedStyle(dot).animationName,
         opacity: getComputedStyle(dot).opacity,
@@ -344,51 +339,47 @@ test("the system's reduced motion stops the pulse and leaves the dot still", asy
   expect(live.opacity).toBe("1");
 });
 
-test("a click opens the worker without holding it, ⌥-click peeks and ⌘-click keeps it beside", async ({
+test("a click opens the worker beside without holding it, ⌥-click peeks and ⌘-click goes to its thread", async ({
   page,
 }) => {
   const made = await start(page);
   const before = await workerFacts(page, made, made.live);
   expect(before.held).toBe(false);
-  const home = () => workspaceRow(page, made.workspaceId).locator("button").first().click();
+  const orchestrator = new RegExp(`/t/${made.orchestratorThreadId}$`);
 
-  // A plain click lands on its own thread, as opening it anywhere else does; watching holds nothing.
+  // A plain click opens it beside the chat; watching holds nothing. Enter on its row does the same.
   await worker(page, made.live).click();
-  await expect(page).toHaveURL(new RegExp(`/t/${made.live}$`));
+  await expect(page.getByTestId("beside-dock")).toHaveAttribute("data-thread-id", made.live);
   await expect(page.getByTestId("peek-sheet")).toHaveCount(0);
-  await expect(composer(page)).toBeVisible();
   expect(await workerFacts(page, made, made.live)).toEqual(before);
-
-  // Enter on a focused row does the same.
-  await home();
-  await expect(page).toHaveURL(new RegExp(`/t/${made.orchestratorThreadId}$`));
+  await page.getByTestId("beside-back").click();
+  await expect(page).toHaveURL(orchestrator);
   await worker(page, made.live).focus();
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(new RegExp(`/t/${made.live}$`));
-  expect(await workerFacts(page, made, made.live)).toEqual(before);
+  await expect(page.getByTestId("beside-dock")).toHaveAttribute("data-thread-id", made.live);
+  await page.getByTestId("beside-back").click();
 
   // ⌥-click peeks in the sheet, staying where it was.
-  await home();
-  await expect(page).toHaveURL(new RegExp(`/t/${made.orchestratorThreadId}$`));
   await worker(page, made.live).click({ modifiers: ["Alt"] });
   const sheet = page.getByTestId("peek-sheet");
   await expect(sheet).toBeVisible();
   await expect(sheet).toHaveAttribute("data-kind", "worker");
-  await expect(page).toHaveURL(new RegExp(`/t/${made.orchestratorThreadId}$`));
+  await expect(page).toHaveURL(orchestrator);
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
   await expect(worker(page, made.live)).toBeFocused();
   expect(await workerFacts(page, made, made.live)).toEqual(before);
 
   await worker(page, made.live).click({ modifiers: ["ControlOrMeta"] });
-  await expect(page.getByTestId("beside-dock")).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`/t/${made.orchestratorThreadId}$`));
+  await expect(page).toHaveURL(new RegExp(`/t/${made.live}$`));
+  await expect(page.getByTestId("beside-dock")).toHaveCount(0);
+  await expect(composer(page)).toBeVisible();
   expect((await workerFacts(page, made, made.live)).held).toBe(false);
 });
 
-test("a worker that asks opens on its ask, and arrows walk the overview", async ({ page }) => {
+test("a worker that asks opens on its ask, and arrows walk the list", async ({ page }) => {
   const made = await start(page);
-  const asking = overview(page).locator('[data-testid="overview-worker"][data-asking="true"]');
+  const asking = list(page).locator('[data-testid="workers-panel-row"][data-asking="true"]');
   await expect(asking.first()).toBeVisible();
   for (const threadId of [made.asks.choosing, made.asks.pushers[0]]) {
     const target = worker(page, threadId);
@@ -397,18 +388,19 @@ test("a worker that asks opens on its ask, and arrows walk the overview", async 
     await expect(target.getByTestId("overview-worker-now")).toHaveText(/^Asks you/);
     const before = await workerFacts(page, made, threadId);
     await target.click();
-    // Its thread, with what it asks on show there to answer.
-    await expect(page).toHaveURL(new RegExp(`/t/${threadId}$`));
+    // Beside the chat, with what it asks on show there to answer.
+    const dock = page.getByTestId("beside-dock");
+    await expect(dock).toHaveAttribute("data-thread-id", threadId);
     await expect(
-      page.locator("main").getByTestId("approval-card").or(page.getByTestId("question-card")),
+      dock.getByTestId("approval-card").or(dock.getByTestId("question-card")),
     ).toBeVisible();
     await expect(page.getByTestId("peek-sheet")).toHaveCount(0);
     expect(await workerFacts(page, made, threadId)).toEqual(before);
+    await dock.getByTestId("beside-back").click();
   }
-  await workspaceRow(page, made.workspaceId).locator("button").first().click();
   await expect(page).toHaveURL(new RegExp(`/t/${made.orchestratorThreadId}$`));
 
-  // ↓ and ↑ move between the rows, Home goes to the top; typed keys in the composer stay its own.
+  // ↓ and ↑ move between the rows, Home goes to the first; typed keys in the composer stay its own.
   const live = worker(page, made.live);
   await live.focus();
   await page.keyboard.press("ArrowDown");
@@ -416,7 +408,7 @@ test("a worker that asks opens on its ask, and arrows walk the overview", async 
   await page.keyboard.press("ArrowUp");
   await expect(live).toBeFocused();
   await page.keyboard.press("Home");
-  await expect(overview(page).getByTestId("overview-needs-you")).toBeFocused();
+  await expect(list(page).getByTestId("workers-panel-row").first()).toBeFocused();
   await composer(page).click();
   await page.keyboard.type("ab");
   await page.keyboard.press("ArrowUp");
@@ -992,13 +984,11 @@ test("resting on the strip opens the sidebar over the page; a row in it opens, l
   // The tiles' names keep away while the sidebar says them in full.
   await expect(page.getByRole("tooltip")).toHaveCount(0);
 
-  // A worker's row in it opens its thread, and going there closes it.
-  const row = overlay(page).locator(
-    `[data-testid="overview-worker"][data-thread-id="${made.live}"]`,
-  );
+  // A row in it opens its thread, and going there closes it.
+  const row = overlay(page).locator('[data-testid="overview-solo"][data-thread-id="t-flaky"]');
   await row.hover();
   await row.click();
-  await expect(page).toHaveURL(new RegExp(`/t/${made.live}$`));
+  await expect(page).toHaveURL(/\/t\/t-flaky$/);
   await expect(overlay(page)).toHaveCount(0);
 
   // Leaving both closes it, after a moment.
@@ -1204,16 +1194,18 @@ test("a worker still running after its feature is delivered shows with its step 
   await expect(row).toHaveCount(0);
 });
 
-test("an orchestrator's line counts the same folded or open: its live workers, and as working the ones whose dots pulse", async ({
+test("an orchestrator's line counts its live workers, and as working the ones whose dots pulse", async ({
   page,
 }) => {
   const made = await start(page);
   const here = workspaceRow(page, made.workspaceId);
   const count = here.getByTestId("overview-workspace-row");
-  const rows = here.getByTestId("overview-worker");
+  const rows = list(page).getByTestId("workers-panel-row");
   await expect(rows.first()).toBeVisible();
   const live = await rows.count();
-  const working = await here.locator('[data-testid="overview-worker-dot"][data-working]').count();
+  const working = await list(page)
+    .locator('[data-testid="overview-worker-dot"][data-working]')
+    .count();
   expect(working).toBeGreaterThan(0);
   const line = async () => {
     await expect(count).toHaveAttribute("data-live", String(live));
@@ -1229,18 +1221,15 @@ test("an orchestrator's line counts the same folded or open: its live workers, a
     await expect(here.getByTestId("overview-workspace-workers")).toHaveCount(0);
   };
   await line();
-  await here.getByTestId("overview-workspace-fold").click();
-  await expect(rows.first()).toBeHidden();
-  await line();
-  await here.getByTestId("overview-workspace-fold").click();
-  await expect(rows.first()).toBeVisible();
 
   // A worker whose turn ends leaves the count and its dot stops, in step.
   await page.evaluate((id) => window.gramMock!.simulateStatus(id as never, "idle"), made.live);
   await expect(worker(page, made.live).getByTestId("overview-worker-dot")).not.toHaveAttribute(
     "data-working",
   );
-  const after = await here.locator('[data-testid="overview-worker-dot"][data-working]').count();
+  const after = await list(page)
+    .locator('[data-testid="overview-worker-dot"][data-working]')
+    .count();
   await expect(count).toHaveAttribute("data-working", String(after));
 });
 
@@ -1296,16 +1285,12 @@ test("a worker's PRs show as chips under its row, with checks and the review bot
       extraPrs: [draft],
     } as never);
   }, made.live);
-  const chips = overview(page).locator(
+  const chips = list(page).locator(
     `[data-testid="overview-pr-chips"][data-thread-id="${made.live}"] [data-testid="overview-pr-chip"]`,
   );
-  // Wide enough for both chips: at the default width the second folds into the row's "+N".
-  await page.getByTestId("left-resize").focus();
-  for (let i = 0; i < 8; i++) await page.keyboard.press("ArrowRight");
   // At work it says what it is doing, never its card's now line; its chips take a second line
   // under its title, beside how long ago it was last active.
   await expect(worker(page, made.live).getByTestId("overview-worker-now")).toHaveCount(0);
-  await expect(worker(page, made.live)).toHaveJSProperty("offsetHeight", 48);
   await expect(worker(page, made.live).getByTestId("overview-worker-dot")).toHaveAttribute(
     "data-tall",
     "true",
@@ -1330,126 +1315,14 @@ test("a worker's PRs show as chips under its row, with checks and the review bot
   // Hovering one shows its card.
   await chips.nth(0).hover();
   await expect(page.getByTestId("overview-pr-card")).toContainText("Retry the queue with backoff");
-  // From a chip the arrows go on through the overview's rows.
+  // From a chip the arrows go on through the list's rows.
   await page.mouse.move(0, 0);
   await chips.nth(0).focus();
   await page.keyboard.press("Escape");
   await page.keyboard.press("ArrowDown");
   await expect
-    .poll(() => page.evaluate(() => document.activeElement?.hasAttribute("data-overview-stop")))
-    .toBe(true);
-  await expect(chips.nth(0)).not.toBeFocused();
-  // In the sidebar the compact strip opens over the page the chips are there too, and a chip's card
-  // opened from it keeps the sidebar open while the pointer is on the card.
-  await page.setViewportSize({ width: 1100, height: 900 });
-  const current = rail(page).locator('[data-testid="overview-tile"][aria-current="true"]');
-  await current.hover();
-  const inOverlay = overlay(page).locator(
-    `[data-testid="overview-pr-chips"][data-thread-id="${made.live}"] [data-testid="overview-pr-chip"]`,
-  );
-  await expect(inOverlay).toHaveCount(2);
-  await inOverlay.nth(0).hover();
-  const card = page.getByTestId("overview-pr-card");
-  await expect(card).toContainText("Retry the queue with backoff");
-  // Past how long the sidebar stays with the pointer off it (`CLOSE_AFTER_MS`, 300 ms), on the
-  // installed clock: the pointer on the card keeps it open.
-  await page.clock.install();
-  await card.hover();
-  await page.clock.runFor(500);
-  await expect(overlay(page)).toBeVisible();
-});
-
-test("an orchestrator folds its workers by its chevron or ← and →, keeps their signals on its line, and stays folded across a reload", async ({
-  page,
-}) => {
-  const made = await start(page);
-  const here = workspaceRow(page, made.workspaceId);
-  const line = here.getByTestId("overview-workspace-row");
-  const chevron = here.getByTestId("overview-workspace-fold");
-  const workers = here.getByTestId("overview-worker");
-  const asksOf = async () =>
-    Number((await here.getByTestId("overview-workspace-asks").textContent()) ?? "0");
-  await expect(line).toHaveAttribute("aria-expanded", "true");
-  await expect(chevron).toHaveAttribute("aria-expanded", "true");
-  await expect(workers.first()).toBeVisible();
-  const live = await workers.count();
-  expect(live).toBeGreaterThan(1);
-  // Open, the line has the count it keeps folded.
-  await expect(line).toHaveAttribute("data-live", String(live));
-  const asks = await asksOf();
-  expect(asks).toBeGreaterThan(0);
-
-  // Open a worker, so a click on the line shows it still opens the orchestrator.
-  await worker(page, made.live).click();
-  await expect(page).toHaveURL(new RegExp(`/t/${made.live}$`));
-
-  // The chevron folds: the workers hide, the line keeps their count, its asks and who works.
-  await chevron.click();
-  await expect(line).toHaveAttribute("aria-expanded", "false");
-  await expect(chevron).toHaveAttribute("aria-expanded", "false");
-  await expect(chevron).toHaveAccessibleName(/^Show .+'s workers$/);
-  await expect(here).toHaveAttribute("data-folded", "true");
-  await expect(workers.first()).toBeHidden();
-  await expect(line).toHaveAttribute("data-live", String(live));
-  expect(await asksOf()).toBe(asks);
-  await expect(line).toHaveAttribute("title", new RegExp(`${live} workers · .*${asks} needs? you`));
-  await expect(page).toHaveURL(new RegExp(`/t/${made.live}$`));
-
-  // The line's click opens the orchestrator as before, and leaves the fold as it is.
-  await line.click();
-  await expect(page).toHaveURL(new RegExp(`/t/${made.orchestratorThreadId}$`));
-  await expect(line).toHaveAttribute("aria-expanded", "false");
-
-  // A worker newly asking doesn't open it: the line's count says so.
-  await page.evaluate(
-    (threadId) =>
-      window.gramMock!.simulateRequest(threadId as never, {
-        kind: "approval",
-        id: "r-fold" as never,
-        toolName: "Bash",
-        displayName: "Bash",
-        input: { command: "git push" },
-        suggestions: [],
-        scopes: ["once"],
-      }),
-    made.live,
-  );
-  await expect.poll(asksOf).toBe(asks + 1);
-  await expect(line).toHaveAttribute("aria-expanded", "false");
-  await expect(workers.first()).toBeHidden();
-
-  // → opens it from the keyboard and ← folds it again; ↓ then skips the hidden workers.
-  await line.focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(line).toHaveAttribute("aria-expanded", "true");
-  await expect(workers.first()).toBeVisible();
-  await expect(line).toHaveAttribute("data-live", String(live));
-  await page.keyboard.press("ArrowRight");
-  await expect(line).toHaveAttribute("aria-expanded", "true");
-  await page.keyboard.press("ArrowLeft");
-  await expect(line).toHaveAttribute("aria-expanded", "false");
-  await expect(line).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  await expect(overview(page).locator(":focus")).not.toHaveAttribute(
-    "data-testid",
-    "overview-worker",
-  );
-
-  // Kept per workspace across a reload: this one folded, the other as it was.
-  const other = workspaceRow(page, made.asks.other.workspaceId);
-  await expect(other.getByTestId("overview-workspace-row")).toHaveAttribute(
-    "aria-expanded",
-    "true",
-  );
-  await page.reload();
-  await seed(page);
-  await expect(line).toHaveAttribute("aria-expanded", "false");
-  await expect(workers.first()).toBeHidden();
-  await expect(other.getByTestId("overview-workspace-row")).toHaveAttribute(
-    "aria-expanded",
-    "true",
-  );
-  await expect(other.getByTestId("overview-worker").first()).toBeVisible();
+    .poll(() => page.evaluate(() => document.activeElement?.getAttribute("data-testid")))
+    .toBe("workers-panel-row");
 });
 
 test.describe(() => {
@@ -1509,7 +1382,7 @@ test("a calm worker and its orchestrator say what they wait on, the whole list o
   const made = await page.evaluate(() => window.gramMock!.simulateWaitingOn());
   await openOrchestrator(page, made.orchestratorThreadId);
   const row = (threadId: string) =>
-    page.locator(`[data-testid="overview-worker"][data-thread-id="${threadId}"]`);
+    page.locator(`[data-testid="workers-panel-row"][data-thread-id="${threadId}"]`);
   const waits = (threadId: string) => row(threadId).getByTestId("overview-worker-waiting");
 
   // A wait on a PR is its glyph and the PR's number, which a row's edge always has room for; a

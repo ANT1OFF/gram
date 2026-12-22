@@ -285,32 +285,21 @@ test("the foot, turned on, matches the title bar meter's usage, and its slots th
   await expect(slots.locator("i[data-taken]")).toHaveCount(Math.min(want.live, want.cap));
 });
 
-test("⌘J opens the Workers tab whether the overview is open or hidden, and puts the panel back", async ({
+test("⌘J puts the keys in the Work list, again hides it, and opens it from anywhere", async ({
   page,
 }) => {
   await start(page);
   const list = page.getByTestId("workers-panel");
-  await expect(overview(page).getByTestId("overview-worker").first()).toBeVisible();
-
-  // The overview open: the tab, not a jump into the overview's rows. The workers are listed once:
-  // the current workspace hands its rows to the pane, folding them to its line, which says they
-  // are in Workers, and its chevron leads there. A worker that needs you stays in sight under it.
+  const focused = () =>
+    page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? "");
+  // The list is there on an orchestrator; the workers are listed once, never under it as well.
+  await expect(list).toBeVisible();
+  await expect(overview(page).getByTestId("overview-worker")).toHaveCount(0);
   await page.getByLabel("Message", { exact: true }).focus();
   await page.keyboard.press("ControlOrMeta+KeyJ");
-  await expect(list).toBeVisible();
-  const current = overview(page).locator('[data-testid="overview-workspace"][data-current]');
-  await expect(current.getByTestId("overview-workspace-summary")).toHaveText(/^\d+ in Workers$/);
-  await expect(
-    current.locator('[data-testid="overview-worker"]:not([data-asking]):not([data-tone="needs"])'),
-  ).toHaveCount(0);
-  await expect(current.getByTestId("overview-workspace-fold")).toHaveAttribute(
-    "data-in-tab",
-    "true",
-  );
+  await expect.poll(focused).toBe("workers-panel-row");
   await page.keyboard.press("ControlOrMeta+KeyJ");
   await expect(list).toBeHidden();
-  await expect(current.getByTestId("overview-workspace-summary")).not.toHaveText(/in Workers/);
-  await expect(current.getByTestId("overview-worker").first()).toBeVisible();
 
   // Hidden, the same tab.
   await page.keyboard.press("ControlOrMeta+KeyB");

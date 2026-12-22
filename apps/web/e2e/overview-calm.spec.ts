@@ -64,48 +64,30 @@ test("every workspace stays listed, idle ones too; At rest folds only the PRs an
   ).toHaveAttribute("aria-expanded", "true");
 });
 
-test("every row in the sidebar is one height for its lines; a worker's edge keeps its wait's reason", async ({
-  page,
-}) => {
+test("every row in the sidebar is one height for its lines", async ({ page }) => {
   await open(page, 1440);
   const sidebar = page.getByTestId("overview-sidebar");
-  const workers = sidebar.getByTestId("overview-worker");
-  await expect(workers.first()).toBeVisible();
   await sidebar.getByRole("button", { name: /^Solo threads, \d+$/ }).waitFor();
   if ((await sidebar.getByTestId("overview-solo").count()) === 0) {
     await sidebar.getByRole("button", { name: /^Solo threads, \d+$/ }).click();
   }
   const rows = await sidebar
-    .locator(
-      '[data-testid="overview-worker"], [data-testid="overview-workspace-row"], [data-testid="overview-solo"]',
-    )
+    .locator('[data-testid="overview-workspace-row"], [data-testid="overview-solo"]')
     .evaluateAll((each) =>
       each
         .filter((row) => row.checkVisibility())
         .map((row) => ({
-          tone: row.querySelector("[data-tone]")?.getAttribute("data-tone"),
           tall: row.querySelector('[data-tall="true"]') !== null,
           height: Math.round(row.getBoundingClientRect().height),
-          words: row.querySelector(
-            '[data-testid="overview-worker-now"], [data-testid="overview-worker-state"], [data-testid="overview-worker-waiting"]',
-          )?.textContent,
         })),
     );
-  // A row with nothing more to say is one line of one height; a worker with PRs or words, or a
-  // solo thread that needs you, takes a second line, and every such row is the same taller height.
+  // A row with nothing more to say is one line of one height; a solo
+  // thread that needs you, takes a second line, and every such row is the same taller height.
   expect(rows.length).toBeGreaterThan(4);
   expect(rows.filter((row) => !row.tall).every((row) => row.height === 36)).toBe(true);
   expect(rows.filter((row) => row.tall).every((row) => row.height === 48)).toBe(true);
-  // Working: the dot says it, so no words at the edge.
-  expect(rows.filter((row) => row.tone === "working").every((row) => row.words === undefined)).toBe(
-    true,
-  );
-  expect(rows.some((row) => row.words === "Running")).toBe(false);
-  // A wait keeps its reason at the edge, without the "Waiting" its hollow dot says; on its own PR,
-  // which its chip names already, the reason alone, so the PR reads once.
-  const wait = rows.find((row) => row.tone === "waiting");
-  expect(wait?.words).toBe("checks");
 });
+
 test("the compact strip marks each workspace with a monogram of its name, the solo threads with a glyph", async ({
   page,
 }) => {

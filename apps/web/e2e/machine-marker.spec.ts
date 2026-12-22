@@ -90,7 +90,7 @@ test("a machine that drops shows offline at once, with no reload", async ({ page
 test("the Work list names the machine, offline or not", async ({ page }) => {
   const made = await start(page);
 
-  await openPanelTab(page.getByTestId("right-panel"), "Workers");
+  await openPanelTab(page.getByTestId("right-panel"), "Work");
   const row = page.locator(`[data-testid="workers-panel-row"][data-thread-id="${made.working}"]`);
   // The sidebar's own row, wide: the same marker, its whole state on the row's card.
   await expect(row.getByTestId("overview-worker-machine")).toHaveText("atlas");

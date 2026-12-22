@@ -130,7 +130,6 @@ test("an orchestrator and its worker are marked, and their transcripts show the 
   await expect(header).not.toContainText("Orchestrator of");
   // Its board is in the bar, beside it, and its memory a glyph beside its title as well as in the
   // bar's "…", with nothing on a line of their own.
-  await expect(bar.getByRole("radio", { name: /^Board\b/ })).toBeVisible();
   await expect(header.getByRole("link", { name: "Memory", exact: true })).toBeVisible();
   await bar.getByTestId("titlebar-overflow").click();
   await page.getByTestId("menu-workspace").click();
@@ -278,11 +277,9 @@ test("a worker's menu goes to its orchestrator, removing makes it a plain thread
   await more.getByRole("option", { name, exact: true }).click();
   // A worker of the workspace again, live under it, briefed afresh: starting, not stopped, until
   // its first turn as a worker begins.
-  await expect(
-    workspaceRow(page, made.workspaceId).locator(
-      `[data-testid="overview-worker"][data-thread-id="${made.workerThreadId}"]`,
-    ),
-  ).toHaveAccessibleName(/^Return rate-limit headers, Starting…, /);
+  await expect(threadRow(page, made.workerThreadId)).toHaveAccessibleName(
+    /^Return rate-limit headers, Starting…, /,
+  );
   await expect(detached).toHaveCount(0);
 });
 
@@ -638,7 +635,7 @@ test("a new workspace is one sheet, and what it should work on is briefed into a
   await page.evaluate(() => window.gramMock!.release("orchestrator-turn"));
 });
 
-test("the overview lists a workspace's workers under it, and a worker's thread names its feature", async ({
+test("the Work list has a workspace's workers, and a worker's thread names its feature", async ({
   page,
 }) => {
   await page.goto("/t/t-flaky");
@@ -646,17 +643,12 @@ test("the overview lists a workspace's workers under it, and a worker's thread n
   await expect(page.getByTestId("overview-workspace")).toHaveCount(0);
   const made = await simulateBoard(page);
 
-  // The workspace the window is on opens into its live workers, with no feature heading between;
-  // Solo threads lists none of the workspace's threads.
+  // The orchestrator's workers are in the list beside it; Solo threads lists none of them.
   const workspace = workspaceRow(page, made.workspaceId);
   await expect(workspace.getByTestId("overview-workspace-row")).toHaveAccessibleName(
     /^agent-platform, /,
   );
-  await expect(workspace.getByTestId("overview-workers").getByRole("heading")).toHaveCount(0);
-  const listed = (threadId: string) =>
-    workspace.locator(
-      `[data-testid="overview-workers"] [data-testid="overview-worker"][data-thread-id="${threadId}"]`,
-    );
+  await openOrchestrator(page, made.orchestratorThreadId);
   for (const threadId of [
     made.working,
     made.inReview,
@@ -665,7 +657,7 @@ test("the overview lists a workspace's workers under it, and a worker's thread n
     made.briefed,
     made.ungrouped,
   ]) {
-    await expect(listed(threadId)).toBeVisible();
+    await expect(threadRow(page, threadId)).toBeVisible();
   }
   for (const threadId of [made.orchestratorThreadId, made.working, made.waiting[0]]) {
     await expect(soloRow(page, threadId)).toHaveCount(0);
@@ -673,7 +665,7 @@ test("the overview lists a workspace's workers under it, and a worker's thread n
   // A worker waiting on a request says so on its row, and one in review names its PR: in a chip
   // where it fits beside the row's words, else on the row's hover card.
   await expect(threadRow(page, made.waiting[0])).toHaveAccessibleName(/^Trigger form, Asks you: /);
-  const reviewChip = workspace
+  const reviewChip = list(page)
     .locator(`[data-testid="overview-pr-chips"][data-thread-id="${made.inReview}"]`)
     .getByTestId("overview-pr-chip");
   if ((await reviewChip.count()) > 0) await expect(reviewChip).toHaveAccessibleName(/^PR #212 /);
@@ -685,9 +677,7 @@ test("the overview lists a workspace's workers under it, and a worker's thread n
   // The overview holds no requests of its own: each is asked once, in the orchestrator's ask stack.
   await expect(page.getByTestId("overview-sidebar").getByTestId("approval-card")).toHaveCount(0);
 
-  const working = threadRow(page, made.working);
-  await working.click();
-  await expect(page).toHaveURL(new RegExp(`/t/${made.working}$`));
+  await openWorkerFull(page, made.working);
   // In the title bar, the switcher beside the crumbs names the workspace.
   const crumbs = page.getByTestId("worker-crumbs");
   await expect(page.getByTestId("workspace-switcher-button")).toContainText("agent-platform");
@@ -742,7 +732,7 @@ test("a question the orchestrator asks or closes shows in the sidebar at once, n
   await expect(page).toHaveURL(/\/t\/t-flaky$/);
 });
 
-test("an orchestrator shows no PR of its own, and its PR tab points at the Board", async ({
+test("an orchestrator shows no PR of its own, and its PR tab points at the Work list", async ({
   page,
 }) => {
   await page.goto("/t/t-flaky");
@@ -1192,7 +1182,7 @@ test("a fresh session is always offered from the header, saves to memory first u
   await expect(page.getByTestId("handoff")).toHaveCount(2);
 });
 
-test("Tidy up asks the orchestrator to put its board in order, from the Board's palette", async ({
+test("Tidy up asks the orchestrator to put its board in order, from the palette", async ({
   page,
 }) => {
   // The title bar's Tidy up, its sent state and its rest are titlebar-tidy.spec.ts's.

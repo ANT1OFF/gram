@@ -159,7 +159,7 @@ for (const width of [1024, 1440]) {
     await expect.poll(async () => (await bar.boundingBox())!.width).toBeLessThanOrEqual(361);
     await expectFitsForEach(page, threads);
     await routeTo(page, `/t/${made.inReview}`);
-    await expect(bar).toHaveAttribute("data-fold", "4");
+    await expect(bar).toHaveAttribute("data-fold", "3");
     await page.getByTestId("titlebar-overflow").click();
     await expect(page.getByTestId("titlebar-overflow-menu")).toBeVisible();
     await page.keyboard.press("Escape");

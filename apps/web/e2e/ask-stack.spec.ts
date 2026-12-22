@@ -521,7 +521,7 @@ test("Send answer turns the worker's row, card and chip to answered with the cou
     return { asking: started.asking, orchestrator: workspace.orchestratorThreadId! };
   });
   await openOrchestrator(page, made.orchestrator);
-  const row = page.locator(`[data-testid="overview-worker"][data-thread-id="${made.asking}"]`);
+  const row = threadRow(page, made.asking);
   const card = page
     .getByTestId("feature-card")
     .filter({ has: page.locator(`[data-thread-id="${made.asking}"]`) })
@@ -543,13 +543,9 @@ test("Send answer turns the worker's row, card and chip to answered with the cou
   await expect(row).not.toHaveAttribute("data-asking");
   await expect(row.getByTestId("overview-worker-dot")).not.toHaveAttribute("data-tone", "needs");
   await expect(card.getByTestId("feature-card-now")).toHaveText("answered · resuming");
-  await page.getByRole("radio", { name: /^Board\b/ }).click();
-  const chip = page.locator(`[data-testid="rail-worker"][data-thread-id="${made.asking}"]`);
-  await expect(chip).toBeVisible();
-  await expect(chip).not.toHaveAttribute("data-tone", "needs");
-  await expect(chip).not.toHaveAttribute("data-asking");
-  await expect(chip.getByTestId("rail-now")).not.toHaveText("asks you");
   // Sent, the worker runs again: nothing goes back to asking.
-  await expect(chip).toHaveAttribute("data-tone", "working", { timeout: 15_000 });
+  await expect(row.locator("[data-tone]").first()).toHaveAttribute("data-tone", "working", {
+    timeout: 15_000,
+  });
   await expect(page.getByTestId("overview-sidebar")).not.toContainText(/asks you/i);
 });

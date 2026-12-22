@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { openOrchestrator } from "./thread-row";
+import { openOrchestrator, openWorkerFull } from "./thread-row";
 
 // A worker whose turn ended while its PR waits says the two apart, so a reply that ends "Done."
 // never reads against a header that only says it is still waiting: the PR row over the composer
@@ -15,10 +15,7 @@ test("a worker waiting on its PR's checks says so on its PR row, else Turn: fini
   await page.getByLabel("Message", { exact: true }).waitFor();
   const made = await page.evaluate(() => window.gramMock!.simulateWaitingOn());
   await openOrchestrator(page, made.orchestratorThreadId);
-  await page
-    .locator(`[data-testid="overview-worker"][data-thread-id="${made.ci}"]`)
-    .first()
-    .click();
+  await openWorkerFull(page, made.ci);
   await expect(page).toHaveURL(new RegExp(`/t/${made.ci}$`));
   const bar = page.getByTestId("shell-titlebar");
   const wait = page.getByTestId("pr-row-wait");

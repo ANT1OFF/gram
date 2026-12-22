@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { flakyAsked } from "./seed-asks";
-import { openOrchestrator, threadRow } from "./thread-row";
+import { openFeatureOf as openFeatureOfRow, openOrchestrator, threadRow } from "./thread-row";
 
 // Workers' own questions (docs/design/worker-questions.md) where the user meets them: the Inbox,
 // the overview's needs-you pill, the feature sheet and the worker's own thread.
@@ -21,11 +21,7 @@ const start = async (page: Page): Promise<Seeded> => {
   await flakyAsked(page);
   const made = await page.evaluate(() => window.gramMock!.simulateWorkerQuestions());
   await openOrchestrator(page, made.orchestratorThreadId);
-  await page
-    .getByRole("radiogroup", { name: "View" })
-    .getByRole("radio", { name: /^Board\b/ })
-    .click();
-  await expect(page.getByTestId("rail-board")).toBeVisible();
+  await expect(page.getByTestId("workers-panel")).toBeVisible();
   return made;
 };
 
@@ -36,23 +32,20 @@ const row = (page: Page, workspaceId: string, id: string) =>
   inbox(page).locator(
     `[data-testid="inbox-item"][data-key="ask:worker-question:${workspaceId}:${id}"]`,
   );
-/** The Board's one way into the Inbox: its header's chip. */
+/** The one way into the Inbox: the sidebar's pill. */
 const openInbox = async (page: Page) => {
-  await page.getByTestId("rail-waiting-chip").click();
+  await page.getByTestId("overview-needs-you").click();
   await expect(inbox(page)).toBeVisible();
 };
 /** Opens the feature sheet of the feature question `id` was asked for. */
 const openFeatureOf = async (page: Page, id: string) => {
-  const feature = await page.evaluate(async (question) => {
+  const threadId = await page.evaluate(async (question) => {
     const [state] = await window.gramMock!.listWorkspaces();
     const ledger = await window.gramMock!.orchestratorLedger(state!.workspace.id);
-    return ledger.questions?.find((each) => each.id === question)?.feature;
+    const feature = ledger.questions?.find((each) => each.id === question)?.feature;
+    return ledger.features.find((each) => each.feature === feature)?.workers[0]?.threadId;
   }, id);
-  await page
-    .getByTestId("rail-board")
-    .locator(`[data-testid="rail-row"][data-feature="${feature}"]`)
-    .getByTestId("rail-feature")
-    .click();
+  await openFeatureOfRow(page, threadId!);
 };
 const needsYou = (page: Page) => page.getByTestId("overview-needs-you");
 const countOf = async (page: Page) => Number(await needsYou(page).getAttribute("data-count"));
@@ -191,16 +184,7 @@ test("answered elsewhere, the orchestrator's forward card shows it; Update answe
 test("the feature sheet keeps each question's history: who answered and when", async ({ page }) => {
   await start(page);
   // The working worker's feature: its forwarded question, and the one the user dismissed.
-  const ledgerFeature = await page.evaluate(async () => {
-    const [state] = await window.gramMock!.listWorkspaces();
-    const ledger = await window.gramMock!.orchestratorLedger(state!.workspace.id);
-    return ledger.questions?.find((question) => question.id === "WQ5")?.feature;
-  });
-  await page
-    .getByTestId("rail-board")
-    .locator(`[data-testid="rail-row"][data-feature="${ledgerFeature}"]`)
-    .getByTestId("rail-feature")
-    .click();
+  await openFeatureOf(page, "WQ5");
   const questions = page.getByTestId("feature-sheet-questions");
   await expect(questions.getByTestId("worker-question")).toHaveCount(1);
   const forwarded = questions.getByTestId("worker-question");
@@ -219,16 +203,7 @@ test("the feature sheet keeps each question's history: who answered and when", a
   );
   // The orchestrator's answer elsewhere names what settled it, on its own feature's sheet.
   await page.keyboard.press("Escape");
-  const briefedFeature = await page.evaluate(async () => {
-    const [state] = await window.gramMock!.listWorkspaces();
-    const ledger = await window.gramMock!.orchestratorLedger(state!.workspace.id);
-    return ledger.questions?.find((question) => question.id === "WQ4")?.feature;
-  });
-  await page
-    .getByTestId("rail-board")
-    .locator(`[data-testid="rail-row"][data-feature="${briefedFeature}"]`)
-    .getByTestId("rail-feature")
-    .click();
+  await openFeatureOf(page, "WQ4");
   const answered = page.locator('[data-testid="worker-question-history"][data-question="WQ4"]');
   await expect(answered).toContainText(
     "A query parameter named `limit`, capped at 100. (settled by decisions.md: list endpoints take `limit`)",
@@ -254,21 +229,15 @@ test("a forwarded question's Answer, on its feature's sheet, opens the Inbox on 
   );
 });
 
-test("on the Board, a worker that asks is a click from its ask in the Inbox", async ({ page }) => {
+test("in the Work list, a worker that asks opens beside the chat on its question", async ({
+  page,
+}) => {
   const made = await start(page);
-  const chip = page
-    .getByTestId("rail-worker")
-    .and(page.locator(`[data-thread-id="${made.working}"]`));
-  await expect(chip).toHaveAttribute("data-asking", "true");
-  await chip.getByTestId("rail-worker-open").click();
-  // The Inbox opens over the Board, on that worker's question.
-  await expect(inbox(page)).toBeVisible();
-  await expect(detail(page)).toHaveAttribute(
-    "data-key",
-    `ask:worker-question:${made.workspaceId}:WQ1`,
-  );
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("rail-board")).toBeVisible();
+  const row = threadRow(page, made.working);
+  await expect(row).toHaveAttribute("data-asking", "true");
+  await row.click();
+  await expect(page.getByTestId("beside-dock")).toHaveAttribute("data-thread-id", made.working);
+  await expect(page.getByTestId("beside-tab-thread")).toHaveAttribute("aria-selected", "true");
 });
 
 test("a long question's own card, a click away in the Inbox, keeps its answer row in sight", async ({

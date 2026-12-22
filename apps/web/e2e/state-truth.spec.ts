@@ -38,7 +38,7 @@ const workspaceLine = (page: Page, workspaceId: string) =>
 
 /** The Workers tab of the right panel, opened. */
 const workersPanel = async (page: Page) => {
-  await openPanelTab(page.getByTestId("right-panel"), "Workers");
+  await openPanelTab(page.getByTestId("right-panel"), "Work");
   const panel = page.getByTestId("workers-panel");
   await expect(panel).toBeVisible();
   return panel;
