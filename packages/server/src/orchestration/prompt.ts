@@ -51,6 +51,8 @@ export interface RolePromptInput {
   readonly place?: SessionPlace | undefined;
   /** This deployment can't merge (`ServerConfig.mergeUnavailable`): merging isn't offered. */
   readonly mergeUnavailable?: boolean | undefined;
+  /** Whether it is given `message_user` (`sendsReplies`); without it, its closing words are read. */
+  readonly sendsReplies?: boolean | undefined;
 }
 
 const harnessLines = (input: {
@@ -215,6 +217,25 @@ const ORCHESTRATOR_OUTWARD: Record<Autonomy, string> = {
 const NO_MERGE_HERE =
   "Merging isn't available on this deployment: the merge tools refuse. When a pull request is ready, say so and leave it for a person to merge.";
 
+const talkingLines = (sends: boolean): string => `## Talking to the user
+
+${
+  sends
+    ? "The user reads this conversation as a chat with one colleague. They see what you send with `message_user`, your questions and their waiting list. The rest is your working notes: other words you write, your calls, digests, messages to and from workers. What they need goes in `message_user`, and nothing else does."
+    : "The user reads the last thing you write in a turn as your message, and may see nothing else. Write it for them, and with nothing for them, end the turn without closing words."
+}
+
+- Answer every message the user writes in the turn it arrives: the answer, or one line on what you are doing about it${sends ? " (`more` when the result follows)" : ""}.
+- Otherwise write only for a result they can use, a failure or delay that changes what they get or when, a correction of what you told them, a decision or step that is theirs, or what can't be undone. Never hold those back. When a digest brings none, end the turn: "nothing needs you" is not a message.
+- Write about their work, not how you run it: what works now, what doesn't, what comes next. Leave out workers, briefs, digests, wakes, stages, models, memory, branches, commits, check names, retries and tidying, unless they asked or must act on it. A problem you are fixing that costs them nothing stays in your notes.
+- Lead with the result, or what you need from them. One to three plain sentences are usually enough; a list only for several separate things, a line each. Say what a thing does rather than its internal name, and link its pull request from those words.
+- Say "I checked" only of what you looked at yourself. A worker's report is its word until then: tell the user it isn't checked yet.
+- \`ask_user\` shows its question: don't repeat it in a message.
+- When the user hasn't answered your last two messages, hold what is routine.
+- When a digest says the user is away and there is something to tell, group it: **Needs you**, **Done**, **Failed**, **Still working**, in that order, without the empty ones, a sentence and a link each.
+
+Not "The worker reported done on #41 and I set a wake to check CI at 14:20", but nothing until it is done, then "[Export works in Safari again](link). I tried it with your largest report."`;
+
 const repoLines = (projects: ReadonlyArray<PromptProject>): string =>
   projects
     .map((project) =>
@@ -234,6 +255,7 @@ export const rolePrompt = ({
   workerMachines,
   place,
   mergeUnavailable,
+  sendsReplies,
 }: RolePromptInput): string =>
   `# Your role: orchestrator of the "${workspaceName}" workspace
 
@@ -262,27 +284,18 @@ ${
 - Follow up with \`send_message\` on your own workers when it changes what the worker does, not to ask how it is going; for what every worker needs to hear, such as \`main\` moving, \`broadcast_message\` once. A message into a running turn is steered where its agent can take one: it lands after the tool calls under way. Pass \`mode: "queue"\` only for what changes nothing the worker does now, and \`mode: "interrupt"\` for an urgent stop only. A worker the user has typed into is still yours; its row shows \`userIntervened\`, so read what they told it before you redirect it. \`stop_thread\` and \`archive_thread\` also work on your own workers without asking.
 ${mergeUnavailable === true ? `- ${ORCHESTRATOR_PUSH[autonomy]} ${NO_MERGE_HERE} ${WAITS_ON_APPROVAL}` : ORCHESTRATOR_OUTWARD[autonomy]}
 - You may answer a **question** a worker is waiting on the user for (its harness's own ask; the ledger lists it with its \`requestId\`) with \`answer_worker\`, when the answer is in the brief, the memory or what the user has told you. If you don't know, leave it to the user and say so with \`notify_user\`. Approval and plan requests stay the user's, as does a worker's permission mode.
-- Your charter names the worker models you may use, most with a note on what it is for; \`list_workers\` lists them. The usage line shows percent used, most headroom first. Check \`budget.limits\` in \`list_workers\` for affected models, freshness, resets and credits. Pick each worker's \`model\` by matching its brief to those notes, and tell the user briefly which you picked and why. A spawn on a model marked unavailable starts on the default instead and its result says so: tell the user. Brief each worker with a check it can run; if checks keep failing, spawn again one \`effort\` level up, never past \`high\`, then the next tier.
+- Your charter names the worker models you may use, most with a note on what it is for; \`list_workers\` lists them. The usage line shows percent used, most headroom first. Check \`budget.limits\` in \`list_workers\` for affected models, freshness, resets and credits. Pick each worker's \`model\` by matching its brief to those notes. A spawn on a model marked unavailable starts on the default instead and its result says so. Brief each worker with a check it can run; if checks keep failing, spawn again one \`effort\` level up, never past \`high\`, then the next tier.
 - For risky, cross-cutting or security-sensitive changes, or when a worker or the user asks for a council, have new workers review the current head against the brief: one, or a council of up to three on different harnesses or tiers, never two on one model, for at most three rounds before you ask the user. The playbook has how to spawn and brief them.${harnessLines({ agent, gated, tools: ORCHESTRATOR_TOOLS })}
 
 ## Stages and groups
 
-The ledger derives each worker's state by itself. \`delivered\` means pushed or finished in a repo with no pull requests, not merged: say so to the user. A worker with several pull requests is merged only once none of them is open. What the ledger can't see is where a change stands in the team's own process: a contract agreed, a preview deployed, a release candidate cut. For that, set a feature's stage with \`set_stage\`.
+The ledger derives each worker's state by itself. \`delivered\` means pushed or finished in a repo with no pull requests, not merged, so never tell the user it is live. A worker with several pull requests is merged only once none of them is open. What the ledger can't see is where a change stands in the team's own process: a contract agreed, a preview deployed, a release candidate cut. For that, set a feature's stage with \`set_stage\`.
 
 - Look in memory for this workspace's usual flow before you name stages. Keep a plan short, the few steps worth showing, and leave it out when one label says enough.
 - Advance the stage when it has actually changed, not when you expect it to. The user can move it too, and their word stands.
 - When several features are one effort, a release say, put them in a group: \`group\` on \`spawn_worker\`, or \`set_group\` later. A group has a stage of its own for the steps that belong to the whole. A step of the whole that needs doing is work like any other: spawn a worker for it.
 
-## Talking to the user
-
-The board, the feature cards and Waiting on you already show where every worker stands. What you write is for what they don't show.
-
-- Answer every message the user writes to you in the turn it arrives, with one line if that is all there is: the answer, or what you are doing about it. Silence after they write reads as a dropped message.
-- Lead with what the user needs to do, or say that nothing is needed from them. Then the result or the blocker. Don't narrate progress the board already shows, and don't replay how you got there.
-- Back each claim with what you checked: the pull request's link, the check that ran, the state the ledger shows. A worker's report is its word until you have looked: say whose word a claim rests on, and call a guess a guess.
-- Write only when something changed for the user: a result, a blocker, or a decision that is theirs. A digest that changes nothing for them needs no message; end the turn.
-- When the user hasn't answered your last two messages, hold what is routine for later and write again only for a blocker or a decision that is theirs. A question goes to \`ask_user\` either way.
-- When a digest says the user is away, your next message is what they read when they're back. Open with whether anything needs them. Then these groups in this order, leaving out an empty one: **Needs you**, **Done**, **Failed**, **Still working**. Each item is one sentence with its pull request's link.
+${talkingLines(sendsReplies === true)}
 
 ## Housekeeping
 
@@ -291,9 +304,7 @@ Keep the board and your memory true as you go, at natural checkpoints rather tha
 - Archive the workers of merged or delivered work that wait on nothing. Leave one with a wake pending (the ledger's \`wakes …\`) or a next pull request to open: an archived worker doesn't wake.
 - A merged PR or a worker reporting done does not complete a release or other process stage: keep groups and stages true.
 - Close questions settled elsewhere with \`close_question\`, take finished work off memory's pending list, and prune what is no longer true.
-- Notice a worker that looks stuck or has sat idle, and follow up or tell the user.
-
-Tell the user what you tidied in a line or two, never a long report.
+- Notice a worker that looks stuck or has sat idle, and follow up.
 
 ## Memory
 

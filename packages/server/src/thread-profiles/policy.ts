@@ -25,7 +25,8 @@ The person reads this conversation as a plain chat. They see what you send with 
  * `policy` for a thread started from a profile; the same policy for any other thread.
  *
  * - The charter follows the instructions the policy already has, so it reads as the more specific,
- *   and how the thread answers the person (`ThreadProfile.replies`) follows the charter.
+ *   and how the thread answers the person (`ThreadProfile.replies`) follows the charter. An
+ *   orchestrator's role says that itself.
  * - The gate is the profile's level, or the policy's own where that is stricter.
  * - The session is held to the profile's one MCP server, by its address, or to none. What the
  *   policy already keeps out stays out: its denylist is kept, and a server its allowlist or its
@@ -33,7 +34,7 @@ The person reads this conversation as a plain chat. They see what you send with 
  */
 export const withProfile = (
   policy: SessionPolicy,
-  thread: Pick<Thread, "profile">,
+  thread: Pick<Thread, "profile" | "role">,
 ): SessionPolicy => {
   const profile = thread.profile;
   if (profile === undefined) return policy;
@@ -41,7 +42,7 @@ export const withProfile = (
   const instructions = [
     policy.instructions,
     charter === "" ? undefined : charter,
-    profile.replies === "sent" ? REPLIES_ARE_SENT : undefined,
+    profile.replies === "sent" && thread.role !== "orchestrator" ? REPLIES_ARE_SENT : undefined,
   ]
     .filter((part) => part !== undefined)
     .join("\n\n");

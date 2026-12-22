@@ -88,8 +88,8 @@ export interface AppToolDefinition<S extends ToolInput = ToolInput, T = S["Type"
   /** The threads the tool is bound for; absent means every thread. */
   readonly audience?: ReadonlyArray<ToolAudience>;
   /**
-   * Bound only for a thread whose profile has it send its answers (`ThreadProfile.replies`),
-   * through the registry's `replying`.
+   * Bound only for a thread that sends its answers (`sendsReplies`), through the registry's
+   * `replying`.
    */
   readonly replies?: true;
   /**

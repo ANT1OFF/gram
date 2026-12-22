@@ -8,6 +8,7 @@ import {
   type ThreadId,
   type TurnId,
   type TurnUndoData,
+  sendsReplies,
 } from "@gram/contracts";
 import {
   measureElement,
@@ -312,7 +313,10 @@ export function Transcript({
     () => (simple ? closingWords(messages, inProgress) : NO_CLOSINGS),
     [simple, messages, inProgress],
   );
-  const sendsReplies = useThreadsStore((s) => s.byId[threadId]?.thread.profile?.replies === "sent");
+  const remindedToAnswer = useThreadsStore((s) => {
+    const thread = s.byId[threadId]?.thread;
+    return thread !== undefined && sendsReplies(thread);
+  });
   const orchestrated = useOrchestratorStreamContext() !== undefined;
   const background = useThreadsStore((s) => s.byId[threadId]?.background);
   const hasCard = useHasHostCard();
@@ -914,7 +918,7 @@ export function Transcript({
             <WorkingLine since={workingSince} />
           ) : silentLine ? (
             <SilentTurnLine
-              soon={sendsReplies && !lastTurnOf(messages).some(isReplyReminder)}
+              soon={remindedToAnswer && !lastTurnOf(messages).some(isReplyReminder)}
               onDetails={showDetails}
             />
           ) : (
