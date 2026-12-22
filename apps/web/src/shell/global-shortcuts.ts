@@ -320,7 +320,10 @@ export function useGlobalShortcuts() {
     keys: "mod+alt+a",
     label: "Show / hide the side chat",
     group: "App",
-    when: () => currentId !== undefined && api.served.serves("sideChat.ask"),
+    when: () =>
+      currentId !== undefined &&
+      api.served.serves("sideChat.ask") &&
+      useLayoutStore.getState().panelBarred !== true,
     run: () => currentId !== undefined && toggleSideChat(currentId),
   });
 

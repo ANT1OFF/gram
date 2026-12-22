@@ -38,7 +38,9 @@ export function SelectionNote({
 }) {
   const { passage, clear } = usePassageSelection(container, within);
   const served = useServes("sideChat.ask");
-  const inView = useLayoutStore((s) => s.grid.panes[s.grid.focused] === threadId);
+  const inView = useLayoutStore(
+    (s) => s.panelBarred !== true && s.grid.panes[s.grid.focused] === threadId,
+  );
   const asks = served && inView;
   if (passage === undefined) return null;
   const rect = passage.rect();

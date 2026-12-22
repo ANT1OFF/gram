@@ -126,7 +126,12 @@ const PANE_ACTIONS = new Set([
   "action:maximize",
 ]);
 
-const PANEL_ACTIONS = new Set(["action:panel", "action:panelExpand", "action:reviewFocus"]);
+const PANEL_ACTIONS = new Set([
+  "action:sideChat",
+  "action:panel",
+  "action:panelExpand",
+  "action:reviewFocus",
+]);
 
 const KEEPS_OPEN = /^(pick:|action:openInPane$|action:resume$)/;
 const MESSAGE_LIMIT = 20;
