@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   AgentUnavailable,
+  applySettingsPatch,
   DEFAULT_CHARTER,
   DEFAULT_SETTINGS,
   HostId,
@@ -14,7 +15,7 @@ import {
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { hasGit } from "../git/test-repo.ts";
+import { eventually, hasGit } from "../git/test-repo.ts";
 import { RemoteHosts, type RemoteHostsShape } from "../host/remote-hosts.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { AgentHosts } from "../runtime/agent-hosts.ts";
@@ -464,6 +465,7 @@ const spawnOnBox = (
   roster: OrchestratorCharter["workerModels"] = [{ tier: "lead", default: true }],
   effort?: string,
   here: AgentModel[] = CLAUDE,
+  hosted = false,
 ) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -474,6 +476,12 @@ const spawnOnBox = (
       );
       return yield* Effect.gen(function* () {
         const { session, workspaceId } = yield* openOrchestrator(world);
+        if (hosted) {
+          yield* (yield* ThreadStore).updateSettings(
+            (s) => applySettingsPatch(s, { hosting: { enabled: true } }),
+            [["hosting", "enabled"]],
+          );
+        }
         yield* (yield* Orchestration).setCharter(workspaceId, {
           ...DEFAULT_CHARTER,
           autonomy: "publish",
@@ -583,7 +591,84 @@ describe.skipIf(!hasGit)("a worker placed on a joined machine resolves its tier 
       // Box's list is not known yet (older host): leaves the family name alone instead of pinning here.
       const unknownBox = yield* spawnOnBox(undefined, savedOpus, undefined, pinnedHere);
       expect(unknownBox.made).toMatchObject({ agent: "claude", model: "opus" });
+
+      // Hosted: a machine that hasn't reported its models is refused rather than starting on `opus`.
+      const hostedUnknownSaved = yield* spawnOnBox(undefined, savedOpus, undefined, CLAUDE, true);
+      expect(hostedUnknownSaved.made).toBeUndefined();
+      expect(hostedUnknownSaved.said).toContain("couldn't be read on build box");
+
+      const hostedUnknownTier = yield* spawnOnBox(
+        undefined,
+        [{ tier: "lead", default: true }],
+        undefined,
+        CLAUDE,
+        true,
+      );
+      expect(hostedUnknownTier.made).toBeUndefined();
+      expect(hostedUnknownTier.said).toContain("couldn't be read on build box");
     }),
+  );
+
+  it.live("uses the destination machine's list after a worker moves off its old machine", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const context = yield* Layer.build(
+          serverLayer(world, {}, adapters({ claude: CLAUDE })).pipe(
+            Layer.provide(box([row("opus", "claude-opus-5-5")])),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const runtimes = yield* ThreadRuntimes;
+          const control = yield* FakeAgentControl;
+          const { session, workspaceId } = yield* openOrchestrator(world);
+          yield* store.updateSettings(
+            (s) => applySettingsPatch(s, { hosting: { enabled: true } }),
+            [["hosting", "enabled"]],
+          );
+          yield* (yield* Orchestration).setCharter(workspaceId, {
+            ...DEFAULT_CHARTER,
+            autonomy: "publish",
+            workerModels: [{ agent: "claude", model: "opus", default: true }],
+          });
+          const spawned = (yield* session.callTool("spawn_worker", {
+            project: "shop",
+            feature: "moved-worker",
+            title: "Moved worker",
+            brief: "Synthetic work",
+            machine: "build box",
+          })) as { readonly threadId: ThreadId };
+          const id = spawned.threadId;
+          const first = yield* waitSent(id, 1);
+          expect(first.options.model?.model).toBe("claude-opus-5-5");
+
+          // Relocate to this machine (`checkout.hostId === undefined`) and start fresh on `opus`.
+          const beforeMove = yield* store.getThread(id);
+          yield* runtimes.relocate(id, {
+            from: beforeMove.checkout,
+            prepare: Effect.succeed(beforeMove.checkout),
+            endWork: true,
+          });
+          yield* runtimes.startFreshOn(id, { agent: "claude", model: "opus" });
+          yield* runtimes.send(id, { text: "Continue on this machine" });
+          const afterMove = yield* eventually(
+            "fresh session on this machine",
+            Effect.sync(() =>
+              control.sessions.find(
+                (s) =>
+                  s !== first &&
+                  s.options.threadId === id &&
+                  s.sent.some((input) => input.text.includes("Continue on this machine")),
+              ),
+            ),
+          );
+          expect(afterMove.options.model?.model).toBe("claude-opus-5-6");
+          expect((yield* store.getThread(id)).model.model).toBe("claude-opus-5-6");
+          yield* afterMove.completeTurn();
+        }).pipe(Effect.provide(context));
+      }),
+    ),
   );
 });
 

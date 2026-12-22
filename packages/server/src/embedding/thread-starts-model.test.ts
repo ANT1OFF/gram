@@ -346,6 +346,86 @@ layer(testLayer, { excludeTestServices: true })(
           expect(unreadableStart.status).toBe(409);
           expect(unreadableStart.body).toMatch(/couldn't be read/i);
           listError = undefined;
+
+          // `setModel` on a running hosted thread resolves a family alias to the exact id before
+          // saving and telling the agent, refuses when unresolvable (keeping the current model),
+          // and resuming a thread saved on a family alias also resolves to the exact id.
+          listed = [
+            row("opus", "Opus 5.6", "claude-opus-5-6"),
+            row("sonnet", "Sonnet 5.6", "claude-sonnet-5-6"),
+          ];
+          const switchStart = yield* call(at, "/embed/v1/thread-starts", {
+            person,
+            key: "switch-hosted",
+            repositories: ["acme/api"],
+            model: { agent: "claude", model: "claude-sonnet-5-6" },
+            text: "Start on Sonnet",
+          });
+          expect(switchStart.status).toBe(200);
+          const switchId = (JSON.parse(switchStart.body) as { threadId: ThreadId }).threadId;
+          const switchSession = yield* eventually(
+            "switch session opened",
+            Effect.sync(() =>
+              control.sessions.find(
+                (s) =>
+                  s.options.threadId === switchId &&
+                  s.sent.some((input) => input.text === "Start on Sonnet"),
+              ),
+            ),
+          );
+          yield* switchSession.completeTurn();
+
+          yield* runtimes.setModel(switchId, { agent: "claude", model: "opus" });
+          expect((yield* store.getThread(switchId)).model.model).toBe("claude-opus-5-6");
+          expect(switchSession.models.at(-1)?.model).toBe("claude-opus-5-6");
+
+          // Unresolvable lists (empty / unreadable) refuse `setModel` and keep the current model.
+          listed = [];
+          const emptySwitch = yield* runtimes
+            .setModel(switchId, { agent: "claude", model: "sonnet" })
+            .pipe(Effect.flip);
+          expect(emptySwitch.message).toMatch(/empty/i);
+          expect((yield* store.getThread(switchId)).model.model).toBe("claude-opus-5-6");
+
+          listError = "Claude CLI unavailable";
+          const unreadableSwitch = yield* runtimes
+            .setModel(switchId, { agent: "claude", model: "sonnet" })
+            .pipe(Effect.flip);
+          expect(unreadableSwitch.message).toMatch(/couldn't be read/i);
+          expect((yield* store.getThread(switchId)).model.model).toBe("claude-opus-5-6");
+          listError = undefined;
+
+          // Restart/resume keeps the exact pinned id; a legacy hosted thread saved as `opus`
+          // also resolves to the exact id on resume.
+          listed = [
+            row("opus", "Opus 5.6", "claude-opus-5-6"),
+            row("sonnet", "Sonnet 5.6", "claude-sonnet-5-6"),
+          ];
+          yield* eventually(
+            "switch session rested",
+            runtimes
+              .restSession(switchId)
+              .pipe(Effect.map((r) => (r === "rested" ? r : undefined))),
+          );
+          yield* store.updateThread(switchId, (t) => ({
+            ...t,
+            model: { agent: "claude", model: "opus" },
+          }));
+          yield* runtimes.send(switchId, { text: "Resume hosted thread" });
+          const resumedSwitch = yield* eventually(
+            "switch session resumed",
+            Effect.sync(() =>
+              control.sessions.find(
+                (s) =>
+                  s !== switchSession &&
+                  s.options.threadId === switchId &&
+                  s.sent.some((input) => input.text === "Resume hosted thread"),
+              ),
+            ),
+          );
+          expect(resumedSwitch.options.model?.model).toBe("claude-opus-5-6");
+          expect((yield* store.getThread(switchId)).model.model).toBe("claude-opus-5-6");
+          yield* resumedSwitch.completeTurn();
         }),
     );
   },

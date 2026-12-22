@@ -2,6 +2,7 @@ import {
   AgentUnavailable,
   claudeFamilyLabel,
   embeddingOn,
+  fastSelectionProblem,
   isClaudeCatalogue,
   isClaudeFamily,
   isTierRef,
@@ -105,10 +106,19 @@ export const resolveSessionModelHere = (
     return yield* resolveFromList(model, listed.value, exact);
   });
 
+const effectiveModelHost = (
+  thread: Pick<Thread, "checkout" | "currentCheckout" | "dreamHost">,
+  placedHostId?: HostId | undefined,
+): HostId => {
+  const current = sessionHostOf(thread);
+  return current !== LOCAL_HOST_ID ? current : (placedHostId ?? current);
+};
+
 /**
  * Resolves a Claude family alias against the machine `hostId` the thread runs on — never against
- * this machine's list for another machine. When another machine's model list isn't known yet,
- * leaves the family name alone until it is.
+ * this machine's list for another machine. When another machine's model list isn't known yet:
+ * fails with a retryable `AgentUnavailable` when `exact` is true (hosted/embedded), or leaves the
+ * family name alone on a personal machine.
  */
 export const resolveSessionModelForHost = (
   hosts: AgentHosts["Service"],
@@ -121,14 +131,27 @@ export const resolveSessionModelForHost = (
     return Effect.succeed(model);
   }
   if (hostId === LOCAL_HOST_ID) return resolveSessionModelHere(hosts, model, options);
+  const exact = options?.exact === true;
   const machine = remoteHosts?.list().find((m) => m.id === hostId);
-  if (machine?.models === undefined) return Effect.succeed(model);
-  return resolveFromList(model, machine.models, options?.exact === true, `on ${machine.name}`);
+  if (machine?.models === undefined) {
+    return exact
+      ? Effect.fail(
+          familyResolutionError(
+            model,
+            "unavailable",
+            model.model,
+            machine === undefined ? "on that machine" : `on ${machine.name}`,
+          ),
+        )
+      : Effect.succeed(model);
+  }
+  return resolveFromList(model, machine.models, exact, `on ${machine.name}`);
 };
 
 /**
- * Pins a fresh thread's Claude family alias to the exact model id on the machine it runs on before
- * its first session opens, storing and publishing the update only if no agent session opened yet.
+ * Pins a thread's Claude family alias to the exact model id on the machine it runs on before a
+ * session opens. On hosted/embedded servers (`hosting.enabled`), also resolves a family alias
+ * saved on a resumed thread so the agent always receives an exact id.
  */
 export const pinFreshSessionModel = (
   hosts: AgentHosts["Service"],
@@ -140,24 +163,67 @@ export const pinFreshSessionModel = (
   hostId?: HostId | undefined,
 ): Effect.Effect<Thread, AgentUnavailable> =>
   Effect.gen(function* () {
-    if (thread.agentSessionId !== undefined || resumeAt !== undefined) return thread;
     const exact = embeddingOn(yield* store.getSettings);
+    if (!exact && (thread.agentSessionId !== undefined || resumeAt !== undefined)) return thread;
     const pinned = yield* resolveSessionModelForHost(
       hosts,
       remoteHosts,
-      hostId ?? sessionHostOf(thread),
+      effectiveModelHost(thread, hostId),
       thread.model,
       { exact },
     );
     if (pinned.model === thread.model.model) return thread;
     const updated = yield* store
       .updateThread(thread.id, (current) =>
-        current.agentSessionId === undefined ? { ...current, model: pinned } : current,
+        exact || current.agentSessionId === undefined ? { ...current, model: pinned } : current,
       )
       .pipe(Effect.orElseSucceed(() => ({ ...thread, model: pinned })));
     yield* publishUpsert(updated);
     return updated;
   });
+
+/**
+ * Resolves a Claude family alias for `setModel` against the machine `thread` runs on when
+ * hosted/embedded (`hosting.enabled`), refusing if it cannot be resolved to an exact id.
+ */
+export const resolveThreadModelSwitch = (
+  hosts: AgentHosts["Service"],
+  remoteHosts: Pick<RemoteHostsShape, "list"> | undefined,
+  store: Pick<ThreadStore["Service"], "getSettings">,
+  thread: Thread,
+  model: ModelRef,
+  placedHostId?: HostId | undefined,
+): Effect.Effect<ModelRef, AgentUnavailable> =>
+  Effect.gen(function* () {
+    if (!embeddingOn(yield* store.getSettings)) return model;
+    return yield* resolveSessionModelForHost(
+      hosts,
+      remoteHosts,
+      effectiveModelHost(thread, placedHostId),
+      model,
+      { exact: true },
+    );
+  });
+
+/** Rejects `speed: "fast"` when the host's model listing says `model` does not support it. */
+export const checkFastSelection = (
+  hosts: AgentHosts["Service"],
+  model: ModelRef,
+): Effect.Effect<void, AgentUnavailable> =>
+  model.speed !== "fast"
+    ? Effect.void
+    : Effect.gen(function* () {
+        const host = yield* hosts.get(model.agent);
+        const problem = fastSelectionProblem(
+          model,
+          yield* host.listModels(
+            model.profileId === undefined ? {} : { profileId: model.profileId },
+          ),
+        );
+        if (problem !== undefined) {
+          return yield* new AgentUnavailable({ agent: model.agent, message: problem });
+        }
+      });
 
 export type FreshModelPinner = (
   thread: Thread,
