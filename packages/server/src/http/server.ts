@@ -75,14 +75,10 @@ import { TranscriptReadAppToolsLive } from "../orchestration/transcript-read-too
 import { LOOPBACK_HOST, ServerConfig } from "../config.ts";
 import { Embedding } from "../embedding/embedding.ts";
 import { EmbedInbound, EMBED_PREFIX } from "../embedding/inbound.ts";
-import { RepoEventsInboundLive } from "../embedding/repo-events.ts";
+import { RepoEventsLive } from "../embedding/repo-events.ts";
 import { OnDemand, ON_DEMAND_PATHS, onDemandRequest } from "../embedding/on-demand.ts";
-import { ThreadMessagesInboundLive } from "../embedding/thread-messages.ts";
-import { ConversationFilesInboundLive } from "../embedding/conversation-files.ts";
+import { ThreadInboundLive } from "../embedding/thread-inbound.ts";
 import { ThreadImportsInboundLive } from "../embedding/thread-imports.ts";
-import { ThreadStartsInboundLive } from "../embedding/thread-starts.ts";
-import { ThreadNotesInboundLive } from "../embedding/thread-notes.ts";
-import { IdleStopInboundLive } from "../embedding/idle-stop.ts";
 import { ObjectStoreLive } from "../embedding/object-store.ts";
 import { TimersLive } from "../embedding/timers.ts";
 import { SuppliedSettingsLive } from "../settings/supplied.ts";
@@ -141,6 +137,7 @@ import { markLocalApp, unmarkLocalApp } from "./local-app.ts";
 import { CompanionSignIn, untilSignedOut } from "./companion-sign-in.ts";
 import { CompanionRpcRoutes, RpcRoutes } from "./rpc-routes.ts";
 import { ProcessRoots, ThreadPorts } from "../ports/service.ts";
+import { THREAD_PORTS_PATHS, threadPortsHere } from "../ports/thread-ports-route.ts";
 import {
   Headers,
   HttpRouter,
@@ -154,6 +151,7 @@ import type { AgentHosts } from "../runtime/agent-hosts.ts";
 import type { TurnHooks } from "../runtime/hooks.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { HOST_STOP_PATHS, hostStopRoute } from "./host-stop-routes.ts";
+import { ReplyRemindersLive } from "../thread-profiles/replies.ts";
 import { startMachineUpkeep } from "./machine-upkeep.ts";
 import { makeMachineJobs } from "../host/machine-jobs.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
@@ -171,12 +169,7 @@ import {
 import { closedOnRevoke, REMOTE_MANAGEMENT_PATHS, remoteManagement } from "./remote-routes.ts";
 import { RemoteControl } from "./remote-control.ts";
 import { WORKSPACE_TRANSFER_PATHS, WorkspaceTransferRoutes } from "../transfer/routes.ts";
-import {
-  SentWorkRoutes,
-  THREAD_SEND_CHECK_PATH,
-  THREAD_SEND_PATH,
-  THREAD_SEND_MACHINE_PATH,
-} from "../orchestration/sent-work-routes.ts";
+import { SENT_WORK_PATHS, SentWorkRoutes } from "../orchestration/sent-work-routes.ts";
 import {
   PROFILE_MOVE_PATH,
   PROFILE_START_PATH,
@@ -318,6 +311,7 @@ export const AuthMiddleware = HttpRouter.middleware(
             ...(sharedFolders === undefined ? {} : { sharedFlush: sharedFolders.flush }),
           };
     if (stopDeps !== undefined) yield* startMachineUpkeep(stopDeps);
+    const threadPorts = yield* threadPortsHere;
     const fronted = Option.getOrUndefined(yield* Effect.serviceOption(FrontedSignIn));
     const devices = Option.getOrUndefined(yield* Effect.serviceOption(LentDevices));
     const securityHeaders = {
@@ -581,14 +575,14 @@ export const AuthMiddleware = HttpRouter.middleware(
                 request.headers[IDENTITY_HEADER] ?? "",
               ),
             );
+          if (THREAD_PORTS_PATHS.has(target.path) && threadPorts !== undefined)
+            return secureResponse(yield* threadPorts(request, target, stated.actor, identity));
           if (
             REMOTE_MANAGEMENT_PATHS.has(target.path) ||
             MACHINE_MANAGEMENT_PATHS.has(target.path) ||
             HOST_STOP_PATHS.has(target.path) ||
             WORKSPACE_TRANSFER_PATHS.has(target.path) ||
-            target.path === THREAD_SEND_CHECK_PATH ||
-            target.path === THREAD_SEND_PATH ||
-            target.path === THREAD_SEND_MACHINE_PATH ||
+            SENT_WORK_PATHS.has(target.path) ||
             target.path === PROFILE_START_PATH ||
             target.path === PROFILE_MOVE_PATH ||
             target.path === PROFILE_WAIT_PATH ||
@@ -738,10 +732,7 @@ export const AuthMiddleware = HttpRouter.middleware(
                     : yield* hostStopRoute(stopDeps, path)
                   : isRemote &&
                       path !== undefined &&
-                      (WORKSPACE_TRANSFER_PATHS.has(path) ||
-                        path === THREAD_SEND_CHECK_PATH ||
-                        path === THREAD_SEND_PATH ||
-                        path === THREAD_SEND_MACHINE_PATH)
+                      (WORKSPACE_TRANSFER_PATHS.has(path) || SENT_WORK_PATHS.has(path))
                     ? HttpServerResponse.text("forbidden: local access only", { status: 403 })
                     : path !== undefined && MACHINE_MANAGEMENT_PATHS.has(path)
                       ? isRemote || remoteHosts === undefined
@@ -855,15 +846,12 @@ export const ServerCore = Layer.unwrap(
       ComputerAppToolsLive,
       VerifyAppToolsLive,
       ThreadAssistLive,
-      RepoEventsInboundLive,
-      ThreadNotesInboundLive,
-      IdleStopInboundLive,
-      ThreadMessagesInboundLive,
-      ConversationFilesInboundLive,
-      ThreadStartsInboundLive,
+      RepoEventsLive,
+      ThreadInboundLive,
       ThreadImportsInboundLive.pipe(Layer.provide(ThreadTransfer.layer)),
       ConversationAppToolsLive,
       SuppliedSettingsLive,
+      ReplyRemindersLive,
     )
       .pipe(Layer.provideMerge(PrDependenciesLive))
       .pipe(Layer.provideMerge(VerifyStatusLive))

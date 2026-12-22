@@ -338,7 +338,7 @@ export const followingSessions = (
           Effect.fail(new HostFailed({ message: "This host can't point a session's app tools." })),
       ),
     connectors: {
-      status: (handle) => call((s) => s.connectors.status(handle)),
+      status: (handle, names) => call((s) => s.connectors.status(handle, names)),
       reconnect: (handle, name) => call((s) => s.connectors.reconnect(handle, name)),
       setEnabled: (handle, name, enabled) =>
         call((s) => s.connectors.setEnabled(handle, name, enabled)),

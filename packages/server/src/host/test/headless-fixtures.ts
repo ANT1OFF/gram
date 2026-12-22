@@ -344,6 +344,7 @@ export interface RunningGram {
 export const runningGram = (
   dataDir: string,
   machineWaitMs?: number,
+  continueCutTurns?: boolean,
 ): Effect.Effect<RunningGram, Layer.Error<typeof ServerLayer>, Scope.Scope> =>
   Effect.gen(function* () {
     const serverAgents = yield* Layer.build(makeFakeAgentAdapter());
@@ -353,6 +354,7 @@ export const runningGram = (
         databaseFile: join(dataDir, "gram.db"),
         embedding: true,
         ...(machineWaitMs === undefined ? {} : { machineWaitMs }),
+        ...(continueCutTurns === undefined ? {} : { continueCutTurns }),
       }),
     );
     const { port, token } = yield* Effect.gen(function* () {
@@ -382,6 +384,7 @@ export const headlessServer = (
     readonly databaseFile?: string;
     readonly machineWaitMs?: number;
     readonly embedding?: boolean;
+    readonly continueCutTurns?: boolean;
   },
 ): Layer.Layer<Layer.Success<typeof ServerLayer>, Layer.Error<typeof ServerLayer>> =>
   ServerLayer.pipe(

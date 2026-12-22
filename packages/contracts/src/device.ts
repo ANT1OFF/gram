@@ -468,6 +468,16 @@ export const HostedDiscovery = Schema.Struct({
    */
   asks_endpoint: Schema.optionalKey(Address),
   /**
+   * The companion the server keeps for the person in a workspace, with their sign-in (`companion`):
+   * where this machine reads how it stands (`POST {workspaceId}`, `HostedCompanionView`) and its one
+   * conversation (`POST {workspaceId, limit}`, `HostedCompanionConversation`), and sends it a
+   * message as the person typed it (`POST {workspaceId, key, text, from}`; a second send of a `key`
+   * is the same message). All three or none; absent on a server that keeps none.
+   */
+  companion_endpoint: Schema.optionalKey(Address),
+  companion_conversation_endpoint: Schema.optionalKey(Address),
+  companion_message_endpoint: Schema.optionalKey(Address),
+  /**
    * Where the server's own site shows a workspace: this address with the workspace's id after it,
    * which the app opens in a window of its own. Absent: the window opens on the server's origin.
    */
@@ -563,6 +573,9 @@ export const checkHostedDiscovery = (origin: string, document: unknown): HostedD
       discovery.models_endpoint,
       discovery.worker_machines_endpoint,
       discovery.asks_endpoint,
+      discovery.companion_endpoint,
+      discovery.companion_conversation_endpoint,
+      discovery.companion_message_endpoint,
       discovery.workspace_pages,
       discovery.workspace_pane_pages,
       discovery.site_session_endpoint,
@@ -644,18 +657,6 @@ export interface HostedThreadSettle {
 /** A thread's id there, as Gram names one in its calls back: no path, no space. */
 export const HOSTED_THREAD_ID = /^[A-Za-z0-9_.:-]{1,128}$/;
 
-/** Whether the server runs work sent from this machine: it names all four calls for it. */
-export const runsSentWork = (discovery: HostedDiscovery): boolean =>
-  discovery.thread_start_endpoint !== undefined &&
-  discovery.thread_wait_endpoint !== undefined &&
-  discovery.thread_message_endpoint !== undefined &&
-  discovery.thread_stop_endpoint !== undefined;
-
-/** Whether the server starts machines for this machine's workers: it names both addresses. */
-export const startsWorkerMachines = (discovery: HostedDiscovery): boolean =>
-  discovery.worker_machines_endpoint !== undefined &&
-  discovery.worker_machine_connect !== undefined;
-
 /**
  * How a hosted Gram that runs no work itself begins its refusal of work for a person with no
  * machine running (`host/headless.ts`): a send that started their machine sends again on it.
@@ -668,10 +669,6 @@ export const NO_MACHINE_RUNNING = "You have no machine running";
  * again.
  */
 export const WORKSPACE_MACHINE_NOT_RUNNING = "This workspace's machine isn't running";
-
-/** Whether the server starts the person's own machine from here: it names both calls for it. */
-export const startsMachines = (discovery: HostedDiscovery): boolean =>
-  discovery.machine_status_endpoint !== undefined && discovery.machine_start_endpoint !== undefined;
 
 /**
  * The person's own machine in a workspace there, as `machine_status_endpoint` and

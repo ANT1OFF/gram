@@ -740,6 +740,14 @@ export type SessionSwitch = typeof SessionSwitch.Type;
 export const ProfileAutonomy = Schema.Literals(["supervised", "publish", "full"]);
 export type ProfileAutonomy = typeof ProfileAutonomy.Type;
 
+/**
+ * How a thread started from a profile answers the person: `sent` gives it `message_user`, tells it
+ * that only what it sends with that reaches them, and reminds it once when a turn ends without
+ * (`sent-replies.ts`). For a host whose transcript shows only what was sent.
+ */
+export const ProfileReplies = Schema.Literals(["sent"]);
+export type ProfileReplies = typeof ProfileReplies.Type;
+
 /** The most a profile's charter holds, in characters. */
 export const PROFILE_CHARTER_MAX = 64_000;
 
@@ -793,6 +801,8 @@ export const ThreadProfileBinding = Schema.Struct({
    * choices, where it named choices (`ProfileModel.choices`). Absent: any model.
    */
   models: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Absent: whatever it writes is its answer. */
+  replies: Schema.optionalKey(ProfileReplies),
 });
 export type ThreadProfileBinding = typeof ThreadProfileBinding.Type;
 

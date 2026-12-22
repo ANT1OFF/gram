@@ -89,6 +89,7 @@ export function readFit(input: unknown):
 
 const MAX_WORKSPACES = 50;
 const MAX_NAME = 120;
+const MAX_ID = 700;
 
 const plainText = (value: unknown, max: number): value is string =>
   typeof value === "string" &&
@@ -97,8 +98,8 @@ const plainText = (value: unknown, max: number): value is string =>
   ![...value].some((char) => char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f);
 
 /**
- * The workspaces list as the page sent it, for a native menu: at most 50, each with a short id and
- * name and no control characters, and a current one only when it is listed. `undefined` when it
+ * The workspaces list as the page sent it, for a native menu: at most 50, each with an id and a
+ * short name and no control characters, and a current one only when it is listed. `undefined` when it
  * isn't one.
  */
 export function readWorkspaces(input: unknown): CompanionWorkspaces | undefined {
@@ -108,14 +109,17 @@ export function readWorkspaces(input: unknown): CompanionWorkspaces | undefined 
   const workspaces = namedEntries(list);
   const sent = "focuses" in input ? input.focuses : undefined;
   const focuses = Array.isArray(sent) ? namedEntries(sent) : [];
+  const kept = "hosted" in input ? input.hosted : undefined;
+  const hosted = Array.isArray(kept) ? namedEntries(kept) : [];
   const current = "current" in input ? input.current : undefined;
   return {
     workspaces,
+    ...(hosted.length === 0 ? {} : { hosted }),
     ...(focuses.length === 0 ? {} : { focuses }),
     current:
       current === COMPANION_ALL_WORKSPACES ||
       (typeof current === "string" &&
-        [...workspaces, ...focuses].some((each) => each.id === current))
+        [...workspaces, ...focuses, ...hosted].some((each) => each.id === current))
         ? current
         : undefined,
   };
@@ -126,7 +130,7 @@ const namedEntries = (list: readonly unknown[]): { id: string; name: string }[] 
     if (typeof entry !== "object" || entry === null) return [];
     const id = "id" in entry ? entry.id : undefined;
     const name = "name" in entry ? entry.name : undefined;
-    return plainText(id, MAX_NAME) && plainText(name, MAX_NAME) ? [{ id, name }] : [];
+    return plainText(id, MAX_ID) && plainText(name, MAX_NAME) ? [{ id, name }] : [];
   });
 
 /** A drag step as the page sent it, or `undefined`. */

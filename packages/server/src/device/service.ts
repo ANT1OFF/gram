@@ -6,7 +6,7 @@ import { ServerConfig } from "../config.ts";
 import { activeDecisionHook } from "../embedding/decision-hook.ts";
 import { EventSink } from "../embedding/event-sink.ts";
 import type { DeviceCaller } from "../http/fronted-identity.ts";
-import { fileNonceStore } from "../host/paired-machines.ts";
+import { fileNonceStore } from "../host/dial-nonces-file.ts";
 import { HttpServerRequest, HttpServerResponse } from "../platform/unstable.ts";
 import { FrontedSignIn } from "../rpc/actor-guard.ts";
 import {

@@ -7,6 +7,7 @@ import {
   type AgentFailure,
   type AgentKind,
   type AgentUnavailable,
+  type Thread,
   type ThreadError,
   type TurnId,
 } from "@gram/contracts";
@@ -60,7 +61,8 @@ export const RETRIES_EXHAUSTED: AgentFailure = {
 const clip = (text: string, max: number): string =>
   text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`;
 
-const excerpt = (detail: string, room: number): string =>
+/** `detail` in at most `room` characters, with an ellipsis where it was cut. */
+export const excerpt = (detail: string, room: number): string =>
   clip(redactText(detail).replaceAll(/\s+/g, " ").trim(), room);
 
 const AGENT_NAMES: Record<AgentKind, string> = {
@@ -196,16 +198,29 @@ const isAuthProblem = (error: AgentUnavailable): boolean =>
   error.reason === "api-key-auth" ||
   error.reason === "auth-status-failed";
 
+/** The thread once another model is picked for it: a refusal of the model it had says nothing now. */
+export const withoutModelError = (thread: Thread): Thread => {
+  if (thread.lastError?.kind !== "modelUnavailable") return thread;
+  const { lastError: _, ...rest } = thread;
+  return rest;
+};
+
 /** Preserve the selected agent's own startup/authentication advice. */
 export const unavailableMessage = (error: AgentUnavailable): string => error.message;
 
-/** The error an agent that couldn't start leaves: `AgentUnavailable`'s message is about starting. */
+const UNKNOWN_MODEL = /\bunknown model\b/i;
+
+/**
+ * The error an agent that couldn't start leaves: `AgentUnavailable`'s message is about starting.
+ * One that doesn't know the thread's model is `modelUnavailable`: it starts once another is picked.
+ */
 export const unavailableError = (error: AgentUnavailable, at: number): ThreadError => {
   const auth = isAuthProblem(error);
+  const model = !auth && UNKNOWN_MODEL.test(error.message);
   const lead = `${AGENT_NAMES[error.agent]} couldn't start: `;
   return {
-    kind: auth ? "auth" : "unknown",
-    retryable: !auth,
+    kind: auth ? "auth" : model ? "modelUnavailable" : "unknown",
+    retryable: !auth && !model,
     ...(error.reason === undefined ? {} : { code: error.reason }),
     text: `${lead}${excerpt(unavailableMessage(error), THREAD_ERROR_TEXT_MAX - lead.length)}`,
     at,

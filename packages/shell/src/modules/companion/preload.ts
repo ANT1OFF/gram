@@ -2,7 +2,6 @@ import type {
   CompanionCommand,
   CompanionDndChoice,
   CompanionGlobalKeysResult,
-  CompanionPointer,
   CompanionSetupEntry,
   CompanionSurroundings,
   DesktopBridge,
@@ -69,10 +68,6 @@ export const companionPreload = (
         });
       return stop;
     },
-    onPointer: (callback) =>
-      ipc.subscribe<CompanionPointer>(Channels.companionPointer, (pointer) => {
-        if (typeof pointer === "object" && pointer !== null) callback(pointer);
-      }),
     passThrough: (on) => ipc.send(Channels.companionPassThrough, on === true),
     setQuiet: (quiet) => ipc.send(Channels.companionQuiet, quiet),
     onDoNotDisturb: (callback) =>

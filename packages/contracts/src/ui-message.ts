@@ -247,6 +247,12 @@ export const SessionRestartDataSchema = Schema.Struct({
       session: Schema.Literals(["carried", "rebuilt"]),
     }),
   ),
+  /**
+   * Set when the agent's own conversation wasn't found where the thread opened, so this is a new
+   * session and not the same conversation: whether it was given the recent turns (`rebuilt`) or
+   * nothing of them (`empty`).
+   */
+  conversationLost: Schema.optionalKey(Schema.Literals(["rebuilt", "empty"])),
 });
 export type SessionRestartData = typeof SessionRestartDataSchema.Type;
 

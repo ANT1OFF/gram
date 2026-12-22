@@ -48,6 +48,13 @@ export const SendInput = Schema.Struct({
   clientRequestId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/)),
 });
 
+/** The routes work is sent to a thread by, each the local app's alone. */
+export const SENT_WORK_PATHS: ReadonlySet<string> = new Set([
+  THREAD_SEND_CHECK_PATH,
+  THREAD_SEND_PATH,
+  THREAD_SEND_MACHINE_PATH,
+]);
+
 /** What the worker starts from, and what stays here. Read from this checkout, never fetched. */
 export interface LocalChecks {
   /** The branch checked out here; undefined when detached. */

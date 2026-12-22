@@ -1169,7 +1169,7 @@
     },
     {
       "name": "Companion mode",
-      "purpose": "A mode where Gram becomes one small icon with a glass dropdown that talks to the workspace's orchestrator; in Gram's page it floats over the page, which stays where it was and keeps working (or takes the page's place in its dedicated mode), and in the desktop app it is a frameless window of its own over the desktop while the app's window hides.",
+      "purpose": "A mode where Gram becomes one small icon with a glass dropdown that talks to the workspace's orchestrator, or shows the companion a hosted server keeps for the person (its one conversation and its work); in Gram's page it floats over the page, which stays where it was and keeps working (or takes the page's place in its dedicated mode), and in the desktop app it is a frameless window of its own over the desktop while the app's window hides.",
       "code": [
         "apps/web/src/companion/**",
         "apps/web/src/styles/companion.css",
@@ -1187,7 +1187,14 @@
         "apps/web/src/api/computer-view/**",
         "apps/web/src/settings/private-screen-section.tsx",
         "packages/contracts/src/companion-awareness.ts",
-        "apps/web/src/settings/companion-awareness-section.tsx"
+        "apps/web/src/settings/companion-awareness-section.tsx",
+        "packages/contracts/src/hosted-companion.ts",
+        "packages/contracts/src/rpc/hosted-companion.ts",
+        "packages/shell/src/modules/device/hosted-companion.ts",
+        "packages/shell/src/modules/device/serve-companion.ts",
+        "packages/server/src/embedding/hosted-companion*.ts",
+        "packages/server/src/rpc/handlers/hosted-companion.ts",
+        "apps/web/src/api/hosted-companion/**"
       ],
       "tests": [
         "apps/web/src/companion/**/*.test.{ts,tsx}",
@@ -1209,7 +1216,10 @@
         "apps/web/e2e-embed/companion.spec.ts",
         "packages/contracts/src/companion-awareness.test.ts",
         "packages/server/src/attachments/captures.test.ts",
-        "apps/web/e2e/companion-awareness.spec.ts"
+        "apps/web/e2e/companion-awareness.spec.ts",
+        "packages/shell/src/modules/device/hosted-companion.test.ts",
+        "packages/server/src/embedding/hosted-companions.test.ts",
+        "apps/web/e2e/companion-hosted.spec.ts"
       ],
       "docs": [
         "docs/SECURITY_MODEL.md#the-companion",
@@ -1224,6 +1234,8 @@
         "docs/design/mocks/companion-mode/avatar-kit.md",
         "docs/EMBEDDED_WEB_APP.md",
         "docs/SECURITY_MODEL.md#what-the-companion-sees",
+        "docs/SECURITY_MODEL.md#a-hosted-servers-companion",
+        "docs/EMBEDDING.md#a-hosted-servers-companion",
         "docs/design/mocks/companion-awareness/brief.md"
       ],
       "ui": {

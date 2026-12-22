@@ -995,6 +995,95 @@ describe.skipIf(!hasGit)("orchestration service", () => {
     }),
   );
 
+  it.effect("an orchestrator whose agent doesn't know its model is tried once a day", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const first = yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const { thread, workspaceId } = yield* openOrchestrator(world);
+          return { threadId: thread.id, workspaceId };
+        }),
+      );
+
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const fake = yield* FakeAgentControl;
+          const orchestration = yield* Orchestration;
+          const failedAt = store
+            .getThread(first.threadId)
+            .pipe(Effect.map((thread) => thread.lastError?.at));
+          const paused = store
+            .getWorkspace(first.workspaceId)
+            .pipe(Effect.map((state) => state.paused?.reason === "deliveryFailed"));
+          yield* fake.setUnavailable("didn't change model: Invalid params: unknown model id");
+          yield* orchestration.addNote(first.workspaceId, "Memory was consolidated.");
+          yield* TestClock.adjust("60 seconds");
+          yield* waitReal("the pause", paused);
+          const failed = yield* failedAt;
+
+          for (let hour = 0; hour < 23; hour++) {
+            yield* TestClock.adjust("1 hour");
+            yield* settle;
+          }
+          expect(yield* paused).toBe(true);
+          expect(yield* failedAt).toBe(failed);
+
+          yield* fake.setUnavailable(undefined);
+          yield* TestClock.adjust("2 hours");
+          yield* settle;
+          yield* TestClock.adjust("60 seconds");
+          const reached = yield* waitSent(first.threadId, 1);
+          expect(reached.sent[0]?.text).toContain("the orchestrator could be reached again");
+        }),
+      );
+    }),
+  );
+
+  it.effect("an orchestrator given another model than the one its agent doesn't know starts", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      const first = yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const { thread, workspaceId } = yield* openOrchestrator(world);
+          return { threadId: thread.id, workspaceId };
+        }),
+      );
+
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const fake = yield* FakeAgentControl;
+          const orchestration = yield* Orchestration;
+          const runtimes = yield* ThreadRuntimes;
+          yield* fake.setUnavailable("didn't change model: Invalid params: unknown model id");
+          yield* orchestration.addNote(first.workspaceId, "Memory was consolidated.");
+          yield* TestClock.adjust("60 seconds");
+          yield* waitReal(
+            "the pause",
+            store
+              .getWorkspace(first.workspaceId)
+              .pipe(Effect.map((state) => state.paused?.reason === "deliveryFailed")),
+          );
+
+          yield* fake.setUnavailable(undefined);
+          const { model } = yield* store.getThread(first.threadId);
+          yield* runtimes.setModel(first.threadId, { ...model, model: "another-model" });
+          expect((yield* store.getThread(first.threadId)).lastError).toBeUndefined();
+          yield* TestClock.adjust("1 hour");
+          yield* settle;
+          yield* TestClock.adjust("60 seconds");
+          const reached = yield* waitSent(first.threadId, 1);
+          expect(reached.sent[0]?.text).toContain("the orchestrator could be reached again");
+        }),
+      );
+    }),
+  );
+
   it.effect("a pause for an agent that couldn't start lifts by itself once it can, said once", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld;

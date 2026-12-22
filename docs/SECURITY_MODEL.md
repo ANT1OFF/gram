@@ -330,6 +330,26 @@ dialog the app's main process draws; Stop ends it at once.
 - **Does not.** Let the server answer them: they are answered here. Offline, they wait in the
   target's own outbox and go once the server answers; nothing queued for one target goes to another.
 
+## A hosted server's companion
+
+With the app signed in to a hosted server that keeps a companion for the person, the companion here
+can show that one ([embedding](EMBEDDING.md#a-hosted-servers-companion)). Off until the person ticks
+it at sign-in and picks it in the companion's setup, Customize or tray.
+
+- **What goes.** What the person types to it, and "Gram on" this computer's name. Nothing of this
+  computer's threads, files, screen or awareness goes with it, and no agent here is given a way to
+  send to it: the calls are refused to every caller but the app's own windows and the companion's.
+  An agent that runs as you with no sandbox could still drive those windows, as it could the rest of
+  the app.
+- **How.** Through main, with a token narrowed to `companion` and bound to the device key, only to
+  the addresses on the origin the person signed in to. The page and the server process never hold a
+  token.
+- **What comes.** Text, drawn as any thread's text is: markdown without scripts. A link opens in the
+  person's browser on their press.
+- **Does not.** Decide anything there: what waits on the person opens on the server's own page, in
+  their browser. A page of the companion turned against it can read that conversation and send
+  messages as the person, as it can to a workspace's threads.
+
 ## How to judge a finding
 
 Rate who could do it and what they would get:

@@ -22,6 +22,11 @@ const BROWSER_SERVERS: Record<AgentKind, ReadonlySet<string>> = {
   copilot: new Set(),
 };
 
+/** The MCP servers `agent` reaches the user's browser through, all that `browserNotReady` reads. */
+export const browserServersOf = (agent: AgentKind): ReadonlyArray<string> => [
+  ...BROWSER_SERVERS[agent],
+];
+
 /**
  * What a running session that was opened with the browser still lacks to use it, read from its
  * own MCP servers, or `undefined` when one of the browser's servers is connected or still

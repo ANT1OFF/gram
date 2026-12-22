@@ -115,6 +115,7 @@ describe("the agent guide", () => {
           note: Schema.optionalKey(Schema.String),
         }),
         audience: ["orchestrator"],
+        replies: true,
         handle: () => Effect.void,
       },
     ]);
@@ -122,6 +123,7 @@ describe("the agent guide", () => {
     const section = guide.slice(guide.indexOf("### `example_tool`"));
     expect(section).toContain("`crossThread`");
     expect(section).toContain("Roles: orchestrator.");
+    expect(section).toContain("Only in a thread whose profile has it send its answers.");
     expect(section).toContain("Does a thing.");
     expect(section).toContain("- `threadId` (required): The thread to act on.");
     expect(section).toMatch(/^- `note`$/m);

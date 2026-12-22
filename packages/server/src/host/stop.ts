@@ -12,6 +12,7 @@ import {
   type CheckpointError,
   dropWip,
   fetchBranchTip,
+  fetchKeptCommit,
   fetchWip,
   git,
   hasWip,
@@ -501,6 +502,35 @@ export const stopOn = (deps: StopDeps): HostStop => {
           : yield* fetchBranchTip(clone, request.branch, remote, deps.protocols).pipe(
               Effect.mapError((error) => refused(error.message)),
             ));
+      let refUnused: string | undefined;
+      const tryRef = (named?: string) =>
+        fetch(named).pipe(
+          Effect.catch((error) =>
+            Effect.sync(() => {
+              refUnused ??= error.message;
+              return undefined;
+            }),
+          ),
+        );
+      const exactRef = tryRef().pipe(
+        Effect.flatMap((own) =>
+          own === undefined ? tryRef(wipRef(request.threadId)) : Effect.succeed(own),
+        ),
+      );
+      let byId = false;
+      if (kept === undefined && expected !== undefined && from === undefined) {
+        if (request.caughtUp === true) kept = ref = yield* exactRef;
+        if (kept === undefined) {
+          kept = yield* fetchKeptCommit(
+            clone,
+            request.threadId,
+            expected,
+            remote,
+            deps.protocols,
+          ).pipe(Effect.mapError((error) => refused(error.message)));
+          byId = kept !== undefined;
+        }
+      }
       if (kept === undefined)
         return { restored: false, note: "Nothing was kept of it at the remote." };
       let without =
@@ -511,9 +541,7 @@ export const stopOn = (deps: StopDeps): HostStop => {
           Effect.orElseSucceed(() => false),
         ));
       if (without && request.caughtUp === true && from === undefined) {
-        const exact =
-          (yield* fetch().pipe(Effect.orElseSucceed(() => undefined))) ??
-          (yield* fetch(wipRef(request.threadId)).pipe(Effect.orElseSucceed(() => undefined)));
+        const exact = yield* exactRef;
         if (exact !== undefined) {
           ref = exact;
           kept = exact;
@@ -597,6 +625,11 @@ export const stopOn = (deps: StopDeps): HostStop => {
       else if (without)
         said =
           "Made from its branch without the work its last stop kept, which is gone from the remote, as asked.";
+      else if (byId)
+        said =
+          request.caughtUp === true
+            ? "Its branch is gone from the remote; the folder is at the commit the stop kept."
+            : "Its ref and branch are gone from the remote; the folder is from the commit the stop kept.";
       else if (ref === undefined) {
         if (expected !== undefined && kept.commit !== expected)
           said =
@@ -611,6 +644,7 @@ export const stopOn = (deps: StopDeps): HostStop => {
         said = "The branch at the remote has commits made after this work was kept.";
       const notes = [
         said,
+        byId && refUnused !== undefined ? `${cutHostText(refUnused, 512)}.` : undefined,
         setAside === undefined
           ? undefined
           : `What else was in its folder, from another thread or by hand, is on the branch ${setAside}.`,
@@ -619,7 +653,7 @@ export const stopOn = (deps: StopDeps): HostStop => {
         restored: true,
         commit: kept.commit,
         uncommitted: kept.uncommitted,
-        source: ref === undefined ? ("branch" as const) : ("ref" as const),
+        source: ref === undefined && !kept.uncommitted ? ("branch" as const) : ("ref" as const),
         ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
       };
     }).pipe(

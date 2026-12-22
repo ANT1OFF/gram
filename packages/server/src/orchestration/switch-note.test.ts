@@ -500,11 +500,12 @@ describe("the orchestrator's switch carries a note and recent turns", () => {
             "the claim let go",
             store.getThread(saved.threadId).pipe(Effect.map((t) => t.sessionSwitch === undefined)),
           );
-          // The restart's own digest window.
-          yield* TestClock.adjust("1 minute");
+          // The restart's own digest window. Boot may still be arming it when the claim goes, so
+          // the clock moves until it has fired.
           const boot = yield* waitReal(
             "the boot digest again",
             Effect.gen(function* () {
+              yield* TestClock.adjust("1 minute");
               const all = yield* sessionsFor(saved.threadId);
               return all.at(-1)?.sent.find((input) => input.text.includes("<gram-handoff"));
             }),

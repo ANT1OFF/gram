@@ -1,6 +1,4 @@
 import type { KeyObject } from "node:crypto";
-import { lstatSync } from "node:fs";
-import { join } from "node:path";
 import { fieldsOf, hostedOrigin, type HostId } from "@gram/contracts";
 import type { HostStatus } from "@gram/contracts/host";
 import { makeLaunchToken, tokensEqual } from "../http/auth.ts";
@@ -28,7 +26,12 @@ export const MAX_MACHINES = 16;
  * control plane registers one per unit of work it places, so far more than a person joins.
  */
 export const MAX_PROVISIONED = 256;
-const NONCES_KEPT = 4096;
+/**
+ * How many provisioned hosts are remembered after they were put away (`PairedMachines.putAway`):
+ * past it, the one put away longest ago is forgotten, as `remove` forgets one.
+ */
+export const MAX_PUT_AWAY = 2048;
+export const NONCES_KEPT = 4096;
 /**
  * How many of one machine's dials can be in their window at once: several times what a host
  * dialling again at its slowest (every 30 seconds) makes, and few enough that every machine at
@@ -177,6 +180,14 @@ export type MachineProblem =
 export interface PairedMachineStore {
   readonly read: () => PairedMachine[];
   readonly write: (machines: ReadonlyArray<PairedMachine>) => void;
+  /** The hosts put away, longest ago first, apart from the machines. In memory when left out. */
+  readonly away?: PutAwayStore;
+}
+
+/** Where the hosts put away are kept (`PairedMachines.putAway`). */
+export interface PutAwayStore {
+  readonly read: () => ReadonlyArray<PairedMachine>;
+  readonly write: (machines: ReadonlyArray<PairedMachine>) => void;
 }
 
 /** What a machine sends to join. */
@@ -267,6 +278,12 @@ export const NO_DIALS: DialNonces = { nonces: [], floor: 0, seen: 0 };
 /** The names a machine or host can have. */
 export const HOST_NAME = /^[\p{L}\p{N} ._'-]{1,64}$/u;
 const NAME = HOST_NAME;
+/** What is said of a host put away that can't be listed again now. */
+export const NO_ROOM_TO_TAKE_BACK =
+  "This machine was put away, and there's no room to take it back yet. Try again in a few minutes.";
+/** What is said of a host put away whose name another took since: nothing lists it again. */
+export const NAME_TAKEN_SINCE =
+  "This machine was put away and another has its name now, so this thread can't go on there. Start a new thread to carry on.";
 /** Names that mean this machine, in any case: `spawn_worker` runs here on them, and none can join. */
 export const LOCAL_MACHINE_NAMES = ["local", "this machine"] as const;
 export const namesThisMachine = (name: string) =>
@@ -354,69 +371,15 @@ export const fileMachineStore = (dataDir: string): PairedMachineStore => {
   };
 };
 
-const HOST_DIAL_NONCE = /^[a-f0-9]{32}$/;
-
-const isNonceOf =
-  (shape: RegExp) =>
-  (value: unknown): value is DialNonce =>
-    Array.isArray(value) &&
-    value.length === 2 &&
-    typeof value[0] === "string" &&
-    shape.test(value[0]) &&
-    Number.isSafeInteger(value[1]);
-
-const DIAL_NONCES_FILE = "dial-nonces.json";
-
-const dialNoncesPath = (dataDir: string, name: string = DIAL_NONCES_FILE) =>
-  join(dataDir, "remote-access", name);
-
-/** The `seen` the nonces file's modified time holds, whether or not its content can be read. */
-export const dialNoncesLastSeen = (
-  dataDir: string,
-  name: string = DIAL_NONCES_FILE,
-): number | undefined => {
-  try {
-    return Math.ceil(lstatSync(dialNoncesPath(dataDir, name)).mtimeMs) + 1000;
-  } catch {
-    return undefined;
-  }
-};
-
 /**
- * The accepted dials' nonces in `<dataDir>/remote-access/dial-nonces.json`, as the machines are.
- * Another kind of dial keeps its own under `name`, with nonces of its own `shape`.
+ * The hosts put away in `<dataDir>/remote-access/put-away-hosts.json`, as the machines are: a file
+ * of their own, so a build from before them reads the other two as it always did.
  */
-export const fileNonceStore = (
-  dataDir: string,
-  name: string = DIAL_NONCES_FILE,
-  shape: RegExp = HOST_DIAL_NONCE,
-): DialNonceStore => {
-  const file = privateJsonFile(dataDir, name, 256 * 1024);
-  const isNonce = isNonceOf(shape);
+export const filePutAwayStore = (dataDir: string): PutAwayStore => {
+  const file = privateJsonFile(dataDir, "put-away-hosts.json", 2 * 1024 * 1024);
   return {
-    read: () => {
-      const value = file.read();
-      if (value === undefined) return NO_DIALS;
-      const record = fieldsOf(value);
-      const nonces = record.get("nonces");
-      const floor = record.get("floor");
-      const seen = record.get("seen");
-      if (
-        !Predicate.isObject(value) ||
-        record.get("version") !== 1 ||
-        typeof floor !== "number" ||
-        !Number.isSafeInteger(floor) ||
-        typeof seen !== "number" ||
-        !Number.isSafeInteger(seen) ||
-        !Array.isArray(nonces) ||
-        nonces.length > NONCES_KEPT ||
-        !nonces.every(isNonce)
-      )
-        throw new Error("Dial nonce storage is invalid");
-      return { nonces, floor, seen };
-    },
-    write: ({ nonces, floor, seen }) => file.write({ version: 1, floor, seen, nonces }, seen),
-    lastSeen: () => dialNoncesLastSeen(dataDir, name),
+    read: () => machinesIn(file.read(), true, MAX_PUT_AWAY),
+    write: (machines) => file.write({ version: 1, machines }),
   };
 };
 
@@ -432,10 +395,17 @@ export const memoryNonceStore = (initial: DialNonces = NO_DIALS) => {
 
 export const memoryMachineStore = (initial: ReadonlyArray<PairedMachine> = []) => {
   let machines = [...initial];
+  let away: ReadonlyArray<PairedMachine> = [];
   return {
     read: () => [...machines],
     write: (next: ReadonlyArray<PairedMachine>) => {
       machines = [...next];
+    },
+    away: {
+      read: () => away,
+      write: (next: ReadonlyArray<PairedMachine>) => {
+        away = [...next];
+      },
     },
   } satisfies PairedMachineStore;
 };
@@ -452,6 +422,7 @@ export const createPairedMachines = (
   onChange: () => void = () => {},
 ) => {
   let machines = store.read();
+  let away = (store.away?.read() ?? []).filter(({ id }) => !machines.some((m) => m.id === id));
   let invitation: { code: string; origin: string; expiresAt: number } | undefined;
   const dials = makeDialNonceRecord(nonceStore, now, {
     skewMs: CONNECT_SKEW_MS,
@@ -480,6 +451,32 @@ export const createPairedMachines = (
     }
   };
   const byId = (id: string) => machines.find((machine) => machine.id === id);
+  const awayById = (id: string) => away.find((machine) => machine.id === id);
+  const saveAway = (next: ReadonlyArray<PairedMachine>) => {
+    store.away?.write(next);
+    away = [...next];
+  };
+  const nameTaken = ({ name }: PairedMachine) => machines.some((each) => sameName(each, name));
+  const whyNotBack = (id: string): string => {
+    const machine = awayById(id);
+    return machine !== undefined && nameTaken(machine) ? NAME_TAKEN_SINCE : NO_ROOM_TO_TAKE_BACK;
+  };
+  const takeBack = (id: string): PairedMachine | undefined => {
+    const listed = byId(id);
+    if (listed !== undefined) return listed;
+    const machine = awayById(id);
+    if (
+      machine === undefined ||
+      nameTaken(machine) ||
+      machines.filter(isProvisioned).length >= MAX_PROVISIONED
+    )
+      return undefined;
+    save([...machines, machine]);
+    try {
+      saveAway(away.filter((each) => each !== machine));
+    } catch (_listedAllTheSameAndTheListWins) {}
+    return machine;
+  };
   const keys = new Map<string, KeyObject>();
   const keyOf = (machine: PairedMachine) => {
     let key = keys.get(machine.publicKey);
@@ -493,6 +490,18 @@ export const createPairedMachines = (
   return {
     list: (): ReadonlyArray<PairedMachine> => machines,
     get: (id: string): PairedMachine | undefined => byId(id),
+    /** The host with `id` that was put away (`putAway`), if one was. */
+    awayOf: (id: string): PairedMachine | undefined =>
+      byId(id) === undefined ? awayById(id) : undefined,
+    /** The hosts put away, longest ago first, by id and name. */
+    putAwayNow: () =>
+      away.filter(({ id }) => byId(id) === undefined).map(({ id, name }) => ({ id, name })),
+    /**
+     * Every machine whose record is kept, put away or not: who a thread's machine was started for
+     * (`ownership.ts`) holds for as long as its record does.
+     */
+    known: (): ReadonlyArray<PairedMachine> =>
+      away.length === 0 ? machines : [...machines, ...away],
     /** A new join link for `origin`, replacing any earlier one. */
     mint: (origin: string) => {
       const code = makeLaunchToken();
@@ -525,7 +534,7 @@ export const createPairedMachines = (
       if (publicKeyFrom(request.publicKey) === undefined)
         return { kind: "refused", status: 400, message: "The machine's key isn't valid." };
       const id = hostIdOf(request.publicKey);
-      if (byId(id) !== undefined)
+      if (byId(id) !== undefined || awayById(id) !== undefined)
         return { kind: "refused", status: 409, message: "This machine has already joined." };
       if (
         machines.some(
@@ -612,7 +621,8 @@ export const createPairedMachines = (
           message: "An on-demand host names its kind and its owner.",
         };
       const id = hostIdOf(request.publicKey);
-      const existing = byId(id);
+      const known = byId(id);
+      const existing = known ?? awayById(id);
       if (existing !== undefined) {
         if (!isProvisioned(existing))
           return {
@@ -620,20 +630,24 @@ export const createPairedMachines = (
             status: 409,
             message: "That key belongs to a machine that joined with a link.",
           };
-        return existing.name === request.name &&
+        const same =
+          existing.name === request.name &&
           existing.platform === request.platform &&
           existing.owner === request.owner &&
           existing.person === request.person &&
           existing.answeredBy === request.answeredBy &&
           existing.onDemand === request.onDemand &&
           existing.via === request.via &&
-          existing.viaAccount === request.viaAccount
-          ? { kind: "provisioned", machine: existing, created: false }
-          : {
-              kind: "refused",
-              status: 409,
-              message: `That key is already registered as "${existing.name}". Remove it first to change that.`,
-            };
+          existing.viaAccount === request.viaAccount;
+        if (!same)
+          return {
+            kind: "refused",
+            status: 409,
+            message: `That key is already registered as "${existing.name}". Remove it first to change that.`,
+          };
+        if (known === undefined && takeBack(id) === undefined)
+          return { kind: "refused", status: 409, message: whyNotBack(id) };
+        return { kind: "provisioned", machine: existing, created: false };
       }
       if (
         /^m-[a-f0-9]{24}$/i.test(request.name.trim()) ||
@@ -726,11 +740,40 @@ export const createPairedMachines = (
         return;
       save(machines.map((m) => (m === machine ? { ...machine, sshTarget: target } : m)));
     },
-    /** Forgets the machine and its key; the caller closes its connection. */
+    /**
+     * Puts a provisioned host away: nothing lists it, it counts toward no limit and its dials are
+     * refused as an unknown key's are, but its record stays, so its threads keep their owner and
+     * `takeBack` lists it again. Answers the hosts forgotten to make room (`MAX_PUT_AWAY`), or
+     * undefined when it isn't one that can be put away: a person's machine never is, nor a host
+     * relayed from a server, which rests in its own way (`setAside`).
+     */
+    putAway: (id: string): ReadonlyArray<string> | undefined => {
+      const machine = byId(id);
+      if (machine === undefined || !isProvisioned(machine) || machine.via !== undefined)
+        return undefined;
+      const all = [...away.filter((each) => each.id !== id), machine];
+      const over = Math.max(0, all.length - MAX_PUT_AWAY);
+      saveAway(all.slice(over));
+      problems.delete(id);
+      save(machines.filter((each) => each !== machine));
+      return all.slice(0, over).map((each) => each.id);
+    },
+    /**
+     * Lists a host put away again, as it was, for whatever needs it; one listed is answered as it
+     * is. Undefined when none with `id` is kept, its name was taken since, or there is no room
+     * (`MAX_PROVISIONED`).
+     */
+    takeBack,
+    /** What a thread whose host `takeBack` couldn't list again is told. */
+    whyNotBack,
+    /** Forgets the machine and its key, put away or not; the caller closes its connection. */
     remove: (id: string): boolean => {
-      if (byId(id) === undefined) return false;
+      const wasAway = awayById(id) !== undefined;
+      if (!wasAway && byId(id) === undefined) return false;
       problems.delete(id);
       dials.forget(id);
+      if (wasAway) saveAway(away.filter((each) => each.id !== id));
+      if (byId(id) === undefined) return true;
       forget(machines.filter((machine) => machine.id !== id));
       return true;
     },

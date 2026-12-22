@@ -1,4 +1,9 @@
-import { type HostedDiscovery, runsSentWork, startsWorkerMachines } from "@gram/contracts";
+import {
+  type HostedDiscovery,
+  keepsCompanion,
+  runsSentWork,
+  startsWorkerMachines,
+} from "@gram/contracts";
 
 /** The scopes a device signs in for. Each use gets a token of its own, narrowed from these. */
 export const HOSTED_SCOPES = [
@@ -11,6 +16,7 @@ export const HOSTED_SCOPES = [
   "models",
   "machines:workers",
   "asks:mirror",
+  "companion",
   "site:session",
 ] as const;
 export type HostedScope = (typeof HOSTED_SCOPES)[number];
@@ -29,5 +35,6 @@ export const scopesAskedOf = (discovery: HostedDiscovery): ReadonlyArray<HostedS
       (scope !== "models" || discovery.models_endpoint !== undefined) &&
       (scope !== "machines:workers" || startsWorkerMachines(discovery)) &&
       (scope !== "asks:mirror" || discovery.asks_endpoint !== undefined) &&
+      (scope !== "companion" || keepsCompanion(discovery)) &&
       (scope !== "site:session" || discovery.site_session_endpoint !== undefined),
   );
