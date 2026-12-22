@@ -27,7 +27,10 @@ export function WorkerHeadPlan({ worker }: { worker: ThreadId }) {
   return (
     <div
       data-testid="beside-plan-line"
-      className="flex min-w-0 items-center gap-2 pl-1 text-meta text-muted-foreground"
+      className={cn(
+        "flex min-w-0 items-center gap-2 pl-1 text-meta text-muted-foreground",
+        line === undefined ? "ml-auto" : "basis-full",
+      )}
     >
       {step !== undefined && line !== undefined && (
         <PlanControl

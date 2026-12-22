@@ -814,7 +814,8 @@ function seedSearchTranscript(
   deps.turnFiles(threadId, firstTurn, SEARCH_FILES);
 }
 
-const SEARCH_FILES: readonly DiffFile[] = [
+/** What "Search in Settings" changed: three files, one of them a test. */
+export const SEARCH_FILES: readonly DiffFile[] = [
   {
     path: "apps/web/src/settings/settings-search.ts",
     status: "added",

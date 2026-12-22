@@ -64,7 +64,7 @@ export function WorkersPanelHeader({
           data-testid="workers-panel-title"
           className="flex min-w-0 flex-1 items-baseline gap-inset truncate text-body-strong text-foreground"
         >
-          {word}
+          <span className="phone:sr-only">{word}</span>
           {counts !== undefined && (
             <span
               data-testid="workers-panel-counts"

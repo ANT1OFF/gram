@@ -27,6 +27,7 @@ import { AgentIcon, agentLabel } from "@/agents/agent-display";
 import { useApi } from "@/api/context";
 import { Hint } from "@/components/hint";
 import { useWorkersWord } from "@/embed/store";
+import { useShortcut } from "@/keyboard/registry";
 import { formatStamp, agoText } from "@/lib/time";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
@@ -59,6 +60,8 @@ import { shownPrNumbers, useWorkerPrChips, WorkerPrChips } from "./overview-pr-c
 import { nowBesidePrs } from "./rail-model";
 import { StatusDot } from "./status-dot";
 import { STATUS_WORDS } from "./status-words";
+import { WorkActions } from "./work-actions";
+import { reviewStage, useLooksGood } from "./work-review";
 import { WorkerHeadPlan } from "./worker-head-plan";
 import { finishedRow } from "./workers-model";
 import { neighbour, rowsInOrder, type PanelRow, type StatusGroup } from "./workers-panel-model";
@@ -169,6 +172,9 @@ export function WorkerPane({
   const shownTab = tools.find((tool) => tool.id === tab && tool.off === undefined)?.id ?? "thread";
   const before = neighbour(order, worker, -1);
   const after = neighbour(order, worker, 1);
+  const reviews = groups.find((group) => group.id === "review")?.rows ?? NO_ROWS;
+  const nextReview =
+    neighbour(reviews, worker, 1) ?? reviews.find((each) => each.threadId !== worker);
   const step = (next: PanelRow | undefined) => {
     if (next !== undefined) openWorker(next, PLAIN, KEEP_TOOL);
   };
@@ -200,6 +206,24 @@ export function WorkerPane({
       setFocused(false);
     };
   }, [setFocused]);
+
+  const inPane = () => root.current?.contains(document.activeElement) === true;
+  useShortcut({
+    id: "work.next",
+    keys: "j",
+    label: "Next piece of work",
+    group: "Navigation",
+    focusScope: inPane,
+    run: () => step(after),
+  });
+  useShortcut({
+    id: "work.previous",
+    keys: "k",
+    label: "Previous piece of work",
+    group: "Navigation",
+    focusScope: inPane,
+    run: () => step(before),
+  });
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "Escape" || event.defaultPrevented || event.repeat) return;
@@ -267,15 +291,28 @@ export function WorkerPane({
             onPick={(picked) => openWorker(picked, PLAIN, KEEP_TOOL)}
           />
           <span className="flex-1" />
+          {!record && !finished && (
+            <WorkActions
+              worker={worker}
+              pane={root}
+              onNext={() => step(nextReview)}
+              onAsk={() => {
+                setTab("thread");
+                void focusWhenRendered(
+                  () => root.current?.querySelector<HTMLElement>('[aria-label="Message"]') ?? null,
+                );
+              }}
+            />
+          )}
           <Hint
-            label={before === undefined ? "No worker before" : `Previous: ${before.title} (↑)`}
+            label={before === undefined ? "Nothing before" : `Previous: ${before.title} (K)`}
             side="bottom"
             render={
               <button
                 type="button"
                 data-testid="beside-prev"
                 aria-label={before === undefined ? "Previous worker" : `Previous: ${before.title}`}
-                aria-keyshortcuts="ArrowUp"
+                aria-keyshortcuts="K ArrowUp"
                 disabled={before === undefined}
                 onClick={() => step(before)}
                 className={ICON_BUTTON}
@@ -285,14 +322,14 @@ export function WorkerPane({
             <ArrowUp aria-hidden className="size-icon-row" />
           </Hint>
           <Hint
-            label={after === undefined ? "No worker after" : `Next: ${after.title} (↓)`}
+            label={after === undefined ? "Nothing after" : `Next: ${after.title} (J)`}
             side="bottom"
             render={
               <button
                 type="button"
                 data-testid="beside-next"
                 aria-label={after === undefined ? "Next worker" : `Next: ${after.title}`}
-                aria-keyshortcuts="ArrowDown"
+                aria-keyshortcuts="J ArrowDown"
                 disabled={after === undefined}
                 onClick={() => step(after)}
                 className={ICON_BUTTON}
@@ -321,10 +358,10 @@ export function WorkerPane({
         {record ? (
           <RecordLine detail={detail} />
         ) : (
-          <>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <StateLine worker={worker} row={row} />
             <WorkerHeadPlan worker={worker} />
-          </>
+          </div>
         )}
         <ToolRow tools={tools} shown={shownTab} onPick={setTab} />
       </header>
@@ -375,12 +412,19 @@ function StateLine({ worker, row }: { worker: ThreadId; row: PanelRow | undefine
   const summary = useThreadsStore((s) => s.byId[worker]);
   const detail = useThreadsStore((s) => s.statusDetail[worker]);
   const chips = useWorkerPrChips(worker, NO_PRS);
+  const approved = useLooksGood();
   const now = useNow(true, undefined, 60_000);
   if (summary === undefined) return null;
   const display = threadStatusOf(summary, detail);
   const agent = summary.thread.model?.agent;
   const quietSince = display.working ? undefined : summary.thread.lastActivityAt;
-  const status = row === undefined || display.working ? display.label : row.status;
+  const stage = reviewStage(summary, approved);
+  const status =
+    stage !== undefined && !display.working
+      ? STAGE_WORDS[stage]
+      : row === undefined || display.working
+        ? display.label
+        : row.status;
   const tabPr = prTargetOf(summary.git, summary.thread.boundPr)?.number;
   return (
     <div
@@ -682,6 +726,8 @@ function Note({ children }: { children: ReactNode }) {
 }
 
 const NO_PRS: readonly never[] = [];
+const STAGE_WORDS = { review: "To review", ship: "Ready to ship" } as const;
+const NO_ROWS: readonly PanelRow[] = [];
 
 const openPrTool = () => useBesideStore.getState().setTab("pr");
 
@@ -757,7 +803,7 @@ function Switcher({
       <Popover.Trigger
         ref={trigger}
         data-testid="beside-title"
-        aria-label={`${title}: go to another worker`}
+        aria-label={`${title}: go to another`}
         title={title}
         className="flex min-w-0 shrink items-center gap-1 rounded-sm px-1.5 py-0.5 font-heading text-body-strong text-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-accent"
       >
@@ -781,7 +827,7 @@ function Switcher({
                 aria-controls={listId}
                 aria-activedescendant={active === undefined ? undefined : `${listId}-${active}`}
                 aria-label={`Go to another of the ${word.toLowerCase()}`}
-                placeholder="Go to a worker…"
+                placeholder="Go to…"
                 value={query}
                 onChange={(event) => {
                   setQuery(event.target.value);

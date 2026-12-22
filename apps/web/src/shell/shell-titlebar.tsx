@@ -15,6 +15,7 @@ import { TitlebarOpenBeside } from "@/orchestration/worker-header";
 import { usePhone } from "@/lib/use-phone";
 import { cn } from "@/lib/utils";
 import { useHostedRowShown } from "@/orchestration/hosted-workspace-rows";
+import { TitlebarShip } from "@/orchestration/work-ship-sheet";
 import { TitlebarPause } from "@/orchestration/workspace-pause-button";
 import { HostedMark } from "@/thread/machine-marker";
 import { FakeAgentBadge } from "@/shell/fake-agent-badge";
@@ -297,6 +298,7 @@ export function ShellTitlebar({
           className="mx-1 h-4 w-px shrink-0 bg-border"
         />
       )}
+      {!settings && <TitlebarShip className="mr-1 [-webkit-app-region:no-drag]" />}
       <div
         role="group"
         aria-label="Attention"

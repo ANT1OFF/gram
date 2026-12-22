@@ -158,7 +158,7 @@ useBesideStore.subscribe((state) => {
 });
 
 /** What a worker opens on: its changes once they wait for a person's look, else its conversation. */
-const firstTool = (worker: ThreadId): BesideTab =>
+export const firstTool = (worker: ThreadId): BesideTab =>
   reviewablePr(useThreadsStore.getState().byId[worker]) === undefined ? "thread" : "changes";
 
 const TOOL_FOR: Partial<Record<string, BesideTab>> = {

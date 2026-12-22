@@ -108,6 +108,7 @@ export function useShellLayout() {
       panelBarred,
       page,
       chatBusy,
+      threadId,
       orchestrator,
       lightsInset,
     });
@@ -118,6 +119,7 @@ export function useShellLayout() {
     panelBarred,
     page,
     chatBusy,
+    threadId,
     orchestrator,
     lightsInset,
     setShellContext,

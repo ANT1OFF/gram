@@ -212,6 +212,7 @@ import {
   simulateReviewRequest,
   replacePrLists,
   simulateOpenPr,
+  simulateReadyPrs,
   simulateRealistic,
   calmSeeds,
 } from "./mock-scenarios";
@@ -2958,6 +2959,11 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Th
   /** `simulateNoCi` (`mock-scenarios.ts`). */
   async simulateNoCi(): Promise<MockAsksSimulation> {
     return simulateNoCi(this.#scenes);
+  }
+
+  /** `simulateReadyPrs` (`mock-scenarios.ts`). */
+  simulateReadyPrs(prs: Parameters<typeof simulateReadyPrs>[1]) {
+    simulateReadyPrs(this.#scenes, prs);
   }
 
   /** `simulateChecks` (`mock-scenarios.ts`). */

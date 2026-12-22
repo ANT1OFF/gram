@@ -34,8 +34,8 @@ import {
 import type { MockReachingSimulation } from "./mock-reaching";
 import type { MockWorkersSimulation } from "./mock-workers";
 import { resolveMockFolder } from "./mock-fs";
-import { registerMockTurnFiles } from "./mock-git";
-import type { MockRealisticSimulation } from "./mock-realistic";
+import { registerMockTurnFiles, seedMockBranch, seedMockPr } from "./mock-git";
+import { SEARCH_FILES, type MockRealisticSimulation } from "./mock-realistic";
 import { PROJECTS } from "./mock-scripts";
 
 /**
@@ -370,6 +370,63 @@ export function simulateChecks(
   checks: PrStatus["checks"],
 ) {
   core.pullRequests.simulateChecks(threadId, checks);
+}
+
+/**
+ * Dev and e2e hook: each worker has finished its turn on an open pull request whose checks are
+ * green, so it waits for a person's look.
+ */
+export function simulateReadyPrs(
+  core: MockCoreScenes,
+  prs: readonly { readonly threadId: ThreadId; readonly number: number }[],
+) {
+  for (const { threadId, number } of prs) {
+    const runtime = core.runtime(threadId);
+    const { git, thread } = runtime.summary;
+    if (git === undefined) continue;
+    const repo = git.origin ?? "example/gram";
+    const branch = git.branch ?? thread.checkout.branch ?? "feat/ready";
+    const head = `${number}e4c1a9`.padEnd(40, "0");
+    const state: GitState = {
+      ...git,
+      repo: true,
+      changesToken: `mock-ready-${number}`,
+      changedFiles: 0,
+      behindBase: 0,
+      aheadBase: 2,
+      conflicts: false,
+      origin: repo,
+      branch,
+      head,
+      base: "origin/main",
+      pr: {
+        number,
+        state: "OPEN",
+        url: `https://github.com/${repo}/pull/${number}`,
+        title: thread.title,
+        isDraft: false,
+        checks: "passing",
+        headMatches: true,
+        aheadOfPr: false,
+        baseRef: "main",
+        headRef: branch,
+        headRefOid: head,
+        mergeState: "CLEAN",
+      },
+    };
+    runtime.summary = { ...runtime.summary, git: state, status: "idle" };
+    seedMockPr(threadId, {
+      number,
+      repo,
+      title: thread.title,
+      branch,
+      files: SEARCH_FILES,
+      state: "OPEN",
+    });
+    seedMockBranch(threadId, branch, SEARCH_FILES);
+    core.emit({ type: "git.state", threadId, state });
+    core.emit({ type: "thread.status", threadId, status: "idle" });
+  }
 }
 
 /**

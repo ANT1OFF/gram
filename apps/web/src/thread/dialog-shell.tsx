@@ -95,6 +95,8 @@ export function OverlayBackdrop() {
  */
 export const SHEET_POPUP =
   "fixed inset-y-2 end-2 z-50 flex w-[min(28rem,calc(100vw-1rem))] flex-col overflow-hidden rounded-lg border border-edge bg-popover text-popover-foreground shadow-overlay outline-none transition-[translate,opacity] duration-(--dur-move-base) ease-(--ease-out) after:pointer-events-none after:absolute after:inset-0 after:rounded-lg after:opacity-0 after:transition-opacity after:duration-(--dur-fast) after:scrim data-[ending-style]:translate-x-6 data-[ending-style]:opacity-0 data-[nested-dialog-open]:after:opacity-100 data-[starting-style]:translate-x-6 data-[starting-style]:opacity-0";
+const PHONE_BOTTOM_SHEET =
+  "phone:inset-x-0 phone:top-auto phone:bottom-0 phone:max-h-[85dvh] phone:w-full phone:rounded-b-none phone:pb-[env(safe-area-inset-bottom)] phone:data-[ending-style]:translate-x-0 phone:data-[ending-style]:translate-y-6 phone:data-[starting-style]:translate-x-0 phone:data-[starting-style]:translate-y-6";
 export const SHEET_WIDE = "w-[min(36rem,calc(100vw-1rem))]";
 
 /**
@@ -158,6 +160,7 @@ export function Sheet({
   beside,
   actions,
   wide = false,
+  bottom = false,
   testId,
   closeLabel = "Close",
   returnFocus,
@@ -175,6 +178,8 @@ export function Sheet({
   actions?: ReactNode;
   /** 36 rem rather than 28, for a page of settings. */
   wide?: boolean;
+  /** On a phone, along the window's foot and only as tall as its content. */
+  bottom?: boolean;
   testId?: string;
   closeLabel?: string;
   returnFocus?: () => HTMLElement | null | undefined;
@@ -196,7 +201,7 @@ export function Sheet({
           data-testid={testId}
           data-surface="overlay"
           finalFocus={returnFocusTo(opener, returnFocus)}
-          className={cn(SHEET_POPUP, wide && SHEET_WIDE)}
+          className={cn(SHEET_POPUP, wide && SHEET_WIDE, bottom && PHONE_BOTTOM_SHEET)}
         >
           <OverlayContent>
             <SheetHeader title={title} beside={beside} actions={actions} closeLabel={closeLabel} />

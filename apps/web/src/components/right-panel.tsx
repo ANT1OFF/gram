@@ -38,7 +38,7 @@ import { useReviewRequests } from "@/reviews/use-review-requests";
 import { useFeature, useServerBrowser } from "@/settings/use-diagnostics";
 import { panelWorkersOnly, useEmbedShell, useRoomySidebar, useWorkersWord } from "@/embed/store";
 import { usePhone } from "@/lib/use-phone";
-import { PHONE_SEGMENT, PhonePanelHeader } from "@/shell/phone-panels";
+import { PHONE_SEGMENT, PhonePanelHeader, PhoneWorkspaceRow } from "@/shell/phone-panels";
 import {
   fitShell,
   isReviewTab,
@@ -50,6 +50,8 @@ import { useThreadsStore } from "@/stores/threads";
 import { usePrTally } from "@/panels/use-pr-tally";
 import { usePages } from "@/pages/page-queries";
 import { besideShown, useBesideStore } from "@/orchestration/beside-store";
+import { PhoneWorkBar } from "@/orchestration/work-actions";
+import { ShipButton } from "@/orchestration/work-ship-sheet";
 import { useCommandViewStore } from "@/thread/command-view-store";
 
 import { LoadedPart } from "./loaded-part";
@@ -282,7 +284,12 @@ export function RightPanel() {
   const folded = faces.filter((_, i) => foldFlags[i]);
   const inStrip = faces.filter((_, i) => !foldFlags[i]);
 
-  if (!phoneHeader && workspaceId !== undefined && (tab === "workers" || tab === "thread")) {
+  const phoneWork = phoneHeader && tab === "workers";
+  if (
+    (!phoneHeader || phoneWork) &&
+    workspaceId !== undefined &&
+    (tab === "workers" || tab === "thread")
+  ) {
     const views = faces
       .filter((face) => !NOT_ORCHESTRATOR_VIEWS.has(face.tab.value))
       .map((face) => ({ value: face.tab.value, label: face.tab.label, icon: face.tab.icon }));
@@ -293,9 +300,20 @@ export function RightPanel() {
         data-testid="right-panel"
         data-mode="workers"
         data-surface="chrome"
-        className="flex min-h-0 flex-1 flex-col border-l border-border bg-panel"
+        className="flex min-h-0 flex-1 flex-col border-l border-border bg-panel phone:border-l-0"
       >
-        <div className="h-(--titlebar-height) shrink-0 [-webkit-app-region:drag]" />
+        {phoneWork ? (
+          <>
+            <PhonePanelHeader
+              tab={word}
+              centred={roomy}
+              action={<ShipButton workspaceId={workspaceId} />}
+            />
+            <PhoneWorkspaceRow />
+          </>
+        ) : (
+          <div className="h-(--titlebar-height) shrink-0 [-webkit-app-region:drag]" />
+        )}
         <Suspense fallback={null}>
           <LoadedPart {...PANEL_PART}>
             {({ WorkersMode }) => (
@@ -303,8 +321,9 @@ export function RightPanel() {
                 workspaceId={workspaceId}
                 worker={besideOn ? besideWorker : undefined}
                 record={besideRecord}
+                closable={!phoneWork}
                 orchestrator={
-                  workersOnly || views.length === 0
+                  phoneWork || workersOnly || views.length === 0
                     ? undefined
                     : {
                         views,
@@ -462,6 +481,9 @@ export function RightPanel() {
             )}
           </LoadedPart>
         </Suspense>
+        {phoneHeader && threadId !== undefined && isReviewTab(panelTab) && (
+          <PhoneWorkBar threadId={threadId} />
+        )}
       </Tabs>
     </aside>
   );

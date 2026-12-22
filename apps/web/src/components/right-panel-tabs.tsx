@@ -34,11 +34,13 @@ export function WorkersMode({
   worker,
   record,
   orchestrator,
+  closable,
 }: {
   workspaceId: WorkspaceId;
   worker: ThreadId | undefined;
   record: boolean;
   orchestrator: OrchestratorViews | undefined;
+  closable: boolean;
 }) {
   if (worker !== undefined) {
     return (
@@ -52,7 +54,7 @@ export function WorkersMode({
       key={workspaceId}
       workspaceId={workspaceId}
       orchestrator={orchestrator}
-      closable
+      closable={closable}
     />
   );
 }

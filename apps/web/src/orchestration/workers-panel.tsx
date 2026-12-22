@@ -2,8 +2,10 @@ import type { ThreadId, WorkspaceId } from "@gram/contracts";
 import { Workflow } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type MouseEvent } from "react";
 
+import { openThreadPanel } from "@/components/git-badges";
 import { EmptyState } from "@/components/empty-state";
 import { useWorkersWord } from "@/embed/store";
+import { useShortcut } from "@/keyboard/registry";
 import { useLatest } from "@/lib/effects";
 import { useNow } from "@/lib/use-now";
 import { scrollVirtualRow, virtualCurrent, virtualLists, VirtualRows } from "@/lib/virtual-rows";
@@ -12,7 +14,7 @@ import { useOpenThread } from "@/shell/thread-switcher";
 import { useThreadsStore } from "@/stores/threads";
 
 import { askKeysByThread } from "./ask-model";
-import { keepBeside, openRecordBeside, useBesideStore } from "./beside-store";
+import { firstTool, keepBeside, openRecordBeside, useBesideStore } from "./beside-store";
 import { useWorkspaceAsks } from "./ask-stack";
 import { useAnsweredWorkers } from "./needs-you-store";
 import { useOverviewFeatures } from "./use-overview-features";
@@ -29,7 +31,13 @@ import { useNeedsYouIn } from "./use-needs-you";
 import { useOrchestratorLedgers } from "./use-orchestration";
 import { usePlacedGroups } from "./use-placed-groups";
 import { WorkersDocs } from "./workers-docs";
-import { GroupHeading, groupRowMargins, ROW_NOTE, workersPanelRowKeys } from "./workers-group";
+import {
+  GroupHeading,
+  groupRowMargins,
+  movePanelRow,
+  ROW_NOTE,
+  workersPanelRowKeys,
+} from "./workers-group";
 import { workersByTab } from "./workers-model";
 import {
   DONE_SHOWN,
@@ -128,9 +136,9 @@ export function useOpenWorker(): (
       if (!openRecordBeside(row.threadId, options)) openThread(row.threadId);
       return;
     }
-    if (!keepBeside(row.threadId, openThread, { keepFocus: true, ...options })) {
-      openThread(row.threadId);
-    }
+    if (keepBeside(row.threadId, openThread, { keepFocus: true, ...options })) return;
+    if (firstTool(row.threadId) === "changes") openThreadPanel(row.threadId, "diff");
+    else openThread(row.threadId);
   };
 }
 
@@ -213,6 +221,27 @@ export function WorkersPanel({
     (id, count) =>
       id === "done" && !doneAll && !searching && count > DONE_SHOWN + 1 ? DONE_SHOWN : count,
   );
+
+  const inList = () => scroller.current?.contains(document.activeElement) === true;
+  const moveBy = (key: "ArrowDown" | "ArrowUp") => {
+    if (scroller.current !== null) movePanelRow(scroller.current, document.activeElement, key);
+  };
+  useShortcut({
+    id: "work.next",
+    keys: "j",
+    label: "Next piece of work",
+    group: "Navigation",
+    focusScope: inList,
+    run: () => moveBy("ArrowDown"),
+  });
+  useShortcut({
+    id: "work.previous",
+    keys: "k",
+    label: "Previous piece of work",
+    group: "Navigation",
+    focusScope: inList,
+    run: () => moveBy("ArrowUp"),
+  });
 
   return (
     <div

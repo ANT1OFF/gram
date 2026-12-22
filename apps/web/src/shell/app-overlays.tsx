@@ -8,6 +8,7 @@ import { LinkQuestion } from "@/links/link-dialog";
 import { FeatureSheet } from "@/orchestration/feature-sheet-dialog";
 import { FreshSessionDialog } from "@/orchestration/fresh-session";
 import { PeekSheet } from "@/orchestration/peek-sheet";
+import { ShipSheet } from "@/orchestration/work-ship-sheet";
 import { CommandPalette } from "@/palette/command-palette";
 import { ReportIssueDialog } from "@/report-issue/report-issue-dialog";
 import { WorkspaceSheet } from "@/settings/workspace-sheet";
@@ -47,6 +48,7 @@ export function AppOverlays() {
       <HistoryView />
       <InboxView />
       <WorkspaceSheet />
+      <ShipSheet />
       <FeatureSheet />
       <PeekSheet />
       <WhatsNewDialog />

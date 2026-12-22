@@ -202,6 +202,8 @@ interface ShellContext {
   panelBarred?: boolean | undefined;
   page: string;
   chatBusy?: boolean | undefined;
+  /** The thread in view. */
+  threadId?: ThreadId | undefined;
   /** The thread in view is an orchestrator, which keeps a panel of its own: `panelElsewhere`. */
   orchestrator?: boolean | undefined;
   lightsInset?: number | undefined;
@@ -223,7 +225,7 @@ export const shellPage = (pathname: string): string =>
   pathname === "/settings" || pathname.startsWith("/settings/") ? "/settings" : pathname;
 
 /** The inputs `fitShell` reads. */
-export type ShellFitInput = Omit<ShellContext, "page" | "orchestrator"> &
+export type ShellFitInput = Omit<ShellContext, "page" | "orchestrator" | "threadId"> &
   Pick<
     LayoutState,
     | "focusMode"
@@ -585,10 +587,10 @@ export const threadPanel = (
 const panelForKind = (state: LayoutState, context: ShellContext): Partial<LayoutState> => {
   const atOrchestrator = context.orchestrator === true;
   const asked = state.panelAskedFor;
-  const settled = state.page === context.page ? {} : { panelAskedFor: undefined };
+  const settled = context.threadId === asked ? { panelAskedFor: undefined } : {};
   if (!context.threadInView || atOrchestrator === state.atOrchestrator) return settled;
   const left = { open: state.panelOpen, tab: state.panelTab };
-  if (asked !== undefined && context.page === `/t/${asked}`) {
+  if (asked !== undefined && context.threadId === asked) {
     const panelElsewhere: PanelPlace = atOrchestrator
       ? { open: true, tab: "diff" }
       : FIRST_WORK_PANEL;
