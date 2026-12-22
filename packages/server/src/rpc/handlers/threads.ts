@@ -352,14 +352,14 @@ export const threadHandlers = Effect.gen(function* () {
           steerRpc.successSchema,
           steerRpc.errorSchema,
           runtimes
-            .steer(
-              threadId,
-              input,
-              interrupt === true ? { interrupt, pastCard: true } : { pastCard: true },
-            )
+            .steer(threadId, input, {
+              pastCard: true,
+              keep: true,
+              ...(interrupt === true ? { interrupt } : {}),
+            })
             .pipe(
-              Effect.catchTag("SteerUnconfirmed", (unconfirmed) =>
-                Effect.fail(new InvalidState({ message: unconfirmed.message, threadId })),
+              Effect.catchTag("SteerUnconfirmed", ({ message }) =>
+                Effect.fail(new InvalidState({ message, threadId, kept: "conversation" })),
               ),
             ),
         ),

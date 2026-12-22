@@ -78,3 +78,9 @@ export const fenceConversation = (
   }
   return ["<conversation>", ...kept, "</conversation>"].join("\n\n");
 };
+
+/**
+ * A helper's sentence without the backticks a model puts round a file or a command. It is shown as
+ * plain text, so they are dropped rather than the sentence they are in.
+ */
+export const withoutCodeMarks = (text: string): string => text.replaceAll("`", "");

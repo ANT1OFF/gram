@@ -71,8 +71,10 @@ export interface Opening {
    * into a command's turn shares it, and so does a second command steered into the first's.
    */
   readonly turnsBefore: number;
-  /** The agent's first answer to `prompt`, `""` until there is one. */
+  /** The agent's first answer to `prompt`, `""` until there is one, or when it says nothing. */
   readonly reply: string;
+  /** Whether the agent has answered `prompt` at all, if only with tools. */
+  readonly answered: boolean;
 }
 
 /** The thread's {@link Opening}, or nothing while it holds only commands. */
@@ -93,8 +95,10 @@ export const openingOf = (
       continue;
     }
     turns.delete(turnId);
-    const reply = textOf(messages.slice(index + 1).find((m) => m.role === "assistant"));
-    return { prompt: text, commands, turnsBefore: turns.size, reply };
+    const answer = messages.slice(index + 1).find((m) => m.role === "assistant");
+    const reply = textOf(answer);
+    const answered = answer !== undefined;
+    return { prompt: text, commands, turnsBefore: turns.size, reply, answered };
   }
   return undefined;
 };
@@ -220,6 +224,8 @@ export interface TitleDeps {
 
 const SHORT_OPENER = 80;
 
+const isNamed = (thread: Thread): boolean => thread.userNamed || thread.agentNamed === true;
+
 const stillOurs = (thread: Thread, opening: Opening, given: string | undefined): boolean =>
   hasDefaultTitle(thread, opening.prompt, opening.commands) ||
   (!thread.userNamed && thread.agentNamed !== true && thread.title === given);
@@ -232,7 +238,7 @@ const openingFrom = (deps: TitleDeps, threadId: ThreadId) =>
     const commands = yield* deps.commands(threadId);
     const head = yield* deps.messages(threadId, OPENING_WINDOW);
     const opening = openingOf(head, commands);
-    if (head.length < OPENING_WINDOW || (opening !== undefined && opening.reply !== "")) {
+    if (head.length < OPENING_WINDOW || opening?.answered === true) {
       return opening;
     }
     return openingOf(yield* deps.messages(threadId, Number.MAX_SAFE_INTEGER), commands);
@@ -261,6 +267,7 @@ export const runTitleWatcher = (deps: TitleDeps): Effect.Effect<void> => {
       }
       if (done.has(threadId) || (phase === "started" && early.has(threadId))) return;
       const firstTurnSettling = phase === "settled" && early.has(threadId);
+      if (isNamed(yield* deps.getThread(threadId))) return;
       const opening = yield* openingFrom(deps, threadId);
       if (opening === undefined) return;
       const { prompt, reply } = opening;

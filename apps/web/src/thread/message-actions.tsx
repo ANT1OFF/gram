@@ -2,6 +2,7 @@ import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { MessageId, type GramUIMessage, type ThreadId, type ThreadStatus } from "@gram/contracts";
 import {
+  CircleHelp,
   Copy,
   Ellipsis,
   FolderGit2,
@@ -121,22 +122,38 @@ const DELIVERY = {
     label: "Interrupted the turn",
     hint: "Stopped the running turn and was answered at once. Tool calls it cut off show as interrupted.",
   },
+  unconfirmed: {
+    icon: CircleHelp,
+    label: "May not have reached the agent",
+    hint: "The agent never said whether it took this message, so Gram didn't send it again. Send it yourself if the agent doesn't act on it.",
+  },
 } as const;
 
 /**
- * "Steered" or "Interrupted the turn" under a message that went into a running turn, always shown
+ * "Steered", "Interrupted the turn" or "May not have reached the agent" under a message that went into a running turn, always shown
  * (not with the actions on hover), as "Gram told the agent" is; nothing on any other message.
+ * `start` puts it on the agents' side.
  */
-export function DeliveryLine({ message }: { message: GramUIMessage }) {
+export function DeliveryLine({
+  message,
+  start = false,
+}: {
+  message: GramUIMessage;
+  start?: boolean;
+}) {
   const delivery = message.metadata?.delivery;
   if (delivery === undefined) return null;
-  const { icon: Icon, label, hint } = DELIVERY[delivery];
+  const shown = message.metadata?.unconfirmed === true ? "unconfirmed" : delivery;
+  const { icon: Icon, label, hint } = DELIVERY[shown];
   return (
     <span
       data-testid="message-delivery"
-      data-delivery={delivery}
+      data-delivery={shown}
       title={hint}
-      className="flex items-center justify-end gap-1 text-meta text-muted-foreground"
+      className={cn(
+        "flex items-center gap-1 text-meta text-muted-foreground",
+        !start && "justify-end",
+      )}
     >
       <Icon aria-hidden className="size-icon-chip" />
       {label}

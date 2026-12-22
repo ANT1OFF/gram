@@ -97,6 +97,11 @@ export const MessageMetadataSchema = Schema.Struct({
    */
   delivery: Schema.optionalKey(Schema.Literals(["steer", "interrupt"])),
   /**
+   * On a message with a `delivery`, that the agent never said whether it took it. It was on the
+   * thread's queue, which no longer holds it, and Gram never sends it again.
+   */
+  unconfirmed: Schema.optionalKey(Schema.Literal(true)),
+  /**
    * On a message a person typed, the id of the signed-in person who sent it, where the server
    * knows who is signed in (sign-in through a fronting proxy). Absent everywhere else.
    */

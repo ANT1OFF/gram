@@ -10,11 +10,11 @@ import {
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 
-import { fenceConversation } from "./material.ts";
+import { fenceConversation, withoutCodeMarks } from "./material.ts";
 import { basisHash, type HelperScheduler } from "./scheduler.ts";
 
 /** Bumped whenever the prompt or the output shape changes, so stored catch-ups are made again. */
-export const CATCH_UP_PROMPT_VERSION = 1;
+export const CATCH_UP_PROMPT_VERSION = 2;
 
 const CATCH_UP_REPORTS = 5;
 const CATCH_UP_TURNS = 2;
@@ -25,7 +25,7 @@ export const CATCH_UP_SYSTEM = [
   "",
   'Reply with JSON only: {"catchUp": string}',
   "",
-  '- catchUp: one or two sentences, past tense, "the worker" for the agent. Lead with what matters most: a question it asked, what blocks it, or what it finished. Name concrete things (files, tests, PR numbers). No greeting, no advice, no markdown.',
+  '- catchUp: one or two sentences, at most 240 characters in all, past tense, "the worker" for the agent. Lead with what matters most: a question it asked, what blocks it, or what it finished. Name concrete things (files, tests, PR numbers). No greeting, no advice, no markdown, no backticks.',
 ].join("\n");
 
 interface CatchUpMaterial {
@@ -44,10 +44,10 @@ const sentences = (text: string) => text.split(/(?<=[.!?])\s+/).filter((s) => s.
 
 /** The catch-up as the view may show it: too long, over two sentences or with markup, it is dropped. */
 export const validCatchUp = (raw: WorkerCatchUp): string | undefined => {
-  const text = raw.catchUp.trim();
+  const text = withoutCodeMarks(raw.catchUp).trim();
   if (text === "" || text.length > CATCH_UP_MAX_CHARS || sentences(text).length > 2)
     return undefined;
-  if (/[\n*`]|#(?!\d)/.test(text)) return undefined;
+  if (/[\n*]|#(?!\d)/.test(text)) return undefined;
   return text;
 };
 
