@@ -169,6 +169,7 @@ describe("Effect Schema as AI SDK validators via Standard Schema", () => {
     const restart = { at: 1_790_846_290_326 };
     expectRoundTrip(SessionRestartDataSchema, restart);
     expectRoundTrip(SessionRestartDataSchema, { ...restart, reason: "mcpConfig" });
+    expectRoundTrip(SessionRestartDataSchema, { ...restart, conversationLost: "rebuilt" });
     const valid = await validate([
       { ...sample, parts: [{ type: "data-session-restart", id: "r1", data: restart }] },
     ]);
