@@ -1,6 +1,12 @@
-import type { Project, ProjectId, WorkspaceId, WorkspaceState } from "@gram/contracts";
+import type {
+  HostedCompanionTarget,
+  Project,
+  ProjectId,
+  WorkspaceId,
+  WorkspaceState,
+} from "@gram/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Network, Plus } from "lucide-react";
+import { Cloud, Network, Plus } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import { useApi } from "@/api/context";
@@ -26,6 +32,14 @@ import { useShortcutHint } from "@/keyboard/use-shortcut-hint";
 import { DialogShell, SHEET_WIDE } from "@/thread/dialog-shell";
 import { useViewWorkspace } from "@/views/view-workspace";
 
+import {
+  hostedChoice,
+  hostedName,
+  hostedOfChoice,
+  isHostedChoice,
+  type HostedPick,
+} from "./companion-hosted";
+import { useHostedTargetsSettled } from "./companion-hosted-store";
 import { useCompanion } from "./companion-store";
 import { SkinCustomizer } from "./skin-customizer";
 import { SkinPicker } from "./skin-picker";
@@ -33,6 +47,22 @@ import { SkinPicker } from "./skin-picker";
 const NEW = "new";
 
 const close = () => useCompanion.getState().setSetupOpen(false);
+
+/**
+ * What the setup opens on. A linked choice stays; before there is one, a companion a hosted server
+ * already keeps goes first, since it knows the person.
+ */
+export const setupPick = (
+  local: { workspaces: readonly WorkspaceState[]; viewed: string | undefined },
+  hosted: readonly HostedCompanionTarget[],
+  linked: { workspaceId: string | undefined; hosted: HostedPick | undefined },
+): string => {
+  if (linked.hosted !== undefined) return hostedChoice(linked.hosted);
+  const [first] = hosted;
+  return first !== undefined && linked.workspaceId === undefined
+    ? hostedChoice(first)
+    : defaultPick(local.workspaces, linked.workspaceId, local.viewed);
+};
 
 /** The orchestrator the setup opens on: the linked one, the one in view, else any that runs. */
 export const defaultPick = (
@@ -49,7 +79,7 @@ export const defaultPick = (
 
 /**
  * Companion setup, as few choices as a new personal bot: which orchestrator it talks to (one of
- * yours, or a new one with a name), its skin, and whether it pings. A new orchestrator works in
+ * yours, a new one with a name, or the companion a hosted server keeps), its skin, and whether it pings. A new orchestrator works in
  * the repository of the workspace in view unless another is picked; its model and autonomy are
  * the new-workspace defaults. Turning it on saves the link and shows the companion.
  */
@@ -59,11 +89,24 @@ export function CompanionSetup() {
   return <SetupDialog />;
 }
 
+const pickedBefore = (choice: string, linked: HostedPick | undefined): HostedPick | undefined =>
+  linked !== undefined && hostedChoice(linked) === choice ? linked : undefined;
+
+const hostedTiles = (
+  targets: readonly HostedCompanionTarget[],
+  linked: HostedPick | undefined,
+): readonly HostedPick[] =>
+  linked === undefined || targets.some((each) => hostedChoice(each) === hostedChoice(linked))
+    ? targets
+    : [linked, ...targets];
+
 function SetupDialog() {
   const companionKeys = useShortcutHint("view.companion");
   const api = useApi();
   const queryClient = useQueryClient();
   const linked = useCompanion((s) => s.workspaceId);
+  const linkedHosted = useCompanion((s) => s.hosted);
+  const { targets, settled: targetsSettled } = useHostedTargetsSettled();
   const savedPings = useCompanion((s) => s.pings);
   const savedSkin = useCompanion((s) => s.skin);
   const alreadyOn = useCompanion((s) => s.on);
@@ -77,9 +120,19 @@ function SetupDialog() {
   const claude = useModelsSettled("claude");
   const codex = useModelsSettled("codex");
 
-  const [picked, setPicked] = useState<WorkspaceId | typeof NEW | undefined>(undefined);
+  const [picked, setPicked] = useState<string | undefined>(undefined);
   const pick =
-    picked ?? (settled ? defaultPick(workspaces, linked, viewed?.workspace.id) : undefined);
+    picked ??
+    (settled && targetsSettled
+      ? setupPick({ workspaces, viewed: viewed?.workspace.id }, targets, {
+          workspaceId: linked,
+          hosted: linkedHosted,
+        })
+      : undefined);
+  const hosted =
+    pick === undefined
+      ? undefined
+      : (hostedOfChoice(pick, targets) ?? pickedBefore(pick, linkedHosted));
   const [name, setName] = useState("");
   const [repos, setRepos] = useState<readonly ProjectId[] | undefined>(undefined);
   const defaultRepo = viewed?.workspace.homeProjectId ?? projects[0]?.id;
@@ -93,6 +146,14 @@ function SetupDialog() {
   const turnOn = async (event: FormEvent) => {
     event.preventDefault();
     if (pick === undefined || busy) return;
+    if (isHostedChoice(pick)) {
+      if (hosted === undefined) return setIssue("That companion isn't in reach any more.");
+      const companion = useCompanion.getState();
+      companion.linkHosted({ hosted, skin, pings });
+      companion.setSetupOpen(false);
+      companion.set(true);
+      return;
+    }
     setBusy(true);
     setIssue(undefined);
     try {
@@ -117,7 +178,12 @@ function SetupDialog() {
         workspaceId = state.workspace.id;
         await queryClient.invalidateQueries({ queryKey: ["workspaces"] });
       } else {
-        workspaceId = pick;
+        const known = workspaces.find((w) => w.workspace.id === pick);
+        if (known === undefined) {
+          setBusy(false);
+          return setIssue("That workspace is gone. Pick another.");
+        }
+        workspaceId = known.workspace.id;
       }
       const has = workspaces.find((w) => w.workspace.id === workspaceId);
       if (has?.workspace.orchestratorThreadId === undefined) {
@@ -144,13 +210,23 @@ function SetupDialog() {
       testId="companion-setup"
       className={SHEET_WIDE}
       title="Companion"
-      description="A small icon on your desktop that talks to one orchestrator, follows its work and pings you."
+      description="A small icon on your desktop that you talk to. It follows the work and pings you."
       onClose={close}
     >
       <form onSubmit={(event) => void turnOn(event)} className="flex flex-col gap-4">
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-2 text-meta text-muted-foreground">Talks to</legend>
           <div role="radiogroup" aria-label="Talks to" className="grid grid-cols-3 gap-2">
+            {hostedTiles(targets, linkedHosted).map((each) => (
+              <Tile
+                key={hostedChoice(each)}
+                selected={pick === hostedChoice(each)}
+                onSelect={() => setPicked(hostedChoice(each))}
+                label={hostedName(each)}
+                testId="companion-setup-hosted"
+                icon={<Cloud aria-hidden className="size-icon-row text-muted-foreground" />}
+              />
+            ))}
             {workspaces.map((state) => (
               <Tile
                 key={state.workspace.id}
@@ -171,6 +247,12 @@ function SetupDialog() {
               icon={<Plus aria-hidden className="size-icon-row text-muted-foreground" />}
             />
           </div>
+          {hosted !== undefined && (
+            <p className="mt-2 text-meta text-muted-foreground">
+              The same companion as on {hosted.server}: its memory, goals and conversation come
+              along.
+            </p>
+          )}
           {pick === NEW && (
             <div className="flex flex-col gap-2">
               <Input
@@ -193,11 +275,13 @@ function SetupDialog() {
             </div>
           )}
         </fieldset>
-        <fieldset className="flex flex-col gap-3">
-          <legend className="mb-2 text-meta text-muted-foreground">Look</legend>
-          <SkinPicker value={skin} onChange={setSkin} />
-          <SkinCustomizer value={skin} onWear={setSkin} />
-        </fieldset>
+        {hosted === undefined && (
+          <fieldset className="flex flex-col gap-3">
+            <legend className="mb-2 text-meta text-muted-foreground">Look</legend>
+            <SkinPicker value={skin} onChange={setSkin} />
+            <SkinCustomizer value={skin} onWear={setSkin} />
+          </fieldset>
+        )}
         <label className="flex items-center justify-between gap-3 text-body">
           <span>Notify me when something needs me or fails</span>
           <Switch checked={pings} onCheckedChange={setPings} data-testid="companion-setup-pings" />

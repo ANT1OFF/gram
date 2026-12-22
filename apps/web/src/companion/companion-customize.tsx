@@ -2,12 +2,15 @@ import {
   COMPANION_ALL_WORKSPACES,
   COMPANION_MAX_HEIGHT,
   COMPANION_MAX_WIDTH,
+  type CompanionLookMode,
   type ThreadId,
 } from "@gram/contracts";
 import { Check, Plus, X } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 
 import { useApi } from "@/api/context";
+import { errorMessage } from "@/api/errors";
+import { FormError } from "@/components/form-error";
 import { useLayoutSync, useSubscription } from "@/lib/effects";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -21,11 +24,14 @@ import { QuietControls } from "./companion-quiet";
 import { PEBBLE, WINDOW_GLASS_ALPHA } from "./companion-skin";
 import { BACKDROP_RANGE, useCompanion } from "./companion-store";
 import { focusChoice } from "./companion-focus";
+import { hostedChoice, hostedName } from "./companion-hosted";
+import { useHosted, useHostedTargets } from "./companion-hosted-store";
 import { applyChoice, currentChoice, useCompanionScope } from "./companion-workspace";
 import { desktopCompanion, leaveCompanion } from "./desktop-companion";
 import { useCompanionHost } from "./companion-host";
 import { WINDOW_INSET } from "./companion-window-fit";
 import { SkinPicker } from "./skin-picker";
+import { useSkinCalled } from "./skin-store";
 import { useAwarenessSettings } from "./companion-awareness";
 
 const RECONNECT_WORDS = {
@@ -83,13 +89,38 @@ export function useCompanionDocument(windowed: boolean): void {
 
 const AddFocus = lazy(() => import("./companion-focus-add"));
 
+function LookPicker() {
+  const skin = useCompanion((s) => s.skin);
+  const setSkin = useCompanion((s) => s.setSkin);
+  const hosted = useCompanion((s) => s.hosted);
+  const figure = useHosted((s) =>
+    hosted === undefined ? undefined : s.seen[hostedChoice(hosted)]?.view?.figure,
+  );
+  const worn = useSkinCalled(figure);
+  return (
+    <div className="flex flex-col gap-1.5 text-meta">
+      <span>Look</span>
+      {hosted !== undefined && worn !== undefined ? (
+        <span data-testid="companion-hosted-look" className="text-muted-foreground">
+          {worn.name}, as set on {hosted.server}.
+        </span>
+      ) : (
+        <SkinPicker value={skin} onChange={setSkin} compact />
+      )}
+    </div>
+  );
+}
+
 function WorkspacePicker() {
   const workspaces = useWorkspaces();
   const focuses = useCompanion((s) => s.focuses);
   const current = currentChoice(
     useCompanionScope(),
     useCompanion((s) => s.focus),
+    useCompanion((s) => s.hosted),
   );
+  const hosted = useHostedTargets();
+  const setHosted = useCompanion((s) => s.setHosted);
   const setWorkspace = useCompanion((s) => s.setWorkspace);
   const setAll = useCompanion((s) => s.setAll);
   const setFocus = useCompanion((s) => s.setFocus);
@@ -98,11 +129,11 @@ function WorkspacePicker() {
   const pick = (id: string) =>
     applyChoice(
       id,
-      { workspaces, focuses },
-      { focus: setFocus, all: setAll, workspace: setWorkspace },
+      { workspaces, focuses, hosted },
+      { focus: setFocus, all: setAll, workspace: setWorkspace, hosted: setHosted },
     );
-  const choices =
-    workspaces.length < 2
+  const local =
+    workspaces.length < 2 && hosted.length === 0
       ? []
       : [
           {
@@ -118,9 +149,18 @@ function WorkspacePicker() {
             lone: workspace.orchestratorThreadId === undefined,
           })),
         ];
+  const choices = [
+    ...hosted.map((each) => ({
+      id: hostedChoice(each),
+      name: hostedName(each),
+      orchestrator: undefined,
+      lone: false,
+    })),
+    ...local,
+  ];
   return (
     <div className="flex flex-col gap-1 text-meta">
-      <span id="companion-workspace-label">Workspace</span>
+      <span id="companion-workspace-label">Talks to</span>
       <div
         role="radiogroup"
         aria-labelledby="companion-workspace-label"
@@ -211,11 +251,16 @@ function WorkspacePicker() {
   );
 }
 
-const failed = (error: unknown) => console.error("companion: awareness setting", error);
-
 function AwarenessSettings() {
   const { ambient, look } = useAwarenessSettings();
-  const save = useSaveSettings();
+  const saveSettings = useSaveSettings();
+  const [issue, setIssue] = useState<string>();
+  const save = (companion: { ambient?: boolean; look?: CompanionLookMode }) => {
+    setIssue(undefined);
+    void saveSettings({ companion }).catch((error: unknown) =>
+      setIssue(errorMessage(error) || "Couldn't save that."),
+    );
+  };
   return (
     <div
       data-testid="companion-awareness"
@@ -227,7 +272,7 @@ function AwarenessSettings() {
         <Switch
           data-testid="companion-ambient"
           checked={ambient}
-          onCheckedChange={(next) => void save({ companion: { ambient: next } }).catch(failed)}
+          onCheckedChange={(next) => save({ ambient: next })}
         />
       </label>
       <div className="flex items-center justify-between gap-2">
@@ -245,7 +290,7 @@ function AwarenessSettings() {
               aria-checked={look === option.value}
               data-testid="companion-look-mode"
               data-mode={option.value}
-              onClick={() => void save({ companion: { look: option.value } }).catch(failed)}
+              onClick={() => save({ look: option.value })}
               className={cn(
                 "rounded-xs px-2 py-0.5 text-muted-foreground hover:bg-surface-2",
                 look === option.value && "bg-surface-2 font-medium text-foreground",
@@ -256,6 +301,7 @@ function AwarenessSettings() {
           ))}
         </div>
       </div>
+      {issue !== undefined && <FormError message={issue} />}
       <span className="text-subtle">Hidden apps are in Settings → Agents.</span>
     </div>
   );
@@ -284,8 +330,6 @@ export function Customize({
   const sized = useCompanion((s) => Object.keys(s.sizes).length > 0);
   const resetSizes = useCompanion((s) => s.resetSizes);
   const close = useCompanion((s) => s.setCustomizing);
-  const skin = useCompanion((s) => s.skin);
-  const setSkin = useCompanion((s) => s.setSkin);
   const animations = useCompanion((s) => s.animations);
   const setAnimations = useCompanion((s) => s.setAnimations);
   const dedicated = useCompanion((s) => s.dedicated);
@@ -336,10 +380,7 @@ export function Customize({
         </label>
         <WorkspacePicker />
         {windowed && <GlobalKeysField />}
-        <div className="flex flex-col gap-1.5 text-meta">
-          <span>Look</span>
-          <SkinPicker value={skin} onChange={setSkin} compact />
-        </div>
+        <LookPicker />
         <label className="flex items-center justify-between gap-2 text-meta">
           <span>Animations</span>
           <Switch

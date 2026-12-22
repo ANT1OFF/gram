@@ -1,6 +1,7 @@
 import {
   COMPANION_ALL_WORKSPACES,
   type CompanionWorkspaces,
+  type HostedCompanionTarget,
   type OrchestratorLedger,
   type ThreadId,
   type ThreadSummary,
@@ -15,6 +16,14 @@ import { useWorkspaces } from "@/orchestration/use-orchestration";
 import { useViewWorkspace } from "@/views/view-workspace";
 
 import { focusChoice, focusOfChoice, type FocusSource } from "./companion-focus";
+import {
+  hostedChoice,
+  hostedName,
+  hostedOfChoice,
+  isHostedChoice,
+  type HostedPick,
+} from "./companion-hosted";
+import { useHostedTargets } from "./companion-hosted-store";
 import { tasksOf, type CompanionTask } from "./companion-model";
 import { useCompanion } from "./companion-store";
 import { desktopCompanion } from "./desktop-companion";
@@ -48,11 +57,15 @@ export const workspaceChoices = (
   workspaces: readonly WorkspaceState[],
   current: string | undefined,
   focuses: readonly FocusSource[] = [],
+  hosted: readonly HostedCompanionTarget[] = [],
 ): CompanionWorkspaces => ({
   workspaces: workspaces.map((w) => ({ id: w.workspace.id, name: w.workspace.name })),
   ...(focuses.length === 0
     ? {}
     : { focuses: focuses.map((f) => ({ id: focusChoice(f.id), name: f.name })) }),
+  ...(hosted.length === 0
+    ? {}
+    : { hosted: hosted.map((each) => ({ id: hostedChoice(each), name: hostedName(each) })) }),
   current,
 });
 
@@ -141,27 +154,43 @@ export function orchestratorFor(
   return workspaces.find((w) => w.workspace.id === workspaceId)?.workspace.orchestratorThreadId;
 }
 
-/** The tray's and Customize's current choice: the focus, every workspace, or the one followed. */
-export const currentChoice = (scope: CompanionScope, focus?: string): string | undefined =>
-  focus !== undefined
-    ? focusChoice(focus)
-    : scope.all
-      ? COMPANION_ALL_WORKSPACES
-      : scope.target?.workspace.id;
+/**
+ * The tray's and Customize's current choice: the hosted companion, the focus, every workspace, or
+ * the one followed.
+ */
+export const currentChoice = (
+  scope: CompanionScope,
+  focus?: string,
+  hosted?: HostedPick,
+): string | undefined => {
+  if (hosted !== undefined) return hostedChoice(hosted);
+  if (focus !== undefined) return focusChoice(focus);
+  return scope.all ? COMPANION_ALL_WORKSPACES : scope.target?.workspace.id;
+};
 
-/** What a pick from the tray or Customize does: turn to a focus, follow all, or one workspace. */
+/**
+ * What a pick from the tray or Customize does: show a hosted companion, turn to a focus, follow
+ * all, or one workspace.
+ */
 export function applyChoice(
   choice: string,
   known: {
     readonly workspaces: readonly WorkspaceState[];
     readonly focuses: readonly FocusSource[];
+    readonly hosted: readonly HostedCompanionTarget[];
   },
   act: {
+    readonly hosted: (pick: HostedPick) => void;
     readonly focus: (id: string) => void;
     readonly all: () => void;
     readonly workspace: (id: string) => void;
   },
 ): void {
+  if (isHostedChoice(choice)) {
+    const pick = hostedOfChoice(choice, known.hosted);
+    if (pick !== undefined) act.hosted(pick);
+    return;
+  }
   const focus = focusOfChoice(choice);
   if (focus !== undefined) {
     if (known.focuses.some((f) => f.id === focus)) act.focus(focus);
@@ -179,15 +208,21 @@ export function useTrayWorkspaces(windowed: boolean, current: string | undefined
   const switchTo = useCompanion((s) => s.setWorkspace);
   const all = useCompanion((s) => s.setAll);
   const focus = useCompanion((s) => s.setFocus);
+  const toHosted = useCompanion((s) => s.setHosted);
+  const hosted = useHostedTargets();
   useSubscription(() => {
     const bridge = windowed ? desktopCompanion() : undefined;
-    bridge?.setWorkspaces?.(workspaceChoices(workspaces, current, focuses));
+    bridge?.setWorkspaces?.(workspaceChoices(workspaces, current, focuses, hosted));
     return undefined;
-  }, [windowed, workspaces, current, focuses]);
+  }, [windowed, workspaces, current, focuses, hosted]);
   useSubscription(() => {
     const bridge = windowed ? desktopCompanion() : undefined;
     return bridge?.onPickWorkspace?.((id) =>
-      applyChoice(id, { workspaces, focuses }, { focus, all, workspace: switchTo }),
+      applyChoice(
+        id,
+        { workspaces, focuses, hosted },
+        { focus, all, workspace: switchTo, hosted: toHosted },
+      ),
     );
-  }, [windowed, workspaces, focuses, switchTo, all, focus]);
+  }, [windowed, workspaces, focuses, hosted, switchTo, all, focus, toHosted]);
 }

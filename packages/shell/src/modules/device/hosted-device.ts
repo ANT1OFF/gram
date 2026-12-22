@@ -20,6 +20,7 @@ import type {
   HostedDeviceState,
   LendChoice,
   LendingUnavailable,
+  Presence,
   ResumeShown,
   ThreadFetched,
   ThreadMoved,
@@ -77,6 +78,7 @@ import {
   hostedWorkerMachines,
   NOT_SIGNED_IN,
 } from "./hosted-worker-machines.ts";
+import { type HostedCompanions, hostedCompanions } from "./hosted-companion.ts";
 import { type AsksDecisions, asksDecisions, type HostedAsks, hostedAsks } from "./hosted-asks.ts";
 import {
   deviceIdOf,
@@ -113,15 +115,6 @@ export interface DeviceSecrets {
   readonly get: (name: string) => Promise<string | undefined>;
   readonly set: (name: string, value: string) => Promise<void>;
   readonly remove: (name: string) => Promise<void>;
-}
-
-/** Whether the person is at the machine: unlocked, not idle, and the session theirs. */
-export interface Presence {
-  readonly present: () => boolean;
-  /** Whether lock and idle can be told on this system at all; lending needs it. */
-  readonly known: () => boolean;
-  /** Calls back on any change; answers with a way to stop. */
-  readonly onChange: (changed: () => void) => () => void;
 }
 
 export interface HostedDeviceOptions {
@@ -165,7 +158,8 @@ export interface HostedDeviceOptions {
 
 export * from "./hosted-device-state.ts";
 
-export interface HostedDevice extends HostedWorkerMachines, HostedAsks, AsksDecisions {
+export interface HostedDevice
+  extends HostedWorkerMachines, HostedAsks, HostedCompanions, AsksDecisions {
   readonly state: () => HostedDeviceState;
   /** Reads the local log again: at most `most` lines, newest first. */
   readonly activity: (most: number) => Promise<DeviceActivity>;
@@ -1000,6 +994,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       },
     }),
     ...hostedAsks({ servers: () => servers.values(), callsOf }),
+    ...hostedCompanions({ servers: () => servers.values(), callsOf, machineFrom }),
     ...asksDecisions({ known, save, changed }),
 
     stopWork: async (origin, workspace, threadId) => {
