@@ -97,7 +97,7 @@
   border-radius: 9999px;
   -webkit-app-region: drag;
 }
-/* Docking belongs to the in-app icon. On the desktop this would override the opacity fade. */
+/* Docking belongs to the in-app icon; the desktop window moves the icon itself. */
 [data-motion="full"] .companion-anchor:not([data-windowed], [data-dragging]) {
   transition:
     left var(--dur-base) ease-out,
@@ -480,23 +480,10 @@
   box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 
-/* The icon steps back while the pointer passes near it: faint, and clicks go through. */
-.companion-anchor {
-  transition: opacity 160ms ease-out;
-}
-.companion-anchor[data-faded] {
-  opacity: 0.18;
-}
+/* Hidden over a fullscreen window, when the shell also lets clicks through. Never faded for the
+   pointer: a hover or a click aimed at the icon always finds it as it was. */
 .companion-anchor[data-hidden] {
   visibility: hidden;
-}
-.companion-anchor[data-faded] * {
-  pointer-events: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .companion-anchor {
-    transition: none;
-  }
 }
 
 .companion-away-dot {

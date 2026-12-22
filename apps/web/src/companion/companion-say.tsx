@@ -88,12 +88,15 @@ export function Say({
   summary,
   to,
   label = "Message the orchestrator",
+  besideMore,
   tools,
 }: {
   summary: ThreadSummary;
   to?: SayTo | undefined;
   /** The box's name for a screen reader; the box itself shows no words until typed in. */
   label?: string | undefined;
+  /** A control that stays beside More even when its toolbar is closed. */
+  besideMore?: ReactNode;
   /** Buttons for the composer's row, kept behind its + with its own. */
   tools?: ReactNode;
 }) {
@@ -425,26 +428,29 @@ export function Say({
             className="companion-input max-h-24 min-w-0 flex-1 resize-none bg-transparent py-1 text-body leading-snug outline-none [field-sizing:content]"
           />
         </span>
-        <Button
-          type="button"
-          size="icon-sm"
-          variant="ghost"
-          className="companion-more order-first rounded-full"
-          aria-label={toolsOpen ? "Hide more" : "More"}
-          aria-expanded={toolsOpen}
-          aria-controls="companion-tools"
-          data-testid="companion-more"
-          onClick={() => setToolsOpen(!toolsOpen)}
-        >
-          <Plus />
-        </Button>
+        <span className="order-first flex shrink-0 items-center gap-1">
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            className="companion-more rounded-full"
+            aria-label={toolsOpen ? "Hide more" : "More"}
+            aria-expanded={toolsOpen}
+            aria-controls="companion-tools"
+            data-testid="companion-more"
+            onClick={() => setToolsOpen(!toolsOpen)}
+          >
+            <Plus />
+          </Button>
+          {besideMore}
+        </span>
         <span
           id="companion-tools"
           data-testid="companion-tools"
           data-open={toolsOpen || undefined}
           className="companion-tools order-first shrink-0 items-center gap-0.5 self-center"
           onKeyDown={(event) => {
-            if (event.key !== "Escape") return;
+            if (event.key !== "Escape" || !toolsOpen) return;
             event.stopPropagation();
             setToolsOpen(false);
           }}

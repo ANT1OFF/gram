@@ -26,7 +26,13 @@ import {
   useSpokenReplies,
   type AvatarCountSummary,
 } from "./companion-pebble";
-import { useDndWords, useFade, useQuiet, useSurroundings, useTrayQuiet } from "./companion-quiet";
+import {
+  useDndWords,
+  usePassThrough,
+  useQuiet,
+  useSurroundings,
+  useTrayQuiet,
+} from "./companion-quiet";
 import {
   activeTool,
   companionState,
@@ -424,11 +430,12 @@ function Presence({
     idleSince: around?.idleSince,
   });
   useTrayQuiet(windowed, drop.waiting);
-  const [hovered, setHovered] = useState(false);
+  const [hover, setHover] = useState<"pointer" | "keyboard">();
+  const hovered = hover !== undefined;
   const [pressedSinceEnter, setPressedSinceEnter] = useState(false);
   const [fileOver, setFileOver] = useState(false);
-  const onHover = (over: boolean) => {
-    setHovered(over);
+  const onHover = (over: boolean, keyboard = false) => {
+    setHover(over ? (keyboard ? "keyboard" : "pointer") : undefined);
     if (!over) setPressedSinceEnter(false);
   };
   const dismissed = useCompanion((s) => s.dismissed);
@@ -470,7 +477,8 @@ function Presence({
   };
   const placement = windowed ? onScreen : placementOf(dock);
   const canHint = hovered && !open && !customizing && !nativeDragging;
-  const dwelt = useDelayed(windowed && canHint && !pressedSinceEnter, HINT_DWELL_MS);
+  const nativeHint = windowed && placement.horizontal === "end" && hover !== "keyboard";
+  const dwelt = useDelayed(windowed && !nativeHint && canHint && !pressedSinceEnter, HINT_DWELL_MS);
   const hinting = windowed ? dwelt : canHint;
   const away = quiet === undefined && !hinting ? drop.away : undefined;
   const dropShown = hinting || away !== undefined ? undefined : drop.shown;
@@ -492,12 +500,7 @@ function Presence({
     nativeDragging,
     setNativeDragging,
   });
-  const faded = useFade(
-    windowed,
-    drop.shown !== undefined || away !== undefined,
-    open || customizing || nativeDragging || dragging !== undefined || hovered,
-    around?.fullscreen === true,
-  );
+  usePassThrough(windowed, around?.fullscreen === true);
   if (resting && placed) setPlaced(false);
   useExternalSync(() => {
     if (!resting || !cornerKnown) findPlacement(windowed, place);
@@ -575,7 +578,6 @@ function Presence({
       data-edge={windowed ? undefined : dock.edge}
       data-windowed={windowed || undefined}
       data-dragging={dragging !== undefined || undefined}
-      data-faded={faded || undefined}
       data-hidden={(windowed && around?.fullscreen === true) || undefined}
       data-quiet={quiet}
       className="companion-anchor absolute"
@@ -629,6 +631,7 @@ function Presence({
         figure={<CompanionFigure skin={skin} signals={signals} />}
         open={open}
         lifted={dragging !== undefined}
+        nativeHint={nativeHint && resting && !pressedSinceEnter && !nativeDragging}
         label={tool?.label}
         counts={counts}
         quiet={quiet}

@@ -101,6 +101,7 @@ export function Avatar({
   figure,
   open,
   lifted,
+  nativeHint,
   label,
   counts,
   quiet,
@@ -125,11 +126,12 @@ export function Avatar({
   figure: ReactNode;
   open: boolean;
   lifted: boolean;
+  nativeHint: boolean;
   label: string | undefined;
   counts?: AvatarCountSummary | undefined;
   quiet?: QuietReason | undefined;
   onClick: (event: MouseEvent<HTMLButtonElement>) => void;
-  onHover: (hovered: boolean) => void;
+  onHover: (hovered: boolean, keyboard?: boolean) => void;
   onPointerDown: (event: PointerEvent<HTMLButtonElement>) => void;
   onPointerMove: (event: PointerEvent<HTMLButtonElement>) => void;
   onDoubleClick: () => void;
@@ -147,6 +149,11 @@ export function Avatar({
       data-file-over={fileOver || undefined}
       aria-expanded={open}
       aria-label={avatarAccessibleLabel({ state, asks, label, open, counts, quiet })}
+      title={
+        nativeHint
+          ? avatarAccessibleLabel({ state, asks, label: undefined, open, counts, quiet })
+          : undefined
+      }
       onClick={onClick}
       onDoubleClick={onDoubleClick}
       onContextMenu={(event) => {
@@ -155,7 +162,7 @@ export function Avatar({
       }}
       onPointerEnter={() => onHover(true)}
       onPointerLeave={() => onHover(false)}
-      onFocus={() => onHover(true)}
+      onFocus={(event) => onHover(true, event.currentTarget.matches(":focus-visible"))}
       onBlur={() => onHover(false)}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
