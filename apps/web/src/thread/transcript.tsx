@@ -16,7 +16,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useMarkdown } from "@/components/ai-elements/markdown-loader";
 import { agentLabel } from "@/agents/agent-label";
 import { useShortcut } from "@/keyboard/registry";
-import { useLayoutSync } from "@/lib/effects";
+import { useLayoutSync, useSubscription } from "@/lib/effects";
 import { useStable } from "@/lib/use-stable";
 import { heldReadingPlace, holdReadingPlace, releaseReadingPlace } from "@/settings/leave-settings";
 import { cn } from "@/lib/utils";
@@ -739,13 +739,23 @@ export function Transcript({
   });
 
   const totalSize = virtualizer.getTotalSize();
+  const catchUp = useCallback(() => {
+    if (following.current && held.current === undefined && !scrolledToEnd(scrollRef.current))
+      virtualizer.scrollToEnd();
+  }, [virtualizer]);
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
     if (scroller !== null) endWatch.laidOut(scroller);
     if (!isFollowing) setScrolledEnd(scrolledToEnd(scrollRef.current));
-    else if (following.current && held.current === undefined && !scrolledToEnd(scrollRef.current))
-      virtualizer.scrollToEnd();
-  }, [totalSize, isFollowing, virtualizer, endWatch]);
+    else catchUp();
+  }, [totalSize, isFollowing, catchUp, endWatch]);
+  useSubscription(() => {
+    const scroller = scrollRef.current;
+    if (scroller === null || typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(catchUp);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [catchUp]);
 
   const interruptJump = (reader = true) => {
     pendingJump.current = undefined;

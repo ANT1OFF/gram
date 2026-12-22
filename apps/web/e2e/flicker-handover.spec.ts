@@ -269,3 +269,20 @@ test("the chat follows on once an approval at its end is answered, and folds as 
   await expect(row).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByTestId("transcript").getByText("Done. Summary:")).toBeInViewport();
 });
+
+test("a message queued under a chat at its end leaves the chat at its end", async ({ page }) => {
+  await page.goto("/t/t-flaky");
+  const allow = page.getByTestId("approval-allow");
+  await expect(allow).toBeInViewport({ timeout: 20_000 });
+  await steady(allow, 5);
+  // Its row over the composer takes room from the chat's view.
+  await page.evaluate(() =>
+    window.gramMock!.send("t-flaky" as never, { text: "And check the docs" }),
+  );
+  await expect(page.getByTestId("app-shell").getByText("And check the docs")).toBeVisible();
+  await frames(page, 5);
+  const short = await page
+    .getByTestId("transcript")
+    .evaluate((list) => list.scrollHeight - list.scrollTop - list.clientHeight);
+  expect(short).toBeLessThanOrEqual(1);
+});
