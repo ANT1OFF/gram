@@ -3,6 +3,11 @@
 ## [2.1.1](https://github.com/ANT1OFF/gram/compare/v2.1.0...v2.1.1) (2026-12-22)
 
 
+### Features
+
+* **web:** let an embedding app keep a person's mode and palette ([#1438](https://github.com/ANT1OFF/gram/issues/1438)) ([b26fa6e](https://github.com/ANT1OFF/gram/commit/b26fa6ec441c672af76a0cb3442a9a1724b64d05))
+
+
 ### Bug Fixes
 
 * count exit code 143 as a clean stop when Gram asked for it ([#1431](https://github.com/ANT1OFF/gram/issues/1431)) ([336ff19](https://github.com/ANT1OFF/gram/commit/336ff19b26d7dcb89d83c9d37fbf7a220e60c40d))
