@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { HostId } from "@gram/contracts";
 import { ownersOf } from "./ownership.ts";
 import {
   CONNECT_SKEW_MS,
@@ -25,16 +26,19 @@ import {
   DIALS_PER_MACHINE,
   type DialNonces,
   fileMachineStore,
-  fileNonceStore,
+  filePutAwayStore,
   JOIN_LIFETIME_MS,
   machineView,
   MAX_MACHINES,
   MAX_PROVISIONED,
+  MAX_PUT_AWAY,
   memoryMachineStore,
   memoryNonceStore,
+  NAME_TAKEN_SINCE,
   NO_DIALS,
   type PairedMachines,
 } from "./paired-machines.ts";
+import { fileNonceStore } from "./dial-nonces-file.ts";
 
 const ORIGIN = "https://main.example-tailnet.ts.net";
 
@@ -880,5 +884,192 @@ describe("provisioned hosts", () => {
       confirmed: true,
       offline: { kind: "never" },
     });
+  });
+});
+
+describe("provisioned hosts put away", () => {
+  const forRun = { owner: "run/1", person: "ada", onDemand: "thread" } as const;
+  const runHost = (machines: PairedMachines, name = "sandbox") => {
+    const key = generateHostKey();
+    const request = { name, platform: "linux", publicKey: key.publicKey, ...forRun };
+    const result = machines.provision(request);
+    if (result.kind !== "provisioned") throw new Error(result.message);
+    return { id: result.machine.id, own: privateKeyFrom(key.privateKeyPem), request };
+  };
+
+  it("are neither listed nor let in, and are taken back as they were", () => {
+    const { machines } = setup();
+    const { id, own } = runHost(machines);
+    const before = machines.get(id);
+    expect(machines.putAway(id)).toEqual([]);
+    expect(machines.list()).toEqual([]);
+    expect(machines.get(id)).toBeUndefined();
+    expect(machines.awayOf(id)).toEqual(before);
+    const dial = () =>
+      machines.authorizeConnect(
+        HOSTS,
+        signedConnectHeaders(own, HOSTS, id, 1_000_000),
+        "provisioned",
+      );
+    expect(dial()).toMatchObject({ kind: "refused", status: 401 });
+
+    expect(machines.takeBack(id)).toEqual(before);
+    expect(machines.get(id)).toEqual(before);
+    expect(machines.awayOf(id)).toBeUndefined();
+    expect(dial()).toMatchObject({ kind: "ok" });
+  });
+
+  it("don't have a dial seen before they were put away taken again", () => {
+    const { machines } = setup();
+    const { id, own } = runHost(machines);
+    const headers = signedConnectHeaders(own, HOSTS, id, 1_000_000);
+    expect(machines.authorizeConnect(HOSTS, headers, "provisioned").kind).toBe("ok");
+    machines.putAway(id);
+    machines.takeBack(id);
+    expect(machines.authorizeConnect(HOSTS, headers, "provisioned")).toMatchObject({
+      kind: "refused",
+      status: 401,
+    });
+  });
+
+  it("keep whose their threads are, until they are removed", () => {
+    const { machines } = setup();
+    const { id } = runHost(machines);
+    const ownerOf = ownersOf(machines);
+    machines.putAway(id);
+    expect(ownerOf(HostId.make(id))).toBe("run/1");
+    expect(ownerOf.personOf?.(HostId.make(id))).toBe("ada");
+    expect(machines.remove(id)).toBe(true);
+    expect(machines.awayOf(id)).toBeUndefined();
+    expect(ownerOf(HostId.make(id))).toBeUndefined();
+  });
+
+  it("are never a person's own machine nor a relayed host", () => {
+    const { machines, joinOne } = setup();
+    const box = joinOne();
+    expect(machines.putAway(box.id)).toBeUndefined();
+    const relayed = machines.provision({
+      name: "worker",
+      platform: "linux",
+      publicKey: generateHostKey().publicKey,
+      onDemand: "worker",
+      via: "https://hosted.example.test",
+    });
+    if (relayed.kind !== "provisioned") throw new Error(relayed.message);
+    expect(machines.putAway(relayed.machine.id)).toBeUndefined();
+    expect(machines.putAway("m-none")).toBeUndefined();
+    expect(machines.list()).toHaveLength(2);
+  });
+
+  it("are taken back though the list of those put away can't be written", () => {
+    const store = memoryMachineStore();
+    let broken = false;
+    const machines = createPairedMachines({
+      ...store,
+      away: {
+        read: store.away.read,
+        write: (next) => {
+          if (broken) throw new Error("disk full");
+          store.away.write(next);
+        },
+      },
+    });
+    const { id } = runHost(machines);
+    machines.putAway(id);
+    broken = true;
+    expect(machines.takeBack(id)).toBeDefined();
+    expect(machines.awayOf(id)).toBeUndefined();
+    expect(machines.putAwayNow()).toEqual([]);
+  });
+
+  it("leave room for others, and wait for room themselves", () => {
+    const { machines } = setup();
+    const first = runHost(machines, "first");
+    for (let n = 1; n < MAX_PROVISIONED; n++) runHost(machines, `sandbox ${n}`);
+    machines.putAway(first.id);
+    const last = runHost(machines, "last");
+    expect(machines.takeBack(first.id)).toBeUndefined();
+    expect(machines.awayOf(first.id)).toBeDefined();
+    machines.remove(last.id);
+    expect(machines.takeBack(first.id)).toMatchObject({ name: "first" });
+  });
+
+  it("aren't listed under a name another took since", () => {
+    const { machines } = setup();
+    const { id } = runHost(machines);
+    machines.putAway(id);
+    const next = runHost(machines);
+    expect(machines.takeBack(id)).toBeUndefined();
+    expect(machines.whyNotBack(id)).toBe(NAME_TAKEN_SINCE);
+    machines.remove(next.id);
+    expect(machines.takeBack(id)).toBeDefined();
+  });
+
+  it("are taken back when registered again as they were, and refused as anything else", () => {
+    const { machines } = setup();
+    const { id, request } = runHost(machines);
+    machines.putAway(id);
+    expect(machines.provision({ ...request, owner: "run/2" })).toMatchObject({
+      kind: "refused",
+      status: 409,
+    });
+    expect(machines.awayOf(id)).toBeDefined();
+    expect(machines.provision(request)).toMatchObject({ kind: "provisioned", created: false });
+    expect(machines.get(id)).toBeDefined();
+  });
+
+  it("forget the one put away longest ago past their limit, and say which", () => {
+    const key = generateHostKey();
+    const store = memoryMachineStore();
+    const full = Array.from({ length: MAX_PUT_AWAY }, (_, n) => ({
+      id: HostId.make(`m-${n}`),
+      name: `sandbox ${n}`,
+      platform: "linux",
+      publicKey: key.publicKey,
+      joinedAt: 1,
+      confirmedAt: 1,
+      kind: "provisioned" as const,
+    }));
+    store.away.write(full);
+    const machines = createPairedMachines(store);
+    const { id } = runHost(machines, "one more");
+    expect(machines.putAway(id)).toEqual(["m-0"]);
+    expect(machines.awayOf("m-0")).toBeUndefined();
+    expect(machines.awayOf("m-1")).toBeDefined();
+    expect(machines.awayOf(id)).toBeDefined();
+    expect(store.away.read()).toHaveLength(MAX_PUT_AWAY);
+  });
+
+  it("are kept across a restart in a file of their own, whole at the limit", () => {
+    const dir = mkdtempSync(join(tmpdir(), "gram-put-away-store-"));
+    const open = () =>
+      createPairedMachines({ ...fileMachineStore(dir), away: filePutAwayStore(dir) });
+    try {
+      const first = open();
+      const { id } = runHost(first);
+      first.putAway(id);
+      expect(fileMachineStore(dir).read()).toEqual([]);
+      const again = open();
+      expect(again.awayOf(id)).toMatchObject({ owner: "run/1", person: "ada" });
+      // A crash between the two writes leaves it in both files: it is listed, and only once.
+      const both = again.awayOf(id)!;
+      fileMachineStore(dir).write([both]);
+      const crashed = open();
+      expect(crashed.get(id)).toBeDefined();
+      expect(crashed.awayOf(id)).toBeUndefined();
+      expect(crashed.known()).toHaveLength(1);
+
+      const largest = {
+        ...both,
+        name: "\u{1D538}".repeat(32),
+        owner: "o".repeat(128),
+        person: "p".repeat(128),
+        answeredBy: "members" as const,
+      };
+      filePutAwayStore(dir).write(Array.from({ length: MAX_PUT_AWAY }, () => largest));
+      expect(filePutAwayStore(dir).read()).toHaveLength(MAX_PUT_AWAY);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -63,7 +63,7 @@ const ISOLATION: Readonly<Record<string, string>> = {
 
 /** The joined machines, each offline: a move that gets as far as reaching one says so. */
 const offlineHosts = {
-  machines: { list: () => [] },
+  machines: { list: () => [], known: () => [] },
   stops: makeStopMarks(),
   watch: () => () => undefined,
   list: () => [HOSTED_A, HOSTED_B, HOSTED_VM, JOINED],

@@ -581,6 +581,7 @@ export const machineWorkerHost = (
       identify: connection.repos.identify,
       shared: connection.shared,
       loopback: connection.loopback,
+      openPorts: connection.openPorts,
     };
   });
 

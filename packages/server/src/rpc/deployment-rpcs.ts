@@ -4,7 +4,8 @@
  * instead. Each acts on the server itself rather than on a person's work: the agent CLIs it
  * installs, its gateway keys and connectors, its own settings, keybindings and palettes, the agent
  * sessions in its own accounts, its diagnostics and logs, programs it would start for a local
- * user, and the private screen its agents use on this machine. A headless server's disk holds nobody's work either (`memberMay` in `actor-guard.ts`).
+ * user, the companion the machine's own user has on a hosted server, and the private screen its
+ * agents use on this machine. A headless server's disk holds nobody's work either (`memberMay` in `actor-guard.ts`).
  */
 export const DEPLOYMENT_RPCS: ReadonlySet<string> = new Set([
   "agentRuntime.cancel",
@@ -42,6 +43,9 @@ export const DEPLOYMENT_RPCS: ReadonlySet<string> = new Set([
   "connectors.signIn",
   "editor.open",
   "fs.reveal",
+  "hostedCompanion.send",
+  "hostedCompanion.targets",
+  "hostedCompanion.watch",
   "issues.file",
   "issues.preview",
   "keybindings.set",

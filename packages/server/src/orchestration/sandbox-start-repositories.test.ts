@@ -98,7 +98,7 @@ const startsOf = (
             },
           ];
     const remote = Layer.succeed(RemoteHosts, {
-      machines: { list: () => [], get: () => undefined },
+      machines: { list: () => [], known: () => [], get: () => undefined },
       stops: makeStopMarks(),
       watch: () => () => undefined,
       list: machine,

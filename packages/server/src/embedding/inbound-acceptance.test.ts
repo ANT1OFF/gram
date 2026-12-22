@@ -475,8 +475,9 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
           adaWrote("Skip the lint step."),
         );
 
-        // One the agent may have taken is refused, and not queued; one it refuses is queued once, and
-        // a later one waits behind it.
+        // One the agent may have taken stays in the conversation, is never queued, and is answered
+        // as unconfirmed rather than refused, so nobody sends it again. One it refuses is queued
+        // once, and a later one waits behind it.
         const steering = (key: string, text: string) =>
           call(at, "/embed/v1/thread-messages", {
             token: TOKEN,
@@ -489,8 +490,16 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
           );
         yield* control.setSteerFails("unconfirmed");
         const unsure = yield* steering("m-u", "Perhaps taken.");
-        expect(unsure.status).toBe(409);
+        expect(unsure.status).toBe(200);
+        expect(JSON.parse(unsure.body)).toEqual({ queued: false, unconfirmed: true });
+        expect((yield* steering("m-u", "Perhaps taken.")).body).toBe(unsure.body);
         expect(yield* queuedTimes("Perhaps taken.")).toBe(0);
+        const inConversation = (text: string) =>
+          Effect.map(
+            store.listMessages(thread.id),
+            (messages) => JSON.stringify(messages).split(text).length - 1,
+          );
+        expect(yield* inConversation("Perhaps taken.")).toBe(1);
         yield* control.setSteerFails(true);
         const refusedSteer = yield* steering("m-r", "Refused mid-turn.");
         expect(JSON.parse(refusedSteer.body)).toEqual({ queued: true });

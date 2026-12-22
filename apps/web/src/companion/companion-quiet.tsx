@@ -1,6 +1,5 @@
-import type { CompanionPointer, CompanionSurroundings } from "@gram/contracts/desktop-bridge";
+import type { CompanionSurroundings } from "@gram/contracts/desktop-bridge";
 import { Check } from "lucide-react";
-import { useState } from "react";
 import { create } from "zustand";
 
 import { useSubscription } from "@/lib/effects";
@@ -11,7 +10,6 @@ import {
   CALM,
   dndFor,
   dndOn,
-  fades,
   quietReason,
   type DndChoice,
   type DoNotDisturb,
@@ -91,30 +89,13 @@ export function useTrayQuiet(windowed: boolean, waiting: number): void {
 export const pickDnd = (choice: DndChoice): void =>
   useQuietStore.getState().setDnd(dndFor(choice, Date.now()));
 
-/**
- * The icon steps back while the pointer passes near it and nothing is urgent or open: it fades and
- * lets clicks through to the window below, until the pointer rests on it.
- */
-export function useFade(
-  windowed: boolean,
-  urgent: boolean,
-  open: boolean,
-  hidden = false,
-): boolean {
-  const [pointer, setPointer] = useState<CompanionPointer>({ near: false, rested: false });
+/** A fullscreen app takes all input while the companion is hidden. */
+export function usePassThrough(windowed: boolean, hidden: boolean): void {
   useSubscription(() => {
     if (!windowed) return undefined;
-    return desktopCompanion()?.onPointer?.(setPointer);
-  }, [windowed]);
-  const faded =
-    windowed &&
-    fades({ near: pointer.near, restedMs: pointer.rested ? Infinity : 0, urgent, open });
-  useSubscription(() => {
-    if (!windowed) return undefined;
-    desktopCompanion()?.passThrough?.(faded || hidden);
+    desktopCompanion()?.passThrough?.(hidden);
     return undefined;
-  }, [windowed, faded, hidden]);
-  return faded;
+  }, [windowed, hidden]);
 }
 
 const DND_CHOICES: readonly { readonly choice: DndChoice; readonly label: string }[] = [

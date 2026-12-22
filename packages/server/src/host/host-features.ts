@@ -28,6 +28,7 @@ export const HOST_FEATURES: ReadonlyArray<HostFeature> = [
   "dream-sessions",
   "stop-going",
   "loopback-tunnels",
+  "open-ports",
   "worktree-hooks",
   "repository-check-setup",
   "memory-events",

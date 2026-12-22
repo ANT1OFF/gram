@@ -97,6 +97,14 @@ export const useCurrentSkin = (): CompanionSkin => {
   return currentSkin({ own, hosted, hostDefault }, worn);
 };
 
+/** The skin called `id`, when Gram ships it or an embedder brought it. */
+export const useSkinCalled = (id: string | undefined): CompanionSkin | undefined => {
+  const hosted = useCompanionSkins((s) => s.hosted);
+  return id === undefined
+    ? undefined
+    : [...BUILT_IN_SKINS, ...hosted].find((skin) => skin.id === id);
+};
+
 /** The ids no new skin may take: Gram's and an embedder's. */
 export const reservedSkinIds = (): ReadonlySet<string> =>
   new Set([...BUILT_IN_SKINS, ...useCompanionSkins.getState().hosted].map((skin) => skin.id));

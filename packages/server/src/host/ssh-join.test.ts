@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { removeDir, tempDir } from "../git/test-repo.ts";
-import { joinedOverSsh } from "../http/machine-routes.ts";
 import { fingerprintOf, generateHostKey } from "./machine-keys.ts";
 import {
+  joinedOverSsh,
   printedFingerprint,
   readableOutput,
   runOverSsh,

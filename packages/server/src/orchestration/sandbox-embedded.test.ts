@@ -139,7 +139,7 @@ describe.skipIf(!hasGit)("sandbox from an embedder's host provider", () => {
                 },
               ];
         const remote = Layer.succeed(RemoteHosts, {
-          machines: { list: () => [], get: () => undefined },
+          machines: { list: () => [], known: () => [], get: () => undefined },
           stops: makeStopMarks(),
           watch: () => () => undefined,
           list: machine,
@@ -211,7 +211,7 @@ describe.skipIf(!hasGit)("sandbox from an embedder's host provider", () => {
                 },
               ];
         const remote = Layer.succeed(RemoteHosts, {
-          machines: { list: () => [], get: () => undefined },
+          machines: { list: () => [], known: () => [], get: () => undefined },
           stops: makeStopMarks(),
           watch: () => () => undefined,
           list: machine,

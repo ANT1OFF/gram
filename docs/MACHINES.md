@@ -1048,13 +1048,17 @@ ref gets its branch.
 
 ### When the kept work is gone
 
-A folder whose stop kept a commit, when the remote no longer has its ref (deleted by whoever runs
-the remote, say), is made from its branch only if that branch holds the commit: work committed and
-pushed since is all there. So is a caught-up folder whose branch moved on; one whose branch was
-pushed over is made from the thread's ref when that names exactly the commit the stop found. A
-branch that doesn't hold it (the ref gone and the work uncommitted, or the branch pushed over
-since) would be the folder without that work, so nothing is put back: the thread doesn't open on
-the machine, and its reason says so and names the two ways out.
+A folder whose stop kept a commit, when the remote no longer has its ref (deleted by whoever
+runs the remote, say), is made from its branch only if that branch holds the commit: work
+committed and pushed since is all there. So is a caught-up folder whose branch moved on; one
+whose branch was pushed over is made from the thread's ref when that names exactly the commit
+the stop found. When the branch is gone too, as it is once its pull request is merged and it is
+deleted, the host asks the remote for the kept commit by its id: GitHub still has it through the
+pull request. `note` says so. A remote that doesn't have the commit, or doesn't give one out by
+id, leaves nothing to put back. A branch that doesn't hold it (the ref gone and the work
+uncommitted, or the branch pushed over since) would be the folder without that work, so nothing
+is put back: the thread doesn't open on the machine, and its reason says so and names the two
+ways out.
 
 - **Put the work back at the remote**: push `refs/gram/wip/<thread>` at the kept commit from
   wherever it still is (another clone, or the old disk). The next resume puts it back as usual;
@@ -1081,7 +1085,7 @@ nothing more for a stop and a resume:
 
 - Read: listing and fetching `refs/gram/wip/<thread>--<folder>` (and `refs/gram/wip/<thread>`,
   which older hosts kept) and `refs/heads/<branch>`, and the clone and fetch of the
-  repository itself.
+  repository itself. Fetching a commit by its id lets a thread whose branch was deleted open again.
 - Write `refs/gram/wip/<thread>--<folder>`: create it, and replace it with a commit that isn't a
   descendant of the one it named (a forced update).
 - Delete `refs/gram/wip/<thread>--<folder>`, and `refs/gram/wip/<thread>` when the thread is
@@ -1150,6 +1154,9 @@ or `gram-host service install`.
   a thread on a joined machine browses that machine's loopback, so its tools reach the dev server
   it started there. This needs a host that names `loopback-tunnels`. The desktop app's Preview
   pane still reaches only this computer's loopback.
+- Behind a sign-in proxy, a person's own app can list the ports open for a thread's work on its
+  joined machine and connect to one ([Embedding](EMBEDDING.md#a-threads-open-ports)). This needs a
+  host that names `open-ports` as well.
 - A conversation forks only onto the machine it ran on, since its history is kept there: a fork of
   a joined machine's thread goes into a worktree on that machine, and a fork of one of this
   machine's threads stays here.

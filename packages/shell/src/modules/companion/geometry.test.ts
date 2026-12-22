@@ -146,4 +146,18 @@ describe("readWorkspaces", () => {
       current: undefined,
     });
   });
+
+  it("keeps the hosted companions under the same rules, with ids as long as a server's address", () => {
+    const id = `hosted:https://hosted.example.com#${"w".repeat(300)}`;
+    expect(
+      readWorkspaces({
+        workspaces: [],
+        hosted: [
+          { id, name: "Acme on Example" },
+          { id: "hosted:bad", name: "bad\nname" },
+        ],
+        current: id,
+      }),
+    ).toEqual({ workspaces: [], hosted: [{ id, name: "Acme on Example" }], current: id });
+  });
 });

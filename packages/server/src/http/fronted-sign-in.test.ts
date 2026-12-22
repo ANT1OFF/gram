@@ -3,17 +3,13 @@
 // are told apart in the record, a viewer changes nothing, and with the hosted features setting off
 // the same server takes the launch token as it always has.
 import { PERSON_NAMES_NO_ID } from "../rpc/handlers/threads.ts";
-import { randomBytes } from "node:crypto";
 import { mkdtempSync } from "node:fs";
-import { createServer, request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, layer } from "@effect/vitest";
 import {
   DEFAULT_CHARTER,
   type DreamId,
-  GramRpcs,
-  type HostId,
   ProfileId,
   RequestId,
   ThreadId,
@@ -21,34 +17,19 @@ import {
 } from "@gram/contracts";
 import { PROFILE_MOVE_PATH, PROFILE_START_PATH, PROFILE_WAIT_PATH } from "@gram/contracts/server";
 import { syntheticDream } from "../orchestration/dream-fixtures.ts";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { ServerConfig } from "../config.ts";
 import { EventHub } from "../events/event-hub.ts";
-import { gitPlatformTest } from "../git/platform.ts";
 import { makeRepo, removeDir } from "../git/test-repo.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
-import { HttpServer, RpcClient, RpcSerialization, Socket } from "../platform/unstable.ts";
 import { DEPLOYMENT_REFUSAL, NO_ACTOR_REFUSAL, VIEWER_REFUSAL } from "../rpc/actor-guard.ts";
-import {
-  mayReach,
-  NOT_YOUR_MACHINE,
-  OWNERS_DIFFER,
-  ownersOf,
-  RoutedFor,
-  sameOwner,
-} from "../host/ownership.ts";
+import { NOT_YOUR_MACHINE, OWNERS_DIFFER, RoutedFor } from "../host/ownership.ts";
 import { Orchestration } from "../orchestration/service.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { ANSWER_OVER_HTTP, ASK_ANSWER_PATH } from "../embedding/ask-answer.ts";
 import { ON_DEMAND_START_PATH, ON_DEMAND_STATUS_PATH } from "../embedding/on-demand.ts";
-import { makeFakeAgentAdapter } from "../runtime/fake-agent.ts";
-import { TurnHooks } from "../runtime/hooks.ts";
-import { TEST_CONFIG, waitFor } from "../runtime/test-harness.ts";
+import { waitFor } from "../runtime/test-harness.ts";
 // Events over a real socket arrive after real I/O, which a count of scheduler yields doesn't bound
 // on a loaded runner; those waits are bounded by real time instead.
 import { waitReal } from "../orchestration/test-harness.ts";
@@ -59,295 +40,53 @@ import { ORIGIN_KEY_HEADER, tokenCookieName } from "./auth.ts";
 import { SERVICE_TYP, IDENTITY_HEADER } from "./fronted-identity.ts";
 import { makeTestProxy } from "./fronted-identity.testing.ts";
 import { LOCAL_APP_HEADER } from "./local-app.ts";
-import { generateHostKey, HOST_MCP_PATH, hostIdOf } from "../host/machine-keys.ts";
-import { privateJsonFile } from "./remote-sessions.ts";
+import { generateHostKey, HOST_MCP_PATH } from "../host/machine-keys.ts";
 import { HOST_PATHS, MACHINES_LIST_PATH } from "./machine-routes.ts";
 import { REMOTE_STATUS_PATH } from "./remote-access.ts";
+import { THREAD_PORTS_PATHS } from "../ports/thread-ports-route.ts";
 import { WORKSPACE_TRANSFER_PATHS } from "../transfer/routes.ts";
-import { LaunchToken, serverPort, ServerLayer } from "./server.ts";
+import {
+  proxy,
+  PROFILE_THREAD,
+  OTHER_PROFILE_THREAD,
+  WAITING_PROFILE_THREAD,
+  sunk,
+  dataDirs,
+  provided,
+  server,
+  info,
+  get,
+  post,
+  upgrade,
+  client,
+  as,
+  refusal,
+  lineageFolder,
+  ada,
+  grace,
+  vera,
+  grid,
+} from "./fronted-sign-in.testing.ts";
 
-const proxy = makeTestProxy();
-
-const PROFILE_THREAD = "6b1d2a90-3c4e-4f5a-8b6c-7d8e9f0a1b2c";
-const OTHER_PROFILE_THREAD = "6b1d2a90-3c4e-4f5a-8b6c-7d8e9f0a1b2d";
-const WAITING_PROFILE_THREAD = "6b1d2a90-3c4e-4f5a-8b6c-7d8e9f0a1b2e";
-
-/** The event sink's receiver: every event the server sends it, in order. */
-const sunk: Array<{ type: string; data: Record<string, unknown> }> = [];
-const sinkPort = await new Promise<number>((resolve) => {
-  const receiver = createServer((req, res) => {
-    let text = "";
-    req.on("data", (chunk: Buffer) => (text += chunk.toString("utf8")));
-    req.on("end", () => {
-      const batch = JSON.parse(text) as { events: Array<{ seq: number } & (typeof sunk)[number]> };
-      for (const event of batch.events) if (event.seq === sunk.length + 1) sunk.push(event);
-      res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify({ ack: sunk.length }));
-    });
-  });
-  receiver.unref();
-  receiver.listen(0, "127.0.0.1", () => resolve((receiver.address() as { port: number }).port));
-});
-
-/** Each server's own data folder, removed when the file's tests end. */
-const dataDirs: string[] = [];
-
-/** A host provider: every start or stop the server asks of it, in order. */
-const provided: Array<{ path: string; body: Record<string, unknown> }> = [];
-const providerPort = await new Promise<number>((resolve) => {
-  const receiver = createServer((req, res) => {
-    let text = "";
-    req.on("data", (chunk: Buffer) => (text += chunk.toString("utf8")));
-    req.on("end", () => {
-      provided.push({ path: req.url ?? "", body: JSON.parse(text) as Record<string, unknown> });
-      res.setHeader("content-type", "application/json");
-      res.end(JSON.stringify({ hostKey: "personal:ws:user-ada" }));
-    });
-  });
-  receiver.unref();
-  receiver.listen(0, "127.0.0.1", () => resolve((receiver.address() as { port: number }).port));
-});
-
-const server = (
-  embedding: boolean,
-  socketLifetimeMs?: number,
-  onDemand = false,
-  /** What the data folder holds before the server starts, such as machines from an older build. */
-  seed?: (dataDir: string) => void,
-) => {
-  const dataDir = mkdtempSync(join(tmpdir(), "gram-fronted-data-"));
-  dataDirs.push(dataDir);
-  seed?.(dataDir);
-  return ServerLayer.pipe(
-    Layer.provideMerge(makeFakeAgentAdapter({ reply: "echo" })),
-    Layer.provide(TurnHooks.layerNoop),
-    Layer.provide(gitPlatformTest()),
-    Layer.provide(
-      ServerConfig.layer({
-        ...TEST_CONFIG,
-        // A start from a profile writes the thread's folder under the data folder, so it must be
-        // one this user can write: the shared test path isn't on CI's runners.
-        dataDir,
-        frontedIdentity: {
-          ...proxy.config,
-          ...(socketLifetimeMs === undefined ? {} : { socketLifetimeMs }),
-        },
-        embedding,
-        eventSink: { url: `http://127.0.0.1:${sinkPort}/events` },
-        ...(onDemand
-          ? {
-              embed: {
-                repoEvents: "poll" as const,
-                inboundToken: "i".repeat(40),
-                hostProvider: { url: `http://127.0.0.1:${providerPort}`, token: "p".repeat(40) },
-              },
-            }
-          : {}),
-      }),
-    ),
-    Layer.orDie,
-  );
-};
-
-const info = Effect.gen(function* () {
-  const { token, cookie, originKey } = yield* LaunchToken;
-  return { port: serverPort(yield* HttpServer.HttpServer), token, cookie, originKey };
-});
-
-/** A plain request to the server, as the proxy (or anyone who reached the port) would send it. */
-const get = (port: number, path: string, headers: Record<string, string> = {}) =>
-  Effect.promise(
-    () =>
-      new Promise<{ status: number; body: string; setCookie: string }>((resolve, reject) => {
-        const req = httpRequest({ host: "127.0.0.1", port, path, headers, agent: false }, (res) => {
-          let body = "";
-          res.setEncoding("utf8");
-          res.on("data", (chunk: string) => (body += chunk));
-          res.on("end", () =>
-            resolve({
-              status: res.statusCode ?? 0,
-              body,
-              setCookie: res.headers["set-cookie"]?.[0] ?? "",
-            }),
-          );
-        });
-        req.on("error", reject);
-        req.end();
-      }),
-  );
-
-/** A POST of `body`, as the proxy would pass it on. */
-const post = (port: number, path: string, body: string, headers: Record<string, string> = {}) =>
-  Effect.promise(
-    () =>
-      new Promise<{ status: number; body: string }>((resolve, reject) => {
-        const req = httpRequest(
-          {
-            host: "127.0.0.1",
-            port,
-            path,
-            method: "POST",
-            agent: false,
-            headers: {
-              "content-type": "application/json",
-              "content-length": String(Buffer.byteLength(body)),
-              ...headers,
-            },
-          },
-          (res) => {
-            let text = "";
-            res.setEncoding("utf8");
-            res.on("data", (chunk: string) => (text += chunk));
-            res.on("end", () => resolve({ status: res.statusCode ?? 0, body: text }));
-          },
-        );
-        req.on("error", reject);
-        req.end(body);
-      }),
-  );
-
-/** The status a WebSocket upgrade of `/ws` gets: 101 when accepted. */
-const upgrade = (port: number, headers: Record<string, string>) =>
-  Effect.promise(
-    () =>
-      new Promise<number>((resolve, reject) => {
-        const req = httpRequest({
-          host: "127.0.0.1",
-          port,
-          path: "/ws",
-          agent: false,
-          headers: {
-            connection: "Upgrade",
-            upgrade: "websocket",
-            "sec-websocket-version": "13",
-            "sec-websocket-key": randomBytes(16).toString("base64"),
-            ...headers,
-          },
-        });
-        req.on("upgrade", (_res, socket) => {
-          socket.destroy();
-          resolve(101);
-        });
-        req.on("response", (res) => {
-          res.resume();
-          resolve(res.statusCode ?? 0);
-        });
-        req.on("error", reject);
-        req.end();
-      }),
-  );
-
-/** An RPC client whose connection carries `headers`, living in the caller's scope. */
-const client = (port: number, headers: Record<string, string>) =>
-  Effect.gen(function* () {
-    const protocol = yield* Layer.build(
-      RpcClient.layerProtocolSocket().pipe(
-        Layer.provide(Socket.layerWebSocket(`ws://127.0.0.1:${port}/ws`)),
-        Layer.provide(
-          Layer.succeed(Socket.WebSocketConstructor)(
-            (url) =>
-              new (globalThis.WebSocket as unknown as new (
-                url: string,
-                init: { headers: Record<string, string> },
-              ) => globalThis.WebSocket)(url, { headers }),
-          ),
-        ),
-        Layer.provide(RpcSerialization.layerJson),
-      ),
-    );
-    return yield* RpcClient.make(GramRpcs).pipe(Effect.provideContext(protocol));
+const startBody = (extra: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    profile: {
+      version: 1,
+      agent: "claude",
+      charter: "Synthetic charter.",
+      model: { model: "fake-model" },
+      connectors: {},
+      workplace: { kind: "scratch" },
+    },
+    threadId: PROFILE_THREAD,
+    ...extra,
   });
 
-/** The client of a person the proxy signed in. */
-const as = (port: number, claims: Record<string, unknown>) =>
-  client(port, { [IDENTITY_HEADER]: proxy.statement(claims) });
+const moveBody = (extra: Record<string, unknown> = {}) =>
+  JSON.stringify({ threadId: PROFILE_THREAD, hostId: "machine-next", ...extra });
 
-/** Why a call was refused outright, as the server said it. */
-const refusal = <A, E, R>(call: Effect.Effect<A, E, R>) =>
-  Effect.map(Effect.exit(call), (exit) =>
-    Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "the call went through",
-  );
-
-/** A folder of its own for a thread, removed when the file's tests end. */
-const lineageFolder = (dirs: Array<string>) => {
-  const made = mkdtempSync(join(tmpdir(), "gram-fronted-lineage-"));
-  dirs.push(made);
-  return made;
-};
-
-/** A thread of Grace's, as an embedder's start places it on `hostId`. */
-const placedOn = (port: number, hostId: HostId) =>
-  Effect.gen(function* () {
-    const store = yield* ThreadStore;
-    const runtimes = yield* ThreadRuntimes;
-    const graceClient = yield* as(port, grace);
-    const created = yield* graceClient["thread.create"]({
-      projectRoot: lineageFolder(dataDirs),
-      checkout: { kind: "current" },
-    });
-    yield* waitFor(
-      "the session",
-      runtimes.session(created.id).pipe(
-        Effect.as(true),
-        Effect.orElseSucceed(() => false),
-      ),
-    );
-    yield* store.updateThread(created.id, (thread) => ({
-      ...thread,
-      checkout: { ...thread.checkout, hostId },
-    }));
-    return created.id;
-  });
-/** What a member's changes to `threadId` on `hostId` were each told. */
-const tried = (member: Effect.Success<ReturnType<typeof as>>, threadId: ThreadId, hostId: HostId) =>
-  Effect.gen(function* () {
-    const calls = {
-      send: member["thread.send"]({
-        threadId,
-        input: { text: "take it over" },
-        clientMessageId: `try-${randomBytes(4).toString("hex")}`,
-      }),
-      fork: member["thread.fork"]({ threadId, fromMessageId: "m-0" as never }),
-      restart: member["thread.restartSession"]({ threadId }),
-      threadTerminal: member["terminal.open"]({ threadId, cols: 80, rows: 24 }),
-      signIn: member["terminal.open"]({ signIn: hostId, cols: 80, rows: 24 }),
-    };
-    const told: Record<string, string> = {};
-    for (const [name, call] of Object.entries(calls))
-      told[name] = yield* refusal(call as Effect.Effect<unknown, unknown>);
-    return told;
-  });
-
-/** An on-demand host from a build that took one with no owner, as its data folder kept it. */
-const ownerlessKey = generateHostKey().publicKey;
-const OWNERLESS_HOST = hostIdOf(ownerlessKey);
-const seedOwnerlessHost = (dataDir: string) =>
-  privateJsonFile(dataDir, "provisioned-hosts.json", 256 * 1024).write({
-    version: 1,
-    machines: [
-      {
-        id: OWNERLESS_HOST,
-        name: "old-run-box",
-        platform: "linux",
-        publicKey: ownerlessKey,
-        joinedAt: 1,
-        confirmedAt: 1,
-        kind: "provisioned",
-        onDemand: "thread",
-      },
-    ],
-  });
-
-const ada = { sub: "user-ada", name: "Ada", role: "member" };
-const grace = { sub: "user-grace", name: "Grace", role: "member" };
-const vera = { sub: "user-vera", name: "Vera", role: "viewer" };
-
-/** A saved grid of two panes side by side, the right one focused. */
-const grid = (...panes: ReadonlyArray<string>) => ({
-  preset: "2c" as const,
-  panes: panes.map((id) => ThreadId.make(id)),
-  focused: 1,
-});
+const waitBody = (extra: Record<string, unknown> = {}) =>
+  JSON.stringify({ threadId: WAITING_PROFILE_THREAD, ...extra });
 
 describe("sign-in through a fronting proxy", () => {
   const dirs: string[] = [];
@@ -413,6 +152,17 @@ describe("sign-in through a fronting proxy", () => {
         for (const path of [REMOTE_STATUS_PATH, MACHINES_LIST_PATH, ...WORKSPACE_TRANSFER_PATHS])
           expect((yield* get(port, path, signedIn)).status).toBe(403);
 
+        // A thread's open ports are a person's to ask for, at the paths spelled exactly.
+        for (const path of THREAD_PORTS_PATHS) {
+          expect(yield* get(port, `${path}?thread=none&port=5173`, signedIn)).toMatchObject({
+            status: 404,
+            body: expect.stringContaining("NotFound"),
+          });
+          expect((yield* get(port, `${path}/?thread=none&port=5173`, signedIn)).status).toBe(403);
+          expect((yield* get(port, `${path}?thread=none&port=5173`)).status).toBe(401);
+          expect((yield* get(port, `${path}?thread=none&port=5173`, foreign)).status).toBe(403);
+        }
+
         // The platform's own statement reaches a workspace's way in and out, and no person's
         // page or socket.
         const platform = (path: string) => ({
@@ -442,19 +192,6 @@ describe("sign-in through a fronting proxy", () => {
 
         // It starts a thread from a profile, once for one id however often it asks, and only
         // on a machine that is there; a person is never let through to that path.
-        const startBody = (extra: Record<string, unknown> = {}) =>
-          JSON.stringify({
-            profile: {
-              version: 1,
-              agent: "claude",
-              charter: "Synthetic charter.",
-              model: { model: "fake-model" },
-              connectors: {},
-              workplace: { kind: "scratch" },
-            },
-            threadId: PROFILE_THREAD,
-            ...extra,
-          });
         const started = yield* post(
           port,
           PROFILE_START_PATH,
@@ -527,8 +264,6 @@ describe("sign-in through a fronting proxy", () => {
 
         // Moving a thread to another machine is the platform's too, and a person's never. This
         // one isn't on a joined machine, so it doesn't move, and the answer says so.
-        const moveBody = (extra: Record<string, unknown> = {}) =>
-          JSON.stringify({ threadId: PROFILE_THREAD, hostId: "machine-next", ...extra });
         const unmoved = yield* post(
           port,
           PROFILE_MOVE_PATH,
@@ -604,8 +339,6 @@ describe("sign-in through a fronting proxy", () => {
             platform(PROFILE_START_PATH),
           )).status,
         ).toBe(400);
-        const waitBody = (extra: Record<string, unknown> = {}) =>
-          JSON.stringify({ threadId: WAITING_PROFILE_THREAD, ...extra });
         const failed = yield* post(
           port,
           PROFILE_WAIT_PATH,
@@ -1454,88 +1187,6 @@ describe("sign-in through a fronting proxy", () => {
               }),
             ),
           ).toBe("the call went through");
-        }),
-      );
-    },
-  );
-
-  layer(server(true, undefined, true, seedOwnerlessHost), { excludeTestServices: true })(
-    "with hosts started for runs",
-    (it) => {
-      // An on-demand host registered before owners were required, with none: it was open to every
-      // member, so anyone could take over the run on it. Now it is the server's own alone.
-      it.effect("refuses every member's changes to a thread on an ownerless on-demand host", () =>
-        Effect.gen(function* () {
-          const { port } = yield* info;
-          const threadId = yield* placedOn(port, OWNERLESS_HOST);
-          for (const person of [ada, grace])
-            expect(
-              Object.values(yield* tried(yield* as(port, person), threadId, OWNERLESS_HOST)),
-            ).toEqual(Array(5).fill(expect.stringContaining(NOT_YOUR_MACHINE)));
-          // What the workspace shows of it is still a read.
-          const adaClient = yield* as(port, ada);
-          expect(yield* refusal(adaClient["thread.listWaits"]({ threadId }))).toBe(
-            "the call went through",
-          );
-        }),
-      );
-
-      it.effect("provisions no on-demand host without an owner", () =>
-        Effect.gen(function* () {
-          const remote = Option.getOrThrow(yield* Effect.serviceOption(RemoteHosts));
-          const ask = {
-            name: "run-box",
-            platform: "linux",
-            publicKey: generateHostKey().publicKey,
-          };
-          expect(remote.machines.provision({ ...ask, onDemand: "thread" })).toMatchObject({
-            kind: "refused",
-            status: 400,
-          });
-          expect(
-            remote.machines.provision({ ...ask, onDemand: "thread", person: grace.sub }),
-          ).toMatchObject({ kind: "refused", status: 400 });
-        }),
-      );
-
-      // A host for a run that acts for Grace: owned by the run, reached by her alone.
-      it.effect("keeps a run's host to the person it is for, and links it to nothing of hers", () =>
-        Effect.gen(function* () {
-          const { port } = yield* info;
-          const remote = Option.getOrThrow(yield* Effect.serviceOption(RemoteHosts));
-          const provisioned = remote.machines.provision({
-            name: "run-of-grace",
-            platform: "linux",
-            publicKey: generateHostKey().publicKey,
-            owner: "run/of-grace",
-            person: grace.sub,
-            onDemand: "thread",
-          });
-          if (provisioned.kind !== "provisioned") throw new Error("not provisioned");
-          const hostId = provisioned.machine.id;
-          const threadId = yield* placedOn(port, hostId);
-          expect(Object.values(yield* tried(yield* as(port, ada), threadId, hostId))).toEqual(
-            Array(5).fill(expect.stringContaining(NOT_YOUR_MACHINE)),
-          );
-          // Grace gets past the owner's check: the machine is just not online here.
-          const hers = yield* tried(yield* as(port, grace), threadId, hostId);
-          for (const told of Object.values(hers)) expect(told).not.toContain(NOT_YOUR_MACHINE);
-          // Its agents act as the run, never as Grace: her own machine is another owner's.
-          const own = remote.machines.provision({
-            name: "grace-own",
-            platform: "linux",
-            publicKey: generateHostKey().publicKey,
-            owner: grace.sub,
-            onDemand: "personal",
-          });
-          if (own.kind !== "provisioned") throw new Error("not provisioned");
-          const ownerOf = ownersOf(remote.machines);
-          expect(sameOwner(ownerOf, { hostId }, { hostId: own.machine.id })).toBe(false);
-          expect(
-            yield* mayReach(ownerOf, own.machine.id).pipe(
-              Effect.provideService(RoutedFor, { person: ownerOf(hostId) }),
-            ),
-          ).toBe(false);
         }),
       );
     },

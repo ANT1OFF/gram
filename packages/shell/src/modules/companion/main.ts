@@ -533,8 +533,6 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
             },
           }),
       idle: idleSource(awayAfterMs(process.env), log),
-      cursor: () => placer?.cursor() ?? Promise.resolve(undefined),
-      dragging: () => drag !== undefined,
       icon: () =>
         live() && win?.isVisible() === true && known !== undefined ? known.box : undefined,
       isSelf,
@@ -543,7 +541,6 @@ export function installCompanion(ipc: ShellIpc, deps: CompanionDeps) {
         around.tell(next);
         tellPage(Channels.companionSurroundings, next);
       },
-      onPointer: (pointer) => tellPage(Channels.companionPointer, pointer),
       ...(socket === undefined
         ? {}
         : { onActive: (active, clients) => void onActive(socket, active, clients) }),
