@@ -8,6 +8,7 @@ import type {
 import type { HostFailed } from "@gram/contracts/host";
 import { Proc, type ProcShape } from "@gram/git";
 import * as Effect from "effect/Effect";
+import { AUTOMATIC_SETUP_TIMEOUT_MS, hostedToolVariables } from "./worktree-automatic-setup.ts";
 import { runWorktreeHook } from "./worktree-hook-runner.ts";
 import { resolveWorktreeHook, WORKTREE_HOOK_VERSION } from "./worktree-hook-source.ts";
 
@@ -42,6 +43,7 @@ export interface ReusableSetup extends PreparedSetupTarget {
 interface HostedHooks {
   readonly enabled: boolean;
   readonly publicVariables?: Readonly<Record<string, string>>;
+  readonly toolVariables?: Readonly<Record<string, string>>;
   readonly preparation?: {
     readonly environment: string;
     readonly environmentRevision: string;
@@ -58,6 +60,7 @@ export const hostedHooksFrom = (env: NodeJS.ProcessEnv): HostedHooks => ({
       key.startsWith("GRAM_HOOK_PUBLIC_") && value !== undefined ? [[key, value]] : [],
     ),
   ),
+  toolVariables: hostedToolVariables(env),
 });
 
 const matchingReuse = (target: PreparedSetupTarget, result: ReusableSetup, now: number) =>
@@ -102,9 +105,9 @@ export const worktreeHooksOn = (options: {
 }): HostWorktreeHooks => {
   const checkoutOf = (path: string) => options.admit?.(path) ?? Effect.succeed(path);
   const lookup = (checkout: string, req: WorktreeHookRequest) =>
-    resolveWorktreeHook(checkout, req.kind, req.revision).pipe(
-      Effect.provideService(Proc, options.proc),
-    );
+    resolveWorktreeHook(checkout, req.kind, req.revision, undefined, {
+      automatic: options.hosted?.enabled === true,
+    }).pipe(Effect.provideService(Proc, options.proc));
 
   return {
     inspect: (req) =>
@@ -184,17 +187,24 @@ export const worktreeHooksOn = (options: {
           if (hit !== undefined && matchingReuse(target, hit, Date.now()))
             return { status: "reused" as const, durationMs: 0, log: "", resultId: hit.resultId };
         }
+        const budgetMs =
+          found.source.automatic === true
+            ? Math.min(req.budgetMs ?? AUTOMATIC_SETUP_TIMEOUT_MS, AUTOMATIC_SETUP_TIMEOUT_MS)
+            : req.budgetMs;
         return yield* runWorktreeHook(checkout, found.source, {
           loginPath: yield* options.loginPath,
           approvedFingerprint: req.fingerprint,
           stagingRoot: options.stagingRoot,
-          ...(req.budgetMs === undefined
+          ...(budgetMs === undefined
             ? {}
-            : { budgetMs: Math.max(0, req.budgetMs - (Date.now() - beganAt)) }),
+            : { budgetMs: Math.max(0, budgetMs - (Date.now() - beganAt)) }),
           ...(interrupted === undefined ? {} : { interrupted }),
           ...(options.hosted?.publicVariables === undefined
             ? {}
             : { publicVariables: options.hosted.publicVariables }),
+          ...(options.hosted?.toolVariables === undefined
+            ? {}
+            : { toolVariables: options.hosted.toolVariables }),
         });
       }),
   };

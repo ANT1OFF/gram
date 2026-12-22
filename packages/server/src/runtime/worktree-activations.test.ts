@@ -13,7 +13,15 @@ import { makeRespondHandlers } from "../rpc/handlers/respond.ts";
 import { FakeAgentControl } from "./fake-agent.ts";
 import { makeRuntimeTestLayer, TEST_CONFIG } from "./test-harness.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
-import { makeWorktreeActivations } from "./worktree-activations.ts";
+import { makeWorktreeActivations, worktreeNotice } from "./worktree-activations.ts";
+
+const passedSetup = (path: string, durationMs: number) => ({
+  checkout: "/work/fixture",
+  kind: "setup" as const,
+  generation: "fixture-generation",
+  path,
+  result: { status: "passed" as const, durationMs, log: "synthetic log" },
+});
 
 describe.skipIf(process.platform === "win32")("worktree hook activation", () => {
   it.live("sends setup failure in the first brief and runs resume again before a warm wake", () =>
@@ -281,4 +289,30 @@ describe.skipIf(process.platform === "win32")("worktree hook activation", () => 
         );
       }),
   );
+
+  it("tells the agent what is ready and how to change it for the next worktree", () => {
+    const hook = worktreeNotice([passedSetup(".gram/setup", 41_200)]);
+    expect(hook).toContain("fixture setup: .gram/setup ran before this turn and passed in 41 s.");
+    expect(hook).toContain("edit .gram/setup in your change");
+    expect(hook).not.toContain("synthetic log");
+    const automatic = worktreeNotice([passedSetup("bun.lock", 300)]);
+    expect(automatic).toContain("The locked install for bun.lock ran before this turn and passed,");
+    expect(automatic).toContain("commit an executable .gram/setup script");
+    expect(
+      worktreeNotice([{ ...passedSetup(".gram/resume", 10), kind: "resume" }]),
+    ).toBeUndefined();
+    expect(
+      worktreeNotice([
+        {
+          ...passedSetup("bun.lock", 0),
+          result: {
+            status: "failed",
+            durationMs: 0,
+            log: "",
+            reason: "The hook exited with status 1.",
+          },
+        },
+      ]),
+    ).toContain("fixture locked install for bun.lock: The hook exited with status 1.");
+  });
 });
