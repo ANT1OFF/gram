@@ -417,6 +417,7 @@ export const makeSessionPolicy = ({
     policyFor,
     openingPolicy,
     stillAdmitted,
+    admitted,
     opening,
     modeAfterSwitch,
     switchHandoff,

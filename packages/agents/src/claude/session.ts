@@ -66,6 +66,9 @@ import { narrowsMcp, reportedLists, withoutSharedValues, type McpLists } from ".
 import { givenCarryValues, givenServers } from "./given-servers.ts";
 import { gateAsks, gateLevel } from "../outward.ts";
 import { outwardLogFor } from "../outward-log.ts";
+import { asReadOnly, READ_ONLY_REFUSAL, READ_ONLY_TOOLS } from "../read-only.ts";
+import { CONFINED_DISALLOWED, CONFINED_MCP, deniedCall } from "./confined.ts";
+export { CONFINED_DISALLOWED, CONFINED_MCP };
 export { TOOL_GATE_REASON } from "./hook-verdicts.ts";
 import {
   APP_TOOL_ALLOWED,
@@ -252,37 +255,6 @@ const mcpListSettings = (
     ...(denied.length === 0 ? {} : { deniedMcpServers: denied }),
   };
 };
-
-/**
- * What a session opened with `confineWrites` doesn't get: anything that writes or reaches out
- * without naming a path the permission mode can check, such as an Artifact publish to claude.ai. The file tools stay, and under
- * `acceptEdits` they write unasked only inside the session's folders. Removed from the model's
- * context, not merely denied, so it plans around the file tools instead of asking for a shell.
- */
-export const CONFINED_DISALLOWED: ReadonlyArray<string> = [
-  "Bash",
-  "BashOutput",
-  "KillShell",
-  "WebFetch",
-  "WebSearch",
-  "Task",
-  "NotebookEdit",
-  "Artifact",
-];
-
-/**
- * What a session opened with `confineWrites` takes of the MCP servers: only Gram's own
- * in-process one, which goes in through `mcpServers`. The user's servers, a project's `.mcp.json`,
- * plugins and claude.ai connectors could each write or reach out where `CONFINED_DISALLOWED` took
- * that away. `strictMcpConfig` is what holds: an empty `allowedMcpServers` alone is unioned with
- * any other settings file's list, a branch's own `.claude/settings.json` included (verified on
- * SDK 0.3.284). The allowlist and the claude.ai opt-out stay as a second layer.
- */
-export const CONFINED_MCP = {
-  strictMcpConfig: true,
-  allowedMcpServers: [],
-  env: { ENABLE_CLAUDEAI_MCP_SERVERS: "false" },
-} as const;
 
 export const CLAUDE_CAPABILITIES: AgentCapabilities = {
   fork: true,
@@ -510,7 +482,7 @@ export const makeClaudeHost = (
       { allowSpawn: boolean; spawned: boolean; notStarted: boolean }
     >();
     const openSession = Effect.fnUntraced(function* (o: OpenSessionOptions) {
-      if (o.dreamFilesOnly === true) o = { ...o, confineWrites: true };
+      o = asReadOnly(o.dreamFilesOnly === true ? { ...o, confineWrites: true } : o);
       if (
         o.dreamFilesOnly === true &&
         o.audience === "dream" &&
@@ -775,13 +747,11 @@ export const makeClaudeHost = (
         }
         if (o.dreamFilesOnly === true) {
           toolGate.finished(toolUseId ?? hookInput.tool_use_id);
-          return {
-            hookSpecificOutput: {
-              hookEventName: "PreToolUse",
-              permissionDecision: "deny",
-              permissionDecisionReason: "Dream may use only its bounded file bridge",
-            },
-          };
+          return deniedCall("Dream may use only its bounded file bridge");
+        }
+        if (o.readOnly === true && !READ_ONLY_TOOLS.includes(hookInput.tool_name)) {
+          toolGate.finished(toolUseId ?? hookInput.tool_use_id);
+          return deniedCall(READ_ONLY_REFUSAL);
         }
         if (limitedSites !== undefined && hookInput.tool_name.startsWith(CHROME_TOOL_PREFIX)) {
           const address = offSiteAddress(hookInput.tool_input, limitedSites);
@@ -806,6 +776,7 @@ export const makeClaudeHost = (
         browserAsks ||
         appServer !== undefined ||
         o.dreamFilesOnly === true ||
+        o.readOnly === true ||
         o.gateConnectors === true;
       const toolEnded: HookCallbackMatcher["hooks"][number] = async (hookInput, toolUseId) => {
         if (
@@ -828,6 +799,7 @@ export const makeClaudeHost = (
               behavior: "deny",
               message: "Dream may use only its bounded file bridge",
             });
+          if (o.readOnly === true) return resolve({ behavior: "deny", message: READ_ONLY_REFUSAL });
           if (closed) return resolve(CLOSED);
           const request = toPendingRequest(
             toolName,
@@ -856,7 +828,8 @@ export const makeClaudeHost = (
       const onElicitation: OnElicitation = (prompt, { signal, requestId }) =>
         new Promise<ElicitationResult>((resolve) => {
           if (signal.aborted || closed) return resolve(ELICITATION_CANCELLED);
-          if (o.dreamFilesOnly === true) return resolve(ELICITATION_DECLINED);
+          if (o.dreamFilesOnly === true || o.readOnly === true)
+            return resolve(ELICITATION_DECLINED);
           const promptGated = level === "all" || browserAsks;
           if (!promptGated && granted.has(elicitationKey(prompt)))
             return resolve(elicitationGranted(prompt));
@@ -996,6 +969,7 @@ export const makeClaudeHost = (
           ? {}
           : { additionalDirectories: [...o.additionalDirectories] }),
         ...(o.dreamFilesOnly === true ? { tools: [] } : {}),
+        ...(o.readOnly === true ? { tools: [...READ_ONLY_TOOLS] } : {}),
         ...(disallowedTools.length === 0 ? {} : { disallowedTools }),
         ...(o.confineWrites === true ? { strictMcpConfig: CONFINED_MCP.strictMcpConfig } : {}),
         settings: {

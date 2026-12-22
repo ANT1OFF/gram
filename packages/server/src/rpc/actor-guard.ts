@@ -121,6 +121,7 @@ export const VIEWER_RPCS: ReadonlySet<string> = new Set([
   "thread.watchToolOutput",
   "thread.search",
   "thread.listWaits",
+  "sideChat.watch",
   "threads.closed.list",
   "threads.wakes",
   "attachment.read",

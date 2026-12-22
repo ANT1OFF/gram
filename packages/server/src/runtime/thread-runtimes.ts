@@ -56,6 +56,7 @@ import { ThreadPlans } from "../plans/service.ts";
 import { ThreadWaits } from "../waits/service.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ActivityTracker } from "./activity.ts";
+import { makeSideChats } from "./side-chats.ts";
 import type { AgentHosts } from "./agent-hosts.ts";
 import { restoreGateOf, WorkerHosts } from "../host/worker-host.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
@@ -1558,8 +1559,17 @@ const make = Effect.gen(function* () {
   });
   let takenUp = false;
 
+  const sideChats = yield* makeSideChats({
+    store,
+    hub,
+    hosts,
+    admitted: admission.admitted,
+    turnOf: (threadId) => runtimes.get(threadId)?.turn?.id,
+  });
+
   const service = ThreadRuntimes.of({
     ...switchMethods,
+    sideChats,
     restSession,
     restSessionThen,
     relocate,
@@ -1872,7 +1882,7 @@ const make = Effect.gen(function* () {
       ),
     unreadInput: unreadInputOf(store, runtimes),
     working: Effect.gen(function* () {
-      const working: ThreadId[] = [];
+      const working = new Set(sideChats.answering());
       for (const rt of runtimes.values()) {
         const busy = yield* locked(
           rt,
@@ -1884,14 +1894,14 @@ const make = Effect.gen(function* () {
               rt.activity.subagentsRunning,
           ),
         );
-        if (busy) working.push(rt.threadId);
+        if (busy) working.add(rt.threadId);
       }
-      return working;
+      return [...working];
     }),
     shutdown: Effect.suspend(() => {
       shuttingDown = true;
       if (kept.on) detachKept();
-      return FiberMap.clear(sessions).pipe(
+      return Effect.andThen(sideChats.shutdown, FiberMap.clear(sessions)).pipe(
         Effect.andThen(
           Effect.suspend(() =>
             shutdownFailed ? Effect.die("Agent session teardown failed") : Effect.void,

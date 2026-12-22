@@ -193,6 +193,8 @@ const openRequest = (handle: string, agent: AgentKind, o: OpenSessionOptions): H
     codexHome: o.codexHome,
     waitForPrevious: o.waitForPreviousSession === undefined ? undefined : true,
     dreamFilesOnly: o.dreamFilesOnly,
+    readOnly: o.readOnly,
+    sideOf: o.sideOf,
     browserScope:
       o.browserScope === undefined
         ? undefined
@@ -556,7 +558,7 @@ export const agentHostThroughHost = (
               options,
               undefined,
               undefined,
-              keepFor(keep, options.threadId),
+              options.sideOf === undefined ? keepFor(keep, options.threadId) : undefined,
             ).pipe(Effect.catch((error) => (gone() ? inServer.open(options) : Effect.fail(error)))),
       ),
     ...(invalidateRuntime === undefined
@@ -758,7 +760,9 @@ export const agentHostOnMachine = (
                             undefined,
                             carriedFrom,
                           ),
-                        keepFor(keep, options.threadId, keep?.machine),
+                        options.sideOf === undefined
+                          ? keepFor(keep, options.threadId, keep?.machine)
+                          : undefined,
                       ),
                       startRetry,
                       machineName,

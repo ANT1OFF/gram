@@ -66,6 +66,7 @@ import {
 } from "../mcp-lists.ts";
 import { gateLevel } from "../outward.ts";
 import { outwardLogFor } from "../outward-log.ts";
+import { asReadOnly } from "../read-only.ts";
 import { acquireHeld } from "../servers-hold.ts";
 import { startupDiagnostic } from "./startup-diagnostic.ts";
 import { makeCodexMapper } from "./mapper.ts";
@@ -242,6 +243,12 @@ export const policyFor = (
     default:
       return { approvalPolicy: "on-request", sandbox: "workspace-write", ...reviewer };
   }
+};
+
+/** A read-only session's: Codex's own sandbox refuses every write and the network, and nothing asks. */
+export const READ_ONLY_POLICY: ReturnType<typeof policyFor> = {
+  approvalPolicy: "never",
+  sandbox: "read-only",
 };
 
 /**
@@ -660,7 +667,8 @@ export const makeCodexHost = (
     const signedInQueue = yield* Queue.unbounded<string>();
 
     const switchAttempts = new Map<string, { delegated: boolean; notStarted: boolean }>();
-    const openSession = Effect.fnUntraced(function* (o: OpenSessionOptions) {
+    const openSession = Effect.fnUntraced(function* (asked: OpenSessionOptions) {
+      const o = asReadOnly(asked);
       if (o.dreamFilesOnly === true)
         return yield* new AgentUnavailable({
           agent: "codex",
@@ -745,6 +753,8 @@ export const makeCodexHost = (
       }
       const needs = [o.cwd, ...server.generated];
       const autoReviewer = home !== "gateway" && codexAutoReviewSupported(server.cliVersion);
+      const policyOf = (wanted: PermissionMode) =>
+        o.readOnly === true ? READ_ONLY_POLICY : policyFor(wanted, gated, autoReviewer);
       const runnable = (wanted: PermissionMode): PermissionMode =>
         wanted === "auto" && !autoAvailable(gated, autoReviewer) ? "default" : wanted;
       let mode: PermissionMode = runnable(o.permissionMode ?? "default");
@@ -884,6 +894,7 @@ export const makeCodexHost = (
         ...(lent && o.browserScope !== undefined ? scopeConfig(o.browserScope) : {}),
         ...narrowedSurfaces?.config,
         ...(confined === undefined ? {} : { apps: confined.apps, features: confined.features }),
+        ...(o.readOnly === true ? { web_search: "disabled" } : {}),
         ...(roots.length === 0 ? {} : { sandbox_workspace_write: { writable_roots: [...roots] } }),
         ...tmpConfig(o.tmpDir),
       };
@@ -899,7 +910,7 @@ export const makeCodexHost = (
         ...(model?.speed === undefined
           ? {}
           : { serviceTier: model.speed === "fast" ? "priority" : "default" }),
-        ...policyFor(mode, gated, autoReviewer),
+        ...policyOf(mode),
         ...(Object.keys(threadConfig).length === 0 ? {} : { config: threadConfig }),
         ...(o.instructions === undefined ? {} : { developerInstructions: o.instructions }),
       };
@@ -1011,7 +1022,7 @@ export const makeCodexHost = (
         seesFirst = sees;
         outwardLog.opened(sees);
       };
-      noteSeesFirst(policyFor(mode, gated, autoReviewer).approvalPolicy);
+      noteSeesFirst(policyOf(mode).approvalPolicy);
 
       const handleRequest = (request: ServerRequest) => {
         if (request.method === "item/commandExecution/requestApproval")
@@ -1187,7 +1198,7 @@ export const makeCodexHost = (
       const turnParams = (input: UserInput, messageId: string | undefined): TurnStartParams => {
         const currentModel =
           model === undefined || model.model === "default" ? started.model : model.model;
-        const policy = policyFor(mode, gated, autoReviewer);
+        const policy = policyOf(mode);
         if (policyChanged) noteSeesFirst(policy.approvalPolicy);
         const plan = mode === "plan";
         const collaboration =
@@ -1371,10 +1382,7 @@ export const makeCodexHost = (
         setMode: (next) =>
           Effect.sync(() => {
             const runs = runnable(next);
-            const [from, to] = [
-              policyFor(mode, gated, autoReviewer),
-              policyFor(runs, gated, autoReviewer),
-            ];
+            const [from, to] = [policyOf(mode), policyOf(runs)];
             if (
               to.approvalPolicy !== from.approvalPolicy ||
               to.sandbox !== from.sandbox ||

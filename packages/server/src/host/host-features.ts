@@ -37,4 +37,5 @@ export const HOST_FEATURES: ReadonlyArray<HostFeature> = [
   "worker-jobs",
   "worker-waits",
   "job-tails",
+  "read-only-sessions",
 ];

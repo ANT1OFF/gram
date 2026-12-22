@@ -17,6 +17,10 @@ export const HOST_BROWSER_POLICY_MISSING =
 export const HOST_DREAMS_MISSING =
   "Its gram-host is older than this Gram and doesn't run memory updates. Update Gram there (Settings → Machines), then try again.";
 
+/** Why a side chat isn't opened on a host that doesn't name `read-only-sessions`. */
+export const HOST_SIDE_CHATS_MISSING =
+  "Its gram-host is older than this Gram and doesn't run side chats. Update Gram there (Settings → Machines), then try again.";
+
 /** Why a Codex session isn't opened on a host that doesn't name `agent-codex`. */
 export const HOST_CODEX_MISSING =
   "Its gram-host is older than this Gram and doesn't run Codex sessions. Update Gram there (Settings → Machines), then try again.";
@@ -118,6 +122,8 @@ export const openRefusal = (
     !hostServes(hello, "dream-sessions")
   )
     return HOST_DREAMS_MISSING;
+  if (request.readOnly === true && !hostServes(hello, "read-only-sessions"))
+    return HOST_SIDE_CHATS_MISSING;
   return undefined;
 };
 
