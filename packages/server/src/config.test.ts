@@ -84,6 +84,14 @@ describe("ServerConfig.fromEnv", () => {
     );
   });
 
+  it("continues cut turns only for GRAM_CONTINUE_CUT_TURNS=1", () => {
+    expect(ServerConfig.fromEnv({ GRAM_CONTINUE_CUT_TURNS: "1" }).continueCutTurns).toBe(true);
+    expect(ServerConfig.fromEnv({ GRAM_CONTINUE_CUT_TURNS: "true" })).not.toHaveProperty(
+      "continueCutTurns",
+    );
+    expect(ServerConfig.fromEnv({})).not.toHaveProperty("continueCutTurns");
+  });
+
   it("is headless only for GRAM_HEADLESS=1", () => {
     expect(ServerConfig.fromEnv({ GRAM_HEADLESS: "1" }).headless).toBe(true);
     expect(ServerConfig.fromEnv({ GRAM_HEADLESS: "0" })).not.toHaveProperty("headless");

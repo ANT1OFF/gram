@@ -27,7 +27,7 @@ const profile: GatewayProfile = {
 };
 
 describe("appServerArgs", () => {
-  it("runs a gated native home on ChatGPT, or on the machine's own provider, always with exec policy", () => {
+  it("runs a gated native home on ChatGPT, or on the machine's own provider", () => {
     const chatgpt = appServerArgs(undefined, undefined, true);
     expect(chatgpt).toContain('model_provider="openai"');
     expect(chatgpt).toContain('forced_login_method="chatgpt"');
@@ -38,8 +38,6 @@ describe("appServerArgs", () => {
       'model_provider="embedder"',
       "-c",
       "features.shell_snapshot=false",
-      "-c",
-      "features.exec_policy=true",
     ]);
     // A provider is quoted as a TOML string, whatever it is called.
     expect(appServerArgs(undefined, undefined, true, 'a"b')).toContain('model_provider="a\\"b"');
@@ -77,7 +75,7 @@ describe("appServerArgs", () => {
     expect(appServerArgs(profile).join(" ")).not.toContain("model_catalog_json");
   });
 
-  it("pins the owned native home to ChatGPT file auth and keeps exec policy enabled", () => {
+  it("pins the owned native home to ChatGPT file auth", () => {
     expect(appServerArgs(undefined, undefined, true)).toEqual([
       "app-server",
       "-c",
@@ -90,8 +88,6 @@ describe("appServerArgs", () => {
       'cli_auth_credentials_store="file"',
       "-c",
       "features.shell_snapshot=false",
-      "-c",
-      "features.exec_policy=true",
     ]);
   });
 

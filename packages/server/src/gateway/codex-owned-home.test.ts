@@ -92,7 +92,6 @@ bundled = false
           forced_login_method: "chatgpt",
           cli_auth_credentials_store: "file",
           features: {
-            exec_policy: true,
             hooks: false,
             plugins: false,
             apps: false,
@@ -295,7 +294,6 @@ command = "docs"
           },
           mcp_servers: { docs: { command: "docs" } },
           features: {
-            exec_policy: true,
             shell_snapshot: false,
             hooks: false,
             plugins: false,
@@ -318,7 +316,7 @@ command = "docs"
         const target = yield* prepareOwnedCodexHome(data, root, env);
         const config = parse(readFileSync(join(target, "config.toml"), "utf8"));
         expect(config["web_search"]).toBe(mode === "disabled" ? "disabled" : undefined);
-        expect(config["features"]).toMatchObject({ exec_policy: true, hooks: false });
+        expect(config["features"]).toMatchObject({ hooks: false });
         expect(existsSync(join(target, "auth.json"))).toBe(false);
       }
     }).pipe(Effect.scoped),

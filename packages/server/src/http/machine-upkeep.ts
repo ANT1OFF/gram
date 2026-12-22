@@ -19,7 +19,10 @@ export type MachineUpkeepDeps = Parameters<typeof startWipKeeper>[0] &
   Parameters<typeof resumeOwedMachines>[0] & {
     readonly hosts: RemoteHostsShape;
     readonly store: Pick<ThreadStoreShape, "getWorkspace">;
-    readonly runtimes: Pick<ThreadRuntimesShape, "commandThreadsOn" | "sendNotice" | "snapshot">;
+    readonly runtimes: Pick<
+      ThreadRuntimesShape,
+      "commandThreadsOn" | "sendNotice" | "snapshot" | "summaryOf"
+    >;
   };
 
 /**

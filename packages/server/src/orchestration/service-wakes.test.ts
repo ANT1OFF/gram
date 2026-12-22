@@ -190,6 +190,10 @@ describe.skipIf(!hasGit)("orchestration service", () => {
 
           // A push fires the orchestrator's, into its digest, and leaves the worker's waiting.
           yield* watchedPr(world, other, otherBadge({ headRefOid: "h2" }));
+          yield* waitReal(
+            "the fired wake to leave the waiting ones",
+            outboxOf(workspaceId).pipe(Effect.map((outbox) => outbox.wakes?.length === 1)),
+          );
           yield* TestClock.adjust("60 seconds");
           const digest = yield* waitReal(
             "the orchestrator's wake in a digest",

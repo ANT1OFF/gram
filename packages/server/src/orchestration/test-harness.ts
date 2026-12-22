@@ -1,5 +1,5 @@
 import { Conversations } from "../embedding/conversations.ts";
-import { EventSink } from "../embedding/event-sink.ts";
+import { EventSink, type EventSinkShape } from "../embedding/event-sink.ts";
 import {
   DEFAULT_CHARTER,
   repoFromPrUrl,
@@ -32,7 +32,7 @@ import { OrchestrationAppToolsLive } from "../app-tools/orchestration-tools.ts";
 import { PrAppToolsLive } from "../app-tools/pr-tools.ts";
 import { AppToolRegistry } from "../app-tools/registry.ts";
 import { ServerConfig, type ServerConfigShape } from "../config.ts";
-import { EventHub } from "../events/event-hub.ts";
+import { EventHub, type OwnEvent } from "../events/event-hub.ts";
 import { GitCheckoutLive } from "../git/checkout.ts";
 import {
   LocalCheckRunner,
@@ -136,8 +136,12 @@ export interface World {
    * fiber, so what is offered meanwhile queues behind it.
    */
   stall: Effect.Effect<void> | undefined;
+  /** What the server tells its event sink; absent, it has none. */
+  eventSink?: EventSinkShape | undefined;
   /** Runs before each event the server publishes, for a test to hold one. */
   onPublish?: ((event: ServerEvent) => Effect.Effect<void>) | undefined;
+  /** As `onPublish`, for what only the server's own consumers hear. */
+  onPublishOwn?: ((event: OwnEvent) => Effect.Effect<void>) | undefined;
   /**
    * Runs once `ThreadRuntimes.create` has made a thread (and sent its first input), before it
    * returns to its caller: a test holds it to act between a thread's creation and what the caller
@@ -338,6 +342,10 @@ const hubOf = (world: World) =>
         publish: (event) =>
           Effect.suspend(() => world.onPublish?.(event) ?? Effect.void).pipe(
             Effect.andThen(hub.publish(event)),
+          ),
+        publishOwn: (event) =>
+          Effect.suspend(() => world.onPublishOwn?.(event) ?? Effect.void).pipe(
+            Effect.andThen(hub.publishOwn(event)),
           ),
       });
     }),
@@ -546,7 +554,9 @@ export const serverLayer = (
         ThreadRuntimes.layerOnLocalHost.pipe(Layer.provideMerge(UsageLimitReadings.layer)),
       ),
       Layer.provideMerge(GitCheckoutLive),
-      Layer.provideMerge(hubOf(world)),
+      Layer.provideMerge(
+        Layer.merge(hubOf(world), Layer.succeed(EventSink)(world.eventSink ?? EventSink.off)),
+      ),
       Layer.provideMerge(ThreadStore.layerSqlite(nodePath.join(world.dir, "gram.db"), store)),
       Layer.provideMerge(agents),
       Layer.provideMerge(
