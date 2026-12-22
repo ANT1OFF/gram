@@ -7,7 +7,7 @@
 A desktop app for macOS and Linux where an orchestrator agent runs a team of Claude Code and Codex
 workers for you, each in its own git worktree, from task to merged pull request.
 
-![Gram on a workspace's orchestrator. The sidebar has a 1 question pill, the storefront workspace and a few solo threads. In the chat, the task given to the orchestrator and its reply that it started six workers. Beside it, the Work list: under Needs you, Order email asks whether the confirmation email should show a delivery date; under Working, Address picker has pull request #142 waiting on a review, Cart summary is editing code and Typo tolerance has #424 waiting on checks; two more are done.](docs/assets/gram-orchestrator.png)
+![Gram on a workspace's orchestrator. The sidebar has a pill for 1 error and 1 question, four orchestrators and the solo threads. In the chat, what merged and what the orchestrator started. The title bar has a Ship 1 button. Beside the chat, the Work list: Inline comments in the diff, #143, under To review; Search in Settings, #142, under Ready to ship; two under Working; and six done.](docs/assets/gram-orchestrator.png)
 
 - **An orchestrator per workspace.** You give it tasks; it writes a brief for each, starts a
   worker on it and answers what it can, passing the rest to you. New task (⌘N) goes either to an
@@ -102,7 +102,7 @@ its title opens that memory to read or edit.
 
 ![The change Search in Settings open to review beside the orchestrator's chat. Its head has Ask for changes and Looks good, then tabs for the conversation, changes, pull request #142, proof, terminal and files. Under them the changes, three files with 71 lines added and one removed, source first and the test last, each with a Viewed box.](docs/assets/gram-work.png)
 
-![Ship's sheet over the chat. Search in Settings, #142, is ticked; Inline comments in the diff, #143, is not, and reads Not reviewed. Under them, a field for what to ask the orchestrator to do next, then the Ship 1 button beside "Merges into main. Undoing it takes a new pull request."](docs/assets/gram-ship.png)
+![Ship's small window over the chat. Search in Settings, #142, is ticked; Inline comments in the diff, #143, is not, and reads Not reviewed. Under them, a field for what to ask the orchestrator to do next, then the Ship 1 button beside "Merges into main. If that deploys by itself, this goes live."](docs/assets/gram-ship.png)
 
 The Inbox opens over your work, so you can answer without leaving your place.
 

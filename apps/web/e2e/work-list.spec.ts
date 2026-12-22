@@ -1,5 +1,6 @@
 import { devices, expect, test, type Page } from "@playwright/test";
 
+import { steady } from "./settled";
 import { openOrchestrator, openWorkerFull, threadRow } from "./thread-row";
 
 // The day's loop on an orchestrator: its chat, the Work list beside it, a piece of work opened for
@@ -346,7 +347,11 @@ test("Show activity brings back what the clean chat leaves out, at the same plac
 
   // Read back a little: the message in view stays where it is when the switch changes.
   await transcript.hover();
+  const scrolled = () =>
+    transcript.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight);
   await page.mouse.wheel(0, -500);
+  await expect.poll(scrolled).toBeGreaterThan(100);
+  await steady(view.getByTestId("message-assistant"));
   const place = () =>
     transcript.evaluate((scroller) => {
       const top = scroller.getBoundingClientRect().top;

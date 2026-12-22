@@ -296,7 +296,8 @@ try {
 
   at("the worker's final reply reaches the orchestrator's chat");
   // It wakes the orchestrator with a digest that carries it; the echo fake answers with the
-  // digest itself, which the chat shows as an update that opens on what it said.
+  // digest itself, which the chat's activity shows as an update that opens on what it said.
+  await page.getByTestId("show-activity").first().click();
   const update = page
     .getByTestId("update-block")
     .filter({ hasText: "Orchestration digest" })

@@ -161,6 +161,7 @@ export function Sheet({
   actions,
   wide = false,
   bottom = false,
+  short = false,
   testId,
   closeLabel = "Close",
   returnFocus,
@@ -180,6 +181,8 @@ export function Sheet({
   wide?: boolean;
   /** On a phone, along the window's foot and only as tall as its content. */
   bottom?: boolean;
+  /** Only as tall as its content on a computer too, for a decision and no more. */
+  short?: boolean;
   testId?: string;
   closeLabel?: string;
   returnFocus?: () => HTMLElement | null | undefined;
@@ -201,7 +204,12 @@ export function Sheet({
           data-testid={testId}
           data-surface="overlay"
           finalFocus={returnFocusTo(opener, returnFocus)}
-          className={cn(SHEET_POPUP, wide && SHEET_WIDE, bottom && PHONE_BOTTOM_SHEET)}
+          className={cn(
+            SHEET_POPUP,
+            wide && SHEET_WIDE,
+            short && "bottom-auto max-h-[calc(100dvh-1rem)]",
+            bottom && PHONE_BOTTOM_SHEET,
+          )}
         >
           <OverlayContent>
             <SheetHeader title={title} beside={beside} actions={actions} closeLabel={closeLabel} />

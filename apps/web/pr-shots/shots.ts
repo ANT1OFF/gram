@@ -411,6 +411,17 @@ const openReadyToReview = async (page: Page, width: number, height: number) => {
   return made;
 };
 
+/** Says Looks good on `worker`'s change, and goes back to the Work list. */
+const looksGood = async (page: Page, worker: string) => {
+  await openWorkList(page);
+  await page.locator(`[data-testid="workers-panel-row"][data-thread-id="${worker}"]`).click();
+  await page.getByTestId("beside-dock").getByTestId("work-looks-good").click();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("workers-group-ship").waitFor();
+  await page.mouse.move(1516, 896);
+  await page.waitForTimeout(800);
+};
+
 /** Goes to `path` in the page, so the mock's in-memory scenario stays. */
 const goInApp = async (page: Page, path: string) => {
   await page.evaluate((to) => {
@@ -3991,13 +4002,11 @@ export const SHOTS: readonly Shot[] = [
   {
     name: "readme-hero",
     title:
-      "README: `storefront`'s orchestrator, its Work list beside the chat and one question for you",
+      "README: an orchestrator's chat beside its Work list, one change to review and one to ship",
     modes: ["dark"],
     open: async (page) => {
-      await openReadme(page, 1440, 900);
-      await openWorkList(page);
-      await page.mouse.move(1436, 896);
-      await page.waitForTimeout(800);
+      const made = await openReadyToReview(page, 1520, 900);
+      await looksGood(page, made.searchWorker);
     },
   },
   {
@@ -4466,17 +4475,23 @@ export const SHOTS: readonly Shot[] = [
     },
   },
   {
+    name: "work-phone",
+    title: "On a phone: the Work list, with one change to review and one ready to ship",
+    open: async (page) => {
+      const made = await openReadyToReview(page, 1520, 900);
+      await looksGood(page, made.searchWorker);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByTestId("phone-workspace-work").click();
+      await page.getByTestId("workers-group-ship").waitFor();
+      await page.waitForTimeout(800);
+    },
+  },
+  {
     name: "work-ship",
     title: "The Work list with one change that looks good, and Ship's sheet open over the chat",
     open: async (page) => {
       const made = await openReadyToReview(page, 1520, 900);
-      await openWorkList(page);
-      await page
-        .locator(`[data-testid="workers-panel-row"][data-thread-id="${made.searchWorker}"]`)
-        .click();
-      await page.getByTestId("beside-dock").getByTestId("work-looks-good").click();
-      await page.keyboard.press("Escape");
-      await page.getByTestId("workers-group-ship").waitFor();
+      await looksGood(page, made.searchWorker);
       await page.getByTestId("shell-titlebar").getByTestId("ship").click();
       await page.getByTestId("ship-row").first().waitFor();
       await page.mouse.move(1516, 896);

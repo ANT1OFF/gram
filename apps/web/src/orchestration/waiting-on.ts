@@ -383,7 +383,7 @@ const prReasons = (pr: WorkerPr): WaitReason[] => {
   if (!botDone && pr.botOnHead === "reviewing") {
     reasons.push({
       kind: "review",
-      short: `review on ${name}`,
+      short: `bot review on ${name}`,
       edge: { glyph: "review", token: name },
       detail: `The review bot is reviewing the head of ${where}.`,
     });

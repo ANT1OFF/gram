@@ -115,7 +115,7 @@ describe("what a worker waits on", () => {
   it("names the review bot at work on its head", () => {
     expect(waitingOn(worker("inReview", { pr: pr({ botOnHead: "reviewing" }) }))).toMatchObject({
       kind: "review",
-      label: "Waiting · review on #69",
+      label: "Waiting · bot review on #69",
     });
   });
 

@@ -107,6 +107,7 @@ export function ShipSheet() {
       onClose={close}
       title="Ship"
       bottom
+      short
       testId="ship-sheet"
       className="flex flex-col gap-4 p-4"
     >
@@ -171,7 +172,7 @@ function ShipBody({ workspaceId, onClose }: { workspaceId: WorkspaceId; onClose:
             Then ask the orchestrator to
             <Input
               data-testid="ship-after"
-              placeholder="Deploy, and check it works"
+              placeholder="For example: deploy, and check it works"
               value={after}
               maxLength={4_000}
               onChange={(event) => setAfter(event.target.value)}
@@ -189,8 +190,8 @@ function ShipBody({ workspaceId, onClose }: { workspaceId: WorkspaceId; onClose:
               {going.length === 1 ? "Ship 1" : `Ship ${going.length}`}
             </Button>
             <span data-testid="ship-where" className="min-w-0 text-meta text-muted-foreground">
-              Merges into {bases.length === 0 ? "the main branch" : bases.join(" and ")}. Undoing it
-              takes a new pull request.
+              Merges into {bases.length === 0 ? "the main branch" : bases.join(" and ")}. If that
+              deploys by itself, this goes live.
             </span>
           </div>
         </>
