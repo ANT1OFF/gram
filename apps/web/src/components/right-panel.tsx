@@ -22,7 +22,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Menu } from "@base-ui/react/menu";
-import { lazy, Suspense, useEffect, useRef } from "react";
+import { Suspense, useEffect, useRef, type ReactNode } from "react";
 
 import { Hint } from "@/components/hint";
 import { Button } from "@/components/ui/button";
@@ -52,6 +52,7 @@ import { usePages } from "@/pages/page-queries";
 import { besideShown, useBesideStore } from "@/orchestration/beside-store";
 import { useCommandViewStore } from "@/thread/command-view-store";
 
+import { LoadedPart } from "./loaded-part";
 import { foldedTabs, tabNamed, useTabLabelFit } from "./panel-tab-labels";
 import { useKeepReadingPlace } from "./review-room";
 import type * as PanelTabs from "./right-panel-tabs";
@@ -95,6 +96,7 @@ const COMMAND_TAB: PanelTab = {
 };
 
 let tabsLoad: Promise<typeof PanelTabs> | undefined;
+let tabsLoaded: typeof PanelTabs | undefined;
 
 /**
  * The tabs' contents, and the markdown their PR and review comments are shown in: loaded after the
@@ -102,7 +104,7 @@ let tabsLoad: Promise<typeof PanelTabs> | undefined;
  */
 export const preloadRightPanel = () => {
   tabsLoad ??= Promise.all([import("./right-panel-tabs"), loadMarkdown().catch(() => {})]).then(
-    ([tabs]) => tabs,
+    ([tabs]) => (tabsLoaded = tabs),
     (error: unknown) => {
       tabsLoad = undefined;
       throw error;
@@ -111,11 +113,11 @@ export const preloadRightPanel = () => {
   return tabsLoad;
 };
 
-const RightPanelTabs = lazy(() =>
-  preloadRightPanel().then((tabs) => ({ default: tabs.RightPanelTabs })),
-);
-
-const WorkersMode = lazy(() => preloadRightPanel().then((tabs) => ({ default: tabs.WorkersMode })));
+const PANEL_PART = {
+  part: { preload: preloadRightPanel, current: () => tabsLoaded },
+  unloaded: "Gram couldn't load this panel.",
+  testId: "right-panel-unloaded",
+};
 
 const NOT_ORCHESTRATOR_VIEWS: ReadonlySet<ShownTab> = new Set([
   "workers",
@@ -295,27 +297,42 @@ export function RightPanel() {
       >
         <div className="h-(--titlebar-height) shrink-0 [-webkit-app-region:drag]" />
         <Suspense fallback={null}>
-          <WorkersMode
-            workspaceId={workspaceId}
-            worker={besideOn ? besideWorker : undefined}
-            record={besideRecord}
-            orchestrator={
-              workersOnly || views.length === 0
-                ? undefined
-                : {
-                    views,
-                    label: ownLabel,
-                    onPick: (value) => {
-                      const view = views.find((each) => each.value === value);
-                      if (view !== undefined) setTab(view.value);
-                    },
-                  }
-            }
-          />
+          <LoadedPart {...PANEL_PART}>
+            {({ WorkersMode }) => (
+              <WorkersMode
+                workspaceId={workspaceId}
+                worker={besideOn ? besideWorker : undefined}
+                record={besideRecord}
+                orchestrator={
+                  workersOnly || views.length === 0
+                    ? undefined
+                    : {
+                        views,
+                        label: ownLabel,
+                        onPick: (value) => {
+                          const view = views.find((each) => each.value === value);
+                          if (view !== undefined) setTab(view.value);
+                        },
+                      }
+                }
+              />
+            )}
+          </LoadedPart>
         </Suspense>
       </aside>
     );
   }
+
+  const tabFrame = (content: ReactNode) => (
+    <TabsContent
+      key={tab}
+      value={tab}
+      aria-busy={content === null || undefined}
+      className="flex min-h-0 flex-col"
+    >
+      {content}
+    </TabsContent>
+  );
 
   return (
     <aside
@@ -428,22 +445,22 @@ export function RightPanel() {
             !phoneHeader && <ExpandToggle />
           )}
         </div>
-        <Suspense
-          fallback={
-            <TabsContent key={tab} value={tab} aria-busy="true" className="flex min-h-0 flex-col" />
-          }
-        >
-          <RightPanelTabs
-            threadId={threadId}
-            workspaceId={workspaceId}
-            besideWorker={besideWorker}
-            besideRecord={besideRecord}
-            command={command}
-            previewHere={previewHere}
-            reviewsHere={reviewsHere}
-            requestsHere={requestsHere}
-            openPrsHere={openPrsHere}
-          />
+        <Suspense fallback={tabFrame(null)}>
+          <LoadedPart {...PANEL_PART} frame={tabFrame}>
+            {({ RightPanelTabs }) => (
+              <RightPanelTabs
+                threadId={threadId}
+                workspaceId={workspaceId}
+                besideWorker={besideWorker}
+                besideRecord={besideRecord}
+                command={command}
+                previewHere={previewHere}
+                reviewsHere={reviewsHere}
+                requestsHere={requestsHere}
+                openPrsHere={openPrsHere}
+              />
+            )}
+          </LoadedPart>
         </Suspense>
       </Tabs>
     </aside>

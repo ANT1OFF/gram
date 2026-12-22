@@ -53,7 +53,8 @@ const agentName = (agent: AgentKind): string => (agent === "codex" ? "Codex" : "
 import { dreamSupportFor, sequenceEvents, type AppToolRegistryPort } from "@gram/agents";
 import type { ResumeOptions, ResumePlans } from "./history-plans.ts";
 import { dreamRolePromptFor } from "../orchestration/dream-prompt.ts";
-import { openCostSession } from "./cost-ledger.ts";
+import type { KeptSessionsShape } from "./kept-sessions.ts";
+import { SETTLED, countCost, giveUpUntaken, handling } from "./take-up-kept.ts";
 import { randomUUID } from "node:crypto";
 import type { AgentHosts } from "./agent-hosts.ts";
 import type { ClaudeAiSeenShape } from "../connectors/claude-ai-seen.ts";
@@ -81,14 +82,13 @@ import { sessionWorktreeActivation, type makeWorktreeActivations } from "./workt
 import { scopedKeepingFailure } from "./session-scope.ts";
 import { noteEventsHandled } from "./steer-landed.ts";
 
-const SETTLED: AgentEvent = { type: "status", status: "idle" };
-
 const MACHINE_WAIT_DETAIL =
   "The machine stopped answering. Waiting for it to reconnect, then trying once more.";
 const AGENT_KILLED_KEY = "agent-killed";
 
 /** What opening and ending a session read and change beside a thread's `Runtime`. */
 export interface SessionLifecycleDeps {
+  readonly kept: Pick<KeptSessionsShape, "costAt" | "noteCost" | "giveUp">;
   readonly accountScopeFor: (thread: Thread) => Effect.Effect<string | undefined>;
   readonly limitReadings: Option.Option<UsageLimitReadingsShape>;
   readonly store: ThreadStoreShape;
@@ -172,6 +172,7 @@ export const makeSessions = (deps: SessionLifecycleDeps) =>
 
 const sessionLifecycle = (
   {
+    kept: keptSessions,
     continuationBudget,
     accountScopeFor,
     limitReadings,
@@ -328,9 +329,9 @@ const sessionLifecycle = (
         const turnCut =
           rt.turn !== undefined && (rt.inFlight === undefined || rt.inFlight.turnId !== rt.turn.id);
         if (rt.inFlight !== undefined) {
-          const { id, input } = rt.inFlight;
+          const { id, input, turnId } = rt.inFlight;
           yield* withdrawMessage(rt, id);
-          rt.queue.unshift({ id, input });
+          rt.queue.unshift({ id, input, ...(isShuttingDown() ? { turnId } : {}) });
           rt.inFlight = undefined;
           yield* syncQueue(rt);
         }
@@ -730,7 +731,7 @@ const sessionLifecycle = (
             ) {
               yield* setPendingRestart(rt, undefined);
             }
-            openCostSession(rt.cost);
+            countCost(keptSessions, rt, session.reattached === true);
             if (rt.machineRestart !== undefined) {
               const machineRestart = rt.machineRestart;
               rt.machineRestart = undefined;
@@ -768,7 +769,7 @@ const sessionLifecycle = (
         );
         const added = settle ? 1 : 0;
         yield* Stream.runForEach(log.subscribe(), ({ seq, event }) =>
-          handleEvent(rt, event).pipe(
+          handling(rt, session, seq - added, handleEvent(rt, event)).pipe(
             Effect.andThen(log.ack(seq)),
             Effect.andThen(noteEventsHandled(rt, session, seq - added)),
           ),
@@ -779,7 +780,8 @@ const sessionLifecycle = (
           hooks.ended();
           if (isShuttingDown() && Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause))
             markShutdownFailed();
-          return handleSessionExit(rt, exit).pipe(
+          return giveUpUntaken(keptSessions, rt.threadId, exit, isShuttingDown()).pipe(
+            Effect.andThen(handleSessionExit(rt, exit)),
             Effect.ensuring(noteEventsHandled(rt)),
             Effect.onExit((handled) =>
               Effect.sync(() => {

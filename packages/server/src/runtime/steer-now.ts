@@ -121,9 +121,7 @@ export const makeSteerNow = ({
         if (item !== undefined) yield* syncQueue(rt);
         const taken = yield* steerLanded(
           rt,
-          options?.interrupt === true
-            ? session.steer(read, { interrupt: true })
-            : session.steer(read),
+          session.steer(read, { ...options, deliveryId: messageId }),
           untakenSteer(waits, rt, before),
           outlive,
         );

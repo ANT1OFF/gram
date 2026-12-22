@@ -514,11 +514,16 @@ export const makeTurnLifecycle = ({
       const endUsage =
         turn.usage === undefined ? undefined : { ...turn.usage, lastRequestAt: turn.lastInputAt };
       outward.end(rt.threadId, turn.id);
-      yield* store.endTurn(turn.id, {
-        endedAt,
-        reason,
-        ...(endUsage === undefined ? {} : { usage: endUsage }),
-      });
+      yield* store
+        .endTurn(turn.id, {
+          endedAt,
+          reason,
+          ...(endUsage === undefined ? {} : { usage: endUsage }),
+        })
+        .pipe(
+          Effect.andThen(Effect.sync(() => origin === "adapter" && rt.confirmEvent?.())),
+          Effect.uninterruptible,
+        );
       if (endUsage?.lastRequestAt !== undefined) {
         yield* hub.publish({
           type: "thread.usage",

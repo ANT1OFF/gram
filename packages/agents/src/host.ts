@@ -426,6 +426,11 @@ export interface SendOptions {
 export interface SteerOptions {
   /** Stop the turn now and deliver: the one way to cut off tool calls. */
   readonly interrupt?: boolean;
+  /**
+   * The input's own id, when it may have been handed over before: a session in a host process takes
+   * one id once.
+   */
+  readonly deliveryId?: string | undefined;
 }
 
 export type LateSessionReconnect = Effect.Effect<

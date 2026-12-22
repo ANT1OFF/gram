@@ -33,6 +33,11 @@ dependency like any other; if your bundler pre-bundles dependencies in developme
 leave this one out of that step (`optimizeDeps.exclude`), so its chunks and assets keep their
 places.
 
+The chat screen loads after the first page: once that page is idle, or with the first chat on a slow
+or metered link. It is about 90 small files that other screens share. If your bundler splits its own
+output, group the files that `chunks/thread-view-*.js` imports and the entry does not, so that the
+first chat asks for one file and not for 90.
+
 ## Mounting
 
 ```tsx

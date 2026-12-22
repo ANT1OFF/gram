@@ -77,12 +77,8 @@ import { Embedding } from "../embedding/embedding.ts";
 import { EmbedInbound, EMBED_PREFIX } from "../embedding/inbound.ts";
 import { RepoEventsInboundLive } from "../embedding/repo-events.ts";
 import { OnDemand, ON_DEMAND_PATHS, onDemandRequest } from "../embedding/on-demand.ts";
-import { ThreadMessagesInboundLive } from "../embedding/thread-messages.ts";
-import { ConversationFilesInboundLive } from "../embedding/conversation-files.ts";
+import { ThreadInboundLive } from "../embedding/thread-inbound.ts";
 import { ThreadImportsInboundLive } from "../embedding/thread-imports.ts";
-import { ThreadStartsInboundLive } from "../embedding/thread-starts.ts";
-import { ThreadNotesInboundLive } from "../embedding/thread-notes.ts";
-import { IdleStopInboundLive } from "../embedding/idle-stop.ts";
 import { ObjectStoreLive } from "../embedding/object-store.ts";
 import { TimersLive } from "../embedding/timers.ts";
 import { SuppliedSettingsLive } from "../settings/supplied.ts";
@@ -857,11 +853,7 @@ export const ServerCore = Layer.unwrap(
       VerifyAppToolsLive,
       ThreadAssistLive,
       RepoEventsInboundLive,
-      ThreadNotesInboundLive,
-      IdleStopInboundLive,
-      ThreadMessagesInboundLive,
-      ConversationFilesInboundLive,
-      ThreadStartsInboundLive,
+      ThreadInboundLive,
       ThreadImportsInboundLive.pipe(Layer.provide(ThreadTransfer.layer)),
       ConversationAppToolsLive,
       SuppliedSettingsLive,
@@ -954,7 +946,12 @@ export const ServerCore = Layer.unwrap(
               ),
             ),
             Layer.provideMerge(
-              KeptSessions.acrossBoots(config.dataDir, keptTerminals, databaseFile),
+              KeptSessions.acrossBoots(
+                config.dataDir,
+                keptTerminals,
+                databaseFile,
+                config.headless === true,
+              ),
             ),
             Layer.provideMerge(
               config.headless === true
