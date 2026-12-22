@@ -66,25 +66,22 @@ test("switched as an answer lands, the chat still follows what arrives", async (
   await expect(toggle).toHaveAttribute("aria-pressed", "false");
   const answer = (id: string, text: string, press: boolean) =>
     page.evaluate(
-      async ({ thread, id, text, press }) => {
-        const view = document.querySelector(`[data-thread-view="${thread}"]`)!;
+      async (said) => {
+        const view = document.querySelector(`[data-thread-view="${said.thread}"]`)!;
         const landed = new Promise<void>((resolve) => {
           new MutationObserver((_, watch) => {
-            if (view.querySelector(`[data-message-id="${id}"]`) === null) return;
+            if (view.querySelector(`[data-message-id="${said.id}"]`) === null) return;
             watch.disconnect();
-            if (press)
+            if (said.press)
               document.querySelector<HTMLElement>('[data-testid="show-activity"]')!.click();
             resolve();
           }).observe(view, { childList: true, subtree: true });
         });
-        window.gramMock!.simulateMessage(
-          thread as never,
-          {
-            id,
-            role: "assistant",
-            parts: [{ type: "text", text, state: "done" }],
-          } as never,
-        );
+        window.gramMock!.simulateMessage(said.thread, {
+          id: said.id,
+          role: "assistant",
+          parts: [{ type: "text", text: said.text, state: "done" }],
+        } as never);
         await landed;
       },
       { thread: made.orchestratorThreadId, id, text, press },
