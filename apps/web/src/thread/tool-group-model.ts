@@ -23,6 +23,7 @@ import {
   type MessagePart,
   type ToolPhase,
 } from "./parts";
+import { retriedCalls } from "./retried-calls";
 import { formatElapsed } from "./subagent-strip-model";
 import { toolLabel } from "./tool-labels";
 
@@ -295,11 +296,13 @@ const cutOff = (part: AnyToolPart) =>
 
 /**
  * Where a run stands. `pendingApprovals` holds the call ids the user's approval cards are about: a
- * call the agent started and still asks about waits, rather than runs.
+ * call the agent started and still asks about waits, rather than runs. A call in `retried`
+ * (`retriedCalls`) worked in the end, so it isn't counted as failed.
  */
 export function runState(
   parts: readonly RunPart[],
   pendingApprovals: ReadonlySet<string> = NO_CALLS,
+  retried: ReadonlySet<string> = NO_CALLS,
 ): RunState {
   const run = runCalls(parts);
   const phases = run.map((part) => {
@@ -317,7 +320,8 @@ export function runState(
   return {
     active: activeIndex === -1 ? undefined : run[activeIndex],
     waiting: waitingIndex === -1 ? undefined : run[waitingIndex],
-    failed: phases.filter((phase) => phase === "error").length,
+    failed: phases.filter((phase, i) => phase === "error" && !retried.has(run[i]!.toolCallId))
+      .length,
     cancelled: phases.filter((phase, i) => phase === "cancelled" && !cutOff(run[i]!)).length,
     interrupted: phases.filter((phase, i) => phase === "cancelled" && cutOff(run[i]!)).length,
     awaiting: phases.includes("awaiting"),
@@ -365,11 +369,11 @@ const phaseOf = (part: AnyToolPart) =>
 
 const SETTLED: ReadonlySet<ToolPhase> = new Set(["done", "cancelled", "denied"]);
 
-const foldable = (part: MessagePart) =>
+const foldable = (part: MessagePart, retried: ReadonlySet<string>) =>
   ((part.type === "text" || part.type === "reasoning") && part.state !== "streaming") ||
   part.type === "data-chapter" ||
   part.type === "data-memory-write" ||
-  (isToolPart(part) && SETTLED.has(phaseOf(part)));
+  (isToolPart(part) && (SETTLED.has(phaseOf(part)) || retried.has(part.toolCallId)));
 
 const SILENT: ReadonlySet<MessagePart["type"]> = new Set([
   "step-start",
@@ -440,17 +444,19 @@ function foldTurn(
     const hidden = new Set<number>();
     const apart = new Set<number>();
     const under = new Set<number>();
+    const retried = retriedCalls(reply.parts);
     let kept = false;
     reply.parts.forEach((part, i) => {
       if (isToolPart(part)) {
         tools++;
         const phase = phaseOf(part);
-        if (phase === "error") failed++;
-        if (phase === "error" || phase === "awaiting") apart.add(i);
+        const broke = phase === "error" && !retried.has(part.toolCallId);
+        if (broke) failed++;
+        if (broke || phase === "awaiting") apart.add(i);
       }
       if (part.type === "data-task-chip") under.add(i);
       const held = isToolPart(part) && (working.has(part.toolCallId) || hasCard(part));
-      if (foldable(part) && !held && !current(r, i)) {
+      if (foldable(part, retried) && !held && !current(r, i)) {
         hidden.add(i);
         apart.add(i);
       } else if (!SILENT.has(part.type)) {

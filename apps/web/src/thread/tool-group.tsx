@@ -8,6 +8,7 @@ import { Expand } from "@/motion";
 import { ApprovalSlot, ApprovalSlotsOpen, useNeedsSlot } from "./approval-slots";
 import { useAwaitingTools } from "./awaiting-tools";
 import { MemoryWriteRow } from "./orchestration-cards";
+import { useRetriedCalls } from "./retried-calls";
 import { ToolCard, type ToolCardProps } from "./tool-cards";
 import { EditCounts } from "./file-edit-card";
 import {
@@ -34,6 +35,7 @@ export function ToolGroup({
   const { active, waiting, failed, cancelled, interrupted, awaiting } = runState(
     run,
     useAwaitingTools(),
+    useRetriedCalls(),
   );
   const edits = runEdits(run);
   const [toggled, setToggled] = useState<boolean>();

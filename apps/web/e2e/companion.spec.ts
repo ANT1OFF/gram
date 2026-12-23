@@ -446,8 +446,7 @@ test("Activity opens the agent's steps beside the chat, and they follow the work
   await openTools(bubble);
   await expect(showActivity).toHaveCount(0);
 
-  // Folded, Activity comes back by the composer's own control, kept in view without the +: no
-  // chip, no top-row icon.
+  // Folded Activity returns through More alone.
   await side.getByRole("button", { name: "Minimise" }).click();
   await expect(side).toHaveCount(0);
   await expect(chip).toHaveCount(0);
@@ -455,19 +454,43 @@ test("Activity opens the agent's steps beside the chat, and they follow the work
   const more = bubble.getByTestId("companion-more");
   if ((await more.getAttribute("aria-expanded")) === "true") await more.click();
   await expect(more).toHaveAttribute("aria-expanded", "false");
+  const input = bubble.locator("#companion-input");
+  await input.fill("Keep my selection");
+  await input.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(2, 6));
+  await expect(activity).toBeHidden();
+  await expect(showActivity).toHaveCount(0);
+  await expect(bubble.getByTestId("companion-tools")).toBeHidden();
+  const plus = (await more.boundingBox())!;
+  await openTools(bubble);
   await expect(activity).toBeVisible();
   await expect(activity).toHaveAccessibleName("Show activity");
   await expect(activity).not.toHaveAttribute("data-mark");
-  await expect(activity).toHaveText("");
-  await expect(bubble.getByTestId("companion-tools")).toBeHidden();
-  await expect(bubble.locator("form").getByRole("button", { name: "Show activity" })).toBeVisible();
-  const plus = (await more.boundingBox())!;
+  await expect(activity).toHaveText("Activity");
+  await expect(
+    bubble.getByTestId("companion-tools").getByRole("button", { name: "Show activity" }),
+  ).toBeVisible();
   const folded = (await activity.boundingBox())!;
-  expect(Math.abs(folded.y + folded.height / 2 - (plus.y + plus.height / 2))).toBeLessThan(4);
-  expect(folded.x).toBeGreaterThanOrEqual(plus.x + plus.width);
+  expect(folded.y + folded.height).toBeLessThanOrEqual(plus.y);
+  expect(folded.x).toBeGreaterThanOrEqual(plus.x);
   await expect(showActivity).toHaveCount(1);
+  await activity.press("Escape");
+  await expect(input).toBeFocused();
+  await expect(activity).toBeHidden();
+  await openTools(bubble);
+  await activity.click();
+  await expect(side.getByRole("tab", { name: "Activity" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(side).toHaveCount(0);
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("Keep my selection");
+  expect(
+    await input.evaluate((field: HTMLTextAreaElement) => [
+      field.selectionStart,
+      field.selectionEnd,
+    ]),
+  ).toEqual([2, 6]);
 
-  // A fresh step while folded marks that same control; it is still the only one.
+  // Fresh steps do not add a second route or a mark to the composer.
   await page.evaluate(() =>
     window.gramMock!.simulatePlan(
       "t-flaky" as never,
@@ -483,7 +506,10 @@ test("Activity opens the agent's steps beside the chat, and they follow the work
       } as never,
     ),
   );
-  await expect(activity).toHaveAttribute("data-mark", "new");
+  await expect(activity).toBeHidden();
+  await expect(more).not.toHaveAttribute("data-mark");
+  await openTools(bubble);
+  await expect(activity).not.toHaveAttribute("data-mark");
   await expect(chip).toHaveCount(0);
   await expect(page.getByTestId("companion-activity")).toHaveCount(0);
   await expect(showActivity).toHaveCount(1);
@@ -503,6 +529,7 @@ test("Activity opens the agent's steps beside the chat, and they follow the work
   await expect(tab).toHaveAccessibleName("Activity");
   await side.getByRole("button", { name: "Stop" }).click();
   await side.getByRole("button", { name: "Minimise" }).click();
+  await openTools(bubble);
   await activity.click();
   await expect(side).toHaveAttribute("data-tab", "activity");
   await expect(chip).toHaveCount(0);
@@ -531,6 +558,7 @@ test("folded Activity can reopen after switching to a workspace without a compos
   const activity = page
     .getByRole("button", { name: "Show activity" })
     .and(page.locator(':not([data-testid="show-activity"])'));
+  await openTools(page.getByTestId("companion-bubble"));
   await activity.click();
   const side = page.getByTestId("companion-side");
   await side.getByRole("button", { name: "Minimise" }).click();
@@ -541,11 +569,20 @@ test("folded Activity can reopen after switching to a workspace without a compos
   await avatar.click();
   await expect(page.getByRole("button", { name: "Start orchestrator" })).toBeVisible();
   await expect(page.locator("#companion-input")).toHaveCount(0);
+  await expect(activity).toHaveCount(0);
+  const status = page.getByTestId("companion-topline");
+  await status.press("Enter");
+  await expect(
+    page.getByTestId("companion-peek").getByRole("button", { name: "Show activity" }),
+  ).toBeVisible();
   await expect(activity).toHaveCount(1);
   await expect(page.getByTestId("companion-activity")).toHaveCount(0);
   await activity.press("Enter");
   await expect(side).toHaveAttribute("data-tab", "activity");
   await expect(activity).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(side).toHaveCount(0);
+  await expect(status).toBeFocused();
 });
 
 const openWithRun = async (page: Page) => {
@@ -826,7 +863,7 @@ test("a right-click on the icon opens Customize; the background opacity applies 
 
   const backdrop = () =>
     page.evaluate(() => document.documentElement.style.getPropertyValue("--companion-backdrop"));
-  await expect(customize.getByText("58%")).toBeVisible();
+  await expect(customize.getByText("90%")).toBeVisible();
   await page.getByTestId("companion-backdrop").fill("0.45");
   await expect(customize.getByText("45%")).toBeVisible();
   await expect.poll(backdrop).toBe("45%");
@@ -847,7 +884,7 @@ test("a right-click on the icon opens Customize; the background opacity applies 
   await page.getByTestId("companion-reconnect").click();
   await expect(customize.getByText(/^Reconnect(ed|s after this turn)$/)).toBeVisible();
   await page.getByTestId("companion-reset-backdrop").click();
-  await expect(customize.getByText("58%")).toBeVisible();
+  await expect(customize.getByText("90%")).toBeVisible();
   await expect.poll(backdrop).toBe("");
   await expect(page.getByTestId("companion-reset-backdrop")).toBeDisabled();
 });

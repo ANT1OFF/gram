@@ -1298,6 +1298,33 @@ export type ShellThreadPanelComponent = ComponentType<{
   onTabChange?: (tab: ShellThreadPanelTab) => void;
 }>;
 
+/**
+ * One message as `useShellReply` reads it. Its parts so far are as Gram stores a message's:
+ * `{ type: "text", text }` for its words, and `{ type: "dynamic-tool", toolName, input, state }` for
+ * a tool call. Kinds are added over time, so skip the ones you don't know.
+ */
+export type ShellReplyMessage = Readonly<{
+  id: string;
+  parts: ReadonlyArray<Readonly<{ type: string }>>;
+}>;
+
+/** What answered a thread's last prompt so far, as `useShellReply` reads it. */
+export type ShellReply = Readonly<{
+  /** The message it answers; none while the thread isn't read or has no prompt yet. */
+  prompt?: ShellReplyMessage;
+  /** The messages of the answer, oldest first. */
+  messages: ReadonlyArray<ShellReplyMessage>;
+}>;
+
+/**
+ * For a page of the embedding app's that draws a conversation itself: what a thread answered its
+ * last prompt with, growing as the agent writes it. A subagent's messages are left out. Empty until
+ * the thread's feed is read, where the reader may not open the thread, and without a thread, which
+ * subscribes to nothing: pass one only while a reply is due. The feed is the thread view's own, so
+ * a page that shows both asks for it once.
+ */
+export type UseShellReply = (threadId: string | undefined) => ShellReply;
+
 /** For a page or a switcher of the embedding app's: where the window is, and a way to move it. */
 export type UseShellLocation = () => {
   /** The path under the app, without `basePath`. */

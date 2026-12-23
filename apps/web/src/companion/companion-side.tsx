@@ -245,7 +245,7 @@ export const visibleTab = (
 
 /**
  * The top-row icon the panel folds to. Its mark says a screen is still live while the panel is
- * away. The chat already offers a way back to Activity below the conversation.
+ * away. Activity returns through More or the status peek.
  */
 export function SideChip({ tabs, screen }: SideView) {
   const side = useCompanion((s) => s.side);
@@ -326,11 +326,26 @@ export function SidePanel({
   const minimise = useCompanion((s) => s.minimiseSide);
   const pick = usePick();
   const tab = visibleTab(side, tabs);
+  const panel = useRef<HTMLElement>(null);
+  const wasActivity = useRef(false);
+  useLayoutSync(() => {
+    if (tab === "activity" && !wasActivity.current)
+      panel.current
+        ?.querySelector<HTMLElement>('[aria-selected="true"]')
+        ?.focus({ preventScroll: true });
+    if (wasActivity.current && side.minimised)
+      (
+        document.getElementById("companion-input") ??
+        document.querySelector<HTMLElement>(".companion-topline")
+      )?.focus({ preventScroll: true });
+    wasActivity.current = tab === "activity";
+  }, [tab, side.minimised]);
   if (tab === undefined || sheet !== undefined) return null;
   const owner = screen?.screen?.threadId;
   const live = owner !== undefined;
   return (
     <section
+      ref={panel}
       data-testid="companion-side"
       data-tab={tab}
       aria-label="Shared with the companion"

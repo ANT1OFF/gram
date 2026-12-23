@@ -21,9 +21,11 @@ import {
   cutOffByInterrupt,
   partEdits,
   PHASE_DISPLAY,
-  toolPhase,
+  type ToolPhase,
   type AnyToolPart,
 } from "./parts";
+import { useRetriedCalls } from "./retried-calls";
+import { phaseOf } from "./turn-timeline-model";
 
 const EDIT_ROW_BUDGET = 30;
 
@@ -81,11 +83,7 @@ export function EditCounts({
  * isn't known yet has its row already, which the name then joins.
  */
 export function FileEditCard({ part }: { part: AnyToolPart }) {
-  const phase = toolPhase(
-    part.state,
-    part.state === "output-error" ? part.errorText : undefined,
-    part.state === "output-available" && part.preliminary === true,
-  );
+  const phase = phaseOf(part, useRetriedCalls());
   const edits = partEdits(part);
   const error =
     part.state !== "output-error"
@@ -125,7 +123,7 @@ function FileEditRow({
   error,
 }: {
   edit: FileEdit | undefined;
-  phase: ReturnType<typeof toolPhase>;
+  phase: ToolPhase;
   error: string | undefined;
 }) {
   const [open, setOpen] = useState(false);

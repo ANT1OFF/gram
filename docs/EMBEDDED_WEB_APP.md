@@ -419,6 +419,14 @@ a command typed there is the thread's. Pass `tab` and `onTabChange` to pick the 
 button of yours that opens it on the pull request; without `tab` it starts on the diff and keeps
 its own. Use it for a sheet or a pane that shows what a thread changed, beside the conversation.
 
+`useShellReply(threadId)` is for a page of yours that draws a conversation itself, from messages your
+own server kept. Those are whole only once the agent is done with them. The hook gives you what
+answers the thread's last prompt while it is written: `messages`, each with its `id` and `parts`,
+oldest first and without a subagent's, and `prompt`, the message they answer. Draw the ones your
+server doesn't have yet. It reads the thread's own feed while mounted, so pass `undefined` when
+no reply is due, which subscribes to nothing. `messages` is empty until the feed is read, and where
+the reader may not open the thread.
+
 ### A notice on a thread
 
 Your app may know something about one thread that Gram doesn't: that it runs on a fallback

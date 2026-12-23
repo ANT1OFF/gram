@@ -16,6 +16,14 @@ export const urgencyOf = (drop: Pick<Drop, "tone">): Urgency =>
  */
 export type QuietReason = "fullscreen" | "sharing" | "meeting" | "dnd" | "unknown";
 
+export const quietLabel: Record<QuietReason, string> = {
+  dnd: "Do not disturb",
+  sharing: "Quiet while sharing",
+  meeting: "Quiet during meeting",
+  fullscreen: "Quiet in full screen",
+  unknown: "Quiet",
+};
+
 /** What the desktop around the companion is doing, as the shell sees it. */
 export interface Surroundings {
   /** The focused window is fullscreen. */

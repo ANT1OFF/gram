@@ -8,8 +8,11 @@ import type { CSSProperties } from "react";
 
 import type { ResolvedMotion } from "@/theme/theme";
 
+import { DEFAULT_SKIN_ID } from "./default-skin";
 import type { KitRoles } from "./kit/kit-face";
 import { SHIPPED_PRESETS } from "./presets/presets";
+
+export { DEFAULT_SKIN_ID };
 
 /** A palette token by its name without `--`: a skin names roles, never colours. */
 export type TokenRole = CompanionTokenRole;
@@ -19,8 +22,8 @@ export type CompanionSkin = CompanionSkinV2;
 
 const GLASS = { tint: "surface-3", alpha: 0.58, blur: 22, radius: 18 } as const;
 
-/** The glass's opacity in the desktop app's own window, over the desktop (companion.css). */
-export const WINDOW_GLASS_ALPHA = 0.95;
+/** Mist is shared by all the floating companion's skins. */
+export const MIST_ALPHA = 0.9;
 
 /**
  * Pebble: a filled circle with Gram's mark, two woven strokes, in its inner colour. The mark turns
@@ -42,7 +45,7 @@ export const PEBBLE: CompanionSkin = {
 };
 
 /**
- * Mote: Gram's dot-matrix figure and the companion's default. A soft square with a face of lit dots
+ * Mote: Gram's dot-matrix figure. A soft square with a face of lit dots
  * over a ghost of the grid; where it can't draw, a squircle with dot eyes and a smile.
  */
 export const MOTE: CompanionSkin = {
@@ -60,18 +63,21 @@ export const MOTE: CompanionSkin = {
   glass: GLASS,
 };
 
-/** The skin the companion wears until the person picks another. */
-export const DEFAULT_SKIN_ID = MOTE.id;
+/** Astra uses app-owned artwork. Its portable preset describes a simple face for other renderers. */
+export const ASTRA: CompanionSkin = SHIPPED_PRESETS.find((skin) => skin.id === DEFAULT_SKIN_ID) ?? {
+  ...PEBBLE,
+  id: DEFAULT_SKIN_ID,
+  name: "Astra",
+  glass: { ...GLASS, alpha: MIST_ALPHA, radius: 26 },
+};
 
-/**
- * The skins Gram ships, Mote then Pebble first: the set in `presets/companion-presets.json`, which the
- * companion studio writes. Their ids are names embedders and settings keep: a renamed one keeps its
- * old id beside the new.
- */
 export const BUILT_IN_SKINS: readonly CompanionSkin[] = [
+  ASTRA,
   SHIPPED_PRESETS.find((skin) => skin.id === MOTE.id) ?? MOTE,
   SHIPPED_PRESETS.find((skin) => skin.id === PEBBLE.id) ?? PEBBLE,
-  ...SHIPPED_PRESETS.filter((skin) => skin.id !== MOTE.id && skin.id !== PEBBLE.id),
+  ...SHIPPED_PRESETS.filter(
+    (skin) => skin !== ASTRA && skin.id !== MOTE.id && skin.id !== PEBBLE.id,
+  ),
 ];
 
 /** The body, ink and accent roles a skin paints with, its own where it names them. */

@@ -224,17 +224,24 @@ export function feedLoaded(threadId: ThreadId): boolean {
 
 const EMPTY_FEED = createThreadFeed().store.getInitialState();
 
-/** Subscribes to a thread's message feed while mounted and selects from its store. */
-export function useThreadFeed<T>(threadId: ThreadId, selector: (state: ThreadFeedState) => T): T {
+/**
+ * Subscribes to a thread's message feed while mounted and selects from its store. Without a thread
+ * it subscribes to nothing and selects from an empty feed.
+ */
+export function useThreadFeed<T>(
+  threadId: ThreadId | undefined,
+  selector: (state: ThreadFeedState) => T,
+): T {
   const api = useApi();
   const store = useMemo(
     () => ({
       getState: () =>
-        entries.get(threadId)?.feed.store.getState() ??
-        cold.get(threadId)?.feed.store.getState() ??
-        EMPTY_FEED,
+        (threadId === undefined
+          ? undefined
+          : (entries.get(threadId) ?? cold.get(threadId))?.feed.store.getState()) ?? EMPTY_FEED,
       getInitialState: () => EMPTY_FEED,
       subscribe: (changed: (state: ThreadFeedState, previous: ThreadFeedState) => void) => {
+        if (threadId === undefined) return () => {};
         const entry = hold(api, threadId);
         const unsubscribe = entry.feed.store.subscribe(changed);
         return () => {

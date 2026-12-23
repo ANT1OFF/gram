@@ -109,7 +109,7 @@ export function writeDeclarations(outDir) {
   writeFileSync(
     join(outDir, "gram-web.d.ts"),
     [
-      'import type { MountGram, ShellLinkComponent, ShellThreadComponent, ShellThreadPanelComponent, UseShellLocation } from "./types/embed/contract.js";',
+      'import type { MountGram, ShellLinkComponent, ShellThreadComponent, ShellThreadPanelComponent, UseShellLocation, UseShellReply } from "./types/embed/contract.js";',
       "",
       'export type * from "./types/embed/contract.js";',
       "/** Mounts Gram's web app, whole, in `options.element`. */",
@@ -122,6 +122,8 @@ export function writeDeclarations(outDir) {
       "export declare const ShellThreadPanel: ShellThreadPanelComponent;",
       "/** Where the window is under the app, and a way to move it. */",
       "export declare const useShellLocation: UseShellLocation;",
+      "/** The reply a thread is writing, for a page that draws it itself. */",
+      "export declare const useShellReply: UseShellReply;",
       "",
     ].join("\n"),
   );

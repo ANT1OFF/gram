@@ -16,6 +16,7 @@ import { turnReplies, turnTimeline, type StepTone, type TurnTimeline } from "./t
 const BAR: Readonly<Record<StepTone, string>> = {
   done: "bg-muted-foreground/70",
   running: "bg-primary",
+  retried: "bg-muted-foreground/35",
   failed: "bg-destructive",
   stopped: "bg-muted-foreground/35",
 };

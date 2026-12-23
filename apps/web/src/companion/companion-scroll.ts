@@ -52,6 +52,7 @@ export function useChatFollow(scroller: RefObject<HTMLElement | null>): ChatFoll
       if (following) setFresh(false);
     };
     const sizes = new ResizeObserver(place);
+    sizes.observe(element);
     const watchAll = () => {
       for (const child of element.children) sizes.observe(child);
       place();

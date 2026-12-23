@@ -5,6 +5,7 @@ import { useLayoutSync } from "@/lib/effects";
 import { cn } from "@/lib/utils";
 import { useThreadFeed } from "@/stores/feeds";
 import { isToolPart } from "@/thread/parts";
+import { retriedCalls } from "@/thread/retried-calls";
 import { labelOf, phaseOf, TONE, type StepTone } from "@/thread/turn-timeline-model";
 
 import type { CompanionTask } from "./companion-model";
@@ -29,10 +30,12 @@ export function activitySteps(
   const from = messages.findLastIndex((message) => message.role === "user") + 1;
   return messages
     .slice(from)
-    .flatMap((message) => message.parts.filter(isToolPart))
-    .map((part) => {
-      const phase = phaseOf(part);
-      return { id: part.toolCallId, label: labelOf(part, phase), tone: TONE[phase] };
+    .flatMap((message) => {
+      const retried = retriedCalls(message.parts);
+      return message.parts.filter(isToolPart).map((part) => {
+        const phase = phaseOf(part, retried);
+        return { id: part.toolCallId, label: labelOf(part, phase), tone: TONE[phase] };
+      });
     })
     .slice(-limit);
 }
@@ -49,7 +52,13 @@ export const activityLine = (
   return steps.length === 0 ? "Nothing yet" : "Waiting";
 };
 
-const MARK: Record<StepTone, string> = { done: "✓", running: "•", failed: "✕", stopped: "–" };
+const MARK: Record<StepTone, string> = {
+  done: "✓",
+  running: "•",
+  failed: "✕",
+  retried: "↻",
+  stopped: "–",
+};
 
 /** The steps of the thread the companion talks to, as the panel and its footer read them. */
 export function useActivity(threadId: ThreadId): readonly ActivityStep[] {
