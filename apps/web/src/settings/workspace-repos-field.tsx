@@ -98,7 +98,6 @@ export function WorkspaceReposField({
   );
 }
 
-/** The repositories. A folder on an embedding app's machine is no place a person knows, so it goes unsaid. */
 function WorkspaceRepoRows({
   projectIds,
   homeProjectId,

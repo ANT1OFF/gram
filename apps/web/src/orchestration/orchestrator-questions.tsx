@@ -18,12 +18,10 @@ import { ROW_GRID } from "./workers-group";
 
 const CARD = "orchestrator-question";
 
-/** The question the card shows, and whether it is folded: the Work list's row turns it to its own. */
 const useQuestionInView = create<{ readonly id?: string | undefined; readonly folded: boolean }>()(
   () => ({ folded: false }),
 );
 
-/** With the focus in the card, a number picks that choice and ⌘⏎ sends, as its key hints say. */
 const answerKeys = (event: KeyboardEvent<HTMLElement>) => {
   const { currentTarget: card, target } = event;
   const modified = event.metaKey || event.ctrlKey;
@@ -42,11 +40,6 @@ const answerKeys = (event: KeyboardEvent<HTMLElement>) => {
   choice.click();
 };
 
-/** The questions a workspace's orchestrator itself has open for the person, oldest first. */
-export const useOrchestratorQuestions = (
-  workspaceId: WorkspaceId | undefined,
-): readonly MemoryQuestion[] => useAskedQuestions(workspaceId).questions;
-
 /**
  * Over an orchestrator's message box while it has a question open for you: the question, answered
  * right there. The work goes on meanwhile, so it folds to one line; several take turns. An answer
@@ -59,7 +52,7 @@ export function OrchestratorQuestions({
   workspaceId: WorkspaceId | undefined;
   threadId: ThreadId;
 }) {
-  const questions = useOrchestratorQuestions(workspaceId);
+  const questions = useAskedQuestions(workspaceId).questions;
   if (workspaceId === undefined || questions.length === 0) return null;
   return <QuestionPager workspaceId={workspaceId} threadId={threadId} questions={questions} />;
 }

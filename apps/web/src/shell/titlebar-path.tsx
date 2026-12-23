@@ -12,7 +12,7 @@ import {
 } from "@/embed/store";
 import { cn } from "@/lib/utils";
 import { SEGMENT_SLAB } from "@/lib/selection";
-import { useOrchestratorQuestions } from "@/orchestration/orchestrator-questions";
+import { useAskedQuestions } from "@/orchestration/ask-stack";
 import { useOpenWork } from "@/orchestration/open-work";
 import { openWorkspaceSettings } from "@/settings/workspace-sheet";
 import { isNewForm, newFormName } from "@/shell/new-form-name";
@@ -165,7 +165,7 @@ const PLACE_ICON = { orchestrator: Network, work: ListChecks, memory: Brain } as
 export function TitlebarPathViews({ solo }: { solo: boolean }) {
   const places = useWorkspacePlaces(solo);
   const workspaceId = useViewWorkspace()?.workspace.id;
-  const asked = useOrchestratorQuestions(workspaceId).length;
+  const asked = useAskedQuestions(workspaceId).questions.length;
   const settings = `${useThreadsWorkspaceNoun()} settings`;
   if (places === undefined || workspaceId === undefined) return null;
   return (
@@ -205,7 +205,6 @@ function PlaceButton({
 }: {
   label: string;
   current?: boolean;
-  /** How many questions wait there: a dot, and the count in its name. */
   asked?: number;
   onClick: () => void;
   children: ReactNode;

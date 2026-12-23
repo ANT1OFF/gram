@@ -17,7 +17,7 @@ import { useThreadsStore } from "@/stores/threads";
 
 import { askKeysByThread } from "./ask-model";
 import { firstTool, keepBeside, openRecordBeside, useBesideStore } from "./beside-store";
-import { useWorkspaceAsks } from "./ask-stack";
+import { useAskedQuestions, useWorkspaceAsks } from "./ask-stack";
 import { useAnsweredWorkers } from "./needs-you-store";
 import { useOverviewFeatures } from "./use-overview-features";
 import { useMessageOrchestrator } from "./message-orchestrator";
@@ -31,7 +31,7 @@ import { useFeatureCards } from "./use-feature-cards";
 import { ClashLine, useSharedWork } from "./work-shared";
 import { useNeedsYouIn } from "./use-needs-you";
 import { useOrchestratorLedgers, useWorkspaces } from "./use-orchestration";
-import { QuestionRows, useOrchestratorQuestions } from "./orchestrator-questions";
+import { QuestionRows } from "./orchestrator-questions";
 import { usePlacedGroups } from "./use-placed-groups";
 import { WorkersDocs } from "./workers-docs";
 import {
@@ -183,7 +183,7 @@ export function WorkersPanel({
   }, [all, shown, work, person]);
   const searching = query !== undefined && query.trim() !== "";
   const matches = groups.some((group) => group.rows.length > 0);
-  const questions = useOrchestratorQuestions(workspaceId);
+  const questions = useAskedQuestions(workspaceId).questions;
   const none =
     !searching &&
     held.length === 0 &&
@@ -451,7 +451,6 @@ function Group({
   open: boolean;
   current: ThreadId | undefined;
   initialMargin: number;
-  /** What stands before the group's workers and counts with them. */
   lead?: { readonly count: number; readonly rows: React.ReactNode } | undefined;
   render: (row: PanelRow) => React.ReactNode;
 }) {

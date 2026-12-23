@@ -55,12 +55,10 @@ export const WorkspaceControl = Schema.Union([
 ]);
 export type WorkspaceControl = typeof WorkspaceControl.Type;
 
-/** Settings with a control of their own, or that Gram writes by itself. */
 const NOT_SETTINGS = new Set(["routines", "heavyStepsSet"]);
 
 const invalid = (message: string) => new InvalidState({ message });
 
-/** `standing` with `changes` over it: null takes a field away, and what results is checked whole. */
 const merged = <A>(
   schema: Schema.Codec<A, unknown>,
   standing: object,

@@ -44,11 +44,6 @@ export const openWorkspaceSettings = (workspaceId: WorkspaceId) =>
 
 export const WORKSPACE_SHEET_TEST_ID = "workspace-sheet";
 
-/**
- * As tall as the window allows up to a size most sections fit without scrolling, and the same for
- * every section, so nothing jumps between them. A dialog opened from it dims it, as the scrim does
- * the page.
- */
 const POPUP = cn(
   "fixed top-1/2 left-1/2 z-50 flex h-[min(46rem,calc(100dvh-4rem))] w-[min(60rem,calc(100vw-4rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-edge bg-popover text-popover-foreground shadow-modal outline-none",
   "transition-[opacity,scale] duration-(--dur-fast) data-[ending-style]:scale-98 data-[ending-style]:opacity-0 data-[starting-style]:scale-98 data-[starting-style]:opacity-0",
