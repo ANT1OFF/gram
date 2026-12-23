@@ -31,7 +31,6 @@ import { presentState, type StateTone } from "./orchestration-model";
 import {
   appToolSummary,
   approvalDetails,
-  approvalExtras,
   mcpServerProposal,
   mustReadDetails,
   settingsProposal,
@@ -194,8 +193,9 @@ describe("RequestCards", () => {
   const second = {
     ...approval,
     id: "r-second" as RequestId,
+    toolName: "Read",
     displayName: "Read",
-    input: { file: "README.md" },
+    input: { file_path: "README.md" },
   };
   const third = { ...approval, id: "r-third" as RequestId, displayName: "Edit" };
 
@@ -210,12 +210,12 @@ describe("RequestCards", () => {
     const previous = screen.getByRole("button", { name: "Previous approval" });
     expect((previous as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("1/3").textContent).toContain("1/3");
-    expect(screen.queryByRole("region", { name: "Allow Read?" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Read this file?" })).toBeNull();
     next.focus();
     fireEvent.click(next);
     expect(document.activeElement).toBe(next);
     expect(screen.getByText("2/3")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Allow Read?" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Read this file?" })).toBeTruthy();
     fireEvent.click(next);
     expect((next as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(previous);
@@ -248,11 +248,11 @@ describe("RequestCards", () => {
     expect(screen.getByText("2/3")).toBeTruthy();
     rerender(cards([second, third]));
     expect(screen.getByText("1/2")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Allow Read?" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Read this file?" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Next approval" }));
     rerender(cards([second]));
     expect(screen.queryByRole("navigation", { name: "Approval navigation" })).toBeNull();
-    expect(screen.getByRole("region", { name: "Allow Read?" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Read this file?" })).toBeTruthy();
     rerender(cards([]));
     expect(screen.queryByTestId("approval-card")).toBeNull();
   });
@@ -335,14 +335,22 @@ describe("RequestCards", () => {
 });
 
 describe("ApprovalCard", () => {
-  it("shows the command and allows once on click", async () => {
+  it("says what the command does, holds the command itself behind a press, and allows once", async () => {
     const { api, respond } = fakeApi();
     render(
       <ApiProvider api={api}>
         <ApprovalCard threadId={T} request={approval} active={false} />
       </ApiProvider>,
     );
-    expect(screen.getByTestId("approval-card").textContent).toContain("git push origin main");
+    const card = screen.getByTestId("approval-card");
+    expect(screen.getByTestId("approval-says").textContent).toBe(
+      "Sends commits to the shared repository.",
+    );
+    expect(screen.getByTestId("approval-mark").textContent).toBe("Sends or publishes");
+    expect(card.textContent).not.toContain("git push origin main");
+    const more = screen.getByRole("button", { name: "Show the full command" });
+    fireEvent.click(more);
+    expect(screen.getByTestId("approval-subject").textContent).toBe("git push origin main");
     fireEvent.click(screen.getByTestId("approval-allow"));
     await waitFor(() =>
       expect(respond).toHaveBeenCalledWith(T, "r1", {
@@ -639,24 +647,14 @@ describe("ApprovalCard", () => {
     expect(screen.queryByTestId("approval-always")).toBeNull();
   });
 
-  it("shows the arguments beside the command, short, with the whole input under Details", () => {
+  it("holds every argument whole behind the press, and tells of one that could change it", () => {
+    const note = `${"x".repeat(100)}\nend`;
     const request = {
       ...approval,
-      input: {
-        command: "git push origin main",
-        description: "Publish the branch",
-        timeout: 600_000,
-        note: `${"x".repeat(100)}\nend`,
-      },
+      input: { command: "git push origin main", timeout: 600_000, note },
       description: "Publish the branch",
+      decisionReason: "A rule asks",
     };
-    // The description the card already shows is left out; a long value is cut short.
-    expect(approvalExtras(request)).toEqual([
-      { label: "timeout", value: "600000" },
-      { label: "note", value: `${"x".repeat(79)}…` },
-    ]);
-    expect(approvalExtras(approval)).toEqual([]);
-    expect(approvalExtras({ ...approval, input: { query: "x" } })).toEqual([]);
     const { api } = fakeApi();
     render(
       <ApiProvider api={api}>
@@ -665,33 +663,22 @@ describe("ApprovalCard", () => {
         </CompactRequestCards>
       </ApiProvider>,
     );
-    expect(screen.getByTestId("approval-extras").textContent).toContain("timeout: 600000");
-    fireEvent.click(screen.getByTestId("approval-details"));
-    expect(screen.getByTestId("approval-details-body").textContent).toContain('"timeout": 600000');
-  });
-
-  it("shows a description the input carries, and the whole input, on a grouped card too", () => {
-    const request = {
-      ...approval,
-      input: { command: "git push origin main", description: "Publish the branch" },
-      description: "Publish the branch",
-    };
-    render(<ApprovalInput request={request} />);
-    expect(screen.queryByTestId("approval-extras")).toBeNull();
-    expect(screen.getByText("Publish the branch")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("approval-details"));
-    expect(screen.getByTestId("approval-details-body").textContent).toContain("Publish the branch");
-  });
-
-  it("shows no arguments line or Details for a command alone", () => {
-    const { api } = fakeApi();
-    render(
-      <ApiProvider api={api}>
-        <ApprovalCard threadId={T} request={approval} active={false} />
-      </ApiProvider>,
+    expect(screen.getByTestId("approval-caution").textContent).toContain("settings of its own");
+    expect(screen.getByTestId("approval-description").textContent).toBe(
+      "The agent says: “Publish the branch”",
     );
-    expect(screen.queryByTestId("approval-extras")).toBeNull();
-    expect(screen.queryByTestId("approval-details")).toBeNull();
+    expect(screen.getByTestId("approval-card").textContent).not.toMatch(/600000|A rule asks/);
+    fireEvent.click(screen.getByTestId("approval-details"));
+    const fields = screen.getByTestId("approval-fields").textContent;
+    expect(fields).toContain("timeout600000");
+    expect(fields).toContain(note);
+    expect(screen.getByTestId("approval-details-body").textContent).toContain("A rule asks");
+  });
+
+  it("opens at once on a command that hides characters, since what it reads as is not what runs", () => {
+    render(<ApprovalInput request={{ ...approval, input: { command: "ls \u202Etxt" } }} />);
+    expect(screen.getByTestId("approval-hidden-warning")).toBeTruthy();
+    expect(screen.getByTestId("approval-subject").textContent).toBe("ls ⟨U+202E⟩txt");
   });
 });
 

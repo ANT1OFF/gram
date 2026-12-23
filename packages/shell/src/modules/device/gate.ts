@@ -1,17 +1,18 @@
 import {
   DEVICE_ASK_WAIT_MS,
   type DeviceApproval,
+  type DeviceAppResult,
   type DeviceCapability,
   type DeviceExecEvent,
   type DeviceListResult,
   type DeviceReadResult,
   type DeviceRefusalReason,
-  type SignedTurnGrant,
   type CommandDisplay,
   deviceCommandProblem,
   deviceTimeout,
   displayCommand,
 } from "@gram/contracts";
+import { type AppHost, type AppPayload, type GateApp, makeAppUse } from "./app-use.ts";
 import type { DeviceLogEntry } from "./log.ts";
 import type { GrantLedger } from "./grants.ts";
 import type { Admitted, AskLimits, AskOutcome } from "./limits.ts";
@@ -25,6 +26,7 @@ import {
 } from "./folders.ts";
 import { approvalHash, sameHash } from "./keys.ts";
 import { type CommandResult, runCommand } from "./runner.ts";
+import { askFields, type RequestBy } from "./request-by.ts";
 import * as Predicate from "effect/Predicate";
 
 /**
@@ -39,24 +41,16 @@ import * as Predicate from "effect/Predicate";
  * `DeviceRpcs` over the dial and hands each request in.
  */
 
-/** What every request says about itself, as `DeviceRequestBy` decodes it. */
-export interface RequestBy {
-  readonly requestId: string;
-  readonly grant: SignedTurnGrant;
-  readonly thread: { readonly id: string; readonly title: string };
-  readonly actor: { readonly id: string; readonly name: string };
-  readonly othersWrote?: boolean;
-  readonly folderId: string;
-}
+type FolderRequest = RequestBy & { readonly folderId: string };
 
-export type ExecPayload = RequestBy & {
+export type ExecPayload = FolderRequest & {
   readonly cwd?: string;
   readonly command: string;
   readonly timeoutMs?: number;
   readonly reason?: string;
 };
-export type ListPayload = RequestBy & { readonly path: string; readonly limit: number };
-export type ReadPayload = RequestBy & { readonly path: string; readonly maxBytes: number };
+export type ListPayload = FolderRequest & { readonly path: string; readonly limit: number };
+export type ReadPayload = FolderRequest & { readonly path: string; readonly maxBytes: number };
 
 /** A lent folder as the gate holds it: where it is, and the label the server knows it by. */
 export interface GateFolder extends LentFolder {
@@ -68,8 +62,9 @@ export interface AskRequest {
   readonly approval: DeviceApproval;
   /** What the window must hand back with an allow: the hash of what it showed. */
   readonly hash: string;
+  /** The folder's label, or the app's name. */
   readonly folderLabel: string;
-  /** The command as it must be drawn; for a read or listing, the path. */
+  /** The command as it must be drawn; for a read or listing, the path; for an app, its name. */
   readonly display: CommandDisplay;
   /** The server's word, shown as such. */
   readonly thread: { readonly id: string; readonly title: string };
@@ -94,6 +89,11 @@ export interface DeviceGateOptions {
   readonly personId: string;
   /** The folders lent to this workspace now, by id. */
   readonly folders: () => ReadonlyMap<string, GateFolder>;
+  /** The apps lent to this workspace now, by id, and what drives them. None when left out. */
+  readonly apps?: {
+    readonly lent: () => ReadonlyMap<string, GateApp>;
+    readonly host: Pick<AppHost, "open">;
+  };
   /** What the workspace's policy allows now: `exec` is left out when it is read only. */
   readonly capabilities: () => ReadonlyArray<DeviceCapability>;
   /** The person is at the machine, unlocked, and lending is on. */
@@ -167,24 +167,18 @@ export interface DeviceGate {
   ) => Promise<void>;
   readonly list: (payload: ListPayload, left?: AbortSignal) => Promise<DeviceListResult>;
   readonly read: (payload: ReadPayload, left?: AbortSignal) => Promise<DeviceReadResult>;
+  /** A step in a lent app: the person is asked as it opens. */
+  readonly app: (payload: AppPayload, left?: AbortSignal) => Promise<DeviceAppResult>;
   /** Takes a request back. An id the gate doesn't know is already over. */
   readonly cancel: (requestId: string) => void;
   /**
-   * Ends everything under way: asks are withdrawn and refused with `why`, commands stopped. For
+   * Ends everything under way: asks are withdrawn and refused with `why`, commands stopped, apps let go. For
    * a lock, the person stepping away, lending stopping, a pause or a quit.
    */
   readonly stopAll: (why: "away" | "paused") => void;
   /** Settles when every request under way has its answer. */
   readonly idle: () => Promise<void>;
 }
-
-const askFields = (payload: RequestBy & { readonly reason?: string }) => ({
-  thread: { id: payload.thread.id, title: payload.thread.title },
-  actorName: payload.actor.name,
-  ...(payload.reason === undefined ? {} : { reason: payload.reason }),
-  othersWrote: payload.othersWrote === true,
-  grantIssuedAt: payload.grant.grant.issuedAt,
-});
 
 export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
   const requests = new Map<string, Running>();
@@ -298,7 +292,7 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
   };
 
   const stillAllowed = (
-    payload: RequestBy,
+    payload: FolderRequest,
     kind: DeviceLogEntry["kind"],
     folder: GateFolder,
     signal: AbortSignal,
@@ -371,7 +365,7 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
   };
 
   const approvalFor = (
-    payload: RequestBy,
+    payload: FolderRequest,
     kind: DeviceApproval["kind"],
     folder: GateFolder,
     target: string,
@@ -397,6 +391,7 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
     left: AbortSignal | undefined,
     start: (signal: AbortSignal) => Promise<A>,
     changed: () => A,
+    keeps = true,
   ): Promise<A> => {
     const print = fingerprint(kind, payload);
     const seen = requests.get(payload.requestId);
@@ -420,6 +415,7 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
     join(entry, left);
     const answer = start(controller.signal).finally(() => {
       entry.done = true;
+      if (!keeps) entry.answer = Promise.resolve(changed());
       forget();
     });
     entry.answer = answer;
@@ -428,7 +424,7 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
 
   const filesRequest = <A extends { readonly kind: string }>(
     kind: "list" | "read",
-    payload: RequestBy & { readonly path: string },
+    payload: FolderRequest & { readonly path: string },
     signal: AbortSignal,
     resolve: (
       folder: GateFolder,
@@ -711,10 +707,44 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
     });
   };
 
+  const appUse =
+    options.apps === undefined
+      ? undefined
+      : makeAppUse({
+          origin: options.origin,
+          workspace: options.workspace,
+          host: options.apps.host,
+          apps: options.apps.lent,
+          now: options.now,
+          whoAndWhen: (payload) => whoAndWhen(payload, "app"),
+          admit,
+          ask: askPerson,
+          takenBack,
+          stopped: (thread) =>
+            options.grants.withdraw({
+              origin: options.origin,
+              workspace: options.workspace,
+              thread,
+            }),
+          record: (payload, what, answer) => void record(payload, "app", "", what, answer),
+          recordUnasked: (payload, what, answer) => recordUnasked(payload, "app", "", what, answer),
+        });
+
+  const app = (payload: AppPayload, left?: AbortSignal): Promise<DeviceAppResult> =>
+    once(
+      "app",
+      payload,
+      left,
+      async (signal) => appUse?.use(payload, signal) ?? refusal("app-not-lent"),
+      () => refusal("changed-request"),
+      false,
+    );
+
   return {
     exec,
     list,
     read,
+    app,
     cancel: (requestId) => {
       requests.get(requestId)?.controller.abort();
     },
@@ -724,6 +754,7 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
       );
     },
     stopAll: (why) => {
+      appUse?.end();
       for (const request of requests.values()) {
         if (request.done) continue;
         if (!stoppedWith.has(request.controller.signal))

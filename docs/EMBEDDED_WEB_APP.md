@@ -14,19 +14,21 @@ out. Nothing here changes the desktop app.
 
 `bun run --filter @gram/web build:embed` writes `apps/web/dist-embed`:
 
-| File                      | What it is                                                                          |
-| ------------------------- | ----------------------------------------------------------------------------------- |
-| `gram-web.js`             | The entry, an ES module. It loads the rest as it needs it.                          |
-| `gram-web.css`            | Every style of the app, fonts included. Link it once.                               |
-| `gram-web.d.ts`, `types/` | The types below, as [contract.ts](../apps/web/src/embed/contract.ts) declares them. |
-| `gram-web-kit.js`         | Gram's own controls, for your pages (below).                                        |
-| `gram-web-kit-lite.js`    | The basic controls alone, for a page shown before Gram mounts (below).              |
-| `gram-web-kit-lite.css`   | The light kit's stylesheet: Gram's theme, base styles and fonts, and its controls'. |
-| `gram-web-follow.js`      | Follows a thread's turn for a page that shows it without the app (below).           |
-| `theme.css`               | The names of Gram's theme for your own Tailwind build (below).                      |
-| `classes.txt`             | Every class in `gram-web.css`, for that build to write again in one order (below).  |
-| `chunks/`, `assets/`      | What the entry loads later, found relative to it.                                   |
-| `package.json`            | The manifest: the two exports, and React as an exact peer.                          |
+| File                        | What it is                                                                          |
+| --------------------------- | ----------------------------------------------------------------------------------- |
+| `gram-web.js`               | The entry, an ES module. It loads the rest as it needs it.                          |
+| `gram-web.css`              | Every style of the app, fonts included. Link it once.                               |
+| `gram-web.d.ts`, `types/`   | The types below, as [contract.ts](../apps/web/src/embed/contract.ts) declares them. |
+| `gram-web-kit.js`           | Gram's own controls, for your pages (below).                                        |
+| `gram-web-kit-lite.js`      | The basic controls alone, for a page shown before Gram mounts (below).              |
+| `gram-web-kit-lite.css`     | The light kit's stylesheet: Gram's theme, base styles and fonts, and its controls'. |
+| `gram-web-follow.js`        | Follows a thread's turn for a page that shows it without the app (below).           |
+| `gram-web-command-words.js` | Says what a shell command does, for a page of your own (below).                     |
+| `gram-web-look.js`          | The browser's part of Settings → Appearance, for a page of your own (below).        |
+| `theme.css`                 | The names of Gram's theme for your own Tailwind build (below).                      |
+| `classes.txt`               | Every class in `gram-web.css`, for that build to write again in one order (below).  |
+| `chunks/`, `assets/`        | What the entry loads later, found relative to it.                                   |
+| `package.json`              | The manifest: the two exports, and React as an exact peer.                          |
 
 React is not in the package. Your app brings `react` and `react-dom` at the versions the manifest
 names, so that your components render in the same tree as Gram's. Bundle the package as a
@@ -442,6 +444,24 @@ import { followTurn } from "@gram/web/follow";
 
 await followTurn({ socket: "wss://example.com/cells/acme/ws", threadId, signal, onTurn: draw });
 ```
+
+Gram's approval cards say what a command does in one plain sentence, with the command itself behind a
+press. `commandWords` from `@gram/web/command-words` gives a page of your own the same words: `says`,
+the `marks` to show beside it and a `caution`. They are told from the command and never from what the
+agent says of it, so show the agent's words (`ownWords`) as its own. `isCut` says whether a command came cut, so its card shows less than it runs. `notAllRead` says whether some of the command could not
+be read for certain. It is a build of its own too.
+
+```ts
+import { commandWords } from "@gram/web/command-words";
+
+commandWords("rm -rf dist"); // { says: "Deletes dist.", marks: ["Deletes"] }
+```
+
+A page that has not mounted Gram can offer the person's look too. `LookSettings` from `@gram/web/look` is
+the part of Settings → Appearance their browser keeps: mode, density, contrast, motion, palettes, accent
+and background. `look.show(defaults)` draws the look on `<html>` as they change it, until you call what
+it answers. `look` also has the `get`, `set` and `onChange` of the handle's `look`. It loads none of the
+app, and Gram mounted on the same page later has what was picked.
 
 ### A notice on a thread
 

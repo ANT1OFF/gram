@@ -182,6 +182,7 @@ const dialAsDevice = (port: number, path: string, headers: Record<string, string
               "device.exec": () => Stream.empty,
               "device.files.list": () => Effect.die("not in this test"),
               "device.files.read": () => Effect.die("not in this test"),
+              "device.app": () => Effect.die("not in this test"),
               "device.cancel": () => Effect.void,
               "device.token": () => Effect.die("not in this test"),
             }),
@@ -259,7 +260,7 @@ describe("a device's dial", () => {
             .forTransport(ThreadId.make("t-any"), audience)
             .map((tool) => tool.descriptor.name)
             .filter((name) => name.startsWith("device_"));
-        const all = ["device_list_files", "device_read_file", "device_run"];
+        const all = ["device_app", "device_list_files", "device_read_file", "device_run"];
         expect(names("plain")).toEqual(all);
         expect(names("orchestrator")).toEqual(all);
         expect(names("worker")).toEqual([]);

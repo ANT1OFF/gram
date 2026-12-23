@@ -1,3 +1,5 @@
+import type { SplitReply } from "./reply-splits.ts";
+import type { StoredReply } from "./restored-cards.ts";
 import type { StoredActor } from "../host/ownership.ts";
 import {
   type EndedEvent,
@@ -75,6 +77,10 @@ export interface InFlight {
   nextPersistAt: number;
   /** A completed part is held here and not yet stored, which `flushUnsaved` stores. */
   unsaved: boolean;
+  /** The stored message it goes on with, which the agent says again from its start. */
+  stored?: StoredReply | undefined;
+  /** What was stored stands for what the agent didn't say again: clients get it whole once closed. */
+  stands?: boolean;
 }
 
 /** A message whose save took this long has its next saves spaced out. */
@@ -120,6 +126,10 @@ export interface Turn {
   reply?: MessageId;
   /** Its replies this Gram saw finish and let go of: none goes on again (`feed-writer.ts`). */
   closed?: Set<MessageId>;
+  /** The messages whose chunks it refused, so the rest of each is dropped unread (`feed-writer.ts`). */
+  refused?: Set<MessageId>;
+  /** A Gram before this one opened it, and the agent says it again from its start. */
+  readonly takenUp?: boolean;
   model: ModelRef;
   /**
    * Epoch ms the latest input of the turn's main conversation reached the agent: its start, a steer
@@ -406,8 +416,13 @@ export interface Runtime {
    * one steered into a turn no longer open doesn't count.
    */
   unreadSteers?: Array<{ readonly turnId: TurnId; readonly input: UserInput }> | undefined;
-  /** The agent's message id, by its reply split after a steer, to the message it streams into now. */
-  readonly replyAliases: Map<MessageId, MessageId>;
+  /** The open turn's replies by the agent's own ids, as steers split them (`reply-splits.ts`). */
+  readonly splitReplies: Map<MessageId, SplitReply>;
+  /**
+   * The agent is saying again what a Gram before this one stored: until it is through, the stored
+   * replies are the fuller copies, and nothing of theirs is saved over (`restored-cards.ts`).
+   */
+  sayingAgain?: boolean;
   quiet: WorkerQuiet | undefined;
   /** The compaction the agent reports under way, which `thread.status` carries while it lasts. */
   compaction: CompactionActivity | undefined;

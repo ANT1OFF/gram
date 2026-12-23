@@ -4591,7 +4591,10 @@ export const SHOTS: readonly Shot[] = [
         .first()
         .waitFor();
       if ((await page.getByTestId("inbox").count()) > 0) {
-        await page.getByTestId("inbox-item").filter({ hasText: "gh pr merge 91 --squash" }).click();
+        await page
+          .getByTestId("inbox-item")
+          .filter({ hasText: "Merges a pull request on GitHub." })
+          .click();
       } else {
         await page.getByTestId("needs-you-see-all").click();
         await page.getByTestId("needs-you-panel").waitFor();
@@ -4609,7 +4612,10 @@ export const SHOTS: readonly Shot[] = [
       await page.setViewportSize({ width: 1728, height: 1000 });
       await page.getByTestId("overview-needs-you").click();
       await page.getByTestId("inbox").waitFor();
-      await page.getByTestId("inbox-item").filter({ hasText: "gh pr merge 91 --squash" }).click();
+      await page
+        .getByTestId("inbox-item")
+        .filter({ hasText: "Merges a pull request on GitHub." })
+        .click();
       await page.mouse.move(0, 0);
       await page.waitForTimeout(800);
     },
@@ -4660,12 +4666,15 @@ export const SHOTS: readonly Shot[] = [
         .first()
         .waitFor();
       if ((await page.getByTestId("inbox").count()) > 0) {
-        await page.getByTestId("inbox-item").filter({ hasText: "gh pr merge 91 --squash" }).click();
+        await page
+          .getByTestId("inbox-item")
+          .filter({ hasText: "Merges a pull request on GitHub." })
+          .click();
         await page.getByTestId("inbox-open-thread").click();
       } else {
         await page
           .getByTestId("needs-you-item")
-          .filter({ hasText: "gh pr merge 91 --squash" })
+          .filter({ hasText: "Merges a pull request on GitHub." })
           .getByTestId("needs-you-open")
           .click();
       }

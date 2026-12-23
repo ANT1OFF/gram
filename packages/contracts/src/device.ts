@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
+import { DEVICE_APPS_MOST, DeviceApp, DeviceAppSeen } from "./device-app.ts";
 import * as AgentLogins from "./hosted-agent-login.ts";
 import { hostedLogoFromData } from "./hosted-logo.ts";
 import { hostedOrigin } from "./hosted-origin.ts";
@@ -60,6 +61,12 @@ export const DeviceRefusalReason = Schema.Literals([
   "too-large",
   "not-for-this-person",
   "changed-request",
+  "app-not-lent",
+  "app-not-open",
+  "app-busy",
+  "app-stopped",
+  "app-unavailable",
+  "app-failed",
 ]);
 export type DeviceRefusalReason = typeof DeviceRefusalReason.Type;
 
@@ -179,14 +186,17 @@ export interface DeviceApproval {
   readonly origin: string;
   readonly workspace: string;
   readonly requestId: string;
-  readonly kind: "exec" | "read" | "list";
-  /** The lent folder's real path. */
+  readonly kind: "exec" | "read" | "list" | "app";
+  /** The lent folder's real path; empty for an app. */
   readonly folder: string;
-  /** The real working folder of a command, or the real path of the file or folder read. */
+  /**
+   * The real working folder of a command, the real path of the file or folder read, or the app's
+   * own identifier on this machine.
+   */
   readonly target: string;
-  /** The command, exactly as it will run; empty for a read or a listing. */
+  /** The command, exactly as it will run; empty for anything else. */
   readonly command: string;
-  /** The command's timeout; zero for a read or a listing. */
+  /** The command's timeout, or how long the app may be used; zero for a read or a listing. */
   readonly timeoutMs: number;
 }
 
@@ -226,6 +236,8 @@ export const DeviceHello = Schema.Struct({
   platform: Schema.Literals(["darwin", "linux", "win32"]),
   capabilities: Schema.Array(DeviceCapability).check(Schema.isMaxLength(2)),
   folders: Schema.Array(DeviceFolder).check(Schema.isMaxLength(DEVICE_FOLDERS_MOST)),
+  /** The apps a thread may ask to use. Left out when there are none. */
+  apps: Schema.optionalKey(Schema.Array(DeviceApp).check(Schema.isMaxLength(DEVICE_APPS_MOST))),
 });
 export type DeviceHello = typeof DeviceHello.Type;
 
@@ -234,15 +246,18 @@ export type DeviceHello = typeof DeviceHello.Type;
  * server's word: shown, labelled as such, and deciding nothing. `thread.id` is checked against the
  * grant and `actor.id` against the person signed in.
  */
-export const DeviceRequestBy = {
+const RequestBy = {
   requestId: Id,
   grant: SignedTurnGrant,
   thread: Schema.Struct({ id: Id, title: Text(256) }),
   actor: Schema.Struct({ id: Id, name: Text(128) }),
   /** Others have written in the thread since the owner's previous message. */
   othersWrote: Schema.optionalKey(Schema.Boolean),
-  folderId: DeviceFolder.fields.id,
 };
+/** `RequestBy`, in a lent folder. */
+export const DeviceRequestBy = { ...RequestBy, folderId: DeviceFolder.fields.id };
+/** `RequestBy`, of a lent app. */
+export const DeviceAppRequestBy = { ...RequestBy, appId: DeviceApp.fields.id };
 
 /** A path inside a lent folder: relative, with `/` between names. Checked again on the device. */
 export const DeviceRelativePath = Text(4096);
@@ -305,6 +320,13 @@ export const DeviceReadResult = Schema.Union([
 ]);
 export type DeviceReadResult = typeof DeviceReadResult.Type;
 
+export const DeviceAppResult = Schema.Union([
+  DeviceAppSeen,
+  Schema.Struct({ kind: Schema.Literal("closed") }),
+  DeviceRefused,
+]);
+export type DeviceAppResult = typeof DeviceAppResult.Type;
+
 /** Why a command can't be asked for at all, before anything else is looked at. */
 export const deviceCommandProblem = (command: string): "too-large" | undefined => {
   if (command.length > DEVICE_COMMAND_MAX_BYTES) return "too-large";
@@ -319,73 +341,6 @@ export const deviceCommandProblem = (command: string): "too-large" | undefined =
 export const deviceTimeout = (asked: number | undefined): number => {
   const whole = asked === undefined || !Number.isFinite(asked) ? 0 : Math.floor(asked);
   return whole <= 0 ? DEVICE_TIMEOUT_DEFAULT_MS : Math.min(whole, DEVICE_TIMEOUT_MOST_MS);
-};
-
-/** A piece of a command as the ask draws it. */
-export type CommandPiece =
-  | { readonly kind: "text"; readonly text: string }
-  | { readonly kind: "escape"; readonly text: string }
-  | { readonly kind: "newline" };
-
-export interface CommandDisplay {
-  readonly pieces: ReadonlyArray<CommandPiece>;
-  /**
-   * It has control, bidirectional, zero-width, blank or other invisible code points. A tab is
-   * drawn as its code but doesn't count: scripts are full of them.
-   */
-  readonly hidden: boolean;
-  /** It has visible characters outside ASCII, which may be look-alikes. */
-  readonly nonAscii: boolean;
-}
-
-const INVISIBLE =
-  /[\p{White_Space}\p{Cc}\p{Cf}\p{Co}\p{Cn}\p{Cs}\p{Default_Ignorable_Code_Point}\p{Noncharacter_Code_Point}\u2800\ufffc\u{1d159}]/u;
-
-const invisible = (code: number): boolean =>
-  code !== 0x20 && INVISIBLE.test(String.fromCodePoint(code));
-
-const escapeOf = (code: number): string =>
-  code === 0x09
-    ? "\\t"
-    : code === 0x0d
-      ? "\\r"
-      : code <= 0xffff
-        ? `\\u${code.toString(16).padStart(4, "0")}`
-        : `\\u{${code.toString(16)}}`;
-
-/**
- * A command as the ask shows it: every code point a person couldn't see drawn as its code, line
- * breaks as breaks, and nothing else changed. What runs is the command itself, never this. The
- * same drawing is for any text a server worded that a main-owned window shows: a thread's title,
- * a person's name, a reason, a server's or a workspace's name. A window must draw an escape piece
- * unlike text, since `\\u202e` typed out and the character itself give the same letters.
- */
-export const displayCommand = (command: string): CommandDisplay => {
-  const pieces: Array<CommandPiece> = [];
-  let text = "";
-  let hidden = false;
-  let nonAscii = false;
-  const flush = () => {
-    if (text !== "") pieces.push({ kind: "text", text });
-    text = "";
-  };
-  for (let index = 0; index < command.length;) {
-    const code = command.codePointAt(index) ?? 0;
-    index += code > 0xffff ? 2 : 1;
-    if (code === 0x0a) {
-      flush();
-      pieces.push({ kind: "newline" });
-    } else if (invisible(code)) {
-      flush();
-      if (code !== 0x09) hidden = true;
-      pieces.push({ kind: "escape", text: escapeOf(code) });
-    } else {
-      if (code > 0x7e) nonAscii = true;
-      text += String.fromCodePoint(code);
-    }
-  }
-  flush();
-  return { pieces, hidden, nonAscii };
 };
 
 /** `https://<server>/.well-known/gram-hosted`: where a hosted server's calls are. */

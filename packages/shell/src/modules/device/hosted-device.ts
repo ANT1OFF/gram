@@ -5,15 +5,15 @@ import {
   type HostedDiscovery,
   type HostedMachine,
   type HostedRepositoryReach,
-  type SignedTurnGrant,
 } from "@gram/contracts";
 import type { HostedSiteAgent, HostedSiteAgentLogin } from "@gram/contracts/desktop-bridge";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import { rename } from "node:fs/promises";
+import type { AppHost } from "./app-use.ts";
 import type { AskAnswer, AskRequest } from "./gate.ts";
-import { type GrantLedger, makeGrantLedger } from "./grants.ts";
+import { type GrantLedger, makeGrantLedger, type TurnGrantFor } from "./grants.ts";
 import type {
   DeviceActivity,
   Done,
@@ -58,10 +58,13 @@ import {
   importAgentLogin,
   type SiteFetch,
 } from "./agent-login.ts";
-import { capabilitiesOf, folderId, markTaker } from "./hosted-device-parts.ts";
+import { folderId, markTaker } from "./hosted-device-parts.ts";
 import {
   type KeptFolder,
   type Lent,
+  isSameFolder,
+  lentAppsOf,
+  lentNowOf,
   listedOf,
   type Retained,
   type SavedServer,
@@ -139,6 +142,8 @@ export interface HostedDeviceOptions {
     readonly env: Readonly<Record<string, string>>;
     readonly secrets: ReadonlyArray<string>;
   };
+  /** What drives the apps the person lends, and which those are. Left out, none can be lent. */
+  readonly apps?: AppHost;
   readonly machineName: string;
   readonly platform: "darwin" | "linux" | "win32";
   /** The wall clock. */
@@ -248,6 +253,8 @@ export interface HostedDevice
    * which must still be the ones lent, and whether it said reads only, which is then kept.
    */
   readonly resume: (origin: string, workspace: string, shown?: ResumeShown) => Promise<Done>;
+  /** The apps lent to a workspace changed (`HostedDeviceOptions.apps`): its server is told. */
+  readonly appsChanged: (origin: string) => void;
   /** Takes authority away: the local window may call it. */
   readonly stop: (origin: string, workspace: string) => Promise<void>;
   /** A decision: only from the lending sheet. */
@@ -262,13 +269,10 @@ export interface HostedDevice
   /**
    * A grant for the message the person is sending to `thread` of `workspace` now, from the
    * server's site in its window: only while this machine lends to that workspace and is
-   * connected to it, signed in.
+   * connected to it, signed in. `agoMs` is how long ago they sent it, for a grant asked for late:
+   * its ten minutes count from the message.
    */
-  readonly turnGrant: (
-    origin: string,
-    workspace: string,
-    thread: string,
-  ) => SignedTurnGrant | undefined;
+  readonly turnGrant: TurnGrantFor;
   /** The person opened `workspace`: a lent connection to it that waits to dial again dials now. */
   readonly dialSoon: (origin: string, workspace: string) => void;
   /** Where the server's own site shows `workspace`, for its window or, where it names one, a pane. */
@@ -508,19 +512,10 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
         keeper: server.keeper,
         grants: server.grants,
         limits: server.limits,
-        workspaces: () =>
-          [...server.lent.entries()]
-            .filter(([, lent]) => lent.state === "on")
-            .map(([id, lent]) => ({
-              id,
-              folders: lent.folders,
-              capabilities: capabilitiesOf(
-                server.workspaces.find((workspace) => workspace.id === id)?.devices,
-                lent.readOnly,
-              ),
-            })),
+        workspaces: () => lentNowOf(server, options.apps),
         present: () => mayLend() && !server.keeper.signedOut() && options.presence.present(),
         ask: options.ask,
+        appHost: options.apps,
         environment: options.environment,
         log: logLine,
         now: options.now,
@@ -1042,7 +1037,8 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
           bounds: options.bounds,
         });
       }
-      if (folders.size === 0) return { ok: false, why: "Pick at least one folder." };
+      if (folders.size === 0 && lentAppsOf(server, workspace, options.apps).size === 0)
+        return { ok: false, why: "Pick at least one folder." };
       if (!mayLend() || known(origin) !== server)
         return { ok: false, why: "Lending isn't available on this computer." };
       const before = server.lent.get(workspace);
@@ -1087,6 +1083,8 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
         ids.length === lent.folders.size && ids.every((id) => lent.folders.has(id));
       if (shown !== undefined && !same(shown.folders))
         return { ok: false, why: "What was lent changed. Try again." };
+      if (lent.folders.size === 0 && lentAppsOf(server, workspace, options.apps).size === 0)
+        return { ok: false, why: "Nothing to resume." };
       if (server.keeper.signedOut()) return { ok: false, why: "Sign in there again first." };
       if (!mayLend()) return { ok: false, why: "Lending isn't available on this computer." };
       const listed = server.workspaces.find((each) => each.id === workspace);
@@ -1096,13 +1094,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
         return { ok: false, why: "The organisation doesn't allow lending to this workspace." };
       for (const folder of lent.folders.values()) {
         const checked = await checkLendable(folder.path, options.bounds);
-        if (
-          !checked.ok ||
-          checked.device !== folder.device ||
-          checked.inode !== folder.inode ||
-          folder.born === undefined ||
-          checked.born !== folder.born
-        )
+        if (!checked.ok || !isSameFolder(folder, checked))
           return { ok: false, why: `${folder.path} isn't the folder you lent. Lend it again.` };
       }
       if (server.lent.get(workspace) !== lent || !mayLend())
@@ -1113,6 +1105,11 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       lent.state = "on";
       sync(server);
       return { ok: true };
+    },
+
+    appsChanged: (origin) => {
+      const server = known(origin);
+      if (server !== undefined) sync(server);
     },
 
     stop: async (origin, workspace) => {
@@ -1166,7 +1163,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
 
     grants: (origin) => known(origin)?.grants,
 
-    turnGrant: (origin, workspace, thread) => {
+    turnGrant: (origin, workspace, thread, agoMs) => {
       const server = known(origin);
       if (
         server === undefined ||
@@ -1176,7 +1173,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
         !server.connected.has(workspace)
       )
         return undefined;
-      return server.grants.mint({ origin, workspace, thread });
+      return server.grants.mint({ origin, workspace, thread }, agoMs);
     },
 
     dialSoon: (origin, workspace) => known(origin)?.lending?.dialSoon(workspace),

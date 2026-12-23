@@ -17,12 +17,9 @@ import type { NeedsYouItem } from "@/orchestration/needs-you-items";
 import { useNeedsYouActions } from "@/orchestration/needs-you-row";
 import { useThreadsStore } from "@/stores/threads";
 import { useThreadHost } from "@/thread/machine-marker";
-import {
-  alwaysAllowLabel,
-  alwaysAllowOpenLabel,
-  approvalReceipt,
-  limitPauseAsk,
-} from "@/thread/request-model";
+import { alwaysAllowLabel, alwaysAllowOpenLabel, limitPauseAsk } from "@/thread/request-model";
+import { approvalReceipt } from "@/thread/plain-request";
+import { ApprovalCautions } from "@/thread/plain-request-view";
 
 import {
   ARM_MS,
@@ -32,7 +29,6 @@ import {
   bringToFront,
   takeFocusIntent,
   type FocusIntent,
-  clampOf,
   dismissFront,
   dockTitle,
   goneWhy,
@@ -53,8 +49,8 @@ const composerFocused = () => document.activeElement?.id === COMPOSER;
 
 /**
  * The companion's approvals, one at a time, docked between the exchange and the composer: who asks
- * and where, the question, the exact command with what the same Allow covers, and the request's
- * own verbs. More step through as "1 of 3"; one that arrives only raises the count, and the card in
+ * and where, what a yes does in one sentence with the whole request behind a press, and the
+ * request's own verbs. More step through as "1 of 3"; one that arrives only raises the count, and the card in
  * front stays until the person answers it or moves on. A card that comes into place takes no click
  * for a moment. Every answer goes through the Inbox's own actions, so it clears everywhere.
  */
@@ -178,7 +174,6 @@ function ApprovalCard({
   const [confirming, setConfirming] = useState<true | undefined>();
   const [saving, setSaving] = useState(false);
   const [refused, setRefused] = useState<string | undefined>();
-  const [whole, setWhole] = useState(false);
   const card = useRef<HTMLElement>(null);
   const { body, readable, reviewReady, reviewed } = useRequestVisibility();
   const armed = useDelayed(true, ARM_MS);
@@ -206,8 +201,6 @@ function ApprovalCard({
       ? Object.values(sentVerb).find((each) => each.ids.some((id) => item.ids.includes(id)))
       : undefined;
   const title = dockTitle(item);
-  const command = ask?.command;
-  const clamp = command === undefined ? undefined : clampOf(command);
   const pause = request?.kind === "approval" ? limitPauseAsk(request) : undefined;
   const opens = ask === undefined || ask.options.every((option) => option.action.kind === "open");
   const verbs = (ask?.options ?? []).filter((option) => option.action.kind === "group");
@@ -251,7 +244,7 @@ function ApprovalCard({
       {
         ids: now.item.ids,
         label: chosen.done,
-        subject: now.item.command ?? title,
+        subject: title,
         decision: chosen.action.decision === "deny" ? "deny" : "allow",
         held: now.ask.key,
         chat,
@@ -454,35 +447,11 @@ function ApprovalCard({
           className="rounded-sm text-body font-semibold [overflow-wrap:anywhere] outline-none focus-visible:focus-ring"
         >
           {title}
+          {ask !== undefined && ask.count > 1 && (
+            <span className="font-normal text-muted-foreground"> × {ask.count}</span>
+          )}
         </h3>
-        {command !== undefined && clamp !== undefined && (
-          <>
-            <pre
-              data-testid="companion-dock-command"
-              data-clamped={(clamp.clamped && !whole) || undefined}
-              className={cn(
-                "shrink-0 font-mono text-meta whitespace-pre-wrap [overflow-wrap:anywhere]",
-                clamp.clamped && !whole && "max-h-[5.875rem] overflow-hidden",
-              )}
-            >
-              {command}
-              {ask !== undefined && ask.count > 1 && (
-                <span className="text-muted-foreground"> × {ask.count}</span>
-              )}
-            </pre>
-            {clamp.clamped && (
-              <button
-                type="button"
-                data-testid="companion-dock-more"
-                aria-expanded={whole}
-                onClick={() => setWhole(!whole)}
-                className="cursor-pointer self-start rounded-sm text-meta text-link outline-none hover:underline focus-visible:focus-ring"
-              >
-                {whole ? "Show less" : `Show all ${clamp.lines} lines`}
-              </button>
-            )}
-          </>
-        )}
+        <ApprovalCautions {...ask?.plain} />
         {pause !== undefined ? (
           <p className="text-meta text-muted-foreground">{pause.description}</p>
         ) : (
@@ -498,12 +467,15 @@ function ApprovalCard({
           </p>
         )}
         <ApprovalFacts
-          extras={(ask?.extras ?? []).filter((field) => !sameWords(field.value, title))}
           checkouts={checkouts}
           count={ask?.count ?? 1}
           who={ask?.members.map((member) => member.title) ?? []}
           blockedPath={request?.kind === "approval" ? request.blockedPath : undefined}
-          reason={request?.kind === "approval" ? request.decisionReason : undefined}
+          reason={
+            request?.kind === "approval" && ask?.plain === undefined
+              ? request.decisionReason
+              : undefined
+          }
           host={host}
         />
         {ask !== undefined && live && !opens && (

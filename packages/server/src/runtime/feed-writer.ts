@@ -37,10 +37,17 @@ import { MessageAccumulator } from "./message-accumulator.ts";
 import { commandThreadsOn, rememberClosedLane, rememberCommandResult } from "./command-activity.ts";
 import { randomUUID } from "node:crypto";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
+import {
+  DATA_MESSAGE_PREFIX,
+  fullerCopy,
+  isTopReply,
+  storedAhead,
+  storedReply,
+  withCard,
+} from "./restored-cards.ts";
+import { makeStoredReplies, type StoredReplies } from "./stored-replies.ts";
 import type { NotifyObservers } from "./runtime-observer.ts";
 import type { ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
-
-const DATA_MESSAGE_PREFIX = "app-";
 
 /** How stale a streaming message's search index row may get. */
 export const SEARCH_REFRESH_MS = 5_000;
@@ -127,7 +134,7 @@ export const makeFeedWriter = ({
       rt,
       Effect.gen(function* () {
         const before = options?.after === undefined ? undefined : rt.open.get(options.after);
-        if (before !== undefined && !before.finished) {
+        if (before !== undefined && !before.finished && fullerCopy(rt, before) === undefined) {
           yield* persist(rt, before);
           before.unsaved = false;
         }
@@ -227,7 +234,12 @@ export const makeFeedWriter = ({
         );
   };
 
-  const goesOn = (rt: Runtime, messageId: MessageId, stored: GramUIMessage) =>
+  const goesOn = (
+    rt: Runtime,
+    messageId: MessageId,
+    stored: GramUIMessage,
+    chunk: GramUIMessageChunk,
+  ) =>
     Effect.gen(function* () {
       const turn = rt.turn;
       if (
@@ -235,38 +247,55 @@ export const makeFeedWriter = ({
         stored.role !== "assistant" ||
         messageId.startsWith(DATA_MESSAGE_PREFIX) ||
         stored.metadata?.turnEnd !== undefined ||
-        stored.metadata?.parentToolUseId !== undefined ||
         turn.closed?.has(messageId) === true
       )
         return false;
       const placed = yield* store.getMessageTurn(rt.threadId, messageId);
       if (placed?.turnId !== turn.id) return false;
-      const latest = (yield* store.turnMessages(rt.threadId, turn.id))
-        .filter((each) => each.role === "assistant" && each.metadata?.parentToolUseId === undefined)
-        .at(-1);
+      const lane = stored.metadata?.parentToolUseId;
+      if (lane !== undefined)
+        return (
+          turn.takenUp === true &&
+          chunk.type === "start" &&
+          chunk.messageMetadata?.parentToolUseId === lane
+        );
+      const latest = (yield* store.turnMessages(rt.threadId, turn.id)).filter(isTopReply).at(-1);
       return latest?.id === messageId;
     });
 
-  const appendChunkLocked = (rt: Runtime, messageId: MessageId, incoming: GramUIMessageChunk) =>
+  const appendChunkLocked = (rt: Runtime, messageId: MessageId, chunk: GramUIMessageChunk) =>
+    Effect.gen(function* () {
+      if (chunk.type === "finish" || chunk.type === "abort")
+        yield* restoreCards(rt, rt.open.get(messageId), true);
+      yield* takeChunk(rt, messageId, chunk);
+      yield* restoreCards(rt, rt.open.get(messageId), false);
+    });
+
+  const takeChunk = (rt: Runtime, messageId: MessageId, incoming: GramUIMessageChunk) =>
     Effect.gen(function* () {
       let chunk = incoming;
       let inFlight = rt.open.get(messageId);
       if (inFlight === undefined) {
+        if (rt.turn?.refused?.has(messageId) === true) return;
         const stored = yield* store.getMessage(rt.threadId, messageId);
-        if (stored !== undefined && !(yield* goesOn(rt, messageId, stored))) {
+        if (stored !== undefined && !(yield* goesOn(rt, messageId, stored, chunk))) {
+          if (rt.turn !== undefined) (rt.turn.refused ??= new Set()).add(messageId);
           yield* Effect.logWarning("a reply named a message that isn't one under way").pipe(
             Effect.annotateLogs({ threadId: rt.threadId, messageId }),
           );
           return;
         }
         if (chunk.type === "start" && chunk.messageMetadata?.createdAt === undefined) {
+          const toolTimes = stored?.metadata?.toolTimes;
           chunk = {
             ...chunk,
             messageMetadata: {
               ...chunk.messageMetadata,
-              createdAt: yield* Clock.currentTimeMillis,
+              createdAt: stored?.metadata?.createdAt ?? (yield* Clock.currentTimeMillis),
+              ...(toolTimes === undefined ? {} : { toolTimes }),
             },
           };
+          if (toolTimes !== undefined) rt.toolTimes.set(messageId, toolTimes);
         }
         const parentToolUseId =
           chunk.type === "start" ? chunk.messageMetadata?.parentToolUseId : undefined;
@@ -285,8 +314,13 @@ export const makeFeedWriter = ({
           settled: false,
           nextPersistAt: 0,
           unsaved: false,
+          ...(stored === undefined ? {} : { stored: storedReply(stored) }),
         };
         rt.open.set(messageId, inFlight);
+        if (stored !== undefined) {
+          const rev = (yield* store.feedRevision(rt.threadId))?.rev ?? 0;
+          yield* publishFeed(rt, { type: "message", message: { ...stored, parts: [] }, rev });
+        }
         if (rt.turn !== undefined && !inFlight.nested) rt.turn.reply = messageId;
       }
       yield* rememberCommandResult(rt, inFlight, chunk);
@@ -294,7 +328,9 @@ export const makeFeedWriter = ({
       if (chunk.type === "finish" || chunk.type === "abort") inFlight.finished = true;
       const folded = inFlight.accumulator;
       yield* noteOutput(rt, chunk, (id) => folded.toolPart(id));
-      if (completed && (inFlight.finished || performance.now() >= inFlight.nextPersistAt)) {
+      if (fullerCopy(rt, inFlight) !== undefined) {
+        inFlight.unsaved = false;
+      } else if (completed && (inFlight.finished || performance.now() >= inFlight.nextPersistAt)) {
         const started = performance.now();
         yield* persist(rt, inFlight);
         const tookMs = performance.now() - started;
@@ -379,12 +415,15 @@ export const makeFeedWriter = ({
       }
     });
 
+  const storedReplies = makeStoredReplies({ store, persist, publishFeed, takeChunk });
+  const { restoreCards, keepStoredLocked, appendCard } = storedReplies;
+
   const flushUnsaved = (rt: Runtime) =>
     feedLocked(
       rt,
       Effect.gen(function* () {
         for (const inFlight of rt.open.values()) {
-          if (!inFlight.unsaved) continue;
+          if (!inFlight.unsaved || fullerCopy(rt, inFlight) !== undefined) continue;
           yield* persist(rt, inFlight);
           inFlight.unsaved = false;
         }
@@ -394,12 +433,20 @@ export const makeFeedWriter = ({
   const appendChunk = (rt: Runtime, messageId: MessageId, chunk: GramUIMessageChunk) =>
     feedLocked(rt, appendChunkLocked(rt, messageId, chunk));
 
-  const appendDataPart = (rt: Runtime, chunk: GramUIMessageChunk) =>
+  const appendDataPart = (rt: Runtime, chunk: GramUIMessageChunk, own = true) =>
     Effect.gen(function* () {
       const reply = openReply(rt);
       if (reply !== undefined) {
-        yield* appendChunk(rt, reply.messageId, chunk);
+        yield* own ? appendCard(rt, reply, chunk) : appendChunk(rt, reply.messageId, chunk);
         return reply.messageId;
+      }
+      const ahead = storedAhead(rt);
+      if (ahead !== undefined && !own) return ahead;
+      const stored = ahead && (yield* store.getMessage(rt.threadId, ahead));
+      if (ahead !== undefined && stored) {
+        yield* publishMessage(rt, withCard(stored, chunk), rt.turn?.id);
+        yield* noteOutput(rt, chunk, () => undefined);
+        return ahead;
       }
       const messageId = MessageId.make(`${DATA_MESSAGE_PREFIX}${randomUUID()}`);
       const accumulator = new MessageAccumulator(messageId);
@@ -411,15 +458,24 @@ export const makeFeedWriter = ({
       return messageId;
     });
 
+  const persistClosed = (rt: Runtime, inFlight: InFlight) =>
+    Effect.gen(function* () {
+      const rev = yield* persist(rt, inFlight, true);
+      if (inFlight.stands !== true) return;
+      const message = inFlight.accumulator.snapshot();
+      yield* publishFeed(rt, { type: "message", message, rev });
+    });
+
   const closeOpenMessages = (rt: Runtime) =>
     feedLocked(
       rt,
       Effect.gen(function* () {
+        yield* keepStoredLocked(rt);
         for (const inFlight of rt.open.values()) {
           if (!inFlight.finished && !inFlight.nested) {
             yield* appendChunkLocked(rt, inFlight.messageId, { type: "finish" });
           }
-          yield* persist(rt, inFlight, true);
+          yield* persistClosed(rt, inFlight);
           inFlight.unsaved = false;
           if (inFlight.finished && inFlight.accumulator.preliminaryTools().length === 0) {
             yield* rememberClosedLane(rt, inFlight);
@@ -466,12 +522,13 @@ export const makeFeedWriter = ({
     feedLocked(
       rt,
       Effect.gen(function* () {
+        yield* keepStoredLocked(rt);
         for (const inFlight of rt.open.values()) {
           if (!inFlight.nested) continue;
           if (!inFlight.finished) {
             yield* appendChunkLocked(rt, inFlight.messageId, { type: "finish" });
           }
-          yield* persist(rt, inFlight, true);
+          yield* persistClosed(rt, inFlight);
           inFlight.unsaved = false;
           yield* rememberClosedLane(rt, inFlight);
           rt.open.delete(inFlight.messageId);
@@ -485,6 +542,7 @@ export const makeFeedWriter = ({
     withdrawMessage,
     appendChunkLocked,
     flushUnsaved,
+    storedReplies,
     appendChunk,
     appendDataPart,
     closeOpenMessages,
@@ -501,7 +559,7 @@ export interface FeedMethodsDeps {
   readonly store: ThreadStoreShape;
   readonly runtimes: ReadonlyMap<ThreadId, Runtime>;
   readonly getRuntime: GetRuntime;
-  readonly appendChunk: FeedWriter["appendChunk"];
+  readonly storedReplies: Pick<StoredReplies, "appendCard">;
   readonly appendDataPart: FeedWriter["appendDataPart"];
   readonly publishMessage: FeedWriter["publishMessage"];
 }
@@ -511,7 +569,7 @@ export const makeFeedMethods = ({
   store,
   runtimes,
   getRuntime,
-  appendChunk,
+  storedReplies,
   appendDataPart,
   publishMessage,
 }: FeedMethodsDeps): Pick<
@@ -577,7 +635,7 @@ export const makeFeedMethods = ({
           rt,
           Effect.gen(function* () {
             const open = rt.open.get(MessageId.make(messageId));
-            if (open !== undefined) return yield* appendChunk(rt, open.messageId, chunk);
+            if (open !== undefined) return yield* storedReplies.appendCard(rt, open, chunk);
             const message = yield* store.getMessage(threadId, messageId);
             if (message !== undefined) yield* publishMessage(rt, withDataPart(message, chunk));
           }),

@@ -373,6 +373,7 @@ The store is plain HTTP and JSON, and every call carries `Authorization: Bearer 
 | `GET <url>/workspaces/<id>/versions/<version>` | `{ "files": [<file>, …] }` of a kept version, or `404`                                                             |
 | `POST <url>/workspaces/<id>/changes`           | One change, made whole or not at all: `{ "memory": <memory> }` after it, or `409` when memory isn't at `expect`    |
 | `PUT <url>/workspaces/<id>/versions/<version>` | Keep a version carried over from the disk, replacing what an earlier try left. `409` once the workspace has memory |
+| `PUT <url>/workspaces`                         | `{ "workspaces": [<id>, …], "unmoved": [<id>, …] }`: what the server has, and whose memory it has not moved        |
 
 ```json
 {
@@ -400,7 +401,7 @@ A change names what it expects and what it makes: `{ "expect": <revision or null
 - The store compares `expect` with the revision memory has (`null`: none yet) and makes the change in one step. After it, memory is at the change's `revision`. A change made elsewhere takes a new revision too, of at most 64 letters, digits, `_` and `-`.
 - On a `409` the server reads memory again and works its change out again from what is there, so neither side overwrites the other. A change whose answer was lost is recognised by its `revision` and not made twice.
 - `set` and `remove` keep the text they replace, at least the newest 20 per note. The server never asks for those.
-- **Memory already on the disk moves by itself.** As the server starts, and whenever a workspace with no memory in the store is used, each version on the disk is sent with `PUT` (`files`, its note, and `history`: up to 4 MB of replaced texts as `{ "path", "at", "content" }`), then a `restore` with `expect: null` makes the current one current. Until that last call the workspace has no memory in the store. A current note that can't be read stops the move until it can; an older version or a replaced text that can't is left on the disk, and the log says so. The files on the disk are left as they were and not read again. A store that takes changes from elsewhere refuses them for a workspace that has no memory yet.
+- **Memory already on the disk moves by itself.** As the server starts, and whenever a workspace with no memory in the store is used, each version on the disk is sent with `PUT` (`files`, its note, and `history`: up to 4 MB of replaced texts as `{ "path", "at", "content" }`), then a `restore` with `expect: null` makes the current one current. Until that last call the workspace has no memory in the store. A current note that can't be read stops the move until it can; an older version or a replaced text that can't is left on the disk, and the log says so. The files on the disk are left as they were and not read again. Removing a workspace leaves its memory on the disk, found there as the server starts. The server says with `PUT <url>/workspaces` which workspaces it has and which are `unmoved`, removed ones included, and says it again within a minute of a change. A store that answers `{ "takesRemoved": true }` is then sent the removed workspaces' memory, so it knows they were removed before it holds it; with any other answer that memory stays on the disk. A store without that path (`404`) is not asked again until the next change. A store that takes changes from elsewhere refuses them for a workspace that has no memory yet.
 - While the store can't be reached, memory reads as the server last saw it, and the store is asked again after 15 seconds, and a write fails and says so. A server that hasn't read it yet says memory can't be reached, never that it is empty.
 - Taking the variable away, or turning Hosted features off, goes back to the files on the disk as they were left. What is written there meanwhile stays there: a workspace with memory in the store is not carried over again, so copy such notes by hand before you set the variable again.
 - A body is at most 16 MB, unless files were put in memory's folder by hand; an answer is at most 32 MB.
@@ -996,6 +997,10 @@ hosted worker machine has, which is refused, or `409 { code: "released" }` for a
 held as released, which the desktop takes back with `/release` `released: false` and asks once
 more; `403` or `404` not allowed).
 
+The desktop asks after each of its offline machines with `/status` every ten minutes, and after
+one stopped for an hour or more (by the answer's `since`) twice a day, so a server that sleeps when
+unused can. Work that wants a machine asks at once.
+
 The desktop can't be dialled, so the machine's `gram-host` is provisioned for the hosted server's
 own origin and dials it at `/host/connect`; the app dials `worker_machine_connect?name=<name>`, and
 the server pairs the two only for the machine's owner. Its first frame to the app is
@@ -1150,6 +1155,10 @@ POST /embed/v1/thread-messages
 POST /embed/v1/thread-interrupt
 { "threadId": "...", "person": { "id": "user-7" } }
 → 200 { "interrupted": true }
+
+POST /embed/v1/thread-change
+{ "threadId": "...", "person": { "id": "user-7" }, "change": { "archived": true } }
+→ 200 { "changed": true }
 ```
 
 - The message is the person's own, as one they typed: it is shown as theirs, recorded as their `thread.send` or `thread.steer`, and `person.id` is the id the proxy's statement gives them ([sign-in through a proxy](DOCKER.md#sign-in-through-a-proxy)). The platform decides that the person may write in the thread; the server trusts it to say who they are, as it does for a thread started for someone.
@@ -1159,6 +1168,7 @@ POST /embed/v1/thread-interrupt
 - `key` names the message, 1 to 128 letters, digits, `_` or `-`. Sent again, it is the same message and answers what the first answered, so a caller that retries delivers once. Unlike a note's, it is kept with the thread.
 - A thread on a machine started for one person is written in and stopped only for that person: anyone else gets `409` with why.
 - A stop is a person's Stop: a thread waiting out a provider limit stops waiting too, and a turn that meets a limit as it stops ends with the limit as its error. Nothing resumes the thread on its own after it; the person's next message does.
+- `change` takes `title`, `archived` (off the active list and back, for a worker with no pull request only until the sweep removes it, a day after) and `label` (a label's name, `null` for none), at least one, recorded as the person's `thread.change`. An orchestrator isn't archived, nor a thread that is working or waiting on an answer; a copy of a thread moved elsewhere isn't changed.
 - `404` for a thread the server doesn't have, `409` when it can't take the message now (it ended, or its agent couldn't start), `400` for a body that isn't one. `text` is 1 to 20,000 characters.
 - `conversation` (`{ "id", "label"? }`) says the message came from one of the platform's own conversations: see [Conversations](#conversations).
 - `claimConversation` (`true`), with `conversation`, gives that conversation to the addressed thread: see [Conversations](#conversations).
@@ -1274,8 +1284,25 @@ POST /embed/v1/thread-starts
 - `repositories` names 1 to 8 repositories as `owner/name` or a git URL, the one the thread works in first. Each is cloned as `projects.clone` clones it, or taken as it is when it is already there; a server that runs no work itself files it as an origin that the machine clones.
 - The thread is placed as one the person started: on their own machine where machines are started for one person. With none of theirs running, it is refused with `409` and why.
 - `branch` defaults to `thread/<the thread id's first 8 characters>`; `title` to one made from the message; `model` to the saved default; `mode` to the saved default permission mode. `mode` is one New task offers: `default`, `acceptEdits`, `plan`, `auto` or `bypassPermissions`.
-- `key` names the start. Sent again, it answers the thread it made, with `created: false`, and makes nothing.
+- `key` names the start. Sent again, it answers the thread it made, with `created: false`, and makes nothing. Sent again while the first is still starting, it waits for that one's answer. A start goes on when its caller stops waiting.
 - The thread is recorded as made by the person (`thread.create`). A repository that can't give it a worktree makes nothing: `409` with why. `400` for a body that isn't one.
+
+## A person's workspace started in repositories
+
+The platform can start a workspace for a person it signed in, as New workspace would: its repositories, and its orchestrator opened and, where one is given, sent the person's first message.
+
+```
+POST /embed/v1/workspace-starts
+{ "person": { "id": "user-7", "name": "Ada" }, "key": "p-1",
+  "repositories": ["acme/api", "https://github.com/acme/web"], "text": "Plan the new endpoint.",
+  "name": "Payments", "autonomy": "supervised", "model": { "agent": "claude", "model": "opus" } }
+→ 200 { "workspaceId": "...", "threadId": "...", "name": "Payments", "autonomy": "supervised", "created": true }
+```
+
+- `repositories` are named and found as [a thread's start](#a-persons-thread-started-in-repositories) finds them; the first is the home project.
+- `name` defaults to the home repository's; one that is taken is numbered. `autonomy` (`supervised`, `publish` or `full`) and `model`, the orchestrator's, default to a new workspace's, as does every other setting. The answer says what the name and autonomy are.
+- `key` names the start. Sent again, it answers the workspace it made, with `created: false`, and sends no message twice. Sent again while the first is still starting, it waits for that one's answer. A start goes on when its caller stops waiting.
+- The start is recorded as the person's (`workspace.start`). A workspace whose orchestrator can't open is taken away again: `409` with why. When only the message failed, or may or may not have arrived, the answer is `200` with why in `unsent`: read the thread, then send it as [a message](#a-persons-message-for-a-thread), since the start sent again answers the same. `400` for a body that isn't one.
 
 ## A thread moved here from another Gram
 
@@ -1321,7 +1348,7 @@ POST /embed/v1/thread-settles
 
 The deployment can set some of the settings for this server. A supplied setting reads as supplied to everything inside, and nothing inside can change it: the Settings page, a paired phone and an agent's `settings_propose` are each refused, with a message that says the service that runs this Gram set it.
 
-A signed-in person may decline but never approve a card whose change is the deployment's: an agent's `settings_propose` of app settings, its `mcp_server_propose`, or its `report_issue`, which files as the server's own GitHub account. `POST /asks/answer` refuses that approval with `409`, as `settings.set`, `connectors.add` and `issues.file` are refused to them directly; the card stays up.
+A signed-in person may decline but never approve a card whose change is the deployment's: an agent's `settings_propose` of app settings, its `mcp_server_propose`, or its `report_issue`, which files as the server's own GitHub account. `POST /asks/answer` refuses that approval with `409`, as `settings.set`, `connectors.add` and `issues.file` are refused to them directly; the card stays up. On a server started with both `GRAM_EMBEDDING=1` and `GRAM_HEADLESS=1`, agents aren't given `mcp_server_propose`, `report_issue`, `search_issues` or `read_app_logs` at all, and a proposal of app settings is refused before any card.
 
 ```
 PUT /embed/v1/settings

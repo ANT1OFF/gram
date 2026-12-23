@@ -252,11 +252,6 @@ function WaitingDecision({ item, onAnswer }: { item: NeedsYouItem; onAnswer: () 
         {kind.label}
       </p>
       <p className="text-body text-pretty">{briefTitle(item)}</p>
-      {item.command !== undefined && (
-        <p className="line-clamp-3 font-mono text-meta break-all text-muted-foreground">
-          {item.command}
-        </p>
-      )}
       <Button size="xs" variant="outline" className="self-start" onClick={onAnswer}>
         Answer in the conversation
       </Button>

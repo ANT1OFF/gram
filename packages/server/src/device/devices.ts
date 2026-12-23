@@ -139,6 +139,8 @@ export const helloProblem = (hello: DeviceHello, deviceId: DeviceId): string | u
     return "The device said a capability twice.";
   if (new Set(hello.folders.map((folder) => folder.id)).size !== hello.folders.length)
     return "The device named a folder twice.";
+  if (new Set(hello.apps?.map((app) => app.id)).size !== (hello.apps?.length ?? 0))
+    return "The device named an app twice.";
   return undefined;
 };
 
@@ -269,6 +271,7 @@ export const makeDevices = (options: DevicesOptions = {}) => {
             platform: hello.platform,
             capabilities: [...hello.capabilities],
             folders: hello.folders.map((folder) => folder.label),
+            ...(hello.apps === undefined ? {} : { apps: hello.apps.map((app) => app.label) }),
           },
         });
         yield* allowed.pipe(

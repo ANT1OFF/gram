@@ -1,4 +1,3 @@
-import { errnoCode } from "@gram/contracts";
 import * as fs from "node:fs";
 import * as nodePath from "node:path";
 import type { Checkout, WorktreeEntry } from "@gram/contracts";
@@ -32,6 +31,7 @@ import { Proc } from "./proc.ts";
 import { listBaseRefs, localBaseRef, originBaseRef } from "./refs.ts";
 import { isValidGitRefCharset, sanitizeBranch } from "./ref-format.ts";
 import { originBranch } from "./origin-branch.ts";
+import { excludeWorktreesFolder } from "./own-worktrees.ts";
 import { remoteGit } from "./remote-git.ts";
 import { copyWorktreeIncludes } from "./worktree-include.ts";
 import {
@@ -417,28 +417,6 @@ export interface CreateWorktreeRequest {
   readonly untrusted?: boolean | undefined;
   readonly openCheckouts: ReadonlyArray<string>;
 }
-
-const EXCLUDES_WORKTREES = /^\/?\.worktrees\/?\s*$/;
-
-/**
- * Lists `.worktrees/` in the common git dir's `info/exclude`, never `.gitignore`, so the main
- * checkout's status doesn't show the folder as untracked. Added once, after the file's content and
- * in its line endings; the file is created when missing.
- */
-export const excludeWorktreesFolder = (commonDir: string): void => {
-  const file = nodePath.join(commonDir, "info", "exclude");
-  let content = "";
-  try {
-    content = fs.readFileSync(file, "utf8");
-  } catch (error) {
-    if (errnoCode(error) !== "ENOENT") throw error;
-  }
-  if (content.split(/\r?\n/).some((line) => EXCLUDES_WORKTREES.test(line))) return;
-  const eol = content.includes("\r\n") ? "\r\n" : "\n";
-  const separator = content === "" || content.endsWith("\n") ? "" : eol;
-  fs.mkdirSync(nodePath.dirname(file), { recursive: true });
-  fs.appendFileSync(file, `${separator}.worktrees/${eol}`);
-};
 
 export interface CreatedWorktree {
   readonly repoTop: string;

@@ -6,7 +6,7 @@ import {
   reopenedSinceMerge,
   threadPrBadges,
 } from "./completion.ts";
-import { approvalSubject } from "./approval-words.ts";
+import { plainApproval } from "./plain-approval.ts";
 import type { PendingRequest, PlanItem, SidebarGroup, Thread, ThreadStatus } from "./domain.ts";
 import { requiredChecksOf, type GitState, type PrStatus } from "./git.ts";
 import { nextStep, openStep, planText, type PlanStep, type ThreadPlan } from "./thread-plan.ts";
@@ -116,10 +116,10 @@ const firstLine = (text: string): string => planText(text.split("\n").find((l) =
 const needsYouText = (facts: HeadlineFacts): string | undefined => {
   const approval = facts.pendingRequests.find((r) => r.kind === "approval");
   if (approval !== undefined) {
-    const subject = approval.toolName.startsWith("mcp__")
+    const does = approval.toolName.startsWith("mcp__")
       ? approval.displayName
-      : firstLine(approvalSubject(approval));
-    return `Approve: ${subject === "" ? approval.displayName : subject}`;
+      : firstLine(plainApproval(approval).says);
+    return `Approve: ${does}`;
   }
   const question = facts.pendingRequests.find((r) => r.kind === "question");
   if (question !== undefined) {

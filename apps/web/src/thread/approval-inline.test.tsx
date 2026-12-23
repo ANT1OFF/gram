@@ -321,8 +321,8 @@ describe("an approval drawn under its tool row", () => {
       />,
     );
     const [first, second] = screen.getAllByTestId("approval-slot");
-    expect(first!.textContent).toContain("git push origin fix/flaky-retry");
-    expect(second!.textContent).toContain("git tag v1.2.0");
+    expect(first!.textContent).toContain("Sends commits to the shared repository.");
+    expect(second!.textContent).toContain("Changes the local copy of the code.");
     // No pager: each card is in sight under its row.
     expect(screen.queryByRole("navigation", { name: "Approval navigation" })).toBeNull();
     // Only the card the keys answer shows their hints.
@@ -493,7 +493,7 @@ describe("an approval drawn under its tool row", () => {
       act(() => pending([TAG]));
       rerender(<Pane api={api} requests={[TAG]} rows={rowsOf(PUSH, TAG)} />);
       await waitFor(() => expect(document.activeElement).toBe(card()));
-      expect(card().textContent).toContain("git tag v1.2.0");
+      expect(card().textContent).toContain("Changes the local copy of the code.");
     });
 
     it("hands focus to the composer once no approval is left, as when the turn ends", async () => {
@@ -610,10 +610,10 @@ describe("an approval drawn under its tool row", () => {
     render(<View api={api} requests={[PUSH, TAG]} rows={null} />);
     expect(screen.getByText("1/2")).toBeTruthy();
     expect(shown()).toHaveLength(1);
-    expect(shown()[0]).toContain("git push");
+    expect(shown()[0]).toContain("Sends commits");
     fireEvent.click(screen.getByRole("button", { name: "Next approval" }));
     expect(shown()).toHaveLength(1);
-    expect(shown()[0]).toContain("git tag");
+    expect(shown()[0]).toContain("Changes the local copy");
   });
 
   it("shows one receipt, under the row whose approval it answered", async () => {

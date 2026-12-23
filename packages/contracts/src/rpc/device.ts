@@ -1,7 +1,10 @@
 import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
+import { DeviceAppAction } from "../device-app.ts";
 import {
+  DeviceAppRequestBy,
+  DeviceAppResult,
   DEVICE_COMMAND_MAX_BYTES,
   DeviceExecEvent,
   DeviceHello,
@@ -17,7 +20,7 @@ import { PositiveInt } from "./shared.ts";
  * calls removed: a call that isn't here doesn't exist on a device's connection, and a new host
  * call never appears on one by default. The control plane is the client; the desktop app's main
  * process serves. No call changes the device's settings, folders or software, and every request
- * is asked of the person before it does anything (`docs/design/personal-device.md`).
+ * is asked of the person before it does anything, a lent app once for the steps that follow (`docs/design/personal-device.md`).
  */
 export const DeviceRpcs = RpcGroup.make(
   Rpc.make("device.hello", { success: DeviceHello }),
@@ -40,6 +43,14 @@ export const DeviceRpcs = RpcGroup.make(
   Rpc.make("device.files.read", {
     payload: { ...DeviceRequestBy, path: DeviceRelativePath, maxBytes: PositiveInt },
     success: DeviceReadResult,
+  }),
+  Rpc.make("device.app", {
+    payload: {
+      ...DeviceAppRequestBy,
+      action: DeviceAppAction,
+      reason: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1024))),
+    },
+    success: DeviceAppResult,
   }),
   Rpc.make("device.cancel", { payload: { requestId: DeviceRequestBy.requestId } }),
   Rpc.make("device.token", {

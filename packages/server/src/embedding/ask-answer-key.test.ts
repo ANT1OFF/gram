@@ -132,6 +132,31 @@ describe("an embedding's answer to a card", () => {
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 
+  it.effect("is refused with the reason when the card offers no Allow, and leaves the card", () =>
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const { thread, session } = yield* running;
+      if (approval.type !== "request" || approval.request.kind !== "approval")
+        throw new Error("not an approval");
+      yield* session.emit({
+        ...approval,
+        request: { ...approval.request, allowWithheld: "It can't be named." },
+      });
+      const card = yield* waitFor(
+        "the card",
+        store
+          .listRequests(thread.id)
+          .pipe(Effect.map((requests) => requests.find((request) => request.id === ID) ?? false)),
+      );
+      expect(yield* post(thread.id, card.shown)).toEqual({
+        status: 409,
+        body: { _tag: "InvalidState", message: "It can't be named." },
+      });
+      expect(session.responses).toEqual([]);
+      expect((yield* store.listRequests(thread.id)).map((request) => request.id)).toEqual([ID]);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
   it.effect("goes without a key for a card that has none", () =>
     Effect.gen(function* () {
       const store = yield* ThreadStore;

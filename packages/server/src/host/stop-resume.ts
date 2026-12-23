@@ -277,7 +277,8 @@ const LOOK_CONCURRENCY = 4;
  * folder's restore makes meanwhile (the machine's clone, for a worktree of it) is still put back
  * from what was kept of it. A folder the machine can't say of, or one a resume before couldn't put
  * back, is the host's to decide (`host.stop.restore`). A thread whose folder is missing or refused
- * isn't back: its session doesn't open on the machine (`StopMarks.block`), and says why.
+ * isn't back: its session doesn't open on the machine (`StopMarks.block`), and says why. A folder
+ * several threads share comes back with the work of the one active last.
  *
  * A folder made again is held to what the stop said it kept of it: `options.kept` (a stop's
  * answer, given back by whoever asks) before what this Gram remembers of its own stops. With
@@ -555,7 +556,8 @@ export const resumeHost = (
           const ordered = [...sharing].toSorted(
             (a, b) =>
               Number(madeFrom(b.thread, id, b.cwd) !== undefined) -
-              Number(madeFrom(a.thread, id, a.cwd) !== undefined),
+                Number(madeFrom(a.thread, id, a.cwd) !== undefined) ||
+              b.thread.lastActivityAt - a.thread.lastActivityAt,
           );
           const there = again && seen.get(cwd) === true ? undefined : seen.get(cwd);
           const takesBranch = sharing.every(({ thread }) => namedIn(options.fromBranch, thread.id));

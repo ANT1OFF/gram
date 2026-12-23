@@ -1199,6 +1199,16 @@ export interface PersonLookHandle {
   onChange(listener: (look: PersonLook) => void): () => void;
 }
 
+/** The person's whole look on a page Gram's app isn't mounted on, while `LookSettings` changes it. */
+export interface LookHandle extends PersonLookHandle {
+  /**
+   * Takes over the page's look from what this browser keeps, and draws it again on every change
+   * until the answer is called. `shown` runs after each drawing. `defaults` are the ones the app
+   * mounts Gram with.
+   */
+  show(defaults?: LookDefaults, shown?: () => void): () => void;
+}
+
 export interface GramHandle {
   /**
    * Whether the server has its hosted features on. While it is off the app mounts as it is on its
@@ -1359,6 +1369,28 @@ export type FollowTurnOptions = Readonly<{
  * times in a row, and rejects when there is no such thread for the reader.
  */
 export type FollowTurn = (options: FollowTurnOptions) => Promise<void>;
+
+/** What a shell command does, told from the command itself and never from what the agent says of it. */
+export interface CommandWords {
+  /** One sentence. */
+  readonly says: string;
+  /** What to know before saying yes, a few words each, the most serious first. */
+  readonly marks: readonly string[];
+  /** What the sentence can't promise, or what is delicate about it. */
+  readonly caution?: string;
+}
+
+/** Says in one sentence what a shell command does. What it can't read for certain, it says so. */
+export type DescribeCommand = (command: string) => CommandWords;
+
+/** The agent's own words for a command, unless they only repeat the command. */
+export type OwnWords = (agentSays: string | undefined, command: string) => string | undefined;
+
+/** Whether a command came cut, so no page can show all of it. */
+export type CommandIsCut = (command: string) => boolean;
+
+/** Whether some of a command could not be read for certain. */
+export type NotAllRead = (words: CommandWords) => boolean;
 
 /** For a page or a switcher of the embedding app's: where the window is, and a way to move it. */
 export type UseShellLocation = () => {

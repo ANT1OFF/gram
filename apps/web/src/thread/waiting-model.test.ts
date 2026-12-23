@@ -229,7 +229,7 @@ describe("one view across sources and threads", () => {
     expect(views[0]).toMatchObject({
       kind: "approval",
       source: "request",
-      title: "Bash: git push --force",
+      title: "Sends commits to the shared repository and runs --force.",
       preview: "Thread t-1",
     });
     expect(views[1]).toMatchObject({ kind: "plan", title: "Its plan, to approve" });

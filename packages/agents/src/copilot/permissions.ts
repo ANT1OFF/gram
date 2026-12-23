@@ -18,6 +18,8 @@ export interface CopilotCard {
   readonly toolName: string;
   readonly input: Record<string, unknown>;
   readonly description?: string;
+  /** What the runtime adds of its own, apart from the agent's words (`ApprovalRequest.warnings`). */
+  readonly warnings?: ReadonlyArray<string>;
   readonly scopes: ReadonlyArray<ApprovalScope>;
 }
 
@@ -29,20 +31,26 @@ const intention = (text: string | undefined) =>
 
 const MANAGED = "Your organisation's Copilot policy asks a person to approve this.";
 
-const shellNotes = (request: Extract<PermissionRequest, { kind: "shell" }>) => {
+const filled = (lines: ReadonlyArray<string | undefined>) =>
+  lines.filter((line): line is string => line !== undefined && line.trim() !== "");
+
+const warned = (lines: ReadonlyArray<string | undefined>) => {
+  const warnings = filled(lines);
+  return warnings.length === 0 ? {} : { warnings };
+};
+
+const shellWords = (request: Extract<PermissionRequest, { kind: "shell" }>) => {
   const bypass =
     request.requestSandboxBypass === true
       ? request.requestSandboxPermissive === true
         ? "Runs again in the sandbox with its file limits only recorded."
         : "Runs outside the sandbox."
       : undefined;
-  return [
-    request.intention,
-    request.warning,
-    bypass === undefined
-      ? undefined
-      : `${bypass}${request.requestSandboxBypassReason === undefined ? "" : ` ${request.requestSandboxBypassReason}`}`,
-  ].filter((line): line is string => line !== undefined && line.trim() !== "");
+  const why = bypass === undefined ? undefined : request.requestSandboxBypassReason;
+  return {
+    ...intention(filled([request.intention, why]).join("\n")),
+    ...warned([bypass, request.warning]),
+  };
 };
 
 /**
@@ -58,7 +66,7 @@ export const cardOf = (request: PermissionRequest): CopilotCard => {
   if (request.managedApprovalRequired !== true) return card;
   return {
     ...card,
-    description: card.description === undefined ? MANAGED : `${card.description}\n${MANAGED}`,
+    ...warned([MANAGED, ...(card.warnings ?? [])]),
     scopes: ONCE,
   };
 };
@@ -69,7 +77,7 @@ const baseCard = (request: PermissionRequest): CopilotCard => {
       return {
         toolName: "shell",
         input: { command: request.fullCommandText },
-        ...intention(shellNotes(request).join("\n")),
+        ...shellWords(request),
         scopes:
           request.canOfferSessionApproval && outwardKind(request.fullCommandText) === undefined
             ? ONCE_OR_SESSION
@@ -122,6 +130,7 @@ export const approvalOf = (id: RequestId, request: PermissionRequest): ApprovalR
     displayName: card.toolName,
     input: card.input,
     ...(card.description === undefined ? {} : { description: card.description }),
+    ...(card.warnings === undefined ? {} : { warnings: card.warnings }),
     suggestions: [],
     scopes: card.scopes,
   };

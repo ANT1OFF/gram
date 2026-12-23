@@ -18,7 +18,7 @@ import { ThreadTransfer } from "../transfer/thread-transfer.ts";
 import { answer, EmbedInbound, refusal } from "./inbound.ts";
 import { ActingPerson } from "./person.ts";
 import { readerMay } from "./readable-by.ts";
-import { personOf } from "./thread-starts.ts";
+import { personOf } from "./thread-messages.ts";
 
 /** The largest bundle the platform may bring in: a long conversation, its edits being at the remote. */
 export const THREAD_IMPORT_MAX_BYTES = 32 * 1024 * 1024;

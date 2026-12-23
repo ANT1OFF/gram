@@ -97,6 +97,15 @@ configured pass.
   last few turns and what its edits changed. An answer can be taken back for a few seconds from
   one receipt: the Inbox's foot while it is open, above the orchestrator's composer after. The
   thread that asks keeps its own card too.
+- **Approval cards.** An approval says in one sentence what a yes does, told from the request itself
+  and never from the agent's words, with labels for what is delicate about it ("Deletes", "Uses the
+  internet"). What Gram can't tell for certain carries "Not fully checked". The agent's own
+  description stands under it, marked as its words. The exact command and every other argument the
+  Allow covers are behind "Show the full command"; a request whose text hides characters is shown
+  whole at once. It says in which folder a command works, what it could not name, and what the
+  program that runs the agent warns of. A Codex request names each extra permission it asks for, and
+  has no Allow when one can't be named or shown whole. Desktop notifications and the menu bar show the exact command, since an Allow there
+  is only offered for one that fits.
 - **Usage limits.** The title bar's meter shows the highest usage of any provider's window
   (its hover names which), neutral until 90% so amber stays for what needs you. Its popover's
   Open Usage goes to Settings → Usage: Claude and Codex five-hour and weekly limits with their
@@ -1233,7 +1242,8 @@ card and may decline it, but its approval is refused. A proposal
 carrying a credential (a secret-looking env var, header, argument or URL) is refused: you add
 those by hand. A name in use is refused unless the agent asks to replace it, and the card then
 shows both. A remote server that needs a sign-in is signed in from the agent:
-`/mcp` → Authenticate in Claude Code, `codex mcp login <name>` in Codex.
+`/mcp` → Authenticate in Claude Code, `codex mcp login <name>` in Codex. A server that a platform runs
+doesn't offer it (docs/EMBEDDING.md, "Settings supplied from outside").
 
 Settings → Connectors starts with the servers Gram gives every agent it runs on this computer:
 Claude Code, Codex, Antigravity, Grok Build and OpenCode, without writing any agent's own config

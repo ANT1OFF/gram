@@ -815,6 +815,7 @@ const queueFirst = (
   { switchHold, syncQueue }: Pick<QueueMethodsDeps, "switchHold" | "syncQueue">,
   rt: Runtime,
   input: UserInput,
+  messageId: QueueItemId | undefined,
 ) =>
   Effect.gen(function* () {
     if ((yield* switchHold(rt)) !== undefined)
@@ -823,7 +824,7 @@ const queueFirst = (
         message:
           "Input is held for the orchestrator switch. Wait for it to finish or cancel it before interrupting.",
       });
-    const id = makeQueueItemId();
+    const id = messageId ?? makeQueueItemId();
     putFirst(rt, { id, input });
     rt.actors.set(id, yield* storedActor);
     rt.queuedAt.set(id, { at: yield* Clock.currentTimeMillis, messages: 1 });
@@ -986,11 +987,11 @@ export const makeQueueMethods = ({
             if (options?.pastCard !== true || !usersOwnWord(input))
               return Effect.fail(waitingOnUser(threadId, rt.status));
             if (interrupting)
-              return queueFirst({ switchHold, syncQueue }, rt, input).pipe(
+              return queueFirst({ switchHold, syncQueue }, rt, input, options?.messageId).pipe(
                 Effect.andThen(claimStop(rt, turn.id, { kind: "user" })),
               );
           } else if (interrupting && stopsForInput(rt, input) !== undefined)
-            return queueFirst({ switchHold, syncQueue }, rt, input).pipe(
+            return queueFirst({ switchHold, syncQueue }, rt, input, options?.messageId).pipe(
               Effect.andThen(claimStop(rt, turn.id, stopsForInput(rt, input))),
             );
           else if (interrupting && rt.capabilities?.steerInterrupt !== true)

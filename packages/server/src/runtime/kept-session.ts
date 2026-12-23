@@ -15,6 +15,11 @@ export interface KeptSession {
    * confirmed. The next Gram replays everything after it, the open turn whole.
    */
   readonly confirmed: number;
+  /**
+   * The host's last event this Gram handled at all, in a turn too. What it stored covers the events
+   * up to here, so of those the next Gram hears again only the later ones are new.
+   */
+  readonly handled?: number | undefined;
   /** The joined machine it runs on; absent for this machine's own host. */
   readonly machine?: HostId | undefined;
   /** The disk that machine ran on when it opened (`HostHello.diskId`), when it said one. */
@@ -44,6 +49,8 @@ export const keepFor = (keep: KeepSessions | undefined, threadId?: ThreadId, mac
 /** How a session in a kept-running host tells the app's record of it how it stands. */
 export interface KeepHooks {
   readonly record: (kept: KeptSession) => void;
+  /** Notes a session's `KeptSession.handled`, recorded now and then, and as this Gram quits. */
+  readonly progress: (threadId: ThreadId, handle: string, handled: number) => void;
   readonly forget: (threadId: ThreadId, handle: string) => void;
   /** True once the app is quitting: its sessions are left running, not closed. */
   readonly detaching: () => boolean;

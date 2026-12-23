@@ -15,6 +15,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import type { ThreadWaitsShape } from "../waits/service.ts";
 import type { FeedWriter } from "./feed-writer.ts";
+import { storedAhead } from "./restored-cards.ts";
 import { locked, type Runtime, type Turn } from "./runtime-state.ts";
 
 const UNANSWERED =
@@ -251,6 +252,8 @@ export const stopsForInput = (rt: Runtime, input: UserInput): CutOffBy | undefin
     : undefined;
 
 const replySoFar = (rt: Runtime, turn: Turn) => {
+  const ahead = rt.turn === turn ? storedAhead(rt) : undefined;
+  if (ahead !== undefined) return ahead;
   const open = turn.reply === undefined ? undefined : rt.open.get(turn.reply);
   return open !== undefined &&
     !open.finished &&

@@ -137,7 +137,7 @@ test("Codex silent item start displays Thinking, empty completion removes it, an
     }),
   );
   await expect(note).toHaveCount(0);
-  await expect(page.getByTestId("approval-card")).toContainText("Invented offline edit approval");
+  await expect(page.getByTestId("approval-card")).toContainText("Change this file?");
   await shot(page, {
     path: info.outputPath("codex-tool-approval.png"),
     animations: "disabled",

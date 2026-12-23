@@ -15,6 +15,11 @@ const firstRequest = (name: string) => {
   throw new Error(`${name} has no server request`);
 };
 
+const fileEntry = (path: unknown, access = "write") => ({
+  network: null,
+  fileSystem: { read: null, write: null, entries: [{ path, access }] },
+});
+
 describe("toPendingRequest and responseFor", () => {
   it("offers a command approval once or always, and answers with Codex decisions", () => {
     const { request, mapper } = firstRequest("cx02-approval");
@@ -37,6 +42,23 @@ describe("toPendingRequest and responseFor", () => {
     // `decline` isn't among this request's decisions.
     expect(responseFor(request, { kind: "approval", decision: "deny", scope: "once" })).toEqual({
       decision: "cancel",
+    });
+  });
+
+  it("says where a command runs only when that is not the thread's own folder", () => {
+    const { request, mapper } = firstRequest("cx02-approval");
+    const at = (cwd: string, threadCwd: string) =>
+      toPendingRequest(
+        { ...request, params: { ...request.params, cwd } } as ServerRequest,
+        "s",
+        mapper.changes,
+        false,
+        false,
+        threadCwd,
+      );
+    expect(at("/repo/", "/repo")).not.toHaveProperty("warnings");
+    expect(at("/home/me", "/repo")).toMatchObject({
+      warnings: ["Runs in /home/me, not in the thread's own folder."],
     });
   });
 
@@ -88,6 +110,105 @@ describe("toPendingRequest and responseFor", () => {
       expect(responseFor(blind, allowOnce)).toEqual({ decision: "cancel" });
       expect(responseFor(blind, allowOnce, true)).toEqual({ decision: "decline" });
     }
+  });
+
+  it("names every extra permission a command asks for, with the host it wants to reach", () => {
+    const { request, mapper } = firstRequest("cx02-approval");
+    const asking = {
+      ...request,
+      params: {
+        ...request.params,
+        networkApprovalContext: { host: "example.invalid", protocol: "https" },
+        additionalPermissions: {
+          network: { enabled: true },
+          fileSystem: {
+            read: ["/srv/data"],
+            write: ["/etc"],
+            entries: [
+              { path: { type: "path", path: "/etc" }, access: "write" },
+              { path: { type: "glob_pattern", pattern: "/home/*/.ssh" }, access: "read" },
+              { path: { type: "special", value: { kind: "root" } }, access: "read" },
+              {
+                path: { type: "special", value: { kind: "project_roots", subpath: "secrets" } },
+                access: "deny",
+              },
+            ],
+          },
+        },
+      },
+    } as unknown as ServerRequest;
+    const card = toPendingRequest(asking, "s", mapper.changes);
+    expect(card).toMatchObject({
+      input: { command: "/bin/zsh -lc 'echo hello'", network: "https://example.invalid" },
+      warnings: [
+        "Lets it use the internet, any address.",
+        'Lets it change "/etc".',
+        'Lets it read "/srv/data", files matching "/home/*/.ssh", every file on the machine.',
+        'Keeps it out of "secrets" in the project\'s folders.',
+      ],
+    });
+    expect(card).not.toHaveProperty("allowWithheld");
+    expect(responseFor(asking, { kind: "approval", decision: "allow", scope: "once" })).toEqual({
+      decision: "accept",
+    });
+  });
+
+  it("offers no Allow for a permission it can't name or can't show whole, and never grants it", () => {
+    const { request, mapper } = firstRequest("cx02-approval");
+    const allowOnce = { kind: "approval", decision: "allow", scope: "once" } as const;
+    for (const permissions of [
+      { network: null, fileSystem: null, camera: true },
+      { network: { enabled: true, ports: [22] }, fileSystem: null },
+      { network: { enabled: "yes" }, fileSystem: null },
+      { network: null, fileSystem: { read: null, write: "/etc" } },
+      { network: null, fileSystem: { read: null, write: null, execute: ["/bin"] } },
+      {
+        network: null,
+        fileSystem: {
+          read: null,
+          write: Array(9)
+            .fill(0)
+            .map((_, i) => `/${i}${"a".repeat(80)}`),
+        },
+      },
+      fileEntry({ type: "path", path: "/etc" }, "execute"),
+      fileEntry({ type: "path", path: "" }),
+      fileEntry({ type: "device", path: "/dev/sda" }),
+      fileEntry({ type: "special", value: { kind: "unknown", path: "new_place", subpath: null } }),
+    ]) {
+      const command = {
+        ...request,
+        params: { ...request.params, additionalPermissions: permissions },
+      } as unknown as ServerRequest;
+      expect(toPendingRequest(command, "s", mapper.changes)).toHaveProperty("allowWithheld");
+      expect(responseFor(command, allowOnce)).toEqual({ decision: "cancel" });
+      const alone = {
+        id: 1,
+        method: "item/permissions/requestApproval",
+        params: { itemId: "i", cwd: "/repo", permissions },
+      } as unknown as ServerRequest;
+      expect(toPendingRequest(alone, "s", mapper.changes)).toHaveProperty("allowWithheld");
+      expect(responseFor(alone, allowOnce)).toEqual({ permissions: {}, scope: "turn" });
+    }
+  });
+
+  it("names what a request for permissions alone would grant", () => {
+    const permissions = {
+      network: null,
+      fileSystem: { read: null, write: ["/srv/a\nb"], entries: [] },
+    };
+    const alone = {
+      id: 1,
+      method: "item/permissions/requestApproval",
+      params: { itemId: "i", cwd: "/repo", permissions },
+    } as unknown as ServerRequest;
+    const card = toPendingRequest(alone, "s", () => undefined);
+    expect(card).toMatchObject({ warnings: ['Lets it change "/srv/a\\nb".'] });
+    expect(card).not.toHaveProperty("allowWithheld");
+    expect(responseFor(alone, { kind: "approval", decision: "allow", scope: "once" })).toEqual({
+      permissions: { fileSystem: permissions.fileSystem },
+      scope: "turn",
+    });
   });
 
   it("gives the outward gate's verdict, once-only card and decline from the command alone", () => {

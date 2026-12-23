@@ -1,11 +1,18 @@
 import { errnoCode } from "@gram/contracts";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
+import * as nodePath from "node:path";
 import * as Effect from "effect/Effect";
 import { headOid, readRef, repoTopOrFail, run } from "./checkpoint-git.ts";
 import { IDENTITY_ENV, isValidCheckpointId, writeWorktreeTree } from "./checkpoints.ts";
 import { CheckpointError } from "./errors.ts";
-import { git, gitFailMsg, STRICT_STATUS_ARGS } from "./exec.ts";
+import { git, gitFailMsg } from "./exec.ts";
+import {
+  excludeWorktreesFolder,
+  ownStatus,
+  worktreeInTheWay,
+  worktreeLinks,
+} from "./own-worktrees.ts";
 import { samePath } from "./paths.ts";
 import { MAX_DIFF_READ_BYTES, parseGitDiffCapped, type DiffFile, withinViewCap } from "./diff.ts";
 import { localBaseRef } from "./refs.ts";
@@ -397,6 +404,14 @@ const onlyRemoteCommits = (top: string, tip: string, base: string) =>
     Effect.map((out) => out.stdout.trim() === "0"),
   );
 
+const dropIfEmpty = (dir: string) => {
+  try {
+    fs.rmdirSync(dir);
+  } catch {
+    return;
+  }
+};
+
 export const restoreWip = (
   repo: string,
   kept: WipKept,
@@ -450,7 +465,7 @@ export const restoreWip = (
         const gives =
           options.release !== undefined &&
           samePath(at, options.release) &&
-          (yield* run(at, [...STRICT_STATUS_ARGS])).stdout.trim() === "";
+          (yield* ownStatus(at)) === "";
         if (!gives) return yield* fail(`${branch} is checked out in ${at}`);
         release = at;
       }
@@ -479,9 +494,13 @@ export const restoreWip = (
       yield* finish(current, true);
       return { ahead: current !== head } satisfies WipRestored;
     }
-    const status = yield* run(top, [...STRICT_STATUS_ARGS]);
-    if (status.stdout.trim() !== "")
+    if ((yield* ownStatus(top)) !== "")
       return yield* fail(`${top} has changes of its own, so nothing was put back over them`);
+    const inTheWay = yield* worktreeInTheWay(top, [head, kept.commit]);
+    if (inTheWay !== undefined)
+      return yield* fail(
+        `the kept work has files where another worktree is (${inTheWay}), so nothing was put back over it`,
+      );
     let ahead = false;
     if (branch !== undefined) {
       const here = yield* readRef(top, `refs/heads/${branch}`);
@@ -508,6 +527,7 @@ export const restoreWip = (
       "--",
     ]);
     if (kept.uncommitted) yield* run(top, [...QUIET, "read-tree", "--reset", "-u", kept.commit]);
+    for (const link of yield* worktreeLinks(top)) dropIfEmpty(nodePath.join(top, link));
     yield* finish(head, false);
     return { ahead } satisfies WipRestored;
   });
@@ -628,6 +648,8 @@ export const restoreWipWorktree = (repo: string, dir: string, kept: WipKept, bra
       return yield* fail("the work was kept before the repository had a commit");
     if (dir.startsWith("-") || !isFree(dir)) return yield* fail(`${dir} is there already`);
     yield* run(top, ["worktree", "prune"]);
+    const common = yield* run(top, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    yield* Effect.try(() => excludeWorktreesFolder(common.stdout.trim())).pipe(Effect.ignore);
     yield* run(top, [...QUIET, "worktree", "add", "--quiet", "--detach", dir, kept.head]);
     return yield* restoreWip(dir, kept, branch, { release: top }).pipe(
       Effect.onError(() =>

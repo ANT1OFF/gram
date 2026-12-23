@@ -259,7 +259,8 @@ export interface IdleCompactor {
   /**
    * The server started: plans the compaction the thread's last turn left owed, from the store, as
    * its end would have. One that fell due while the server was stopped goes at once, and one whose
-   * deadline passed, or a last turn that was itself an idle compaction, plans nothing.
+   * deadline passed, or a last turn that was itself an idle compaction, plans nothing. Every
+   * thread is asked at a start, so the turn's messages are read only where the deadline allows.
    */
   readonly resume: (thread: Thread) => Effect.Effect<void>;
   /**
@@ -471,6 +472,11 @@ export const makeIdleCompactor = (
       resume: (thread) =>
         Effect.gen(function* () {
           if (planned.has(thread.id) || asked.has(thread.id)) return;
+          if (thread.model.agent !== "claude") return;
+          const usage = yield* deps.store.lastTurnUsage(thread.id);
+          if (usage?.lastRequestAt === undefined) return;
+          const deadline = usage.lastRequestAt + IDLE_COMPACT_LATEST_MS;
+          if ((yield* Clock.currentTimeMillis) > deadline) return;
           const last = yield* deps.store.lastTurn(thread.id);
           if (last === undefined || last.endedAt === undefined) return;
           const messages = yield* deps.store.turnMessages(thread.id, last.id);

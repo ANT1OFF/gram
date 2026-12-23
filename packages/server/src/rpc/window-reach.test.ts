@@ -149,6 +149,8 @@ const WINDOW_OPEN = new Set([
   "thread.create",
   "thread.createFromProfile",
   "thread.detach",
+  "thread.deviceAnswer",
+  "thread.deviceWanted",
   "thread.fork",
   "thread.hideDoc",
   "thread.hydrate",

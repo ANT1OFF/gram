@@ -8,6 +8,7 @@ import { ToolsLive } from "./tools.ts";
 import { WorktreesLive } from "./worktrees.ts";
 
 export * from "./checkpoints.ts";
+export { excludeWorktreesFolder } from "./own-worktrees.ts";
 export * from "./wip.ts";
 export * from "./turn-undo.ts";
 export * from "./claude-settings.ts";

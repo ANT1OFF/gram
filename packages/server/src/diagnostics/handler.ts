@@ -5,7 +5,7 @@ import { InvalidState } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { readAppLogsTool } from "../app-tools/diagnostics-tools.ts";
 import { AppToolRegistry } from "../app-tools/registry.ts";
-import { refuseUnavailable, ServerConfig } from "../config.ts";
+import { refuseUnavailable, runByPlatform, ServerConfig } from "../config.ts";
 import { latestLogFile, tailLines } from "../logging/daily-file.ts";
 import { logDirFor } from "../logging/logger.ts";
 import { ServerLog } from "../logging/service.ts";
@@ -30,7 +30,7 @@ export const diagnosticsHandlers = Effect.gen(function* () {
   const logDir = log.logDir ?? logDirFor(config.dataDir);
   const diagnostics = makeDiagnostics({ runtimes, config, log });
 
-  yield* (yield* AppToolRegistry).register([readAppLogsTool(logDir)]);
+  if (!runByPlatform(config)) yield* (yield* AppToolRegistry).register([readAppLogsTool(logDir)]);
 
   return {
     "app.diagnosticsReport": ({ logLines }) =>

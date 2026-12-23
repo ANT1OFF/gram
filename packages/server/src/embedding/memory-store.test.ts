@@ -1,5 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
-import { DEFAULT_SETTINGS as SETTINGS, DreamId, InvalidState } from "@gram/contracts";
+import {
+  DEFAULT_SETTINGS as SETTINGS,
+  DreamId,
+  InvalidState,
+  type WorkspaceState,
+} from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import {
   existsSync,
@@ -32,7 +37,7 @@ import type {
   StoredMemory,
   StoredVersionNote,
 } from "../orchestration/memory-stored.ts";
-import { memoryHere } from "./memory-store.ts";
+import { carryAll, memoryHere } from "./memory-store.ts";
 
 const TOKEN = "memory-store-token-0123456789abcdef";
 const WS = "ws-1";
@@ -50,6 +55,12 @@ interface Store {
   readonly kept: Map<string, Kept>;
   readonly calls: Array<string>;
   readonly auths: Set<string | undefined>;
+  /** What the server said came of its move, each time it did. */
+  readonly moves: Array<unknown>;
+  /** Whose memory it held each of those times. */
+  readonly keptWhenTold: Array<ReadonlyArray<string>>;
+  /** Whether it takes removed workspaces' memory. */
+  takesRemoved: boolean;
   /** Answers every call with this instead. */
   status: number | undefined;
   /** Breaks the connection of this many changes, after making them (`made`) or before. */
@@ -118,6 +129,11 @@ const memoryStore = Effect.acquireRelease(
               void res.writeHead(status).end(JSON.stringify(body));
             const sent = Buffer.concat(chunks).toString("utf8");
             const [, , , id = "", what, version = ""] = url.pathname.split("/");
+            if (id === "") {
+              store.moves.push(JSON.parse(sent));
+              store.keptWhenTold.push([...store.kept.keys()]);
+              return answer(200, { takesRemoved: store.takesRemoved });
+            }
             const kept = store.kept.get(id) ?? emptyKept();
             store.kept.set(id, kept);
             if (req.method === "GET" && what === undefined) {
@@ -160,6 +176,9 @@ const memoryStore = Effect.acquireRelease(
           kept: new Map(),
           calls: [],
           auths: new Set(),
+          moves: [],
+          keptWhenTold: [],
+          takesRemoved: true,
           status: undefined,
           cut: { made: true, times: 0 },
           before: undefined,
@@ -431,6 +450,25 @@ const filled = (dir: string) =>
     return disk;
   });
 
+const carrying = (store: Store, dir: string, memory: OrchestrationMemoryShape, had: string[]) =>
+  carryAll(
+    { url: store.url, token: TOKEN },
+    join(dir, "orchestration"),
+    {
+      getSettings: Effect.succeed({ ...SETTINGS, hosting: { enabled: true } }),
+      listWorkspaces: Effect.sync(() =>
+        had.map((id) => ({ workspace: { id } }) as unknown as WorkspaceState),
+      ),
+    },
+    memory,
+    "5 millis",
+  );
+const toldTimes = (store: Store, times: number) =>
+  Effect.gen(function* () {
+    while (store.moves.length < times) yield* Effect.sleep("5 millis");
+    yield* Effect.sleep("50 millis");
+  });
+
 describe("memory that was on the disk", () => {
   it.live("moves whole to the store the first time it is used, and stays where it was", () =>
     Effect.gen(function* () {
@@ -498,6 +536,83 @@ describe("memory that was on the disk", () => {
       on = true;
       expect(yield* memory.read(WS, "log.md")).toBe("disk\n");
       expect(store.calls.length).toBeGreaterThan(0);
+    }),
+  );
+
+  it.live("moves a removed workspace's memory once the store knows it was removed", () =>
+    Effect.gen(function* () {
+      const { store, dir, memory } = yield* setUp;
+      const disk = yield* filled(dir);
+      yield* disk.write("ws-removed", "log.md", "kept\n");
+      mkdirSync(join(dir, "orchestration", "ws-empty"), { recursive: true });
+      yield* Effect.forkScoped(carrying(store, dir, memory, [WS, "ws-new"]));
+      yield* toldTimes(store, 2);
+      expect(store.moves).toEqual([
+        { workspaces: [WS, "ws-new"], unmoved: ["ws-removed"] },
+        { workspaces: [WS, "ws-new"], unmoved: [] },
+      ]);
+      expect(store.keptWhenTold[0]).not.toContain("ws-removed");
+      expect(shown(store.kept.get("ws-removed"))?.files).toContainEqual(
+        expect.objectContaining({ path: "log.md", content: "kept\n" }),
+      );
+      expect(yield* disk.read("ws-removed", "log.md")).toBe("kept\n");
+    }),
+  );
+
+  it.live("leaves a removed workspace's memory on the disk of a store that doesn't take it", () =>
+    Effect.gen(function* () {
+      const { store, dir, memory } = yield* setUp;
+      store.takesRemoved = false;
+      const disk = yield* filled(dir);
+      yield* disk.write("ws-removed", "log.md", "kept\n");
+      yield* Effect.forkScoped(carrying(store, dir, memory, [WS]));
+      yield* toldTimes(store, 1);
+      expect(store.moves).toEqual([{ workspaces: [WS], unmoved: ["ws-removed"] }]);
+      expect(store.kept.has("ws-removed")).toBe(false);
+    }),
+  );
+
+  it.live("tells the store when a workspace is removed later", () =>
+    Effect.gen(function* () {
+      const { store, dir, memory } = yield* setUp;
+      yield* filled(dir);
+      const had = [WS, "ws-new"];
+      yield* Effect.forkScoped(carrying(store, dir, memory, had));
+      yield* toldTimes(store, 1);
+      had.shift();
+      yield* toldTimes(store, 2);
+      expect(store.moves).toEqual([
+        { workspaces: [WS, "ws-new"], unmoved: [] },
+        { workspaces: ["ws-new"], unmoved: [] },
+      ]);
+    }),
+  );
+
+  it.live("tells the store of a workspace made while memory was moving", () =>
+    Effect.gen(function* () {
+      const { store, dir, memory } = yield* setUp;
+      yield* filled(dir);
+      const had = [WS];
+      const versions: OrchestrationMemoryShape["versions"] = (id) =>
+        Effect.tap(memory.versions(id), () =>
+          Effect.sync(() => (had.includes("ws-made") ? undefined : had.push("ws-made"))),
+        );
+      yield* Effect.forkScoped(carrying(store, dir, { ...memory, versions }, had));
+      yield* toldTimes(store, 1);
+      expect(store.moves).toEqual([{ workspaces: [WS, "ws-made"], unmoved: [] }]);
+    }),
+  );
+
+  it.live("says which memory it could not move, and moves the rest", () =>
+    Effect.gen(function* () {
+      const { store, dir, memory } = yield* setUp;
+      yield* filled(dir);
+      mkdirSync(join(dir, "orchestration", "ws-broken"), { recursive: true });
+      writeFileSync(join(dir, "orchestration", "ws-broken", "CURRENT"), "0003\n");
+      yield* Effect.forkScoped(carrying(store, dir, memory, [WS, "ws-broken"]));
+      yield* toldTimes(store, 1);
+      expect(store.moves).toEqual([{ workspaces: [WS, "ws-broken"], unmoved: ["ws-broken"] }]);
+      expect(shown(store.kept.get(WS))).not.toBeNull();
     }),
   );
 });

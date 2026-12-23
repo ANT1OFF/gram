@@ -22,6 +22,10 @@
       "types": "./src/agent-support.ts",
       "default": "./src/agent-support.ts"
     },
+    "./command-words": {
+      "types": "./src/command-words.ts",
+      "default": "./src/command-words.ts"
+    },
     "./worker-packing-allowance": {
       "types": "./src/worker-packing-allowance.ts",
       "default": "./src/worker-packing-allowance.ts"

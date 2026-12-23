@@ -43,6 +43,109 @@ describe.skipIf(!hasGit)("a thread's work in progress", () => {
     return { repo, origin };
   };
 
+  it.live("doesn't take other threads' worktrees inside a clone for changes of its own", () =>
+    Effect.gen(function* () {
+      const { repo, origin } = withOrigin();
+      const start = run(repo, "rev-parse", "HEAD").trim();
+      write(nodePath.join(repo, "tracked.txt"), "the orchestrator's\n");
+      const own = yield* snapshotWip(repo, "thread-1");
+      yield* pushWip(repo, own, "origin", FILE);
+
+      // A new machine: the workers' folders are made again in the fresh clone first, and one works on.
+      const { clone } = cloneOf(origin);
+      const worker = nodePath.join(clone, ".worktrees", "worker");
+      yield* restoreWipWorktree(clone, worker, {
+        ref: "",
+        commit: start,
+        head: start,
+        uncommitted: false,
+      });
+      write(nodePath.join(worker, "draft.txt"), "a worker's\n");
+      expect(run(clone, "status", "--porcelain")).toBe("");
+      const kept = yield* fetchWip(clone, "thread-1", "origin", FILE);
+      yield* restoreWip(clone, kept!, "main");
+      expect(fs.readFileSync(nodePath.join(clone, "tracked.txt"), "utf8")).toBe(
+        "the orchestrator's\n",
+      );
+      expect(fs.readFileSync(nodePath.join(worker, "draft.txt"), "utf8")).toBe("a worker's\n");
+    }).pipe(provide),
+  );
+
+  it.live(
+    "puts work back that was kept with other threads' worktrees in it, over such a folder",
+    () =>
+      Effect.gen(function* () {
+        const { repo, origin } = withOrigin();
+        const start = run(repo, "rev-parse", "HEAD").trim();
+        // Kept before worktrees were left out: links to two workers' folders, committed as its own.
+        for (const name of ["here", "gone"])
+          run(repo, "worktree", "add", "-q", "--detach", `.worktrees/${name}`, start);
+        write(nodePath.join(repo, "mine.txt"), "mine\n");
+        run(repo, "add", "-f", "mine.txt", ".worktrees/here", ".worktrees/gone");
+        run(repo, "commit", "-q", "-m", "Put aside before a thread's work came back");
+        const head = run(repo, "rev-parse", "HEAD").trim();
+        expect(run(repo, "ls-tree", "-r", "HEAD")).toContain("160000 commit");
+        const old = { ref: wipRef("thread-1"), commit: head, head, uncommitted: false };
+        yield* pushWip(repo, { ...old, uncommitted: false }, "origin", FILE);
+
+        // The machine as the failed resumes left it: one worker's folder with changes, untracked in
+        // the clone, and then recorded in its HEAD as well.
+        const { clone } = cloneOf(origin);
+        const here = nodePath.join(clone, ".worktrees", "here");
+        run(clone, "worktree", "add", "-q", "--detach", here, start);
+        write(nodePath.join(here, "draft.txt"), "a worker's\n");
+        const kept = yield* fetchWip(clone, "thread-1", "origin", FILE);
+        for (const recorded of [false, true]) {
+          run(clone, "checkout", "-q", "--detach", "origin/main");
+          if (recorded) {
+            run(clone, "add", "-f", ".worktrees/here");
+            run(clone, "commit", "-q", "-m", "aside");
+            run(clone, "branch", "aside");
+          }
+          yield* restoreWip(clone, kept!, "main");
+          expect(run(clone, "rev-parse", "HEAD").trim()).toBe(head);
+          expect(fs.readFileSync(nodePath.join(clone, "mine.txt"), "utf8")).toBe("mine\n");
+          expect(fs.readFileSync(nodePath.join(here, "draft.txt"), "utf8")).toBe("a worker's\n");
+          // The folder of the worker that isn't back yet is free for its own work.
+          expect(fs.existsSync(nodePath.join(clone, ".worktrees", "gone"))).toBe(false);
+        }
+        // What is kept next no longer holds them, and a change of its own still counts.
+        const next = yield* snapshotWip(clone, "thread-1");
+        expect(run(clone, "ls-tree", "-r", next.commit)).not.toContain("160000");
+        expect(run(clone, "ls-tree", "-r", "--name-only", next.commit)).toContain("mine.txt");
+        write(nodePath.join(clone, "more.txt"), "more\n");
+        run(clone, "checkout", "-q", "--detach");
+        expect((yield* Effect.flip(restoreWip(clone, kept!, "main"))).message).toContain(
+          "changes of its own",
+        );
+      }).pipe(provide),
+  );
+
+  it.live("puts nothing back over another worktree's files", () =>
+    Effect.gen(function* () {
+      for (const [at, file] of [
+        [".worktrees/worker", ".worktrees/worker/draft.txt"],
+        ["trees/deep/worker", "trees/deep"],
+      ] as const) {
+        const { repo, origin } = withOrigin();
+        write(nodePath.join(repo, file), "kept\n");
+        const mine = yield* snapshotWip(repo, "thread-1");
+        expect(run(repo, "ls-tree", "-r", "--name-only", mine.commit)).toContain(file);
+        yield* pushWip(repo, mine, "origin", FILE);
+
+        const { clone } = cloneOf(origin);
+        run(clone, "worktree", "add", "-q", "--detach", at);
+        const draft = nodePath.join(clone, at, "draft.txt");
+        write(draft, "a worker's\n");
+        const kept = yield* fetchWip(clone, "thread-1", "origin", FILE);
+        expect((yield* Effect.flip(restoreWip(clone, kept!, "main"))).message).toContain(
+          `another worktree is (${at})`,
+        );
+        expect(fs.readFileSync(draft, "utf8")).toBe("a worker's\n");
+      }
+    }).pipe(provide),
+  );
+
   it.live("clears a folder for work coming back, putting everything of its own aside first", () =>
     Effect.gen(function* () {
       const { repo } = withOrigin();

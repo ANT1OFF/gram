@@ -18,6 +18,7 @@ import { useMotionLevel, usePresetTransition } from "@/motion";
 import { useServerSettings } from "@/settings-sync/store";
 import { useLayoutStore } from "@/stores/layout";
 import { OptionGallery } from "@/thread/mock-visuals";
+import { ApprovalCautions, WholeRequestBody } from "@/thread/plain-request-view";
 
 import { AskChoices, MoreText, optionHint, SendAnswer } from "./ask-choices";
 import {
@@ -205,6 +206,7 @@ const DETAIL_TEXT =
 function AskDetailsBody({ ask, where }: { ask: Ask; where: readonly AskMember[] }) {
   return (
     <div className="mt-1 grid gap-1.5 text-meta">
+      {ask.details?.kind === "request" && <WholeRequestBody whole={ask.details} />}
       {where.length > 0 && (
         <ul className="grid gap-0.5 text-muted-foreground">
           {where.map((member) => (
@@ -270,7 +272,7 @@ export function AskDetails({ ask, open = false }: { ask: Ask; open?: boolean }) 
           aria-hidden
           className="size-icon-chip shrink-0 transition-transform duration-(--dur-fast) group-data-[panel-open]:rotate-90"
         />
-        Details
+        {ask.details?.kind === "request" ? ask.details.more : "Details"}
       </CollapsibleTrigger>
       <CollapsibleContent data-testid="ask-details-body" className="gram-collapse">
         <AskDetailsBody ask={ask} where={where} />
@@ -340,33 +342,9 @@ export function AskItem({
       <div className="min-w-0 flex-1 basis-48">
         <p className="text-reading break-words" data-testid="ask-title">
           {ask.lead}
-          {ask.command !== undefined && (
-            <>
-              {" "}
-              <code
-                data-testid="ask-command"
-                title={ask.command}
-                className="inline font-mono text-body break-all"
-              >
-                {ask.command}
-              </code>
-            </>
-          )}
           {ask.count > 1 && <span className="text-muted-foreground"> × {ask.count}</span>}
         </p>
-        {ask.extras.length > 0 && (
-          <p
-            data-testid="ask-extras"
-            className="font-mono text-meta break-all text-muted-foreground"
-          >
-            {ask.extras.map((field, index) => (
-              <span key={field.label}>
-                {index > 0 && " · "}
-                {field.label}: <span className="text-foreground">{field.value}</span>
-              </span>
-            ))}
-          </p>
-        )}
+        <ApprovalCautions {...ask.plain} />
         <p className="truncate text-meta text-muted-foreground" data-testid="ask-context">
           {ask.context}
         </p>

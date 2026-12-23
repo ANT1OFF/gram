@@ -15,7 +15,9 @@ async function finishFlaky(page: Page) {
   await clockAt(page, 0);
   await page.goto("/t/t-flaky");
   const approval = page.getByTestId("approval-card");
-  await expect(approval).toContainText("git push origin fix/flaky-retry", { timeout: 20_000 });
+  await expect(approval).toContainText("Sends commits to the shared repository.", {
+    timeout: 20_000,
+  });
   await clockAt(page, 72_000);
   // Pressed where it is: a driver's click may scroll up to the button first, and a turn that ends
   // under a reader who scrolled up stays open.

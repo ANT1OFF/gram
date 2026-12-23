@@ -1,5 +1,7 @@
 import { DEFAULT_PALETTE_ID, PRESET_PALETTES, type Palette } from "@gram/themes";
 
+import { useSyncExternalStore } from "react";
+
 import type { LookDefaults } from "@/embed/contract";
 
 import { hostPaletteFor, type HostTheme } from "./host-theme";
@@ -15,9 +17,21 @@ const DEFAULT_PAIR: ReadonlySet<string> = new Set(
 type LookPart = "accent" | "backdrop" | "surfaces" | "sidebar" | "sidebarIcons";
 
 let current: LookDefaults | undefined;
+const listeners = new Set<() => void>();
 
 /** The defaults the page was mounted with, if any. */
 export const lookDefaults = (): LookDefaults | undefined => current;
+
+/** `lookDefaults`, for a component: drawn again when a page that is already up sets them. */
+export const useLookDefaults = (): LookDefaults | undefined =>
+  useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    lookDefaults,
+    lookDefaults,
+  );
 
 /** Sets the app's defaults for the page. A palette that isn't built in is left out. */
 export function installLookDefaults(defaults: LookDefaults | undefined): void {
@@ -25,6 +39,7 @@ export function installLookDefaults(defaults: LookDefaults | undefined): void {
     const { palette: _unknown, ...rest } = defaults;
     current = rest;
   } else current = defaults;
+  for (const listener of listeners) listener();
 }
 
 /**

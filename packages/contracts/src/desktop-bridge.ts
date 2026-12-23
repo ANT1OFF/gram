@@ -416,7 +416,7 @@ export interface HostedDeviceActivity {
     /** The server's words. */
     readonly threadTitle: string;
     readonly folder: string;
-    readonly kind: "exec" | "read" | "list";
+    readonly kind: "exec" | "read" | "list" | "app";
     readonly what: string;
     readonly answer: "allowed" | "withdrawn" | DeviceRefusalReason;
     readonly exitCode?: number;
@@ -1125,6 +1125,11 @@ export interface DesktopBridge extends DesktopWindows {
  * isn't lending to that workspace, the call didn't come from the server's own page, or no key
  * was pressed or button clicked in the window just before. One gesture gives one grant.
  *
+ * `turnNote` is asked in its place where it is there, and says why there is no grant. When its
+ * answer has `later` and the message's turn then asks for this machine, the page calls
+ * `turnGrantLater`, once: the app may offer the person to lend a folder, in a surface of its own,
+ * and answers a grant for that same message when they do. Absent from shells older than them.
+ *
  * `sendAgentLogin` sends a named agent's login on this computer to the server, after the person
  * confirms it in a dialog the app draws itself, and answers only how that ended, never the login.
  * Absent from shells older than it.
@@ -1134,9 +1139,22 @@ export interface DesktopBridge extends DesktopWindows {
  */
 export interface HostedSiteBridge {
   turnGrant(threadId: string): Promise<SignedTurnGrant | null>;
+  turnNote?(threadId: string): Promise<HostedSiteTurnNote | null>;
+  turnGrantLater?(threadId: string): Promise<HostedSiteTurnNote | null>;
   sendAgentLogin?(request: { readonly agent: HostedSiteAgent }): Promise<HostedSiteAgentLogin>;
   readonly window?: Pick<DesktopBridge, "platform" | "zoomFactor" | "fullScreen">;
 }
+
+/** What `turnNote` and `turnGrantLater` answer: a grant, or why there is none. */
+export type HostedSiteTurnNote =
+  | { readonly grant: SignedTurnGrant }
+  | {
+      readonly why: "not-lent" | "not-connected" | "paused" | "declined";
+      /** Where in the app the person changes that, in the app's own words. */
+      readonly how?: string;
+      /** `turnGrantLater` may still give one for this message. */
+      readonly later?: boolean;
+    };
 
 /** The agents whose local login a hosted site may ask for. */
 export type HostedSiteAgent = "antigravity";

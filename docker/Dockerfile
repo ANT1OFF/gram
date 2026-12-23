@@ -28,6 +28,11 @@ RUN node tools/packages/build-host.mjs /opt/gram-host \
   && npm install --omit=dev --no-audit --no-fund \
   && npm cache clean --force
 
+# That folder alone, to copy into another image of this architecture that has this Node:
+# `docker build --target host-files --output <folder>`.
+FROM scratch AS host-files
+COPY --from=host-build /opt/gram-host /
+
 FROM build AS server-build
 RUN bun run --filter @gram/web build
 

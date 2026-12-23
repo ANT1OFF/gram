@@ -18,8 +18,10 @@ import {
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import { defineAppTool } from "../app-tools/definition.ts";
 import { AppToolRegistry } from "../app-tools/registry.ts";
+import { runByPlatform, ServerConfig } from "../config.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ConnectorConfigs } from "../rpc/handlers/connectors.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
@@ -59,6 +61,7 @@ const conflict = (proposal: McpServerProposal, existing: Existing) => {
 export const mcpProposeAppToolsLayer = (options: McpProposeToolOptions = {}) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
+      if (runByPlatform(Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig)))) return;
       const registry = yield* AppToolRegistry;
       const runtimes = yield* ThreadRuntimes;
       const store = yield* ThreadStore;

@@ -22,6 +22,7 @@ import { serverWords } from "./server-words.ts";
 import { hostedThreadIdOf, workMessageOf, workToSendOf, workWaitOf } from "./work-input.ts";
 
 export { isDecisionWindow, makeAskWindow } from "./ask-window.ts";
+export { makeAskCard } from "./ask-card.ts";
 export { workToSendOf, workWaitOf, workMessageOf } from "./work-input.ts";
 export { makeSiteWindows, type SiteWindows } from "./site-window.ts";
 export { type AgyPlaces, agyPlaces, readAgyLogin } from "./agent-login-read.ts";

@@ -87,7 +87,7 @@ export const ALLOWLISTS = {
       "apps/web/src/panels/use-pr-detail-prewarm.ts": 1,
       "apps/web/src/settings-sync/engine.ts": 1,
       "apps/web/src/settings-sync/use-grid-sync.ts": 1,
-      "apps/web/src/settings/appearance-section.tsx": 3,
+      "apps/web/src/settings/appearance-section.tsx": 2,
       "apps/web/src/settings/connectors-section.tsx": 1,
       "apps/web/src/settings/hosted-device-activity.tsx": 1,
       "apps/web/src/settings/machine-token-dialog.tsx": 1,

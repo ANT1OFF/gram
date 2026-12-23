@@ -6,7 +6,7 @@ import {
   type Thread,
   type ThreadId,
 } from "@gram/contracts";
-import { cleanup, screen } from "@testing-library/react";
+import { act, cleanup, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { EMPTY_SHELL, useEmbedShell } from "@/embed/store";
@@ -44,12 +44,13 @@ afterEach(() => {
 });
 
 describe("the top bar's machine", () => {
-  it("names nothing for a hosted machine that runs, and keeps the folder", async () => {
-    useMachines.getState().replace([hosted()]);
+  it("shows nothing for a hosted machine that runs", async () => {
+    useMachines.getState().replace([hosted({ offline: { kind: "lost", at: 1 } })]);
     await draw(thread(HOSTED));
-    expect(await screen.findByTestId("pane-machine-folder")).toBeTruthy();
+    await screen.findByTestId("pane-machine");
+    act(() => useMachines.getState().replace([hosted()]));
     expect(screen.queryByTestId("pane-machine")).toBeNull();
-    expect(document.body.textContent).not.toContain(ID);
+    expect(document.body.textContent).toBe("");
   });
 
   it.each([
@@ -75,11 +76,13 @@ describe("the top bar's machine", () => {
     expect((await screen.findByTestId("pane-machine")).textContent).toBe("no machine");
   });
 
-  it("keeps the name of a machine a person joined", async () => {
+  it("keeps the name of a machine a person joined, and its folder only on hover", async () => {
     useMachines
       .getState()
       .replace([{ id: OWN, name: "Johans-MacBook", kind: "joined", onlineSince: 1 }]);
     await draw(thread(OWN));
-    expect((await screen.findByTestId("pane-machine")).textContent).toBe("Johans-MacBook");
+    const chip = await screen.findByTestId("pane-machine");
+    expect(document.body.textContent).toBe("Johans-MacBook");
+    expect(chip.getAttribute("aria-label")).toBe("Runs on Johans-MacBook in /work/app");
   });
 });

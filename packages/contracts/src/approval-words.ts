@@ -16,9 +16,9 @@ export const approvalSubject = (request: Pick<ApprovalRequest, "input">): string
 
 /** Whether any of an approval's words (its input, description, title or tool) hide or reorder text. */
 export const approvalHidesText = (
-  request: Pick<ApprovalRequest, "input" | "description" | "title" | "displayName">,
+  request: Pick<ApprovalRequest, "input" | "description" | "title" | "displayName" | "warnings">,
 ): boolean =>
   valueHidesText(request.input) ||
-  [request.description, request.title, request.displayName].some(
+  [request.description, request.title, request.displayName, ...(request.warnings ?? [])].some(
     (words) => words !== undefined && hidesText(words),
   );

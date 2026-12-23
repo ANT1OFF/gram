@@ -140,6 +140,27 @@ describe("failed send draft recovery", () => {
     expect(useDraftStore.getState().edits[THREAD]).toBeDefined();
   });
 
+  it("sends what the desktop app says for a message, mid-turn and queued alike", async () => {
+    const { send, steer, textarea } = await setup();
+    const grant = { grant: {}, signature: "s" } as never;
+    vi.stubGlobal("gramHostedSite", {
+      turnGrant: async () => null,
+      turnNote: async () => ({ grant }),
+    });
+    try {
+      fireEvent.change(textarea, { target: { value: "try it on my computer" } });
+      fireEvent.click(screen.getByRole("button", { name: "Steer" }));
+      await waitFor(() => expect(steer).toHaveBeenCalledOnce());
+      expect(steer.mock.lastCall).toEqual([THREAD, expect.anything(), { deviceGrant: grant }]);
+      fireEvent.change(textarea, { target: { value: "and this after" } });
+      queue();
+      await waitFor(() => expect(send).toHaveBeenCalledOnce());
+      expect(send.mock.lastCall).toEqual([THREAD, expect.anything(), { deviceGrant: grant }]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("returns steer attachments exactly once through the same recovery path", async () => {
     const { steer, paste } = await setup();
     steer.mockRejectedValueOnce(new Error("synthetic steer refusal"));

@@ -223,7 +223,7 @@ describe("needsYouGroups", () => {
       ["approval", "t-solo"],
     ]);
     const approve = threads.items.at(-1)!;
-    expect(approve).toMatchObject({ where: "Solo", command: "bun run check" });
+    expect(approve).toMatchObject({ where: "Solo", title: "Runs bun run check." });
     expect(jumpTarget(approve)).toMatchObject({ kind: "card", requestId: "r-solo" });
     expect(threads.items[1]).toMatchObject({ owned: true, title: "Spending limit" });
     expect(groups.flatMap((group) => group.items)).toHaveLength(9);

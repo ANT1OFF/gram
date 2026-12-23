@@ -15,12 +15,23 @@ export interface GrantTarget {
   readonly thread: string;
 }
 
+/** Mints a grant for a message of the person's, where this machine lends to its workspace. */
+export type TurnGrantFor = (
+  origin: string,
+  workspace: string,
+  thread: string,
+  agoMs?: number,
+) => SignedTurnGrant | undefined;
+
 /** More live grants than this and the oldest go: a person doesn't write to this many threads. */
 export const GRANTS_MOST = 256;
 
 export interface GrantLedger {
-  /** A grant for a message the person is sending to `to` now. */
-  readonly mint: (to: GrantTarget) => SignedTurnGrant;
+  /**
+   * A grant for a message the person is sending to `to` now, or sent `agoMs` ago: its time counts
+   * from the message.
+   */
+  readonly mint: (to: GrantTarget, agoMs?: number) => SignedTurnGrant;
   /** Whether a request's grant is one of these, for exactly this thread, and still in its time. */
   readonly holds: (signed: SignedTurnGrant, expected: GrantTarget) => boolean;
   /** Takes back every grant for a thread, a workspace or a whole server. */
@@ -44,10 +55,14 @@ export const makeGrantLedger = (
     for (const [nonce, grant] of live) if (!(time < grant.endsAt)) live.delete(nonce);
   };
   return {
-    mint: (to) => {
+    mint: (to, agoMs = 0) => {
       prune();
-      const signed = mintTurnGrant(key, to, now());
-      live.set(signed.grant.nonce, { to: { ...to }, endsAt: elapsed() + DEVICE_GRANT_TTL_MS });
+      const ago = Math.max(0, Math.ceil(agoMs));
+      const signed = mintTurnGrant(key, to, now() - ago);
+      live.set(signed.grant.nonce, {
+        to: { ...to },
+        endsAt: elapsed() + DEVICE_GRANT_TTL_MS - ago,
+      });
       for (const nonce of live.keys()) {
         if (live.size <= GRANTS_MOST) break;
         live.delete(nonce);

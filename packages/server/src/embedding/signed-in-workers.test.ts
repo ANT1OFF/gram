@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from "@effect/vitest";
 import { HOST_PROTOCOL_VERSION, HostId, type Thread, type ThreadId } from "@gram/contracts";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
@@ -28,6 +29,8 @@ import { releaseTeller, workerMachineWork } from "./worker-machine-release.ts";
 import {
   bridgeWorkerMachines,
   forgetReclaimed,
+  RESTED_AFTER,
+  RESTED_ASKED_EVERY,
   APP_RELAYS_MOST,
   firstRelayed,
   NO_SIGNED_IN_SERVER,
@@ -42,6 +45,46 @@ import {
 import { ACCOUNT, fakeApp, NAME, ORIGIN, provisionRelayed, SERVER } from "./signed-in-fixtures.ts";
 
 const none = () => Effect.die(new Error("not in this test"));
+
+/** The pass over one relayed machine, asleep and at rest kept between passes, on a set clock. */
+const passes = (legacy = false) =>
+  Effect.gen(function* () {
+    const hosts = yield* RemoteHosts.make(memoryMachineStore());
+    if (legacy)
+      hosts.machines.provision({
+        name: NAME,
+        publicKey: generateHostKey().publicKey,
+        platform: "linux",
+        onDemand: "worker",
+        via: ORIGIN,
+      });
+    else provisionRelayed(hosts, NAME);
+    const at = { now: Date.parse("2026-01-02T00:00:00Z") };
+    const says = { status: 200, body: {} as unknown };
+    const app = fakeApp({ answer: () => ({ ...says }) });
+    const asleep = new Set<string>();
+    const sent = new Map<string, number>();
+    const pass = forgetReclaimed(
+      { ...bridgeWorkerMachines(app.port), unrelay: () => {} },
+      hosts,
+      new Map(),
+      asleep,
+      sent,
+      new Map(),
+      () => at.now,
+    );
+    /** How many asks one pass sends, `later` ms after the last. */
+    const asks = (later = 0) =>
+      Effect.gen(function* () {
+        at.now += later;
+        const before = app.calls.length;
+        yield* pass;
+        return app.calls.length - before;
+      });
+    return { hosts, at, says, asleep, sent, asks };
+  });
+const AFTER = Duration.toMillis(RESTED_AFTER);
+const EVERY = Duration.toMillis(RESTED_ASKED_EVERY);
 
 /** A host that says hello as `hostId` and has nothing else a test reaches. */
 const service = (hostId: string, tunnel = true): Effect.Effect<HostService, never, Scope.Scope> =>
@@ -974,6 +1017,105 @@ describe("the relays a desktop's Gram asks the app to carry", () => {
         expect(unrelayed).toEqual([]);
         expect(hosts.list()).toHaveLength(1);
       }
+    }),
+  );
+
+  it.live("ask rarely after a machine long stopped, and still forget it once reclaimed", () =>
+    Effect.gen(function* () {
+      const { hosts, at, says, asks } = yield* passes();
+      says.body = { phase: "stopped", since: new Date(at.now - AFTER).toISOString() };
+      expect(yield* asks()).toBe(1);
+      expect(yield* asks(EVERY - 1)).toBe(0);
+      expect(yield* asks(1)).toBe(1);
+      expect(yield* asks()).toBe(0);
+      says.status = 404;
+      says.body = { code: "not_found" };
+      expect(yield* asks(EVERY)).toBe(1);
+      expect(yield* asks()).toBe(1);
+      expect(hosts.list()).toHaveLength(1);
+      expect(yield* asks()).toBe(1);
+      expect(hosts.list()).toEqual([]);
+    }),
+  );
+
+  it.live("ask at each pass after a machine just stopped, which its server may start again", () =>
+    Effect.gen(function* () {
+      const { says, asleep, asks } = yield* passes();
+      says.body = { phase: "stopped" };
+      expect(yield* asks()).toBe(1);
+      expect(yield* asks(AFTER - 1)).toBe(1);
+      says.body = { phase: "starting" };
+      expect(yield* asks()).toBe(1);
+      expect(asleep.size).toBe(0);
+      // Stopped anew: the hour counts from now, not from the first stop.
+      says.body = { phase: "stopped" };
+      expect(yield* asks(AFTER)).toBe(1);
+      expect(yield* asks(1)).toBe(1);
+      expect(yield* asks(AFTER)).toBe(1);
+      expect(yield* asks(1)).toBe(0);
+    }),
+  );
+
+  it.live("ask at each pass again once work here wakes a machine at rest", () =>
+    Effect.gen(function* () {
+      const { at, says, asleep, asks } = yield* passes();
+      says.body = { phase: "stopped", since: at.now - AFTER };
+      expect(yield* asks()).toBe(1);
+      expect(yield* asks(1)).toBe(0);
+      asleep.delete(NAME);
+      says.body = { phase: "running" };
+      expect(yield* asks(1)).toBe(1);
+      expect(yield* asks(1)).toBe(1);
+    }),
+  );
+
+  it.live("ask rarely after one with no sign-in kept that its server doesn't know", () =>
+    Effect.gen(function* () {
+      const { hosts, says, asks } = yield* passes(true);
+      says.status = 404;
+      says.body = { code: "not_found" };
+      expect(yield* asks()).toBe(1);
+      expect(yield* asks(AFTER)).toBe(1);
+      expect(yield* asks(1)).toBe(0);
+      expect(yield* asks(EVERY)).toBe(1);
+      expect(hosts.list()).toHaveLength(1);
+    }),
+  );
+
+  it.live("end a machine's rest with a start of it, though it is asleep again since", () =>
+    Effect.gen(function* () {
+      const { at, says, sent, asks } = yield* passes();
+      says.body = { phase: "stopped", since: at.now - AFTER };
+      expect(yield* asks()).toBe(1);
+      expect(yield* asks(1)).toBe(0);
+      sent.set(NAME, 2);
+      says.body = { phase: "stopped", since: at.now };
+      expect(yield* asks(1)).toBe(1);
+      expect(yield* asks(1)).toBe(1);
+    }),
+  );
+
+  it.live("end the rest of one with no sign-in kept once it is started", () =>
+    Effect.gen(function* () {
+      const { at, says, asleep, sent, asks } = yield* passes(true);
+      says.body = { phase: "stopped", since: at.now - AFTER };
+      expect(yield* asks()).toBe(1);
+      expect(yield* asks(1)).toBe(0);
+      asleep.delete(NAME);
+      expect(yield* asks(1)).toBe(1);
+      expect(yield* asks(1)).toBe(0);
+      sent.set(NAME, 2);
+      expect(yield* asks(1)).toBe(1);
+    }),
+  );
+
+  it.live("keep asking while a server that sleeps gives no answer", () =>
+    Effect.gen(function* () {
+      const { says, asks } = yield* passes();
+      says.status = 503;
+      expect(yield* asks()).toBe(1);
+      expect(yield* asks(EVERY)).toBe(1);
+      expect(yield* asks(1)).toBe(1);
     }),
   );
 

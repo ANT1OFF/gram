@@ -42,6 +42,7 @@ import { makeSessionPolicy } from "./service/session-policy.ts";
 import { makeTaskStartup } from "./service/task-startup.ts";
 import { makeCharter, withRoutineRun } from "./service/charter.ts";
 import { makeWorkspacesHere } from "./service/workspaces.ts";
+import { makeStartNew } from "./service/start-new.ts";
 import { makeObservers } from "./service/observers.ts";
 import { makeBoot } from "./service/boot.ts";
 import { makeHeldSpawns } from "./service/held-spawns.ts";
@@ -535,6 +536,7 @@ export const OrchestrationLive = Layer.effect(
       checkCharter,
       afterCharter,
     });
+    const startNew = makeStartNew(kit, { open, removeWorkspace, checkCharter });
 
     const {
       answerWorker,
@@ -770,6 +772,7 @@ export const OrchestrationLive = Layer.effect(
       whileWorkspaceStays,
       open,
       openFromProfile,
+      startNew,
       setCharter,
       setPaused,
       changeCharter,

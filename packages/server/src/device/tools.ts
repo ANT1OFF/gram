@@ -20,9 +20,17 @@ import { AppToolRegistry } from "../app-tools/registry.ts";
 import { defineAppTool, type AppToolDefinition } from "../app-tools/definition.ts";
 import { EventSink, type EventSinkShape } from "../embedding/event-sink.ts";
 import { ThreadStore, type ThreadStoreShape } from "../persistence/thread-store.ts";
+import { deviceAppTool } from "./app-tool.ts";
 import type { Devices, OnlineDevice } from "./devices.ts";
 import { LentDevices } from "./service.ts";
-import { type DeviceTurn, type DeviceTurns, LentDeviceTurns } from "./turns.ts";
+import {
+  type DeviceTurn,
+  type DeviceTurns,
+  type DeviceStanding,
+  LentDeviceTurns,
+  type NoDeviceTurn,
+  type NoDeviceTurnReason,
+} from "./turns.ts";
 
 export const DEVICE_RUN = "device_run";
 export const DEVICE_READ_FILE = "device_read_file";
@@ -39,7 +47,10 @@ export const DEVICE_TOOL_OUTPUT_CHARS = 100_000;
 export type DeviceToolRefusal =
   | DeviceRefusalReason
   | "no-device-turn"
+  | "nothing-lent"
   | "unknown-folder"
+  | "unknown-app"
+  | "bad-step"
   | "timed-out"
   | "turn-changed";
 
@@ -57,9 +68,21 @@ const SAID: Record<DeviceToolRefusal, string> = {
   "too-large": "The command is empty, too long or not plain text.",
   "not-for-this-person": "The person's computer refused a request on another person's behalf.",
   "changed-request": "A request with this id asked something else.",
-  "no-device-turn":
-    "No computer can be asked in this turn: only a turn started by a message the person sent " +
-    "from their desktop app, with this workspace lent, may ask it, and only until that turn ends.",
+  "app-not-lent": "The person doesn't lend that app.",
+  "app-not-open": "That app isn't open for this thread now. Open it first, which asks the person.",
+  "app-busy": "Another app or thread is being used on the person's computer now.",
+  "app-stopped": "The person stopped this on their computer.",
+  "app-unavailable":
+    "The person's computer can't let an app be used now. They can see why there, in the app's menu.",
+  "app-failed": "The app didn't answer. Open it again, which asks the person.",
+  "no-device-turn": "No computer can be asked in this turn.",
+  "nothing-lent":
+    "The person wrote from their desktop app, but it lends this workspace nothing. They can lend " +
+    "an app in their desktop app's menu for lending this computer, then write again.",
+  "unknown-app": "The person lent no app by that name.",
+  "bad-step":
+    "That step is missing something: click needs `element` or `x` and `y`; type needs `text`; " +
+    "key needs `key`; scroll needs `direction`.",
   "unknown-folder": "The person lent no folder by that name.",
   "timed-out": "The person's computer didn't finish in time; the request was withdrawn.",
   "turn-changed":
@@ -74,12 +97,68 @@ const FINAL: ReadonlySet<DeviceToolRefusal> = new Set([
   "not-a-file",
   "read-only",
   "not-for-this-person",
+  "app-not-lent",
+  "app-stopped",
 ]);
 
-const refused = (why: DeviceToolRefusal, folders?: ReadonlyArray<DeviceFolder>) => ({
+export interface DeviceRefused {
+  readonly refused: DeviceToolRefusal;
+  readonly message: string;
+  readonly folders?: ReadonlyArray<string>;
+}
+
+const refused = (why: DeviceToolRefusal, folders?: ReadonlyArray<DeviceFolder>): DeviceRefused => ({
   refused: why,
   message: SAID[why] + (FINAL.has(why) ? " Don't ask for the same thing again in this turn." : ""),
   ...(folders === undefined ? {} : { folders: folders.map((folder) => folder.label) }),
+});
+
+const AGAIN = "Ask them to write again from their desktop app once this turn has ended.";
+
+const inApp = (how: string | undefined, otherwise: string) =>
+  how === undefined ? otherwise : `in the app under "${how}"`;
+
+const LEND = "in their desktop app's menu for lending this computer";
+
+const SAID_NO_TURN: Record<NoDeviceTurnReason, (how: string | undefined) => string> = {
+  worker: () =>
+    "A worker's thread can't ask a person's computer. Tell your orchestrator what you need from it.",
+  "not-their-thread": () =>
+    "This thread was started by someone else than the person who wrote, so it can't ask their " +
+    "computer. They can ask in a thread they started themselves.",
+  "other-input": () =>
+    "This turn also took in something the person didn't write (someone else's or another " +
+    `thread's message, someone else's answer to a card, a wake or a notice), so it can't ask their computer. ${AGAIN}`,
+  "no-word": () =>
+    "A message in this turn didn't come straight from the person's desktop app: it was written " +
+    "in a browser or on a phone, started the thread, or waited in the queue. So this turn can't " +
+    `ask their computer. ${AGAIN}`,
+  "grant-over": () =>
+    "It is more than ten minutes since the person's message, so this turn can't ask their " +
+    "computer any more. Ask them to write again from their desktop app; they can do it now.",
+  declined: (how) =>
+    "The person was just offered to lend a folder of their computer to this workspace, and " +
+    `didn't. Don't ask for it again in this turn. They can still do it ${inApp(how, LEND)}.`,
+  "turn-over": () => `The turn that could ask the person's computer is over. ${AGAIN}`,
+  "not-lent": (how) =>
+    "The person wrote from their desktop app, but it lends this workspace no folder. They can " +
+    `lend one ${inApp(how, LEND)}, then write again.`,
+  "not-connected": (how) =>
+    "The person's computer lends this workspace a folder but isn't connected for it now. Ask " +
+    `them to write again in a moment. They can see how lending stands ${inApp(how, LEND)}.`,
+  paused: (how) =>
+    "The person's computer has stopped taking requests until they say otherwise. They can let " +
+    `threads ask again ${inApp(how, LEND)}, then write again.`,
+  unknown: (how) =>
+    "The person's desktop app gave no permission with their message. Most often no folder is " +
+    `lent to this workspace: they can lend one ${inApp(how, LEND)}, then write again. An older ` +
+    "app doesn't say why; updating it may help.",
+};
+
+const refusedWithReason = ({ why, how }: NoDeviceTurn) => ({
+  refused: "no-device-turn" as const,
+  why,
+  message: SAID_NO_TURN[why](how),
 });
 
 const keepEnd = (text: string, most: number) =>
@@ -114,6 +193,13 @@ export const fileText = (bytes: Uint8Array, truncated: boolean): string | undefi
   return undefined;
 };
 
+export type Refusal = DeviceRefused | ReturnType<typeof refusedWithReason>;
+
+/** The turn and the device it may ask, or why there is none. */
+export type DeviceReached =
+  | { readonly ok: true; readonly turn: DeviceTurn; readonly device: OnlineDevice }
+  | { readonly ok: false; readonly result: Refusal };
+
 /** What a call reached: the turn, device and folder it may ask, and the path inside, or why not. */
 export type DeviceTarget<I> =
   | {
@@ -124,7 +210,7 @@ export type DeviceTarget<I> =
       readonly folder: DeviceFolder;
       readonly path: string;
     }
-  | { readonly ok: false; readonly result: ReturnType<typeof refused> };
+  | { readonly ok: false; readonly result: Refusal };
 
 const no = (why: DeviceToolRefusal, folders?: ReadonlyArray<DeviceFolder>) => ({
   ok: false as const,
@@ -136,13 +222,30 @@ interface RequestBy {
   readonly grant: SignedTurnGrant;
   readonly thread: { readonly id: string; readonly title: string };
   readonly actor: { readonly id: string; readonly name: string };
-  readonly folderId: string;
 }
 
-type Outcome<A> =
+export type Outcome<A> =
   | { readonly kind: "answered"; readonly value: A }
   | { readonly kind: "refused"; readonly why: DeviceRefusalReason }
   | { readonly kind: "gone"; readonly why: "timed-out" | "away" | "turn-changed" };
+
+/**
+ * Sends one request of the turn to its device, and withdraws it when the turn stops being able to
+ * ask. `key` names what is asked: refused for good, the same isn't sent again in the turn. `detail`
+ * is what the audit's event says of it.
+ */
+export type AskWhileBound = <A>(
+  threadId: ThreadId,
+  target: DeviceReached,
+  kind: "exec" | "read" | "list" | "app",
+  key: string,
+  detail: Record<string, unknown>,
+  deadlineMs: number,
+  send: (by: RequestBy) => Effect.Effect<Outcome<A>, unknown>,
+) => Effect.Effect<
+  | (Outcome<A> & { readonly requestId: string })
+  | { readonly kind: "not-sent"; readonly result: Refusal }
+>;
 
 const decisionOf = <I>(
   kind: "exec" | "read" | "list",
@@ -165,7 +268,7 @@ const decisionOf = <I>(
 
 export interface DeviceToolsDeps {
   readonly devices: Pick<Devices, "ownedBy">;
-  readonly turns: Pick<DeviceTurns, "current">;
+  readonly turns: Pick<DeviceTurns, "current" | "standing" | "wantDevice">;
   readonly store: Pick<ThreadStoreShape, "getThread">;
   readonly sink?: EventSinkShape | undefined;
   /** How often a request under way checks that its turn may still ask; a second by default. */
@@ -174,10 +277,10 @@ export interface DeviceToolsDeps {
 
 /**
  * `device_run`, `device_read_file` and `device_list_files`: one request to the computer of the
- * person whose message started this turn, from that computer's app (`docs/design/personal-device.md`,
- * "The tools and the turn binding, as built"). Listed on every session that isn't a worker's, and
- * checked at each call: outside such a turn every call is refused with `no-device-turn`, nothing is
- * asked and the decision hook isn't either. Inside one the hook is asked first, with the folder's
+ * person who wrote this turn's messages, from that computer's app (`makeDeviceTurns`). Listed on
+ * every session that isn't a worker's, and checked at each call: outside such a turn every call is
+ * refused with `no-device-turn` and why, nothing is asked and the decision hook isn't either. Where
+ * their app can still be asked, the person is offered to lend first, and the call waits for it. Inside one the hook is asked first, with the folder's
  * label and the path as the device will take it, then the person on their computer. A request
  * whose turn stops being able to ask is withdrawn.
  */
@@ -199,6 +302,21 @@ export const deviceTools = (deps: DeviceToolsDeps): ReadonlyArray<AppToolDefinit
           data: { ...data, turnId: turn.turnId },
         });
 
+  const reached = (standing: DeviceStanding): DeviceReached => {
+    if (standing.turn === undefined) return { ok: false, result: refusedWithReason(standing.none) };
+    const { turn } = standing;
+    const device = deps.devices.ownedBy(turn.person, turn.workspace, turn.deviceId);
+    return device === undefined ? no("away") : { ok: true, turn, device };
+  };
+
+  const reachWithoutOfferingAFolder = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      const standing = yield* deps.turns.standing(threadId);
+      const why = standing.turn === undefined ? standing.none.why : undefined;
+      if (why === "not-lent") return { ok: false, result: refused("nothing-lent") } as const;
+      return reached(why === "not-connected" ? yield* deps.turns.wantDevice(threadId) : standing);
+    });
+
   const reach = <I extends { readonly folder?: string | undefined }>(
     threadId: ThreadId,
     input: I,
@@ -206,10 +324,9 @@ export const deviceTools = (deps: DeviceToolsDeps): ReadonlyArray<AppToolDefinit
     needs: "read" | "exec",
   ): Effect.Effect<DeviceTarget<I>> =>
     Effect.gen(function* () {
-      const turn = yield* deps.turns.current(threadId);
-      if (turn === undefined) return no("no-device-turn");
-      const device = deps.devices.ownedBy(turn.person, turn.workspace, turn.deviceId);
-      if (device === undefined) return no("away");
+      const asked = reached(yield* deps.turns.wantDevice(threadId));
+      if (!asked.ok) return asked;
+      const { turn, device } = asked;
       if (!device.hello.capabilities.includes(needs)) return no("read-only");
       const folders = device.hello.folders;
       const named = (input.folder ?? "").trim();
@@ -232,23 +349,19 @@ export const deviceTools = (deps: DeviceToolsDeps): ReadonlyArray<AppToolDefinit
       return { kind: "gone", why: "turn-changed" } as const;
     });
 
-  const askWhileBound = <I, A>(
-    threadId: ThreadId,
-    target: DeviceTarget<I>,
-    kind: "exec" | "read" | "list",
-    key: string,
-    detail: Record<string, unknown>,
-    deadlineMs: number,
-    send: (by: RequestBy) => Effect.Effect<Outcome<A>, unknown>,
-  ): Effect.Effect<
-    | (Outcome<A> & { readonly requestId: string })
-    | { readonly kind: "not-sent"; readonly result: ReturnType<typeof refused> }
-  > =>
+  const askWhileBound: AskWhileBound = (threadId, target, kind, key, detail, deadlineMs, send) =>
     Effect.gen(function* () {
       if (!target.ok) return { kind: "not-sent", result: target.result } as const;
-      const { turn, device, folder } = target;
-      if ((yield* deps.turns.current(threadId)) !== turn)
-        return { kind: "not-sent", result: refused("no-device-turn") } as const;
+      const { turn, device } = target;
+      const standing = yield* deps.turns.standing(threadId);
+      if (standing.turn !== turn)
+        return {
+          kind: "not-sent",
+          result:
+            standing.turn === undefined
+              ? refusedWithReason(standing.none)
+              : refused("no-device-turn"),
+        } as const;
       const before = turn.refused.get(key);
       if (before !== undefined) return { kind: "not-sent", result: refused(before) } as const;
       const requestId = randomUUID();
@@ -262,7 +375,6 @@ export const deviceTools = (deps: DeviceToolsDeps): ReadonlyArray<AppToolDefinit
         deviceId: turn.deviceId,
         threadId,
         kind,
-        folder: folder.label,
         ...detail,
       });
       const outcome = yield* Effect.raceFirst(
@@ -274,7 +386,6 @@ export const deviceTools = (deps: DeviceToolsDeps): ReadonlyArray<AppToolDefinit
             id: turn.person,
             name: [...device.owner.name].slice(0, 120).join(""),
           },
-          folderId: folder.id,
         }).pipe(
           Effect.timeoutOption(Duration.millis(deadlineMs)),
           Effect.map((answer) =>
@@ -303,9 +414,9 @@ export const deviceTools = (deps: DeviceToolsDeps): ReadonlyArray<AppToolDefinit
         "Run one command on the computer of the person who sent this turn's message, in a folder " +
         "they lent: `folder` is its name, `cwd` a path inside it, `reason` why you need it, shown " +
         "to them. They are asked on their computer every time and see the command exactly; a " +
-        "refusal is final for this turn. Works only in a turn the person started from their " +
-        "desktop app, for ten minutes from their message, and the computer may go offline at any " +
-        "time. `timeoutSeconds` is at most 600 and never past those ten minutes.",
+        "refusal is final for this turn. Works only in a turn made of messages they wrote in " +
+        "their desktop app, for ten minutes from the last one; when nothing is lent yet, calling " +
+        "this may offer them to lend a folder there. The computer may go offline at any time. `timeoutSeconds` is at most 600 and never past those ten minutes.",
     },
     input: Schema.Struct({
       folder: Schema.optionalKey(Schema.String),
@@ -338,7 +449,7 @@ export const deviceTools = (deps: DeviceToolsDeps): ReadonlyArray<AppToolDefinit
           target,
           "exec",
           JSON.stringify(["exec", target.folder.id, cwd, input.command]),
-          { cwd, command: input.command },
+          { folder: target.folder.label, cwd, command: input.command },
           timeoutMs + DEVICE_ASK_WAIT_MS + DEVICE_REQUEST_SLACK_MS,
           (by) =>
             Effect.gen(function* () {
@@ -346,6 +457,7 @@ export const deviceTools = (deps: DeviceToolsDeps): ReadonlyArray<AppToolDefinit
               let started = false;
               yield* device.client["device.exec"]({
                 ...by,
+                folderId: target.folder.id,
                 command: input.command,
                 timeoutMs,
                 reason: [...input.reason].slice(0, 1000).join(""),
@@ -409,7 +521,7 @@ export const deviceTools = (deps: DeviceToolsDeps): ReadonlyArray<AppToolDefinit
         "Read one file on the computer of the person who sent this turn's message, in a folder " +
         "they lent: `folder` is its name and `path` a path inside it. They are asked on their " +
         "computer every time; a refusal is final for this turn. Text comes back as text, up to " +
-        "256 KiB. Works only in a turn the person started from their desktop app.",
+        "256 KiB. Works only in a turn made of messages they wrote in their desktop app.",
     },
     input: Schema.Struct({ folder: Schema.optionalKey(Schema.String), path: Schema.String }),
     audience: ["plain", "orchestrator"],
@@ -427,11 +539,12 @@ export const deviceTools = (deps: DeviceToolsDeps): ReadonlyArray<AppToolDefinit
           target,
           "read",
           JSON.stringify(["read", target.folder.id, path]),
-          { path },
+          { folder: target.folder.label, path },
           DEVICE_ASK_WAIT_MS + DEVICE_REQUEST_SLACK_MS,
           (by) =>
             device.client["device.files.read"]({
               ...by,
+              folderId: target.folder.id,
               path,
               maxBytes: DEVICE_TOOL_READ_BYTES,
             }).pipe(
@@ -460,8 +573,9 @@ export const deviceTools = (deps: DeviceToolsDeps): ReadonlyArray<AppToolDefinit
       description:
         "List a folder on the computer of the person who sent this turn's message. With no " +
         "`folder`, names the folders they lent, asking nothing. With one, lists `path` inside it " +
-        "(its top when absent); they are asked on their computer each time. Works only in a turn " +
-        "the person started from their desktop app.",
+        "(its top when absent); they are asked on their computer each time. When nothing " +
+        "is lent yet, calling this may offer them to lend a folder, and waits for it. Works only " +
+        "in a turn made of messages they wrote in their desktop app.",
     },
     input: Schema.Struct({
       folder: Schema.optionalKey(Schema.String),
@@ -485,11 +599,12 @@ export const deviceTools = (deps: DeviceToolsDeps): ReadonlyArray<AppToolDefinit
           target,
           "list",
           JSON.stringify(["list", target.folder.id, path]),
-          { path },
+          { folder: target.folder.label, path },
           DEVICE_ASK_WAIT_MS + DEVICE_REQUEST_SLACK_MS,
           (by) =>
             device.client["device.files.list"]({
               ...by,
+              folderId: target.folder.id,
               path,
               limit: DEVICE_LIST_MAX_ENTRIES,
             }).pipe(
@@ -512,7 +627,12 @@ export const deviceTools = (deps: DeviceToolsDeps): ReadonlyArray<AppToolDefinit
       }),
   });
 
-  return [run, read, list];
+  return [
+    run,
+    read,
+    list,
+    deviceAppTool({ reach: reachWithoutOfferingAFolder, askWhileBound, refused }),
+  ];
 };
 
 /** Registers the device tools where people lend devices to this server, and nowhere else. */

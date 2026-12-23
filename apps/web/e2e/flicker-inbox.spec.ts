@@ -134,7 +134,10 @@ test("workers asking and answered as they carry on add no row for a frame", asyn
 
 test("an approval's publish summary stays on screen while its worker edits", async ({ page }) => {
   await openInbox(page);
-  await page.getByTestId("inbox-item").filter({ hasText: "Allow git push -u origin" }).click();
+  await page
+    .getByTestId("inbox-item")
+    .filter({ hasText: /Sends commits to the shared repository\..*\+2/ })
+    .click();
   const summaries = page.getByTestId("inbox-publish-summary");
   await expect(summaries.first()).toBeVisible();
   for (const summary of await summaries.all()) await expect(summary).toContainText("changed");

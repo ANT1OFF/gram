@@ -260,7 +260,6 @@ describe("a waiting thread's header chip", () => {
     const chip = screen.getByTestId("pane-machine");
     expect(chip.getAttribute("data-machine-state")).toBe("starting");
     expect(chip.textContent).toBe(WAIT_WORDS.chip.starting);
-    expect(screen.queryByTestId("pane-machine-folder")).toBeNull();
     expect(document.body.textContent).not.toContain("no longer joined");
   });
 

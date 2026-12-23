@@ -109,6 +109,8 @@ library, so another image can take it instead of starting from this one:
 COPY --from=ghcr.io/<owner>/gram-host:<version> /opt/gram-host /opt/gram-host
 ```
 
+`--target host-files --output <folder>` builds that folder alone, onto your disk.
+
 The image runs `gram-host run` as the user `gram` and listens on nothing. It keeps its join and
 key in `/home/gram/.gram-host`, so put `/home/gram` on a volume and join once:
 

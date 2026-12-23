@@ -1,6 +1,6 @@
 import { composite, contrastRatio, derivePalette, isGradientId, type Palette } from "@gram/themes";
 import { XIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { createContext, useContext, useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { ColorField } from "@/components/ui/color-field";
@@ -54,6 +54,9 @@ const patched = (style: SurfaceStyle | undefined, patch: Patch): SurfaceStyle =>
 const save = (styles: SurfaceStyles, look: string | undefined) =>
   themeStore.getState().setTheme({ surfaceStyles: formatSurfaceStyles(styles, look) });
 
+/** Whether the app, which draws the floating tuner, is on the page. */
+export const DrawsSurfaceTuner = createContext(true);
+
 /** Settings → Appearance: a colour, an opacity and a blur for cards, the sidebar and the top bar. */
 export function SurfaceStylesRow({
   stored,
@@ -64,6 +67,7 @@ export function SurfaceStylesRow({
   palette: Palette | undefined;
   shown: ShownGradient | undefined;
 }) {
+  const tunes = useContext(DrawsSurfaceTuner);
   if (!palette) return null;
   const effective = effectiveSurfaces(stored, palette, shown);
   const { colors } = derivePalette(shown?.palette ?? palette);
@@ -95,14 +99,16 @@ export function SurfaceStylesRow({
             <span key={index} className="block h-6 w-5" style={{ background: fill }} />
           ))}
         </div>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => themeStore.getState().setSurfaceTuner(true)}
-          data-testid="surface-tuner-open"
-        >
-          Tune over the app
-        </Button>
+        {tunes && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => themeStore.getState().setSurfaceTuner(true)}
+            data-testid="surface-tuner-open"
+          >
+            Tune over the app
+          </Button>
+        )}
       </div>
     </SettingRow>
   );

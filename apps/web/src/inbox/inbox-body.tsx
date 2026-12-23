@@ -414,12 +414,7 @@ function InboxRow({
     .filter((part) => part !== undefined && part !== "")
     .join(" · ");
   const age = item.at === undefined ? undefined : formatRelative(item.at, now);
-  const whole = [
-    [item.title, item.command].filter(Boolean).join(" "),
-    [where, age].filter(Boolean).join(" · "),
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const whole = [item.title, [where, age].filter(Boolean).join(" · ")].filter(Boolean).join("\n");
   return (
     <div
       id={`inbox-row-${index}`}
@@ -461,12 +456,6 @@ function InboxRow({
           )}
         >
           {title}
-          {item.command !== undefined && (
-            <>
-              {" "}
-              <code className="font-mono text-meta">{item.command}</code>
-            </>
-          )}
         </span>
         <span
           className={cn(

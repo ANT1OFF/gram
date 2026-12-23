@@ -6,6 +6,7 @@ export * from "./css.ts";
 export * from "./gradient-ids.ts";
 export * from "./gradients.ts";
 export * from "./looks.ts";
+export * from "./named.ts";
 export * from "./palette.ts";
 export * from "./palette-data.ts";
 export * from "./presets.ts";

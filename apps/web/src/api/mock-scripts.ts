@@ -525,6 +525,21 @@ const RETRY_PATCH = {
   ],
 };
 
+const FLAKY_STEPS = [
+  { content: "Reproduce the flake", activeForm: "Reproducing the flake" },
+  { content: "Switch the test to the fake clock", activeForm: "Switching to the fake clock" },
+  { content: "Push the branch", activeForm: "Pushing the branch" },
+  { content: "Look for sibling tests", activeForm: "Looking for sibling tests" },
+];
+
+const flakyPlan = (done: number): Step => ({
+  kind: "plan",
+  items: FLAKY_STEPS.map((step, index) => ({
+    ...step,
+    status: index < done ? "completed" : index === done ? "inProgress" : "pending",
+  })),
+});
+
 export const flakyScript: Script = (_input, ids) => {
   const m = ids();
   const sub = ids();
@@ -532,19 +547,7 @@ export const flakyScript: Script = (_input, ids) => {
   const task = ids();
   return [
     status("running", "Thinking…"),
-    {
-      kind: "plan",
-      items: [
-        {
-          content: "Reproduce the flake",
-          status: "inProgress",
-          activeForm: "Reproducing the flake",
-        },
-        { content: "Switch the test to the fake clock", status: "pending" },
-        { content: "Push the branch", status: "pending" },
-        { content: "Look for sibling tests", status: "pending" },
-      ],
-    },
+    flakyPlan(0),
     ...start(m, { agent: "claude", model: "opus" }),
     {
       kind: "usage",
@@ -599,6 +602,7 @@ export const flakyScript: Script = (_input, ids) => {
       },
       900,
     ),
+    flakyPlan(1),
     chunk(m, { type: "data-chapter", id: "ch-2", data: { id: "ch-2", title: "Fix" } }),
     ...text(m, "t2", "Confirmed: 3 of 20 runs fail. Switching the test to the fake clock."),
     status("running", "Editing retry.test.ts…"),
@@ -613,6 +617,7 @@ export const flakyScript: Script = (_input, ids) => {
       },
       RETRY_PATCH,
     ),
+    flakyPlan(2),
     ...text(m, "t3", "The test passes 20/20 now. I'd like to push the branch."),
     ...toolCall(
       m,
@@ -737,15 +742,7 @@ export const flakyScript: Script = (_input, ids) => {
       "Done. Summary:\n\n- `retry.test.ts` uses `useFakeTimers()`; **20/20** passes\n- Branch pushed\n- Two sibling tests have the same problem; I've offered a follow-up task for one of them.\n\n```ts\nconst clock = useFakeTimers();\nawait clock.tickAsync(100);\n```",
     ),
     ...finish(m),
-    {
-      kind: "plan",
-      items: [
-        { content: "Reproduce the flake", status: "completed" },
-        { content: "Switch the test to the fake clock", status: "completed" },
-        { content: "Push the branch", status: "completed" },
-        { content: "Look for sibling tests", status: "completed" },
-      ],
-    },
+    flakyPlan(FLAKY_STEPS.length),
     {
       kind: "usage",
       usage: {

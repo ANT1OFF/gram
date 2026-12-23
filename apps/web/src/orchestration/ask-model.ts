@@ -1,15 +1,15 @@
-import {
-  approvalSubject,
-  type ApprovalRequest,
-  type Checkout,
-  type MemoryQuestion,
-  type PendingRequest,
-  type QuestionChoice,
-  type RequestAnswer,
-  type RequestId,
-  type ThreadId,
-  type WorkerQuestion,
-  type WorkspaceId,
+import type {
+  ApprovalRequest,
+  Checkout,
+  MemoryQuestion,
+  PendingRequest,
+  PlainApproval,
+  QuestionChoice,
+  RequestAnswer,
+  RequestId,
+  ThreadId,
+  WorkerQuestion,
+  WorkspaceId,
 } from "@gram/contracts";
 
 import {
@@ -23,13 +23,12 @@ import {
   DENY,
   deniedDone,
   limitPauseAsk,
-  approvalExtras,
   mustReadDetails,
   opensDetails,
   type AlwaysRule,
-  type ApprovalDetailField,
   type ApprovalDetails,
 } from "@/thread/request-model";
+import { plainRequest, wholeRequest, type WholeRequest } from "@/thread/plain-request";
 
 import type { InboxEntry, InboxGroup } from "./inbox-model";
 
@@ -175,22 +174,20 @@ export interface Ask {
   readonly memory?: MemoryAsk | undefined;
   readonly worker?: WorkerQuestionAsk | undefined;
   readonly icon: "approval" | "question" | "plan";
-  /** Words before `command`, or the whole title when there is none. */
+  /** What it asks, or in one plain sentence what an approval would do. */
   readonly lead: string;
-  /** The exact command, path or URL, shown whole; never paraphrased. */
-  readonly command?: string | undefined;
-  /** The input's other arguments, which the same Allow covers. */
-  readonly extras: readonly ApprovalDetailField[];
+  /** What to know before an approval is given (`plainRequest`), under its sentence. */
+  readonly plain?: Pick<PlainApproval, "marks" | "caution"> | undefined;
   readonly description?: string | undefined;
   /** Each option's screenshot and "Open mock", and "Open mocks", for a question with pictures. */
   readonly visuals?: AskVisuals | undefined;
-  /** The whole input, behind Details, when there is more to it than `command` and `extras`. */
-  readonly details?: ApprovalDetails | undefined;
+  /** The whole input, behind a press. */
+  readonly details?: ApprovalDetails | WholeRequest | undefined;
   /** Shows `details` without the fold (`opensDetails`): where a sent worker goes, say. */
   readonly detailsOpen?: boolean | undefined;
   /** Who asks and where an allowed command runs, behind Details. */
   readonly members: readonly AskMember[];
-  /** "× 3" after the command for a group. */
+  /** "× 3" after the sentence for a group. */
   readonly count: number;
   /** The feature, then who asks. */
   readonly context: string;
@@ -304,7 +301,6 @@ export const askOf = (group: InboxGroup): Ask => {
     group,
     count: group.entries.length,
     context: contextOf(group),
-    extras: [],
     members: group.entries.map(({ title, project, checkout }) => ({ title, project, checkout })),
   };
   const open = (label: string): AskOption => ({
@@ -362,32 +358,24 @@ export const askOf = (group: InboxGroup): Ask => {
       },
     ];
     const summary = appToolSummary(request);
-    const extras = approvalExtras(request);
-    const more =
-      Object.keys(request.input).length > 1 + extras.length ||
-      extras.some((field) => field.value.endsWith("…"));
-    const details = summary !== undefined || more ? approvalDetails(request) : undefined;
     if (summary !== undefined) {
       return {
         ...base,
         icon: "approval",
         lead: summary,
-        details,
+        details: approvalDetails(request),
         ...(opensDetails(request) ? { detailsOpen: true } : {}),
         options,
       };
     }
-    const isCommand = typeof request.input["command"] === "string";
+    const plain = plainRequest(request);
     return {
       ...base,
       icon: "approval",
-      lead: isCommand
-        ? "Allow"
-        : (request.title?.replace(/\?$/, "") ?? `Allow ${request.displayName}`),
-      command: approvalSubject(request),
-      extras,
-      description: request.description,
-      details,
+      lead: plain.says,
+      plain,
+      description: plain.said,
+      details: wholeRequest(request),
       options,
     };
   }
@@ -454,7 +442,6 @@ export const memoryAskOf = (
     icon: "question" as const,
     lead: question.text,
     description: question.detail,
-    extras: [],
     members: [],
     count: 1,
     context: "orchestrator",
@@ -513,7 +500,6 @@ export const workerAskOf = (workspaceId: WorkspaceId, question: WorkerQuestion):
     icon: "question" as const,
     lead: question.question,
     description: workerQuestionDescription(question),
-    extras: [],
     members: [{ title: question.title }],
     count: 1,
     context: question.title || question.feature,

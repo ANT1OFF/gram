@@ -11,6 +11,7 @@ import type { NeedsYouItem } from "@/orchestration/needs-you-items";
 import { useNeedsYouActions } from "@/orchestration/needs-you-row";
 import { AskDetails } from "@/orchestration/ask-stack";
 import { useAskStackStore } from "@/orchestration/ask-stack-store";
+import { ApprovalCautions } from "@/thread/plain-request-view";
 import { imageDataUrl, useCheckoutImage } from "@/panels/files/image-preview";
 
 import { ResizeGrip, sizedStyle } from "./companion-resize";
@@ -207,11 +208,7 @@ function Decision({
           tabIndex={-1}
           className="font-heading text-title text-pretty outline-none"
         >
-          {approval && item.command !== undefined ? (
-            "Run this command?"
-          ) : (
-            <WithCode text={ask?.lead ?? item.title} />
-          )}
+          <WithCode text={ask?.lead ?? item.title} />
         </h2>
         {ask?.context !== undefined && ask.context !== "" && (
           <p className="text-meta text-subtle">{ask.context}</p>
@@ -222,21 +219,7 @@ function Decision({
           </p>
         )}
       </div>
-      {item.command !== undefined && (
-        <pre className="companion-inset max-h-56 overflow-auto rounded-xl px-3.5 py-3 font-mono text-meta leading-relaxed whitespace-pre-wrap break-all">
-          {item.command}
-        </pre>
-      )}
-      {ask !== undefined && ask.extras.length > 0 && (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-meta">
-          {ask.extras.map((field) => (
-            <div key={field.label} className="contents">
-              <dt className="text-subtle">{field.label}</dt>
-              <dd className="min-w-0 font-mono break-all">{field.value}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
+      <ApprovalCautions {...ask?.plain} />
       {ask !== undefined && (
         <div data-testid="companion-decide-details" className="text-meta">
           {ask.count > 1 && (

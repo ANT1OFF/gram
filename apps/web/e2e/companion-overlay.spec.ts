@@ -153,7 +153,7 @@ test("after a press on the companion's words, the page's approval keys answer no
   const card = page
     .getByTestId("app-shell")
     .getByTestId("approval-card")
-    .filter({ hasText: "echo under the companion" });
+    .filter({ hasText: "Prints text." });
   await expect(card).toBeVisible();
   const shownAt = Date.now();
 

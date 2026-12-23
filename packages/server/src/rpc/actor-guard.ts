@@ -232,6 +232,7 @@ export const UNRECORDED_RPCS: ReadonlySet<string> = new Set([
   "projects.scripts",
   "sessions.list",
   "sessions.preview",
+  "thread.deviceWanted",
   "thread.joinTargets",
   "thread.promptHistory",
   "thread.stash.list",

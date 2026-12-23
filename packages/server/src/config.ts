@@ -219,6 +219,14 @@ export const appLabelOf = (
     ? undefined
     : `${config.appVersion}${config.appBuild === undefined ? "" : ` (${config.appBuild.slice(0, 7)})`}`;
 
+/**
+ * Whether a platform runs this server for the people signed in to it. Its own setup and faults are
+ * then the platform's, so agents aren't offered tools for them: nobody here could approve the card.
+ */
+export const runByPlatform = (
+  config: Pick<ServerConfigShape, "embedding" | "headless"> | undefined,
+): boolean => config?.embedding === true && config.headless === true;
+
 /** Refuses an unavailable app feature even when a caller bypasses the UI's visibility gate. */
 export const refuseUnavailable = (feature: RuntimeFeatureId): Effect.Effect<void, InvalidState> =>
   featureAvailable(feature, {})

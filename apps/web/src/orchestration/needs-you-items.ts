@@ -18,10 +18,8 @@ export interface NeedsYouItem {
   /** What Later puts away and an answer hides: the ask's ids, the wait's key, the failure's ids. */
   readonly ids: readonly string[];
   readonly kind: NeedsYouKind;
-  /** The words a row leads with; an approval's command follows in `command`. */
+  /** The words a row leads with: for an approval, what it would do in one sentence. */
   readonly title: string;
-  /** The exact command, path or URL an approval covers, shown whole. */
-  readonly command?: string | undefined;
   /** The thread it belongs to, by title; "Orchestrator" for the workspace's own questions. */
   readonly where: string;
   /** The workspace it is in, by name, and its id; none for the threads outside any. */
@@ -72,10 +70,6 @@ export interface NeedsYouThread {
   readonly waits?: readonly WaitItem[] | undefined;
 }
 
-/** What a row says, the command after the words when there is one: for labels and hints. */
-export const itemText = (item: Pick<NeedsYouItem, "title" | "command">): string =>
-  item.command === undefined ? item.title : `${item.title} ${item.command}`;
-
 const BRIEF_MAX = 56;
 const BRIEF_BREAK = /:\s|\s[—–]\s|;\s|[.?!]\s+(?=\S)/u;
 
@@ -83,7 +77,7 @@ const BRIEF_BREAK = /:\s|\s[—–]\s|;\s|[.?!]\s+(?=\S)/u;
  * What a list row calls an item: its words, made short enough for one line. A question that says
  * what it is about first ("A refund webhook that keeps failing: retry for 24 hours, or 72?") is
  * called by that ("A refund webhook that keeps failing"); a long one is cut at a word. The whole
- * question, and its choices, stay in the detail pane. An approval's command follows as it is.
+ * question, and its choices, stay in the detail pane.
  */
 export const briefTitle = (item: Pick<NeedsYouItem, "title" | "kind">): string => {
   const words = item.title.trim().replace(/\s+/gu, " ");
@@ -105,7 +99,6 @@ const askItem = (
     ids: ask.ids,
     kind: ask.icon,
     title: ask.lead,
-    command: ask.command,
     owned: true,
     ask,
   };

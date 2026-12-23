@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AppHost, GateApp } from "./app-use.ts";
 import { browser, fakeServer } from "./hosted-fake.ts";
 import {
   type DeviceSecrets,
@@ -385,6 +386,31 @@ describe("this machine as a personal device", () => {
       lending: "off",
       folders: [],
     });
+  });
+
+  it("lends no folder only where the app lends one of its apps, and that again after a restart", async () => {
+    const lent = new Map<string, GateApp>();
+    const apps: AppHost = {
+      lent: (_, workspace) => (workspace === "w1" ? lent : new Map()),
+      open: () => new Promise(() => undefined),
+    };
+    const { device, store } = await setUp({ apps });
+    await device.signIn(origin);
+    const none = { folders: [], readOnly: false };
+    expect(await device.lend(origin, "w1", none)).toMatchObject({ ok: false });
+    lent.set("a-0123456789abcdef", { label: "Numbers", identity: "com.apple.iWork.Numbers" });
+    expect(await device.lend(origin, "w1", none)).toEqual({ ok: true });
+    await vi.waitFor(() => expect(dials).toHaveLength(1));
+    await device.close();
+
+    const again = await setUp({ apps }, store);
+    const workspace = () => again.device.state().servers[0]?.workspaces[0];
+    await again.waitFor(() => workspace() !== undefined);
+    expect(workspace()?.lending).toBe("resume");
+    lent.clear();
+    expect(await again.device.resume(origin, "w1")).toMatchObject({ ok: false });
+    lent.set("a-0123456789abcdef", { label: "Numbers", identity: "com.apple.iWork.Numbers" });
+    expect(await again.device.resume(origin, "w1")).toEqual({ ok: true });
   });
 
   it("won't resume a folder that was swapped for another while the app was closed", async () => {

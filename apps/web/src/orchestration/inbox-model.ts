@@ -63,7 +63,12 @@ const approvalKey = (entry: InboxEntry): string | undefined =>
   entry.request.kind === "approval" &&
   entry.feature !== undefined &&
   !mustReadDetails(entry.request)
-    ? [entry.feature, entry.request.toolName, canonicalJson(entry.request.input)].join("\0")
+    ? [
+        entry.feature,
+        entry.request.toolName,
+        canonicalJson(entry.request.input),
+        ...(entry.request.warnings ?? []),
+      ].join("\0")
     : undefined;
 
 /**

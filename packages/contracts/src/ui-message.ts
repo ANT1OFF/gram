@@ -13,7 +13,7 @@ import {
 import type { ConversationRef } from "./conversations.ts";
 import type { ScreenContext } from "./companion-awareness.ts";
 import type { DreamReport } from "./dreams.ts";
-import { TaskId, TurnId, WorkspaceId } from "./ids.ts";
+import { MessageId, TaskId, TurnId, WorkspaceId } from "./ids.ts";
 import type {
   Handoff,
   MemoryWrite,
@@ -85,6 +85,12 @@ export const MessageMetadataSchema = Schema.Struct({
    * is the resume point for "rewind to after this message".
    */
   agentMessageIds: Schema.optionalKey(Schema.Array(Schema.String)),
+  /**
+   * On a reply the agent went on with after a steer, which its events name by its first message:
+   * that message, and how many of the reply's chunks came before this one. Gram splits a reply it
+   * hears again after a restart by it.
+   */
+  continues: Schema.optionalKey(Schema.Struct({ messageId: MessageId, after: Schema.Number })),
   /**
    * On a user-role message, who wrote it (`UserInput.author`): `user` only for what the user typed,
    * `server` for Gram's notices. Absent where the server established neither.

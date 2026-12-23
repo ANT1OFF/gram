@@ -32,7 +32,7 @@ import {
 import { AskItem } from "@/orchestration/ask-stack";
 import { useAskStackStore } from "@/orchestration/ask-stack-store";
 import { FailureRowView } from "@/orchestration/failures-card-body";
-import { itemText, type NeedsYouItem } from "@/orchestration/needs-you-items";
+import type { NeedsYouItem } from "@/orchestration/needs-you-items";
 import { useDerivedAsks } from "@/orchestration/needs-you-store";
 import { canDismiss, kindOf, useNeedsYouActions } from "@/orchestration/needs-you-row";
 import { memoryQuestionCard, workerQuestionCard } from "@/orchestration/question-card-model";
@@ -459,7 +459,7 @@ export function InboxDetail({
                 <Button
                   size="icon-xs"
                   variant="ghost"
-                  aria-label={`Later: ${itemText(item)}`}
+                  aria-label={`Later: ${item.title}`}
                   data-testid="inbox-later"
                   onClick={() => actions.later(item)}
                 />
@@ -475,7 +475,7 @@ export function InboxDetail({
                   <Button
                     size="icon-xs"
                     variant="ghost"
-                    aria-label={`Dismiss: ${itemText(item)}`}
+                    aria-label={`Dismiss: ${item.title}`}
                     data-testid="inbox-dismiss"
                     onClick={() => actions.dismiss(item)}
                   />
@@ -495,12 +495,6 @@ export function InboxDetail({
           item.title !== kind.label && (
             <p data-testid="inbox-card-summary" className="px-2 pb-1 text-reading break-words">
               {item.title}
-              {item.command !== undefined && (
-                <>
-                  {" "}
-                  <code className="font-mono text-body break-all">{item.command}</code>
-                </>
-              )}
             </p>
           )
         ) : item.ask !== undefined ? (
@@ -552,7 +546,7 @@ export function InboxDetail({
           <Button
             size="sm"
             variant="ghost"
-            aria-label={`Later: ${itemText(item)}`}
+            aria-label={`Later: ${item.title}`}
             data-testid="inbox-later"
             onClick={() => actions.later(item)}
           >
@@ -563,7 +557,7 @@ export function InboxDetail({
             <Button
               size="sm"
               variant="ghost"
-              aria-label={`Dismiss: ${itemText(item)}`}
+              aria-label={`Dismiss: ${item.title}`}
               data-testid="inbox-dismiss"
               onClick={() => actions.dismiss(item)}
             >

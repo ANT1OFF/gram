@@ -157,6 +157,26 @@ export class MessageAccumulator {
     return false;
   }
 
+  /** Becomes `message`, which a Gram stored: its tool calls can still end, its text is over. */
+  adopt(message: GramUIMessage): void {
+    const { parts, metadata } = structuredClone(message);
+    this.parts.length = 0;
+    for (const known of [this.textParts, this.reasoningParts, this.toolParts]) known.clear();
+    this.metadata = { ...this.metadata, ...metadata };
+    for (const part of parts) {
+      const loose: Part = { ...part };
+      this.parts.push(loose);
+      if (typeof loose["toolCallId"] === "string" && part.type !== "data-tool-image")
+        this.toolParts.set(loose["toolCallId"], loose);
+    }
+  }
+
+  /** The message's parts as they stand, read-only: `snapshot` without the copy. */
+  get said(): GramUIMessage["parts"] {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- as in `snapshot`
+    return this.parts as unknown as GramUIMessage["parts"];
+  }
+
   snapshot(): GramUIMessage {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- each part is built from its GramUIMessageChunk by the AI SDK's own rules; the loose Part records can't name the part union
     return structuredClone({

@@ -17,6 +17,8 @@ import type {
   RestoreWorktreeResult,
   ReviewMonitorResult,
   SendResult,
+  DeviceNoGrant,
+  DeviceOfferAnswer,
   SignedTurnGrant,
   StartSessionResult,
   TaskId,
@@ -73,18 +75,38 @@ export interface ThreadsApi {
   createThread(input: CreateThreadInput): Promise<Thread>;
   /**
    * `deviceGrant`: the grant a device the person lends signed for this message, which lets the
-   * turn it starts ask that device (`thread.send`).
+   * turn it starts ask that device (`thread.send`). `deviceNone`: why the desktop app gave none.
    */
   send(
     threadId: ThreadId,
     input: UserInput,
-    options?: { readonly deviceGrant?: SignedTurnGrant },
+    options?: { readonly deviceGrant?: SignedTurnGrant; readonly deviceNone?: DeviceNoGrant },
   ): Promise<SendResult>;
   /**
    * Into the running turn, after the tool calls under way; with `interrupt`, the turn stops now
    * and the agent answers it.
    */
-  steer(threadId: ThreadId, input: UserInput, options?: { interrupt?: boolean }): Promise<void>;
+  steer(
+    threadId: ThreadId,
+    input: UserInput,
+    options?: {
+      readonly interrupt?: boolean;
+      readonly deviceGrant?: SignedTurnGrant;
+      readonly deviceNone?: DeviceNoGrant;
+    },
+  ): Promise<void>;
+  /** Until the turn of the message sent with `offer` wants the person's computer, or can't. */
+  deviceWanted(
+    threadId: ThreadId,
+    offer: string,
+    signal?: AbortSignal,
+  ): Promise<{ readonly wanted: boolean }>;
+  /** What the desktop app answered once the turn wanted it (`thread.deviceAnswer`). */
+  deviceAnswer(
+    threadId: ThreadId,
+    offer: string,
+    answer: DeviceOfferAnswer,
+  ): Promise<{ readonly bound: boolean }>;
   interrupt(threadId: ThreadId): Promise<void>;
   /** Resumes a thread waiting out a provider limit now. */
   resumeLimitWait(threadId: ThreadId): Promise<void>;

@@ -503,6 +503,10 @@ Gram sends no credential to it, and the variable holds none: the address is `htt
 `http:` on loopback only, with no user, password, query or fragment in it. Anything else is refused, with a warning
 in the host's log, and the sessions get no machine server.
 
+`{threadId}` in the address's path is replaced with the id of the session's thread, so a relay can
+tell which thread calls: `http://127.0.0.1:3129/mcp/threads/{threadId}`. The agent can read and
+change what it calls, so take the id as a label and never as proof of who is asking.
+
 - **What wins.** A session whose thread's profile already names a server keeps that server and
   gets no machine server. A confined session and a memory update never get one.
 - **Your lists still apply.** The host checks the session's MCP lists itself before it gives the

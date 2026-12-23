@@ -81,6 +81,8 @@ export interface ThreadSteerOptions extends SteerOptions {
    * `SteerUnconfirmed`, with Gram holding the message. The caller then never sends it again.
    */
   readonly keep?: boolean;
+  /** With `keep`, the id the message gets, so its sender knows it in the turn it reaches. */
+  readonly messageId?: QueueItemId;
 }
 
 export interface CreateThreadInput {

@@ -1,11 +1,17 @@
 import type {
   DeviceId,
+  DeviceNoGrant,
+  DeviceNoGrantReason,
+  DeviceOfferAnswer,
   DeviceRefusalReason,
+  GramUIMessage,
+  QueueItemId,
   SendResult,
   SignedTurnGrant,
   ThreadId,
   TurnId,
 } from "@gram/contracts";
+import { DEVICE_ASK_WAIT_MS, DEVICE_GRANT_TTL_MS } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -13,6 +19,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ServerConfig } from "../config.ts";
 import { ThreadStore, type ThreadStoreShape } from "../persistence/thread-store.ts";
+import { makeQueueItemId } from "../runtime/runtime-state.ts";
+import { TurnAnswers } from "../runtime/turn-answers.ts";
 import type { Devices, OnlineDevice } from "./devices.ts";
 import { turnGrantHolds } from "./keys.ts";
 import { LentDevices } from "./service.ts";
@@ -21,14 +29,46 @@ import { LentDevices } from "./service.ts";
 export interface DeviceTurn {
   readonly threadId: ThreadId;
   readonly turnId: TurnId;
-  /** Whose message started the turn: the device's person, as the front named them. */
+  /** Whose messages are all of the turn's input: the device's person, as the front named them. */
   readonly person: string;
   readonly workspace: string;
   readonly deviceId: DeviceId;
+  /** The grant of their latest message in the turn. */
   readonly grant: SignedTurnGrant;
   /** Requests the device refused for good in this turn, by what they asked. */
   readonly refused: Map<string, DeviceRefusalReason>;
 }
+
+/**
+ * Why a thread's open turn can't ask a computer:
+ *
+ * - `worker`, `not-their-thread`: no turn of this thread can, for the person who wrote.
+ * - `other-input`: something the person didn't write is part of the turn.
+ * - `no-word`: their message came without the desktop app's word, as from a browser or the queue.
+ * - `grant-over`: ten minutes passed since their message.
+ * - `declined`: they were offered to lend a folder in this turn, and didn't.
+ * - `turn-over`: the thread has no open turn.
+ * - the rest: what the app said when they sent the message (`DeviceNoGrantReason`).
+ */
+export type NoDeviceTurnReason =
+  | DeviceNoGrantReason
+  | "worker"
+  | "not-their-thread"
+  | "other-input"
+  | "no-word"
+  | "grant-over"
+  | "declined"
+  | "turn-over";
+
+export interface NoDeviceTurn {
+  readonly why: NoDeviceTurnReason;
+  /** Where in their app the person changes it, as the app worded it. */
+  readonly how?: string | undefined;
+}
+
+export type DeviceStanding =
+  | { readonly turn: DeviceTurn }
+  | { readonly turn?: undefined; readonly none: NoDeviceTurn };
 
 export interface DeviceTurnsOptions {
   readonly devices: Pick<Devices, "list" | "ownedBy">;
@@ -36,10 +76,66 @@ export interface DeviceTurnsOptions {
   readonly origin: string;
   readonly store: Pick<ThreadStoreShape, "getThread" | "lastTurn" | "listTurns" | "turnMessages">;
   readonly now?: () => number;
+  /** How often a wait checks that its turn may still ask; a second by default. */
+  readonly recheckEvery?: Duration.Duration;
 }
 
-/** How long a check waits on a message being sent with a grant, to see whether it binds. */
+/** How long a check waits on a message being sent, to see whether it binds. */
 export const BIND_WAIT = Duration.seconds(3);
+const DEVICE_CONNECTS_WITHIN_MS = 5_000;
+const PAGE_LISTENS_WITHIN_MS = 1_000;
+const THREADS_MOST = 1_000;
+const MESSAGES_MOST = 200;
+
+interface WrittenByPerson {
+  readonly person: string;
+  signed?: { readonly grant: SignedTurnGrant; readonly device: OnlineDevice } | undefined;
+  none: NoDeviceTurn;
+  offer?: string | undefined;
+}
+
+interface OpenTurn {
+  readonly id: TurnId;
+  readonly refused: Map<string, DeviceRefusalReason>;
+  hadOtherInput: boolean;
+  declinedToLend: boolean;
+  offering?: Deferred.Deferred<void> | undefined;
+  bound?: { -readonly [K in keyof DeviceTurn]: DeviceTurn[K] } | undefined;
+}
+
+interface Kept {
+  readonly starts: Map<string, WrittenByPerson>;
+  readonly joins: Map<string, WrittenByPerson>;
+  open?: OpenTurn | undefined;
+}
+
+interface Page {
+  readonly threadId: ThreadId;
+  readonly person: string;
+  readonly wanted: Deferred.Deferred<void>;
+  readonly answer: Deferred.Deferred<DeviceOfferAnswer>;
+  offeredFor?: WrittenByPerson | undefined;
+}
+
+const keepLatest = <V>(map: Map<string, V>, key: string, value: V, most: number) => {
+  map.delete(key);
+  map.set(key, value);
+  for (const oldest of map.keys()) {
+    if (map.size <= most) break;
+    map.delete(oldest);
+  }
+};
+
+const typedBy = (message: GramUIMessage) =>
+  message.metadata?.author === "user" ? message.metadata.sentBy : undefined;
+
+const none = (why: NoDeviceTurnReason, how?: string): DeviceStanding => ({ none: { why, how } });
+
+const oneLine = (text: string) =>
+  text
+    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}"]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 
 const signerOf = (
   devices: Pick<Devices, "list" | "ownedBy">,
@@ -58,117 +154,362 @@ const signerOf = (
 };
 
 /**
- * Binds a person's device grant to the one turn their message starts, on a thread that person
- * started (or a workspace's orchestrator nobody started) (`docs/design/personal-device.md`,
- * "The tools and the turn binding, as built"), by the id the runtime gave that turn. The binding is
- * made only when the message starts a turn of an idle thread that no other thread spawned, with a
- * device of the person's dialled in for the workspace the grant names: the front's name for this
- * server, which is that workspace's control plane. It holds while that turn is the thread's open one, the grant is in its time and
- * the person's message is the only input the turn has taken: a steer, another thread's message, a
- * wake or a notice joining the turn ends it for good.
+ * Binds a person's device grant to one turn, on a thread that person started (or a workspace's
+ * orchestrator nobody started) and no other thread spawned, with a device of theirs dialled in for
+ * the workspace the grant names: the front's name for this server.
+ *
+ * A turn may ask while it is the thread's open one, every input it has taken is a message that
+ * person wrote from a window of their own (`sending`, `steering`), and the latest of those carries
+ * a grant in its time. So a message they write in the middle of their own turn keeps it, or gives
+ * it, the computer. Another person's message, another thread's, a wake or a notice, or
+ * someone else's answer to a card of the turn, ends that for good, and no later message gives a turn it was in the computer.
+ *
+ * Where their latest message came with the app's word that it can be asked again
+ * (`DeviceNoGrant.offer`), `wantDevice` has the page that sent it ask the app, once for that message.
+ * The app decides what it shows the person, who alone lends. When they didn't, the turn offers no
+ * more.
  */
 export const makeDeviceTurns = (options: DeviceTurnsOptions) => {
   const now = options.now ?? Date.now;
-  const bound = new Map<ThreadId, DeviceTurn>();
+  const recheckEvery = options.recheckEvery ?? Duration.seconds(1);
+  const threads = new Map<string, Kept>();
   const binding = new Map<ThreadId, Deferred.Deferred<void>>();
+  const pages = new Map<string, Page>();
 
-  const lose = (turn: DeviceTurn) => {
-    if (bound.get(turn.threadId) === turn) bound.delete(turn.threadId);
+  const keptOf = (threadId: ThreadId): Kept => {
+    const kept = threads.get(threadId) ?? { starts: new Map(), joins: new Map() };
+    keepLatest(threads, threadId, kept, THREADS_MOST);
+    return kept;
   };
+
+  const threadProblem = (threadId: ThreadId, person: string | undefined) =>
+    options.store.getThread(threadId).pipe(
+      Effect.map((thread): NoDeviceTurn | undefined => {
+        if (thread.spawnedBy !== undefined || thread.role === "dream") return { why: "worker" };
+        const theirs =
+          person === undefined ||
+          thread.startedBy === person ||
+          (thread.startedBy === undefined && thread.role === "orchestrator");
+        return theirs ? undefined : { why: "not-their-thread" };
+      }),
+      Effect.orElseSucceed((): NoDeviceTurn => ({ why: "no-word" })),
+    );
+
+  const signedBy = (threadId: ThreadId, person: string, grant: SignedTurnGrant) => {
+    const device = signerOf(
+      options.devices,
+      person,
+      grant,
+      { origin: options.origin, workspace: grant.grant.workspace, thread: threadId },
+      now(),
+    );
+    return device === undefined ? undefined : { grant, device };
+  };
+
+  const written = (
+    threadId: ThreadId,
+    person: string,
+    grant: SignedTurnGrant | undefined,
+    app: DeviceNoGrant | undefined,
+  ): Effect.Effect<WrittenByPerson> =>
+    Effect.gen(function* () {
+      const problem = yield* threadProblem(threadId, person);
+      const signed =
+        grant === undefined || problem !== undefined
+          ? undefined
+          : signedBy(threadId, person, grant);
+      if (signed !== undefined) return { person, signed, none: { why: "grant-over" } };
+      const how = app?.how === undefined ? "" : oneLine(app.how);
+      const reason: NoDeviceTurn =
+        problem ??
+        (grant !== undefined
+          ? { why: "not-connected" }
+          : app === undefined
+            ? { why: "no-word" }
+            : { why: app.why, ...(how === "" ? {} : { how }) });
+      if (grant !== undefined || app !== undefined)
+        yield* Effect.logInfo(
+          grant === undefined
+            ? "devices: a message from the app has no grant"
+            : "devices: a message's grant binds nothing",
+        ).pipe(Effect.annotateLogs({ threadId, why: reason.why }));
+      return { person, none: reason, offer: problem === undefined ? app?.offer : undefined };
+    });
+
+  const openTurn = (kept: Kept, id: TurnId): OpenTurn => {
+    if (kept.open?.id !== id)
+      kept.open = { id, refused: new Map(), hadOtherInput: false, declinedToLend: false };
+    return kept.open;
+  };
+
+  interface Looked {
+    readonly standing: DeviceStanding;
+    readonly open?: OpenTurn;
+    /** Their latest message in the open turn, when every input is theirs. */
+    readonly latest?: WrittenByPerson;
+  }
+
+  const look = (threadId: ThreadId): Effect.Effect<Looked> =>
+    Effect.gen(function* () {
+      const settling = binding.get(threadId);
+      if (settling !== undefined)
+        yield* Deferred.await(settling).pipe(Effect.timeoutOption(BIND_WAIT), Effect.asVoid);
+      const kept = keptOf(threadId);
+      const last = yield* options.store.lastTurn(threadId);
+      if (last === undefined || last.endedAt !== undefined) return { standing: none("turn-over") };
+      const open = openTurn(kept, last.id);
+      const inputs = (yield* options.store.turnMessages(threadId, last.id)).filter(
+        (message) => message.role === "user",
+      );
+      const messages = inputs.map((message, index) => {
+        const joined = kept.joins.get(message.id);
+        if (joined !== undefined) return typedBy(message) === joined.person ? joined : undefined;
+        return index === 0 ? kept.starts.get(last.id) : undefined;
+      });
+      const person =
+        messages.find((message) => message !== undefined)?.person ??
+        inputs.map(typedBy).find((each) => each !== undefined);
+      const foreign = inputs.some(
+        (message, index) => (messages[index]?.person ?? typedBy(message)) !== person,
+      );
+      const answers = (yield* TurnAnswers).of(last.id);
+      const answeredByOthers = [...answers].some((each) => each !== person);
+      if (foreign || answeredByOthers || (person === undefined && inputs.length > 0))
+        open.hadOtherInput = true;
+      const latest = messages.at(-1);
+      const theirs =
+        !open.hadOtherInput && latest !== undefined && messages.every((each) => each !== undefined);
+      const signed = theirs ? latest.signed : undefined;
+      if (theirs && signed !== undefined && now() < signed.grant.grant.expiresAt) {
+        const { device, grant } = signed;
+        const { bound } = open;
+        if (
+          bound?.person === latest.person &&
+          bound.deviceId === device.deviceId &&
+          bound.workspace === device.workspace
+        ) {
+          bound.grant = grant;
+          return { standing: { turn: bound }, open, latest };
+        }
+        open.bound = {
+          threadId,
+          turnId: last.id,
+          person: latest.person,
+          workspace: device.workspace,
+          deviceId: device.deviceId,
+          grant,
+          refused: open.refused,
+        };
+        return { standing: { turn: open.bound }, open, latest };
+      }
+      const problem = yield* threadProblem(threadId, person);
+      if (problem !== undefined) return { standing: { none: problem }, open };
+      if (open.hadOtherInput) return { standing: none("other-input"), open };
+      if (!theirs) return { standing: none("no-word"), open };
+      const standing: DeviceStanding =
+        signed === undefined && open.declinedToLend
+          ? none("declined", latest.none.how)
+          : { none: signed === undefined ? latest.none : { why: "grant-over" } };
+      return { standing, open, latest };
+    });
+
+  const offerThroughPage = (threadId: ThreadId, open: OpenTurn, latest: WrittenByPerson) =>
+    Effect.gen(function* () {
+      const id = latest.offer;
+      if (id === undefined) return;
+      let page = pages.get(id);
+      for (let waited = 0; page === undefined && waited < PAGE_LISTENS_WITHIN_MS; waited += 50) {
+        yield* Effect.sleep(Duration.millis(50));
+        page = pages.get(id);
+      }
+      latest.offer = undefined;
+      if (page === undefined) return;
+      page.offeredFor = latest;
+      yield* Deferred.succeed(page.wanted, undefined);
+      const moved = Effect.gen(function* () {
+        for (;;) {
+          yield* Effect.sleep(recheckEvery);
+          if ((yield* look(threadId)).latest !== latest) return undefined;
+        }
+      });
+      const answer = yield* Effect.raceFirst(Deferred.await(page.answer), moved).pipe(
+        Effect.timeoutOption(Duration.millis(DEVICE_ASK_WAIT_MS)),
+        Effect.ensuring(Effect.sync(() => pages.delete(id))),
+      );
+      if (answer._tag === "None") open.declinedToLend = true;
+      else if (answer.value !== undefined && "why" in answer.value) {
+        if (answer.value.why === "declined") open.declinedToLend = true;
+        else latest.none = { why: answer.value.why, how: latest.none.how };
+      }
+    });
 
   return {
     /**
-     * Sends `person`'s message with the grant their device signed for it. A grant that doesn't
-     * hold (another person's device, another thread or workspace, out of time, a worker's
-     * thread) binds nothing and the message is sent as any other; so is one the thread queues.
+     * Sends `person`'s message with the grant their device signed for it, or the app's word on why
+     * there is none. A grant that doesn't hold (another person's device, another thread or
+     * workspace, out of time, a worker's thread) binds nothing and the message is sent as any
+     * other; so is one the thread queues.
      */
     sending: <E, R>(
       threadId: ThreadId,
       person: string | undefined,
       signed: SignedTurnGrant | undefined,
       send: Effect.Effect<SendResult, E, R>,
+      app?: DeviceNoGrant,
     ): Effect.Effect<SendResult, E, R> =>
       Effect.gen(function* () {
-        if (signed === undefined || person === undefined) return yield* send;
-        const thread = yield* options.store
-          .getThread(threadId)
-          .pipe(Effect.orElseSucceed(() => undefined));
-        const theirs =
-          thread !== undefined &&
-          thread.spawnedBy === undefined &&
-          thread.role !== "dream" &&
-          (thread.startedBy === person ||
-            (thread.startedBy === undefined && thread.role === "orchestrator"));
-        const device = !theirs
-          ? undefined
-          : signerOf(
-              options.devices,
-              person,
-              signed,
-              { origin: options.origin, workspace: signed.grant.workspace, thread: threadId },
-              now(),
-            );
-        if (device === undefined) {
-          yield* Effect.logInfo("devices: a message's grant binds nothing").pipe(
-            Effect.annotateLogs({ threadId }),
-          );
-          return yield* send;
-        }
+        if (person === undefined) return yield* send;
+        const message = yield* written(threadId, person, signed, app);
         const settled = Deferred.makeUnsafe<void>();
         binding.set(threadId, settled);
-        const result = yield* send.pipe(
+        return yield* send.pipe(
+          Effect.tap((sent) =>
+            Effect.sync(() => {
+              if (!sent.queued && sent.turnId !== undefined)
+                keepLatest(keptOf(threadId).starts, sent.turnId, message, MESSAGES_MOST);
+            }),
+          ),
           Effect.ensuring(
             Effect.sync(() => {
               if (binding.get(threadId) === settled) binding.delete(threadId);
             }).pipe(Effect.andThen(Deferred.succeed(settled, undefined))),
           ),
-          Effect.tap((sent) =>
+        );
+      }),
+    /**
+     * Steers `person`'s message into the running turn, as `sending` sends one: `steer` gives it the
+     * id it is known by there. One that didn't reach the turn counts for nothing, so the same words
+     * coming out of the queue later bind nothing.
+     */
+    steering: <E extends { readonly _tag: string }, R>(
+      threadId: ThreadId,
+      person: string | undefined,
+      signed: SignedTurnGrant | undefined,
+      steer: (messageId?: QueueItemId) => Effect.Effect<void, E, R>,
+      app?: DeviceNoGrant,
+    ): Effect.Effect<void, E, R> =>
+      Effect.gen(function* () {
+        if (person === undefined) return yield* steer();
+        const id = makeQueueItemId();
+        const { joins } = keptOf(threadId);
+        keepLatest(joins, id, yield* written(threadId, person, signed, app), MESSAGES_MOST);
+        yield* steer(id).pipe(
+          Effect.tapError((error) =>
             Effect.sync(() => {
-              if (sent.queued || sent.turnId === undefined) return;
-              bound.set(threadId, {
-                threadId,
-                turnId: sent.turnId,
-                person,
-                workspace: device.workspace,
-                deviceId: device.deviceId,
-                grant: signed,
-                refused: new Map(),
-              });
+              if (error._tag !== "SteerUnconfirmed") joins.delete(id);
             }),
           ),
         );
-        return result;
       }),
     /**
-     * The device turn `threadId` is in now, if any: none yet while its turn hasn't begun, and none
-     * ever again once it is lost (its turn ended, its grant ran out, other input joined it). A
-     * check while a message with a grant is being sent waits to see whether it binds.
+     * The device turn `threadId` is in now, or why it is in none. A check while a message is being
+     * sent waits to see whether it binds.
      */
+    standing: (threadId: ThreadId): Effect.Effect<DeviceStanding> =>
+      Effect.map(look(threadId), ({ standing }) => standing),
     current: (threadId: ThreadId): Effect.Effect<DeviceTurn | undefined> =>
+      Effect.map(look(threadId), ({ standing }) => standing.turn),
+    /**
+     * `standing`, once the person was offered to let this turn ask their computer, where their
+     * latest message allows an offer. Calls made while one offer is out wait for the same one.
+     */
+    wantDevice: (threadId: ThreadId): Effect.Effect<DeviceStanding> =>
       Effect.gen(function* () {
-        const settling = binding.get(threadId);
-        if (settling !== undefined)
-          yield* Deferred.await(settling).pipe(Effect.timeoutOption(BIND_WAIT), Effect.asVoid);
-        const turn = bound.get(threadId);
-        if (turn === undefined) return undefined;
-        const open = yield* options.store.lastTurn(threadId);
-        if (open?.id !== turn.turnId && now() < turn.grant.grant.expiresAt) {
-          const turns = yield* options.store.listTurns(threadId);
-          if (!turns.some((entry) => entry.id === turn.turnId)) return undefined;
+        const { standing, open, latest } = yield* look(threadId);
+        if (standing.turn !== undefined || open === undefined || latest === undefined)
+          return standing;
+        if (open.offering !== undefined) yield* Deferred.await(open.offering);
+        else {
+          if (open.declinedToLend || latest.offer === undefined) return standing;
+          const offering = Deferred.makeUnsafe<void>();
+          open.offering = offering;
+          yield* offerThroughPage(threadId, open, latest).pipe(
+            Effect.ensuring(
+              Effect.suspend(() => {
+                open.offering = undefined;
+                return Deferred.succeed(offering, undefined);
+              }),
+            ),
+          );
         }
-        const inputs = yield* options.store
-          .turnMessages(threadId, turn.turnId)
-          .pipe(Effect.map((messages) => messages.filter((message) => message.role === "user")));
+        return (yield* look(threadId)).standing;
+      }),
+    /** Waits, for the page that sent a message, until its turn wants the computer or can't. */
+    wanted: (
+      threadId: ThreadId,
+      person: string,
+      offerId: string,
+    ): Effect.Effect<{ readonly wanted: boolean }> =>
+      Effect.suspend(() => {
+        if (pages.has(offerId) || pages.size >= THREADS_MOST)
+          return Effect.succeed({ wanted: false });
+        const page: Page = {
+          threadId,
+          person,
+          wanted: Deferred.makeUnsafe<void>(),
+          answer: Deferred.makeUnsafe<DeviceOfferAnswer>(),
+        };
+        pages.set(offerId, page);
+        const over = Effect.gen(function* () {
+          let seen: OpenTurn | undefined;
+          for (;;) {
+            yield* Effect.sleep(recheckEvery);
+            const { latest, open } = yield* look(threadId);
+            if (latest?.offer === offerId) seen = open;
+            else if (seen !== undefined) return yield* Deferred.isDone(page.wanted);
+          }
+        });
+        return Effect.raceFirst(Deferred.await(page.wanted).pipe(Effect.as(true)), over).pipe(
+          Effect.timeoutOption(Duration.millis(DEVICE_GRANT_TTL_MS)),
+          Effect.map((answer) => ({ wanted: answer._tag === "Some" && answer.value })),
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              if (!(exit._tag === "Success" && exit.value.wanted)) pages.delete(offerId);
+            }),
+          ),
+        );
+      }),
+    /**
+     * The app's answer to an offer, from the page `wanted` told. A grant binds only while the
+     * message it was offered for is still the latest of a turn that is all its person's.
+     */
+    answered: (
+      threadId: ThreadId,
+      person: string,
+      offerId: string,
+      answer: DeviceOfferAnswer,
+    ): Effect.Effect<{ readonly bound: boolean }> =>
+      Effect.gen(function* () {
+        const page = pages.get(offerId);
         if (
-          open?.id !== turn.turnId ||
-          open.endedAt !== undefined ||
-          now() >= turn.grant.grant.expiresAt ||
-          inputs.length !== 1
-        ) {
-          lose(turn);
-          return undefined;
+          page === undefined ||
+          page.threadId !== threadId ||
+          page.person !== person ||
+          page.offeredFor === undefined
+        )
+          return { bound: false };
+        const { latest } = yield* look(threadId);
+        if (!("deviceGrant" in answer) || latest === undefined || latest !== page.offeredFor) {
+          yield* Deferred.succeed(page.answer, answer);
+          return { bound: false };
         }
-        return turn;
+        const grant = answer.deviceGrant;
+        let signed = signedBy(threadId, person, grant);
+        for (
+          let waited = 0;
+          signed === undefined && waited < DEVICE_CONNECTS_WITHIN_MS;
+          waited += 250
+        ) {
+          yield* Effect.sleep(Duration.millis(250));
+          signed = signedBy(threadId, person, grant);
+        }
+        if (signed === undefined || pages.get(offerId) !== page) {
+          yield* Deferred.succeed(page.answer, { why: "not-connected" });
+          return { bound: false };
+        }
+        latest.signed = signed;
+        yield* Deferred.succeed(page.answer, answer);
+        return { bound: (yield* look(threadId)).standing.turn !== undefined };
       }),
   };
 };

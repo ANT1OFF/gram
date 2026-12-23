@@ -214,9 +214,7 @@ describe("an ask's notification", () => {
     ).toBeUndefined();
   });
   it("checks the raw input, before any normalizing: a tab, a newline or a bidi mark offers Open", () => {
-    // The stack shows this extra as `/tmp/a b`; the input holds a tab.
     const tab = askFor(entry("a", approval("r-a", { command: "ls", cwd: "/tmp/a\tb" })));
-    expect(tab.extras[0]!.value).toBe("/tmp/a b");
     expect(awayAsk(tab, true)).toMatchObject({ whole: false });
     expect(awayAsk(tab, true).button).toBeUndefined();
     expect(notice(tab).body.endsWith(NOTICE_CUT_LINE)).toBe(true);

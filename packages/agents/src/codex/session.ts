@@ -1052,6 +1052,7 @@ export const makeCodexHost = (
           mapper.changes,
           level ?? false,
           promptsOnce,
+          o.cwd,
         );
         if (card === undefined) {
           emit({

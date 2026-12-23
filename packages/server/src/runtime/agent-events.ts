@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Clock from "effect/Clock";
 import * as FiberMap from "effect/FiberMap";
@@ -30,7 +29,7 @@ import {
   type GramUIMessageChunk,
   listedRow,
   LOCAL_HOST_ID,
-  MessageId,
+  type MessageId,
   type PermissionMode,
   type RequestId,
   type ServerEvent,
@@ -69,6 +68,7 @@ import type { NotifyObservers } from "./runtime-observer.ts";
 import type { UsageLimitReadingsShape } from "../usage/limit-readings.ts";
 import type { FeedWriter } from "./feed-writer.ts";
 import type { KeptSessionsShape } from "./kept-sessions.ts";
+import { makeSplitAfterSteer } from "./reply-splits.ts";
 import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import type { LimitResume } from "./limit-resume.ts";
 import type { MessageQueue } from "./message-queue.ts";
@@ -276,51 +276,7 @@ export const makeAgentEvents = ({
     setStatus,
   });
 
-  const splitAfterSteer = (rt: Runtime, sent: AgentEvent) =>
-    Effect.gen(function* () {
-      const original = "messageId" in sent ? sent.messageId : undefined;
-      const aliased = original === undefined ? undefined : rt.replyAliases.get(original);
-      const event: AgentEvent =
-        aliased === undefined || !("messageId" in sent) ? sent : { ...sent, messageId: aliased };
-      if (event.type !== "chunk" || original === undefined) return event;
-      const { chunk } = event;
-      if (aliased !== undefined && (chunk.type === "finish" || chunk.type === "abort")) {
-        rt.replyAliases.delete(original);
-      }
-      const split = rt.steerSplit;
-      if (split === undefined) return event;
-      const reply = rt.open.get(split.reply);
-      if (split.turnId !== rt.turn?.id || reply === undefined || reply.finished) {
-        rt.steerSplit = undefined;
-        return event;
-      }
-      if (event.messageId !== split.reply) return event;
-      const startsPart =
-        chunk.type === "start-step" ||
-        chunk.type === "text-start" ||
-        chunk.type === "reasoning-start" ||
-        ((chunk.type === "tool-input-start" || chunk.type === "tool-input-available") &&
-          reply.accumulator.toolPart(chunk.toolCallId) === undefined);
-      if (!startsPart || !reply.accumulator.settled()) return event;
-      rt.steerSplit = undefined;
-      const said = reply.accumulator.snapshot().metadata;
-      if (chunk.type !== "start-step")
-        yield* appendChunk(rt, reply.messageId, { type: "finish-step" });
-      yield* appendChunk(rt, reply.messageId, { type: "finish" });
-      rt.toolTimes.delete(reply.messageId);
-      const next = MessageId.make(`reply-${randomUUID()}`);
-      rt.replyAliases.set(original, next);
-      yield* appendChunk(rt, next, {
-        type: "start",
-        messageMetadata: {
-          ...(said?.agent === undefined ? {} : { agent: said.agent }),
-          ...(said?.agentSessionId === undefined ? {} : { agentSessionId: said.agentSessionId }),
-          ...(said?.agentMessageIds === undefined ? {} : { agentMessageIds: said.agentMessageIds }),
-        },
-      });
-      if (chunk.type !== "start-step") yield* appendChunk(rt, next, { type: "start-step" });
-      return { ...event, messageId: next };
-    });
+  const splitAfterSteer = makeSplitAfterSteer(appendChunk);
 
   const handleEvent = (rt: Runtime, sent: AgentEvent) =>
     lockedAfterSteer(
@@ -761,11 +717,11 @@ export const makeAgentEvents = ({
         }
         case "plan":
           yield* plans.setTurnPlan(rt.threadId, event.items);
-          yield* appendDataPart(rt, {
-            type: "data-plan",
-            id: "plan",
-            data: { items: event.items },
-          });
+          yield* appendDataPart(
+            rt,
+            { type: "data-plan", id: "plan", data: { items: event.items } },
+            false,
+          );
           return;
         case "goal":
           yield* plans.setAgentGoal(rt.threadId, event.objective);

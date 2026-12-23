@@ -14,6 +14,7 @@ const SETTLED_MS = 400;
 /** The undo window (`UNDO_MS`) and then some, for an answer to have gone out. */
 const SENT_MS = 8_000;
 const PUSH = "git push -u origin feat/mail-trigger";
+const PUSHES = "Sends commits to the shared repository. × 3";
 
 const seed = async (page: Page, settings: object = {}) => {
   await page.addInitScript(
@@ -83,8 +84,10 @@ test("one card at a time: 1, the thread card's key, answers it everywhere, and u
   // Only one card on screen, whatever the deck holds.
   await expect(quiet(page).getByTestId("quiet-card")).toHaveCount(1);
 
-  await goTo(page, PUSH);
-  await expect(card(page).getByTestId("quiet-command")).toHaveText(PUSH);
+  await goTo(page, PUSHES);
+  await expect(card(page).getByTestId("quiet-title")).toHaveText(PUSHES);
+  await card(page).getByTestId("ask-details").click();
+  await expect(card(page).getByTestId("approval-subject")).toHaveText(PUSH);
   // Enter doesn't answer; an approval's verbs answer to the thread card's keys, on the press.
   await page.keyboard.press("Enter");
   await settle(page);
@@ -100,7 +103,7 @@ test("one card at a time: 1, the thread card's key, answers it everywhere, and u
   await expect.poll(() => total(page)).toBe(before);
 
   // Answered again, it goes out, and the orchestrator's stack doesn't show it either.
-  await goTo(page, PUSH);
+  await goTo(page, PUSHES);
   await settle(page);
   await page.keyboard.press("1");
   await page.clock.runFor(SENT_MS);
@@ -111,7 +114,9 @@ test("one card at a time: 1, the thread card's key, answers it everywhere, and u
   await expect(page.getByTestId("quiet-layer")).toBeHidden();
   await inboxEntry(page).click();
   await expect(page.getByTestId("inbox")).toBeVisible();
-  await expect(page.getByTestId("inbox-item").filter({ hasText: PUSH })).toHaveCount(0);
+  await expect(
+    page.getByTestId("inbox-item").filter({ hasText: /shared repository\..*\+2/ }),
+  ).toHaveCount(0);
 });
 
 test("an approval's rebound chord answers it in Quiet, modifiers and all, and its old key doesn't", async ({
@@ -125,7 +130,7 @@ test("an approval's rebound chord answers it in Quiet, modifiers and all, and it
     }
   });
   await start(page);
-  await goTo(page, PUSH);
+  await goTo(page, PUSHES);
   const deny = card(page).getByTestId("quiet-option").filter({ hasText: "Deny" });
   await expect(deny).toContainText(/(⌥|Alt\+)3/);
   await page.clock.runFor(1_000);
@@ -251,7 +256,7 @@ test("with the companion over Quiet, a press on its words keeps 1 from answering
 }) => {
   await page.clock.install();
   await start(page);
-  await goTo(page, PUSH);
+  await goTo(page, PUSHES);
   const before = await total(page);
   const undo = quiet(page).getByTestId("quiet-undo-line");
 
@@ -264,7 +269,7 @@ test("with the companion over Quiet, a press on its words keeps 1 from answering
   await page.clock.runFor(SETTLED_MS);
   for (const key of ["1", "2", "3", "ControlOrMeta+Enter"]) await page.keyboard.press(key);
   await expect(undo).toHaveCount(0);
-  await expect(card(page)).toContainText(PUSH);
+  await expect(card(page)).toContainText(PUSHES);
   expect(await total(page)).toBe(before);
 
   await page.keyboard.press("Escape");
@@ -297,14 +302,14 @@ test("Quiet that drops in by itself while the companion holds the keyboard answe
   await page.clock.fastForward("06:00");
   await expect(page.getByTestId("quiet-layer")).toBeVisible();
   await page.evaluate(() => window.gramMock!.park("t-flaky" as never, false));
-  await expect(card(page)).toContainText("git push origin fix/flaky-retry");
+  await expect(card(page)).toContainText("Sends commits to the shared repository.");
   const before = await total(page);
   const undo = quiet(page).getByTestId("quiet-undo-line");
   await page.clock.runFor(SETTLED_MS);
   for (const key of ["1", "2", "3", "ControlOrMeta+Enter"]) await page.keyboard.press(key);
   await page.clock.runFor(SETTLED_MS);
   await expect(undo).toHaveCount(0);
-  await expect(card(page)).toContainText("git push origin fix/flaky-retry");
+  await expect(card(page)).toContainText("Sends commits to the shared repository.");
   expect(await total(page)).toBe(before);
 
   // A press on the page gives the keys back: 1 answers the card again.

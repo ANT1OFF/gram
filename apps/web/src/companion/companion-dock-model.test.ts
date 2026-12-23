@@ -11,7 +11,6 @@ import {
   answeredInDock,
   asDockItems,
   bringToFront,
-  clampOf,
   dismissFront,
   dockKeyOf,
   dockOrder,
@@ -57,7 +56,6 @@ const approval = (
     ids: ask.ids,
     kind: "approval",
     title: ask.lead,
-    command: ask.command,
     where: "Fix login redirect",
     threadId: threadId as ThreadId,
     owned: true,
@@ -342,16 +340,8 @@ describe("what a card says", () => {
   it("asks the agent's own words, else Run this command?", () => {
     expect(
       dockTitle(approval(["a"], 1, { command: "bun test", description: "Run the tests" })),
-    ).toBe("Run the tests?");
-    expect(dockTitle(approval(["a"], 1, { command: "bun test" }))).toBe("Run this command?");
-  });
-
-  it("clamps a command past four lines and counts them", () => {
-    expect(clampOf("a\nb\nc\nd")).toEqual({ lines: 4, clamped: false });
-    expect(clampOf(Array.from({ length: 12 }, (_, i) => `line ${i}`).join("\n"))).toEqual({
-      lines: 12,
-      clamped: true,
-    });
+    ).toBe("Runs bun test.");
+    expect(dockTitle(approval(["a"], 1, { command: "bun test" }))).toBe("Runs bun test.");
   });
 
   it("says why a card no longer waits: its group changed, its worker stopped, or it was answered", () => {

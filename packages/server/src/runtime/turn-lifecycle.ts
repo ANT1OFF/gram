@@ -20,6 +20,7 @@ import {
   makeTurnId,
   type Turn,
 } from "./runtime-state.ts";
+import { recallSplits } from "./reply-splits.ts";
 import type { SystemDeliveryFailure } from "./system-delivery.ts";
 import type {
   AgentEvent,
@@ -466,7 +467,7 @@ export const makeTurnLifecycle = ({
       }
       yield* closeOpenMessages(rt);
       rt.steerSplit = undefined;
-      rt.replyAliases.clear();
+      rt.splitReplies.clear();
       const turn = rt.turn;
       if (turn === undefined) return;
       rt.turn = undefined;
@@ -597,7 +598,9 @@ export const makeTurnLifecycle = ({
             ? { ...opening.model, model: rt.servingModel }
             : opening.model,
         lastInputAt: now,
+        ...(adopted === undefined ? {} : { takenUp: true }),
       };
+      if (adopted !== undefined) yield* recallSplits(store, rt, turn);
       rt.turn = turn;
       turnActivity.start(turn.id);
       yield* clearQuiet(rt);
