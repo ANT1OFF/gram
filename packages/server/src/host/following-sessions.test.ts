@@ -2,6 +2,8 @@ import { describe, expect, it } from "@effect/vitest";
 import { HostUnavailable, LOCAL_HOST_ID } from "@gram/contracts";
 import { HostFailed } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 import { followingSessions } from "./following-sessions.ts";
 import type { HostConnection, HostSessionsConnection } from "./protocol.ts";
 
@@ -74,5 +76,30 @@ describe("followingSessions: a steer whose answer was lost", () => {
       );
       expect(failed.steerUnconfirmed).toBeUndefined();
     }),
+  );
+});
+
+describe("followingSessions: a connection that dropped but still counts as the machine's", () => {
+  it.effect("is asked again at a pace, not without pause", () =>
+    Effect.gen(function* () {
+      let asked = 0;
+      const dropping = {
+        hello: { capabilities: [] },
+        sessions: {
+          events: () =>
+            Stream.suspend(() => {
+              asked += 1;
+              return asked > 50
+                ? Stream.never
+                : Stream.fail(new HostUnavailable({ hostId: LOCAL_HOST_ID, message: "dropped" }));
+            }),
+        } as unknown as HostSessionsConnection,
+        gone: () => false,
+      } as unknown as HostConnection;
+      const following = followingSessions(Effect.succeed(dropping));
+      yield* Effect.forkScoped(Stream.runDrain(following.events("h", 0)));
+      yield* TestClock.adjust("1 second");
+      expect(asked).toBe(3);
+    }).pipe(Effect.scoped),
   );
 });

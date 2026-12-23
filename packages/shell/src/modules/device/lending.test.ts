@@ -449,6 +449,31 @@ describe.skipIf(process.platform === "win32")("lending to a hosted server", () =
     await close();
   });
 
+  it("dials again to say so when what is lent changed, and only then", async () => {
+    const { lending, state, dials, client, close } = await setUp();
+    lending.sync();
+    const hello = () =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          return yield* (yield* client())["device.hello"]();
+        }).pipe(Effect.scoped),
+      );
+    await until(() => dials.length === 1, "a dial");
+    expect(await hello()).not.toHaveProperty("apps");
+    lending.sync();
+    expect(lending.running()).toEqual(["w1"]);
+    expect(dials).toHaveLength(1);
+    const app = { label: "Numbers", identity: "com.apple.iWork.Numbers" };
+    state.workspaces = state.workspaces.map((workspace) => ({
+      ...workspace,
+      apps: new Map([["a-0123456789abcdef", app]]),
+    }));
+    lending.sync();
+    await until(() => dials.length === 2, "a dial that names the app");
+    expect((await hello()).apps).toEqual([{ id: "a-0123456789abcdef", label: "Numbers" }]);
+    await close();
+  });
+
   it("waits longer after each dial that fails", async () => {
     const { lending, dials, close } = await setUp({ dialFails: true });
     lending.sync();

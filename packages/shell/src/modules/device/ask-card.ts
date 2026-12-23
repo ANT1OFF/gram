@@ -36,10 +36,8 @@ interface Card {
   readonly view: WebContentsView;
   readonly show: string;
   readonly drawn: AskView;
-  /** Gone once the content didn't fit above it, until the window changes size. */
-  prompt: PaneRect | undefined;
-  /** How tall the content wants to be, once it is drawn. */
-  height: number | undefined;
+  dockAbove: PaneRect | undefined;
+  contentHeight: number | undefined;
   readonly letGo: () => void;
 }
 
@@ -101,10 +99,11 @@ export const makeAskCard = (options: AskCardOptions): AskSurface => {
   };
 
   const place = (shown: Card): boolean => {
-    const { height = 0 } = shown;
-    if (shown.prompt !== undefined && !fitsAbove(shown.prompt, height)) shown.prompt = undefined;
-    const wanted = shown.height ?? Number.MAX_SAFE_INTEGER;
-    const bounds = askCardBounds(roomIn(shown.host), shown.prompt, wanted);
+    const { contentHeight = 0 } = shown;
+    if (shown.dockAbove !== undefined && !fitsAbove(shown.dockAbove, contentHeight))
+      shown.dockAbove = undefined;
+    const wanted = shown.contentHeight ?? Number.MAX_SAFE_INTEGER;
+    const bounds = askCardBounds(roomIn(shown.host), shown.dockAbove, wanted);
     if (bounds === undefined) return false;
     const now = shown.view.getBounds();
     if (
@@ -153,7 +152,7 @@ export const makeAskCard = (options: AskCardOptions): AskSurface => {
         .catch(() => NO_LOOK)
         .then((said) => {
           if (card !== shown) return;
-          shown.prompt = promptIn(host, said);
+          shown.dockAbove = promptIn(host, said);
           resized();
         });
     };
@@ -168,8 +167,8 @@ export const makeAskCard = (options: AskCardOptions): AskSurface => {
       view,
       show,
       drawn,
-      prompt: promptIn(host, look),
-      height: undefined,
+      dockAbove: promptIn(host, look),
+      contentHeight: undefined,
       letGo: () => {
         host.off("resize", hostResized);
         host.off("move", cameBack);
@@ -186,7 +185,7 @@ export const makeAskCard = (options: AskCardOptions): AskSurface => {
       answered,
       resized: (of, height) => {
         if (card !== shown || of !== show) return;
-        shown.height = height;
+        shown.contentHeight = height;
         resized();
       },
       end: gone,
@@ -196,7 +195,7 @@ export const makeAskCard = (options: AskCardOptions): AskSurface => {
       .catch(() => undefined);
     await ready;
     if (card !== shown) return;
-    shown.height = await drawAsk(contents, show, drawn);
+    shown.contentHeight = await drawAsk(contents, show, drawn);
     if (card !== shown) return;
     resized();
     if (card !== shown) return;

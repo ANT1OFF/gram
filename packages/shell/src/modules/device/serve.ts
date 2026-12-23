@@ -95,6 +95,7 @@ const handlersFor = (
         Effect.promise((left) => connection.gate.list(payload, left)),
       "device.files.read": (payload) =>
         Effect.promise((left) => connection.gate.read(payload, left)),
+      "device.app": (payload) => Effect.promise((left) => connection.gate.app(payload, left)),
       "device.cancel": ({ requestId }) => Effect.sync(() => connection.gate.cancel(requestId)),
       "device.token": () =>
         Effect.promise(freshToken).pipe(

@@ -155,10 +155,11 @@ test.describe("the ask window's page", () => {
     await expect(hint).toBeHidden();
     await expect(allow).toBeEnabled();
     // At another size other lines are out of sight, so what was read before doesn't count.
-    await page.setViewportSize({ width: 380, height: 260 });
     await page.locator("#content").evaluate((box) => {
       box.scrollTop = 0;
     });
+    await expect(allow).toBeEnabled();
+    await page.setViewportSize({ width: 380, height: 260 });
     await expect(hint).toBeVisible();
     await expect(allow).toBeDisabled();
   });

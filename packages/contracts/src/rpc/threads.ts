@@ -121,13 +121,16 @@ export const ThreadRpcs = RpcGroup.make(
     },
     error: errors(ThreadNotFound, InvalidState),
   }),
-  /**
-   * Held by the page that sent a message with a `deviceNone.offer`, until the turn asks for the
-   * person's computer (`wanted`), or no longer can. The page then asks the app, which asks the
-   * person, and gives its answer with `thread.deviceAnswer`.
-   */
   Rpc.make("thread.deviceWanted", {
-    payload: { ...threadRef, offer: DeviceOfferId },
+    payload: {
+      ...threadRef,
+      /**
+       * The `deviceNone.offer` of a message the calling page sent. The call is held until the turn
+       * asks for the person's computer (`wanted`), or no longer can. The page then asks the app,
+       * which asks the person, and gives its answer with `thread.deviceAnswer`.
+       */
+      offer: DeviceOfferId,
+    },
     success: Schema.Struct({ wanted: Schema.Boolean }),
     error: errors(ThreadNotFound),
   }),

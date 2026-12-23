@@ -11,12 +11,12 @@ import {
   deviceCommandProblem,
   deviceDialBytes,
   deviceTimeout,
-  displayCommand,
   HostedWorkspace,
   hostedOrigin,
   lengthPrefixed,
   turnGrantBytes,
 } from "./device.ts";
+import { displayCommand } from "./command-display.ts";
 import { agentLoginAttemptAddress, HostedAccount } from "./hosted-agent-login.ts";
 import { DeviceRpcs } from "./rpc/device.ts";
 import { HostRpcs } from "./rpc/host.ts";
@@ -421,6 +421,7 @@ describe("checkHostedDiscovery", () => {
 describe("the device's service", () => {
   it("is exactly these calls, and none of a host's", () => {
     expect([...DeviceRpcs.requests.keys()].toSorted()).toEqual([
+      "device.app",
       "device.cancel",
       "device.exec",
       "device.files.list",
@@ -441,6 +442,7 @@ describe("the device's service", () => {
       folders: [{ id: "f-0123456789abcdef", label: "app" }],
     };
     expect(Object.keys(DeviceHello.fields).toSorted()).toEqual([
+      "apps",
       "capabilities",
       "deviceId",
       "folders",

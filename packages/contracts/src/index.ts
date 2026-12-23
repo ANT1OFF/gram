@@ -99,6 +99,8 @@ export * from "./checkout-repo.ts";
 export * from "./hosts.ts";
 export * from "./machines.ts";
 export * from "./host-protocol.ts";
+export * from "./command-display.ts";
+export * from "./device-app.ts";
 export * from "./device.ts";
 export * from "./device-offer.ts";
 export * from "./hosted-offers.ts";

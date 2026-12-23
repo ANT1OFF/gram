@@ -1,4 +1,4 @@
-import { type CommandDisplay, displayCommand } from "@gram/contracts";
+import { type CommandDisplay, DEVICE_GRANT_TTL_MS, displayCommand } from "@gram/contracts";
 import { commandFacts, commandFactText, shownWord } from "./command-facts.ts";
 import type { AskRequest } from "./gate.ts";
 
@@ -8,9 +8,9 @@ import type { AskRequest } from "./gate.ts";
  * command as it will run, and the facts a parse of it gives.
  */
 export interface AskView {
-  /** "Run a command", "Read a file", "List a folder". */
+  /** "Run a command", "Read a file", "List a folder", "Use an app". */
   readonly heading: string;
-  readonly kind: "exec" | "read" | "list" | "lend";
+  readonly kind: AskRequest["approval"]["kind"] | "lend";
   /** What is offered, in the app's own words, where there is nothing to run or read. */
   readonly body?: string;
   /** The folder a command starts in, as this app resolved it. */
@@ -29,14 +29,14 @@ export interface AskView {
     readonly display: CommandDisplay;
     readonly behind?: boolean;
   }>;
-  /** The command, whole; for a read or a listing, the real path. */
+  /** The command, whole; for a read or a listing, the real path; for an app, its name and identity. */
   readonly target: CommandDisplay;
   readonly targetLabel: string;
   /** For a read: its size, in words. */
   readonly size?: string;
   /** What the command is made of. Never empty for a command, and never a verdict. */
   readonly facts: ReadonlyArray<string>;
-  /** Those of `facts` that say more than which programs run: always in sight. */
+  /** Always in sight: what of `facts` says more than which programs run, or what a yes to an app gives. */
   readonly notable: ReadonlyArray<string>;
   /** Warnings drawn above everything else. */
   readonly warnings: ReadonlyArray<string>;
@@ -89,6 +89,14 @@ export interface AskViewFor {
   readonly folderChanged?: boolean;
 }
 
+const WORDS = {
+  exec: { heading: "Run a command", target: "The command, as it will run", allow: "Run once" },
+  read: { heading: "Read a file", target: "The real path", allow: "Read once" },
+  list: { heading: "List a folder", target: "The real path", allow: "List once" },
+  app: { heading: "Use an app", target: "The app", allow: "Allow" },
+} as const;
+const REFUSE = { exec: "Don't run", read: "Don't read", list: "Don't list", app: "Don't allow" };
+
 export const askView = ({ request, machine, local = time, folderChanged }: AskViewFor): AskView => {
   const { approval } = request;
   const kind = approval.kind;
@@ -138,22 +146,27 @@ export const askView = ({ request, machine, local = time, folderChanged }: AskVi
     if (facts.length === 0) facts = ["Runs nothing Gram can name."];
     notable = facts.filter((fact) => !programs.includes(fact));
   }
+  if (kind === "app")
+    notable = [
+      "Sees this app's windows, and clicks and types in them as you",
+      `Until ${local(request.grantIssuedAt + DEVICE_GRANT_TTL_MS)}, or until you press Stop`,
+    ];
   return {
-    heading: kind === "exec" ? "Run a command" : kind === "read" ? "Read a file" : "List a folder",
+    heading: WORDS[kind].heading,
     kind,
     server: approval.origin,
     folderPath: approval.folder,
     grantLine: `You wrote to this thread from ${machine} at ${local(request.grantIssuedAt)}.`,
     says,
     ...(where === undefined ? {} : { where }),
-    target: kind === "exec" ? request.display : displayCommand(approval.target),
-    targetLabel: kind === "exec" ? "The command, as it will run" : "The real path",
+    target: kind === "exec" || kind === "app" ? request.display : displayCommand(approval.target),
+    targetLabel: WORDS[kind].target,
     ...(request.size === undefined ? {} : { size: bytes(request.size) }),
     facts,
     notable,
     warnings,
-    allowLabel: kind === "exec" ? "Run once" : kind === "read" ? "Read once" : "List once",
-    refuseLabel: kind === "exec" ? "Don't run" : kind === "read" ? "Don't read" : "Don't list",
+    allowLabel: WORDS[kind].allow,
+    refuseLabel: REFUSE[kind],
   };
 };
 

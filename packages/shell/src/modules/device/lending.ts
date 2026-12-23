@@ -19,6 +19,7 @@ import {
   type GateFolder,
   makeDeviceGate,
 } from "./gate.ts";
+import type { AppHost, GateApp } from "./app-use.ts";
 import type { GrantLedger } from "./grants.ts";
 import type { TokenKeeper } from "./hosted.ts";
 import type { AskLimits } from "./limits.ts";
@@ -38,6 +39,8 @@ export interface LentWorkspace {
   readonly folders: ReadonlyMap<string, GateFolder>;
   /** What both the person and the organisation allow: `exec` is left out when either says read. */
   readonly capabilities: ReadonlyArray<DeviceCapability>;
+  /** The apps lent to it; none where the organisation allows only reading. */
+  readonly apps?: ReadonlyMap<string, GateApp>;
 }
 
 /** After the refusals settle, how long they get to reach the server before the hang-up. */
@@ -73,6 +76,8 @@ export interface ServerLendingOptions extends Pick<
   readonly keeper: TokenKeeper;
   readonly grants: GrantLedger;
   readonly limits: AskLimits;
+  /** What drives a lent app. Left out, none is offered. */
+  readonly appHost?: AppHost | undefined;
   /** The workspaces lent to this server now. */
   readonly workspaces: () => ReadonlyArray<LentWorkspace>;
   /** Lending is on, the screen unlocked and the person at the machine. */
@@ -91,7 +96,10 @@ export interface ServerLendingOptions extends Pick<
 }
 
 export interface ServerLending {
-  /** Starts a connection for each workspace lent now, and ends the others. Call on any change. */
+  /**
+   * Starts a connection for each workspace lent now, ends the others, and makes anew one that told
+   * the server of other folders, apps or limits than there are now. Call on any change.
+   */
   readonly sync: () => void;
   /**
    * Dials a workspace again at once if it is waiting to, and waits briefly between the dials
@@ -111,6 +119,7 @@ interface Running {
   gate?: DeviceGate | undefined;
   fiber?: Fiber.Fiber<void> | undefined;
   closing?: boolean;
+  helloSent?: string | undefined;
   nextWaitMs: number;
   dialsAgain?: Deferred.Deferred<void> | undefined;
 }
@@ -141,6 +150,25 @@ export const makeServerLending = (
 
     const lentNow = (id: string) => options.workspaces().find((workspace) => workspace.id === id);
 
+    const { appHost } = options;
+
+    const helloOf = (id: string): DeviceHello => {
+      const workspace = lentNow(id);
+      const apps = [...(workspace?.apps ?? new Map<string, GateApp>()).entries()];
+      return {
+        protocol: DEVICE_PROTOCOL_VERSION,
+        deviceId: options.deviceId,
+        platform: options.platform,
+        capabilities: [...(workspace?.capabilities ?? [])],
+        folders: [...(workspace?.folders ?? new Map<string, GateFolder>()).entries()].map(
+          ([folderId, folder]) => ({ id: folderId, label: folder.label }),
+        ),
+        ...(apps.length === 0
+          ? {}
+          : { apps: apps.map(([appId, { label }]) => ({ id: appId, label })) }),
+      };
+    };
+
     const once = (id: string, entry: Running) =>
       Effect.gen(function* () {
         const held = yield* Effect.promise(() => options.keeper.fresh("device:connect"));
@@ -167,6 +195,15 @@ export const makeServerLending = (
           workspace: id,
           personId: options.personId,
           folders: () => lentNow(id)?.folders ?? new Map<string, GateFolder>(),
+          ...(appHost === undefined
+            ? {}
+            : {
+                apps: {
+                  host: appHost,
+                  lent: () =>
+                    (lendingHere() ? lentNow(id)?.apps : undefined) ?? new Map<string, GateApp>(),
+                },
+              }),
           capabilities: () => (lendingHere() ? (lentNow(id)?.capabilities ?? []) : []),
           present: lendingHere,
           grants: options.grants,
@@ -178,19 +215,9 @@ export const makeServerLending = (
         });
         entry.gate = gate;
         const hello = (): DeviceHello => {
-          const workspace = lentNow(id);
-          return {
-            protocol: DEVICE_PROTOCOL_VERSION,
-            deviceId: options.deviceId,
-            platform: options.platform,
-            capabilities: [...(workspace?.capabilities ?? [])],
-            folders: [...(workspace?.folders ?? new Map<string, GateFolder>()).entries()].map(
-              ([folderId, folder]) => ({
-                id: folderId,
-                label: folder.label,
-              }),
-            ),
-          };
+          const said = helloOf(id);
+          entry.helloSent = JSON.stringify(said);
+          return said;
         };
         const expiry = Effect.gen(function* () {
           for (;;) {
@@ -213,6 +240,7 @@ export const makeServerLending = (
         const started = options.elapsed();
         const end: DeviceServeEnd | "expired" = yield* Effect.raceFirst(served, expiry);
         entry.gate = undefined;
+        entry.helloSent = undefined;
         if (end === "no-token" && options.keeper.signedOut()) return "signed-out";
         return options.elapsed() - started > LENDING_RETRY_MOST_MS ? "lasted" : "failed";
       }).pipe(Effect.scoped);
@@ -275,6 +303,9 @@ export const makeServerLending = (
         if (!lent.has(id))
           void end(id, options.limits.paused() ? "paused" : "away").catch(() => undefined);
       for (const id of lent) {
+        const said = running.get(id)?.helloSent;
+        if (said !== undefined && said !== JSON.stringify(helloOf(id)))
+          void end(id, "away").catch(() => undefined);
         if (running.has(id)) continue;
         const entry: Running = { nextWaitMs: first };
         running.set(id, entry);

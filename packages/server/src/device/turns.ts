@@ -82,15 +82,12 @@ export interface DeviceTurnsOptions {
 
 /** How long a check waits on a message being sent, to see whether it binds. */
 export const BIND_WAIT = Duration.seconds(3);
-/** How long an answered grant waits for its device's connection to show here. */
-const DIAL_WAIT_MS = 5_000;
-/** How long an offer waits for the page that sent the message to say that it listens. */
-const PAGE_WAIT_MS = 1_000;
+const DEVICE_CONNECTS_WITHIN_MS = 5_000;
+const PAGE_LISTENS_WITHIN_MS = 1_000;
 const THREADS_MOST = 1_000;
 const MESSAGES_MOST = 200;
 
-/** A message a person wrote in this thread from a window of their own, and what came with it. */
-interface Written {
+interface WrittenByPerson {
   readonly person: string;
   signed?: { readonly grant: SignedTurnGrant; readonly device: OnlineDevice } | undefined;
   none: NoDeviceTurn;
@@ -100,17 +97,15 @@ interface Written {
 interface OpenTurn {
   readonly id: TurnId;
   readonly refused: Map<string, DeviceRefusalReason>;
-  /** Something the person didn't write was in it once, so it asks nothing any more. */
-  spoiled: boolean;
-  /** They were offered to lend in this turn and didn't: no other offer in it. */
-  declined: boolean;
+  hadOtherInput: boolean;
+  declinedToLend: boolean;
   offering?: Deferred.Deferred<void> | undefined;
   bound?: { -readonly [K in keyof DeviceTurn]: DeviceTurn[K] } | undefined;
 }
 
 interface Kept {
-  readonly starts: Map<string, Written>;
-  readonly joins: Map<string, Written>;
+  readonly starts: Map<string, WrittenByPerson>;
+  readonly joins: Map<string, WrittenByPerson>;
   open?: OpenTurn | undefined;
 }
 
@@ -119,8 +114,7 @@ interface Page {
   readonly person: string;
   readonly wanted: Deferred.Deferred<void>;
   readonly answer: Deferred.Deferred<DeviceOfferAnswer>;
-  /** The message the offer is made for, once the turn wants the computer. */
-  message?: Written | undefined;
+  offeredFor?: WrittenByPerson | undefined;
 }
 
 const keepLatest = <V>(map: Map<string, V>, key: string, value: V, most: number) => {
@@ -212,13 +206,12 @@ export const makeDeviceTurns = (options: DeviceTurnsOptions) => {
     return device === undefined ? undefined : { grant, device };
   };
 
-  /** What `person`'s message came with, as far as it holds. */
   const written = (
     threadId: ThreadId,
     person: string,
     grant: SignedTurnGrant | undefined,
     app: DeviceNoGrant | undefined,
-  ): Effect.Effect<Written> =>
+  ): Effect.Effect<WrittenByPerson> =>
     Effect.gen(function* () {
       const problem = yield* threadProblem(threadId, person);
       const signed =
@@ -245,7 +238,7 @@ export const makeDeviceTurns = (options: DeviceTurnsOptions) => {
 
   const openTurn = (kept: Kept, id: TurnId): OpenTurn => {
     if (kept.open?.id !== id)
-      kept.open = { id, refused: new Map(), spoiled: false, declined: false };
+      kept.open = { id, refused: new Map(), hadOtherInput: false, declinedToLend: false };
     return kept.open;
   };
 
@@ -253,7 +246,7 @@ export const makeDeviceTurns = (options: DeviceTurnsOptions) => {
     readonly standing: DeviceStanding;
     readonly open?: OpenTurn;
     /** Their latest message in the open turn, when every input is theirs. */
-    readonly latest?: Written;
+    readonly latest?: WrittenByPerson;
   }
 
   const look = (threadId: ThreadId): Effect.Effect<Looked> =>
@@ -282,10 +275,10 @@ export const makeDeviceTurns = (options: DeviceTurnsOptions) => {
       const answers = (yield* TurnAnswers).of(last.id);
       const answeredByOthers = [...answers].some((each) => each !== person);
       if (foreign || answeredByOthers || (person === undefined && inputs.length > 0))
-        open.spoiled = true;
+        open.hadOtherInput = true;
       const latest = messages.at(-1);
       const theirs =
-        !open.spoiled && latest !== undefined && messages.every((each) => each !== undefined);
+        !open.hadOtherInput && latest !== undefined && messages.every((each) => each !== undefined);
       const signed = theirs ? latest.signed : undefined;
       if (theirs && signed !== undefined && now() < signed.grant.grant.expiresAt) {
         const { device, grant } = signed;
@@ -311,28 +304,27 @@ export const makeDeviceTurns = (options: DeviceTurnsOptions) => {
       }
       const problem = yield* threadProblem(threadId, person);
       if (problem !== undefined) return { standing: { none: problem }, open };
-      if (open.spoiled) return { standing: none("other-input"), open };
+      if (open.hadOtherInput) return { standing: none("other-input"), open };
       if (!theirs) return { standing: none("no-word"), open };
       const standing: DeviceStanding =
-        signed === undefined && open.declined
+        signed === undefined && open.declinedToLend
           ? none("declined", latest.none.how)
           : { none: signed === undefined ? latest.none : { why: "grant-over" } };
       return { standing, open, latest };
     });
 
-  /** Asks the page that sent `latest`, and through it the app, if it still listens. */
-  const offer = (threadId: ThreadId, open: OpenTurn, latest: Written) =>
+  const offerThroughPage = (threadId: ThreadId, open: OpenTurn, latest: WrittenByPerson) =>
     Effect.gen(function* () {
       const id = latest.offer;
       if (id === undefined) return;
       let page = pages.get(id);
-      for (let waited = 0; page === undefined && waited < PAGE_WAIT_MS; waited += 50) {
+      for (let waited = 0; page === undefined && waited < PAGE_LISTENS_WITHIN_MS; waited += 50) {
         yield* Effect.sleep(Duration.millis(50));
         page = pages.get(id);
       }
       latest.offer = undefined;
       if (page === undefined) return;
-      page.message = latest;
+      page.offeredFor = latest;
       yield* Deferred.succeed(page.wanted, undefined);
       const moved = Effect.gen(function* () {
         for (;;) {
@@ -344,9 +336,9 @@ export const makeDeviceTurns = (options: DeviceTurnsOptions) => {
         Effect.timeoutOption(Duration.millis(DEVICE_ASK_WAIT_MS)),
         Effect.ensuring(Effect.sync(() => pages.delete(id))),
       );
-      if (answer._tag === "None") open.declined = true;
+      if (answer._tag === "None") open.declinedToLend = true;
       else if (answer.value !== undefined && "why" in answer.value) {
-        if (answer.value.why === "declined") open.declined = true;
+        if (answer.value.why === "declined") open.declinedToLend = true;
         else latest.none = { why: answer.value.why, how: latest.none.how };
       }
     });
@@ -428,10 +420,10 @@ export const makeDeviceTurns = (options: DeviceTurnsOptions) => {
           return standing;
         if (open.offering !== undefined) yield* Deferred.await(open.offering);
         else {
-          if (open.declined || latest.offer === undefined) return standing;
+          if (open.declinedToLend || latest.offer === undefined) return standing;
           const offering = Deferred.makeUnsafe<void>();
           open.offering = offering;
-          yield* offer(threadId, open, latest).pipe(
+          yield* offerThroughPage(threadId, open, latest).pipe(
             Effect.ensuring(
               Effect.suspend(() => {
                 open.offering = undefined;
@@ -493,17 +485,21 @@ export const makeDeviceTurns = (options: DeviceTurnsOptions) => {
           page === undefined ||
           page.threadId !== threadId ||
           page.person !== person ||
-          page.message === undefined
+          page.offeredFor === undefined
         )
           return { bound: false };
         const { latest } = yield* look(threadId);
-        if (!("deviceGrant" in answer) || latest === undefined || latest !== page.message) {
+        if (!("deviceGrant" in answer) || latest === undefined || latest !== page.offeredFor) {
           yield* Deferred.succeed(page.answer, answer);
           return { bound: false };
         }
         const grant = answer.deviceGrant;
         let signed = signedBy(threadId, person, grant);
-        for (let waited = 0; signed === undefined && waited < DIAL_WAIT_MS; waited += 250) {
+        for (
+          let waited = 0;
+          signed === undefined && waited < DEVICE_CONNECTS_WITHIN_MS;
+          waited += 250
+        ) {
           yield* Effect.sleep(Duration.millis(250));
           signed = signedBy(threadId, person, grant);
         }

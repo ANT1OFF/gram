@@ -10,9 +10,10 @@ import type { GateFolder } from "./gate.ts";
 import type { GrantLedger } from "./grants.ts";
 import type { HostedDeviceState, LendingState, LendingUnavailable } from "./hosted-device-state.ts";
 import { givesThreads, type TokenKeeper } from "./hosted.ts";
-import { hostOf } from "./hosted-device-parts.ts";
+import type { AppHost, GateApp } from "./app-use.ts";
+import { capabilitiesOf, hostOf } from "./hosted-device-parts.ts";
 import type { AsksChoice } from "./hosted-asks.ts";
-import type { ServerLending } from "./lending.ts";
+import type { LentWorkspace, ServerLending } from "./lending.ts";
 import type { AskLimits } from "./limits.ts";
 import type { DeviceSettings } from "./settings.ts";
 
@@ -98,6 +99,37 @@ export const savedOf = (server: Server): SavedServer => ({
     })),
   })),
 });
+
+/** Whether what is at a lent folder's path now is that folder, not one made anew or put in its place. */
+export const isSameFolder = (
+  lent: KeptFolder,
+  now: Pick<KeptFolder, "device" | "inode" | "born">,
+): boolean =>
+  lent.born !== undefined &&
+  now.device === lent.device &&
+  now.inode === lent.inode &&
+  now.born === lent.born;
+
+/** The apps the person lends to a workspace, whatever its policy. */
+export const lentAppsOf = (server: Server, workspace: string, apps: AppHost | undefined) =>
+  apps?.lent(server.origin, workspace) ?? new Map<string, GateApp>();
+
+/** What is lent on a server now, and what the organisation lets it be used for. */
+export const lentNowOf = (
+  server: Server,
+  apps: AppHost | undefined,
+): ReadonlyArray<LentWorkspace> =>
+  [...server.lent.entries()]
+    .filter(([, lent]) => lent.state === "on")
+    .map(([id, lent]) => {
+      const policy = server.workspaces.find((workspace) => workspace.id === id)?.devices;
+      return {
+        id,
+        folders: lent.folders,
+        capabilities: capabilitiesOf(policy, lent.readOnly),
+        ...(policy === "on" && apps !== undefined ? { apps: lentAppsOf(server, id, apps) } : {}),
+      };
+    });
 
 /** A retained server's saved record with the sidebar shown or not. */
 export const savedWithSidebar = (saved: SavedServer, shown: boolean): SavedServer => {

@@ -225,7 +225,7 @@ export const followingSessions = (
               Stream.flatMap((item) => {
                 if (item.lost) {
                   if (disk !== undefined) disk.departed = live;
-                  return lost();
+                  return lost(live);
                 }
                 if (disk?.departed !== undefined && disk.departed !== live) delete disk.departed;
                 const { next } = item;
@@ -238,11 +238,11 @@ export const followingSessions = (
             );
           }),
         );
-      const lost = () =>
+      const lost = (dropped: HostConnection) =>
         Stream.unwrap(
           Effect.gen(function* () {
             yield* Effect.logInfo("worker host: a session waits for its machine to dial in");
-            return waitBack(yield* Clock.currentTimeMillis);
+            return waitBack(yield* Clock.currentTimeMillis, dropped);
           }),
         );
       const holdEnded = (live: HostConnection, next: SequencedEvent) =>
@@ -265,10 +265,15 @@ export const followingSessions = (
             return waitBack(yield* Clock.currentTimeMillis);
           }),
         );
-      const waitBack = (since: number): ReturnType<HostSessionsConnection["events"]> =>
+      const waitBack = (
+        since: number,
+        dropped?: HostConnection,
+      ): ReturnType<HostSessionsConnection["events"]> =>
         Stream.unwrap(
           wantedWhileMoving(
             Effect.gen(function* () {
+              const still = yield* Effect.orElseSucceed(current, () => undefined);
+              if (still !== undefined && still === dropped) yield* Effect.sleep(LOOK_EVERY);
               for (;;) {
                 const back = yield* Effect.result(current);
                 if (Result.isSuccess(back))

@@ -31,6 +31,7 @@ import { RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
 import { PersonsAnswer } from "../runtime/persons-answer.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import type { DeviceClient, DeviceSummary, OnlineDevice } from "./devices.ts";
+import { DEVICE_APP } from "./app-tool.ts";
 import { DEVICE_LIST_FILES, DEVICE_READ_FILE, DEVICE_RUN, deviceTools, fileText } from "./tools.ts";
 import { makeDeviceTurns } from "./turns.ts";
 
@@ -39,6 +40,7 @@ const WORKSPACE = "w1";
 const ADA = { id: "u-ada", name: "Ada", role: "member" as const };
 const BO = { id: "u-bo", name: "Bo", role: "member" as const };
 const FOLDER = { id: "f-0123456789abcdef", label: "site" };
+const NUMBERS = { id: "a-0123456789abcdef", label: "Numbers" };
 
 const deviceKey = () => {
   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
@@ -87,7 +89,11 @@ const RAN: ReadonlyArray<DeviceExecEvent> = [
 const fakeDevice = (
   key: ReturnType<typeof deviceKey>,
   owner: typeof ADA,
-  answers: { readonly exec?: Stream.Stream<DeviceExecEvent>; readonly read?: unknown } = {},
+  answers: {
+    readonly exec?: Stream.Stream<DeviceExecEvent>;
+    readonly read?: unknown;
+    readonly app?: unknown;
+  } = {},
   capabilities: DeviceHello["capabilities"] = ["read", "exec"],
 ) => {
   const asked: Array<Asked> = [];
@@ -110,6 +116,18 @@ const fakeDevice = (
       asked.push({ call: "list", payload });
       return Effect.succeed({ kind: "listed", entries: [], truncated: false });
     },
+    "device.app": (payload: Record<string, unknown>) => {
+      asked.push({ call: "app", payload });
+      return Effect.succeed(
+        answers.app ?? {
+          kind: "seen",
+          title: "Budget",
+          text: "[1] cell A1",
+          image: { mimeType: "image/png", data: "aGk=" },
+          until: 0,
+        },
+      );
+    },
     "device.cancel": (payload: Record<string, unknown>) => {
       asked.push({ call: "cancel", payload });
       return Effect.void;
@@ -120,7 +138,14 @@ const fakeDevice = (
     owner,
     publicKey: key.publicKey,
     workspace: WORKSPACE,
-    hello: { protocol: 1, deviceId: key.id, platform: "darwin", capabilities, folders: [FOLDER] },
+    hello: {
+      protocol: 1,
+      deviceId: key.id,
+      platform: "darwin",
+      capabilities,
+      folders: [FOLDER],
+      apps: [NUMBERS],
+    },
     since: Date.now(),
     client,
   };
@@ -609,6 +634,24 @@ describe("a turn that wants a computer nobody lent yet", () => {
     }).pipe(Effect.provide(RuntimeTestLayer), Effect.scoped),
   );
 
+  it.live("offers no folder for the use of an app, and says that one can be lent", () =>
+    Effect.gen(function* () {
+      const key = deviceKey();
+      const { device, asked } = fakeDevice(key, ADA);
+      const w = yield* setup([device]);
+      const seen = yield* page(w, () => ({ why: "declined" }));
+      yield* w.as(ADA.id).send(undefined, NOT_LENT);
+      yield* sentCount(w.session, 2);
+      expect(yield* w.session.callTool(DEVICE_APP, { step: "apps" })).toMatchObject({
+        refused: "nothing-lent",
+      });
+      expect(seen.offers).toBe(0);
+      expect(asked).toEqual([]);
+      expect(yield* list(w)).toMatchObject({ why: "declined" });
+      expect(seen.offers).toBe(1);
+    }).pipe(Effect.provide(RuntimeTestLayer), Effect.scoped),
+  );
+
   it.live("takes a no for the rest of the turn, also after the person writes again", () =>
     Effect.gen(function* () {
       const key = deviceKey();
@@ -809,6 +852,116 @@ describe("the device tools", () => {
         ]);
         expect(asked).toEqual([]);
       }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+});
+
+const opened = (answers?: Parameters<typeof fakeDevice>[2]) =>
+  Effect.gen(function* () {
+    const key = deviceKey();
+    const { device, asked } = fakeDevice(key, ADA, answers);
+    const w = yield* setup([device]);
+    yield* w.send(ADA.id, grantFor(key, w.thread.id));
+    yield* sentCount(w.session, 2);
+    const use = (input: Record<string, unknown>) => w.session.callTool(DEVICE_APP, input);
+    return { ...w, key, asked, use };
+  });
+
+describe("using a lent app", () => {
+  it.effect("names the lent apps without asking, and sends each step to the one it names", () =>
+    Effect.gen(function* () {
+      const w = yield* opened();
+      expect(yield* w.use({ step: "apps" })).toEqual({ apps: ["Numbers"] });
+      expect(yield* w.use({ step: "open", app: "Mail" })).toMatchObject({
+        refused: "unknown-app",
+        apps: ["Numbers"],
+      });
+      expect(w.asked).toEqual([]);
+      const seen = yield* w.use({ step: "open", app: "Numbers", reason: "add a row" });
+      expect(seen).toMatchObject({
+        parts: [
+          { type: "text", text: expect.stringContaining("[1] cell A1") },
+          { type: "image", data: "aGk=", mimeType: "image/png" },
+        ],
+      });
+      yield* w.use({ step: "click", element: 1, count: 2 });
+      yield* w.use({ step: "click", x: 10.4, y: 20 });
+      yield* w.use({ step: "key", key: "s", modifiers: ["cmd"] });
+      expect(w.asked.map(({ payload }) => [payload.appId, payload.action])).toEqual([
+        [NUMBERS.id, { kind: "open" }],
+        [NUMBERS.id, { kind: "click", at: { element: 1 }, count: 2 }],
+        [NUMBERS.id, { kind: "click", at: { x: 10, y: 20 } }],
+        [NUMBERS.id, { kind: "key", key: "s", modifiers: ["cmd"] }],
+      ]);
+      expect(w.asked[0]?.payload).toMatchObject({ reason: "add a row", actor: { id: ADA.id } });
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("sends no step that is missing something", () =>
+    Effect.gen(function* () {
+      const w = yield* opened();
+      for (const input of [
+        { step: "click", x: 1 },
+        { step: "type" },
+        { step: "key", key: "not a key" },
+        { step: "scroll", amount: 3 },
+        { step: "click", element: 1, count: 9 },
+      ])
+        expect(yield* w.use(input), JSON.stringify(input)).toMatchObject({ refused: "bad-step" });
+      expect(w.asked).toEqual([]);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("tells the audit how much was typed, and never what", () =>
+    Effect.gen(function* () {
+      const w = yield* opened();
+      yield* w.use({ step: "type", text: "hunter2" });
+      expect(w.sunk[0]).toMatchObject({
+        type: "device.requested",
+        data: { kind: "app", app: "Numbers", step: "type", characters: 7 },
+      });
+      expect(JSON.stringify(w.sunk)).not.toContain("hunter2");
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("asks the decision hook about each step, without the text", () =>
+    Effect.gen(function* () {
+      const w = yield* opened();
+      const questions: Array<unknown> = [];
+      const refuse: Parameters<typeof bindAppTools>[3] = (_id, question) =>
+        Effect.suspend(() => {
+          questions.push(question);
+          return Effect.fail(new ActionRefused({ message: "Refused by policy (device)." }));
+        });
+      const tool = bindAppTools(w.tools, w.thread.id, undefined, refuse).find(
+        ({ descriptor }) => descriptor.name === DEVICE_APP,
+      )!;
+      const failure = yield* tool.run({ step: "type", text: "hunter2" }).pipe(Effect.flip);
+      expect(failure.message).toContain("Refused by policy");
+      expect(questions).toEqual([
+        {
+          action: "device",
+          initiator: "agent",
+          detail: {
+            kind: "app",
+            device: w.key.id,
+            person: ADA.id,
+            app: "Numbers",
+            step: "type",
+            characters: 7,
+          },
+        },
+      ]);
+      expect(w.asked).toEqual([]);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("asks nothing more of an app the person stopped, in that turn", () =>
+    Effect.gen(function* () {
+      const w = yield* opened({ app: { kind: "refused", why: "app-stopped" } });
+      expect(yield* w.use({ step: "look" })).toMatchObject({ refused: "app-stopped" });
+      expect(yield* w.use({ step: "open" })).toMatchObject({ refused: "app-stopped" });
+      expect(w.asked).toHaveLength(1);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 });
 

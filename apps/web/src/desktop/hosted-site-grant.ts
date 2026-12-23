@@ -18,25 +18,20 @@ type OfferApi = Pick<Api, "deviceWanted" | "deviceAnswer">;
 
 const following = new Map<ThreadId, AbortController>();
 
-const REASONS: ReadonlySet<string> = new Set(["not-lent", "not-connected", "paused"]);
+const SERVER_REASONS: ReadonlySet<string> = new Set(["not-lent", "not-connected", "paused"]);
 
-/** A newer app may give a reason this page doesn't know, which the server wouldn't take. */
-const knownWhy = (why: "not-lent" | "not-connected" | "paused") =>
-  REASONS.has(why) ? why : "unknown";
+const reasonTheServerTakes = (why: "not-lent" | "not-connected" | "paused") =>
+  SERVER_REASONS.has(why) ? why : "unknown";
 
 const noneOf = (note: HostedSiteTurnNote | null | undefined): DeviceNoGrant => {
   if (note === null || note === undefined || "grant" in note) return { why: "unknown" };
   return {
-    why: note.why === "declined" ? "not-lent" : knownWhy(note.why),
+    why: note.why === "declined" ? "not-lent" : reasonTheServerTakes(note.why),
     ...(note.how === undefined ? {} : { how: note.how.slice(0, 120) }),
   };
 };
 
-/**
- * Waits until the message's turn wants the person's computer, then asks the app, once, and passes
- * on what it answers. Any failure leaves the turn without the computer, as it was.
- */
-const follow = async (
+const askAppOnceWanted = async (
   threadId: ThreadId,
   offer: string,
   api: OfferApi,
@@ -54,7 +49,7 @@ const follow = async (
         ? { why: "unknown" }
         : "grant" in note
           ? { deviceGrant: note.grant }
-          : { why: note.why === "declined" ? note.why : knownWhy(note.why) },
+          : { why: note.why === "declined" ? note.why : reasonTheServerTakes(note.why) },
     );
   } catch {
     return;
@@ -94,6 +89,6 @@ export const hostedSiteWord = async (
     const answered = late ? await asked : null;
     return answered !== null && "grant" in answered ? answered : turnGrantLater(threadId);
   };
-  void follow(threadId, offer, api, later, abort.signal);
+  void askAppOnceWanted(threadId, offer, api, later, abort.signal);
   return { deviceNone: { ...none, offer } };
 };

@@ -21,10 +21,13 @@ export interface DeviceLogEntry {
   /** The thread's id and the title the server gave it, the server's word. */
   readonly thread: string;
   readonly threadTitle: string;
-  /** The lent folder's real path. */
+  /** The lent folder's real path; empty for an app. */
   readonly folder: string;
-  readonly kind: "exec" | "read" | "list";
-  /** The command exactly as asked, or the real path read or listed when it got that far. */
+  readonly kind: "exec" | "read" | "list" | "app";
+  /**
+   * The command exactly as asked, the real path read or listed when it got that far, or the app and
+   * the step taken in it, without what was typed.
+   */
   readonly what: string;
   /** How it was answered: allowed, taken back by the server, or why it was refused. */
   readonly answer: "allowed" | "withdrawn" | DeviceRefusalReason;

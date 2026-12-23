@@ -198,6 +198,7 @@ const serveFakeDevice = (socket: Socket.Socket, hello: DeviceHello) =>
             "device.hello": () => Effect.succeed(hello),
             "device.exec": () => Stream.empty,
             "device.files.list": () => Effect.die("not in this test"),
+            "device.app": () => Effect.die("not in this test"),
             "device.files.read": () => Effect.die("not in this test"),
             "device.cancel": () => Effect.void,
             "device.token": () => Effect.die("not in this test"),

@@ -416,7 +416,7 @@ export interface HostedDeviceActivity {
     /** The server's words. */
     readonly threadTitle: string;
     readonly folder: string;
-    readonly kind: "exec" | "read" | "list";
+    readonly kind: "exec" | "read" | "list" | "app";
     readonly what: string;
     readonly answer: "allowed" | "withdrawn" | DeviceRefusalReason;
     readonly exitCode?: number;

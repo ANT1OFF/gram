@@ -56,6 +56,12 @@ const GRAM_REFUSED: Record<
   "too-large": "too large",
   "not-for-this-person": "asked for someone else",
   "changed-request": "a repeated request had changed",
+  "app-not-lent": "you don't lend that app",
+  "app-not-open": "you hadn't allowed that app",
+  "app-busy": "another app was in use",
+  "app-stopped": "you had stopped it",
+  "app-unavailable": "apps can't be used here now",
+  "app-failed": "the app didn't answer",
 };
 
 const outcome = (entry: Entry): string | undefined => {
@@ -90,7 +96,7 @@ function Answer({ entry }: { entry: Entry }) {
 function AskedFor({ entry }: { entry: Entry }) {
   return (
     <>
-      {entry.kind === "exec" ? "" : `${entry.kind} `}
+      {entry.kind === "exec" || entry.kind === "app" ? "" : `${entry.kind} `}
       <Drawn text={entry.what} />
     </>
   );

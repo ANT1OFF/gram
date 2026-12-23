@@ -74,8 +74,9 @@ export const DecisionRequest = Schema.Struct({
    * agent's own shell line), `repo` (owner/name), `ref`, `base`, `number`, `method`, `draft`,
    * `title`. A connector call: `server`, `tool`, `input`. A spawn: `title`, `project`, `model`,
    * `machine`. Placing work on a host: `host`, `command`, `folder`. A request to a person's lent
-   * device (`device`): `kind` (`exec`, `read` or `list`), `device`, `person`, `folder` (its label),
-   * `path` or `cwd` as the device will take it, and `command`.
+   * device (`device`): `kind` (`exec`, `read`, `list` or `app`), `device`, `person`, `folder` (its
+   * label), `path` or `cwd` as the device will take it, and `command`; for `app`, `app` (its name)
+   * and `step` instead.
    */
   detail: Schema.Record(Schema.String, Schema.Unknown),
   approval: Schema.optionalKey(DecisionApproval),
