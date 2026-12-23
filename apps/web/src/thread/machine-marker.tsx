@@ -145,6 +145,7 @@ export function MachineMarker({
   delay,
   testId = "machine-marker",
   className,
+  alone = false,
 }: {
   hostId: HostId | undefined;
   /** A worker sent to a server: marked by the workspace there, not a machine. */
@@ -156,14 +157,21 @@ export function MachineMarker({
   delay?: number | undefined;
   testId?: string;
   className?: string | undefined;
+  /**
+   * Every row beside this one runs on the same machine, so naming a hosted one tells nothing: only
+   * its state is shown, and nothing at all while it is online.
+   */
+  alone?: boolean;
 }) {
   const mark = useMachineMark(hostId, sent);
   if (mark === undefined) return null;
+  const unnamed = alone && mark.machineId !== undefined;
+  if (unnamed && mark.state === undefined) return null;
   const words = show === "name";
   const body = (
     <>
       <MarkGlyph mark={mark} className="size-icon-chip shrink-0" />
-      {words && mark.hosted === undefined && mark.name !== undefined && (
+      {words && !unnamed && mark.hosted === undefined && mark.name !== undefined && (
         <span className="min-w-0 truncate">{mark.name}</span>
       )}
       {words && mark.state !== undefined && <span className="shrink-0">{mark.state}</span>}

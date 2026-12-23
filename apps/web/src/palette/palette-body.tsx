@@ -22,6 +22,7 @@ import {
   gramSettingKept,
   shownNavigation,
   useEmbedShell,
+  useThreadsPath,
   useThreadsTitle,
   useThreadsWorkspaceNoun,
 } from "@/embed/store";
@@ -179,6 +180,7 @@ export function PaletteBody({
   const hostSettings = useEmbedShell((s) => s.settings);
   const workspaceNoun = useThreadsWorkspaceNoun();
   const threadsTitle = useThreadsTitle();
+  const listed = useThreadsPath();
   const currentId = useRouteThreadId();
   const shownWorkspace = useRouteWorkspaceId();
   const byId = useThreadsStore((s) => s.byId);
@@ -548,7 +550,7 @@ export function PaletteBody({
       id: "go:threads",
       label: threadsTitle,
       keywords: "all threads list",
-      run: go("go:threads", () => void navigate({ to: "/threads" })),
+      run: go("go:threads", () => void navigate({ to: listed })),
     },
   ];
   const embed = embedPaletteItems(embedNavigation, embedPalette, (to) => void navigate({ to }));
@@ -559,7 +561,7 @@ export function PaletteBody({
   const replaced = new Set([
     "go:quiet",
     ...(hostAttention ? ["go:inbox"] : []),
-    ...(embedPaths.has("/threads") ? ["go:threads"] : []),
+    ...(embedPaths.has(listed) ? ["go:threads"] : []),
     ...(gramSettingKept(hostSettings, "routines") ? [] : ["go:routines"]),
     ...(gramSettingKept(hostSettings, "usage") ? [] : ["go:usage"]),
   ]);

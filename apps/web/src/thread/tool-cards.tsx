@@ -57,11 +57,12 @@ export interface ToolCardProps {
 /**
  * A tool call's row, with its approval card right under it while the call waits on one. The two
  * are one block, 8 px apart: the reply's wider gap between its blocks (message-block.tsx) would
- * set the card off from the row it decides.
+ * set the card off from the row it decides. A command's row steps aside for its card, which shows
+ * the whole command.
  */
 export function ToolCard(props: ToolCardProps) {
   return (
-    <div className="flex min-w-0 flex-col gap-2">
+    <div className="flex min-w-0 flex-col gap-2 has-[>[data-testid=approval-slot]_[data-testid=approval-card]]:[&>[data-tool=Bash]]:hidden">
       <ToolCardRow {...props} />
       <HostToolCard part={props.part} />
       <ApprovalSlot toolCallId={props.part.toolCallId} />

@@ -151,6 +151,7 @@ export function OpenQuestion({
   startAnswering = false,
   sendLabel,
   onCancel,
+  cancelLabel = "Cancel",
 }: {
   card: QuestionCard;
   compact: boolean;
@@ -178,6 +179,8 @@ export function OpenQuestion({
   sendLabel?: string | undefined;
   /** Where Cancel goes instead of back to the Answer button: the answered card, for a change. */
   onCancel?: (() => void) | undefined;
+  /** Cancel's words, where it only puts the question aside. */
+  cancelLabel?: string;
 }) {
   const [mode, setMode] = useState<"idle" | "answering" | "dismissing">(
     sheet || startAnswering ? "answering" : "idle",
@@ -376,7 +379,7 @@ export function OpenQuestion({
               variant="ghost"
               onClick={() => (onCancel === undefined ? setMode("idle") : onCancel())}
             >
-              Cancel
+              {cancelLabel}
             </Button>
           )}
           {card.dismissable && onDismiss !== undefined && (

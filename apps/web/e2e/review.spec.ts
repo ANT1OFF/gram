@@ -34,9 +34,12 @@ test("shows the review glyph, resolves a bot thread and asks the agent to addres
   await restoreTimers.getByRole("button", { name: "Resolve" }).click();
   await expect(restoreTimers).toBeHidden();
   await expect(review.getByRole("button", { name: "Resolved (2)" })).toBeVisible();
+  // The row is back above the composer once the panel is hidden, with the new count.
+  await page.getByRole("button", { name: /^Hide right panel/ }).click();
   await expect(row.getByTestId("pr-row-review")).toHaveAccessibleName(
     /^Review bot: 1 blocking finding/,
   );
+  await badge.click();
 
   const lastError = review.getByRole("article", { name: "Blocker: src/retry.ts:38-42" });
   await lastError.getByRole("button", { name: "Ask agent to address" }).click();

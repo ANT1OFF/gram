@@ -105,15 +105,15 @@ test("with scripts saved, Run script is the bar's \"…\"'s and every chip keeps
   await page.setViewportSize({ width: 1440, height: 720 });
   await page.goto("/t/t-flaky");
   await addTestScript(page);
-  const panel = page.getByTestId("right-panel");
-  await openPanelTab(panel, "PR");
-  await expect(panel.getByTestId("pr-panel")).toBeVisible();
-  await page.evaluate(() => window.gramMock?.simulateUnpushed("t-flaky" as never, 2));
   await page
     .getByTestId("pr-row")
     .getByRole("button", { name: /^Hide #412 / })
     .click();
   await expect(page.getByTestId("pr-row")).toHaveCount(0);
+  const panel = page.getByTestId("right-panel");
+  await openPanelTab(panel, "PR");
+  await expect(panel.getByTestId("pr-panel")).toBeVisible();
+  await page.evaluate(() => window.gramMock?.simulateUnpushed("t-flaky" as never, 2));
 
   // The PR review opens wider than Files. Match pane-header-overflow's 352 px panel:
   // the review deliberately leaves less chat room and folds chips sooner.

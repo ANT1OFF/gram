@@ -510,7 +510,7 @@ describe("an orchestrator's line", () => {
       statusDetail: {},
       asking: new Set(["asks" as ThreadId]),
     });
-    expect(tally).toMatchObject({ live: 3, working: 1 });
+    expect(tally).toMatchObject({ live: 3, working: 1, waiting: 0 });
     expect(tally.tones).toEqual({ turn: "working", asks: "needs", rest: "idle" });
   });
 });

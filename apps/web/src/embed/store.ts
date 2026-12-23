@@ -219,6 +219,10 @@ const WORK_WORD = "Work";
 
 /** The name of the page of every thread: "Threads", unless the embedding app gave another. */
 export const useThreadsTitle = () => useEmbedShell((s) => s.threadsPage.title ?? "Threads");
+
+/** Where every thread is listed: Gram's own page, unless the embedding app has one in its place. */
+export const useThreadsPath = () => useEmbedShell((s) => s.threadsPage.at ?? "/threads");
+
 /**
  * The embedding app's word for a thread in no workspace, wherever one is named: the page of every
  * thread, the New form's choice and a thread's header. Undefined on Gram's own, which says Solo

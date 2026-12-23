@@ -74,7 +74,7 @@ export function MergeReviewPolicyField({
     <div className="flex flex-col gap-4" data-testid="merge-review-policy">
       <Toggle
         label="Merge worker pull requests"
-        description="At full autonomy, Gram queues new pull requests. Turning this off clears the automatic queue."
+        description="At full autonomy, new pull requests are queued. Off clears that queue."
         learnMore={
           <p>
             Only main pull requests opened with Create PR on a worker’s own local branch qualify.
@@ -114,9 +114,11 @@ export function MergeReviewPolicyField({
           disabled={disabled}
           onChange={(mergeReviewPolicy) => onChange({ ...charter, mergeReviewPolicy })}
         />
-        <p data-testid="resolved-merge-review-policy" className="text-meta text-muted-foreground">
-          Resolves to {mergeReviewPolicyOf(charter, "", bots)} now.
-        </p>
+        {policy === "automatic" && (
+          <p data-testid="resolved-merge-review-policy" className="text-meta text-muted-foreground">
+            Resolves to {mergeReviewPolicyOf(charter, "", bots)} now.
+          </p>
+        )}
       </Field>
       <Field
         label="Repository overrides"

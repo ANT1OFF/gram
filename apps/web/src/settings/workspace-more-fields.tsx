@@ -1,22 +1,17 @@
-import type { OrchestratorCharter, WorkspaceState } from "@gram/contracts";
-import type { useWorkspaceChanges } from "./workspace-actions";
-import { SETTINGS_CARD } from "./settings-group";
 import { AutomaticDreamField } from "./automatic-dream-field";
+import { SettingsGroup } from "./settings-group";
 import { WorkspaceBrowserFields } from "./workspace-browser-field";
 import { WorkspaceConnectorsField } from "./workspace-connectors-field";
+import type { SectionProps } from "./workspace-sections";
 
-export function WorkspaceMoreFields({
-  state,
-  changes,
-}: {
-  state: WorkspaceState;
-  changes: ReturnType<typeof useWorkspaceChanges>;
-}) {
-  const { workspace } = state;
+export function WorkspaceConnectorsSection({ state, changes, brief }: SectionProps) {
   const charter = changes.charter ?? state.charter;
-  const save = (next: OrchestratorCharter, title: string) => changes.saveCharter(next, title);
   return (
-    <div className={SETTINGS_CARD}>
+    <SettingsGroup
+      label="Connectors"
+      description={brief ? undefined : "The servers, sites and apps its agents may use."}
+      keywords={["mcp", "browser", "sites", "apps"]}
+    >
       <WorkspaceConnectorsField
         charter={charter}
         disabled={changes.busy}
@@ -39,12 +34,23 @@ export function WorkspaceMoreFields({
           })
         }
       />
+    </SettingsGroup>
+  );
+}
+
+export function WorkspaceMemorySection({ state, changes, brief }: SectionProps) {
+  return (
+    <SettingsGroup
+      label="Memory"
+      description={brief ? undefined : "When its memory updates by itself."}
+      keywords={["dream", "memory update"]}
+    >
       <AutomaticDreamField
-        workspaceId={workspace.id}
-        charter={charter}
+        workspaceId={state.workspace.id}
+        charter={changes.charter ?? state.charter}
         disabled={changes.busy}
-        onChange={(next) => void save(next, "Memory update setting saved")}
+        onChange={(next) => void changes.saveCharter(next, "Memory update setting saved")}
       />
-    </div>
+    </SettingsGroup>
   );
 }

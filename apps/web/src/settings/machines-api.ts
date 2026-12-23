@@ -1,6 +1,8 @@
 import { fieldsOf } from "@gram/contracts";
 
 import { serverUrl } from "@/api/server-base";
+import { namedMachines } from "@/lib/machine-names";
+import { useMachines } from "@/stores/machines";
 import { withOriginKey } from "../api/origin-key";
 
 /**
@@ -14,6 +16,8 @@ export class MachinesError extends Error {}
 export interface JoinedMachine {
   readonly id: string;
   readonly name: string;
+  /** Its own name, where `name` stands in for an id (`namedMachines`). */
+  readonly machineId?: string;
   readonly platform: string;
   /** Five groups of four hex digits, from the machine's key; `gram-host join` prints the same. */
   readonly fingerprint: string;
@@ -340,8 +344,14 @@ const status = async (response: Response, fallback: string): Promise<MachinesSta
   const protocol = value.get("protocol");
   const updateCommand = value.get("updateCommand");
   const automaticUpdates = value.get("automaticUpdates");
+  const hosted = new Set(
+    useMachines
+      .getState()
+      .machines?.filter((each) => each.kind === "provisioned")
+      .map((each): string => each.id),
+  );
   return {
-    machines,
+    machines: namedMachines(machines, (machine) => hosted.has(machine.id)),
     ...(typeof expiresAt === "number" ? { joinLink: { expiresAt } } : {}),
     ...(value.get("tokenLeft") === true ? { tokenLeft: true } : {}),
     ...(typeof release === "string" ? { release } : {}),

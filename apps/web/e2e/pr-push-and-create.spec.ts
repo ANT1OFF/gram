@@ -17,8 +17,10 @@ test("creates a PR for an unpublished branch, pushing it first", async ({ page }
   await dialog.getByRole("button", { name: "Push and create" }).click();
   await expect(dialog).toBeHidden();
 
-  // The PR strip shows the new PR, where its sidebar row used to.
-  await expect(page.getByTestId("pr-row").getByTestId("pr-row-number")).toContainText("#418");
+  // The panel tells the new PR, and with it hidden the PR strip does.
+  await expect(panel.getByTestId("pr-panel")).toContainText("#418");
   await expect(panel.getByTestId("push-button")).toBeHidden();
   await expect(panel.getByText("No PR for this branch")).toBeHidden();
+  await page.getByRole("button", { name: /^Hide right panel/ }).click();
+  await expect(page.getByTestId("pr-row").getByTestId("pr-row-number")).toContainText("#418");
 });

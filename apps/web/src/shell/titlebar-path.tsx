@@ -1,13 +1,20 @@
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { ChevronRight } from "lucide-react";
-import { useId } from "react";
+import { Brain, ChevronRight, ListChecks, Network, Settings2 } from "lucide-react";
+import type { ReactNode } from "react";
 
+import { Hint } from "@/components/hint";
 import { Button } from "@/components/ui/button";
-import { useEmbedShell, useThreadsTitle, useThreadsWorkspaceNoun } from "@/embed/store";
+import {
+  useEmbedShell,
+  useThreadsPath,
+  useThreadsTitle,
+  useThreadsWorkspaceNoun,
+} from "@/embed/store";
 import { cn } from "@/lib/utils";
-import { SegmentSlab } from "@/motion/segment-slab";
-import { SEGMENT_SLAB, SEGMENT_TRACK } from "@/lib/selection";
+import { SEGMENT_SLAB } from "@/lib/selection";
+import { useOrchestratorQuestions } from "@/orchestration/orchestrator-questions";
 import { useOpenWork } from "@/orchestration/open-work";
+import { openWorkspaceSettings } from "@/settings/workspace-sheet";
 import { isNewForm, newFormName } from "@/shell/new-form-name";
 import { useRouteThreadId } from "@/shell/route-params";
 import { WorkspaceSwitcher } from "@/shell/workspace-switcher";
@@ -17,9 +24,6 @@ import { useViewStore } from "@/views/view-store";
 import { useViewWorkspace } from "@/views/view-workspace";
 
 const NO_DRAG = "[-webkit-app-region:no-drag]";
-
-const PLACE =
-  "relative h-6 px-2 text-muted-foreground hover:bg-transparent hover:text-foreground aria-[current=page]:text-foreground";
 
 const onMemory = (pathname: string) => pathname.startsWith("/w/") && pathname.endsWith("/memory");
 
@@ -55,6 +59,7 @@ export function TitlebarPath({ solo, narrow }: { solo: boolean; narrow: boolean 
       ? undefined
       : s.threadsPage.places?.find((each) => each.list !== undefined && each.ids.includes(route)),
   );
+  const listed = useThreadsPath();
   const last =
     onMemory(pathname) ||
     (route !== undefined && route === workspace?.workspace.orchestratorThreadId);
@@ -65,7 +70,7 @@ export function TitlebarPath({ solo, narrow }: { solo: boolean; narrow: boolean 
       className={cn("flex min-w-0 shrink-0 items-center gap-1", NO_DRAG)}
     >
       <Link
-        to={place?.list ?? "/threads"}
+        to={place?.list ?? listed}
         data-testid="titlebar-path-root"
         className="shrink-0 rounded-(--radius-sm) px-2 text-body text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
       >
@@ -151,35 +156,86 @@ export function useWorkspacePlaces(solo: boolean): readonly WorkspacePlace[] | u
   ];
 }
 
+const PLACE_ICON = { orchestrator: Network, work: ListChecks, memory: Brain } as const;
+
 /**
- * A workspace's places beside the path, as one segmented control: its orchestrator's thread
- * and its Memory. Nothing on a solo thread or the New form.
+ * Beside the path on every page of a workspace, a worker's thread too: its orchestrator's thread,
+ * its Memory and its settings, one glyph each. Nothing on a solo thread or the New form.
  */
 export function TitlebarPathViews({ solo }: { solo: boolean }) {
   const places = useWorkspacePlaces(solo);
-  const slab = useId();
-  if (places === undefined) return null;
+  const workspaceId = useViewWorkspace()?.workspace.id;
+  const asked = useOrchestratorQuestions(workspaceId).length;
+  const settings = `${useThreadsWorkspaceNoun()} settings`;
+  if (places === undefined || workspaceId === undefined) return null;
   return (
     <div
       role="group"
       aria-label="Workspace"
       data-testid="titlebar-path-views"
-      className={cn("shrink-0 items-center", SEGMENT_TRACK, NO_DRAG)}
+      className={cn("flex shrink-0 items-center gap-0.5", NO_DRAG)}
     >
-      {places.map((place) => (
-        <Button
-          key={place.key}
-          variant="ghost"
-          size="xs"
-          aria-current={place.current ? "page" : undefined}
-          {...(place.key === "memory" ? { "data-testid": "titlebar-path-memory" } : {})}
-          className={PLACE}
-          onClick={place.go}
-        >
-          {place.current && <SegmentSlab group={slab} className={SEGMENT_SLAB} />}
-          {place.label}
-        </Button>
-      ))}
+      {places.map((place) => {
+        const Icon = PLACE_ICON[place.key];
+        return (
+          <PlaceButton
+            key={place.key}
+            label={place.label}
+            asked={place.key === "orchestrator" && !place.current ? asked : 0}
+            current={place.current}
+            onClick={place.go}
+          >
+            <Icon aria-hidden />
+          </PlaceButton>
+        );
+      })}
+      <PlaceButton label={settings} onClick={() => openWorkspaceSettings(workspaceId)}>
+        <Settings2 aria-hidden />
+      </PlaceButton>
     </div>
+  );
+}
+
+function PlaceButton({
+  label,
+  current = false,
+  asked = 0,
+  onClick,
+  children,
+}: {
+  label: string;
+  current?: boolean;
+  /** How many questions wait there: a dot, and the count in its name. */
+  asked?: number;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  const name = asked === 0 ? label : `${label}, ${asked} ${asked === 1 ? "question" : "questions"}`;
+  return (
+    <Hint
+      label={name}
+      side="bottom"
+      render={
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={name}
+          aria-current={current ? "page" : undefined}
+          className={cn(
+            "relative text-muted-foreground aria-[current=page]:text-foreground",
+            current && SEGMENT_SLAB,
+          )}
+          onClick={onClick}
+        />
+      }
+    >
+      {children}
+      {asked > 0 && (
+        <span
+          aria-hidden
+          className="absolute top-1 right-1 size-1.5 rounded-full bg-status-needs-mark"
+        />
+      )}
+    </Hint>
   );
 }

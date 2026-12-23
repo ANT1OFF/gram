@@ -39,7 +39,7 @@ export function WorkerBriefFooterField({
     <div data-testid="worker-brief-footer">
       <Field
         label="Worker brief footer"
-        description="Your standing instructions, added to the end of every worker brief in this workspace."
+        description="Standing instructions added to every worker brief."
         htmlFor={id}
         keywords={["brief", "footer", "standing instructions", "rules", "workers"]}
         learnMore={

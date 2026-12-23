@@ -21,7 +21,7 @@ export function WatchDefaultBranchField({
     <div data-testid="watch-default-branch" data-value={on ? "on" : "off"}>
       <Toggle
         label="Watch the default branch"
-        description="Tell the orchestrator when main turns red after merges, and which pull requests could be why."
+        description="Tell the orchestrator when main turns red after merges."
         keywords={["main", "default branch", "red", "ci", "revert", "bisect", "broken build"]}
         learnMore={
           <p>

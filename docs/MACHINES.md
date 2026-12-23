@@ -87,6 +87,14 @@ orchestrator's chat and the Inbox.
 - **The mark** is a server glyph and the machine's name in muted words. Where a row's edge already
   has words of its own ("asks you", "checks"), the glyph stands alone and the name is on the row's
   hover.
+- **A hosted machine nobody named** (a provisioned host registered under an id: a short prefix,
+  `_` or `-`, and a long random part) is shown by two words worked out from that id, such as
+  "Quiet Harbor", here and everywhere else a screen names a machine. The id stays the machine's
+  name to Gram, its agents and its tools. A worker's card on the Workers list and the machine's
+  details in Settings → Machines show it, to copy. Two shown together under the same words also
+  take the id's last three characters. A thread's header names no such machine: it says only that
+  it is offline, starting, paused and so on. Where every listed worker runs on one machine, the
+  Workers list doesn't name it either. A machine a person joined or named keeps its name.
 - **A machine nothing reaches** takes the struck glyph and says "offline", or "needs update" for a
   host on an earlier protocol than this Gram's, in the text colour. It shows without a hover, and
   at once: the server sends every window the machines' states when one connects or drops, so

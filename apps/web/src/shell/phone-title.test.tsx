@@ -24,6 +24,7 @@ const at = vi.hoisted(() => ({
   workspace: undefined as WorkspaceState | undefined,
   solo: false,
   working: 0,
+  resting: 0,
   waitings: {} as Record<string, { label: string }>,
 }));
 
@@ -36,7 +37,7 @@ vi.mock("@/orchestration/use-orchestration", () => ({
 }));
 vi.mock("@/orchestration/ask-stack", () => ({ useWorkspaceAsks: () => [] }));
 vi.mock("@/orchestration/use-workspace-statuses", () => ({
-  useWorkerTally: () => ({ live: at.working, working: at.working }),
+  useWorkerTally: () => ({ live: at.working, working: at.working, waiting: at.resting }),
 }));
 vi.mock("@/orchestration/use-waiting-on", () => ({ useWorkerWaitings: () => at.waitings }));
 
@@ -63,6 +64,7 @@ afterEach(() => {
     workspace: undefined,
     solo: false,
     working: 0,
+    resting: 0,
     waitings: {},
   });
   useThreadsStore.setState({ byId: {}, statusDetail: {} });
@@ -173,17 +175,40 @@ describe("PhoneTitle", () => {
 
 describe("phoneState", () => {
   it("keeps a thread's own word while it does something or asks", () => {
-    const facts = { orchestrator: true, working: 3, waiting: "Waiting · checks on #142" };
+    const facts = {
+      orchestrator: true,
+      working: 3,
+      resting: 0,
+      waiting: "Waiting · checks on #142",
+    };
     expect(phoneState({ state: "Running", ...facts })).toBe("Running");
     expect(phoneState({ state: "Needs approval", ...facts })).toBe("Needs approval");
   });
 
+  it("counts an orchestrator's workers as the Work list does, those that wait too", () => {
+    const facts = { state: "Stopped", orchestrator: true, waiting: undefined };
+    expect(phoneState({ ...facts, working: 4, resting: 1 })).toBe("5 working");
+    expect(phoneState({ ...facts, working: 0, resting: 2 })).toBe("2 working");
+  });
+
   it("says Stopped only when nothing runs or waits", () => {
     expect(
-      phoneState({ state: "Stopped", orchestrator: true, working: 0, waiting: undefined }),
+      phoneState({
+        state: "Stopped",
+        orchestrator: true,
+        working: 0,
+        resting: 0,
+        waiting: undefined,
+      }),
     ).toBe("Stopped");
     expect(
-      phoneState({ state: "Stopped", orchestrator: false, working: 2, waiting: undefined }),
+      phoneState({
+        state: "Stopped",
+        orchestrator: false,
+        working: 2,
+        resting: 0,
+        waiting: undefined,
+      }),
     ).toBe("Stopped");
   });
 });

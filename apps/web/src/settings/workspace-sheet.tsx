@@ -5,29 +5,23 @@ import { create } from "zustand";
 
 import { returnFocusTo, useOpener } from "@/lib/use-return-focus";
 import { cn } from "@/lib/utils";
-import {
-  Dialog,
-  OverlayBackdrop,
-  OverlayContent,
-  SHEET_POPUP,
-  SHEET_WIDE,
-} from "@/thread/dialog-shell";
+import { Dialog, OverlayBackdrop, OverlayContent, PHONE_SHEET } from "@/thread/dialog-shell";
 
-import type * as WorkspacePage from "./workspace-page";
+import type * as WorkspaceModal from "./workspace-modal";
 
-let pageLoad: Promise<typeof WorkspacePage> | undefined;
+let pageLoad: Promise<typeof WorkspaceModal> | undefined;
 
-/** The sheet's page and the settings sections in it, loaded after the shell's first paint. */
+/** The dialog's content and the settings sections in it, loaded after the shell's first paint. */
 export const preloadWorkspaceSheet = () => {
-  pageLoad ??= import("./workspace-page").catch((error: unknown) => {
+  pageLoad ??= import("./workspace-modal").catch((error: unknown) => {
     pageLoad = undefined;
     throw error;
   });
   return pageLoad;
 };
 
-const WorkspaceSettingsPage = lazy(() =>
-  preloadWorkspaceSheet().then((page) => ({ default: page.WorkspaceSettingsPage })),
+const WorkspaceSettingsModal = lazy(() =>
+  preloadWorkspaceSheet().then((page) => ({ default: page.WorkspaceSettingsModal })),
 );
 
 interface WorkspaceSheetState {
@@ -44,16 +38,29 @@ export const useWorkspaceSheet = create<WorkspaceSheetState>()((set) => ({
   close: () => set({ open: false }),
 }));
 
-/** Opens a workspace's settings in the sheet, over whatever is on screen. */
+/** Opens a workspace's settings in a dialog, over whatever is on screen. */
 export const openWorkspaceSettings = (workspaceId: WorkspaceId) =>
   useWorkspaceSheet.getState().show(workspaceId);
 
 export const WORKSPACE_SHEET_TEST_ID = "workspace-sheet";
 
 /**
- * A workspace's settings in a sheet from the right, opened from its orchestrator so they're changed
- * where the work is. The same page as Settings → Workspaces → the workspace, saved the same way.
- * Going anywhere else closes it.
+ * As tall as the window allows up to a size most sections fit without scrolling, and the same for
+ * every section, so nothing jumps between them. A dialog opened from it dims it, as the scrim does
+ * the page.
+ */
+const POPUP = cn(
+  "fixed top-1/2 left-1/2 z-50 flex h-[min(46rem,calc(100dvh-4rem))] w-[min(60rem,calc(100vw-4rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-edge bg-popover text-popover-foreground shadow-modal outline-none",
+  "transition-[opacity,scale] duration-(--dur-fast) data-[ending-style]:scale-98 data-[ending-style]:opacity-0 data-[starting-style]:scale-98 data-[starting-style]:opacity-0",
+  "after:pointer-events-none after:absolute after:inset-0 after:opacity-0 after:transition-opacity after:duration-(--dur-fast) after:scrim data-[nested-dialog-open]:after:opacity-100",
+  PHONE_SHEET,
+  "phone:translate-y-0",
+);
+
+/**
+ * A workspace's settings in a dialog over the page, opened from its orchestrator so they're changed
+ * where the work is: the sections of Settings → Workspaces → the workspace, one at a time, saved the
+ * same way. Going anywhere else closes it.
  */
 export function WorkspaceSheet() {
   const open = useWorkspaceSheet((s) => s.open);
@@ -61,6 +68,7 @@ export function WorkspaceSheet() {
   const close = useWorkspaceSheet((s) => s.close);
   const opener = useOpener(open);
   const titleId = useId();
+  const popup = useRef<HTMLDivElement>(null);
   useCloseOnNavigate(open, close);
   return (
     <Dialog.Root
@@ -76,19 +84,21 @@ export function WorkspaceSheet() {
           data-surface="overlay"
           aria-labelledby={titleId}
           finalFocus={returnFocusTo(opener)}
-          className={cn(SHEET_POPUP, SHEET_WIDE)}
+          ref={popup}
+          initialFocus={popup}
+          className={POPUP}
         >
           <OverlayContent>
-            <div className="min-h-0 flex-1 overflow-y-auto p-5">
-              {workspaceId !== undefined && (
-                <Suspense fallback={null}>
-                  <WorkspaceSettingsPage
-                    workspaceId={workspaceId}
-                    sheet={{ titleId, onClose: close }}
-                  />
-                </Suspense>
-              )}
-            </div>
+            {workspaceId !== undefined && (
+              <Suspense fallback={null}>
+                <WorkspaceSettingsModal
+                  key={workspaceId}
+                  workspaceId={workspaceId}
+                  titleId={titleId}
+                  onClose={close}
+                />
+              </Suspense>
+            )}
           </OverlayContent>
         </Dialog.Popup>
       </Dialog.Portal>

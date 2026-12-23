@@ -30,9 +30,9 @@ export function useWorkerTally(
   workspaceId: WorkspaceId,
   ledger: OrchestratorLedger | undefined,
   asking: ReadonlySet<ThreadId>,
-): { readonly live: number; readonly working: number } {
+): { readonly live: number; readonly working: number; readonly waiting: number } {
   const answered = useAnsweredWorkers();
-  const [live, working] = useThreadsStore(
+  const [live, working, waiting] = useThreadsStore(
     useShallow((s) => {
       const running = workingWorkerThreads(s.byId, s.statusDetail, workspaceId).map(
         (each) => each.thread.id,
@@ -43,10 +43,10 @@ export function useWorkerTally(
         asking,
         answered,
       });
-      return [tally.live, tally.working] as const;
+      return [tally.live, tally.working, tally.waiting] as const;
     }),
   );
-  return { live, working };
+  return { live, working, waiting };
 }
 
 const holdsNot = (from: WorkspaceStatus, to: WorkspaceStatus): boolean =>

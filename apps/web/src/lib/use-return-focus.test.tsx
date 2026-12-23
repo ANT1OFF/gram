@@ -78,4 +78,17 @@ describe("returnFocusTo", () => {
     expect(returnFocusTo(opener, () => other)()).toBe(other);
     expect(returnFocusTo(opener)()).toBe(true);
   });
+
+  it("gives focus to the page's main itself, not its first control, after the fallback", () => {
+    const main = document.createElement("main");
+    main.tabIndex = -1;
+    const row = document.createElement("button");
+    main.append(row);
+    document.body.append(main);
+    const opener = { current: main };
+    expect(returnFocusTo(opener, () => row)()).toBe(row);
+    expect(returnFocusTo(opener)()).toBe(false);
+    expect(document.activeElement).toBe(main);
+    main.remove();
+  });
 });

@@ -45,6 +45,8 @@ const EXPORTS = [
   "MenuSubContent",
   "MenuSubTrigger",
   "MenuTrigger",
+  "namedMachines",
+  "readableNames",
   "Meter",
   "OptionGroup",
   "Page",

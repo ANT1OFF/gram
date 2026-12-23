@@ -4,7 +4,7 @@ import {
   virtualCurrent,
   virtualLists,
 } from "@/lib/virtual-rows";
-import { fitShell, useLayoutStore } from "@/stores/layout";
+import { fitShell, useLayoutStore, type RightPanelTab } from "@/stores/layout";
 import { DOCK_ITEM, navigationNow } from "@/stores/navigation";
 import { OVERVIEW_ROOT } from "@/views/shell-layout";
 import { painted } from "@/lib/timers";
@@ -76,3 +76,13 @@ export function focusPanel(): Promise<boolean> {
     ),
   );
 }
+
+/** One tab of the right panel, once it is the one shown: for what opened it and is gone since. */
+export const focusPanelTab = (tab: RightPanelTab): Promise<boolean> =>
+  focusWhenRendered(
+    () =>
+      document.querySelector<HTMLElement>(
+        `[data-testid="right-panel"] [data-panel-tab="${tab}"][aria-selected="true"]`,
+      ),
+    30,
+  );

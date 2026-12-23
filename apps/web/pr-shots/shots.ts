@@ -1100,11 +1100,14 @@ async function openBarMenu(page: Page): Promise<void> {
   await page.getByTestId("titlebar-overflow-menu").waitFor();
 }
 
-/** The workspace's settings sheet, from the title bar's "…". */
-async function openWorkspaceSettingsFromBar(page: Page): Promise<void> {
+/** The workspace's settings, from the title bar's "…", at `section` where they have sections. */
+async function openWorkspaceSettingsFromBar(page: Page, section?: string): Promise<void> {
   await openBarMenu(page);
   await page.getByTestId("menu-workspace").click();
   await page.getByTestId("menu-workspace-settings").click();
+  await page.getByTestId("workspace-page").waitFor();
+  const tab = page.getByRole("tab", { name: section ?? "General", exact: true });
+  if (section !== undefined && (await tab.count()) > 0) await tab.click();
 }
 
 /** A draft in the composer, so the toolbar is read as a user about to send sees it. */
@@ -1820,7 +1823,7 @@ const ROUTINES_POLISH_SHOTS: readonly Shot[] = [
       "Add routine from a workspace's settings: a dialog naming the workspace, the app's own pickers, Save and Cancel pinned (before: native selects inline, far down the drawer)",
     open: async (page) => {
       await openOrchestratorOf(page, () => window.gramMock!.simulateOrchestration("board"));
-      await openWorkspaceSettingsFromBar(page);
+      await openWorkspaceSettingsFromBar(page, "Routines");
       await page.getByTestId("workspace-page").waitFor();
       await page.getByTestId("routine-add").click();
       const editor = page.getByTestId("routine-editor");
@@ -2266,7 +2269,7 @@ const EVENT_ROUTINE_SHOTS: readonly Shot[] = [
       "New routine, When: when something happens, CI fails on a branch of its repository (new; before: schedules only)",
     open: async (page) => {
       await openOrchestratorOf(page, () => window.gramMock!.simulateOrchestration("board"));
-      await openWorkspaceSettingsFromBar(page);
+      await openWorkspaceSettingsFromBar(page, "Routines");
       await page.getByTestId("workspace-page").waitFor();
       await page.getByTestId("routine-add").click();
       const editor = page.getByTestId("routine-editor");
@@ -3771,7 +3774,7 @@ export const SHOTS: readonly Shot[] = [
         }
         return made;
       });
-      await openWorkspaceSettingsFromBar(page);
+      await openWorkspaceSettingsFromBar(page, "Routines");
       await page.getByTestId("workspace-page").waitFor();
       // Where the section sits, under Models; the base has none, so its neighbour stands in.
       const routines = page.getByTestId("workspace-routines");
@@ -3809,10 +3812,9 @@ export const SHOTS: readonly Shot[] = [
   {
     name: "workspace-sheet",
     title: 'Workspace settings from the title bar\'s "…"',
-    modes: ["dark"],
     open: async (page) => {
       await openOrchestratorOf(page, () => window.gramMock!.simulateOrchestration("board"));
-      // A sheet over the orchestrator.
+      // Over the orchestrator.
       await openWorkspaceSettingsFromBar(page);
       await page.getByTestId("workspace-page").waitFor();
       await page.waitForTimeout(600);
@@ -4302,7 +4304,7 @@ export const SHOTS: readonly Shot[] = [
     title: "Workspace settings: Pause new workers at a share of a limit",
     open: async (page) => {
       await openOrchestratorOf(page, () => window.gramMock!.simulateOrchestration("board"));
-      await openWorkspaceSettingsFromBar(page);
+      await openWorkspaceSettingsFromBar(page, "Workers");
       await page.getByTestId("workspace-page").waitFor();
       // Where the row sits: under Workers at once.
       await page.getByText("Workers at once", { exact: true }).first().scrollIntoViewIfNeeded();
@@ -4315,7 +4317,7 @@ export const SHOTS: readonly Shot[] = [
       "Workspace settings: Models, with other models, routing at a limit and the worker brief footer",
     open: async (page) => {
       await openOrchestratorOf(page, () => window.gramMock!.simulateOrchestration("board"));
-      await openWorkspaceSettingsFromBar(page);
+      await openWorkspaceSettingsFromBar(page, "Models");
       await page.getByTestId("workspace-page").waitFor();
       await page.getByRole("region", { name: "Models" }).waitFor();
       await page.waitForTimeout(600);
@@ -4327,7 +4329,7 @@ export const SHOTS: readonly Shot[] = [
     title: "Workspace settings: Models at phone width, Use other models under the roster",
     open: async (page) => {
       await openOrchestratorOf(page, () => window.gramMock!.simulateOrchestration("board"));
-      await openWorkspaceSettingsFromBar(page);
+      await openWorkspaceSettingsFromBar(page, "Models");
       await page.getByTestId("workspace-page").waitFor();
       // A phone's width, once the sheet is open: opening the orchestrator sets its own window.
       await page.setViewportSize({ width: 390, height: 1400 });
@@ -4351,7 +4353,7 @@ export const SHOTS: readonly Shot[] = [
     title: "Workspace settings: Compact idle threads (on by default)",
     open: async (page) => {
       await openOrchestratorOf(page, () => window.gramMock!.simulateOrchestration("board"));
-      await openWorkspaceSettingsFromBar(page);
+      await openWorkspaceSettingsFromBar(page, "Workers");
       await page.getByTestId("workspace-page").waitFor();
       // Where the new rows sit, under Pause new workers at; the base shows that row last.
       await page

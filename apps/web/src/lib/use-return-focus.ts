@@ -54,12 +54,15 @@ export function useOpener(open: boolean): RefObject<HTMLElement | null> {
 
 /**
  * base-ui `finalFocus` for a dialog without a trigger: back to `opener` while it's on the page,
- * else `fallback()`, else base-ui's default.
+ * else `fallback()`, else base-ui's default. An opener that is the page's `<main>` only held focus
+ * for a page that had just arrived, so `fallback()` goes before it. It is focused here, because
+ * base-ui would focus the first control in it instead.
  */
 export const returnFocusTo =
   (opener: RefObject<HTMLElement | null>, fallback?: () => HTMLElement | null | undefined) =>
-  (): HTMLElement | true => {
-    const element = opener.current;
-    if (element?.isConnected) return element;
-    return fallback?.() ?? true;
+  (): HTMLElement | boolean => {
+    const element = opener.current?.isConnected ? opener.current : undefined;
+    const main = element?.matches("main") === true;
+    if (element && !main) return element;
+    return fallback?.() ?? !(main && focusIfConnected(element));
   };

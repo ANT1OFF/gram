@@ -159,3 +159,19 @@ test("a thread follows more PRs beside its own, folded, promotes one and drops o
   await page.getByRole("button", { name: "Stop following #10" }).click();
   await expect(extras).toHaveCount(1);
 });
+
+test("the row steps aside while the PR panel tells the same, and comes back after", async ({
+  page,
+}) => {
+  await page.goto("/t/t-flaky");
+  const row = page.getByTestId("pr-row");
+  await row.getByRole("button", { name: /#412/ }).first().press("Enter");
+  await expect(page.getByTestId("pr-panel")).toBeVisible();
+  await expect(row).toHaveCount(0);
+  // The keyboard goes with it, to the panel's tab.
+  await expect(
+    page.getByTestId("right-panel").getByRole("tab", { name: "PR", exact: true }),
+  ).toBeFocused();
+  await page.getByRole("button", { name: /^Hide right panel/ }).click();
+  await expect(row).toContainText("#412");
+});

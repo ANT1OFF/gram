@@ -626,7 +626,7 @@ export async function simulateRealistic(
   say(
     7,
     text(
-      `**[#140](${prUrl(gramRepo, 140)}) and [#141](${prUrl(gramRepo, 141)}) merged.** Failed uploads retry on their own now, and History stops reordering rows that finish together.\n\nThree workers are still going: diff comments is running its tests, the shortcut sheet is building, and cold start is measuring again in the background. #142 waits on checks; I'll merge it when they pass.`,
+      `**[#140](${prUrl(gramRepo, 140)}) and [#141](${prUrl(gramRepo, 141)}) merged.** Failed uploads retry on their own now, and History stops reordering rows that finish together.\n\nThe rest goes on: diff comments is running its tests, the shortcut sheet is building, and cold start is measuring again in the background. #142 waits on checks; I'll merge it when they pass.`,
     ),
   );
 

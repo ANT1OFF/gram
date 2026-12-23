@@ -354,6 +354,11 @@ export interface ShellThreadPlace {
 
 export interface ShellThreadsPage {
   /**
+   * A page of the embedding app's own (one of `routes`) in place of this one: `/threads`, the title
+   * bar's way back and the palette's command lead to it. Gram's own page when left out.
+   */
+  readonly at?: string;
+  /**
    * The page's name: its heading, the title bar, a phone's header and the palette's command.
    * "Threads" when left out.
    */

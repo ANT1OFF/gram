@@ -37,6 +37,8 @@ import { Notice, useReviewAction } from "@/panels/review/review-thread-card";
 import { ToggleSwitch } from "@/panels/review/toggle-switch";
 import { usePrDetailPrewarm } from "@/panels/use-pr-detail-prewarm";
 import { useWorkerPrWait } from "@/orchestration/worker-header";
+import { focusPanelTab } from "@/shell/focus-regions";
+import { fitShell, useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 
 import { useMergedCleanup, type MergedCleanup } from "./merged-cleanup-notice";
@@ -81,6 +83,9 @@ const BUCKET_DISPLAY: Record<CheckBucketKind, { icon: LucideIcon; tone: string }
   skipped: { icon: Circle, tone: "text-muted-foreground" },
 };
 
+const usePrPanelOpen = () =>
+  useLayoutStore((s) => s.panelTab === "pr" && fitShell(s).panel !== "none");
+
 /**
  * The thread's pull requests as rows above the composer, its own first: state, then number,
  * repository and branch as three links of their own (a thread's PR needn't be its checkout's), then
@@ -88,7 +93,8 @@ const BUCKET_DISPLAY: Record<CheckBucketKind, { icon: LucideIcon; tone: string }
  * unbinding it. More than one row folds behind "Show N more", per thread. Hidden rows wait behind
  * "N hidden" until something new needs the user, and then show even folded. Nothing while the
  * thread has no PR. Once the thread's PR merged, its row carries the offer to clean up the worktree,
- * and its × dismisses that offer with the row. The rows are drawn from the badge; only the menu's per-check counts are
+ * and its × dismisses that offer with the row. The own row steps aside while the PR panel beside the
+ * chat tells the same. The rows are drawn from the badge; only the menu's per-check counts are
  * fetched, and only for the focused pane, so a grid of threads doesn't multiply the GitHub requests.
  */
 export function PrStrip({ threadId, focused }: { threadId: ThreadId; focused: boolean }) {
@@ -115,10 +121,12 @@ export function PrStrip({ threadId, focused }: { threadId: ThreadId; focused: bo
     extraRowsOf(extraPrs, git),
     hiddenPrs,
   );
-  if (visible.length === 0 && hidden === 0) return null;
-  const folded = foldedRows(visible);
-  const more = visible.length - folded.length;
-  const shown = expanded ? visible : folded;
+  const told = usePrPanelOpen() && focused && cleanup?.onStrip !== true;
+  const rows = told ? visible.filter((item) => item.kind !== "own") : visible;
+  if (rows.length === 0 && hidden === 0) return null;
+  const folded = foldedRows(rows);
+  const more = rows.length - folded.length;
+  const shown = expanded ? rows : folded;
   const hiddenLabel = `Show ${hidden} hidden ${hidden === 1 ? "PR" : "PRs"}`;
 
   return (
@@ -224,7 +232,10 @@ function OwnRow({
             place={row}
             card={row}
             title="Open the PR panel"
-            onOpen={() => openPrPanel(threadId)}
+            onOpen={() => {
+              openPrPanel(threadId);
+              void focusPanelTab("pr");
+            }}
             prewarm={prewarm}
           />
           <RepoLink threadId={threadId} place={row} />
@@ -347,7 +358,10 @@ function ReviewChip({
       aria-label={status.label}
       title={`${status.label}\nOpen the review`}
       className={cn(CHIP, FOCUS, "hover:bg-accent phone:hidden")}
-      onClick={() => openPrReview(threadId)}
+      onClick={() => {
+        openPrReview(threadId);
+        void focusPanelTab("pr");
+      }}
     >
       <ReviewStatusLabel status={status} textClassName="@max-lg:hidden" />
     </button>

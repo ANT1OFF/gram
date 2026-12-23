@@ -55,7 +55,12 @@ export function EnvironmentField({
   const labelId = useId();
   if (listed === undefined) return null;
   const head = (
-    <span id={labelId} className="text-meta font-medium text-muted-foreground">
+    <span
+      id={labelId}
+      className={
+        description === undefined ? "text-meta font-medium text-muted-foreground" : "font-medium"
+      }
+    >
       Environment
     </span>
   );
@@ -85,7 +90,7 @@ export function EnvironmentField({
     <div className="flex flex-col gap-1.5" data-testid={testId}>
       {head}
       {description !== undefined && (
-        <span className="text-meta text-muted-foreground">{description}</span>
+        <span className="-mt-1 text-meta text-description">{description}</span>
       )}
       <Select
         disabled={disabled || list.environments.length < 2}

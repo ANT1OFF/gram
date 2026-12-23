@@ -41,13 +41,14 @@ const PAGE_NAMES: readonly (readonly [RegExp, string])[] = [
 
 /**
  * A thread's state as the header's line says it. A thread at rest says what the sidebar's row says
- * instead of "Stopped": an orchestrator whose workers run says how many ("3 working"), and a
+ * instead of "Stopped": an orchestrator whose workers run or wait says how many ("5 working", as the Work list counts them), and a
  * worker that waits says on what ("Waiting · checks on #142"). Anything else is its own word.
  */
 export const phoneState = ({
   state,
   orchestrator,
   working,
+  resting,
   waiting,
 }: {
   /** The thread's own status word (`threadStatusOf`). */
@@ -55,11 +56,16 @@ export const phoneState = ({
   readonly orchestrator: boolean;
   /** How many of its workspace's workers work now. */
   readonly working: number;
+  /** How many of them wait on something that goes on by itself, such as checks. */
+  readonly resting: number;
   /** What it waits on, when it is a worker at rest that waits. */
   readonly waiting: string | undefined;
 }): string => {
   if (state !== STATUS_WORDS.idle) return state;
-  if (orchestrator) return working > 0 ? `${working} working` : state;
+  if (orchestrator) {
+    const going = working + resting;
+    return going > 0 ? `${going} working` : state;
+  }
   return waiting ?? state;
 };
 
@@ -89,7 +95,7 @@ export function usePhonePlace(): PhonePlace {
       new Set(askKeysByThread(asks.find((w) => w.workspaceId === workspaceId)?.asks ?? []).keys()),
     [asks, workspaceId],
   );
-  const { working } = useWorkerTally(workspaceId ?? NO_WORKSPACE, ledger, asking);
+  const { working, waiting: resting } = useWorkerTally(workspaceId ?? NO_WORKSPACE, ledger, asking);
   const waitings = useWorkerWaitings(ledger, asking);
   const place = solo ? (soloWord ?? "Solo") : (workspace?.workspace.name ?? (hosted ? "" : "Gram"));
   const own = useEmbedShell((s) =>
@@ -107,6 +113,7 @@ export function usePhonePlace(): PhonePlace {
       state: threadStatusOf(summary, detail).label,
       orchestrator,
       working,
+      resting,
       waiting: thread.spawnedBy === undefined ? undefined : waitings[thread.id]?.label,
     });
     return {

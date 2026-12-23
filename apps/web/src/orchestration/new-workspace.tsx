@@ -34,7 +34,12 @@ import {
   useOnDemandMachine,
 } from "@/composer/start-machine-card";
 import { fetchOnDemandStatus, isComing, startOnDemand } from "@/api/on-demand";
-import { useMachineNoun, useMachineReachesTheirs, useThreadsWorkspaceNoun } from "@/embed/store";
+import {
+  useMachineNoun,
+  useMachineReachesTheirs,
+  useThreadsPath,
+  useThreadsWorkspaceNoun,
+} from "@/embed/store";
 import { useShortcut } from "@/keyboard/registry";
 import { ShortcutKbd } from "@/keyboard/use-shortcut-hint";
 import { focusIfConnected } from "@/lib/use-return-focus";
@@ -219,6 +224,7 @@ function SheetForm({
 }) {
   const api = useApi();
   const navigate = useNavigate();
+  const listed = useThreadsPath();
   const router = useRouter();
   const queryClient = useQueryClient();
   const save = useSaveSettings();
@@ -387,7 +393,7 @@ function SheetForm({
     const made = await create();
     if (made === undefined) return;
     setBusy(false);
-    await navigate({ to: "/threads" });
+    await navigate({ to: listed });
   };
 
   useShortcut({

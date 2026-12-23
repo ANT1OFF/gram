@@ -50,7 +50,8 @@ const PERSON = /^[A-Za-z0-9_.:@|-]{1,200}$/;
 
 const sendRpc = [...ThreadRpcs.requests.values()].find((rpc) => rpc._tag === "thread.send")!;
 
-const personOf = (value: unknown): Actor | string => {
+/** The person the platform signed in, as a call's `person` names them, or what is wrong with it. */
+export const personOf = (value: unknown): Actor | string => {
   if (!Predicate.isObject(value))
     return "`person` is the person the platform signed in, with their `id`";
   const { id, name } = value;

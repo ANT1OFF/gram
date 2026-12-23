@@ -50,6 +50,7 @@ export const TYPES = [
   "components/ui/switch",
   "components/ui/tabs",
   "components/ui/tooltip",
+  "lib/machine-names",
   "motion/shimmer",
   "settings/field-frame",
   "settings/fields",

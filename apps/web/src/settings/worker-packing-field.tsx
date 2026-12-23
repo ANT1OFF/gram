@@ -116,7 +116,8 @@ export function WorkerPackingField({
       <div data-testid="worker-packing" data-value={packing}>
         <SettingRow
           label="Workers run on"
-          description="Where a worker runs when the orchestrator names no machine for it. Workers on one shared machine start in seconds, and can read each other's files."
+          description="Workers on a shared machine can read each other's files."
+          learnMore="Where a worker runs when the orchestrator names no machine for it. On a shared machine it starts in seconds."
           keywords={["hosted", "machine", "sandbox", "shared", "pack", "packing", "workers"]}
         >
           <OptionGroup
@@ -133,7 +134,7 @@ export function WorkerPackingField({
       <div data-testid="workers-per-machine" data-value={capValue}>
         <SettingRow
           label="Workers per machine"
-          description="The most workers one hosted machine carries. It only lowers what the machine's own size allows."
+          description="At most this many, or fewer if the machine is small."
           keywords={["hosted", "machine", "cap", "shared", "pack", "packing", "workers"]}
         >
           <OptionGroup
@@ -155,7 +156,8 @@ export function WorkerPackingField({
       <div data-testid="heavy-steps" data-value={heavy}>
         <SettingRow
           label="Heavy steps"
-          description="A shared machine runs one full check, build or test run at a time (two at 16 GB), since one can take a third of its memory. Others wait their turn, or the machine grows to the next size while they run, which costs more."
+          description="Builds and tests on a shared machine wait their turn, or it grows, which costs more."
+          learnMore="A shared machine runs one full check, build or test run at a time (two at 16 GB), since one can take a third of its memory."
           keywords={["hosted", "machine", "shared", "memory", "build", "check", "test", "xlarge"]}
           {...(heavySet?.by === "orchestrator"
             ? {
