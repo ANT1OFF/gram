@@ -214,6 +214,8 @@ test("a worker's chips across repositories keep one line and fold what doesn't f
   // wide the list is; neither runs over the row's age or its edge.
   await expect(chips).toHaveCount(1);
   await expect(group.getByTestId("overview-pr-more")).toHaveText("+3");
+  // While the list still slides in, a press meant for its edge lands on a row and opens it.
+  await motionDone(page);
   for (const width of [0, -160, -160, 240]) {
     await dragEdge(page, "right-resize", width);
     await motionDone(page);
