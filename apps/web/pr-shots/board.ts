@@ -2,13 +2,11 @@ import type { Page } from "@playwright/test";
 
 import { openOrchestrator, threadRow } from "../e2e/thread-row";
 
-/** Board in the title bar's view switcher. */
-export const openBoardView = async (page: Page) => {
-  await page
-    .getByRole("radiogroup", { name: "View" })
-    .getByRole("radio", { name: /^Board\b/ })
-    .click();
-  await page.getByTestId("view-board").waitFor();
+/** The Work list beside the orchestrator in view, opened where it isn't. */
+export const openWorkList = async (page: Page) => {
+  const list = page.getByTestId("workers-panel");
+  if (!(await list.isVisible())) await page.keyboard.press("ControlOrMeta+KeyJ");
+  await list.waitFor();
 };
 
 /**

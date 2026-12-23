@@ -80,6 +80,7 @@ const EXPORTS = [
   "meterTone",
   "parseHex",
   "parseIdenticonSpec",
+  "watchWindowLights",
 ];
 
 describe("@gram/web/kit", () => {

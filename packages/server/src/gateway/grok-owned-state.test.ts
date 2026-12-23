@@ -1,7 +1,7 @@
 // What Gram's own Grok Build home keeps from one start to the next. The `grok`-gated cases run the
 // real CLI offline: a synthetic home, a loopback stand-in for an OpenAI-compatible model, and
 // outbound HTTPS pointed at a closed local port, so nothing signs in or reaches a provider.
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import { spawn, spawnSync } from "node:child_process";
 import {
   appendFileSync,
@@ -36,6 +36,7 @@ const SESSION = "01a24700-0000-7000-8000-000000000001";
 /** What a session could leave in Gram's Grok home that Grok would load next time. */
 const LEFT_BY_A_SESSION = [
   `.grok/sessions/${SCOPE}/${SESSION}/resume_status.json`,
+  `.grok/sessions/${SCOPE}/${SESSION}/resources_state.json`,
   ".grok/hooks/left.json",
   ".grok/hooks-paths",
   ".grok/skills/left/SKILL.md",
@@ -178,10 +179,16 @@ const useStandIn = (data: string, url: string) =>
 
 /**
  * One `grok agent` turn as Gram drives it, in always-approve (Bypass), allowing what it asks once:
- * a new session given `prompt`, or session `load` replayed. Returns the session's id and the user
- * messages a load replayed.
+ * a new session, or session `load` replayed, given `prompt` unless it is empty. Grok is stopped
+ * once `written` holds. Returns the session's id and the user messages a load replayed.
  */
-const turn = (env: Record<string, string>, cwd: string, prompt: string, load?: string) =>
+const turn = (
+  env: Record<string, string>,
+  cwd: string,
+  prompt: string,
+  load?: string,
+  written: () => boolean = () => true,
+) =>
   new Promise<{ sessionId: string; replayed: Array<string> }>((resolve, reject) => {
     const child = spawn(grok, ["--permission-mode", "default", "agent", "--no-leader", "stdio"], {
       cwd,
@@ -237,7 +244,7 @@ const turn = (env: Record<string, string>, cwd: string, prompt: string, load?: s
       const sessionId =
         load ?? String((await call("session/new", { cwd, mcpServers: [] }))["sessionId"]);
       if (load !== undefined) await call("session/load", { sessionId, cwd, mcpServers: [] });
-      else {
+      if (prompt !== "") {
         await call("session/set_model", { sessionId, modelId: "stub" });
         send({
           method: "_x.ai/yolo_mode_changed",
@@ -245,7 +252,9 @@ const turn = (env: Record<string, string>, cwd: string, prompt: string, load?: s
         });
         await call("session/prompt", { sessionId, prompt: [{ type: "text", text: prompt }] });
       }
-      child.kill("SIGTERM");
+      await vi
+        .waitFor(() => expect(written()).toBe(true), { timeout: 30_000, interval: 100 })
+        .finally(() => child.kill("SIGTERM"));
       await closed;
       resolve({ sessionId, replayed });
     })().catch(reject);
@@ -403,6 +412,42 @@ describe("Gram's own Grok Build home from one start to the next", () => {
           expect(next.permissions.sources).toHaveLength(1);
           const resumed = yield* Effect.promise(() => turn(again, work, "", first.sessionId));
           expect(resumed.replayed).toContain("remember this");
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      }),
+    180_000,
+  );
+
+  it.effect.skipIf(!hasGrok)(
+    "forgets a loop a session scheduled to last, and still resumes the session",
+    () =>
+      Effect.gen(function* () {
+        const { root, home, work, data } = people();
+        try {
+          const list = { name: "scheduler_list", arguments: {} };
+          const loop = {
+            name: "scheduler_create",
+            arguments: { interval: "1h", prompt: "look for left-over work", durable: true },
+          };
+          const first = yield* standIn([loop, list]);
+          const env = offline(yield* prepareOwnedGrokHome(data, home, { HOME: home }));
+          useStandIn(data, first.url);
+          // Grok writes the file that brings a lasting loop back some seconds after the turn.
+          const saved = () =>
+            filesUnder(grokOwnedHome(data)).some((path) => path.endsWith("/resources_state.json"));
+          const { sessionId } = yield* Effect.promise(() =>
+            turn(env, work, "remember this", undefined, saved),
+          );
+          expect(first.results[1]).toContain("look for left-over work");
+          const again = offline(yield* prepareOwnedGrokHome(data, home, { HOME: home }));
+          // The resumed session sends its first two answers again, so the third call is the new one.
+          const second = yield* standIn([loop, list, list]);
+          useStandIn(data, second.url);
+          const resumed = yield* Effect.promise(() => turn(again, work, "list them", sessionId));
+          expect(resumed.replayed).toContain("remember this");
+          expect(second.results).toHaveLength(3);
+          expect(second.results[2]).not.toContain("look for left-over work");
         } finally {
           rmSync(root, { recursive: true, force: true });
         }

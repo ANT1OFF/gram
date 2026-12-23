@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { pressFirstWorkspaceKey, threadRow } from "./thread-row";
+import { openWorkerFull, pressFirstWorkspaceKey } from "./thread-row";
 
 // ⌘N as a message (buildout.html "Starting work"): with an
 // orchestrator on screen, ⌘N puts the caret in its composer, its draft kept; a worker still opens
@@ -42,22 +42,9 @@ test("⌘N on the orchestrator puts the caret in its composer, keeping the draft
   await expect(composer(page)).toHaveValue("Add paging to the registry list in web.");
 });
 
-test("⌘N from Board over the orchestrator comes back to Chat, in its composer", async ({
-  page,
-}) => {
-  const made = await home(page);
-  await page.keyboard.press("ControlOrMeta+Alt+2");
-  await expect(page.getByTestId("view-board")).toBeVisible();
-
-  await page.keyboard.press("ControlOrMeta+KeyN");
-  await expect(page.getByTestId("view-board")).toHaveCount(0);
-  await expect(composer(page)).toBeFocused();
-  await expect(page).toHaveURL(new RegExp(`/t/${made.orchestratorThreadId}$`));
-});
-
 test("⌘N on a worker still opens the New task draft", async ({ page }) => {
   const made = await home(page);
-  await threadRow(page, made.asking).click();
+  await openWorkerFull(page, made.asking);
   await expect(page).toHaveURL(new RegExp(`/t/${made.asking}$`));
 
   await page.keyboard.press("ControlOrMeta+KeyN");

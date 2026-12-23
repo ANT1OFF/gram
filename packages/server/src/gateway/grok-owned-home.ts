@@ -19,14 +19,15 @@ export const grokOwnedHome = (dataDir: string): string => resolve(dataDir, GROK_
  * refreshed in its place); each session's own folder, the long folder names' `.cwd` and the
  * session index, which resume and `session/list` read; the worktrees Grok's subagents may hold
  * work in, and their registry; its agent id, logs and lock files. Not kept: a session's
- * `resume_status.json`, which restores the loops it scheduled; remembered "always allow" grants
- * (`sessions/<project>/permission*.toml`), memory, and every setting, rule, hook, skill, plugin,
- * server, policy or trust record, which a session could have written.
+ * `resume_status.json` and `resources_state.json`, which restore the loops it scheduled; remembered
+ * "always allow" grants (`sessions/<project>/permission*.toml`), memory, and every setting, rule,
+ * hook, skill, plugin, server, policy or trust record, which a session could have written.
  */
 export const KEPT_GROK_STATE: Readonly<Record<string, Kept>> = {
   ".grok/auth.json": "login",
   ".grok/sessions/*/*": "folder",
   ".grok/sessions/*/*/resume_status.json": "drop",
+  ".grok/sessions/*/*/resources_state.json": "drop",
   ".grok/sessions/*/.cwd": "file",
   ".grok/sessions/session_search.sqlite*": "file",
   ".grok/worktrees": "folder",

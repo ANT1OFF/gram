@@ -27,7 +27,7 @@ import { defineAppTool, failed } from "./definition.ts";
 /** What `wait_on_user` answers an orchestrator that files a decision, which `ask_user` takes. */
 export const WAIT_DECISION_NEEDS_ASK_USER =
   "You're an orchestrator: ask a decision with ask_user, which gives it options, a recommendation " +
-  "and an answer path on the board. wait_on_user is for what the user must do outside this " +
+  "and an answer path in the Work list. wait_on_user is for what the user must do outside this " +
   "conversation: a draft to send, a link to review, a step only they can take.";
 
 const waitOnUserFields = {

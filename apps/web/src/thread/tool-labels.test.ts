@@ -20,6 +20,7 @@ describe("toolLabel", () => {
     expect(toolLabel("mcp__gram__spawn_worker", "running").label).toBe("Starting a worker");
     expect(toolLabel("mcp__gram__spawn_worker", "awaiting").label).toBe("Starting a worker");
     expect(toolLabel("mcp__gram__spawn_worker", "error").label).toBe("Started a worker");
+    expect(toolLabel("mcp__gram__spawn_worker", "retried").label).toBe("Started a worker");
   });
 
   it("puts another server's tool in words and names its server", () => {

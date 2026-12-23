@@ -27,8 +27,8 @@ import {
   cutOffByInterrupt,
   PHASE_DISPLAY,
   readablePart,
+  RETRIED_REASON,
   toolNameOf,
-  toolPhase,
   type AnyToolPart,
   type ToolPartOf,
   type ToolPhase,
@@ -40,6 +40,8 @@ import { FileEditCard } from "./file-edit-card";
 import { ToolImages } from "./tool-images";
 import { deferredCallOf, useFilledPart } from "./tool-outputs";
 import { toolDetail, type HasCard } from "./tool-group-model";
+import { useRetriedCalls } from "./retried-calls";
+import { phaseOf } from "./turn-timeline-model";
 
 export interface ToolCardProps {
   part: AnyToolPart;
@@ -182,21 +184,13 @@ function ToolShell({
   label?: (phase: ToolPhase) => ToolLabel;
   summary?: ReactNode;
   meta?: ReactNode;
-  phase?: ReturnType<typeof toolPhase>;
+  phase?: ToolPhase;
   defaultOpen?: boolean;
   children?: ReactNode;
 }) {
   const awaiting = useAwaitingTools();
-  const phase = withApproval(
-    phaseOverride ??
-      toolPhase(
-        part.state,
-        part.state === "output-error" ? part.errorText : undefined,
-        part.state === "output-available" && part.preliminary === true,
-      ),
-    part.toolCallId,
-    awaiting,
-  );
+  const retried = useRetriedCalls();
+  const phase = withApproval(phaseOverride ?? phaseOf(part, retried), part.toolCallId, awaiting);
   const cutOff = part.state === "output-error" && cutOffByInterrupt(part.errorText);
   const display = cutOff ? { ...PHASE_DISPLAY[phase], label: "Interrupted" } : PHASE_DISPLAY[phase];
   const words = labelOf?.(phase) ?? { label: name, raw: undefined };
@@ -302,9 +296,19 @@ function ToolShell({
               </p>
             ) : (
               part.state === "output-error" && (
-                <pre className="overflow-x-auto font-mono text-meta whitespace-pre-wrap text-destructive">
-                  {part.errorText}
-                </pre>
+                <>
+                  {phase === "retried" && (
+                    <p className="text-meta text-muted-foreground">{RETRIED_REASON}</p>
+                  )}
+                  <pre
+                    className={cn(
+                      "overflow-x-auto font-mono text-meta whitespace-pre-wrap",
+                      phase === "retried" ? "text-muted-foreground" : "text-destructive",
+                    )}
+                  >
+                    {part.errorText}
+                  </pre>
+                </>
               )
             )}
           </div>

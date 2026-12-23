@@ -1,4 +1,5 @@
 import { ChevronLeft } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { openThreadPanel } from "@/components/git-badges";
 import { cn } from "@/lib/utils";
@@ -92,7 +93,16 @@ export function PhonePanelRow() {
  * An open panel's header on a phone, where it covers the chat: Back to the thread, then the
  * panel's name over the thread it belongs to.
  */
-export function PhonePanelHeader({ tab, centred }: { tab: string; centred: boolean }) {
+export function PhonePanelHeader({
+  tab,
+  centred,
+  action,
+}: {
+  tab: string;
+  centred: boolean;
+  /** What acts on the whole panel, at the header's end. */
+  action?: ReactNode;
+}) {
   const { title } = usePhonePlace();
   const setExpanded = useLayoutStore((s) => s.setPanelExpanded);
   return (
@@ -123,15 +133,19 @@ export function PhonePanelHeader({ tab, centred }: { tab: string; centred: boole
           {title}
         </span>
       </div>
-      {centred && <span aria-hidden className="size-11 shrink-0" />}
+      {action !== undefined && (
+        <div className="flex min-w-11 shrink-0 justify-end pr-1 [&_button]:h-11 [&_button]:px-4">
+          {action}
+        </div>
+      )}
+      {centred && action === undefined && <span aria-hidden className="size-11 shrink-0" />}
     </header>
   );
 }
 
 /**
- * Under the title of a workspace's place on a phone (its orchestrator's thread, its Board, its
- * Memory): the three, one tap each, the one open selected. A phone has no bar beside the path to
- * hold them, and the Board was otherwise a menu away.
+ * Under the title of a workspace's place on a phone (its orchestrator's thread, its work, its
+ * Memory): the three, one tap each, the one open selected.
  */
 export function PhoneWorkspaceRow() {
   const places = useWorkspacePlaces(false);

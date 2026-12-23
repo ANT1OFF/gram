@@ -15,6 +15,7 @@ import {
   type ThreadNotFound,
   type TurnEndEvent,
   type TurnId,
+  type UsageSummary,
 } from "@gram/contracts";
 import { type AgentSession, readOnlyRefusal } from "@gram/agents";
 import * as Cause from "effect/Cause";
@@ -31,7 +32,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import { randomUUID } from "node:crypto";
 import { type EventHubShape, isThreadRemoved } from "../events/event-hub.ts";
-import type { StoredSideChat } from "../persistence/side-chats.ts";
+import type { SideAnswerUse, StoredSideChat } from "../persistence/side-chats.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import { untrustedTreeOf } from "../settings/folder-trust.ts";
 import type { AgentHosts } from "./agent-hosts.ts";
@@ -85,7 +86,13 @@ export interface SideChatsShape {
 export interface SideChatsDeps {
   readonly store: Pick<
     ThreadStoreShape,
-    "getThread" | "lastMessages" | "turnMessages" | "listProjects" | "sideChat" | "saveSideChat"
+    | "getThread"
+    | "lastMessages"
+    | "turnMessages"
+    | "listProjects"
+    | "sideChat"
+    | "saveSideChat"
+    | "bookSideAnswer"
   >;
   readonly hub: Pick<EventHubShape, "internalEvents">;
   readonly hosts: AgentHosts["Service"];
@@ -107,6 +114,7 @@ interface Answer {
   readonly parts: Map<MessageId, MessageAccumulator>;
   readonly ended: Deferred.Deferred<SideChatMessage["ended"]>;
   changed: boolean;
+  usage: UsageSummary | undefined;
 }
 
 interface Ready {
@@ -156,6 +164,43 @@ const howEnded = (event: typeof TurnEndEvent.Type): SideChatMessage["ended"] =>
     : event.reason === "interrupted"
       ? { kind: "stopped" }
       : { kind: "failed", message: event.error ?? "The agent ended without an answer." };
+
+const usageOf = (event: Extract<AgentEvent, { type: "usage" }>): UsageSummary => ({
+  tokens: event.tokens,
+  ...(event.partial === undefined ? {} : { partial: event.partial }),
+  ...(event.telemetryVersion === undefined ? {} : { telemetryVersion: event.telemetryVersion }),
+});
+
+const sameOf = <A>(values: ReadonlyArray<A>): A | undefined =>
+  values.every((value) => value === values[0]) ? values[0] : undefined;
+
+const useOf = (
+  answer: Answer,
+  thread: Thread,
+  endedAt: number,
+  reason: SideAnswerUse["reason"],
+): SideAnswerUse => {
+  const said = [...answer.parts.values()]
+    .map((part) => part.snapshot().metadata)
+    .filter((metadata) => metadata?.parentToolUseId === undefined);
+  const models = said.flatMap((metadata) => (metadata?.model ? [metadata.model] : []));
+  const ids = said.map((metadata) => metadata?.agentMessageIds);
+  return {
+    id: answer.id,
+    threadId: thread.id,
+    startedAt: answer.at,
+    endedAt,
+    reason,
+    usage: answer.usage,
+    agent: thread.model.agent,
+    model: models.length === said.length ? sameOf(models) : undefined,
+    modelConflict: new Set(models).size > 1,
+    sourceSession: sameOf(said.map((metadata) => metadata?.agentSessionId)),
+    ...(ids.length === 0 || ids.includes(undefined)
+      ? {}
+      : { nativeIds: [...new Set(ids.flatMap((each) => each ?? []))] }),
+  };
+};
 
 const answered = (answer: Answer): SideChatMessage => {
   const parts: ReadonlyArray<GramUIMessage["parts"]> = [...answer.parts.values()].map(
@@ -288,6 +333,9 @@ export const makeSideChats = ({ store, hub, hosts, admitted, turnOf }: SideChats
                     : { kind: "approval", decision: "deny", scope: "once" },
               )
               .pipe(Effect.ignore);
+            return;
+          case "usage":
+            if (answer !== undefined) answer.usage = usageOf(event);
             return;
           case "turnEnd":
             if (answer === undefined) return;
@@ -443,6 +491,30 @@ export const makeSideChats = ({ store, hub, hosts, admitted, turnOf }: SideChats
         return PubSub.publish(side.events, { type: "message", message: answered(answer) });
       }).pipe(Effect.repeat(Schedule.spaced(SIDE_CHAT_EVERY)));
 
+    const book = (
+      side: Side,
+      thread: Thread,
+      answer: Answer,
+      exit: Exit.Exit<SideChatMessage["ended"]>,
+    ) =>
+      Effect.gen(function* () {
+        if (answer.usage === undefined && answer.parts.size === 0) return;
+        const ended = Exit.isSuccess(exit) ? exit.value : { kind: "stopped" as const };
+        const reason =
+          ended === undefined ? "completed" : ended.kind === "stopped" ? "interrupted" : "error";
+        const now = yield* Clock.currentTimeMillis;
+        yield* store.bookSideAnswer(useOf(answer, thread, now, reason));
+      }).pipe(
+        Effect.catchDefect((defect) =>
+          Effect.logWarning("side chat: couldn't record what an answer used").pipe(
+            Effect.annotateLogs({
+              threadId: side.threadId,
+              cause: Cause.pretty(Cause.die(defect)),
+            }),
+          ),
+        ),
+      );
+
     const settle = (side: Side, answer: Answer, ended: SideChatMessage["ended"]) =>
       side.lock.withPermit(
         Effect.gen(function* () {
@@ -515,7 +587,8 @@ export const makeSideChats = ({ store, hub, hosts, admitted, turnOf }: SideChats
           const side = yield* load(threadId);
           yield* side.lock.withPermit(
             Effect.gen(function* () {
-              const refused = sideChatRefusal(yield* store.getThread(threadId));
+              const thread = yield* store.getThread(threadId);
+              const refused = sideChatRefusal(thread);
               if (refused !== undefined || side.answer !== undefined || stopping)
                 return yield* new InvalidState({ message: refused ?? ANSWERING, threadId });
               yield* FiberMap.remove(idle, threadId);
@@ -533,6 +606,7 @@ export const makeSideChats = ({ store, hub, hosts, admitted, turnOf }: SideChats
                 parts: new Map(),
                 ended: yield* Deferred.make<SideChatMessage["ended"]>(),
                 changed: false,
+                usage: undefined,
               };
               side.messages = [...side.messages, question];
               side.answer = answer;
@@ -547,7 +621,10 @@ export const makeSideChats = ({ store, hub, hosts, admitted, turnOf }: SideChats
                     yield* Effect.forkScoped(showing(side, answer));
                     return yield* answerWith(side, answer, question);
                   }),
-                ).pipe(Effect.flatMap((ended) => settle(side, answer, ended))),
+                ).pipe(
+                  Effect.onExit((exit) => book(side, thread, answer, exit)),
+                  Effect.flatMap((ended) => settle(side, answer, ended)),
+                ),
               );
             }),
           );

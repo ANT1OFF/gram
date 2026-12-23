@@ -383,17 +383,17 @@ export interface ShellThreadsPage {
   /** The New form's Who does it, worded by the app. Gram's two choices in its own words when left out. */
   readonly newForm?: ShellNewForm;
   /**
-   * How the title bar starts on a thread, a Board and the New form. `path` draws a path from this
+   * How the title bar starts on a thread and the New form. `path` draws a path from this
    * page (its `title`, a link back to it), then the workspace, still its switcher, then the
-   * thread; a workspace's orchestrator and Board are two buttons beside it, and the New form names
+   * thread; a workspace's orchestrator and Memory are two buttons beside it, and the New form names
    * itself. For an app whose own pages say where they are that way, and that has a Chat of its
-   * own. `views`, the default, is Gram's workspace switcher and Chat · Board.
+   * own. `views`, the default, is Gram's workspace switcher.
    */
   readonly bar?: "views" | "path";
   /**
    * Given, the page opens on a list of the workspaces in place of every thread, in the embedding
    * app's word for one: each workspace's repositories, what waits on you, what runs, its open pull
-   * requests and its autonomy, with a task for it, its Board, its settings and its pause beside
+   * requests and its autonomy, with a task for it, its work, its settings and its pause beside
    * them. The threads are one click away, on a switch in the page's head that counts both, and the
    * head gains a button that starts a workspace. For an app whose people start from a workspace.
    * Left out, the page lists the threads alone, as Gram's own does.
@@ -444,9 +444,8 @@ export interface ShellThreadKinds {
   /** A thread an orchestrator started, alone or before "of <its orchestrator>": "Worker". */
   readonly worker?: string;
   /**
-   * Those threads together, "Workers" when left out: the right pane's list of an orchestrator's
-   * workers, the way back to it from one of them, its switcher and empty state, and the sidebar's
-   * "4 in Workers".
+   * The list of a workspace's work, "Work" when left out: its place on the right, the way back to
+   * it from one piece of work, its switcher and its empty state.
    */
   readonly workers?: string;
 }
@@ -1238,7 +1237,10 @@ export interface GramHandle {
   readonly look: PersonLookHandle;
   /** Moves the window to a path under the app. */
   navigate(to: string): Promise<void>;
-  /** Takes the app off the page. A page mounts it once: after this, load the page again. */
+  /**
+   * Takes the app off the page and closes its connection. The same page can mount it again, against
+   * the same server, without loading: what it knew of the threads is there at once.
+   */
   unmount(): void;
 }
 
@@ -1269,7 +1271,7 @@ export type ShellThreadComponent = ComponentType<{
    * sent them with `message_user` (or its closing words, for a turn that sent nothing), what it asks
    * or leaves them, your own tool cards, and one line for a turn that is working, stopped, failed or
    * ended without an answer. `detailed` is everything the agent did. It changes the view alone, so
-   * it can be switched at any time on any thread. The reader's own "Conversation only" when left
+   * it can be switched at any time on any thread. The reader's own "Show activity" when left
    * out.
    */
   view?: "simple" | "detailed";
@@ -1295,6 +1297,63 @@ export type ShellThreadPanelComponent = ComponentType<{
   tab?: ShellThreadPanelTab;
   onTabChange?: (tab: ShellThreadPanelTab) => void;
 }>;
+
+/**
+ * One message as `useShellReply` reads it. Its parts so far are as Gram stores a message's:
+ * `{ type: "text", text }` for its words, and `{ type: "dynamic-tool", toolName, input, state }` for
+ * a tool call. Kinds are added over time, so skip the ones you don't know.
+ */
+export type ShellReplyMessage = Readonly<{
+  id: string;
+  parts: ReadonlyArray<Readonly<{ type: string }>>;
+}>;
+
+/** What answered a thread's last prompt so far, as `useShellReply` reads it. */
+export type ShellReply = Readonly<{
+  /** The message it answers; none while the thread isn't read or has no prompt yet. */
+  prompt?: ShellReplyMessage;
+  /** The messages of the answer, oldest first. */
+  messages: ReadonlyArray<ShellReplyMessage>;
+}>;
+
+/**
+ * For a page of the embedding app's that draws a conversation itself: what a thread answered its
+ * last prompt with, growing as the agent writes it. A subagent's messages are left out. Empty until
+ * the thread's feed is read, where the reader may not open the thread, and without a thread, which
+ * subscribes to nothing: pass one only while a reply is due. The feed is the thread view's own, so
+ * a page that shows both asks for it once.
+ */
+export type UseShellReply = (threadId: string | undefined) => ShellReply;
+
+/** A message of the turn a thread is on, as `followTurn` reads it. */
+export type FollowedMessage = Readonly<{
+  id: string;
+  role: string;
+  parts: ReadonlyArray<Readonly<{ type: string }>>;
+  metadata?: unknown;
+}>;
+
+/** What `followTurn` follows. */
+export type FollowTurnOptions = Readonly<{
+  /** The whole `ws(s)` address of the server's socket. */
+  socket: string;
+  threadId: string;
+  /** Ends it, and closes the socket. */
+  signal: AbortSignal;
+  /**
+   * The turn so far, called again as it grows, at most once a frame: the message that began it, then
+   * what followed, with what was sent into it meanwhile and without a subagent's messages. A message
+   * that did not change is the same object as before.
+   */
+  onTurn: (messages: readonly FollowedMessage[]) => void;
+}>;
+
+/**
+ * The turn a thread is on, for a page without the app: `@gram/web/follow` loads none of it and opens
+ * a socket of its own. Resolves when `signal` aborts, or when the server couldn't be reached a few
+ * times in a row, and rejects when there is no such thread for the reader.
+ */
+export type FollowTurn = (options: FollowTurnOptions) => Promise<void>;
 
 /** For a page or a switcher of the embedding app's: where the window is, and a way to move it. */
 export type UseShellLocation = () => {

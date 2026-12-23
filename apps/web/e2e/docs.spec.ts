@@ -2,7 +2,11 @@ import { join } from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { withActivity } from "./activity";
+
 import { openOrchestrator } from "./thread-row";
+
+test.beforeEach(({ page }) => withActivity(page));
 
 // A worker publishes a doc (`publish_doc`, simulated as the server would land it): its card in the
 // worker's transcript and its orchestrator's chat, the chip above the worker's composer, and the

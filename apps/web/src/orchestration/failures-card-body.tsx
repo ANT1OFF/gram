@@ -55,7 +55,7 @@ function StepIcon({ step }: { step: FailureStep }) {
   return <Icon aria-hidden />;
 }
 
-/** One failure with its next step and Dismiss: the Board's card lists them, the Inbox shows one. */
+/** One failure with its next step and Dismiss: the Work list's card lists them, the Inbox shows one. */
 export function FailureRowView({
   item,
   onDismiss,

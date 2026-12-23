@@ -1,9 +1,10 @@
 import type { ThreadId } from "@gram/contracts";
-import { GitMerge } from "lucide-react";
+import { GitMerge, Layers } from "lucide-react";
 import type { DragEvent, KeyboardEvent, ReactNode } from "react";
 
 import { ContextMenuItem } from "@/components/ui/context-menu";
 import { THREAD_DRAG_TYPE } from "@/shell/drag";
+import { openFeatureSheet } from "@/orchestration/feature-sheet-store";
 import { useThreadsStore } from "@/stores/threads";
 
 import { branchDeleteLooksSafe, mergedPrRef } from "./merged-cleanup";
@@ -59,8 +60,8 @@ export function RowMenuItems({
 }
 
 /**
- * A worker row's own group, before its thread verbs: Clean up once its PR merged. Its board and
- * orchestrator are a click away in More….
+ * A worker row's own group, before its thread verbs: Clean up once its PR merged. Its
+ * orchestrator is a click away in More….
  */
 export function WorkerMenuItems({
   threadId,
@@ -92,9 +93,11 @@ export function WorkerMenuItems({
   );
 }
 
-/** A worker's whole row menu. */
+/** A worker's whole row menu: Clean up once merged, then its feature, whose sheet has the plan. */
 export function WorkerRowMenuItems({ threadId }: { threadId: ThreadId }) {
   const summary = useThreadsStore((s) => s.byId[threadId]);
+  const workspaceId = summary?.thread.workspaceId;
+  const feature = summary?.thread.spawnedBy?.feature;
   const cleanable =
     summary !== undefined &&
     summary.thread.checkout.kind === "worktree" &&
@@ -102,7 +105,19 @@ export function WorkerRowMenuItems({ threadId }: { threadId: ThreadId }) {
   return (
     <RowMenuItems
       threadId={threadId}
-      menuItems={cleanable ? <WorkerMenuItems threadId={threadId} cleanable /> : undefined}
+      menuItems={
+        cleanable || (feature !== undefined && workspaceId != null) ? (
+          <>
+            <WorkerMenuItems threadId={threadId} cleanable={cleanable} />
+            {feature !== undefined && workspaceId != null && (
+              <ContextMenuItem onClick={() => openFeatureSheet(workspaceId, feature)}>
+                <Layers aria-hidden className="size-icon-row" />
+                Open {feature}
+              </ContextMenuItem>
+            )}
+          </>
+        ) : undefined
+      }
     />
   );
 }

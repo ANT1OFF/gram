@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { openOrchestrator, threadRow } from "../e2e/thread-row";
+import { openWorkList } from "./board";
 import { seedMockSettings, SHOTS, type Shot } from "./shots";
 
 /** The orchestrator's Memory, from the title bar's "…". */
@@ -118,14 +119,6 @@ const openScene = async (page: Page) => {
   return made;
 };
 
-const board = async (page: Page) => {
-  await page
-    .getByRole("radiogroup", { name: "View" })
-    .getByRole("radio", { name: /^Board\b/ })
-    .click();
-  await expect(page.getByTestId("rail-board")).toBeVisible();
-};
-
 const composer = async (page: Page) => {
   await seedMockSettings(page, { panel: { open: false } });
   await page.goto("/t/t-deps");
@@ -176,11 +169,11 @@ const scenes: readonly Shot[] = [
     },
   },
   {
-    name: "board",
-    title: "Board: the workspace's features and where each worker stands",
+    name: "work",
+    title: "Work: what needs you, what to review, what can ship and what runs",
     open: async (page) => {
       await openRealisticOrchestrator(page);
-      await board(page);
+      await openWorkList(page);
     },
   },
   {
@@ -449,11 +442,11 @@ const scenes: readonly Shot[] = [
     },
   },
   {
-    name: "stress-board",
-    title: "Stress test: the Board with grouped features and every worker stage",
+    name: "stress-work",
+    title: "Stress test: the Work list with every worker stage",
     open: async (page) => {
       await openScene(page);
-      await board(page);
+      await openWorkList(page);
     },
   },
   {
@@ -463,19 +456,18 @@ const scenes: readonly Shot[] = [
   },
   {
     name: "stress-failures",
-    title: "Stress test: a stopped worker and failing CI on the Board",
-    open: existing("board-failing"),
+    title: "Stress test: a stopped worker and failing CI in the Work list",
+    open: existing("work-failing"),
   },
   {
     name: "stress-questions",
-    title: "Stress test: a forwarded question in the Inbox, among many asks, from the Board's chip",
+    title: "Stress test: a forwarded question in the Inbox, among many asks",
     open: async (page) => {
       await page.goto("/t/t-flaky");
       await threadRow(page, "t-flaky").waitFor();
       const made = await page.evaluate(() => window.gramMock!.simulateWorkerQuestions());
       await openOrchestrator(page, made.orchestratorThreadId);
-      await board(page);
-      await page.getByTestId("rail-waiting-chip").click();
+      await page.getByTestId("overview-needs-you").click();
       await page
         .locator(
           `[data-testid="inbox-item"][data-key="ask:worker-question:${made.workspaceId}:WQ1"]`,
@@ -492,7 +484,6 @@ const scenes: readonly Shot[] = [
     "first-run-no-cli",
     "first-run-no-gh",
     "empty-home",
-    "empty-board",
     "empty-workers-panel",
     "empty-docs",
     "empty-history",

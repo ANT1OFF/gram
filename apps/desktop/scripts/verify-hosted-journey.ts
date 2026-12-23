@@ -295,15 +295,19 @@ try {
   if (fake.state.started.length !== 1) throw new Error(`${fake.state.started.length} starts`);
 
   at("the worker's final reply reaches the orchestrator's chat");
-  // It wakes the orchestrator with a digest that carries it; the echo fake answers with the
-  // digest itself, which the chat shows as an update that opens on what it said.
-  const update = page
-    .getByTestId("update-block")
-    .filter({ hasText: "Orchestration digest" })
-    .last();
+  // It wakes the orchestrator with a digest that carries it, which the chat's activity shows as an
+  // update that opens on the report; the echo fake's answer to it, the digest itself, stands below.
+  await page.getByTestId("show-activity").first().click();
+  const update = page.getByTestId("update-block").filter({ hasText: "1 report" }).last();
   await update.waitFor({ timeout: 90_000 });
-  await update.getByTestId("update-block-toggle").click();
-  await update.getByText(REPLY, { exact: false }).first().waitFor();
+  await update.getByTestId("digest-line-toggle").click();
+  await update.getByTestId("digest-reports").getByText(REPLY).first().waitFor();
+  await page
+    .getByTestId("message-assistant")
+    .filter({ hasText: "Orchestration digest" })
+    .getByText(REPLY)
+    .first()
+    .waitFor();
 
   console.log("JOURNEY OK");
   await browser.close().catch(() => undefined);

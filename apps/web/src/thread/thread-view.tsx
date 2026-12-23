@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 
 import { useApi } from "@/api/context";
 import { HostThreadNotice } from "@/embed/host-thread-notice";
+import { useSubscription } from "@/lib/effects";
 import { lazyPart } from "@/lib/lazy-part";
 import { PinnedDocChip } from "@/docs/doc-chip";
 import { needsYou } from "@/sidebar/grouping";
@@ -47,6 +48,7 @@ import {
   WorkerNowChip,
 } from "@/orchestration/worker-header";
 import { RunScriptMenu } from "@/scripts/run-script-menu";
+import { useActivity } from "@/stores/activity";
 import { feedMessages, useThreadFeed } from "@/stores/feeds";
 import { fitShell, useLayoutStore } from "@/stores/layout";
 import { useRevealStore } from "@/stores/reveal";
@@ -65,9 +67,15 @@ import { FolderMissingNotice } from "./folder-missing-notice";
 import { WorktreeHookNotice } from "./worktree-hook-notice";
 import { LapsedConnectorsNotice } from "./lapsed-connectors-notice";
 import { MergedCleanupNotice } from "./merged-cleanup-notice";
+import { scrollAnchor } from "./scroll-anchor";
 import { trackPaneHeight } from "./pane-height";
 import { PlanStrip } from "./plan-strip";
-import { useTranscriptView } from "./transcript-view";
+import {
+  TranscriptViewContext,
+  useActivityScope,
+  useThreadTranscriptView,
+  useTranscriptView,
+} from "./transcript-view";
 import { WaitingTray } from "./waiting-tray";
 import { PrStrip } from "./pr-strip";
 import { ownPrOnStrip } from "./pr-strip-model";
@@ -77,7 +85,7 @@ import { ApprovalSlotsProvider } from "./approval-slots";
 import { RequestCards } from "./request-cards";
 import { RoleGlyph, useThreadRole } from "./role-chip";
 import type { RunningSubagent } from "./subagent-strip-model";
-import { ConversationOnlyButton } from "./conversation-only-toggle";
+import { ActivityButton } from "./activity-toggle";
 import {
   createPaneFeedChrome,
   PaneLimitWaitLine,
@@ -118,14 +126,7 @@ const isControl = (target: EventTarget) =>
   target instanceof Element &&
   target.closest("button, a, input, select, textarea, [role='button'], [role='menuitem']") !== null;
 
-export function ThreadView({
-  threadId,
-  focused: paneFocused,
-  actions,
-  onHeaderDoubleClick,
-  onHeaderDragStart,
-  beside,
-}: {
+interface ThreadViewProps {
   threadId: ThreadId;
   focused: boolean;
   /**
@@ -152,7 +153,24 @@ export function ThreadView({
   onHeaderDoubleClick?: () => void;
   /** Makes the header a drag source; the grid swaps panes on drop. */
   onHeaderDragStart?: (event: DragEvent<HTMLElement>) => void;
-}) {
+}
+
+export function ThreadView(props: ThreadViewProps) {
+  return (
+    <TranscriptViewContext value={useThreadTranscriptView(props.threadId)}>
+      <ThreadPane {...props} />
+    </TranscriptViewContext>
+  );
+}
+
+function ThreadPane({
+  threadId,
+  focused: paneFocused,
+  actions,
+  onHeaderDoubleClick,
+  onHeaderDragStart,
+  beside,
+}: ThreadViewProps) {
   const covered = useLayoutStore((s) => s.panelExpanded || fitShell(s).reviewFocus);
   const besideFocused = useBesideStore((s) => s.focused && besideShown(s) !== undefined);
   const focused = beside === undefined ? paneFocused && !covered && !besideFocused : paneFocused;
@@ -195,6 +213,27 @@ export function ThreadView({
   );
 
   useBackToOrchestrator(threadId, focused && beside === undefined);
+
+  const scope = useActivityScope(threadId);
+  useSubscription(
+    () =>
+      useActivity.subscribe((now, before) => {
+        if (now[scope] === before[scope]) return;
+        const anchor = scrollAnchor(transcriptScroller(threadId));
+        if (anchor !== undefined) setRestore({ anchor, nonce: Date.now() });
+      }),
+    [scope, threadId],
+  );
+  useShortcut(
+    {
+      id: "view.activity",
+      keys: "mod+alt+5",
+      label: "Show activity",
+      group: "Navigation",
+      run: () => useActivity.getState().set(scope, !useActivity.getState()[scope]),
+    },
+    focused,
+  );
 
   useShortcut(
     {
@@ -417,10 +456,10 @@ export function ThreadView({
         </Hint>
         {inTitlebar ? (
           <Foldable level={FOLD_ICONS} gap={8}>
-            <ConversationOnlyButton inTitlebar />
+            <ActivityButton threadId={threadId} inTitlebar />
           </Foldable>
         ) : (
-          <ConversationOnlyButton hideClass={hideMd} />
+          <ActivityButton threadId={threadId} />
         )}
         {!inTitlebar && (
           <>

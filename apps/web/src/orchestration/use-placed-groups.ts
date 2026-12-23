@@ -6,7 +6,7 @@ import { createStatusHold, type StatusHold } from "@/sidebar/hysteresis";
 import { PLACE_HOLD_MS, useShownStatuses } from "@/sidebar/use-held-statuses";
 
 import type { WorkersByTab } from "./workers-model";
-import { groupedAtOnce, rowGroups, type StatusGroupId } from "./workers-panel-model";
+import { groupedAtOnce, rowGroups, type Stages, type StatusGroupId } from "./workers-panel-model";
 
 interface SharedHold {
   readonly hold: StatusHold<ThreadId, StatusGroupId>;
@@ -42,6 +42,7 @@ export function usePlacedGroups(
   workspaceId: WorkspaceId,
   tabs: WorkersByTab,
   needing: ReadonlySet<ThreadId>,
+  stages?: Stages,
 ): ReadonlyMap<ThreadId, StatusGroupId> {
   const shared = useMemo(
     () => holds.get(workspaceId) ?? createSharedHold(workspaceId),
@@ -50,6 +51,6 @@ export function usePlacedGroups(
   useSubscription(() => shared.retain(), [shared]);
   return useShownStatuses(
     shared.hold,
-    useMemo(() => rowGroups(tabs, needing), [tabs, needing]),
+    useMemo(() => rowGroups(tabs, needing, stages), [tabs, needing, stages]),
   );
 }

@@ -29,7 +29,7 @@ import {
   useLayoutStore,
 } from "@/stores/layout";
 import { UpdateNotice } from "@/updates/update-notice";
-import { QuietLayer, ViewOutlet } from "@/views/view-frame";
+import { QuietLayer, useLastChat } from "@/views/view-frame";
 import { useViewStore } from "@/views/view-store";
 
 const loadNavAway = () => import("@/shell/nav-away");
@@ -59,7 +59,7 @@ export function AppShell() {
   const [resizing, setResizing] = useState(false);
   const content = useRef<HTMLElement>(null);
   const quiet = useViewStore((s) => s.quiet);
-  const board = useViewStore((s) => s.view === "board");
+  useLastChat();
   const {
     fit,
     nav,
@@ -174,15 +174,11 @@ export function AppShell() {
           />
         )}
         {phone && !panelShown && <PhoneWorkspaceRow />}
-        {phone && hasThread && !panelBarred && !panelShown && !board && !atPlace && (
-          <PhonePanelRow />
-        )}
+        {phone && hasThread && !panelBarred && !panelShown && !atPlace && <PhonePanelRow />}
         <ConnectionBanner />
         <UpdateNotice />
         <LaunchChecksBanner />
-        <ViewOutlet>
-          <Outlet />
-        </ViewOutlet>
+        <Outlet />
         {!chatCovered && (
           <div
             ref={setToastDock}

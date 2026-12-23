@@ -78,6 +78,11 @@ const SHOWCASE_PLAN: Plan = {
   antigravity: [[thread("t-gemini-review", "Second opinion on the sync design", null, "solo"), 1]],
 };
 
+const SHOWCASE_SIDE_CHATS = {
+  totals: { ...empty(), totalTokens: 412_000, uncachedInputTokens: 398_000, outputTokens: 14_000 },
+  models: [{ provider: "claude" as const, model: "claude-opus-5-6", totalTokens: 412_000 }],
+};
+
 const largest = <T extends { totals: UsageTotals }>(list: T[]) =>
   list.toSorted((a, b) => b.totals.totalTokens - a.totals.totalTokens);
 
@@ -403,7 +408,10 @@ export async function mockUsageOverview(query: UsageOverviewQuery): Promise<Usag
     showcase ? SHOWCASE_WORKSPACES : SAMPLE_WORKSPACES,
   );
   return {
-    breakdown,
+    breakdown:
+      showcase && (query.provider ?? "claude") === "claude"
+        ? { ...breakdown, sideChats: { answers: 14, ...SHOWCASE_SIDE_CHATS } }
+        : breakdown,
     ...(showcase && query.provider !== "claude"
       ? {
           localLimitHistory: {

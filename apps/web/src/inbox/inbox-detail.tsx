@@ -100,7 +100,7 @@ const approvalVerbPressed = (
  */
 export const answersInFull = (ask: Pick<Ask, "options">): boolean =>
   ask.options.length > 0 &&
-  ask.options.every((option) => option.action.kind === "open" || option.action.kind === "board");
+  ask.options.every((option) => option.action.kind === "open" || option.action.kind === "work");
 
 function MemoryQuestionFull({
   memory,
@@ -186,7 +186,7 @@ function AskInPlace({
   const send = (done: string, action: SendAction) => holdAnswer(api, ask, done, action, onMemory);
   const choose = (option: AskOption) => {
     const { action } = option;
-    if (action.kind === "open" || action.kind === "board") return onFull(option);
+    if (action.kind === "open" || action.kind === "work") return onFull(option);
     setPicked(undefined);
     send(option.done, action);
   };

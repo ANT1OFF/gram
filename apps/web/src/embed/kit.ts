@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 
 import { AgentIcon as AppAgentIcon } from "@/agents/agent-display";
+import { watchWindowLights as watchLights } from "@/desktop/window-lights";
 
 export {
   CodeEditor,
@@ -101,5 +102,18 @@ export const AgentIcon: (props: {
   className?: string;
   labelled?: boolean;
 }) => ReactElement = AppAgentIcon;
+
+/**
+ * Keeps the root's `--window-lights-inset` as wide as macOS's window buttons in a desktop app's
+ * window without a title bar, given `gramHostedSite.window`. Returns the cleanup.
+ */
+export const watchWindowLights: (window: {
+  readonly platform: string;
+  readonly zoomFactor?: () => number;
+  readonly fullScreen?: {
+    get(): Promise<boolean>;
+    onChange(callback: (fullScreen: boolean) => void): () => void;
+  };
+}) => () => void = watchLights;
 
 export { cn, type ClassInput } from "./kit-cn";

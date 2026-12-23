@@ -234,7 +234,7 @@ test("what the user adds by hand waits too, and their next message tells the age
   ).toContainText("1 thing still waits on you here");
 });
 
-test("one Waiting on you across threads: Needs you counts it, the Board groups a workspace's by thread", async ({
+test("one Waiting on you across threads: Needs you counts it, the Inbox groups a workspace's by thread", async ({
   page,
 }) => {
   await page.goto("/t/t-deps");
@@ -278,15 +278,12 @@ test("one Waiting on you across threads: Needs you counts it, the Board groups a
   // One count at the top of the overview: the asks and failures, and the four items.
   await expect(needsYou).toHaveAttribute("data-count", String(before + 4));
 
-  // The Board's chip counts the workspace's share and opens the Inbox: the orchestrator's own,
-  // its questions and each worker's.
+  // The orchestrator's line counts its share, which the Inbox lists: its own, its questions and
+  // each worker's.
   await openOrchestrator(page, made.orchestratorThreadId);
-  await page.keyboard.press("ControlOrMeta+Shift+D");
-  await expect(page).toHaveURL(new RegExp(`/t/${made.orchestratorThreadId}$`));
-  await expect(page.getByTestId("rail-board")).toBeVisible();
-  const chip = page.getByTestId("rail-waiting-chip");
-  const share = Number(await chip.getAttribute("data-count"));
-  await chip.click();
+  const line = page.locator('[data-testid="overview-workspace"][data-current]');
+  const share = Number(await line.getAttribute("data-asks"));
+  await needsYou.click();
   const items = page.locator(`[data-testid="inbox-item"][data-workspace="${made.workspaceId}"]`);
   await expect(items).toHaveCount(share);
   const waits = items.and(page.locator('[data-kind="wait"]'));
@@ -301,6 +298,6 @@ test("one Waiting on you across threads: Needs you counts it, the Board groups a
   await page.getByTestId("inbox-detail").getByTestId("waiting-done").click();
   await expect(reviewing).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await expect(chip).toHaveAttribute("data-count", String(share - 1));
+  await expect(line).toHaveAttribute("data-asks", String(share - 1));
   await expect(needsYou).toHaveAttribute("data-count", String(before + 3));
 });

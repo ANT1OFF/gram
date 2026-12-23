@@ -18,7 +18,6 @@ import {
 } from "@/stores/layout";
 import { DEFAULT_NAVIGATION, useNavigationLayout } from "@/stores/navigation";
 import { useThreadsStore } from "@/stores/threads";
-import { useViewStore } from "@/views/view-store";
 
 /**
  * The shell's columns, laid out from this render's window and route: the store's copy, which this
@@ -34,6 +33,7 @@ export function useShellLayout() {
   const panelExpanded = useLayoutStore((s) => s.panelExpanded);
   const panelPeek = useLayoutStore((s) => s.panelPeek);
   const panelTab = useLayoutStore((s) => s.panelTab);
+  const workOpen = useLayoutStore((s) => s.workOpen);
   const reviewWidth = useLayoutStore((s) => s.reviewWidth);
   const reviewFocus = useLayoutStore((s) => s.reviewFocus);
   const reviewRequestsPlacement = useLayoutStore((s) => s.reviewRequestsPlacement);
@@ -63,9 +63,8 @@ export function useShellLayout() {
       orchestrator,
     },
   );
-  const board = useViewStore((s) => s.view === "board");
   const grid = useLayoutStore((s) => s.grid.preset !== "1" && !s.grid.maximized);
-  const chatBusy = board || orchestrator || grid;
+  const chatBusy = orchestrator || grid;
   const page = useRouterState({
     select: (state) => shellPage((state.resolvedLocation ?? state.location).pathname),
   });
@@ -92,6 +91,7 @@ export function useShellLayout() {
     panelPeek,
     panelTab,
     chatBusy,
+    workOpen,
     reviewWidth,
     reviewFocus,
     reviewRequestsPlacement,
@@ -108,6 +108,8 @@ export function useShellLayout() {
       panelBarred,
       page,
       chatBusy,
+      threadId,
+      orchestrator,
       lightsInset,
     });
   }, [
@@ -117,19 +119,24 @@ export function useShellLayout() {
     panelBarred,
     page,
     chatBusy,
+    threadId,
+    orchestrator,
     lightsInset,
     setShellContext,
   ]);
 
   const left = fit.sidebarWidth;
   const chatStart = (sidebar: number) => chatBarStart(sidebar, lightsInset);
-  const bounds = panelBoundsFor({ panelTab, chatBusy, windowWidth }, chatStart(left));
+  const bounds = panelBoundsFor({ panelTab, chatBusy, windowWidth, workOpen }, chatStart(left));
   const shownWidth = clampWidth(
     panelWidthFor(
-      { panelTab, panelWidth, reviewWidth, windowWidth, chatBusy },
+      { panelTab, panelWidth, reviewWidth, windowWidth, chatBusy, workOpen },
       unfocused.sidebarWidth,
     ),
-    panelBoundsFor({ panelTab, chatBusy, windowWidth }, chatStart(unfocused.sidebarWidth)),
+    panelBoundsFor(
+      { panelTab, chatBusy, windowWidth, workOpen },
+      chatStart(unfocused.sidebarWidth),
+    ),
   );
   return {
     fit,

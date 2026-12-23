@@ -8,7 +8,6 @@ import { EMPTY_GRID, useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 
 import {
-  BESIDE_WIDTH,
   besideShown,
   besideToggle,
   checkRestored,
@@ -48,7 +47,6 @@ beforeEach(() => {
     shown: false,
     focused: false,
     before: undefined,
-    widenedFrom: undefined,
     restored: false,
   });
   useLayoutStore.setState({
@@ -103,11 +101,11 @@ describe("open beside", () => {
   it("puts the panel back as it stood when opening showed it", () => {
     keepBeside(WORKER, (threadId) => useLayoutStore.getState().openThread(threadId));
     expect(useLayoutStore.getState().panelOpen).toBe(true);
-    expect(useLayoutStore.getState().panelWidth).toBe(BESIDE_WIDTH);
+    expect(useLayoutStore.getState().workOpen).toBe(true);
     closeBeside();
     expect(useLayoutStore.getState()).toMatchObject({ panelOpen: false, panelPeek: false });
-    // As wide as a conversation needs while it shows, and back to the width it had after.
-    expect(useLayoutStore.getState().panelWidth).toBe(352);
+    // The room it took goes back with it, and the panel's own width was never touched.
+    expect(useLayoutStore.getState()).toMatchObject({ workOpen: false, panelWidth: 352 });
     // Open already, it stays open.
     useLayoutStore.setState({ panelOpen: true });
     keepBeside(WORKER, (threadId) => useLayoutStore.getState().openThread(threadId));

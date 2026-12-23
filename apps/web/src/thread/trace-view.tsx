@@ -10,6 +10,7 @@ import {
   ChevronRight,
   CircleX,
   MessageSquare,
+  RotateCcw,
   ShieldQuestion,
   Sparkles,
   Workflow,
@@ -29,7 +30,7 @@ import { compactTokens } from "@/usage/usage-model";
 
 import { useAwaitingToolIds } from "./awaiting-tools";
 import { DeferredOutput } from "./deferred-output";
-import { toolNameOf } from "./parts";
+import { RETRIED_REASON, toolNameOf } from "./parts";
 import { replyTokens } from "./reply-tokens-model";
 import { formatElapsed } from "./subagent-strip-model";
 import {
@@ -75,7 +76,7 @@ const KIND: Readonly<
 const barOf = (step: TraceStep) =>
   step.tone === "failed"
     ? "bg-destructive"
-    : step.tone === "stopped"
+    : step.tone === "stopped" || step.tone === "retried"
       ? "bg-muted-foreground/35"
       : KIND[step.kind].bar;
 
@@ -379,7 +380,8 @@ function Waterfall({
       <ol data-testid="trace-steps" className="min-h-0 flex-1 overflow-y-auto py-1">
         {trace.steps.map((step) => {
           const kind = KIND[step.kind];
-          const Icon = step.tone === "failed" ? CircleX : kind.icon;
+          const Icon =
+            step.tone === "failed" ? CircleX : step.tone === "retried" ? RotateCcw : kind.icon;
           return (
             <li key={step.id}>
               <button
@@ -541,11 +543,13 @@ function Detail({
       ? "Failed"
       : step.tone === "stopped"
         ? "Stopped"
-        : step.kind === "wait"
-          ? "Waiting on you"
-          : step.tone === "running"
-            ? "Running"
-            : undefined;
+        : step.tone === "retried"
+          ? "Retried"
+          : step.kind === "wait"
+            ? "Waiting on you"
+            : step.tone === "running"
+              ? "Running"
+              : undefined;
   return (
     <>
       <div className="flex items-start justify-between gap-2">
@@ -586,6 +590,7 @@ function Detail({
           tokens are counted for the whole turn.
         </p>
       )}
+      {step.tone === "retried" && <p className="text-muted-foreground">{RETRIED_REASON}</p>}
       {command !== undefined && (
         <Code name="Input" text={clip(command)} testid="trace-detail-input" />
       )}

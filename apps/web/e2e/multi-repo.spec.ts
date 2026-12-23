@@ -4,7 +4,7 @@ import { openPanelTab } from "./panel-tab";
 import { seedTheme } from "./seed-theme";
 import { motionDone } from "./settled";
 import { shot } from "./shots";
-import { openOrchestrator } from "./thread-row";
+import { openOrchestrator, openWorkerFull } from "./thread-row";
 
 // A worker across three repositories, on the mock's board scenario: its PR in its own repository
 // waits for the PR it follows in the second, and the third has none. The sidebar's chips name the
@@ -84,30 +84,28 @@ async function dragEdge(page: Page, testId: string, dx: number) {
   await page.mouse.up();
 }
 
-/** Its own PR's chip opens the worker in the main view on its PR tab. */
+/** Opens the worker in the main view, on its PR tab. */
 const openPrTab = async (page: Page, threadId: string) => {
-  await page
-    .locator(
-      `[data-testid="overview-pr-chips"][data-thread-id="${threadId}"] [data-testid="overview-pr-chip"]`,
-    )
-    .first()
-    .click();
-  await page.waitForURL(new RegExp(`/t/${threadId}$`));
-  await expect(page.locator('[data-panel-tab="pr"]')).toHaveAttribute("aria-selected", "true");
+  await openWorkerFull(page, threadId);
+  await openPanelTab(page.getByTestId("right-panel"), /^PRs?\b/);
 };
 
 test("a worker across repositories shows each one's PR and files", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const made = await openSpanning(page);
-  // Wide enough for both chips: its own PR's marks fill the default row, the other folding.
-  await dragEdge(page, "left-resize", 160);
 
-  // Its chips name the repository beside the number.
+  // Its row has the pull request that most needs someone, named by its repository, and a count of
+  // the rest.
   const chips = page.locator(
     `[data-testid="overview-pr-chips"][data-thread-id="${made.inReview}"] [data-testid="overview-pr-chip"]`,
   );
-  await expect(chips.first()).toBeAttached();
-  await expect(chips.locator("[data-pr-repo]")).toHaveText(["api", "web"]);
+  await expect(chips).toHaveCount(1);
+  await expect(chips.locator("[data-pr-repo]")).toHaveText(/^(api|web)$/);
+  await expect(
+    page
+      .locator(`[data-testid="overview-pr-chips"][data-thread-id="${made.inReview}"]`)
+      .getByTestId("overview-pr-more"),
+  ).toHaveText("+1");
 
   await openPrTab(page, made.inReview);
   const panel = page.getByTestId("right-panel");
@@ -155,7 +153,9 @@ test("a worker across repositories shows each one's PR and files", async ({ page
  */
 const chipLine = (page: Page, threadId: string) =>
   page.evaluate((id) => {
-    const row = document.querySelector(`[data-testid="overview-worker"][data-thread-id="${id}"]`)!;
+    const row = document.querySelector(
+      `[data-testid="workers-panel-row"][data-thread-id="${id}"]`,
+    )!;
     const group = document.querySelector(
       `[data-testid="overview-pr-chips"][data-thread-id="${id}"]`,
     )!;
@@ -210,22 +210,14 @@ test("a worker's chips across repositories keep one line and fold what doesn't f
   const chips = group.getByTestId("overview-pr-chip");
   const whole = { clashes: [], prs: 4 };
 
-  // With room, three chips and a count, each naming its repository and keeping its number.
-  await dragEdge(page, "left-resize", 400);
+  // One chip, naming its repository and keeping its number, and a count of the rest, however
+  // wide the list is; neither runs over the row's age or its edge.
+  await expect(chips).toHaveCount(1);
+  await expect(group.getByTestId("overview-pr-more")).toHaveText("+3");
+  // While the list still slides in, a press meant for its edge lands on a row and opens it.
   await motionDone(page);
-  await expect(chips).toHaveCount(3);
-  await expect(group.getByTestId("overview-pr-more")).toHaveText("+1");
-  await expect(chips.locator("[data-pr-repo]")).toHaveText(["api", "web", "web"]);
-  await expect(chips.locator("[data-pr-number]")).toHaveText(["#212", "#88", "#89"]);
-  await expect(chips.nth(1)).toHaveAccessibleName(/\bexample\/web#88\b/);
-  await expect.poll(() => chipLine(page, made.inReview)).toEqual(whole);
-
-  // Short of room, chips fold into the count and none runs over the row's age or its edge.
-  await dragEdge(page, "left-resize", -1440);
-  await motionDone(page);
-  await expect.poll(() => chipLine(page, made.inReview)).toEqual(whole);
-  for (const width of [80, 80, 80]) {
-    await dragEdge(page, "left-resize", width);
+  for (const width of [0, -160, -160, 240]) {
+    await dragEdge(page, "right-resize", width);
     await motionDone(page);
     await expect.poll(() => chipLine(page, made.inReview)).toEqual(whole);
   }
@@ -245,18 +237,6 @@ for (const mode of ["dark", "light"] as const) {
     await dragEdge(page, "left-resize", -1440);
     await motionDone(page);
     await shot(page.getByTestId("overview-sidebar"), { path: `${DIR}/${mode}-chips-narrow.png` });
-    await page
-      .getByRole("radiogroup", { name: "View" })
-      .getByRole("radio", { name: /^Board\b/ })
-      .click();
-    await expect(page.getByTestId("rail-board")).toBeVisible();
-    await motionDone(page);
-    await shot(page, { path: `${DIR}/${mode}-chips-board.png` });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await motionDone(page);
-    await page.getByRole("radio", { name: /^Waiting\b/ }).click();
-    await motionDone(page);
-    await shot(page, { path: `${DIR}/${mode}-chips-board-phone.png` });
   });
 
   test(`pictures of a worker across repositories, ${mode}`, async ({ page }) => {

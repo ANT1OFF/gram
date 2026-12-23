@@ -1613,7 +1613,7 @@ describe("MessageBlock for another thread's message", () => {
 
 describe("MessageBlock actions in the orchestrator's chat", () => {
   const stream: OrchestratorStream = {
-    plan: { messages: [], extras: new Map(), digests: [], foldedInto: new Map() },
+    plan: { messages: [], extras: new Map(), digests: [] },
     cards: new Map(),
     workers: [],
   };

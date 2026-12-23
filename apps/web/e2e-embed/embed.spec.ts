@@ -504,7 +504,7 @@ test("the page of every thread can open on the workspaces, in the app's word for
   await expect(row.getByTestId("workspaces-row-open")).not.toBeEmpty();
   await expect(row.getByTestId("workspaces-row-facts")).toContainText(/running|Paused/);
   await expect(row.getByTestId("workspaces-row-autonomy")).toBeVisible();
-  await expect(row.getByTestId("workspaces-row-board")).toBeVisible();
+  await expect(row.getByTestId("workspaces-row-work")).toBeVisible();
   await expect(row.getByTestId("workspaces-row-settings")).toBeVisible();
   // Pausing it turns its task into Resume, and resuming brings the task back.
   const id = await row.getAttribute("data-workspace-id");

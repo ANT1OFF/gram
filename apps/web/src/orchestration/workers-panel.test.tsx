@@ -29,7 +29,8 @@ import { besideShown, closeBeside, openRecordBeside, useBesideStore } from "./be
 import { resetDerivedAsks, useDerivedAsks } from "./needs-you-store";
 import { WorkerPane } from "./worker-pane";
 import { FINISHED, FOLDER_MISSING, liveTools, NO_PR_YET, NO_REPOSITORY } from "./worker-tools";
-import { useWorkersPanelStore, WorkersPanel } from "./workers-panel";
+import { WorkersPanel } from "./workers-panel";
+import { useWorkersPanelStore } from "./workers-panel-store";
 
 const WORKSPACE = "ws-1" as WorkspaceId;
 const NOW = Date.now();
@@ -61,7 +62,7 @@ vi.mock("./use-finished-workers", () => ({
   useFinishedWorkerPages: () => ({ finished: new Map(), horizons: new Map(), busy: false }),
 }));
 // The sidebar's cards: none here, so every row is drawn from the ledger's facts.
-vi.mock("./overview-sidebar", () => ({ useOverviewFeatures: () => [] }));
+vi.mock("./use-overview-features", () => ({ useOverviewFeatures: () => [] }));
 // The worker's own views are tested where they live; here only which one shows.
 vi.mock("@/thread/thread-view", () => ({
   ThreadView: ({ beside }: { beside?: { readOnly?: boolean } }) => (
@@ -179,7 +180,6 @@ beforeEach(() => {
     query: undefined,
     queryFor: undefined,
     place: undefined,
-    focus: false,
   });
   // Focus moves on the next frame once a row is drawn.
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
@@ -201,8 +201,8 @@ describe("the Workers list", () => {
     );
     await renderInRouter(<WorkersPanel workspaceId={WORKSPACE} />, { api });
 
-    expect(within(group("running")).getByTestId("workers-group-count").textContent).toBe("1");
-    expect(within(group("running")).getByText("Title of run")).toBeTruthy();
+    expect(within(group("working")).getByTestId("workers-group-count").textContent).toBe("1");
+    expect(within(group("working")).getByText("Title of run")).toBeTruthy();
     // How many are on, and how many are done, beside its name; no workspace named.
     expect(screen.getByTestId("workers-panel-counts").textContent).toBe("1 · 1 done");
 
@@ -231,6 +231,7 @@ describe("the Workers list", () => {
             {
               key: "ask-1",
               lead: "Where does the sheet go?",
+              options: [],
               worker: {
                 workspaceId: WORKSPACE,
                 question: {
@@ -255,9 +256,9 @@ describe("the Workers list", () => {
     seed([], []);
     await renderInRouter(<WorkersPanel workspaceId={WORKSPACE} />, { api });
     const empty = screen.getByTestId("workers-empty");
-    expect(within(empty).getByTestId("empty-title").textContent).toBe("No workers yet");
+    expect(within(empty).getByTestId("empty-title").textContent).toBe("No work yet");
     expect(within(empty).getByRole("button", { name: "Message the orchestrator" })).toBeTruthy();
-    expect(screen.queryByTestId("workers-group-running")).toBeNull();
+    expect(screen.queryByTestId("workers-group-working")).toBeNull();
   });
 
   it("lists the workspace's docs under the groups, one line each, and nothing there without any", async () => {
@@ -289,7 +290,7 @@ describe("the Workers list", () => {
     expect(doc.closest("[hidden]")).toBeTruthy();
     // Under the status groups: the workers come first.
     expect(
-      strip.compareDocumentPosition(group("running")) & Node.DOCUMENT_POSITION_PRECEDING,
+      strip.compareDocumentPosition(group("working")) & Node.DOCUMENT_POSITION_PRECEDING,
     ).toBeTruthy();
     unmount();
 
@@ -307,7 +308,7 @@ describe("the Workers list", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/t/orch"));
     expect(useBesideStore.getState()).toMatchObject({ worker: "run", shown: true });
     expect(screen.getByTestId("beside-title").textContent).toBe("Title of run");
-    expect(screen.getByTestId("beside-crumb").textContent).toBe("Workers");
+    expect(screen.getByTestId("beside-crumb").textContent).toBe("Work");
     act(() => closeBeside());
     fireEvent.click(rowOf("run"), { metaKey: true });
     await waitFor(() => expect(router.state.location.pathname).toBe("/t/run"));
@@ -324,28 +325,28 @@ describe("the Workers list", () => {
     const input = screen.getByTestId("workers-panel-search");
     fireEvent.change(input, { target: { value: "of run" } });
     expect(screen.queryByTestId("workers-group-stopped")).toBeNull();
-    expect(within(group("running")).getAllByTestId("workers-panel-row")).toHaveLength(1);
+    expect(within(group("working")).getAllByTestId("workers-panel-row")).toHaveLength(1);
     fireEvent.change(input, { target: { value: "nothing like it" } });
     expect(screen.getByRole("status").textContent).toBe("No matches");
     // Escape closes the search and every group is back.
     fireEvent.keyDown(input, { key: "Escape" });
     expect(screen.queryByTestId("workers-panel-search")).toBeNull();
     expect(group("stopped")).toBeTruthy();
-    expect(group("running")).toBeTruthy();
+    expect(group("working")).toBeTruthy();
   });
 
   it("shows only the groups the filter picks", async () => {
     seed([worker("run", "working", { status: "running" })], [summary("run", "running")]);
     await renderInRouter(<WorkersPanel workspaceId={WORKSPACE} />, { api });
-    act(() => useWorkersPanelStore.getState().setShown("running", true));
+    act(() => useWorkersPanelStore.getState().setShown("working", true));
     expect(screen.queryByTestId("workers-group-needs")).toBeNull();
-    expect(group("running")).toBeTruthy();
+    expect(group("working")).toBeTruthy();
     expect(screen.getByTestId("workers-panel-filter").getAttribute("aria-label")).toBe(
-      "Filter: Running",
+      "Filter: Working",
     );
     act(() => useWorkersPanelStore.setState({ shown: new Set(["stopped"]) }));
-    expect(screen.queryByTestId("workers-group-running")).toBeNull();
-    expect(screen.getByTestId("workers-filter-empty").textContent).toBe("No workers in Stopped");
+    expect(screen.queryByTestId("workers-group-working")).toBeNull();
+    expect(screen.getByTestId("workers-filter-empty").textContent).toBe("Nothing in Stopped");
   });
 });
 
@@ -448,7 +449,7 @@ describe("a worker open in the pane", () => {
     fireEvent.click(rowOf("a"));
     fireEvent.click(screen.getByTestId("beside-title"));
     const switcher = await screen.findByTestId("beside-switcher");
-    expect(within(switcher).getByRole("group", { name: "Running" })).toBeTruthy();
+    expect(within(switcher).getByRole("group", { name: "Working" })).toBeTruthy();
     const filter = within(switcher).getByTestId("beside-switcher-filter");
     fireEvent.change(filter, { target: { value: "of c" } });
     expect(within(switcher).getAllByTestId("beside-switcher-row")).toHaveLength(1);

@@ -138,7 +138,7 @@ export const questionOutcome = (question: WorkerQuestion): string | undefined =>
 };
 
 /**
- * A worker's latest report as the Board's second line: "Asked WQ6: …" once WQ6 is closed is what it
+ * A worker's latest report as the Work list's second line: "Asked WQ6: …" once WQ6 is closed is what it
  * came to instead ("Answered by you: Cursor"), at the time it closed, so an answered question no
  * longer reads as one still asked.
  */

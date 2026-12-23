@@ -87,6 +87,62 @@ describe("Grok Build permissions", () => {
     ).toBeUndefined();
   });
 
+  it("reads a name split up in a command as the shell would join it", () => {
+    const guarded = guardedHome("/data/grok-owned-home");
+    const asks = (line: string) => autoAnswer("auto", "all", command(line), ROOTS, guarded);
+    for (const line of [
+      "echo x > /data/grok-own''ed-home/x",
+      'python3 write.py /data/grok-own""ed-home/x',
+      "python3 write.py /data/grok-own\\ed-home/x",
+      "python3 write.py /data/grok-own\\\ned-home/x",
+      "python3 write.py $'/data/\\x67rok-owned-home/x'",
+      "python3 write.py $'/data/grok-own\\145d-home/x'",
+      "python3 write.py $'/data/grok-own\\u0065d-home/x'",
+      "python3 write.py $'/data/grok\\55owned-home/x'",
+      "cp f /data/*//.grok/",
+      "cp f /data/*/./.grok/",
+      'd=/data/grok-own; echo x > "${d}ed-home/x"',
+      "a=ed-home; echo x > /data/grok-own$a/x",
+      "echo x > /data/grok-$(whoami)-home/x",
+      "echo x > /data/grok-`whoami`-home/x",
+      "cat $GROK_HO''ME/config.toml",
+      "echo x | tee /data/*/.grok/hooks/x",
+      "# don't\nrm -rf /data/grok-'own'*/hooks",
+      "cat <<EOF\nit's\nEOF\nrm -rf /data/grok-'own'*/hooks",
+      '# say "hi\necho x > /data/grok-ow\\ned*/x',
+      "# don't\nrm -rf /data/grok-'own'*/hooks # it's",
+      "echo it\\'s; rm -rf /data/grok-'own'*/hooks; echo it\\'s",
+      "echo $'it\\'s'; rm -rf /data/grok-'own'*/hooks; echo 'x'",
+      "cp f /data/*\\\n/.grok/",
+      "cp f /data/*/.gr\\\nok/",
+      "cp f /data/*/.gr?k/",
+      "cp f /data/*/.gro*/hooks",
+      "cp f /data/*/.[g]rok/",
+      "cp f /data/*/{.grok,x}/",
+      "cp f /data/*/$'.grok'/",
+      'cp f /data/*/$".grok"/',
+      "cp f /data/*/$'.\\x67rok'/",
+      "python3 -c \"import glob; print(glob.glob('/data/*/.grok/hooks'))\"",
+    ])
+      expect(asks(line), line).toBeUndefined();
+    for (const line of [
+      'echo "$HOME/notes" ${PWD}/src/*.ts',
+      'for f in *.ts; do wc -l "$f" "${f%.ts}.js"; done',
+      "awk '{print $1\"s\"}' names.txt",
+      "cat $HOME/.grok/config.toml",
+      "ls /data/*/src",
+      "ls /data/*/.git* /data/*/.gr*dle",
+      "ls -d */.*",
+      "# don't\ngrep -o '\"[^\"]*\"' package.json",
+      'grep -o \'href="[^"]*"\' index.html',
+      'grep -oE \'"name": *"[^"]*"\' package.json',
+      'sed -n \'s/.*"version": *"\\([^"]*\\)".*/\\1/p\' package.json',
+      'sed \'s/"[^"]*"/X/g\' a.txt',
+      'rg -n \'data-testid="[^"]*"\' apps',
+    ])
+      expect(asks(line), line).toBe("allow");
+  });
+
   describe("a long connector answer Grok saved under its own home", () => {
     const home = "/data/grok-owned-home";
     const folder = `${home}/.grok/sessions/%2Fdata%2Fthreads%2Ft1/s-1/mcp`;
@@ -126,6 +182,7 @@ describe("Grok Build permissions", () => {
         `python3 -c "from pathlib import Path; Path('m').symlink_to('${folder}')"`,
         `env -C ${folder} ls`,
         `env -u X --chdir=${folder} ls`,
+        `c''d ${folder} && c''d .\\./.\\./.\\./.\\. && echo x > x`,
         `cd ${folder}`,
         `cd ${folder} && tar -C.. -cf /tmp/a.tar .`,
         `p=${folder}/; cat $p../updates.jsonl`,

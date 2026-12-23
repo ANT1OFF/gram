@@ -512,7 +512,7 @@ export interface OrchestrationShape {
   ): Effect.Effect<WorkspaceState, NotFound | InvalidState>;
   /**
    * The user's Archive on a feature: parks each of its workers, so the ledger reads them archived
-   * and the feature leaves the Board. Refused while one of them runs or waits on the user, which
+   * and the feature leaves the Work list. Refused while one of them runs or waits on the user, which
    * parking would only hide. The orchestrator is told in its next digest. Answers the threads parked.
    */
   archiveFeature(

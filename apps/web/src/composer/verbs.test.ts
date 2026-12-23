@@ -13,7 +13,7 @@ describe("orchestratorVerbs", () => {
       "Task",
       "Pause",
       "Memory",
-      "Board",
+      "Work",
       "Files",
       "Repo",
       "Fresh",
@@ -25,7 +25,7 @@ describe("orchestratorVerbs", () => {
       "task",
       "pause",
       "memory",
-      "board",
+      "work",
       "files",
       "repo",
       "fresh",
@@ -39,7 +39,7 @@ describe("orchestratorVerbs", () => {
     expect(labels(orchestratorVerbs(undefined))).toEqual([
       "Task",
       "Memory",
-      "Board",
+      "Work",
       "Files",
       "Repo",
       "Fresh",
@@ -56,7 +56,7 @@ describe("filterVerbs", () => {
   });
 
   it("keeps the verbs a typed name starts, case aside, and More… after them", () => {
-    expect(labels(filterVerbs(verbs, "b"))).toEqual(["Board", "More…"]);
+    expect(labels(filterVerbs(verbs, "w"))).toEqual(["Work", "More…"]);
     expect(labels(filterVerbs(verbs, "M"))).toEqual(["Memory", "More…"]);
     expect(labels(filterVerbs(verbs, "mo"))).toEqual(["More…"]);
     expect(labels(filterVerbs(verbs, "fresh"))).toEqual(["Fresh", "More…"]);

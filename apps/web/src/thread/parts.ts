@@ -11,6 +11,7 @@ import {
   CircleDashed,
   CircleSlash,
   CircleX,
+  RotateCcw,
   ShieldQuestion,
   type LucideIcon,
 } from "lucide-react";
@@ -68,6 +69,7 @@ export type ToolPhase =
   | "awaiting"
   | "done"
   | "error"
+  | "retried"
   | "denied"
   | "cancelled";
 
@@ -80,6 +82,10 @@ export const cutOffByInterrupt = (errorText: string | undefined): boolean =>
 /** What an interrupted call says in place of Claude Code's words, which blame the user. */
 export const CUT_OFF_REASON =
   "The turn was interrupted before this call finished. Nobody declined it, and the agent can run it again.";
+
+/** What a call that failed and then worked says above its error. */
+export const RETRIED_REASON =
+  "This try failed. The agent made the same request again and it worked.";
 
 export function toolPhase(
   state: AnyToolPart["state"],
@@ -110,6 +116,7 @@ export const PHASE_DISPLAY: Record<ToolPhase, { label: string; icon: LucideIcon;
   awaiting: { label: "Waiting for your approval", icon: ShieldQuestion, tone: "text-status-needs" },
   done: { label: "Done", icon: CircleCheck, tone: "text-success" },
   error: { label: "Error", icon: CircleX, tone: "text-destructive" },
+  retried: { label: "Retried", icon: RotateCcw, tone: "text-muted-foreground" },
   cancelled: { label: "Cancelled", icon: CircleSlash, tone: "text-muted-foreground" },
   denied: { label: "Denied", icon: CircleSlash, tone: "text-muted-foreground" },
 };

@@ -1128,10 +1128,14 @@ export interface DesktopBridge extends DesktopWindows {
  * `sendAgentLogin` sends a named agent's login on this computer to the server, after the person
  * confirms it in a dialog the app draws itself, and answers only how that ended, never the login.
  * Absent from shells older than it.
+ *
+ * `window` is there when the page draws up to the window's top edge, under macOS's window buttons,
+ * and has to keep room for them. Absent where the window has a title bar of its own.
  */
 export interface HostedSiteBridge {
   turnGrant(threadId: string): Promise<SignedTurnGrant | null>;
   sendAgentLogin?(request: { readonly agent: HostedSiteAgent }): Promise<HostedSiteAgentLogin>;
+  readonly window?: Pick<DesktopBridge, "platform" | "zoomFactor" | "fullScreen">;
 }
 
 /** The agents whose local login a hosted site may ask for. */

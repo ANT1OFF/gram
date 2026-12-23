@@ -24,8 +24,8 @@ export const goesLines = (facts: {
   "Memory",
   "The orchestrator's conversation",
   facts.workers === 0
-    ? "The Board's cards"
-    : `The Board's cards and ${count(facts.workers, "worker's", "workers'")} history`,
+    ? "The Work list's cards"
+    : `The Work list's cards and ${count(facts.workers, "worker's", "workers'")} history`,
 ];
 
 /** What a move leaves on the machine it came from: everything tied to that machine. */
@@ -132,5 +132,5 @@ export const movedLine = (
     done.left.length === 0
       ? ""
       : `, and was told what didn't come: ${done.left.join(", ").replace(/, ([^,]*)$/, " and $1")}`;
-  return `Moved to ${target.host} at ${formatClockTime(done.movedAt, intl)}. Its orchestrator there has the conversation, memory and Board${left}.`;
+  return `Moved to ${target.host} at ${formatClockTime(done.movedAt, intl)}. Its orchestrator there has the conversation, memory and work${left}.`;
 };

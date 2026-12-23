@@ -2,6 +2,7 @@ import type { GramUIMessage, SubagentUsage } from "@gram/contracts";
 
 import { isToolPart, toolNameOf, type AnyToolPart, type ToolPhase } from "./parts";
 import { toolInputField } from "./tool-group-model";
+import { retriedCalls } from "./retried-calls";
 import { TONE, covered, labelOf, phaseOf, tookLabel, type StepTone } from "./turn-timeline-model";
 
 export type TraceKind = "model" | "tool" | "worker" | "wait";
@@ -76,6 +77,7 @@ const KIND: Readonly<Record<ToolPhase, TraceKind>> = {
   awaiting: "wait",
   done: "tool",
   error: "tool",
+  retried: "tool",
   denied: "tool",
   cancelled: "tool",
 };
@@ -114,9 +116,10 @@ function laneSteps(
   for (const message of messages) {
     model = message.metadata?.model ?? model;
     lastMessage = message.id;
+    const retried = retriedCalls(message.parts);
     for (const part of message.parts) {
       if (!isToolPart(part)) continue;
-      const own = phaseOf(part);
+      const own = phaseOf(part, retried);
       const phase: ToolPhase =
         (own === "running" || own === "pending") && awaiting.has(part.toolCallId)
           ? "awaiting"

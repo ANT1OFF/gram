@@ -31,7 +31,7 @@ const RELEASE_NOTES_FILES: readonly DiffFile[] = [
       "+# Gram 0.9",
       "+",
       "+- **Undo a turn:** restores the files a turn edited, unless a later turn touched them.",
-      "+- **Empty states:** the Board, History and Search say what to do next.",
+      "+- **Empty states:** the Work list, History and Search say what to do next.",
     ].join("\n"),
     binary: false,
     tooLarge: false,
@@ -353,7 +353,7 @@ export async function simulateRealistic(
     "Undo restores a turn's files; refuses when a later turn touched them.",
     125,
   );
-  report(empty, "done", "Empty Board, History and Search now say what to do next.", 122);
+  report(empty, "done", "Empty Work list, History and Search now say what to do next.", 122);
   report(hitAreas, "done", "Sidebar rows and icons have 28 px hit areas, with tooltips.", 45);
   report(notes, "done", "0.9 notes cover undo, empty states and the new shortcuts.", 44);
   report(
@@ -541,7 +541,7 @@ export async function simulateRealistic(
   say(
     117,
     text(
-      `**[#136](${prUrl(gramRepo, 136)}) and [#137](${prUrl(gramRepo, 137)}) merged.** Undo is on main, and Board, History and Search say what to do when they are empty. Nothing is needed from you.`,
+      `**[#136](${prUrl(gramRepo, 136)}) and [#137](${prUrl(gramRepo, 137)}) merged.** Undo is on main, and the Work list, History and Search say what to do when they are empty. Nothing is needed from you.`,
     ),
   );
   digest(95, [], [filed(coldStart, "cold-start")]);
@@ -814,7 +814,8 @@ function seedSearchTranscript(
   deps.turnFiles(threadId, firstTurn, SEARCH_FILES);
 }
 
-const SEARCH_FILES: readonly DiffFile[] = [
+/** What "Search in Settings" changed: three files, one of them a test. */
+export const SEARCH_FILES: readonly DiffFile[] = [
   {
     path: "apps/web/src/settings/settings-search.ts",
     status: "added",

@@ -130,7 +130,39 @@ describe("Grok Build mapper", () => {
   });
 });
 
+const serverCall = (id: string, status: "completed" | "failed", output: Record<string, string>) => [
+  {
+    sessionUpdate: "tool_call",
+    toolCallId: id,
+    title: "use_tool",
+    rawInput: { tool_name: "notes__save", tool_input: { id: "n1" } },
+    _meta: { "x.ai/tool": { name: "use_tool", kind: "use_tool" } },
+  },
+  {
+    sessionUpdate: "tool_call_update",
+    toolCallId: id,
+    status,
+    rawOutput: { type: "MCP", tool_name: "save", server_name: "notes", output },
+  },
+];
+
 describe("Grok Build tools", () => {
+  it("keeps what a tool server answered, and why it refused", () => {
+    const map = mapper();
+    const events = [
+      ...map.started(),
+      ...serverCall("no", "failed", { Error: "This key was used before." }).flatMap(map.update),
+      ...serverCall("yes", "completed", { OkayOutput: '{"revision":7}' }).flatMap(map.update),
+      ...serverCall("mute", "failed", {}).flatMap(map.update),
+    ];
+    const ends = chunks(events).filter((part) => part.type.startsWith("tool-output"));
+    expect(ends).toEqual([
+      expect.objectContaining({ toolCallId: "no", errorText: "This key was used before." }),
+      expect.objectContaining({ toolCallId: "yes", output: '{"revision":7}' }),
+      expect.objectContaining({ toolCallId: "mute", errorText: "The tool failed" }),
+    ]);
+  });
+
   it("draws an MCP call through use_tool as the server's own tool", () => {
     expect(
       toolFor("use_tool", {

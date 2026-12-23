@@ -193,7 +193,7 @@ function Decision({
   const ask = item.ask;
   const inPlace = ask !== undefined && !answersInFull(ask);
   const options = inPlace
-    ? ask.options.filter((o) => o.action.kind !== "open" && o.action.kind !== "board")
+    ? ask.options.filter((o) => o.action.kind !== "open" && o.action.kind !== "work")
     : [];
   const pictures = new Map(
     (ask?.visuals?.options ?? []).map((choice) => [choice.label, choice] as const),

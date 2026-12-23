@@ -35,13 +35,13 @@ const main = () => {
   }
   const files = {};
   for (const line of lines(
-    git("diff", "--name-status", "-M", mergeBase, "--", "apps", "packages"),
+    git("diff", "--name-status", "--relative", "-M", mergeBase, "--", "apps", "packages"),
   )) {
     const [status, from, to] = line.split("\t");
     if (status.startsWith("D")) continue;
     files[to ?? from] = status.startsWith("A")
       ? null
-      : (git("show", `${mergeBase}:${from}`) ?? null);
+      : (git("show", `${mergeBase}:./${from}`) ?? null);
   }
   for (const path of lines(
     git("ls-files", "--others", "--exclude-standard", "--", "apps", "packages"),

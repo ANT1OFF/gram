@@ -5,7 +5,6 @@ import {
   type FeatureCardHeld,
   type FeatureCardPr,
   type FeatureCardWorker,
-  type FeatureStage,
   type FeatureStation,
   type ThreadId,
   type ThreadStatus,
@@ -13,7 +12,6 @@ import {
 } from "@gram/contracts";
 
 import { leastAdvanced } from "./board-model";
-import type { StageTarget } from "./stage-model";
 import type { WorkerActivity } from "./wait-model";
 import type { WaitingOn } from "./waiting-on";
 import { workerShown } from "./worker-shown";
@@ -58,7 +56,7 @@ export interface RailRow {
   /** Every worker merged or delivered and its work over (`workerOver`): the line is done. */
   readonly finished: boolean;
   /**
-   * Its work is over and it has left the Board for Done: none of its workers shows by the
+   * Its work is over and it has left the Work list for Done: none of its workers shows by the
    * sidebar's rule (`workerShown`) and it has no brief held. Show finished brings it back.
    */
   readonly settled: boolean;
@@ -154,7 +152,7 @@ export const workerStarting = (
   (facts.state === "briefed" || facts.status === "starting");
 
 /**
- * A worker's tone, the one selector the Board's chips and the overview sidebar's rows and counts
+ * A worker's tone, the one selector the Work list's chips and the overview sidebar's rows and counts
  * read: an ask or a failure first, then the end of the road, then whether it works right now (or
  * is starting: `workerStarting`), then what the shared activity says of it at rest: waiting on
  * automation, needing attention, or idle.
@@ -232,7 +230,7 @@ export type RailDraw = "shown" | "unarchived" | "all";
 
 /**
  * The workspace's feature lines, in the cards' order with finished lines last, each drawing its
- * workers by `draw`. A line none of whose workers shows and with no brief held has left the Board
+ * workers by `draw`. A line none of whose workers shows and with no brief held has left the Work list
  * for Done (`settled`); a feature whose workers are all archived has no line unless all are drawn.
  *
  * A line is named by its only worker's title, or by its feature when it draws several.
@@ -323,103 +321,6 @@ export const railRows = (
   });
   return [...rows.filter((row) => !row.finished), ...rows.filter((row) => row.finished)];
 };
-
-/**
- * The lines the Board shows: with finished work hidden, a line whose work is over (`settled`)
- * leaves it for Done; with it shown, every line stays.
- */
-export const boardRows = (rows: readonly RailRow[], finishedShown: boolean): readonly RailRow[] =>
-  finishedShown ? rows : rows.filter((row) => !row.settled);
-
-/**
- * How many workers the Board leaves out while finished work is hidden: the header's Show finished
- * count. Every worker on the cards, less those its lines show.
- */
-export const hiddenWorkerCount = (
-  cards: readonly FeatureCard[],
-  shown: readonly RailRow[],
-): number =>
-  cards.reduce((sum, card) => sum + card.workers.length, 0) -
-  shown.reduce(
-    (sum, row) => sum + Object.values(row.cells).reduce((n, cell) => n + cell.length, 0),
-    0,
-  );
-
-/** The advisory overlap in words: who the worker shares files with, and which; none without. */
-export const overlapHint = (worker: Pick<RailWorker, "overlaps" | "overlapFiles">) =>
-  worker.overlaps.length === 0
-    ? undefined
-    : `Shares files with ${worker.overlaps.join(", ")}${
-        worker.overlapFiles.length === 0 ? "" : `: ${worker.overlapFiles.join(", ")}`
-      }`;
-
-/**
- * The stage a line's Stage cell draws: the feature's own, else its group's, with what to set when
- * the user moves it. `undefined` when neither has one, so the cell keeps its station bar.
- */
-export const lineStage = (
-  row: Pick<RailRow, "feature" | "group">,
-  stages: Readonly<Record<string, FeatureStage>> | undefined,
-  groups: Readonly<Record<string, FeatureGroup>> | undefined,
-): { readonly stage: FeatureStage; readonly target: StageTarget } | undefined => {
-  const own = stages?.[row.feature];
-  if (own !== undefined) return { stage: own, target: { feature: row.feature } };
-  const group = row.group === undefined ? undefined : groups?.[row.group]?.stage;
-  return group === undefined || row.group === undefined
-    ? undefined
-    : { stage: group, target: { group: row.group } };
-};
-
-/**
- * Whether a stage was set before the line's latest report, so the work has moved on since it was
- * said: the cell then draws it grey, with when it was set.
- */
-export const stageBehind = (stage: Pick<FeatureStage, "setAt">, reportAt: number | undefined) =>
-  reportAt !== undefined && stage.setAt < reportAt;
-
-/** The header's filter: every line, one group's, or those in none. */
-export type GroupPick = { readonly group: string } | "ungrouped" | undefined;
-
-/**
- * The header filter's choices: each group with a line on the Board, in the order its first line
- * stands, with how many lines it has, and how many lines are in no group. Empty when no line is in
- * a group, so the header draws no filter. A group with no line on the Board has no choice.
- */
-export const groupChoices = (
-  rows: readonly Pick<RailRow, "group">[],
-): { readonly groups: readonly { group: string; count: number }[]; readonly ungrouped: number } => {
-  const counts = new Map<string, number>();
-  for (const row of rows) {
-    if (row.group !== undefined) counts.set(row.group, (counts.get(row.group) ?? 0) + 1);
-  }
-  return {
-    groups: [...counts].map(([group, count]) => ({ group, count })),
-    ungrouped: counts.size === 0 ? 0 : rows.filter((row) => row.group === undefined).length,
-  };
-};
-
-/** The lines a pick keeps. */
-export const rowsInGroup = <R extends Pick<RailRow, "group">>(
-  rows: readonly R[],
-  pick: GroupPick,
-): readonly R[] =>
-  pick === undefined
-    ? rows
-    : rows.filter((row) =>
-        pick === "ungrouped" ? row.group === undefined : row.group === pick.group,
-      );
-
-/** A pick that still names a choice, else every line: a group whose last line left takes it back. */
-export const pickIn = (choices: ReturnType<typeof groupChoices>, pick: GroupPick): GroupPick =>
-  pick === undefined
-    ? undefined
-    : pick === "ungrouped"
-      ? choices.ungrouped > 0
-        ? pick
-        : undefined
-      : choices.groups.some((each) => each.group === pick.group)
-        ? pick
-        : undefined;
 
 /** Every group a feature can be moved to: the workspace's, then any only a card names yet. */
 export const groupNames = (

@@ -47,12 +47,34 @@ export const mergePr = (
   number: number,
   strategy: MergeStrategy,
   auto: boolean,
+  head?: string,
 ): Effect.Effect<void, PrActionError, Proc> =>
   write(
     workTree,
-    ["pr", "merge", String(number), `--${strategy}`, ...(auto ? ["--auto"] : []), "--repo", repo],
+    [
+      "pr",
+      "merge",
+      String(number),
+      `--${strategy}`,
+      ...(auto ? ["--auto"] : []),
+      ...(head === undefined ? [] : ["--match-head-commit", head]),
+      "--repo",
+      repo,
+    ],
     "gh pr merge failed",
   );
+
+/** Whether GitHub has merged the PR: it accepts a merge that then waits in a merge queue. */
+export const prMerged = (
+  workTree: string,
+  repo: string,
+  number: number,
+): Effect.Effect<boolean, PrActionError, Proc> =>
+  run(
+    workTree,
+    ["pr", "view", String(number), "--json", "state", "--jq", ".state", "--repo", repo],
+    "gh pr view failed",
+  ).pipe(Effect.map((state) => state.trim() === "MERGED"));
 
 /** `draft: false` marks the PR ready for review; `true` converts it back to a draft. */
 export const setPrDraft = (

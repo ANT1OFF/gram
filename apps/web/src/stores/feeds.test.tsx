@@ -19,6 +19,24 @@ function Slow() {
   return <span>{`${phase}${slow ? " slow" : ""}`}</span>;
 }
 
+const connection = () => {
+  const signals: AbortSignal[] = [];
+  const threadFeed = vi.fn(async function* (_threadId: ThreadId, abort: AbortSignal) {
+    signals.push(abort);
+    yield { type: "caughtUp", rev: 0 } as const;
+    await new Promise<void>((resolve) =>
+      abort.addEventListener("abort", () => resolve(), { once: true }),
+    );
+  });
+  return { signals, threadFeed, api: { threadFeed } as unknown as Api };
+};
+const mount = (api: Api) =>
+  render(
+    <ApiProvider api={api}>
+      <Viewer />
+    </ApiProvider>,
+  );
+
 afterEach(() => vi.useRealTimers());
 
 describe("feed ownership", () => {
@@ -63,6 +81,26 @@ describe("feed ownership", () => {
       await vi.advanceTimersByTimeAsync(30_000);
     });
     expect(signal?.aborted).toBe(true);
+  });
+
+  it("listens on the new connection when the app is mounted again while its feed is kept", async () => {
+    vi.useFakeTimers();
+    const first = connection();
+    const before = mount(first.api);
+    await act(() => vi.advanceTimersByTimeAsync(16));
+    before.unmount();
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+
+    const second = connection();
+    const after = mount(second.api);
+    await act(() => vi.advanceTimersByTimeAsync(16));
+    expect(first.signals[0]?.aborted).toBe(true);
+    expect(second.threadFeed).toHaveBeenCalledTimes(1);
+    // The first mount's 30 seconds pass without closing what the second one reads.
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(second.signals[0]?.aborted).toBe(false);
+    expect(screen.getByText("live")).toBeTruthy();
+    after.unmount();
   });
 
   it("asks again when the server says nothing back, and says it is still trying", async () => {

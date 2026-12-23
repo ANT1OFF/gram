@@ -111,7 +111,10 @@ export const toolFor = (
 
 const OUTPUT_MAX = 20_000;
 
-/** What a finished call said: its text content, else the text its raw output carries. */
+/**
+ * What a finished call said: its text content, else the text its raw output carries. A tool
+ * server's answer comes only in the raw output, as `OkayOutput` or, when the tool refused, `Error`.
+ */
 export const outputText = (update: Json): string => {
   const parts: Array<string> = [];
   const content = update["content"];
@@ -133,6 +136,8 @@ export const outputText = (update: Json): string => {
     text(raw["output_for_prompt"]),
     text(record(raw["Content"])["content"]),
     text(record(raw["EditsApplied"])["tool_output_for_prompt"]),
+    text(record(raw["output"])["OkayOutput"]),
+    text(record(raw["output"])["Error"]),
   ].find((each) => each !== undefined && each !== "");
   if (found !== undefined) return found.slice(0, OUTPUT_MAX);
   return "";

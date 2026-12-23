@@ -10,7 +10,7 @@ const gram = space("ws-gram");
 const billing = space("ws-billing");
 
 describe("where a jump lands", () => {
-  it("a solo thread is in no workspace, though the Board keeps the one last shown", () => {
+  it("a solo thread is in no workspace, though the Work list keeps the one last shown", () => {
     const solo = {};
     expect(viewSolo(solo)).toBe(true);
     expect(viewWorkspace(solo, [gram, billing], "ws-billing")).toBe(billing);

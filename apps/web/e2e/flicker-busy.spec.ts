@@ -27,25 +27,21 @@ const open = async (page: Page) => {
 
 const flickers = (page: Page) => page.evaluate(() => window.gramFlicker!.last);
 
-test("workers resting between turns keep their places and heights in the sidebar", async ({
+test("workers resting between turns keep their places and heights in the Work list", async ({
   page,
 }) => {
   const made = await open(page);
   const workers = [made.editing, made.testing];
-  const list = page.getByTestId("overview-workers").filter({
-    has: page.locator(`[data-thread-id="${made.editing}"]`),
-  });
-  await expect(list.locator(`[data-thread-id="${made.editing}"]`)).toHaveAttribute(
-    "data-tone",
-    "working",
-  );
+  await expect(
+    page.locator(`[data-testid="workers-panel-row"][data-thread-id="${made.editing}"]`),
+  ).toHaveAttribute("data-tone", "working");
   await frames(page, 10);
   const seen = await page.evaluate(async (ids) => {
     const mock = window.gramMock!;
     const places = new Set<string>();
     const tones = new Set<string>();
     const look = () => {
-      const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="overview-worker"]')];
+      const rows = [...document.querySelectorAll<HTMLElement>('[data-testid="workers-panel-row"]')];
       places.add(
         rows
           .map((row) => {
@@ -81,11 +77,11 @@ test("a worker that rests for good moves under the one still at work", async ({ 
   const made = await open(page);
   const under = async () => {
     const ids = await page
-      .getByTestId("overview-worker")
+      .getByTestId("workers-panel-row")
       .evaluateAll((rows) => rows.map((row) => (row as HTMLElement).dataset["threadId"]));
     return ids.indexOf(made.editing) > ids.indexOf(made.testing);
   };
-  const row = page.locator(`[data-testid="overview-worker"][data-thread-id="${made.editing}"]`);
+  const row = page.locator(`[data-testid="workers-panel-row"][data-thread-id="${made.editing}"]`);
   await expect(row).toHaveAttribute("data-tone", "working");
   expect(await under()).toBe(false);
   await page.evaluate((id) => window.gramMock!.simulateStatus(id as never, "idle"), made.editing);

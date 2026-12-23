@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockApi, type MockApi } from "@/api/mock";
 import { renderInRouter } from "@/panels/test-utils";
 import { CommandPalette } from "@/palette/command-palette";
-import { useAllActivity } from "@/stores/all-activity";
+import { ACTIVITY_DEFAULT, useActivity } from "@/stores/activity";
 import { useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 
@@ -134,10 +134,14 @@ describe("ThreadMenu thread actions", () => {
   });
 });
 
-describe("ThreadMenu Show all activity", () => {
-  afterEach(() => useAllActivity.setState({ shown: new Set() }));
+describe("ThreadMenu Show activity", () => {
+  afterEach(() => useActivity.setState(ACTIVITY_DEFAULT));
 
-  it("is an orchestrator chat's view option, and toggles what its chat shows", async () => {
+  it("is off in an orchestrator's chat until it is chosen, and on in any other thread", async () => {
+    await renderInRouter(<ThreadMenu threadId={FLAKY} />, { api });
+    await openMenu();
+    expect((await screen.findByTestId("menu-activity")).getAttribute("aria-checked")).toBe("true");
+    cleanup();
     useThreadsStore.setState((s) => {
       const entry = s.byId[FLAKY]!;
       return {
@@ -149,15 +153,9 @@ describe("ThreadMenu Show all activity", () => {
     });
     await renderInRouter(<ThreadMenu threadId={FLAKY} />, { api });
     await openMenu();
-    const item = await screen.findByTestId("menu-all-activity");
+    const item = await screen.findByTestId("menu-activity");
     expect(item.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(item);
-    expect(useAllActivity.getState().shown.has(FLAKY)).toBe(true);
-  });
-
-  it("is not offered on any other thread", async () => {
-    await renderInRouter(<ThreadMenu threadId={FLAKY} />, { api });
-    await openMenu();
-    expect(screen.queryByTestId("menu-all-activity")).toBeNull();
+    expect(useActivity.getState()).toMatchObject({ orchestrator: true, thread: true });
   });
 });

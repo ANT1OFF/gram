@@ -112,7 +112,7 @@ const shopWorker = (over: Partial<WorkerFacts>, thread: object = {}): WorkerFact
 const workerOf = (worker: WorkerFacts) => featuresOf([worker])[0]!.workers[0]!;
 
 describe("worker state on the ledger row", () => {
-  it("shows a parked worker's request and running turn, and carries the base the board overlays", () => {
+  it("shows a parked worker's request and running turn, and carries the base the Work list overlays", () => {
     const request = { kind: "approval", ageMin: 0 };
     const asking = workerOf(shopWorker({ pendingRequests: [request] }, { parked: true }));
     expect(asking.state).toBe("needsUser");

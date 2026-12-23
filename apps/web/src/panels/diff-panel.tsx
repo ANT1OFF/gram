@@ -1,6 +1,7 @@
 import {
   DIFF_TOO_LARGE_NOTE,
   type Diff,
+  type DiffFile,
   type DiffScope,
   type ThreadId,
   type TurnId,
@@ -38,15 +39,17 @@ import { DiffRepoLabel } from "./diff-repo-label";
 import { DiffViewControls } from "./diff-view-controls";
 import { DiffReviewContext, useDiffReviewState } from "./diff-review";
 import { DiffTree } from "./diff-tree";
-import { buildDiffTree, treeOrder } from "./diff-tree-model";
+import { treeOrder } from "./diff-tree-model";
 import { checkoutRelative } from "./files/files-store";
 import { FolderMissing } from "./folder-missing";
 import { PanelMessage } from "./panel-message";
 import { keptDiff } from "./kept-diff";
 import { countHunks } from "./patch";
 import { RefreshButton } from "./refresh-button";
+import { reviewKind, reviewTree } from "./review-order";
 import { type BranchShownBecause, DiffBranchNote } from "./diff-branch-note";
 import { BRANCH_TARGET, sameTurnOptions, targetTurnId, turnOptions } from "./turn-diff";
+import { useViewed, type Viewed } from "./use-viewed";
 
 const SCOPES = [
   { kind: "uncommitted", label: "Uncommitted" },
@@ -61,6 +64,7 @@ const SPLIT_VIEW_MIN_WIDTH = 560;
 const TREE_BESIDE_MIN_WIDTH = 720;
 const SMALL_PATCH_FILES = 3;
 const TREE_WIDTH = 208;
+const NO_FILES: readonly DiffFile[] = [];
 
 function useWidth(ref: RefObject<HTMLElement | null>): number {
   const [width, setWidth] = useState(0);
@@ -180,6 +184,12 @@ export function DiffPanel({
           additions: diffFiles.reduce((sum, f) => sum + f.additions, 0),
           deletions: diffFiles.reduce((sum, f) => sum + f.deletions, 0),
         };
+  const viewed = useViewed(
+    threadId,
+    `${scope === "turn" ? `turn:${turnId ?? ""}` : scope}${ignoreWhitespace ? ":w" : ""}`,
+    diffFiles ?? NO_FILES,
+    diffStamp ?? "",
+  );
   const smallPatch = fileCount <= SMALL_PATCH_FILES;
   const branch = diffScope === undefined ? undefined : query.data?.branch;
   const compared = scope === "uncommitted" ? undefined : query.data?.base?.replace(/^origin\//, "");
@@ -276,6 +286,14 @@ export function DiffPanel({
                 </span>
               </span>
             )}
+            {summary !== undefined && viewed.count > 0 && (
+              <span
+                data-testid="diff-viewed"
+                className="text-body whitespace-nowrap text-muted-foreground tabular-nums"
+              >
+                {viewed.count} of {summary.files} viewed
+              </span>
+            )}
             {branch !== undefined && (
               <Hint
                 label={compared === undefined ? branch : `${branch}, comparing to ${compared}`}
@@ -365,6 +383,7 @@ export function DiffPanel({
             ignoreWhitespace={ignoreWhitespace}
             tree={treeBeside ? "beside" : undefined}
             panelRef={rootRef}
+            viewed={viewed}
             {...(pending && !pendingScope ? { request: pending } : {})}
           />
         )}
@@ -386,6 +405,7 @@ function DiffBody({
   ignoreWhitespace,
   tree,
   panelRef,
+  viewed,
   request,
 }: {
   threadId: ThreadId;
@@ -400,6 +420,7 @@ function DiffBody({
   ignoreWhitespace: boolean;
   tree: "beside" | undefined;
   panelRef: RefObject<HTMLElement | null>;
+  viewed: Viewed;
   request?: PanelTarget;
 }) {
   const { root, actions, dragOf } = useDiffFileActions(threadId);
@@ -410,7 +431,7 @@ function DiffBody({
   const requestPanel = useLayoutStore((s) => s.requestPanel);
   const chunkSource =
     diffScope === undefined ? undefined : { threadId, scope: diffScope, ignoreWhitespace };
-  const nodes = useMemo(() => buildDiffTree(query.data?.files ?? []), [query.data]);
+  const nodes = useMemo(() => reviewTree(query.data?.files ?? []), [query.data]);
   const files = useMemo(() => treeOrder(nodes), [nodes]);
   const hunks = useMemo(
     () =>
@@ -450,6 +471,29 @@ function DiffBody({
     if (!target) return;
     setJump({ path: target.path, hunk: target.hunk, index, key: --jumpSeq });
   };
+  const jumpToFile = (path: string) => {
+    const position = files.findIndex((file) => file.path === path);
+    const next = hunks.findIndex((h) => h.position >= position);
+    setJump({ path, key: --jumpSeq, index: (next === -1 ? hunks.length : next) - 0.5 });
+  };
+  const unviewed = (path: string | undefined) =>
+    path !== undefined && files.some((f) => f.path === path) && viewed.of(path) !== "viewed";
+  const setViewed = (path: string, on: boolean) => {
+    viewed.set(path, on);
+    if (!on) return;
+    const at = files.findIndex((file) => file.path === path);
+    const next = [...files.slice(at + 1), ...files.slice(0, at)].find(
+      (file) => unviewed(file.path) && reviewKind(file.path) !== "generated",
+    );
+    if (next !== undefined) jumpToFile(next.path);
+  };
+  const viewNext = () => {
+    const focused = document.activeElement?.closest<HTMLElement>("[data-testid=diff-file]");
+    const path = [focused?.dataset["path"], jump?.path, ...files.map((file) => file.path)].find(
+      unviewed,
+    );
+    if (path !== undefined) setViewed(path, true);
+  };
   const inPanel = () => panelRef.current?.contains(document.activeElement) === true;
   useShortcut(
     {
@@ -472,6 +516,17 @@ function DiffBody({
       run: () => stepHunk(-1),
     },
     hunks.length > 0,
+  );
+  useShortcut(
+    {
+      id: "diff.viewed",
+      keys: "v",
+      label: "Mark the file viewed and go to the next",
+      group: "Navigation",
+      focusScope: inPanel,
+      run: viewNext,
+    },
+    files.length > 0,
   );
 
   if (query.isPending) return <PanelMessage loading>Loading diff…</PanelMessage>;
@@ -546,11 +601,8 @@ function DiffBody({
           <DiffTree
             nodes={nodes}
             selected={focus?.path}
-            onJump={(path) => {
-              const position = files.findIndex((file) => file.path === path);
-              const next = hunks.findIndex((h) => h.position >= position);
-              setJump({ path, key: --jumpSeq, index: (next === -1 ? hunks.length : next) - 0.5 });
-            }}
+            onJump={jumpToFile}
+            viewed={viewed}
             className="w-52 shrink-0 overflow-y-auto border-r border-border"
             dragOf={dragOf}
           />
@@ -558,7 +610,15 @@ function DiffBody({
         <div data-testid="diff-files" className="min-h-0 min-w-0 flex-1 overflow-y-auto">
           <DiffReviewContext value={review}>
             <DiffChunkSourceContext value={chunkSource}>
-              <DiffFileList files={files} layout={layout} wrap={wrap} {...actions} focus={focus} />
+              <DiffFileList
+                files={files}
+                layout={layout}
+                wrap={wrap}
+                {...actions}
+                focus={focus}
+                viewed={viewed}
+                onViewed={setViewed}
+              />
             </DiffChunkSourceContext>
           </DiffReviewContext>
         </div>

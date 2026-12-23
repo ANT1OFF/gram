@@ -20,7 +20,7 @@ import { cn } from "@/lib/utils";
 import { useWorkspaceAsks } from "@/orchestration/ask-stack";
 import { AutonomyChip } from "@/orchestration/autonomy-chip";
 import { newEntryRoute } from "@/orchestration/new-entry";
-import { useOpenBoard } from "@/orchestration/open-board";
+import { useOpenWork } from "@/orchestration/open-work";
 import { askingOf } from "@/orchestration/overview-sidebar";
 import { setWorkspacePaused } from "@/orchestration/pause-workspace";
 import { useNeedsYouCounts } from "@/orchestration/use-needs-you";
@@ -46,7 +46,7 @@ const NO_ASKING: ReadonlySet<ThreadId> = new Set();
 /**
  * Every workspace as one list, in the order they were made: each with its repositories, what
  * waits on you, what runs, its open pull requests and its autonomy, and beside them a task for it,
- * its Board, its settings and its pause. For an app in front of Gram whose people start from a
+ * its work, its settings and its pause. For an app in front of Gram whose people start from a
  * workspace, in its own word for one; the threads in none are counted under it, one click away.
  */
 export function WorkspacesList({
@@ -180,7 +180,7 @@ function WorkspaceItem({
   const navigate = useNavigate();
   const api = useApi();
   const queryClient = useQueryClient();
-  const openBoard = useOpenBoard();
+  const openWork = useOpenWork();
   const now = useNow(true, undefined, 60_000);
   const { workspace, paused } = state;
   const { working } = useWorkerTally(workspace.id, ledger, asking);
@@ -208,8 +208,8 @@ function WorkspaceItem({
           <button
             type="button"
             data-testid="workspaces-row-open"
-            title={`Open ${workspace.name}'s Board`}
-            onClick={() => openBoard(workspace.id)}
+            title={`Open ${workspace.name}'s work`}
+            onClick={() => openWork(workspace.id)}
             className="min-w-0 truncate rounded-sm text-body-strong text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
           >
             {workspace.name}
@@ -271,10 +271,10 @@ function WorkspaceItem({
         <Button
           size="sm"
           variant="ghost"
-          data-testid="workspaces-row-board"
-          onClick={() => openBoard(workspace.id)}
+          data-testid="workspaces-row-work"
+          onClick={() => openWork(workspace.id)}
         >
-          Board
+          Work
         </Button>
         {paused === undefined && (
           <Button

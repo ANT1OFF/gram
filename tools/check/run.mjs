@@ -154,7 +154,7 @@ const git = (gitArgs) =>
 function changedPaths(base) {
   const mergeBase = git(["merge-base", base, "HEAD"]).trim();
   const lines = [
-    ...git(["diff", "--name-only", "--no-renames", mergeBase]).split("\n"),
+    ...git(["diff", "--name-only", "--relative", "--no-renames", mergeBase]).split("\n"),
     ...git(["ls-files", "--others", "--exclude-standard"]).split("\n"),
   ];
   return { mergeBase, paths: [...new Set(lines.filter((line) => line !== ""))] };

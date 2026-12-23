@@ -51,7 +51,6 @@ import type { WorkerRow } from "@/orchestration/workers-model";
 import { UsageMeter } from "@/shell/usage-meter";
 import { usePhone } from "@/lib/use-phone";
 
-import type { ViewProps } from "./board-view";
 import {
   deckPosition,
   dotTone,
@@ -107,7 +106,7 @@ const soloSource = (asks: readonly Ask[]): DeckSource => ({
  * typing in its reply. Answers hold through the ask stack's store,
  * so what is answered here is gone from every view, and ⌘Z or Undo brings it back while it waits.
  */
-export function QuietView({ workspaceId }: ViewProps) {
+export function QuietView({ workspaceId }: { workspaceId: WorkspaceId | undefined }) {
   const all = useWorkspaceAsks();
   const solo = useDerivedAsks((s) => s.soloAsks);
   const strip = useQuietStrip(all);
@@ -156,7 +155,7 @@ export function QuietView({ workspaceId }: ViewProps) {
   const choose = (each: DeckCard, option: AskOption) => {
     const { action } = option;
     if (action.kind === "open") return leaveTo(action.threadId);
-    if (action.kind === "board") return showInboxAsk(each.ask.key);
+    if (action.kind === "work") return showInboxAsk(each.ask.key);
     setPick(undefined);
     send(each.ask, option.done, action);
   };

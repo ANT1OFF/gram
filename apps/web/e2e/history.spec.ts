@@ -21,7 +21,7 @@ const start = async (page: Page) => {
   );
   await pressFirstWorkspaceKey(page);
   await expect(page).toHaveURL(new RegExp(`/t/${made.orchestratorThreadId}$`));
-  await expect(page.getByTestId("feature-card").first()).toBeVisible();
+  await expect(page.getByTestId("workers-panel")).toBeVisible();
   return made;
 };
 

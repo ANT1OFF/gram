@@ -45,7 +45,7 @@ const isHeld = (page: Page, made: MockWorkersSimulation, threadId: string) =>
     { workspaceId: made.workspaceId, worker: threadId },
   );
 
-test("⌘J shows the Workers tab with the keys on its rows, opens a worker, and puts the panel back", async ({
+test("⌘J shows the Work list with the keys on its rows, opens a worker, and puts the panel back", async ({
   page,
 }) => {
   const made = await openScenario(page);
@@ -53,7 +53,7 @@ test("⌘J shows the Workers tab with the keys on its rows, opens a worker, and 
   await page.keyboard.press("ControlOrMeta+KeyJ");
   await expect(tab(page)).toBeVisible();
   // Its whole height for the workers: named, counted, and no workspace said again.
-  await expect(page.getByTestId("workers-panel-title")).toHaveText(/^Workers\d/);
+  await expect(page.getByTestId("workers-panel-title")).toHaveText(/^Work\d/);
   // The keys are on its rows: ↑↓ move between them.
   const focused = () =>
     page.evaluate(() => document.activeElement?.getAttribute("data-testid") ?? "");

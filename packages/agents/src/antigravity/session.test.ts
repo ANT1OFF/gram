@@ -188,13 +188,22 @@ describe("Antigravity and a workspace's own .agents folder", () => {
       "rm -rf ~/.local/share/gram/{antigravity-owned-home,x}/.gemini",
       "cp x .agen?s/hooks.json",
       "touch ./.age[n]ts/mcp_config.json",
+      "echo it\\'s && rm ~/.a'g'en*/x",
     ]) {
       expect(asks(line), line).toBeUndefined();
       expect(autoAnswer("bypassPermissions", undefined, command(line), ROOTS, APP, guarded)).toBe(
         "allow",
       );
     }
-    for (const line of ["ls *", "grep -r foo src/*.ts", "cp *.md docs/", "ls -d *s"]) {
+    for (const line of [
+      "ls *",
+      "grep -r foo src/*.ts",
+      "cp *.md docs/",
+      "ls -d *s",
+      'grep -o \'href="[^"]*"\' index.html',
+      'sed \'s/"[^"]*"/X/g\' a.txt',
+      'rg -n \'data-testid="[^"]*"\' apps',
+    ]) {
       expect(asks(line), line).toBe("allow");
       expect(autoAnswer("bypassPermissions", undefined, command(line), ROOTS, APP, guarded)).toBe(
         "allow",

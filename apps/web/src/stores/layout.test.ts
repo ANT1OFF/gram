@@ -10,15 +10,14 @@ import {
   MIN_PANE_SHARE,
   moveFocusIn,
   openThreadIn,
-  overviewFoldKey,
   resizeFractions,
-  sanitizeWorkspacesView,
   swapPanes,
   toggleSplitIn,
   useLayoutStore,
   withPreset,
   type GridState,
 } from "./layout";
+import { threadPanel } from "./panel-place";
 
 const t = (id: string) => id as ThreadId;
 const grid = (overrides: Partial<GridState>): GridState => ({ ...EMPTY_GRID, ...overrides });
@@ -203,37 +202,55 @@ describe("layout store", () => {
   });
 });
 
-describe("an orchestrator's fold in the overview", () => {
-  const key = overviewFoldKey("ws-1");
-  beforeEach(() => useLayoutStore.setState({ workspacesCollapsedNodes: [] }));
+const showThread = (threadId: string, orchestrator: boolean, windowWidth = 1600) =>
+  useLayoutStore.getState().setShellContext({
+    windowWidth,
+    threadInView: true,
+    page: `/t/${threadId}`,
+    threadId: t(threadId),
+    orchestrator,
+  });
+const shownPanel = () => {
+  const { panelOpen, panelTab } = useLayoutStore.getState();
+  return { panelOpen, panelTab };
+};
 
-  it("is listed while folded, beside the board's folds, and a forced side holds", () => {
-    const s = useLayoutStore.getState;
-    useLayoutStore.setState({ workspacesCollapsedNodes: ["board:ws-1/group:billing"] });
-    s().toggleWorkspaceNode(key);
-    expect(s().workspacesCollapsedNodes).toEqual(["board:ws-1/group:billing", "overview:ws-1"]);
-    s().toggleWorkspaceNode(key, true);
-    expect(s().workspacesCollapsedNodes).toEqual(["board:ws-1/group:billing", "overview:ws-1"]);
-    s().toggleWorkspaceNode(key);
-    expect(s().workspacesCollapsedNodes).toEqual(["board:ws-1/group:billing"]);
-    s().toggleWorkspaceNode(key, false);
-    expect(s().workspacesCollapsedNodes).toEqual(["board:ws-1/group:billing"]);
-    // Each workspace keeps its own.
-    expect(overviewFoldKey("ws-2")).not.toBe(key);
+describe("the panel of each kind of thread", () => {
+  beforeEach(() => {
+    useLayoutStore.setState(useLayoutStore.getInitialState(), true);
   });
 
-  it("is kept across a reload with the rest of the layout", async () => {
-    useLayoutStore.getState().toggleWorkspaceNode(key);
-    const saved = localStorage.getItem("gram.layout") ?? "{}";
-    const stored = JSON.parse(saved) as { state?: { workspacesCollapsedNodes?: unknown } };
-    expect(stored.state?.workspacesCollapsedNodes).toEqual([key]);
-    useLayoutStore.setState({ workspacesCollapsedNodes: [] });
-    localStorage.setItem("gram.layout", saved);
-    await useLayoutStore.persist.rehydrate();
-    expect(useLayoutStore.getState().workspacesCollapsedNodes).toEqual([key]);
-    // A stored key that is not a string is dropped.
-    expect(sanitizeWorkspacesView({ workspacesCollapsedNodes: [key, 7] })).toEqual({
-      workspacesCollapsedNodes: [key],
-    });
+  it("opens on the work beside an orchestrator, and each keeps its own", () => {
+    useLayoutStore.getState().setPanelTab("files");
+    showThread("solo", false);
+    expect(shownPanel()).toEqual({ panelOpen: true, panelTab: "files" });
+    showThread("orchestrator", true);
+    expect(shownPanel()).toEqual({ panelOpen: true, panelTab: "workers" });
+    useLayoutStore.setState({ panelOpen: false });
+    showThread("solo", false);
+    expect(shownPanel()).toEqual({ panelOpen: true, panelTab: "files" });
+    expect(threadPanel(useLayoutStore.getState())).toEqual({ open: true, tab: "files" });
+    showThread("orchestrator", true);
+    expect(shownPanel().panelOpen).toBe(false);
+    expect(threadPanel(useLayoutStore.getState())).toEqual({ open: true, tab: "files" });
+  });
+
+  it("leaves a narrow window to the chat until the Work list is opened there", () => {
+    showThread("orchestrator", true, 700);
+    expect(shownPanel()).toEqual({ panelOpen: false, panelTab: "workers" });
+    useLayoutStore.setState({ panelOpen: true });
+    showThread("solo", false, 700);
+    showThread("orchestrator", true, 700);
+    expect(shownPanel()).toEqual({ panelOpen: true, panelTab: "workers" });
+  });
+
+  it("keeps a tab asked for before its thread is in view", () => {
+    showThread("orchestrator", true);
+    useLayoutStore.getState().openThread(t("worker"));
+    useLayoutStore.getState().revealPanel("diff", { thread: true });
+    showThread("worker", false);
+    expect(shownPanel()).toEqual({ panelOpen: true, panelTab: "diff" });
+    showThread("orchestrator", true);
+    expect(shownPanel()).toEqual({ panelOpen: true, panelTab: "workers" });
   });
 });

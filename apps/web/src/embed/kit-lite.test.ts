@@ -152,6 +152,39 @@ describe("applyGramTheme", () => {
     expect(document.documentElement.dataset).toMatchObject({ palette: "host-dark", mode: "dark" });
   });
 
+  it("draws the person's accent, gradient, surface styles and chart colours", async () => {
+    system();
+    store({
+      palette: "neutral-dark",
+      accent: "navy",
+      backdrop: "midnight-harbor",
+      surfaceStyles: "sidebar:#13151a,100",
+      chartColors: "#3366cc",
+    });
+    lite.applyGramTheme();
+    expect(document.documentElement.dataset).toMatchObject({ backdrop: "midnight-harbor" });
+    expect(document.getElementById("gram-look")?.textContent).toContain("navy");
+    await vi.waitFor(() => {
+      expect(document.getElementById("gram-backdrop")).not.toBeNull();
+      expect(document.getElementById("gram-surface-styles")?.textContent).toContain(".bg-sidebar");
+      expect(document.getElementById("gram-chart-colors")?.textContent).toContain("--chart-1");
+    });
+    localStorage.clear();
+    lite.applyGramTheme();
+    for (const id of ["gram-look", "gram-backdrop", "gram-surface-styles", "gram-chart-colors"])
+      expect(document.getElementById(id)).toBeNull();
+  });
+
+  it("takes the app's defaults for what the person hasn't chosen", () => {
+    system();
+    const defaults = { sidebar: "inset", sidebarIcons: "accent" } as const;
+    lite.applyGramTheme(undefined, defaults);
+    expect(document.documentElement.dataset).toMatchObject(defaults);
+    store({ sidebarIcons: "plain" });
+    lite.applyGramTheme(undefined, defaults);
+    expect(document.documentElement.dataset["sidebarIcons"]).toBe("plain");
+  });
+
   it("boots the defaults where storage can't be read", () => {
     vi.stubGlobal("localStorage", {
       getItem: () => {

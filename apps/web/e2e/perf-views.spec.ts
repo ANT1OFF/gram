@@ -6,7 +6,7 @@ import { expect, test, type CDPSession, type Page } from "@playwright/test";
 import { threadRow } from "./thread-row";
 
 // The heavier views under a working app (the performance pass): a reply streaming into a long
-// thread, the Board with many workers, the Usage page and the needs-you popover, on the mock API
+// thread, the Work list with many workers, the Usage page and the needs-you popover, on the mock API
 // with threads streaming in the background. Opt in with GRAM_PERF_VIEWS=1; `GRAM_PERF_OUT` names the
 // results file. Each scenario records the main thread's busy share, React commits, long tasks and
 // frame pacing; on a development build (`GRAM_E2E_SERVER=dev`) `GRAM_PERF_PROFILE=1` adds renders by
@@ -26,10 +26,10 @@ const TRACKED = [
   "TaskCard",
   "Transcript",
   // The always-mounted views that server events and thread changes reach.
-  "RailBoard",
+  "WorkersPanel",
   "FeatureLine",
   "WorkerChip",
-  "BoardHeader",
+  "WorkersPanelHeader",
   "AskStack",
   "OverviewDone",
   "NeedsYouShortcut",
@@ -247,7 +247,7 @@ test("a reply streams into a thread with subagent rows", async ({ page }) => {
   );
 });
 
-test("the Board with 40 workers while 12 threads stream", async ({ page }) => {
+test("the Work list with 40 workers while 12 threads stream", async ({ page }) => {
   const cdp = await start(page);
   const made = await page.evaluate(async () => {
     const mock = window.gramMock!;
@@ -269,15 +269,11 @@ test("the Board with 40 workers while 12 threads stream", async ({ page }) => {
   );
   const opened = Date.now();
   await goInApp(page, `/t/${made.orchestratorThreadId}`);
-  await page
-    .getByTestId("view-switcher")
-    .getByRole("radio", { name: /^Board\b/ })
-    .click();
-  await expect(page.getByTestId("rail-board")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("workers-panel")).toBeVisible({ timeout: 30_000 });
   await settle(page);
-  record("Board: open until painted", `${Date.now() - opened} ms`);
+  record("Work list: open until painted", `${Date.now() - opened} ms`);
   await page.waitForTimeout(1_000);
-  record("Board open, 12 streaming: hands off", await measure(page, cdp, WINDOW_MS));
+  record("Work list open, 12 streaming: hands off", await measure(page, cdp, WINDOW_MS));
   await page.evaluate(() => window.gramMock!.stopBusyThreads());
 });
 

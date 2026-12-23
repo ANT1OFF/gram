@@ -20,7 +20,6 @@ import { useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 import { useSame } from "@/stores/use-same";
 import { Dialog, DialogShell, SheetHeader } from "@/thread/dialog-shell";
-import { useViewStore } from "@/views/view-store";
 
 import { keepBeside } from "./beside-store";
 import { useAnsweredWorkers } from "./needs-you-store";
@@ -143,12 +142,10 @@ export function useOpenWorker() {
   return (threadId: ThreadId, event: MouseEvent) => {
     useFeatureSheet.getState().close(false);
     if (event.metaKey || event.ctrlKey) {
-      useViewStore.getState().setView("chat");
       if (keepBeside(threadId, open)) return;
       const layout = useLayoutStore.getState();
       if (layout.grid.preset === "1") layout.toggleSplit(threadId);
       else layout.openInPane(threadId, 1);
-      useViewStore.getState().setView("chat");
       return;
     }
     open(threadId);
@@ -177,7 +174,6 @@ function useFeatureActions(workspaceId: WorkspaceId) {
         ? undefined
         : (row: RailRow) => {
             useFeatureSheet.getState().close(false);
-            useViewStore.getState().setView("chat");
             startOrchestratorMessage(orchestrator, aboutFeature(row), open);
           },
     archive: (feature: string) => {
@@ -319,7 +315,7 @@ function NewGroupDialog({
   );
 }
 
-/** "Paused", beside a feature's name on the Board and in its sheet. */
+/** "Paused", beside a feature's name on the Work list and in its sheet. */
 export function PausedBadge({ testId }: { testId: string }) {
   return (
     <span

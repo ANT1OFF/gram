@@ -98,6 +98,7 @@ const WINDOW_OPEN = new Set([
   "pr.labels.remove",
   "pr.merge",
   "pr.mergeOptions",
+  "pr.mergeReviewed",
   "pr.promote",
   "pr.ready",
   "pr.reopen",

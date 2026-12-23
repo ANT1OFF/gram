@@ -4,7 +4,7 @@ export type VerbId =
   | "pause"
   | "resume"
   | "memory"
-  | "board"
+  | "work"
   | "files"
   | "repo"
   | "fresh"
@@ -39,7 +39,7 @@ export function orchestratorVerbs(paused: boolean | undefined): Verb[] {
     verb("task", "Task"),
     ...(paused === undefined ? [] : [paused ? verb("resume", "Resume") : verb("pause", "Pause")]),
     verb("memory", "Memory"),
-    verb("board", "Board"),
+    verb("work", "Work"),
     verb("files", "Files"),
     verb("repo", "Repo"),
     verb("fresh", "Fresh"),

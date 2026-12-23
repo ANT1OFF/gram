@@ -23,7 +23,7 @@ export const OVER_STATES: ReadonlySet<WorkerState> = new Set<WorkerState>([
 ]);
 
 /**
- * Whether a worker shows in the sidebar and on the Board:
+ * Whether a worker shows in the sidebar and on the Work list:
  * - at work now: always;
  * - gone from the ledger: never, even with a stale ask;
  * - asking you: always while its thread exists;

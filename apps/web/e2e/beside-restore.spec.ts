@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import type { MockReachingSimulation } from "../src/api/mock-reaching";
-import { openOrchestrator, threadRow } from "./thread-row";
+import { openWorkerFull, openOrchestrator, threadRow } from "./thread-row";
 
 // Restore uses a full document load and the compiled store's real persistence hydration.
 // The test's mock server world is recreated before its initial snapshot when requested;
@@ -81,7 +81,7 @@ test("a worker open beside the chat comes back on its view beside the orchestrat
 }) => {
   await retainMockWorkersOnReload(page);
   const made = await open(page);
-  await threadRow(page, made.live).click();
+  await openWorkerFull(page, made.live);
   // ⌘\ keeps the focused worker beside: once its pane is the one in view.
   await expect(page.locator(`[data-testid="pane"][data-thread-id="${made.live}"]`)).toBeVisible();
   await page.keyboard.press("ControlOrMeta+Backslash");
@@ -128,7 +128,7 @@ test("a real reload reads the saved dock and drops it once its worker is gone", 
   page,
 }) => {
   const made = await open(page);
-  await threadRow(page, made.live).click();
+  await openWorkerFull(page, made.live);
   // ⌘\ keeps the focused worker beside: once its pane is the one in view.
   await expect(page.locator(`[data-testid="pane"][data-thread-id="${made.live}"]`)).toBeVisible();
   await page.keyboard.press("ControlOrMeta+Backslash");

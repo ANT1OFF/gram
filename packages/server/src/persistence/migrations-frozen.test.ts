@@ -46,6 +46,7 @@ const FROZEN: Readonly<Record<string, string>> = {
   "0030_default_periods": "d71078208e580150ed0089d5294f9e3b901bd58de0cc88bc45581f069dc0c4a6",
   "0031_withdrawal_outcomes": "4137f7d07418f77d49a6aa7bda33a64ce3506390030b32de9a18eb133030b3a9",
   "0032_side_chats": "d22be4722652b578e2133940e28d5620a56e768a34ea7efdbbf0551323185491",
+  "0033_side_answers": "4447ee589cc34e7f7c93c976da6a1d0a8de91630afa8df344636c00f3186ccfd",
 };
 
 const FIX =

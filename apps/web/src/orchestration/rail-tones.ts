@@ -5,7 +5,7 @@ import { Spinner } from "@/motion";
 import type { RailTone } from "./rail-model";
 import { STATUS_WORDS } from "./status-words";
 
-/** A chip's tone as an icon, on the Board and in the sheet. */
+/** A chip's tone as an icon, on the Work list and in the sheet. */
 export const RAIL_TONES: Readonly<
   Record<RailTone, { icon: LucideIcon; tone: string; label: string }>
 > = {

@@ -151,7 +151,7 @@ export const mergedAndDone = (
 
 /**
  * Worker states whose work is over: it takes no place under the concurrency cap, no part in
- * overlap, and `list_workers`' `since` leaves it out once it has gone quiet. It stays on the board
+ * overlap, and `list_workers`' `since` leaves it out once it has gone quiet. It stays in the Work list
  * until it is archived.
  */
 export const FINISHED_STATES: ReadonlySet<WorkerState> = new Set<WorkerState>([

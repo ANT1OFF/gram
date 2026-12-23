@@ -1,11 +1,12 @@
 import type { GramUIMessage } from "@gram/contracts";
 
 import { isToolPart, toolNameOf, toolPhase, type AnyToolPart, type ToolPhase } from "./parts";
+import { retriedCalls } from "./retried-calls";
 import { formatElapsed } from "./subagent-strip-model";
 import { toolDetail, toolInputField } from "./tool-group-model";
 import { toolLabel } from "./tool-labels";
 
-export type StepTone = "done" | "running" | "failed" | "stopped";
+export type StepTone = "done" | "running" | "failed" | "retried" | "stopped";
 
 export interface TimelineStep {
   readonly toolCallId: string;
@@ -39,16 +40,22 @@ export const TONE: Readonly<Record<ToolPhase, StepTone>> = {
   awaiting: "running",
   done: "done",
   error: "failed",
+  retried: "retried",
   denied: "stopped",
   cancelled: "stopped",
 };
 
-export const phaseOf = (part: AnyToolPart): ToolPhase =>
-  toolPhase(
-    part.state,
-    part.state === "output-error" ? part.errorText : undefined,
-    part.state === "output-available" && part.preliminary === true,
-  );
+const NO_CALLS: ReadonlySet<string> = new Set();
+
+/** A call's phase, one of `retried` (`retriedCalls`) told from a failure that stands. */
+export const phaseOf = (part: AnyToolPart, retried: ReadonlySet<string> = NO_CALLS): ToolPhase =>
+  retried.has(part.toolCallId)
+    ? "retried"
+    : toolPhase(
+        part.state,
+        part.state === "output-error" ? part.errorText : undefined,
+        part.state === "output-available" && part.preliminary === true,
+      );
 
 /** What a call did, in its settled words: "Ran tests", "Read retry.ts". */
 export const labelOf = (part: AnyToolPart, phase: ToolPhase): string => {
@@ -92,16 +99,17 @@ export function turnTimeline(
   endedAt: number | undefined,
   now: number,
 ): TurnTimeline | undefined {
-  const raw = replies.flatMap((reply) =>
-    reply.parts.filter(isToolPart).map((part) => {
-      const phase = phaseOf(part);
+  const raw = replies.flatMap((reply) => {
+    const retried = retriedCalls(reply.parts);
+    return reply.parts.filter(isToolPart).map((part) => {
+      const phase = phaseOf(part, retried);
       const time = reply.metadata?.toolTimes?.[part.toolCallId];
       const tone = TONE[phase];
       const end =
         time === undefined ? undefined : (time.endedAt ?? (tone === "running" ? now : undefined));
       return { part, phase, tone, start: time?.startedAt, end };
-    }),
-  );
+    });
+  });
   const timed = raw.filter((step) => step.start !== undefined);
   if (timed.length === 0) return undefined;
   const first = Math.min(...timed.map((step) => step.start!));

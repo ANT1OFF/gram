@@ -23,6 +23,8 @@ export const pullRequestsRpc = ({ client }: RpcContext): PullRequestsApi => ({
   prMergeOptions: (threadId) => run(client["pr.mergeOptions"]({ threadId })),
   prMerge: (threadId, strategy, auto) =>
     run(client["pr.merge"]({ threadId, strategy, ...(auto === undefined ? {} : { auto }) })),
+  prMergeReviewed: (threadId, strategy, head) =>
+    run(client["pr.mergeReviewed"]({ threadId, strategy, head })),
   prReady: (threadId, draft) => run(client["pr.ready"]({ threadId, draft })),
   prClose: (threadId) => run(client["pr.close"]({ threadId })),
   prReopen: (threadId) => run(client["pr.reopen"]({ threadId })),

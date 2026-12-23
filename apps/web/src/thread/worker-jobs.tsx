@@ -46,7 +46,8 @@ export function LockWaits({ threadId }: { threadId: ThreadId }) {
   );
 }
 
-export function useBoardJob(threadId: ThreadId | undefined) {
+/** What a worker's row says of its jobs: the one running, or what its next one waits behind. */
+export function useRowJob(threadId: ThreadId | undefined) {
   const waits = useLockLines(threadId);
   const jobs = useThreadsStore((s) => (threadId ? s.byId[threadId]?.thread.jobs : undefined));
   const active = jobs?.filter(activeJob) ?? [];
@@ -57,7 +58,6 @@ export function useBoardJob(threadId: ThreadId | undefined) {
       active: true,
       title: waits.join(" · "),
       line: job ? jobText(job, now) : "",
-      tail: job?.tail ?? "",
     };
   }
   if (!job) return undefined;
@@ -65,15 +65,5 @@ export function useBoardJob(threadId: ThreadId | undefined) {
     active: active.length > 0,
     title: jobText(job, now) + (active.length > 1 ? ` · +${active.length - 1} more` : ""),
     line: lastLine(job),
-    tail: job.tail,
   };
-}
-
-export function BoardJob({ job }: { job: NonNullable<ReturnType<typeof useBoardJob>> }) {
-  return (
-    <span data-testid="board-job" className="flex min-w-0 flex-col text-meta">
-      <span className="line-clamp-2 break-words font-medium tabular-nums">{job.title}</span>
-      {job.line && <bdi className="truncate font-mono text-muted-foreground">{job.line}</bdi>}
-    </span>
-  );
 }

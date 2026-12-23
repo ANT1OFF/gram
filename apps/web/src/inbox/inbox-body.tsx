@@ -15,6 +15,7 @@ import { Hint } from "@/components/hint";
 import { useHistoryStore } from "@/history/history-view";
 import { Button } from "@/components/ui/button";
 import { keyLabel } from "@/keyboard/registry";
+import { useLayoutSync } from "@/lib/effects";
 import { formatRelative, formatWakeTime } from "@/lib/time";
 import { useNow } from "@/lib/use-now";
 import { usePhone } from "@/lib/use-phone";
@@ -90,6 +91,7 @@ export function InboxBody() {
   const now = useNow(true, undefined, 60_000);
   const unread = useNotificationHistory(unreadNotifications);
   const listRef = useRef<HTMLDivElement>(null);
+  useLayoutSync(() => listRef.current?.focus({ preventScroll: true }), []);
   const listWidth = inboxListWidth(useInboxStore((s) => s.listWidth));
   const compact = listWidth < INBOX_LIST_COMPACT_BELOW;
   const setListWidth = useInboxStore((s) => s.setListWidth);

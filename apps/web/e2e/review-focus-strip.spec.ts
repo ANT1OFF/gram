@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { threadRow } from "./thread-row";
+import { openWorkerFull } from "./thread-row";
 
 // Round 12's review problems: the Focus review strip answers the approval it shows and reads a
 // message's Markdown, Focus review keeps the tabs the panel had, an empty scope shows no other
@@ -66,7 +66,7 @@ test("the strip reads a message's links as links, and opens the conversation", a
     if (started === undefined) throw new Error("the mock did not start the realistic scenario");
     return started;
   });
-  await threadRow(page, made.searchWorker).click();
+  await openWorkerFull(page, made.searchWorker);
   await page.waitForURL(new RegExp(`/t/${made.searchWorker}$`));
   await panel(page).getByRole("button", { name: "Focus review" }).waitFor();
   await enterFocus(page);

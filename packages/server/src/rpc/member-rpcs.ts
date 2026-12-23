@@ -108,6 +108,7 @@ export const MEMBER_RPCS: ReadonlySet<string> = new Set([
   "pr.labels.remove",
   "pr.merge",
   "pr.mergeOptions",
+  "pr.mergeReviewed",
   "pr.promote",
   "pr.ready",
   "pr.reopen",

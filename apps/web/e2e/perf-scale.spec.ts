@@ -408,23 +408,17 @@ scenario("scroll: sidebar", async ({ browser }) => {
   });
 });
 
-scenario("scroll: Board", async ({ browser }) => {
+scenario("scroll: Work list", async ({ browser }) => {
   await repeat(browser, async ({ page, made }) => {
     const opened = await timeTo(
       page,
-      async () => {
-        await goInApp(page, `/t/${made.orchestratorThreadId}`);
-        await page
-          .getByTestId("view-switcher")
-          .getByRole("radio", { name: /^Board\b/ })
-          .click();
-      },
-      () => expect(page.getByTestId("rail-board")).toBeVisible({ timeout: 30_000 }),
+      () => goInApp(page, `/t/${made.orchestratorThreadId}`),
+      () => expect(page.getByTestId("workers-panel")).toBeVisible({ timeout: 30_000 }),
     );
-    record("Board, 40 workers: open until painted", opened);
+    record("Work list, 40 workers: open until painted", opened);
     await page.waitForTimeout(1_000);
-    await page.getByTestId("rail-board").hover();
-    await jank(page, "scroll Board down and up", async () => {
+    await page.getByTestId("workers-panel").hover();
+    await jank(page, "scroll the Work list down and up", async () => {
       await wheel(page, 30, 600);
       await wheel(page, 30, -600);
     });
@@ -483,7 +477,7 @@ scenario("an hour of streaming", async ({ browser }) => {
     await page.waitForTimeout(1_000);
     const start = await heap(cdp);
     // Thirty ticks every 40 ms: an hour of one thread's turn in two minutes, into the open thread
-    // and five others the sidebar and Board show working.
+    // and five others the sidebar and the Work list show working.
     await page.evaluate(
       (ids) => {
         for (const id of ids) window.gramMock!.streamThread(id, 30);

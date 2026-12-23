@@ -1,12 +1,21 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { withActivity } from "./activity";
+
 import { closeMenus } from "./titlebar-menu";
-import { waitForBoardLayout } from "./board-layout";
 
 import { openHeaderMore, openMore, openThreadMenu as openThreadMenuOf } from "./more-menu";
 import { slowdown } from "./slowdown";
-import { openOrchestrator, threadRow, upToOrchestrator } from "./thread-row";
+import {
+  openFeatureOf,
+  openWorkerFull,
+  openOrchestrator,
+  threadRow,
+  upToOrchestrator,
+} from "./thread-row";
 import { openPanelTab } from "./panel-tab";
+
+test.beforeEach(({ page }) => withActivity(page));
 
 test("a message another thread sent names its sender and links back to it", async ({ page }) => {
   await page.goto("/t/t-dark");
@@ -38,26 +47,20 @@ test("a message another thread sent names its sender and links back to it", asyn
   );
 });
 
-/** The Board view of the workspace the window is on, from ⌘K's Open board. */
-const openBoard = async (page: Page) => {
-  const palette = page.getByTestId("command-palette");
-  await page.keyboard.press("ControlOrMeta+k");
-  await palette.getByRole("combobox").fill(">board");
-  await palette.getByText("Open board", { exact: true }).click();
-  await expect(page.getByTestId("rail-board")).toBeVisible();
+const list = (page: Page) => page.getByTestId("workers-panel");
+/** A worker's row in one group of the Work list: "needs", "review", "ship", "working", "done". */
+const inGroup = (page: Page, group: string, threadId: string) =>
+  list(page)
+    .getByTestId(`workers-group-${group}`)
+    .locator(`[data-testid="workers-panel-row"][data-thread-id="${threadId}"]`);
+/** Unfolds Done, whole. */
+const openDone = async (page: Page) => {
+  const done = list(page).getByTestId("workers-group-done");
+  await done.getByRole("button").first().click();
+  const more = done.getByTestId("workers-done-more");
+  if (await more.isVisible()) await more.click();
+  return done;
 };
-
-/** The Board view over the workspace's orchestrator: where every board link lands. */
-const expectBoard = async (page: Page, orchestratorThreadId: string) => {
-  await expect(page).toHaveURL(new RegExp(`/t/${orchestratorThreadId}$`));
-  await expect(page.getByTestId("rail-board")).toBeVisible();
-};
-
-const pickChat = (page: Page) =>
-  page
-    .getByRole("radiogroup", { name: "View" })
-    .getByRole("radio", { name: /^Chat\b/ })
-    .click();
 
 /** A workspace's line under the overview's Orchestrators, opened into its features while current. */
 const workspaceRow = (page: Page, workspaceId: string) =>
@@ -100,9 +103,7 @@ test("an orchestrator and its worker are marked, and their transcripts show the 
   // done, is in History, which names its workspace. Solo threads lists neither.
   const workspace = workspaceRow(page, made.workspaceId);
   await expect(workspace.getByTestId("overview-workspace-row")).toHaveAccessibleName(/^api, /);
-  // With no worker and its orchestrator at rest, the workspace is its name over "Stopped", the
-  // word the palette says of its orchestrator too, and nothing under it.
-  await expect(workspace.getByTestId("overview-workspace-idle")).toHaveText("Stopped");
+  // With no worker and its orchestrator at rest, the workspace is its name, and nothing under it.
   await expect(workspace.getByTestId("overview-workers")).toHaveCount(0);
   await openHistory(page);
   await expect(historyRow(page, made.workerThreadId)).toHaveAccessibleName(
@@ -127,8 +128,6 @@ test("an orchestrator and its worker are marked, and their transcripts show the 
   await expect(header).not.toContainText("Orchestrator of");
   // Its board is in the bar, beside it, and its memory a glyph beside its title as well as in the
   // bar's "…", with nothing on a line of their own.
-  await expect(bar.getByRole("radio", { name: /^Board\b/ })).toBeVisible();
-  await expect(header.getByRole("button", { name: "Open board" })).toHaveCount(0);
   await expect(header.getByRole("link", { name: "Memory", exact: true })).toBeVisible();
   await bar.getByTestId("titlebar-overflow").click();
   await page.getByTestId("menu-workspace").click();
@@ -274,13 +273,12 @@ test("a worker's menu goes to its orchestrator, removing makes it a plain thread
   more = await openMore(page, detached);
   await more.getByRole("option", { name: "Add to workspace…" }).click();
   await more.getByRole("option", { name, exact: true }).click();
-  // A worker of the workspace again, live under it, briefed afresh: starting, not stopped, until
-  // its first turn as a worker begins.
-  await expect(
-    workspaceRow(page, made.workspaceId).locator(
-      `[data-testid="overview-worker"][data-thread-id="${made.workerThreadId}"]`,
-    ),
-  ).toHaveAccessibleName(/^Return rate-limit headers, Starting…, /);
+  // A worker of the workspace again, live in its Work list, briefed afresh: starting, not stopped,
+  // until its first turn as a worker begins.
+  await openOrchestrator(page, made.orchestratorThreadId);
+  await expect(threadRow(page, made.workerThreadId)).toHaveAccessibleName(
+    /^Return rate-limit headers, Starting…, /,
+  );
   await expect(detached).toHaveCount(0);
 });
 
@@ -585,10 +583,10 @@ test("a new workspace is one sheet, and what it should work on is briefed into a
   await expect(sheet.getByTestId("new-workspace-add")).toHaveAttribute("aria-expanded", "true");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(sheet.getByRole("alert")).toHaveText("Pick at least one repository.");
-  const list = sheet.getByTestId("new-workspace-checklist");
+  const checklist = sheet.getByTestId("new-workspace-checklist");
   // A ticked row becomes a chip and leaves the list, so it is clicked rather than checked.
-  await list.getByRole("checkbox", { name: /^api/ }).click();
-  await list.getByRole("checkbox", { name: /^web/ }).click();
+  await checklist.getByRole("checkbox", { name: /^api/ }).click();
+  await checklist.getByRole("checkbox", { name: /^web/ }).click();
   await expect(sheet.getByTestId("new-workspace-repo")).toHaveText(["api", "web"]);
   await sheet
     .getByLabel("What should it work on?")
@@ -636,7 +634,7 @@ test("a new workspace is one sheet, and what it should work on is briefed into a
   await page.evaluate(() => window.gramMock!.release("orchestrator-turn"));
 });
 
-test("the overview lists a workspace's workers under it, and a worker's thread names its feature", async ({
+test("the Work list has a workspace's workers, and a worker's thread names its feature", async ({
   page,
 }) => {
   await page.goto("/t/t-flaky");
@@ -644,17 +642,12 @@ test("the overview lists a workspace's workers under it, and a worker's thread n
   await expect(page.getByTestId("overview-workspace")).toHaveCount(0);
   const made = await simulateBoard(page);
 
-  // The workspace the window is on opens into its live workers, with no feature heading between;
-  // Solo threads lists none of the workspace's threads.
+  // The orchestrator's workers are in the list beside it; Solo threads lists none of them.
   const workspace = workspaceRow(page, made.workspaceId);
   await expect(workspace.getByTestId("overview-workspace-row")).toHaveAccessibleName(
     /^agent-platform, /,
   );
-  await expect(workspace.getByTestId("overview-workers").getByRole("heading")).toHaveCount(0);
-  const listed = (threadId: string) =>
-    workspace.locator(
-      `[data-testid="overview-workers"] [data-testid="overview-worker"][data-thread-id="${threadId}"]`,
-    );
+  await openOrchestrator(page, made.orchestratorThreadId);
   for (const threadId of [
     made.working,
     made.inReview,
@@ -663,7 +656,7 @@ test("the overview lists a workspace's workers under it, and a worker's thread n
     made.briefed,
     made.ungrouped,
   ]) {
-    await expect(listed(threadId)).toBeVisible();
+    await expect(threadRow(page, threadId)).toBeVisible();
   }
   for (const threadId of [made.orchestratorThreadId, made.working, made.waiting[0]]) {
     await expect(soloRow(page, threadId)).toHaveCount(0);
@@ -671,7 +664,7 @@ test("the overview lists a workspace's workers under it, and a worker's thread n
   // A worker waiting on a request says so on its row, and one in review names its PR: in a chip
   // where it fits beside the row's words, else on the row's hover card.
   await expect(threadRow(page, made.waiting[0])).toHaveAccessibleName(/^Trigger form, Asks you: /);
-  const reviewChip = workspace
+  const reviewChip = list(page)
     .locator(`[data-testid="overview-pr-chips"][data-thread-id="${made.inReview}"]`)
     .getByTestId("overview-pr-chip");
   if ((await reviewChip.count()) > 0) await expect(reviewChip).toHaveAccessibleName(/^PR #212 /);
@@ -683,9 +676,7 @@ test("the overview lists a workspace's workers under it, and a worker's thread n
   // The overview holds no requests of its own: each is asked once, in the orchestrator's ask stack.
   await expect(page.getByTestId("overview-sidebar").getByTestId("approval-card")).toHaveCount(0);
 
-  const working = threadRow(page, made.working);
-  await working.click();
-  await expect(page).toHaveURL(new RegExp(`/t/${made.working}$`));
+  await openWorkerFull(page, made.working);
   // In the title bar, the switcher beside the crumbs names the workspace.
   const crumbs = page.getByTestId("worker-crumbs");
   await expect(page.getByTestId("workspace-switcher-button")).toContainText("agent-platform");
@@ -695,7 +686,7 @@ test("the overview lists a workspace's workers under it, and a worker's thread n
   // orchestrator again.
   const headerMore = await openHeaderMore(page);
   await expect(headerMore.getByRole("option", { name: "Go to orchestrator" })).toBeVisible();
-  await expect(headerMore.getByRole("option", { name: "Open board" })).toBeVisible();
+  await expect(headerMore.getByRole("option", { name: "Open work" })).toBeVisible();
   await expect(headerMore.getByRole("option", { name: "Remove from workspace" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(headerMore).toBeHidden();
@@ -705,7 +696,7 @@ test("the overview lists a workspace's workers under it, and a worker's thread n
   await expect(page.getByTestId("worker-crumbs")).toHaveCount(0);
 });
 
-test("a question the orchestrator asks or closes shows in the sidebar at once, the board unopened", async ({
+test("a question the orchestrator asks or closes shows in the sidebar at once, nothing opened", async ({
   page,
 }) => {
   await page.goto("/t/t-flaky");
@@ -740,7 +731,7 @@ test("a question the orchestrator asks or closes shows in the sidebar at once, t
   await expect(page).toHaveURL(/\/t\/t-flaky$/);
 });
 
-test("an orchestrator shows no PR of its own, and its PR tab points at the Board", async ({
+test("an orchestrator shows no PR of its own, and its PR tab points at the Work list", async ({
   page,
 }) => {
   await page.goto("/t/t-flaky");
@@ -773,13 +764,15 @@ test("an orchestrator shows no PR of its own, and its PR tab points at the Board
   await expect(palette.getByText("Bind PR…", { exact: true })).toHaveCount(0);
   await page.keyboard.press("Escape");
 
+  // Its own views are in the list's menu; the PR tab is one more tab beside them.
+  await openPanelTab(page.getByTestId("right-panel"), "Files");
   await openPanelTab(page.getByTestId("right-panel"), "PR");
   const panel = page.getByTestId("pr-panel-orchestrator");
-  await panel.getByRole("button", { name: "Open board" }).click();
-  await expectBoard(page, made.orchestratorThreadId);
+  await panel.getByRole("button", { name: "Open work" }).click();
+  await expect(list(page)).toBeVisible();
 
   // A worker keeps its own.
-  await threadRow(page, made.inReview).click();
+  await openWorkerFull(page, made.inReview);
   await expect(page.getByTestId("pr-row")).toBeVisible();
 });
 
@@ -841,192 +834,71 @@ test("finished work is in History, and a merged worker offers its cleanup", asyn
   await expect(notice).toBeHidden();
 });
 
-test("the Board hides finished work until asked, and remembers that per workspace", async ({
+test("finished work waits folded under Done, newest first, and opens read only from there", async ({
   page,
 }) => {
-  // Tall enough for every line at once: the Board draws only the lines near the view.
-  await page.setViewportSize({ width: 1280, height: 2000 });
   await page.goto("/t/t-flaky");
   await expect(threadRow(page, "t-flaky")).toBeVisible();
-  const made = await page.evaluate(async () => {
-    const finished = await window.gramMock?.simulateFinishedWork();
-    if (!finished) throw new Error("the mock API isn't on this page");
-    return finished;
-  });
-  await openBoard(page);
-  const board = page.getByTestId("rail-board");
-  const chip = (threadId: string) =>
-    board.locator(`[data-testid="rail-worker"][data-thread-id="${threadId}"]`);
-  const spike = board.locator('[data-testid="rail-row"][data-feature="sse-spike"]');
-  const cleanup = board.locator('[data-testid="rail-row"][data-feature="auth-refresh"]');
-
-  // Finished work is off the Board for Done: archived, merged and delivered lines, and the lines of
-  // `q3-cleanup`, a group with nothing still going. Board's header is the title bar's.
-  const toggle = page.getByTestId("shell-titlebar").getByTestId("rail-show-archived");
-  await expect(toggle).toHaveAccessibleName(/^Show finished \(\d+\)$/);
-  await expect(toggle).toHaveAttribute("aria-pressed", "false");
-  await expect(spike).toHaveCount(0);
-  await expect(chip(made.archived)).toHaveCount(0);
-  await expect(chip(made.delivered)).toHaveCount(0);
-  await expect(cleanup).toHaveCount(0);
-  // A merged worker of a feature still going is in Done too, as the sidebar has it: its line
-  // stays for the work still going.
-  await expect(chip(made.merged[3]!)).toHaveCount(0);
-
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-pressed", "true");
-  // Shown, it is back on its line.
-  await expect(chip(made.merged[3]!)).toBeVisible();
-  // Back on its line, done with.
-  await expect(spike.getByTestId("rail-worker")).toHaveAttribute("data-tone", "merged");
-  await expect(spike).toHaveAttribute("data-finished", "true");
-  await expect(chip(made.delivered)).toBeVisible();
-  // A finished group's lines are lines like any other, last, with their group as a tag: the Board
-  // draws only the lines near its view, so scroll down to them.
-  await board
-    .getByTestId("rail-scroller")
-    .evaluate((scroller) => (scroller.scrollTop = scroller.scrollHeight));
-  await expect(cleanup).toHaveAttribute("data-finished", "true");
-  await expect(cleanup.getByTestId("rail-group-tag")).toHaveText("q3-cleanup");
-  await waitForBoardLayout(chip(made.merged[0]!));
-  await chip(made.merged[0]!).scrollIntoViewIfNeeded();
-  await expect(chip(made.merged[0]!)).toBeInViewport();
-
-  // Kept for this workspace alone, where the layout outlives a restart.
-  const stored = await page.evaluate(
-    () => JSON.parse(localStorage.getItem("gram.layout") ?? "{}").state?.boardArchivedShown,
-  );
-  expect(stored).toEqual([made.workspaceId]);
-  await toggle.click();
-  await expect(chip(made.archived)).toHaveCount(0);
+  const made = await page.evaluate(() => window.gramMock!.simulateFinishedWork());
+  await openOrchestrator(page, made.orchestratorThreadId);
+  const finished = [made.archived, made.delivered, ...made.merged];
+  for (const id of finished) await expect(threadRow(page, id)).toHaveCount(0);
+  const done = await openDone(page);
+  await expect(inGroup(page, "done", made.delivered)).toHaveCount(1);
+  // A merged worker of a feature still going is done too: its feature's live workers stay above.
+  await expect(inGroup(page, "done", made.merged[3]!)).toHaveCount(1);
+  await inGroup(page, "done", made.delivered).click();
+  await expect(page.getByTestId("beside-readonly-note")).toBeVisible();
+  await page.getByTestId("beside-back").click();
+  await done.getByRole("button").first().click();
+  await expect(threadRow(page, made.delivered)).toHaveCount(0);
 });
 
-test("the Board draws no group without a line on it, and a group's plan on its lines", async ({
+test("a worker archived where it stands leaves the live groups without a reload", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1280, height: 2000 });
   await page.goto("/t/t-flaky");
   await expect(threadRow(page, "t-flaky")).toBeVisible();
-  const made = await page.evaluate(async () => {
-    const seeded = await window.gramMock?.simulateArchivedGroups();
-    if (!seeded) throw new Error("the mock API isn't on this page");
-    return seeded;
-  });
-  await openBoard(page);
-  const board = page.getByTestId("rail-board");
-  const pick = (group: string) =>
-    board.locator(`[data-testid="board-group-pick"][data-group="${group}"]`);
-  const tagged = (group: string) =>
-    board
-      .getByTestId("rail-row")
-      .filter({ has: page.getByTestId("rail-group-tag").filter({ hasText: group }) });
-  const chip = (threadId: string) =>
-    board.locator(`[data-testid="rail-worker"][data-thread-id="${threadId}"]`);
-  const archived = ["v030-review", "deps-majors", "riley-feedback", "infra"];
-
-  // No bands. A group whose workers are all archived has no line, so the Board doesn't draw it,
-  // even with steps of its plan to come; the filter offers only groups with a line.
-  await expect(board.getByTestId("rail-group")).toHaveCount(0);
-  for (const group of archived) {
-    await expect(tagged(group)).toHaveCount(0);
-    await expect(pick(group)).toHaveCount(0);
-  }
-  for (const id of made.archivedGroups) await expect(chip(id)).toHaveCount(0);
-  await expect(chip(made.nightly)).toBeVisible();
-  await expect(pick("nightly-builds")).toBeVisible();
-
-  // Its last worker archived, a group goes from the filter too, without a reload.
+  const made = await page.evaluate(() => window.gramMock!.simulateArchivedGroups());
+  await openOrchestrator(page, made.orchestratorThreadId);
+  for (const id of made.archivedGroups) await expect(threadRow(page, id)).toHaveCount(0);
+  await expect(threadRow(page, made.nightly)).toBeVisible();
   await page.evaluate((id) => window.gramMock?.park(id, true), made.nightly);
-  await expect(chip(made.nightly)).toHaveCount(0);
-  await expect(pick("nightly-builds")).toHaveCount(0);
-
-  // Shown, finished lines come back with their group's tag and its plan in their Stage cells.
-  await page.evaluate(
-    (id) =>
-      window.gramMock!.setOrchestratorStage(id, {
-        group: "deps-majors",
-        plan: ["bump", "fix types", "merge"],
-        stage: "merge",
-        note: "TypeScript waits on the Effect release.",
-      }),
-    made.workspaceId,
-  );
-  await page.getByTestId("shell-titlebar").getByTestId("rail-show-archived").click();
-  const deps = tagged("deps-majors");
-  await expect(deps).toHaveCount(3);
-  await expect(deps.first().getByTestId("rail-plan-name")).toHaveText("merge · 3 of 3");
-  await expect(deps.first().getByTestId("rail-plan")).toHaveAttribute(
-    "title",
-    /TypeScript waits on the Effect release\./,
-  );
-  for (const id of made.archivedGroups) await expect(chip(id)).toHaveCount(1);
-  await page.getByTestId("shell-titlebar").getByTestId("rail-show-archived").click();
-  await expect(deps).toHaveCount(0);
-  for (const id of made.archivedGroups) await expect(chip(id)).toHaveCount(0);
+  await expect(threadRow(page, made.nightly)).toHaveCount(0);
 });
 
-test("a group's lines hold their workers on their stations", async ({ page }) => {
+test("each worker is in the group that says whose turn it is", async ({ page }) => {
   await page.goto("/t/t-flaky");
   await expect(threadRow(page, "t-flaky")).toBeVisible();
-  const made = await page.evaluate(async () => {
-    const seeded = await window.gramMock?.simulateWorkerWaits();
-    if (!seeded) throw new Error("the mock API isn't on this page");
-    return seeded;
-  });
+  const made = await page.evaluate(() => window.gramMock!.simulateWorkerWaits());
   const { waits } = made;
-  // The Board view, picked down to the group: its lines hold their workers on their stations.
-  await openBoard(page);
-  await expectBoard(page, made.orchestratorThreadId);
-  const board = page.getByTestId("rail-board");
-  await board.locator('[data-testid="board-group-pick"][data-group="casefile-cleanup"]').click();
-  const chip = (threadId: string) =>
-    board.locator(`[data-testid="rail-worker"][data-thread-id="${threadId}"]`);
-  await expect(chip(waits.running)).toHaveAttribute("data-station", "working");
-  await expect(chip(waits.ci)).toHaveAttribute("data-station", "checks");
-  await expect(chip(waits.owners)).toHaveAttribute("data-station", "review");
-  await expect(chip(waits.asking)).toHaveAttribute("data-tone", "needs");
-  // Merged with nothing left, it is in Done, as the sidebar has it, until Show finished.
-  await expect(chip(waits.merged)).toHaveCount(0);
-  await page.getByTestId("shell-titlebar").getByTestId("rail-show-archived").click();
-  await expect(chip(waits.merged)).toHaveAttribute("data-station", "merged");
+  await openOrchestrator(page, made.orchestratorThreadId);
+  await expect(inGroup(page, "needs", waits.asking)).toHaveCount(1);
+  await expect(inGroup(page, "working", waits.running)).toHaveCount(1);
+  for (const id of [waits.ci, waits.owners]) {
+    await expect(threadRow(page, id)).toBeVisible();
+    await expect(inGroup(page, "needs", id)).toHaveCount(0);
+  }
+  await expect(threadRow(page, waits.merged)).toHaveCount(0);
+  await openDone(page);
+  await expect(inGroup(page, "done", waits.merged)).toHaveCount(1);
 });
 
-test("the Board shows workers by station, pauses from its header, and fits a narrow pane", async ({
-  page,
-}) => {
+test("the Work list says who works and who waits, and pauses from the bar", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/t/t-flaky");
   await expect(threadRow(page, "t-flaky")).toBeVisible();
   const made = await simulateBoard(page);
-
-  // From a worker the chord opens its own workspace's Board.
-  await threadRow(page, made.working).click();
-  await expect(page.getByTestId("worker-crumbs")).toBeVisible();
-  await page.keyboard.press("ControlOrMeta+Shift+KeyD");
-  await expectBoard(page, made.orchestratorThreadId);
-  const board = page.getByTestId("rail-board");
-  // One bar: the switcher names the workspace, and Board's header is the bar's.
+  await openOrchestrator(page, made.orchestratorThreadId);
   const bar = page.getByTestId("shell-titlebar");
   await expect(bar.getByTestId("workspace-switcher-button")).toContainText("agent-platform");
-  await expect(bar.getByTestId("board-header")).toBeVisible();
   // A subscription-only setup shows no dollars.
-  await expect(board).not.toContainText("$");
+  await expect(list(page)).not.toContainText("$");
+  await expect(inGroup(page, "working", made.working)).toHaveCount(1);
+  for (const id of made.waiting) await expect(inGroup(page, "needs", id)).toHaveCount(1);
 
-  const mail = board.locator('[data-testid="rail-row"][data-feature="mail-trigger"]');
-  const chip = (threadId: string) =>
-    board.locator(`[data-testid="rail-worker"][data-thread-id="${threadId}"]`);
-  // A line that needs you says so on itself: there is no band to say it for it.
-  await expect(board.getByTestId("rail-group-state")).toHaveCount(0);
-  await expect(board.getByTestId("rail-needs")).not.toHaveCount(0);
-  await expect(mail).toBeVisible();
-  await expect(chip(made.working)).toHaveAttribute("data-station", "working");
-  await expect(chip(made.waiting[0])).toHaveAttribute("data-tone", "needs");
-  await expect(chip(made.waiting[1])).toHaveAttribute("data-tone", "needs");
-  // Its PR is in review: the feature card's station, which the server works out.
-  await expect(chip(made.inReview)).toHaveAttribute("data-station", "review");
-  await expect(chip(made.briefed)).toHaveAttribute("data-station", "briefed");
-
-  // Pause from the bar's "…" says so in a line, and the workspace's line in the overview says so
-  // too, until it is resumed.
+  // Pause from the bar's "…" says so there, on the workspace's line and on its workers' rows,
+  // until it is resumed.
   await bar.getByTestId("titlebar-overflow").click();
   // A worker is mid-turn, so the pause asks first: it stops workers too, at a tool boundary.
   await page.getByTestId("menu-workspace").click();
@@ -1037,40 +909,26 @@ test("the Board shows workers by station, pauses from its header, and fits a nar
   await page.getByTestId("folded-pause-confirmed").click();
   // Paused, the bar says since when, and a click resumes it.
   const pause = bar.getByTestId("titlebar-pause");
-  await expect(board.getByTestId("rail-paused-line")).toContainText("Paused by you since");
-  await expect(board.getByTestId("rail-paused-line")).toContainText("Its workers");
-  // The overview's rows of its workers say so; the one the user holds goes on with them.
-  await expect(
-    page.locator(`[data-testid="overview-worker"][data-thread-id="${made.working}"]`),
-  ).toHaveAccessibleName(/, paused, yours, /);
+  await expect(threadRow(page, made.working)).toHaveAccessibleName(/, paused, yours, /);
   await expect(page.getByTestId("overview-worker-paused").first()).toBeVisible();
   const line = workspaceRow(page, made.workspaceId).getByTestId("overview-workspace-row");
   await expect(line).toHaveAccessibleName(/^agent-platform, paused · /);
   await expect(pause).toHaveAccessibleName(/Resume orchestration$/);
   await pause.click();
-  await expect(board.getByTestId("rail-paused-line")).toHaveCount(0);
   await expect(line).not.toHaveAccessibleName(/paused/);
   await expect(page.getByTestId("overview-worker-paused")).toHaveCount(0);
 
-  // A narrow pane keeps the header's controls, Tidy up and Pause in the bar's "…", and the page
-  // itself never scrolls sideways.
-  await page.keyboard.press("ControlOrMeta+Alt+b");
+  // Narrow, Tidy up and Pause stay in the bar's "…", and the page never scrolls sideways.
   await page.setViewportSize({ width: 760, height: 700 });
   await bar.getByTestId("titlebar-overflow").click();
   await page.getByTestId("menu-workspace").click();
   await expect(page.getByTestId("folded-tidy")).toBeVisible();
   await expect(page.getByTestId("folded-pause")).toBeVisible();
   await closeMenus(page);
-  await expect(bar.getByTestId("rail-waiting-chip")).toBeVisible();
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
   expect(overflow).toBeLessThanOrEqual(0);
-
-  await chip(made.briefed)
-    .getByRole("button", { name: /^Page the registry list/ })
-    .click();
-  await expect(page).toHaveURL(new RegExp(`/t/${made.briefed}$`));
 });
 
 test("stages step along a plan, groups tag their features, and a worker spans repos", async ({
@@ -1079,56 +937,31 @@ test("stages step along a plan, groups tag their features, and a worker spans re
   await page.goto("/t/t-flaky");
   await expect(threadRow(page, "t-flaky")).toBeVisible();
   const made = await simulateBoard(page);
-  await openBoard(page);
-  const board = page.getByTestId("rail-board");
+  await openOrchestrator(page, made.orchestratorThreadId);
+  const feature = page.locator('[data-testid="feature-card"][data-feature="mail-trigger"]');
+  await expect(feature.getByTestId("feature-card-stage")).toHaveText("build");
+  const sheet = page.getByTestId("feature-sheet");
+  await openFeatureOf(page, made.working);
+  await expect(sheet.getByTestId("stage-step")).toHaveCount(5);
+  await expect(sheet.getByTestId("stage-note")).toContainText("contract is settled");
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
 
-  // No band: the group's two features are lines with its name as a tag; the third is in none.
-  await expect(board.getByTestId("rail-group")).toHaveCount(0);
-  await expect(board.getByTestId("rail-row")).toHaveCount(3);
-  await expect(board.getByTestId("rail-group-tag")).toHaveText(["q4-platform", "q4-platform"]);
-  const docs = board.locator('[data-testid="rail-row"][data-feature="docs-refresh"]');
-  await expect(docs.getByTestId("rail-group-tag")).toHaveCount(0);
-
-  // A line says where it stands once, in its Stage cell: its own plan before its group's, with
-  // whose word that is on hover, in place of the station bar.
-  const mail = board.locator('[data-testid="rail-row"][data-feature="mail-trigger"]');
-  const plan = mail.getByTestId("rail-plan");
-  const name = mail.getByTestId("rail-plan-name");
-  await expect(plan).toHaveAttribute("data-of", "feature");
-  await expect(name).toHaveText("build · 2 of 5");
-  await expect(mail.getByTestId("stage-step")).toHaveCount(5);
-  await expect(plan).toHaveAttribute("title", /set by the orchestrator · 2h ago/);
-  await expect(plan).toHaveAttribute("title", /contract is settled/);
-  await expect(mail.getByTestId("rail-stage-chip")).toHaveCount(0);
-  // A free label is its name alone, and one nobody has touched for a day says so on hover.
-  const paging = board.locator('[data-testid="rail-row"][data-feature="registry-paging"]');
-  await expect(paging.getByTestId("rail-plan-name")).toHaveText("waiting on the API team");
-  await expect(paging.getByTestId("stage-step")).toHaveCount(0);
-  await expect(paging.getByTestId("rail-plan")).toHaveAttribute(
-    "title",
-    /set by you · 1d ago, which may be out of date/,
-  );
-
-  // The orchestrator moves the feature on, and its line follows.
+  // The orchestrator moves the feature on, and its card follows.
   await page.evaluate(
     ([workspaceId, to]) => window.gramMock?.advanceOrchestrationStage(workspaceId, to),
     [made.workspaceId, { feature: "mail-trigger" }] as const,
   );
-  await expect(name).toHaveText("preview deployed · 3 of 5");
-  await expect(plan).toHaveAttribute("title", /just now/);
+  await expect(feature.getByTestId("feature-card-stage")).toHaveText("preview deployed");
 
   // One worker holds the change in three repos; its thread says which, and what follows the first.
-  await board
-    .locator(`[data-testid="rail-worker"][data-thread-id="${made.inReview}"]`)
-    .getByRole("button", { name: /^Mail trigger endpoint/ })
-    .click();
+  await openWorkerFull(page, made.inReview);
   // Every repository it works in, and the one the checkout-bound panels follow.
   await expect(page.getByTestId("worker-banner-repos")).toContainText("api, web and docs");
   // The orchestrator's stream shows the feature as one live card: its group, its stage as it is now,
   // and the worker's PRs in each repo. Digests are cards, event lines and a quiet digest line.
   await upToOrchestrator(page, made.orchestratorThreadId);
   await expect(page.getByTestId("orchestration-digest")).toHaveCount(0);
-  const feature = page.locator('[data-testid="feature-card"][data-feature="mail-trigger"]');
   await expect(feature.locator("header")).toContainText("q4-platform");
   await expect(feature.getByTestId("feature-card-stage")).toHaveText("preview deployed");
   const spanning = feature
@@ -1161,24 +994,16 @@ test("a click sets a stage, a plan is edited in place, and a feature changes gro
   await page.goto("/t/t-flaky");
   await expect(threadRow(page, "t-flaky")).toBeVisible();
   const made = await simulateBoard(page);
-  await openBoard(page);
-  const board = page.getByTestId("rail-board");
-  const row = (feature: string) =>
-    board.locator(`[data-testid="rail-row"][data-feature="${feature}"]`);
-  const menu = async (feature: string) => {
-    await row(feature).hover();
-    await row(feature).getByTestId("feature-menu").click();
-  };
+  await openOrchestrator(page, made.orchestratorThreadId);
+  const menu = () => sheet.getByTestId("feature-menu").click();
   const sheet = page.getByTestId("feature-sheet");
 
   // Clicking a step in the feature's sheet sets it, and it is the user's word at once.
-  const mail = row("mail-trigger");
-  await mail.getByTestId("rail-feature").click();
+  await openFeatureOf(page, made.working);
   await expect(sheet).toHaveAttribute("data-feature", "mail-trigger");
   const stepper = sheet.getByTestId("stage-stepper");
   await stepper.getByRole("button", { name: "merge in order (upcoming)" }).click();
   await expect(stepper).toHaveAttribute("data-stage", "merge in order");
-  await expect(mail.getByTestId("rail-plan")).toHaveAttribute("title", /set by you · just now/);
   const stored = () =>
     page.evaluate(async (id) => {
       const all = await window.gramMock!.listWorkspaces();
@@ -1203,12 +1028,10 @@ test("a click sets a stage, a plan is edited in place, and a feature changes gro
   await stepper.getByRole("button", { name: "rolled out (upcoming)" }).click();
   await expect(page.getByText("Not before it is merged.")).toBeVisible();
   await expect(stepper).toHaveAttribute("data-stage", "merge in order");
-  await page.keyboard.press("Escape");
-  await expect(sheet).toBeHidden();
 
   // The plan editor, from the feature's menu, in its sheet: rename a step, move it, add one, and
   // leave a note.
-  await menu("mail-trigger");
+  await menu();
   await page.getByRole("menuitem", { name: "Edit plan…" }).click();
   await expect(sheet).toHaveAttribute("data-feature", "mail-trigger");
   const editor = sheet.getByTestId("stage-editor");
@@ -1242,41 +1065,47 @@ test("a click sets a stage, a plan is edited in place, and a feature changes gro
   ]);
   await page.keyboard.press("Escape");
   await expect(sheet).toBeHidden();
-  await expect(mail.getByTestId("rail-plan-name")).toContainText("preview up");
 
   // A feature with no stage gets one from the editor.
-  await menu("docs-refresh");
+  await openFeatureOf(page, made.ungrouped);
+  await expect(sheet).toHaveAttribute("data-feature", "docs-refresh");
+  await menu();
   await page.getByRole("menuitem", { name: "Set stage…" }).click();
   // The form unfolds inert for a frame, and text filled into it then goes nowhere without a word;
   // once the label has the focus it can be typed in.
   await expect(sheet.getByTestId("stage-editor-label")).toBeFocused();
   await sheet.getByTestId("stage-editor-label").fill("waiting on screenshots");
   await sheet.getByTestId("stage-editor-save").click();
-  await page.keyboard.press("Escape");
-  await expect(row("docs-refresh").getByTestId("rail-plan-name")).toHaveText(
-    "waiting on screenshots",
-  );
+  await expect
+    .poll(async () => (await stored())?.stages?.["docs-refresh"]?.stage)
+    .toBe("waiting on screenshots");
 
   // Into the group, out of it again, and into one made on the spot.
   const groups = page.getByTestId("feature-group-menu");
-  const inQ4 = board.getByTestId("rail-group-tag").filter({ hasText: "q4-platform" });
-  await expect(inQ4).toHaveCount(2);
-  await menu("docs-refresh");
+  const group = () =>
+    page.evaluate(
+      async (id) =>
+        (await window.gramMock!.orchestratorLedger(id)).features.find(
+          (each) => each.feature === "docs-refresh",
+        )?.group,
+      made.workspaceId,
+    );
+  await menu();
   await page.getByTestId("feature-menu-group").click();
   await groups.getByRole("menuitem", { name: "q4-platform" }).click();
-  await expect(inQ4).toHaveCount(3);
-  await menu("docs-refresh");
+  await expect.poll(group).toBe("q4-platform");
+  await menu();
   await page.getByTestId("feature-menu-group").click();
   await groups.getByRole("menuitem", { name: "Remove from q4-platform" }).click();
-  await expect(inQ4).toHaveCount(2);
-  await menu("docs-refresh");
+  await expect.poll(group).toBeUndefined();
+  await menu();
   await page.getByTestId("feature-menu-group").click();
   await groups.getByRole("menuitem", { name: "New group…" }).click();
   const form = page.getByTestId("feature-new-group-dialog");
   await expect(form.getByRole("textbox")).toBeFocused();
   await form.getByRole("textbox").fill("Docs Push");
   await form.getByRole("button", { name: "Move to docs-push" }).click();
-  await expect(row("docs-refresh").getByTestId("rail-group-tag")).toHaveText("docs-push");
+  await expect.poll(group).toBe("docs-push");
 });
 
 test("a fresh session is always offered from the header, saves to memory first unless unticked, and shows while it runs", async ({
@@ -1353,7 +1182,7 @@ test("a fresh session is always offered from the header, saves to memory first u
   await expect(page.getByTestId("handoff")).toHaveCount(2);
 });
 
-test("Tidy up asks the orchestrator to put its board in order, from the Board's palette", async ({
+test("Tidy up asks the orchestrator to put its board in order, from the palette", async ({
   page,
 }) => {
   // The title bar's Tidy up, its sent state and its rest are titlebar-tidy.spec.ts's.
@@ -1362,8 +1191,6 @@ test("Tidy up asks the orchestrator to put its board in order, from the Board's 
   const palette = page.getByTestId("command-palette");
   const made = await simulateBoard(page);
   await openOrchestrator(page, made.orchestratorThreadId);
-  await page.keyboard.press("ControlOrMeta+Shift+KeyD");
-  await expectBoard(page, made.orchestratorThreadId);
 
   await page.keyboard.press("ControlOrMeta+k");
   await palette.getByRole("combobox").fill(">tidy");
@@ -1373,7 +1200,6 @@ test("Tidy up asks the orchestrator to put its board in order, from the Board's 
   ).toBeVisible();
 
   // It is an ordinary message of the user's in the orchestrator's thread.
-  await pickChat(page);
   await expect(page.locator('[data-testid="board-request"][data-kind="tidyUp"]')).toHaveCount(1);
 });
 
@@ -1687,19 +1513,15 @@ test("merged version PR keeps its monitored publisher and user release stage vis
     });
     return { ...scenario, publisher };
   });
-  await openBoard(page);
-  const board = page.getByTestId("rail-board");
-  // The publisher is merged, but the run it monitors keeps its line going: not folded away.
-  const publisher = board.locator(
-    `[data-testid="rail-worker"][data-thread-id="${made.publisher}"]`,
+  await openOrchestrator(page, made.orchestratorThreadId);
+  // The publisher is merged, but the run it monitors keeps it going: not folded away under Done.
+  await expect(threadRow(page, made.publisher)).toBeVisible();
+  await expect(inGroup(page, "done", made.publisher)).toHaveCount(0);
+  await openFeatureOf(page, made.publisher);
+  await expect(page.getByTestId("feature-sheet").getByTestId("stage-stepper")).toHaveAttribute(
+    "data-stage",
+    "verify artifacts",
   );
-  await expect(publisher).toHaveAttribute("data-tone", "merged");
-  await expect(publisher.locator("xpath=ancestor::*[@inert]")).toHaveCount(0);
-  const feature = board.locator('[data-testid="rail-row"][data-feature="auth-refresh"]');
-  await expect(feature).not.toHaveAttribute("data-finished", "true");
-  await expect(feature.getByTestId("rail-plan-name")).toContainText("verify artifacts");
-  await publisher.evaluate((element) => element.scrollIntoView({ block: "center" }));
-  await expect(publisher).toBeInViewport();
 });
 
 test("active PR blockers stay visible beside recorded release run monitors", async ({ page }) => {
@@ -1738,16 +1560,13 @@ test("active PR blockers stay visible beside recorded release run monitors", asy
         },
       });
     }
-    return monitored;
+    return { monitored, orchestrator: scenario.orchestratorThreadId };
   });
-  await openBoard(page);
+  await openOrchestrator(page, made.orchestrator);
   // Each still has a PR to see through, so none is folded away with the finished work.
-  const board = page.getByTestId("rail-board");
-  for (const threadId of made) {
-    const chip = board.locator(`[data-testid="rail-worker"][data-thread-id="${threadId}"]`);
-    await expect(chip.locator("xpath=ancestor::*[@inert]")).toHaveCount(0);
-    await chip.evaluate((element) => element.scrollIntoView({ block: "center" }));
-    await expect(chip).toBeInViewport();
+  for (const threadId of made.monitored) {
+    await expect(threadRow(page, threadId)).toBeVisible();
+    await expect(inGroup(page, "done", threadId)).toHaveCount(0);
   }
 });
 

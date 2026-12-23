@@ -21,7 +21,7 @@ import { useWorkersNow } from "./workers-tab";
 
 // The always-mounted views that derive a little from the whole thread map re-render only when what
 // they derive changes, not on every change to any thread: the Workers count the title bar's "…"
-// shows, the Board's chips and its count of what waits on you.
+// shows, the Work list's chips and its count of what waits on you.
 
 /** The workspace the window's route names. */
 const route = { workspaceId: "" };
@@ -33,7 +33,7 @@ const counted = (id: string, children: ReactNode) => (
   </Profiler>
 );
 
-/** The Board's own reads, as `RailBoard` makes them. */
+/** The Work list's own reads, as `RailBoard` makes them. */
 function BoardReads({ state }: { state: WorkspaceState }) {
   commits.set("board", (commits.get("board") ?? 0) + 1);
   const facts = useRailFacts(state.workspace.id);
@@ -98,7 +98,7 @@ beforeEach(async () => {
   const sim = await api.simulateOrchestration("board");
   route.workspaceId = sim.workspaceId;
   commits.clear();
-  // A worker on the Board's cards, with nothing asked.
+  // A worker on the Work list's cards, with nothing asked.
   const { cards } = await api.featureCards(sim.workspaceId);
   const asking = new Set<string>();
   const abort = new AbortController();

@@ -11,13 +11,13 @@ export async function openPanelTab(panel: Locator, name: string | RegExp): Promi
   const tab = panel.getByRole("tab", { name, exact });
   const more = panel.getByTestId("panel-more");
   const menu = panel.page().getByTestId("panel-more-menu");
-  // On a workspace's thread Workers is the pane's mode, with no strip: the list, or a worker open
+  // On a workspace's thread Work is the pane's mode, with no strip: the list, or a worker open
   // in it, whose Back is the way to the list. The orchestrator's own views are in its menu.
   const workers = panel.getByTestId("workers-panel");
   const worker = panel.getByTestId("beside-dock");
   const orchestrator = panel.getByTestId("workers-panel-orchestrator");
   const orchestratorMenu = panel.page().getByTestId("workers-panel-orchestrator-menu");
-  const isWorkers = typeof name === "string" ? name === "Workers" : name.test("Workers");
+  const isWorkers = typeof name === "string" ? name === "Work" : name.test("Work");
   await expect(tab.or(more).or(workers).or(worker).first()).toBeVisible();
   if (isWorkers) {
     await expect(async () => {
