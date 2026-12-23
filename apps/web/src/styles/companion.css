@@ -548,8 +548,13 @@
   max-height: 352px;
   flex-shrink: 0;
 }
-.companion-dock:has([data-confirming]) {
+.companion-panel:has(.companion-request[data-confirming]) .companion-exchange {
+  display: none;
+}
+.companion-panel:not([data-compact]) .companion-dock:has([data-confirming]) {
   max-height: 424px;
+  min-height: 154px;
+  flex-shrink: 1;
 }
 .companion-request {
   padding: 8px;
@@ -586,8 +591,14 @@
   outline-offset: 2px;
 }
 .companion-panel[data-compact] .companion-dock {
+  container: approval / size;
   flex: 1 0 0;
   min-height: 76px;
+}
+@container approval (height < 140px) {
+  .companion-request[data-confirming] .companion-choices [inert] {
+    display: none;
+  }
 }
 .companion-panel[data-compact] .companion-request {
   flex: 1;
@@ -603,6 +614,15 @@
   justify-content: safe center;
   gap: 0;
 }
+.companion-request[data-confirming] .companion-request-body {
+  gap: 2px;
+}
+.companion-request[data-confirming] [data-testid="companion-dock-rule"] {
+  padding: 6px;
+}
+.companion-request[data-confirming]
+  .companion-request-body
+  :is(.text-meta, .text-body, .text-body-strong),
 .companion-panel[data-compact]
   .companion-request-body
   :is(.text-meta, .text-body, .text-body-strong) {
@@ -616,6 +636,12 @@
 .companion-panel[data-compact] [data-testid="companion-dock-verbs"] button {
   padding-inline: 8px;
   height: 28px;
+}
+.companion-request[data-confirming] [data-testid="companion-dock-verbs"] {
+  gap: 4px;
+}
+.companion-request[data-confirming] [data-testid="companion-dock-verbs"] button {
+  padding-inline: 6px;
 }
 @media (pointer: coarse) {
   .companion-request button,
@@ -668,6 +694,7 @@
   max-height: 2lh;
 }
 .companion-panel[data-compact]:has(.companion-dock):has(
+    .companion-request[data-confirming],
     [data-testid="companion-send-to"],
     [data-testid="attachment-chip"],
     [data-testid="companion-sends"]

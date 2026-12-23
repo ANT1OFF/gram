@@ -778,6 +778,13 @@ const shrinkDock = async (page: Page) => {
 const biggerText = (page: Page) =>
   page.evaluate(() => document.documentElement.style.setProperty("font-size", "20px", "important"));
 
+const requestBounds = (page: Page) =>
+  page.locator(".companion-request-body").evaluate((body) => ({
+    visible: body.clientHeight,
+    content: body.scrollHeight,
+    horizontalOverflow: body.scrollWidth - body.clientWidth,
+  }));
+
 for (const method of ["pointer", "keyboard"] as const) {
   test(`approval visibility: ${method} confirmation cannot save an obscured rule after resize`, async ({
     page,
@@ -801,7 +808,14 @@ for (const method of ["pointer", "keyboard"] as const) {
     await expect(always).toBeEnabled();
     await expect(rule).toBeInViewport({ ratio: 0.99 });
     await expect(card.getByTestId("companion-dock-command")).toBeInViewport({ ratio: 0.99 });
+    const normal = await requestBounds(page);
+    expect(normal.visible).toBeGreaterThanOrEqual(normal.content);
+    expect(normal.horizontalOverflow).toBe(0);
+    await expect(input).toBeInViewport({ ratio: 0.99 });
     await shrinkDock(page);
+    const compact = await requestBounds(page);
+    expect(compact.visible).toBeLessThan(compact.content);
+    await expect(input).toBeInViewport({ ratio: 0.99 });
     const body = card.locator(".companion-request-body");
     await body.evaluate((element) => {
       element.scrollTop = 0;
@@ -825,9 +839,31 @@ for (const method of ["pointer", "keyboard"] as const) {
     await expect(always).toBeEnabled();
     await expect(rule).toBeInViewport({ ratio: 0.99 });
     await expect(card.getByTestId("companion-dock-command")).toBeInViewport({ ratio: 0.99 });
+    const restored = await requestBounds(page);
+    expect(restored.visible).toBeGreaterThanOrEqual(restored.content);
     await card.getByTestId("companion-dock-always-back").click();
     await expect(rule).toHaveCount(0);
     expect(await sent(page)).toEqual([]);
+    expect(
+      await input.evaluate((field: HTMLTextAreaElement) => [
+        field.selectionStart,
+        field.selectionEnd,
+      ]),
+    ).toEqual([2, 5]);
+    if (method === "pointer") await always.click();
+    else await always.press("Enter");
+    await expect(rule).toBeInViewport({ ratio: 0.99 });
+    await expect(always).toBeEnabled();
+    expect(await sent(page)).toEqual([]);
+    if (method === "pointer") await always.click();
+    else await always.press("Enter");
+    await expect
+      .poll(() => sent(page))
+      .toEqual([
+        { threadId: "t-flaky", requestId: "r-visibility", decision: "allow", scope: "always" },
+      ]);
+    await expect(rule).toHaveCount(0);
+    await expect(input).toHaveValue(DRAFT);
     expect(
       await input.evaluate((field: HTMLTextAreaElement) => [
         field.selectionStart,
