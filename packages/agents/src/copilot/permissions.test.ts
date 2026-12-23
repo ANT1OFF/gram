@@ -140,7 +140,11 @@ describe("Copilot's cards", () => {
       managedApprovalRequired: true,
     } as unknown as PermissionRequest;
     expect(cardOf(shell).scopes).toEqual(["once"]);
-    expect(cardOf(shell).description).not.toBe("List");
+    expect(cardOf(shell).description).toBe("List");
+    expect(cardOf(shell).warnings).toEqual([expect.stringContaining("organisation")]);
+    // First, so a long warning after it can't push it off a card that keeps only so much.
+    const warned = { ...shell, warning: "Detaches" } as unknown as PermissionRequest;
+    expect(cardOf(warned).warnings).toEqual([expect.stringContaining("organisation"), "Detaches"]);
   });
 
   it("says when a command would leave the sandbox, and the runtime's warning", () => {
@@ -157,7 +161,7 @@ describe("Copilot's cards", () => {
       possiblePaths: [],
       possibleUrls: [],
     } as unknown as PermissionRequest);
-    expect(card.description).toContain("Detaches from the session");
-    expect(card.description).toContain("It detaches.");
+    expect(card.description).toBe("Start the server\nIt detaches.");
+    expect(card.warnings).toEqual(["Runs outside the sandbox.", "Detaches from the session"]);
   });
 });

@@ -5,7 +5,7 @@ import { create } from "zustand";
 
 import { cn } from "@/lib/utils";
 
-import type { ApprovalReceipt } from "./request-model";
+import type { ApprovalReceipt } from "./plain-request";
 
 export const RECEIPT_MS = 8000;
 

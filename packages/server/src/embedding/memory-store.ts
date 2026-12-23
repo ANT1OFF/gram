@@ -3,6 +3,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
+import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { ServerConfig, type ServerConfigShape } from "../config.ts";
 import {
@@ -177,6 +178,58 @@ export const memoryStoreAt = (service: OutsideService): MemoryStore => {
   };
 };
 
+interface MemoryMove {
+  readonly workspaces: ReadonlyArray<string>;
+  readonly unmoved: ReadonlyArray<string>;
+}
+
+const tellMove = (service: OutsideService, move: MemoryMove) =>
+  callOutside(NAME, service, {
+    method: "PUT",
+    path: "/workspaces",
+    json: move,
+    accept: [404, 405],
+    timeoutMs: TIMEOUT_MS,
+  }).pipe(
+    Effect.flatMap((response) =>
+      response.ok
+        ? Effect.map(
+            json(response),
+            (answer) => Predicate.isObject(answer) && fieldsOf(answer).get("takesRemoved") === true,
+          )
+        : Effect.as(drop(response), false),
+    ),
+  );
+
+const WORKSPACE_FOLDER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+
+const workspacesWithAFolder = (root: string): Effect.Effect<ReadonlyArray<string>> =>
+  Effect.tryPromise(() => readdir(root, { withFileTypes: true })).pipe(
+    Effect.map((entries) =>
+      entries
+        .filter((entry) => entry.isDirectory() && WORKSPACE_FOLDER.test(entry.name))
+        .map((entry) => entry.name),
+    ),
+    Effect.orElseSucceed(() => []),
+  );
+
+const removedWithMemory = (
+  root: string,
+  had: ReadonlyArray<string>,
+): Effect.Effect<ReadonlyArray<string>> => {
+  const onDisk = carriedFromDisk(root);
+  return Effect.flatMap(workspacesWithAFolder(root), (folders) =>
+    Effect.filter(
+      folders.filter((id) => !had.includes(id)),
+      (id) =>
+        onDisk(id).pipe(
+          Effect.map((memory) => memory !== undefined),
+          Effect.orElseSucceed(() => true),
+        ),
+    ),
+  );
+};
+
 const thereWhileOn = (
   on: Effect.Effect<boolean>,
   there: OrchestrationMemoryShape,
@@ -207,6 +260,9 @@ const thereWhileOn = (
   };
 };
 
+const memoryRoot = (config: Pick<ServerConfigShape, "dataDir">): string =>
+  join(config.dataDir, "orchestration");
+
 /**
  * The orchestrators' memory: files in the data folder, or the deployment's store where
  * `GRAM_MEMORY_STORE_URL` names one and hosted features are on.
@@ -216,7 +272,7 @@ export const memoryHere = (
   store: Pick<ThreadStoreShape, "getSettings">,
 ): Effect.Effect<OrchestrationMemoryShape> =>
   Effect.gen(function* () {
-    const root = join(config.dataDir, "orchestration");
+    const root = memoryRoot(config);
     const here = yield* OrchestrationMemory.pipe(Effect.provide(OrchestrationMemory.layerAt(root)));
     const outside = config.embed?.memoryStore;
     if (outside === undefined) return here;
@@ -231,8 +287,72 @@ const CARRY_RETRY = Duration.minutes(1);
 const ASK_AGAIN = Duration.seconds(10);
 
 /**
- * `memoryHere` for the server. With a store, each workspace's memory is asked for once as the
- * server starts, so what is on this disk is in the store before anyone looks for it there.
+ * Moves the memory on this disk to the store, trying again each round until all of it has moved,
+ * and tells the store what the server has and what hasn't moved, each time that changes. A removed
+ * workspace's memory (removing one leaves its folder) moves only once the store knows the workspace
+ * was removed and has said it takes such memory.
+ */
+export const carryAll = (
+  service: OutsideService,
+  root: string,
+  store: Pick<ThreadStoreShape, "getSettings" | "listWorkspaces">,
+  memory: Pick<OrchestrationMemoryShape, "versions">,
+  every: Duration.Input = CARRY_RETRY,
+): Effect.Effect<never> =>
+  Effect.gen(function* () {
+    while (!embeddingOn(yield* store.getSettings)) yield* Effect.sleep(ASK_AGAIN);
+    const here = Effect.map(store.listWorkspaces, (states) =>
+      states.map(({ workspace }): string => workspace.id),
+    );
+    const had = yield* here;
+    const waiting = new Set([...had, ...(yield* removedWithMemory(root, had))]);
+    let told: string | undefined;
+    let takesRemoved = false;
+
+    const tell = Effect.gen(function* () {
+      const listed = yield* here;
+      const move: MemoryMove = { workspaces: listed, unmoved: [...waiting] };
+      const saying = JSON.stringify(move);
+      if (saying === told) return listed;
+      const said = yield* Effect.result(tellMove(service, move));
+      takesRemoved = said._tag === "Success" && said.success;
+      if (said._tag === "Success") told = saying;
+      else
+        yield* Effect.logWarning("the memory store wasn't told what moved").pipe(
+          Effect.annotateLogs({ error: said.failure.message }),
+        );
+      return listed;
+    });
+    const carry = (ids: ReadonlyArray<string>) =>
+      Effect.forEach(
+        ids,
+        (workspaceId) =>
+          Effect.gen(function* () {
+            const asked = yield* Effect.result(memory.versions(workspaceId));
+            if (asked._tag === "Success") waiting.delete(workspaceId);
+            else
+              yield* Effect.logWarning("memory not moved to its store yet").pipe(
+                Effect.annotateLogs({ workspaceId, error: asked.failure.message }),
+              );
+          }),
+        { discard: true },
+      );
+
+    while (true) {
+      const listed = yield* here;
+      yield* carry([...waiting].filter((id) => listed.includes(id)));
+      const said = yield* tell;
+      if (takesRemoved) {
+        yield* carry([...waiting].filter((id) => !said.includes(id)));
+        yield* tell;
+      }
+      yield* Effect.sleep(every);
+    }
+  });
+
+/**
+ * `memoryHere` for the server. With a store, the memory on this disk is moved there as the server
+ * starts, so it is in the store before anyone looks for it there.
  */
 export const OrchestrationMemoryLive: Layer.Layer<
   OrchestrationMemory,
@@ -244,24 +364,9 @@ export const OrchestrationMemoryLive: Layer.Layer<
     const config = yield* ServerConfig;
     const store = yield* ThreadStore;
     const memory = yield* memoryHere(config, store);
-    if (config.embed?.memoryStore !== undefined) {
-      const carryAll = Effect.gen(function* () {
-        while (!embeddingOn(yield* store.getSettings)) yield* Effect.sleep(ASK_AGAIN);
-        const waiting = new Set((yield* store.listWorkspaces).map(({ workspace }) => workspace.id));
-        while (waiting.size > 0) {
-          for (const workspaceId of waiting) {
-            const asked = yield* Effect.result(memory.versions(workspaceId));
-            if (asked._tag === "Success") waiting.delete(workspaceId);
-            else
-              yield* Effect.logWarning("memory not moved to its store yet").pipe(
-                Effect.annotateLogs({ workspaceId, error: asked.failure.message }),
-              );
-          }
-          if (waiting.size > 0) yield* Effect.sleep(CARRY_RETRY);
-        }
-      });
-      yield* Effect.forkScoped(carryAll);
-    }
+    const outside = config.embed?.memoryStore;
+    if (outside !== undefined)
+      yield* Effect.forkScoped(carryAll(outside, memoryRoot(config), store, memory));
     return memory;
   }),
 );

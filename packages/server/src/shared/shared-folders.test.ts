@@ -133,7 +133,7 @@ describe("shared folders", () => {
         Effect.gen(function* () {
           const f = yield* folders(true, {
             slowWrites: (path) => path.startsWith("evidence/"),
-            firstCopy: "100 millis",
+            firstCopy: "500 millis",
           });
           const own = yield* f.folderOf(WS);
           yield* Effect.promise(async () => {
@@ -144,7 +144,7 @@ describe("shared folders", () => {
           });
           const started = Date.now();
           const path = yield* f.forSession(threadOn(REMOTE));
-          // Five slow copies would hold it 1.5 s; it waits only the first copy's 100 ms.
+          // Five slow copies would hold it 1.5 s; it waits only the first copy's 500 ms.
           expect(Date.now() - started).toBeLessThan(1000);
           // The smallest file went first, so the notes are there when the session starts.
           expect(yield* Effect.promise(() => readFile(join(path!, "notes.md"), "utf8"))).toBe(

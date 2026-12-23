@@ -20,8 +20,6 @@ import * as Schema from "effect/Schema";
 
 import { limitShareText, resetText } from "@/usage/limit-format";
 
-export { approvalSubject } from "@gram/contracts";
-
 /** The pause ask's words, in the viewer's own time. */
 export interface LimitPauseAsk {
   /** "Claude is at 90% of its 5-hour limit". */
@@ -250,32 +248,6 @@ const browserAskOf = (request: ApprovalRequest): BrowserAsk | undefined => {
   return { title: `${verb} in your browser?`, fields };
 };
 
-const COMMAND_WORD = /^[\w./-]{1,20}$/;
-const SHELL_SYNTAX = /[;&|<>`$(){}\\\n\r]/;
-const PUSH = /^git push(?: -u| --set-upstream)? (\w[\w.-]{0,39}) (\w[\w./-]{0,59})$/;
-
-/**
- * An approval's title for a shell command, from the command itself and never from the agent's own
- * words for it: "Push fix/flaky-retry?", "Run pnpm test?". One that chains, redirects or
- * substitutes gets no name of its own, as its first words would not say what it does.
- */
-export const commandAsk = (command: string): string => {
-  const line = command.trim();
-  const [, remote, branch] = PUSH.exec(line) ?? [];
-  if (branch !== undefined)
-    return remote === "origin" ? `Push ${branch}?` : `Push ${branch} to ${remote}?`;
-  const [first = "", second = ""] = line.split(/\s+/);
-  if (SHELL_SYNTAX.test(line) || !COMMAND_WORD.test(first)) return "Run this command?";
-  const named = COMMAND_WORD.test(second) && !second.startsWith("-");
-  return `Run ${named ? `${first} ${second}` : first}?`;
-};
-
-/** What an approval card asks when neither the request nor its browser call has a title. */
-export const allowAsk = ({ toolName, displayName, input }: ApprovalRequest): string =>
-  toolName === "Bash" && typeof input["command"] === "string"
-    ? commandAsk(input["command"])
-    : `Allow ${displayName}?`;
-
 /** `browserAskOf`, each of its words as it reads: a hiding character shows as its marker. */
 export const browserAsk = (request: ApprovalRequest): BrowserAsk | undefined => {
   const ask = browserAskOf(request);
@@ -300,35 +272,6 @@ export interface ApprovalDetailField {
   readonly label: string;
   readonly value: string;
 }
-
-const subjectKey = (input: ApprovalRequest["input"]): string | undefined =>
-  ["command", "file_path", "url"].find((key) => typeof input[key] === "string");
-
-const EXTRA_VALUE_MAX = 80;
-
-/**
- * The input's other arguments, beside the one `approvalSubject` shows: an Allow covers all of them,
- * and they are what tells two approvals of the same command apart, such as a `timeout`. A
- * `description` the card already shows is left out, and a long value is cut short.
- */
-export const approvalExtras = (request: ApprovalRequest): ApprovalDetailField[] => {
-  const key = subjectKey(request.input);
-  if (key === undefined) return [];
-  return Object.entries(request.input).flatMap(([label, value]) => {
-    if (label === key || value === undefined) return [];
-    if (label === "description" && value === request.description) return [];
-    const text = revealHidden(typeof value === "string" ? value : JSON.stringify(value)).replace(
-      /\s+/g,
-      " ",
-    );
-    return [
-      {
-        label,
-        value: text.length > EXTRA_VALUE_MAX ? `${text.slice(0, EXTRA_VALUE_MAX - 1)}…` : text,
-      },
-    ];
-  });
-};
 
 /**
  * An app tool's input behind its card's "Details": a spawn as labelled fields, its scope and its
@@ -605,43 +548,3 @@ export const alwaysRuleLines = (rule: AlwaysRule): AlwaysRuleLines => ({
   appliesTo: `${REACH_WORD[rule.reach]}: ${rule.scope}`,
   savedIn: rule.kept,
 });
-
-/** What answering an approval did, in the scope that was chosen. */
-export interface ApprovalReceipt {
-  readonly decision: "once" | "always" | "deny";
-  /** "Allowed once", "Always allowed" or "Denied". */
-  readonly label: string;
-  /** What it answered: the rule(s) an "always" kept, else the call. */
-  readonly subject: string;
-  /** For an "always": how far it reaches and where it is kept. */
-  readonly scope?: string | undefined;
-}
-
-export const approvalReceipt = (
-  request: ApprovalRequest,
-  decision: ApprovalReceipt["decision"],
-): ApprovalReceipt => {
-  const command = request.input["command"];
-  const call =
-    typeof command === "string" ? command : (browserAskLine(request) ?? request.displayName);
-  if (decision === "deny") return { decision, label: "Denied", subject: call };
-  if (decision === "once") return { decision, label: "Allowed once", subject: call };
-  const rules = alwaysRules(request);
-  const first = rules[0];
-  const reaches = new Set(rules.map((rule) => rule.reach));
-  const kept = new Set(rules.map((rule) => rule.kept));
-  return {
-    decision,
-    label: "Always allowed",
-    subject: rules.map((rule) => rule.rule).join(", ") || call,
-    scope:
-      first === undefined
-        ? undefined
-        : [
-            reaches.size === 1 ? REACH_WORD[first.reach] : undefined,
-            kept.size === 1 && first.kept !== undefined ? `saved in ${first.kept}` : undefined,
-          ]
-            .filter((part) => part !== undefined)
-            .join(" · ") || undefined,
-  };
-};

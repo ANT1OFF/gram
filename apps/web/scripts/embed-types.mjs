@@ -138,6 +138,36 @@ export function writeDeclarations(outDir) {
       "",
     ].join("\n"),
   );
+  writeFileSync(
+    join(outDir, "gram-web-command-words.d.ts"),
+    [
+      'import type { CommandIsCut, DescribeCommand, NotAllRead, OwnWords } from "./types/embed/contract.js";',
+      "",
+      'export type { CommandWords } from "./types/embed/contract.js";',
+      "/** Says in one sentence what a shell command does. */",
+      "export declare const commandWords: DescribeCommand;",
+      "/** The agent's own words for a command, unless they only repeat the command. */",
+      "export declare const ownWords: OwnWords;",
+      "/** Whether some of a command could not be read for certain. */",
+      "export declare const notAllRead: NotAllRead;",
+      "/** Whether a command came cut, so no page can show all of it. */",
+      "export declare const isCut: CommandIsCut;",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(
+    join(outDir, "gram-web-look.d.ts"),
+    [
+      'import type { ReactElement } from "react";',
+      'import type { LookHandle } from "./types/embed/contract.js";',
+      "",
+      "/** The look `LookSettings` changes, for a page that shows it without the app. */",
+      "export declare const look: LookHandle;",
+      "/** The part of Settings → Appearance that belongs to the person's browser. */",
+      "export declare const LookSettings: () => ReactElement;",
+      "",
+    ].join("\n"),
+  );
   writeFileSync(join(outDir, "gram-web-kit.d.ts"), 'export * from "./types/embed/kit.js";\n');
   writeFileSync(
     join(outDir, "gram-web-kit-lite.d.ts"),

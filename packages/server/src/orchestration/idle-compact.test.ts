@@ -223,6 +223,7 @@ const harness = Effect.gen(function* () {
       | TurnRecord
       | undefined,
     lastTurnMessages: [] as ReadonlyArray<GramUIMessage>,
+    messageReads: 0,
     presence: undefined as ComposerHold | undefined,
     held: undefined as IdleCompactHold | undefined,
     scope: scope as IdleCompactScope | undefined,
@@ -253,7 +254,11 @@ const harness = Effect.gen(function* () {
       lastTurnUsage: () => Effect.sync(() => state.usage),
       getThread: () => Effect.succeed(thread),
       lastTurn: () => Effect.sync(() => state.lastTurn),
-      turnMessages: () => Effect.sync(() => state.lastTurnMessages),
+      turnMessages: () =>
+        Effect.sync(() => {
+          state.messageReads++;
+          return state.lastTurnMessages;
+        }),
     },
     presence: { holdOf: () => Effect.sync(() => state.presence) },
     scope: () => Effect.sync(() => state.scope),
@@ -583,6 +588,23 @@ describe("a restart, as when a stopped server is woken for a compaction", () => 
       expect(h.requests).toHaveLength(0);
       yield* TestClock.adjust(1);
       expect(h.requests).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reads a turn's messages only for a thread it could still compact", () =>
+    Effect.gen(function* () {
+      const warm = yield* harness;
+      yield* warm.compactor.resume(thread);
+      expect(warm.state.messageReads).toBe(1);
+      const unused = yield* harness;
+      unused.state.usage = undefined;
+      yield* unused.compactor.resume(thread);
+      const other = yield* harness;
+      yield* other.compactor.resume({ ...thread, model: { agent: "codex", model: "fake" } });
+      yield* TestClock.adjust(IDLE_COMPACT_LATEST_MS + 1);
+      const late = yield* harness;
+      yield* late.compactor.resume(thread);
+      expect([unused, other, late].map((each) => each.state.messageReads)).toEqual([0, 0, 0]);
     }).pipe(Effect.scoped),
   );
 

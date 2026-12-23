@@ -502,6 +502,8 @@ export interface AgentSession {
    * no `identity` comes first, and its events pick up where the last Gram's handling ended.
    */
   readonly reattached?: boolean;
+  /** On a `reattached` session, how many of its first events the last Gram had handled already. */
+  readonly heardBefore?: number;
   /** After a joined-host loss, waits for its original disk and returns its old session close. */
   readonly lateReconnect?: LateSessionReconnect;
   /** The provider's confirmed explanation of the interrupted host session, if it arrived. */

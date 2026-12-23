@@ -1,4 +1,9 @@
-import { type PendingRequest, revealHidden } from "@gram/contracts";
+import {
+  commandSettings,
+  type PendingRequest,
+  revealHidden,
+  shellCommandOf,
+} from "@gram/contracts";
 import {
   ASK_OPTION_DESCRIPTION_MAX_CHARS,
   ASK_OPTION_LABEL_MAX_CHARS,
@@ -13,6 +18,7 @@ export const ASK_PLAN_MAX_CHARS = 50_000;
 /** The most of an approval's command, and of its description or reason, `ask.opened` carries. */
 export const ASK_COMMAND_MAX_CHARS = 10_000;
 export const ASK_WORDS_MAX_CHARS = 1000;
+const WARNING_CUT = "… This warning is cut. Read the rest in the thread.";
 
 const said = (words: string | undefined, max: number): string | undefined => {
   const trimmed = words?.trim();
@@ -22,21 +28,48 @@ const said = (words: string | undefined, max: number): string | undefined => {
 /**
  * What a receiver shows beside an approval so a person can decide it away from the thread: the
  * exact command where the call runs one, the model's own words for why it makes the call, and why
- * the call asks at all (the permission rule or mode that held it). Hidden characters are shown.
+ * the call asks at all (the permission rule or mode that held it), and what the agent's runtime or
+ * Gram warns of about it, which no model wrote: why no Allow is taken, the host or path it asks to
+ * reach, and its warnings. Hidden characters are shown.
  */
 export const approvalContent = (
   request: Extract<PendingRequest, { kind: "approval" }>,
-): { readonly command?: string; readonly description?: string; readonly reason?: string } => {
+): {
+  readonly command?: string;
+  readonly description?: string;
+  readonly reason?: string;
+  readonly warning?: string;
+} => {
   const command =
-    typeof request.input["command"] === "string"
-      ? said(request.input["command"], ASK_COMMAND_MAX_CHARS)
+    request.allowWithheld === undefined
+      ? said(shellCommandOf(request), ASK_COMMAND_MAX_CHARS)
       : undefined;
   const description = said(request.description, ASK_WORDS_MAX_CHARS);
   const reason = said(request.decisionReason, ASK_WORDS_MAX_CHARS);
+  const { network } = request.input;
+  const warned = said(
+    [
+      ...(request.allowWithheld === undefined ? [] : [request.allowWithheld]),
+      ...(typeof network === "string" && !request.toolName.startsWith("mcp__")
+        ? [`It asks to reach ${network}.`]
+        : []),
+      ...(request.blockedPath === undefined
+        ? []
+        : [`Outside the workspace: ${request.blockedPath}.`]),
+      ...(command === undefined ? [] : commandSettings(request.input)),
+      ...(request.warnings ?? []),
+    ].join(" "),
+    Infinity,
+  );
+  const warning =
+    warned !== undefined && warned.length > ASK_WORDS_MAX_CHARS
+      ? `${warned.slice(0, ASK_WORDS_MAX_CHARS - WARNING_CUT.length)}${WARNING_CUT}`
+      : warned;
   return {
     ...(command === undefined ? {} : { command }),
     ...(description === undefined ? {} : { description }),
     ...(reason === undefined ? {} : { reason }),
+    ...(warning === undefined ? {} : { warning }),
   };
 };
 
@@ -55,6 +88,7 @@ export const askContent = (
   readonly command?: string;
   readonly description?: string;
   readonly reason?: string;
+  readonly warning?: string;
 } => {
   if (request.kind === "approval") return approvalContent(request);
   if (request.kind === "plan") {

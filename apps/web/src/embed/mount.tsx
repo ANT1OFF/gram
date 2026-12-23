@@ -41,7 +41,7 @@ import { clearThreadNotice, clearThreadNotices, setThreadNotice } from "./thread
 import { useNavigationStore } from "@/stores/navigation";
 import { installHostTheme } from "@/theme/host-theme";
 import { installLookDefaults } from "@/theme/look-defaults";
-import { themeStore } from "@/theme/store";
+import { rereadTheme, themeStore } from "@/theme/store";
 import { installHostedSkins } from "@/companion/skin-store";
 
 import { personLook } from "./person-look";
@@ -104,6 +104,7 @@ export const mountGram: MountGram = async (options) => {
     setAppBasePath(options.basePath);
     installHostTheme(document, options.theme);
     installLookDefaults(options.defaults);
+    rereadTheme();
     keepAppearanceOn(options.appearance ?? "server");
     bootTheme(
       document.documentElement,

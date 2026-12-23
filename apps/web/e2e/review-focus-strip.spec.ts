@@ -29,7 +29,7 @@ test("the strip answers the approval it shows, with its verbs and its keys", asy
   const strip = page.getByTestId("review-strip");
   const card = strip.getByTestId("approval-card");
   await expect(card).toBeVisible();
-  await expect(card).toContainText("git push origin fix/flaky-retry");
+  await expect(card).toContainText("Sends commits to the shared repository.");
   await expect(card.getByTestId("approval-allow")).toContainText("Allow once");
   await expect(card.getByTestId("approval-always")).toBeVisible();
   await expect(card.getByTestId("approval-deny")).toBeVisible();

@@ -178,7 +178,8 @@ test("a command too long for the menu offers Open only, which shows it whole in 
   await expect(page).toHaveURL(new RegExp(`/t/${made.orchestratorThreadId}$`));
   await expect(page.getByTestId("inbox")).toBeVisible();
   const current = page.getByTestId("inbox-detail").getByTestId("ask-item");
-  await expect(current.getByTestId("ask-command")).toHaveText(LONG);
+  await current.getByTestId("ask-details").click();
+  await expect(current.getByTestId("approval-subject")).toHaveText(LONG);
 });
 
 test("the rest of the asks open Quiet, and a workspace opens its orchestrator", async ({

@@ -132,7 +132,7 @@ test("in the Inbox, four long choices all show with their descriptions, and the 
   await expect(currentAsk(page).getByTestId("ask-title")).toHaveText(QUESTION);
 
   // A short two-way approval keeps its row of buttons.
-  await show(page, "git push");
+  await show(page, "Sends commits to the shared repository.");
   await expect(currentAsk(page).getByTestId("ask-choices")).toHaveAttribute("data-layout", "row");
 });
 

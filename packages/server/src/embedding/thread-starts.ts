@@ -10,6 +10,7 @@ import {
   ThreadId,
 } from "@gram/contracts";
 import { Proc } from "@gram/git";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -28,7 +29,7 @@ import { discoverDefaultModel } from "../runtime/default-model.ts";
 import { resolveSessionModelHere, slotHereNow } from "../runtime/model-slots.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { fileOrigin } from "../thread-profiles/repositories.ts";
-import { answer, EmbedInbound, refusal } from "./inbound.ts";
+import { answer, type EmbedAnswer, EmbedInbound, refusal } from "./inbound.ts";
 import { ActingPerson } from "./person.ts";
 import { THREAD_MESSAGE_MAX } from "./thread-messages.ts";
 import * as Predicate from "effect/Predicate";
@@ -98,6 +99,26 @@ export const ThreadStartsInboundLive = Layer.effectDiscard(
     const config = Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig));
     const creator = makeThreadCreator({ store, checkouts, runtimes });
     const hosts = yield* AgentHosts;
+    const scope = yield* Effect.scope;
+    const starting = new Map<ThreadId, Deferred.Deferred<EmbedAnswer>>();
+
+    const joinedOrOutlivingItsCaller = (id: ThreadId, start: Effect.Effect<EmbedAnswer>) =>
+      Effect.uninterruptibleMask((restore) =>
+        Effect.suspend(() => {
+          const running = starting.get(id);
+          if (running !== undefined) return restore(Deferred.await(running));
+          const made = Deferred.makeUnsafe<EmbedAnswer>();
+          starting.set(id, made);
+          return Effect.interruptible(start).pipe(
+            Effect.onExit((exit) => {
+              starting.delete(id);
+              return Deferred.done(made, exit);
+            }),
+            Effect.forkIn(scope),
+            Effect.andThen(restore(Deferred.await(made))),
+          );
+        }),
+      );
 
     const projectOf = (remote: RepoRemote): Effect.Effect<Project, { readonly message: string }> =>
       config?.headless === true
@@ -162,17 +183,16 @@ export const ThreadStartsInboundLive = Layer.effectDiscard(
         }
 
         const id = threadIdOfStart(person.id, key);
-        const before = yield* store.getThread(id).pipe(Effect.option);
-        if (Option.isSome(before))
-          return answer({
-            threadId: id,
-            created: false,
-            ...(before.value.checkout.branch === undefined
-              ? {}
-              : { branch: before.value.checkout.branch }),
-          });
-
         const start = Effect.gen(function* () {
+          const before = yield* store.getThread(id).pipe(Effect.option);
+          if (Option.isSome(before))
+            return answer({
+              threadId: id,
+              created: false,
+              ...(before.value.checkout.branch === undefined
+                ? {}
+                : { branch: before.value.checkout.branch }),
+            });
           const projects: Array<Project> = [];
           for (const remote of remotes) {
             const project = yield* projectOf(remote);
@@ -221,11 +241,14 @@ export const ThreadStartsInboundLive = Layer.effectDiscard(
           );
           return answer({ threadId: thread.id, created: true, branch });
         });
-        return yield* start.pipe(
-          Effect.provideService(ActingPerson, person.id),
-          Effect.provideService(RoutedFor, { person: person.id }),
-          Effect.catch((error: { readonly message?: string }) =>
-            Effect.succeed(refusal(409, error.message ?? "the thread couldn't start now")),
+        return yield* joinedOrOutlivingItsCaller(
+          id,
+          start.pipe(
+            Effect.provideService(ActingPerson, person.id),
+            Effect.provideService(RoutedFor, { person: person.id }),
+            Effect.catch((error: { readonly message?: string }) =>
+              Effect.succeed(refusal(409, error.message ?? "the thread couldn't start now")),
+            ),
           ),
         );
       }),

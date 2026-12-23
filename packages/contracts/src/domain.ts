@@ -1414,6 +1414,11 @@ export const ApprovalRequest = Schema.Struct({
   description: Schema.optionalKey(Schema.String),
   decisionReason: Schema.optionalKey(Schema.String),
   /**
+   * What the program that runs the agent, or Gram, warns of about this call ("Runs outside the
+   * sandbox."): never the model's words, and shown on every card before the answer.
+   */
+  warnings: Schema.optionalKey(Schema.Array(Schema.String)),
+  /**
    * Why an app tool call the workspace's `full` autonomy would otherwise cover still asks, in a few
    * words for the orchestrator's ledger; `decisionReason` says it to the user.
    */

@@ -15,9 +15,6 @@ import { limitPauseAsk } from "@/thread/request-model";
  */
 export const ARM_MS = 500;
 
-/** Past this many lines, a command is clamped, its line count shown, the rest one click away. */
-export const CLAMP_LINES = 4;
-
 const RECEIPTS_KEPT = 6;
 
 const VERSION = "\u241e";
@@ -77,7 +74,7 @@ export interface DockReceipt {
   readonly life?: number | undefined;
   /** "Allowed once", "Denied", "Always allowed", "Paused", "Kept going". */
   readonly label: string;
-  /** What it answered: the command, path or URL, or the rule an Always kept. */
+  /** What it answered, in plain words, or the rule an Always kept. */
   readonly subject: string;
   readonly decision: "allow" | "deny" | "always";
   /** Epoch ms. */
@@ -413,34 +410,26 @@ const requestOf = (ask: Ask | undefined) => {
 };
 
 /**
- * The card's question: the request's own words (a Gram tool's title, the agent's description of a
- * command), else what `askOf` leads with, else "Run this command?", the sheet's words.
+ * The card's title: what an approval would do in one sentence, or for one of Gram's own tools the
+ * question it words itself.
  */
 export const dockTitle = (item: NeedsYouItem): string => {
   const ask = item.ask;
   const request = requestOf(ask);
   if (ask === undefined || request === undefined) return item.title;
-  if (limitPauseAsk(request) !== undefined || ask.options.every((o) => o.action.kind === "open")) {
+  if (
+    ask.plain !== undefined ||
+    limitPauseAsk(request) !== undefined ||
+    ask.options.every((o) => o.action.kind === "open")
+  )
     return ask.lead;
-  }
-  if (request.title !== undefined && request.title.trim() !== "") return request.title.trim();
-  const described = request.input["description"];
-  if (typeof described === "string" && described.trim() !== "") return asQuestion(described);
-  if (ask.command === undefined) return asQuestion(ask.lead);
-  return typeof request.input["command"] === "string"
-    ? "Run this command?"
-    : `Allow ${request.displayName}?`;
+  const worded = request.title?.trim();
+  return worded === undefined || worded === "" ? asQuestion(ask.lead) : worded;
 };
 
 const asQuestion = (words: string): string => {
   const trimmed = words.trim().replace(/[.:;,]+$/u, "");
   return /[?!]$/u.test(trimmed) ? trimmed : `${trimmed}?`;
-};
-
-/** A command's line count, and whether the card clamps it. */
-export const clampOf = (command: string): { readonly lines: number; readonly clamped: boolean } => {
-  const lines = command.split("\n").length;
-  return { lines, clamped: lines > CLAMP_LINES };
 };
 
 /** "2 approvals waiting", for the polite announcement. */

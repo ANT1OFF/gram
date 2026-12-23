@@ -1,12 +1,13 @@
 import { PRESET_PALETTES, type Palette } from "@gram/themes";
 
 import { hostTheme } from "@/theme/host-theme";
-import { effectivePrefs } from "@/theme/look-defaults";
+import { effectivePrefs, useLookDefaults } from "@/theme/look-defaults";
 import { useThemeStore } from "@/theme/store";
 import { useSystemPrefs } from "@/theme/system";
 import { themeAttributes, type ThemePrefs } from "@/theme/theme";
 
 export function useThemePrefs(): ThemePrefs {
+  const defaults = useLookDefaults();
   const look = useThemeStore((s) => s.look);
   const palette = useThemeStore((s) => s.palette);
   const mode = useThemeStore((s) => s.mode);
@@ -47,6 +48,7 @@ export function useThemePrefs(): ThemePrefs {
       ...(surfaceStyles !== undefined ? { surfaceStyles } : {}),
     },
     hostTheme(),
+    defaults,
   );
 }
 

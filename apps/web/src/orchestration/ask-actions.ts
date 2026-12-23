@@ -3,6 +3,7 @@ import {
   NOTICE_ROW_CHARS,
   noticeBodyFits,
   noticePlain,
+  approvalSubject,
   revealHidden,
   type ApprovalRequest,
   type PendingRequest,
@@ -33,6 +34,7 @@ const requestRead = (request: PendingRequest) => {
         request.title ?? null,
         request.input,
         request.description ?? null,
+        request.warnings ?? [],
       ];
     case "question":
       return request.questions.map((question) => [
@@ -55,8 +57,6 @@ export const askFingerprint = (ask: Ask): string =>
     ask.key,
     ask.lead,
     ask.description ?? null,
-    ask.command ?? null,
-    ask.extras,
     choicesOf(ask.options),
     (ask.group?.entries ?? []).map((entry) => [
       entry.threadId,
@@ -151,10 +151,8 @@ export const templateTitle = (ask: Ask): string => {
     if (mergesPr(request)) return `Merge a pull request${times}?`;
     if (request.title !== undefined)
       return times === "" ? request.title : `${request.title}${times}`;
-    const verb =
-      ask.command !== undefined && typeof request.input["command"] === "string"
-        ? verbOf(ask.command)
-        : undefined;
+    const command = request.input["command"];
+    const verb = typeof command === "string" ? verbOf(command) : undefined;
     return `Allow ${verb ?? request.displayName}${times}?`;
   }
   if (ask.icon === "plan") return "A plan to review";
@@ -193,9 +191,9 @@ const exactLines = (request: ApprovalRequest): string[] | undefined => {
               : [`${label}: ${raw(value)}`],
           ),
         ];
-  if (!lines.every(noticePlain)) return undefined;
   if (key === undefined && mergesPr(request) && lines.length < 2) return undefined;
-  return lines;
+  const all = [...lines, ...(request.warnings ?? [])];
+  return all.every(noticePlain) ? all : undefined;
 };
 
 /** What an ask shows outside the window, and whether it may be answered there. */
@@ -227,7 +225,7 @@ export const awayAsk = (ask: Ask, actions: boolean): AwayAsk => {
   }
   const lines = exactLines(request);
   if (lines === undefined) {
-    const start = ask.command ?? `${request.displayName} ${JSON.stringify(request.input)}`;
+    const start = ask.plain === undefined ? ask.lead : approvalSubject(request);
     return { text: `${cutLine(start)}\n${NOTICE_CUT_LINE}`, whole: false };
   }
   const text = lines.join("\n");

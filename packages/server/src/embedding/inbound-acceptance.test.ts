@@ -18,7 +18,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { createServer, request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
-import { readFileSync, renameSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ServerConfig } from "../config.ts";
 import { gitPlatformTest } from "../git/platform.ts";
@@ -34,6 +34,7 @@ import { TurnHooks } from "../runtime/hooks.ts";
 import { TEST_CONFIG } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { ORIGIN_KEY_HEADER } from "../http/auth.ts";
+import { threadIdOfStart } from "./thread-starts.ts";
 
 const TOKEN = "embed-acceptance-token-0123456789abcdef";
 
@@ -271,6 +272,33 @@ layer(
 
 /** What the agent reads of a message the platform wrote for Ada: her name above her words. */
 const adaWrote = (text: string) => `[Written by Ada.]\n${text}`;
+
+/** Grace with clones of acme/api and acme/web, and a start in both. */
+const readyToStart = Effect.gen(function* () {
+  const store = yield* ThreadStore;
+  // Clones already there are taken as they are: nothing here reaches GitHub.
+  const clones = join(tmp, "start-clones");
+  for (const name of ["api", "web"]) {
+    if (existsSync(join(clones, name))) continue;
+    const repo = join(clones, name);
+    makeRepo(join(clones, `${name}-tmp`));
+    renameSync(join(clones, `${name}-tmp`, "repo"), repo);
+    run(repo, "remote", "add", "origin", `https://github.com/acme/${name}`);
+  }
+  yield* store.updateSettings(
+    (settings) => ({ ...settings, agents: { ...settings.agents, cloneFolder: clones } }),
+    [["agents", "cloneFolder"]],
+  );
+  const person = { id: "user-8", name: "Grace" };
+  const start = {
+    person,
+    key: "s-1",
+    repositories: ["acme/api", "https://github.com/acme/web"],
+    text: "Rename the endpoint in both.",
+    mode: "bypassPermissions",
+  };
+  return { clones, person, start };
+});
 
 layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
   excludeTestServices: true,
@@ -733,26 +761,7 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
         const at = yield* port;
         const control = yield* FakeAgentControl;
         const store = yield* ThreadStore;
-        // Clones already there are taken as they are: nothing here reaches GitHub.
-        const clones = join(tmp, "start-clones");
-        for (const name of ["api", "web"]) {
-          const repo = join(clones, name);
-          makeRepo(join(clones, `${name}-tmp`));
-          renameSync(join(clones, `${name}-tmp`, "repo"), repo);
-          run(repo, "remote", "add", "origin", `https://github.com/acme/${name}`);
-        }
-        yield* store.updateSettings(
-          (settings) => ({ ...settings, agents: { ...settings.agents, cloneFolder: clones } }),
-          [["agents", "cloneFolder"]],
-        );
-        const person = { id: "user-8", name: "Grace" };
-        const start = {
-          person,
-          key: "s-1",
-          repositories: ["acme/api", "https://github.com/acme/web"],
-          text: "Rename the endpoint in both.",
-          mode: "bypassPermissions",
-        };
+        const { person, start } = yield* readyToStart;
         for (const body of [
           { ...start, repositories: [] },
           { ...start, repositories: ["not a repo"] },
@@ -814,6 +823,92 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
           branch: answered.branch,
         });
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("sends the first message once when a start is asked twice at once", () =>
+    Effect.gen(function* () {
+      const at = yield* port;
+      const control = yield* FakeAgentControl;
+      const { start } = yield* readyToStart;
+      // Two at once under one key: one thread, and its first message sent once.
+      const twice = { ...start, key: "start-at-once", text: "Only once, please." };
+      const both = yield* Effect.all(
+        [1, 2].map(() => call(at, "/embed/v1/thread-starts", { token: TOKEN, body: twice })),
+        { concurrency: "unbounded" },
+      );
+      expect(both.map(({ status }) => status)).toEqual([200, 200]);
+      const ids = both.map(({ body }) => (JSON.parse(body) as { threadId: ThreadId }).threadId);
+      expect(new Set(ids).size).toBe(1);
+      const sentTo = () =>
+        control.sessions
+          .filter((session) => session.options.threadId === ids[0])
+          .flatMap((session) => session.sent.filter((input) => input.text === twice.text));
+      yield* eventually(
+        "its first message",
+        Effect.sync(() => sentTo()[0]),
+      );
+      yield* Effect.sleep("300 millis");
+      expect(sentTo()).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("goes on with a start whose caller left", () =>
+    Effect.gen(function* () {
+      const at = yield* port;
+      const control = yield* FakeAgentControl;
+      const { clones, start, person } = yield* readyToStart;
+      // Its caller leaves half way: it goes on, and sends its message without being asked again.
+      const left = { ...start, key: "start-left", text: "Go on without me." };
+      const leftId = threadIdOfStart(person.id, left.key);
+      const leaving = httpRequest({
+        host: "127.0.0.1",
+        port: at,
+        path: "/embed/v1/thread-starts",
+        method: "POST",
+        agent: false,
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      });
+      leaving.on("error", () => undefined);
+      leaving.end(JSON.stringify(left));
+      yield* eventually(
+        "its branch",
+        Effect.sync(() =>
+          run(join(clones, "api"), "branch", "--list", `thread/${leftId.slice(0, 8)}`) === ""
+            ? undefined
+            : true,
+        ),
+      );
+      leaving.destroy();
+      yield* eventually(
+        "the message of a start whose caller left",
+        Effect.sync(() =>
+          control.sessions.find(
+            (session) =>
+              session.options.threadId === leftId &&
+              session.sent.some((input) => input.text === left.text),
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("takes a start that failed again under its key", () =>
+    Effect.gen(function* () {
+      const at = yield* port;
+      const { clones, start } = yield* readyToStart;
+      // One that failed can be tried again under its key, once what stopped it is put right.
+      const late = { ...start, key: "start-late", repositories: ["acme/late"] };
+      mkdirSync(join(clones, "late"));
+      writeFileSync(join(clones, "late", "note.txt"), "In the way.");
+      const failed = yield* call(at, "/embed/v1/thread-starts", { token: TOKEN, body: late });
+      expect(failed.status).toBe(409);
+      removeDir(join(clones, "late"));
+      makeRepo(join(clones, "late-tmp"));
+      renameSync(join(clones, "late-tmp", "repo"), join(clones, "late"));
+      run(join(clones, "late"), "remote", "add", "origin", "https://github.com/acme/late");
+      const retried = yield* call(at, "/embed/v1/thread-starts", { token: TOKEN, body: late });
+      expect(JSON.parse(retried.body)).toMatchObject({ created: true });
+    }).pipe(Effect.scoped),
   );
 
   it.effect("reads a pull request when its event is pushed, not before", () =>

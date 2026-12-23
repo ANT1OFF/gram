@@ -28,6 +28,7 @@ import * as Option from "effect/Option";
 import { KeptSessions } from "./kept-sessions.ts";
 import { REATTACH_WITHIN_MS } from "../host/following-sessions.ts";
 import { type KeepHooks, type KeepSessions, type KeptSession, keepFor } from "./kept-session.ts";
+import { sessionProgress } from "./session-progress.ts";
 import { HOST_MCP_PATH } from "../host/machine-keys.ts";
 import { HOST_COPILOT_MISSING } from "../host/session-gates.ts";
 import { type AttachmentsOnMachine, carryAttachments } from "../host/carry-attachments.ts";
@@ -214,11 +215,6 @@ const logFailed = (call: string) => (error: HostFailed) =>
     Effect.annotateLogs({ call, reason: error.message }),
   );
 
-const AT_REST: ReadonlySet<string> = new Set(["idle", "error", "starting"]);
-
-const turnStateAfter = (event: AgentEvent, inTurn: boolean): boolean =>
-  event.type === "turnEnd" ? false : event.type === "status" ? !AT_REST.has(event.status) : inTurn;
-
 const openOnHost = (
   host: HostSessionsConnection,
   agent: AgentKind,
@@ -287,14 +283,15 @@ const openOnHost = (
         );
       }
     }
-    let confirmed = attach?.confirmed ?? 0;
+    const progress = sessionProgress(attach);
     const remember = () => {
       if (keep !== undefined && threadId !== undefined)
         keep.hooks.record({
           threadId,
           handle,
           opened,
-          confirmed,
+          confirmed: progress.confirmed(),
+          handled: progress.handled(),
           ...(keep.machine === undefined ? {} : { machine: keep.machine }),
           ...(disk === undefined ? {} : { disk }),
         });
@@ -314,14 +311,11 @@ const openOnHost = (
     ) => Effect.raceFirst(call, Deferred.await(over).pipe(Effect.andThen(Effect.fail(ended))));
     let received = attach?.confirmed ?? 0;
     let acked = received;
-    let read = 0;
-    let inTurn = attach !== undefined;
     let wentAway = false;
     const lateReconnect = host.lateReconnect?.(handle);
     const computeIncident = host.computeIncidentReader?.(handle);
-    const atRest: Array<{ readonly local: number; readonly host: number }> = [];
     yield* Effect.suspend(() => {
-      const upTo = keep === undefined ? received : confirmed;
+      const upTo = keep === undefined ? received : progress.confirmed();
       if (upTo <= acked) return Effect.void;
       acked = upTo;
       return host.ack(handle, acked);
@@ -333,11 +327,7 @@ const openOnHost = (
           received = next.seq;
           if (next.event.type === "machineMoving" && machine !== undefined)
             return { ...next.event, machine };
-          read += 1;
-          if (keep !== undefined) {
-            inTurn = turnStateAfter(next.event, inTurn);
-            if (!inTurn) atRest.push({ local: read, host: next.seq });
-          }
+          if (keep !== undefined) progress.read(next.event, next.seq);
           return next.event;
         }),
         Stream.catch((error) => {
@@ -418,17 +408,15 @@ const openOnHost = (
               wentAway ? lateReconnect : Effect.succeed(undefined),
             ),
           }),
-      ...(attach === undefined ? {} : { reattached: true }),
+      ...(attach === undefined
+        ? {}
+        : { reattached: true, heardBefore: Math.max(0, (attach.handled ?? 0) - attach.confirmed) }),
       ...(keep === undefined
         ? {}
         : {
             handled: (count: number) => {
-              let moved = false;
-              while (atRest[0] !== undefined && atRest[0].local <= count) {
-                confirmed = atRest.shift()!.host;
-                moved = true;
-              }
-              if (moved) remember();
+              if (progress.handle(count)) remember();
+              if (threadId !== undefined) keep.hooks.progress(threadId, handle, progress.handled());
             },
           }),
       send: (input, sendOptions) =>

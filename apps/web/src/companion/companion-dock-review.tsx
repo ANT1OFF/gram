@@ -130,7 +130,6 @@ export function RuleReview({ rules }: { rules: readonly AlwaysRule[] }) {
 }
 
 export function ApprovalFacts({
-  extras,
   checkouts,
   count,
   who,
@@ -138,7 +137,6 @@ export function ApprovalFacts({
   reason,
   host,
 }: {
-  extras: readonly { readonly label: string; readonly value: string }[];
   checkouts: readonly string[];
   count: number;
   who: readonly string[];
@@ -151,7 +149,6 @@ export function ApprovalFacts({
   const parts = [
     ...(count > 1 ? [`${count} requests from ${names.join(", ")}`] : []),
     ...(places.length === 1 ? [`in ${places[0]}`] : []),
-    ...extras.map((field) => `${field.label.toLowerCase()} ${field.value}`),
   ];
   if (parts.length === 0 && host === undefined && blockedPath === undefined && reason === undefined)
     return null;

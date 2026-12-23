@@ -26,6 +26,7 @@ import {
   type Server,
   type World,
 } from "../orchestration/test-harness.ts";
+import type { ServerConfigShape } from "../config.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { answerAsMemberForTests } from "../embedding/ask-answer-kit.ts";
 import { localAppHeadersForTests, LOCAL_APP_HEADER } from "../http/local-app.ts";
@@ -69,13 +70,14 @@ const inMcp = <A, E>(
     world: World,
     cli: ReturnType<typeof fakeCli>,
   ) => Effect.Effect<A, E, Server | ConnectorConfigs | Scope.Scope>,
+  config: Partial<ServerConfigShape> = {},
 ) =>
   Effect.gen(function* () {
     const world = yield* makeWorld;
     const cli = fakeCli();
     return yield* Effect.scoped(
       Effect.gen(function* () {
-        const server = serverLayer(world);
+        const server = serverLayer(world, config);
         const configs = ConnectorConfigs.layer.pipe(
           Layer.provide(server),
           Layer.provide(Layer.succeed(McpCli, cli.cli)),
@@ -155,6 +157,17 @@ const REMOTE = {
 const decodeCard = Schema.decodeUnknownSync(McpServerProposalCard);
 
 describe("mcp_server_propose", () => {
+  it.effect("isn't offered where a platform runs the server", () =>
+    inMcp(
+      () =>
+        Effect.gen(function* () {
+          const names = (yield* AppToolRegistry).definitions.map((d) => d.descriptor.name);
+          expect(names).not.toContain(TOOL);
+        }),
+      { embedding: true, headless: true },
+    ),
+  );
+
   it.effect("is bound for orchestrators, workers and plain threads, never memory updates", () =>
     inMcp(() =>
       Effect.gen(function* () {

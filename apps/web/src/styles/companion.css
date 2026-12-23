@@ -545,14 +545,17 @@
 
 /* Clipped requests keep a route to the full review in place of local approval. */
 .companion-dock {
-  max-height: 352px;
-  flex-shrink: 0;
+  max-height: 440px;
 }
-.companion-panel:has(.companion-request[data-confirming]) .companion-exchange {
+.companion-panel:not([data-compact]) .companion-exchange {
+  flex-shrink: 1000;
+}
+.companion-panel:has(.companion-request[data-confirming], .companion-request [data-panel-open])
+  :is(.companion-exchange, .companion-asks) {
   display: none;
 }
 .companion-panel:not([data-compact]) .companion-dock:has([data-confirming]) {
-  max-height: 424px;
+  max-height: 464px;
   min-height: 154px;
   flex-shrink: 1;
 }
@@ -577,6 +580,15 @@
 }
 .companion-request-body > * {
   flex-shrink: 0;
+}
+/* A request opened by its reader scrolls in its own box, so the plain words and the answers stay. */
+.companion-request .gram-collapse > * {
+  max-height: 6rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.companion-request-body :is(pre, dd) {
+  max-height: none;
 }
 .companion-request .bg-primary {
   color: var(--surface-3);

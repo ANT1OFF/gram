@@ -23,7 +23,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { join } from "node:path";
 import { defineAppTool } from "../app-tools/definition.ts";
-import { ServerConfig } from "../config.ts";
+import { runByPlatform, ServerConfig } from "../config.ts";
 import { AGENT_GUIDE_FILE } from "../guide/agent-guide.ts";
 import { AppToolRegistry } from "../app-tools/registry.ts";
 import { CHARTER_MOVED, Orchestration } from "../orchestration/service.ts";
@@ -41,6 +41,9 @@ export interface SettingsToolsOptions {
 
 const WORKER_REFUSAL =
   "Workers can read Gram's settings but not propose changes to them: a change to the workspace's settings is the user's, asked for by the orchestrator in the thread the user watches. Tell your orchestrator what you need with report or message_orchestrator.";
+
+const PLATFORM_KEEPS_APP =
+  "The app's own settings come from the platform that runs this server, so nobody here can approve this change. Propose workspace or project settings instead.";
 
 const plan = (tool: string, world: SettingsWorld, changes: ReadonlyArray<SettingsChange>) => {
   const result = planSettingsChanges(world, changes);
@@ -249,6 +252,7 @@ export const settingsAppToolsLayer = (options: SettingsToolsOptions = {}) =>
               return yield* fail(tool, "Workspaces can't be changed here.");
             }
             if (proposed.scope === "app") {
+              if (runByPlatform(config)) return yield* fail(tool, PLATFORM_KEEPS_APP);
               const held = yield* suppliedPathAmong(
                 store,
                 proposed.writes.map((write) => write.path),

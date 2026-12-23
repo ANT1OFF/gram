@@ -34,6 +34,7 @@ import {
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { DEPLOYMENT_APPROVAL } from "../runtime/answer-reach.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
+import type { ServerConfigShape } from "../config.ts";
 import { settingsAppToolsLayer } from "./chat-tools.ts";
 
 /** The orchestration world with the settings tools registered over it. */
@@ -44,12 +45,13 @@ const inSettings = <A, E>(
     readonly hub?: Layer.Layer<EventHub, never, EventHub>;
     readonly orchestration?: Layer.Layer<Orchestration, never, Orchestration | ThreadStore>;
   } = {},
+  config: Partial<ServerConfigShape> = {},
 ) =>
   Effect.gen(function* () {
     const world = yield* makeWorld;
     return yield* Effect.scoped(
       Effect.gen(function* () {
-        const server = serverLayer(world);
+        const server = serverLayer(world, config);
         const hub = around.hub ?? Layer.empty;
         const orchestration = around.orchestration ?? Layer.empty;
         const context = yield* Layer.build(
@@ -116,6 +118,42 @@ const noCard = (threadId: ThreadId) =>
   });
 
 describe("settings_read", () => {
+  it.effect(
+    "proposes no app settings where a platform runs the server, and still a project's",
+    () =>
+      inSettings(
+        (world) =>
+          Effect.gen(function* () {
+            const store = yield* ThreadStore;
+            const runtimes = yield* ThreadRuntimes;
+            const thread = yield* runtimes.create({
+              projectRoot: world.repo,
+              checkout: { kind: "main", path: world.repo },
+            });
+            const refused = yield* call(thread.id, "plain", "settings_propose", {
+              changes: [{ op: "set", key: "appearance.mode", value: "light" }],
+            }).pipe(Effect.flip);
+            expect(String(refused)).toContain("come from the platform that runs this server");
+            expect(yield* store.listRequests(thread.id)).toEqual([]);
+
+            yield* Effect.forkScoped(
+              call(thread.id, "plain", "settings_propose", {
+                changes: [
+                  { op: "set", key: "project.localCheck.command", value: "make test" },
+                  { op: "set", key: "project.localCheck.timeoutMs", value: 60_000 },
+                ],
+              }).pipe(Effect.ignore),
+            );
+            yield* waitReal(
+              "the project card",
+              store.listRequests(thread.id).pipe(Effect.map((all) => all.length === 1 && all)),
+            );
+          }),
+        {},
+        { embedding: true, headless: true },
+      ),
+  );
+
   it.effect("reads the caller's own scope, redacted", () =>
     inSettings((world) =>
       Effect.gen(function* () {

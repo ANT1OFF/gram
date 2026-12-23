@@ -58,6 +58,9 @@ const start = async (page: Page, size = WIDE): Promise<Seeded> => {
 const sent = (page: Page) =>
   page.evaluate(() => [...(window as unknown as { sent: string[] }).sent]);
 
+/** The three workers' equal pushes, one row: what a yes does, then the first of them and how many more. */
+const PUSHES = /Sends commits to the shared repository\..*\+2/;
+
 const pill = (page: Page) => page.getByTestId("overview-needs-you");
 const inbox = (page: Page) => page.getByTestId("inbox");
 const detail = (page: Page) => page.getByTestId("inbox-detail");
@@ -113,7 +116,7 @@ test("the pill opens every workspace's items by kind, and Open thread lands on t
   await expect(inbox(page).getByRole("region", { name: "Approvals" })).toBeVisible();
   await expect(categories.first()).toHaveAttribute("data-category", "all");
   // Each row says its kind, its workspace and its thread.
-  const merge = await show(page, "gh pr merge 91 --squash");
+  const merge = await show(page, "Merges a pull request on GitHub.");
   await expect(merge.getByTestId("inbox-item-where")).toHaveText(
     "billing · Export invoices as CSV",
   );
@@ -272,15 +275,15 @@ test("answers in the detail go out through the one path, with Undo, and nothing 
   await expect(question).toHaveCount(1);
 
   // An approval's verbs act on a click.
-  await show(page, "gh pr merge 91 --squash");
+  await show(page, "Merges a pull request on GitHub.");
   await detail(page)
     .getByTestId("ask-option")
     .filter({ hasText: /^Allow/ })
     .click();
-  await expect(row(page, "gh pr merge 91 --squash")).toHaveCount(0);
-  await show(page, "git push -u origin feat/mail-trigger");
+  await expect(row(page, "Merges a pull request on GitHub.")).toHaveCount(0);
+  await show(page, PUSHES);
   await detail(page).getByTestId("ask-option").filter({ hasText: /^Deny/ }).click();
-  await expect(row(page, "git push -u origin feat/mail-trigger")).toHaveCount(0);
+  await expect(row(page, PUSHES)).toHaveCount(0);
 
   await page.clock.runFor(SENT_MS);
   await expect
@@ -354,7 +357,7 @@ test("an approval's keys are the thread card's: 3 denies it at once, held for Un
   await page.clock.install();
   await start(page);
   await openInbox(page);
-  const merge = await show(page, "gh pr merge 91 --squash");
+  const merge = await show(page, "Merges a pull request on GitHub.");
   await expect(merge).toHaveAttribute("data-kind", "approval");
   // Each verb shows its key: 1 Allow once, 3 Deny, as on the card in the thread.
   const options = detail(page).getByTestId("ask-option");
@@ -443,7 +446,7 @@ test("Later puts an item away, Back now brings it, and Dismiss holds a failure b
 
   // Later: away from the list and the count, in the Later list until it wakes or is brought back.
   const before = Number(await pill(page).getAttribute("data-count"));
-  const merge = await show(page, "gh pr merge 91 --squash");
+  const merge = await show(page, "Merges a pull request on GitHub.");
   await detail(page).getByTestId("inbox-later").click();
   await expect(merge).toHaveCount(0);
   await expect(pill(page)).toHaveAttribute("data-count", String(before - 1));
@@ -459,7 +462,7 @@ test("Later puts an item away, Back now brings it, and Dismiss holds a failure b
   await expect(pill(page)).toHaveAttribute("data-count", String(before));
 
   // An approval offers no Dismiss: it is answered, or put away.
-  await show(page, "gh pr merge 91 --squash");
+  await show(page, "Merges a pull request on GitHub.");
   await expect(detail(page).getByTestId("inbox-dismiss")).toHaveCount(0);
   // Dismiss holds a failure until it fails again, behind Undo; the Board's strip loses it too.
   const red = items.and(page.locator(`[data-thread-id="${made.stopped}"][data-kind="failure"]`));
@@ -473,7 +476,7 @@ test("Later puts an item away, Back now brings it, and Dismiss holds a failure b
 test("the detail shows what the asking thread said last and what it changed", async ({ page }) => {
   await start(page);
   await openInbox(page);
-  await show(page, "git push origin fix/flaky-retry");
+  await show(page, /shared repository\.(?!.*\+2)/);
   const context = detail(page).getByTestId("inbox-context");
   await expect(context).toBeVisible();
   // Its latest turns, oldest first, the newest the one that led to the ask.

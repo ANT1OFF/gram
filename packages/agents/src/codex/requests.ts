@@ -1,5 +1,8 @@
+import { resolve } from "node:path";
+
 import {
   RequestId,
+  revealHidden,
   type ApprovalScope,
   type PendingRequest,
   type RequestAnswer,
@@ -7,6 +10,7 @@ import {
 import type { OutwardGate } from "../host.ts";
 import { gateAsks, gateLevel, outwardKind, type OutwardKind } from "../outward.ts";
 import { promptAnswer, promptScopes, promptSubject, type McpPrompt } from "../mcp-elicitation.ts";
+import { extraPermissions } from "./extra-permissions.ts";
 import type { ServerRequest } from "./protocol/ServerRequest.ts";
 import type { CommandExecutionApprovalDecision } from "./protocol/v2/CommandExecutionApprovalDecision.ts";
 import type { FileUpdateChange } from "./protocol/v2/FileUpdateChange.ts";
@@ -60,8 +64,43 @@ const kindOf = (p: CommandApproval): OutwardKind | undefined => {
 const exactCommand = (p: CommandApproval): string =>
   typeof p.command === "string" && p.command.trim() !== "" ? p.command : "";
 
-const withholdsAllow = (p: CommandApproval): boolean =>
-  exactCommand(p) === "" && (p.networkApprovalContext ?? null) === null;
+type PermissionsApproval = Extract<
+  ServerRequest,
+  { method: "item/permissions/requestApproval" }
+>["params"];
+
+const profileOf = (p: CommandApproval | PermissionsApproval) =>
+  "permissions" in p ? p.permissions : p.additionalPermissions;
+
+const PERMISSION_WORDS_SHOWN_EVERYWHERE_MAX_CHARS = 500;
+
+const withheldAllow = (p: CommandApproval | PermissionsApproval): string | undefined => {
+  if (
+    !("permissions" in p) &&
+    exactCommand(p) === "" &&
+    (p.networkApprovalContext ?? null) === null
+  )
+    return "Codex didn't send the exact command it would run, so this can't be allowed from here.";
+  const extra = extraPermissions(profileOf(p));
+  if (extra === undefined)
+    return "Codex asks for a permission that Gram can't name, so this can't be allowed from here.";
+  return revealHidden(extra.join(" ")).length > PERMISSION_WORDS_SHOWN_EVERYWHERE_MAX_CHARS
+    ? "Codex asks for more permissions at once than fit here, so this can't be allowed from here."
+    : undefined;
+};
+
+const warningsOf = (
+  p: CommandApproval | PermissionsApproval,
+  threadCwd: string | undefined,
+): { warnings?: string[] } => {
+  const warnings = [
+    ...(extraPermissions(profileOf(p)) ?? []),
+    ...(p.cwd && threadCwd !== undefined && resolve(p.cwd) !== resolve(threadCwd)
+      ? [`Runs in ${p.cwd}, not in the thread's own folder.`]
+      : []),
+  ];
+  return warnings.length === 0 ? {} : { warnings };
+};
 
 /**
  * What a session under the outward gate does with a server request before anyone sees it:
@@ -112,7 +151,7 @@ const withholdsAlways = (level: OutwardGate | undefined, kind: OutwardKind | und
  * `changes` are the file change item's patches, which the approval request doesn't repeat.
  * `gate` is the session's outward gate (`true` being the older spelling of `all`): a command the
  * gate asks about gets a card that offers "once" alone, and any other outward command one without
- * "always" (`withholdsAlways`).
+ * "always" (`withholdsAlways`). A command that runs elsewhere than in `threadCwd` says where.
  */
 export const toPendingRequest = (
   request: ServerRequest,
@@ -120,6 +159,7 @@ export const toPendingRequest = (
   changes: (itemId: string) => ReadonlyArray<FileUpdateChange> | undefined,
   gate: boolean | OutwardGate = false,
   promptsOnce = false,
+  threadCwd?: string,
 ): PendingRequest | undefined => {
   const level = gateLevel(gate);
   const id = codexRequestId(request.id, idScope);
@@ -130,7 +170,7 @@ export const toPendingRequest = (
       const command = exactCommand(p);
       const parsed = (p.commandActions ?? []).map((action) => action.command).join("; ");
       const network = p.networkApprovalContext ?? null;
-      const unknown = withholdsAllow(p);
+      const withheld = withheldAllow(p);
       return {
         kind: "approval",
         id,
@@ -143,13 +183,9 @@ export const toPendingRequest = (
           ...(network === null ? {} : { network: `${network.protocol}://${network.host}` }),
           ...(p.cwd ? { cwd: p.cwd } : {}),
         },
-        ...(unknown
-          ? {
-              allowWithheld:
-                "Codex didn't send the exact command it would run, so this can't be allowed from here.",
-            }
-          : {}),
+        ...(withheld === undefined ? {} : { allowWithheld: withheld }),
         ...(p.reason ? { description: p.reason } : {}),
+        ...warningsOf(p, threadCwd),
         suggestions: [],
         scopes: gateAsks(level, kind)
           ? ["once"]
@@ -176,6 +212,7 @@ export const toPendingRequest = (
     }
     case "item/permissions/requestApproval": {
       const p = request.params;
+      const withheld = withheldAllow(p);
       return {
         kind: "approval",
         id,
@@ -183,6 +220,8 @@ export const toPendingRequest = (
         toolName: "permissions",
         displayName: "Permissions",
         input: { permissions: p.permissions, cwd: p.cwd },
+        ...(withheld === undefined ? {} : { allowWithheld: withheld }),
+        ...warningsOf(p, undefined),
         ...(p.reason ? { description: p.reason } : {}),
         suggestions: [],
         scopes: ["once", "session"],
@@ -252,7 +291,8 @@ export const responseFor = (
       const offers = (decision: string) =>
         available === null || available === undefined || available.includes(decision);
       let decision: CommandExecutionApprovalDecision;
-      if (!allow || withholdsAllow(p)) decision = gated || offers("decline") ? "decline" : "cancel";
+      if (!allow || withheldAllow(p) !== undefined)
+        decision = gated || offers("decline") ? "decline" : "cancel";
       else if (gateAsks(level, kind)) decision = "accept";
       else if (
         scope === "always" &&
@@ -270,7 +310,7 @@ export const responseFor = (
       return { decision: !allow ? "decline" : scope === "once" ? "accept" : "acceptForSession" };
     case "item/permissions/requestApproval": {
       const p = request.params;
-      return allow
+      return allow && withheldAllow(p) === undefined
         ? {
             permissions: {
               ...(p.permissions.network ? { network: p.permissions.network } : {}),

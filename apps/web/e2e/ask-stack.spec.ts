@@ -80,6 +80,9 @@ const start = async (page: Page, settings: Record<string, unknown> = {}) => {
 const sentAnswers = (page: Page) =>
   page.evaluate(() => (window as unknown as { sentAnswers: unknown[] }).sentAnswers);
 
+/** The three workers' equal pushes, one row: what a yes does, then the first of them and how many more. */
+const PUSHES = /Sends commits to the shared repository\..*\+2/;
+
 const inbox = (page: Page) => page.getByTestId("inbox");
 /** The ask the detail pane shows, which the keys act on. */
 const currentAsk = (page: Page) => page.getByTestId("inbox-detail").getByTestId("ask-item");
@@ -92,7 +95,7 @@ const undoLine = (page: Page) => page.getByTestId("needs-you-undo-line");
 const count = (page: Page) => page.locator('[data-testid="overview-workspace"][data-current]');
 
 /** Picks the Inbox's row whose words hold `text`, so the detail shows it. */
-const goTo = async (page: Page, text: string) => {
+const goTo = async (page: Page, text: string | RegExp) => {
   const row = inbox(page).getByTestId("inbox-item").filter({ hasText: text }).first();
   await row.click();
   await expect(page.getByTestId("inbox-detail")).toHaveAttribute(
@@ -117,16 +120,23 @@ test("each ask shows once with what its Allow covers, and 1 allows all three aft
   page,
 }) => {
   const made = await start(page);
-  await goTo(page, "git push");
+  await goTo(page, PUSHES);
   const top = currentAsk(page);
-  // The exact command, once for all three workers, and where each would run it.
-  await expect(top.getByTestId("ask-command")).toHaveText("git push -u origin feat/mail-trigger");
-  await expect(top.getByTestId("ask-title")).toContainText("× 3");
+  // What it does, once for all three workers; the exact command and where each would run it are a press away.
+  await expect(top.getByTestId("ask-title")).toHaveText(
+    "Sends commits to the shared repository. × 3",
+  );
+  await expect(top.getByTestId("approval-mark")).toHaveText("Sends or publishes");
+  await expect(top).not.toContainText("git push");
   await expect(top.getByTestId("ask-description")).toHaveText(
-    "Publish the branch so the pull request can be opened.",
+    "The agent says: “Publish the branch so the pull request can be opened.”",
   );
   await expect(top.getByTestId("ask-option").first()).toContainText("Allow 3");
+  await expect(top.getByTestId("ask-details")).toHaveText("Show the full command");
   await top.getByTestId("ask-details").click();
+  await expect(top.getByTestId("approval-subject")).toHaveText(
+    "git push -u origin feat/mail-trigger",
+  );
   await expect(top.getByTestId("ask-member")).toHaveCount(3);
   await expect(top.getByTestId("ask-member").first()).toContainText("(feat/mail-trigger)");
 
@@ -253,7 +263,7 @@ test("j and k move; 1 and 2 pick an option and Send answer sends exactly it", as
 
 test("an answer can be taken back with ⌘Z or Undo, and nothing is sent", async ({ page }) => {
   const made = await start(page);
-  await goTo(page, "git push");
+  await goTo(page, PUSHES);
   const before = await count(page).getAttribute("data-asks");
   await settle(page);
   await page.keyboard.press("1");
@@ -262,8 +272,8 @@ test("an answer can be taken back with ⌘Z or Undo, and nothing is sent", async
   await expect(count(page)).toHaveAttribute("data-asks", before!);
   await expect(undoLine(page)).toHaveCount(0);
   // The ask taken back is the one shown again.
-  await expect(currentAsk(page).getByTestId("ask-command")).toHaveText(
-    "git push -u origin feat/mail-trigger",
+  await expect(currentAsk(page).getByTestId("ask-title")).toHaveText(
+    "Sends commits to the shared repository. × 3",
   );
 
   // An approval's verb acts on a click, and Undo follows it.
@@ -282,7 +292,7 @@ test("an answer held in the Inbox hides the worker's own card until Undo brings 
   page,
 }) => {
   const made = await start(page);
-  await goTo(page, "git push");
+  await goTo(page, PUSHES);
   await currentAsk(page).getByTestId("ask-option").first().click();
   await expect(undoLine(page)).toContainText("Allowed 3");
   // One receipt, in the surface where it was answered: the Inbox's foot, not the composer's too.
@@ -309,7 +319,7 @@ test("a second key right after an answer, or after the shown ask changed by itse
   page,
 }) => {
   const made = await start(page);
-  await goTo(page, "git push");
+  await goTo(page, PUSHES);
   const before = Number(await count(page).getAttribute("data-asks"));
   await settle(page);
   // The second key would answer the next ask: on the first answer's heels, it doesn't.
@@ -396,7 +406,7 @@ test("a free-form question offers the helper's short replies, which fill the fie
   await top.getByTestId("ask-reply-input").press("j");
   await expect(top.getByTestId("ask-reply-input")).toHaveValue("Say no packages yet, with a linkj");
   await top.getByTestId("ask-reply-input").press("Backspace");
-  await goTo(page, "git push");
+  await goTo(page, PUSHES);
   await goTo(page, "registry page");
   await expect(currentAsk(page).getByTestId("ask-reply-input")).toHaveValue(
     "Say no packages yet, with a link",
@@ -422,8 +432,11 @@ test("an ask in another workspace is in the same Inbox, and Open thread goes to 
   page,
 }) => {
   const made = await start(page);
-  await goTo(page, "gh pr merge");
-  await expect(currentAsk(page).getByTestId("ask-command")).toHaveText("gh pr merge 91 --squash");
+  await goTo(page, "Merges a pull request on GitHub.");
+  await currentAsk(page).getByTestId("ask-details").click();
+  await expect(currentAsk(page).getByTestId("approval-subject")).toHaveText(
+    "gh pr merge 91 --squash",
+  );
   await expect(page.getByTestId("inbox-detail-where")).toContainText("billing");
   await page.getByTestId("inbox-open-thread").click();
   await expect(page).toHaveURL(new RegExp(`/t/${made.other.asking}$`));

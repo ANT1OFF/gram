@@ -115,6 +115,7 @@ export interface SessionLifecycleDeps {
   readonly closeOpenMessages: FeedWriter["closeOpenMessages"];
   readonly closeLanes: FeedWriter["closeLanes"];
   readonly flushUnsaved: FeedWriter["flushUnsaved"];
+  readonly storedReplies: FeedWriter["storedReplies"];
   readonly appendDataPart: FeedWriter["appendDataPart"];
   readonly syncQueue: MessageQueue["syncQueue"];
   readonly stopSession: TurnLifecycle["stopSession"];
@@ -199,6 +200,7 @@ const sessionLifecycle = (
     closeOpenMessages,
     closeLanes,
     flushUnsaved,
+    storedReplies,
     appendDataPart,
     syncQueue,
     stopSession,
@@ -312,6 +314,7 @@ const sessionLifecycle = (
           );
         const onItsOwn = Exit.isSuccess(exit) && rt.stopping === "recover";
         if (Exit.isSuccess(exit)) rt.endedOnItsOwn = rt.session;
+        yield* storedReplies.keepStored(rt);
         const stopping = onItsOwn ? undefined : rt.stopping;
         rt.stopping = undefined;
         const lateReconnect = rt.session?.lateReconnect;
@@ -746,8 +749,13 @@ const sessionLifecycle = (
           settle ? Stream.concat(Stream.succeed<AgentEvent>(SETTLED), scrubbed) : scrubbed,
         );
         const added = settle ? 1 : 0;
+        const heardBefore = session.heardBefore ?? 0;
+        rt.sayingAgain = heardBefore > 0;
         yield* Stream.runForEach(log.subscribe(), ({ seq, event }) =>
           handling(rt, session, seq - added, handleEvent(rt, event)).pipe(
+            Effect.andThen(
+              seq - added === heardBefore ? locked(rt, storedReplies.saidAgain(rt)) : Effect.void,
+            ),
             Effect.andThen(log.ack(seq)),
             Effect.andThen(noteEventsHandled(rt, session, seq - added)),
           ),

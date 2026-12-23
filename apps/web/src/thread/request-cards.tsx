@@ -38,7 +38,6 @@ import {
 import { createPortal } from "react-dom";
 import { useShallow } from "zustand/react/shallow";
 
-import { HighlightedCommand } from "@/components/ai-elements/code-block";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { RecommendedTag } from "@/components/recommended-tag";
 import { Button } from "@/components/ui/button";
@@ -48,7 +47,7 @@ import { ShortcutKbd } from "@/keyboard/use-shortcut-hint";
 import { focusIfConnected, focusLost } from "@/lib/use-return-focus";
 import { cn } from "@/lib/utils";
 import { AttentionPulse, PresenceItem, PresenceList, PressScale } from "@/motion";
-import { Kbd, SendAnswer } from "@/orchestration/ask-choices";
+import { Kbd, MoreText, SendAnswer } from "@/orchestration/ask-choices";
 import { answerKey, plainKeysReach, types } from "@/orchestration/ask-keys";
 import { answeredAmong, useAskStackStore } from "@/orchestration/ask-stack-store";
 import { useRequestRevealStore } from "@/stores/reveal";
@@ -68,16 +67,12 @@ import {
   alwaysAllowLabel,
   alwaysAllowOpenLabel,
   alwaysRules,
-  approvalReceipt,
   canAlwaysAllow,
   appToolSummary,
   limitPauseAsk,
   approvalDetails,
   browserAsk,
-  allowAsk,
   type BrowserAsk,
-  approvalExtras,
-  approvalSubject,
   mcpServerProposal,
   opensDetails,
   settingsProposal,
@@ -85,6 +80,8 @@ import {
   type ApprovalDetailField,
   type ApprovalDetails,
 } from "./request-model";
+import { approvalReceipt, plainRequest, wholeRequest, type WholeRequest } from "./plain-request";
+import { ApprovalCautions, WholeRequestBody } from "./plain-request-view";
 import { ApprovalReceiptLine, useApprovalReceipts } from "./approval-receipt";
 import { AlwaysRules } from "./always-rules";
 import { useApprovalSlots } from "./approval-slots";
@@ -687,7 +684,7 @@ function ApprovalDetailsFold({
   details,
   open = false,
 }: {
-  details: ApprovalDetails;
+  details: ApprovalDetails | WholeRequest;
   open?: boolean;
 }) {
   return (
@@ -700,10 +697,12 @@ function ApprovalDetailsFold({
           aria-hidden
           className="size-icon-chip shrink-0 transition-transform group-data-[panel-open]:rotate-90"
         />
-        Details
+        {details.kind === "request" ? details.more : "Details"}
       </CollapsibleTrigger>
       <CollapsibleContent data-testid="approval-details-body" className="gram-collapse">
-        {details.kind === "json" ? (
+        {details.kind === "request" ? (
+          <WholeRequestBody whole={details} />
+        ) : details.kind === "json" ? (
           <pre className={cn(DETAIL_TEXT, "mt-1 font-mono")}>{details.text}</pre>
         ) : details.kind === "issue" ? (
           <div className="mt-1 flex flex-col gap-2 text-meta">
@@ -1037,17 +1036,13 @@ function McpServerDiff({
 }
 
 /**
- * What an Allow covers when the card leads with one field of the input: the description as a plain
- * sentence, that field, the rest of the arguments on a quiet line under it, and the whole input
- * under Details. Two
- * requests for the same command with different arguments read differently here, as the inbox keeps
- * them apart.
+ * An approval without words of its own: what a yes does in one plain sentence, what to know before
+ * it, and the whole request behind a press. Only one whose text hides characters is shown whole at
+ * once, since what it reads as is not what runs.
  */
 export function ApprovalInput({ request }: { request: ApprovalRequest }) {
-  const extras = approvalExtras(request);
-  const more =
-    Object.keys(request.input).length > 1 &&
-    approvalSubject(request) !== revealHidden(JSON.stringify(request.input));
+  const compact = useContext(CompactContext);
+  const plain = plainRequest(request);
   const hides = approvalHidesText(request);
   return (
     <>
@@ -1069,35 +1064,24 @@ export function ApprovalInput({ request }: { request: ApprovalRequest }) {
           {HIDDEN_TEXT_WARNING}
         </p>
       )}
-      {request.description && (
-        <p data-testid="approval-description" className="mb-2">
-          {revealHidden(request.description)}
-        </p>
-      )}
-      <pre
-        data-testid="approval-subject"
-        className="overflow-x-auto rounded-(--radius-sm) bg-muted/50 p-2 font-mono text-meta whitespace-pre-wrap"
-      >
-        {typeof request.input["command"] === "string" && !hides ? (
-          <HighlightedCommand code={request.input["command"]} />
-        ) : (
-          approvalSubject(request)
-        )}
-      </pre>
-      {extras.length > 0 && (
+      {plain.says !== plain.asks && (
         <p
-          data-testid="approval-extras"
-          className="mt-1 font-mono text-meta break-all text-muted-foreground"
+          data-testid="approval-says"
+          className={cn("[overflow-wrap:anywhere]", compact && "text-meta")}
         >
-          {extras.map((field, index) => (
-            <span key={field.label}>
-              {index > 0 && " · "}
-              {field.label}: <span className="text-foreground">{field.value}</span>
-            </span>
-          ))}
+          {plain.says}
         </p>
       )}
-      {more && <ApprovalDetailsFold details={approvalDetails(request)} />}
+      <ApprovalCautions marks={plain.marks} caution={plain.caution} />
+      {plain.said !== undefined && (
+        <MoreText
+          text={plain.said}
+          lines={2}
+          testId="approval-description"
+          className="mt-1.5 text-meta text-muted-foreground"
+        />
+      )}
+      <ApprovalDetailsFold details={wholeRequest(request)} open={hides} />
     </>
   );
 }
@@ -1242,7 +1226,7 @@ export function ApprovalCard({
                 : `Change workspace “${workspace.workspace.name}”?`
               : mcpServer !== undefined
                 ? `${mcpServer.action === "replace" ? "Replace" : "Add"} MCP server “${mcpServer.name}”?`
-                : revealHidden(request.title ?? browser?.title ?? allowAsk(request))
+                : (browser?.title ?? plainRequest(request).asks)
       }
       footer={
         pause !== undefined ? (
@@ -1347,7 +1331,10 @@ export function ApprovalCard({
           )}
         </>
       )}
-      {request.decisionReason && browser === undefined && (
+      {(!plainTool || summary !== undefined) && request.warnings !== undefined && (
+        <ApprovalCautions caution={revealHidden(request.warnings.join(" "))} />
+      )}
+      {request.decisionReason && browser === undefined && (!plainTool || summary !== undefined) && (
         <p className="mt-1 text-meta text-muted-foreground">{request.decisionReason}</p>
       )}
       {request.blockedPath && (

@@ -194,18 +194,16 @@ test("an approval docks above the composer and answers in one click, leaving the
   ))
     expect(kind).not.toBe("approval");
 
-  await expect(card.getByTestId("companion-dock-command")).toHaveText(
-    "bun run test apps/web/src/auth",
-  );
-  await expect(card.getByTestId("companion-dock-title")).toHaveText("Run this command?");
+  await expect(card.getByTestId("companion-dock-title")).toHaveText("Runs bun run test.");
+  await expect(card).not.toContainText("apps/web/src/auth");
+  await card.getByTestId("ask-details").click();
+  await expect(card.getByTestId("approval-subject")).toHaveText("bun run test apps/web/src/auth");
   await input.focus();
   await settled(page);
   await card.getByTestId("companion-dock-allow").click();
 
   await expect(page.getByTestId("companion-receipt").last()).toContainText("Allowed once");
-  await expect(page.getByTestId("companion-receipt").last()).toContainText(
-    "bun run test apps/web/src/auth",
-  );
+  await expect(page.getByTestId("companion-receipt").last()).toContainText("Runs bun run test.");
   await expect(input).toHaveValue(DRAFT);
   await expect(input).toBeFocused();
   expect(
@@ -324,7 +322,7 @@ test("a group that grows while in front goes stale, and its newcomer is never al
   const card = await toCard(page, "r-g1");
   await expect(card).toHaveAttribute("data-key", "ask:r-g1,r-g2");
   await expect(card.getByTestId("companion-dock-allow")).toHaveText("Allow 2 once");
-  await expect(card.getByTestId("companion-dock-command")).toContainText("× 2");
+  await expect(card.getByTestId("companion-dock-title")).toContainText("× 2");
 
   await approve(page, "r-g3", same, {}, worker);
   await expect(card.getByTestId("companion-dock-gone")).toContainText("changed while it waited");
@@ -421,7 +419,9 @@ test("a request put up again under its id while Always is confirming goes stale;
   await expect(card.getByTestId("companion-dock-gone")).toContainText("changed while it waited");
   await expect(card.getByTestId("companion-dock-rule")).toHaveCount(0);
   await expect(card.getByTestId("companion-dock-always")).toHaveCount(0);
-  await expect(card.getByTestId("companion-dock-command")).toHaveText("git push -u origin fix/a");
+  await expect(card.getByTestId("companion-dock-title")).toHaveText(
+    "Sends commits to the shared repository.",
+  );
   // A click already on its way to the confirm answers nothing.
   await page.mouse.click(confirm.x + confirm.width / 2, confirm.y + confirm.height / 2);
   await expect(card.getByTestId("companion-dock-gone")).toBeVisible();
@@ -430,8 +430,8 @@ test("a request put up again under its id while Always is confirming goes stale;
   await settled(page);
   await card.getByTestId("companion-dock-dismiss").click();
   const fresh = await toCard(page, "r-re");
-  await expect(fresh.getByTestId("companion-dock-command")).toHaveText(
-    "git push --force origin main",
+  await expect(fresh.getByTestId("companion-dock-title")).toHaveText(
+    "Can overwrite or delete commits in the shared repository.",
   );
   const again = fresh.getByTestId("companion-dock-always");
   await expect(again).toHaveText("Always allow this rule…");
@@ -485,7 +485,7 @@ test("Always shows the rule first and saves on a second press; a must-read appro
   ]);
 });
 
-test("a long command clamps to four lines and opens in place; keys reach the dock and Escape leaves it", async ({
+test("a long command stays behind its press and opens in place; keys reach the dock and Escape leaves it", async ({
   page,
 }) => {
   await open(page);
@@ -495,14 +495,12 @@ test("a long command clamps to four lines and opens in place; keys reach the doc
   const input = page.locator("#companion-input");
   await input.fill(DRAFT);
   const card = await toCard(page, "r-long");
-  const command = card.getByTestId("companion-dock-command");
-  await expect(command).toHaveAttribute("data-clamped", "true");
-  await expect(card.getByTestId("companion-dock-title")).toHaveText("Run the twelve steps?");
-  const more = card.getByTestId("companion-dock-more");
-  await expect(more).toHaveText("Show all 12 lines");
+  await expect(card.getByTestId("companion-dock-title")).toHaveText("Prints text.");
+  await expect(card).toContainText("The agent says: “Run the twelve steps”");
+  const more = card.getByTestId("ask-details");
+  await expect(more).toHaveText("Show the full command");
   await more.click();
-  await expect(command).not.toHaveAttribute("data-clamped");
-  await expect(more).toHaveText("Show less");
+  await expect(card.getByTestId("approval-subject")).toHaveText(lines);
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(1280);
 
@@ -616,12 +614,12 @@ test("a send refused after its request was put up again offers no Retry: only a 
   await card.getByTestId("companion-dock-allow").click();
   // While the answer is held, the agent puts the same id up again, saying something else.
   await approve(page, "r-hold", { command: "git push --force origin main" }, { shown: "s-2" });
-  const receipt = page.getByTestId("companion-receipt").filter({ hasText: "rm -rf build" });
+  const receipt = page.getByTestId("companion-receipt").filter({ hasText: "Deletes build." });
   await expect(receipt).toHaveAttribute("data-state", "failed", { timeout: 15_000 });
 
   const fresh = await toCard(page, "r-hold");
-  await expect(fresh.getByTestId("companion-dock-command")).toHaveText(
-    "git push --force origin main",
+  await expect(fresh.getByTestId("companion-dock-title")).toHaveText(
+    "Can overwrite or delete commits in the shared repository.",
   );
   await expect(fresh.getByTestId("companion-dock-retry")).toHaveCount(0);
   await expect(fresh.getByTestId("companion-dock-problem")).toContainText("has changed since");
@@ -648,7 +646,7 @@ test("part of a group that failed, and the group it then joins, get no Retry: ea
   await failNext(page);
   await card.getByTestId("companion-dock-allow").click();
 
-  const receipt = page.getByTestId("companion-receipt").filter({ hasText: "bun run lint --fix" });
+  const receipt = page.getByTestId("companion-receipt").filter({ hasText: "Runs bun run lint." });
   await expect(receipt).toHaveAttribute("data-state", "failed", { timeout: 15_000 });
   await expect(receipt).toContainText("1 of 2 not sent");
   const left = await toCard(page, "r-h1");
@@ -804,10 +802,13 @@ for (const method of ["pointer", "keyboard"] as const) {
     await expect(method === "pointer" ? input : rule).toBeFocused();
     await expect(rule).toContainText("Bash(git push:*)");
     await expect(rule).toContainText("Applies to");
+    await expect(card.getByTestId("companion-dock-title")).toHaveText(
+      "Sends commits to the shared repository.",
+    );
     await expect(always).toHaveAttribute("aria-disabled", "true");
     await expect(always).toBeEnabled();
     await expect(rule).toBeInViewport({ ratio: 0.99 });
-    await expect(card.getByTestId("companion-dock-command")).toBeInViewport({ ratio: 0.99 });
+    await expect(card.getByTestId("companion-dock-title")).toBeInViewport({ ratio: 0.99 });
     const normal = await requestBounds(page);
     expect(normal.visible).toBeGreaterThanOrEqual(normal.content);
     expect(normal.horizontalOverflow).toBe(0);
@@ -838,7 +839,7 @@ for (const method of ["pointer", "keyboard"] as const) {
     await page.getByTestId("companion-bubble").getByTestId("companion-resize").dblclick();
     await expect(always).toBeEnabled();
     await expect(rule).toBeInViewport({ ratio: 0.99 });
-    await expect(card.getByTestId("companion-dock-command")).toBeInViewport({ ratio: 0.99 });
+    await expect(card.getByTestId("companion-dock-title")).toBeInViewport({ ratio: 0.99 });
     const restored = await requestBounds(page);
     expect(restored.visible).toBeGreaterThanOrEqual(restored.content);
     await card.getByTestId("companion-dock-always-back").click();
@@ -873,7 +874,7 @@ for (const method of ["pointer", "keyboard"] as const) {
   });
 }
 
-test("approval visibility: a clamped or scrolling command requires full review", async ({
+test("approval visibility: a long command opens beside its answers, and a clipped card requires full review", async ({
   page,
 }) => {
   await open(page);
@@ -887,11 +888,15 @@ test("approval visibility: a clamped or scrolling command requires full review",
   const allow = card.getByTestId("companion-dock-allow");
   const all = card.getByTestId("companion-dock-always");
   const full = card.getByTestId("companion-dock-open");
-  await expect(full).toBeInViewport();
-  await expect(allow).toBeHidden();
-  await expect(all).toBeHidden();
-  await card.getByTestId("companion-dock-more").click();
-  await expect(card.getByTestId("companion-dock-command")).toHaveText(command);
+  await expect(allow).toBeInViewport();
+  await expect(full).toHaveCount(0);
+  await expect(input).toBeInViewport({ ratio: 0.99 });
+  await card.getByTestId("ask-details").click();
+  await expect(card.getByTestId("approval-subject")).toHaveText(command);
+  await expect(allow).toBeInViewport({ ratio: 0.99 });
+  await expect(all).toBeInViewport({ ratio: 0.99 });
+  await expect(input).toBeInViewport({ ratio: 0.99 });
+  await expect(card.getByTestId("companion-dock-title")).toBeInViewport({ ratio: 0.99 });
   await shrinkDock(page);
   const body = card.locator(".companion-request-body");
   await body.evaluate((element) => {

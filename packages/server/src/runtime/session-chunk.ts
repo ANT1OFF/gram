@@ -1,10 +1,11 @@
 import type { GramUIMessageChunk } from "@gram/contracts";
 
-/** `chunk` without the fields that say who wrote or sent its message. */
+/** `chunk` without the fields only Gram sets: who wrote or sent its message, and what it continues. */
 export const withoutSender = (chunk: GramUIMessageChunk): GramUIMessageChunk => {
   if (!("messageMetadata" in chunk) || chunk.messageMetadata === undefined) return chunk;
   const metadata = chunk.messageMetadata as Record<string, unknown>;
-  if (!("author" in metadata) && !("sentBy" in metadata)) return chunk;
-  const { author: _author, sentBy: _sentBy, ...rest } = metadata;
+  if (!("author" in metadata) && !("sentBy" in metadata) && !("continues" in metadata))
+    return chunk;
+  const { author: _author, sentBy: _sentBy, continues: _continues, ...rest } = metadata;
   return { ...chunk, messageMetadata: rest };
 };

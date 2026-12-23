@@ -8,7 +8,7 @@ import { renderInRouter } from "@/panels/test-utils";
 import { memoryAskOf } from "./ask-model";
 import { resetDerivedAsks, useDerivedAsks } from "./needs-you-store";
 import { OrchestratorQuestions } from "./orchestrator-questions";
-import { LazyOrchestratorQuestions } from "./orchestrator-questions-lazy";
+import { LazyOrchestratorQuestions, questionCards } from "./orchestrator-questions-lazy";
 
 const WORKSPACE = "ws-1" as WorkspaceId;
 const ORCHESTRATOR = "t-o" as ThreadId;
@@ -16,6 +16,7 @@ const ORCHESTRATOR = "t-o" as ThreadId;
 afterEach(() => {
   cleanup();
   resetDerivedAsks();
+  vi.restoreAllMocks();
 });
 
 const asked = (...texts: string[]) =>
@@ -67,5 +68,24 @@ it("draws the card in the chat once a question comes in", async () => {
   );
   expect(card()).toBeNull();
   asked("Which database?");
+  await waitFor(() => expect(card()?.textContent).toContain("Which database?"));
+});
+
+it("says a question waits when the card can't load, and draws it on another try", async () => {
+  const loaded = await questionCards.preload();
+  vi.spyOn(questionCards, "current").mockReturnValue(undefined);
+  vi.spyOn(questionCards, "preload")
+    .mockRejectedValueOnce(new Error("chunk gone"))
+    .mockResolvedValueOnce(loaded);
+  asked("Which database?");
+  await renderInRouter(
+    <LazyOrchestratorQuestions workspaceId={WORKSPACE} threadId={ORCHESTRATOR} />,
+    { api: {} },
+  );
+  expect((await screen.findByRole("status")).textContent).toContain(
+    "The orchestrator has a question for you",
+  );
+  expect(card()).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(card()?.textContent).toContain("Which database?"));
 });

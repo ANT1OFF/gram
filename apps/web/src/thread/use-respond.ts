@@ -6,7 +6,7 @@ import { errorMessage } from "@/api/errors";
 import { respondToCard } from "@/api/respond-to-card";
 
 import { useApprovalReceipts } from "./approval-receipt";
-import type { ApprovalReceipt } from "./request-model";
+import type { ApprovalReceipt } from "./plain-request";
 
 /**
  * A card's answer, sent once at a time: named for the card as it was shown (`respondToCard`), and

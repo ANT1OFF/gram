@@ -22,8 +22,10 @@
 //
 // CI splits the check across jobs: `--only static` runs the static stages alone, and
 // `--only tests --shard <i>/<n>` one Vitest shard alone, so the jobs together run it all once.
+// `--projects <a,b>` keeps a tests job to those Vitest projects. plan.mjs prints the jobs.
 //
 //   bun run check [--no-slot] [--workers <n>] [--only static|tests] [--shard <i>/<n>]
+//                 [--projects <a,b>]
 //   bun run check:affected [--base <ref>] [--workers <n>]
 //   bun run check:cancel
 import { execFileSync, spawn } from "node:child_process";
@@ -70,6 +72,13 @@ if (shard !== undefined) {
   if (!/^\d+\/\d+$/.test(shard) || index < 1 || index > count)
     throw new Error(`--shard must be <index>/<count> with 1 <= index <= count, not "${shard}"`);
   if (only !== "tests") throw new Error("--shard needs --only tests: each shard runs once");
+}
+const named = option("--projects")?.split(",");
+if (named !== undefined) {
+  const known = [...workspaces(root).map((ws) => ws.project), "tools"];
+  const unknown = named.filter((project) => !known.includes(project));
+  if (unknown.length > 0) throw new Error(`--projects names no Vitest project "${unknown[0]}"`);
+  if (only !== "tests" || affectedMode) throw new Error("--projects needs --only tests");
 }
 const ci = Boolean(process.env["CI"]);
 
@@ -177,7 +186,7 @@ process.once("SIGTERM", stop);
 process.once("exit", () => clearRun(root));
 record(startedAt.toISOString());
 
-let projects;
+let projects = named;
 if (affectedMode) {
   const base = option("--base") ?? "origin/main";
   const { mergeBase, paths } = changedPaths(base);

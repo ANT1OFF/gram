@@ -1,20 +1,11 @@
 import { APP_ICONS, type AppIconId } from "@gram/contracts";
-import { derivePalette, type Palette, type SemanticColors } from "@gram/themes";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronRight, CircleDashed, CircleDot, Play, SquareTerminal } from "lucide-react";
-import {
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type ComponentType,
-  type MouseEvent,
-  type ReactNode,
-} from "react";
+import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 
 import { errorMessage } from "@/api/errors";
 import { Button } from "@/components/ui/button";
+import { useEmbedShell } from "@/embed/store";
 import { useShortcutHint } from "@/keyboard/use-shortcut-hint";
 import { cn } from "@/lib/utils";
 import { Expand } from "@/motion/expand";
@@ -22,36 +13,16 @@ import { GlideItem, GlideList } from "@/motion/glide";
 import { NumberTicker } from "@/motion/number-ticker";
 import { PressScale } from "@/motion/press-scale";
 import { ChoiceCheck } from "@/components/choice-check";
-import { SEGMENT, SEGMENT_SLAB } from "@/lib/selection";
-import { SegmentSlab } from "@/motion/segment-slab";
 import { Shimmer } from "@/motion/shimmer";
 import { Spinner } from "@/motion/spinner";
 import { NAVIGATION_POSITIONS, useNavigationLayout, useNavigationStore } from "@/stores/navigation";
-import { renderedPalette } from "@/theme/backdrop";
-import { useThemeStore } from "@/theme/store";
-import { CONTRAST_PREFS, DENSITY_PREFS, MODE_PREFS, MOTION_PREFS } from "@/theme/theme";
-import { switchTheme, type Point } from "@/theme/transition";
 
-import { LONG_COPY, OPTION_GROUP, SEGMENT_ROOMY, SettingRow } from "./fields";
+import { LONG_COPY } from "./fields";
 import { FontsSection } from "./fonts-section";
-import { GradientPaletteControl, LookRows } from "./look-section";
-import { useThemeAttributes, useThemePrefs } from "./use-theme-prefs";
-import { PaletteEditor } from "./palette-editor";
-import { hostTheme } from "@/theme/host-theme";
-import { lookDefaults } from "@/theme/look-defaults";
-
-import { paletteChoices, type PaletteChoice } from "./palette-choices";
 import { ReadingSection } from "./reading-section";
-import { SearchScope, useSettingSearch } from "./search-scope";
-import { SettingDescription } from "./help-tip";
-import { useEmbedShell } from "@/embed/store";
-import { GROUP_TITLE, SETTINGS_STACK, SettingsGroup } from "./settings-group";
-
-function originOf(event: MouseEvent<HTMLElement>): Point {
-  if (event.detail > 0) return { x: event.clientX, y: event.clientY };
-  const rect = event.currentTarget.getBoundingClientRect();
-  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
-}
+import { SearchScope } from "./search-scope";
+import { Control, PaletteSections, Segmented, ThemeRows } from "./theme-section";
+import { SETTINGS_STACK, SettingsGroup } from "./settings-group";
 
 /**
  * Settings → Appearance: the theme's choices as rows (Mode, Density, Contrast, Motion), then
@@ -70,20 +41,6 @@ export function AppearanceSearch() {
 }
 
 function AppearancePage({ preview }: { preview: boolean }) {
-  const [editing, setEditing] = useState(false);
-  const editor = useRef<HTMLDivElement>(null);
-  const editColours = () => {
-    setEditing(true);
-    requestAnimationFrame(() => editor.current?.scrollIntoView({ block: "nearest" }));
-  };
-  const [gradientEditing, setGradientEditing] = useState(false);
-  const palette = (
-    <PaletteControls
-      onEditColours={editColours}
-      gradientEditing={gradientEditing}
-      onEditGradient={() => setGradientEditing(!gradientEditing)}
-    />
-  );
   return (
     <div className={cn("@container", SETTINGS_STACK)}>
       <ThemeRows />
@@ -96,36 +53,18 @@ function AppearancePage({ preview }: { preview: boolean }) {
       >
         <ReadingSection />
       </SettingsGroup>
-      {preview ? (
-        <>
-          <SearchScope
-            label="Preview"
-            className="grid content-start gap-4 @xl:grid-cols-[14rem_minmax(0,1fr)]"
-          >
-            <SidebarSample />
-            <ToolCardSample />
-          </SearchScope>
-          {palette}
-        </>
-      ) : (
-        palette
+      {preview && (
+        <SearchScope
+          label="Preview"
+          className="grid content-start gap-4 @xl:grid-cols-[14rem_minmax(0,1fr)]"
+        >
+          <SidebarSample />
+          <ToolCardSample />
+        </SearchScope>
       )}
-      {editing && (
-        <div ref={editor} className="flex flex-col gap-2">
-          <SearchScope label="Edit colours" keywords={PALETTE_EDITOR_KEYWORDS}>
-            <PaletteEditor />
-          </SearchScope>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="self-start"
-            onClick={() => setEditing(false)}
-          >
-            Done editing colours
-          </Button>
-        </div>
-      )}
-      <LookSection editing={gradientEditing} />
+      <PaletteSections>
+        <AppIconControl />
+      </PaletteSections>
       <SettingsGroup
         label="Fonts"
         description="The typefaces and sizes for text and code."
@@ -154,67 +93,8 @@ function HostAppearance() {
   ));
 }
 
-const PALETTE_HINT = "Each has a light and a dark version; Mode picks which one shows.";
 const FONT_KEYWORDS = ["typeface", "family", "monospace"];
 const READING_KEYWORDS = ["transcript", "conversation", "text size", "line width"];
-const PALETTE_EDITOR_KEYWORDS = ["custom palette", "edit palette", "colour", "color", "seed"];
-
-function LookSection({ editing }: { editing: boolean }) {
-  const { prefs, attrs, palettes } = useThemeAttributes();
-  return (
-    <LookRows
-      editing={editing}
-      prefs={prefs}
-      mode={attrs["data-mode"] === "light" ? "light" : "dark"}
-      palette={renderedPalette(attrs, palettes)}
-    />
-  );
-}
-
-function ThemeRows() {
-  const prefs = useThemePrefs();
-  return (
-    <SettingsGroup
-      label="Theme"
-      description="Light or dark, and how much room and motion the app uses."
-      keywords={["appearance"]}
-      testId="theme-settings"
-    >
-      <Segmented
-        label="Mode"
-        description="Follow the system, or stay light or dark."
-        keywords={["dark", "light", "theme"]}
-        value={prefs.mode}
-        options={MODE_PREFS}
-        onSelect={(mode, event) => switchTheme({ mode }, originOf(event))}
-      />
-      <Segmented
-        label="Density"
-        description="How much room rows and controls take."
-        keywords={["compact", "comfortable", "spacing"]}
-        value={prefs.density}
-        options={DENSITY_PREFS}
-        onSelect={(density) => switchTheme({ density })}
-      />
-      <Segmented
-        label="Contrast"
-        description="System uses more contrast when the OS asks for it."
-        keywords={["accessibility"]}
-        value={prefs.contrast}
-        options={CONTRAST_PREFS}
-        onSelect={(contrast, event) => switchTheme({ contrast }, originOf(event))}
-      />
-      <Segmented
-        label="Motion"
-        description="System is full motion unless the OS asks for less."
-        keywords={["animation", "reduced", "transitions"]}
-        value={prefs.motion}
-        options={MOTION_PREFS}
-        onSelect={(motion) => switchTheme({ motion })}
-      />
-    </SettingsGroup>
-  );
-}
 
 function NavigationRows() {
   const { position, autoHide } = useNavigationLayout();
@@ -248,60 +128,6 @@ function NavigationRows() {
 }
 
 const AUTO_HIDE = ["off", "on"] as const;
-
-function PaletteControls({
-  onEditColours,
-  gradientEditing,
-  onEditGradient,
-}: {
-  onEditColours: () => void;
-  gradientEditing: boolean;
-  onEditGradient: () => void;
-}) {
-  const { prefs, attrs, palettes } = useThemeAttributes();
-  const customPalettes = useThemeStore((s) => s.customPalettes);
-  const choices = paletteChoices(
-    prefs.palette,
-    customPalettes,
-    hostTheme(),
-    lookDefaults()?.palette,
-  );
-  const shownMode = attrs["data-mode"];
-  return (
-    <SearchScope label="Palette" className="flex flex-col gap-5">
-      <div className="grid gap-6 @3xl:grid-cols-2">
-        <Control
-          label="Palette"
-          keywords={["theme", "colour", "color", "custom palette", "edit palette"]}
-          hint={PALETTE_HINT}
-          hintFirst
-        >
-          <div className="grid grid-cols-2 gap-2 @md:grid-cols-3">
-            {choices.map((choice) => (
-              <PaletteCard
-                key={choice.id}
-                choice={choice}
-                palette={palettes.find((p) => p.id === shownHalf(choice, shownMode))}
-                selected={
-                  choice.ids.includes(prefs.palette) || choice.ids.includes(attrs["data-palette"])
-                }
-                onSelect={(event) =>
-                  switchTheme({ palette: shownHalf(choice, attrs["data-mode"]) }, originOf(event))
-                }
-              />
-            ))}
-          </div>
-          <Button size="xs" variant="ghost" className="self-start" onClick={onEditColours}>
-            Edit colours…
-          </Button>
-        </Control>
-        <GradientPaletteControl editing={gradientEditing} onEdit={onEditGradient} />
-      </div>
-
-      <AppIconControl />
-    </SearchScope>
-  );
-}
 
 const APP_ICON_NAMES: Record<AppIconId, string> = {
   gift: "Gift rune",
@@ -364,176 +190,6 @@ export function AppIconControl() {
         </p>
       )}
     </Control>
-  );
-}
-
-const shownHalf = (choice: PaletteChoice, mode: string) =>
-  (mode === "light" ? choice.ids[0] : choice.ids.at(-1)) ?? choice.id;
-
-function PaletteCard({
-  choice,
-  palette,
-  selected,
-  onSelect,
-}: {
-  choice: PaletteChoice;
-  palette: Palette | undefined;
-  selected: boolean;
-  onSelect: (event: MouseEvent<HTMLElement>) => void;
-}) {
-  const colors = useMemo(
-    () => (palette === undefined ? undefined : derivePalette(palette).colors),
-    [palette],
-  );
-  return (
-    <button
-      type="button"
-      aria-pressed={selected}
-      onClick={onSelect}
-      data-palette-choice={choice.id}
-      className={cn(
-        "flex flex-col gap-1.5 rounded-md border border-border p-1.5 text-left outline-none hover:bg-accent focus-visible:focus-ring",
-        selected && "choice-selected hover:choice-selected",
-      )}
-    >
-      {colors === undefined ? (
-        <span aria-hidden className="flex h-3.5 overflow-hidden rounded-xs">
-          {choice.swatch.map((hex, i) => (
-            <span key={i} className="flex-1" style={{ backgroundColor: hex }} />
-          ))}
-        </span>
-      ) : (
-        <PaletteSample colors={colors} />
-      )}
-      <span className="flex items-center gap-1 px-0.5 text-body font-medium">
-        {choice.name}
-        <ChoiceCheck checked={selected} className="ml-auto" />
-      </span>
-      {choice.note && <span className="px-0.5 text-meta text-muted-foreground">{choice.note}</span>}
-    </button>
-  );
-}
-
-function SampleLine({ color, width }: { color: string; width: string }) {
-  return <span className="block h-1 rounded-full" style={{ backgroundColor: color, width }} />;
-}
-
-function SampleDot({ color }: { color: string }) {
-  return <span className="size-1 shrink-0 rounded-full" style={{ backgroundColor: color }} />;
-}
-
-function PaletteSample({ colors }: { colors: SemanticColors }) {
-  return (
-    <span
-      aria-hidden
-      data-testid="palette-sample"
-      className="flex h-14 overflow-hidden rounded-xs border border-border"
-      style={{ backgroundColor: colors["surface-2"] }}
-    >
-      <span
-        className="flex w-[30%] flex-col gap-1 p-1"
-        style={{ backgroundColor: colors["surface-1"] }}
-      >
-        <span
-          className="flex items-center gap-0.5 rounded-2xs p-0.5"
-          style={{ backgroundColor: colors.selection }}
-        >
-          <SampleDot color={colors["status-working"]} />
-          <SampleLine color={colors.fg} width="70%" />
-        </span>
-        <span className="flex items-center gap-0.5 px-0.5">
-          <SampleDot color={colors["status-needs-mark"]} />
-          <SampleLine color={colors["fg-muted"]} width="60%" />
-        </span>
-        <span className="flex items-center gap-0.5 px-0.5">
-          <SampleDot color={colors["fg-subtle"]} />
-          <SampleLine color={colors["fg-muted"]} width="50%" />
-        </span>
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-1 p-1">
-        <span
-          className="ms-auto block h-2 w-3/5 rounded-2xs"
-          style={{ backgroundColor: colors["surface-3"] }}
-        />
-        <SampleLine color={colors.fg} width="85%" />
-        <SampleLine color={colors["fg-muted"]} width="65%" />
-        <span className="mt-auto flex flex-col overflow-hidden rounded-2xs">
-          <span
-            className="flex h-2 items-center px-0.5"
-            style={{ backgroundColor: colors["diff-add-bg"] }}
-          >
-            <SampleLine color={colors["diff-add-fg"]} width="70%" />
-          </span>
-          <span
-            className="flex h-2 items-center px-0.5"
-            style={{ backgroundColor: colors["diff-del-bg"] }}
-          >
-            <SampleLine color={colors["diff-del-fg"]} width="55%" />
-          </span>
-        </span>
-      </span>
-    </span>
-  );
-}
-
-function Control({
-  label,
-  hint,
-  hintFirst = false,
-  keywords,
-  children,
-}: {
-  label: string;
-  hint?: string;
-  hintFirst?: boolean;
-  keywords?: readonly string[];
-  children: ReactNode;
-}) {
-  const search = useSettingSearch({ label, description: hint, keywords });
-  return (
-    <section {...search} className="flex flex-col gap-2">
-      <h3 className={GROUP_TITLE}>{label}</h3>
-      {hintFirst && hint && <SettingDescription>{hint}</SettingDescription>}
-      {children}
-      {!hintFirst && hint && <SettingDescription>{hint}</SettingDescription>}
-    </section>
-  );
-}
-
-function Segmented<T extends string>({
-  label,
-  description,
-  value,
-  options,
-  keywords,
-  onSelect,
-}: {
-  label: string;
-  description: string;
-  value: T;
-  options: readonly T[];
-  keywords?: readonly string[];
-  onSelect: (value: T, event: MouseEvent<HTMLElement>) => void;
-}) {
-  const slab = useId();
-  return (
-    <SettingRow label={label} description={description} {...(keywords ? { keywords } : {})}>
-      <div role="group" aria-label={label} className={OPTION_GROUP}>
-        {options.map((option) => (
-          <Button
-            key={option}
-            size="sm"
-            variant="ghost"
-            aria-pressed={option === value}
-            className={cn(SEGMENT, SEGMENT_ROOMY, "capitalize")}
-            onClick={(event) => onSelect(option, event)}
-          >
-            {option === value && <SegmentSlab group={slab} className={SEGMENT_SLAB} />}
-            {option}
-          </Button>
-        ))}
-      </div>
-    </SettingRow>
   );
 }
 

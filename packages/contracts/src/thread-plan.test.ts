@@ -319,7 +319,7 @@ describe("planHeadline", () => {
     };
     expect(planHeadline(facts({ pendingRequests: [approval], status: "needsApproval" }))).toEqual({
       phase: "needsYou",
-      text: "Approve: git push origin fix/flaky-retry",
+      text: "Approve: Sends commits to the shared repository and reads the code’s history.",
       done: 1,
       total: 3,
     });

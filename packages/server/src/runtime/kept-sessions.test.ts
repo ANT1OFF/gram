@@ -5,182 +5,33 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import { describe, expect, it } from "@effect/vitest";
-import {
-  HOST_PROTOCOL_VERSION,
-  HostUnavailable,
-  HostId,
-  LOCAL_HOST_ID,
-  MessageId,
-  type RequestId,
-  type ThreadId,
-} from "@gram/contracts";
+import { HostId, MessageId, type RequestId, type ThreadId } from "@gram/contracts";
 import { HostFailed } from "@gram/contracts/host";
-import { Proc, ProcLive, Worktrees, WorktreesLive } from "@gram/git";
+import { ProcLive, WorktreesLive } from "@gram/git";
 import * as Context from "effect/Context";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import { DETACHED_GRACE_MS } from "../host/dial.ts";
-import { attachmentsOnHost, fileReadsOn } from "../host/file-reads.ts";
-import { filesOn } from "../host/files.ts";
-import { gitOn } from "../host/git.ts";
-import {
-  connectHost,
-  HOST_CAPABILITIES,
-  HOST_FEATURES,
-  type HostConnection,
-  type HostService,
-  serveHost,
-} from "../host/protocol.ts";
-import { reposOn } from "../host/repos.ts";
-import { type AppToolsAt, sessionsOnHost } from "../host/sessions.ts";
-import { watchedSocket } from "../host/socket-end.ts";
-import { terminalsOnHost } from "../host/terminals.ts";
-import { streamPair } from "../host/test-stream.ts";
 import type { McpEndpoint } from "@gram/agents";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { AgentHosts } from "./agent-hosts.ts";
 import { FakeAgentAdapter, FakeAgentControl } from "./fake-agent.ts";
 import { agentHostThroughHost } from "./host-agent-sessions.ts";
 import type { KeptSession } from "./kept-session.ts";
-import {
-  KeptSessions,
-  makeKeptSessions,
-  makeMachineKeptSessions,
-  readRecord,
-} from "./kept-sessions.ts";
-import { makeRuntimeTestLayer, replyStart, respondAsShown } from "./test-harness.ts";
+import { makeKeptSessions, makeMachineKeptSessions, readRecord } from "./kept-sessions.ts";
+import { replyStart, respondAsShown } from "./test-harness.ts";
 import { stopForShutdown } from "./shutdown.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
-
-const REPLY = MessageId.make("reply-1");
-
-const eventually = <A, E, R>(label: string, check: Effect.Effect<A | undefined | false, E, R>) =>
-  Effect.gen(function* () {
-    for (let i = 0; i < 500; i++) {
-      const value = yield* check;
-      if (value !== undefined && value !== false) return value;
-      yield* Effect.sleep("20 millis");
-    }
-    return yield* Effect.die(new Error(`timed out waiting for ${label}`));
-  });
-
-/**
- * This machine's host as the kept-running service has it: built once for the whole test, its
- * sessions on the fake agent, waiting for an app while none is connected (`graceFrom`).
- */
-const keptHost = (fake: AgentHosts["Service"], toolsAt?: AppToolsAt) =>
-  Effect.gen(function* () {
-    const proc = yield* Proc;
-    let connectedAt: number | undefined;
-    const service: HostService = {
-      hello: {
-        protocol: HOST_PROTOCOL_VERSION,
-        hostId: LOCAL_HOST_ID,
-        capabilities: HOST_CAPABILITIES,
-        features: HOST_FEATURES,
-        platform: "linux",
-        pid: 4242,
-      },
-      files: filesOn(proc),
-      reads: fileReadsOn(proc),
-      attachments: yield* attachmentsOnHost(mkdtempSync(join(tmpdir(), "gram-kept-attached-"))),
-      repos: reposOn(proc, "/nonexistent/gram-kept-repos"),
-      worktrees: yield* Worktrees,
-      git: gitOn(proc),
-      terminals: yield* terminalsOnHost,
-      sessions: yield* sessionsOnHost(
-        (kind) => fake.get(kind),
-        toolsAt ?? (() => Effect.die(new Error("no app tools in this test"))),
-        { graceFrom: () => connectedAt },
-      ),
-      scan: Effect.succeed({ listening: new Map(), children: new Map() }),
-    };
-    /** One app connected to it, for as long as `scope` stays open. */
-    const connect = (scope: Scope.Scope) =>
-      Effect.gen(function* () {
-        const { host, control } = yield* streamPair;
-        connectedAt = Date.now();
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            connectedAt = undefined;
-            host.destroy();
-          }),
-        );
-        yield* Effect.forkScoped(
-          Effect.flatMap(NodeSocket.fromDuplex(Effect.succeed(host)), (socket) =>
-            serveHost(socket, service),
-          ),
-        );
-        const ended = yield* Deferred.make<never, HostUnavailable>();
-        const socket = yield* NodeSocket.fromDuplex(Effect.succeed(control));
-        return yield* connectHost(
-          watchedSocket(
-            socket,
-            Deferred.fail(
-              ended,
-              new HostUnavailable({ hostId: LOCAL_HOST_ID, message: "The app quit." }),
-            ).pipe(Effect.asVoid),
-          ),
-          { hostId: LOCAL_HOST_ID, gone: Deferred.await(ended) },
-        );
-      }).pipe(Scope.provide(scope));
-    return { connect };
-  });
-
-/** One run of Gram: its runtime over `db`, with Claude's sessions on `connection`. */
-const gramRun = (
-  connection: HostConnection,
-  kept: KeptSessions["Service"],
-  fake: Context.Context<AgentHosts | FakeAgentControl>,
-  db: string,
-  /** Each open the runtime asks for: whether it came with the thread's app tools. */
-  opens: Array<{ readonly threadId: string | undefined; readonly appTools: boolean }> = [],
-) => {
-  const agents = Layer.effectContext(
-    Effect.sync(() => {
-      const inner = Context.get(fake, AgentHosts);
-      return Context.make(
-        AgentHosts,
-        AgentHosts.of({
-          get: (kind) =>
-            Effect.map(inner.get(kind), (agent) => {
-              const through = agentHostThroughHost(connection.sessions, connection.gone, agent, {
-                hooks: kept.hooks,
-                take: kept.take,
-              });
-              // No app tools: this runtime has no MCP endpoint for the host to reach them at.
-              return {
-                ...through,
-                open: (options) => {
-                  opens.push({
-                    threadId: options.threadId,
-                    appTools: options.appTools !== undefined,
-                  });
-                  const { appTools: _, ...rest } = options;
-                  return through.open(rest);
-                },
-              };
-            }),
-        }),
-      ).pipe(
-        Context.add(FakeAgentControl, Context.get(fake, FakeAgentControl)),
-        Context.add(KeptSessions, kept),
-      );
-    }),
-  );
-  return makeRuntimeTestLayer(
-    undefined,
-    undefined,
-    undefined,
-    agents,
-    ThreadStore.layerSqlite(db),
-  ).pipe(Layer.provideMerge(Layer.succeed(KeptSessions, kept)));
-};
+import {
+  REPLY,
+  eventually,
+  keptHost,
+  gramRun,
+  turnsEnded,
+  setUp,
+} from "./kept-sessions-harness.ts";
 
 const text = (delta: string) =>
   ({ type: "chunk", messageId: REPLY, chunk: { type: "text-delta", id: "t1", delta } }) as const;
@@ -415,23 +266,6 @@ describe("a session kept running after Gram quits", () => {
 
 const usage = (costUsd: number) =>
   ({ type: "usage", tokens: { inputTokens: 1, outputTokens: 1 }, costUsd }) as const;
-const turnsEnded = (threadId: ThreadId, turns: number) =>
-  Effect.gen(function* () {
-    const store = yield* ThreadStore;
-    return yield* eventually(
-      `turn ${turns} ended`,
-      store
-        .listTurns(threadId)
-        .pipe(
-          Effect.map((all) =>
-            all.length === turns && all.every((turn) => turn.endedAt !== undefined)
-              ? all
-              : undefined,
-          ),
-        ),
-    );
-  });
-
 const reply = (id: string, said: string) =>
   [
     { type: "status", status: "running" },
@@ -452,50 +286,6 @@ const reply = (id: string, said: string) =>
 
 describe("what a session kept running carries to the next Gram", () => {
   /** One host and one database for the Grams that run in a row. */
-  const setUp = Effect.gen(function* () {
-    const dir = mkdtempSync(join(tmpdir(), "gram-kept-"));
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
-    );
-    const fake = yield* Layer.build(FakeAgentAdapter);
-    const host = yield* keptHost(Context.get(fake, AgentHosts));
-    const control = Context.get(fake, FakeAgentControl);
-    const run = <A, E>(
-      f: Effect.Effect<A, E, ThreadRuntimes | ThreadStore>,
-      through: (sessions: HostConnection["sessions"]) => HostConnection["sessions"] = (s) => s,
-    ) =>
-      Effect.gen(function* () {
-        const connection = yield* host.connect(yield* Effect.scope);
-        const kept = yield* makeKeptSessions(
-          join(dir, "local-host", "sessions.json"),
-          connection.sessions,
-          connection.hello.pid,
-        );
-        const wrapped = { ...connection, sessions: through(connection.sessions) };
-        const context = yield* Layer.build(gramRun(wrapped, kept, fake, join(dir, "gram.db")));
-        return yield* Effect.gen(function* () {
-          const done = yield* f;
-          yield* stopForShutdown(() => {});
-          return done;
-        }).pipe(Effect.provide(context));
-      }).pipe(Effect.scoped);
-    const started = Effect.gen(function* () {
-      const runtimes = yield* ThreadRuntimes;
-      const thread = yield* runtimes.create({
-        projectRoot: "/srv/work/repo",
-        checkout: { kind: "worktree", path: "/srv/work/repo-wt", branch: "w" },
-        input: { text: "build the feature" },
-      } as never);
-      const session = yield* eventually(
-        "the session's first message",
-        Effect.sync(() =>
-          control.sessions.find((s) => s.options.threadId === thread.id && s.sent.length === 1),
-        ),
-      );
-      return { threadId: thread.id, session };
-    });
-    return { run, started, control };
-  });
   it.live(
     "counts its cost once: the agent's own counter goes on from where it was",
     () =>
@@ -800,7 +590,7 @@ describe("sessions left on joined machines", () => {
     disk: "disk-1",
   });
   /** Each test's own record, and a Gram that starts `at` over it. */
-  const setUp = Effect.gen(function* () {
+  const boots = Effect.gen(function* () {
     const dir = yield* Effect.acquireRelease(
       Effect.sync(() => mkdtempSync(join(tmpdir(), "gram-machine-sessions-"))),
       (made) => Effect.sync(() => rmSync(made, { recursive: true, force: true })),
@@ -812,7 +602,7 @@ describe("sessions left on joined machines", () => {
 
   it.effect("are the next Gram's to take up, each once and on its own machine", () =>
     Effect.gen(function* () {
-      const boot = yield* setUp;
+      const boot = yield* boots;
       yield* TestClock.setTime(Date.now());
       const first = yield* boot;
       expect(first.survivors.size).toBe(0);
@@ -830,9 +620,23 @@ describe("sessions left on joined machines", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("keep how far the last Gram came, once it let them go", () =>
+    Effect.gen(function* () {
+      const boot = yield* boots;
+      yield* TestClock.setTime(Date.now());
+      const first = yield* boot;
+      first.hooks.record(kept(one));
+      first.hooks.progress(one, kept(one).handle, 7);
+      first.hooks.progress(one, "another session's handle", 9);
+      first.detach();
+      first.hooks.progress(one, kept(one).handle, 8);
+      expect((yield* boot).take(one, BOX)?.handled).toBe(8);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("are still left when an event is confirmed, or one ends, after Gram let go", () =>
     Effect.gen(function* () {
-      const boot = yield* setUp;
+      const boot = yield* boots;
       yield* TestClock.setTime(Date.now());
       const first = yield* boot;
       first.hooks.record(kept(one));
@@ -849,7 +653,7 @@ describe("sessions left on joined machines", () => {
 
   it.effect("are none's once their machine's host has ended them", () =>
     Effect.gen(function* () {
-      const boot = yield* setUp;
+      const boot = yield* boots;
       yield* TestClock.setTime(Date.now());
       const first = yield* boot;
       first.hooks.record(kept(one));
@@ -861,7 +665,7 @@ describe("sessions left on joined machines", () => {
 
   it.effect("are none's after a Gram that died, or one that ended them", () =>
     Effect.gen(function* () {
-      const boot = yield* setUp;
+      const boot = yield* boots;
       yield* TestClock.setTime(Date.now());
       const died = yield* boot;
       died.hooks.record(kept(one));
@@ -883,7 +687,7 @@ describe("sessions left on joined machines", () => {
 
   it.effect("keep the time they were left while Gram restarts and their machine is away", () =>
     Effect.gen(function* () {
-      const boot = yield* setUp;
+      const boot = yield* boots;
       const start = Date.now();
       yield* TestClock.setTime(start);
       const first = yield* boot;
@@ -905,7 +709,7 @@ describe("sessions left on joined machines", () => {
 
   it.effect("are left to a Gram that started before this one stopped, which took none", () =>
     Effect.gen(function* () {
-      const boot = yield* setUp;
+      const boot = yield* boots;
       yield* TestClock.setTime(Date.now());
       const old = yield* boot;
       old.hooks.record(kept(one));
@@ -925,7 +729,7 @@ describe("sessions left on joined machines", () => {
 
   it.effect("are not taken up any more once their thread's session couldn't open", () =>
     Effect.gen(function* () {
-      const boot = yield* setUp;
+      const boot = yield* boots;
       yield* TestClock.setTime(Date.now());
       const first = yield* boot;
       first.hooks.record(kept(one));
@@ -944,7 +748,7 @@ describe("sessions left on joined machines", () => {
 
   it.effect("keep where the count of their cost stood, as of the last event confirmed", () =>
     Effect.gen(function* () {
-      const boot = yield* setUp;
+      const boot = yield* boots;
       yield* TestClock.setTime(Date.now());
       const first = yield* boot;
       first.hooks.record(kept(one));

@@ -21,6 +21,7 @@ import {
   shortcutOptionAt,
   types,
 } from "@/orchestration/ask-keys";
+import { ApprovalCautions } from "@/thread/plain-request-view";
 import { AskChoices, Kbd, MoreText, optionHint, SendAnswer } from "@/orchestration/ask-choices";
 import {
   answerRule,
@@ -437,24 +438,7 @@ function QuietCard({
           {ask.lead}
           {ask.count > 1 && <span className="text-muted-foreground"> × {ask.count}</span>}
         </p>
-        {ask.command !== undefined && (
-          <pre
-            data-testid="quiet-command"
-            className="overflow-x-auto rounded-(--radius-sm) bg-muted/50 p-2 font-mono text-meta break-all whitespace-pre-wrap"
-          >
-            {ask.command}
-          </pre>
-        )}
-        {ask.extras.length > 0 && (
-          <p className="font-mono text-meta break-all text-muted-foreground">
-            {ask.extras.map((field, at) => (
-              <span key={field.label}>
-                {at > 0 && " · "}
-                {field.label}: <span className="text-foreground">{field.value}</span>
-              </span>
-            ))}
-          </p>
-        )}
+        <ApprovalCautions {...ask.plain} />
         <p className="text-body text-muted-foreground">{ask.context}</p>
         {ask.description !== undefined && ask.description.trim() !== "" && (
           <MoreText

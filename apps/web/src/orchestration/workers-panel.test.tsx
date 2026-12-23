@@ -252,7 +252,7 @@ describe("the Workers list", () => {
     expect(within(group("working")).getByTestId("workers-group-count").textContent).toBe("1");
     expect(within(group("working")).getByText("Title of run")).toBeTruthy();
     // How many are on, and how many are done, beside its name; no workspace named.
-    expect(screen.getByTestId("workers-panel-counts").textContent).toBe("1 · 1 done");
+    expect(screen.getByTestId("workers-panel-counts").textContent).toBe("1 open · 1 done");
 
     // Done starts folded, its count still said.
     expect(heading("done").getAttribute("aria-expanded")).toBe("false");

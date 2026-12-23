@@ -140,7 +140,7 @@ test("Allow on a notification answers the ask through the one path, and it is go
   await openOrchestrator(page, made.orchestratorThreadId);
   // The Undo line above the orchestrator's composer keeps it: the same held answer, not a second path.
   await expect(page.getByTestId("inbox-line-undo")).toContainText("Allowed 3");
-  const listed = page.getByTestId("inbox-item").filter({ hasText: PUSH });
+  const listed = page.getByTestId("inbox-item").filter({ hasText: /shared repository\..*\+2/ });
   await inboxEntry(page).click();
   await expect(page.getByTestId("inbox")).toBeVisible();
   await expect(listed).toHaveCount(0);
@@ -187,7 +187,8 @@ test("a command the banner would cut offers Open only, which shows it whole in t
   await expect(page).toHaveURL(new RegExp(`/t/${made.orchestratorThreadId}$`));
   await expect(page.getByTestId("inbox")).toBeVisible();
   const current = page.getByTestId("inbox-detail").getByTestId("ask-item");
-  await expect(current.getByTestId("ask-command")).toHaveText(LONG);
+  await current.getByTestId("ask-details").click();
+  await expect(current.getByTestId("approval-subject")).toHaveText(LONG);
 });
 
 /** A short command that fits a banner whole. */

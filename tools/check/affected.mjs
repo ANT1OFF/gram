@@ -23,6 +23,23 @@ const GLOBAL = [
 /** Paths no Vitest project reads: prose and repository plumbing the static stages cover. */
 const NO_TESTS = [/\.md$/, /^docs\//, /^\.github\//, /^\.gram\//, /^\.agents\//, /^\.claude\//];
 
+/**
+ * Files a workspace reads from outside those it uses, by path. affected.test.mjs fails on a read
+ * this table lacks.
+ */
+export const READS = [
+  {
+    path: /^apps\/web\/src\/thread\/[\w-]+\.fixture\.json$/,
+    by: ["packages/server"],
+  },
+  { path: /^apps\/web\/(public(\/|$)|scripts\/dev-ports\.mjs$)/, by: ["apps/desktop"] },
+  { path: /^packages\/agents\/fixtures\/claude\//, by: ["packages/contracts"] },
+  { path: /^docs\/orchestration\/playbooks\//, by: ["packages/server", "apps/desktop"] },
+  { path: /^tools\/(classify-ci|check-ci-source|qualify-ci)\.mjs$/, by: ["packages/git"] },
+  { path: /^tools\/notices\//, by: ["apps/desktop", "apps/web"] },
+  { path: /^tools\/sherpa-onnx(\/|$)/, by: ["apps/desktop"] },
+];
+
 /** Every workspace: its directory, package name, Vitest project and the workspaces it uses. */
 export function workspaces(root) {
   const list = [];
@@ -87,7 +104,10 @@ export function affected(changed, graph) {
   const direct = new Set();
   let tools = false;
   const unowned = [];
+  const readers = new Set();
   for (const path of changed) {
+    for (const { path: read, by } of READS)
+      if (read.test(path)) by.forEach((dir) => readers.add(dir));
     const owner = graph.find((ws) => path.startsWith(`${ws.dir}/`));
     if (owner !== undefined) direct.add(owner.dir);
     else if (path.startsWith("tools/")) tools = true;
@@ -102,7 +122,7 @@ export function affected(changed, graph) {
       projects: [...graph.map((ws) => ws.project), "tools"],
     };
   }
-  const closure = new Set(direct);
+  const closure = new Set([...direct, ...readers]);
   for (let grew = true; grew;) {
     grew = false;
     for (const ws of graph) {

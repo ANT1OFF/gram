@@ -1,9 +1,11 @@
 import { AppToolError, IssueArea, IssueKind, type ComposedIssue } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { defineAppTool } from "../app-tools/definition.ts";
 import { AppToolRegistry } from "../app-tools/registry.ts";
+import { runByPlatform, ServerConfig } from "../config.ts";
 import { IssueReporter, MAX_ISSUE_HITS } from "./reporter.ts";
 
 const describeIssue = (issue: ComposedIssue): string =>
@@ -11,10 +13,11 @@ const describeIssue = (issue: ComposedIssue): string =>
 
 /**
  * `report_issue` and `search_issues`: an agent in any harness can check Gram's tracker for
- * a duplicate and file a bug, feature request or question on it.
+ * a duplicate and file a bug, feature request or question on it. Not on a server a platform runs.
  */
 export const IssueAppToolsLive = Layer.effectDiscard(
   Effect.gen(function* () {
+    if (runByPlatform(Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig)))) return;
     const registry = yield* AppToolRegistry;
     const reporter = yield* IssueReporter;
 

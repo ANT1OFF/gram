@@ -24,7 +24,9 @@ test("streams a scripted thread, approves a request and sends a queued message",
   await expect(queue.getByTestId("queue-item")).toContainText("also update the changelog");
 
   const approval = page.getByTestId("approval-card");
-  await expect(approval).toContainText("git push origin fix/flaky-retry", { timeout: 20_000 });
+  await expect(approval).toContainText("Sends commits to the shared repository.", {
+    timeout: 20_000,
+  });
   await approval.getByTestId("approval-allow").click();
   await expect(approval).toBeHidden();
 

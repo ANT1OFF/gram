@@ -42,7 +42,7 @@ export function AskStack({
       data-count={needs.length}
       data-open={unfolded || undefined}
       aria-label="Waiting on you"
-      className="flex shrink-0 flex-col"
+      className="companion-asks flex shrink-0 flex-col"
     >
       <ol
         className={cn(
@@ -74,11 +74,6 @@ export function AskStack({
               </span>
               <span data-testid="companion-ask-title" className="line-clamp-2 text-body">
                 {item.title}
-                {item.command !== undefined && (
-                  <code className="ml-1.5 font-mono text-meta text-muted-foreground">
-                    {item.command}
-                  </code>
-                )}
               </span>
             </button>
             {index === 0 && more > 0 && (

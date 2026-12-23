@@ -68,15 +68,20 @@ describe("the ask stack's asks", () => {
     expect(askOf(one!).context).toBe("Title of a");
   });
 
-  it("makes equal pushes one ask that shows the exact command and answers them all", () => {
+  it("makes equal pushes one ask that says what they do, holds the exact command and answers them all", () => {
     const [group] = groupInbox([
       entry("a", "mail", push("r-a")),
       entry("b", "mail", push("r-b")),
       entry("c", "mail", push("r-c")),
     ]);
     const ask = askOf(group!);
-    expect(ask.command).toBe("git push -u origin feat/mail-trigger");
-    expect(ask.lead).toBe("Allow");
+    expect(ask.lead).toBe("Sends commits to the shared repository.");
+    expect(ask.plain?.marks).toEqual(["Sends or publishes"]);
+    expect(ask.details).toMatchObject({
+      kind: "request",
+      more: "Show the full command",
+      subject: "git push -u origin feat/mail-trigger",
+    });
     expect(ask.count).toBe(3);
     expect(ask.key).toBe("r-a,r-b,r-c");
     expect(ask.context).toBe("mail · Title of a and 2 more");
@@ -113,7 +118,7 @@ describe("the ask stack's asks", () => {
     expect(askOf(groupInbox([entry("a", undefined, once)])[0]!).options).toHaveLength(2);
   });
 
-  it("names a tool that isn't a command beside its exact subject", () => {
+  it("says what a tool that isn't a command does, and to what", () => {
     const write: ApprovalRequest = {
       ...push("r-w"),
       toolName: "Write",
@@ -121,8 +126,8 @@ describe("the ask stack's asks", () => {
       input: { file_path: "docs/setup.md", content: "…" },
     };
     const ask = askOf(groupInbox([entry("a", "docs", write)])[0]!);
-    expect(ask.lead).toBe("Allow Write");
-    expect(ask.command).toBe("docs/setup.md");
+    expect(ask.lead).toBe("Writes docs/setup.md.");
+    expect(ask.details).toMatchObject({ more: "Show the full request", subject: "docs/setup.md" });
     expect(ask.options.map((option) => option.label)).toEqual(["Allow once", "Deny"]);
   });
 
@@ -258,15 +263,41 @@ describe("the ask stack's asks", () => {
       { ...entry("a", "mail", timed), checkout: { path: "/w/a", branch: "feat/a" } },
     ]);
     const ask = askOf(group!);
-    expect(ask.extras).toEqual([{ label: "timeout", value: "600000" }]);
-    expect(ask.description).toBe("Publish the branch.");
+    expect(ask.details).toMatchObject({
+      fields: [
+        { label: "tool", value: "Bash" },
+        { label: "timeout", value: "600000" },
+        { label: "the agent says", value: "Publish the branch." },
+      ],
+    });
+    expect(ask.description).toBe("The agent says: “Publish the branch.”");
     expect(ask.members).toEqual([
       { title: "Title of a", project: undefined, checkout: { path: "/w/a", branch: "feat/a" } },
     ]);
-    // Nothing in the input beyond what the lines show: no Details for it.
-    expect(ask.details).toBeUndefined();
-    const long: ApprovalRequest = { ...push("r-l"), input: { command: "x", env: "y".repeat(200) } };
-    expect(askOf(groupInbox([entry("a", "mail", long)])[0]!).details?.kind).toBe("json");
+    // An argument that could change what the command does is told of before the press, and is whole.
+    const env = "y".repeat(200);
+    const other = askOf(
+      groupInbox([entry("a", "mail", { ...push("r-l"), input: { command: "ls", env } })])[0]!,
+    );
+    expect(other.plain?.caution).toBe(
+      "It comes with settings of its own. Read the full command before you approve.",
+    );
+    expect(other.details).toMatchObject({ fields: [{}, { label: "env", value: env }] });
+  });
+
+  it("keeps an approval its runtime warns of apart from the same command without the warning", () => {
+    const warned: ApprovalRequest = { ...push("r-w"), warnings: ["Runs outside the sandbox."] };
+    const groups = groupInbox([
+      entry("a", "mail", push("r-a")),
+      entry("b", "mail", warned),
+      entry("c", "mail", push("r-c")),
+    ]);
+    expect(groups.map((group) => group.entries.length)).toEqual([2, 1]);
+    const ask = askOf(groups[1]!);
+    expect(ask.plain?.caution).toBe("Runs outside the sandbox.");
+    expect(ask.details).toMatchObject({
+      fields: expect.arrayContaining([{ label: "warning", value: "Runs outside the sandbox." }]),
+    });
   });
 
   it("puts the orchestrator's own asks first, keeps what needs reading in its cards", () => {

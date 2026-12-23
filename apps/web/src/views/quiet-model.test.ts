@@ -20,7 +20,6 @@ const ask = (key: string, threadId?: string): Ask => ({
   ids: [key],
   icon: "approval",
   lead: key,
-  extras: [],
   members: [],
   count: 1,
   context: "",

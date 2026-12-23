@@ -33,6 +33,7 @@ import {
   claimedHere,
   forgetReclaimed,
   isLegacyRelayed,
+  type AtRest,
   RECLAIMED_EVERY,
 } from "./signed-in-reclaim.ts";
 import {
@@ -661,13 +662,14 @@ export const SignedInWorkersLive = Layer.effect(
     yield* askOnDrop(port, hosts);
     const misses = new Map<string, number>();
     const stopMisses = new Map<string, number>();
+    const atRest: AtRest = new Map();
     const heardFrom = (server: WorkerMachineServer) => {
       hosts.hostedLogo?.(server.origin, server.logo);
       return adopt(server);
     };
     yield* port.server().pipe(
       Effect.tap((answered) => Effect.sync(() => answered.ok && heardFrom(answered.server))),
-      Effect.andThen(forgetReclaimed(port, hosts, misses, asleep, sent)),
+      Effect.andThen(forgetReclaimed(port, hosts, misses, asleep, sent, atRest)),
       Effect.tap(() => Effect.sync(() => sync(false))),
       Effect.andThen(
         settleOwedStops(

@@ -43,6 +43,8 @@ export default defineConfig({
         "gram-web": fileURLToPath(new URL("./src/embed/index.ts", import.meta.url)),
         // Gram's own controls for the embedding app's pages: the same modules the app runs.
         "gram-web-kit": fileURLToPath(new URL("./src/embed/kit.ts", import.meta.url)),
+        // Its look's settings, on the app's own store, so the app mounted later has what was picked.
+        "gram-web-look": fileURLToPath(new URL("./src/embed/look.tsx", import.meta.url)),
       },
       // The entry's exports are the package's: keep them as written.
       preserveEntrySignatures: "strict",

@@ -593,10 +593,7 @@ function useAskQuestion(askKey: string | undefined): string | undefined {
   for (const each of asks) {
     const ask = each.asks.find((a) => a.key === askKey);
     if (ask === undefined) continue;
-    return (
-      ask.worker?.question.question ??
-      [ask.lead, ask.command].filter((part) => part !== undefined && part !== "").join(" ")
-    );
+    return ask.worker?.question.question ?? ask.lead;
   }
   return undefined;
 }

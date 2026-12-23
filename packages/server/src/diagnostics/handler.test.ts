@@ -10,7 +10,7 @@ import { MAX_LINE_CHARS } from "../app-tools/diagnostics-tools.ts";
 import { AppToolRegistry, bindAppTools } from "../app-tools/registry.ts";
 import { localDay } from "../logging/daily-file.ts";
 import { ServerLog } from "../logging/service.ts";
-import { makeRuntimeTestLayer } from "../runtime/test-harness.ts";
+import { makeRuntimeTestLayer, TEST_CONFIG } from "../runtime/test-harness.ts";
 import { editorHandlers } from "../rpc/handlers/editor.ts";
 import { type LaunchSpec, Opener } from "../platform/opener.ts";
 import { diagnosticsHandlers } from "./handler.ts";
@@ -70,6 +70,22 @@ describe("diagnostics handlers", () => {
       yield* handlers["app.openLogsFolder"]();
       expect(opened).toEqual([logDir]);
     }).pipe(Effect.provide(makeRuntimeTestLayer())),
+  );
+
+  it.effect("registers no read_app_logs where a platform runs the server", () =>
+    Effect.gen(function* () {
+      yield* diagnosticsHandlers.pipe(Effect.provide(logAt(yield* tempLogDir)));
+      const names = (yield* AppToolRegistry).definitions.map((d) => d.descriptor.name);
+      expect(names).not.toContain("read_app_logs");
+    }).pipe(
+      Effect.provide(
+        makeRuntimeTestLayer(undefined, undefined, {
+          ...TEST_CONFIG,
+          embedding: true,
+          headless: true,
+        }),
+      ),
+    ),
   );
 
   it.effect(

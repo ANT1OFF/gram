@@ -70,7 +70,7 @@ export function WorkersPanelHeader({
               data-testid="workers-panel-counts"
               className="truncate font-normal text-muted-foreground tabular-nums"
             >
-              {counts.live}
+              {counts.live} open
               {counts.done > 0 && ` · ${counts.done} done`}
             </span>
           )}

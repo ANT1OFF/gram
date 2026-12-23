@@ -28,6 +28,8 @@ export * from "./codex-home.ts";
 export * from "./custom-models.ts";
 export * from "./domain.ts";
 export * from "./approval-words.ts";
+export { commandWords, notAllRead, ownWords, type CommandWords } from "./command-words.ts";
+export * from "./plain-approval.ts";
 export * from "./worktree-hooks.ts";
 export * from "./gateway-kinds.ts";
 export * from "./thread-title.ts";

@@ -12,7 +12,7 @@ import { answerAsMemberForTests } from "../embedding/ask-answer-kit.ts";
 import { LaunchChecksCache } from "../launch-checks/handler.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { DEPLOYMENT_APPROVAL } from "../runtime/answer-reach.ts";
-import { RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
+import { makeRuntimeTestLayer, TEST_CONFIG, waitFor } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import {
   composeIssue,
@@ -61,18 +61,20 @@ const checks: LaunchChecks = {
   ghSignedIn: true,
 };
 
-const TestLayer = IssueAppToolsLive.pipe(
-  Layer.provideMerge(IssueReporter.layer),
-  Layer.provide(FakeGh),
-  Layer.provide(
-    Layer.succeed(LaunchChecksCache, {
-      get: () => Effect.succeed(checks),
-      latest: Effect.succeed(checks),
-      changes: Stream.empty,
-    }),
-  ),
-  Layer.provideMerge(RuntimeTestLayer),
-);
+const issueLayer = (config = TEST_CONFIG) =>
+  IssueAppToolsLive.pipe(
+    Layer.provideMerge(IssueReporter.layer),
+    Layer.provide(FakeGh),
+    Layer.provide(
+      Layer.succeed(LaunchChecksCache, {
+        get: () => Effect.succeed(checks),
+        latest: Effect.succeed(checks),
+        changes: Stream.empty,
+      }),
+    ),
+    Layer.provideMerge(makeRuntimeTestLayer(undefined, undefined, config)),
+  );
+const TestLayer = issueLayer();
 
 const HOME = homedir();
 const OS = `${osType()} ${release()} (${process.platform} ${process.arch})`;
@@ -431,6 +433,16 @@ describe("search_issues", () => {
       ]);
       expect(yield* (yield* ThreadStore).listRequests(thread.id)).toEqual([]);
     }).pipe(Effect.provide(TestLayer)),
+  );
+});
+
+describe("a server a platform runs", () => {
+  it.effect("offers no issue tools", () =>
+    Effect.gen(function* () {
+      const names = (yield* AppToolRegistry).definitions.map((d) => d.descriptor.name);
+      expect(names).not.toContain("report_issue");
+      expect(names).not.toContain("search_issues");
+    }).pipe(Effect.provide(issueLayer({ ...TEST_CONFIG, embedding: true, headless: true }))),
   );
 });
 

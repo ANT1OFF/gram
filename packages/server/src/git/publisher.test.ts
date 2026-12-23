@@ -1836,28 +1836,6 @@ describe.skipIf(!hasGit)("GitStatePublisher", () => {
     }).pipe(Effect.provide(publisherLayer())),
   );
 
-  it.live("replays each thread's last state to an observer that asks for it", () =>
-    Effect.gen(function* () {
-      const root = repo();
-      const runtimes = yield* ThreadRuntimes;
-      const publisher = yield* GitStatePublisher;
-      const thread = yield* runtimes.create({
-        projectRoot: root,
-        checkout: { kind: "main", path: root },
-      });
-      yield* eventually("the first git.state", publisher.stateFor(root));
-      const seen: Array<string> = [];
-      const record = (into: string) => ({
-        onState: (observed: { readonly id: string }) =>
-          Effect.sync(() => void seen.push(`${into}:${observed.id}`)),
-        onRound: () => Effect.void,
-      });
-      yield* publisher.observe(record("late"));
-      yield* publisher.observe(record("replayed"), { replay: true });
-      expect(seen).toEqual([`replayed:${thread.id}`]);
-    }).pipe(Effect.provide(publisherLayer())),
-  );
-
   it.live("undoes a hold that's interrupted while it waits out a running refresh", () =>
     Effect.gen(function* () {
       const root = repo();

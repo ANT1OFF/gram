@@ -83,6 +83,11 @@ export function createThemeStore(storage?: StateStorage) {
 
 export const themeStore = createThemeStore();
 
+/** Reads the look this browser keeps again, for a page that was up while something else wrote it. */
+export function rereadTheme(): void {
+  if ("persist" in themeStore) void themeStore.persist.rehydrate();
+}
+
 export function useThemeStore<T>(selector: (state: ThemeState) => T): T {
   return useStore(themeStore, selector);
 }

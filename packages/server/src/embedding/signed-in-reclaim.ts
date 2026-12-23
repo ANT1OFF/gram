@@ -28,9 +28,37 @@ export const isLegacyRelayed = (
 export const RECLAIMED_EVERY = Duration.minutes(10);
 
 /**
+ * How often one at rest for `RESTED_AFTER` is asked after. Work here that wants it asks for itself
+ * (`wakeSignedIn`), and each ask can wake a hosted server that sleeps, or keep it awake.
+ */
+export const RESTED_ASKED_EVERY = Duration.hours(12);
+
+/** How long one is at rest before it is asked after rarely: its server may start it again itself. */
+export const RESTED_AFTER = Duration.hours(1);
+
+/**
+ * Each machine at rest, by id: since when it is stopped or failed (its server's `since`, or when
+ * that was first heard) or, for a legacy one, not known (`unknown`), and when that was last
+ * answered (`at`). It ends with the next start of its name (`starts`, as `StartsSent` counts them).
+ */
+export type AtRest = Map<string, Rest>;
+
+type Rest = {
+  readonly since: number;
+  readonly at: number;
+  readonly starts: number;
+  readonly unknown: boolean;
+};
+
+const askedRarely = (rest: Rest, now: number) =>
+  rest.at - rest.since >= Duration.toMillis(RESTED_AFTER) &&
+  now - rest.at < Duration.toMillis(RESTED_ASKED_EVERY);
+
+/**
  * Forgets each relayed worker machine that is offline and that its server answers it doesn't know
  * (`…/status` 404 `not_found`, `RECLAIMED_AFTER_MISSES` passes in a row): reclaimed there once
- * released, or removed. Online ones aren't asked. Nothing else forgets one a server started.
+ * released, or removed. Online ones aren't asked, and with `atRest`, one at rest
+ * is asked rarely (`RESTED_ASKED_EVERY`). Nothing else forgets one a server started.
  */
 export const forgetReclaimed = (
   port: WorkerMachinePortShape,
@@ -40,6 +68,8 @@ export const forgetReclaimed = (
   misses: Map<string, number> = new Map(),
   asleep?: Set<string>,
   sent?: StartsSent,
+  atRest?: AtRest,
+  now: () => number = Date.now,
 ) =>
   Effect.gen(function* () {
     for (const machine of hosts.list()) {
@@ -47,9 +77,18 @@ export const forgetReclaimed = (
       if (machine.onlineSince !== undefined) {
         misses.delete(machine.id);
         asleep?.delete(machine.name);
+        atRest?.delete(machine.id);
         continue;
       }
       const before = sentOf(sent, machine.name);
+      const last = atRest?.get(machine.id);
+      const rest =
+        last?.starts === before && (last.unknown || asleep?.has(machine.name) === true)
+          ? last
+          : undefined;
+      if (rest !== undefined && askedRarely(rest, now())) continue;
+      const restsSince = (unknown: boolean, since = rest?.since ?? now()) =>
+        atRest?.set(machine.id, { since, at: now(), starts: before, unknown });
       const answered = yield* port.call(
         machine.via,
         "status",
@@ -66,6 +105,7 @@ export const forgetReclaimed = (
         asleep?.delete(machine.name);
       if (asleep !== undefined && (phase === "stopped" || phase === "failed")) {
         misses.delete(machine.id);
+        restsSince(false, status?.since);
         if (!asleep.has(machine.name)) {
           asleep.add(machine.name);
           port.unrelay(machine.name);
@@ -78,8 +118,11 @@ export const forgetReclaimed = (
       }
       if (!isNotFound(answered) || isLegacyRelayed(machine)) {
         misses.delete(machine.id);
+        if (isNotFound(answered)) restsSince(true);
+        else if (phase !== undefined) atRest?.delete(machine.id);
         continue;
       }
+      atRest?.delete(machine.id);
       const missed = (misses.get(machine.id) ?? 0) + 1;
       if (missed < RECLAIMED_AFTER_MISSES) {
         misses.set(machine.id, missed);

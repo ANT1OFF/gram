@@ -1687,7 +1687,7 @@ export const GitStatePublisherLive = Layer.effectContext(
         Effect.gen(function* () {
           observers.push(observer);
           if (options?.replay !== true) return;
-          for (const { thread } of yield* runtimes.snapshot) {
+          for (const thread of yield* store.listThreads) {
             const state = published.get(thread.id);
             if (state !== undefined) yield* observer.onState(thread, state);
           }

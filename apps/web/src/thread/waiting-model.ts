@@ -1,6 +1,5 @@
 import {
   HELPER_RESOLVE_UNDO_MS,
-  approvalSubject,
   isWaitLink,
   waitViewOf,
   type MemoryQuestion,
@@ -19,7 +18,7 @@ import {
 
 import type { InboxEntry } from "@/orchestration/inbox-model";
 
-import { browserAskLine } from "./request-model";
+import { plainRequest } from "./plain-request";
 
 /** The part of a `ThreadSummary` Waiting on you reads. */
 export interface WaitsOf {
@@ -224,9 +223,7 @@ const questionView = (
 const requestTitle = (request: PendingRequest): string => {
   switch (request.kind) {
     case "approval":
-      return (
-        browserAskLine(request) ?? `${request.displayName}: ${oneLine(approvalSubject(request))}`
-      );
+      return plainRequest(request).says;
     case "question":
       return oneLine(request.questions[0]?.question ?? "A question");
     case "plan":

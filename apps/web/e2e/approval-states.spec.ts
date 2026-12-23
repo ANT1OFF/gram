@@ -9,8 +9,13 @@ test("a call held at its approval waits, then runs and finishes once allowed", a
   const card = page.getByTestId("approval-card");
   await card.waitFor();
   const row = page.locator('[data-testid="tool-card"][data-tool="Bash"]').last();
-  // The card shows the whole command, so the call's own row steps aside until it is answered.
+  // The card holds the whole command, one press away, so the call's own row steps aside until it is answered.
   await expect(card).toHaveAccessibleName("Push fix/flaky-retry?");
+  await expect(card.getByTestId("approval-says")).toHaveText(
+    "Sends commits to the shared repository.",
+  );
+  await expect(card.getByTestId("approval-subject")).toHaveCount(0);
+  await card.getByTestId("approval-details").click();
   await expect(card.getByTestId("approval-subject")).toHaveText("git push origin fix/flaky-retry");
   await expect(row).toContainText("Waiting for your approval");
   await expect(row).toBeHidden();

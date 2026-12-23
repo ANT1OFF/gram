@@ -186,7 +186,10 @@
         "packages/server/src/runtime/server-approvals.ts",
         "packages/server/src/app-tools/**",
         "packages/server/src/waits/**",
-        "apps/web/src/thread/waiting-*"
+        "apps/web/src/thread/waiting-*",
+        "apps/web/src/thread/plain-request*",
+        "packages/contracts/src/command-*.ts",
+        "packages/contracts/src/plain-approval.ts"
       ],
       "tests": [
         "apps/web/src/orchestration/ask-*.test.ts",
@@ -195,7 +198,8 @@
         "apps/web/e2e/{approval,ask,worker-question}*.spec.ts",
         "packages/server/src/app-tools/**/*.test.ts",
         "packages/server/src/waits/**/*.test.ts",
-        "apps/web/src/thread/waiting-*.test.ts*"
+        "apps/web/src/thread/waiting-*.test.ts*",
+        "packages/contracts/src/{command-words,plain-approval}.test.ts"
       ],
       "docs": [
         "docs/AGENTS_AND_FEATURES.md#app-tool-approval-results",

@@ -117,10 +117,15 @@ writeFileSync(
       sideEffects: true,
       exports: {
         ".": { types: "./gram-web.d.ts", default: "./gram-web.js" },
+        "./command-words": {
+          types: "./gram-web-command-words.d.ts",
+          default: "./gram-web-command-words.js",
+        },
         "./follow": { types: "./gram-web-follow.d.ts", default: "./gram-web-follow.js" },
         "./kit": { types: "./gram-web-kit.d.ts", default: "./gram-web-kit.js" },
         "./kit-lite": { types: "./gram-web-kit-lite.d.ts", default: "./gram-web-kit-lite.js" },
         "./kit-lite.css": "./gram-web-kit-lite.css",
+        "./look": { types: "./gram-web-look.d.ts", default: "./gram-web-look.js" },
         "./style.css": "./gram-web.css",
         "./theme.css": "./theme.css",
         "./classes.txt": "./classes.txt",

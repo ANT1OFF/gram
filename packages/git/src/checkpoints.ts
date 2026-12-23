@@ -7,6 +7,7 @@ import { MAX_DIFF_READ_BYTES, parseGitDiffCapped, type DiffFile } from "./diff.t
 import { FILE_DIFF_GIT_ARGS } from "./diff-file.ts";
 import { CheckpointError } from "./errors.ts";
 import { git, gitFailMsg } from "./exec.ts";
+import { worktreeLinks } from "./own-worktrees.ts";
 import { Proc, type ProcOutput } from "./proc.ts";
 import {
   fail,
@@ -49,7 +50,8 @@ const refsUnder = (top: string, prefix: string) =>
 /**
  * Write the current working tree as a tree object through a private index. The user's index is copied
  * first purely as a stat cache, so `add -A` doesn't rehash every file. Undo never trusts this: it
- * reads the files themselves (`turn-undo.ts`).
+ * reads the files themselves (`turn-undo.ts`). The repository's other worktrees inside it are left
+ * out (`worktreeLinks`).
  */
 export const writeWorktreeTree = (top: string) =>
   Effect.scoped(
@@ -68,6 +70,9 @@ export const writeWorktreeTree = (top: string) =>
         fs.utimesSync(indexFile, atime, mtime);
       } else yield* run(top, ["read-tree", "--empty"], env);
       yield* run(top, ["add", "-A", "--", "."], env);
+      const links = yield* worktreeLinks(top, env);
+      if (links.length > 0)
+        yield* run(top, ["update-index", "--force-remove", "--", ...links], env);
       return (yield* run(top, ["write-tree"], env)).stdout.trim();
     }),
   );

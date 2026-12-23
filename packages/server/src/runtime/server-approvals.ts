@@ -489,6 +489,13 @@ export const makeServerApprovals = ({
         return yield* new RequestNotFound({ threadId, requestId });
       if (shown === undefined && card?.shown !== undefined)
         return yield* new InvalidState({ message: KEYLESS_ANSWER, threadId });
+      if (
+        answer.kind === "approval" &&
+        answer.decision === "allow" &&
+        card?.kind === "approval" &&
+        card.allowWithheld !== undefined
+      )
+        return yield* new InvalidState({ message: card.allowWithheld, threadId });
       const confirmed = (given: RequestAnswer): Confirmed => ({ answer: given, asked, card });
       if (decisions === undefined || answer.kind !== "approval" || answer.decision !== "allow") {
         return confirmed(answer);
