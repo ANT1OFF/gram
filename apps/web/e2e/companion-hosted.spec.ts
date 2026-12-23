@@ -104,7 +104,9 @@ test("before its conversation is in, what is typed waits in the box; another acc
   await scene(page, { problem: { kind: "signIn", text: "You're signed out of Example." } });
   const box = bubble.locator("#companion-input");
   await box.fill("yes");
-  await expect(send).toBeDisabled();
+  const blocked = bubble.getByRole("button", { name: "Send", exact: true, includeHidden: true });
+  await expect(blocked).toBeDisabled();
+  await expect(blocked).toBeHidden();
   await box.press("Enter");
   await expect(box).toHaveValue("yes");
 

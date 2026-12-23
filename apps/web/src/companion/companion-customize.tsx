@@ -21,7 +21,7 @@ import { useWorkspaces } from "@/orchestration/use-orchestration";
 
 import { GlobalKeysField } from "./companion-keys";
 import { QuietControls } from "./companion-quiet";
-import { PEBBLE, WINDOW_GLASS_ALPHA } from "./companion-skin";
+import { MIST_ALPHA } from "./companion-skin";
 import { BACKDROP_RANGE, useCompanion } from "./companion-store";
 import { focusChoice } from "./companion-focus";
 import { hostedChoice, hostedName } from "./companion-hosted";
@@ -42,10 +42,6 @@ const RECONNECT_WORDS = {
   none: "No session to reconnect yet",
   failed: "Couldn't reconnect",
 } as const;
-
-/** The glass's opacity when the person hasn't picked one: stronger in its own window, over the desktop. */
-export const defaultBackdrop = (windowed: boolean): number =>
-  windowed ? WINDOW_GLASS_ALPHA : PEBBLE.glass.alpha;
 
 /** The custom property the glass reads the person's opacity from, or nothing to keep the skin's. */
 export const backdropStyle = (backdrop: number | undefined): string | undefined =>
@@ -334,7 +330,7 @@ export function Customize({
   const setAnimations = useCompanion((s) => s.setAnimations);
   const dedicated = useCompanion((s) => s.dedicated);
   const setDedicated = useCompanion((s) => s.setDedicated);
-  const shown = backdrop ?? defaultBackdrop(windowed);
+  const shown = backdrop ?? MIST_ALPHA;
   const percent = Math.round(shown * 100);
 
   const host = useCompanionHost();

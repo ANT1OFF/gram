@@ -179,7 +179,19 @@ test("the bubble shows the talk and its box: a reply is there at once and stays 
   await expect(bubble.getByTestId("companion-sends")).toHaveCount(0);
 });
 
-test("the box shows no words until typed in; its buttons sit behind the +, hovering shows none, the + opens them on one line, and typed text still wraps", async ({
+const divider = (bubble: Locator) =>
+  bubble.locator("form").evaluate((form) => {
+    const rule = getComputedStyle(form, "::before");
+    return {
+      width: parseFloat(rule.width),
+      left: parseFloat(rule.left),
+      right: parseFloat(rule.right),
+      thickness: parseFloat(rule.height) * new DOMMatrix(rule.transform).d,
+      mask: rule.maskImage,
+    };
+  });
+
+test("the box shows a short prompt; its buttons sit behind the +, hovering shows none, the + opens them on one line, and typed text still wraps", async ({
   page,
 }) => {
   const bubble = await start(page);
@@ -188,6 +200,13 @@ test("the box shows no words until typed in; its buttons sit behind the +, hover
   const more = bubble.getByTestId("companion-more");
   await page.mouse.move(5, 790);
   const rest = (await input.boundingBox())!.height;
+  const send = bubble.getByRole("button", { name: "Send" });
+  await expect(send).toBeHidden();
+  await expect(more).toHaveCSS("width", "44px");
+  await expect(more).toHaveCSS("height", "44px");
+  await input.blur();
+  const rule = await divider(bubble);
+  expect(rule).toEqual({ width: 316, left: 0, right: 0, thickness: 0.5, mask: "none" });
   await bubble.hover();
   await expect(tools).toBeHidden();
   await expect(bubble.getByTestId("companion-attach")).toBeHidden();
@@ -199,28 +218,45 @@ test("the box shows no words until typed in; its buttons sit behind the +, hover
   await more.click();
   await expect(tools).toBeHidden();
   await expect(bubble.getByText(/Message the orchestrator/u)).toHaveCount(0);
-  expect(await input.getAttribute("placeholder")).toBeNull();
+  await expect(input).toHaveAttribute("placeholder", "Message");
 
   await input.fill(
     "A longer message that runs past one line of the box, so it has to wrap onto more.",
   );
   await expect.poll(async () => (await input.boundingBox())!.height).toBeGreaterThan(rest + 10);
+  await expect(input).toBeFocused();
+  expect(await divider(bubble)).toEqual(rule);
+  await expect(send).toBeVisible();
+  await expect(send).toHaveCSS("width", "44px");
+  await expect(send).toHaveCSS("height", "44px");
+  expect((await more.boundingBox())!.y).toEqual((await send.boundingBox())!.y);
 });
 
-test("with nothing new the top row is gone and takes no space; Look sits in the box and shows in the row only while it looks", async ({
+test("at rest the header keeps its topic and status; Look sits in the box and shows in the row only while it looks", async ({
   page,
 }) => {
   const bubble = await start(page);
   const row = bubble.locator(".companion-toprow");
   const icons = row.locator(".companion-icon, .companion-top-mark");
   await expect(icons).toHaveCount(0);
-  await expect(row).toBeHidden();
+  await expect(row).toBeVisible();
+  await expect(row.locator(".companion-topic")).toBeVisible();
   await expect(bubble.getByTestId("companion-peek")).toBeHidden();
-  const form = (await bubble.locator("form").boundingBox())!;
-  const asks = (await bubble.getByTestId("companion-ask-stack").boundingBox())?.height ?? 0;
-  const talk = (await bubble.getByTestId("companion-history").boundingBox())?.height ?? 0;
-  const box = (await bubble.boundingBox())!;
-  expect(box.height - form.height - asks - talk).toBeLessThan(48);
+  await expect(bubble.locator("form")).toBeVisible();
+  const spacing = await bubble.evaluate(async (panel) => {
+    await document.fonts.ready;
+    await Promise.allSettled(panel.getAnimations().map((animation) => animation.finished));
+    const height = (selector: string) =>
+      panel.querySelector(selector)?.getBoundingClientRect().height ?? 0;
+    return (
+      panel.getBoundingClientRect().height -
+      height("form") -
+      height('[data-testid="companion-ask-stack"]') -
+      height('[data-testid="companion-history"]') -
+      height(".companion-toprow")
+    );
+  });
+  expect(spacing).toBeLessThanOrEqual(48);
 
   await expect(row.getByTestId("companion-look")).toHaveCount(0);
   const look = bubble.getByTestId("companion-look");
@@ -235,7 +271,8 @@ test("with nothing new the top row is gone and takes no space; Look sits in the 
   await expect(row.getByTestId("companion-looking")).toBeVisible();
   await page.evaluate(() => (window as unknown as { fake: Fake }).fake.release());
   await expect(bubble.getByTestId("companion-capture")).toBeVisible();
-  await expect(row).toBeHidden();
+  await expect(row).toBeVisible();
+  await expect(row.locator(".companion-topic")).toBeVisible();
 });
 
 test("a sent message carries what the person is in, shown under it, titles hidden for listed apps", async ({
@@ -438,7 +475,8 @@ for (const corner of ["top-right", "bottom-right"] as const) {
     const bubble = await start(page, {}, corner);
     await expect(bubble.getByTestId("companion-activity")).toHaveCount(0);
     const activity = bubble.getByTestId("companion-activity-tool");
-    await expect(activity).toHaveAttribute("data-mark", "new");
+    await expect(activity).toBeHidden();
+    await expect(activity).not.toHaveAttribute("data-mark");
 
     const line = bubble.getByTestId("companion-topline");
     await line.hover();
@@ -452,6 +490,7 @@ for (const corner of ["top-right", "bottom-right"] as const) {
         const { x, y, width, height } = button.getBoundingClientRect();
         return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
       });
+    await openTools(bubble);
     expect(await receivesClick()).toBe(true);
     const side = page.getByTestId("companion-side");
     await activity.click({ timeout: 5_000 });
@@ -467,8 +506,11 @@ for (const corner of ["top-right", "bottom-right"] as const) {
     await lastTask.scrollIntoViewIfNeeded();
     await expect(lastTask).toBeInViewport();
     const more = (await bubble.getByTestId("companion-more").boundingBox())!;
+    await expect(activity).toBeHidden();
+    await openTools(bubble);
     const folded = (await activity.boundingBox())!;
-    expect(Math.abs(folded.y + folded.height / 2 - (more.y + more.height / 2))).toBeLessThan(4);
+    expect(folded.y + folded.height).toBeLessThanOrEqual(more.y);
+    expect(await bubble.getByTestId("companion-more").boundingBox()).toEqual(more);
     expect(await receivesClick()).toBe(true);
     await activity.click({ timeout: 5_000 });
     await expect(side).toHaveAttribute("data-tab", "activity");
@@ -488,16 +530,27 @@ test("minimum chat keeps the controls inside the bubble with a multiline draft",
   });
   const bubble = await start(page, {}, "bottom-right");
   const activity = bubble.getByTestId("companion-activity-tool");
-  await expect(activity).toBeVisible();
+  await expect(activity).toBeHidden();
   const height = () => bubble.evaluate((panel: HTMLElement) => panel.offsetHeight);
   const startHeight = await height();
+  expect(startHeight).toBe(200);
   const input = bubble.locator("#companion-input");
   await input.fill("A draft\non three\nlines");
+  await expect(input).toBeFocused();
+  expect(await divider(bubble)).toEqual({
+    width: 268,
+    left: 0,
+    right: 0,
+    thickness: 0.5,
+    mask: "none",
+  });
   const line = bubble.getByTestId("companion-topline");
   await line.hover();
   const peek = bubble.getByTestId("companion-peek");
   await expect(peek).toBeVisible();
   const inside = async () => {
+    await openTools(bubble);
+    await expect(activity).toBeVisible();
     const panel = (await bubble.boundingBox())!;
     for (const control of [activity, bubble.getByTestId("companion-more")]) {
       const button = (await control.boundingBox())!;
@@ -553,6 +606,7 @@ test("with the chat at its widest, the side panel fits the window's width cap an
   await expect(side).toHaveCount(0);
   await expect(bubble.getByTestId("companion-side-chip")).toHaveCount(0);
   await expect(bubble.getByTestId("companion-activity")).toHaveCount(0);
+  await openTools(bubble);
   await bubble.getByTestId("companion-activity-tool").click();
   await expect(side).toHaveAttribute("data-tab", "activity");
 });

@@ -13,6 +13,7 @@ import { readFocuses, type FocusSource } from "./companion-focus";
 import { readHosted, type HostedPick } from "./companion-hosted";
 import { DEFAULT_DOCK, readDock, type Dock } from "./companion-position";
 import { setupStorage } from "./companion-setup-storage";
+import { DEFAULT_SKIN_ID } from "./default-skin";
 
 /** What the companion's sheet holds: a doc to read, a mock to look at and pick from, or a question's pictures. */
 export type CompanionSheet =
@@ -236,7 +237,7 @@ export const useCompanion = create<CompanionState>()(
       all: true,
       sendTo: undefined,
       hosted: undefined,
-      skin: "mote",
+      skin: DEFAULT_SKIN_ID,
       focuses: [],
       focus: undefined,
       pings: true,
@@ -337,7 +338,7 @@ export const useCompanion = create<CompanionState>()(
         typeof stored === "object" &&
         "skin" in stored &&
         stored.skin === "pebble"
-          ? { ...stored, skin: "mote" }
+          ? { ...stored, skin: DEFAULT_SKIN_ID }
           : stored,
       storage: setupStorage(),
       partialize: ({

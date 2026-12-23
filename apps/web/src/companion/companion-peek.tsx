@@ -1,6 +1,7 @@
 import type { PlanItem, ThreadId, ThreadSummary } from "@gram/contracts";
 import { useRef, useState, type ReactNode } from "react";
 
+import { Button } from "@/components/ui/button";
 import { useExternalSync, useSubscription } from "@/lib/effects";
 import { useDebounced } from "@/lib/timers";
 import { cn } from "@/lib/utils";
@@ -13,7 +14,8 @@ import { openTask, useCompanion } from "./companion-store";
 import { X } from "lucide-react";
 
 import { useUnreadResults, type UnreadResult } from "./companion-drops";
-import { CompanionGlyph, CompanionIcon } from "./companion-glyphs";
+import { CompanionGlyph } from "./companion-glyphs";
+import { quietLabel } from "./companion-nudges";
 import { unreadCountPhrase } from "./companion-pebble";
 
 import {
@@ -36,13 +38,9 @@ const placePeek = (peek: HTMLDivElement | null) => {
   const row = peek?.previousElementSibling;
   if (peek === null || !(row instanceof HTMLElement)) return undefined;
   const bubble = peek.closest<HTMLElement>("[data-testid=companion-bubble]");
-  const footer = bubble?.querySelector<HTMLElement>(
-    ":scope > form, :scope > [data-testid=companion-activity-tool]",
-  );
+  const footer = bubble?.querySelector<HTMLElement>(":scope > form");
   const more = footer?.querySelector<HTMLElement>(".companion-more");
-  const below = peek
-    .closest<HTMLElement>("[data-placement]")
-    ?.dataset["placement"]?.startsWith("below");
+
   const fit = () => {
     peek.hidden = row.offsetHeight === 0;
     if (peek.hidden) {
@@ -53,14 +51,22 @@ const placePeek = (peek: HTMLDivElement | null) => {
     peek.style.top = `${top}px`;
     if (footer) {
       const aboveFooter = footer.offsetTop - top - 4;
-      const aboveButtons = aboveFooter + (more?.offsetTop ?? 0);
+      const aboveButtons =
+        aboveFooter +
+        (more === undefined || more === null
+          ? 0
+          : more.getBoundingClientRect().top - footer.getBoundingClientRect().top);
       const room = Math.min(aboveButtons, Math.max(aboveFooter, PEEK_HEADING_AND_ROW));
       peek.style.maxHeight = `${Math.max(0, room)}px`;
     } else {
       peek.style.maxHeight = `calc(100% - ${top + PEEK_FOOT}px)`;
     }
-    if (below === true && bubble !== null)
-      bubble.style.minHeight = `${Math.ceil(top + peek.scrollHeight + 12)}px`;
+    if (
+      bubble &&
+      !bubble.style.height &&
+      bubble.clientHeight < top + PEEK_HEADING_AND_ROW + (footer?.offsetHeight ?? PEEK_FOOT)
+    )
+      bubble.style.minHeight = `${Math.ceil(top + PEEK_HEADING_AND_ROW + (footer?.offsetHeight ?? PEEK_FOOT) + 12)}px`;
   };
   const observer = new ResizeObserver(fit);
   observer.observe(row);
@@ -103,7 +109,8 @@ function ThreadPeek({
 export interface ActivityControl {
   readonly keys: readonly string[];
   readonly fresh: boolean;
-  readonly location: "panel" | "visible" | "more";
+  readonly inPanel: boolean;
+  readonly folded: boolean;
 }
 
 export function useActivityControl({
@@ -130,7 +137,7 @@ export function useActivityControl({
     if (watching && freshKey !== "") useCompanion.getState().see(freshKey.split("\n"));
   }, [watching, freshKey]);
   const fresh = unseen.length > 0 && !watching;
-  return { keys, fresh, location: inPanel ? "panel" : fresh || folded ? "visible" : "more" };
+  return { keys, fresh, inPanel, folded };
 }
 
 const showActivity = (keys: readonly string[]) => {
@@ -139,6 +146,9 @@ const showActivity = (keys: readonly string[]) => {
 };
 
 interface PeekProps {
+  stack: ReactNode;
+  topic: string;
+  activity: ActivityControl | undefined;
   needs: readonly NeedsYouItem[];
   hosts: readonly ThreadSummary[];
   tasks: readonly CompanionTask[];
@@ -150,7 +160,20 @@ interface PeekProps {
   working: boolean;
 }
 
-function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, working }: PeekProps) {
+function PeekView({
+  stack,
+  topic,
+  activity,
+  needs,
+  hosts,
+  tasks,
+  plan,
+  todos,
+  busy,
+  own,
+  icons,
+  working,
+}: PeekProps) {
   const unread = useUnreadResults();
   const unreadReplies = unread.items.filter((item) => item.tone === "reply").length;
   const unreadDone = unread.items.length - unreadReplies;
@@ -163,8 +186,21 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, working 
     plan,
     tasks: needs.length > 0 ? tasks.filter((task) => task.phase !== "needs") : tasks,
   });
-  const displayLine =
-    line ?? (unreadLabel === undefined ? undefined : { tone: "quiet" as const, text: unreadLabel });
+  const offerActivity =
+    activity !== undefined &&
+    !activity.inPanel &&
+    (activity.folded || activity.fresh || working || tasks.length > 0 || plan !== undefined);
+  const quiet = unread.quiet;
+  const status =
+    quiet !== undefined
+      ? { tone: "quiet" as const, text: quietLabel[quiet] }
+      : needs.some((item) => item.kind === "approval") ||
+          (stack && needs.some((item) => item.kind !== "failure"))
+        ? { tone: "needs" as const, text: "Needs you" }
+        : stack && needs.some((item) => item.kind === "failure")
+          ? { tone: "stuck" as const, text: "Failed" }
+          : line;
+  const displayLine = status ?? { tone: "quiet" as const, text: unreadLabel ?? "Nothing running" };
   const toplineRef = useRef<HTMLButtonElement>(null);
   const peekRef = useRef<HTMLDivElement>(null);
   const [pinned, setPinned] = useState(false);
@@ -183,7 +219,22 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, working 
     setEager(false);
   };
   const shown = open || pinned;
+  useSubscription(() => {
+    if (!shown) return undefined;
+    const outside = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !toplineRef.current?.contains(event.target) &&
+        !peekRef.current?.contains(event.target)
+      )
+        closePeek();
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, [shown]);
   const hasMore =
+    Boolean(stack) ||
+    offerActivity ||
     unread.items.length > 0 ||
     hosts.length > 0 ||
     tasks.length > 0 ||
@@ -225,13 +276,13 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, working 
     }
   };
   const showStatusMark =
-    displayLine !== undefined &&
+    quiet === undefined &&
     (running || displayLine.tone === "needs" || displayLine.tone === "stuck");
   const showUnreadMark = unread.items.length > 0 && !showStatusMark;
   const accessibleTopLine =
-    line !== undefined && unreadLabel !== undefined
-      ? `${line.text}, ${unreadLabel}`
-      : (displayLine?.text ?? "Nothing running");
+    status !== undefined && unreadLabel !== undefined
+      ? `${status.text}, ${unreadLabel}`
+      : displayLine.text;
   return (
     <div
       className="contents"
@@ -244,14 +295,14 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, working 
     >
       <div className="companion-toprow flex min-w-0 shrink-0 items-center gap-1.5">
         <button
+          data-stack={Boolean(stack) || undefined}
           ref={toplineRef}
           type="button"
           data-testid="companion-topline"
-          data-tone={displayLine?.tone}
-          data-rest={showStatusMark || unread.items.length > 0 || undefined}
+          data-tone={displayLine.tone}
           aria-expanded={shown}
-          aria-label={accessibleTopLine}
-          disabled={displayLine === undefined && !hasMore}
+          aria-label={`${quiet === undefined ? topic : "Gram"}, ${accessibleTopLine}`}
+          disabled={!hasMore}
           onWheel={() => {
             setInside(true);
             setEager(true);
@@ -265,51 +316,52 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, working 
           }}
           className="companion-topline flex h-6 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1.5 text-left text-meta text-muted-foreground outline-none focus-visible:focus-ring"
         >
-          {displayLine !== undefined && (
-            <>
-              {showStatusMark && (
-                <span
-                  data-testid="companion-working"
-                  data-running={running || undefined}
-                  className={cn(
-                    "grid size-4 shrink-0 place-items-center",
-                    TOP_TONE[displayLine.tone],
-                    displayLine.tone !== "stuck" && "companion-top-mark",
-                  )}
-                >
-                  <CompanionGlyph
-                    kind={displayLine.tone === "needs" ? "ask" : "working"}
-                    mark={displayLine.tone === "needs" ? "needs" : undefined}
-                    live={running}
-                  />
-                </span>
+          <strong className="companion-topic truncate font-semibold text-foreground">
+            {quiet === undefined ? topic : "Gram"}
+          </strong>
+          {showStatusMark && displayLine.tone === "needs" && (
+            <span
+              aria-hidden
+              className="companion-top-mark size-1.5 shrink-0 rounded-full bg-foreground"
+            />
+          )}
+          {showStatusMark && displayLine.tone !== "needs" && (
+            <span
+              data-testid="companion-working"
+              data-running={running || undefined}
+              className={cn(
+                "grid size-4 shrink-0 place-items-center",
+                TOP_TONE[displayLine.tone],
+                displayLine.tone !== "stuck" && "companion-top-mark",
               )}
-              {showUnreadMark && (
-                <span
-                  aria-hidden
-                  data-testid="companion-unread-mark"
-                  className="companion-top-mark grid size-4 shrink-0 place-items-center text-muted-foreground"
-                >
-                  <span className="size-1.5 rounded-full bg-muted-foreground" />
-                </span>
-              )}
-              <span
-                className={cn(
-                  "min-w-0 flex-1 truncate",
-                  displayLine.tone === "needs" && "text-status-needs",
-                )}
-              >
-                {displayLine.text}
-              </span>
-              {line !== undefined && unread.items.length > 0 && (
-                <span
-                  data-testid="companion-unread-count"
-                  className="shrink-0 font-mono text-meta text-muted-foreground"
-                >
-                  {unread.items.length} ready
-                </span>
-              )}
-            </>
+            >
+              <CompanionGlyph kind="working" live={running} />
+            </span>
+          )}
+          {showUnreadMark && (
+            <span
+              aria-hidden
+              data-testid="companion-unread-mark"
+              className="companion-top-mark grid size-4 shrink-0 place-items-center text-muted-foreground"
+            >
+              <span className="size-1.5 rounded-full bg-muted-foreground" />
+            </span>
+          )}
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate",
+              displayLine.tone === "needs" && "text-status-needs",
+            )}
+          >
+            {displayLine.text}
+          </span>
+          {status !== undefined && unread.items.length > 0 && (
+            <span
+              data-testid="companion-unread-count"
+              className="shrink-0 font-mono text-meta text-muted-foreground"
+            >
+              {unread.items.length} ready
+            </span>
           )}
         </button>
         {icons}
@@ -324,7 +376,9 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, working 
           data-pinned={pinned || undefined}
           className="companion-peek absolute inset-x-2 z-10 flex flex-col gap-2 overflow-y-auto overscroll-contain rounded-xl p-2.5"
         >
+          {offerActivity && <ActivityButton activity={activity} onOpen={closePeek} />}
           <UnreadList items={unread.items} onOpen={openUnread} onDismiss={unread.read} />
+          {stack}
           <PlanList plan={plan} todos={todos} />
           <Tasks tasks={tasks} />
           {hosts.map((summary) => (
@@ -336,17 +390,22 @@ function PeekView({ needs, hosts, tasks, plan, todos, busy, own, icons, working 
   );
 }
 
-/** Also used below the chat when there is no composer to hold the button. */
-export function ActivityButton({ activity }: { activity: ActivityControl }) {
+function ActivityButton({ activity, onOpen }: { activity: ActivityControl; onOpen?: () => void }) {
   return (
-    <CompanionIcon
-      kind="activity"
-      label="Show activity"
-      mark={activity.fresh ? "new" : undefined}
-      testId="companion-activity-tool"
-      onClick={() => showActivity(activity.keys)}
-      className="companion-tool"
-    />
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      aria-label="Show activity"
+      data-testid="companion-activity-tool"
+      onClick={() => {
+        onOpen?.();
+        showActivity(activity.keys);
+      }}
+      className="companion-tool self-start"
+    >
+      Activity
+    </Button>
   );
 }
 
@@ -365,7 +424,15 @@ export function ActivityTool({
   activity: ActivityControl;
 }) {
   const step = activeTool(useThreadFeed(threadId, (s) => s.messages));
-  if (!working && step === undefined && plan === undefined && tasks.length === 0) return null;
+  if (
+    !activity.folded &&
+    !activity.fresh &&
+    !working &&
+    step === undefined &&
+    plan === undefined &&
+    tasks.length === 0
+  )
+    return null;
   return <ActivityButton activity={activity} />;
 }
 

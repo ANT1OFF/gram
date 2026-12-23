@@ -43,13 +43,7 @@ import { useFocusThread, type FocusThread } from "./companion-focus-thread";
 import { ResizeGrip, sizedStyle } from "./companion-resize";
 import { Sheet } from "./companion-sheet";
 import * as Side from "./companion-side";
-import {
-  ActivityButton,
-  ActivityTool,
-  Peek,
-  useActivityControl,
-  type ActivityControl,
-} from "./companion-peek";
+import { ActivityTool, Peek, useActivityControl, type ActivityControl } from "./companion-peek";
 import {
   avatarState,
   hostThreads,
@@ -411,7 +405,9 @@ function Bubble({
         onOpen={openFull}
       />
     );
-  const pinnedActivity = activity.location === "visible" && <ActivityButton activity={activity} />;
+  const compact = sized !== undefined && (sized.width <= 300 || sized.height <= 240);
+  const stack = others.length > 0 && <AskStack needs={others} namesWorkspace={all} />;
+  const destinations = workspaces.filter((w) => w.workspace.orchestratorThreadId !== undefined);
   return (
     <section
       data-testid="companion-bubble"
@@ -425,19 +421,20 @@ function Bubble({
         if (event.pointerType === "mouse") setInside(false);
       }}
       style={sizedStyle(sized)}
-      className={cn(
-        "companion-glass companion-panel relative flex max-h-[min(36rem,calc(100dvh-6rem))] w-85 max-w-full flex-col gap-2 p-3 pt-1.5",
-        sized !== undefined && "min-h-min",
-      )}
+      data-compact={compact || undefined}
+      className="companion-glass companion-panel relative flex flex-col"
     >
       <ResizeGrip surface="chat" />
       <div ref={setSlot} className="contents" />
-      <AskStack needs={others} namesWorkspace={all} />
+      {!compact && stack}
       <DockRoute
         start={toDock ? decideStart : undefined}
         routed={toDock || (sheet?.kind === "decide" && sheet === decided)}
       />
       <Peek
+        stack={compact && stack}
+        activity={target === undefined ? activity : undefined}
+        topic={workspace?.workspace.name ?? target?.thread.title ?? "Gram"}
         threadId={target?.thread.id}
         needs={needs}
         hosts={hosts}
@@ -455,7 +452,7 @@ function Bubble({
       {focus !== undefined && <FocusTop focus={focus} />}
       <div
         className={cn(
-          "flex min-h-0 flex-col gap-2 overflow-y-auto empty:hidden",
+          "companion-exchange flex min-h-0 flex-col gap-2 overflow-y-auto empty:hidden",
           sized !== undefined && "flex-1 [contain:size]",
         )}
       >
@@ -485,15 +482,14 @@ function Bubble({
         namesWorkspace={all}
         onOpen={openFull}
       />
-      {target !== undefined ? (
+      {target !== undefined && (
         <AskSlot value={slot}>
           <Say
             key={`${target.thread.id}:${target.thread.createdAt}`}
             summary={target}
             label={focus === undefined ? undefined : `Ask about your ${focus.source.name} work`}
-            besideMore={pinnedActivity}
             tools={
-              activity.location === "more" && (
+              !activity.inPanel && (
                 <ActivityTool
                   activity={activity}
                   threadId={target.thread.id}
@@ -504,22 +500,18 @@ function Bubble({
               )
             }
             to={
-              focus === undefined && all && workspace !== undefined
+              focus === undefined && all && workspace !== undefined && destinations.length > 1
                 ? {
                     current: workspace.workspace.id,
-                    choices: workspaces
-                      .filter((w) => w.workspace.orchestratorThreadId !== undefined)
-                      .map((w) => ({
-                        id: w.workspace.id,
-                        name: w.workspace.name,
-                      })),
+                    choices: destinations.map((w) => ({
+                      id: w.workspace.id,
+                      name: w.workspace.name,
+                    })),
                   }
                 : undefined
             }
           />
         </AskSlot>
-      ) : (
-        pinnedActivity
       )}
       {focus !== undefined && <FocusBottom focus={focus} />}
     </section>

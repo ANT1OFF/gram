@@ -83,7 +83,10 @@ export function HostedPanel({ pick, seen }: { pick: HostedPick; seen: HostedSeen
       data-hosted={hostedChoice(pick)}
       aria-label={`${name}, your companion`}
       style={sizedStyle(sized)}
-      className="companion-glass companion-panel relative flex max-h-[min(36rem,calc(100dvh-6rem))] w-85 max-w-full flex-col gap-2 p-3"
+      data-compact={
+        (sized !== undefined && (sized.width <= 300 || sized.height <= 240)) || undefined
+      }
+      className="companion-glass companion-panel relative flex flex-col"
     >
       <ResizeGrip surface="chat" />
       <header className="flex min-w-0 shrink-0 items-start gap-2">
@@ -579,39 +582,42 @@ function HostedSay({
       ref={form}
       onSubmit={submit}
       onKeyDownCapture={dictation.onKeyDownCapture}
-      className="companion-inset flex shrink-0 flex-col gap-1 rounded-xl p-1"
+      className="companion-write flex shrink-0 flex-col gap-1"
     >
-      <div className="flex items-end gap-1">
-        <textarea
-          id="companion-input"
-          ref={input}
-          rows={1}
-          autoComplete="off"
-          aria-label={`Message ${name}`}
-          placeholder={`Message ${name}`}
-          value={text}
-          onChange={(event) => {
-            dictation.typed();
-            setText(event.target.value);
-            setListening(event.target.value.trim() !== "");
-          }}
-          onFocus={() => setListening(text.trim() !== "")}
-          onBlur={() => setListening(false)}
-          aria-keyshortcuts={isMac() ? "Enter Meta+Enter" : "Enter Control+Enter"}
-          onKeyDown={(event) => {
-            const send = sendKey(event.nativeEvent, isMac());
-            if (send === undefined) return;
-            event.preventDefault();
-            if (send === "repeat") return;
-            returnAfter.current = send === "sendAndReturn";
-            event.currentTarget.form?.requestSubmit();
-          }}
-          className="companion-input max-h-24 min-w-0 flex-1 resize-none self-center bg-transparent px-2 py-1 text-body leading-snug outline-none [field-sizing:content]"
-        />
+      <div className="companion-write-row">
+        <label className="companion-field">
+          <textarea
+            id="companion-input"
+            ref={input}
+            rows={1}
+            autoComplete="off"
+            aria-label={`Message ${name}`}
+            placeholder={`Message ${name}`}
+            value={text}
+            onChange={(event) => {
+              dictation.typed();
+              setText(event.target.value);
+              setListening(event.target.value.trim() !== "");
+            }}
+            onFocus={() => setListening(text.trim() !== "")}
+            onBlur={() => setListening(false)}
+            aria-keyshortcuts={isMac() ? "Enter Meta+Enter" : "Enter Control+Enter"}
+            onKeyDown={(event) => {
+              const send = sendKey(event.nativeEvent, isMac());
+              if (send === undefined) return;
+              event.preventDefault();
+              if (send === "repeat") return;
+              returnAfter.current = send === "sendAndReturn";
+              event.currentTarget.form?.requestSubmit();
+            }}
+            className="companion-input min-w-0 resize-none bg-transparent outline-none [field-sizing:content]"
+          />
+        </label>
         <Button
           type="submit"
           size="icon-sm"
-          className="rounded-full"
+          variant="ghost"
+          className="companion-send rounded-full"
           aria-label="Send"
           disabled={!canSend}
         >
