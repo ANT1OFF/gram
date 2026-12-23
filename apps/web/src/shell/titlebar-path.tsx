@@ -7,24 +7,25 @@ import { useEmbedShell, useThreadsTitle, useThreadsWorkspaceNoun } from "@/embed
 import { cn } from "@/lib/utils";
 import { SegmentSlab } from "@/motion/segment-slab";
 import { SEGMENT_SLAB, SEGMENT_TRACK } from "@/lib/selection";
-import { useOpenBoard } from "@/orchestration/open-board";
+import { useOpenWork } from "@/orchestration/open-work";
 import { isNewForm, newFormName } from "@/shell/new-form-name";
 import { useRouteThreadId } from "@/shell/route-params";
 import { WorkspaceSwitcher } from "@/shell/workspace-switcher";
-import { useLayoutStore } from "@/stores/layout";
+import { usePhone } from "@/lib/use-phone";
+import { fitShell, useLayoutStore } from "@/stores/layout";
 import { useViewStore } from "@/views/view-store";
 import { useViewWorkspace } from "@/views/view-workspace";
 
 const NO_DRAG = "[-webkit-app-region:no-drag]";
 
 const PLACE =
-  "relative h-6 px-2 text-muted-foreground hover:bg-transparent hover:text-foreground aria-[current=page]:text-foreground aria-pressed:text-foreground";
+  "relative h-6 px-2 text-muted-foreground hover:bg-transparent hover:text-foreground aria-[current=page]:text-foreground";
 
 const onMemory = (pathname: string) => pathname.startsWith("/w/") && pathname.endsWith("/memory");
 
 /**
  * Whether the title bar starts as a path on this page: an embedding app asked for it
- * (`threadsPage.bar: "path"`), and the page is a thread, a Board, a workspace's Memory or the New
+ * (`threadsPage.bar: "path"`), and the page is a thread, a workspace's Memory or the New
  * form. Gram's other pages, and Gram on its own, keep the workspace and its views.
  */
 export function usePathBar(): boolean {
@@ -48,7 +49,6 @@ export function TitlebarPath({ solo, narrow }: { solo: boolean; narrow: boolean 
   const fresh = isNewForm(pathname);
   const noun = useThreadsWorkspaceNoun();
   const workspace = useViewWorkspace();
-  const board = useViewStore((s) => s.view === "board");
   const route = useRouteThreadId();
   const place = useEmbedShell((s) =>
     route === undefined
@@ -56,7 +56,6 @@ export function TitlebarPath({ solo, narrow }: { solo: boolean; narrow: boolean 
       : s.threadsPage.places?.find((each) => each.list !== undefined && each.ids.includes(route)),
   );
   const last =
-    board ||
     onMemory(pathname) ||
     (route !== undefined && route === workspace?.workspace.orchestratorThreadId);
   return (
@@ -88,9 +87,9 @@ export function TitlebarPath({ solo, narrow }: { solo: boolean; narrow: boolean 
   );
 }
 
-/** One of a workspace's places: its orchestrator's thread, its Board, its Memory. */
+/** One of a workspace's places: its orchestrator's thread, on a phone its work, its Memory. */
 export interface WorkspacePlace {
-  readonly key: "orchestrator" | "board" | "memory";
+  readonly key: "orchestrator" | "work" | "memory";
   readonly label: string;
   /** The window is on it. */
   readonly current: boolean;
@@ -99,16 +98,19 @@ export interface WorkspacePlace {
 
 /**
  * The workspace's places, for the bar or a phone's row: its orchestrator's thread, in the
- * embedding app's word for one, its Board and its Memory. None on a solo thread or the New form.
+ * embedding app's word for one, its Memory, and on a phone, where it is not beside the chat, its work. None on a solo thread or the New form.
  */
 export function useWorkspacePlaces(solo: boolean): readonly WorkspacePlace[] | undefined {
   const pathname = useLocation({ select: (location) => location.pathname });
   const word = useEmbedShell((s) => s.threadsPage.kinds?.orchestrator ?? "Orchestrator");
   const workspace = useViewWorkspace();
-  const board = useViewStore((s) => s.view === "board");
+  const phone = usePhone();
+  const listOpen = useLayoutStore(
+    (s) => phone && s.panelTab === "workers" && fitShell(s).panel !== "none",
+  );
   const route = useRouteThreadId();
   const navigate = useNavigate();
-  const openBoard = useOpenBoard();
+  const openWork = useOpenWork();
   if (solo || isNewForm(pathname) || workspace === undefined) return undefined;
   const orchestrator = workspace.workspace.orchestratorThreadId;
   const workspaceId = workspace.workspace.id;
@@ -119,23 +121,30 @@ export function useWorkspacePlaces(solo: boolean): readonly WorkspacePlace[] | u
           {
             key: "orchestrator" as const,
             label: word,
-            current: !board && route === orchestrator,
+            current: !listOpen && route === orchestrator,
             go: () => {
-              const view = useViewStore.getState();
-              view.setQuiet(false);
-              view.setView("chat");
+              useViewStore.getState().setQuiet(false);
+              useLayoutStore.getState().setPanelExpanded(false);
               useLayoutStore.getState().openThread(orchestrator);
               void navigate({ to: "/t/$threadId", params: { threadId: orchestrator } });
             },
           },
         ]),
-    { key: "board", label: "Board", current: board, go: () => openBoard(workspaceId) },
+    ...(phone
+      ? [
+          {
+            key: "work" as const,
+            label: "Work",
+            current: listOpen,
+            go: () => openWork(workspaceId),
+          },
+        ]
+      : []),
     {
       key: "memory",
       label: "Memory",
-      current: !board && onMemory(pathname),
+      current: onMemory(pathname),
       go: () => {
-        useViewStore.getState().setView("chat");
         void navigate({ to: "/w/$workspaceId/memory", params: { workspaceId } });
       },
     },
@@ -143,8 +152,8 @@ export function useWorkspacePlaces(solo: boolean): readonly WorkspacePlace[] | u
 }
 
 /**
- * A workspace's places beside the path, as one segmented control: its orchestrator's thread, its
- * Board and its Memory. Nothing on a solo thread or the New form.
+ * A workspace's places beside the path, as one segmented control: its orchestrator's thread
+ * and its Memory. Nothing on a solo thread or the New form.
  */
 export function TitlebarPathViews({ solo }: { solo: boolean }) {
   const places = useWorkspacePlaces(solo);
@@ -162,9 +171,7 @@ export function TitlebarPathViews({ solo }: { solo: boolean }) {
           key={place.key}
           variant="ghost"
           size="xs"
-          {...(place.key === "board"
-            ? { "aria-pressed": place.current }
-            : { "aria-current": place.current ? ("page" as const) : undefined })}
+          aria-current={place.current ? "page" : undefined}
           {...(place.key === "memory" ? { "data-testid": "titlebar-path-memory" } : {})}
           className={PLACE}
           onClick={place.go}

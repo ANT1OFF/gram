@@ -212,8 +212,10 @@ export const useHostToolCard = (name: string) =>
 /** The embedding app's tool cards (`shell.toolCards`), none on Gram's own. */
 export const useHostToolCards = () => useEmbedShell((s) => s.toolCards);
 
-/** The embedding app's word for an orchestrator's workers together: "Workers" on Gram's own. */
-export const useWorkersWord = () => useEmbedShell((s) => s.threadsPage.kinds?.workers ?? "Workers");
+/** What the list of a workspace's work is called: "Work", unless the embedding app gave another. */
+export const useWorkersWord = () => useEmbedShell((s) => s.threadsPage.kinds?.workers ?? WORK_WORD);
+
+const WORK_WORD = "Work";
 
 /** The name of the page of every thread: "Threads", unless the embedding app gave another. */
 export const useThreadsTitle = () => useEmbedShell((s) => s.threadsPage.title ?? "Threads");

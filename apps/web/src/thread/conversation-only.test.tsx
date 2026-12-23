@@ -4,10 +4,10 @@ import { cleanup, fireEvent, render as renderPlain, screen } from "@testing-libr
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithRouter } from "@/panels/test-utils";
-import { useConversationOnly } from "@/stores/conversation-only";
+import { ACTIVITY_DEFAULT, useActivity } from "@/stores/activity";
 
 import { isNotice, isWork, leavesOut, showsInConversation } from "./conversation-only";
-import { ConversationOnlyButton } from "./conversation-only-toggle";
+import { ActivityButton } from "./activity-toggle";
 import { MessageBlock } from "./message-block";
 import { WorkingLine } from "./working-line";
 
@@ -60,10 +60,10 @@ const screenshot = (id: string): GramUIMessage["parts"] => [
 
 afterEach(() => {
   cleanup();
-  useConversationOnly.setState({ on: false });
+  useActivity.setState(ACTIVITY_DEFAULT);
 });
 
-describe("what Conversation only leaves out", () => {
+describe("what a transcript without activity leaves out", () => {
   it("counts tool calls, reasoning and memory changes as work, and words and cards as not", () => {
     expect(isWork(bash("c1", "bun test"))).toBe(true);
     expect(isWork({ type: "reasoning", text: "hm", state: "done" })).toBe(true);
@@ -95,7 +95,7 @@ describe("what Conversation only leaves out", () => {
   });
 });
 
-describe("a reply in Conversation only", () => {
+describe("a reply in a transcript without activity", () => {
   const message = reply("m1", [
     { type: "text", text: "I'll run the tests." },
     bash("c1", "bun test retry"),
@@ -110,7 +110,7 @@ describe("a reply in Conversation only", () => {
   });
 
   it("shows every word and none of the calls while it is on", async () => {
-    useConversationOnly.setState({ on: true });
+    useActivity.setState({ thread: false });
     render(message);
     expect(await screen.findByText("Both cases pass.")).toBeTruthy();
     expect(screen.getByText("I'll run the tests.")).toBeTruthy();
@@ -119,7 +119,7 @@ describe("a reply in Conversation only", () => {
   });
 
   it("draws nothing for a reply that was only calls", () => {
-    useConversationOnly.setState({ on: true });
+    useActivity.setState({ thread: false });
     render(reply("m2", [bash("c1", "bun test retry")]));
     expect(screen.queryByTestId("message-assistant")).toBeNull();
   });
@@ -131,7 +131,7 @@ describe("an image a tool call returned", () => {
   });
 
   it("stays as a thumbnail where the call was, without the call's row", async () => {
-    useConversationOnly.setState({ on: true });
+    useActivity.setState({ thread: false });
     const readAttachment = vi.fn(async (_thread: ThreadId, path: string) => ({
       path,
       mediaType: "image/png",
@@ -197,7 +197,7 @@ describe("what a focused transcript leaves around the conversation", () => {
   });
 
   it("renders nothing for the digest while the mode is on", () => {
-    useConversationOnly.setState({ on: true });
+    useActivity.setState({ thread: false });
     render(digest);
     expect(screen.queryByTestId("message-user")).toBeNull();
     expect(screen.queryByText("3 threads changed")).toBeNull();
@@ -205,16 +205,13 @@ describe("what a focused transcript leaves around the conversation", () => {
 });
 
 describe("the switch", () => {
-  it("is a pressed button with its name while on, and the bare glyph while off", () => {
-    renderPlain(<ConversationOnlyButton />);
-    const button = screen.getByTestId("conversation-only");
-    expect(button.getAttribute("aria-pressed")).toBe("false");
-    expect(button.textContent).toBe("");
+  it("says whether activity shows, and turns it over", () => {
+    renderPlain(<ActivityButton threadId={T} />);
+    const button = screen.getByRole("button", { name: "Show activity" });
+    expect(button.getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(button);
-    expect(useConversationOnly.getState().on).toBe(true);
-    const pressed = screen.getByTestId("conversation-only");
-    expect(pressed.getAttribute("aria-pressed")).toBe("true");
-    expect(pressed.textContent).toBe("Conversation only");
+    expect(button.getAttribute("aria-pressed")).toBe("false");
+    expect(useActivity.getState()).toMatchObject({ thread: false, orchestrator: false });
   });
 });
 

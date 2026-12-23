@@ -25,7 +25,7 @@ export const kitLiteBudget = (outDir) => {
     seen.add(file);
     const code = readFileSync(join(outDir, file), "utf8");
     for (const [, specifier] of code.matchAll(
-      /(?:from|import)\s*\(?\s*["'](\.\.?\/[^"']+\.js)["']/g,
+      /(?:from|import)\s*\(?\s*["'`](\.\.?\/[^"'`]+\.js)["'`]/g,
     ))
       visit(join(dirname(file), specifier).replaceAll("\\", "/"));
   };

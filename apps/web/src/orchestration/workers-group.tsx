@@ -74,45 +74,55 @@ const focusPanelRow = async (list: HTMLElement, index: number) => {
   row?.querySelector<HTMLElement>(KEYED_ROWS)?.focus();
 };
 
-/** Moves focus across worker and doc rows in the Workers panel, revealing virtualized rows as needed. */
+/** Moves focus across worker and doc rows in the Work list, revealing virtualized rows as needed. */
 export function workersPanelRowKeys(event: KeyboardEvent<HTMLElement>): void {
-  const from =
-    event.target instanceof Element ? event.target.closest<HTMLElement>(KEYED_ROWS) : null;
-  if (from === null) return;
-  const rows = [...event.currentTarget.querySelectorAll<HTMLElement>(KEYED_ROWS)].filter(
+  if (movePanelRow(event.currentTarget, event.target, event.key)) event.preventDefault();
+}
+
+const precedes = (target: Element) => (row: HTMLElement) =>
+  (row.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+
+/** Moves the focus from the row `target` is in, or under, as `key` (an arrow, Home or End) does, if it does. */
+export function movePanelRow(list: HTMLElement, target: unknown, key: string): boolean {
+  if (!(target instanceof Element) || !list.contains(target)) return false;
+  const rows = [...list.querySelectorAll<HTMLElement>(KEYED_ROWS)].filter(
     (row) => row.closest("[hidden]") === null,
   );
+  const from = target.closest<HTMLElement>(KEYED_ROWS) ?? rows.findLast(precedes(target));
+  if (from === undefined) return false;
   const at = rows.indexOf(from);
   const next =
-    event.key === "ArrowDown"
+    key === "ArrowDown"
       ? Math.min(at + 1, rows.length - 1)
-      : event.key === "ArrowUp"
+      : key === "ArrowUp"
         ? Math.max(at - 1, 0)
-        : event.key === "Home"
+        : key === "Home"
           ? 0
-          : event.key === "End"
+          : key === "End"
             ? rows.length - 1
             : undefined;
-  if (next === undefined) return;
-  event.preventDefault();
-  const target = rows[next];
-  const last = event.key === "ArrowUp" || event.key === "End";
+  if (next === undefined) return false;
+  const to = rows[next];
+  const last = key === "ArrowUp" || key === "End";
   const origin = virtualRowOf(from);
-  if (origin !== undefined && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+  if (origin !== undefined && (key === "ArrowUp" || key === "ArrowDown")) {
     const step = origin.index + (last ? -1 : 1);
-    const inSame =
-      target !== undefined && next !== at && virtualRowOf(target)?.list === origin.list;
-    if (!inSame && step >= 0 && step < origin.count) return void focusPanelRow(origin.list, step);
+    const inSame = to !== undefined && next !== at && virtualRowOf(to)?.list === origin.list;
+    if (!inSame && step >= 0 && step < origin.count) {
+      void focusPanelRow(origin.list, step);
+      return true;
+    }
   }
-  const into = target === undefined ? undefined : virtualRowOf(target);
-  if (
-    into !== undefined &&
-    (into.list !== origin?.list || event.key === "Home" || event.key === "End")
-  ) {
+  const into = to === undefined ? undefined : virtualRowOf(to);
+  if (into !== undefined && (into.list !== origin?.list || key === "Home" || key === "End")) {
     const index = last ? into.count - 1 : 0;
-    if (index !== into.index) return void focusPanelRow(into.list, index);
+    if (index !== into.index) {
+      void focusPanelRow(into.list, index);
+      return true;
+    }
   }
-  target?.focus();
+  to?.focus();
+  return true;
 }
 
 const GROUP_HEADING_HEIGHT = 28;

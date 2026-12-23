@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
   Brain,
-  Columns3,
+  ListChecks,
   Ellipsis,
   FolderPlus,
   Images,
@@ -22,10 +22,10 @@ import { ListHighlight } from "@/motion";
 import { setWorkspacePaused } from "@/orchestration/pause-workspace";
 import { useHandoffStore } from "@/orchestration/use-board-actions";
 import { useWorkspaces } from "@/orchestration/use-orchestration";
+import { showWorkersTab } from "@/orchestration/workers-tab";
 import { useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 import { useThreadDialogs } from "@/thread/thread-dialogs-store";
-import { useViewStore } from "@/views/view-store";
 
 import { prefillTaskTarget } from "./draft-prefill";
 import { POPOVER } from "./slash-menu";
@@ -36,7 +36,7 @@ const ICONS: Record<VerbId, LucideIcon> = {
   pause: Pause,
   resume: Play,
   memory: Brain,
-  board: Columns3,
+  work: ListChecks,
   files: Images,
   repo: FolderPlus,
   fresh: RefreshCw,
@@ -53,7 +53,7 @@ export interface OrchestratorVerbs {
 
 /**
  * The orchestrator composer's `/` verbs, each the action Gram has for it elsewhere: New task for
- * this workspace, the workspace's pause, its memory, the Board view, its Files, Add repository,
+ * this workspace, the workspace's pause, its memory, its work, its Files, Add repository,
  * Fresh session, and ⌘K on the workspace's commands. `undefined` outside an orchestrator thread,
  * where the composer keeps the agent's commands.
  */
@@ -82,11 +82,8 @@ export function useOrchestratorVerbs(threadId: ThreadId): OrchestratorVerbs | un
         );
       case "memory":
         return void navigate({ to: "/w/$workspaceId/memory", params: { workspaceId } });
-      case "board": {
-        const view = useViewStore.getState();
-        view.setQuiet(false);
-        return view.setView("board");
-      }
+      case "work":
+        return showWorkersTab();
       case "files":
         return void navigate({ to: "/w/$workspaceId/files", params: { workspaceId } });
       case "repo":

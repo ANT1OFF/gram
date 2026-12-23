@@ -62,7 +62,10 @@ function takeCold(threadId: ThreadId): Kept | undefined {
 
 function entryFor(api: Api, threadId: ThreadId): Entry {
   let entry = entries.get(threadId);
-  if (entry) return entry;
+  if (entry) {
+    if (entry.source.api !== api) listenThrough(api, threadId, entry);
+    return entry;
+  }
   const source = { api };
   const revived = takeCold(threadId);
   revived?.feed.resubscribing();
@@ -78,6 +81,16 @@ function entryFor(api: Api, threadId: ThreadId): Entry {
   entries.set(threadId, entry);
   listen(api, threadId, entry);
   return entry;
+}
+
+function listenThrough(api: Api, threadId: ThreadId, entry: Entry) {
+  entry.abort.abort();
+  entry.unwatch?.();
+  entry.unwatch = undefined;
+  entry.abort = new AbortController();
+  entry.source.api = api;
+  entry.feed.resubscribing();
+  listen(api, threadId, entry);
 }
 
 function listen(api: Api, threadId: ThreadId, entry: Entry, quiet = FEED_QUIET_MS) {

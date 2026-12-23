@@ -62,9 +62,10 @@ const gram = await mountGram({
 });
 ```
 
-The app takes the whole window, and a page mounts it once: its stores, its keyboard handling and
-the theme attributes on `<html>` belong to the page. To show another server, load the page again
-with other options.
+The app takes the whole window, one mount at a time: its stores, its keyboard handling and the theme
+attributes on `<html>` belong to the page. `unmount` takes it off and closes its connection, and the
+page can mount it again, so your own pages and Gram's follow each other without loading. To show
+another server, load the page again with other options.
 
 | Option     | What it is                                                                                                                                                                                                      |
 | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -104,7 +105,7 @@ The answer is a handle: `shell` says `"on"` or `"off"` (whether the server took 
 (`update({ navigation })` changes counts and keeps the switcher; a key given as `undefined` takes
 that part away), `setThreadNotice` and `clearThreadNotice` put [a notice on a
 thread](#a-notice-on-a-thread), `navigate` moves the window to a path under the app, and `unmount`
-takes the app off the page.
+takes the app off the page until you mount it again.
 
 ## Recovering a fronted session
 
@@ -234,14 +235,14 @@ place of its own, such as its own assistant's conversations. Each still opens at
 (`{ name: "Chat", path: "/chat/$threadId", ids }`): a message one of those threads sent to another
 says the place beside its sender and opens the sender there, and a phone's header puts such a
 thread under the place's name in place of a kind of thread.
-`threadsPage.bar: "path"` starts the title bar of a thread, a Board, a workspace's Memory and the
-New form as a path from the page of every thread, with a workspace's orchestrator, Board and Memory
-as one segmented control beside it, in place of the workspace switcher and Chat · Board. Memory
+`threadsPage.bar: "path"` starts the title bar of a thread, a workspace's Memory and the New
+form as a path from the page of every thread, with a workspace's orchestrator and Memory as one
+segmented control beside it, in place of the workspace switcher. Memory
 then drops its own title row, which the bar already says.
 `threadsPage.workspaces: { noun: "Project", plural: "Projects" }` has the page open on a list of the
 workspaces in your word for one, for people who start from a workspace: each row says its
 repositories, what waits on you, what runs, its open pull requests and its autonomy, and has a task
-for it, its Board, its settings and its pause. A switch in the page's head counts both lists and
+for it, its settings and its pause. A switch in the page's head counts both lists and
 leads to the threads, a second button starts a workspace, and the threads in none are counted
 under the list. Left out, the page lists the threads alone. `newEntry: { label: "New agent", to:
 "/agents" }` makes New, in the sidebar's head and a phone menu's foot, one plain button to a page of
@@ -348,7 +349,7 @@ bottom: your `account` as a full row, your `foot` groups, History, Settings and 
 your `header` and `account` are given `placement: "drawer"` there (a name alone, large; the
 avatar's letter or picture alone, which Gram puts at the head of that 52 px
 button), and your switcher is given `placement: "drawer"` too (one quiet line). The phone's header
-is then a round menu button, the page's name centred (a thread's or the Board's state under it)
+is then a round menu button, the page's name centred (a thread's state under it)
 and a round "…", on the page's own ground; the menu button carries a dot while any destination
 counts above 0, or `attention` does, and the Inbox button is left out while `attention` is set.
 
@@ -407,7 +408,7 @@ errors, and one "Working" line while it works. Tool calls, reasoning, the words 
 strip are left out. An agent that forgot `message_user` still gets its closing words shown, and a
 turn that ended with none says "The agent stopped without sending an answer." `onShowDetails` gives
 that line a button, for a page with a switch between the two views. Without `view` the transcript
-goes by the reader's own **Conversation only**. The view changes nothing in the thread, so the
+goes by the reader's own **Show activity**. The view changes nothing in the thread, so the
 switch works on old conversations too. For agents that answer with `message_user` in the first
 place, start their threads with [`replies: "sent"`](THREAD_PROFILES.md#answers-that-are-sent).
 
@@ -785,7 +786,7 @@ await mountGram({
 
 Each part applies only while the person hasn't chosen it; their own choice always wins. Pass the
 same `defaults` to `applyGramTheme` on the pages you draw before Gram mounts, so they paint the
-same palette.
+same look.
 
 ### Where a person's look is kept
 
@@ -954,7 +955,7 @@ For what opens over the page:
 
 For states and feedback:
 
-- `EmptyState`: what an empty list or page says, as the Board's and the Inbox's do: `icon` (a
+- `EmptyState`: what an empty list or page says, as the Work list's and the Inbox's do: `icon` (a
   Lucide icon or any glyph taking `className`, the `EmptyIcon` type), `title` (a fragment, "No
   members yet"), `line?` (what goes there, one sentence), `action?` (`{ label, onClick, testId?,
   primary? }`, the `EmptyAction` type: one outline button, filled only where it is the one way in),
@@ -1022,6 +1023,12 @@ own for the kit: resolve `@gram/web/kit` to the package and its `exports` find t
 type-checks a page on the kit against exactly what the package ships
 ([embed-types.test.mjs](../apps/web/scripts/embed-types.test.mjs)).
 
+A desktop app that shows your site in a window without a title bar gives the page
+`window.gramHostedSite.window`: its platform, page zoom and full screen. Gram's shell then keeps
+clear of macOS's window buttons, and its top edge moves the window. A page of yours that Gram isn't
+mounted on calls the kit's `watchWindowLights` with it, which keeps `--window-lights-inset` (the
+room to leave at the top left, 0 in full screen) current.
+
 ### Before Gram mounts
 
 A page your app shows before it mounts Gram (a sign-in, a landing page, a boot screen) can look like
@@ -1031,7 +1038,8 @@ Gram without loading it. `@gram/web/kit-lite` has the basics: `Button`, `buttonV
 sources, with the same props; the light kit's `Field` is Settings' field as it is drawn, without
 the search and "Saved" a page of settings adds. `applyGramTheme(theme?, defaults?)` puts the person's
 stored look on `<html>` as Gram's own theme sync does once it mounts: their mode, palette (one of
-their own palettes too, its colours written for the page), contrast, density and motion, resolved
+their own palettes too, its colours written for the page), accent, background, surface styles,
+chart colours, contrast, density and motion, resolved
 against the OS's preferences, with your app's `theme` (the one you mount with) over them. So the
 page is already in the look Gram will open in. The OS's preferences are read once, as it runs;
 call it again to follow a change. Call it on every such page: without it the page draws in
@@ -1047,7 +1055,7 @@ applyGramTheme(houseTheme);
 `@gram/web/kit-lite.css` carries Gram's tokens and every palette, its base styles, the Glass look's
 fonts (Inter and JetBrains Mono) and the styles of the light kit's controls; your own markup takes
 the theme's names from `theme.css` as below. Neither loads any of Gram's app: the light kit is
-about 200 kB of code before compression (60 kB after), React aside, and the build and every
+at most 240 kB of code before compression (about 70 kB after), what it loads on demand included, React aside, and the build and every
 check fail past its budget (`kitLiteKb` in `apps/web/bundle-budgets.json`). Once Gram mounts, its own stylesheet and
 kit take over; a page that mounts Gram needs only those.
 
@@ -1102,7 +1110,7 @@ is kept by hand on its side. So what such an app can see or name is a surface to
 - the mount options and the handle ([contract.ts](../apps/web/src/embed/contract.ts)), the kit's
   exports and their props, and the names in `theme.css`;
 - Gram's own paths, and the `data-testid`s and labels of the screens an embedder's page links to
-  or its tests drive: a thread, the page of every thread, the New form, the Board, a workspace's
+  or its tests drive: a thread, the page of every thread, the New form, the Work list, a workspace's
   menu and settings, the sidebar and its compact strip;
 - the words Gram's screens use for a kind of thread and the ways to start one.
 

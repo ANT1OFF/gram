@@ -16,7 +16,7 @@ import {
 } from "@/editor/use-open-in-editor";
 import { shortcutHint } from "@/keyboard/bindings";
 import { DISCOVER_QUEUED, DISCOVER_SENT, tidyUpBlocked } from "@/orchestration/board-model";
-import { useOpenBoard } from "@/orchestration/open-board";
+import { useOpenWork } from "@/orchestration/open-work";
 import { setWorkspacePaused } from "@/orchestration/pause-workspace";
 import { sendDiscover, sendTidyUp } from "@/orchestration/use-board-actions";
 import { useWorkspaces } from "@/orchestration/use-orchestration";
@@ -68,7 +68,7 @@ const shortcut = (id: string) => {
 /**
  * Every command of one thread or workspace: what a context menu's More… lists, and what `>` matches
  * for the thread and workspace in view. A workspace's own orchestrator thread brings its thread
- * commands along; a worker's brings the way to its orchestrator and board.
+ * commands along; a worker's brings the way to its orchestrator and its work.
  */
 export function useScopeCommands(
   scope: PaletteScope | undefined,
@@ -77,7 +77,7 @@ export function useScopeCommands(
   const api = useApi();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const openBoard = useOpenBoard();
+  const openWork = useOpenWork();
   const workspaces = useWorkspaces();
   const byId = useThreadsStore((s) => s.byId);
 
@@ -121,12 +121,12 @@ export function useScopeCommands(
     useLayoutStore.getState().openThread(id);
     void navigate({ to: "/t/$threadId", params: { threadId: id } });
   };
-  const board = (workspaceId: WorkspaceId): PaletteItem => ({
-    id: `scope:board:${workspaceId}`,
-    label: "Open board",
-    ...shortcut("orchestration.board"),
-    keywords: "workspace workers features approvals kanban orchestration",
-    run: () => openBoard(workspaceId),
+  const work = (workspaceId: WorkspaceId): PaletteItem => ({
+    id: `scope:work:${workspaceId}`,
+    label: "Open work",
+    ...shortcut("workers.open"),
+    keywords: "workspace workers board features approvals review ship orchestration",
+    run: () => openWork(workspaceId),
   });
 
   const threadSections: PaletteSection[] = [];
@@ -473,7 +473,7 @@ export function useScopeCommands(
             },
           ]
         : []),
-      ...(workerWorkspace === undefined ? [] : [board(workerWorkspace.workspace.id)]),
+      ...(workerWorkspace === undefined ? [] : [work(workerWorkspace.workspace.id)]),
       ...(thread.checkout.kind === "worktree" && mergedPrRef(summary) !== undefined
         ? [
             {
@@ -552,7 +552,7 @@ export function useScopeCommands(
               },
             ]
           : []),
-        board(workspaceId),
+        work(workspaceId),
         {
           id: `scope:memory:${workspaceId}`,
           label: "Open memory",

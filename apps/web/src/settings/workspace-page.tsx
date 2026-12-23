@@ -14,7 +14,7 @@ import {
   ChevronRight,
   CirclePause,
   CirclePlay,
-  Columns3,
+  ListChecks,
   CopyPlus,
   Trash2,
   X,
@@ -36,7 +36,7 @@ import { useThreadsStore } from "@/stores/threads";
 import { pauseText } from "@/thread/orchestration-model";
 import { useThreadDialogs } from "@/thread/thread-dialogs-store";
 
-import { useOpenBoard } from "@/orchestration/open-board";
+import { useOpenWork } from "@/orchestration/open-work";
 import { DraftActions, SaveHint } from "./save-hint";
 import { AutonomyField } from "./autonomy-field";
 import { Field, inputCls, NumberField } from "./fields";
@@ -234,14 +234,14 @@ function Header({
   sheet: WorkspaceSheetProps | undefined;
 }) {
   const navigate = useNavigate();
-  const openBoard = useOpenBoard();
+  const openWork = useOpenWork();
   const { workspace, charter, paused } = state;
   const workspaceId = workspace.id;
   const actions: RowAction[] = [
     {
-      label: "Open board",
-      icon: Columns3,
-      onSelect: () => openBoard(workspaceId),
+      label: "Open work",
+      icon: ListChecks,
+      onSelect: () => openWork(workspaceId),
     },
     {
       label: "Memory",

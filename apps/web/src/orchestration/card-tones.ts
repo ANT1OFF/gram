@@ -7,7 +7,7 @@ import { railTone, workerTone, type RailFacts, type RailTone } from "./rail-mode
 export const CardFactsContext = createContext<RailFacts | undefined>(undefined);
 
 /**
- * A card worker's tone: the one the sidebar, the Board and Workers show, or, with no facts beside
+ * A card worker's tone: the one the sidebar, the Work list and Workers show, or, with no facts beside
  * the card, what the card's own state says.
  */
 export const cardWorkerTone = (

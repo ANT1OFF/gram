@@ -1,7 +1,7 @@
 {
   "firstPaintKb": 2042,
   "lazyChunkKb": 1000,
-  "kitLiteKb": 215,
+  "kitLiteKb": 240,
   "routeKb": {
     "default": 140,
     "t/$threadId": 1044,

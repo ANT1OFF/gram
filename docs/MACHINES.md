@@ -81,7 +81,7 @@ each of its workers runs.
 ### Where a thread runs
 
 A thread on this machine carries no mark. One on another machine names it wherever the thread is
-listed: its row in the sidebar, its header, the Workers tab, the Board, a feature's card in the
+listed: its row in the sidebar or the Work list, its header, a feature's card in the
 orchestrator's chat and the Inbox.
 
 - **The mark** is a server glyph and the machine's name in muted words. Where a row's edge already

@@ -28,8 +28,7 @@ import {
 import { embedPaletteItems } from "./embed-palette";
 import { showInbox } from "@/inbox/inbox-store";
 import { boardWorkspaceFor } from "@/orchestration/board-model";
-import { useOpenBoard } from "@/orchestration/open-board";
-import { showWorkersTab } from "@/orchestration/workers-tab";
+import { useOpenWork } from "@/orchestration/open-work";
 import { openFeatureSheet } from "@/orchestration/feature-sheet-store";
 import { keepBeside } from "@/orchestration/beside-store";
 import { peek } from "@/orchestration/peek-store";
@@ -85,7 +84,7 @@ import { threadDisplayTitle } from "@/thread/thread-title";
 import { toggleOverviewSidebar } from "@/views/shell-layout";
 import { inHistory } from "@/views/solo-threads";
 import { useSettleRule } from "@/views/use-settle-rule";
-import { useConversationOnly } from "@/stores/conversation-only";
+import { useActivity } from "@/stores/activity";
 import { useViewStore } from "@/views/view-store";
 
 import { useReportIssueDialog } from "@/report-issue/report-issue-dialog";
@@ -219,7 +218,7 @@ export function PaletteBody({
   const [picked, setPicked] = useState<PaletteKind>("all");
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const recentDestinations = useRecentDestinations((s) => s.ids);
-  const openBoard = useOpenBoard();
+  const openWork = useOpenWork();
   const [scope, setScope] = useState(initialScope);
   const [picker, setPicker] = useState<PalettePicker>();
   const [picking, setPicking] = useState<{ threadId?: ThreadId }>();
@@ -470,11 +469,11 @@ export function PaletteBody({
       ? []
       : [
           {
-            id: "go:workers",
-            label: "Workers",
+            id: "go:work",
+            label: "Work",
             ...shortcut("workers.open"),
-            keywords: "workers list live running features",
-            run: go("go:workers", showWorkersTab),
+            keywords: "work workers board list running review ship features",
+            run: go("go:work", () => openWork(boardWorkspace)),
           },
           {
             id: "go:memory",
@@ -497,13 +496,21 @@ export function PaletteBody({
       keywords: "focus quiet calm hide activity",
       run: go("go:quiet", () => useViewStore.getState().setQuiet(true)),
     },
-    {
-      id: "view:conversation-only",
-      label: "Conversation only",
-      ...shortcut("view.conversationOnly"),
-      keywords: "hide tool calls commands reasoning work transcript clean",
-      run: go("view:conversation-only", () => useConversationOnly.getState().toggle()),
-    },
+    ...(viewThread === undefined
+      ? []
+      : [
+          {
+            id: "view:activity",
+            label: "Show activity",
+            ...shortcut("view.activity"),
+            keywords: "hide tool calls commands reasoning work transcript clean conversation only",
+            run: go("view:activity", () => {
+              const kind = viewThread.role === "orchestrator" ? "orchestrator" : "thread";
+              const activity = useActivity.getState();
+              activity.set(kind, !activity[kind]);
+            }),
+          },
+        ]),
     {
       id: "go:inbox",
       label: "Inbox",
@@ -518,17 +525,6 @@ export function PaletteBody({
       keywords: "done finished archived parked past old threads workers sessions imported search",
       run: go("go:history", () => useHistoryStore.getState().show()),
     },
-    ...(boardWorkspace === undefined
-      ? []
-      : [
-          {
-            id: "go:board",
-            label: "Board",
-            ...shortcut("orchestration.board"),
-            keywords: "board kanban features grid",
-            run: go("go:board", () => openBoard(boardWorkspace)),
-          },
-        ]),
     {
       id: "go:routines",
       label: "Routines",
@@ -653,7 +649,7 @@ export function PaletteBody({
           {
             id: "action:scopeWorkspace",
             label: "This workspace…",
-            keywords: "workspace commands board memory settings pause repos more",
+            keywords: "workspace commands work memory settings pause repos more",
             stay: true,
             run: () => enterScope({ kind: "workspace", workspaceId: boardWorkspace }),
           },

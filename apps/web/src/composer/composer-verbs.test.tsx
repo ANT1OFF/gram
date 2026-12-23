@@ -80,7 +80,7 @@ afterEach(() => {
   dropTaskTarget();
   useThreadsStore.setState({ byId: {} });
   useDraftStore.setState({ text: {} });
-  useViewStore.setState({ view: "chat", quiet: false });
+  useViewStore.setState({ quiet: false });
   useHandoffStore.setState({ confirming: undefined });
   useThreadDialogs.setState({ dialog: undefined } as never);
 });
@@ -95,7 +95,7 @@ describe("Composer / verbs on the orchestrator", () => {
       "Task",
       "Pause",
       "Memory",
-      "Board",
+      "Work",
       "Files",
       "Repo",
       "Fresh",
@@ -109,10 +109,10 @@ describe("Composer / verbs on the orchestrator", () => {
   it("runs a verb picked by its name and Enter, and clears the /", async () => {
     const { composer, user } = await setup();
     await user.click(composer);
-    await user.type(composer, "/b");
-    await waitFor(() => expect(verbsShown()).toEqual(["Board", "More…"]));
+    await user.type(composer, "/w");
+    await waitFor(() => expect(verbsShown()).toEqual(["Work", "More…"]));
     await user.keyboard("{Enter}");
-    expect(useViewStore.getState().view).toBe("board");
+    expect(useLayoutStore.getState().panelTab).toBe("workers");
     expect(composer.value).toBe("");
     expect(verbMenu()).toBeNull();
   });

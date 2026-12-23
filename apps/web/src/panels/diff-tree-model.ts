@@ -13,7 +13,14 @@ interface DiffTreeFile {
   file: DiffFile;
 }
 
-export type DiffTreeNode = DiffTreeDir | DiffTreeFile;
+/** A heading over a tree of its own. */
+export interface DiffTreeSection {
+  kind: "section";
+  name: string;
+  children: DiffTreeNode[];
+}
+
+export type DiffTreeNode = DiffTreeDir | DiffTreeFile | DiffTreeSection;
 
 const byName = (a: DiffTreeNode, b: DiffTreeNode) =>
   Number(b.kind === "dir") - Number(a.kind === "dir") ||
@@ -40,7 +47,7 @@ export function buildDiffTree(files: readonly DiffFile[]): DiffTreeNode[] {
     dir.children.push({ kind: "file", name, file });
   }
   const finish = (node: DiffTreeNode): DiffTreeNode => {
-    if (node.kind === "file") return node;
+    if (node.kind !== "dir") return node;
     let dir = node;
     let only = dir.children[0];
     while (dir.children.length === 1 && only?.kind === "dir") {

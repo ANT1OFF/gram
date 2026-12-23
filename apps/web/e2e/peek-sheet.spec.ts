@@ -1,7 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { withActivity } from "./activity";
+
 import type { MockOneThreadSimulation } from "../src/api/mock-asks";
 import { pressFirstWorkspaceKey } from "./thread-row";
+
+test.beforeEach(({ page }) => withActivity(page));
 
 // The peek sheet: ⌥-click on a worker's name, or a click on a PR chip, on a live card opens a sheet
 // over the orchestrator's pane, Esc closes it and gives focus back, and the full view is one more
@@ -92,7 +96,7 @@ test("a click on a worker's name opens it beside the chat, holding nothing", asy
   await expect(beside).toHaveAttribute("data-thread-id", made.live);
   await expect(beside.getByTestId("beside-title")).toHaveText("Retry with backoff");
   // The chat stays, and no sheet opens over it.
-  await expect(page).toHaveURL(new RegExp(`/t/${made.orchestratorThreadId}$`));
+  await expect(page).toHaveURL(new RegExp(`/t/${made.orchestratorThreadId}\\?work=${made.live}$`));
   await expect(sheet(page)).toHaveCount(0);
   expect(await workerFacts(page, made, made.live)).toEqual(before);
   // Another worker's name swaps it.

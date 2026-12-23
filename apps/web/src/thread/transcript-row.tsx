@@ -74,9 +74,6 @@ export const EarlierRow = memo(function EarlierRow({
 });
 
 const ARRIVAL_MS = 3000;
-const NO_SUBAGENTS: ReadonlyMap<string, readonly GramUIMessage[]> = new Map();
-const NO_SUBAGENT_USAGE: ReadonlyMap<string, SubagentUsageData> = new Map();
-const NOT_STREAMING: ReadonlySet<string> = new Set();
 
 /** Unread separator drawn above the first message that arrived since the user last looked. */
 export function UnreadDivider() {
@@ -147,23 +144,7 @@ export const Row = memo(function Row({
           ungrouped={ungrouped}
         />
       )}
-      <StreamExtrasView
-        messageId={message.id}
-        renderReply={(reply) => (
-          <MessageBlock
-            threadId={threadId}
-            message={reply}
-            streamingIds={streamingIds.has(reply.id) ? streamingIds : NOT_STREAMING}
-            subagents={NO_SUBAGENTS}
-            subagentUsage={NO_SUBAGENT_USAGE}
-            animate={false}
-            turnEnd={undefined}
-            turnUndo={undefined}
-            fold={undefined}
-            foldOpen={false}
-          />
-        )}
-      />
+      <StreamExtrasView messageId={message.id} />
     </div>
   );
 });

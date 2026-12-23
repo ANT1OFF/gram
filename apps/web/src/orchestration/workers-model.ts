@@ -70,13 +70,13 @@ export interface WorkerRow {
   readonly state: WorkerState;
   readonly status: ThreadStatus;
   readonly glyph: WorkerGlyph;
-  /** Whether it is busy, and how: the selector Quiet, the sidebar and the Board share. */
+  /** Whether it is busy, and how: the selector Quiet, the sidebar and the Work list share. */
   readonly activity: WorkerActivity;
-  /** Its tone (`liveWorkerTone`), the one its glyph, Quiet's dot, the Board's chip and the sidebar's dot take. */
+  /** Its tone (`liveWorkerTone`), the one its glyph, Quiet's dot, the Work list's chip and the sidebar's dot take. */
   readonly tone: RailTone;
   /** Four words or fewer: what it is doing or where it stands; what it waits on (`waiting`)'s label. */
   readonly now: string;
-  /** What it waits on at rest (`workerWaitingOn`), the sidebar's and the Board's words too. */
+  /** What it waits on at rest (`workerWaitingOn`), the sidebar's and the Work list's words too. */
   readonly waiting?: WaitingOn | undefined;
   /** Spawned and not begun, or its session opening (`workerStarting`): it says `STARTING`. */
   readonly starting?: true | undefined;
@@ -286,7 +286,7 @@ export interface LiveToneFacts {
 }
 
 /**
- * A worker's tone, the one selector every view's dot, chip and count reads: the Board, the
+ * A worker's tone, the one selector every view's dot, chip and count reads: the Work list, the
  * sidebar's rows and lines, the Workers list's glyph and Quiet. Its state is the ledger's with the
  * thread's live status laid over (`liveWorkerEntry`), so a thread that errored is an error before
  * the ledger catches up; working is `threadWorking`, so work running under a resting thread counts;
@@ -320,7 +320,7 @@ export const liveWorkerTone = (
 
 /**
  * Whether a worker's work is over: the one rule that files it under Done in the Workers list and
- * its count, and takes it off the sidebar and the Board (`ledgerWorkersOver`, `workerShown`). Over
+ * its count, and takes it off the sidebar and the Work list (`ledgerWorkersOver`, `workerShown`). Over
  * is its wait done (`workerWait`: merged, delivered, reported done or archived, with no open PR,
  * request, standing report, wake, monitored run or plan steps left) and nothing running under it:
  * no turn, job or background work. A merged PR alone doesn't end the work. `live` is its ledger
@@ -338,7 +338,7 @@ export const workerOver = (
 
 /**
  * Every worker the ledger has, and whether its work is over (`workerOver`): what puts it in Done
- * and takes it out of the sidebar and the Board (`workerShown`).
+ * and takes it out of the sidebar and the Work list (`workerShown`).
  */
 export const ledgerWorkersOver = (
   ledger: Pick<OrchestratorLedger, "features"> | undefined,
@@ -655,7 +655,7 @@ export const workersByTab = (
 
 /**
  * Each ledger worker's activity by thread, its thread's live status laid over as the Workers list
- * lays it: what the Board and the sidebar's worker rows read, so they and Quiet never disagree.
+ * lays it: what the Work list and the sidebar's worker rows read, so they and Quiet never disagree.
  */
 export const workerActivities = (
   ledger: Pick<OrchestratorLedger, "features"> | undefined,
@@ -676,7 +676,7 @@ export const workerActivities = (
 
 /**
  * What each ledger worker at rest waits on, by thread (`workerWaitingOn`), read as ⌘J's rows read
- * it: what the sidebar's rows and the Board's chips say, so the three agree. A worker that waits on
+ * it: what the sidebar's rows and the Work list's chips say, so the three agree. A worker that waits on
  * nothing is left out.
  */
 export const workerWaitings = (

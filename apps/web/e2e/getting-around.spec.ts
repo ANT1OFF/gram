@@ -1,10 +1,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openThreadMenu } from "./more-menu";
 
-import { openOrchestrator, threadRow } from "./thread-row";
+import { openOrchestrator, openWorkerFull, threadRow } from "./thread-row";
 
 // Getting around: Esc from a worker to its orchestrator,
-// ⌘[ and ⌘] through the window's history, and the Board's ask keys right after picking it. Mock
+// ⌘[ and ⌘] through the window's history, and the Inbox's keys right after opening it. Mock
 // state lives in the page, so every step navigates inside the app rather than reloading.
 
 const url = (threadId: string) => new RegExp(`/t/${threadId}$`);
@@ -85,9 +85,9 @@ test("a worker with an approval waiting: Esc goes back and leaves it waiting, 3 
   await expect(threadRow(page, "t-flaky")).toBeVisible();
   const made = await page.evaluate(() => window.gramMock!.simulateAsks());
   const pusher = made.pushers[0];
-  // The pusher's row is under its workspace, which opens on its orchestrator.
+  // The pusher's row is in the Work list beside its orchestrator.
   await openOrchestrator(page, made.orchestratorThreadId);
-  await threadRow(page, pusher).click();
+  await openWorkerFull(page, pusher);
   await expect(page).toHaveURL(url(pusher));
   const card = page.getByTestId("approval-card");
   await expect(card).toBeVisible();
@@ -96,7 +96,7 @@ test("a worker with an approval waiting: Esc goes back and leaves it waiting, 3 
   await blur(page);
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(url(made.orchestratorThreadId));
-  await threadRow(page, pusher).click();
+  await openWorkerFull(page, pusher);
   await expect(page).toHaveURL(url(pusher));
   await expect(
     page.locator(`[data-testid="approval-card"][data-request-id="${request}"]`),
@@ -119,10 +119,7 @@ const openAsks = async (page: Page) => {
   return made;
 };
 
-/**
- * The first keys after picking Board reach the window: ⌘⇧I opens the Inbox, and j moves in it. At
- * once: neither is an answer, so the ask stack's settle window doesn't hold them back.
- */
+/** ⌘⇧I opens the Inbox and j moves in it at once: neither is an answer, so nothing holds them. */
 const arrowSteps = async (page: Page) => {
   await page.keyboard.press("ControlOrMeta+Shift+I");
   const detail = page.getByTestId("inbox-detail");
@@ -132,57 +129,31 @@ const arrowSteps = async (page: Page) => {
   await expect(detail).not.toHaveAttribute("data-key", first!);
 };
 
-test("Keys reach the Inbox right after a click on Board", async ({ page }) => {
+test("Keys reach the Inbox from the Work list and from the composer", async ({ page }) => {
   await openAsks(page);
-  await page
-    .getByRole("radiogroup", { name: "View" })
-    .getByRole("radio", { name: /^Board\b/ })
-    .click();
-  await expect(page.getByTestId("rail-board")).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+j");
+  await expect
+    .poll(() => page.evaluate(() => document.activeElement?.getAttribute("data-testid")))
+    .toBe("workers-panel-row");
   await arrowSteps(page);
-});
-
-test("Keys reach the Inbox right after ⌘⌥2 from the composer", async ({ page }) => {
-  await openAsks(page);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("inbox")).toBeHidden();
   await composer(page).focus();
-  await page.keyboard.press("ControlOrMeta+Alt+Digit2");
-  await expect(page.getByTestId("rail-board")).toBeFocused();
   await arrowSteps(page);
 });
 
-const viewRadio = (page: Page, name: string) =>
-  page
-    .getByRole("radiogroup", { name: "View" })
-    .getByRole("radio", { name: new RegExp(`^${name}\\b`) });
-
-test("Keys reach the Inbox right after picking it with the switcher's arrows", async ({ page }) => {
+test("the Work list's keys never act on a field being typed in", async ({ page }) => {
   await openAsks(page);
-  await viewRadio(page, "Chat").focus();
-  await page.keyboard.press("ArrowRight");
-  await expect(viewRadio(page, "Board")).toBeChecked();
-  await expect(page.getByTestId("rail-board")).toBeFocused();
-  await arrowSteps(page);
-});
-
-test("Keys reach the Inbox after clicking Board again while it shows", async ({ page }) => {
-  await openAsks(page);
-  await viewRadio(page, "Board").click();
-  await expect(page.getByTestId("rail-board")).toBeFocused();
-  // Board is already showing: this click mounts nothing, and focus used to stay on the radio.
-  await viewRadio(page, "Board").click();
-  await expect(page.getByTestId("rail-board")).toBeFocused();
-  await arrowSteps(page);
-});
-
-test("picking Board again never takes focus from a field being typed in", async ({ page }) => {
-  await openAsks(page);
-  await viewRadio(page, "Board").click();
-  await page.getByTestId("rail-waiting-chip").click();
+  await page.getByTestId("overview-needs-you").click();
   await page.getByTestId("inbox-item").filter({ hasText: "registry page" }).click();
   const reply = page.getByTestId("inbox-detail").getByTestId("ask-reply-input");
   await reply.fill("No packages yet");
-  await page.keyboard.press("ControlOrMeta+Alt+Digit2");
-  await expect(reply).toBeFocused();
   await page.keyboard.type(", thanks");
   await expect(reply).toHaveValue("No packages yet, thanks");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await composer(page).fill("");
+  await page.keyboard.type("jars");
+  await expect(composer(page)).toHaveValue("jars");
+  await expect(page.getByTestId("ship-sheet")).toHaveCount(0);
 });

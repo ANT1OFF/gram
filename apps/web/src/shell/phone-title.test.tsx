@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useEmbedShell } from "@/embed/store";
 import { useThreadsStore } from "@/stores/threads";
-import { useViewStore } from "@/views/view-store";
 
 import { renderInRouter } from "@/panels/test-utils";
 
@@ -67,7 +66,6 @@ afterEach(() => {
     waitings: {},
   });
   useThreadsStore.setState({ byId: {}, statusDetail: {} });
-  useViewStore.setState({ view: "chat" });
 });
 
 describe("PhoneTitle", () => {
@@ -125,15 +123,6 @@ describe("PhoneTitle", () => {
     thread("a", "idle", { spawnedBy: { threadId: "o", feature: "f" }, workspaceId: "w-api" });
     await shown();
     expect(line().textContent).toBe("api · Waiting · checks on #142");
-  });
-
-  it("names the Board by its workspace", async () => {
-    Object.assign(at, { pathname: "/t/a", workspace: api });
-    thread("a", "idle");
-    useViewStore.setState({ view: "board" });
-    await shown();
-    expect(title()).toBe("api");
-    expect(line().textContent).toBe("Board");
   });
 
   it("names a page without a thread", async () => {

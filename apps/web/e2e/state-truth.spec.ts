@@ -1,7 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { withActivity } from "./activity";
+
 import { openPanelTab } from "./panel-tab";
 import { openOrchestrator, threadRow } from "./thread-row";
+
+test.beforeEach(({ page }) => withActivity(page));
 
 // One moment, every surface: what needs you is counted once (`needsYouIn`) and each surface reads
 // its scope of that count, saying the scope when it is not the whole. Round 11 found the Workers
@@ -34,7 +38,7 @@ const workspaceLine = (page: Page, workspaceId: string) =>
 
 /** The Workers tab of the right panel, opened. */
 const workersPanel = async (page: Page) => {
-  await openPanelTab(page.getByTestId("right-panel"), "Workers");
+  await openPanelTab(page.getByTestId("right-panel"), "Work");
   const panel = page.getByTestId("workers-panel");
   await expect(panel).toBeVisible();
   return panel;
@@ -127,10 +131,10 @@ test("a worker spawned and not yet begun reads Starting everywhere, never Stoppe
     ).toHaveAttribute("data-dot", "needs");
   }
 
-  // The Workers panel lists it as running, its state in words Starting.
+  // The Work list has it under Working, its state in words Starting.
   const panel = await workersPanel(page);
   const listed = panel
-    .getByTestId("workers-group-running")
+    .getByTestId("workers-group-working")
     .locator(`[data-testid="workers-panel-row"][data-thread-id="${made.briefed}"]`);
   await expect(listed).toHaveAttribute("data-tone", "working");
   await expect(listed.getByTestId("overview-worker-starting")).toHaveText("Starting…");
@@ -143,9 +147,7 @@ test("a worker spawned and not yet begun reads Starting everywhere, never Stoppe
     ).toHaveCount(1);
   }
 
-  // Its own header says the same. The panel lists the workers now, so the sidebar folds its rows:
-  // it opens from the panel's row, in the main view.
-  await expect(row).toBeHidden();
+  // Its own header says the same, opened in the main view.
   await listed.click({ modifiers: ["ControlOrMeta"] });
   await expect(page.getByTestId("worker-now-status")).toHaveText("starting…");
 });

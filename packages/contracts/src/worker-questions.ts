@@ -312,8 +312,8 @@ export const workerWithdrawnMessage = (
 ): string => {
   const head = `Your orchestrator closed your question ${question.id} (${quote(question)}) as ${how}: ${reason.trim()}`;
   return how === "answered elsewhere"
-    ? `${head}\n\nGo on with that answer; it was removed from the user's board.`
-    : `${head}\n\nIt was removed from the user's board. Don't wait for an answer to it; ask again with \`ask_question\` if you still can't move without one.`;
+    ? `${head}\n\nGo on with that answer; it was removed from the user's Work list.`
+    : `${head}\n\nIt was removed from the user's Work list. Don't wait for an answer to it; ask again with \`ask_question\` if you still can't move without one.`;
 };
 
 const pad = (n: number): string => String(n).padStart(2, "0");

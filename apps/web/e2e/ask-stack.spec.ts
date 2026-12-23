@@ -1,7 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { withActivity } from "./activity";
+
 import { flakyAsked } from "./seed-asks";
-import { openOrchestrator, threadRow } from "./thread-row";
+import { openWorkerFull, openOrchestrator, threadRow } from "./thread-row";
+
+test.beforeEach(({ page }) => withActivity(page));
 
 // Answering asks in the Inbox, where the Asks dock's answers moved: one answer rule (a number or a
 // click picks, ⌘⏎ or Send answer sends, an approval's verbs act on a click), Undo, the settle
@@ -289,13 +293,13 @@ test("an answer held in the Inbox hides the worker's own card until Undo brings 
   await expect(undoLine(page)).toHaveCount(0);
   // The worker's own card: answered, so not offered a second time while Undo stands.
   await openOrchestrator(page, made.orchestratorThreadId);
-  await threadRow(page, made.pushers[0]).click();
+  await openWorkerFull(page, made.pushers[0]);
   await expect(page).toHaveURL(new RegExp(`/t/${made.pushers[0]}$`));
   await expect(page.getByTestId("approval-card")).toHaveCount(0);
   // The Undo line above the orchestrator's composer keeps it; taken back, the card is there again.
   await openOrchestrator(page, made.orchestratorThreadId);
   await page.getByTestId("inbox-line-undo-button").click();
-  await threadRow(page, made.pushers[0]).click();
+  await openWorkerFull(page, made.pushers[0]);
   await expect(page.getByTestId("approval-card")).toBeVisible();
   await page.clock.runFor(SENT_MS);
   expect(await sentAnswers(page)).toEqual([]);
@@ -517,7 +521,7 @@ test("Send answer turns the worker's row, card and chip to answered with the cou
     return { asking: started.asking, orchestrator: workspace.orchestratorThreadId! };
   });
   await openOrchestrator(page, made.orchestrator);
-  const row = page.locator(`[data-testid="overview-worker"][data-thread-id="${made.asking}"]`);
+  const row = threadRow(page, made.asking);
   const card = page
     .getByTestId("feature-card")
     .filter({ has: page.locator(`[data-thread-id="${made.asking}"]`) })
@@ -539,13 +543,9 @@ test("Send answer turns the worker's row, card and chip to answered with the cou
   await expect(row).not.toHaveAttribute("data-asking");
   await expect(row.getByTestId("overview-worker-dot")).not.toHaveAttribute("data-tone", "needs");
   await expect(card.getByTestId("feature-card-now")).toHaveText("answered · resuming");
-  await page.getByRole("radio", { name: /^Board\b/ }).click();
-  const chip = page.locator(`[data-testid="rail-worker"][data-thread-id="${made.asking}"]`);
-  await expect(chip).toBeVisible();
-  await expect(chip).not.toHaveAttribute("data-tone", "needs");
-  await expect(chip).not.toHaveAttribute("data-asking");
-  await expect(chip.getByTestId("rail-now")).not.toHaveText("asks you");
   // Sent, the worker runs again: nothing goes back to asking.
-  await expect(chip).toHaveAttribute("data-tone", "working", { timeout: 15_000 });
+  await expect(row.locator("[data-tone]").first()).toHaveAttribute("data-tone", "working", {
+    timeout: 15_000,
+  });
   await expect(page.getByTestId("overview-sidebar")).not.toContainText(/asks you/i);
 });

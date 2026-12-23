@@ -2,6 +2,7 @@ import type { MergeStrategy } from "@gram/contracts";
 import {
   closePr,
   mergePr,
+  prMerged,
   Proc,
   PrActionError,
   reopenPr,
@@ -24,7 +25,13 @@ export class PrActions extends Context.Service<
       number: number,
       strategy: MergeStrategy,
       auto: boolean,
+      head?: string,
     ) => Effect.Effect<void, PrActionError>;
+    readonly merged: (
+      workTree: string,
+      repo: string,
+      number: number,
+    ) => Effect.Effect<boolean, PrActionError>;
     readonly setDraft: (
       workTree: string,
       repo: string,
@@ -58,8 +65,9 @@ export class PrActions extends Context.Service<
       const proc = yield* Proc;
       const provide = Effect.provideService(Proc, proc);
       return {
-        merge: (workTree, repo, number, strategy, auto) =>
-          provide(mergePr(workTree, repo, number, strategy, auto)),
+        merge: (workTree, repo, number, strategy, auto, head) =>
+          provide(mergePr(workTree, repo, number, strategy, auto, head)),
+        merged: (workTree, repo, number) => provide(prMerged(workTree, repo, number)),
         setDraft: (workTree, repo, number, draft) =>
           provide(setPrDraft(workTree, repo, number, draft)),
         close: (workTree, repo, number) => provide(closePr(workTree, repo, number)),
@@ -73,6 +81,7 @@ export class PrActions extends Context.Service<
   /** For tests: every write and settings read is refused. */
   static readonly layerOffline = Layer.succeed(PrActions, {
     merge: () => Effect.fail(new PrActionError({ message: "no network in tests" })),
+    merged: () => Effect.fail(new PrActionError({ message: "no network in tests" })),
     setDraft: () => Effect.fail(new PrActionError({ message: "no network in tests" })),
     close: () => Effect.fail(new PrActionError({ message: "no network in tests" })),
     reopen: () => Effect.fail(new PrActionError({ message: "no network in tests" })),

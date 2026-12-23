@@ -289,7 +289,7 @@ export const workerWait = (
 };
 
 /**
- * How busy a worker is, the one answer Quiet, the sidebar's worker rows and the Board give: a live
+ * How busy a worker is, the one answer Quiet, the sidebar's worker rows and the Work list give: a live
  * turn; waiting on automation that moves it on by itself (CI, a check or review monitor, a wake, a
  * dependency PR, a local check); stopped where something has to act (a person, or the worker with
  * nothing armed to bring it back); at rest with nothing to wait for; or finished.

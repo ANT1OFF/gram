@@ -82,12 +82,12 @@ describe("DiffPanel", () => {
       "assets/retry-timeline.png",
       "docs/testing.md",
       "src/clock.ts",
+      "vendor.js",
       "src/retry.test.ts",
       "pnpm-lock.yaml",
-      "vendor.js",
     ]);
     const list = screen.getByTestId("diff-files");
-    expect(within(files[3]!).getByText("Modified")).toBeTruthy();
+    expect(within(files[4]!).getByText("Modified")).toBeTruthy();
     expect(within(files[1]!).getByText("Untracked")).toBeTruthy();
     // A rename says both paths, as its folders (the old path with them) then its name.
     expect(within(files[2]!).getByTestId("diff-file-folders").textContent).toBe(
@@ -100,15 +100,15 @@ describe("DiffPanel", () => {
     // render nothing until opened.
     expect(within(list).queryAllByTestId("patch")).toHaveLength(1);
     expect(within(files[1]!).getAllByRole("button")[0]!.getAttribute("aria-expanded")).toBe("true");
-    fireEvent.click(within(files[3]!).getAllByRole("button")[0]!);
-    expect(within(files[3]!).getAllByRole("button")[0]!.getAttribute("aria-expanded")).toBe("true");
-    expect(within(files[3]!).getByText("await clock.tickAsync(100);")).toBeTruthy();
+    fireEvent.click(within(files[4]!).getAllByRole("button")[0]!);
+    expect(within(files[4]!).getAllByRole("button")[0]!.getAttribute("aria-expanded")).toBe("true");
+    expect(within(files[4]!).getByText("await clock.tickAsync(100);")).toBeTruthy();
     fireEvent.click(within(files[0]!).getAllByRole("button")[0]!);
     expect(within(files[0]!).getByText("Binary file not shown")).toBeTruthy();
-    fireEvent.click(within(files[5]!).getAllByRole("button")[0]!);
+    fireEvent.click(within(files[3]!).getAllByRole("button")[0]!);
     // A file past the view limit isn't a dead end: it says what is still reviewable here and
     // offers another way to read it.
-    const tooLarge = within(files[5]!).getByTestId("diff-too-large");
+    const tooLarge = within(files[3]!).getByTestId("diff-too-large");
     expect(tooLarge.textContent).toContain("This patch is too large to show here");
     expect(tooLarge.textContent).toContain("The other 4 files in this diff are reviewable here.");
     const writeText = vi.fn(async () => {});
@@ -216,7 +216,7 @@ describe("DiffPanel", () => {
     widePanel();
     vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {});
     const logo = { path: "src/logo.png", status: "added", additions: 0, deletions: 0 } as const;
-    const last = { path: "zz.bin", status: "added", additions: 0, deletions: 0 } as const;
+    const last = { path: "zz.snap", status: "added", additions: 0, deletions: 0 } as const;
     const { container } = renderWithApi(<DiffPanel threadId={T} />, {
       gitDiff: vi.fn(async (threadId: ThreadId, scope: DiffScope) => {
         const diff = mockDiff(threadId, scope);
@@ -251,7 +251,7 @@ describe("DiffPanel", () => {
     press("p");
     expect(current()).toEqual(["src/clock.ts"]);
     // After the last hunk, n has nowhere to go and p takes the last one.
-    fireEvent.click(within(tree).getByRole("treeitem", { name: "zz.bin" }));
+    fireEvent.click(within(tree).getByRole("treeitem", { name: "zz.snap" }));
     press("n");
     expect(current()).toEqual([]);
     press("p");

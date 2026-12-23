@@ -177,11 +177,17 @@ const shellGlobAsPattern = (step: string): RegExp | undefined => {
   }
 };
 
-const globsGuarded = (line: string, guarded: ReadonlySet<string>) =>
+const MIN_SPELLED_BY_SUBSTITUTION = 4;
+
+const MIN_SPELLED_OF_HIDDEN = 3;
+
+/** Whether a step of a path in `line` is a shell glob that matches one of the `guarded` names. */
+export const globsGuarded = (line: string, guarded: ReadonlySet<string>, minSpelled = 0) =>
   line
     .split(/[\s;&|()<>'"`=]+/)
     .flatMap((word) => word.split(/[\\/]/))
     .filter((step) => GLOB.test(step) && !/^[*?]+$/.test(step))
+    .filter((step) => step.replace(/\[[^[\]]*\]|[*?{},]/g, "").length >= minSpelled)
     .some((step) => {
       const pattern = shellGlobAsPattern(step);
       return (
@@ -191,6 +197,49 @@ const globsGuarded = (line: string, guarded: ReadonlySet<string>) =>
         )
       );
     });
+
+const QUOTED =
+  /\\(?:[^\n]#*|\n)|(?<![^\s;&|()])#[^\n]*|\$'(?:[^'\\]|\\[\s\S])*('?)|'[^']*('?)|\$?"(?:[^"\\]|\\[\s\S])*("?)/g;
+
+const CHARACTER_CODE =
+  /\\x([0-9a-fA-F]{1,2})|\\u([0-9a-fA-F]{1,4})|\\U([0-9a-fA-F]{1,8})|\\([0-7]{1,3})/g;
+
+const characterOf = (code: number) => (code > 0x10ffff ? "" : String.fromCodePoint(code));
+
+/**
+ * `command` as a shell would join it, so a name split up reads whole: without quotes, backslashes
+ * and line continuations, and with the character codes of `$'…'` read. A wildcard inside quotes is
+ * none to the shell, so it stays no wildcard once the quotes are gone. An apostrophe
+ * in a comment or after a backslash opens no quote, and one that never closes hides nothing.
+ */
+export const asShellJoins = (command: string): string =>
+  command
+    .replace(QUOTED, (quoted, coded?: string, single?: string, double?: string) =>
+      coded || single || double ? quoted.replace(/^\$/, "").replace(/[*?[\]]/g, "\u0001") : quoted,
+    )
+    .replace(CHARACTER_CODE, (_, hex?: string, short?: string, long?: string, octal?: string) =>
+      characterOf(
+        octal === undefined ? parseInt(hex ?? short ?? long ?? "", 16) : parseInt(octal, 8),
+      ),
+    )
+    .replace(/\\\r?\n/g, "")
+    .replace(/["'\\]/g, "");
+
+const SHELL_SUBSTITUTION = /\$\([^()]*\)|`[^`]*`|\$\{[^{}]*\}|\$(?:\w+|[@*#?!$-])/g;
+
+const lineGuarded = (command: string, guarded: ReadonlySet<string>): boolean => {
+  const joined = asShellJoins(command).toLowerCase();
+  const named = [command.toLowerCase(), joined].some(
+    (line) => [...guarded].some((name) => line.includes(name)) || globsGuarded(line, guarded),
+  );
+  const completed = joined.replace(SHELL_SUBSTITUTION, "*");
+  const hidden = new Set([...guarded].filter((name) => name.startsWith(".")));
+  return (
+    named ||
+    globsGuarded(completed, guarded, MIN_SPELLED_BY_SUBSTITUTION) ||
+    globsGuarded(completed, hidden, MIN_SPELLED_OF_HIDDEN)
+  );
+};
 
 const guardedLanding = (path: string): string | undefined => {
   const real = landing(path);
@@ -215,10 +264,11 @@ const namedPaths = (call: Json, keys: ReadonlyArray<string>) => {
 
 /**
  * Whether a call that may change files touches one of the `guarded` folders, whose contents the
- * agent loads as its own config: its `command` line mentions one, or has a shell glob step that
- * would match one (`antigravity-own*`, `.agen?s`; a step of wildcards alone names nothing in
- * particular and, as in the shell, only a step starting with a dot matches a name that does), a
- * path it names (its `locations`
+ * agent loads as its own config: its `command` line names one, as it stands or as the shell would
+ * join it (quotes, backslashes and `$'…'` codes read), or a variable completes a name (`conf$x`), or
+ * matches `spelling`, or has a shell glob step that would match one (`antigravity-own*`, `.agen?s`; a step of wildcards
+ * alone names nothing in particular and, as in the shell, only a step starting with a dot matches a
+ * name that does), a path it names (its `locations`
  * and its input's `keys`) runs through one, cannot be resolved safely, or a writing
  * call, or one of kind `other` with no command line, names no path at all.
  */
@@ -228,17 +278,20 @@ export const touchesGuarded = (
   keys: ReadonlyArray<string>,
   guarded: ReadonlyArray<string>,
   command?: string,
+  spelling?: (line: string) => boolean,
 ): boolean => {
   if (guarded.length === 0) return false;
   const names = new Set(guarded.map((name) => name.toLowerCase()));
-  const line = command?.toLowerCase();
-  if (line !== undefined && [...names].some((name) => line.includes(name))) return true;
-  if (line !== undefined && globsGuarded(line, names)) return true;
+  if (command !== undefined && lineGuarded(command, names)) return true;
+  if (command !== undefined && spelling !== undefined) {
+    const stripped = command.replace(/\\\r?\n|["'\\]/g, "");
+    if ([stripped, asShellJoins(command)].some(spelling)) return true;
+  }
   const kind = text(call["kind"]) ?? "other";
   if (kind === "execute" || READING_KINDS.has(kind)) return false;
   const named = namedPaths(call, keys);
   if (named.length === 0)
-    return WRITING_KINDS.has(kind) || (kind === "other" && line === undefined);
+    return WRITING_KINDS.has(kind) || (kind === "other" && command === undefined);
   const cwd = roots[0] ?? "/";
   return named.some((path) => {
     const absolute = resolve(cwd, path);
@@ -266,6 +319,8 @@ export interface CallFacts {
   readonly guarded?: ReadonlyArray<string>;
   /** The command line `guarded` is looked for in, when not `command` as it stands. */
   readonly guardedLine?: string | undefined;
+  /** A way to a guarded folder that spells none of its `guarded` names. */
+  readonly guardedSpelling?: (line: string) => boolean;
 }
 
 /**
@@ -289,7 +344,14 @@ export const answerItself = (
   const keys = [...EDIT_PATH_KEYS, ...(facts.editKeys ?? [])];
   if (
     mode !== "bypassPermissions" &&
-    touchesGuarded(call, roots, keys, facts.guarded ?? [], facts.guardedLine ?? facts.command)
+    touchesGuarded(
+      call,
+      roots,
+      keys,
+      facts.guarded ?? [],
+      facts.guardedLine ?? facts.command,
+      facts.guardedSpelling,
+    )
   )
     return undefined;
   const kind = text(call["kind"]) ?? "other";

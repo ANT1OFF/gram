@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import {
   closePr,
   mergePr,
+  prMerged,
   reopenPr,
   repoMergeSettings,
   setPrDraft,
@@ -32,12 +33,22 @@ const fakeGh = (reply: Reply | ((args: ReadonlyArray<string>) => Reply) = {}) =>
   return { calls, provide };
 };
 
+const mergedFrom = (stdout: string) => fakeGh({ stdout }).provide(prMerged("/wt", "acme/web", 12));
+
 describe("pr actions", () => {
+  it.effect("says merged only once GitHub has merged it, not while it waits in a queue", () =>
+    Effect.gen(function* () {
+      expect(yield* mergedFrom("MERGED\n")).toBe(true);
+      expect(yield* mergedFrom("OPEN\n")).toBe(false);
+    }),
+  );
+
   it.effect("merge, ready, close and reopen name the PR and its repo", () =>
     Effect.gen(function* () {
       const { calls, provide } = fakeGh();
       yield* provide(mergePr("/wt", "acme/web", 12, "squash", true));
       yield* provide(mergePr("/wt", "acme/web", 12, "rebase", false));
+      yield* provide(mergePr("/wt", "acme/web", 12, "squash", false, "a".repeat(40)));
       yield* provide(setPrDraft("/wt", "acme/web", 12, false));
       yield* provide(setPrDraft("/wt", "acme/web", 12, true));
       yield* provide(closePr("/wt", "acme/web", 12));
@@ -46,6 +57,17 @@ describe("pr actions", () => {
       expect(calls.map((call) => call.args)).toEqual([
         ["gh", "pr", "merge", "12", "--squash", "--auto", "--repo", "acme/web"],
         ["gh", "pr", "merge", "12", "--rebase", "--repo", "acme/web"],
+        [
+          "gh",
+          "pr",
+          "merge",
+          "12",
+          "--squash",
+          "--match-head-commit",
+          "a".repeat(40),
+          "--repo",
+          "acme/web",
+        ],
         ["gh", "pr", "ready", "12", "--repo", "acme/web"],
         ["gh", "pr", "ready", "12", "--undo", "--repo", "acme/web"],
         ["gh", "pr", "close", "12", "--repo", "acme/web"],

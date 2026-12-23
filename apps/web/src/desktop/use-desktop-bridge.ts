@@ -260,7 +260,7 @@ export function useDesktopBridge() {
   }, [navigate, openSettings, api]);
 
   useSubscription(() => {
-    const bridge = window.gram;
+    const bridge = window.gram ?? window.gramHostedSite?.window;
     if (!bridge) return;
     return watchWindowLights(bridge);
   }, []);

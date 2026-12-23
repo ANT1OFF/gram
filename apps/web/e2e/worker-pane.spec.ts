@@ -109,7 +109,7 @@ test("View changes in a worker's transcript opens that worker's Changes, beside 
   );
   // The worker is still the one open, and the orchestrator still in the main view.
   await expect(pane(page)).toHaveAttribute("data-thread-id", made.searchWorker);
-  expect(page.url()).toBe(url);
+  expect(page.url()).toBe(`${url}?work=${made.searchWorker}`);
 });
 
 test("a worker's PR tool opens the PR it names, and its Files its own checkout", async ({

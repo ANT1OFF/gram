@@ -1,6 +1,6 @@
 import type { Thread, ThreadId } from "@gram/contracts";
 import { Link } from "@tanstack/react-router";
-import { Brain, Columns3, Pause, Settings2 } from "lucide-react";
+import { Brain, ListChecks, Pause, Settings2 } from "lucide-react";
 
 import { lazyPart } from "@/lib/lazy-part";
 import { openWorkspaceSettings } from "@/settings/workspace-sheet";
@@ -19,7 +19,7 @@ import {
 } from "@/thread/orchestration-model";
 
 import { FreshSessionChip, HandingOff } from "./fresh-session";
-import { useOpenBoard } from "./open-board";
+import { useOpenWork } from "./open-work";
 import { midTurnWorkers } from "./tree-model";
 import { useHandoff, useResume } from "./use-board-actions";
 import { useWorkspaces } from "./use-orchestration";
@@ -57,7 +57,7 @@ function useOrchestratorWorkspace(thread: Thread) {
 }
 
 /**
- * An orchestrator's chips in its pane header: Fresh session, the ways to its board and its memory, which the thread menu offers too, and its
+ * An orchestrator's chips in its pane header: Fresh session, the ways to its work and its memory, which the thread menu offers too, and its
  * workspace's settings in a sheet. The glyph and title already say whose it is. The questions it
  * left open have no chip here: what needs you has one way in (`NeedsYouEntry`), and its workspace's
  * line counts them. Switching it is in the thread menu and the workspace settings' Models.
@@ -68,14 +68,14 @@ export function OrchestratorChips({
 }: {
   thread: Thread;
   /**
-   * In the title bar, beside Chat · Board: no board button of its own, Memory at the toolbar's
+   * In the title bar, no work button of its own, Memory at the toolbar's
    * glyph size, and the workspace's settings in the bar's "…".
    */
   inTitlebar?: boolean;
 }) {
   const { state, workspaceId } = useOrchestratorWorkspace(thread);
   const handoff = useHandoff(state);
-  const openBoard = useOpenBoard();
+  const openWork = useOpenWork();
   const pathBar = useEmbedShell((s) => s.threadsPage.bar === "path");
   if (workspaceId === undefined) return null;
   return (
@@ -87,19 +87,19 @@ export function OrchestratorChips({
       )}
       {!inTitlebar && (
         <Hint
-          label="Open board"
+          label="Open work"
           side="bottom"
           render={
             <button
               type="button"
-              onClick={() => openBoard(workspaceId)}
-              aria-label="Open board"
-              data-testid="banner-board"
+              onClick={() => openWork(workspaceId)}
+              aria-label="Open work"
+              data-testid="banner-work"
               className={HEADER_LINK}
             />
           }
         >
-          <Columns3 aria-hidden className="size-icon-row" />
+          <ListChecks aria-hidden className="size-icon-row" />
         </Hint>
       )}
       {!(inTitlebar && pathBar) && (

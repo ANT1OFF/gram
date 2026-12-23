@@ -15,6 +15,7 @@ import {
 } from "./helper.ts";
 import { DocsArchiveKeep } from "./docs.ts";
 import { PaletteId, ThreadId } from "./ids.ts";
+import { applyWorkPatch, WorkSettings, WorkSettingsPatch } from "./work-settings.ts";
 import type { ReviewRequestHolds } from "./review-requests.ts";
 import { DEFAULT_REVIEW_BOTS, ReviewBot } from "./review.ts";
 import { SpeechMode, SpeechPerformanceStop } from "./speech.ts";
@@ -482,7 +483,7 @@ export const OnboardingSettings = Schema.Struct({
   dismissedLaunchIssues: Schema.optionalKey(Schema.Array(Schema.String)),
   /** The home page's offer to set up the AI gateway was turned down; Settings still has it. */
   gatewayOfferDismissed: Schema.optionalKey(Schema.Boolean),
-  /** The new-workspace guide (what an orchestrator, workers and the board are) was read or skipped. */
+  /** The new-workspace guide (what an orchestrator, workers and the Work list are) was read or skipped. */
   workspaceGuideSeen: Schema.optionalKey(Schema.Boolean),
 });
 
@@ -805,6 +806,8 @@ export const Settings = Schema.Struct({
   voice: Schema.optionalKey(VoiceSettings),
   /** Absent until something in the Inbox is snoozed or cleared. */
   inbox: Schema.optionalKey(InboxSettings),
+  /** Absent until work is approved or a Ship button is set up. */
+  work: Schema.optionalKey(WorkSettings),
   usageHistory: Schema.optionalKey(UsageHistorySettings),
   /** Absent until a reading setting is changed. */
   reading: Schema.optionalKey(ReadingSettings),
@@ -1295,6 +1298,8 @@ export const SettingsPatch = Schema.Struct({
       cleared: Schema.optionalKey(InboxSettings.fields.cleared),
     }),
   ),
+  /** One pull request's approval, and the workspaces named: two windows never undo each other. */
+  work: Schema.optionalKey(WorkSettingsPatch),
 });
 export type SettingsPatch = typeof SettingsPatch.Type;
 
@@ -1308,7 +1313,9 @@ export const settingsPatchPaths = (patch: SettingsPatch): ReadonlyArray<Readonly
 
 export const applySettingsPatch = (settings: Settings, patch: SettingsPatch): Settings => {
   const next: Record<string, unknown> = { ...settings };
-  for (const [key, value] of Object.entries(patch)) {
+  const { work, ...sections } = patch;
+  if (work !== undefined) next["work"] = applyWorkPatch(settings.work, work);
+  for (const [key, value] of Object.entries(sections)) {
     if (typeof value !== "object" || value === null || Array.isArray(value)) {
       next[key] = value;
       continue;

@@ -1,5 +1,6 @@
 import { ThreadId } from "@gram/contracts";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import * as Schema from "effect/Schema";
 import { useEffect, useRef } from "react";
 
 import { useApi } from "@/api/context";
@@ -8,7 +9,18 @@ import { ThreadGrid } from "@/shell/thread-grid";
 import { useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 
+const isThreadId = Schema.is(ThreadId);
+
+export interface ThreadSearch {
+  /** The worker open beside this orchestrator's chat. */
+  work?: ThreadId;
+}
+
 export const Route = createFileRoute("/t/$threadId")({
+  validateSearch: (search: Record<string, unknown>): ThreadSearch => {
+    const { work } = search;
+    return isThreadId(work) ? { work } : {};
+  },
   component: ThreadPage,
 });
 

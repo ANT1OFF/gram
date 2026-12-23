@@ -41,7 +41,6 @@ import { useThreadsStore } from "@/stores/threads";
 import { threadDisplayTitle } from "@/thread/thread-title";
 import { soloThreads } from "@/views/solo-threads";
 import { useSettleRule } from "@/views/use-settle-rule";
-import { useViewStore } from "@/views/view-store";
 import { useViewSolo, useViewWorkspace } from "@/views/view-workspace";
 
 import { TitlebarPopover } from "./titlebar-popover";
@@ -50,19 +49,12 @@ const WORKSPACE_KEYS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 
 const ITEM = "data-switcher-item";
 
-/**
- * Opens `workspace`'s orchestrator, keeping the view: Board shows the next workspace's board. Goes
- * nowhere when the window is there already.
- */
+/** Opens `workspace`'s orchestrator. Goes nowhere when the window is there already. */
 export function useSwitchWorkspace(): (workspace: Workspace) => void {
   const open = useOpenWorkspace();
   return (workspace) => {
     const threadId = workspace.orchestratorThreadId;
-    if (threadId !== undefined) {
-      const pathname = `/t/${threadId}`;
-      if (appPathname() === pathname) return;
-      useViewStore.getState().carryView(pathname);
-    }
+    if (threadId !== undefined && appPathname() === `/t/${threadId}`) return;
     open(workspace);
   };
 }

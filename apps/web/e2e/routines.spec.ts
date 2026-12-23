@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { openOrchestrator, threadRow } from "./thread-row";
+import { openWorkerFull, openOrchestrator, threadRow } from "./thread-row";
 import { shot } from "./shots";
 
 /** A workspace of its own, opened at its settings page; its id. */
@@ -179,14 +179,16 @@ test("a worker a routine started says so under its header", async ({ page }) => 
     return board;
   });
   await openOrchestrator(page, made.orchestratorThreadId);
-  await threadRow(page, made.briefed).click();
+  await openWorkerFull(page, made.briefed);
   const line = page.getByTestId("worker-banner-routine");
   await expect(line).toHaveText(/From routine Daily CI triage/);
   // Any other worker says nothing of routines.
-  await threadRow(page, made.working).click();
+  await openOrchestrator(page, made.orchestratorThreadId);
+  await openWorkerFull(page, made.working);
   await expect(page.getByRole("heading", { name: /^Worker: / })).toBeVisible();
   await expect(page.getByTestId("worker-banner-routine")).toHaveCount(0);
-  await threadRow(page, made.briefed).click();
+  await openOrchestrator(page, made.orchestratorThreadId);
+  await openWorkerFull(page, made.briefed);
   await line.getByTestId("worker-banner-routines").click();
   await expect(page).toHaveURL(/\/settings\/routines/);
   await expect(page.getByTestId("workspace-routines").first()).toBeVisible();

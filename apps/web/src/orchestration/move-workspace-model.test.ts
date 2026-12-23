@@ -73,9 +73,9 @@ describe("moveTargets", () => {
 
 describe("what the sheet says before a move", () => {
   it("counts the workers whose history goes", () => {
-    expect(goesLines({ workers: 38 }).at(-1)).toBe("The Board's cards and 38 workers' history");
-    expect(goesLines({ workers: 1 }).at(-1)).toBe("The Board's cards and 1 worker's history");
-    expect(goesLines({ workers: 0 }).at(-1)).toBe("The Board's cards");
+    expect(goesLines({ workers: 38 }).at(-1)).toBe("The Work list's cards and 38 workers' history");
+    expect(goesLines({ workers: 1 }).at(-1)).toBe("The Work list's cards and 1 worker's history");
+    expect(goesLines({ workers: 0 }).at(-1)).toBe("The Work list's cards");
   });
 
   it("says what becomes of workers at work", () => {
@@ -162,12 +162,12 @@ describe("movedLine", () => {
         { timeZone: "UTC" },
       ),
     ).toBe(
-      "Moved to gram.example.com at 09:48. Its orchestrator there has the conversation, memory and Board, and was told what didn't come: 2 worktrees with uncommitted changes and example-co/fixtures.",
+      "Moved to gram.example.com at 09:48. Its orchestrator there has the conversation, memory and work, and was told what didn't come: 2 worktrees with uncommitted changes and example-co/fixtures.",
     );
     expect(
       movedLine({ ok: true, movedAt: at, left: [] }, { host: "h.example" }, { timeZone: "UTC" }),
     ).toBe(
-      "Moved to h.example at 09:48. Its orchestrator there has the conversation, memory and Board.",
+      "Moved to h.example at 09:48. Its orchestrator there has the conversation, memory and work.",
     );
   });
 });

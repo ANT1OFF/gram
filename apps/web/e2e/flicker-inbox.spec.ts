@@ -50,6 +50,12 @@ const seenIn = (page: Page) =>
     return { rows: [...seen.rows], reading: seen.reading };
   });
 
+const openInbox = async (page: Page) => {
+  await page.keyboard.press("ControlOrMeta+Shift+KeyI");
+  await expect(page.getByTestId("inbox")).toBeVisible();
+  await frames(page, 10);
+};
+
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(installFlickerObserver);
@@ -58,12 +64,12 @@ test.beforeEach(async ({ page }) => {
   await page.evaluate(async () => {
     await window.gramMock!.simulateFailures();
   });
-  await page.keyboard.press("ControlOrMeta+Shift+KeyI");
-  await expect(page.getByTestId("inbox")).toBeVisible();
-  await frames(page, 10);
 });
 
 test("workers asking and answered as they carry on add no row for a frame", async ({ page }) => {
+  // The sidebar's own threads move as they come to need someone: folded, only the Inbox is measured.
+  await page.getByRole("button", { name: /^Solo threads/ }).click();
+  await openInbox(page);
   // Workers at work, none asking.
   const workers = await page.evaluate(() =>
     window
@@ -81,6 +87,12 @@ test("workers asking and answered as they carry on add no row for a frame", asyn
     const { world } = window.gramMock!;
     // oxlint-disable-next-line unicorn/consistent-function-scoping -- runs in the page, so it lives inside
     const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    // Longer than the observer's window, so an ask that comes and goes is no flicker in itself.
+    // oxlint-disable-next-line unicorn/consistent-function-scoping -- runs in the page, so it lives inside
+    const moment = async () => {
+      const from = performance.now();
+      while (performance.now() - from < 400) await frame();
+    };
     for (let round = 0; round < 4; round++) {
       const requestId = (id: string) => `r-busy-${round}-${id}`;
       for (const threadId of ids) {
@@ -98,7 +110,7 @@ test("workers asking and answered as they carry on add no row for a frame", asyn
         } as never);
         world.emit({ type: "thread.status", threadId, status: "needsApproval" } as never);
       }
-      for (let i = 0; i < 3; i++) await frame();
+      await moment();
       for (const threadId of ids)
         world.emit({
           type: "thread.requestResolved",
@@ -108,7 +120,7 @@ test("workers asking and answered as they carry on add no row for a frame", asyn
       for (let i = 0; i < 3; i++) await frame();
       for (const threadId of ids)
         world.emit({ type: "thread.status", threadId, status: "running" } as never);
-      for (let i = 0; i < 3; i++) await frame();
+      await moment();
     }
   }, workers);
   await frames(page, 10);
@@ -121,6 +133,7 @@ test("workers asking and answered as they carry on add no row for a frame", asyn
 });
 
 test("an approval's publish summary stays on screen while its worker edits", async ({ page }) => {
+  await openInbox(page);
   await page.getByTestId("inbox-item").filter({ hasText: "Allow git push -u origin" }).click();
   const summaries = page.getByTestId("inbox-publish-summary");
   await expect(summaries.first()).toBeVisible();

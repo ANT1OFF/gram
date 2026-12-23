@@ -1,5 +1,5 @@
 import { wakeOnEverything } from "./service-kit.ts";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import type { WaitId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -132,6 +132,9 @@ describe("an orchestrator and its workspace's Waiting on you", () => {
             { kind: "review", title: "Read the rollout notes" },
             "user",
           );
+          // Two threads' items sort by creation time alone, so the next one is made a later millisecond.
+          const made = theirs.createdAt;
+          yield* Effect.promise(() => vi.waitUntil(() => Date.now() > made, { interval: 1 }));
           const { id: own } = (yield* session.callTool("wait_on_user", {
             kind: "draft",
             title: "Mail to the team",

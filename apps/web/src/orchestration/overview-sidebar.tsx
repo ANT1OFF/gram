@@ -1,5 +1,4 @@
 import type {
-  FeatureCardHeld,
   OrchestratorLedger,
   Thread,
   ThreadId,
@@ -16,48 +15,35 @@ import {
   PanelLeftClose,
   X,
 } from "lucide-react";
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type MouseEvent,
-  type ReactNode,
-} from "react";
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { Hint } from "@/components/hint";
 import { Button } from "@/components/ui/button";
+import { useWindowLights } from "@/desktop/window-lights";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { EmbedAccount, EmbedNavigation, EmbedSidebarHeader, EmbedSwitcher } from "@/embed/slots";
 import { useScrollFade } from "@/embed/scroll-fade";
-import { useEmbedShell, useRoomySidebar, useThreadsListed, useWorkersWord } from "@/embed/store";
+import { useEmbedShell, useRoomySidebar, useThreadsListed } from "@/embed/store";
 import { useShortcutHint, withHint } from "@/keyboard/use-shortcut-hint";
 import { formatRelative, formatStamp } from "@/lib/time";
 import { useNow } from "@/lib/use-now";
 import { EXPLAIN } from "@/lib/explain";
 import { cn } from "@/lib/utils";
 import { revealVirtualRow, virtualRowOf, VirtualRows } from "@/lib/virtual-rows";
-import { PresenceItem, PresenceList } from "@/motion";
 import { focusLost } from "@/lib/use-return-focus";
 import { focusSidebar, overviewStops } from "@/shell/focus-regions";
-import { useRouteThreadId } from "@/shell/route-params";
 import { useOpenThread } from "@/shell/thread-switcher";
 import { UpdatePill } from "@/updates/update-pill";
 import { useSwitchWorkspace } from "@/shell/workspace-switcher";
 import { OrderHeld, useHeldOrder, useOrderHold } from "@/sidebar/order-hold";
 import { settledRow, threadStatusOf } from "@/sidebar/status";
-import { useHeldStatuses } from "@/sidebar/use-held-statuses";
-import { fitShell, overviewFoldKey, useLayoutStore, type ShellFit } from "@/stores/layout";
-import { useHasThreads, useThreadLastActivityAt, useThreadTitle } from "@/stores/thread-selectors";
+import { useLayoutStore, type ShellFit } from "@/stores/layout";
+import { useHasThreads } from "@/stores/thread-selectors";
+import { useRouteThreadId } from "@/shell/route-params";
 import { useThreadsStore } from "@/stores/threads";
 import { RowMenuItems, rowMenuKeys, threadDragProps } from "@/thread/row-menu";
 import { threadDisplayTitle } from "@/thread/thread-title";
-import { heldStateText } from "@/usage/limit-format";
 import {
   focusInOverview,
   inOverview,
@@ -72,11 +58,12 @@ import { useBeforeSetup } from "@/welcome/welcome-state";
 import { threadNeed } from "./needs-you-items";
 import { useDerivedAsks } from "./needs-you-store";
 import { askKeysByThread } from "./ask-model";
+import { NeedsYouEntry } from "./needs-you-entry";
+import { WorkspaceMenuItems } from "./workspace-menu-items";
 import { HostedWorkspaceRows, useHostedRows } from "./hosted-workspace-rows";
 import { NewEntryMenu } from "./new-entry-menu";
 import { OverviewEmptyHint } from "./overview-empty-hint";
 import { useWorkspaceAsks } from "./ask-stack";
-import { besideShown, keepBeside, useBesideStore } from "./beside-store";
 import {
   OverviewDone,
   OverviewFoot,
@@ -89,21 +76,12 @@ import {
 } from "./overview-extras";
 import { ledgerSlotsText } from "./overview-extras-model";
 import {
-  foldByKey,
   orchestratorHover,
   stateWord,
   orchestratorLine,
-  handedOverItems,
-  overviewItems,
   overviewState,
-  placedAtOnce,
-  rowTones,
-  type OverviewItem,
   soloDisplay,
   stateWordShown,
-  steplessLine,
-  workspaceWorkersText,
-  type OverviewFeature,
   type OverviewState,
 } from "./overview-model";
 import {
@@ -121,33 +99,13 @@ import {
 } from "./overview-section";
 import { threadHost } from "@/thread/machine-mark";
 import { MachineMarker, useMachineMark } from "@/thread/machine-marker";
-import { peek } from "./peek-store";
-import { focusWorkersPane } from "./workers-tab";
-import { StatusDot } from "./status-dot";
-import { STATUS_WORDS } from "./status-words";
-import { orchestratorOf, threadWorking } from "./tree-model";
-import { NeedsYouEntry } from "./needs-you-entry";
 import { useNeedsYouCounts } from "./use-needs-you";
-import { useOverviewFeatures } from "./use-overview-features";
 import { useWorkerTally, useWorkspaceStatuses } from "./use-workspace-statuses";
 import { accentStyle, useWorkspaceAccent } from "./workspace-accent";
-import { WorkspaceMenuItems } from "./workspace-menu-items";
 import { useWorkspaces } from "./use-orchestration";
 import { useOrchestratorWaiting } from "./use-waiting-on";
-import {
-  besideKey,
-  DOT,
-  TALL_DOT,
-  TWO_LINE_ROW,
-  UNREAD_TITLE,
-  useWorkLine,
-  WORKER_ROW,
-  WORKER_TRAIL,
-  WorkerRow,
-} from "./worker-row";
+import { DOT, TALL_DOT, TWO_LINE_ROW, UNREAD_TITLE, WORKER_ROW, WORKER_TRAIL } from "./worker-row";
 import { WaitingLine } from "./waiting-line";
-
-export { useOverviewFeatures } from "./use-overview-features";
 
 /** ⌘/Ctrl-click: beside the chat rather than in its own view. */
 
@@ -216,9 +174,7 @@ function useRevealViewed() {
   useEffect(() => {
     if (viewed === undefined || section === undefined || revealed.current === viewed) return;
     revealed.current = viewed;
-    const layout = useLayoutStore.getState();
-    if (section === "solo") layout.unfoldOverviewSection("solo");
-    else layout.toggleWorkspaceNode(overviewFoldKey(section), false);
+    if (section === "solo") useLayoutStore.getState().unfoldOverviewSection("solo");
   }, [viewed, section]);
 }
 
@@ -251,6 +207,50 @@ export function OverviewSidebar({
   const roomy = roomyLook && !phone;
   const scroller = useScrollFade(roomyLook);
   const hold = useOrderHold();
+  const underLights = useWindowLights((s) => s.inset > 0) && !phone;
+  const roomyControls = roomy && (
+    <>
+      {onClose !== undefined && <CloseOver onClose={onClose} />}
+      {onPin !== undefined && (
+        <Hint
+          label="Keep sidebar open"
+          side="bottom"
+          render={
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Keep sidebar open"
+              data-testid="overview-pin"
+              className="text-muted-foreground [:where(&)_svg]:text-sidebar-icon"
+              onClick={onPin}
+            />
+          }
+        >
+          <PanelLeft />
+        </Hint>
+      )}
+      {onPin === undefined && onClose === undefined && (
+        <Hint
+          label={withHint("Collapse sidebar to a strip", hideHint)}
+          side="bottom"
+          render={
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Collapse sidebar"
+              data-testid="overview-compact"
+              className="text-muted-foreground [:where(&)_svg]:text-sidebar-icon"
+              onClick={() => switchOverview("compact")}
+            />
+          }
+        >
+          <ChevronsLeft />
+        </Hint>
+      )}
+      <UpdatePill size="xs" />
+      <NewEntryMenu />
+    </>
+  );
   return (
     <aside
       aria-label="Overview"
@@ -268,49 +268,29 @@ export function OverviewSidebar({
       )}
     >
       {roomy ? (
-        <div className="flex min-h-(--titlebar-height) shrink-0 items-center gap-1 px-inset pt-2.5 pb-1.5">
-          <EmbedSidebarHeader />
-          {!hasHeader && <span className="flex-1" />}
-          {onClose !== undefined && <CloseOver onClose={onClose} />}
-          {onPin !== undefined && (
-            <Hint
-              label="Keep sidebar open"
-              side="bottom"
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Keep sidebar open"
-                  data-testid="overview-pin"
-                  className="text-muted-foreground [:where(&)_svg]:text-sidebar-icon"
-                  onClick={onPin}
-                />
-              }
+        <>
+          {underLights && (
+            <div
+              data-testid="overview-lights-row"
+              className="flex h-(--titlebar-height) shrink-0 items-center gap-1 px-inset [-webkit-app-region:drag] [&_button]:[-webkit-app-region:no-drag]"
             >
-              <PanelLeft />
-            </Hint>
+              <span className="flex-1" />
+              {roomyControls}
+            </div>
           )}
-          {onPin === undefined && onClose === undefined && (
-            <Hint
-              label={withHint("Collapse sidebar to a strip", hideHint)}
-              side="bottom"
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Collapse sidebar"
-                  data-testid="overview-compact"
-                  className="text-muted-foreground [:where(&)_svg]:text-sidebar-icon"
-                  onClick={() => switchOverview("compact")}
-                />
-              }
+          {(hasHeader || !underLights) && (
+            <div
+              className={cn(
+                "flex min-h-(--titlebar-height) shrink-0 items-center gap-1 px-inset pb-1.5",
+                !underLights && "pt-2.5",
+              )}
             >
-              <ChevronsLeft />
-            </Hint>
+              <EmbedSidebarHeader />
+              {!hasHeader && <span className="flex-1" />}
+              {!underLights && roomyControls}
+            </div>
           )}
-          <UpdatePill size="xs" />
-          <NewEntryMenu />
-        </div>
+        </>
       ) : phone ? (
         <div className="flex shrink-0 items-center gap-2 px-3 pt-3 pb-2">
           <OverviewSearch phone />
@@ -574,17 +554,6 @@ const WorkspaceRow = memo(function WorkspaceRow({
   const switchTo = useSwitchWorkspace();
   const id = state.workspace.id;
   const { live, working } = useWorkerTally(id, ledger, asking);
-  const foldKey = overviewFoldKey(id);
-  const userFolded = useLayoutStore((s) => s.workspacesCollapsedNodes.includes(foldKey));
-  const besideOn = useBesideStore((s) => besideShown(s) !== undefined);
-  const inTab = useLayoutStore(
-    (s) => here && (s.panelTab === "workers" || besideOn) && fitShell(s).panel !== "none",
-  );
-  const folded = userFolded || inTab;
-  const handedOver = inTab;
-  const workersWord = useWorkersWord();
-  const fold = (to: boolean) => useLayoutStore.getState().toggleWorkspaceNode(foldKey, to);
-  const bodyId = useId();
   const orchestratorWaiting = useOrchestratorWaiting(ledger);
   const waiting = stateWordShown(word) ? undefined : orchestratorWaiting;
   const summary = orchestratorHover(word, { live, working, asks }, ledgerSlotsText(ledger));
@@ -592,26 +561,12 @@ const WorkspaceRow = memo(function WorkspaceRow({
   const line = orchestratorLine(word, { working, asks });
   const name = state.workspace.name;
   const accent = useWorkspaceAccent(id);
-  const orchestratorBusy = useThreadsStore(
-    (s) => workingOrchestrator(s, state.workspace) !== undefined,
-  );
-  const empty =
-    live === 0 && (ledger?.held?.length ?? 0) === 0 && !orchestratorBusy && word === "idle";
-  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    rowMenuKeys(event);
-    if (event.defaultPrevented) return;
-    const to = foldByKey(event, folded);
-    if (to === undefined) return;
-    event.preventDefault();
-    fold(to);
-  };
   return (
     <div
       data-testid="overview-workspace"
       data-workspace-id={id}
       data-current={here || undefined}
       data-asks={asks}
-      data-folded={folded || undefined}
       className="flex flex-col"
     >
       <ContextMenu>
@@ -635,13 +590,11 @@ const WorkspaceRow = memo(function WorkspaceRow({
             data-live={live}
             data-working={working}
             aria-current={here || undefined}
-            aria-expanded={!folded}
-            aria-controls={bodyId}
-            aria-keyshortcuts="ArrowLeft ArrowRight Shift+F10"
+            aria-keyshortcuts="Shift+F10"
             aria-label={`${name}, ${summary}${waiting === undefined ? "" : `, ${waiting.label}`}`}
             title={hover}
             onClick={() => switchTo(state.workspace)}
-            onKeyDown={onKeyDown}
+            onKeyDown={rowMenuKeys}
             className={cn(ROW, "min-w-0 flex-1")}
           >
             <span
@@ -654,22 +607,10 @@ const WorkspaceRow = memo(function WorkspaceRow({
             <span className={ROW_TRAIL}>
               {waiting !== undefined ? (
                 <WaitingLine waiting={waiting} testId="overview-orchestrator-waiting" />
-              ) : empty ? (
-                <span data-testid="overview-workspace-idle" className="truncate">
-                  {STATUS_WORDS.idle}
-                </span>
               ) : stateWordShown(word) ? (
                 <span data-testid="overview-workspace-state" className="truncate capitalize">
                   {stateWord(word)}
                 </span>
-              ) : live > 0 ? (
-                <span data-testid="overview-workspace-summary" className="truncate">
-                  {workspaceWorkersText({ live, working, inTab, word: workersWord })}
-                </span>
-              ) : orchestratorBusy ? (
-                <span className="truncate">At work</span>
-              ) : (ledger?.held?.length ?? 0) > 0 ? (
-                <span className="truncate">{ledger?.held?.length} held</span>
               ) : null}
               {asks > 0 && (
                 <span
@@ -681,177 +622,14 @@ const WorkspaceRow = memo(function WorkspaceRow({
               )}
             </span>
           </button>
-          <Hint
-            label={
-              inTab
-                ? `${name}'s ${workersWord.toLowerCase()} are in the pane: go there`
-                : folded
-                  ? `Show ${name}'s workers`
-                  : `Hide ${name}'s workers`
-            }
-            render={
-              <button
-                type="button"
-                data-testid="overview-workspace-fold"
-                data-in-tab={inTab || undefined}
-                aria-expanded={!folded}
-                aria-controls={bodyId}
-                aria-label={
-                  inTab
-                    ? `Go to ${name}'s ${workersWord.toLowerCase()} in the pane`
-                    : folded
-                      ? `Show ${name}'s workers`
-                      : `Hide ${name}'s workers`
-                }
-                onClick={() => (inTab ? focusWorkersPane() : fold(!folded))}
-                className="grid size-7 shrink-0 cursor-default place-items-center rounded-(--radius-sm) text-muted-foreground [:where(&)_svg]:text-sidebar-icon outline-none hover:bg-sidebar-row-hover hover:text-foreground focus-visible:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-ring"
-              />
-            }
-          >
-            <ChevronDown
-              aria-hidden
-              className={cn(
-                "size-icon-chip transition-transform duration-(--dur-fast)",
-                folded && "-rotate-90",
-              )}
-            />
-          </Hint>
         </ContextMenuTrigger>
         <ContextMenuContent data-testid="overview-workspace-menu">
           <WorkspaceMenuItems state={state} />
         </ContextMenuContent>
       </ContextMenu>
-      <div
-        id={bodyId}
-        hidden={folded && !handedOver}
-        className={cn("flex flex-col", accent !== undefined && "gram-accent-rail")}
-        style={accentStyle(accent)}
-      >
-        {(here || !folded) && (
-          <WorkspaceBody workspaceId={id} empty={empty} handedOver={handedOver} />
-        )}
-      </div>
     </div>
   );
 });
-
-const WorkspaceBody = memo(function WorkspaceBody({
-  workspaceId,
-  empty,
-  handedOver,
-}: {
-  workspaceId: WorkspaceId;
-  empty: boolean;
-  handedOver: boolean;
-}) {
-  const features = useOverviewFeatures(workspaceId);
-  return (
-    <WorkspaceFeatures
-      workspaceId={workspaceId}
-      features={features}
-      empty={empty}
-      handedOver={handedOver}
-    />
-  );
-});
-
-const WorkspaceFeatures = memo(function WorkspaceFeatures({
-  workspaceId,
-  features,
-  empty,
-  handedOver = false,
-}: {
-  workspaceId: WorkspaceId;
-  features: readonly OverviewFeature[];
-  empty: boolean;
-  handedOver?: boolean;
-}) {
-  const paneCurrent = useBesideStore((s) => (besideShown(s) === undefined ? undefined : s.current));
-  const openThread = useOpenThread();
-  const openInPane = useCallback(
-    (threadId: ThreadId, event: Pick<MouseEvent, "metaKey" | "ctrlKey">) => {
-      if (besideKey(event) || !keepBeside(threadId, openThread)) openThread(threadId);
-    },
-    [openThread],
-  );
-  const snoozed = useThreadsStore(
-    useShallow((s) =>
-      Object.values(s.meta)
-        .filter((each) => each.snoozedUntil !== undefined)
-        .map((each) => each.id),
-    ),
-  );
-  const placed = useHeldStatuses(
-    useMemo(() => rowTones(features), [features]),
-    placedAtOnce,
-  );
-  const listed = useMemo(() => {
-    const away = new Set<string>(snoozed);
-    const shown = overviewItems(features, (row) => placed.get(row.threadId) ?? "idle").filter(
-      (item) => item.kind !== "worker" || !away.has(item.row.threadId),
-    );
-    return handedOver ? handedOverItems(shown) : shown;
-  }, [features, placed, snoozed, handedOver]);
-  const items = useHeldOrder(listed, overviewItemKey);
-  if (items.length === 0) {
-    if (empty || handedOver) return null;
-    return (
-      <OrchestratorAtWork workspaceId={workspaceId} className="pb-1 pl-6">
-        No workers now.
-      </OrchestratorAtWork>
-    );
-  }
-  return (
-    <div
-      data-testid="overview-workers"
-      data-accent-guide=""
-      className="mb-1 ml-3 flex flex-col gap-px border-l border-sidebar-divider pl-2"
-    >
-      <PresenceList>
-        {items.map((item) =>
-          item.kind === "worker" ? (
-            <PresenceItem key={item.row.threadId}>
-              <WorkerRow
-                row={item.row}
-                feature={item.feature}
-                updatedAt={item.updatedAt}
-                betweenTurns={placed.get(item.row.threadId) === "working"}
-                {...(paneCurrent === item.row.threadId ? { current: true } : {})}
-                {...(handedOver ? { onOpenThread: openInPane } : {})}
-              />
-            </PresenceItem>
-          ) : (
-            <PresenceItem key={item.held.id}>
-              <HeldRow held={item.held} />
-            </PresenceItem>
-          ),
-        )}
-      </PresenceList>
-    </div>
-  );
-});
-
-function HeldRow({ held }: { held: FeatureCardHeld }) {
-  const now = useNow(true, undefined, 60_000);
-  const when = heldStateText(held, now);
-  return (
-    <div
-      data-testid="overview-held"
-      data-held-id={held.id}
-      title={`${held.title}\nheld · ${when}`}
-      className={cn(ROW, "hover:bg-transparent")}
-    >
-      <StatusDot state="held" className="justify-self-center" />
-      <span className={cn(ROW_TITLE, "text-muted-foreground")}>{held.title}</span>
-      <span className={ROW_TRAIL}>
-        <span className="truncate">held · {when}</span>
-      </span>
-    </div>
-  );
-}
-
-const overviewItemKey = (item: OverviewItem): string =>
-  item.kind === "worker" ? item.row.threadId : `held:${item.held.id}`;
 
 const SOLO_ROW = 36;
 const SOLO_GAP = 1;
@@ -996,92 +774,6 @@ function FoldedThreads({
         <SoloList threadIds={threadIds} viewed={viewed} />
       </div>
     </div>
-  );
-}
-
-type ThreadsState = ReturnType<typeof useThreadsStore.getState>;
-
-const workingOrchestrator = (
-  s: ThreadsState,
-  workspace: Pick<WorkspaceState["workspace"], "id" | "orchestratorThreadId">,
-): ThreadId | undefined => {
-  const orchestrator = orchestratorOf(Object.values(s.byId), workspace);
-  return orchestrator !== undefined &&
-    threadWorking(orchestrator, s.statusDetail[orchestrator.thread.id])
-    ? orchestrator.thread.id
-    : undefined;
-};
-
-function WorkLine({ threadId }: { threadId: ThreadId }) {
-  const line = useWorkLine(threadId);
-  return <>{line === undefined ? line : steplessLine(line)}</>;
-}
-
-/**
- * The orchestrator of the workspace, while it runs something itself: what it runs, opening it on a
- * click. Else `children`, the line for nothing at work.
- */
-export function OrchestratorAtWork({
-  workspaceId,
-  className,
-  children,
-}: {
-  workspaceId: WorkspaceId;
-  className?: string;
-  children: ReactNode;
-}) {
-  const workspace = useWorkspaces().find((state) => state.workspace.id === workspaceId)?.workspace;
-  const threadId = useThreadsStore((s) => workingOrchestrator(s, workspace ?? { id: workspaceId }));
-  if (threadId === undefined) {
-    return <p className={cn("text-meta text-muted-foreground", className)}>{children}</p>;
-  }
-  return <AtWorkLines threadId={threadId} own className={className} />;
-}
-
-function AtWorkLines({
-  threadId,
-  own = false,
-  className,
-}: {
-  threadId: ThreadId;
-  own?: boolean;
-  className?: string | undefined;
-}) {
-  const openThread = useOpenThread();
-  const title = useThreadTitle(threadId) ?? "";
-  const at = useThreadLastActivityAt(threadId);
-  const onClick = (event: MouseEvent<HTMLElement>) => {
-    if (besideKey(event)) keepBeside(threadId, openThread);
-    else if (event.altKey) {
-      peek({ kind: "worker", threadId, title }, event.currentTarget);
-    } else openThread(threadId);
-  };
-  return (
-    <button
-      type="button"
-      {...{ [STOP]: "" }}
-      data-testid="overview-at-work"
-      data-thread-id={threadId}
-      data-own={own || undefined}
-      title={at === undefined ? undefined : `Last activity ${formatStamp(at)}`}
-      onClick={onClick}
-      className={cn(
-        "flex w-full min-w-0 cursor-default flex-col rounded-(--radius-sm) text-left text-meta outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-ring",
-        className,
-      )}
-    >
-      <span className="flex w-full min-w-0 items-center gap-1.5">
-        <span
-          aria-hidden
-          className="size-1.5 shrink-0 rounded-full bg-status-working gram-working"
-        />
-        <span className="truncate text-foreground">{own ? "Orchestrator" : title}</span>
-        {at !== undefined && <span className="sr-only">, last active {formatStamp(at)}</span>}
-      </span>
-      <span data-testid="overview-at-work-line" className="w-full truncate text-muted-foreground">
-        <WorkLine threadId={threadId} />
-      </span>
-    </button>
   );
 }
 

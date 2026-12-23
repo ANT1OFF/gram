@@ -58,7 +58,7 @@
         "docs/AGENTS_AND_FEATURES.md#other-worker-models"
       ],
       "ui": {
-        "where": "An orchestrator's Workers list: Ctrl+J, or the right panel's Workers",
+        "where": "An orchestrator's Work list: Ctrl+J, or the right panel's Work",
         "route": "/",
         "steps": [
           {
@@ -209,8 +209,22 @@
           {
             "click": {
               "role": "button",
+              "name": "billing-api",
+              "exact": false,
+              "in": {
+                "role": "region",
+                "name": "Orchestrators"
+              }
+            }
+          },
+          {
+            "click": {
+              "role": "button",
               "name": "Idempotent refund webhooks",
-              "exact": false
+              "exact": false,
+              "in": {
+                "testid": "workers-panel"
+              }
             }
           }
         ],
@@ -251,17 +265,17 @@
       }
     },
     {
-      "name": "Board",
-      "purpose": "A workspace's features, workers and pull requests on one surface, with checks, reviews and merge readiness.",
+      "name": "Work",
+      "purpose": "Everything an orchestrator has under way in one list beside its chat: answer, review, approve and ship it from there.",
       "code": [
-        "apps/web/src/views/board-*",
-        "apps/web/src/orchestration/{board,feature}-*",
+        "apps/web/src/orchestration/work*",
+        "apps/web/src/orchestration/workers-panel*",
         "apps/web/src/orchestration/feature-*"
       ],
-      "tests": ["apps/web/src/views/board-*.test.{ts,tsx}", "apps/web/e2e/board*.spec.ts"],
+      "tests": ["apps/web/src/orchestration/work*.test.{ts,tsx}", "apps/web/e2e/work*.spec.ts"],
       "docs": ["docs/AGENTS_AND_FEATURES.md#overview"],
       "ui": {
-        "where": "Board beside Chat in an orchestrator's title bar",
+        "where": "Work in the panel beside an orchestrator's chat, or Ctrl+J",
         "route": "/",
         "steps": [
           {
@@ -275,15 +289,11 @@
             }
           },
           {
-            "click": {
-              "role": "radio",
-              "name": "Board",
-              "exact": false
-            }
+            "key": "ControlOrMeta+KeyJ"
           }
         ],
         "landmark": {
-          "testid": "rail-board"
+          "testid": "workers-panel"
         }
       }
     },
@@ -414,12 +424,28 @@
           {
             "click": {
               "role": "button",
-              "name": "Search in Settings",
+              "name": "Gram",
               "exact": false,
               "in": {
                 "role": "region",
                 "name": "Orchestrators"
               }
+            }
+          },
+          {
+            "click": {
+              "role": "button",
+              "name": "Search in Settings",
+              "exact": false,
+              "in": {
+                "testid": "workers-panel"
+              }
+            }
+          },
+          {
+            "click": {
+              "role": "button",
+              "name": "Open in the main view"
             }
           },
           {
@@ -483,12 +509,28 @@
           {
             "click": {
               "role": "button",
-              "name": "Search in Settings",
+              "name": "Gram",
               "exact": false,
               "in": {
                 "role": "region",
                 "name": "Orchestrators"
               }
+            }
+          },
+          {
+            "click": {
+              "role": "button",
+              "name": "Search in Settings",
+              "exact": false,
+              "in": {
+                "testid": "workers-panel"
+              }
+            }
+          },
+          {
+            "click": {
+              "role": "button",
+              "name": "Open in the main view"
             }
           },
           {
@@ -539,12 +581,28 @@
           {
             "click": {
               "role": "button",
-              "name": "Search in Settings",
+              "name": "Gram",
               "exact": false,
               "in": {
                 "role": "region",
                 "name": "Orchestrators"
               }
+            }
+          },
+          {
+            "click": {
+              "role": "button",
+              "name": "Search in Settings",
+              "exact": false,
+              "in": {
+                "testid": "workers-panel"
+              }
+            }
+          },
+          {
+            "click": {
+              "role": "button",
+              "name": "Open in the main view"
             }
           },
           {
@@ -689,12 +747,28 @@
           {
             "click": {
               "role": "button",
-              "name": "Search in Settings",
+              "name": "Gram",
               "exact": false,
               "in": {
                 "role": "region",
                 "name": "Orchestrators"
               }
+            }
+          },
+          {
+            "click": {
+              "role": "button",
+              "name": "Search in Settings",
+              "exact": false,
+              "in": {
+                "testid": "workers-panel"
+              }
+            }
+          },
+          {
+            "click": {
+              "role": "button",
+              "name": "Open in the main view"
             }
           },
           {

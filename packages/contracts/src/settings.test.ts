@@ -76,6 +76,34 @@ describe("local usage history preferences", () => {
   });
 });
 
+const workPatch = (work: unknown) => Schema.decodeUnknownSync(SettingsPatch)({ work });
+
+describe("what people decided about finished work", () => {
+  it("changes one pull request and one workspace, leaving what another window saved", () => {
+    const first = applySettingsPatch(
+      DEFAULT_SETTINGS,
+      workPatch({ looksGood: { key: "x/y#1 a", good: true }, ship: { one: { after: "Deploy." } } }),
+    );
+    const second = applySettingsPatch(
+      first,
+      workPatch({
+        looksGood: { key: "x/y#2 a", good: true },
+        ship: { two: { strategy: "squash" } },
+      }),
+    );
+    expect(second.work).toEqual({
+      looksGood: ["x/y#1 a", "x/y#2 a"],
+      ship: { one: { after: "Deploy." }, two: { strategy: "squash" } },
+    });
+    const back = applySettingsPatch(
+      second,
+      workPatch({ looksGood: { key: "x/y#1 a", good: false } }),
+    );
+    expect(back.work).toEqual({ ...second.work, looksGood: ["x/y#2 a"] });
+    expectRoundTrip(Settings, back);
+  });
+});
+
 describe("Settings", () => {
   it("only lets each browser consent grant that agent's browser", () => {
     const settings = { agents: { ...DEFAULT_SETTINGS.agents, codexComputerUse: true } };

@@ -34,6 +34,7 @@ import {
 import { useThreadsStore } from "@/stores/threads";
 import { workerPauseHint } from "@/thread/orchestration-model";
 import { useThreadHeadline } from "@/thread/plan-ui";
+import { useRowJob } from "@/thread/worker-jobs";
 import { threadDragProps, WorkerRowMenuItems, rowMenuKeys } from "@/thread/row-menu";
 import type { MachineMark } from "@/thread/machine-mark";
 import {
@@ -216,8 +217,12 @@ export const WorkerRow = memo(function WorkerRow({
   const hostId = useThreadHost(row.threadId);
   const sent = useThreadSent(row.threadId);
   const machine = useMachineMark(hostId, sent);
+  const job = useRowJob(row.threadId);
+  const busyJob = job?.active === true && !asking && !row.failed && !starting ? job : undefined;
   const edgeSays =
-    starting || (routine ? doing !== undefined : waiting !== undefined || nowLineShown(row));
+    starting ||
+    busyJob !== undefined ||
+    (routine ? doing !== undefined : waiting !== undefined || nowLineShown(row));
   const cardChips = useWorkerPrChips(row.threadId, row.prs);
   const prChips = parts === undefined ? cardChips : parts.order(cardChips);
   const chipMax = isWide ? WIDE_PR_CHIPS : MAX_PR_CHIPS;
@@ -242,7 +247,9 @@ export const WorkerRow = memo(function WorkerRow({
       : undefined;
   const twoLines = edgeSays || (!isWide && (betweenTurns || prChips.length > 0));
   const said =
-    question !== undefined ? asksYouLine(question) : (doing ?? waiting?.label ?? row.now);
+    question !== undefined
+      ? asksYouLine(question)
+      : (busyJob?.title ?? doing ?? waiting?.label ?? row.now);
   const facts = [
     row.title,
     ...(unread ? ["unread"] : []),
@@ -303,14 +310,14 @@ export const WorkerRow = memo(function WorkerRow({
     >
       {STARTING}
     </span>
-  ) : doing !== undefined ? (
+  ) : busyJob === undefined && doing !== undefined ? (
     <span
       data-testid="overview-worker-doing"
       className={cn("min-w-0 text-meta text-muted-foreground", !isWide && "truncate")}
     >
       {doing}
     </span>
-  ) : waiting !== undefined ? (
+  ) : busyJob === undefined && waiting !== undefined ? (
     lineWait !== undefined && (
       <WaitingLine
         waiting={lineWait}
@@ -324,6 +331,7 @@ export const WorkerRow = memo(function WorkerRow({
       row={row}
       asking={asking}
       question={question}
+      job={busyJob}
       tone={tone}
       prs={shownPrs}
       wrap={isWide}
@@ -463,7 +471,7 @@ export const WorkerRow = memo(function WorkerRow({
       )
     );
   const pictures =
-    parts !== undefined && row.askKey !== undefined ? <parts.Pictures askKey={row.askKey} /> : null;
+    parts !== undefined && row.askKey !== undefined ? <parts.Ask askKey={row.askKey} /> : null;
   if (!card) {
     return (
       <RowMenu menu={<WorkerRowMenuItems threadId={row.threadId} />}>
@@ -552,10 +560,10 @@ function useRoomAt(
   return on ? at : undefined;
 }
 
-/** The parts only the pane's wide row has: its last line, an ask's pictures, and its PRs' order and list. */
+/** The parts only the pane's wide row has: its last line, an ask's answers or pictures, and its PRs' order and list. */
 export interface WideParts {
   readonly Foot: ComponentType<WideFootProps>;
-  readonly Pictures: ComponentType<{ readonly askKey: string }>;
+  readonly Ask: ComponentType<{ readonly askKey: string }>;
   /** Its PR chips in the order it draws them, the one that most needs someone first. */
   readonly order: (chips: readonly RowPrChip[]) => readonly RowPrChip[];
   /** Every one of its PRs, on its card, once it has more than one. */
@@ -654,6 +662,7 @@ function WorkerNow({
   row,
   asking,
   question,
+  job,
   tone,
   prs = NO_PRS,
   wrap = false,
@@ -661,12 +670,13 @@ function WorkerNow({
   row: OverviewWorkerRow;
   asking: boolean;
   question?: string | undefined;
+  job?: { readonly title: string; readonly line: string } | undefined;
   tone: RailTone;
   prs?: readonly { readonly number: number }[];
   wrap?: boolean;
 }) {
   const cut = wrap ? "inline" : "truncate";
-  if (!nowLineShown(row)) {
+  if (job === undefined && !nowLineShown(row)) {
     return (
       <span
         data-testid="overview-worker-state"
@@ -677,7 +687,11 @@ function WorkerNow({
     );
   }
   const words =
-    question !== undefined ? asksYouLine(question) : nowBesidePrs(edgeWords(row.now), prs);
+    question !== undefined
+      ? asksYouLine(question)
+      : job !== undefined
+        ? job.title
+        : nowBesidePrs(edgeWords(row.now), prs);
   return (
     <Swap
       swapKey={words}
@@ -687,7 +701,7 @@ function WorkerNow({
         asking ? "text-status-needs" : row.failed ? "text-destructive" : "text-muted-foreground",
       )}
     >
-      <span data-testid="overview-worker-now" className={cut}>
+      <span data-testid="overview-worker-now" title={job?.line || undefined} className={cut}>
         {words}
       </span>
     </Swap>

@@ -108,7 +108,7 @@ const DOT_TONE: Readonly<Record<RailTone, DotTone>> = {
   merged: "idle",
 };
 
-/** A row's dot, by its tone (`liveWorkerTone`), the one the Board and the sidebar read. */
+/** A row's dot, by its tone (`liveWorkerTone`), the one the Work list and the sidebar read. */
 export const dotTone = (row: Pick<WorkerRow, "tone">): DotTone => DOT_TONE[row.tone];
 
 /** A workspace in the strip: its live workers and what the Quiet summary counts. */

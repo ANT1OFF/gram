@@ -2,7 +2,7 @@ import {
   Brain,
   ChartNoAxesCombined,
   CircleDot,
-  Columns3,
+  ListChecks,
   FileText,
   Folder,
   GitPullRequest,
@@ -33,7 +33,7 @@ export type PaletteIcon =
   | "setting"
   | "inbox"
   | "history"
-  | "board"
+  | "work"
   | "memory"
   | "quiet"
   | "usage"
@@ -52,7 +52,7 @@ const ICONS: Readonly<Record<PaletteIcon, LucideIcon>> = {
   setting: Settings2,
   inbox: Inbox,
   history: History,
-  board: Columns3,
+  work: ListChecks,
   memory: Brain,
   quiet: Moon,
   usage: ChartNoAxesCombined,
@@ -60,12 +60,11 @@ const ICONS: Readonly<Record<PaletteIcon, LucideIcon>> = {
 };
 
 const DESTINATIONS: Readonly<Record<string, PaletteIcon>> = {
-  "go:workers": "worker",
+  "go:work": "work",
   "go:memory": "memory",
   "go:quiet": "quiet",
   "go:inbox": "inbox",
   "go:history": "history",
-  "go:board": "board",
   "go:usage": "usage",
   "go:settings": "setting",
 };

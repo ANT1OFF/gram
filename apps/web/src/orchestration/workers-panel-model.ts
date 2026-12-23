@@ -17,21 +17,26 @@ import { formatRelative, formatStamp } from "@/lib/time";
 import { ASKS_YOU, finishedByCard, type OverviewWorkerRow } from "./overview-model";
 import type { RailTone } from "./rail-model";
 import { glyphState, STARTING, STATUS_WORDS, type DotState } from "./status-words";
+import type { ReviewStage } from "./work-review";
 import { searchRows, type WorkerRow, type WorkersByTab } from "./workers-model";
 
-export type StatusGroupId = "needs" | "running" | "waiting" | "stopped" | "done";
+export type StatusGroupId = "needs" | ReviewStage | "working" | "stopped" | "done";
 
 export interface StatusGroupSpec {
   readonly id: StatusGroupId;
-  /** Its heading: the state's word, the one every surface says. */
+  /** Its heading: what the work in it wants next. */
   readonly label: string;
 }
 
-/** The groups in the panel's order: what needs you first, finished work last. */
+/**
+ * The groups in the list's order: what needs you, then finished work to look at and to ship, then
+ * what goes on by itself, and work that is over last.
+ */
 export const STATUS_GROUPS: readonly StatusGroupSpec[] = [
   { id: "needs", label: STATUS_WORDS.needs },
-  { id: "running", label: STATUS_WORDS.working },
-  { id: "waiting", label: STATUS_WORDS.waiting },
+  { id: "review", label: "To review" },
+  { id: "ship", label: "Ready to ship" },
+  { id: "working", label: "Working" },
   { id: "stopped", label: STATUS_WORDS.idle },
   { id: "done", label: STATUS_WORDS.done },
 ];
@@ -45,17 +50,17 @@ export const DONE_SHOWN = 5;
 const TONE_GROUP: Readonly<Record<RailTone, StatusGroupId>> = {
   needs: "stopped",
   error: "stopped",
-  working: "running",
-  waiting: "waiting",
+  working: "working",
+  waiting: "working",
   attention: "stopped",
   idle: "stopped",
-  merged: "waiting",
+  merged: "working",
 };
 
 export interface PanelRow {
   readonly threadId: ThreadId;
   readonly title: string;
-  /** Its dot, the one the sidebar and the Board draw for it. */
+  /** Its dot, the one the sidebar and the Work list draw for it. */
   readonly dot: DotState;
   /** Its state in words, for a screen reader and the row's hover: "Waiting · checks on #142". */
   readonly status: string;
@@ -156,30 +161,45 @@ export const placementWords = (
 /**
  * Which group a ⌘J row goes in: Needs you when the needs-you list has an item on its thread
  * (`needing`, from `needsYouThreads` over the workspace's `needsYouIn`), Done when its work is over,
- * else by its tone. Over is its tab, the rule the sidebar keeps a worker by (`workerShown`): one
+ * else by its tone; one at rest or waiting whose pull request a person can look at goes by `stages`
+ * (`reviewStage`) first. Over is its tab, the rule the sidebar keeps a worker by (`workerShown`): one
  * merged or delivered with something still pending (a wake, a monitored run, an open PR, you
  * holding it) has a merged tone yet counts among the sidebar's live workers, so it is in Waiting.
  */
-export const groupOf = (row: WorkerRow, needing: ReadonlySet<ThreadId>): StatusGroupId =>
-  needing.has(row.threadId) ? "needs" : row.tab === "done" ? "done" : TONE_GROUP[row.tone];
+export const groupOf = (
+  row: WorkerRow,
+  needing: ReadonlySet<ThreadId>,
+  stages: Stages = NO_STAGES,
+): StatusGroupId => {
+  if (needing.has(row.threadId)) return "needs";
+  if (row.tab === "done") return "done";
+  const stage = row.tone === "working" ? undefined : stages.get(row.threadId);
+  return stage ?? TONE_GROUP[row.tone];
+};
+
+/** Where each worker's pull request stands with the person, for those it can be looked at in. */
+export type Stages = ReadonlyMap<ThreadId, ReviewStage>;
+
+const NO_STAGES: Stages = new Map();
 
 /** Each ⌘J row's group by its thread (`groupOf`): what `statusGroups` places it by. */
 export const rowGroups = (
   tabs: WorkersByTab,
   needing: ReadonlySet<ThreadId>,
+  stages: Stages = NO_STAGES,
 ): ReadonlyMap<ThreadId, StatusGroupId> =>
   new Map(
     [...tabs.now, ...tabs.done].flatMap((feature) =>
-      feature.rows.map((row) => [row.threadId, groupOf(row, needing)] as const),
+      feature.rows.map((row) => [row.threadId, groupOf(row, needing, stages)] as const),
     ),
   );
 
 /**
- * Whether a row takes its new group at once: in or out of Needs you and Done. Between Running,
- * Waiting and Stopped it moves once it has settled, since a worker rests between two turns.
+ * Whether a row takes its new group at once: in or out of Needs you, Done and what was
+ * approved. Between the others it moves once it has settled, since a worker rests between two turns.
  */
 export const groupedAtOnce = (from: StatusGroupId, to: StatusGroupId): boolean =>
-  [from, to].some((group) => group === "needs" || group === "done");
+  [from, to].some((group) => group === "needs" || group === "ship" || group === "done");
 
 /**
  * Every group in order, each with the rows of `tabs` that are its and that match `query`: Now's in
@@ -212,10 +232,10 @@ export const filteredGroups = (
 ): readonly StatusGroup[] =>
   shown.size === 0 ? groups : groups.filter((group) => shown.has(group.id));
 
-/** The filter's name in words: "All workers", or the groups it shows. */
+/** The filter's name in words: "All work", or the groups it shows. */
 export const filterLabel = (shown: ReadonlySet<StatusGroupId>): string =>
   shown.size === 0 || shown.size === STATUS_GROUPS.length
-    ? "All workers"
+    ? "All work"
     : STATUS_GROUPS.filter((spec) => shown.has(spec.id))
         .map((spec) => spec.label)
         .join(", ");

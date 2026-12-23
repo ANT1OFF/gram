@@ -164,7 +164,7 @@ export const threadsFilterCounts = (
 /**
  * The workers their orchestrators count finished, by thread id: the rows the Workers panel puts
  * under Done, by the same rule (`workerRow`), so a worker that reported its work done reads Done
- * here as it does there and on the Board.
+ * here as it does there and on the Work list.
  */
 export const finishedWorkers = (
   ledgers: Iterable<OrchestratorLedger>,

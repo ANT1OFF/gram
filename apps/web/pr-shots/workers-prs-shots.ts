@@ -118,7 +118,7 @@ const openWorkersWithPrs = async (page: Page, panelWidth: number) => {
       if (worker.doing !== undefined) mock.simulateStatus(id, "running", worker.doing);
     }
   }, workers);
-  await openPanelTab(page.getByTestId("right-panel"), "Workers");
+  await openPanelTab(page.getByTestId("right-panel"), "Work");
   await panel(page)
     .locator(`[data-testid="workers-panel-row"][data-thread-id="${made.waiting[1]}"]`)
     .waitFor();

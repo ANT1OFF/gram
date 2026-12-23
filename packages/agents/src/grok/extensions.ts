@@ -13,7 +13,7 @@ import { APP_TOOLS_SERVER_NAME } from "../app-tools.ts";
 import { BUILT_IN_TOGGLE_REASON, type ConnectorStatus, type OutwardGate } from "../host.ts";
 import { commandsOf, transcriptOf as acpTranscriptOf } from "../acp/content.ts";
 import { type Json, record, text } from "../acp/json.ts";
-import { answerItself } from "../acp/permissions.ts";
+import { answerItself, asShellJoins, globsGuarded } from "../acp/permissions.ts";
 import { grokToolName, toolFor } from "./mapper.ts";
 
 export { promptOf } from "../acp/content.ts";
@@ -130,10 +130,24 @@ export const autoAnswer = (
       true,
     command,
     guarded,
+    ...(guarded.length === 0 ? {} : { guardedSpelling: wildcardToGrokFolder }),
     guardedLine:
       command === undefined || saved === undefined ? undefined : besideSaved(command, saved),
   });
 };
+
+const UNDER_WILDCARD = /(?<![^\s/=])[*?]+\/(?:\.?\/)*([.{][^\s/]*)/g;
+
+const GROK_FOLDER: ReadonlySet<string> = new Set([".grok"]);
+
+const MIN_SPELLED_OF_GROK = 3;
+
+const wildcardToGrokFolder = (line: string): boolean =>
+  [...line.matchAll(UNDER_WILDCARD)].some(
+    ([, step = ""]) =>
+      /(?:^|[{,])\.grok(?![\w-])/i.test(step) ||
+      globsGuarded(step, GROK_FOLDER, MIN_SPELLED_OF_GROK),
+  );
 
 const LEAVES_FOLDER = new RegExp(
   [
@@ -151,7 +165,7 @@ const LEAVES_FOLDER = new RegExp(
 
 const besideSaved = (command: string, saved: RegExp): string => {
   const rest = command.replace(saved, "saved-result");
-  return LEAVES_FOLDER.test(rest) ? command : rest;
+  return [rest, asShellJoins(rest)].some((line) => LEAVES_FOLDER.test(line)) ? command : rest;
 };
 
 const literally = (part: string) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

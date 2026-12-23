@@ -21,6 +21,21 @@ export const PrMergePayload = Schema.Struct({
 });
 export type PrMergePayload = typeof PrMergePayload.Type;
 
+/**
+ * `pr.mergeReviewed`: merges the commit a person reviewed. GitHub refuses it unless `head` is
+ * still the PR's head. Its own RPC, so a server that can't hold a merge to a commit refuses it.
+ */
+export const PrMergeReviewedPayload = Schema.Struct({
+  threadId: ThreadId,
+  strategy: MergeStrategy,
+  head: Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/i)),
+});
+export type PrMergeReviewedPayload = typeof PrMergeReviewedPayload.Type;
+
+/** `merged` is false while GitHub has yet to merge what it accepted, as in a merge queue. */
+export const PrMergeReviewedResult = Schema.Struct({ merged: Schema.Boolean });
+export type PrMergeReviewedResult = typeof PrMergeReviewedResult.Type;
+
 /** `pr.ready`: `draft: false` marks the PR ready for review; `true` converts it to a draft. */
 export const PrReadyPayload = Schema.Struct({ threadId: ThreadId, draft: Schema.Boolean });
 export type PrReadyPayload = typeof PrReadyPayload.Type;

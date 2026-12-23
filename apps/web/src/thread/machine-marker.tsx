@@ -152,7 +152,7 @@ export function MachineMarker({
   show?: "name" | "glyph";
   hover?: "hint" | "title" | "none";
   side?: "top" | "right" | "bottom" | "left";
-  /** Ms before its hint shows, where it is met in passing (the Board's cells); none by default. */
+  /** Ms before its hint shows, where it is met in passing (the Work list's cells); none by default. */
   delay?: number | undefined;
   testId?: string;
   className?: string | undefined;

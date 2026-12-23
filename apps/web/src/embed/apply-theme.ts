@@ -1,7 +1,8 @@
 import { PRESET_PALETTES } from "@gram/themes";
 
+import { syncLookStyle } from "@/theme/backdrop";
 import { hostPalettes, installHostTheme } from "@/theme/host-theme";
-import { paletteToRender } from "@/theme/look-defaults";
+import { effectivePrefs } from "@/theme/look-defaults";
 import { syncCustomPaletteStyle } from "@/theme/sync";
 import {
   applyAttributes,
@@ -40,13 +41,12 @@ function systemPrefs(): SystemPrefs {
 
 /**
  * Puts Gram's look on the page before Gram mounts, as mounting does: the person's stored mode,
- * palette (their own palettes included), contrast, density and motion, resolved against the OS's
- * preferences, on `<html>`, and your app's own `theme` (the one you mount with) over them. For a
+ * palette (their own palettes included), accent, background, surface styles, chart colours,
+ * contrast, density and motion, resolved against the OS's preferences, on `<html>`, and your app's own `theme` (the one you mount with) over them. For a
  * page of yours drawn with the light kit (sign-in, a landing page) that should look as Gram will
  * once it mounts. The OS's preferences are read once, as the page opens; call it again to follow
  * a change. The same pure steps as Gram's own theme sync, without its stores. With `defaults` (the
- * ones you mount with), their palette stands in until the person picks one; their accent, picture
- * and sidebar are Gram's once it mounts.
+ * ones you mount with), each stands in until the person picks their own.
  */
 export function applyGramTheme(theme?: HostTheme, defaults?: LookDefaults): void {
   if (typeof document === "undefined") return;
@@ -58,14 +58,10 @@ export function applyGramTheme(theme?: HostTheme, defaults?: LookDefaults): void
   const palettes = [...PRESET_PALETTES, ...custom, ...hostPalettes(theme)];
   const root = document.documentElement;
   root.setAttribute("data-theme-booting", "");
-  applyAttributes(
-    root,
-    themeAttributes(
-      { ...prefs, palette: paletteToRender(prefs.palette, theme, defaults) },
-      systemPrefs(),
-      palettes,
-    ),
-  );
+  const shown = effectivePrefs(prefs, theme, defaults);
+  const attrs = themeAttributes(shown, systemPrefs(), palettes);
+  applyAttributes(root, attrs);
+  syncLookStyle(document, attrs, palettes, shown);
   requestAnimationFrame(() =>
     requestAnimationFrame(() => root.removeAttribute("data-theme-booting")),
   );

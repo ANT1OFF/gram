@@ -407,7 +407,7 @@ const part = (toolName: string, state: string, extra: Record<string, unknown> = 
 
 describe("Gram's own events in the orchestrator's chat", () => {
   const stream: OrchestratorStream = {
-    plan: { messages: [], extras: new Map(), digests: [], foldedInto: new Map() },
+    plan: { messages: [], extras: new Map(), digests: [] },
     cards: new Map(),
     workers: [],
   };

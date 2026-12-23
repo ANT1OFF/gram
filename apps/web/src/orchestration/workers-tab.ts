@@ -7,13 +7,7 @@ import { useRouteThreadId, useRouteWorkspaceId } from "@/shell/route-params";
 import { fitShell, useLayoutStore, type RightPanelTab } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 
-import {
-  backToWorkers,
-  besideShown,
-  narrowFromWorkers,
-  useBesideStore,
-  widenForWorkers,
-} from "./beside-store";
+import { besideShown, useBesideStore } from "./beside-store";
 import { boardWorkspaceFor } from "./board-model";
 import { useOrchestratorLedgers, useWorkspaces } from "./use-orchestration";
 import { tabCount, workersByTab } from "./workers-model";
@@ -44,26 +38,12 @@ export function showWorkersTab(): void {
   }
   beside.setShown(false);
   layout.revealPanel("workers");
-  widenForWorkers();
   void focusWorkers();
 }
 
 /**
- * The sidebar's "N in Workers": the pane's list, with the keys on its current row. From a worker
- * open there, that is Back: the list as it was, the worker's row current and holding the keys.
- */
-export function focusWorkersPane(): void {
-  const layout = useLayoutStore.getState();
-  if (fitShell(layout).panel !== "none" && besideShown(useBesideStore.getState()) !== undefined) {
-    backToWorkers();
-    return;
-  }
-  showWorkersTab();
-}
-
-/**
- * ⌘J: shows the Workers tab; on it already, puts the panel back as it was before (its tab, the
- * worker beside the chat, or hidden).
+ * ⌘J: puts the keys in the Work list, showing it first if it's hidden. With the keys in it
+ * already, puts the panel back as it was before (its tab, the work beside the chat, or hidden).
  */
 export function toggleWorkersTab(): void {
   const layout = useLayoutStore.getState();
@@ -71,16 +51,13 @@ export function toggleWorkersTab(): void {
   const onWorkers =
     fitShell(layout).panel !== "none" &&
     layout.panelTab === "workers" &&
-    besideShown(beside) === undefined;
+    besideShown(beside) === undefined &&
+    document.activeElement?.closest('[data-testid="workers-panel"]') !== null;
   if (!onWorkers) return showWorkersTab();
   const back = beforeWorkers;
   beforeWorkers = undefined;
-  if (back === undefined || !back.open) {
-    narrowFromWorkers();
-    return layout.togglePanel();
-  }
+  if (back === undefined || !back.open) return layout.togglePanel();
   if (back.beside) return beside.setShown(true);
-  narrowFromWorkers();
   layout.setPanelTab(back.tab);
 }
 

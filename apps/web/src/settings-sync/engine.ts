@@ -14,6 +14,7 @@ import type { StoreApi } from "zustand";
 import { isNotImplemented } from "@/api/errors";
 import type { Api } from "@/api/types";
 import type { LayoutState, RightPanelTab } from "@/stores/layout";
+import { threadPanel } from "@/stores/panel-place";
 import type { ThemeStore } from "@/theme/store";
 
 import {
@@ -88,13 +89,14 @@ export function createSettingsSync(options: SettingsSyncOptions) {
   const unsubscribe: (() => void)[] = [];
 
   const tabToSave = (): PanelTab => {
-    const { panelTab } = layout.getState();
-    if (panelTab !== "sideChat") savedTab = panelTab;
+    const { tab } = threadPanel(layout.getState());
+    if (tab !== "sideChat") savedTab = tab;
     return savedTab ?? "diff";
   };
   const tabToShow = (saved: PanelTab): RightPanelTab => {
     const stays =
-      layout.getState().panelTab === "sideChat" && (savedTab === undefined || savedTab === saved);
+      threadPanel(layout.getState()).tab === "sideChat" &&
+      (savedTab === undefined || savedTab === saved);
     savedTab = saved;
     return stays ? "sideChat" : saved;
   };
@@ -102,7 +104,7 @@ export function createSettingsSync(options: SettingsSyncOptions) {
   const current = (): SyncedSettings => ({
     ...(onServer ? { appearance: appearanceFromPrefs(theme.getState()) } : {}),
     sidebarWidth: layout.getState().sidebarWidth,
-    panelOpen: layout.getState().panelOpen,
+    panelOpen: threadPanel(layout.getState()).open,
     panelWidth: layout.getState().panelWidth,
     panelTab: tabToSave(),
     focusMode: layout.getState().focusMode,

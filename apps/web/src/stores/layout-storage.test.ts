@@ -15,23 +15,26 @@ describe("layout storage", () => {
     expect(useLayoutStore.getState().panelWidth).toBe(420);
   });
 
-  it("opens a board saved on the lanes on the grid, and forgets the old layout", async () => {
+  it("forgets what the Board kept, and keeps the rest", async () => {
     window.localStorage.setItem(
       "gram.layout",
       JSON.stringify({
-        state: { boardLayout: "lanes", boardArchivedShown: ["w-1"], panelWidth: 400 },
+        state: {
+          boardArchivedShown: ["w-1"],
+          workspacesCollapsedNodes: ["board:w-1"],
+          panelWidth: 400,
+        },
         version: 1,
       }),
     );
     await useLayoutStore.persist.rehydrate();
     const state = useLayoutStore.getState() as unknown as Record<string, unknown>;
-    expect(state["boardLayout"]).toBeUndefined();
-    expect(state["boardArchivedShown"]).toEqual(["w-1"]);
+    expect(state["boardArchivedShown"]).toBeUndefined();
     expect(state["panelWidth"]).toBe(400);
-    // The next write leaves the old field out of storage.
-    useLayoutStore.getState().toggleBoardArchived("w-2");
+    // The next write leaves the old fields out of storage.
+    useLayoutStore.getState().setPanelWidth(410);
     const saved = JSON.parse(window.localStorage.getItem("gram.layout")!).state;
-    expect(saved).not.toHaveProperty("boardLayout");
-    expect(saved.boardArchivedShown).toEqual(["w-1", "w-2"]);
+    expect(saved).not.toHaveProperty("boardArchivedShown");
+    expect(saved).not.toHaveProperty("workspacesCollapsedNodes");
   });
 });

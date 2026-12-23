@@ -7,11 +7,11 @@ import { openOrchestrator } from "./thread-row";
 // A property-based test of what needs you (docs/VERIFICATION.md#property-based-ui-tests). fast-check
 // makes random sequences of what a person does with the Inbox open (allow, deny, approve or reject
 // a plan, answer a question with an option or their own words, Undo, let the undo window pass, open
-// a thread, go to a workspace's Board and back), runs each on a fresh mock, and after every step
+// a thread, go to a workspace's orchestrator and back), runs each on a fresh mock, and after every step
 // checks what must always hold:
 //
 // - the sidebar's pill, each workspace's line, the window title, the Inbox's count and its rows,
-//   and the Board's waiting chip all say the model's count;
+//   and the orchestrator's line all say the model's count;
 // - Send answer is enabled exactly when there is something to send, and Undo is there exactly while
 //   an answer waits to go out;
 // - the page never shows "undefined", "NaN" or "[object Object]", and nothing throws or logs an
@@ -302,10 +302,10 @@ class OpenThread implements fc.AsyncCommand<Model, Real> {
 }
 
 /**
- * Home, a workspace's orchestrator, on its Board: the waiting chip says the workspace's share, and
- * opens the Inbox again (the pill does when there is none).
+ * A workspace's orchestrator: its line says the workspace's share, and the pill opens the Inbox
+ * again.
  */
-class BoardAndBack implements fc.AsyncCommand<Model, Real> {
+class ThereAndBack implements fc.AsyncCommand<Model, Real> {
   readonly at: number;
   constructor(at: number) {
     this.at = at;
@@ -318,27 +318,15 @@ class BoardAndBack implements fc.AsyncCommand<Model, Real> {
     await tick(m, r);
     await expect(inbox(page)).toBeHidden();
     await openOrchestrator(page, workspace.orchestrator);
-    await page
-      .getByRole("radiogroup", { name: "View" })
-      .getByRole("radio", { name: /^Board\b/ })
-      .click();
     await tick(m, r);
-    await expect(page.getByTestId("rail-board")).toBeVisible();
-    const share = shareOf(m, workspace.id);
-    const chip = page.getByTestId("rail-waiting-chip");
     await outside(m, r);
-    if (share === 0) {
-      await expect(chip).toHaveCount(0);
-      await reopen(m, r);
-    } else {
-      await expect(chip).toHaveAttribute("data-count", String(share));
-      await chip.click();
-      await tick(m, r);
-      await expect(inbox(page)).toBeVisible();
-    }
+    await expect(
+      page.locator(`[data-testid="overview-workspace"][data-workspace-id="${workspace.id}"]`),
+    ).toHaveAttribute("data-asks", String(shareOf(m, workspace.id)));
+    await reopen(m, r);
     await holds(m, r);
   }
-  toString = () => `BoardAndBack(${this.at})`;
+  toString = () => `ThereAndBack(${this.at})`;
 }
 
 /** A question's way to answer, read once from its detail: the scenario is the same every run. */
@@ -373,10 +361,10 @@ const commands = [
   fc.constant(new Undo()),
   fc.constant(new LetGo()),
   fc.nat().map((at) => new OpenThread(at)),
-  fc.nat().map((at) => new BoardAndBack(at)),
+  fc.nat().map((at) => new ThereAndBack(at)),
 ];
 
-test("what needs you: any sequence of answers keeps the sidebar, the Inbox and the Board in step", async ({
+test("what needs you: any sequence of answers keeps the sidebar, the Inbox and each orchestrator in step", async ({
   page,
 }) => {
   test.setTimeout(Math.max(120_000, RUNS * 30_000) * slowdown);

@@ -1,10 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { withActivity } from "./activity";
+
 import { openOrchestrator, pressFirstWorkspaceKey } from "./thread-row";
 import { shot } from "./shots";
 
+test.beforeEach(({ page }) => withActivity(page));
+
 // Low-priority briefs held until a usage limit resets: the
-// held state on the Board and on the feature card in the stream, with its reset on a 24-hour
+// held state in the Work list and on the feature card in the stream, with its reset on a 24-hour
 // clock, Release now, and the release at the reset. Mock state lives in memory, so every step
 // after the seed navigates inside the app; nothing reloads.
 
@@ -20,15 +24,11 @@ const seed = async (page: Page) => {
   await page.getByLabel("Message", { exact: true }).waitFor();
 };
 
-const openBoard = async (page: Page) => {
+const openList = async (page: Page) => {
   await seed(page);
   const made = await page.evaluate(() => window.gramMock!.simulateAsks());
   await openOrchestrator(page, made.orchestratorThreadId);
-  await page
-    .getByRole("radiogroup", { name: "View" })
-    .getByRole("radio", { name: /^Board\b/ })
-    .click();
-  await expect(page.getByTestId("rail-board")).toBeVisible();
+  await expect(page.getByTestId("workers-panel")).toBeVisible();
   return made;
 };
 
@@ -49,31 +49,27 @@ const hold = (page: Page, workspaceId: string, feature: string, title: string, i
     [workspaceId, feature, title, inMs] as const,
   );
 
-const line = (page: Page, feature: string) =>
-  page.getByTestId("rail-board").locator(`[data-testid="rail-row"][data-feature="${feature}"]`);
+const held = (page: Page, title: string) =>
+  page.getByTestId("work-held").getByTestId("held-brief").filter({ hasText: title });
 
-test("a held brief sits on the Board's Briefed station with its reset, and Release now starts it", async ({
+test("a held brief waits in the Work list with its reset, and Release now starts it", async ({
   page,
 }) => {
-  const made = await openBoard(page);
+  const made = await openList(page);
   const id = await hold(page, made.workspaceId, "nightly-docs", "Nightly docs", 3 * 3_600_000);
 
-  const row = line(page, "nightly-docs");
-  const chip = row.getByTestId("rail-held");
+  const chip = held(page, "Nightly docs");
   await expect(chip).toBeVisible();
   await expect(chip).toHaveAttribute("data-held-id", id);
   await expect(chip).toContainText("Nightly docs");
-  await expect(chip.getByTestId("held-until")).toHaveText("until 6 Nov 02:59");
+  await expect(chip.getByTestId("held-until")).toHaveText("Paused until 6 Nov 02:59");
   await expect(chip.getByTestId("held-until")).not.toHaveText(/AM|PM/);
   await expect(chip).toHaveAttribute("title", /^Codex is at 85% of its 5-hour limit/);
-  // It is on Briefed, and no worker exists for it yet.
-  await expect(row.getByRole("list", { name: "Briefed" }).getByTestId("rail-held")).toHaveCount(1);
-  await expect(row.getByTestId("rail-worker")).toHaveCount(0);
-
   await chip.getByRole("button", { name: "Release Nightly docs now" }).click();
-  await expect(row.getByTestId("rail-held")).toHaveCount(0);
-  await expect(row.getByTestId("rail-worker")).toHaveCount(1);
-  await expect(row.getByTestId("rail-worker")).toHaveAttribute("data-station", "briefed");
+  await expect(chip).toHaveCount(0);
+  await expect(
+    page.getByTestId("workers-panel-row").filter({ hasText: "Nightly docs" }),
+  ).toHaveCount(1);
   const ledger = await page.evaluate(
     (workspaceId) => window.gramMock!.orchestratorLedger(workspaceId as never),
     made.workspaceId,
@@ -95,14 +91,14 @@ test("the feature card in the stream shows the brief held, and it starts on its 
   await expect(card).toBeVisible();
   const workers = await card.getByTestId("feature-card-worker").count();
   await hold(page, made.workspaceId, "mail-trigger", "Mail docs", 4_000);
-  const held = card.getByTestId("held-brief");
-  await expect(held).toBeVisible();
-  await expect(held).toContainText("Mail docs");
-  await expect(held.getByTestId("held-until")).toHaveText("Paused until 6 Nov 00:00");
-  await expect(held.getByRole("button", { name: "Release Mail docs now" })).toBeVisible();
+  const waiting = card.getByTestId("held-brief");
+  await expect(waiting).toBeVisible();
+  await expect(waiting).toContainText("Mail docs");
+  await expect(waiting.getByTestId("held-until")).toHaveText("Paused until 6 Nov 00:00");
+  await expect(waiting.getByRole("button", { name: "Release Mail docs now" })).toBeVisible();
 
   // At the reset it is spawned without a click: the held line gives way to a worker.
-  await expect(held).toHaveCount(0, { timeout: 15_000 });
+  await expect(waiting).toHaveCount(0, { timeout: 15_000 });
   await expect(card.getByTestId("feature-card-worker")).toHaveCount(workers + 1);
   await expect(card.getByTestId("feature-card-worker").last()).toContainText("Mail docs");
 });
@@ -110,9 +106,9 @@ test("the feature card in the stream shows the brief held, and it starts on its 
 test("a provider recovery hold uses the existing held chip and exposes its failure reason", async ({
   page,
 }, testInfo) => {
-  const made = await openBoard(page);
+  const made = await openList(page);
   await hold(page, made.workspaceId, "provider-recovery", "Provider recovery", 600_000);
-  const chip = line(page, "provider-recovery").getByTestId("rail-held");
+  const chip = held(page, "Provider recovery");
   await expect(chip).toBeVisible();
   await expect(chip).toHaveAttribute("title", /^Codex is at 85%/);
   await chip.scrollIntoViewIfNeeded();

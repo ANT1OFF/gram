@@ -15,7 +15,7 @@ import { createMockApi, type MockApi } from "@/api/mock";
 import type { ApiThreadFeedEvent } from "@/api/types";
 import { EMPTY_SHELL, useEmbedShell } from "@/embed/store";
 import { renderInRouter } from "@/panels/test-utils";
-import { useConversationOnly } from "@/stores/conversation-only";
+import { ACTIVITY_DEFAULT, useActivity } from "@/stores/activity";
 import { useThreadsStore } from "@/stores/threads";
 
 import { SILENT_AFTER_MS } from "./silent-turn-line";
@@ -77,7 +77,7 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   useEmbedShell.setState(EMPTY_SHELL);
-  useConversationOnly.setState({ on: false });
+  useActivity.setState(ACTIVITY_DEFAULT);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -184,7 +184,7 @@ const digest = (id: string): GramUIMessage => ({
 
 describe("a chat that sends its answers, outside the simple view", () => {
   it("shows them where the reader hides the work", async () => {
-    useConversationOnly.setState({ on: true });
+    useActivity.setState({ thread: false });
     await show(
       [
         person("u1", "How many orders are open?"),

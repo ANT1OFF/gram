@@ -189,6 +189,8 @@ test("an orchestrator's running turn keeps every text and tool row it has shown"
     dispatchEvent(new PopStateEvent("popstate"));
   }, made.orchestratorThreadId);
   await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
+  // Its clean conversation holds the running turn back; the activity shows it as it happens.
+  await page.getByTestId("show-activity").first().click();
   await frames(page, 10);
   const { lost, kinds } = await stream(page, made.orchestratorThreadId, "claude");
   expect(lost).toEqual([]);

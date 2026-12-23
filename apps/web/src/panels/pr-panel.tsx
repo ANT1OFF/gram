@@ -27,7 +27,7 @@ import { useInSight } from "@/lib/use-in-sight";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 import { NumberTicker, useMotionLevel, usePresetTransition } from "@/motion";
-import { useOpenBoard } from "@/orchestration/open-board";
+import { useOpenWork } from "@/orchestration/open-work";
 import { useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 
@@ -121,15 +121,15 @@ export function PrPanel({ threadId }: { threadId: ThreadId }) {
 }
 
 function OrchestratorPrs({ workspaceId }: { workspaceId: WorkspaceId | undefined }) {
-  const openBoard = useOpenBoard();
+  const openWork = useOpenWork();
   return (
     <div data-testid="pr-panel-orchestrator" className="flex flex-col items-center pb-3">
       <PanelMessage>
         An orchestrator has no pull request of its own. Each of its workers carries its own.
       </PanelMessage>
       {workspaceId !== undefined && (
-        <Button size="sm" variant="outline" onClick={() => openBoard(workspaceId)}>
-          Open board
+        <Button size="sm" variant="outline" onClick={() => openWork(workspaceId)}>
+          Open work
         </Button>
       )}
     </div>

@@ -6,14 +6,13 @@ import { useRouteThreadId } from "@/shell/route-params";
 import { useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 import { threadRoleOf } from "@/thread/orchestration-model";
-import { useViewStore } from "@/views/view-store";
 
 const TITLEBAR_FOLD_PX = 560;
 
 /**
  * How far the title bar has folded into "…": 0 not at all, 1 its lesser buttons (none carry it
  * today), 2 the view's own actions too (Board's layout), 3 the bar's icons that have a "…" item
- * (Conversation only, usage), 4 Chat · Board and Settings. The lesser go first, so a laptop's bar
+ * (Show activity, usage), 4 Settings. The lesser go first, so a laptop's bar
  * keeps the view's actions. A title folds the bar as far as `FOLD_VIEW` to show itself whole; the
  * steps past it fold only for a bar that doesn't fit: one that spills, or a title short of its
  * least. Workers, Tidy up and the rest are always the "…"'s.
@@ -21,9 +20,9 @@ const TITLEBAR_FOLD_PX = 560;
 export type TitlebarFold = 0 | 1 | 2 | 3 | 4;
 /** The fold that takes the view's own actions, and the last a narrow bar folds by its width. */
 export const FOLD_VIEW = 2 satisfies TitlebarFold;
-/** The fold that takes the bar's icons with a "…" item: Conversation only and the usage meter. */
+/** The fold that takes the bar's icons with a "…" item: Show activity and the usage meter. */
 export const FOLD_ICONS = 3 satisfies TitlebarFold;
-/** The bar's last fold, where everything that folds has: Chat · Board and Settings too. */
+/** The bar's last fold, where everything that folds has: Settings too. */
 export const FOLD_ALL = 4 satisfies TitlebarFold;
 
 const TITLEBAR_ROOM = "data-titlebar-room";
@@ -167,14 +166,13 @@ export const useTitlebarSlot = create<TitlebarSlotState>()((set) => ({
 }));
 
 /**
- * The thread whose header the title bar carries: the route's thread, when the grid shows it alone
- * and Chat is the view. A second pane brings each pane's header back, and Board has its own.
+ * The thread whose header the title bar carries: the route's thread, when the grid shows it alone.
+ * A second pane brings each pane's header back.
  */
 export function useTitlebarThread(): ThreadId | undefined {
   const route = useRouteThreadId();
   const alone = useLayoutStore((s) => (s.grid.panes.length === 1 ? s.grid.panes[0] : null));
-  const chat = useViewStore((s) => s.view === "chat");
-  return chat && route !== undefined && alone === route ? route : undefined;
+  return route !== undefined && alone === route ? route : undefined;
 }
 
 /**

@@ -287,4 +287,6 @@ export interface Api
   readonly connection: ConnectionMonitor;
   /** Which RPCs the server serves, for controls a server older than this build lacks. */
   readonly served: ServedRpcs;
+  /** Closes the connection for good: what is under way ends, and nothing dials again. */
+  readonly close?: () => void;
 }

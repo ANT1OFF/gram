@@ -51,6 +51,8 @@ declare global {
   interface Window {
     /** The mount's handle, for the specs. */
     embed?: GramHandle;
+    /** Mounts the app again with the same options, after an unmount. */
+    embedMount?: () => Promise<void>;
     /** The threads whose Try again asked this page for another machine, in order. */
     embedStartedAgain?: string[];
   }
@@ -545,7 +547,7 @@ function Changes({ params }: ShellPageProps) {
   );
 }
 
-mountGram({
+const options: Parameters<typeof mountGram>[0] = {
   element,
   // A conversation of the page's own, at an id the page chose.
   mockThreads: [
@@ -703,12 +705,17 @@ mountGram({
       ? { sidebar: { switcher: "titlebar" as const } }
       : {}),
   },
-})
-  .then((handle) => {
-    window.embed = handle;
-    document.documentElement.dataset["embedShell"] = handle.shell;
-  })
-  .catch((error: unknown) => {
-    document.documentElement.dataset["embedError"] = String(error);
-    throw error;
-  });
+};
+
+const mount = () =>
+  mountGram(options)
+    .then((handle) => {
+      window.embed = handle;
+      document.documentElement.dataset["embedShell"] = handle.shell;
+    })
+    .catch((error: unknown) => {
+      document.documentElement.dataset["embedError"] = String(error);
+      throw error;
+    });
+window.embedMount = mount;
+void mount();

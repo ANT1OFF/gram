@@ -531,7 +531,7 @@ export const alwaysRules = (request: ApprovalRequest): AlwaysRule[] => {
 };
 
 /**
- * The approval verbs, the same on the thread's card, in the Inbox, on the Board and in a desktop
+ * The approval verbs, the same on the thread's card, in the Inbox, on the Work list and in a desktop
  * notification: "Allow once", "Always allow this rule…" and "Deny". An answer for several equal
  * asks at once counts them: "Allow 3 once".
  */

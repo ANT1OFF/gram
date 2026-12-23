@@ -17,7 +17,6 @@ import {
   REVIEW_STRIP_WIDTH,
   reviewStripWidth,
   REVIEW_WIDTH_SHARE,
-  sanitizeBoardFilters,
   overviewSectionFolded,
   sanitizeOverviewView,
   type OverviewSection,
@@ -808,7 +807,7 @@ describe("side panels", () => {
       overviewUnfolded: ["rest"],
     });
     expect(sanitizeOverviewView({ overviewUnfolded: [] })).toEqual({ overviewUnfolded: [] });
-    expect(sanitizeOverviewView({ workspacesCollapsedNodes: ["overview:ws-1"] })).toEqual({});
+    expect(sanitizeOverviewView({ overviewFolded: "rest" })).toEqual({});
   });
 
   it("keeps the sections Settings turns off in the column's order", () => {
@@ -839,18 +838,5 @@ describe("side panels", () => {
     expect(sanitizeSidePanels({ overviewSidebar: "wide" })).toEqual({});
     expect(sanitizeSidePanels({ panelTab: "logs" })).toEqual({});
     expect(sanitizeSidePanels(undefined)).toEqual({});
-  });
-
-  it("remembers per workspace which boards show their archived workers", () => {
-    useLayoutStore.setState({ boardArchivedShown: [] });
-    s().toggleBoardArchived("w-1");
-    s().toggleBoardArchived("w-2");
-    s().toggleBoardArchived("w-1");
-    expect(s().boardArchivedShown).toEqual(["w-2"]);
-    expect(sanitizeBoardFilters({ boardArchivedShown: ["w-1", 2] })).toEqual({
-      boardArchivedShown: ["w-1"],
-    });
-    expect(sanitizeBoardFilters({ boardArchivedShown: "w-1" })).toEqual({});
-    expect(sanitizeBoardFilters(undefined)).toEqual({});
   });
 });

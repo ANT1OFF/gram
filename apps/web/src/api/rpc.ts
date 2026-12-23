@@ -3,6 +3,7 @@ import type { GramServer } from "@/embed/contract";
 import { GramRpcs } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as Socket from "effect/socket/Socket";
@@ -101,6 +102,7 @@ export async function createRpcApi(url: string, session?: GramServer["session"])
     kind: "rpc",
     connection,
     served,
+    close: () => void Effect.runPromise(Scope.close(scope, Exit.void)),
     ...agentRuntimeRpc(domain),
     ...agentSupportRpc(domain),
     ...appRpc(domain),

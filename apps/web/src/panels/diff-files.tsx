@@ -15,16 +15,19 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { errorMessage } from "@/api/errors";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { pathDragProps, type DraggedPath } from "@/composer/path-drag";
 import { revealLabel } from "@/editor/use-open-in-editor";
 import { cn } from "@/lib/utils";
 import { Expand, NumberTicker } from "@/motion";
 import { copyText } from "@/settings/copy-text";
 import type { DiffLayout } from "@/stores/layout";
+import type { ViewedState } from "@/stores/viewed-files";
 
 import { ChunkedPatch, useDiffChunkSource } from "./diff-chunks";
 import { PatchView } from "./patch-view";
 import { quoteShellPath, type ShellKind, typablePath } from "./terminal/shell-quote";
+import type { Viewed } from "./use-viewed";
 
 const SHELL_KINDS: ReadonlyArray<ShellKind> = ["posix", "git-bash", "powershell", "cmd"];
 
@@ -106,14 +109,20 @@ export const gatedFile = (file: DiffFile): boolean =>
  * Which of `files` start open: every one but a file past `LARGE_FILE_LINES` changed lines in a
  * small change set (`FEW_FILES` files, or under `LARGE_FILE_LINES` changed lines in all); in a
  * larger one, the first that isn't gated (`gatedFile`), so the diff never opens on a column of
- * folded headers over an empty pane.
+ * folded headers over an empty pane. A file `viewed` says was read stays folded.
  */
-export function initiallyOpen(files: readonly DiffFile[]): boolean[] {
+export function initiallyOpen(
+  files: readonly DiffFile[],
+  viewed: (path: string) => boolean = () => false,
+): boolean[] {
   const small =
     files.length <= FEW_FILES ||
     files.reduce((sum, file) => sum + file.additions + file.deletions, 0) < LARGE_FILE_LINES;
-  if (small) return files.map((file) => file.additions + file.deletions <= LARGE_FILE_LINES);
-  const first = files.findIndex((file) => !gatedFile(file));
+  if (small)
+    return files.map(
+      (file) => !viewed(file.path) && file.additions + file.deletions <= LARGE_FILE_LINES,
+    );
+  const first = files.findIndex((file) => !viewed(file.path) && !gatedFile(file));
   return files.map((_, at) => at === first);
 }
 
@@ -133,6 +142,8 @@ export function DiffFileList({
   onRevealInFileManager,
   dragOf,
   focus,
+  viewed,
+  onViewed,
 }: {
   files: readonly DiffFile[];
   layout?: DiffLayout;
@@ -142,9 +153,12 @@ export function DiffFileList({
   onRevealInFileManager?: (path: string) => void;
   dragOf?: (path: string) => DraggedPath;
   focus?: DiffFocus | undefined;
+  /** Gives each row its Viewed box; `onViewed` hears of a change to it. */
+  viewed?: Viewed | undefined;
+  onViewed?: ((path: string, viewed: boolean) => void) | undefined;
 }) {
   const targeted = focus !== undefined && files.some((file) => file.path === focus.path);
-  const open = initiallyOpen(files);
+  const open = initiallyOpen(files, (path) => viewed?.of(path) === "viewed");
   return (
     <ul className="divide-y divide-border">
       {files.map((file, at) => {
@@ -161,6 +175,13 @@ export function DiffFileList({
             {...(onRevealInFileManager && exists ? { onRevealInFileManager } : {})}
             {...(dragOf && exists ? { dragged: dragOf(file.path) } : {})}
             {...(focus?.path === file.path ? { focusKey: focus.key, focusHunk: focus.hunk } : {})}
+            {...(viewed && onViewed
+              ? {
+                  viewable: true,
+                  viewed: viewed.of(file.path),
+                  onViewed: (on: boolean) => onViewed(file.path, on),
+                }
+              : {})}
             reviewable={files.length - files.filter((f) => f.tooLarge || f.binary).length}
           />
         );
@@ -181,6 +202,9 @@ function DiffFileRow({
   focusKey,
   focusHunk,
   reviewable,
+  viewable = false,
+  viewed,
+  onViewed,
 }: {
   file: DiffFile;
   layout: DiffLayout;
@@ -193,10 +217,15 @@ function DiffFileRow({
   dragged?: DraggedPath | undefined;
   focusKey?: number;
   focusHunk?: number | undefined;
+  viewable?: boolean;
+  viewed?: ViewedState;
+  onViewed?: (viewed: boolean) => void;
 }) {
   const [open, setOpen] = useState(defaultOpen || focusKey !== undefined);
   const [rendered, setRendered] = useState(open);
   const [focusedKey, setFocusedKey] = useState(focusKey);
+  const done = viewed === "viewed";
+  const [wasDone, setWasDone] = useState(done);
   const bodyId = useId();
   const rowRef = useRef<HTMLLIElement>(null);
   const status = FILE_STATUS[file.status];
@@ -208,6 +237,10 @@ function DiffFileRow({
   if (focusKey !== focusedKey) {
     setFocusedKey(focusKey);
     if (focusKey !== undefined) setOpen(true);
+  }
+  if (done !== wasDone) {
+    setWasDone(done);
+    setOpen(!done);
   }
   if (open && !rendered) setRendered(true);
 
@@ -246,96 +279,118 @@ function DiffFileRow({
   }, [focusKey, focusHunk]);
 
   return (
-    <li ref={rowRef} data-testid="diff-file" data-path={file.path}>
-      <div
-        className="group/file relative flex items-center hover:bg-muted/50"
-        {...(dragged ? pathDragProps(dragged) : {})}
-      >
-        <button
-          type="button"
-          data-diff-file-header
-          aria-expanded={open}
-          aria-controls={bodyId}
-          onClick={() => setOpen((o) => !o)}
-          onKeyDown={moveBetweenHeaders}
-          className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left text-meta outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset"
+    <li
+      ref={rowRef}
+      data-testid="diff-file"
+      data-path={file.path}
+      data-viewed={viewed}
+      className="@container/file"
+    >
+      <div className="flex items-center hover:bg-muted/50">
+        <div
+          className="group/file relative flex min-w-0 flex-1 items-center"
+          {...(dragged ? pathDragProps(dragged) : {})}
         >
-          <ChevronRight
-            aria-hidden
-            className={cn(
-              "size-icon-chip shrink-0 text-muted-foreground transition-transform duration-(--dur-fast)",
-              open && "rotate-90",
-            )}
-          />
-          <status.icon aria-hidden className={cn("size-icon-row shrink-0", status.tone)} />
-          <span className="flex min-w-0 flex-1 font-mono" title={file.path}>
-            {path.folders !== "" && (
-              <span data-testid="diff-file-folders" className="min-w-4 shrink-[1000000] truncate">
-                {path.folders}
+          <button
+            type="button"
+            data-diff-file-header
+            aria-expanded={open}
+            aria-controls={bodyId}
+            onClick={() => setOpen((o) => !o)}
+            onKeyDown={moveBetweenHeaders}
+            className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left text-meta @max-md/file:gap-1.5 @max-md/file:px-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset"
+          >
+            <ChevronRight
+              aria-hidden
+              className={cn(
+                "size-icon-chip shrink-0 text-muted-foreground transition-transform duration-(--dur-fast)",
+                open && "rotate-90",
+              )}
+            />
+            <status.icon aria-hidden className={cn("size-icon-row shrink-0", status.tone)} />
+            <span className="flex min-w-0 flex-1 font-mono" title={file.path}>
+              {path.folders !== "" && (
+                <span data-testid="diff-file-folders" className="min-w-4 shrink-[1000000] truncate">
+                  {path.folders}
+                </span>
+              )}
+              <span data-testid="diff-file-name" className="min-w-0 truncate">
+                {path.name}
+              </span>
+            </span>
+            {viewed === "changed" && (
+              <span title="Changed since you viewed it" className="shrink-0 text-muted-foreground">
+                Changed
               </span>
             )}
-            <span data-testid="diff-file-name" className="min-w-0 truncate">
-              {path.name}
-            </span>
-          </span>
-          <span className={ROW_FACTS}>
-            <span title={status.label} className={cn("font-mono font-semibold", status.tone)}>
-              <span aria-hidden>{status.letter}</span>
-              <span className="sr-only">{status.label}</span>
-            </span>
-            {(file.additions > 0 || file.deletions > 0) && (
-              <span data-testid="diff-file-counts" className="font-mono tabular-nums">
-                {file.additions > 0 && (
-                  <span className="text-success">
-                    +<NumberTicker value={file.additions} />
-                  </span>
-                )}
-                {file.additions > 0 && file.deletions > 0 && " "}
-                {file.deletions > 0 && (
-                  <span className="text-destructive">
-                    −<NumberTicker value={file.deletions} />
-                  </span>
-                )}
+            <span className={ROW_FACTS}>
+              <span title={status.label} className={cn("font-mono font-semibold", status.tone)}>
+                <span aria-hidden>{status.letter}</span>
+                <span className="sr-only">{status.label}</span>
               </span>
+              {(file.additions > 0 || file.deletions > 0) && (
+                <span data-testid="diff-file-counts" className="font-mono tabular-nums">
+                  {file.additions > 0 && (
+                    <span className="text-success">
+                      +<NumberTicker value={file.additions} />
+                    </span>
+                  )}
+                  {file.additions > 0 && file.deletions > 0 && " "}
+                  {file.deletions > 0 && (
+                    <span className="text-destructive">
+                      −<NumberTicker value={file.deletions} />
+                    </span>
+                  )}
+                </span>
+              )}
+            </span>
+            {actions > 0 && <span aria-hidden className={cn(ROOM_SHOWN, ACTIONS_ROOM[actions])} />}
+          </button>
+          <div data-row-actions className={ROW_ACTIONS}>
+            {onReveal && (
+              <button
+                type="button"
+                aria-label={`Show ${file.path} in Files`}
+                title="Show in Files"
+                onClick={() => onReveal(file.path)}
+                className={ROW_ACTION}
+              >
+                <FolderSearch aria-hidden className="size-icon-row" />
+              </button>
             )}
-          </span>
-          {actions > 0 && <span aria-hidden className={cn(ROOM_SHOWN, ACTIONS_ROOM[actions])} />}
-        </button>
-        <div data-row-actions className={ROW_ACTIONS}>
-          {onReveal && (
-            <button
-              type="button"
-              aria-label={`Show ${file.path} in Files`}
-              title="Show in Files"
-              onClick={() => onReveal(file.path)}
-              className={ROW_ACTION}
-            >
-              <FolderSearch aria-hidden className="size-icon-row" />
-            </button>
-          )}
-          {onOpenInEditor && (
-            <button
-              type="button"
-              aria-label={`Open ${file.path} in editor`}
-              title="Open in editor"
-              onClick={() => onOpenInEditor(file.path)}
-              className={ROW_ACTION}
-            >
-              <SquareArrowUpRightExit aria-hidden className="size-icon-row" />
-            </button>
-          )}
-          {onRevealInFileManager && (
-            <button
-              type="button"
-              aria-label={revealLabel(file.path)}
-              title={revealLabel()}
-              onClick={() => onRevealInFileManager(file.path)}
-              className={ROW_ACTION}
-            >
-              <FolderOpen aria-hidden className="size-icon-row" />
-            </button>
-          )}
+            {onOpenInEditor && (
+              <button
+                type="button"
+                aria-label={`Open ${file.path} in editor`}
+                title="Open in editor"
+                onClick={() => onOpenInEditor(file.path)}
+                className={ROW_ACTION}
+              >
+                <SquareArrowUpRightExit aria-hidden className="size-icon-row" />
+              </button>
+            )}
+            {onRevealInFileManager && (
+              <button
+                type="button"
+                aria-label={revealLabel(file.path)}
+                title={revealLabel()}
+                onClick={() => onRevealInFileManager(file.path)}
+                className={ROW_ACTION}
+              >
+                <FolderOpen aria-hidden className="size-icon-row" />
+              </button>
+            )}
+          </div>
         </div>
+        {viewable && (
+          <Checkbox
+            label={<span className="@max-md/file:sr-only">Viewed</span>}
+            aria-label={`Viewed ${file.path}`}
+            className="shrink-0 items-center py-1 pe-3 text-meta @max-md/file:gap-0 @max-md/file:pe-2 text-muted-foreground"
+            checked={done}
+            onCheckedChange={(on) => onViewed?.(on)}
+          />
+        )}
       </div>
       <Expand open={open} id={bodyId}>
         {rendered && (

@@ -1,81 +1,32 @@
 import { useLocation, useNavigate, useParams } from "@tanstack/react-router";
-import { useEffect, useId, type ReactNode } from "react";
+import { useEffect } from "react";
 
 import { Button } from "@/components/ui/button";
 import { useShortcut } from "@/keyboard/registry";
-import { useShortcutHint, withHint } from "@/keyboard/use-shortcut-hint";
+import { useShortcutHint } from "@/keyboard/use-shortcut-hint";
 import { useExternalSync } from "@/lib/effects";
-import { radioGroupKeyDown } from "@/lib/list-keys";
 import { lazyPart } from "@/lib/lazy-part";
-import { cn } from "@/lib/utils";
-import { SegmentSlab, Swap } from "@/motion";
+import { Swap } from "@/motion";
 import {
   setNeedsYouStepper,
   useNeedsYouList,
   useNeedsYouStep,
 } from "@/orchestration/use-needs-you";
-import { useOpenBoard } from "@/orchestration/open-board";
-import { useWorkspacesQuery } from "@/orchestration/use-orchestration";
 import { nextNeedsYou } from "@/sidebar/grouping";
-import { useConversationOnly } from "@/stores/conversation-only";
 import { useThreadsStore } from "@/stores/threads";
 
 import { useQuietMode } from "./quiet-mode";
-import {
-  APP_VIEWS,
-  chatRoute,
-  switcherChecked,
-  useViewStore,
-  VIEW_LABELS,
-  type AppView,
-} from "./view-store";
+import { chatRoute, useViewStore } from "./view-store";
 import { useViewWorkspace } from "./view-workspace";
 
-const boardView = lazyPart(() => import("./board-view"));
 const quietView = lazyPart(() => import("./quiet-view"));
 
-const viewAvailable = (view: AppView, hasWorkspace: boolean) => view !== "board" || hasWorkspace;
-
-/**
- * The window's main area: the route (Chat) or the view picked over it. The route stays mounted
- * and laid out under another view, so coming back finds the chat as it was, scroll and all. Any
- * route change but a workspace switch goes back to Chat.
- */
-export function ViewOutlet({ children }: { children: ReactNode }) {
-  const view = useViewStore((s) => s.view);
-  const workspace = useViewWorkspace();
+/** Notes the last chat shown, which Chat goes back to from a page of its own. */
+export function useLastChat(): void {
   const pathname = useLocation({ select: (location) => location.pathname });
   useExternalSync(() => {
     useViewStore.getState().routeChanged(pathname);
   }, [pathname]);
-  useEffect(() => {
-    if (!viewAvailable(view, workspace !== undefined)) useViewStore.getState().setView("chat");
-  }, [view, workspace]);
-
-  const board = boardView.useModule(view !== "chat");
-  const shown = board === undefined ? "chat" : view;
-  const over = shown !== "chat";
-  const workspaceId = workspace?.workspace.id;
-  return (
-    <div data-view={shown} className="relative flex min-h-0 flex-1 flex-col">
-      <div
-        inert={over}
-        aria-hidden={over || undefined}
-        className={cn("flex min-h-0 flex-1 flex-col", over && "invisible")}
-      >
-        {children}
-      </div>
-      <Swap
-        swapKey={over ? shown : undefined}
-        as="div"
-        className="absolute inset-0 flex min-h-0 flex-col bg-thread"
-      >
-        <div data-testid={`view-${shown}`} className="flex min-h-0 flex-1 flex-col">
-          {board && <board.BoardView workspaceId={workspaceId} />}
-        </div>
-      </Swap>
-    </div>
-  );
 }
 
 /**
@@ -114,104 +65,10 @@ export function QuietLayer() {
 }
 
 /**
- * Chat · Board in the title bar. On a page of its own (Settings, Memory, New) neither is marked
- * (`switcherChecked`), Chat goes back to the last chat shown, and Board opens the workspace's.
- */
-export function ViewSwitcher({ className }: { className?: string }) {
-  const view = useViewStore((s) => s.view);
-  const setView = useViewStore((s) => s.setView);
-  const pathname = useLocation({ select: (location) => location.pathname });
-  const navigate = useNavigate();
-  const workspace = useViewWorkspace();
-  const hasWorkspace = workspace !== undefined;
-  const openBoard = useOpenBoard();
-  const slab = useId();
-  const available = APP_VIEWS.filter((each) => viewAvailable(each, hasWorkspace));
-  const checked = switcherChecked(view, pathname);
-  const pickView = (each: AppView) => {
-    if (each === "board" && !chatRoute(pathname) && workspace !== undefined) {
-      return openBoard(workspace.workspace.id);
-    }
-    setView(each);
-    if (each === "chat" && !chatRoute(pathname)) {
-      void navigate({ to: useViewStore.getState().lastChat ?? "/" });
-    }
-  };
-  const { workspaces, settled } = useWorkspacesQuery();
-  if (!settled || workspaces.length === 0) return null;
-  return (
-    <div
-      role="radiogroup"
-      aria-label="View"
-      data-testid="view-switcher"
-      className={cn("isolate flex items-center gap-0.5", className)}
-      onKeyDown={(event) => radioGroupKeyDown(event, available, checked ?? view, pickView)}
-    >
-      {APP_VIEWS.map((each) => (
-        <ViewSegment
-          key={each}
-          view={each}
-          shortcutId={`view.${each}`}
-          checked={checked === each}
-          focusable={checked === each || (checked === undefined && each === available[0])}
-          disabled={!available.includes(each)}
-          slab={slab}
-          onPick={() => pickView(each)}
-        />
-      ))}
-    </div>
-  );
-}
-
-function ViewSegment({
-  view,
-  shortcutId,
-  checked,
-  focusable,
-  disabled,
-  slab,
-  onPick,
-}: {
-  view: AppView;
-  shortcutId: string;
-  checked: boolean;
-  focusable: boolean;
-  disabled: boolean;
-  slab: string;
-  onPick: () => void;
-}) {
-  const hint = useShortcutHint(shortcutId);
-  const label = VIEW_LABELS[view];
-  return (
-    <button
-      type="button"
-      role="radio"
-      aria-checked={checked}
-      tabIndex={focusable ? 0 : -1}
-      disabled={disabled}
-      title={withHint(label, hint)}
-      onClick={onPick}
-      className="relative flex h-6 items-center gap-1 rounded-(--radius-sm) px-2 text-body text-muted-foreground outline-none transition-colors duration-(--dur-fast) hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-40 aria-checked:text-foreground"
-    >
-      {checked && <SegmentSlab group={slab} className="bg-muted" />}
-      {label}
-    </button>
-  );
-}
-
-const pick = (view: AppView) => () => {
-  const store = useViewStore.getState();
-  store.setQuiet(false);
-  store.setView(view);
-};
-
-/**
- * The views' keys. ⌘⌥1–2 pick Chat and Board (⌘⌥3 is `NeedsYouShortcut`'s) and ⌘⌥4 enters Quiet: chords that type nothing, so a focused composer
- * keeps every key it types. Esc goes back to Chat from Board, and leaves Quiet, but never from a
- * field being typed in.
+ * The views' keys: ⌘⌥1 goes back to the last chat from a page of its own and ⌘⌥4 enters Focus,
+ * chords that type nothing, so a focused composer keeps every key it types. Esc leaves Focus.
  */
 export function useViewShortcuts(): void {
-  const hasWorkspace = useViewWorkspace() !== undefined;
   const pathname = useLocation({ select: (location) => location.pathname });
   const navigate = useNavigate();
   useShortcut({
@@ -220,17 +77,9 @@ export function useViewShortcuts(): void {
     label: "Chat",
     group: "Navigation",
     run: () => {
-      pick("chat")();
+      useViewStore.getState().setQuiet(false);
       if (!chatRoute(pathname)) void navigate({ to: useViewStore.getState().lastChat ?? "/" });
     },
-  });
-  useShortcut({
-    id: "view.board",
-    keys: "mod+alt+2",
-    label: "Board",
-    group: "Navigation",
-    when: () => hasWorkspace,
-    run: pick("board"),
   });
   useShortcut({
     id: "view.quiet",
@@ -240,30 +89,12 @@ export function useViewShortcuts(): void {
     run: () => useViewStore.getState().toggleQuiet(),
   });
   useShortcut({
-    id: "view.conversationOnly",
-    keys: "mod+alt+5",
-    label: "Conversation only",
-    group: "Navigation",
-    run: () => useConversationOnly.getState().toggle(),
-  });
-  useShortcut({
     id: "quiet.leave",
     keys: "escape",
     label: "Leave Focus",
     group: "Navigation",
     focusScope: () => useViewStore.getState().quiet,
     run: () => useViewStore.getState().setQuiet(false),
-  });
-  useShortcut({
-    id: "view.back",
-    keys: "escape",
-    label: "Back to Chat",
-    group: "Navigation",
-    focusScope: () => {
-      const { view, quiet } = useViewStore.getState();
-      return view !== "chat" && !quiet;
-    },
-    run: () => useViewStore.getState().setView("chat"),
   });
 }
 

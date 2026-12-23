@@ -26,8 +26,7 @@ export function orchestratorPane(
 
 /**
  * Starts a new task: the orchestrator's composer when one is on screen, its draft kept and the
- * caret at its end, else `go` to the New task draft. Board over the orchestrator's chat
- * gives way to Chat. Quiet, Settings, a new-task draft or a plain thread keep the draft.
+ * caret at its end, else `go` to the New task draft. Quiet, Settings, a new-task draft or a plain thread keep the draft.
  */
 export function startNewTask(go: (path: "/new-task") => void): void {
   const pane =
@@ -41,7 +40,6 @@ export function startNewTask(go: (path: "/new-task") => void): void {
     go("/new-task");
     return;
   }
-  useViewStore.getState().setView("chat");
   useLayoutStore.getState().focusPane(pane);
   focusPaneComposer(pane, { always: true });
   requestAnimationFrame(() => {

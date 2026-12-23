@@ -7,7 +7,7 @@ import { shownMessageOf } from "./shown-message";
 import { hasOwnImages } from "./tool-images";
 
 /**
- * How the agent got there, which "Conversation only" leaves out: its tool calls (a subagent's card
+ * How the agent got there, which a transcript leaves out while "Show activity" is off: its tool calls (a subagent's card
  * among them), its reasoning, and the memory changes its tools made. A message it sent the person
  * is what it said, though a call carried it. A call's approval card needs no row: without one it sits above the composer. The images a call returned stay, without it.
  */
@@ -27,7 +27,7 @@ const AROUND: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Whether "Conversation only" leaves a part of a reply out: work, or the bookkeeping around it.
+ * Whether a transcript leaves a part of a reply out while "Show activity" is off: work, or the bookkeeping around it.
  * What stays is what was said and what it asks or leaves: text, the task list, questions, cards,
  * pages, files, images and failures.
  */

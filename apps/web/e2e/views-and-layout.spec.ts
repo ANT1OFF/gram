@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { openOrchestrator, threadRow } from "./thread-row";
 
-// Chat · Board, Quiet, and the title bar's workspace switcher. Mock state lives in memory, so every step after the
+// The Work list, the Inbox, Quiet, and the title bar's workspace switcher. Mock state lives in memory, so every step after the
 // seed navigates inside the app.
 
 const start = async (page: Page) => {
@@ -14,40 +14,21 @@ const start = async (page: Page) => {
   return made;
 };
 
-const views = (page: Page) => page.getByRole("radiogroup", { name: "View" });
-const view = (page: Page, name: string) =>
-  views(page).getByRole("radio", { name: new RegExp(`^${name}\\b`) });
 /** The orchestrator's transcript, Chat's own. */
 const chatStack = (page: Page) => page.locator("[data-pane-root]").getByTestId("transcript");
 const composer = (page: Page) => page.getByLabel("Message", { exact: true });
 
-test("Chat and Board switch over the same route, and Esc comes back", async ({ page }) => {
-  const made = await start(page);
-  await expect(view(page, "Chat")).toHaveAttribute("aria-checked", "true");
-  // Chat and Board, and no third view: the Inbox is a dialog over both.
-  await expect(view(page, "Board")).toBeVisible();
-  await expect(view(page, "Inbox")).toHaveCount(0);
-
-  await view(page, "Board").click();
-  await expect(page.getByTestId("view-board")).toBeVisible();
-  // Laid out under Board, but hidden; Board's header chip is its way to the Inbox.
-  await expect(chatStack(page)).toBeHidden();
-  await expect(page.getByTestId("rail-waiting-chip")).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`/t/${made.orchestratorThreadId}$`));
-
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("view-board")).toBeHidden();
+test("the Work list and the Inbox come and go beside the chat, and the composer keeps its words", async ({
+  page,
+}) => {
+  await start(page);
+  // One screen: the chat with its work beside it, and no views to pick between.
+  await expect(page.getByRole("radiogroup", { name: "View" })).toHaveCount(0);
   await expect(chatStack(page)).toBeVisible();
-  await expect(view(page, "Chat")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("workers-panel")).toBeVisible();
 
   // The chords type nothing, so the composer keeps its words while they switch.
   await composer(page).fill("half a thought");
-  await page.keyboard.press("ControlOrMeta+Alt+2");
-  await expect(page.getByTestId("view-board")).toBeVisible();
-  await page.keyboard.press("ControlOrMeta+Alt+1");
-  await expect(page.getByTestId("view-board")).toBeHidden();
-  await expect(composer(page)).toHaveValue("half a thought");
-
   // ⌘⌥3 opens the Inbox, and again closes it.
   await page.keyboard.press("ControlOrMeta+Alt+3");
   await expect(page.getByTestId("inbox")).toBeVisible();
@@ -62,6 +43,13 @@ test("Chat and Board switch over the same route, and Esc comes back", async ({ p
   await expect(page.getByTestId("view-board")).toBeHidden();
   await expect(page.getByTestId("shell-titlebar")).toHaveAttribute("data-solo-thread", "true");
   await expect(page.getByTestId("shell-titlebar").getByTestId("view-switcher")).toHaveCount(0);
+
+  // From a page of its own, ⌘⌥1 goes back to the last chat.
+  await page.keyboard.press("ControlOrMeta+Comma");
+  await expect(page).toHaveURL(/\/settings/);
+  await page.keyboard.press("ControlOrMeta+Alt+1");
+  await expect(page).toHaveURL(/\/t\/t-flaky$/);
+  await expect(composer(page)).toBeVisible();
 });
 
 test("Quiet covers the window until Esc", async ({ page }) => {
@@ -108,11 +96,10 @@ test("the switcher with its keys, counts and solo threads, and ⌘1–⌘9 switc
   await page.keyboard.press("Escape");
   await expect(popover).toBeHidden();
 
-  // ⌘2 goes to the second workspace's orchestrator, keeping Board.
-  await view(page, "Board").click();
+  // ⌘2 goes to the second workspace's orchestrator, its own work beside it.
   await page.keyboard.press("ControlOrMeta+2");
   await expect(page).toHaveURL(new RegExp(`/t/${made.other.orchestratorThreadId}$`));
-  await expect(page.getByTestId("view-board")).toBeVisible();
+  await expect(page.getByTestId("workers-panel")).toBeVisible();
   await expect(button).toHaveAccessibleName(/billing/);
   await page.keyboard.press("ControlOrMeta+1");
   await expect(page).toHaveURL(new RegExp(`/t/${made.orchestratorThreadId}$`));

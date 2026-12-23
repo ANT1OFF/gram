@@ -1,8 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
-import { openPanelTab } from "../e2e/panel-tab";
 import { threadRow } from "../e2e/thread-row";
-import { openBoardSidebar, openBoardView } from "./board";
+import { openBoardSidebar, openWorkList } from "./board";
 import type { Shot } from "./shots";
 
 /** A synthetic hosted server's mark, as `MachineState.hosted.logo` carries it: a `data:` SVG. */
@@ -210,15 +209,13 @@ export const MACHINE_MARKER_SHOTS: readonly Shot[] = [
     },
   },
   {
-    name: "machine-marker-board",
+    name: "machine-marker-work",
     title:
-      "The Board and the Workers tab: each worker on another machine names it under its task and after its status, an offline one with the struck glyph",
+      "The Work list: each worker on another machine names it under its task and after its status, an offline one with the struck glyph",
     open: async (page) => {
       await openMachineMarkers(page);
-      await openPanelTab(page.getByTestId("right-panel"), "Workers");
+      await openWorkList(page);
       await page.getByTestId("overview-worker-machine").first().waitFor();
-      await openBoardView(page);
-      await page.getByTestId("rail-machine").first().waitFor();
       await page.mouse.move(700, 980);
       await page.waitForTimeout(500);
     },
@@ -226,13 +223,13 @@ export const MACHINE_MARKER_SHOTS: readonly Shot[] = [
   {
     name: "machine-marker-hosted",
     title:
-      "The Board with workers on hosted servers' machines: the server's logo, or its name's first letter, in place of the machine id; the hover names the server and keeps the id",
+      "The Work list with workers on hosted servers' machines: the server's logo, or its name's first letter, in place of the machine id; the hover names the server and keeps the id",
     open: async (page) => {
       await openMachineMarkers(page, { hosted: true });
-      await openBoardView(page);
-      await page.getByTestId("rail-machine").first().waitFor();
+      await openWorkList(page);
+      await page.getByTestId("overview-worker-machine").first().waitFor();
       await page
-        .getByTestId("rail-machine")
+        .getByTestId("overview-worker-machine")
         .and(page.getByRole("img", { name: /^Runs on (sandbox-1|Example Cloud's machine)$/ }))
         .first()
         .hover();

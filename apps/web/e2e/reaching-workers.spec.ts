@@ -69,7 +69,7 @@ test("⌘\\ opens a worker beside the chat without holding it or taking typing",
   await page.keyboard.press("ControlOrMeta+Backslash");
   const dock = page.getByTestId("beside-dock");
   await expect(dock).toHaveAttribute("data-thread-id", made.live);
-  await expect(page).toHaveURL(new RegExp(`/t/${made.orchestratorThreadId}$`));
+  await expect(page).toHaveURL(new RegExp(`/t/${made.orchestratorThreadId}\\?work=${made.live}$`));
   // The orchestrator's composer has the keyboard, and what you type goes there.
   const composer = composerOf(page, made.orchestratorThreadId);
   await expect(composer).toBeFocused();

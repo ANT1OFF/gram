@@ -96,13 +96,14 @@ const needing = (...threads: string[]): ReadonlySet<ThreadId> =>
 const ids = (groups: ReturnType<typeof statusGroups>, id: StatusGroupId) =>
   groups.find((group) => group.id === id)!.rows.map((each) => each.threadId);
 
-describe("the Workers tab's groups", () => {
-  it("lists every group in order, each named by the one status word and saying what it holds", () => {
+describe("the Work list's groups", () => {
+  it("lists every group in order, each saying what the work in it wants next", () => {
     const groups = statusGroups(tabsOf([]), {}, NOW, NONE);
     expect(groups.map((group) => group.label)).toEqual([
       "Needs you",
-      "Running",
-      "Waiting",
+      "To review",
+      "Ready to ship",
+      "Working",
       "Stopped",
       "Done",
     ]);
@@ -120,12 +121,12 @@ describe("the Workers tab's groups", () => {
   });
 
   it("puts every other worker in its tone's group", () => {
-    expect(groupOf(row("c", "working"), NONE)).toBe("running");
-    expect(groupOf(row("d", "waiting"), NONE)).toBe("waiting");
+    expect(groupOf(row("c", "working"), NONE)).toBe("working");
+    expect(groupOf(row("d", "waiting"), NONE)).toBe("working");
     expect(groupOf(row("e", "attention"), NONE)).toBe("stopped");
     expect(groupOf(row("f", "idle"), NONE)).toBe("stopped");
-    // Merged with something still pending (its row's tab is Now): it waits, as the sidebar has it.
-    expect(groupOf(row("g", "merged"), NONE)).toBe("waiting");
+    // Merged with something still pending (its row's tab is Now): it goes on.
+    expect(groupOf(row("g", "merged"), NONE)).toBe("working");
     expect(groupOf(row("h", "idle", { tab: "done", glyph: "merged" }), NONE)).toBe("done");
     // An ask put away for Later, a failure dismissed: no item, so not counted as needing you here
     // when the badge and the Inbox don't count it; at rest, its dot still says why.
@@ -133,7 +134,22 @@ describe("the Workers tab's groups", () => {
     expect(groupOf(row("b", "error"), NONE)).toBe("stopped");
   });
 
-  it("reads tones from the shared selector, so its counts are the sidebar's and the Board's", () => {
+  it("puts work a person can look at by where its pull request stands, unless it is at it again", () => {
+    const stages = new Map([
+      ["a" as ThreadId, "review" as const],
+      ["b" as ThreadId, "ship" as const],
+    ]);
+    expect(groupOf(row("a", "waiting"), NONE, stages)).toBe("review");
+    expect(groupOf(row("a", "idle"), NONE, stages)).toBe("review");
+    expect(groupOf(row("b", "idle"), NONE, stages)).toBe("ship");
+    expect(groupOf(row("a", "working"), NONE, stages)).toBe("working");
+    expect(groupOf(row("b", "idle"), needing("b"), stages)).toBe("needs");
+    expect(groupOf(row("b", "merged", { tab: "done", glyph: "merged" }), NONE, stages)).toBe(
+      "done",
+    );
+  });
+
+  it("reads tones from the shared selector, so its counts are the sidebar's and the Work list's", () => {
     const ledger = ledgerOf([
       worker("ask", "needsUser", { status: "needsInput" }),
       worker("run", "working", { status: "running" }),
@@ -157,12 +173,12 @@ describe("the Workers tab's groups", () => {
       expect(ids(groups, groupOf(each, listed))).toContain(each.threadId);
     }
     expect(ids(groups, "needs")).toEqual(["ask", "broke"]);
-    expect(ids(groups, "running")).toEqual(["run"]);
+    expect(ids(groups, "working")).toEqual(["run"]);
     expect(ids(groups, "done")).toEqual(["shipped"]);
     expect(groups.reduce((sum, group) => sum + group.rows.length, 0)).toBe(5);
   });
 
-  it("keeps a merged worker with a wake or a monitored run in Waiting, and one with nothing in Done", () => {
+  it("keeps a merged worker with a wake or a monitored run in Working, and one with nothing in Done", () => {
     const at = NOW + 3 * 24 * 60 * MINUTE;
     const ledger = ledgerOf([
       worker("timed", "merged", { wakes: [{ id: "w1", at, note: "look again" }] }),
@@ -178,25 +194,25 @@ describe("the Workers tab's groups", () => {
     };
     const tabs = workersByTab(ledger, { byId, statusDetail: {}, now: NOW });
     const groups = statusGroups(tabs, byId, NOW, NONE);
-    expect(ids(groups, "waiting")).toEqual(["timed", "watching"]);
+    expect(ids(groups, "working")).toEqual(["timed", "watching"]);
     expect(ids(groups, "done")).toEqual(["finished"]);
-    // The sidebar's live count is every worker not over: Waiting has exactly those.
+    // The sidebar's live count is every worker not over: Working has exactly those.
     const over = ledgerWorkersOver(ledger, byId);
     expect([...over].filter(([, done]) => !done).map(([id]) => id)).toEqual(["timed", "watching"]);
     // Its row says what it waits for and when, as the sidebar's does.
-    const timed = groups.find((group) => group.id === "waiting")!.rows[0]!;
+    const timed = groups.find((group) => group.id === "working")!.rows[0]!;
     expect(timed.source.waiting?.kind).toBe("timer");
     expect(timed.line).toContain("18 Oct 14:40");
   });
 
   it("keeps a resting worker in the group it was placed in, and one not placed yet by its tone", () => {
     const tabs = tabsOf([row("a", "idle"), row("b", "idle")]);
-    const placed = new Map([["a" as ThreadId, "running" as const]]);
+    const placed = new Map([["a" as ThreadId, "working" as const]]);
     const groups = statusGroups(tabs, {}, NOW, NONE, "", placed);
-    expect(ids(groups, "running")).toEqual(["a"]);
+    expect(ids(groups, "working")).toEqual(["a"]);
     expect(ids(groups, "stopped")).toEqual(["b"]);
     // Its dot is its own all the while.
-    expect(groups.find((group) => group.id === "running")!.rows[0]!.dot).toBe("idle");
+    expect(groups.find((group) => group.id === "working")!.rows[0]!.dot).toBe("idle");
     expect(rowGroups(tabs, needing("b"))).toEqual(
       new Map([
         ["a", "stopped"],
@@ -206,19 +222,20 @@ describe("the Workers tab's groups", () => {
   });
 
   it("moves a row at once in and out of Needs you and Done, and never for a rest", () => {
-    expect(groupedAtOnce("running", "needs")).toBe(true);
-    expect(groupedAtOnce("needs", "running")).toBe(true);
-    expect(groupedAtOnce("running", "done")).toBe(true);
-    expect(groupedAtOnce("done", "running")).toBe(true);
-    expect(groupedAtOnce("running", "stopped")).toBe(false);
-    expect(groupedAtOnce("stopped", "running")).toBe(false);
-    expect(groupedAtOnce("running", "waiting")).toBe(false);
+    expect(groupedAtOnce("working", "needs")).toBe(true);
+    expect(groupedAtOnce("needs", "working")).toBe(true);
+    expect(groupedAtOnce("working", "done")).toBe(true);
+    expect(groupedAtOnce("done", "working")).toBe(true);
+    expect(groupedAtOnce("working", "stopped")).toBe(false);
+    expect(groupedAtOnce("stopped", "working")).toBe(false);
+    expect(groupedAtOnce("working", "review")).toBe(false);
+    expect(groupedAtOnce("review", "ship")).toBe(true);
   });
 
   it("filters by search over the title, feature and repo", () => {
     const tabs = tabsOf([row("a", "working"), row("b", "idle", { title: "Fix the mailer" })]);
     const groups = statusGroups(tabs, {}, NOW, NONE, "mailer");
-    expect(ids(groups, "running")).toEqual([]);
+    expect(ids(groups, "working")).toEqual([]);
     expect(ids(groups, "stopped")).toEqual(["b"]);
   });
 });
@@ -329,13 +346,13 @@ describe("the filter", () => {
 
   it("shows every group with none picked", () => {
     expect(filteredGroups(groups, new Set())).toHaveLength(STATUS_GROUPS.length);
-    expect(filterLabel(new Set())).toBe("All workers");
+    expect(filterLabel(new Set())).toBe("All work");
   });
 
   it("shows only the groups picked, and names them", () => {
-    const shown = new Set<StatusGroupId>(["needs", "waiting"]);
-    expect(filteredGroups(groups, shown).map((group) => group.id)).toEqual(["needs", "waiting"]);
-    expect(filterLabel(shown)).toBe("Needs you, Waiting");
+    const shown = new Set<StatusGroupId>(["needs", "review"]);
+    expect(filteredGroups(groups, shown).map((group) => group.id)).toEqual(["needs", "review"]);
+    expect(filterLabel(shown)).toBe("Needs you, To review");
   });
 });
 

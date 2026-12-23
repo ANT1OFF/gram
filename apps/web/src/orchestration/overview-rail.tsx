@@ -287,8 +287,15 @@ function HostedHead({ expand }: { expand: boolean }) {
   const own = useNeedsYouPill();
   const host = useHostAttention();
   const count = host?.count ?? own.count;
+  const underLights = useWindowLights((s) => s.inset > 0);
   return (
-    <div className="flex shrink-0 flex-col items-center gap-px">
+    <div className="flex shrink-0 flex-col items-center gap-px self-stretch">
+      {underLights && (
+        <div
+          data-testid="overview-rail-lights"
+          className="-mt-2 h-(--titlebar-height) shrink-0 self-stretch [-webkit-app-region:drag]"
+        />
+      )}
       {expand && (
         <Tile
           label="Expand sidebar"

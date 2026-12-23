@@ -95,7 +95,7 @@ export function useNeedsYouActions() {
     answer: (item: NeedsYouItem, option: AskOption) => {
       const { ask } = item;
       const { action } = option;
-      if (ask === undefined || action.kind === "open" || action.kind === "board") return;
+      if (ask === undefined || action.kind === "open" || action.kind === "work") return;
       holdAnswer(api, ask, option.done, action satisfies SendAction, onMemory);
     },
     done: (item: NeedsYouItem) => {

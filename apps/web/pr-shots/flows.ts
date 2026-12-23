@@ -253,10 +253,6 @@ const steps: readonly Shot[] = [
       await threadRow(page, "t-flaky").waitFor();
       const made = await page.evaluate(() => window.gramMock!.simulateWorkerQuestions());
       await openOrchestrator(page, made.orchestratorThreadId);
-      await page
-        .getByRole("radiogroup", { name: "View" })
-        .getByRole("radio", { name: /^Board\b/ })
-        .click();
       await page.evaluate(async (workspaceId) => {
         const mock = window.gramMock!;
         const ledger = await mock.orchestratorLedger(workspaceId);
@@ -273,7 +269,7 @@ const steps: readonly Shot[] = [
           ],
         });
       }, made.workspaceId);
-      await page.getByTestId("rail-waiting-chip").click();
+      await page.getByTestId("overview-needs-you").click();
       await page
         .locator(
           `[data-testid="inbox-item"][data-key="ask:worker-question:${made.workspaceId}:WQ1"]`,

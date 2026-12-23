@@ -5,7 +5,8 @@ import { TabsContent } from "@/components/ui/tabs";
 import { DocsPanel } from "@/docs/docs-panel";
 import { PagesPanel } from "@/pages/pages-panel";
 import { WorkerPane } from "@/orchestration/worker-pane";
-import { WorkersPanel, type OrchestratorViews } from "@/orchestration/workers-panel";
+import { WorkersPanel } from "@/orchestration/workers-panel";
+import type { OrchestratorViews } from "@/orchestration/workers-panel-header";
 import { ConnectorsPanel } from "@/panels/connectors-panel";
 import { DiffPanel } from "@/panels/diff-panel";
 import { FilesPanel } from "@/panels/files/files-panel";
@@ -34,11 +35,13 @@ export function WorkersMode({
   worker,
   record,
   orchestrator,
+  closable,
 }: {
   workspaceId: WorkspaceId;
   worker: ThreadId | undefined;
   record: boolean;
   orchestrator: OrchestratorViews | undefined;
+  closable: boolean;
 }) {
   if (worker !== undefined) {
     return (
@@ -52,7 +55,7 @@ export function WorkersMode({
       key={workspaceId}
       workspaceId={workspaceId}
       orchestrator={orchestrator}
-      closable
+      closable={closable}
     />
   );
 }
