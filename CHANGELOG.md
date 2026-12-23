@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.3.0](https://github.com/ANT1OFF/gram/compare/v2.2.0...v2.3.0) (2026-12-23)
+
+
+### Features
+
+* **companion:** put Astra beside Mist cards and simplify the composer ([#1488](https://github.com/ANT1OFF/gram/issues/1488)) ([e3476c5](https://github.com/ANT1OFF/gram/commit/e3476c5050f9dd81082e5261e42a9ad771390cb7))
+* say in plain words what an approval does, and keep replies on restart ([#1491](https://github.com/ANT1OFF/gram/issues/1491)) ([92426ea](https://github.com/ANT1OFF/gram/commit/92426ea0160328805dadbaea755974efe070bbfb))
+* **web:** one screen for working in a project ([#1487](https://github.com/ANT1OFF/gram/issues/1487)) ([ad78733](https://github.com/ANT1OFF/gram/commit/ad78733f29ea3d78d04b89197f99a43601203525))
+* **web:** workspace settings as a dialog, and names for hosted machines ([#1490](https://github.com/ANT1OFF/gram/issues/1490)) ([0543e68](https://github.com/ANT1OFF/gram/commit/0543e68d2d0e640a92b2618d8445bbc076962de8))
+
 ## [2.2.0](https://github.com/ANT1OFF/gram/compare/v2.1.1...v2.2.0) (2026-12-22)
 
 
