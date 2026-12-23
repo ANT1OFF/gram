@@ -69,7 +69,6 @@ export type ToolPhase =
   | "awaiting"
   | "done"
   | "error"
-  /** It failed, and the same request worked when the agent made it again. */
   | "retried"
   | "denied"
   | "cancelled";
