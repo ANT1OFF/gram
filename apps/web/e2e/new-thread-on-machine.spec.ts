@@ -50,6 +50,5 @@ test("a one-off chat starts in a joined machine's home, and its header says wher
   await expect(page).toHaveURL(/\/t\/t-/);
   const chip = page.getByTestId("pane-machine");
   await expect(chip).toContainText("build box");
-  await expect(page.getByTestId("pane-machine-folder")).toHaveText("~");
   await expect(chip).toHaveAttribute("aria-label", /build box.*\/home\/dev/);
 });

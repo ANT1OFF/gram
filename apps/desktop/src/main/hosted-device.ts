@@ -156,7 +156,10 @@ export const askColorsFor = (
   muted: dark ? "#bfbfbf" : "#525259",
   border: dark ? "#2d2d2d" : "#cdcdce",
   accent: dark ? "#346bf1" : "#1b4ed8",
-  warning: dark ? "#ffb900" : "#ba7a00",
+  onAccent: "#ffffff",
+  warning: dark ? "#ffb900" : "#8a5a00",
+  fill: window.background,
+  edge: dark ? "#2d2d2d" : "#cdcdce",
 });
 
 /** The platform a lent machine names itself by. */

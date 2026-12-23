@@ -56,6 +56,7 @@ export const threadsRpc = ({ client, connection }: RpcContext): ThreadsApi => {
           input,
           clientMessageId: crypto.randomUUID(),
           ...(options?.deviceGrant === undefined ? {} : { deviceGrant: options.deviceGrant }),
+          ...(options?.deviceNone === undefined ? {} : { deviceNone: options.deviceNone }),
         }),
         connection,
       ),
@@ -66,9 +67,15 @@ export const threadsRpc = ({ client, connection }: RpcContext): ThreadsApi => {
           input,
           clientMessageId: crypto.randomUUID(),
           ...(options?.interrupt === true ? { interrupt: true } : {}),
+          ...(options?.deviceGrant === undefined ? {} : { deviceGrant: options.deviceGrant }),
+          ...(options?.deviceNone === undefined ? {} : { deviceNone: options.deviceNone }),
         }),
         connection,
       ),
+    deviceWanted: (threadId, offer, signal) =>
+      run(client["thread.deviceWanted"]({ threadId, offer }), signal),
+    deviceAnswer: (threadId, offer, answer) =>
+      run(client["thread.deviceAnswer"]({ threadId, offer, answer })),
     interrupt: (threadId) => run(client["thread.interrupt"]({ threadId })),
     resumeLimitWait: (threadId) => run(client["thread.resumeLimitWait"]({ threadId })),
     resumeAfterMachineLost: (threadId) =>

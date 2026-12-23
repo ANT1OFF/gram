@@ -7,7 +7,10 @@ import {
   DEVICE_GRANT_TTL_MS,
   type DeviceExecEvent,
   type DeviceHello,
+  type DeviceNoGrant,
+  type DeviceOfferAnswer,
   DeviceId,
+  type RequestId,
   type SignedTurnGrant,
   type ThreadId,
   type TurnGrant,
@@ -20,10 +23,12 @@ import * as Stream from "effect/Stream";
 import { AppToolRegistry, bindAppTools } from "../app-tools/registry.ts";
 import type { SinkRecord } from "../embedding/event-sink.ts";
 import { ActionRefused } from "../embedding/guard.ts";
+import { ActingPerson } from "../embedding/person.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl, type FakeSession } from "../runtime/fake-agent.ts";
 import { waitReal } from "../orchestration/test-harness.ts";
 import { RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
+import { PersonsAnswer } from "../runtime/persons-answer.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import type { DeviceClient, DeviceSummary, OnlineDevice } from "./devices.ts";
 import { DEVICE_LIST_FILES, DEVICE_READ_FILE, DEVICE_RUN, deviceTools, fileText } from "./tools.ts";
@@ -167,7 +172,12 @@ const setup = (
     const store = yield* ThreadStore;
     const fake = yield* FakeAgentControl;
     const devices = devicesOf(online);
-    const turns = makeDeviceTurns({ devices, origin: ORIGIN, store });
+    const turns = makeDeviceTurns({
+      devices,
+      origin: ORIGIN,
+      store,
+      recheckEvery: Duration.millis(5),
+    });
     const sunk: Array<SinkRecord> = [];
     const sink = { record: (event: SinkRecord) => Effect.sync(() => void sunk.push(event)) };
     const tools = deviceTools({
@@ -194,8 +204,32 @@ const setup = (
     yield* idle(created.id);
     const send = (person: string, grant: SignedTurnGrant | undefined, text = "run the tests") =>
       turns.sending(created.id, person, grant, runtimes.send(created.id, { text }));
-    return { runtimes, store, fake, turns, tools, sunk, thread: created, session, send };
+    const as = (person: string) => ({
+      send: (grant?: SignedTurnGrant, app?: DeviceNoGrant) =>
+        turns
+          .sending(created.id, person, grant, runtimes.send(created.id, { text: "go" }), app)
+          .pipe(Effect.provideService(ActingPerson, person)),
+      steer: (grant?: SignedTurnGrant, app?: DeviceNoGrant) =>
+        turns
+          .steering(
+            created.id,
+            person,
+            grant,
+            (messageId) =>
+              runtimes.steer(
+                created.id,
+                { text: "and this" },
+                { keep: true, ...(messageId === undefined ? {} : { messageId }) },
+              ),
+            app,
+          )
+          .pipe(Effect.provideService(ActingPerson, person)),
+    });
+    return { runtimes, store, fake, turns, tools, sunk, thread: created, session, send, as };
   });
+
+const list = (w: { readonly session: FakeSession }) =>
+  w.session.callTool(DEVICE_LIST_FILES, {}) as Effect.Effect<Record<string, unknown>>;
 
 describe("a device grant", () => {
   it.effect("binds the turn the person's message starts on a warm session, until it ends", () =>
@@ -394,6 +428,295 @@ describe("a device grant", () => {
       yield* w.runtimes.steer(w.thread.id, { text: "never mind" });
       expect(yield* Fiber.join(call)).toMatchObject({ refused: "turn-changed" });
       expect(asked.map((entry) => entry.call)).toEqual(["exec", "cancel"]);
+    }).pipe(Effect.provide(RuntimeTestLayer), Effect.scoped),
+  );
+});
+
+describe("a message written while the turn runs", () => {
+  it.effect("gives the person's own turn their computer, and keeps it there", () =>
+    Effect.gen(function* () {
+      const key = deviceKey();
+      const { device, asked } = fakeDevice(key, ADA);
+      const w = yield* setup([device]);
+      const ada = w.as(ADA.id);
+      yield* ada.send(undefined, { why: "not-lent" });
+      yield* sentCount(w.session, 2);
+      expect(yield* list(w)).toMatchObject({ refused: "no-device-turn", why: "not-lent" });
+      yield* ada.steer(grantFor(key, w.thread.id));
+      expect(yield* list(w)).toMatchObject({ folders: ["site"] });
+      const second = grantFor(key, w.thread.id);
+      yield* ada.steer(second);
+      yield* w.session.callTool(DEVICE_RUN, { command: "ls", reason: "look" });
+      expect(asked[0]?.payload).toMatchObject({ grant: second });
+      yield* ada.steer();
+      expect(yield* list(w)).toMatchObject({ refused: "no-device-turn", why: "no-word" });
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("gives nothing to a turn someone or something else was in, whoever writes after", () =>
+    Effect.gen(function* () {
+      const key = deviceKey();
+      const { device } = fakeDevice(key, ADA);
+      const w = yield* setup([device]);
+      const ada = w.as(ADA.id);
+      const others: ReadonlyArray<Effect.Effect<unknown, unknown>> = [
+        w.as(BO.id).steer(),
+        w.runtimes.steer(w.thread.id, {
+          text: "from a thread",
+          origin: { threadId: "t-other" as ThreadId, title: "Other" } as never,
+        }),
+        w.runtimes.steer(w.thread.id, { text: "a wake", author: "server" }),
+        w.runtimes
+          .steer(w.thread.id, { text: "by an integration" })
+          .pipe(Effect.provideService(ActingPerson, ADA.id)),
+      ];
+      for (const [index, other] of others.entries()) {
+        yield* ada.send(grantFor(key, w.thread.id));
+        yield* sentCount(w.session, index + 2);
+        expect(yield* list(w), `try ${index}`).toMatchObject({ folders: ["site"] });
+        yield* other;
+        yield* ada.steer(grantFor(key, w.thread.id));
+        expect(yield* list(w), `try ${index}`).toMatchObject({ refused: "no-device-turn" });
+        yield* w.session.completeTurn();
+        yield* idle(w.thread.id);
+      }
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect(
+    "keeps the computer when the person answers a card, and ends it when another does",
+    () =>
+      Effect.gen(function* () {
+        const key = deviceKey();
+        const { device } = fakeDevice(key, ADA);
+        const w = yield* setup([device]);
+        const ada = w.as(ADA.id);
+        yield* ada.send(grantFor(key, w.thread.id));
+        yield* sentCount(w.session, 2);
+        const answer = (person: string) =>
+          Effect.gen(function* () {
+            yield* w.session.emit({
+              type: "request",
+              request: {
+                id: `card-${person}` as RequestId,
+                kind: "question",
+                toolName: "AskUserQuestion",
+                questions: [],
+              },
+            } as never);
+            const card = yield* waitFor(
+              "the question",
+              w.store
+                .listRequests(w.thread.id)
+                .pipe(Effect.map((requests) => requests[0] ?? false)),
+            );
+            yield* w.runtimes
+              .respond(w.thread.id, card.id, { kind: "question", answers: {} }, card.shown)
+              .pipe(
+                Effect.provideService(ActingPerson, person),
+                Effect.provideService(PersonsAnswer, true),
+              );
+          });
+        yield* answer(ADA.id);
+        expect(yield* list(w)).toMatchObject({ folders: ["site"] });
+        yield* answer(BO.id);
+        expect(yield* list(w)).toMatchObject({ refused: "no-device-turn", why: "other-input" });
+        yield* ada.steer(grantFor(key, w.thread.id));
+        expect(yield* list(w)).toMatchObject({ why: "other-input" });
+      }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("gives nothing to a turn a wake started", () =>
+    Effect.gen(function* () {
+      const key = deviceKey();
+      const { device } = fakeDevice(key, ADA);
+      const w = yield* setup([device]);
+      yield* w.runtimes.send(w.thread.id, { text: "a worker reported", author: "server" });
+      yield* sentCount(w.session, 2);
+      yield* w.as(ADA.id).steer(grantFor(key, w.thread.id));
+      const refusal = yield* list(w);
+      expect(refusal).toMatchObject({ refused: "no-device-turn", why: "other-input" });
+      expect(refusal["message"]).toContain("once this turn has ended");
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.live("leaves a command under way alone, and a refusal final", () =>
+    Effect.gen(function* () {
+      const key = deviceKey();
+      const { device, asked } = fakeDevice(key, ADA, {
+        exec: Stream.fromIterable(RAN).pipe(
+          Stream.tap((event) => (event.kind === "exit" ? Effect.sleep("80 millis") : Effect.void)),
+        ),
+        read: { kind: "refused", why: "not-allowed-by-person" },
+      });
+      const w = yield* setup([device]);
+      const ada = w.as(ADA.id);
+      yield* ada.send(grantFor(key, w.thread.id));
+      yield* sentCount(w.session, 2);
+      const refused = { refused: "not-allowed-by-person" };
+      const read = w.session.callTool(DEVICE_READ_FILE, { path: "a.md" });
+      expect(yield* read).toMatchObject(refused);
+      const call = yield* w.session
+        .callTool(DEVICE_RUN, { command: "make", reason: "build" })
+        .pipe(Effect.forkScoped);
+      yield* waitReal(
+        "the command",
+        Effect.sync(() => asked.length === 2),
+      );
+      yield* ada.steer(grantFor(key, w.thread.id));
+      expect(yield* Fiber.join(call)).toMatchObject({ exitCode: 0 });
+      expect(yield* read).toMatchObject(refused);
+      expect(asked.map((entry) => entry.call)).toEqual(["read", "exec"]);
+    }).pipe(Effect.provide(RuntimeTestLayer), Effect.scoped),
+  );
+});
+
+describe("a turn that wants a computer nobody lent yet", () => {
+  const OFFER = "offer-aaaaaaaaaaaa";
+  const NOT_LENT: DeviceNoGrant = { why: "not-lent", how: 'Menu > Lend"\n', offer: OFFER };
+
+  /** The page that sent the message: it waits, then answers as the app did. */
+  const page = (
+    w: Effect.Success<ReturnType<typeof setup>>,
+    answer: () => DeviceOfferAnswer,
+    person = ADA.id,
+    offer = OFFER,
+  ) => {
+    const seen = { offers: 0 };
+    return Effect.gen(function* () {
+      const { wanted } = yield* w.turns.wanted(w.thread.id, person, offer);
+      if (!wanted) return;
+      seen.offers += 1;
+      yield* w.turns.answered(w.thread.id, person, offer, answer());
+    }).pipe(Effect.forkScoped, Effect.as(seen));
+  };
+  it.live("goes on with the request once the person lends a folder", () =>
+    Effect.gen(function* () {
+      const key = deviceKey();
+      const online: Array<OnlineDevice> = [];
+      const w = yield* setup(online);
+      const seen = yield* page(w, () => {
+        online.push(fakeDevice(key, ADA).device);
+        return { deviceGrant: grantFor(key, w.thread.id) };
+      });
+      yield* w.as(ADA.id).send(undefined, NOT_LENT);
+      yield* sentCount(w.session, 2);
+      yield* Effect.sleep("30 millis");
+      expect(seen.offers).toBe(0);
+      const both = yield* Effect.all([list(w), list(w)], { concurrency: "unbounded" });
+      for (const each of both) expect(each).toMatchObject({ folders: ["site"] });
+      expect(seen.offers).toBe(1);
+    }).pipe(Effect.provide(RuntimeTestLayer), Effect.scoped),
+  );
+
+  it.live("takes a no for the rest of the turn, also after the person writes again", () =>
+    Effect.gen(function* () {
+      const key = deviceKey();
+      const { device } = fakeDevice(key, ADA);
+      const w = yield* setup([device]);
+      const ada = w.as(ADA.id);
+      const seen = yield* page(w, () => ({ why: "declined" }));
+      yield* ada.send(undefined, NOT_LENT);
+      yield* sentCount(w.session, 2);
+      const refusal = yield* list(w);
+      expect(refusal).toMatchObject({ refused: "no-device-turn", why: "declined" });
+      expect(refusal["message"]).toContain('under "Menu > Lend"');
+      expect(yield* list(w)).toMatchObject({ why: "declined" });
+      const again = yield* page(w, () => ({ why: "declined" }), ADA.id, "offer-bbbbbbbbbbbb");
+      yield* ada.steer(undefined, { ...NOT_LENT, offer: "offer-bbbbbbbbbbbb" });
+      expect(yield* list(w)).toMatchObject({ why: "declined" });
+      expect([seen.offers, again.offers]).toEqual([1, 0]);
+      yield* ada.steer(grantFor(key, w.thread.id));
+      expect(yield* list(w)).toMatchObject({ folders: ["site"] });
+    }).pipe(Effect.provide(RuntimeTestLayer), Effect.scoped),
+  );
+
+  it.live("offers nothing without the person's own message from the app", () =>
+    Effect.gen(function* () {
+      const w = yield* setup([]);
+      const none = yield* page(w, () => ({ why: "declined" }));
+      yield* w.as(ADA.id).send();
+      yield* sentCount(w.session, 2);
+      expect(yield* list(w)).toMatchObject({ why: "no-word" });
+      yield* w.session.completeTurn();
+      yield* idle(w.thread.id);
+      yield* w.as(BO.id).send(undefined, NOT_LENT);
+      yield* sentCount(w.session, 3);
+      expect(yield* list(w)).toMatchObject({ why: "not-their-thread" });
+      expect(none.offers).toBe(0);
+    }).pipe(Effect.provide(RuntimeTestLayer), Effect.scoped),
+  );
+
+  it.live("offers nothing in a worker's thread", () =>
+    Effect.gen(function* () {
+      const runtimes = yield* ThreadRuntimes;
+      const parent = yield* runtimes.create({
+        projectRoot: "/work/repo",
+        checkout: { kind: "main", path: "/work/repo" },
+        workspaceId: WORKSPACE as never,
+      });
+      const w = yield* setup([], { spawnedBy: { threadId: parent.id, feature: "tests" } });
+      const seen = yield* page(w, () => ({ why: "declined" }));
+      yield* w.as(ADA.id).send(undefined, NOT_LENT);
+      yield* sentCount(w.session, 2);
+      expect(yield* w.turns.wantDevice(w.thread.id)).toEqual({ none: { why: "worker" } });
+      expect(seen.offers).toBe(0);
+    }).pipe(Effect.provide(RuntimeTestLayer), Effect.scoped),
+  );
+
+  it.live("binds nothing when other input joins the turn while the person is asked", () =>
+    Effect.gen(function* () {
+      const key = deviceKey();
+      const { device } = fakeDevice(key, ADA);
+      const w = yield* setup([device]);
+      const told = yield* w.turns.wanted(w.thread.id, ADA.id, OFFER).pipe(Effect.forkScoped);
+      yield* w.as(ADA.id).send(undefined, NOT_LENT);
+      yield* sentCount(w.session, 2);
+      const call = yield* list(w).pipe(Effect.forkScoped);
+      expect(yield* Fiber.join(told)).toEqual({ wanted: true });
+      yield* w.as(BO.id).steer();
+      expect(yield* Fiber.join(call)).toMatchObject({ why: "other-input" });
+      const answer = { deviceGrant: grantFor(key, w.thread.id) };
+      expect(yield* w.turns.answered(w.thread.id, ADA.id, OFFER, answer)).toEqual({ bound: false });
+      expect(yield* list(w)).toMatchObject({ why: "other-input" });
+    }).pipe(Effect.provide(RuntimeTestLayer), Effect.scoped),
+  );
+
+  it.live(
+    "takes no answer from anyone else, before it asked, or that no device of theirs signed",
+    () =>
+      Effect.gen(function* () {
+        const key = deviceKey();
+        const bos = deviceKey();
+        const { device } = fakeDevice(key, ADA);
+        const w = yield* setup([device, fakeDevice(bos, BO).device]);
+        const good = { deviceGrant: grantFor(key, w.thread.id) };
+        const told = yield* w.turns.wanted(w.thread.id, ADA.id, OFFER).pipe(Effect.forkScoped);
+        yield* w.as(ADA.id).send(undefined, NOT_LENT);
+        yield* sentCount(w.session, 2);
+        const answer = (person: string, given: DeviceOfferAnswer) =>
+          w.turns.answered(w.thread.id, person, OFFER, given);
+        expect(yield* answer(ADA.id, good)).toEqual({ bound: false });
+        const call = yield* list(w).pipe(Effect.forkScoped);
+        yield* Fiber.join(told);
+        expect(yield* answer(BO.id, good)).toEqual({ bound: false });
+        expect(yield* answer(ADA.id, { deviceGrant: grantFor(key, "t-elsewhere") })).toEqual({
+          bound: false,
+        });
+        expect(yield* Fiber.join(call)).toMatchObject({ why: "not-connected" });
+      }).pipe(Effect.provide(RuntimeTestLayer), Effect.scoped),
+    15_000,
+  );
+
+  it.live("stops waiting once the turn is over", () =>
+    Effect.gen(function* () {
+      const w = yield* setup([]);
+      const told = yield* w.turns.wanted(w.thread.id, ADA.id, OFFER).pipe(Effect.forkScoped);
+      yield* w.as(ADA.id).send(undefined, NOT_LENT);
+      yield* sentCount(w.session, 2);
+      yield* Effect.sleep("30 millis");
+      yield* w.session.completeTurn();
+      expect(yield* Fiber.join(told)).toEqual({ wanted: false });
     }).pipe(Effect.provide(RuntimeTestLayer), Effect.scoped),
   );
 });

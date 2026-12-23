@@ -5,7 +5,6 @@ import {
   type HostedDiscovery,
   type HostedMachine,
   type HostedRepositoryReach,
-  type SignedTurnGrant,
 } from "@gram/contracts";
 import type { HostedSiteAgent, HostedSiteAgentLogin } from "@gram/contracts/desktop-bridge";
 import * as Effect from "effect/Effect";
@@ -13,7 +12,7 @@ import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import { rename } from "node:fs/promises";
 import type { AskAnswer, AskRequest } from "./gate.ts";
-import { type GrantLedger, makeGrantLedger } from "./grants.ts";
+import { type GrantLedger, makeGrantLedger, type TurnGrantFor } from "./grants.ts";
 import type {
   DeviceActivity,
   Done,
@@ -262,13 +261,10 @@ export interface HostedDevice
   /**
    * A grant for the message the person is sending to `thread` of `workspace` now, from the
    * server's site in its window: only while this machine lends to that workspace and is
-   * connected to it, signed in.
+   * connected to it, signed in. `agoMs` is how long ago they sent it, for a grant asked for late:
+   * its ten minutes count from the message.
    */
-  readonly turnGrant: (
-    origin: string,
-    workspace: string,
-    thread: string,
-  ) => SignedTurnGrant | undefined;
+  readonly turnGrant: TurnGrantFor;
   /** The person opened `workspace`: a lent connection to it that waits to dial again dials now. */
   readonly dialSoon: (origin: string, workspace: string) => void;
   /** Where the server's own site shows `workspace`, for its window or, where it names one, a pane. */
@@ -1166,7 +1162,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
 
     grants: (origin) => known(origin)?.grants,
 
-    turnGrant: (origin, workspace, thread) => {
+    turnGrant: (origin, workspace, thread, agoMs) => {
       const server = known(origin);
       if (
         server === undefined ||
@@ -1176,7 +1172,7 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
         !server.connected.has(workspace)
       )
         return undefined;
-      return server.grants.mint({ origin, workspace, thread });
+      return server.grants.mint({ origin, workspace, thread }, agoMs);
     },
 
     dialSoon: (origin, workspace) => known(origin)?.lending?.dialSoon(workspace),

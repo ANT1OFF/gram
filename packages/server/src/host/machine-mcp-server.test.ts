@@ -69,6 +69,28 @@ describe("a machine's own MCP server", () => {
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
+  it.live("names the session's own thread where its address asks for it", () =>
+    Effect.gen(function* () {
+      const agent = yield* scriptedAgent("codex", "host");
+      const { server } = named({
+        name: "machine",
+        url: "http://127.0.0.1:3129/mcp/threads/{threadId}",
+      });
+      const sessions = yield* sessionsOnHost(
+        () => Effect.succeed(agent.host),
+        undefined,
+        {},
+        { mcpServer: server! },
+      );
+      for (const threadId of ["one", "a/b?c"] as ThreadId[])
+        yield* sessions.open({ handle: threadId, agent: "codex", threadId, cwd: "/work" });
+      expect(agent.opened.map((o) => o.mcpServer?.url)).toEqual([
+        "http://127.0.0.1:3129/mcp/threads/one",
+        "http://127.0.0.1:3129/mcp/threads/a%2Fb%3Fc",
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
   it.live("is given only where the session's own lists keep it, and never to a confined one", () =>
     Effect.gen(function* () {
       const agent = yield* scriptedAgent("codex", "host");

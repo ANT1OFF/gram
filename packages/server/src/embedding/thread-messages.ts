@@ -20,6 +20,7 @@ import type { Actor } from "../http/fronted-identity.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { actorEventsOf } from "../rpc/actor-guard.ts";
 import { resumeAfterMachineLost } from "../runtime/machine-lost.ts";
+import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { answer, EmbedInbound, refusal, type EmbedAnswer } from "./inbound.ts";
 import { ActingPerson } from "./person.ts";
@@ -89,6 +90,28 @@ export const toldInTime = <E extends { readonly _tag: string }, R>(
     Effect.timeoutOrElse({ duration: STEER_TOLD_WITHIN_MS, orElse: () => unconfirmed }),
   );
 };
+
+/**
+ * Steers a message Gram then holds until it lands, or sends it where the turn takes none. One the
+ * agent may or may not have taken fails as kept in the `conversation`, for `toldInTime`.
+ */
+export const steerKept = (
+  runtimes: Pick<ThreadRuntimesShape, "steer" | "send">,
+  threadId: ThreadId,
+  input: UserInput,
+  interrupt = false,
+) =>
+  runtimes.steer(threadId, input, { keep: true, ...(interrupt ? { interrupt } : {}) }).pipe(
+    Effect.as({ queued: false }),
+    Effect.catchTag("InvalidState", ({ kept }) =>
+      kept === undefined
+        ? runtimes.send(threadId, input)
+        : Effect.succeed({ queued: kept === "queue" }),
+    ),
+    Effect.catchTag("SteerUnconfirmed", ({ message }) =>
+      Effect.fail(new InvalidState({ message, threadId, kept: "conversation" })),
+    ),
+  );
 
 /** Serves both paths; provides nothing. */
 export const ThreadMessagesInboundLive = Layer.effectDiscard(
@@ -174,22 +197,7 @@ export const ThreadMessagesInboundLive = Layer.effectDiscard(
         const deliver =
           mode === "queue"
             ? runtimes.send(id, input)
-            : runtimes
-                .steer(id, input, {
-                  keep: true,
-                  ...(mode === "interrupt" ? { interrupt: true } : {}),
-                })
-                .pipe(
-                  Effect.as({ queued: false }),
-                  Effect.catchTag("InvalidState", ({ kept }) =>
-                    kept === undefined
-                      ? runtimes.send(id, input)
-                      : Effect.succeed({ queued: kept === "queue" }),
-                  ),
-                  Effect.catchTag("SteerUnconfirmed", ({ message }) =>
-                    Effect.fail(new InvalidState({ message, threadId: id, kept: "conversation" })),
-                  ),
-                );
+            : steerKept(runtimes, id, input, mode === "interrupt");
         const received = store.messageReceipt(
           id,
           key,

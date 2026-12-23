@@ -54,6 +54,11 @@ describe("the companion's reach", () => {
     expect(companionMay("thread.steer", { ...base, input: { text: "hi" }, interrupt: true })).toBe(
       false,
     );
+    for (const action of ["thread.send", "thread.steer"])
+      for (const key of ["deviceGrant", "deviceNone"])
+        expect(companionMay(action, { ...base, input: { text: "hi" }, [key]: {} })).toBe(false);
+    for (const action of ["thread.deviceWanted", "thread.deviceAnswer"])
+      expect(companionMay(action, base)).toBe(false);
   });
 
   it("approves once, never for every later session", () => {

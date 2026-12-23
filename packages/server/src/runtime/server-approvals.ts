@@ -2,6 +2,7 @@ import { AnswerProofRef } from "../embedding/answer-proof.ts";
 import type { EventSinkShape } from "../embedding/event-sink.ts";
 import { ActingPerson } from "../embedding/person.ts";
 import { otherAnswerer, withOtherAnswerer } from "./answerer.ts";
+import { TurnAnswers } from "./turn-answers.ts";
 import * as Cause from "effect/Cause";
 import {
   type ThreadId,
@@ -341,8 +342,10 @@ export const makeServerApprovals = ({
 
   const noteAnswer = (threadId: ThreadId, requestId: RequestId, answer: RequestAnswer) =>
     Effect.gen(function* () {
-      if (eventSink === undefined) return;
       const answeredBy = yield* ActingPerson;
+      const { turn } = yield* getRuntime(threadId);
+      if (turn !== undefined) (yield* TurnAnswers).note(turn.id, answeredBy);
+      if (eventSink === undefined) return;
       const proof = yield* AnswerProofRef;
       const decision =
         answer.kind === "question"

@@ -37,6 +37,18 @@ describe("the grants a device still honours", () => {
     expect(grants.size()).toBe(0);
   });
 
+  it("counts a late grant's ten minutes from the message", () => {
+    const { grants, clock } = ledger();
+    const late = 4 * 60_000;
+    const signed = grants.mint(to, late);
+    expect(signed.grant.issuedAt).toBe(START - late);
+    clock.now = START + DEVICE_GRANT_TTL_MS - late - 1;
+    clock.elapsed = DEVICE_GRANT_TTL_MS - late - 1;
+    expect(grants.holds(signed, to)).toBe(true);
+    clock.elapsed += 1;
+    expect(grants.holds(signed, to)).toBe(false);
+  });
+
   it("refuses a grant the same key signed in another run of the app", () => {
     const { grants, key } = ledger();
     // Signed by the device's own key, and so valid by its signature, but never minted here.

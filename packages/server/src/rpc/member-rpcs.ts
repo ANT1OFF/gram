@@ -161,6 +161,8 @@ export const MEMBER_RPCS: ReadonlySet<string> = new Set([
   "thread.create",
   "thread.createFromProfile",
   "thread.detach",
+  "thread.deviceAnswer",
+  "thread.deviceWanted",
   "thread.fork",
   "thread.hydrate",
   "thread.interrupt",

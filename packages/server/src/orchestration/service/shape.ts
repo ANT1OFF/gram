@@ -42,6 +42,7 @@ import type {
   UserInput,
   MergeHoldAtSpawn,
 } from "@gram/contracts";
+import type * as Arr from "effect/Array";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
 import type { ClosedWorker, SettingsAuditEntry } from "../../persistence/thread-store.ts";
@@ -407,6 +408,27 @@ export interface OrchestrationShape {
       readonly workspaceId: WorkspaceId;
     }) => Effect.Effect<Thread, E>;
   }): Effect.Effect<Thread, E | NotFound | InvalidState | AgentUnavailable>;
+  /**
+   * A new workspace in `projects`, home first, and its orchestrator, under an id the caller
+   * chose: asked again, it answers the workspace and orchestrator already there, without finding `projects`.
+   * `name` defaults to the home project's; a taken one is numbered. Every setting but `autonomy` and `model`, the orchestrator's, is a new workspace's
+   * default. One whose orchestrator can't open is taken away again.
+   */
+  startNew<E>(input: {
+    readonly workspaceId: WorkspaceId;
+    readonly projects: Effect.Effect<Arr.NonEmptyReadonlyArray<Project>, E>;
+    readonly name?: string | undefined;
+    readonly autonomy?: Autonomy | undefined;
+    readonly model?: ModelRef | undefined;
+  }): Effect.Effect<
+    {
+      readonly thread: Thread;
+      readonly name: string;
+      readonly autonomy: Autonomy;
+      readonly created: boolean;
+    },
+    E | NotFound | InvalidState | AgentUnavailable
+  >;
   taskPreflight(
     input: Pick<StartTaskInput, "target" | "autonomy" | "orchestrator">,
   ): Effect.Effect<TaskModelSelection, NotFound | InvalidState | AgentUnavailable>;

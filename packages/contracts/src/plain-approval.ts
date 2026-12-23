@@ -249,10 +249,17 @@ const webTold = ({ toolName, input }: Request): Told | undefined => {
   };
 };
 
-const MCP_TOOL = /^mcp__(.+?)__(.+)$/;
+const MCP_PREFIX = "mcp__";
+
+const mcpTool = (name: string): { server?: string; tool?: string } => {
+  const split = name.indexOf("__", MCP_PREFIX.length + 1);
+  return !name.startsWith(MCP_PREFIX) || split === -1 || split + 2 === name.length
+    ? {}
+    : { server: name.slice(MCP_PREFIX.length, split), tool: name.slice(split + 2) };
+};
 
 const otherTold = ({ toolName, displayName, title }: Request): Told => {
-  const [, server, tool] = MCP_TOOL.exec(toolName) ?? [];
+  const { server, tool } = mcpTool(toolName);
   return {
     asks: title ?? "Allow this?",
     says:

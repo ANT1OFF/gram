@@ -1,6 +1,6 @@
 import { app, BrowserWindow, screen } from "electron";
-import { markDecisionWindow } from "../../electron/decision-windows.ts";
-import { type AskColors, askAnswerOf, askPage, type AskPageAnswer } from "./ask-page.ts";
+import { askWebPreferences, drawAsk, guardAskContents, withdrawAsk } from "./ask-contents.ts";
+import { type AskColors, askPage, type AskPageAnswer } from "./ask-page.ts";
 import type { AskSurface } from "./ask-queue.ts";
 import type { AskView } from "./ask-view.ts";
 
@@ -17,6 +17,7 @@ export interface AskWindowOptions {
 
 const WIDTH = 520;
 const HEIGHT = 560;
+const LEAST_HEIGHT = 140;
 const MARGIN = 24;
 
 const awayFromPointer = (width = WIDTH, height = HEIGHT): { x: number; y: number } => {
@@ -28,6 +29,12 @@ const awayFromPointer = (width = WIDTH, height = HEIGHT): { x: number; y: number
     x: Math.round(right ? area.x + Math.max(0, area.width - width - MARGIN) : area.x + MARGIN),
     y: Math.round(bottom ? area.y + Math.max(0, area.height - height - MARGIN) : area.y + MARGIN),
   };
+};
+
+const fit = (win: BrowserWindow, wanted: number) => {
+  const [width = WIDTH, height] = win.getContentSize();
+  const fitting = Math.min(HEIGHT, Math.max(LEAST_HEIGHT, wanted));
+  if (height !== fitting) win.setContentSize(width, fitting);
 };
 
 /** The ask, drawn in a window of its own that never takes the person's focus. */
@@ -58,43 +65,9 @@ export const makeAskWindow = (options: AskWindowOptions): AskSurface => {
       skipTaskbar: false,
       title: "Gram is asking",
       backgroundColor: colors.background,
-      webPreferences: {
-        partition: options.partition ?? "gram-ask",
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-        webSecurity: true,
-        spellcheck: false,
-        devTools: false,
-        javascript: true,
-        images: false,
-        webgl: false,
-        navigateOnDragDrop: false,
-        zoomFactor: 1,
-      },
+      webPreferences: askWebPreferences(options.partition ?? "gram-ask"),
     });
     const contents = next.webContents;
-    markDecisionWindow(contents);
-    contents.setVisualZoomLevelLimits(1, 1).catch(() => undefined);
-    contents.on("before-input-event", (event, input) => {
-      if (input.control || input.meta) event.preventDefault();
-    });
-    contents.on("will-navigate", (event) => event.preventDefault());
-    contents.setWindowOpenHandler(() => ({ action: "deny" }));
-    contents.on("page-title-updated", (event, title) => {
-      event.preventDefault();
-      const answer = askAnswerOf(title);
-      if (answer !== undefined) options.answered(answer.show, answer.answer);
-    });
-    let finished = false;
-    const end = () => {
-      if (!next.isDestroyed()) next.destroy();
-    };
-    contents.on("render-process-gone", end);
-    contents.on("unresponsive", end);
-    contents.on("did-start-loading", () => {
-      if (finished) end();
-    });
     next.on("closed", () => {
       if (win === next) {
         win = undefined;
@@ -103,18 +76,18 @@ export const makeAskWindow = (options: AskWindowOptions): AskSurface => {
       const show = drawn.get(next);
       if (show !== undefined) options.gone(show);
     });
-    const ready = new Promise<void>((done, failed) => {
-      contents.once("did-finish-load", () => {
-        finished = true;
-        done();
-      });
-      contents.once("did-fail-load", () => {
-        failed(new Error("The ask didn't load."));
-        end();
-      });
-      next.once("closed", () => failed(new Error("The ask window went.")));
+    const ready = guardAskContents(contents, {
+      answered: options.answered,
+      resized: (show, height) => {
+        if (drawn.get(next) === show) fit(next, height);
+      },
+      end: () => {
+        if (!next.isDestroyed()) next.destroy();
+      },
     });
-    void next.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(askPage(colors))}`);
+    void next.loadURL(
+      `data:text/html;charset=utf-8,${encodeURIComponent(askPage(colors, "window"))}`,
+    );
     win = next;
     loaded = ready;
     return { win: next, loaded: ready };
@@ -125,9 +98,7 @@ export const makeAskWindow = (options: AskWindowOptions): AskSurface => {
       const opened = open();
       drawn.set(opened.win, show);
       await opened.loaded;
-      await opened.win.webContents.executeJavaScript(
-        `window.showAsk(${JSON.stringify(show)}, ${JSON.stringify(view)})`,
-      );
+      fit(opened.win, await drawAsk(opened.win.webContents, show, view));
       if (!opened.win.isVisible()) {
         const [width, height] = opened.win.getSize();
         const { x, y } = awayFromPointer(width, height);
@@ -137,9 +108,7 @@ export const makeAskWindow = (options: AskWindowOptions): AskSurface => {
     },
     withdraw: (show, why) => {
       if (win === undefined || win.isDestroyed()) return;
-      void win.webContents
-        .executeJavaScript(`window.withdrawAsk(${JSON.stringify(show)}, ${JSON.stringify(why)})`)
-        .catch(() => undefined);
+      withdrawAsk(win.webContents, show, why);
     },
     hide: () => {
       if (win !== undefined && !win.isDestroyed()) win.hide();

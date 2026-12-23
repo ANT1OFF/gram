@@ -41,7 +41,7 @@ import {
 import { AgentIcon, agentLabel } from "@/agents/agent-display";
 import { RECONNECT_WAIT_MS, whenReconnected } from "@/api/connection";
 import { useApi } from "@/api/context";
-import { hostedSiteGrant } from "@/desktop/hosted-site-grant";
+import { hostedSiteWord } from "@/desktop/hosted-site-grant";
 import { useWindowAttended } from "@/desktop/use-window-attended";
 import { errorMessage, isKept, steerFailure } from "@/api/errors";
 import { Hint } from "@/components/hint";
@@ -512,21 +512,21 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
 
   const send = async (newDraft = false) => {
     if (intercept()) return;
-    const granting = hostedSiteGrant(threadId);
+    const granting = hostedSiteWord(threadId, api);
     if (!(await connected())) return;
     const taken = take();
     if (!taken) return;
     const { input, giveBack, release, active } = taken;
     try {
-      const deviceGrant = await granting;
+      const word = await granting;
       if (editing) {
         await api.rewind(threadId, editing.messageId, editing.files);
         if (!active()) return;
         useDraftStore.getState().cancelEdit(threadId);
       }
-      const result = await (deviceGrant === undefined
+      const result = await (Object.keys(word).length === 0
         ? api.send(threadId, input)
-        : api.send(threadId, input, { deviceGrant }));
+        : api.send(threadId, input, word));
       if (!active()) return;
       if (result.queued) {
         const waits =
@@ -545,13 +545,17 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
 
   const steer = async (interrupt = false) => {
     if (intercept()) return;
+    const granting = hostedSiteWord(threadId, api);
     if (!(await connected())) return;
     const taken = take();
     if (!taken) return;
     const { input, giveBack, release, active } = taken;
     const stops = interrupt && interruptible;
     try {
-      await (stops ? api.steer(threadId, input, { interrupt: true }) : api.steer(threadId, input));
+      const options = { ...(await granting), ...(stops ? { interrupt: true } : {}) };
+      await (Object.keys(options).length === 0
+        ? api.steer(threadId, input)
+        : api.steer(threadId, input, options));
       if (active()) {
         flash(
           stops
@@ -1136,6 +1140,7 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
         from={handoff}
         onArrived={() => useSlabHandoff.getState().done()}
         data-surface="composer"
+        data-prompt-box
         className={cn(SLAB, "group/composer @container/composer thread-column")}
         {...drop.props}
       >

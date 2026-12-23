@@ -2,7 +2,7 @@ import { displayCommand } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 import { ASK_ARM_MS } from "./ask-page.ts";
 import { type AskSurface, makeAskQueue } from "./ask-queue.ts";
-import { askView } from "./ask-view.ts";
+import { askView, looksAlike, offerView } from "./ask-view.ts";
 import type { AskRequest } from "./gate.ts";
 
 const request = (requestId: string, command = "npm test"): AskRequest => ({
@@ -222,7 +222,11 @@ describe("what the ask says", () => {
     expect(view.server).toBe("https://gram.example.com");
     expect(view.folderPath).toBe("/home/ada/code/app");
     expect(view.grantLine).toBe("You wrote to this thread from this Mac at 14:02.");
-    expect(view.says.map((item) => item.label)).toEqual(["Workspace", "Thread", "Asked by", "Why"]);
+    expect(view.says.map((item) => item.label)).toEqual(["Why", "Thread", "Workspace"]);
+    expect(view.says.filter((item) => item.behind).map((item) => item.label)).toEqual([
+      "Workspace",
+    ]);
+    expect(view.notable).toEqual(["Runs code from this folder (./run.sh)"]);
     expect(view.warnings).toEqual(
       expect.arrayContaining([
         "This has characters you can't see, drawn as codes.",
@@ -260,5 +264,101 @@ describe("what the ask says", () => {
       folderChanged: true,
     });
     expect(changed.facts).toContain("The folder changed since you last allowed a command here.");
+  });
+});
+
+const warned = (title: string) =>
+  askView({
+    request: { ...request("r1", "ls"), thread: { id: "t1", title } },
+    machine: "this Mac",
+  }).warnings;
+
+describe("letters that can pass for others", () => {
+  it("doesn't warn of a title's dots, dashes, accents or emoji", () => {
+    for (const title of ["Orchestrator · Shop", "Møller’s café – naïve…", "Ship it 🚀", "a → b"])
+      expect(warned(title), title).toEqual([]);
+  });
+
+  it("warns of letters from another script, and of Latin's own odd ones", () => {
+    for (const title of ["Orсhestrator", "Οrchestrator", "ｒｕｎ", "𝗋𝗎𝗇", "adm\u0131n", "ＯＫ"])
+      expect(warned(title), title).toEqual([
+        "What the server says has letters that can look like others.",
+      ]);
+    expect(looksAlike("plain")).toBe(false);
+  });
+
+  it("still warns of any such character in a command or a folder", () => {
+    const command = askView({ request: request("r1", "echo ·"), machine: "this Mac" });
+    expect(command.warnings).toEqual([
+      "This has letters outside plain English text, which can look like others.",
+    ]);
+    const asked = request("r2", "ls");
+    const folder = askView({
+      request: { ...asked, approval: { ...asked.approval, target: "/home/ada/c·de" } },
+      machine: "this Mac",
+    });
+    expect(folder.warnings).toEqual([
+      "The folder's name has letters outside plain English, which can look like others.",
+    ]);
+  });
+
+  it("names nobody by an account's id", () => {
+    const view = askView({
+      request: { ...request("r1"), actorName: "user_made_up" },
+      machine: "this Mac",
+    });
+    expect(JSON.stringify(view)).not.toContain("user_made_up");
+  });
+});
+
+describe("a surface taken away, as when a quit is called off", () => {
+  it("refuses the ask it drew and draws the next", async () => {
+    const { queue, fake } = setUp();
+    const first = queue.ask(request("r1"), new AbortController().signal);
+    void queue.ask(request("r2", "make"), new AbortController().signal);
+    await tick();
+    queue.surfaceGone();
+    expect(await first).toEqual({ allowed: false });
+    await tick();
+    expect(fake.shown.map((item) => item.command)).toEqual(["npm test", "make"]);
+  });
+});
+
+describe("an offer of the app's own", () => {
+  it("waits its turn behind an ask, and takes a yes only after the full second", async () => {
+    const { queue, fake, clock } = setUp();
+    const first = queue.ask(request("r1"), new AbortController().signal);
+    const offered = queue.offer(
+      offerView({ heading: "Lend?", body: "Why", allowLabel: "Choose", refuseLabel: "Not Now" }),
+      new AbortController().signal,
+    );
+    await tick();
+    expect(fake.shown).toHaveLength(1);
+    queue.answered(fake.shown[0]!.show, "refuse");
+    expect(await first).toEqual({ allowed: false });
+    await tick();
+    queue.answered(fake.shown[1]!.show, "allow");
+    expect(queue.waiting()).toBe(1);
+    clock.at += ASK_ARM_MS;
+    queue.answered(fake.shown[1]!.show, "allow");
+    expect(await offered).toBe(true);
+  });
+
+  it("is a no when refused, taken back, or its window goes", async () => {
+    const { queue, fake } = setUp();
+    const view = offerView({ heading: "Lend?", body: "", allowLabel: "Yes", refuseLabel: "No" });
+    const takeBack = new AbortController();
+    const refused = queue.offer(view, takeBack.signal);
+    await tick();
+    queue.answered(fake.shown[0]!.show, "refuse");
+    expect(await refused).toBe(false);
+    const gone = queue.offer(view, takeBack.signal);
+    await tick();
+    queue.gone(fake.shown[1]!.show);
+    expect(await gone).toBe(false);
+    const back = queue.offer(view, takeBack.signal);
+    await tick();
+    takeBack.abort();
+    expect(await back).toBe(false);
   });
 });

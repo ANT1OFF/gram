@@ -120,9 +120,14 @@ const companionRefusesPayload = (action: string, payload: unknown): boolean => {
   const fields = fieldsOf(payload);
   switch (action) {
     case "thread.send":
-      return !onlyTyped(fields["input"]) || "deviceGrant" in fields;
+      return !onlyTyped(fields["input"]) || "deviceGrant" in fields || "deviceNone" in fields;
     case "thread.steer":
-      return !onlyTyped(fields["input"]) || "interrupt" in fields;
+      return (
+        !onlyTyped(fields["input"]) ||
+        "interrupt" in fields ||
+        "deviceGrant" in fields ||
+        "deviceNone" in fields
+      );
     case "thread.restartSession":
       return fields["midTurn"] === "interrupt";
     case "thread.respond":

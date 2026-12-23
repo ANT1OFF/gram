@@ -75,13 +75,12 @@ export const PERSON_NAMES_NO_ID =
   "A thread started from a profile by a signed-in person gets its own id. Leave threadId out.";
 import { ThreadRuntimes, type ForkPlan } from "../../runtime/thread-runtimes.ts";
 import type { Handlers } from "./common.ts";
-import { clientInput, screenedInput } from "../../runtime/user-input.ts";
+import { clientInput } from "../../runtime/user-input.ts";
+import { messageHandlers } from "./messages.ts";
 import { makeRespondHandlers } from "./respond.ts";
 import { taskCheckoutRequest } from "./task-checkout.ts";
 
 const messageRpcs = [...ThreadRpcs.requests.values()];
-const sendRpc = messageRpcs.find((rpc) => rpc._tag === "thread.send")!;
-const steerRpc = messageRpcs.find((rpc) => rpc._tag === "thread.steer")!;
 const queueSteerRpc = messageRpcs.find((rpc) => rpc._tag === "thread.queue.steer")!;
 
 /**
@@ -103,13 +102,6 @@ export const heldForRemoval = (
 export const threadHandlers = Effect.gen(function* () {
   const runtimes = yield* ThreadRuntimes;
   const store = yield* ThreadStore;
-  const screened = <A, E, R>(
-    sent: UserInput,
-    go: (input: UserInput) => Effect.Effect<A, E, R>,
-  ): Effect.Effect<A, E, R> =>
-    sent.screen === undefined
-      ? go(clientInput(sent))
-      : Effect.flatMap(store.getSettings, (settings) => go(screenedInput(sent, settings)));
   const objects = yield* ObjectStore;
   const plans = yield* ThreadPlans;
   const hub = yield* EventHub;
@@ -126,7 +118,11 @@ export const threadHandlers = Effect.gen(function* () {
     onSome: (git) => git.sync,
   });
   const ports = Option.getOrUndefined(yield* Effect.serviceOption(ThreadPorts));
-  const deviceTurns = Option.getOrUndefined(yield* Effect.serviceOption(LentDeviceTurns));
+  const messages = messageHandlers(
+    runtimes,
+    store,
+    Option.getOrUndefined(yield* Effect.serviceOption(LentDeviceTurns)),
+  );
   const gate = Option.getOrUndefined(yield* Effect.serviceOption(TerminalGate));
   const orchestration = Option.getOrUndefined(yield* Effect.serviceOption(Orchestration));
   const holdWatch = (path: string) =>
@@ -332,43 +328,7 @@ export const threadHandlers = Effect.gen(function* () {
           return yield* new InvalidState({ message: PERSON_NAMES_NO_ID });
         return yield* profiles.start(profile, { threadId });
       }),
-    "thread.send": ({ threadId, input: sent, clientMessageId, deviceGrant }) =>
-      screened(sent, (input) => {
-        const send = runtimes.send(threadId, input);
-        return store.messageReceipt(
-          threadId,
-          clientMessageId,
-          ["send", input],
-          sendRpc.successSchema,
-          sendRpc.errorSchema,
-          deviceTurns === undefined || deviceGrant === undefined
-            ? send
-            : Effect.flatMap(ActingPerson, (person) =>
-                deviceTurns.sending(threadId, person, deviceGrant, send),
-              ),
-        );
-      }),
-    "thread.steer": ({ threadId, input: sent, clientMessageId, interrupt }) =>
-      screened(sent, (input) =>
-        store.messageReceipt(
-          threadId,
-          clientMessageId,
-          interrupt === true ? ["interrupt", input] : ["steer", input],
-          steerRpc.successSchema,
-          steerRpc.errorSchema,
-          runtimes
-            .steer(threadId, input, {
-              pastCard: true,
-              keep: true,
-              ...(interrupt === true ? { interrupt } : {}),
-            })
-            .pipe(
-              Effect.catchTag("SteerUnconfirmed", ({ message }) =>
-                Effect.fail(new InvalidState({ message, threadId, kept: "conversation" })),
-              ),
-            ),
-        ),
-      ),
+    ...messages,
     "thread.interrupt": ({ threadId }) =>
       runtimes.interrupt(threadId, {
         endLimitWait: true,

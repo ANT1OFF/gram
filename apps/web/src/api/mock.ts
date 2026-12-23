@@ -1373,6 +1373,9 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Th
     return { queued: false };
   }
 
+  deviceWanted = async () => ({ wanted: false });
+  deviceAnswer = async () => ({ bound: false });
+
   async steer(threadId: ThreadId, input: UserInput, options?: { interrupt?: boolean }) {
     const runtime = this.#runtime(threadId);
     this.#refuseMissingFolder(runtime);

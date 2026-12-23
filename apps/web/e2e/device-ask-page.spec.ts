@@ -15,6 +15,9 @@ const colors = {
   muted: "#666666",
   border: "#cccccc",
   accent: "#2255ff",
+  onAccent: "#ffffff",
+  fill: "#f5f5f5",
+  edge: "#aa5500",
   warning: "#aa5500",
 };
 
@@ -45,6 +48,7 @@ const view = (command: string) => ({
   },
   targetLabel: "The command, as it will run",
   facts: ["Runs npm", "Runs code from this folder (npm)"],
+  notable: ["Runs code from this folder (npm)"],
   warnings: ["This has characters you can't see, drawn as codes."],
   allowLabel: "Run once",
   refuseLabel: "Don't run",
@@ -123,6 +127,40 @@ test.describe("the ask window's page", () => {
     await page.mouse.up();
     await expect.poll(() => answers(titles)).toEqual(["allow"]);
     expect(askAnswerOf(await page.title())?.show).toBe("show-cccccccc");
+  });
+
+  test("allows nothing until all of it has been in sight, and says so beside the buttons", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 380, height: 220 });
+    const long = Array.from({ length: 30 }, (_, line) => `echo ${line}`).join("\n");
+    await page.evaluate(
+      (shown) =>
+        (window as unknown as { showAsk: (id: string, v: unknown) => void }).showAsk(
+          "show-eeeeeeee",
+          shown,
+        ),
+      view(long),
+    );
+    const allow = page.locator("#allow");
+    const hint = page.locator("#more");
+    await expect(hint).toBeInViewport({ ratio: 1 });
+    const end = (id: string) =>
+      page.locator(id).evaluate((box) => {
+        box.scrollTop = box.scrollHeight;
+      });
+    await end("#content");
+    await expect(allow).toBeDisabled();
+    await end("#target");
+    await expect(hint).toBeHidden();
+    await expect(allow).toBeEnabled();
+    // At another size other lines are out of sight, so what was read before doesn't count.
+    await page.setViewportSize({ width: 380, height: 260 });
+    await page.locator("#content").evaluate((box) => {
+      box.scrollTop = 0;
+    });
+    await expect(hint).toBeVisible();
+    await expect(allow).toBeDisabled();
   });
 
   test("draws what the server says on one line a piece", async ({ page }) => {

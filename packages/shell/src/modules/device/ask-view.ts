@@ -10,14 +10,25 @@ import type { AskRequest } from "./gate.ts";
 export interface AskView {
   /** "Run a command", "Read a file", "List a folder". */
   readonly heading: string;
-  readonly kind: "exec" | "read" | "list";
+  readonly kind: "exec" | "read" | "list" | "lend";
+  /** What is offered, in the app's own words, where there is nothing to run or read. */
+  readonly body?: string;
+  /** The folder a command starts in, as this app resolved it. */
+  readonly where?: CommandDisplay;
   /** Vouched for by this app. */
   readonly server: string;
   readonly folderPath: string;
   /** "You wrote to this thread from this computer at 14:02." */
   readonly grantLine: string;
-  /** The server's word, each drawn so nothing in it hides. */
-  readonly says: ReadonlyArray<{ readonly label: string; readonly display: CommandDisplay }>;
+  /**
+   * The server's word, each drawn so nothing in it hides. `behind` ones wait under Details; what
+   * is odd about any of them is a warning, which never does.
+   */
+  readonly says: ReadonlyArray<{
+    readonly label: string;
+    readonly display: CommandDisplay;
+    readonly behind?: boolean;
+  }>;
   /** The command, whole; for a read or a listing, the real path. */
   readonly target: CommandDisplay;
   readonly targetLabel: string;
@@ -25,6 +36,8 @@ export interface AskView {
   readonly size?: string;
   /** What the command is made of. Never empty for a command, and never a verdict. */
   readonly facts: ReadonlyArray<string>;
+  /** Those of `facts` that say more than which programs run: always in sight. */
+  readonly notable: ReadonlyArray<string>;
   /** Warnings drawn above everything else. */
   readonly warnings: ReadonlyArray<string>;
   readonly allowLabel: string;
@@ -53,6 +66,19 @@ const saying = (text: string): CommandDisplay => {
   );
 };
 
+const LETTERS_NOBODY_MISTAKES =
+  /^(?:[\x20-\x7e]|(?![\u0131\u017f])[\u00a1-\u017f]|[\u2010-\u2015\u2018-\u201f\u2022\u2026\u20ac\u2190-\u2193]|\p{Extended_Pictographic})*$/u;
+
+/**
+ * Whether words have letters that can pass for others: any script but Latin, and Latin's own odd
+ * forms. Accented letters, dashes, quotes, dots and emoji, which names and titles are full of, pass
+ * for nothing else. For words only: a command or a path is told by `nonAscii`, which lets none by.
+ */
+export const looksAlike = (text: string): boolean => !LETTERS_NOBODY_MISTAKES.test(text);
+
+const wordsOf = (display: CommandDisplay): string =>
+  display.pieces.map((piece) => (piece.kind === "text" ? piece.text : "")).join("");
+
 export interface AskViewFor {
   readonly request: AskRequest;
   /** "this Mac" or "this computer". */
@@ -67,40 +93,50 @@ export const askView = ({ request, machine, local = time, folderChanged }: AskVi
   const { approval } = request;
   const kind = approval.kind;
   const says = [
-    { label: "Workspace", display: saying(approval.workspace) },
-    { label: "Thread", display: saying(request.thread.title) },
-    { label: "Asked by", display: saying(request.actorName) },
     ...(request.reason === undefined || request.reason === ""
       ? []
       : [{ label: "Why", display: saying(request.reason) }]),
+    { label: "Thread", display: saying(request.thread.title) },
+    { label: "Workspace", display: saying(approval.workspace), behind: true },
   ];
+  const where = kind === "exec" ? displayCommand(approval.target) : undefined;
   const warnings: Array<string> = [];
   if (request.display.hidden) warnings.push("This has characters you can't see, drawn as codes.");
   if (request.display.nonAscii)
     warnings.push("This has letters outside plain English text, which can look like others.");
+  if (where?.hidden === true)
+    warnings.push("The folder's name has characters you can't see, drawn as codes.");
+  if (where?.nonAscii === true)
+    warnings.push(
+      "The folder's name has letters outside plain English, which can look like others.",
+    );
   if (request.othersWrote)
     warnings.push("The server says someone else also wrote to this thread since you did.");
   if (says.some(({ display }) => display.hidden))
     warnings.push("What the server says has characters you can't see, drawn as codes.");
-  if (says.some(({ display }) => display.nonAscii))
-    warnings.push(
-      "What the server says has letters outside plain English text, which can look like others.",
-    );
+  if (says.some(({ display }) => looksAlike(wordsOf(display))))
+    warnings.push("What the server says has letters that can look like others.");
   let facts: ReadonlyArray<string> = [];
+  let notable: ReadonlyArray<string> = [];
   if (kind === "exec") {
     const parsed = commandFacts(approval.command, {
       folder: approval.folder,
       cwd: approval.target,
     });
-    facts = [
-      ...(parsed.parsed ? [] : ["Gram couldn't read this command whole. Read it yourself."]),
-      ...(parsed.programs.length > 0 ? [`Runs ${parsed.programs.map(shownWord).join(", ")}`] : []),
+    const unread = parsed.parsed
+      ? []
+      : ["Gram couldn't read this command whole. Read it yourself."];
+    const programs =
+      parsed.programs.length > 0 ? [`Runs ${parsed.programs.map(shownWord).join(", ")}`] : [];
+    const rest = [
       ...parsed.facts.map(commandFactText),
       ...(folderChanged === true
         ? ["The folder changed since you last allowed a command here."]
         : []),
     ];
+    facts = [...unread, ...programs, ...rest];
     if (facts.length === 0) facts = ["Runs nothing Gram can name."];
+    notable = facts.filter((fact) => !programs.includes(fact));
   }
   return {
     heading: kind === "exec" ? "Run a command" : kind === "read" ? "Read a file" : "List a folder",
@@ -109,12 +145,34 @@ export const askView = ({ request, machine, local = time, folderChanged }: AskVi
     folderPath: approval.folder,
     grantLine: `You wrote to this thread from ${machine} at ${local(request.grantIssuedAt)}.`,
     says,
+    ...(where === undefined ? {} : { where }),
     target: kind === "exec" ? request.display : displayCommand(approval.target),
     targetLabel: kind === "exec" ? "The command, as it will run" : "The real path",
     ...(request.size === undefined ? {} : { size: bytes(request.size) }),
     facts,
+    notable,
     warnings,
     allowLabel: kind === "exec" ? "Run once" : kind === "read" ? "Read once" : "List once",
     refuseLabel: kind === "exec" ? "Don't run" : kind === "read" ? "Don't read" : "Don't list",
   };
 };
+
+/** What is asked where there is nothing to run or read yet: an offer, in the app's own words. */
+export const offerView = (offer: {
+  readonly heading: string;
+  readonly body: string;
+  readonly allowLabel: string;
+  readonly refuseLabel: string;
+}): AskView => ({
+  ...offer,
+  kind: "lend",
+  server: "",
+  folderPath: "",
+  grantLine: "",
+  says: [],
+  target: { pieces: [], hidden: false, nonAscii: false },
+  targetLabel: "",
+  facts: [],
+  notable: [],
+  warnings: [],
+});

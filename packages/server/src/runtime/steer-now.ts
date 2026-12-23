@@ -137,18 +137,18 @@ export const makeSteerNow = ({
     session: AgentSession,
     turn: Turn,
     input: UserInput,
-    options?: SteerOptions,
+    { messageId, ...options }: ThreadSteerOptions = {},
   ) =>
     Effect.gen(function* () {
-      const id = makeQueueItemId();
-      if (options?.interrupt === true) putFirst(rt, { id, input });
+      const id = messageId ?? makeQueueItemId();
+      if (options.interrupt === true) putFirst(rt, { id, input });
       else rt.queue.push({ id, input });
       rt.actors.set(id, yield* storedActor);
       rt.queuedAt.set(id, { at: yield* Clock.currentTimeMillis, messages: 1 });
       yield* steerWaits(rt, session) ? syncQueue(rt) : persistQueue(rt);
       const waiting = () => rt.queue.some((queued) => queued.id === id);
       const behindAnother = () =>
-        options?.interrupt !== true &&
+        options.interrupt !== true &&
         rt.queue
           .slice(
             0,

@@ -22,7 +22,13 @@ import { EventSink, type EventSinkShape } from "../embedding/event-sink.ts";
 import { ThreadStore, type ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { Devices, OnlineDevice } from "./devices.ts";
 import { LentDevices } from "./service.ts";
-import { type DeviceTurn, type DeviceTurns, LentDeviceTurns } from "./turns.ts";
+import {
+  type DeviceTurn,
+  type DeviceTurns,
+  LentDeviceTurns,
+  type NoDeviceTurn,
+  type NoDeviceTurnReason,
+} from "./turns.ts";
 
 export const DEVICE_RUN = "device_run";
 export const DEVICE_READ_FILE = "device_read_file";
@@ -57,9 +63,7 @@ const SAID: Record<DeviceToolRefusal, string> = {
   "too-large": "The command is empty, too long or not plain text.",
   "not-for-this-person": "The person's computer refused a request on another person's behalf.",
   "changed-request": "A request with this id asked something else.",
-  "no-device-turn":
-    "No computer can be asked in this turn: only a turn started by a message the person sent " +
-    "from their desktop app, with this workspace lent, may ask it, and only until that turn ends.",
+  "no-device-turn": "No computer can be asked in this turn.",
   "unknown-folder": "The person lent no folder by that name.",
   "timed-out": "The person's computer didn't finish in time; the request was withdrawn.",
   "turn-changed":
@@ -80,6 +84,55 @@ const refused = (why: DeviceToolRefusal, folders?: ReadonlyArray<DeviceFolder>) 
   refused: why,
   message: SAID[why] + (FINAL.has(why) ? " Don't ask for the same thing again in this turn." : ""),
   ...(folders === undefined ? {} : { folders: folders.map((folder) => folder.label) }),
+});
+
+const AGAIN = "Ask them to write again from their desktop app once this turn has ended.";
+
+const inApp = (how: string | undefined, otherwise: string) =>
+  how === undefined ? otherwise : `in the app under "${how}"`;
+
+const LEND = "in their desktop app's menu for lending this computer";
+
+const SAID_NO_TURN: Record<NoDeviceTurnReason, (how: string | undefined) => string> = {
+  worker: () =>
+    "A worker's thread can't ask a person's computer. Tell your orchestrator what you need from it.",
+  "not-their-thread": () =>
+    "This thread was started by someone else than the person who wrote, so it can't ask their " +
+    "computer. They can ask in a thread they started themselves.",
+  "other-input": () =>
+    "This turn also took in something the person didn't write (someone else's or another " +
+    `thread's message, someone else's answer to a card, a wake or a notice), so it can't ask their computer. ${AGAIN}`,
+  "no-word": () =>
+    "A message in this turn didn't come straight from the person's desktop app: it was written " +
+    "in a browser or on a phone, started the thread, or waited in the queue. So this turn can't " +
+    `ask their computer. ${AGAIN}`,
+  "grant-over": () =>
+    "It is more than ten minutes since the person's message, so this turn can't ask their " +
+    "computer any more. Ask them to write again from their desktop app; they can do it now.",
+  declined: (how) =>
+    "The person was just offered to lend a folder of their computer to this workspace, and " +
+    `didn't. Don't ask for it again in this turn. They can still do it ${inApp(how, LEND)}.`,
+  "turn-over": () => `The turn that could ask the person's computer is over. ${AGAIN}`,
+  "not-lent": (how) =>
+    "The person wrote from their desktop app, but it lends this workspace no folder. They can " +
+    `lend one ${inApp(how, LEND)}, then write again.`,
+  "not-connected": (how) =>
+    "The person's computer lends this workspace a folder but isn't connected for it now. Ask " +
+    `them to write again in a moment. They can see how lending stands ${inApp(how, LEND)}.`,
+  paused: (how) =>
+    "The person's computer has stopped taking requests until they say otherwise. They can let " +
+    `threads ask again ${inApp(how, LEND)}, then write again.`,
+  unknown: (how) =>
+    "The person's desktop app gave no permission with their message. Most often no folder is " +
+    `lent to this workspace: they can lend one ${inApp(how, LEND)}, then write again. An older ` +
+    "app doesn't say why; updating it may help.",
+};
+
+/** Why no computer can be asked, and what the person can do about it. */
+const noTurn = ({ why, how }: NoDeviceTurn) => ({
+  refused: "no-device-turn" as const,
+  why,
+  message: SAID_NO_TURN[why](how),
 });
 
 const keepEnd = (text: string, most: number) =>
@@ -114,6 +167,8 @@ export const fileText = (bytes: Uint8Array, truncated: boolean): string | undefi
   return undefined;
 };
 
+type Refusal = ReturnType<typeof refused> | ReturnType<typeof noTurn>;
+
 /** What a call reached: the turn, device and folder it may ask, and the path inside, or why not. */
 export type DeviceTarget<I> =
   | {
@@ -124,7 +179,7 @@ export type DeviceTarget<I> =
       readonly folder: DeviceFolder;
       readonly path: string;
     }
-  | { readonly ok: false; readonly result: ReturnType<typeof refused> };
+  | { readonly ok: false; readonly result: Refusal };
 
 const no = (why: DeviceToolRefusal, folders?: ReadonlyArray<DeviceFolder>) => ({
   ok: false as const,
@@ -165,7 +220,7 @@ const decisionOf = <I>(
 
 export interface DeviceToolsDeps {
   readonly devices: Pick<Devices, "ownedBy">;
-  readonly turns: Pick<DeviceTurns, "current">;
+  readonly turns: Pick<DeviceTurns, "current" | "standing" | "wantDevice">;
   readonly store: Pick<ThreadStoreShape, "getThread">;
   readonly sink?: EventSinkShape | undefined;
   /** How often a request under way checks that its turn may still ask; a second by default. */
@@ -174,10 +229,10 @@ export interface DeviceToolsDeps {
 
 /**
  * `device_run`, `device_read_file` and `device_list_files`: one request to the computer of the
- * person whose message started this turn, from that computer's app (`docs/design/personal-device.md`,
- * "The tools and the turn binding, as built"). Listed on every session that isn't a worker's, and
- * checked at each call: outside such a turn every call is refused with `no-device-turn`, nothing is
- * asked and the decision hook isn't either. Inside one the hook is asked first, with the folder's
+ * person who wrote this turn's messages, from that computer's app (`makeDeviceTurns`). Listed on
+ * every session that isn't a worker's, and checked at each call: outside such a turn every call is
+ * refused with `no-device-turn` and why, nothing is asked and the decision hook isn't either. Where
+ * their app can still be asked, the person is offered to lend first, and the call waits for it. Inside one the hook is asked first, with the folder's
  * label and the path as the device will take it, then the person on their computer. A request
  * whose turn stops being able to ask is withdrawn.
  */
@@ -206,8 +261,9 @@ export const deviceTools = (deps: DeviceToolsDeps): ReadonlyArray<AppToolDefinit
     needs: "read" | "exec",
   ): Effect.Effect<DeviceTarget<I>> =>
     Effect.gen(function* () {
-      const turn = yield* deps.turns.current(threadId);
-      if (turn === undefined) return no("no-device-turn");
+      const standing = yield* deps.turns.wantDevice(threadId);
+      if (standing.turn === undefined) return { ok: false, result: noTurn(standing.none) } as const;
+      const { turn } = standing;
       const device = deps.devices.ownedBy(turn.person, turn.workspace, turn.deviceId);
       if (device === undefined) return no("away");
       if (!device.hello.capabilities.includes(needs)) return no("read-only");
@@ -242,13 +298,17 @@ export const deviceTools = (deps: DeviceToolsDeps): ReadonlyArray<AppToolDefinit
     send: (by: RequestBy) => Effect.Effect<Outcome<A>, unknown>,
   ): Effect.Effect<
     | (Outcome<A> & { readonly requestId: string })
-    | { readonly kind: "not-sent"; readonly result: ReturnType<typeof refused> }
+    | { readonly kind: "not-sent"; readonly result: Refusal }
   > =>
     Effect.gen(function* () {
       if (!target.ok) return { kind: "not-sent", result: target.result } as const;
       const { turn, device, folder } = target;
-      if ((yield* deps.turns.current(threadId)) !== turn)
-        return { kind: "not-sent", result: refused("no-device-turn") } as const;
+      const standing = yield* deps.turns.standing(threadId);
+      if (standing.turn !== turn)
+        return {
+          kind: "not-sent",
+          result: standing.turn === undefined ? noTurn(standing.none) : refused("no-device-turn"),
+        } as const;
       const before = turn.refused.get(key);
       if (before !== undefined) return { kind: "not-sent", result: refused(before) } as const;
       const requestId = randomUUID();
@@ -303,9 +363,9 @@ export const deviceTools = (deps: DeviceToolsDeps): ReadonlyArray<AppToolDefinit
         "Run one command on the computer of the person who sent this turn's message, in a folder " +
         "they lent: `folder` is its name, `cwd` a path inside it, `reason` why you need it, shown " +
         "to them. They are asked on their computer every time and see the command exactly; a " +
-        "refusal is final for this turn. Works only in a turn the person started from their " +
-        "desktop app, for ten minutes from their message, and the computer may go offline at any " +
-        "time. `timeoutSeconds` is at most 600 and never past those ten minutes.",
+        "refusal is final for this turn. Works only in a turn made of messages they wrote in " +
+        "their desktop app, for ten minutes from the last one; when nothing is lent yet, calling " +
+        "this may offer them to lend a folder there. The computer may go offline at any time. `timeoutSeconds` is at most 600 and never past those ten minutes.",
     },
     input: Schema.Struct({
       folder: Schema.optionalKey(Schema.String),
@@ -409,7 +469,7 @@ export const deviceTools = (deps: DeviceToolsDeps): ReadonlyArray<AppToolDefinit
         "Read one file on the computer of the person who sent this turn's message, in a folder " +
         "they lent: `folder` is its name and `path` a path inside it. They are asked on their " +
         "computer every time; a refusal is final for this turn. Text comes back as text, up to " +
-        "256 KiB. Works only in a turn the person started from their desktop app.",
+        "256 KiB. Works only in a turn made of messages they wrote in their desktop app.",
     },
     input: Schema.Struct({ folder: Schema.optionalKey(Schema.String), path: Schema.String }),
     audience: ["plain", "orchestrator"],
@@ -460,8 +520,9 @@ export const deviceTools = (deps: DeviceToolsDeps): ReadonlyArray<AppToolDefinit
       description:
         "List a folder on the computer of the person who sent this turn's message. With no " +
         "`folder`, names the folders they lent, asking nothing. With one, lists `path` inside it " +
-        "(its top when absent); they are asked on their computer each time. Works only in a turn " +
-        "the person started from their desktop app.",
+        "(its top when absent); they are asked on their computer each time. When nothing " +
+        "is lent yet, calling this may offer them to lend a folder, and waits for it. Works only " +
+        "in a turn made of messages they wrote in their desktop app.",
     },
     input: Schema.Struct({
       folder: Schema.optionalKey(Schema.String),

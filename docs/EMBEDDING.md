@@ -1287,6 +1287,23 @@ POST /embed/v1/thread-starts
 - `key` names the start. Sent again, it answers the thread it made, with `created: false`, and makes nothing. Sent again while the first is still starting, it waits for that one's answer. A start goes on when its caller stops waiting.
 - The thread is recorded as made by the person (`thread.create`). A repository that can't give it a worktree makes nothing: `409` with why. `400` for a body that isn't one.
 
+## A person's workspace started in repositories
+
+The platform can start a workspace for a person it signed in, as New workspace would: its repositories, and its orchestrator opened and, where one is given, sent the person's first message.
+
+```
+POST /embed/v1/workspace-starts
+{ "person": { "id": "user-7", "name": "Ada" }, "key": "p-1",
+  "repositories": ["acme/api", "https://github.com/acme/web"], "text": "Plan the new endpoint.",
+  "name": "Payments", "autonomy": "supervised", "model": { "agent": "claude", "model": "opus" } }
+→ 200 { "workspaceId": "...", "threadId": "...", "name": "Payments", "autonomy": "supervised", "created": true }
+```
+
+- `repositories` are named and found as [a thread's start](#a-persons-thread-started-in-repositories) finds them; the first is the home project.
+- `name` defaults to the home repository's; one that is taken is numbered. `autonomy` (`supervised`, `publish` or `full`) and `model`, the orchestrator's, default to a new workspace's, as does every other setting. The answer says what the name and autonomy are.
+- `key` names the start. Sent again, it answers the workspace it made, with `created: false`, and sends no message twice. Sent again while the first is still starting, it waits for that one's answer. A start goes on when its caller stops waiting.
+- The start is recorded as the person's (`workspace.start`). A workspace whose orchestrator can't open is taken away again: `409` with why. When only the message failed, or may or may not have arrived, the answer is `200` with why in `unsent`: read the thread, then send it as [a message](#a-persons-message-for-a-thread), since the start sent again answers the same. `400` for a body that isn't one.
+
 ## A thread moved here from another Gram
 
 The platform can bring in a thread that a person moved here from another Gram, such as their own

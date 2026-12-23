@@ -10,6 +10,8 @@ const TOML_KEY_SERVER_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
 const LOOPBACK = new Set(["127.0.0.1", "[::1]", "localhost"]);
 
+const PARSED_THREAD_ID_PLACEHOLDER = /%7BthreadId%7D/gi;
+
 export interface MachineMcpServer {
   readonly name: string;
   readonly url: string;
@@ -20,7 +22,7 @@ export interface MachineMcpServer {
  * isn't one. Unset or empty: none, and no error. The address is a remote (streamable HTTP) server
  * reached with no credential of Gram's: `https:`, or `http:` on loopback only, with no user,
  * password, query or fragment in it, since the agents' configs and logs show it and a query is
- * sent on.
+ * sent on. `{threadId}` in its path stands for each session's own thread (`machineServerFor`).
  */
 export const machineMcpServerFrom = (
   value: string | undefined,
@@ -53,3 +55,9 @@ export const machineMcpServerFrom = (
     return { server: undefined, error: "has a url that is neither https: nor http: on loopback" };
   return { server: { name, url: address.href } };
 };
+
+/** The machine's own server as one thread's session is given it, `{threadId}` filled in. */
+export const machineServerFor = (server: MachineMcpServer, threadId: string): MachineMcpServer => ({
+  name: server.name,
+  url: server.url.replaceAll(PARSED_THREAD_ID_PLACEHOLDER, () => encodeURIComponent(threadId)),
+});

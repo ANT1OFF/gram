@@ -7,6 +7,7 @@ import { CheckoutInUse, CheckoutUsers, CheckoutUsersPayload } from "../checkout-
 import { ClosedThread, ReopenedClosedThread } from "../closed-threads.ts";
 import { CodexHome } from "../codex-home.ts";
 import { TOOL_OUTPUTS_MAX, ToolCallRef, ToolOutput, ToolOutputEvent } from "../deferred-output.ts";
+import { DeviceNoGrant, DeviceOfferAnswer, DeviceOfferId } from "../device-offer.ts";
 import { SignedTurnGrant } from "../device.ts";
 import { DocId } from "../docs.ts";
 import {
@@ -102,6 +103,8 @@ export const ThreadRpcs = RpcGroup.make(
        * starts may ask that device, and no other turn may (`docs/design/personal-device.md`).
        */
       deviceGrant: Schema.optionalKey(SignedTurnGrant),
+      /** The message was written in the desktop app, which gave no grant for it, and why. */
+      deviceNone: Schema.optionalKey(DeviceNoGrant),
     },
     success: SendResult,
     error: errors(ThreadNotFound, InvalidState, AgentUnavailable),
@@ -112,8 +115,26 @@ export const ThreadRpcs = RpcGroup.make(
       input: UserInput,
       clientMessageId,
       interrupt: Schema.optionalKey(Schema.Boolean),
+      /** As on `thread.send`: the turn it joins may ask when all its input is this person's own. */
+      deviceGrant: Schema.optionalKey(SignedTurnGrant),
+      deviceNone: Schema.optionalKey(DeviceNoGrant),
     },
     error: errors(ThreadNotFound, InvalidState),
+  }),
+  /**
+   * Held by the page that sent a message with a `deviceNone.offer`, until the turn asks for the
+   * person's computer (`wanted`), or no longer can. The page then asks the app, which asks the
+   * person, and gives its answer with `thread.deviceAnswer`.
+   */
+  Rpc.make("thread.deviceWanted", {
+    payload: { ...threadRef, offer: DeviceOfferId },
+    success: Schema.Struct({ wanted: Schema.Boolean }),
+    error: errors(ThreadNotFound),
+  }),
+  Rpc.make("thread.deviceAnswer", {
+    payload: { ...threadRef, offer: DeviceOfferId, answer: DeviceOfferAnswer },
+    success: Schema.Struct({ bound: Schema.Boolean }),
+    error: errors(ThreadNotFound),
   }),
   Rpc.make("thread.interrupt", {
     payload: threadRef,

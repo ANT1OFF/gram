@@ -39,7 +39,7 @@ import * as Stream from "effect/Stream";
 import { lstat, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { MachineMcpServer } from "./machine-mcp-server.ts";
+import { type MachineMcpServer, machineServerFor } from "./machine-mcp-server.ts";
 import { appToolsAt } from "./remote-app-tools.ts";
 
 /** The agents a host runs sessions for, by kind. */
@@ -204,10 +204,14 @@ const optionsFor = (
   machineMcpServer: MachineMcpServer | undefined,
 ): OpenSessionOptions => {
   const { handle: _handle, agent: _agent, mcp, waitForPrevious, ...rest } = request;
+  const machineServer =
+    machineMcpServer === undefined
+      ? undefined
+      : machineServerFor(machineMcpServer, request.threadId);
   return {
     ...rest,
-    ...(machineMcpServer !== undefined && takesMachineServer(request, machineMcpServer)
-      ? { mcpServer: { name: machineMcpServer.name, url: machineMcpServer.url } }
+    ...(machineServer !== undefined && takesMachineServer(request, machineServer)
+      ? { mcpServer: machineServer }
       : {}),
     ...(machineMcpServer === undefined || request.sharedMcpServers === undefined
       ? {}
