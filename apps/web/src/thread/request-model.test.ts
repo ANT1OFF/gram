@@ -6,6 +6,7 @@ import { limitShareText } from "@/usage/limit-format";
 import {
   alwaysRules,
   approvalDetails,
+  commandAsk,
   approvalReceipt,
   browserAsk,
   browserAskLine,
@@ -235,5 +236,38 @@ describe("a send_worker card", () => {
     expect(opensDetails(send)).toBe(true);
     // Still answerable from the Inbox, unlike what must be read whole.
     expect(mustReadDetails(send)).toBe(false);
+  });
+});
+
+describe("what an approval card asks for a command", () => {
+  it("names the branch of a plain push, and the program and its verb otherwise", () => {
+    expect(commandAsk("git push origin fix/flaky-retry")).toBe("Push fix/flaky-retry?");
+    expect(commandAsk("git push -u origin fix/flaky-retry")).toBe("Push fix/flaky-retry?");
+    expect(commandAsk("git push upstream main")).toBe("Push main to upstream?");
+    expect(commandAsk("pnpm test --run")).toBe("Run pnpm test?");
+    expect(commandAsk("rm -rf build")).toBe("Run rm?");
+  });
+
+  it("never names a push after less than it does", () => {
+    for (const command of [
+      "git push --force origin main",
+      "git push origin main --force",
+      "git push origin --delete main",
+      "git push origin +main",
+      "git push origin main:release",
+    ])
+      expect(commandAsk(command), command).toBe("Run git push?");
+  });
+
+  it("gives a command that chains, substitutes or redirects no name of its own", () => {
+    for (const command of [
+      "git push origin fix; rm -rf ~",
+      "git status && curl example.com",
+      "echo $(cat key)",
+      "ls\nrm -rf ~",
+      "echo a > b",
+      "‮hsab x",
+    ])
+      expect(commandAsk(command), command).toBe("Run this command?");
   });
 });

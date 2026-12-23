@@ -9,8 +9,10 @@ import {
   type Thread,
 } from "@gram/contracts";
 
+import { readableNames } from "@/lib/machine-names";
 import { agoText } from "@/lib/time";
 import { machineHealth } from "@/settings/machine-status";
+import type { ShownMachine } from "@/stores/machines";
 
 /**
  * What a thread says of the other machine it runs on, wherever the thread is listed: the machine's
@@ -19,6 +21,12 @@ import { machineHealth } from "@/settings/machine-status";
 export interface MachineMark {
   /** Its name; absent until the machines are known, and for one no longer joined. */
   readonly name?: string;
+  /**
+   * The machine's id, where `name` stands in for it: a hosted machine nobody named. A screen with
+   * room for one quiet line shows it; one that would name the machine for no reason leaves the
+   * name out.
+   */
+  readonly machineId?: string;
   /**
    * Why nothing reaches it now, in a word or two; absent while it is online, and before the
    * machines are known.
@@ -198,7 +206,7 @@ export const threadHost = (
  */
 export function machineMark(
   hostId: HostId,
-  machines: ReadonlyArray<MachineState> | undefined,
+  machines: ReadonlyArray<ShownMachine> | undefined,
   now = Date.now(),
 ): MachineMark {
   if (machines === undefined)
@@ -220,7 +228,10 @@ export function machineMark(
   const head = `Runs on ${where}`;
   const kind =
     hosted === undefined ? KIND[machine.kind] : `${machine.name} · ${KIND[machine.kind]}`;
-  const from = hosted === undefined ? {} : { hosted };
+  const from = {
+    ...(hosted === undefined ? {} : { hosted }),
+    ...(machine.machineId === undefined ? {} : { machineId: machine.machineId }),
+  };
   const condition = health.tone === "update" ? undefined : machineCondition(machine, now);
   if (condition !== undefined)
     return {
@@ -233,7 +244,7 @@ export function machineMark(
         ? { startingSince: machine.starting }
         : {}),
       words: `on ${where}, ${condition.state}`,
-      hint: [head, `${kind} · ${condition.line}`, condition.why].join("\n"),
+      hint: [head, `${kind} · ${condition.line}`, readableNames(condition.why)].join("\n"),
     };
   if (health.tone === "online")
     return {

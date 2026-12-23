@@ -121,7 +121,9 @@ test("while a turn runs its steps stay in view, unless the reader folds them", a
   await clockAt(page, 41_000);
   await expect(row).toHaveText("Working for 41s · 4 tools");
   await expect(transcript.getByText("The test passes 20/20 now.")).toBeVisible();
-  await expect(transcript.getByText("Bash", { exact: true }).last()).toBeVisible();
+  // The command under way is its approval card, which shows it whole in place of its row.
+  const underWay = transcript.getByTestId("approval-card");
+  await expect(underWay).toBeVisible();
   await expect(row).toHaveAttribute("aria-expanded", "true");
   await expect(transcript.getByText("Confirmed: 3 of 20 runs fail.")).toBeVisible();
 
@@ -130,7 +132,7 @@ test("while a turn runs its steps stay in view, unless the reader folds them", a
   await expect(row).toHaveAttribute("aria-expanded", "false");
   await expect(transcript.getByText("Confirmed: 3 of 20 runs fail.")).toBeHidden();
   await expect(transcript.getByText("The test passes 20/20 now.")).toBeVisible();
-  await expect(transcript.getByText("Bash", { exact: true })).toBeVisible();
+  await expect(underWay).toBeVisible();
 });
 
 test("a stopped turn says so", async ({ page }) => {

@@ -3,6 +3,7 @@ import { ChevronRight, FolderGit2, X } from "lucide-react";
 import { lazy, Suspense, useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { useEmbedShell } from "@/embed/store";
 import { cn } from "@/lib/utils";
 import { ExpandPresence } from "@/motion";
 import { folderPlace } from "@/new-thread/path";
@@ -111,6 +112,7 @@ function WorkspaceRepoRows({
   onRemove: (projectId: ProjectId) => void;
 }) {
   const home = useHome();
+  const hosted = useEmbedShell((shell) => shell.environments !== undefined);
   return (
     <ul data-testid="workspace-repos" className="flex flex-col">
       {projectIds.map((projectId) => {
@@ -125,7 +127,7 @@ function WorkspaceRepoRows({
           >
             <FolderGit2 aria-hidden className="size-icon-row shrink-0 text-muted-foreground" />
             <span className="shrink-0">{name}</span>
-            {root !== undefined && (
+            {root !== undefined && !hosted && (
               <span className="min-w-0 truncate font-mono text-meta text-muted-foreground">
                 {folderPlace(root, home)}
               </span>

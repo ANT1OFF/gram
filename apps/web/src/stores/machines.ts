@@ -1,8 +1,13 @@
 import type { MachineState } from "@gram/contracts";
 import { create } from "zustand";
 
+import { namedMachines } from "@/lib/machine-names";
+
+/** A machine as the app shows it: `machineId` is its own name where `name` stands in for an id. */
+export type ShownMachine = MachineState & { readonly machineId?: string };
+
 interface MachinesState {
-  readonly machines: ReadonlyArray<MachineState> | undefined;
+  readonly machines: ReadonlyArray<ShownMachine> | undefined;
   replace(machines: ReadonlyArray<MachineState>): void;
 }
 
@@ -13,5 +18,6 @@ interface MachinesState {
  */
 export const useMachines = create<MachinesState>()((set) => ({
   machines: undefined,
-  replace: (machines) => set({ machines }),
+  replace: (machines) =>
+    set({ machines: namedMachines(machines, (machine) => machine.kind === "provisioned") }),
 }));

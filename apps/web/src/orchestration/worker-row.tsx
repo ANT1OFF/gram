@@ -151,6 +151,7 @@ export const WorkerRow = memo(function WorkerRow({
   at,
   mark,
   betweenTurns = false,
+  oneMachine = false,
 }: {
   row: OverviewWorkerRow;
   feature: string;
@@ -179,6 +180,8 @@ export const WorkerRow = memo(function WorkerRow({
    * its age or its state's word, so the rows under it don't move up and down again.
    */
   betweenTurns?: boolean;
+  /** Every worker listed with it runs on one machine (`MachineMarker`'s `alone`). */
+  oneMachine?: boolean;
 }) {
   const openThread = useOpenThread();
   const parts = wide;
@@ -373,6 +376,7 @@ export const WorkerRow = memo(function WorkerRow({
           hostId={hostId}
           sent={sent}
           show={edgeSays && !isWide ? "glyph" : "name"}
+          alone={oneMachine}
           hover="none"
           testId="overview-worker-machine"
         />
@@ -820,6 +824,14 @@ function WorkerCard({
           )}
         >
           {machine.hint}
+        </p>
+      )}
+      {machine?.machineId !== undefined && (
+        <p
+          data-testid="overview-worker-card-machine-id"
+          className="text-meta text-muted-foreground"
+        >
+          ID <span className="font-mono break-all select-all">{machine.machineId}</span>
         </p>
       )}
       <p className="mt-0.5 flex gap-3 border-t border-border pt-1.5 text-meta text-muted-foreground">

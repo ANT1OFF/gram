@@ -240,6 +240,8 @@ thread under the place's name in place of a kind of thread.
 form as a path from the page of every thread, with a workspace's orchestrator and Memory as one
 segmented control beside it, in place of the workspace switcher. Memory
 then drops its own title row, which the bar already says.
+`threadsPage.at: "/code"` names a page of your own (one of `routes`) that lists the threads in place
+of Gram's: `/threads`, the title bar's way back and the palette's command lead there.
 `threadsPage.workspaces: { noun: "Project", plural: "Projects" }` has the page open on a list of the
 workspaces in your word for one, for people who start from a workspace: each row says its
 repositories, what waits on you, what runs, its open pull requests and its autonomy, and has a task
@@ -560,7 +562,9 @@ how the wait stands. Nothing is mounted for it: the thread carries the state.
   Without `startAgain` the failure has no button and says "What you sent is kept. To try again,
   start the thread again."
 
-- **Once it is placed** the thread is as any other: the chip names its machine, the message is
+- **Once it is placed** the thread is as any other: the chip names its machine (a hosted one
+  under a machine-made name goes unnamed, and unsaid while it is online:
+  [where a thread runs](MACHINES.md#where-a-thread-runs)), the message is
   sent, and the queue goes after it.
 
 These screens say "machine" whatever `machines.noun` is. Their `data-testid`s: `pane-machine` (the
@@ -864,6 +868,9 @@ segmented control) and `Toggle` (a row with a switch). They are the
 components the app itself draws, from the same build, so their styles are already in
 `gram-web.css` and a tooltip of yours opens under the app's own provider. The list grows as
 pages need more; a control added to it keeps its props.
+
+`@gram/web/kit` also exports `namedMachines` and `readableNames`, so that your pages name a hosted
+machine as Gram's screens do ([where a thread runs](MACHINES.md#where-a-thread-runs)).
 
 For records and trees at scale:
 

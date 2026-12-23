@@ -20,8 +20,10 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Api } from "@/api/types";
+import { friendlyName } from "@/lib/machine-names";
 import { renderInRouter } from "@/panels/test-utils";
 import { EMPTY_GRID, useLayoutStore } from "@/stores/layout";
+import { useMachines } from "@/stores/machines";
 import { useThreadsStore } from "@/stores/threads";
 
 import type { Ask } from "./ask-model";
@@ -191,6 +193,52 @@ afterEach(() => {
   vi.unstubAllGlobals();
   useLayoutStore.setState({ grid: EMPTY_GRID });
   useThreadsStore.setState({ byId: {}, statusDetail: {} });
+  useMachines.setState({ machines: undefined });
+});
+
+const runningOn = (id: string, hostId: string) => {
+  const made = summary(id, "running", { orchestrator: "orch" });
+  return {
+    ...made,
+    thread: { ...made.thread, checkout: { ...made.thread.checkout, hostId } },
+  } as ThreadSummary;
+};
+describe("the Workers list's machines", () => {
+  const ONE = "m-0123456789abcdef01234567";
+  const TWO = "m-89abcdef0123456701234567";
+  const FIRST = "host_7k2m9q4xvb1dhr8cz0ne";
+  const SECOND = "host_e1jtnksyqx8xvmss94gs";
+
+  const draw = async (hosts: [string, string]) => {
+    useMachines.getState().replace(
+      [FIRST, SECOND].map((name, at) => ({
+        id: [ONE, TWO][at] as never,
+        name,
+        kind: "provisioned" as const,
+        onlineSince: 1,
+      })),
+    );
+    seed(
+      ["a", "b"].map((id) => worker(id, "working", { status: "running" })),
+      ["a", "b"].map((id, at) => runningOn(id, hosts[at]!)),
+    );
+    await renderInRouter(<Pane />, { api });
+  };
+
+  it("names no hosted machine when every worker runs on it", async () => {
+    await draw([ONE, ONE]);
+    await screen.findByTestId("workers-panel-list");
+    expect(screen.queryAllByTestId("overview-worker-machine")).toEqual([]);
+  });
+
+  it("names each worker's machine once they run apart", async () => {
+    await draw([ONE, TWO]);
+    await screen.findByTestId("workers-panel-list");
+    expect(
+      screen.getAllByTestId("overview-worker-machine").map((each) => each.textContent),
+    ).toEqual(expect.arrayContaining([friendlyName(FIRST), friendlyName(SECOND)]));
+    expect(screen.getByTestId("workers-panel-list").textContent).not.toContain(FIRST);
+  });
 });
 
 describe("the Workers list", () => {

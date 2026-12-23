@@ -416,14 +416,14 @@ test("Settings → Workspaces keeps workspaces, charters and pauses", async ({ p
       return state?.charter.autonomy;
     });
   await expect(autonomy.getByRole("radio", { name: "Full" })).toBeChecked();
-  await expect(autonomy.getByTestId("autonomy-description")).toContainText(
+  await expect(autonomy.getByRole("radio", { name: "Full" })).toContainText(
     "Pushes, opens and merges pull requests without asking.",
   );
   // Nothing asks at Full, so there is no gate to qualify.
   await expect(autonomy.getByTestId("orchestration-gate-warning")).toHaveCount(0);
   // Stepping down needs no confirming, saves at once, and offers Undo.
   await autonomy.getByRole("radio", { name: "Publish" }).click();
-  await expect(autonomy.getByTestId("autonomy-description")).toHaveText(
+  await expect(autonomy.getByRole("radio", { name: "Publish" })).toContainText(
     "Pushes branches and opens pull requests. Asks before merging or releasing.",
   );
   await expect.poll(storedAutonomy).toBe("publish");
@@ -442,7 +442,7 @@ test("Settings → Workspaces keeps workspaces, charters and pauses", async ({ p
   await expect.poll(storedAutonomy).toBe("full");
   await expect(autonomy.getByRole("radio", { name: "Full" })).toBeChecked();
   await autonomy.getByRole("radio", { name: "Supervised" }).click();
-  await expect(autonomy.getByTestId("autonomy-description")).toHaveText(
+  await expect(autonomy.getByRole("radio", { name: "Supervised" })).toContainText(
     "Asks before anything leaves your machine: a push, a pull request, a merge.",
   );
   await expect.poll(storedAutonomy).toBe("supervised");
@@ -462,7 +462,7 @@ test("Settings → Workspaces keeps workspaces, charters and pauses", async ({ p
     "data-autonomy",
     "full",
   );
-  await expect(autonomy.getByTestId("autonomy-description")).toContainText(
+  await expect(autonomy.getByRole("radio", { name: "Full" })).toContainText(
     "Pushes, opens and merges pull requests without asking.",
   );
   // Nothing asks at Full, so there is no gate left to qualify.
@@ -490,11 +490,12 @@ test("Settings → Workspaces keeps workspaces, charters and pauses", async ({ p
   await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName(
     "Orchestrator: platform-2",
   );
-  // The bar's "…" opens its workspace's settings in a sheet, over the orchestrator.
+  // The bar's "…" opens its workspace's settings in a dialog, over the orchestrator.
   await page.getByTestId("shell-titlebar").getByTestId("titlebar-overflow").click();
   await page.getByTestId("menu-workspace").click();
   await page.getByTestId("menu-workspace-settings").click();
   const sheet = page.getByRole("dialog", { name: "platform-2" });
+  await sheet.getByRole("tab", { name: "Permissions" }).click();
   await expect(sheet.getByTestId("autonomy")).toHaveAttribute("data-value", "full");
   await expect(sheet.getByRole("button", { name: "Open orchestrator" })).toHaveCount(0);
   await expect(page.getByTestId("pane-role")).toHaveText("Orchestrator");
@@ -868,6 +869,8 @@ test("a worker archived where it stands leaves the live groups without a reload"
 });
 
 test("each worker is in the group that says whose turn it is", async ({ page }) => {
+  // Tall enough that the list draws every row under the orchestrator's own questions.
+  await page.setViewportSize({ width: 1440, height: 1200 });
   await page.goto("/t/t-flaky");
   await expect(threadRow(page, "t-flaky")).toBeVisible();
   const made = await page.evaluate(() => window.gramMock!.simulateWorkerWaits());

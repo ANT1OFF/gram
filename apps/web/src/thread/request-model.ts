@@ -250,6 +250,32 @@ const browserAskOf = (request: ApprovalRequest): BrowserAsk | undefined => {
   return { title: `${verb} in your browser?`, fields };
 };
 
+const COMMAND_WORD = /^[\w./-]{1,20}$/;
+const SHELL_SYNTAX = /[;&|<>`$(){}\\\n\r]/;
+const PUSH = /^git push(?: -u| --set-upstream)? (\w[\w.-]{0,39}) (\w[\w./-]{0,59})$/;
+
+/**
+ * An approval's title for a shell command, from the command itself and never from the agent's own
+ * words for it: "Push fix/flaky-retry?", "Run pnpm test?". One that chains, redirects or
+ * substitutes gets no name of its own, as its first words would not say what it does.
+ */
+export const commandAsk = (command: string): string => {
+  const line = command.trim();
+  const [, remote, branch] = PUSH.exec(line) ?? [];
+  if (branch !== undefined)
+    return remote === "origin" ? `Push ${branch}?` : `Push ${branch} to ${remote}?`;
+  const [first = "", second = ""] = line.split(/\s+/);
+  if (SHELL_SYNTAX.test(line) || !COMMAND_WORD.test(first)) return "Run this command?";
+  const named = COMMAND_WORD.test(second) && !second.startsWith("-");
+  return `Run ${named ? `${first} ${second}` : first}?`;
+};
+
+/** What an approval card asks when neither the request nor its browser call has a title. */
+export const allowAsk = ({ toolName, displayName, input }: ApprovalRequest): string =>
+  toolName === "Bash" && typeof input["command"] === "string"
+    ? commandAsk(input["command"])
+    : `Allow ${displayName}?`;
+
 /** `browserAskOf`, each of its words as it reads: a hiding character shows as its marker. */
 export const browserAsk = (request: ApprovalRequest): BrowserAsk | undefined => {
   const ask = browserAskOf(request);

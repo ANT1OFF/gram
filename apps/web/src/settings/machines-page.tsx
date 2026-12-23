@@ -509,6 +509,14 @@ function MachineRow({
           <dd>{formatDay(machine.joinedAt, now)}</dd>
           <dt>Key fingerprint</dt>
           <dd className="font-mono break-all">{machine.fingerprint}</dd>
+          {machine.machineId !== undefined && (
+            <>
+              <dt>ID</dt>
+              <dd data-testid="machines-id" className="font-mono break-all select-all">
+                {machine.machineId}
+              </dd>
+            </>
+          )}
           {machine.claudeTokenSetAt !== undefined && (
             <>
               <dt>Claude</dt>

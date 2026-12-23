@@ -19,6 +19,7 @@ export {
 } from "@/components/avatar-row";
 export { EmptyState, type EmptyAction, type EmptyIcon } from "@/components/empty-state";
 export { Hint } from "@/components/hint";
+export { namedMachines, readableNames } from "@/lib/machine-names";
 export {
   Identicon,
   type IdenticonMotion,

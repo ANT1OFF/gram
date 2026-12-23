@@ -30,7 +30,9 @@ import type { OverviewFeature } from "./overview-model";
 import { useFeatureCards } from "./use-feature-cards";
 import { ClashLine, useSharedWork } from "./work-shared";
 import { useNeedsYouIn } from "./use-needs-you";
-import { useOrchestratorLedgers } from "./use-orchestration";
+import { useOrchestratorLedgers, useWorkspaces } from "./use-orchestration";
+import { QuestionRows } from "./orchestrator-questions";
+import { useOrchestratorQuestions } from "./use-orchestrator-questions";
 import { usePlacedGroups } from "./use-placed-groups";
 import { WorkersDocs } from "./workers-docs";
 import {
@@ -46,6 +48,7 @@ import {
   filteredGroups,
   filterLabel,
   listedCardRow,
+  onOneMachine,
   overviewRowOf,
   rowsInOrder,
   statusGroups,
@@ -164,6 +167,7 @@ export function WorkersPanel({
   const query = queryFor === workspaceId ? storedQuery : undefined;
   const { groups: all, askKeys } = useWorkerGroups(workspaceId, query ?? "");
   const shown = useWorkersPanelStore((s) => s.shown);
+  const oneMachine = useThreadsStore((s) => onOneMachine(all, s.byId));
   const features = useOverviewFeatures(workspaceId);
   const cards = useCardRows(features);
   const held = useMemo(() => features.flatMap((feature) => feature.held), [features]);
@@ -180,9 +184,20 @@ export function WorkersPanel({
   }, [all, shown, work, person]);
   const searching = query !== undefined && query.trim() !== "";
   const matches = groups.some((group) => group.rows.length > 0);
-  const none = !searching && held.length === 0 && all.every((group) => group.rows.length === 0);
+  const questions = useOrchestratorQuestions(workspaceId);
+  const none =
+    !searching &&
+    held.length === 0 &&
+    questions.length === 0 &&
+    all.every((group) => group.rows.length === 0);
   const messageOrchestrator = useMessageOrchestrator();
-  const listed = groups.filter((group) => group.rows.length > 0);
+  const asked =
+    searching || person !== undefined || !groups.some(({ id }) => id === "needs") ? [] : questions;
+  const orchestratorId = useWorkspaces().find(({ workspace }) => workspace.id === workspaceId)
+    ?.workspace.orchestratorThreadId;
+  const listed = groups.filter(
+    (group) => group.rows.length > 0 || (group.id === "needs" && asked.length > 0),
+  );
   const docsFolded = useWorkersPanelStore((s) => s.docsFolded);
   const toggleDocs = useWorkersPanelStore((s) => s.toggleDocs);
   const word = useWorkersWord();
@@ -301,6 +316,20 @@ export function WorkersPanel({
                 open={searching}
                 current={current}
                 initialMargin={margins[index] ?? 0}
+                lead={
+                  group.id === "needs" && asked.length > 0
+                    ? {
+                        count: asked.length,
+                        rows: (
+                          <QuestionRows
+                            workspaceId={workspaceId}
+                            orchestrator={orchestratorId}
+                            questions={asked}
+                          />
+                        ),
+                      }
+                    : undefined
+                }
                 render={(row) => {
                   const card = cards.get(row.threadId);
                   const done = row.source.tab === "done";
@@ -316,6 +345,7 @@ export function WorkersPanel({
                       updatedAt={card?.at ?? row.atMs ?? 0}
                       wide={WIDE_ROW_PARTS}
                       betweenTurns={group.id === "working"}
+                      oneMachine={oneMachine}
                       current={current === row.threadId}
                       onOpenThread={openById}
                       {...(done ? { at: row.atMs, mark: row.dot } : {})}
@@ -415,12 +445,14 @@ function Group({
   open,
   current,
   initialMargin,
+  lead,
   render,
 }: {
   group: StatusGroup;
   open: boolean;
   current: ThreadId | undefined;
   initialMargin: number;
+  lead?: { readonly count: number; readonly rows: React.ReactNode } | undefined;
   render: (row: PanelRow) => React.ReactNode;
 }) {
   const isFolded = useWorkersPanelStore((s) => !open && folded(s.toggled, group.id));
@@ -437,12 +469,12 @@ function Group({
     <section
       aria-label={group.label}
       data-testid={`workers-group-${group.id}`}
-      data-count={count}
+      data-count={count + (lead?.count ?? 0)}
       className="flex flex-col gap-tight"
     >
       <GroupHeading
         label={group.label}
-        count={count}
+        count={count + (lead?.count ?? 0)}
         folded={isFolded}
         controls={body}
         onToggle={() => toggle(group.id)}
@@ -450,6 +482,7 @@ function Group({
       <div id={body} hidden={isFolded} className="flex flex-col gap-px">
         {!isFolded && (
           <>
+            {lead?.rows}
             {rows.length > VIRTUALIZE_FROM ? (
               <VirtualRows
                 items={rows}

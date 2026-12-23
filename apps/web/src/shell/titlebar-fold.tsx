@@ -10,6 +10,7 @@ import {
   CirclePause,
   CirclePlay,
   Ellipsis,
+  Focus,
   History,
   ListChecks,
   MessageSquare,
@@ -556,6 +557,20 @@ export interface TitlebarFolds {
   readonly usage: boolean;
   /** The thread the side chat's button opens it for. */
   readonly sideChat: ThreadId | undefined;
+  /** The bar has no buttons for the side chat and the side panels at any width: they are here. */
+  readonly view?: boolean;
+}
+
+function SidePanelsItem() {
+  const hidden = useLayoutStore((s) => s.focusMode);
+  const toggle = useLayoutStore((s) => s.toggleFocusMode);
+  return (
+    <Menu.Item data-testid="folded-side-panels" className={MENU_ITEM} onClick={toggle}>
+      <Focus aria-hidden />
+      {hidden ? "Show side panels" : "Hide side panels"}
+      <Keys id="focus.toggle" />
+    </Menu.Item>
+  );
 }
 
 function useFolded(folds: TitlebarFolds | undefined) {
@@ -602,8 +617,13 @@ function OverflowPortal({
             )}
             {(thread !== undefined || workspace) && SEPARATOR}
             {!phone && (
-              <SideChatMenuItem threadId={folds?.sideChat} keys={<Keys id="sideChat.toggle" />} />
+              <SideChatMenuItem
+                threadId={folds?.sideChat}
+                always={folds?.view === true}
+                keys={<Keys id="sideChat.toggle" />}
+              />
             )}
+            {!phone && folds?.view === true && <SidePanelsItem />}
             <ViewSubmenu threadId={thread?.id} />
             {phone && <PhoneWindowItems />}
             {!phone && (folded.usage || folded.settings) && (

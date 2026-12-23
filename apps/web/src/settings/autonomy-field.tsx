@@ -4,9 +4,7 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { usePersonMerges } from "@/embed/store";
-import { cn } from "@/lib/utils";
 import { Expand } from "@/motion";
-import { AuthorityExplainer } from "@/new-thread/authority-explainer";
 
 import { Field, LONG_COPY, OptionGroup } from "./fields";
 import {
@@ -17,8 +15,8 @@ import {
 } from "./workspace-settings-model";
 
 /**
- * How far this workspace's agents go unasked, with the selected level's
- * consequence in one line under it and the rest on its label's hover. Stepping up to Full is
+ * How far this workspace's agents go unasked, each level with its consequence on its card and the
+ * selected one's rest on the label's hover. Stepping up to Full is
  * confirmed in place first, since nothing asks after it.
  */
 export function AutonomyField({
@@ -61,7 +59,6 @@ export function AutonomyField({
       ]}
     >
       <div data-testid="autonomy" data-value={value} className="flex flex-col gap-2">
-        <AuthorityExplainer />
         <OptionGroup
           label="Autonomy"
           options={autonomyLevels(personMerges)}
@@ -119,17 +116,6 @@ export function AutonomyField({
             <span>{error}</span>
           </p>
         )}
-        <p
-          key={value}
-          data-testid="autonomy-description"
-          className={cn(
-            "gram-fade flex items-start gap-1.5 text-meta",
-            level.warn ? "text-warning" : "text-muted-foreground",
-          )}
-        >
-          {level.warn && <TriangleAlert aria-hidden className="mt-px size-icon-row shrink-0" />}
-          <span>{level.description}</span>
-        </p>
         {note !== undefined && (
           <p
             data-testid="orchestration-gate-warning"

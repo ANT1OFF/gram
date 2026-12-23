@@ -3,6 +3,7 @@ import { HostId, type MachineState, type ThreadId } from "@gram/contracts";
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { friendlyName } from "@/lib/machine-names";
 import { useMachines } from "@/stores/machines";
 import { useThreadsStore } from "@/stores/threads";
 
@@ -70,6 +71,20 @@ describe("a thread's machine marker", () => {
     expect(alone.dataset["machineState"]).toBe("offline");
     expect(alone.getAttribute("aria-label")).toBe("Runs on studio, offline");
     expect(alone.querySelector("svg")?.classList.contains("lucide-server-off")).toBe(true);
+  });
+
+  it("leaves a hosted machine unnamed where every row beside it shares it", () => {
+    const id = "host_7k2m9q4xvb1dhr8cz0ne";
+    const host = { id: ATLAS, name: id, kind: "provisioned" as const };
+    useMachines.getState().replace([{ ...host, onlineSince: 1 }]);
+    const apart = render(<MachineMarker hostId={ATLAS} hover="none" />);
+    expect(apart.getByTestId("machine-marker").textContent).toBe(friendlyName(id));
+    apart.unmount();
+
+    const alone = render(<MachineMarker hostId={ATLAS} hover="none" alone />);
+    expect(alone.container.innerHTML).toBe("");
+    act(() => useMachines.getState().replace([{ ...host, offline: { kind: "lost", at: 2 } }]));
+    expect(alone.getByTestId("machine-marker").textContent).toBe("offline");
   });
 
   it("follows the machines as the server sends them", () => {

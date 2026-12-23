@@ -191,7 +191,7 @@ test("approval counter buttons keep keyboard focus and shortcuts answer the sele
   await page.keyboard.press("Enter");
   await expect(next).toBeFocused();
   await expect(nav).toContainText("2/3");
-  await expect(page.getByRole("region", { name: "Allow Command 2?" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Run echo 2?" })).toBeVisible();
   await page.keyboard.press("Space");
   await expect(nav).toContainText("3/3");
   await expect(next).toBeDisabled();
@@ -201,11 +201,11 @@ test("approval counter buttons keep keyboard focus and shortcuts answer the sele
   // From the pager that showed it, its keys answer the card shown.
   await page.keyboard.press("1");
   await expect(nav).toContainText("2/2");
-  await expect(page.getByRole("region", { name: "Allow Command 3?" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Run echo 3?" })).toBeVisible();
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.keyboard.press("3");
   await expect(nav).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Allow Command 1?" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Run echo 1?" })).toBeVisible();
   await page.keyboard.press("1");
   await expect(page.getByTestId("approval-card")).toHaveCount(0);
   await expect(page.getByTestId("pane-status")).toHaveText("Stopped");

@@ -546,7 +546,8 @@ describe("waiting is never needs you", () => {
   const facts = { byId: {}, statusDetail: {}, now: NOW, clock };
 
   it("keeps every waiting worker's tone calm, on every surface", () => {
-    const { tones } = workerTones(ledger, [], facts);
+    const { tones, waiting: count } = workerTones(ledger, [], facts);
+    expect(count).toBe(Object.values(tones).filter((tone) => tone === "waiting").length);
     const waits = workerWaitings(ledger, facts);
     for (const entry of waiting) {
       expect(waits[entry.threadId], entry.threadId).toBeDefined();

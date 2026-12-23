@@ -535,7 +535,7 @@ export function NumberField({
     }
   };
   return (
-    <Field
+    <SettingRow
       label={label}
       htmlFor={id}
       {...(description === undefined ? {} : { description })}
@@ -573,6 +573,6 @@ export function NumberField({
           <DraftActions label={label} onSave={commit} onCancel={() => setDraft(undefined)} />
         )}
       </span>
-    </Field>
+    </SettingRow>
   );
 }

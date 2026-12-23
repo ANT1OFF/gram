@@ -1,6 +1,7 @@
 import type { SessionRestartData } from "@gram/contracts";
 import { RotateCw } from "lucide-react";
 
+import { readableNames } from "@/lib/machine-names";
 import { formatStamp } from "@/lib/time";
 import { useNow } from "@/lib/use-now";
 
@@ -24,7 +25,7 @@ export const sessionRestartLabel = (
       relocated.session === "carried"
         ? "the same conversation"
         : "a new session, given its recent turns";
-    return `Moved from ${relocated.from} to ${relocated.to} · ${what} · ${at}`;
+    return readableNames(`Moved from ${relocated.from} to ${relocated.to} · ${what} · ${at}`);
   }
   const lost = restart.conversationLost;
   if (lost !== undefined) {
@@ -35,7 +36,7 @@ export const sessionRestartLabel = (
   if (machine !== undefined) {
     const what = machine.continued === "turn" ? "continued the turn" : "resumed the session";
     const happened = machine.moved === true ? "moved to a new machine" : "restarted";
-    return `${machine.machine} ${happened} · ${what} · ${at}`;
+    return `${readableNames(machine.machine)} ${happened} · ${what} · ${at}`;
   }
   const why = restart.reason === "mcpConfig" ? "MCP config changed" : "config reloaded";
   return `Session restarted · ${why} · ${at}`;
@@ -62,7 +63,7 @@ export function SessionRestartMarker({ restart }: { restart: SessionRestartData 
     <div
       role="separator"
       aria-label={label}
-      title={restartTitle(restart)}
+      title={readableNames(restartTitle(restart))}
       data-testid="session-restart"
       className="my-3 flex w-full items-center gap-3 text-meta text-muted-foreground"
     >

@@ -1,11 +1,4 @@
-import {
-  autonomyOf,
-  type OrchestratorCharter,
-  type Project,
-  type ProjectId,
-  type WorkspaceId,
-  type WorkspaceState,
-} from "@gram/contracts";
+import { autonomyOf, type WorkspaceId, type WorkspaceState } from "@gram/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
@@ -14,86 +7,28 @@ import {
   ChevronRight,
   CirclePause,
   CirclePlay,
-  ListChecks,
   CopyPlus,
+  ListChecks,
   Trash2,
-  X,
 } from "lucide-react";
-import { lazy, Suspense, useId, useState } from "react";
-import { flushSync } from "react-dom";
+import { Suspense, useId, useState } from "react";
 
 import { useApi } from "@/api/context";
 import { Button } from "@/components/ui/button";
-import { oneOf } from "@/lib/one-of";
 import { cn } from "@/lib/utils";
 import { Expand } from "@/motion";
 import { AutonomyChip } from "@/orchestration/autonomy-chip";
-import { EnvironmentField } from "@/orchestration/environment-field";
-import { ModelsAllowedBy } from "@/composer/models";
-import { SwitchOrchestratorAction } from "@/orchestration/switch-orchestrator";
-import { ProjectScriptsEditor, ScriptsFileNote } from "@/scripts/project-scripts-editor";
-import { useThreadsStore } from "@/stores/threads";
+import { useOpenWork } from "@/orchestration/open-work";
 import { pauseText } from "@/thread/orchestration-model";
 import { useThreadDialogs } from "@/thread/thread-dialogs-store";
 
-import { useOpenWork } from "@/orchestration/open-work";
-import { DraftActions, SaveHint } from "./save-hint";
-import { AutonomyField } from "./autonomy-field";
-import { Field, inputCls, NumberField } from "./fields";
-import { MergeReviewPolicyField } from "./merge-review-policy-field";
-import { OtherWorkerModelsField } from "./other-worker-models-field";
-import { RouteAtLimitField } from "./route-at-limit-field";
-import { SendWorkField } from "./send-work-field";
-import { WorkerPackingField } from "./worker-packing-field";
-import { WatchDefaultBranchField } from "./watch-default-branch-field";
-import { IdleCompactField } from "./idle-compact-field";
-import { PauseAtLimitField } from "./pause-at-limit-field";
-import { RosterEditor } from "./roster-editor";
 import { RowMenuButton, type RowAction } from "./row-menu";
-import { RoutinesSection } from "./routines-section";
-import { SETTINGS_STACK, SettingsGroup } from "./settings-group";
-import { WorkerBriefFooterField } from "./worker-brief-footer-field";
-import { WorkerModeField } from "./worker-mode-field";
+import { SETTINGS_STACK } from "./settings-group";
 import { useWorkspaceChanges } from "./workspace-actions";
-import { WorkspaceReposField } from "./workspace-repos-field";
-import {
-  autonomyLevel,
-  draftOfWorkspace,
-  projectNameOf,
-  validateWorkspaceDraft,
-  withAutonomy,
-  withoutWorkspaceRepo,
-  withWorkerCap,
-  withWorkerMode,
-  withWorkspaceRepo,
-  workerModeLabel,
-  WORKERS_AT_ONCE,
-} from "./workspace-settings-model";
+import { WORKSPACE_SECTIONS, type SectionProps, type WorkspaceChanges } from "./workspace-sections";
 
-type Changes = ReturnType<typeof useWorkspaceChanges>;
-
-const ownModel = (model: OrchestratorCharter["orchestratorModel"]) =>
-  model === undefined || "tier" in model ? undefined : model;
-
-/** Shown in the sheet from the orchestrator rather than under Settings. */
-export interface WorkspaceSheetProps {
-  /** The heading's id, which names the sheet. */
-  readonly titleId: string;
-  readonly onClose: () => void;
-}
-
-/**
- * Settings → Workspaces → one workspace, or the same in the sheet from its orchestrator: its
- * repositories, how far it goes unasked, its models, how its pull requests merge, and the rest
- * folded under More options. Every change saves at once and says so with Undo.
- */
-export function WorkspaceSettingsPage({
-  workspaceId,
-  sheet,
-}: {
-  workspaceId: WorkspaceId;
-  sheet?: WorkspaceSheetProps;
-}) {
+/** One workspace's state, the projects its sections name, and what saves a change to it. */
+export function useWorkspaceSettings(workspaceId: WorkspaceId) {
   const api = useApi();
   const { data: workspaces, isPending } = useQuery({
     queryKey: ["workspaces"],
@@ -105,109 +40,70 @@ export function WorkspaceSettingsPage({
   });
   const state = workspaces?.find((each) => each.workspace.id === workspaceId);
   const changes = useWorkspaceChanges(state);
-  const holder = state?.workspace.orchestratorThreadId;
-  const orchestrator = useThreadsStore((store) =>
-    holder === undefined ? undefined : store.byId[holder]?.thread,
-  );
+  return { state, projects, changes, isPending };
+}
 
-  if (isPending) return <p className="text-reading text-muted-foreground">Loading workspace…</p>;
+/**
+ * Settings → Workspaces → one workspace, every section on one page and the rarer ones folded under
+ * More options. Every change saves at once and says so with Undo. From its orchestrator the same
+ * sections open in a dialog (`workspace-modal.tsx`).
+ */
+export function WorkspaceSettingsPage({ workspaceId }: { workspaceId: WorkspaceId }) {
+  const { state, projects, changes, isPending } = useWorkspaceSettings(workspaceId);
+
+  if (isPending) return <WorkspaceLoading />;
   if (state === undefined) {
     return (
-      <div data-testid="workspace-page-missing" className="flex flex-col gap-2 text-reading">
-        {sheet === undefined && <BackLink />}
-        <p className="text-muted-foreground">No such workspace. It may have been removed.</p>
+      <div className="flex flex-col gap-2 text-reading">
+        <BackLink />
+        <WorkspaceMissing />
       </div>
     );
   }
+  const section: SectionProps = { state, projects, changes, brief: false };
   return (
     <div data-testid="workspace-page" className={cn(SETTINGS_STACK, "text-reading")}>
-      <Header state={state} changes={changes} sheet={sheet} />
-      <Basics state={state} projects={projects} changes={changes} />
-      <SettingsGroup
-        label="Project scripts"
-        description="Build, test, dev and other commands, one click or key away."
-        learnMore="Each runs in the thread's own folder, in a terminal tab named after it. Pick one from Run script in a thread's header or the palette, or press its key."
-        keywords={[
-          "scripts",
-          "commands",
-          "build",
-          "test",
-          "lint",
-          "dev",
-          "run",
-          "package.json",
-          "makefile",
-        ]}
-        testId="workspace-scripts"
-      >
-        {state.workspace.projectIds.map((projectId) => (
-          <ProjectScriptsEditor
-            key={projectId}
-            projectId={projectId}
-            label={
-              state.workspace.projectIds.length > 1 ? projectNameOf(projects, projectId) : undefined
-            }
-            note={false}
-          />
-        ))}
-        <ScriptsFileNote projects={state.workspace.projectIds.length} />
-      </SettingsGroup>
-      <AutonomySection state={state} changes={changes} />
-      <SettingsGroup
-        label="Models"
-        description="Which models the orchestrator and its workers run on."
-        keywords={["roster", "worker models", "other models", "orchestrator model", "brief footer"]}
-      >
-        <ModelsAllowedBy profile={orchestrator?.profile}>
-          {orchestrator !== undefined && (
-            <SwitchOrchestratorAction
-              thread={orchestrator}
-              state={state}
-              saved={ownModel((changes.charter ?? state.charter).orchestratorModel)}
+      <header className="flex flex-col gap-2">
+        <BackLink />
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <h2
+            data-testid="workspace-page-title"
+            className="min-w-0 truncate font-heading text-heading font-medium"
+          >
+            {state.workspace.name}
+          </h2>
+          <WorkspaceMarks state={state} />
+          <div className="ms-auto flex shrink-0 items-center gap-1">
+            <PauseButton state={state} changes={changes} />
+            <Button
+              size="sm"
               disabled={changes.busy}
-            />
-          )}
-          <RosterEditor
-            charter={changes.charter ?? state.charter}
-            disabled={changes.busy || orchestrator?.sessionSwitch !== undefined}
-            onChange={(next) => void changes.saveCharter(next, "Models saved")}
-          />
-        </ModelsAllowedBy>
-        <OtherWorkerModelsField
-          charter={changes.charter ?? state.charter}
-          disabled={changes.busy}
-          onChange={(next, title) => void changes.saveCharter(next, title)}
-        />
-        <RouteAtLimitField
-          charter={changes.charter ?? state.charter}
-          disabled={changes.busy}
-          onChange={(next, title) => void changes.saveCharter(next, title)}
-        />
-        <WorkerBriefFooterField
-          charter={changes.charter ?? state.charter}
-          disabled={changes.busy}
-          onChange={(next, title) => void changes.saveCharter(next, title)}
-        />
-      </SettingsGroup>
-      <RoutinesSection state={state} projects={projects} changes={changes} />
-      <SettingsGroup
-        label="Reviews & merging"
-        description="What has to happen before a worker's pull request may merge."
-        keywords={["merge", "review", "solo", "bot"]}
-      >
-        <MergeReviewPolicyField
-          charter={changes.charter ?? state.charter}
-          disabled={changes.busy}
-          onChange={(next) => void changes.saveCharter(next, "Merge policy saved")}
-        />
-        <WatchDefaultBranchField
-          charter={changes.charter ?? state.charter}
-          disabled={changes.busy}
-          onChange={(next, title) => void changes.saveCharter(next, title)}
-        />
-      </SettingsGroup>
-      <MoreOptions state={state} changes={changes} />
+              onClick={() => void changes.openOrchestrator()}
+            >
+              Open orchestrator
+            </Button>
+            <WorkspaceMenu state={state} changes={changes} />
+          </div>
+        </div>
+        <WorkspaceNotices state={state} changes={changes} />
+      </header>
+      {WORKSPACE_SECTIONS.filter((each) => each.more !== true).map(({ id, View }) => (
+        <View key={id} {...section} />
+      ))}
+      <MoreOptions {...section} />
     </div>
+  );
+}
+
+export function WorkspaceLoading() {
+  return <p className="text-reading text-muted-foreground">Loading workspace…</p>;
+}
+
+export function WorkspaceMissing() {
+  return (
+    <p data-testid="workspace-page-missing" className="text-reading text-muted-foreground">
+      No such workspace. It may have been removed.
+    </p>
   );
 }
 
@@ -224,19 +120,58 @@ function BackLink() {
   );
 }
 
-function Header({
+/** What stands beside a workspace's name: how far it goes unasked, and that it is paused. */
+export function WorkspaceMarks({ state }: { state: WorkspaceState }) {
+  return (
+    <>
+      <AutonomyChip autonomy={autonomyOf(state.charter)} testId="workspace-autonomy" />
+      {state.paused !== undefined && (
+        <span
+          data-testid="workspace-paused"
+          className="inline-flex shrink-0 items-center gap-1 text-meta text-muted-foreground"
+        >
+          <CirclePause aria-hidden className="size-icon-chip" />
+          Paused
+        </span>
+      )}
+    </>
+  );
+}
+
+export function PauseButton({
   state,
   changes,
-  sheet,
 }: {
   state: WorkspaceState;
-  changes: Changes;
-  sheet: WorkspaceSheetProps | undefined;
+  changes: WorkspaceChanges;
+}) {
+  const running = state.paused === undefined;
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      disabled={changes.busy}
+      onClick={() => void changes.setPaused(running)}
+    >
+      {running ? <CirclePause data-icon="inline-start" /> : <CirclePlay data-icon="inline-start" />}
+      {running ? "Pause" : "Resume"}
+    </Button>
+  );
+}
+
+export function WorkspaceMenu({
+  state,
+  changes,
+  onLeave,
+}: {
+  state: WorkspaceState;
+  changes: WorkspaceChanges;
+  /** Closes the dialog this is in before another opens. */
+  onLeave?: () => void;
 }) {
   const navigate = useNavigate();
   const openWork = useOpenWork();
-  const { workspace, charter, paused } = state;
-  const workspaceId = workspace.id;
+  const { id: workspaceId, name } = state.workspace;
   const actions: RowAction[] = [
     {
       label: "Open work",
@@ -259,72 +194,27 @@ function Header({
       danger: true,
       disabled: changes.busy,
       onSelect: () => {
-        sheet?.onClose();
+        onLeave?.();
         useThreadDialogs.getState().open({ kind: "removeWorkspace", workspaceId });
       },
     },
   ];
+  return <RowMenuButton label={`Workspace ${name} actions`} actions={actions} />;
+}
+
+/** Why nothing new starts, and why the last change was refused. */
+export function WorkspaceNotices({
+  state,
+  changes,
+}: {
+  state: WorkspaceState;
+  changes: WorkspaceChanges;
+}) {
   return (
-    <header className="flex flex-col gap-2">
-      {sheet === undefined && <BackLink />}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <h2
-          id={sheet?.titleId}
-          data-testid="workspace-page-title"
-          className="min-w-0 truncate font-heading text-heading font-medium"
-        >
-          {workspace.name}
-        </h2>
-        <AutonomyChip autonomy={autonomyOf(charter)} testId="workspace-autonomy" />
-        {paused !== undefined && (
-          <span
-            data-testid="workspace-paused"
-            className="inline-flex items-center gap-1 text-meta text-muted-foreground"
-          >
-            <CirclePause aria-hidden className="size-icon-chip" />
-            Paused
-          </span>
-        )}
-        <div className="ms-auto flex shrink-0 items-center gap-1">
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={changes.busy}
-            onClick={() => void changes.setPaused(paused === undefined)}
-          >
-            {paused === undefined ? (
-              <CirclePause data-icon="inline-start" />
-            ) : (
-              <CirclePlay data-icon="inline-start" />
-            )}
-            {paused === undefined ? "Pause" : "Resume"}
-          </Button>
-          {sheet === undefined && (
-            <Button
-              size="sm"
-              disabled={changes.busy}
-              onClick={() => void changes.openOrchestrator()}
-            >
-              Open orchestrator
-            </Button>
-          )}
-          <RowMenuButton label={`Workspace ${workspace.name} actions`} actions={actions} />
-          {sheet !== undefined && (
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Close"
-              data-testid="workspace-sheet-close"
-              onClick={sheet.onClose}
-            >
-              <X aria-hidden />
-            </Button>
-          )}
-        </div>
-      </div>
-      {paused !== undefined && (
+    <>
+      {state.paused !== undefined && (
         <p data-testid="workspace-pause-reason" className="text-meta text-muted-foreground">
-          {pauseText(paused)}. Nothing new starts until you resume.
+          {pauseText(state.paused)}. Nothing new starts until you resume.
         </p>
       )}
       {changes.error !== undefined && (
@@ -332,266 +222,11 @@ function Header({
           {changes.error}
         </p>
       )}
-    </header>
+    </>
   );
 }
 
-function Basics({
-  state,
-  projects,
-  changes,
-}: {
-  state: WorkspaceState;
-  projects: readonly Project[];
-  changes: Changes;
-}) {
-  const { workspace } = state;
-  const homeId = useId();
-  const [error, setError] = useState<string>();
-  const [registering, setRegistering] = useState(false);
-  const nameOf = (id: ProjectId) => projectNameOf(projects, id);
-
-  const toggle = (projectId: ProjectId, included: boolean) => {
-    setError(undefined);
-    if (included) {
-      void changes.saveWorkspace(
-        withWorkspaceRepo(workspace, projectId),
-        `Added ${nameOf(projectId)}`,
-        setError,
-      );
-      return;
-    }
-    const result = withoutWorkspaceRepo(workspace, projectId);
-    if ("error" in result) {
-      setError(result.error);
-      return;
-    }
-    void changes.saveWorkspace(
-      result.input,
-      `Removed ${nameOf(projectId)} from ${workspace.name}`,
-      setError,
-    );
-  };
-
-  return (
-    <SettingsGroup
-      label="Basics"
-      description="The workspace's name and the repositories it covers."
-      keywords={["name", "repositories", "home repository"]}
-      testId="workspace-basics"
-    >
-      <NameField state={state} changes={changes} />
-      <WorkspaceReposField
-        workspace={workspace}
-        projects={projects}
-        busy={changes.busy}
-        error={error}
-        onToggle={toggle}
-        registering={registering}
-        onRegisteringChange={setRegistering}
-        onAdded={(project) =>
-          changes.saveWorkspace(
-            withWorkspaceRepo(workspace, project.id),
-            `Added ${project.name}`,
-            setError,
-          )
-        }
-      />
-      {workspace.projectIds.length > 1 && (
-        <Field
-          label="Home repository"
-          description="Where the orchestrator's own session runs."
-          htmlFor={homeId}
-        >
-          <select
-            id={homeId}
-            data-testid="workspace-home"
-            className={inputCls}
-            value={workspace.homeProjectId}
-            disabled={changes.busy || registering}
-            onChange={(event) => {
-              const homeProjectId = oneOf(workspace.projectIds, event.target.value);
-              if (homeProjectId === undefined) return;
-              const result = validateWorkspaceDraft(
-                { ...draftOfWorkspace(workspace), homeProjectId },
-                workspace.id,
-              );
-              if ("error" in result) return setError(result.error);
-              void changes.saveWorkspace(
-                result.input,
-                `${nameOf(homeProjectId)} is now home`,
-                setError,
-              );
-            }}
-          >
-            {workspace.projectIds.map((projectId) => (
-              <option key={projectId} value={projectId}>
-                {nameOf(projectId)}
-              </option>
-            ))}
-          </select>
-        </Field>
-      )}
-      <EnvironmentField
-        testId="workspace-environment"
-        description="What its machine installs and may reach. A change applies from its next start."
-        value={workspace.environment}
-        disabled={changes.busy}
-        onChange={(environment) => {
-          const result = validateWorkspaceDraft(draftOfWorkspace(workspace), workspace.id);
-          if ("error" in result) return setError(result.error);
-          void changes.saveWorkspace(
-            { ...result.input, environment: environment ?? null },
-            "Environment changed",
-            setError,
-          );
-        }}
-      />
-    </SettingsGroup>
-  );
-}
-
-function NameField({ state, changes }: { state: WorkspaceState; changes: Changes }) {
-  const { workspace } = state;
-  const id = useId();
-  const [draft, setDraft] = useState<string>();
-  const [error, setError] = useState<string>();
-  const hintId = useId();
-  const dirty = draft !== undefined && draft !== workspace.name;
-  const commit = () => {
-    if (draft === undefined) return;
-    const result = validateWorkspaceDraft(
-      { ...draftOfWorkspace(workspace), name: draft },
-      workspace.id,
-    );
-    if ("error" in result) {
-      setError(result.error);
-      return;
-    }
-    setDraft(undefined);
-    setError(undefined);
-    if (result.input.name !== workspace.name) {
-      void changes.saveWorkspace(result.input, `Renamed to ${result.input.name}`, setError);
-    }
-  };
-  const cancel = () => {
-    setDraft(undefined);
-    setError(undefined);
-  };
-  return (
-    <Field
-      label="Name"
-      description="Shown in the sidebar and the title bar."
-      htmlFor={id}
-      hint={dirty ? <SaveHint id={hintId} /> : undefined}
-    >
-      <span className="flex max-w-md items-center gap-2">
-        <input
-          id={id}
-          className={inputCls}
-          value={draft ?? workspace.name}
-          spellCheck={false}
-          autoComplete="off"
-          disabled={changes.busy}
-          aria-describedby={dirty ? hintId : undefined}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={commit}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing) flushSync(commit);
-            if (event.key === "Escape") cancel();
-          }}
-        />
-        {dirty && <DraftActions label="Name" onSave={commit} onCancel={cancel} />}
-      </span>
-      {error !== undefined && (
-        <p role="alert" className="text-meta text-destructive">
-          {error}
-        </p>
-      )}
-    </Field>
-  );
-}
-
-function AutonomySection({ state, changes }: { state: WorkspaceState; changes: Changes }) {
-  const charter = changes.charter ?? state.charter;
-  const [refusal, setRefusal] = useState<{
-    charter: OrchestratorCharter;
-    message: string;
-  }>();
-  const autonomyError = refusal?.charter === charter ? refusal.message : undefined;
-  return (
-    <SettingsGroup
-      label="Autonomy"
-      description="What may leave your machine without asking you."
-      keywords={["worker mode", "workers at once", "permission", "usage limit"]}
-    >
-      <AutonomyField
-        value={autonomyOf(charter)}
-        disabled={changes.busy}
-        error={autonomyError}
-        onChange={(autonomy) => {
-          setRefusal(undefined);
-          void changes.saveCharter(
-            withAutonomy(charter, autonomy),
-            `Autonomy set to ${autonomyLevel(autonomy).label}`,
-            (message) => setRefusal({ charter, message }),
-          );
-        }}
-      />
-      <WorkerModeField
-        value={charter.workerMode}
-        disabled={changes.busy}
-        onChange={(mode) => {
-          const next = withWorkerMode(charter, mode);
-          void changes.saveCharter(next, `Worker mode set to ${workerModeLabel(next.workerMode)}`);
-        }}
-      />
-      <NumberField
-        label={WORKERS_AT_ONCE.label}
-        description={WORKERS_AT_ONCE.description}
-        value={charter.maxConcurrentWorkers}
-        min={WORKERS_AT_ONCE.min}
-        step={WORKERS_AT_ONCE.step}
-        disabled={changes.busy}
-        onCommit={(value) => {
-          if (!changes.busy) {
-            void changes.saveCharter(
-              withWorkerCap(charter, value),
-              `Workers at once set to ${value}`,
-            );
-          }
-        }}
-      />
-      <PauseAtLimitField
-        charter={charter}
-        disabled={changes.busy}
-        onChange={(next, title) => void changes.saveCharter(next, title)}
-      />
-      <SendWorkField
-        charter={charter}
-        disabled={changes.busy}
-        onChange={(next, title) => void changes.saveCharter(next, title)}
-      />
-      <WorkerPackingField
-        workspaceId={state.workspace.id}
-        charter={charter}
-        disabled={changes.busy}
-        onChange={(next, title) => void changes.saveCharter(next, title)}
-      />
-      <IdleCompactField
-        charter={charter}
-        disabled={changes.busy}
-        onChange={(next, title) => void changes.saveCharter(next, title)}
-      />
-    </SettingsGroup>
-  );
-}
-
-const WorkspaceMoreFields = lazy(async () => ({
-  default: (await import("./workspace-more-fields")).WorkspaceMoreFields,
-}));
-
-function MoreOptions({ state, changes }: { state: WorkspaceState; changes: Changes }) {
+function MoreOptions(section: SectionProps) {
   const [open, setOpen] = useState(false);
   const id = useId();
   const [visited, setVisited] = useState(false);
@@ -620,7 +255,11 @@ function MoreOptions({ state, changes }: { state: WorkspaceState; changes: Chang
       <Expand open={open} id={id}>
         {visited && (
           <Suspense fallback={null}>
-            <WorkspaceMoreFields state={state} changes={changes} />
+            <div className={SETTINGS_STACK}>
+              {WORKSPACE_SECTIONS.filter((each) => each.more === true).map(({ id: key, View }) => (
+                <View key={key} {...section} />
+              ))}
+            </div>
           </Suspense>
         )}
       </Expand>

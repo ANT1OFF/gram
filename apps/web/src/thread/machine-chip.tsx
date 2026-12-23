@@ -2,7 +2,7 @@ import type { HostId, Thread } from "@gram/contracts";
 import { effectiveCheckout } from "@gram/contracts";
 
 import { Hint } from "@/components/hint";
-import { useEmbedShell } from "@/embed/store";
+import { useEmbedShell, useMachineNoun } from "@/embed/store";
 import { cn } from "@/lib/utils";
 import { tildify } from "@/new-thread/path";
 import { useHome } from "@/new-thread/use-folder";
@@ -13,7 +13,7 @@ import { MarkGlyph, useMachineMark } from "./machine-marker";
 
 /**
  * Where a thread on another machine runs, in the pane header: the machine's name, and that it is
- * offline when it is, then its folder there (`~` for its home), with the whole path and the
+ * offline when it is (a hosted machine nobody named goes unnamed, and unsaid while it is online), then its folder there (`~` for its home), with the whole path and the
  * machine's state on hover. Nothing for a thread on this machine; for one started before its
  * machine, that the machine is starting or that none came (`AwaitingMachineChip`).
  *
@@ -48,7 +48,9 @@ function PlacedChip({
   const reachable =
     mark?.name !== undefined && (mark.state === undefined || mark.state === "restoring");
   const home = useHome(reachable ? hostId : undefined);
+  const noun = useMachineNoun();
   if (mark === undefined) return null;
+  const unnamed = mark.machineId !== undefined;
   const name = mark.name ?? "another machine";
   const folder = reachable ? tildify(path, home) : path;
   const where = `Runs on ${name} in ${path}`;
@@ -57,29 +59,35 @@ function PlacedChip({
   const { hosted: _namedBesideItInstead, ...plain } = mark;
   return (
     <>
-      <Hint
-        label={label}
-        side="bottom"
-        render={
-          <span
-            data-testid="pane-machine"
-            data-machine-state={mark.state ?? "online"}
-            role="img"
-            aria-label={mark.state === undefined ? where : `${where}, ${mark.state}`}
-            className={cn(
-              "flex max-w-full min-w-0 items-center gap-1 text-meta",
-              mark.state === undefined ? "text-muted-foreground" : "text-foreground",
-              className,
+      {(!unnamed || mark.state !== undefined) && (
+        <Hint
+          label={label}
+          side="bottom"
+          render={
+            <span
+              data-testid="pane-machine"
+              data-machine-state={mark.state ?? "online"}
+              role="img"
+              aria-label={mark.state === undefined ? where : `${where}, ${mark.state}`}
+              className={cn(
+                "flex max-w-full min-w-0 items-center gap-1 text-meta",
+                mark.state === undefined ? "text-muted-foreground" : "text-foreground",
+                className,
+              )}
+            />
+          }
+        >
+          <MarkGlyph mark={plain} className="size-icon-chip shrink-0" />
+          <span className="flex h-lh min-w-0 flex-wrap gap-x-1 overflow-hidden">
+            {unnamed ? (
+              <span className="shrink-0 @max-sm:hidden @max-sm/titlebar:hidden">{noun}</span>
+            ) : (
+              <span className="max-w-full min-w-0 truncate">{name}</span>
             )}
-          />
-        }
-      >
-        <MarkGlyph mark={plain} className="size-icon-chip shrink-0" />
-        <span className="flex h-lh min-w-0 flex-wrap gap-x-1 overflow-hidden">
-          <span className="max-w-full min-w-0 truncate">{name}</span>
-          {mark.state !== undefined && <span className="shrink-0">{mark.state}</span>}
-        </span>
-      </Hint>
+            {mark.state !== undefined && <span className="shrink-0">{mark.state}</span>}
+          </span>
+        </Hint>
+      )}
       <Hint
         label={label}
         side="bottom"

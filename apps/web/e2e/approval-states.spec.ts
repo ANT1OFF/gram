@@ -9,7 +9,11 @@ test("a call held at its approval waits, then runs and finishes once allowed", a
   const card = page.getByTestId("approval-card");
   await card.waitFor();
   const row = page.locator('[data-testid="tool-card"][data-tool="Bash"]').last();
+  // The card shows the whole command, so the call's own row steps aside until it is answered.
+  await expect(card).toHaveAccessibleName("Push fix/flaky-retry?");
+  await expect(card.getByTestId("approval-subject")).toHaveText("git push origin fix/flaky-retry");
   await expect(row).toContainText("Waiting for your approval");
+  await expect(row).toBeHidden();
   await expect(row).not.toContainText("Running");
 
   // The buttons say what they do; "Always allow this rule…" saves nothing on its first press.
@@ -37,19 +41,23 @@ test("a call held at its approval waits, then runs and finishes once allowed", a
   await expect(done.last().locator('[title="Done"]')).toBeVisible();
 });
 
-test("the card sits under the row it decides, and its key 1 answers it there", async ({ page }) => {
+test("the card sits where the call it decides is, and its key 1 answers it there", async ({
+  page,
+}) => {
   await page.goto("/t/t-flaky");
   const card = page.getByTestId("approval-card");
   await card.waitFor();
-  // Drawn in the transcript, right under the waiting row, with no link down to it.
+  // Drawn in the transcript, in the place of the waiting row, with no link down to it.
   const slot = page.getByTestId("transcript").getByTestId("approval-slot");
   await expect(slot).toHaveCount(1);
   await expect(slot.getByTestId("approval-card")).toBeVisible();
   await expect(page.getByTestId("approval-place")).toHaveAttribute("data-inline", "true");
   await expect(page.getByTestId("approval-link")).toHaveCount(0);
-  const row = page.locator('[data-testid="tool-card"][data-tool="Bash"]').last();
-  const [rowBox, cardBox] = [await row.boundingBox(), await card.boundingBox()];
-  expect(cardBox!.y - (rowBox!.y + rowBox!.height)).toBeLessThan(16);
+  const call = await slot.getAttribute("data-tool-call-id");
+  const row = page.locator(`[data-testid="tool-card"][data-tool-call-id="${call}"]`);
+  await expect(row).toBeHidden();
+  const [block, cardBox] = [await slot.locator("..").boundingBox(), await card.boundingBox()];
+  expect(cardBox!.y - block!.y).toBeLessThan(16);
   // On screen and selected, it takes its key, measured when the key is pressed.
   expect(await card.evaluate((element) => element.closest("[hidden], [inert]"))).toBeNull();
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());

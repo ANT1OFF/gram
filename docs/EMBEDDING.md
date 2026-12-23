@@ -1217,6 +1217,24 @@ POST /embed/v1/thread-fresh-session
 - It is recorded as the person's `orchestrator.handoff`, and a thread on a machine started for one person is reached only for that person.
 - `404` for a thread the server doesn't have; `409` for one that isn't its workspace's orchestrator or can't take a fresh session now (another handoff running, parked, ended); `400` for a body that isn't one.
 
+## A workspace's settings, routines and features for a person
+
+The platform can read and change how the server's workspaces work for a person it signed in, as they would in the web app: the settings of the orchestrator's charter, routines, features and held briefs.
+
+```
+POST /embed/v1/workspace-controls
+{ "person": { "id": "user-7", "name": "Ada" }, "workspaceId": "...",
+  "control": { "action": "routine.save", "routine": { "name": "Triage", "brief": "...", "schedule": { "every": "day", "at": "09:00" } } } }
+→ 200 { "workspaces": [{ "id", "name", "projects", "paused", "settings", "routines", "features", "heldBriefs" }] }
+```
+
+- Without `control` it changes nothing and answers with every workspace the person may see, or the one named. With one, `workspaceId` may be left out only where there is a single workspace, and the answer is that workspace as it now stands.
+- `settings.change` takes `changes`: charter fields as the charter has them, `null` taking one away. `routines` has actions of its own, and `heavyStepsSet` is Gram's to write.
+- `routine.save` takes `routine`: a new one, or the fields to change on the one its `id` or name finds. A `schedule` replaces an `on` and the other way round; `off` is `true` or `false`. `routine.remove` and `routine.run` name one by id or name.
+- `pause` takes `paused`, for the workspace or one `feature`. `feature.stage` (`stage`, `note`), `feature.group` (`group`, none to take it out), `feature.rename` (`to`) and `feature.archive` name a `feature`; `brief.release` names a held brief's `id`.
+- Each change is recorded as the person's `workspace.<action>`. A workspace only another person may see isn't there for this one, one it may only read (`Thread.readers`) isn't changed (`409`), and one whose orchestrator works on another person's machine isn't changed.
+- `404` for no such workspace; `409`, with the reason, for a change it can't take now, one that moved under it, or a setting that isn't valid; `400` for a body that isn't one. Whether the person may is the platform's to decide first.
+
 ## A thread's open ports
 
 A person's own app can reach a dev server a thread runs on its joined machine, such as to open it on

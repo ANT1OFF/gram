@@ -363,6 +363,8 @@ export interface WorkerTones {
   readonly live: number;
   /** Of them, those whose tone is working. */
   readonly working: number;
+  /** Of them, those that wait on something that goes on by itself, such as checks. */
+  readonly waiting: number;
 }
 
 /**
@@ -389,6 +391,7 @@ export const workerTones = (
   const triage = triagedQuestions(ledger);
   const tones: Record<string, RailTone> = {};
   let working = 0;
+  let waiting = 0;
   for (const [threadId, entry] of entries) {
     const tone = liveWorkerTone(entry, {
       summary: byId[threadId],
@@ -400,8 +403,9 @@ export const workerTones = (
     });
     tones[threadId] = tone;
     if (tone === "working") working += 1;
+    if (tone === "waiting") waiting += 1;
   }
-  return { tones, live: entries.size, working };
+  return { tones, live: entries.size, working, waiting };
 };
 
 const planStepsLeftLine = (plan: WorkerLedgerEntry["plan"]): string => {

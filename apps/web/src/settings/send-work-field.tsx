@@ -27,7 +27,7 @@ export function SendWorkField({
     <div data-testid="send-work" data-value={on ? "on" : "off"}>
       <Toggle
         label="Send workers to servers"
-        description="Let the orchestrator run a worker on a server you're signed in to, as a thread of a workspace there. You approve each."
+        description="Run workers on servers you're signed in to. You approve each."
         keywords={["hosted", "server", "remote", "send", "worker", "cloud"]}
         learnMore={
           <p>

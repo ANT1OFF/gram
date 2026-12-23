@@ -330,7 +330,7 @@ describe("RequestCards", () => {
     view.rerender(cards({ spawnedBy: { threadId: "t-o" as ThreadId, feature: "rate-limits" } }));
     expect(screen.getByTestId("request-role").textContent).toBe("Worker · rate-limits");
     // The chip sits in the heading, while the card's accessible name stays the question asked.
-    expect(screen.getByTestId("approval-card").getAttribute("aria-label")).toBe("Allow Bash?");
+    expect(screen.getByTestId("approval-card").getAttribute("aria-label")).toBe("Push main?");
   });
 });
 

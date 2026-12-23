@@ -74,7 +74,8 @@ const CLUSTER_GAP = "ml-3 @max-2xl/titlebar:ml-1";
  * everything else in words, and the panel. Narrow, what the slot carries folds into "…" too, then
  * the icons that have an item there (Show activity, usage), and last Settings,
  * so nothing runs over anything at the chat's narrowest. Each destination has one entry here or in
- * the sidebar, never both.
+ * the sidebar, never both. A bar that starts as a path (`usePathBar`) has the side chat and Hide side
+ * panels in "…" at every width, and keeps the button only while the panels are hidden.
  */
 export function ShellTitlebar({
   sidebarShown,
@@ -129,6 +130,7 @@ export function ShellTitlebar({
   const roomy = useRoomySidebar();
   const host = useHostAttention();
   const pathBar = usePathBar();
+  const focusMode = useLayoutStore((s) => s.focusMode);
   const usageKept = useGramSettingKept("usage");
   const hostSettings = useEmbedShell(
     (s) => s.settings.gram !== undefined || (s.settings.pages?.length ?? 0) > 0,
@@ -341,6 +343,7 @@ export function ShellTitlebar({
             settings: !settings && !sidebarShown && navAway === undefined,
             usage: !beforeSetup && usageKept,
             sideChat: !settings && panelOffered ? barThreadId : undefined,
+            view: pathBar,
           }}
           className="[-webkit-app-region:no-drag]"
         />
@@ -358,12 +361,12 @@ export function ShellTitlebar({
         className="ml-1 flex shrink-0 items-center gap-0.5"
       >
         {!settings && <TitlebarOpenBeside threadId={barThreadId} />}
-        {!settings && panelOffered && (
+        {!settings && !pathBar && panelOffered && (
           <Foldable level={FOLD_VIEW} gap={2}>
             <SideChatToggle threadId={barThreadId} />
           </Foldable>
         )}
-        <FocusModeToggle />
+        {(!pathBar || focusMode) && <FocusModeToggle />}
         {panelOffered && (
           <ShellToggle
             icon={

@@ -35,6 +35,7 @@ import { AttentionPulse, Swap, TurnCompleteSheen } from "@/motion";
 import { orchestratorRowTitle } from "@/orchestration/tree-model";
 import { FinishedWorkerView } from "@/orchestration/finished-worker-view";
 import { useWorkspaces } from "@/orchestration/use-orchestration";
+import { LazyOrchestratorQuestions } from "@/orchestration/orchestrator-questions-lazy";
 import { OrchestratorBanner, OrchestratorChips, WorkerBanner } from "@/orchestration/worker-banner";
 import { besideShown, useBesideStore } from "@/orchestration/beside-store";
 import { BesideLinkScope } from "@/orchestration/beside-link";
@@ -570,6 +571,9 @@ function ThreadPane({
                   focused={focused}
                   thread={thread}
                 />
+                {thread.role === "orchestrator" && (
+                  <LazyOrchestratorQuestions workspaceId={thread.workspaceId} threadId={threadId} />
+                )}
                 <PaneLimitWaitLine thread={thread} store={chromeStore} />
                 <QueueList threadId={threadId} />
               </div>

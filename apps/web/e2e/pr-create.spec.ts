@@ -20,8 +20,10 @@ test("publishes a branch, opens its PR and shows the badge", async ({ page }) =>
   await dialog.getByRole("button", { name: "Create PR" }).click();
   await expect(dialog).toBeHidden();
 
-  // The PR strip shows the new PR, where its sidebar row used to.
+  // The panel tells the new PR, and with it hidden the PR strip does.
+  await expect(panel.getByTestId("pr-panel")).toContainText("#418");
+  await expect(panel.getByText("No PR for this branch")).toBeHidden();
+  await page.getByRole("button", { name: /^Hide right panel/ }).click();
   const badge = page.getByTestId("pr-row").getByTestId("pr-row-number");
   await expect(badge).toContainText("#418");
-  await expect(panel.getByText("No PR for this branch")).toBeHidden();
 });

@@ -1,5 +1,7 @@
 import type { Thread } from "@gram/contracts";
 
+import { readableNames } from "@/lib/machine-names";
+
 /**
  * How the wait stands: a machine is starting, one is starting again after the first didn't, or
  * none came (`failed`).
@@ -54,7 +56,7 @@ export const machineWait = (
     return {
       state: "failed",
       since: waiting.since,
-      sentence: failureSentence(waiting.failed.message),
+      sentence: readableNames(failureSentence(waiting.failed.message)),
     };
   }
   return { state: waiting.since > thread.createdAt ? "again" : "starting", since: waiting.since };

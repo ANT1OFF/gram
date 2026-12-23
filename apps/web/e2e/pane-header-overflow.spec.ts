@@ -12,17 +12,17 @@ for (const width of [880, 1440]) {
   }) => {
     await page.setViewportSize({ width, height: 720 });
     await page.goto("/t/t-flaky");
-    const panel = page.getByTestId("right-panel");
-    await openPanelTab(panel, "PR");
-    await expect(panel.getByTestId("pr-panel")).toBeVisible();
-    await page.evaluate(() => window.gramMock?.simulateUnpushed("t-flaky" as never, 2));
-    await expect(panel.getByTestId("pr-panel-push").getByRole("button")).toBeVisible();
     // Hidden from the PR strip, the PR's chips are the header's, and there are too many to fit.
     await page
       .getByTestId("pr-row")
       .getByRole("button", { name: /^Hide #412 / })
       .click();
     await expect(page.getByTestId("pr-row")).toHaveCount(0);
+    const panel = page.getByTestId("right-panel");
+    await openPanelTab(panel, "PR");
+    await expect(panel.getByTestId("pr-panel")).toBeVisible();
+    await page.evaluate(() => window.gramMock?.simulateUnpushed("t-flaky" as never, 2));
+    await expect(panel.getByTestId("pr-panel-push").getByRole("button")).toBeVisible();
     // Measured beside the Files tab's 352 px: a review opens wider, leaving the chat 800 px, and
     // the title bar then folds chips out of sight sooner (review-width.spec.ts).
     await openPanelTab(panel, "Files");

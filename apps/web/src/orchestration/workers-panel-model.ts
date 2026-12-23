@@ -109,6 +109,29 @@ const hostOfSummary = (summary: ThreadSummary | undefined): HostId | undefined =
   return checkout === undefined || isLocalHost(checkout) ? undefined : checkout.hostId;
 };
 
+/**
+ * Whether every listed worker whose thread is known and has its machine runs in the same place,
+ * so a machine's name would set none of them apart.
+ */
+export const onOneMachine = (
+  groups: ReadonlyArray<StatusGroup>,
+  byId: Readonly<Record<string, ThreadSummary | undefined>>,
+): boolean => {
+  const places = new Set<string>();
+  for (const group of groups)
+    for (const row of group.rows) {
+      const summary = byId[row.threadId];
+      if (summary === undefined || summary.thread.awaitingMachine !== undefined) continue;
+      const sent = summary.thread.sentTo;
+      places.add(
+        sent === undefined
+          ? (hostOfSummary(summary) ?? "here")
+          : `${sent.origin} ${sent.workspace}`,
+      );
+    }
+  return places.size <= 1;
+};
+
 /** A ⌘J row as the panel's: its dot, its words and its age. */
 export const panelRow = (
   row: WorkerRow,
