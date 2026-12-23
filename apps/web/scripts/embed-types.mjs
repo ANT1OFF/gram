@@ -127,6 +127,16 @@ export function writeDeclarations(outDir) {
       "",
     ].join("\n"),
   );
+  writeFileSync(
+    join(outDir, "gram-web-follow.d.ts"),
+    [
+      'import type { FollowTurn } from "./types/embed/contract.js";',
+      "",
+      "/** The turn a thread is on, for a page that shows it without the app. */",
+      "export declare const followTurn: FollowTurn;",
+      "",
+    ].join("\n"),
+  );
   writeFileSync(join(outDir, "gram-web-kit.d.ts"), 'export * from "./types/embed/kit.js";\n');
   writeFileSync(
     join(outDir, "gram-web-kit-lite.d.ts"),

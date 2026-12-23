@@ -1325,6 +1325,36 @@ export type ShellReply = Readonly<{
  */
 export type UseShellReply = (threadId: string | undefined) => ShellReply;
 
+/** A message of the turn a thread is on, as `followTurn` reads it. */
+export type FollowedMessage = Readonly<{
+  id: string;
+  role: string;
+  parts: ReadonlyArray<Readonly<{ type: string }>>;
+  metadata?: unknown;
+}>;
+
+/** What `followTurn` follows. */
+export type FollowTurnOptions = Readonly<{
+  /** The whole `ws(s)` address of the server's socket. */
+  socket: string;
+  threadId: string;
+  /** Ends it, and closes the socket. */
+  signal: AbortSignal;
+  /**
+   * The turn so far, called again as it grows, at most once a frame: the message that began it, then
+   * what followed, with what was sent into it meanwhile and without a subagent's messages. A message
+   * that did not change is the same object as before.
+   */
+  onTurn: (messages: readonly FollowedMessage[]) => void;
+}>;
+
+/**
+ * The turn a thread is on, for a page without the app: `@gram/web/follow` loads none of it and opens
+ * a socket of its own. Resolves when `signal` aborts, or when the server couldn't be reached a few
+ * times in a row, and rejects when there is no such thread for the reader.
+ */
+export type FollowTurn = (options: FollowTurnOptions) => Promise<void>;
+
 /** For a page or a switcher of the embedding app's: where the window is, and a way to move it. */
 export type UseShellLocation = () => {
   /** The path under the app, without `basePath`. */

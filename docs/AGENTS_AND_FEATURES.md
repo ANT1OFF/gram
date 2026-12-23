@@ -513,7 +513,9 @@ folder trust, which that home holds none of, and Gram drops `GROK_FOLDER_TRUST` 
 environment so trust can't be switched off. Nor does anything a session leaves in that home:
 each time `grok` starts, Gram empties it of all but its sessions (and their index), the link to
 your login, the worktrees its subagents work in, its agent id, logs and lock files, then writes its
-config again. A session's scheduled loops (its `resume_status.json`) aren't kept either. Grok
+config again. A session's scheduled loops (its `resume_status.json` and `resources_state.json`)
+aren't kept either, so none starts again by itself. The second also holds Grok's to-do list, so a
+resumed session starts with an empty one, though its conversation still names the items. Grok
 refuses its agent's own edits to that config, and shell writes that name a config path there (a
 redirect, `cp`, `tee`), in every mode. It doesn't see what a script the command runs writes.
 Bypass removes Gram's own card for those paths. Grok's native refusals still apply.

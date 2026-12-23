@@ -22,6 +22,7 @@ out. Nothing here changes the desktop app.
 | `gram-web-kit.js`         | Gram's own controls, for your pages (below).                                        |
 | `gram-web-kit-lite.js`    | The basic controls alone, for a page shown before Gram mounts (below).              |
 | `gram-web-kit-lite.css`   | The light kit's stylesheet: Gram's theme, base styles and fonts, and its controls'. |
+| `gram-web-follow.js`      | Follows a thread's turn for a page that shows it without the app (below).           |
 | `theme.css`               | The names of Gram's theme for your own Tailwind build (below).                      |
 | `classes.txt`             | Every class in `gram-web.css`, for that build to write again in one order (below).  |
 | `chunks/`, `assets/`      | What the entry loads later, found relative to it.                                   |
@@ -426,6 +427,19 @@ oldest first and without a subagent's, and `prompt`, the message they answer. Dr
 server doesn't have yet. It reads the thread's own feed while mounted, so pass `undefined` when
 no reply is due, which subscribes to nothing. `messages` is empty until the feed is read, and where
 the reader may not open the thread.
+
+A page that has not mounted Gram can follow a thread too. `followTurn` from `@gram/web/follow` opens a
+socket of its own and tells `onTurn` of the turn the thread is on as it grows: the message that began
+it, then the agent's, with anything sent into the turn meanwhile. It closes the socket when `signal`
+aborts. It is a build of its own, without the app. It stops by itself when the server can't be reached
+three times in a row, so it never keeps a stopped server under calls. Call it again when you want it
+to try again.
+
+```ts
+import { followTurn } from "@gram/web/follow";
+
+await followTurn({ socket: "wss://example.com/cells/acme/ws", threadId, signal, onTurn: draw });
+```
 
 ### A notice on a thread
 

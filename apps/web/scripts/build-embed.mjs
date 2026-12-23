@@ -24,6 +24,7 @@ const run = (label, bin, args) => {
 const binOf = (name, file) => join(dirname(require.resolve(`${name}/package.json`)), file);
 
 run("bundle", binOf("vite", "bin/vite.js"), ["build", "--config", "vite.embed.config.ts"]);
+run("follow", binOf("vite", "bin/vite.js"), ["build", "--config", "vite.follow.config.ts"]);
 // The light kit, on its own, beside the rest: a page that shows before Gram mounts loads this and
 // nothing of the app, so it keeps a budget (`kit-lite-budget.mjs`).
 run("light kit", binOf("vite", "bin/vite.js"), ["build", "--config", "vite.kit-lite.config.ts"]);
@@ -116,6 +117,7 @@ writeFileSync(
       sideEffects: true,
       exports: {
         ".": { types: "./gram-web.d.ts", default: "./gram-web.js" },
+        "./follow": { types: "./gram-web-follow.d.ts", default: "./gram-web-follow.js" },
         "./kit": { types: "./gram-web-kit.d.ts", default: "./gram-web-kit.js" },
         "./kit-lite": { types: "./gram-web-kit-lite.d.ts", default: "./gram-web-kit-lite.js" },
         "./kit-lite.css": "./gram-web-kit-lite.css",

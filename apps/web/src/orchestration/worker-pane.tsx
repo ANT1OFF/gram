@@ -455,9 +455,7 @@ function ToolRow({
           >
             <tool.icon aria-hidden className="size-icon-chip shrink-0" />
             {tool.label}
-            {tool.count !== undefined && (
-              <span className="tabular-nums opacity-80">{tool.count}</span>
-            )}
+            {tool.count !== undefined && <span className="tabular-nums">{tool.count}</span>}
             {off && (
               <span id={`${reasons}-${tool.id}`} className="sr-only">
                 {tool.off}

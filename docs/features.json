@@ -1129,7 +1129,8 @@
         "apps/web/src/embed/**",
         "packages/server/src/embedding/**",
         "apps/web/vite.embed.config.ts",
-        "apps/web/vite.kit-lite.config.ts"
+        "apps/web/vite.kit-lite.config.ts",
+        "apps/web/vite.follow.config.ts"
       ],
       "tests": ["packages/server/src/embedding/*.test.ts", "apps/web/e2e-embed/**"],
       "docs": ["docs/EMBEDDING.md", "docs/EMBEDDED_WEB_APP.md"]
