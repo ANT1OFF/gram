@@ -12,7 +12,7 @@ import {
 } from "@/embed/store";
 import { cn } from "@/lib/utils";
 import { SEGMENT_SLAB } from "@/lib/selection";
-import { useAskedQuestions } from "@/orchestration/ask-stack";
+import { useOrchestratorQuestions } from "@/orchestration/use-orchestrator-questions";
 import { useOpenWork } from "@/orchestration/open-work";
 import { openWorkspaceSettings } from "@/settings/workspace-sheet";
 import { isNewForm, newFormName } from "@/shell/new-form-name";
@@ -165,7 +165,7 @@ const PLACE_ICON = { orchestrator: Network, work: ListChecks, memory: Brain } as
 export function TitlebarPathViews({ solo }: { solo: boolean }) {
   const places = useWorkspacePlaces(solo);
   const workspaceId = useViewWorkspace()?.workspace.id;
-  const asked = useAskedQuestions(workspaceId).questions.length;
+  const asked = useOrchestratorQuestions(workspaceId).length;
   const settings = `${useThreadsWorkspaceNoun()} settings`;
   if (places === undefined || workspaceId === undefined) return null;
   return (

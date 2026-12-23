@@ -4,7 +4,7 @@
   "kitLiteKb": 240,
   "routeKb": {
     "default": 140,
-    "t/$threadId": 1060,
+    "t/$threadId": 1044,
     "settings.agents": 296,
     "new": 420,
     "settings.workspaces_.$workspaceId": 336,

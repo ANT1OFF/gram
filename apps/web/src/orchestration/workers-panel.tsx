@@ -17,7 +17,7 @@ import { useThreadsStore } from "@/stores/threads";
 
 import { askKeysByThread } from "./ask-model";
 import { firstTool, keepBeside, openRecordBeside, useBesideStore } from "./beside-store";
-import { useAskedQuestions, useWorkspaceAsks } from "./ask-stack";
+import { useWorkspaceAsks } from "./ask-stack";
 import { useAnsweredWorkers } from "./needs-you-store";
 import { useOverviewFeatures } from "./use-overview-features";
 import { useMessageOrchestrator } from "./message-orchestrator";
@@ -32,6 +32,7 @@ import { ClashLine, useSharedWork } from "./work-shared";
 import { useNeedsYouIn } from "./use-needs-you";
 import { useOrchestratorLedgers, useWorkspaces } from "./use-orchestration";
 import { QuestionRows } from "./orchestrator-questions";
+import { useOrchestratorQuestions } from "./use-orchestrator-questions";
 import { usePlacedGroups } from "./use-placed-groups";
 import { WorkersDocs } from "./workers-docs";
 import {
@@ -183,7 +184,7 @@ export function WorkersPanel({
   }, [all, shown, work, person]);
   const searching = query !== undefined && query.trim() !== "";
   const matches = groups.some((group) => group.rows.length > 0);
-  const questions = useAskedQuestions(workspaceId).questions;
+  const questions = useOrchestratorQuestions(workspaceId);
   const none =
     !searching &&
     held.length === 0 &&

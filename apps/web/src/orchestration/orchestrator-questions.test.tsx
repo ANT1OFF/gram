@@ -8,6 +8,7 @@ import { renderInRouter } from "@/panels/test-utils";
 import { memoryAskOf } from "./ask-model";
 import { resetDerivedAsks, useDerivedAsks } from "./needs-you-store";
 import { OrchestratorQuestions } from "./orchestrator-questions";
+import { LazyOrchestratorQuestions } from "./orchestrator-questions-lazy";
 
 const WORKSPACE = "ws-1" as WorkspaceId;
 const ORCHESTRATOR = "t-o" as ThreadId;
@@ -57,4 +58,14 @@ it("shows nothing without a question, and takes several in turn", async () => {
   asked("Which close?");
   await waitFor(() => expect(card()?.textContent).toContain("Question for you"));
   expect(card()?.textContent).toContain("Which close?");
+});
+
+it("draws the card in the chat once a question comes in", async () => {
+  await renderInRouter(
+    <LazyOrchestratorQuestions workspaceId={WORKSPACE} threadId={ORCHESTRATOR} />,
+    { api: {} },
+  );
+  expect(card()).toBeNull();
+  asked("Which database?");
+  await waitFor(() => expect(card()?.textContent).toContain("Which database?"));
 });

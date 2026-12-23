@@ -8,12 +8,12 @@ import { attr, ringWhenDrawn } from "@/lib/ring-when-drawn";
 import { cn } from "@/lib/utils";
 import { useOpenThread } from "@/shell/thread-switcher";
 
-import { useAskedQuestions } from "./ask-stack";
 import { memoryId } from "./ask-model";
 import type { MemoryQuestion } from "./memory-model";
 import { briefTitle } from "./needs-you-items";
 import { memoryQuestionCard } from "./question-card-model";
 import { OpenQuestion, useMemoryQuestionAnswer } from "./question-entry";
+import { useOrchestratorQuestions } from "./use-orchestrator-questions";
 import { ROW_GRID } from "./workers-group";
 
 const CARD = "orchestrator-question";
@@ -52,7 +52,7 @@ export function OrchestratorQuestions({
   workspaceId: WorkspaceId | undefined;
   threadId: ThreadId;
 }) {
-  const questions = useAskedQuestions(workspaceId).questions;
+  const questions = useOrchestratorQuestions(workspaceId);
   if (workspaceId === undefined || questions.length === 0) return null;
   return <QuestionPager workspaceId={workspaceId} threadId={threadId} questions={questions} />;
 }
