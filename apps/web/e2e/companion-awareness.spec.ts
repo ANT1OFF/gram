@@ -242,13 +242,21 @@ test("at rest the header keeps its topic and status; Look sits in the box and sh
   await expect(row).toBeVisible();
   await expect(row.locator(".companion-topic")).toBeVisible();
   await expect(bubble.getByTestId("companion-peek")).toBeHidden();
-  const form = (await bubble.locator("form").boundingBox())!;
-  const asks = (await bubble.getByTestId("companion-ask-stack").boundingBox())?.height ?? 0;
-  const talk = (await bubble.getByTestId("companion-history").boundingBox())?.height ?? 0;
-  const box = (await bubble.boundingBox())!;
-  expect(
-    box.height - form.height - asks - talk - (await row.boundingBox())!.height,
-  ).toBeLessThanOrEqual(48);
+  await expect(bubble.locator("form")).toBeVisible();
+  const spacing = await bubble.evaluate(async (panel) => {
+    await document.fonts.ready;
+    await Promise.allSettled(panel.getAnimations().map((animation) => animation.finished));
+    const height = (selector: string) =>
+      panel.querySelector(selector)?.getBoundingClientRect().height ?? 0;
+    return (
+      panel.getBoundingClientRect().height -
+      height("form") -
+      height('[data-testid="companion-ask-stack"]') -
+      height('[data-testid="companion-history"]') -
+      height(".companion-toprow")
+    );
+  });
+  expect(spacing).toBeLessThanOrEqual(48);
 
   await expect(row.getByTestId("companion-look")).toHaveCount(0);
   const look = bubble.getByTestId("companion-look");
