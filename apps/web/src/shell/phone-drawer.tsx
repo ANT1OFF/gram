@@ -13,6 +13,7 @@ import {
   shownCount,
   shownNavigation,
   useEmbedShell,
+  useHostFrame,
   useRoomySidebar,
   useThreadsListed,
 } from "@/embed/store";
@@ -64,12 +65,15 @@ export function PhoneMenuButton() {
   const name = useDrawerName();
   const roomy = useRoomySidebar();
   const attention = useEmbedShell((s) => s.attention);
+  const frame = useHostFrame();
   const counted = useMenuCounts();
   const hostCount = shownCount(attention?.count);
+  const openMenu = frame?.onNavigation ?? (() => usePhoneDrawer.getState().setOpen(true));
   const words =
-    hostCount !== undefined
+    frame?.waiting ??
+    (hostCount !== undefined
       ? attentionWords(hostCount, attention?.label)
-      : counted.map((item) => `${item.label} ${item.count}`).join(", ");
+      : counted.map((item) => `${item.label} ${item.count}`).join(", "));
   const waiting = roomy && words !== "";
   if (roomy)
     return (
@@ -80,7 +84,7 @@ export function PhoneMenuButton() {
         aria-expanded={open}
         data-testid="phone-menu"
         className={ROUND}
-        onClick={() => usePhoneDrawer.getState().setOpen(true)}
+        onClick={openMenu}
       >
         <MenuIcon aria-hidden />
         {waiting && (
@@ -101,7 +105,7 @@ export function PhoneMenuButton() {
       aria-expanded={open}
       data-testid="phone-menu"
       className="size-11 shrink-0 text-muted-foreground"
-      onClick={() => usePhoneDrawer.getState().setOpen(true)}
+      onClick={openMenu}
     >
       <MenuIcon aria-hidden />
     </Button>

@@ -3,35 +3,32 @@
 // stops it, and leaves the folder readable for everyone. Fails the build when the server doesn't
 // start or leaves no cache.
 //
-//   node docker/build-compile-cache.mjs <cache folder>
+//   node docker/build-compile-cache.mjs <cache folder> <the server's file>
 import { spawn } from "node:child_process";
-import { chmodSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 const START_LIMIT_MS = 180_000;
-const [cache] = process.argv.slice(2);
-if (cache === undefined) throw new Error("usage: build-compile-cache.mjs <cache folder>");
+const LEAST_BYTES = 1_000_000;
+const [cache, entry] = process.argv.slice(2);
+if (cache === undefined || entry === undefined)
+  throw new Error("usage: build-compile-cache.mjs <cache folder> <the server's file>");
 
 const scratch = mkdtempSync(join(tmpdir(), "gram-compile-cache-"));
-const server = spawn(
-  process.execPath,
-  [fileURLToPath(new URL("../packages/server/src/main.ts", import.meta.url))],
-  {
-    env: {
-      PATH: process.env.PATH,
-      HOME: scratch,
-      GRAM_DATA_DIR: join(scratch, "data"),
-      GRAM_EMBEDDING: "1",
-      GRAM_FAKE_AGENT: "0",
-      GRAM_HEADLESS: "1",
-      GRAM_PORT: "0",
-      NODE_COMPILE_CACHE: cache,
-    },
-    stdio: ["ignore", "pipe", "inherit"],
+const server = spawn(process.execPath, [entry], {
+  env: {
+    PATH: process.env.PATH,
+    HOME: scratch,
+    GRAM_DATA_DIR: join(scratch, "data"),
+    GRAM_EMBEDDING: "1",
+    GRAM_FAKE_AGENT: "0",
+    GRAM_HEADLESS: "1",
+    GRAM_PORT: "0",
+    NODE_COMPILE_CACHE: cache,
   },
-);
+  stdio: ["ignore", "pipe", "inherit"],
+});
 
 let started = false;
 let output = "";
@@ -52,10 +49,12 @@ if (!started) {
   throw new Error(`the server ended (${code}) before it started`);
 }
 
-let files = 0;
-for (const entry of readdirSync(cache, { recursive: true, withFileTypes: true })) {
-  chmodSync(join(entry.parentPath, entry.name), entry.isDirectory() ? 0o755 : 0o644);
-  if (entry.isFile()) files += 1;
+let bytes = 0;
+for (const found of readdirSync(cache, { recursive: true, withFileTypes: true })) {
+  const path = join(found.parentPath, found.name);
+  chmodSync(path, found.isDirectory() ? 0o755 : 0o644);
+  if (found.isFile()) bytes += statSync(path).size;
 }
-if (files < 1000) throw new Error(`the server left ${files} compiled files, too few to be its own`);
-console.log(`compile cache: ${files} files`);
+if (bytes < LEAST_BYTES)
+  throw new Error(`the server left ${bytes} bytes of compiled code, too few to be its own`);
+console.log(`compile cache: ${bytes} bytes`);

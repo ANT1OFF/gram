@@ -105,6 +105,8 @@ export const InFlightDigest = Schema.Struct({
   tidyNoted: Schema.optionalKey(Schema.Array(Schema.String)),
   /** `interfacesRead` once it is acknowledged. */
   interfacesRead: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  /** `wordsTold` once it is acknowledged. */
+  wordsTold: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   /** Epoch ms the ledger was read for it. */
   claimedAt: Schema.Number,
   /** It told of the orchestrator's limit wait (`OutboxState.limited`), dropped on acknowledgment. */
@@ -551,6 +553,11 @@ export const OutboxState = Schema.Struct({
    * an acknowledged digest. A handoff drops it, since the fresh session has read none.
    */
   interfacesRead: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  /**
+   * By thread id, a hash of the words of that worker's row this orchestrator thread last took
+   * (`digestInput`). A new orchestrator thread has taken none.
+   */
+  wordsTold: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   /** The first digest of this orchestrator thread has been acknowledged. */
   booted: Schema.Boolean,
   snapshot: Snapshot,

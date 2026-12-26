@@ -90,7 +90,7 @@ export const makeLostContinuation = (
         endedByAFailedMove.delete(threadId);
         if ((yield* store.listQueue(threadId)).length > 0) return;
         if (!(yield* takeBootContinuation(runtimes, threadId, true))) return;
-        const input = { text: LOST_MACHINE_CONTINUATION, author: "server" } as const;
+        const input = { text: LOST_MACHINE_CONTINUATION, author: "server", wordsFrom: [] } as const;
         if (yield* resumeAfterMachineLost(store, runtimes, threadId, input.text)) return;
         yield* runtimes.sendNotice(threadId, MACHINE_LOST_KEY, input);
       }).pipe(

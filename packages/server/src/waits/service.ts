@@ -28,8 +28,10 @@ import * as Semaphore from "effect/Semaphore";
 import { randomUUID } from "node:crypto";
 import { ActingPerson } from "../embedding/person.ts";
 import { EventHub } from "../events/event-hub.ts";
+import { makeWaitChangers } from "./changers.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import type { WaitResolution } from "../persistence/wait-resolution.ts";
+import { TurnAnswers } from "../runtime/turn-answers.ts";
 
 /** What an item is made of, as whoever adds it writes it; plain and within limits already. */
 export interface WaitDraft {
@@ -65,6 +67,12 @@ interface WaitPut {
   readonly item: WaitItem;
   readonly previous?: WaitItem | undefined;
   readonly open: number;
+}
+
+/** An item as `list_waits` reads it. */
+export interface ListedWait {
+  readonly item: WaitItem;
+  readonly others: boolean;
 }
 
 export interface ThreadWaitsShape {
@@ -125,14 +133,22 @@ export interface ThreadWaitsShape {
     },
   ): Effect.Effect<{ readonly item: WaitItem; readonly changed: boolean }, NotFound>;
   /**
-   * The note for the next message the agent reads (`waitNoteText`), and the items it tells of;
+   * The note for the next message the agent reads (`waitNoteText`), which `ActingPerson` wrote, and the items it tells of;
    * `undefined` with no news. Leaves out what `pending` already tells, as it was then. Records nothing: `heard` does, once the agent has the
    * message.
    */
   draftNote(
     threadId: ThreadId,
     pending: ReadonlyArray<WaitItem>,
-  ): Effect.Effect<{ readonly note: string; readonly news: ReadonlyArray<WaitItem> } | undefined>;
+  ): Effect.Effect<
+    | {
+        readonly note: string;
+        readonly news: ReadonlyArray<WaitItem>;
+        /** Whose changes the note tells of (`makeWaitChangers`). */
+        readonly by: ReadonlySet<string | undefined>;
+      }
+    | undefined
+  >;
   /** Records that the agent heard of `items` as they were in the note it took. */
   heard(threadId: ThreadId, items: ReadonlyArray<WaitItem>): Effect.Effect<void>;
   /**
@@ -150,13 +166,16 @@ export interface ThreadWaitsShape {
    */
   uncarried(threadId: ThreadId, items: ReadonlyArray<WaitItem>): Effect.Effect<void>;
   /**
-   * The thread's items, open or `all`, for `list_waits`: the agent has heard of those it answers, unless `heard` is false, as when its orchestrator reads them.
+   * The thread's items, open or `all`, for `list_waits`, each with whether someone who may not be
+   * the user of `reader` had a hand in it. The agent has heard of those it answers, and whoever
+   * changed what was news to it counts as heard in its turn (`TurnAnswers`), unless `reader` is
+   * another thread, its orchestrator.
    */
   listForAgent(
     threadId: ThreadId,
     which: WaitListState | "deleted",
-    heard?: boolean,
-  ): Effect.Effect<ReadonlyArray<WaitItem>>;
+    reader?: ThreadId,
+  ): Effect.Effect<ReadonlyArray<ListedWait>>;
   /** Late-bound by the runtimes, which depend on this service. */
   bindTranscript(transcript: WaitTranscript): Effect.Effect<void>;
   /**
@@ -168,6 +187,9 @@ export interface ThreadWaitsShape {
 
 /** Which version of an item this is: any change to it, Done and Undo included, moves it on. */
 export const waitRevision = (item: Pick<WaitItem, "revision">): number => item.revision ?? 0;
+
+const versionOf = (item: WaitItem): string =>
+  `${item.id}:${waitRevision(item)}:${item.resolvedAt ?? ""}`;
 
 const newWaitId = (): WaitId => Schema.decodeSync(WaitId)(`w-${randomUUID().slice(0, 8)}`);
 
@@ -192,6 +214,42 @@ export class ThreadWaits extends Context.Service<ThreadWaits, ThreadWaitsShape>(
       const store = yield* ThreadStore;
       const hub = yield* EventHub;
       const writes = yield* Semaphore.make(1);
+      const changers = makeWaitChangers();
+      const authorsOf = (
+        threadId: ThreadId,
+        by: WaitResolution["by"],
+        otherThread: ThreadId | undefined,
+      ): Effect.Effect<ReadonlyArray<string | undefined>> => {
+        if (by === "user") return Effect.map(ActingPerson, (person) => [person]);
+        if (by === "helper") return Effect.map(store.lastSender(threadId), (person) => [person]);
+        return Effect.succeed(otherThread === undefined ? [] : [undefined]);
+      };
+
+      const countNewsInTurn = (threadId: ThreadId, items: ReadonlyArray<Pick<WaitItem, "id">>) =>
+        Effect.gen(function* () {
+          const ids = new Set(items.map((item) => item.id));
+          const news = (yield* store.listWaitNews(threadId)).filter((item) => ids.has(item.id));
+          const turn = news.length === 0 ? undefined : yield* store.lastTurn(threadId);
+          if (turn !== undefined) {
+            const answers = yield* TurnAnswers;
+            const people = news.flatMap((item) => [...changers.of(threadId, item)]);
+            for (const person of people) answers.note(turn.id, person);
+            yield* store.addThreadWords(threadId, { people });
+          }
+          return new Set(news.map((item) => item.id));
+        });
+
+      const noteBeforeStoring = (
+        threadId: ThreadId,
+        id: WaitId,
+        by: WaitResolution["by"],
+        otherThread: ThreadId | undefined,
+      ) =>
+        Effect.gen(function* () {
+          const authors = yield* authorsOf(threadId, by, otherThread);
+          if (authors.length === 0) yield* countNewsInTurn(threadId, [{ id }]);
+          for (const person of authors) changers.changed(threadId, id, person);
+        });
       const asides = yield* FiberSet.make<void>();
       let transcript: WaitTranscript | undefined;
 
@@ -293,6 +351,11 @@ export class ThreadWaits extends Context.Service<ThreadWaits, ThreadWaitsShape>(
                 ...drawn,
                 ...(messageId === undefined ? {} : { messageId }),
               };
+              if (adds) {
+                changers.added(threadId, item.id, yield* authorsOf(threadId, source, editor));
+              } else {
+                yield* noteBeforeStoring(threadId, item.id, source, editor);
+              }
               yield* store.putWait(
                 threadId,
                 item,
@@ -330,8 +393,13 @@ export class ThreadWaits extends Context.Service<ThreadWaits, ThreadWaitsShape>(
                 const open = (yield* store.listWaits(threadId)).length;
                 if (open >= MAX_OPEN_WAITS) return yield* new WaitsFull({ open });
               }
+              const by = resolution?.by ?? "user";
+              const changed = (before.resolvedAt === undefined) === (resolution !== undefined);
+              const agentHearsOfIt = by === "agent" && resolution?.thread === undefined;
+              if (changed || agentHearsOfIt) {
+                yield* noteBeforeStoring(threadId, id, by, resolution?.thread);
+              }
               const item = yield* store.resolveWait(threadId, id, resolution);
-              const changed = before.resolvedAt !== item.resolvedAt;
               if (changed) {
                 if (changing !== undefined) yield* changing;
                 yield* publish(threadId);
@@ -345,6 +413,7 @@ export class ThreadWaits extends Context.Service<ThreadWaits, ThreadWaitsShape>(
             Effect.gen(function* () {
               const before = yield* store.getWait(threadId, id);
               if (before.deletedAt !== undefined) return { item: before, changed: false };
+              yield* noteBeforeStoring(threadId, id, change.by, change.thread);
               const resolved =
                 before.resolvedAt === undefined
                   ? yield* store.resolveWait(threadId, id, {
@@ -374,12 +443,22 @@ export class ThreadWaits extends Context.Service<ThreadWaits, ThreadWaitsShape>(
           ),
         draftNote: (threadId, pending) =>
           Effect.gen(function* () {
-            const told = new Set(pending.map((item) => `${item.id}:${item.resolvedAt ?? ""}`));
+            const told = new Set(pending.map(versionOf));
+            const openBeforeNews = yield* store.listWaits(threadId);
             const news = (yield* store.listWaitNews(threadId)).filter(
-              (item) => !told.has(`${item.id}:${item.resolvedAt ?? ""}`),
+              (item) => !told.has(versionOf(item)),
             );
-            const note = waitNoteText(news, yield* store.listWaits(threadId));
-            return note === undefined ? undefined : { note, news };
+            const writer = yield* ActingPerson;
+            const by = news.map((item) => ({ item, people: changers.of(threadId, item) }));
+            const others = by.filter(({ people }) => [...people].some((each) => each !== writer));
+            const note = waitNoteText(
+              news,
+              openBeforeNews,
+              new Set(others.map(({ item }) => item.id)),
+            );
+            return note === undefined
+              ? undefined
+              : { note, news, by: new Set(by.flatMap(({ people }) => [...people])) };
           }),
         heard: (threadId, items) => store.markWaitsTold(threadId, items, Date.now()),
         carried: (threadId, items) =>
@@ -394,17 +473,22 @@ export class ThreadWaits extends Context.Service<ThreadWaits, ThreadWaitsShape>(
           items.length === 0
             ? Effect.void
             : Effect.suspend(() => store.restoreWaitWakes(threadId, items, Date.now())),
-        listForAgent: (threadId, which, heard = true) =>
+        listForAgent: (threadId, which, reader = threadId) =>
           Effect.gen(function* () {
             const items = yield* store.listWaits(threadId, which);
-            if (!heard) return items;
-            const news = new Set((yield* store.listWaitNews(threadId)).map((item) => item.id));
+            const user = yield* store.lastSender(reader);
+            const listed = items.map((item) => ({
+              item,
+              others: [...changers.of(threadId, item)].some((each) => each !== user),
+            }));
+            if (reader !== threadId) return listed;
+            const news = yield* countNewsInTurn(threadId, items);
             yield* store.markWaitsTold(
               threadId,
               items.filter((item) => news.has(item.id)),
               Date.now(),
             );
-            return items;
+            return listed;
           }),
         bindTranscript: (bound) =>
           Effect.sync(() => {

@@ -1340,7 +1340,8 @@ test.describe("on a phone", () => {
     // The button and the New pill share the foot's one line, and neither is cut by the menu's edge.
     const foot = await page.getByTestId("phone-menu-foot").boundingBox();
     const button = await you.boundingBox();
-    expect(button?.height).toBeGreaterThanOrEqual(44);
+    // To a tenth of a pixel, as e2e/size.ts says why.
+    expect(Math.round(button!.height * 10) / 10).toBeGreaterThanOrEqual(44);
     expect((button?.x ?? 0) + (button?.width ?? 0)).toBeLessThan(
       (foot?.x ?? 0) + (foot?.width ?? 0),
     );

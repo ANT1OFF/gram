@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { sizeOf } from "./size";
+
 // The companion over Gram's page: the page stays mounted and editable beneath it, keeps its draft,
 // caret and scroll, takes the keyboard back when the companion closes, and never sees a key pressed
 // in the companion. Mod+Enter sends once and goes back; a decision keeps its place as asks arrive.
@@ -436,14 +438,13 @@ test("at 1024 × 640 with larger text, the chat and a long decision fit and the 
   const chat = await inView("companion-bubble");
   expect(chat.width).toBeLessThan(1024 / 2);
   const more = page.getByTestId("companion-ask-more");
-  if ((await more.count()) > 0)
-    expect((await more.boundingBox())!.height).toBeGreaterThanOrEqual(28);
+  if ((await more.count()) > 0) expect((await sizeOf(more)).height).toBeGreaterThanOrEqual(28);
   await openAsk(page, "Which of these");
   await inView("companion-decide");
   await expect(page.getByTestId("companion-decide-title")).toBeFocused();
   await expect(page.getByTestId("companion-decide-title")).toContainText("Which of these");
   for (const option of await page.getByTestId("companion-decide-option").all())
-    expect((await option.boundingBox())!.height).toBeGreaterThanOrEqual(28);
+    expect((await sizeOf(option)).height).toBeGreaterThanOrEqual(28);
 
   // Away from the companion, the page is what a click lands on.
   const free = await page.evaluate(() => {

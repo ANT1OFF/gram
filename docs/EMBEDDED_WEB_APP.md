@@ -103,6 +103,10 @@ calls it made before its text, drawn as finished calls and by your `toolCards` w
 so a preview shows a tool card in its thread; `working: true` leaves the thread mid-turn. It is
 ignored with a real server.
 
+`shell.onThread` hears the id of the thread the window is on, once as the app starts and then
+whenever it changes, and `undefined` on a page that is no thread's. It is told in every layout,
+whatever the sidebar shows. A thread inside a page of yours isn't told.
+
 The answer is a handle: `shell` says `"on"` or `"off"` (whether the server took your additions),
 `update` replaces what it names of the navigation, the switcher, `threads`, `panel`, `threadsPage`, `newEntry` and `document` and keeps the rest
 (`update({ navigation })` changes counts and keeps the switcher; a key given as `undefined` takes
@@ -221,6 +225,12 @@ it, so an app that listens for Esc itself (to close a sheet of its own) sees it:
 whose `defaultPrevented` is set. The arrow keys that step between workers act only with the keys
 in the pane's head.
 
+**Starting work, on your own pages.** `newForms: { thread, task, workspace, keeps }` puts your page
+at `/new`, `/new-task` or `/new-workspace`, each `{ title, component }`, wherever Gram leads there.
+Gram's own form stays for one you leave out, for a draft, an issue or a picked project handed to it, and at the
+addresses `keeps(pathname, search)` answers `true` for.
+`params.workspace` is the workspace your page was opened from, if any.
+
 **Starting work, in your words.** `threadsPage: { title: "Chat", newLabel: "New chat" }` renames
 the page of every thread (`/threads`) in its heading, the title bar, a phone's header and the
 palette, and words its button, which then starts a chat. `threadsPage.kinds` gives your words for
@@ -331,6 +341,15 @@ groups, History and Settings. It has no workspace or thread tiles. Resting the p
 moving keyboard focus into it, slides the open sidebar over the page beside it; leaving both,
 Escape, or going somewhere closes it, and its pin keeps the sidebar open. Gram on its own keeps its
 rail.
+
+**Your own frame.** Pass `frame` when your app draws the navigation itself and mounts Gram as one page
+beside it: `{ navigationWidth, waiting?, onNavigation, onSearch }`. Gram then draws no sidebar, dock,
+rail or drawer, and keeps its title bar, page and right panel. `navigationWidth` is the room your
+navigation takes, in px, so Gram folds its panels by what is left; at 0 the title bar starts with a
+button that shows it, and a phone's header starts with one too, dotted while `waiting` says something
+("Inbox 2"). That button and the sidebar's shortcut call `onNavigation`, and the palette's shortcut
+calls `onSearch`, whichever keys the person set. Actions (`mod+shift+p`) stays Gram's. Keep it current
+with `update({ frame })`. Mount again after `unmount()` as your page comes and goes.
 
 **The sidebar's look.** `sidebar` (`{ look?, header?, account?, accountName? }`) sets how the open sidebar is
 drawn. `look: "standard"` (the default) is Gram's own. `look: "roomy"` keeps Gram's surface, edge to

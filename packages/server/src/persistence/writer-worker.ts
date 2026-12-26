@@ -133,7 +133,7 @@ export interface ObservedStatement {
   readonly ms: number;
 }
 
-/** Test-process-only instrumentation: told of every statement any writer worker runs. */
+/** Told of every statement any writer worker runs: by tests, and while a start is timed. */
 export const statementObservers = new Set<(statement: ObservedStatement) => void>();
 
 const sqlError = (error: WorkerError, message: string, operation: string) =>

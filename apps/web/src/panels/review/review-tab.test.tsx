@@ -136,6 +136,7 @@ describe("ReviewTab", () => {
       text: expect.stringMatching(
         /^Address review finding on PR #412 — `src\/retry.ts:38-42` \[blocker\]:\n\n> `retry` swallows/,
       ),
+      quotesOthers: true,
     });
   });
 
@@ -182,6 +183,7 @@ describe("ReviewTab", () => {
     await waitFor(() => expect(api.send).toHaveBeenCalledOnce());
     const text = (api.send.mock.calls[0] as unknown as [ThreadId, { text: string }])[1].text;
     expect(text).toMatch(/^Address all 2 review blockers on PR #412:/);
+    expect(api.send).toHaveBeenCalledWith(T, { text, quotesOthers: true });
     expect(text).toContain("`src/retry.ts:38-42`");
     expect(text).toContain("`src/retry.test.ts:13`");
 

@@ -2,6 +2,7 @@ import { ProjectId, WorkspaceId } from "@gram/contracts";
 import { createFileRoute } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 
+import { NewForm } from "@/embed/new-form";
 import { NewWorkspaceSheet } from "@/orchestration/new-workspace";
 
 /**
@@ -34,5 +35,9 @@ export const Route = createFileRoute("/new-workspace")({
 
 function NewWorkspacePage() {
   const { from, repo, read } = Route.useSearch();
-  return <NewWorkspaceSheet from={from} repo={repo} read={read} />;
+  return (
+    <NewForm of="workspace">
+      <NewWorkspaceSheet from={from} repo={repo} read={read} />
+    </NewForm>
+  );
 }

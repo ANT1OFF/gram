@@ -10,6 +10,7 @@ import {
   type UserInput,
   type QueuedInput,
   type GramUIMessage,
+  type MessageMetadata,
   type ScreenContext,
   screenAllowed,
   screenLine,
@@ -29,8 +30,8 @@ export const typedInput = (input: UserInput): UserInput => {
 /**
  * A client's input with none of what only the server sets: who wrote it (`author`), the thread
  * that sent it (`origin`), a notice card (`notice`), the note on Waiting on you (`waitNote`), what
- * the person is in on their screen unless `screenedInput` let it through (`screen`), and
- * the embedding host's conversation (`conversation`) and person (`writtenBy`). Every RPC that takes a `UserInput` from a
+ * the person is in on their screen unless `screenedInput` let it through (`screen`), whose words
+ * it carries (`wordsFrom`), and the embedding host's conversation (`conversation`) and person (`writtenBy`). Every RPC that takes a `UserInput` from a
  * client passes it through here first, so a person can't pass their words off as Gram's, another
  * thread's or an outside conversation's.
  */
@@ -43,6 +44,7 @@ export const clientInput = (input: UserInput): UserInput => {
     conversation: _conversation,
     writtenBy: _writtenBy,
     screen: _screen,
+    wordsFrom: _wordsFrom,
     ...typed
   } = input;
   return typed;
@@ -66,6 +68,8 @@ export const serverSetOf = (stored: UserInput): Partial<UserInput> => ({
   ...(stored.conversation === undefined ? {} : { conversation: stored.conversation }),
   ...(stored.writtenBy === undefined ? {} : { writtenBy: stored.writtenBy }),
   ...(stored.screen === undefined ? {} : { screen: stored.screen }),
+  ...(stored.wordsFrom === undefined ? {} : { wordsFrom: stored.wordsFrom }),
+  ...(stored.quotesOthers === true ? { quotesOthers: true } : {}),
 });
 
 const shownScreen = (screen: ScreenContext): ScreenContext =>
@@ -148,6 +152,21 @@ export const userParts = (input: UserInput, messageId: string): GramUIMessage["p
     : [{ type: "data-screen" as const, id: messageId, data: shownScreen(input.screen) }]),
 ];
 
+/** Input in Gram's own words, which carries nobody else's. */
+export const gramSays = (text: string): UserInput => ({ text, author: "server", wordsFrom: [] });
+
+/** What a message's metadata says of who wrote `input` and whose words it carries. */
+export const writtenIn = (
+  input: UserInput,
+): Pick<MessageMetadata, "author" | "quotesOthers" | "wordsFrom"> => {
+  const wordsFrom = input.origin === undefined ? input.wordsFrom : [input.origin.threadId];
+  return {
+    ...(input.author === undefined ? {} : { author: input.author }),
+    ...(wordsFrom === undefined ? {} : { wordsFrom }),
+    ...(input.quotesOthers === true ? { quotesOthers: true } : {}),
+  };
+};
+
 /** The user message a turn opens with. */
 export const userMessage = (
   input: UserInput,
@@ -162,7 +181,7 @@ export const userMessage = (
     turnId,
     createdAt,
     agentMessageIds: [messageId],
-    ...(input.author === undefined ? {} : { author: input.author }),
+    ...writtenIn(input),
   },
 });
 
@@ -211,7 +230,14 @@ export const inputForAgent = (
   threadId: ThreadId,
   stored: UserInput,
 ): Effect.Effect<UserInput> => {
-  const { author: _, writtenBy, screen, ...named } = stored;
+  const {
+    author: _,
+    wordsFrom: _words,
+    quotesOthers: _quotes,
+    writtenBy,
+    screen,
+    ...named
+  } = stored;
   const writer = writtenBy === undefined ? undefined : writerLine(writtenBy);
   const lines = [
     ...(screen === undefined ? [] : [screenLine(screen)]),

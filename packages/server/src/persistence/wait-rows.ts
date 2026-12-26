@@ -194,11 +194,14 @@ export const makeWaitRows = ({
               items,
               (item) =>
                 sql`UPDATE wait_items SET told_at = CASE
-                    WHEN resolved_at IS ${item.resolvedAt ?? null}
+                    WHEN resolved_at IS NOT ${item.resolvedAt ?? null} THEN NULL
+                    WHEN COALESCE(json_extract(item, '$.revision'), 0) = ${item.revision ?? 0}
                       THEN MAX(${at}, COALESCE(resolved_at, ${at}))
-                    ELSE NULL END,
+                    ELSE told_at END,
                     wake_at = CASE
-                      WHEN resolved_at IS ${item.resolvedAt ?? null} THEN NULL
+                      WHEN resolved_at IS ${item.resolvedAt ?? null}
+                        AND COALESCE(json_extract(item, '$.revision'), 0) = ${item.revision ?? 0}
+                        THEN NULL
                       ELSE wake_at END
                   WHERE thread_id = ${threadId} AND id = ${item.id}`,
               { discard: true },

@@ -58,6 +58,7 @@ import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import type { LimitResume } from "./limit-resume.ts";
 import { type Outlive, putFirst, stopsForInput } from "./steer-landed.ts";
 import { makeSteerNow } from "./steer-now.ts";
+import { TurnAnswers } from "./turn-answers.ts";
 import { makeSteerDeliveries, supersedeSteered } from "./steered-delivery.ts";
 import { isUndelivered } from "./undelivered.ts";
 import { SWITCH_HANDOFF_KEY, type SystemDelivery } from "./system-delivery.ts";
@@ -203,6 +204,9 @@ export const makeMessageQueue = ({
       const pending = same?.items ?? [];
       const drafted = yield* waits.draftNote(rt.threadId, pending);
       if (drafted === undefined) return input;
+      const answers = yield* TurnAnswers;
+      for (const person of drafted.by) answers.note(turnId, person);
+      yield* store.addThreadWords(rt.threadId, { people: [...drafted.by] });
       const woke = [...(same?.woke ?? []), ...(yield* waits.carried(rt.threadId, drafted.news))];
       rt.noteHeard = { turnId, items: [...pending, ...drafted.news], woke };
       const waitNote = fenceWaitNote(drafted.note);

@@ -32,6 +32,8 @@ export interface AskLimits {
   readonly refusedUnasked: () => "ok" | "too-many-requests" | "paused";
   /** Whether lending to the server is paused. Asks already waiting must be taken down with it. */
   readonly paused: () => boolean;
+  /** Pauses lending to the server, as refusals in a row do. It only takes authority away. */
+  readonly pause: () => void;
   /** Lifts the pause. A decision: only a window the main process owns may call it. */
   readonly lift: () => void;
   readonly waiting: () => number;
@@ -87,6 +89,11 @@ export const makeAskLimits = (
       return "ok";
     },
     paused: () => paused,
+    pause: () => {
+      if (paused) return;
+      paused = true;
+      onPaused();
+    },
     lift: () => {
       paused = false;
       inARow = 0;

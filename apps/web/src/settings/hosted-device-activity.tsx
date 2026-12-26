@@ -47,6 +47,7 @@ const GRAM_REFUSED: Record<
 > = {
   "no-grant": "you hadn't written to this thread from here lately",
   away: "you were away, or lending had stopped",
+  "nobody-there": "you hadn't allowed it for when you are away",
   "outside-folders": "outside the lent folders",
   "credential-path": "holds credentials",
   "not-a-file": "not a regular file",
@@ -77,7 +78,9 @@ function Answer({ entry }: { entry: Entry }) {
     const after = outcome(entry);
     return (
       <span className="flex flex-wrap items-center gap-1">
-        <Badge variant="outline">You allowed it</Badge>
+        <Badge variant="outline">
+          {entry.standing === true ? "You allowed it beforehand" : "You allowed it"}
+        </Badge>
         {after !== undefined && <span className="text-muted-foreground">{after}</span>}
       </span>
     );

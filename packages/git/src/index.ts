@@ -7,6 +7,7 @@ import { ReviewBots } from "./review-bots.ts";
 import { ToolsLive } from "./tools.ts";
 import { WorktreesLive } from "./worktrees.ts";
 
+export * from "./branch-tip.ts";
 export * from "./checkpoints.ts";
 export { excludeWorktreesFolder } from "./own-worktrees.ts";
 export * from "./wip.ts";

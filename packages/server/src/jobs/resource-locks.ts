@@ -139,6 +139,7 @@ export const makeResourceLocks = Effect.fnUntraced(function* (threads: readonly 
                   "Gram granted your queued lock " +
                   name +
                   ". You hold a slot now. Pass its name as lock to start_job or call release_lock when finished.",
+                wordsFrom: [],
               },
               { steer: false },
             )

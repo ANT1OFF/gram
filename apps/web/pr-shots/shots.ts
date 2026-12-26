@@ -5225,6 +5225,48 @@ export const SHOTS: readonly Shot[] = [
     element: (page) => page.getByTestId("transcript"),
   },
   {
+    name: "codex-command-output",
+    title: "A command Codex ran, opened: what it printed, as its lines",
+    open: async (page) => {
+      await page.setViewportSize({ width: 1100, height: 900 });
+      await page.goto("/t/t-deps");
+      await page.getByLabel("Message", { exact: true }).waitFor();
+      await page.evaluate(() => {
+        window.gramMock!.simulateMessage(
+          "t-deps" as never,
+          {
+            id: "shot-codex-reply",
+            role: "assistant",
+            parts: [
+              {
+                type: "dynamic-tool",
+                toolName: "Bash",
+                toolCallId: "shot-codex-1",
+                state: "output-available",
+                input: { command: "python3 -m unittest -v", cwd: "/work/slugs" },
+                output: {
+                  stdout:
+                    "test_accents (test_slug.SlugTest) ... ok\ntest_empty (test_slug.SlugTest) ... ok\ntest_spaces (test_slug.SlugTest) ... ok\n\n----------------------------------\nRan 3 tests in 0.002s\n\nOK\n",
+                  stderr: "",
+                  interrupted: false,
+                  exitCode: 0,
+                },
+              },
+              { type: "text", text: "All three tests pass." },
+            ],
+          } as never,
+        );
+      });
+      const transcript = page.getByTestId("transcript");
+      await transcript.getByText("All three tests pass").waitFor();
+      const card = transcript.locator('[data-tool-call-id="shot-codex-1"]');
+      if (!(await card.isVisible())) await page.getByTestId("turn-fold").last().click();
+      await card.getByRole("button").first().click();
+      await card.getByText("Ran 3 tests").waitFor();
+    },
+    element: (page) => page.getByTestId("transcript"),
+  },
+  {
     name: "interrupted-tool-calls",
     title: "Two Reads an interrupt cut off, opened, beside the Gram notice that followed them",
     open: async (page) => {

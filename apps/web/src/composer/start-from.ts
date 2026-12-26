@@ -1,4 +1,4 @@
-import type { StartFromIssue, StartFromItem } from "@gram/contracts";
+import type { StartFromIssue, StartFromItem, UserInput } from "@gram/contracts";
 
 /**
  * What the Start from field's text names, before anything is looked up: a `number` (`42`, `#42`,
@@ -140,6 +140,12 @@ export function withStartFrom(
   const own = typed.trim();
   return [lead, own].filter((part) => part !== undefined && part !== "").join("\n\n");
 }
+
+/** `text` from `withStartFrom` as input, which says so when it quotes an issue. */
+export const startFromInput = (pick: StartFromPick | undefined, text: string): UserInput => ({
+  text,
+  ...(pick?.kind === "issue" ? { quotesOthers: true } : {}),
+});
 
 /** The thread's title for a pick: `#42 <title>` for an issue or a PR, absent for a branch. */
 export const startFromTitle = (pick: StartFromPick | undefined): string | undefined =>

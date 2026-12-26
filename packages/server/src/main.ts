@@ -50,6 +50,7 @@ import { embeddingEnabled } from "./settings/embedding.ts";
 import { securePrivateDir } from "./logging/data-dir.ts";
 import { createLogger, logDirFor } from "./logging/logger.ts";
 import { ServerLog, serverLogLayer } from "./logging/service.ts";
+import { startSteps } from "./logging/start-steps.ts";
 import { ThreadStore } from "./persistence/thread-store.ts";
 import { sealForUpdate } from "./persistence/update-seal.ts";
 import { OpenerLive, openerFenced } from "./platform/opener.ts";
@@ -77,6 +78,8 @@ import { plainTail } from "./terminal/plain-text.ts";
 import { writeServerAgentGuide } from "./guide/agent-guide.ts";
 import { usageHistoryRootsLayer } from "./usage/history-roots.ts";
 import { keepServerFolders } from "./host/foreign-paths.ts";
+
+startSteps.loaded();
 
 const parentPort = (
   process as {
@@ -305,6 +308,7 @@ const program = Effect.gen(function* () {
       port,
       logDir,
       ...(config.headless ? { headless: true } : {}),
+      ...startSteps.report(),
     },
     "server started",
   );

@@ -11,8 +11,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import { rename } from "node:fs/promises";
-import type { AppHost } from "./app-use.ts";
-import type { AskAnswer, AskRequest } from "./gate.ts";
 import { type GrantLedger, makeGrantLedger, type TurnGrantFor } from "./grants.ts";
 import type {
   DeviceActivity,
@@ -20,7 +18,6 @@ import type {
   HostedDeviceState,
   LendChoice,
   LendingUnavailable,
-  Presence,
   ResumeShown,
   ThreadFetched,
   ThreadMoved,
@@ -31,7 +28,7 @@ import type {
   WorkWait,
   WorkWaited,
 } from "./hosted-device-state.ts";
-import { checkLendable, type LendBounds } from "./folders.ts";
+import { checkLendable } from "./folders.ts";
 import {
   discoverHosted,
   type Fetch,
@@ -58,6 +55,7 @@ import {
   importAgentLogin,
   type SiteFetch,
 } from "./agent-login.ts";
+import type { DeviceSecrets, HostedDeviceOptions } from "./hosted-device-options.ts";
 import { folderId, markTaker } from "./hosted-device-parts.ts";
 import {
   type KeptFolder,
@@ -89,7 +87,7 @@ import {
   devicePublicKeyText,
   generateDeviceKey,
 } from "./keys.ts";
-import { type Connect, makeServerLending } from "./lending.ts";
+import { makeServerLending } from "./lending.ts";
 import { makeAskLimits } from "./limits.ts";
 import { type DeviceLog, type DeviceLogEntry, openDeviceLog, readDeviceLog } from "./log.ts";
 import {
@@ -108,59 +106,7 @@ import {
  * may read its state, open those windows, and stop lending, which only takes authority away.
  */
 
-/** The operating system's keychain, through the app's key vault. */
-export interface DeviceSecrets {
-  /**
-   * Whether secrets are kept by a real keyring, asked once the app is ready. Without one, a
-   * sign-in lasts for the session and lending is unavailable.
-   */
-  readonly strong: () => Promise<boolean>;
-  readonly get: (name: string) => Promise<string | undefined>;
-  readonly set: (name: string, value: string) => Promise<void>;
-  readonly remove: (name: string) => Promise<void>;
-}
-
-export interface HostedDeviceOptions {
-  /** Where the lending settings and the log are kept: the app's own data folder. */
-  readonly dataDir: string;
-  readonly secrets: DeviceSecrets;
-  readonly fetch: Fetch;
-  readonly openBrowser: (url: string) => Promise<void>;
-  /**
-   * Asks the person, in a window the main process owns, to accept a server they haven't signed
-   * in to before. Shown with the origin in its ASCII form and the server's own name as its word.
-   */
-  readonly confirmServer: (server: {
-    readonly origin: string;
-    readonly name: string;
-  }) => Promise<boolean>;
-  readonly ask: (request: AskRequest, withdrawn: AbortSignal) => Promise<AskAnswer>;
-  readonly presence: Presence;
-  readonly bounds: LendBounds;
-  /** The environment commands get, filtered, and the values to redact from their output. */
-  readonly environment: () => {
-    readonly env: Readonly<Record<string, string>>;
-    readonly secrets: ReadonlyArray<string>;
-  };
-  /** What drives the apps the person lends, and which those are. Left out, none can be lent. */
-  readonly apps?: AppHost;
-  readonly machineName: string;
-  readonly platform: "darwin" | "linux" | "win32";
-  /** The wall clock. */
-  readonly now: () => number;
-  /** A clock that only goes forward. */
-  readonly elapsed: () => number;
-  readonly connect?: Connect;
-  /** Something changed that the windows show. */
-  readonly changed?: () => void;
-  /**
-   * Aborted when the app quits, or the device is no longer wanted, while it is still being made:
-   * no more servers are restored, and each sign-in restored so far settles
-   * (`TokenKeeper.settle`), so a renewal its restore started keeps the refresh token it rotates.
-   */
-  readonly stopping?: AbortSignal;
-}
-
+export * from "./hosted-device-options.ts";
 export * from "./hosted-device-state.ts";
 
 export interface HostedDevice
@@ -259,6 +205,11 @@ export interface HostedDevice
   readonly stop: (origin: string, workspace: string) => Promise<void>;
   /** A decision: only from the lending sheet. */
   readonly liftPause: (origin: string) => Promise<void>;
+  /**
+   * Pauses lending to the server until the person lifts it: what runs is stopped and what is asked
+   * withdrawn first, here, whatever the server does.
+   */
+  readonly pause: (origin: string) => Promise<void>;
   /**
    * A decision, only from a window the main process owns: the settings were found edited, and
    * the person chose to set them aside, with the log, and start with nothing lent.
@@ -514,6 +465,15 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
         limits: server.limits,
         workspaces: () => lentNowOf(server, options.apps),
         present: () => mayLend() && !server.keeper.signedOut() && options.presence.present(),
+        unlocked: () =>
+          mayLend() &&
+          !server.keeper.signedOut() &&
+          (options.presence.unlocked ?? options.presence.present)(),
+        awake: () =>
+          mayLend() &&
+          !server.keeper.signedOut() &&
+          (options.presence.awake ?? options.presence.unlocked ?? options.presence.present)(),
+        beforehand: options.beforehand,
         ask: options.ask,
         appHost: options.apps,
         environment: options.environment,
@@ -1119,6 +1079,14 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
       server.grants.withdraw({ origin, workspace });
       sync(server);
       await save().catch(() => undefined);
+    },
+
+    pause: async (origin) => {
+      const server = known(origin);
+      if (server === undefined) return;
+      server.grants.withdraw({ origin });
+      server.limits.pause();
+      await server.lending?.stop("paused");
     },
 
     liftPause: async (origin) => {

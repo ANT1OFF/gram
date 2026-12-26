@@ -301,7 +301,7 @@ const githubAnswer =
         head: { sha: latest.head ?? head, ref: "prose" },
         base: { ref: latest.baseRef ?? "main", sha: base },
       };
-    else if (args[1]?.includes("/commits/heads%2F")) body = { sha: latest.tip ?? base };
+    else if (args[1]?.includes("/git/ref/heads/")) body = { object: { sha: latest.tip ?? base } };
     else body = { total_count: jobs.length, jobs };
     return Effect.succeed({
       status: 0,

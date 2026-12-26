@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 
+import { retryUntilLoaded } from "@/lib/code-loads";
 import { thisLinkIsConstrained } from "@/shell/constrained-link";
 
 import type * as Markdown from "./markdown";
@@ -26,7 +27,8 @@ const set = (next: MarkdownState) => {
 /**
  * Loads streamdown and its highlighter once; the shell starts it after first paint, or over a slow
  * link the first transcript once its messages are in (`useMarkdown`). A failed load
- * (a chunk gone after an update) is tried again by the next caller.
+ * (a chunk gone after an update) is tried again by the next caller, and for as long as any text on
+ * screen waits for it: that text shows plain meanwhile, and as markdown once a try works.
  */
 export const loadMarkdown = (): Promise<MarkdownModule> => {
   loading ??= import("./markdown").then(
@@ -37,15 +39,29 @@ export const loadMarkdown = (): Promise<MarkdownModule> => {
     (error: unknown) => {
       loading = undefined;
       set({ failed: true });
+      keepTrying();
       throw error;
     },
   );
   return loading;
 };
 
+let stopTrying: (() => void) | undefined;
+const keepTrying = () => {
+  if (listeners.size === 0) return;
+  stopTrying ??= retryUntilLoaded(loadMarkdown);
+};
+
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
-  return () => listeners.delete(listener);
+  const failedUnseen = state.failed === true && stopTrying === undefined;
+  if (failedUnseen) loadMarkdown().catch(() => {});
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size > 0) return;
+    stopTrying?.();
+    stopTrying = undefined;
+  };
 };
 
 /**

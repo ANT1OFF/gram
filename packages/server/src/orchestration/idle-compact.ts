@@ -332,6 +332,7 @@ export const makeIdleCompactor = (
                   }
                   const input: UserInput = {
                     text: "/compact",
+                    wordsFrom: [],
                     notice: {
                       kind: "idleCompact",
                       contextTokens: plan.contextTokens,

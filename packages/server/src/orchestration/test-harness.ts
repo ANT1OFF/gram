@@ -27,7 +27,7 @@ import * as PubSub from "effect/PubSub";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as nodePath from "node:path";
-import { Pr, Proc, ProcLive, ProcSpawnError, samePath } from "@gram/git";
+import { Pr, ProcLive, ProcSpawnError, samePath } from "@gram/git";
 import { OrchestrationAppToolsLive } from "../app-tools/orchestration-tools.ts";
 import { PrAppToolsLive } from "../app-tools/pr-tools.ts";
 import { AppToolRegistry } from "../app-tools/registry.ts";
@@ -41,7 +41,12 @@ import {
 } from "../git/local-checks.ts";
 import { MergeWhenReadyLive } from "../git/merge-when-ready.ts";
 import { gitPlatformTest } from "../git/platform.ts";
-import { GitStatePublisher, type GitStateObserver, type PrWatch } from "../git/publisher.ts";
+import {
+  GitStatePublisher,
+  GitStatePublisherLive,
+  type GitStateObserver,
+  type PrWatch,
+} from "../git/publisher.ts";
 import { makeRepo, removeDir, run, tempDir } from "../git/test-repo.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import type { SqlClient } from "../platform/unstable.ts";
@@ -78,6 +83,7 @@ import type { UpstreamRelease } from "../wakes/upstream-releases.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { recordingPreWake } from "./test-pre-wake.ts";
 import { fakeGh } from "./test-gh.ts";
+import { countedProc, ghOf, gitActivity, relayedGit } from "./test-git.ts";
 import {
   fakeAutoMerges,
   fakeBranchHeads,
@@ -93,6 +99,8 @@ export { autoMergeHead } from "./world-fakes.ts";
 
 /** What outlives a layer: the temp dir with the repo, the database and the memory, and the fake git states. */
 export interface World {
+  /** `gh` is the real one and nothing about GitHub is faked: the test runs a relay for it. */
+  relayed?: boolean;
   readonly dir: string;
   readonly repo: string;
   readonly states: Map<string, GitState>;
@@ -401,39 +409,6 @@ const fakePublisher = (world: World) =>
     };
   });
 
-const gitActivity = { running: 0, started: 0 };
-
-const readsOrigin = (args: ReadonlyArray<string>) =>
-  (args.length === 3 && args.join(" ") === "config --get remote.origin.url") ||
-  ["remote get-url --all origin", "remote get-url --push --all origin"].includes(args.join(" "));
-
-const countedProc = (world: World) =>
-  Layer.effect(
-    Proc,
-    Effect.gen(function* () {
-      const proc = yield* Proc;
-      return {
-        run: (bin, args, options) =>
-          Effect.suspend(() => {
-            gitActivity.running++;
-            gitActivity.started++;
-            return proc.run(bin, args, options);
-          }).pipe(
-            Effect.map((out) =>
-              bin === "git" && readsOrigin(args) && out.status !== 0
-                ? {
-                    ...out,
-                    status: 0,
-                    stdout: `${world.origin ?? "https://github.com/acme/app.git"}\n`,
-                  }
-                : out,
-            ),
-            Effect.ensuring(Effect.sync(() => void gitActivity.running--)),
-          ),
-      };
-    }),
-  ).pipe(Layer.provide(ProcLive));
-
 const localChecksOf = (world: World) =>
   (world.localCheckRunner === undefined
     ? Layer.empty
@@ -530,9 +505,9 @@ export const serverLayer = (
     TranscriptSearchAppToolsLive,
     PlaybookAppToolsLive,
     RoutineAppToolsLive,
-    PrAppToolsLive.pipe(Layer.provide(fakeGh(world))),
+    PrAppToolsLive.pipe(Layer.provide(ghOf(world))),
   )
-    .pipe(Layer.provideMerge(MergeWhenReadyLive.pipe(Layer.provide(fakeGh(world)))))
+    .pipe(Layer.provideMerge(MergeWhenReadyLive.pipe(Layer.provide(ghOf(world)))))
     .pipe(
       Layer.provideMerge(machinesOf(world)),
       Layer.provideMerge(RoutinesLive.pipe(Layer.provide(fakeRoutineEvents(world)))),
@@ -542,7 +517,7 @@ export const serverLayer = (
       Layer.provideMerge(ThreadWakesLive),
       Layer.provideMerge(Layer.mergeAll(conditionsOf(world), recordingPreWake(world))),
       Layer.provideMerge(OrchestrationMemory.layerAt(nodePath.join(world.dir, "memory"))),
-      Layer.provideMerge(fakePublisher(world)),
+      Layer.provideMerge(world.relayed === true ? GitStatePublisherLive : fakePublisher(world)),
       Layer.provideMerge(
         Layer.mergeAll(
           AppToolRegistry.layer,
@@ -566,37 +541,40 @@ export const serverLayer = (
         ),
       ),
       Layer.provideMerge(
-        gitPlatformTest({
-          proc: countedProc(world),
-          pr: Layer.succeed(Pr, {
-            status: (cwd, bound, _checkout, options) =>
-              Effect.sync(() => {
-                if (options?.fresh === true && bound !== undefined)
-                  world.freshPrReads.push(prKey(bound));
-                return (
-                  (bound === undefined ? undefined : world.prBadges.get(prKey(bound))) ??
-                  world.states.get(cwd)?.pr ??
-                  (bound === undefined
-                    ? undefined
-                    : [...world.states.values()]
-                        .map((state) => state.pr)
-                        .find(
-                          (badge) =>
-                            badge?.number === bound.number &&
-                            repoFromPrUrl(badge.url)?.toLowerCase() === bound.repo.toLowerCase(),
-                        ))
-                );
-              }).pipe(
-                Effect.tap(() =>
-                  options?.fresh === true ? (world.freshPrRead ?? Effect.void) : Effect.void,
-                ),
-              ),
-            checks: () => Effect.succeed([]),
-            prime: () => Effect.void,
-            seenChecks: () => Effect.succeed(undefined),
-            detail: () => Effect.succeed({ available: false }),
-          }),
-        }),
+        world.relayed === true
+          ? relayedGit(world)
+          : gitPlatformTest({
+              proc: countedProc(world),
+              pr: Layer.succeed(Pr, {
+                status: (cwd, bound, _checkout, options) =>
+                  Effect.sync(() => {
+                    if (options?.fresh === true && bound !== undefined)
+                      world.freshPrReads.push(prKey(bound));
+                    return (
+                      (bound === undefined ? undefined : world.prBadges.get(prKey(bound))) ??
+                      world.states.get(cwd)?.pr ??
+                      (bound === undefined
+                        ? undefined
+                        : [...world.states.values()]
+                            .map((state) => state.pr)
+                            .find(
+                              (badge) =>
+                                badge?.number === bound.number &&
+                                repoFromPrUrl(badge.url)?.toLowerCase() ===
+                                  bound.repo.toLowerCase(),
+                            ))
+                    );
+                  }).pipe(
+                    Effect.tap(() =>
+                      options?.fresh === true ? (world.freshPrRead ?? Effect.void) : Effect.void,
+                    ),
+                  ),
+                checks: () => Effect.succeed([]),
+                prime: () => Effect.void,
+                seenChecks: () => Effect.succeed(undefined),
+                detail: () => Effect.succeed({ available: false }),
+              }),
+            }),
       ),
       Layer.provideMerge(
         Layer.mergeAll(

@@ -235,7 +235,7 @@ export const ThreadWakesLive = Layer.effect(
                   ? wakeDueText(wake)
                   : prWakeText({ ...wake, onPr: wake.onPr }, fired);
             const delivered = yield* runtimes
-              .sendNotice(wake.threadId, `wake:${wake.id}`, { text })
+              .sendNotice(wake.threadId, `wake:${wake.id}`, { text, wordsFrom: [] })
               .pipe(
                 Effect.as(true),
                 Effect.catch((e) =>

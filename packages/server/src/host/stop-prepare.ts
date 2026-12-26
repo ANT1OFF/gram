@@ -20,6 +20,7 @@ import * as Option from "effect/Option";
 import type { ThreadStore } from "../persistence/thread-store.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
+import type { HostGitConnection } from "./protocol.ts";
 import { SHARED_FLUSH_MS, STOP_CANCEL_MS } from "./budgets.ts";
 import type { HeardChanges } from "./stop-marks.ts";
 
@@ -70,6 +71,27 @@ export const STOP_FOLDERS_MAX = 512;
 
 const NOT_BACK_KEPT =
   "Its folder wasn't put back at the machine's last resume, so nothing of it was kept over what the remote has.";
+
+const PRESENCE_WITHIN = "10 seconds";
+
+const notKnownGone = <Folder extends { readonly cwd: string }>(
+  git: Pick<HostGitConnection, "presence"> | undefined,
+  folders: ReadonlyArray<Folder>,
+) =>
+  Effect.gen(function* () {
+    const presence = git?.presence;
+    if (presence === undefined || folders.length === 0) return folders;
+    const gone = new Set<string>();
+    yield* Effect.forEach(
+      new Set(folders.map(({ cwd }) => cwd)),
+      (cwd) =>
+        Effect.map(presence(cwd), (there) => {
+          if (there === false) gone.add(cwd);
+        }),
+      { concurrency: 8, discard: true },
+    ).pipe(Effect.timeoutOption(PRESENCE_WITHIN));
+    return folders.filter(({ cwd }) => !gone.has(cwd));
+  });
 
 /** What a stop kept of one folder, as this Gram vouches for it. */
 export interface KeptWork {
@@ -196,6 +218,9 @@ export const remember = (
  * neither is a stop taken back at any point before it is answered. An idle answer says
  * `idleChecked` only when it was not forced and its host counts what runs detached on it too
  * (`stop-detached`): what an idle pause stops on, and nothing less.
+ *
+ * A folder the machine's last resume couldn't put back is said not to be kept, unless the machine
+ * says it isn't there: then a stop loses nothing of it, and it isn't named at all.
  */
 export const prepareStop = (
   deps: StopResumeDeps,
@@ -210,8 +235,9 @@ export const prepareStop = (
     const all = placed
       .toSorted((a, b) => rank(a) - rank(b))
       .flatMap(({ thread, cwds }) => cwds.map((cwd) => ({ threadId: thread.id, cwd })));
-    const notBack = all.filter(
-      ({ threadId }) => deps.hosts.stops.blocked(id, threadId) !== undefined,
+    const notBack = yield* notKnownGone(
+      connection.git,
+      all.filter(({ threadId }) => deps.hosts.stops.blocked(id, threadId) !== undefined),
     );
     const folders = all.filter(
       ({ threadId }) => deps.hosts.stops.blocked(id, threadId) === undefined,

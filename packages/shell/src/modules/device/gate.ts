@@ -2,22 +2,19 @@ import {
   DEVICE_ASK_WAIT_MS,
   type DeviceApproval,
   type DeviceAppResult,
-  type DeviceCapability,
   type DeviceExecEvent,
   type DeviceListResult,
   type DeviceReadResult,
   type DeviceRefusalReason,
-  type CommandDisplay,
   deviceCommandProblem,
   deviceTimeout,
   displayCommand,
 } from "@gram/contracts";
-import { type AppHost, type AppPayload, type GateApp, makeAppUse } from "./app-use.ts";
+import { type AppPayload, makeAppUse } from "./app-use.ts";
+import type { Allowance } from "./beforehand.ts";
 import type { DeviceLogEntry } from "./log.ts";
-import type { GrantLedger } from "./grants.ts";
-import type { Admitted, AskLimits, AskOutcome } from "./limits.ts";
+import type { Admitted, AskOutcome } from "./limits.ts";
 import {
-  type LentFolder,
   listLentFolder,
   readLentFile,
   resolveLentFile,
@@ -26,8 +23,22 @@ import {
 } from "./folders.ts";
 import { approvalHash, sameHash } from "./keys.ts";
 import { type CommandResult, runCommand } from "./runner.ts";
-import { askFields, type RequestBy } from "./request-by.ts";
-import * as Predicate from "effect/Predicate";
+import { makeGateLog } from "./gate-log.ts";
+import { askFields, fingerprint, type RequestBy } from "./request-by.ts";
+import type {
+  AskAnswer,
+  AskRequest,
+  DeviceGate,
+  DeviceGateOptions,
+  ExecPayload,
+  FolderRequest,
+  GateFolder,
+  ListPayload,
+  ReadPayload,
+} from "./gate-types.ts";
+
+export * from "./gate-log.ts";
+export * from "./gate-types.ts";
 
 /**
  * The device's gate: every request a hosted server makes of a lent machine passes here, in this
@@ -37,115 +48,24 @@ import * as Predicate from "effect/Predicate";
  * person, in a window the main process owns. What the person allowed is bound to a hash of what
  * the window showed, and what runs or is read is checked against it again just before.
  *
+ * A folder the person allowed beforehand for when they are away (`beforehand`) is the one
+ * exception: a request the server says may ask that way needs neither a grant, nor the person
+ * there, nor their answer. Everything else is checked the same.
+ *
  * Nothing here draws a window or holds a connection: `ask` is the window, and the caller serves
  * `DeviceRpcs` over the dial and hands each request in.
  */
 
-type FolderRequest = RequestBy & { readonly folderId: string };
-
-export type ExecPayload = FolderRequest & {
-  readonly cwd?: string;
-  readonly command: string;
-  readonly timeoutMs?: number;
-  readonly reason?: string;
-};
-export type ListPayload = FolderRequest & { readonly path: string; readonly limit: number };
-export type ReadPayload = FolderRequest & { readonly path: string; readonly maxBytes: number };
-
-/** A lent folder as the gate holds it: where it is, and the label the server knows it by. */
-export interface GateFolder extends LentFolder {
-  readonly label: string;
-}
-
-/** What the ask window is opened with. Everything the person needs, and nothing to answer with. */
-export interface AskRequest {
-  readonly approval: DeviceApproval;
-  /** What the window must hand back with an allow: the hash of what it showed. */
-  readonly hash: string;
-  /** The folder's label, or the app's name. */
-  readonly folderLabel: string;
-  /** The command as it must be drawn; for a read or listing, the path; for an app, its name. */
-  readonly display: CommandDisplay;
-  /** The server's word, shown as such. */
-  readonly thread: { readonly id: string; readonly title: string };
-  readonly actorName: string;
-  readonly reason?: string;
-  readonly othersWrote: boolean;
-  /** When the person wrote to the thread from this machine: the grant, which the device vouches for. */
-  readonly grantIssuedAt: number;
-  /** For a read: the file's size. */
-  readonly size?: number;
-}
-
-export type AskAnswer =
-  | { readonly allowed: true; readonly hash: string }
-  | { readonly allowed: false };
-
-export interface DeviceGateOptions {
-  /** The hosted server's origin and the workspace this connection lends to. */
-  readonly origin: string;
-  readonly workspace: string;
-  /** The signed-in person's subject id. A request acting for anyone else is refused. */
-  readonly personId: string;
-  /** The folders lent to this workspace now, by id. */
-  readonly folders: () => ReadonlyMap<string, GateFolder>;
-  /** The apps lent to this workspace now, by id, and what drives them. None when left out. */
-  readonly apps?: {
-    readonly lent: () => ReadonlyMap<string, GateApp>;
-    readonly host: Pick<AppHost, "open">;
-  };
-  /** What the workspace's policy allows now: `exec` is left out when it is read only. */
-  readonly capabilities: () => ReadonlyArray<DeviceCapability>;
-  /** The person is at the machine, unlocked, and lending is on. */
-  readonly present: () => boolean;
-  readonly grants: GrantLedger;
-  /** The limits for this server, shared by every workspace on it. */
-  readonly limits: AskLimits;
-  /**
-   * Shows the ask in a window the main process owns and answers with what the person chose.
-   * `withdrawn` aborts when the server takes the request back, it times out or lending stops:
-   * the window then shows it as withdrawn, and the answer is ignored.
-   */
-  readonly ask: (request: AskRequest, withdrawn: AbortSignal) => Promise<AskAnswer>;
-  /** The environment a command gets, already filtered, and the values to redact. */
-  readonly environment: () => {
-    readonly env: Readonly<Record<string, string>>;
-    readonly secrets: ReadonlyArray<string>;
-  };
-  readonly log: (entry: DeviceLogEntry) => Promise<unknown>;
-  readonly now: () => number;
-  readonly askWaitMs?: number;
-  readonly run?: typeof runCommand;
-  /** A clock that only goes forward, for how often refusals are logged. */
-  readonly elapsed?: () => number;
-}
-
 /** How many finished requests are remembered, so a repeat answers with how one ended. */
 export const REQUESTS_REMEMBERED = 256;
-
-/**
- * Requests refused before any ask is shown cost the server nothing in the person's attention, so
- * it could make the device write lines for ever. At most this many are logged in a window; the
- * rest are counted, and one line says how many weren't logged.
- */
-export const UNASKED_LOGGED_PER_WINDOW = 20;
-export const UNASKED_LOG_WINDOW_MS = 10 * 60_000;
-/** How much of the server's command or path a line refused before any ask keeps. */
-export const UNASKED_WHAT_MOST = 512;
 
 type Refusal = { readonly kind: "refused"; readonly why: DeviceRefusalReason };
 const refusal = (why: DeviceRefusalReason): Refusal => ({ kind: "refused", why });
 
-const fingerprint = (kind: string, payload: unknown): string =>
-  JSON.stringify([kind, payload], (_key, value: unknown) =>
-    Predicate.isObject(value)
-      ? Object.fromEntries(
-          Object.entries(value).toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-        )
-      : value,
-  );
+const APP_STEP = "app-step";
 
 interface Running {
+  readonly kind: string;
   readonly fingerprint: string;
   readonly controller: AbortController;
   readonly events: Array<DeviceExecEvent>;
@@ -155,39 +75,12 @@ interface Running {
   callers: number;
 }
 
-export interface DeviceGate {
-  /**
-   * Each call may pass `left`, which aborts when that caller stops listening. A request several
-   * calls joined is taken back only when the last of them has left.
-   */
-  readonly exec: (
-    payload: ExecPayload,
-    emit: (event: DeviceExecEvent) => void,
-    left?: AbortSignal,
-  ) => Promise<void>;
-  readonly list: (payload: ListPayload, left?: AbortSignal) => Promise<DeviceListResult>;
-  readonly read: (payload: ReadPayload, left?: AbortSignal) => Promise<DeviceReadResult>;
-  /** A step in a lent app: the person is asked as it opens. */
-  readonly app: (payload: AppPayload, left?: AbortSignal) => Promise<DeviceAppResult>;
-  /** Takes a request back. An id the gate doesn't know is already over. */
-  readonly cancel: (requestId: string) => void;
-  /**
-   * Ends everything under way: asks are withdrawn and refused with `why`, commands stopped, apps let go. For
-   * a lock, the person stepping away, lending stopping, a pause or a quit.
-   */
-  readonly stopAll: (why: "away" | "paused") => void;
-  /** Settles when every request under way has its answer. */
-  readonly idle: () => Promise<void>;
-}
-
 export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
   const requests = new Map<string, Running>();
   const run = options.run ?? runCommand;
   const askWaitMs = options.askWaitMs ?? DEVICE_ASK_WAIT_MS;
   const stoppedWith = new WeakMap<AbortSignal, "away" | "paused">();
-  const elapsed = options.elapsed ?? (() => performance.now());
-  let unaskedLogged: Array<number> = [];
-  let unaskedDropped = 0;
+  const allowedBeforehand = new WeakSet<AbortSignal>();
 
   const takenBack = (signal: AbortSignal): Refusal | "withdrawn" => {
     const why = stoppedWith.get(signal);
@@ -212,74 +105,29 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
     }
   };
 
-  const record = (
+  const { record, recordUnasked } = makeGateLog(options);
+
+  const whoAndWhen = (
     payload: RequestBy,
     kind: DeviceLogEntry["kind"],
-    folder: string,
-    what: string,
-    answer: DeviceLogEntry["answer"],
-    result?: CommandResult,
-  ) =>
-    options
-      .log({
-        time: options.now(),
+    how: "asked" | "beforehand" | "said-yes" = "asked",
+  ): Refusal | undefined => {
+    if (payload.actor.id !== options.personId) return refusal("not-for-this-person");
+    const unlocked = options.unlocked ?? options.present;
+    if (how === "beforehand") {
+      if (options.awake?.() !== true) return refusal("away");
+    } else if (how === "said-yes") {
+      if (!unlocked()) return refusal("away");
+    } else {
+      if (payload.grant === undefined) return refusal("nobody-there");
+      if (!options.present()) return refusal("away");
+      const thread = {
         origin: options.origin,
         workspace: options.workspace,
         thread: payload.thread.id,
-        threadTitle: payload.thread.title,
-        folder,
-        kind,
-        what,
-        answer,
-        ...(result?.code === undefined ? {} : { exitCode: result.code }),
-        ...(result?.signal === undefined ? {} : { signal: result.signal }),
-        ...(result === undefined ? {} : { timedOut: result.timedOut }),
-      })
-      .catch(() => undefined);
-
-  const recordUnasked = (
-    payload: RequestBy,
-    kind: DeviceLogEntry["kind"],
-    folder: string,
-    what: string,
-    answer: DeviceRefusalReason,
-  ) => {
-    const from = elapsed() - UNASKED_LOG_WINDOW_MS;
-    unaskedLogged = unaskedLogged.filter((time) => time > from);
-    if (unaskedLogged.length >= UNASKED_LOGGED_PER_WINDOW) {
-      unaskedDropped += 1;
-      return;
+      };
+      if (!options.grants.holds(payload.grant, thread)) return refusal("no-grant");
     }
-    unaskedLogged.push(elapsed());
-    if (unaskedDropped > 0) {
-      const dropped = unaskedDropped;
-      unaskedDropped = 0;
-      void record(
-        payload,
-        kind,
-        "",
-        `${dropped} more requests refused before any ask were not logged.`,
-        answer,
-      );
-    }
-    void record(
-      payload,
-      kind,
-      folder,
-      what.length > UNASKED_WHAT_MOST ? `${what.slice(0, UNASKED_WHAT_MOST)}…` : what,
-      answer,
-    );
-  };
-
-  const whoAndWhen = (payload: RequestBy, kind: DeviceLogEntry["kind"]): Refusal | undefined => {
-    if (payload.actor.id !== options.personId) return refusal("not-for-this-person");
-    if (!options.present()) return refusal("away");
-    const thread = {
-      origin: options.origin,
-      workspace: options.workspace,
-      thread: payload.thread.id,
-    };
-    if (!options.grants.holds(payload.grant, thread)) return refusal("no-grant");
     if (kind === "exec" && !options.capabilities().includes("exec")) return refusal("read-only");
     if (!options.capabilities().includes("read")) return refusal("read-only");
     if (options.limits.paused()) return refusal("paused");
@@ -291,14 +139,47 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
     return typeof admitted === "string" ? refusal(admitted) : admitted;
   };
 
+  const triesBeforehand = (payload: RequestBy): boolean =>
+    options.beforehand !== undefined && payload.standing === true && payload.othersWrote !== true;
+
+  const mayGoOn = async (
+    payload: FolderRequest,
+    kind: "exec" | "list" | "read",
+    signal: AbortSignal,
+  ): Promise<Refusal | { readonly admitted: Admitted; readonly allowance?: Allowance }> => {
+    const { beforehand } = options;
+    const tries = triesBeforehand(payload);
+    if (tries) allowedBeforehand.add(signal);
+    const early = whoAndWhen(payload, kind, tries ? "beforehand" : "asked");
+    if (early !== undefined) return early;
+    const admitted = admit(payload);
+    if (!("settle" in admitted) || !tries || beforehand === undefined)
+      return "settle" in admitted ? { admitted } : admitted;
+    const folder = options.folders().get(payload.folderId);
+    const allowance =
+      folder === undefined
+        ? undefined
+        : await beforehand
+            .allow(options.workspace, { id: payload.folderId, path: folder.path })
+            .catch(() => undefined);
+    if (allowance !== undefined) return { admitted, allowance };
+    allowedBeforehand.delete(signal);
+    const attended = whoAndWhen(payload, kind);
+    if (attended === undefined) return { admitted };
+    admitted.settle("unasked");
+    return attended;
+  };
+
   const stillAllowed = (
     payload: FolderRequest,
     kind: DeviceLogEntry["kind"],
     folder: GateFolder,
     signal: AbortSignal,
+    allowance: Allowance | undefined,
   ): Refusal | "withdrawn" | undefined => {
     if (signal.aborted) return takenBack(signal);
-    const early = whoAndWhen(payload, kind);
+    if (allowance?.ended.aborted === true) return refusal("nobody-there");
+    const early = whoAndWhen(payload, kind, allowance === undefined ? "asked" : "beforehand");
     if (early !== undefined) return early;
     const now = options.folders().get(payload.folderId);
     if (
@@ -315,7 +196,12 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
     request: AskRequest,
     admitted: Admitted,
     signal: AbortSignal,
+    allowance?: Allowance,
   ): Promise<"allowed" | Refusal | "withdrawn"> => {
+    if (allowance !== undefined) {
+      admitted.settle("unasked");
+      return "allowed";
+    }
     if (signal.aborted) {
       admitted.settle(stoppedWith.has(signal) ? "stopped" : "withdrawn");
       return takenBack(signal);
@@ -403,6 +289,7 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
     }
     const controller = new AbortController();
     const entry: Running = {
+      kind,
       fingerprint: print,
       controller,
       events: [],
@@ -435,20 +322,18 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
     fetch: (
       folder: GateFolder,
       target: { readonly path: string; readonly size?: number },
+      standing: { readonly standing?: true },
     ) => Promise<A | Refusal>,
   ): Promise<A | Refusal> =>
     (async () => {
-      const early = whoAndWhen(payload, kind);
+      const goesOn = await mayGoOn(payload, kind, signal);
       const lent = options.folders().get(payload.folderId);
-      if (early !== undefined) {
-        recordUnasked(payload, kind, lent?.path ?? "", payload.path, early.why);
-        return early;
+      if ("why" in goesOn) {
+        recordUnasked(payload, kind, lent?.path ?? "", payload.path, goesOn.why);
+        return goesOn;
       }
-      const admitted = admit(payload);
-      if (!("settle" in admitted)) {
-        recordUnasked(payload, kind, lent?.path ?? "", payload.path, admitted.why);
-        return admitted;
-      }
+      const { admitted, allowance } = goesOn;
+      allowance?.release();
       if (lent === undefined) {
         admitted.settle("unasked");
         recordUnasked(payload, kind, "", payload.path, "outside-folders");
@@ -473,8 +358,10 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
         },
         admitted,
         signal,
+        allowance,
       );
-      const after = answer === "allowed" ? stillAllowed(payload, kind, folder, signal) : answer;
+      const after =
+        answer === "allowed" ? stillAllowed(payload, kind, folder, signal, allowance) : answer;
       if (after !== undefined) {
         void record(
           payload,
@@ -485,13 +372,19 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
         );
         return after === "withdrawn" ? refusal("not-answered") : after;
       }
-      const fetched = await fetch(folder, target);
+      const fetched = await fetch(
+        folder,
+        target,
+        allowance === undefined ? {} : { standing: true },
+      );
       void record(
         payload,
         kind,
         folder.path,
         target.path,
         "why" in fetched ? fetched.why : "allowed",
+        undefined,
+        allowance,
       );
       return fetched;
     })();
@@ -507,10 +400,15 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
           payload,
           signal,
           (folder) => resolveLentFolder(folder, payload.path),
-          async (folder, target): Promise<DeviceListResult> => {
+          async (folder, target, standing): Promise<DeviceListResult> => {
             const listed = await listLentFolder(folder, payload.path, payload.limit, target.path);
             return listed.ok
-              ? { kind: "listed", entries: [...listed.entries], truncated: listed.truncated }
+              ? {
+                  kind: "listed",
+                  ...standing,
+                  entries: [...listed.entries],
+                  truncated: listed.truncated,
+                }
               : refusal(listed.why);
           },
         ),
@@ -528,13 +426,15 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
           payload,
           signal,
           (folder) => resolveLentFile(folder, payload.path),
-          async (folder, target): Promise<DeviceReadResult> => {
+          async (folder, target, standing): Promise<DeviceReadResult> => {
             const most = Math.min(payload.maxBytes, target.size ?? payload.maxBytes);
-            if (most === 0) return { kind: "read", data: "", truncated: target.size === 0 };
+            if (most === 0)
+              return { kind: "read", ...standing, data: "", truncated: target.size === 0 };
             const file = await readLentFile(folder, payload.path, most, target.path);
             return file.ok
               ? {
                   kind: "read",
+                  ...standing,
                   data: file.data.toString("base64"),
                   truncated: file.truncated,
                 }
@@ -572,6 +472,7 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
       for (const listener of listeners) listener(event);
     };
     const entry: Running = {
+      kind: "exec",
       fingerprint: print,
       controller,
       events,
@@ -598,25 +499,38 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
     signal: AbortSignal,
     send: (event: DeviceExecEvent) => void,
   ): Promise<void> => {
-    const lent = options.folders().get(payload.folderId);
-    const where = lent?.path ?? "";
-    const early = whoAndWhen(payload, "exec");
-    if (early !== undefined) {
+    if (deviceCommandProblem(payload.command) !== undefined) {
+      const early =
+        whoAndWhen(payload, "exec", triesBeforehand(payload) ? "beforehand" : "asked") ??
+        refusal("too-large");
+      const where = options.folders().get(payload.folderId)?.path ?? "";
       recordUnasked(payload, "exec", where, payload.command, early.why);
       send(early);
       return;
     }
-    if (deviceCommandProblem(payload.command) !== undefined) {
-      recordUnasked(payload, "exec", where, payload.command, "too-large");
-      send(refusal("too-large"));
+    const goesOn = await mayGoOn(payload, "exec", signal);
+    if ("why" in goesOn) {
+      const where = options.folders().get(payload.folderId)?.path ?? "";
+      recordUnasked(payload, "exec", where, payload.command, goesOn.why);
+      send(goesOn);
       return;
     }
-    const admitted = admit(payload);
-    if (!("settle" in admitted)) {
-      recordUnasked(payload, "exec", where, payload.command, admitted.why);
-      send(admitted);
-      return;
+    const { admitted, allowance } = goesOn;
+    try {
+      await execAllowed(payload, signal, send, admitted, allowance);
+    } finally {
+      allowance?.release();
     }
+  };
+
+  const execAllowed = async (
+    payload: ExecPayload,
+    signal: AbortSignal,
+    send: (event: DeviceExecEvent) => void,
+    admitted: Admitted,
+    allowance: Allowance | undefined,
+  ): Promise<void> => {
+    const lent = options.folders().get(payload.folderId);
     if (lent === undefined) {
       admitted.settle("unasked");
       recordUnasked(payload, "exec", "", payload.command, "outside-folders");
@@ -640,7 +554,7 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
       payload.command,
       timeoutMs,
     );
-    if (!signal.aborted) {
+    if (!signal.aborted && allowance === undefined) {
       try {
         send({ kind: "asked" });
       } catch (error) {
@@ -658,12 +572,13 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
       },
       admitted,
       signal,
+      allowance,
     );
     let after: Refusal | "withdrawn" | undefined = answer === "allowed" ? undefined : answer;
     let again: Awaited<ReturnType<typeof resolveWorkingFolder>> | undefined;
     if (after === undefined) {
       again = await resolveWorkingFolder(folder, payload.cwd);
-      after = stillAllowed(payload, "exec", folder, signal);
+      after = stillAllowed(payload, "exec", folder, signal, allowance);
       if (after === undefined && (!again.ok || again.path !== cwd.path))
         after = refusal("outside-folders");
     }
@@ -680,7 +595,7 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
       return;
     }
     const { env, secrets } = options.environment();
-    send({ kind: "started" });
+    send({ kind: "started", ...(allowance === undefined ? {} : { standing: true }) });
     let result: CommandResult;
     try {
       result = await run({
@@ -689,14 +604,14 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
         env,
         secrets,
         timeoutMs,
-        signal,
+        signal: allowance === undefined ? signal : AbortSignal.any([signal, allowance.ended]),
       });
     } catch {
-      void record(payload, "exec", folder.path, payload.command, "allowed");
+      void record(payload, "exec", folder.path, payload.command, "allowed", undefined, allowance);
       send({ kind: "exit", truncated: false, timedOut: false });
       return;
     }
-    void record(payload, "exec", folder.path, payload.command, "allowed", result);
+    void record(payload, "exec", folder.path, payload.command, "allowed", result, allowance);
     for (const output of result.output) send({ kind: "output", ...output });
     send({
       kind: "exit",
@@ -716,10 +631,12 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
           host: options.apps.host,
           apps: options.apps.lent,
           now: options.now,
-          whoAndWhen: (payload) => whoAndWhen(payload, "app"),
+          whoAndWhen: (payload, saidYes) =>
+            whoAndWhen(payload, "app", saidYes ? "said-yes" : "asked"),
           admit,
           ask: askPerson,
           takenBack,
+          over: () => options.apps?.over?.(),
           stopped: (thread) =>
             options.grants.withdraw({
               origin: options.origin,
@@ -730,9 +647,18 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
           recordUnasked: (payload, what, answer) => recordUnasked(payload, "app", "", what, answer),
         });
 
+  const stopRequests = (why: "away" | "paused", which: (request: Running) => boolean) => {
+    for (const request of requests.values()) {
+      if (request.done || !which(request)) continue;
+      if (!stoppedWith.has(request.controller.signal))
+        stoppedWith.set(request.controller.signal, why);
+      request.controller.abort();
+    }
+  };
+
   const app = (payload: AppPayload, left?: AbortSignal): Promise<DeviceAppResult> =>
     once(
-      "app",
+      payload.action.kind === "open" ? "app-open" : APP_STEP,
       payload,
       left,
       async (signal) => appUse?.use(payload, signal) ?? refusal("app-not-lent"),
@@ -745,6 +671,7 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
     list,
     read,
     app,
+    usingAnApp: () => appUse?.inUse() === true,
     cancel: (requestId) => {
       requests.get(requestId)?.controller.abort();
     },
@@ -755,12 +682,15 @@ export const makeDeviceGate = (options: DeviceGateOptions): DeviceGate => {
     },
     stopAll: (why) => {
       appUse?.end();
-      for (const request of requests.values()) {
-        if (request.done) continue;
-        if (!stoppedWith.has(request.controller.signal))
-          stoppedWith.set(request.controller.signal, why);
-        request.controller.abort();
-      }
+      stopRequests(why, () => true);
+    },
+    stepAway: ({ appsGoOn }) => {
+      if (!appsGoOn) appUse?.end();
+      stopRequests(
+        "away",
+        ({ controller, kind }) =>
+          !allowedBeforehand.has(controller.signal) && !(appsGoOn && kind === APP_STEP),
+      );
     },
   };
 };

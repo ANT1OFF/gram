@@ -4,8 +4,21 @@ import type { GramUIMessageChunk } from "@gram/contracts";
 export const withoutSender = (chunk: GramUIMessageChunk): GramUIMessageChunk => {
   if (!("messageMetadata" in chunk) || chunk.messageMetadata === undefined) return chunk;
   const metadata = chunk.messageMetadata as Record<string, unknown>;
-  if (!("author" in metadata) && !("sentBy" in metadata) && !("continues" in metadata))
+  if (
+    !("author" in metadata) &&
+    !("sentBy" in metadata) &&
+    !("wordsFrom" in metadata) &&
+    !("quotesOthers" in metadata) &&
+    !("continues" in metadata)
+  )
     return chunk;
-  const { author: _author, sentBy: _sentBy, continues: _continues, ...rest } = metadata;
+  const {
+    author: _author,
+    sentBy: _sentBy,
+    wordsFrom: _wordsFrom,
+    quotesOthers: _quotesOthers,
+    continues: _continues,
+    ...rest
+  } = metadata;
   return { ...chunk, messageMetadata: rest };
 };

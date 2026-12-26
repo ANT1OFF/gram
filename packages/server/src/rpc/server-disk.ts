@@ -24,6 +24,26 @@ export const readsServerDisk = (action: string, payload: unknown): boolean =>
   (SERVER_DISK_UNLESS_THREAD.has(action) &&
     !(Predicate.isObject(payload) && typeof payload["threadId"] === "string"));
 
+const THREAD_FILES: ReadonlySet<string> = new Set([
+  "fs.file",
+  "fs.files",
+  "fs.image",
+  "fs.list",
+  "fs.preview",
+  "fs.resolve",
+  "fs.search",
+]);
+
+/**
+ * The thread whose machine `action` reads its paths on: the `fs` reads that name a thread, which
+ * are served by the machine of its checkout alone (`rpc/handlers/fs.ts`). Undefined for every other
+ * call, whose machine its paths decide.
+ */
+export const readsThreadMachine = (action: string, payload: unknown): string | undefined =>
+  THREAD_FILES.has(action) && Predicate.isObject(payload) && typeof payload["threadId"] === "string"
+    ? payload["threadId"]
+    : undefined;
+
 /**
  * What runs git, `gh` or a folder's own config in a folder the call names. On a headless server
  * such a folder is a joined machine's, where the call is sent; one on this server's own disk is

@@ -1,7 +1,7 @@
 import { AnswerProofRef } from "../embedding/answer-proof.ts";
 import type { EventSinkShape } from "../embedding/event-sink.ts";
 import { ActingPerson } from "../embedding/person.ts";
-import { otherAnswerer, withOtherAnswerer } from "./answerer.ts";
+import { AnsweringThread, otherAnswerer, withOtherAnswerer } from "./answerer.ts";
 import { TurnAnswers } from "./turn-answers.ts";
 import * as Cause from "effect/Cause";
 import {
@@ -345,6 +345,11 @@ export const makeServerApprovals = ({
       const answeredBy = yield* ActingPerson;
       const { turn } = yield* getRuntime(threadId);
       if (turn !== undefined) (yield* TurnAnswers).note(turn.id, answeredBy);
+      const byThread = yield* AnsweringThread;
+      yield* store.addThreadWords(
+        threadId,
+        byThread === undefined ? { people: [answeredBy] } : { threads: [byThread] },
+      );
       if (eventSink === undefined) return;
       const proof = yield* AnswerProofRef;
       const decision =

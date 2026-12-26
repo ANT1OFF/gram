@@ -96,6 +96,7 @@ describe("migration ordering gate", () => {
         [31, "withdrawal_outcomes"],
         [32, "side_chats"],
         [33, "side_answers"],
+        [34, "thread_words"],
       ]);
     }).pipe(
       Effect.provide(SqliteMigrator.layer(migratorOptions({})).pipe(Layer.provideMerge(memory))),
@@ -256,6 +257,7 @@ describe("the baseline", () => {
         "table thread_plans",
         "table thread_title_search",
         "table thread_wakes",
+        "table thread_words",
         "table threads",
         "table threads_version",
         "table turns",

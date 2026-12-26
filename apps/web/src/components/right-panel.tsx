@@ -160,7 +160,6 @@ export function RightPanel() {
   const requestsHere = useLayoutStore((s) => s.reviewRequestsPlacement === "panel");
   const openPrsHere = useLayoutStore((s) => s.openPrsPlacement === "panel");
   const shellPreview = useFeature("previewPane");
-  const previewHere = useServerBrowser() || shellPreview;
   const workspaceId = useRouteWorkspace();
   const workersHere = workspaceId !== undefined;
   const pinnedHere = (usePages(workspaceId).data?.pages.length ?? 0) > 0;
@@ -168,6 +167,11 @@ export function RightPanel() {
   const notificationCount = useNotificationHistory(unreadNotifications);
   const reviewCount = useReviewRequests().data?.requests.length ?? 0;
   const routeThreadId = useRouteThreadId();
+  const pageOpen = useLayoutStore(
+    (s) => routeThreadId !== undefined && s.previewPages[routeThreadId]?.file !== undefined,
+  );
+  const serverBrowser = useServerBrowser();
+  const previewHere = serverBrowser || shellPreview || pageOpen;
   const sideChatHere = useServes("sideChat.ask") && routeThreadId !== undefined;
   const sideChatBegun = useSideChatStore(
     (s) => routeThreadId !== undefined && !!s.views[routeThreadId]?.messages.length,

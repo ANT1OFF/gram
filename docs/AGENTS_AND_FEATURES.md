@@ -2659,7 +2659,8 @@ on a card first, takes the next free port, and stops with its thread.
 Where Gram runs as a server alone, as [in Docker](DOCKER.md#the-agent-browser), the same
 `browser_*` tools drive a headless Chromium on the server instead of the Preview pane. The server
 forks a browser host (`GRAM_HEADLESS_BROWSER`, the path to
-`packages/shell/src/modules/agent-browser/headless-host.ts`), which runs the pane's own code and
+`packages/shell/src/modules/agent-browser/headless-host.ts`, or in the image
+`/opt/gram/headless-host.mjs`), which runs the pane's own code and
 rules over Chromium's DevTools Protocol, so approvals, takeover, the per-submission card and
 evidence work as in the app. Without that variable the tools answer that there is no pane, as
 before.

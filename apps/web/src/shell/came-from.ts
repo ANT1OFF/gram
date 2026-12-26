@@ -2,6 +2,8 @@ import { ThreadId, WorkspaceId } from "@gram/contracts";
 import { useLocation } from "@tanstack/react-router";
 import { useEffect } from "react";
 
+import { useThreadsStore } from "@/stores/threads";
+
 /**
  * The place the window was on before it opened a New form: a thread, a workspace's own page (its
  * memory, files or settings), or somewhere that is neither, such as home or Usage.
@@ -39,6 +41,13 @@ export const placeOf = (pathname: string): CameFrom | undefined => {
 let cameFrom: CameFrom | undefined;
 
 export const readCameFrom = (): CameFrom | undefined => cameFrom;
+
+/** The workspace of the thread or page a New form is opened from, if it is in one. */
+export const workspaceCameFrom = (): WorkspaceId | undefined => {
+  if (cameFrom?.kind === "workspace") return cameFrom.workspaceId;
+  if (cameFrom?.kind !== "thread") return undefined;
+  return useThreadsStore.getState().byId[cameFrom.threadId]?.thread.workspaceId;
+};
 
 /** Keeps `readCameFrom` up to date with the route. Mount once. */
 export function useRememberCameFrom(): void {

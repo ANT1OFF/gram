@@ -7,6 +7,7 @@ import { shikiLanguage } from "@/lib/code-highlighting";
 import { useApi } from "@/api/context";
 import { CodeBlockContent } from "@/components/ai-elements/code-block";
 import { Button } from "@/components/ui/button";
+import { useEmbedShell } from "@/embed/store";
 import { SelectionNote } from "@/composer/selection-note";
 import { mentionInMessage, pathDragProps } from "@/composer/path-drag";
 import {
@@ -23,6 +24,7 @@ import { filesProblem } from "./files-problem";
 import { formatSize } from "./format";
 import { ImagePreview } from "./image-preview";
 import { MarkdownPreview } from "./markdown-preview";
+import { PageFrame } from "./page-frame";
 import { isImagePath, isMarkdownPath } from "./relative-path";
 
 const errorTag = (error: unknown): unknown =>
@@ -48,7 +50,8 @@ const VIEWS = [
 ] as const;
 
 /**
- * The selected file: images as a picture, markdown rendered (with a Source toggle), everything else
+ * The selected file: images as a picture, markdown rendered (with a Source toggle), an HTML page the
+ * same where the embedding app gave it a frame, everything else
  * highlighted with line numbers, or why it can't be shown. A file `elsewhere`, outside the thread's
  * checkouts, is one the thread's messages named; the server reads only those, so its markdown
  * neither links nor loads what it points at.
@@ -63,6 +66,7 @@ export function FilePreview({
   elsewhere = false,
   writes,
   written,
+  rendered = false,
   actions,
   onClose,
 }: {
@@ -86,6 +90,8 @@ export function FilePreview({
    * can't be read (the agent switched branch or deleted it, or its machine is away).
    */
   written?: string | undefined;
+  /** An HTML file starts as the page it is, where this can render one, rather than its source. */
+  rendered?: boolean | undefined;
   /** Before the size and Close: what the place showing the file adds (where it is, a pop out). */
   actions?: ReactNode;
   onClose: () => void;
@@ -93,7 +99,11 @@ export function FilePreview({
   const api = useApi();
   const image = isImagePath(path);
   const markdown = isMarkdownPath(path);
-  const [view, setView] = useState<"preview" | "source">(line === undefined ? "preview" : "source");
+  const pageFrame = useEmbedShell((s) => s.pageFrame);
+  const html = pageFrame !== undefined && /\.html?$/i.test(path);
+  const [view, setView] = useState<"preview" | "source">(
+    line === undefined && (!html || rendered) ? "preview" : "source",
+  );
   const [revealed, setRevealed] = useState(reveals);
   const slab = useId();
   if (revealed !== reveals) {
@@ -156,6 +166,8 @@ export function FilePreview({
         onOpen={(target) => revealInFiles(threadId, root, target)}
       />
     );
+  } else if (html && view === "preview" && !fallback) {
+    body = <PageFrame threadId={threadId} path={path} reads={writes} />;
   } else {
     body = (
       <CodeBlockContent
@@ -208,10 +220,10 @@ export function FilePreview({
         >
           {relative}
         </span>
-        {markdown && (
+        {(markdown || html) && (
           <div
             role="radiogroup"
-            aria-label="Markdown view"
+            aria-label={markdown ? "Markdown view" : "Page view"}
             className="isolate flex shrink-0 gap-0.5"
           >
             {VIEWS.map((option) => (

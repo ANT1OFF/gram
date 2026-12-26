@@ -1,4 +1,5 @@
 import { ProfileId } from "@gram/contracts";
+import type { ServerRequest } from "./protocol/ServerRequest.ts";
 
 /** A gateway profile for the Codex session tests: synthetic, with no key behind it. */
 export const profile = {
@@ -26,3 +27,36 @@ export const manualTurn = {
   error: null,
   startedAt: 1,
 };
+
+/** Codex asking to run `command`, as it does under `untrusted`. */
+export const commandRequest = (id: number, command: string, extra: Record<string, unknown> = {}) =>
+  ({
+    method: "item/commandExecution/requestApproval",
+    id,
+    params: {
+      kind: "command",
+      threadId: "thr_1",
+      turnId: "turn_9",
+      itemId: `call_${id}`,
+      startedAtMs: 0,
+      environmentId: "local",
+      command: `/bin/zsh -lc '${command}'`,
+      cwd: "/repo",
+      commandActions: [{ type: "unknown", command }],
+      proposedExecpolicyAmendment: command.split(" "),
+      availableDecisions: [
+        "accept",
+        { acceptWithExecpolicyAmendment: { execpolicy_amendment: command.split(" ") } },
+        "cancel",
+      ],
+      ...extra,
+    },
+  }) as unknown as ServerRequest;
+
+/** Codex asking to apply a patch. */
+export const patchRequest = (id: number) =>
+  ({
+    method: "item/fileChange/requestApproval",
+    id,
+    params: { threadId: "thr_1", turnId: "turn_9", itemId: `call_${id}`, startedAtMs: 0 },
+  }) as unknown as ServerRequest;

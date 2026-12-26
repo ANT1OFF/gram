@@ -5,6 +5,42 @@ import { notePrivacy, noteReaders } from "../embedding/readable-by.ts";
 import type { SqlClient } from "../platform/unstable.ts";
 import * as Predicate from "effect/Predicate";
 
+const isCheckoutAt = Schema.is(
+  Schema.Struct({
+    path: Schema.String,
+    hostId: Schema.optional(Schema.String),
+    repoRoot: Schema.optional(Schema.String),
+  }),
+);
+const checkoutAtOf = (value: unknown) => (isCheckoutAt(value) ? value : undefined);
+
+const HeldFolders = Schema.Array(Schema.Struct({ cwd: Schema.String, repoRoot: Schema.String }));
+const isLeft = Schema.is(
+  Schema.Struct({
+    fromHost: Schema.String,
+    fromPath: Schema.String,
+    sourceGone: Schema.optional(Schema.Boolean),
+    sourceHeld: Schema.optional(HeldFolders),
+    earlierHeld: Schema.optional(
+      Schema.Array(Schema.Struct({ fromHost: Schema.String, folders: HeldFolders })),
+    ),
+  }),
+);
+
+const checkoutsBeside = (extraCheckouts: unknown, relocated: unknown) => {
+  const listed: ReadonlyArray<unknown> = Array.isArray(extraCheckouts) ? extraCheckouts : [];
+  const extra = listed.filter(isCheckoutAt);
+  if (!isLeft(relocated)) return extra;
+  const { fromHost, fromPath, sourceGone, sourceHeld = [], earlierHeld = [] } = relocated;
+  return [
+    ...extra,
+    ...(sourceGone === true ? [{ path: fromPath, hostId: fromHost }] : []),
+    ...[{ fromHost, folders: sourceHeld }, ...earlierHeld].flatMap((left) =>
+      left.folders.map(({ cwd, repoRoot }) => ({ path: cwd, repoRoot, hostId: left.fromHost })),
+    ),
+  ];
+};
+
 const privateFieldsOf = (data: string): string | undefined => {
   let stored: unknown;
   try {
@@ -16,16 +52,11 @@ const privateFieldsOf = (data: string): string | undefined => {
   const thread = stored;
   if (typeof thread["readableBy"] !== "string") return undefined;
   const kept: Record<string, unknown> = {};
-  for (const key of [
-    "readableBy",
-    "readers",
-    "workspaceId",
-    "checkout",
-    "currentCheckout",
-    "extraCheckouts",
-  ]) {
+  for (const key of ["readableBy", "readers", "workspaceId", "checkout", "currentCheckout"]) {
     if (thread[key] !== undefined && thread[key] !== null) kept[key] = thread[key];
   }
+  const beside = checkoutsBeside(thread["extraCheckouts"], thread["relocated"]);
+  if (beside.length > 0) kept["extraCheckouts"] = beside;
   return JSON.stringify(kept);
 };
 
@@ -52,19 +83,11 @@ export const rememberPrivateIn = (
     }),
   );
 
-const isCheckoutAt = Schema.is(
-  Schema.Struct({
-    path: Schema.String,
-    hostId: Schema.optional(Schema.String),
-    repoRoot: Schema.optional(Schema.String),
-  }),
-);
-const checkoutAtOf = (value: unknown) => (isCheckoutAt(value) ? value : undefined);
-
 /**
  * Whose each thread is, open, closed or gone, and where it works, noted before anything asks
  * (`embedding/readable-by.ts`): a thread no read has touched yet since the server started is
- * still only its reader's, and so are its folders and its workspace. A kept entry counts only
+ * still only its reader's, and so are its folders, those a move left on another machine among
+ * them (`Thread.relocated`), and its workspace. A kept entry counts only
  * for a thread with no live or closed row, whose row says who reads it now.
  */
 export const notePrivateThreads = (sql: SqlClient.SqlClient) =>
@@ -83,16 +106,13 @@ export const notePrivateThreads = (sql: SqlClient.SqlClient) =>
       if (typeof readableBy !== "string") continue;
       const workspaceId = stored.get("workspaceId");
       const readers = stored.get("readers");
-      const extraCheckouts = stored.get("extraCheckouts");
       const noted = {
         id: ThreadId.make(row.id),
         readableBy,
         workspaceId: typeof workspaceId === "string" ? workspaceId : undefined,
         checkout: checkoutAtOf(stored.get("checkout")),
         currentCheckout: checkoutAtOf(stored.get("currentCheckout")),
-        extraCheckouts: Array.isArray(extraCheckouts)
-          ? extraCheckouts.filter(isCheckoutAt)
-          : undefined,
+        extraCheckouts: checkoutsBeside(stored.get("extraCheckouts"), stored.get("relocated")),
       };
       notePrivacy(noted);
       noteReaders({

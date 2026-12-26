@@ -5,7 +5,8 @@ import { useCallback, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useShortcutHint } from "@/keyboard/use-shortcut-hint";
-import { lazyPart, useCancelOnEscape } from "@/lib/lazy-part";
+import { lazyPart } from "@/lib/lazy-part";
+import { useOverlayPart } from "@/lib/overlay-part";
 import { cn } from "@/lib/utils";
 import type { TitlebarFolds } from "@/shell/titlebar-fold";
 import { useTitlebarThread } from "@/shell/titlebar-slot";
@@ -124,9 +125,9 @@ export function TitlebarOverflow({
   const [wanted, setWanted] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [opening, setOpening] = useState(0);
-  const mod = titlebarFold.useModule(wanted || menuOpen);
   const cancelMenu = useCallback(() => setMenuOpen(false), []);
-  useCancelOnEscape(menuOpen && mod === undefined, cancelMenu);
+  const warmed = titlebarFold.useModule(wanted);
+  const mod = useOverlayPart(titlebarFold, menuOpen, cancelMenu) ?? warmed;
   if (hostPage && carried === undefined) return null;
   const portalScopeKey = `${carried ?? "none"}:${orchestration ? (workspaceId ?? "none") : "off"}`;
   return (

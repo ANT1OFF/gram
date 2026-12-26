@@ -2,10 +2,10 @@
  * The ask's page: drawn from data the main process hands it, as text and nothing else.
  * It has no bridge. Its answer is its title, `gram-ask:<show>:<answer>:<n>`, which the main
  * process reads from these web contents alone, so no other page can answer for it.
- * Allow takes a pointer click, and only once the content has been on screen for a full second;
+ * Allow, like each longer yes beside it, takes a pointer click, and only once the content has been on screen for a full second;
  * any new content, the ask moving or changing size, or it going out of sight or losing focus,
  * re-arms that second. The pointer must also have moved since, and pressed on Allow after it, so a
- * steady click on a spot the ask then appears under counts for nothing. Allow also stays off until
+ * steady click on a spot the ask then appears under counts for nothing. They also stay off until
  * the ends of the command and of the rest have been in sight, at the size the ask has now. The main
  * process checks the second again.
  */
@@ -39,7 +39,7 @@ const script = `
   let commandRead = false;
   let restRead = false;
   let moved = false;
-  let pressed = false;
+  let pressed = null;
   let timer = 0;
   const $ = (id) => document.getElementById(id);
   const answer = (kind) => {
@@ -81,13 +81,17 @@ const script = `
     const section = $(id).closest("[data-section]");
     if (section) section.hidden = value === "";
   };
+  const yeses = () => [$("allow"), ...$("choices").children];
+  const enable = (on) => {
+    for (const button of yeses()) button.disabled = !on;
+  };
   const atEnd = (box) => box.scrollHeight - box.scrollTop - box.clientHeight < 4;
   const ready = () => armed && commandRead && restRead;
   const read = () => {
     commandRead ||= atEnd($("target"));
     restRead ||= atEnd($("content"));
     $("more").hidden = document.body.dataset.state !== "asking" || (commandRead && restRead);
-    $("allow").disabled = !ready();
+    enable(ready());
   };
   const unread = () => {
     commandRead = false;
@@ -96,9 +100,9 @@ const script = `
   const disarm = () => {
     armed = false;
     moved = false;
-    pressed = false;
+    pressed = null;
     clearTimeout(timer);
-    $("allow").disabled = true;
+    enable(false);
   };
   const arm = () => {
     disarm();
@@ -135,6 +139,8 @@ const script = `
     line("size", view.size ?? "");
     $("allow").textContent = view.allowLabel;
     $("refuse").textContent = view.refuseLabel;
+    $("choices").replaceChildren(...(view.choices ?? []).map(choice));
+    $("choices").hidden = !view.choices?.length;
     $("status").textContent = "";
     $("refuse").hidden = false;
     $("allow").hidden = false;
@@ -154,6 +160,7 @@ const script = `
     $("more").hidden = true;
     $("status").textContent = why;
     $("allow").hidden = true;
+    $("choices").hidden = true;
     $("refuse").hidden = true;
     $("dismiss").hidden = false;
   };
@@ -174,19 +181,29 @@ const script = `
   document.addEventListener("pointermove", (event) => {
     if (event.isTrusted && ready()) moved = true;
   });
-  $("allow").addEventListener("pointerdown", (event) => {
-    // A finger or a pen can't hover: their press after the second is their move.
-    if (event.isTrusted && ready() && event.pointerType !== "mouse") moved = true;
-    pressed = event.isTrusted && ready() && moved;
-  });
-  $("allow").addEventListener("click", (event) => {
-    // A pointer click only: a key pressed on a focused button clicks with no detail.
-    if (!event.isTrusted || event.detail < 1 || !ready() || !moved || !pressed) return;
-    if (performance.now() - shownAt < ${ASK_ARM_MS}) return;
-    disarm();
-    answer("allow");
-  });
-  $("allow").addEventListener("keydown", (event) => event.preventDefault());
+  const guard = (button, kind) => {
+    button.addEventListener("pointerdown", (event) => {
+      // A finger or a pen can't hover: their press after the second is their move.
+      if (event.isTrusted && ready() && event.pointerType !== "mouse") moved = true;
+      pressed = event.isTrusted && ready() && moved ? button : null;
+    });
+    button.addEventListener("click", (event) => {
+      // A pointer click only: a key pressed on a focused button clicks with no detail.
+      if (!event.isTrusted || event.detail < 1 || !ready() || !moved || pressed !== button) return;
+      if (performance.now() - shownAt < ${ASK_ARM_MS}) return;
+      disarm();
+      answer(kind);
+    });
+    button.addEventListener("keydown", (event) => event.preventDefault());
+  };
+  const choice = (label, at) => {
+    const button = text("button", "", label);
+    button.type = "button";
+    button.tabIndex = -1;
+    guard(button, "choice-" + at);
+    return button;
+  };
+  guard($("allow"), "allow");
   $("refuse").addEventListener("click", () => {
     disarm();
     answer("refuse");
@@ -256,7 +273,14 @@ export const askPage = (
     border: 1px solid ${colors.border}; background: transparent; color: inherit; cursor: pointer;
   }
   #allow { background: ${colors.accent}; color: ${colors.onAccent}; border-color: ${colors.accent}; }
-  #allow:disabled { opacity: 0.5; cursor: default; }
+  #choices { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+  #choices button { color: ${colors.muted}; }
+  @media (max-width: 660px) {
+    #choices { flex-basis: 100%; margin-left: 0; }
+    #more { order: 1; }
+  }
+  #choices button:enabled:hover { color: ${colors.foreground}; }
+  #allow:disabled, #choices button:disabled { opacity: 0.5; cursor: default; }
   button:focus-visible, summary:focus-visible { outline: 2px solid ${colors.accent}; outline-offset: 2px; }
   #status { color: ${colors.warning}; font-weight: 600; }
   body[data-state="withdrawn"] #content { opacity: 0.5; }
@@ -290,21 +314,33 @@ export const askPage = (
   <button id="dismiss" type="button" hidden>Dismiss</button>
   <span id="more" hidden>Scroll to read all of it first.</span>
   <span id="status"></span>
+  <div id="choices" hidden></div>
 </div>
 </div>
 <script>${script}</script>
 </body>
 </html>`;
 
-export type AskPageAnswer = "allow" | "refuse" | "dismiss";
+/** `choice-<n>`: the nth of the view's `choices`. */
+export type AskPageAnswer = "allow" | "refuse" | "dismiss" | `choice-${number}`;
 const isAskPageAnswer = (answer: string | undefined): answer is AskPageAnswer =>
-  answer === "allow" || answer === "refuse" || answer === "dismiss";
+  answer !== undefined && /^(?:allow|refuse|dismiss|choice-[0-9])$/.test(answer);
+
+/** Which of the view's `choices` an answer takes, if it takes one. */
+export const askChoiceOf = (answer: AskPageAnswer): number | undefined =>
+  answer.startsWith("choice-") ? Number(answer.slice("choice-".length)) : undefined;
+
+/** Whether an answer says yes, and so counts only once the ask kept still for its second. */
+export const saysYes = (answer: AskPageAnswer): boolean =>
+  answer !== "refuse" && answer !== "dismiss";
 
 /** Reads an answer from the page's title: which show it answers, and what. */
 export const askAnswerOf = (
   title: string,
 ): { readonly show: string; readonly answer: AskPageAnswer } | undefined => {
-  const match = /^gram-ask:([A-Za-z0-9_-]{8,64}):(allow|refuse|dismiss):[0-9]+$/.exec(title);
+  const match = /^gram-ask:([A-Za-z0-9_-]{8,64}):(allow|refuse|dismiss|choice-[0-9]):[0-9]+$/.exec(
+    title,
+  );
   if (match === null) return undefined;
   const answer = match[2];
   return isAskPageAnswer(answer) ? { show: match[1] ?? "", answer } : undefined;

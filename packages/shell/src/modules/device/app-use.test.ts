@@ -1,4 +1,10 @@
-import type { DeviceAppAction, DeviceCapability } from "@gram/contracts";
+import {
+  DEVICE_APP_TASK_MOST_MS,
+  DEVICE_COMMAND_APP_MOST_MS,
+  type DeviceAppAction,
+  type DeviceAppRefused,
+  type DeviceCapability,
+} from "@gram/contracts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   APP_STEPS_MOST,
@@ -20,6 +26,8 @@ const NUMBERS = "a-0123456789abcdef";
 const NOTES = "a-fedcba9876543210";
 const LOOK: DeviceAppAction = { kind: "look" };
 const OPEN: DeviceAppAction = { kind: "open" };
+const CLOSE: DeviceAppAction = { kind: "close" };
+const task = (...apps: Array<string>): DeviceAppAction => ({ kind: "open", task: { apps } });
 
 const setUp = () => {
   const clock = { now: 1_800_000_000_000 };
@@ -29,6 +37,9 @@ const setUp = () => {
   );
   const state = {
     present: true,
+    unlocked: true,
+    stoppedWhileOpening: false,
+    opens: undefined as DeviceAppRefused | undefined,
     capabilities: ["read", "exec"] as Array<DeviceCapability>,
     apps: new Map<string, GateApp>([
       [NUMBERS, { label: "Numbers", identity: "com.apple.iWork.Numbers" }],
@@ -44,7 +55,8 @@ const setUp = () => {
   const steps: Array<AppStep> = [];
   const overs: Array<AbortController> = [];
   const log: Array<DeviceLogEntry> = [];
-  const act = vi.fn<AppSession["act"]>(async (step) => {
+  const over = vi.fn();
+  const act = vi.fn<AppSession["act"]>(async (_app, step) => {
     steps.push(step);
     return { kind: "seen", title: "Budget", text: "[1] cell" };
   });
@@ -55,17 +67,21 @@ const setUp = () => {
     folders: () => new Map(),
     apps: {
       lent: () => state.apps,
+      over,
       host: {
         open: async (use) => {
+          if (state.stoppedWhileOpening) return { kind: "refused", why: "app-stopped" };
           opened.push(use);
-          const over = new AbortController();
-          overs.push(over);
-          return { act, end: () => over.abort("ended"), over: over.signal };
+          if (state.opens !== undefined) return state.opens;
+          const ending = new AbortController();
+          overs.push(ending);
+          return { act, end: () => ending.abort("ended"), over: ending.signal };
         },
       },
     },
     capabilities: () => state.capabilities,
-    present: () => state.present,
+    present: () => state.present && state.unlocked,
+    unlocked: () => state.unlocked,
     grants,
     limits: makeAskLimits(() => clock.now),
     ask: (request) => {
@@ -79,7 +95,7 @@ const setUp = () => {
   const mint = (thread = "t1") => grants.mint({ origin: ORIGIN, workspace: WORKSPACE, thread });
   const grant = mint();
   let count = 0;
-  const use = (action: DeviceAppAction, over: Partial<AppPayload> = {}) => {
+  const use = (action: DeviceAppAction, fields: Partial<AppPayload> = {}) => {
     count += 1;
     return gate.app({
       requestId: `r${count}`,
@@ -88,11 +104,173 @@ const setUp = () => {
       actor: { id: "ada", name: "Ada" },
       appId: NUMBERS,
       action,
-      ...over,
+      ...fields,
     });
   };
-  return { gate, clock, state, asked, opened, steps, overs, log, act, use, mint, grant };
+  return { gate, clock, state, asked, opened, steps, overs, log, act, over, use, mint, grant };
 };
+
+describe("apps that don't start", () => {
+  const CANT = { kind: "refused", why: "app-unavailable", cantStart: true } as const;
+
+  it("aren't asked about again for the same message, whichever app, and are for the next", async () => {
+    const at = setUp();
+    at.state.opens = CANT;
+    expect(await at.use(OPEN)).toEqual(CANT);
+    expect(await at.use(OPEN)).toEqual(CANT);
+    expect(await at.use(OPEN, { appId: NOTES })).toEqual(CANT);
+    expect(await at.use(task(NUMBERS, NOTES))).toEqual(CANT);
+    expect(at.asked).toHaveLength(1);
+    expect(at.opened).toHaveLength(1);
+    at.state.opens = undefined;
+    expect(await at.use(OPEN, { grant: at.mint() })).toMatchObject({ kind: "seen" });
+    expect(at.asked).toHaveLength(2);
+  });
+
+  it("are asked about again when the next try may work", async () => {
+    const at = setUp();
+    at.state.opens = { kind: "refused", why: "app-failed" };
+    expect(await at.use(OPEN)).toEqual({ kind: "refused", why: "app-failed" });
+    at.state.opens = undefined;
+    expect(await at.use(OPEN)).toMatchObject({ kind: "seen" });
+    expect(at.asked).toHaveLength(2);
+  });
+});
+
+describe("a yes for as long as the task lasts", () => {
+  let at: ReturnType<typeof setUp>;
+  beforeEach(() => {
+    at = setUp();
+  });
+
+  it("asks once for every app, and takes steps in each", async () => {
+    expect(await at.use(task(NUMBERS, NOTES))).toMatchObject({
+      kind: "seen",
+      until: at.clock.now + DEVICE_APP_TASK_MOST_MS,
+    });
+    expect(at.asked).toMatchObject([
+      {
+        folderLabel: "Numbers, Notes",
+        use: { apps: 2, task: true, until: at.clock.now + DEVICE_APP_TASK_MOST_MS },
+        approval: {
+          target: '["com.apple.iWork.Numbers","com.apple.Notes"]',
+          timeoutMs: DEVICE_APP_TASK_MOST_MS,
+        },
+      },
+    ]);
+    await at.use({ kind: "type", text: "x" }, { appId: NOTES });
+    await at.use(LOOK);
+    expect(at.act.mock.calls.map(([app, { kind }]) => [app, kind])).toEqual([
+      [NUMBERS, "look"],
+      [NOTES, "type"],
+      [NUMBERS, "look"],
+    ]);
+    expect([...(at.opened[0]?.apps.keys() ?? [])]).toEqual([NUMBERS, NOTES]);
+    expect(at.log.map(({ what }) => what)).toEqual([
+      "Numbers, Notes: open",
+      "Notes: type 1 characters",
+    ]);
+  });
+
+  it("outlasts the message's grant and a still mouse, for nothing but the apps", async () => {
+    await at.use(task(NUMBERS));
+    at.clock.now += 3_600_000;
+    at.state.present = false;
+    expect(await at.use(LOOK)).toMatchObject({ kind: "seen" });
+    expect(await at.use(LOOK, { appId: NOTES })).toMatchObject({ why: "away" });
+    expect(await at.use(LOOK, { actor: { id: "bo", name: "Bo" } })).toMatchObject({
+      why: "not-for-this-person",
+    });
+    at.state.unlocked = false;
+    expect(await at.use(LOOK)).toMatchObject({ why: "away" });
+  });
+
+  it("ends at the latest two hours after the message, whatever the server says", async () => {
+    vi.useFakeTimers();
+    try {
+      at.clock.now += 60_000;
+      await at.use(task(NUMBERS));
+      expect(at.opened[0]?.lastsMs).toBe(DEVICE_APP_TASK_MOST_MS - 60_000);
+      at.clock.now += DEVICE_APP_TASK_MOST_MS - 60_000;
+      expect(await at.use(LOOK)).toMatchObject({ why: "no-grant" });
+      await vi.advanceTimersByTimeAsync(DEVICE_APP_TASK_MOST_MS);
+      expect(at.overs[0]?.signal.aborted).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says which app can run any command, and lasts an hour at most with one", async () => {
+    at.state.apps.set(NOTES, { label: "Shell", identity: "com.example.shell", commands: true });
+    const until = at.clock.now + DEVICE_COMMAND_APP_MOST_MS;
+    expect(await at.use(task(NUMBERS, NOTES))).toMatchObject({ kind: "seen", until });
+    expect(at.asked[0]?.use).toEqual({ apps: 2, until, task: true, commands: ["Shell"] });
+    expect(at.opened[0]?.lastsMs).toBe(DEVICE_COMMAND_APP_MOST_MS);
+  });
+
+  it("opens nothing when an app turns out to run any command after the person was asked", async () => {
+    at.state.answer = async ({ hash }) => {
+      at.state.apps.set(NUMBERS, {
+        label: "Numbers",
+        identity: "com.apple.iWork.Numbers",
+        commands: true,
+      });
+      return { allowed: true, hash };
+    };
+    expect(await at.use(task(NUMBERS))).toMatchObject({ why: "app-not-lent" });
+    expect(at.opened).toEqual([]);
+  });
+
+  it("asks again for another app, and lets the first ones go only after a yes", async () => {
+    await at.use(task(NUMBERS));
+    at.state.answer = async () => ({ allowed: false });
+    expect(await at.use(task(NUMBERS, NOTES))).toMatchObject({ why: "not-allowed-by-person" });
+    expect(await at.use(LOOK)).toMatchObject({ kind: "seen" });
+    at.state.answer = async ({ hash }) => ({ allowed: true, hash });
+    expect(await at.use(task(NUMBERS, NOTES), { grant: at.mint() })).toMatchObject({
+      kind: "seen",
+    });
+    expect(at.overs.map(({ signal }) => signal.aborted)).toEqual([true, false]);
+    const elsewhere = { grant: at.mint("t2"), thread: { id: "t2", title: "Other" } };
+    expect(await at.use(task(NUMBERS), elsewhere)).toMatchObject({ why: "app-busy" });
+  });
+
+  it("asks for nothing when one of the apps isn't lent", async () => {
+    expect(await at.use(task(NUMBERS, "a-0000000000000000"))).toMatchObject({
+      why: "app-not-lent",
+    });
+    expect(at.asked).toEqual([]);
+  });
+
+  it("is over at once on Stop, for every app and later messages of before", async () => {
+    await at.use(task(NUMBERS, NOTES));
+    const later = at.mint();
+    at.overs[0]?.abort("stopped");
+    expect(await at.use(LOOK, { appId: NOTES })).toMatchObject({ why: "app-stopped" });
+    expect(await at.use(task(NUMBERS), { grant: later })).toMatchObject({ why: "no-grant" });
+    expect(at.over).toHaveBeenCalledOnce();
+  });
+
+  it("counts a Stop while the apps were opening for the same", async () => {
+    at.state.stoppedWhileOpening = true;
+    expect(await at.use(task(NUMBERS))).toMatchObject({ why: "app-stopped" });
+    at.state.stoppedWhileOpening = false;
+    expect(await at.use(task(NUMBERS))).toMatchObject({ why: "app-stopped" });
+    expect(at.asked).toHaveLength(1);
+  });
+
+  it("lets go on a close without waiting for the step before it", async () => {
+    await at.use(task(NUMBERS));
+    const { promise, resolve } = Promise.withResolvers<never>();
+    at.act.mockReturnValueOnce(promise);
+    const slow = at.use(LOOK);
+    expect(await at.use(CLOSE)).toEqual({ kind: "closed" });
+    expect(at.overs[0]?.signal.aborted).toBe(true);
+    expect(at.gate.usingAnApp()).toBe(false);
+    resolve(undefined as never);
+    await slow.catch(() => undefined);
+  });
+});
 
 describe("a thread's use of a lent app", () => {
   let at: ReturnType<typeof setUp>;

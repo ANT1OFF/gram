@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { vi } from "vitest";
 import { SqlClient } from "../platform/unstable.ts";
+import { rememberPrivateIn } from "./private-readers.ts";
 
 const thread = (projectId: string, id: string, overrides: Partial<Thread> = {}): Thread =>
   ({
@@ -104,5 +105,66 @@ describe("a private thread pushed off the closed list", () => {
         expect([...after.readersOf(id)]).toEqual([]);
       }).pipe(Effect.provide(after.ThreadStore.layerSqlite(file).pipe(Layer.orDie)), Effect.scoped);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "keeps the folders its moves left on other machines, open or gone, after a restart",
+    () =>
+      Effect.gen(function* () {
+        const dir = mkdtempSync(join(tmpdir(), "gram-private-readers-"));
+        yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dir, { recursive: true })));
+        const file = join(dir, "gram.db");
+        const REPO = "/srv/repos/app";
+        const moved = (at: string) => {
+          const folder = (name: string) => ({ cwd: `${REPO}/${at}/${name}`, repoRoot: REPO });
+          return {
+            readableBy: "ada",
+            checkout: { kind: "main", path: `${REPO}/${at}/now`, repoRoot: REPO, hostId: "m3" },
+            relocated: {
+              from: "m2",
+              fromHost: "m2",
+              fromPath: `${REPO}/${at}/second`,
+              to: "m3",
+              at: 1,
+              session: "rebuilt",
+              sourceHeld: [folder("second")],
+              earlierHeld: [{ fromHost: "m1", folders: [folder("first")] }],
+            },
+          } as unknown as Partial<Thread>;
+        };
+        const before = yield* freshModules;
+        yield* Effect.gen(function* () {
+          const store = yield* before.ThreadStore;
+          const sql = yield* SqlClient.SqlClient;
+          const project = yield* store.ensureProject({ root: "/synthetic/repo", name: "repo" });
+          for (const at of ["open", "gone"])
+            yield* store.insertThread(thread(project.id, `t-moved-${at}`, moved(at)));
+          yield* rememberPrivateIn(sql, "threads", ["t-moved-gone"]);
+          yield* sql`DELETE FROM threads WHERE id = ${"t-moved-gone"}`;
+        }).pipe(
+          Effect.provide(before.ThreadStore.layerSqlite(file).pipe(Layer.orDie)),
+          Effect.scoped,
+        );
+
+        const after = yield* freshModules;
+        yield* Effect.gen(function* () {
+          yield* after.ThreadStore;
+          const bob = { subject: "bob" };
+          const seen = (path: string, machine: string) =>
+            !after.touchesUnreadable(bob, [path], "read", false, machine);
+          for (const at of ["open", "gone"])
+            for (const [name, machine] of [
+              ["first", "m1"],
+              ["second", "m2"],
+              ["now", "m3"],
+            ] as const) {
+              expect(seen(`${REPO}/${at}/${name}/a.md`, machine), `${at} ${name}`).toBe(false);
+              expect(seen(`${REPO}/${at}/${name}/a.md`, "m-other"), `${at} ${name}`).toBe(true);
+            }
+        }).pipe(
+          Effect.provide(after.ThreadStore.layerSqlite(file).pipe(Layer.orDie)),
+          Effect.scoped,
+        );
+      }).pipe(Effect.scoped),
   );
 });

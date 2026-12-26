@@ -471,6 +471,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
         .sendNotice(thread.id, key, {
           text: `${what} To push it, ask your orchestrator to move you back to ${from}; otherwise push a branch of your own and open a pull request from that. Don't look for a way round the refusal.`,
           author: "server",
+          wordsFrom: [],
         })
         .pipe(Effect.ignore);
       const caller = thread.spawnedBy?.threadId;
@@ -479,6 +480,7 @@ export const makeMoveWorker = (deps: MoveWorkerDeps) => {
         .sendNotice(caller, key, {
           text: `Your worker ${thread.id}: ${what} Move it back to ${from} to push it, or have it push a branch of its own and open a pull request from that.`,
           author: "server",
+          wordsFrom: [],
         })
         .pipe(Effect.ignore);
     });

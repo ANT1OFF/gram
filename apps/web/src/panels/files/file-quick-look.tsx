@@ -146,6 +146,7 @@ function QuickLookBody({
       elsewhere={elsewhere}
       writes={count}
       written={content}
+      rendered
       actions={actions}
       onClose={onClose}
     />

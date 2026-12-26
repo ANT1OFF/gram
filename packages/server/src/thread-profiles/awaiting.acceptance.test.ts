@@ -282,6 +282,8 @@ describe("a thread started before its machine", () => {
           expect(session.sent[0]?.text).toBe(FIRST);
           expect(yield* typed(ID)).toEqual([{ text: FIRST, sentBy: "ada" }]);
           expect(yield* store.listQueue(ID)).toEqual([]);
+          // The profile's words, which ada started and didn't write.
+          expect(yield* store.threadWords(ID)).toEqual({ people: ["ada"], unknown: true });
 
           // Named again, and by two calls at once: it is there already, and nothing more is
           // made or sent.

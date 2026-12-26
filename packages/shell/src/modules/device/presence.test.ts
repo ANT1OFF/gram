@@ -42,6 +42,33 @@ const manualTimer = () => {
 };
 
 describe("whether the person is at the machine", () => {
+  it("is awake while they are away or it is locked, but not asleep or in another user's session", () => {
+    const { monitor, emit } = fakeMonitor();
+    const presence = watchPresence(monitor, manualTimer().timers);
+    const seen: Array<readonly [boolean, boolean]> = [];
+    presence.onChange(() => seen.push([presence.present(), presence.awake!()]));
+    for (const event of [
+      "lock-screen",
+      "suspend",
+      "resume",
+      "unlock-screen",
+      "user-did-resign-active",
+      "user-did-become-active",
+    ] as const)
+      emit(event);
+    expect(seen).toEqual([
+      [false, true],
+      [false, false],
+      [false, true],
+      [true, true],
+      [false, false],
+      [true, true],
+    ]);
+    expect(watchPresence(fakeMonitor("unknown").monitor, manualTimer().timers).awake!()).toBe(
+      false,
+    );
+  });
+
   it("is away while asleep, locked, switched out or idle, and back after each", () => {
     const { monitor, emit, state, count } = fakeMonitor();
     const timer = manualTimer();
@@ -63,6 +90,16 @@ describe("whether the person is at the machine", () => {
       expect(presence.present(), back).toBe(true);
     }
     expect(changes).toBe(6);
+    state.idle = "idle";
+    timer.tick();
+    expect(presence.unlocked?.()).toBe(true);
+    expect(presence.present()).toBe(false);
+    emit("lock-screen");
+    expect(presence.unlocked?.()).toBe(false);
+    expect(changes).toBe(8);
+    emit("unlock-screen");
+    state.idle = "active";
+    timer.tick();
     // Idle, or locked as only the idle state tells it.
     for (const idle of ["idle", "locked"] as const) {
       state.idle = idle;

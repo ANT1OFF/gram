@@ -27,6 +27,7 @@ export * from "./completion.ts";
 export * from "./codex-home.ts";
 export * from "./custom-models.ts";
 export * from "./domain.ts";
+export { InputAuthor, type ThreadWords } from "./thread-words.ts";
 export * from "./approval-words.ts";
 export { commandWords, notAllRead, ownWords, type CommandWords } from "./command-words.ts";
 export * from "./plain-approval.ts";

@@ -8,7 +8,7 @@ import type { AskRequest } from "./gate.ts";
  * command as it will run, and the facts a parse of it gives.
  */
 export interface AskView {
-  /** "Run a command", "Read a file", "List a folder", "Use an app". */
+  /** "Run a command", "Read a file", "List a folder", "Use an app", "Use 2 apps". */
   readonly heading: string;
   readonly kind: AskRequest["approval"]["kind"] | "lend";
   /** What is offered, in the app's own words, where there is nothing to run or read. */
@@ -29,7 +29,7 @@ export interface AskView {
     readonly display: CommandDisplay;
     readonly behind?: boolean;
   }>;
-  /** The command, whole; for a read or a listing, the real path; for an app, its name and identity. */
+  /** The command, whole; for a read or a listing, the real path; for apps, their names and identities. */
   readonly target: CommandDisplay;
   readonly targetLabel: string;
   /** For a read: its size, in words. */
@@ -42,6 +42,8 @@ export interface AskView {
   readonly warnings: ReadonlyArray<string>;
   readonly allowLabel: string;
   readonly refuseLabel: string;
+  /** The labels of longer yeses the app offers beside the plain one, which stays the prominent one. */
+  readonly choices?: ReadonlyArray<string>;
 }
 
 const time = (ms: number): string => {
@@ -119,11 +121,19 @@ export const askView = ({ request, machine, local = time, folderChanged }: AskVi
       "The folder's name has letters outside plain English, which can look like others.",
     );
   if (request.othersWrote)
-    warnings.push("The server says someone else also wrote to this thread since you did.");
+    warnings.push(
+      "Someone else's words may be in this thread, so you are asked each time. A new thread starts clean.",
+    );
   if (says.some(({ display }) => display.hidden))
     warnings.push("What the server says has characters you can't see, drawn as codes.");
   if (says.some(({ display }) => looksAlike(wordsOf(display))))
     warnings.push("What the server says has letters that can look like others.");
+  for (const label of request.use?.commands ?? [])
+    warnings.push(
+      `${label} can run any command as you. Nothing asks about each one, and Stop doesn't end what it started.`,
+    );
+  const several = (request.use?.apps ?? 1) > 1;
+  const until = request.use?.until ?? request.grantIssuedAt + DEVICE_GRANT_TTL_MS;
   let facts: ReadonlyArray<string> = [];
   let notable: ReadonlyArray<string> = [];
   if (kind === "exec") {
@@ -148,11 +158,16 @@ export const askView = ({ request, machine, local = time, folderChanged }: AskVi
   }
   if (kind === "app")
     notable = [
-      "Sees this app's windows, and clicks and types in them as you",
-      `Until ${local(request.grantIssuedAt + DEVICE_GRANT_TTL_MS)}, or until you press Stop`,
+      several
+        ? "Sees these apps' windows, and clicks and types in them as you"
+        : "Sees this app's windows, and clicks and types in them as you",
+      ...(several ? ["Can take what one of them shows into another"] : []),
+      request.use?.task === true
+        ? `Until its task is done, ${local(until)} at the latest, or until you press Stop or lock ${machine}`
+        : `Until ${local(until)}, or until you press Stop`,
     ];
   return {
-    heading: WORDS[kind].heading,
+    heading: several ? `Use ${request.use?.apps} apps` : WORDS[kind].heading,
     kind,
     server: approval.origin,
     folderPath: approval.folder,
@@ -160,7 +175,7 @@ export const askView = ({ request, machine, local = time, folderChanged }: AskVi
     says,
     ...(where === undefined ? {} : { where }),
     target: kind === "exec" || kind === "app" ? request.display : displayCommand(approval.target),
-    targetLabel: WORDS[kind].target,
+    targetLabel: several ? "The apps" : WORDS[kind].target,
     ...(request.size === undefined ? {} : { size: bytes(request.size) }),
     facts,
     notable,

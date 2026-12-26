@@ -270,13 +270,15 @@ export const toPendingRequest = (
  * the answer names, and no outward command's answer writes a rule. In a gated session a denied
  * command is always `decline`d: under `untrusted` Codex offers only accept and `cancel`, and
  * `cancel` interrupts the whole turn, where `decline` (which it takes all the same) hands the
- * command back to the model as "rejected by user" and lets the work go on without the push.
+ * command back to the model as "rejected by user" and lets the work go on without the push. So it
+ * is in an ungated session that asks before everything (`asksEverything`).
  */
 export const responseFor = (
   request: ServerRequest,
   answer: RequestAnswer,
   gate: boolean | OutwardGate = false,
   promptsOnce = false,
+  asksEverything = false,
 ): unknown => {
   const level = gateLevel(gate);
   const gated = level !== undefined;
@@ -292,7 +294,7 @@ export const responseFor = (
         available === null || available === undefined || available.includes(decision);
       let decision: CommandExecutionApprovalDecision;
       if (!allow || withheldAllow(p) !== undefined)
-        decision = gated || offers("decline") ? "decline" : "cancel";
+        decision = gated || asksEverything || offers("decline") ? "decline" : "cancel";
       else if (gateAsks(level, kind)) decision = "accept";
       else if (
         scope === "always" &&

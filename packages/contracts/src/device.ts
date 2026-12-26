@@ -67,6 +67,7 @@ export const DeviceRefusalReason = Schema.Literals([
   "app-stopped",
   "app-unavailable",
   "app-failed",
+  "nobody-there",
 ]);
 export type DeviceRefusalReason = typeof DeviceRefusalReason.Type;
 
@@ -191,7 +192,7 @@ export interface DeviceApproval {
   readonly folder: string;
   /**
    * The real working folder of a command, the real path of the file or folder read, or the app's
-   * own identifier on this machine.
+   * own identifier on this machine: for several apps, a JSON array of theirs.
    */
   readonly target: string;
   /** The command, exactly as it will run; empty for anything else. */
@@ -238,26 +239,47 @@ export const DeviceHello = Schema.Struct({
   folders: Schema.Array(DeviceFolder).check(Schema.isMaxLength(DEVICE_FOLDERS_MOST)),
   /** The apps a thread may ask to use. Left out when there are none. */
   apps: Schema.optionalKey(Schema.Array(DeviceApp).check(Schema.isMaxLength(DEVICE_APPS_MOST))),
+  /** One yes may cover several apps, for as long as the task lasts (`DeviceAppAction`). */
+  appTasks: Schema.optionalKey(Schema.Boolean),
+  /**
+   * It knows requests under a standing permission (`DeviceRequestBy.standing`). It doesn't say
+   * whether any folder has one.
+   */
+  standing: Schema.optionalKey(Schema.Boolean),
 });
 export type DeviceHello = typeof DeviceHello.Type;
 
-/**
- * What every request says about itself. `thread.title`, `actor.name` and `othersWrote` are the
- * server's word: shown, labelled as such, and deciding nothing. `thread.id` is checked against the
- * grant and `actor.id` against the person signed in.
- */
-const RequestBy = {
+const whoAsks = {
   requestId: Id,
-  grant: SignedTurnGrant,
   thread: Schema.Struct({ id: Id, title: Text(256) }),
   actor: Schema.Struct({ id: Id, name: Text(128) }),
-  /** Others have written in the thread since the owner's previous message. */
   othersWrote: Schema.optionalKey(Schema.Boolean),
 };
-/** `RequestBy`, in a lent folder. */
-export const DeviceRequestBy = { ...RequestBy, folderId: DeviceFolder.fields.id };
-/** `RequestBy`, of a lent app. */
-export const DeviceAppRequestBy = { ...RequestBy, appId: DeviceApp.fields.id };
+/**
+ * What every request in a lent folder says about itself. `thread.title`, `actor.name` and
+ * `othersWrote` are the server's word: shown, labelled as such, and never what allows a request.
+ * `othersWrote`: someone else's words are in the thread, or may be. `thread.id` is checked against the grant and `actor.id` against the person signed in.
+ */
+export const DeviceRequestBy = {
+  ...whoAsks,
+  /** Absent only with `standing`, where the person hasn't just written from this device. */
+  grant: Schema.optionalKey(SignedTurnGrant),
+  /**
+   * The server's word that the thread may ask under a permission the person gave this folder
+   * beforehand, for when they are away. It allows nothing: the device goes by its own record of
+   * that. Sent only to a device whose hello says `standing`.
+   */
+  standing: Schema.optionalKey(Schema.Boolean),
+  folderId: DeviceFolder.fields.id,
+};
+/** Of a lent app, which is asked about each time and so always needs a grant. */
+export const DeviceAppRequestBy = {
+  ...whoAsks,
+  grant: SignedTurnGrant,
+  appId: DeviceApp.fields.id,
+};
+
+const allowedBeforehand = { standing: Schema.optionalKey(Schema.Boolean) };
 
 /** A path inside a lent folder: relative, with `/` between names. Checked again on the device. */
 export const DeviceRelativePath = Text(4096);
@@ -272,7 +294,7 @@ export type DeviceRefused = typeof DeviceRefused.Type;
 export const DeviceExecEvent = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("asked") }),
   DeviceRefused,
-  Schema.Struct({ kind: Schema.Literal("started") }),
+  Schema.Struct({ kind: Schema.Literal("started"), ...allowedBeforehand }),
   Schema.Struct({
     kind: Schema.Literal("output"),
     stream: Schema.Literals(["stdout", "stderr"]),
@@ -300,6 +322,7 @@ export type DeviceFileEntry = typeof DeviceFileEntry.Type;
 export const DeviceListResult = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("listed"),
+    ...allowedBeforehand,
     entries: Schema.Array(DeviceFileEntry).check(Schema.isMaxLength(DEVICE_LIST_MAX_ENTRIES)),
     /** There were more entries than the limit. */
     truncated: Schema.Boolean,
@@ -311,6 +334,7 @@ export type DeviceListResult = typeof DeviceListResult.Type;
 export const DeviceReadResult = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("read"),
+    ...allowedBeforehand,
     /** The file's bytes, base64. */
     data: Text(Math.ceil(DEVICE_READ_MAX_BYTES / 3) * 4),
     /** The file is longer than what was sent. */
@@ -320,10 +344,20 @@ export const DeviceReadResult = Schema.Union([
 ]);
 export type DeviceReadResult = typeof DeviceReadResult.Type;
 
+/**
+ * `cantStart`, with `app-unavailable`: the device couldn't start what drives apps, and trying again
+ * won't help. A field and not a reason of its own, which a server from before it couldn't read.
+ */
+export const DeviceAppRefused = Schema.Struct({
+  ...DeviceRefused.fields,
+  cantStart: Schema.optionalKey(Schema.Literal(true)),
+});
+export type DeviceAppRefused = typeof DeviceAppRefused.Type;
+
 export const DeviceAppResult = Schema.Union([
   DeviceAppSeen,
   Schema.Struct({ kind: Schema.Literal("closed") }),
-  DeviceRefused,
+  DeviceAppRefused,
 ]);
 export type DeviceAppResult = typeof DeviceAppResult.Type;
 

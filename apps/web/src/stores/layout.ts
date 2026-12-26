@@ -20,6 +20,7 @@ import {
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import { useEmbedShell } from "@/embed/store";
 import { oneOf } from "@/lib/one-of";
 
 import { FIRST_WORK_PANEL, panelForKind, storedPanels, type PanelPlace } from "./panel-place";
@@ -961,8 +962,9 @@ export interface LayoutState
    */
   openWebPreview(threadId: ThreadId, url: string): void;
   /**
-   * Shows `path`, a Markdown or HTML file, in `threadId`'s Preview tab where `previewPane` says
-   * there is one, and in the Files panel's preview otherwise. An HTML page may be named with a
+   * Shows `path`, a Markdown or HTML file, in `threadId`'s Preview tab where `previewPane` says the
+   * shell draws previews, or for HTML where the embedding app gave pages a frame
+   * (`MountOptions.pageFrame`), and in the Files panel otherwise. An HTML page may be named with a
    * `#fragment` (a mock's board), and `theme` asks a mock page for one of its themes.
    */
   previewFile(
@@ -1384,11 +1386,11 @@ export const useLayoutStore = create<LayoutState>()(
         previewFile: (threadId, target, { previewPane, thread, theme }) => {
           const id = ++requestSeq;
           const { path, fragment } = previewFileFragment(target);
-          if (previewPane) {
-            const at =
-              previewFileKind(path) !== "html"
-                ? ""
-                : `${theme === undefined ? "" : `?theme=${theme}`}${fragment === undefined ? "" : `#${encodeURIComponent(fragment)}`}`;
+          const html = previewFileKind(path) === "html";
+          if (previewPane || (html && useEmbedShell.getState().pageFrame !== undefined)) {
+            const at = !html
+              ? ""
+              : `${theme === undefined ? "" : `?theme=${theme}`}${fragment === undefined ? "" : `#${encodeURIComponent(fragment)}`}`;
             set((s) => ({
               previewPages: {
                 ...s.previewPages,

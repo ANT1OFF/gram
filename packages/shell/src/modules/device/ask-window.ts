@@ -1,5 +1,11 @@
 import { app, BrowserWindow, screen } from "electron";
-import { askWebPreferences, drawAsk, guardAskContents, withdrawAsk } from "./ask-contents.ts";
+import {
+  askWebPreferences,
+  drawAsk,
+  guardAskContents,
+  rearmAsk,
+  withdrawAsk,
+} from "./ask-contents.ts";
 import { type AskColors, askPage, type AskPageAnswer } from "./ask-page.ts";
 import type { AskSurface } from "./ask-queue.ts";
 import type { AskView } from "./ask-view.ts";
@@ -109,6 +115,10 @@ export const makeAskWindow = (options: AskWindowOptions): AskSurface => {
     withdraw: (show, why) => {
       if (win === undefined || win.isDestroyed()) return;
       withdrawAsk(win.webContents, show, why);
+    },
+    again: (show) => {
+      if (win !== undefined && !win.isDestroyed() && drawn.get(win) === show)
+        rearmAsk(win.webContents);
     },
     hide: () => {
       if (win !== undefined && !win.isDestroyed()) win.hide();

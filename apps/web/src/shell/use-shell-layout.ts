@@ -2,7 +2,7 @@ import { useRouterState } from "@tanstack/react-router";
 import { useLayoutEffect } from "react";
 
 import { useWindowLights } from "@/desktop/window-lights";
-import { panelOffered, useEmbedShell, usePaneChrome } from "@/embed/store";
+import { panelOffered, useEmbedShell, useHostFrame, usePaneChrome } from "@/embed/store";
 import { usePhone } from "@/lib/use-phone";
 import { useServerSettings } from "@/settings-sync/store";
 import { useRouteThreadId } from "@/shell/route-params";
@@ -40,7 +40,9 @@ export function useShellLayout() {
   const openPrsPlacement = useLayoutStore((s) => s.openPrsPlacement);
   const setShellContext = useLayoutStore((s) => s.setShellContext);
   const panelLeft = useServerSettings((s) => s.settings?.panel.side === "left");
-  const { width: windowWidth, resizing: windowResizing } = useWindowWidth();
+  const host = useHostFrame();
+  const { width, resizing: windowResizing } = useWindowWidth();
+  const windowWidth = Math.max(0, width - (host?.navigationWidth ?? 0));
   const lightsInset = useWindowLights((s) => s.inset);
   const threadId = useRouteThreadId();
   const hasThread = threadId !== undefined;
@@ -73,9 +75,9 @@ export function useShellLayout() {
   const pane = usePaneChrome();
   const phone = usePhone() && !pane;
   const picked = useNavigationLayout(phone);
-  const nav = pane ? DEFAULT_NAVIGATION : picked;
+  const nav = pane || host !== undefined ? DEFAULT_NAVIGATION : picked;
   const navAway = nav.position !== "side" || nav.autoHide;
-  const noOverview = settings || phone || navAway || pane;
+  const noOverview = settings || phone || navAway || pane || host !== undefined;
   const input = {
     windowWidth,
     threadInView: hasThread,

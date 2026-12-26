@@ -33,6 +33,7 @@ import { join } from "node:path";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
+import { gramSays } from "./user-input.ts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import type * as Fiber from "effect/Fiber";
@@ -1062,10 +1063,7 @@ const make = Effect.gen(function* () {
       rt.stopAtBoundary = turn.id;
       if (session.closeToolGate !== undefined) return yield* session.closeToolGate;
       if (rt.capabilities?.steer !== true) return;
-      const asked = yield* steerNow(rt, session, turn, {
-        text: PAUSE_STOP_TEXT,
-        author: "server",
-      }).pipe(
+      const asked = yield* steerNow(rt, session, turn, gramSays(PAUSE_STOP_TEXT)).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("couldn't ask a paused agent to end its turn").pipe(
             Effect.annotateLogs({ threadId: rt.threadId, cause: Cause.pretty(cause) }),

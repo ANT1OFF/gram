@@ -81,6 +81,8 @@ export function useGlobalShortcuts() {
     group: "App",
     allowInDialogs: true,
     run: () => {
+      const { frame } = useEmbedShell.getState();
+      if (frame !== undefined) return frame.onSearch();
       const { paletteOpen, openPalette, closePalette } = useLayoutStore.getState();
       if (paletteOpen) closePalette();
       else openPalette();
@@ -277,6 +279,7 @@ export function useGlobalShortcuts() {
     keys: "mod+alt+s",
     label: "Focus sidebar",
     group: "App",
+    when: () => useEmbedShell.getState().frame === undefined,
     run: () => void focusSidebar(),
   });
 

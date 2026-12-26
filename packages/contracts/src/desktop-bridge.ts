@@ -419,6 +419,8 @@ export interface HostedDeviceActivity {
     readonly kind: "exec" | "read" | "list" | "app";
     readonly what: string;
     readonly answer: "allowed" | "withdrawn" | DeviceRefusalReason;
+    /** It was allowed beforehand, for when the person is away. */
+    readonly standing?: boolean;
     readonly exitCode?: number;
     readonly signal?: string;
     readonly timedOut?: boolean;

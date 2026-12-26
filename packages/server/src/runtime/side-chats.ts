@@ -94,7 +94,7 @@ export interface SideChatsDeps {
     | "saveSideChat"
     | "bookSideAnswer"
   >;
-  readonly hub: Pick<EventHubShape, "internalEvents">;
+  readonly hub: Pick<EventHubShape, "internalEvents" | "publishOwn">;
   readonly hosts: AgentHosts["Service"];
   /** Whether a session may open for the thread now, as its own sessions are asked. */
   readonly admitted: SessionPolicies["admitted"];
@@ -106,6 +106,8 @@ interface OpenSession {
   readonly live: AgentSession;
   readonly scope: Scope.Closeable;
   readonly as: string;
+  cost: number;
+  paid: number;
 }
 
 interface Answer {
@@ -115,6 +117,7 @@ interface Answer {
   readonly ended: Deferred.Deferred<SideChatMessage["ended"]>;
   changed: boolean;
   usage: UsageSummary | undefined;
+  costUsd: number | undefined;
 }
 
 interface Ready {
@@ -335,6 +338,12 @@ export const makeSideChats = ({ store, hub, hosts, admitted, turnOf }: SideChats
               .pipe(Effect.ignore);
             return;
           case "usage":
+            if (side.session?.live === live && event.costUsd !== undefined) {
+              const { paid } = side.session;
+              side.session.cost = event.costUsd;
+              if (answer !== undefined)
+                answer.costUsd = event.costUsd < paid ? event.costUsd : event.costUsd - paid;
+            }
             if (answer !== undefined) answer.usage = usageOf(event);
             return;
           case "turnEnd":
@@ -378,7 +387,7 @@ export const makeSideChats = ({ store, hub, hosts, admitted, turnOf }: SideChats
           .pipe(
             Effect.tap((live) =>
               Effect.gen(function* () {
-                side.session = { live, scope, as: openedAs(thread) };
+                side.session = { live, scope, as: openedAs(thread), cost: 0, paid: 0 };
                 yield* live.events.pipe(
                   Stream.runForEach((event) => handle(side, thread, event, live)),
                   Effect.forkIn(scope),
@@ -457,6 +466,7 @@ export const makeSideChats = ({ store, hub, hosts, admitted, turnOf }: SideChats
         const { live, seen, told } = yield* sessionFor(side, thread);
         side.seen = seen;
         side.status = "answering";
+        if (side.session !== undefined) side.session.paid = side.session.cost;
         yield* tell(side);
         yield* live.send({
           text: sideChatPrompt({ question: question.text, about: question.about, ...told }),
@@ -504,6 +514,15 @@ export const makeSideChats = ({ store, hub, hosts, admitted, turnOf }: SideChats
           ended === undefined ? "completed" : ended.kind === "stopped" ? "interrupted" : "error";
         const now = yield* Clock.currentTimeMillis;
         yield* store.bookSideAnswer(useOf(answer, thread, now, reason));
+        if (answer.usage !== undefined)
+          yield* hub.publishOwn({
+            type: "sideChat.used",
+            threadId: thread.id,
+            answerId: answer.id,
+            startedAt: answer.at,
+            tokens: answer.usage.tokens,
+            ...(answer.costUsd === undefined ? {} : { costUsd: answer.costUsd }),
+          });
       }).pipe(
         Effect.catchDefect((defect) =>
           Effect.logWarning("side chat: couldn't record what an answer used").pipe(
@@ -607,6 +626,7 @@ export const makeSideChats = ({ store, hub, hosts, admitted, turnOf }: SideChats
                 ended: yield* Deferred.make<SideChatMessage["ended"]>(),
                 changed: false,
                 usage: undefined,
+                costUsd: undefined,
               };
               side.messages = [...side.messages, question];
               side.answer = answer;

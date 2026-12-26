@@ -4,6 +4,7 @@ import { expect, test } from "@playwright/test";
 import { openNotifications } from "./open-notifications";
 import { seedTheme } from "./seed-theme";
 import { shot } from "./shots";
+import { sizeOf } from "./size";
 
 test.describe("message timestamp convention", () => {
   test.use({ locale: "en-US", timezoneId: "Europe/Oslo", viewport: { width: 1440, height: 900 } });
@@ -269,9 +270,9 @@ test.describe("touch message actions", () => {
       .getByTestId("message-actions");
     await expect(actions).toHaveCSS("opacity", "1");
     for (const action of await actions.getByRole("button").all()) {
-      const bounds = await action.boundingBox();
-      expect(bounds!.width).toBeGreaterThanOrEqual(36);
-      expect(bounds!.height).toBeGreaterThanOrEqual(36);
+      const bounds = await sizeOf(action);
+      expect(bounds.width).toBeGreaterThanOrEqual(36);
+      expect(bounds.height).toBeGreaterThanOrEqual(36);
     }
     await actions.getByTestId("message-more").tap();
     await expect(page.getByRole("menuitem", { name: "Copy turn", exact: true })).toBeVisible();

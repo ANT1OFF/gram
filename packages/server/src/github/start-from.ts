@@ -8,6 +8,7 @@ import {
 } from "@gram/contracts";
 import {
   assignedIssues,
+  currentGhCaller,
   issueOrPr,
   originOwnerRepo,
   Proc,
@@ -16,6 +17,7 @@ import {
   type IssueOrPr,
 } from "@gram/git";
 import * as Effect from "effect/Effect";
+import { githubRelayed } from "../embedding/github-relay.ts";
 import { resolveFolder } from "../fs/folders.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import type { Handlers } from "../rpc/handlers/common.ts";
@@ -39,6 +41,8 @@ export const startFromHandlers = Effect.gen(function* () {
   let assigned: { at: number; issues: ReadonlyArray<AssignedIssue> } | undefined;
 
   const reach: Effect.Effect<GhReach> = Effect.gen(function* () {
+    if (githubRelayed() && (yield* currentGhCaller) === "")
+      return (yield* tools.present("gh")) ? "signedOut" : "missing";
     if (yield* tools.ghReady) return "ready";
     return (yield* tools.present("gh")) ? "signedOut" : "missing";
   });

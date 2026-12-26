@@ -12,6 +12,7 @@ import { ActingPerson } from "../embedding/person.ts";
 import {
   anyPrivate,
   type Level,
+  machineKey,
   NOT_READABLE,
   ONLY_READS,
   privacyOf,
@@ -45,6 +46,7 @@ import {
   SERVER_DISK_REFUSAL,
   SERVER_DISK_UNLESS_THREAD,
   readsServerDisk,
+  readsThreadMachine,
 } from "./server-disk.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -63,6 +65,7 @@ import { embeddingEnabled } from "../settings/embedding.ts";
 import * as Predicate from "effect/Predicate";
 import { ActingInWindow, WINDOW_REFUSAL, windowRefuses } from "./window-reach.ts";
 import { MEMBER_RPCS } from "./member-rpcs.ts";
+import { actedOn, noteActed, threadsOfTerminals, WORDLESS_RPCS } from "./acted-words.ts";
 
 /**
  * Whether people sign in through a fronting proxy (`http/fronted-identity.ts`): configured by the
@@ -268,10 +271,12 @@ const workspacesNamed = (payload: unknown): ReadonlyArray<WorkspaceId> => {
 };
 
 /**
- * Whether a call is `settings.set` of nothing but the caller's own view (`PERSONAL_SETTINGS`):
- * written to their own rows, so a viewer may make it, and nobody's is recorded.
+ * Whether a signed-in person's call sets nothing but their own view: `keybindings.set`, or
+ * `settings.set` of what `isPersonalSetting` names. It is written to their own rows, so a viewer
+ * may make it, and nobody's is recorded.
  */
 export const setsOnlyOwnView = (action: string, payload: unknown): boolean => {
+  if (action === "keybindings.set") return true;
   if (action !== "settings.set" || !Predicate.isObject(payload)) return false;
   const patch = payload["patch"];
   if (!Predicate.isObject(patch)) return false;
@@ -400,6 +405,7 @@ export class ActorGuard extends RpcMiddleware.Service<ActorGuard>()("@gram/serve
         Option.getOrUndefined(yield* Effect.serviceOption(ServerConfig))?.headless === true;
       const machines = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts))?.machines;
       const workerHosts = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
+      const threadOfTerminal = threadsOfTerminals(workerHosts?.placed.terminals);
       const ownerOf = ownersOf(machines);
       const dreamWorkspaceOf = (payload: unknown) => {
         const dreamId = Predicate.isObject(payload) ? payload["dreamId"] : undefined;
@@ -480,13 +486,23 @@ export class ActorGuard extends RpcMiddleware.Service<ActorGuard>()("@gram/serve
             if (yield* readsHere(action, payload, path)) here.push(path);
             else elsewhere.push(path);
           }
+          const machine = yield* threadMachine(action, payload);
           return (
-            touchesUnreadable(reader, here, level, true) ||
-            touchesUnreadable(reader, elsewhere, level) ||
+            touchesUnreadable(reader, here, level, true, machine) ||
+            touchesUnreadable(reader, elsewhere, level, false, machine) ||
             (sharedToo &&
-              (sharesRepoWithUnreadable(reader, here, level, true) ||
-                sharesRepoWithUnreadable(reader, elsewhere, level)))
+              (sharesRepoWithUnreadable(reader, here, level, true, machine) ||
+                sharesRepoWithUnreadable(reader, elsewhere, level, false, machine)))
           );
+        });
+      const threadMachine = (action: string, payload: unknown) =>
+        Effect.gen(function* () {
+          const threadId = readsThreadMachine(action, payload);
+          if (threadId === undefined) return undefined;
+          const thread = yield* store.getThread(ThreadId.make(threadId)).pipe(Effect.option);
+          return thread._tag === "None"
+            ? undefined
+            : machineKey(effectiveCheckout(thread.value).hostId);
         });
       const readsHere = (action: string, payload: unknown, path: string) =>
         readsServerDisk(action, payload) || workerHosts === undefined
@@ -520,8 +536,9 @@ export class ActorGuard extends RpcMiddleware.Service<ActorGuard>()("@gram/serve
                       base === undefined
                         ? readsServerDisk(action, payload)
                         : yield* readsHere(action, payload, base);
+                    const machine = yield* threadMachine(action, payload);
                     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- withoutUnreadable hands back result's own shape, less the entries reader may not see
-                    return withoutUnreadable(reader, result, base, level, onDisk) as A;
+                    return withoutUnreadable(reader, result, base, level, onDisk, machine) as A;
                   })
                 : Effect.succeed(result),
             );
@@ -590,6 +607,8 @@ export class ActorGuard extends RpcMiddleware.Service<ActorGuard>()("@gram/serve
             return yield* Effect.die(new Error(ANSWER_OVER_HTTP));
           if (yield* onAnothersMachine(actor.id, payload))
             return yield* Effect.die(new Error(NOT_YOUR_MACHINE));
+          if (!WORDLESS_RPCS.has(action))
+            yield* noteActed(store, actor.id, actedOn(action, payload), threadOfTerminal);
           if (UNRECORDED_RPCS.has(action)) return yield* effect;
           const record = (outcome?: "failed" | "interrupted", result?: unknown) =>
             store.appendActorEvents(

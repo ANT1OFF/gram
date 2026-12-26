@@ -7,6 +7,7 @@ import {
 import { useEffect } from "react";
 
 import { useApi } from "@/api/context";
+import { useEmbedShell } from "@/embed/store";
 import { useKeybindingsSync } from "@/keyboard/use-keybindings-sync";
 import { useLayoutStore } from "@/stores/layout";
 import { themeStore } from "@/theme/store";
@@ -36,6 +37,7 @@ export function useSettingsSync() {
       theme: themeStore,
       layout: useLayoutStore,
       appearance: appearanceHome,
+      keepsPlace: useEmbedShell.getState().hosted,
       onLoaded: (settings) => useServerSettings.setState({ settings }),
     });
     active = sync;

@@ -657,6 +657,7 @@ export const GitStatePublisherLive = Layer.effectContext(
               return yield* runtimes
                 .sendNotice(thread.id, `${CI_NOTICE}worker:${badge.url}`, {
                   text: ciMessage("pending", badge.checks, failing, badge.number) ?? "CI failed",
+                  wordsFrom: [],
                 })
                 .pipe(Effect.ignore);
             }
@@ -758,7 +759,7 @@ export const GitStatePublisherLive = Layer.effectContext(
                   "CI settled")
                 : ciFinishedMessage(names, badge.number, rerun);
               yield* runtimes
-                .sendNotice(thread.id, ciNoticeKey(target), { text })
+                .sendNotice(thread.id, ciNoticeKey(target), { text, wordsFrom: [] })
                 .pipe(Effect.ignore);
               yield* mark;
             }).pipe(Effect.ensuring(Effect.sync(() => sendingNotice.delete(key))));
@@ -908,6 +909,14 @@ export const GitStatePublisherLive = Layer.effectContext(
       publish: publishTo,
     });
 
+    const owedByAResume = (key: string) => {
+      const stops = remoteHosts?.stops;
+      if (stops === undefined) return Effect.succeed(false);
+      return Effect.map(store.listThreads, (threads) =>
+        threads.some((thread) => checkoutKey(thread) === key && folderOwedResume(stops, thread)),
+      );
+    };
+
     const refreshIn = (
       spot: Spot,
       options: Parameters<GitStatePublisherShape["refresh"]>[1] & {
@@ -928,9 +937,13 @@ export const GitStatePublisherLive = Layer.effectContext(
             yield* reviewBots.set(reviewBotsOf(yield* store.getSettings));
           }
           const present = yield* gitState.present(path);
+          const open = inventory ?? (yield* openThreads);
+          if (!present && (yield* owedByAResume(key))) {
+            if (options.remote) yield* offline.refresh(spot, previous, inventory);
+            return;
+          }
           const recorded = present ? {} : yield* recordedOf(key, inventory);
           const root = recorded.root;
-          const open = inventory ?? (yield* openThreads);
           const reads = checkoutReads(
             open.filter((t) => checkoutKey(t) === key),
             options.remote,

@@ -367,7 +367,9 @@ export const makeProfileStarter = ({
         ...(profile.name === undefined || profile.name.trim() === ""
           ? {}
           : { title: profile.name.trim(), kept: { userNamed: false } }),
-        ...(profile.input === undefined ? {} : { input: { text: profile.input } }),
+        ...(profile.input === undefined
+          ? {}
+          : { input: { text: profile.input, quotesOthers: true } }),
         profile: profileBindingOf(profile),
         ...(readableBy === undefined ? {} : { readableBy }),
       };
@@ -535,7 +537,9 @@ export const makeProfileStarter = ({
           ...(profile.name === undefined || profile.name.trim() === ""
             ? {}
             : { title: profile.name.trim(), kept: { userNamed: false } }),
-          ...(profile.input === undefined ? {} : { input: { text: profile.input } }),
+          ...(profile.input === undefined
+            ? {}
+            : { input: { text: profile.input, quotesOthers: true } }),
           profile: profileBindingOf(profile),
           projectRoot: root,
           checkout: { kind: "main", path: awaitedFolder(id), hostId: AWAITED_HOST_ID },

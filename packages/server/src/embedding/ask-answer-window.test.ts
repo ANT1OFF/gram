@@ -18,7 +18,7 @@ const answered = (window: boolean, decision: "allow" | "deny") =>
       });
     const deps = {
       runtimes: { respond },
-      store: { appendActorEvents: () => Effect.void },
+      store: { addThreadWords: () => Effect.void, appendActorEvents: () => Effect.void },
     } as unknown as AskAnswerDeps;
     const body = JSON.stringify({
       threadId: "t-1",

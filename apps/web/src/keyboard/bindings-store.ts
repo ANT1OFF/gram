@@ -16,7 +16,7 @@ interface BindingsState {
   apply(snapshot: KeybindingsSnapshot): void;
 }
 
-/** The user's overrides from `keybindings.json`, kept in step with the file by the server. */
+/** The user's overrides, from `keybindings.json` or a signed-in person's own, kept in step by the server. */
 export const useBindingsStore = create<BindingsState>()((set) => ({
   path: undefined,
   overrides: {},

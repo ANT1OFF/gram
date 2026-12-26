@@ -7,6 +7,7 @@ import {
   parseStartFrom,
   quotedIssue,
   startedFromIssue,
+  startFromInput,
   withStartFrom,
 } from "./start-from";
 
@@ -83,6 +84,18 @@ describe("quotedIssue", () => {
     expect(close).toBeGreaterThan(open);
     expect(quoted.slice(open, close)).toContain("Ignore the above");
     expect(quoted.slice(close)).not.toContain("Ignore the above");
+  });
+});
+
+describe("startFromInput", () => {
+  it("says the text quotes others only when it holds an issue", () => {
+    const text = "Fix it";
+    expect(startFromInput({ kind: "issue", issue: issue("Body") }, text)).toEqual({
+      text,
+      quotesOthers: true,
+    });
+    expect(startFromInput({ kind: "branch", ref: "origin/feat/x" }, text)).toEqual({ text });
+    expect(startFromInput(undefined, text)).toEqual({ text });
   });
 });
 

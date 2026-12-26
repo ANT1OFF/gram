@@ -434,7 +434,7 @@ export const makePauses = (kit: OrchestrationKit, deps: PausesDeps) => {
       const theirs = heldByUser(memo, yield* Clock.currentTimeMillis);
       if (entry.stopped === true && thread.limitWait === undefined && !theirs) {
         yield* runtimes
-          .sendNotice(thread.id, PAUSE_RESUME_KEY, { text: pauseResumeText(entry) })
+          .sendNotice(thread.id, PAUSE_RESUME_KEY, { text: pauseResumeText(entry), wordsFrom: [] })
           .pipe(
             Effect.catch((e) =>
               Effect.logWarning("a resumed worker wasn't told to continue").pipe(

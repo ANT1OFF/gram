@@ -21,7 +21,14 @@ import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { answer, EmbedInbound, refusal } from "./inbound.ts";
 import { ActingPerson } from "./person.ts";
 import { makeStartParts, remotesOf, START_KEY, uuidOfStart } from "./start-parts.ts";
-import { personOf, THREAD_MESSAGE_MAX } from "./thread-messages.ts";
+import { attachmentsDir } from "../attachments/attachments.ts";
+import { ServerConfig } from "../config.ts";
+import {
+  attachmentsOf,
+  planMessageAttachments,
+  THREAD_MESSAGE_BODY_MAX,
+} from "./message-attachments.ts";
+import { personOf, quotedUnlessTyped, THREAD_MESSAGE_MAX } from "./thread-messages.ts";
 
 const BRANCH = /^(?!-)(?!.*\.\.)(?!.*\/\/)[A-Za-z0-9._/-]{1,200}(?<![./])$/;
 
@@ -62,60 +69,71 @@ export const ThreadStartsInboundLive = Layer.effectDiscard(
     const checkouts = yield* CheckoutService;
     const creator = makeThreadCreator({ store, checkouts, runtimes });
     const hosts = yield* AgentHosts;
+    const config = yield* ServerConfig;
     const { projectsOf, joinedOrOutlivingItsCaller } = yield* makeStartParts;
 
-    yield* inbound.route("POST", "thread-starts", (body) =>
-      Effect.gen(function* () {
-        const person = personOf(body?.["person"]);
-        if (typeof person === "string") return refusal(400, person);
-        const key = body?.["key"];
-        if (typeof key !== "string" || !START_KEY.test(key))
-          return refusal(400, "`key` is 1 to 128 letters, digits, `_` or `-`");
-        const text = body?.["text"];
-        if (typeof text !== "string" || text.trim() === "" || text.length > THREAD_MESSAGE_MAX)
-          return refusal(400, `\`text\` is 1 to ${THREAD_MESSAGE_MAX} characters`);
-        const title = body?.["title"];
-        if (title !== undefined && (typeof title !== "string" || title.trim() === ""))
-          return refusal(400, "`title` is the thread's name");
-        const branchAsked = body?.["branch"];
-        if (
-          branchAsked !== undefined &&
-          (typeof branchAsked !== "string" || !BRANCH.test(branchAsked))
-        )
-          return refusal(400, "`branch` is a branch name");
-        const modelAsked = body?.["model"];
-        const model = modelAsked === undefined ? undefined : decodeModel(modelAsked);
-        if (model !== undefined && Option.isNone(model))
-          return refusal(400, "`model` is `{ agent, model }`");
-        const mode = body?.["mode"];
-        if (mode !== undefined && !isStartMode(mode))
-          return refusal(400, `\`mode\` is one of ${THREAD_START_MODES.join(", ")}`);
-        const listed = body?.["repositories"];
-        const remotes = remotesOf(listed);
-        if (typeof remotes === "string") return refusal(400, remotes);
+    yield* inbound.route(
+      "POST",
+      "thread-starts",
+      (body) =>
+        Effect.gen(function* () {
+          const person = personOf(body?.["person"]);
+          if (typeof person === "string") return refusal(400, person);
+          const key = body?.["key"];
+          if (typeof key !== "string" || !START_KEY.test(key))
+            return refusal(400, "`key` is 1 to 128 letters, digits, `_` or `-`");
+          const text = body?.["text"];
+          if (typeof text !== "string" || text.trim() === "" || text.length > THREAD_MESSAGE_MAX)
+            return refusal(400, `\`text\` is 1 to ${THREAD_MESSAGE_MAX} characters`);
+          const title = body?.["title"];
+          if (title !== undefined && (typeof title !== "string" || title.trim() === ""))
+            return refusal(400, "`title` is the thread's name");
+          const branchAsked = body?.["branch"];
+          if (
+            branchAsked !== undefined &&
+            (typeof branchAsked !== "string" || !BRANCH.test(branchAsked))
+          )
+            return refusal(400, "`branch` is a branch name");
+          const modelAsked = body?.["model"];
+          const model = modelAsked === undefined ? undefined : decodeModel(modelAsked);
+          if (model !== undefined && Option.isNone(model))
+            return refusal(400, "`model` is `{ agent, model }`");
+          const mode = body?.["mode"];
+          if (mode !== undefined && !isStartMode(mode))
+            return refusal(400, `\`mode\` is one of ${THREAD_START_MODES.join(", ")}`);
+          const listed = body?.["repositories"];
+          const remotes = remotesOf(listed);
+          if (typeof remotes === "string") return refusal(400, remotes);
 
-        const id = threadIdOfStart(person.id, key);
-        const start = Effect.gen(function* () {
-          const before = yield* store.getThread(id).pipe(Effect.option);
-          if (Option.isSome(before))
-            return answer({
-              threadId: id,
-              created: false,
-              ...(before.value.checkout.branch === undefined
-                ? {}
-                : { branch: before.value.checkout.branch }),
-            });
-          const [own, ...others] = yield* projectsOf(remotes);
-          const branch = branchAsked ?? `thread/${id.slice(0, 8)}`;
-          const request: CheckoutRequest = { kind: "newWorktree", branch };
-          const place = yield* prepareWithOthers(
-            { prepare: creator.prepare, discard: checkouts.discard },
-            request,
-            own.root,
-            others.map((other) => other.root),
+          const files = attachmentsOf(body?.["attachments"]);
+          if (typeof files === "string") return refusal(400, files);
+
+          const id = threadIdOfStart(person.id, key);
+          const planned = planMessageAttachments(attachmentsDir(config.dataDir), id, key, files);
+          const attached = Effect.map(planned.kept, (kept) =>
+            kept ? { attached: files.length } : {},
           );
-          const thread = yield* runtimes
-            .create({
+          const start = Effect.gen(function* () {
+            const before = yield* store.getThread(id).pipe(Effect.option);
+            if (Option.isSome(before))
+              return answer({
+                threadId: id,
+                created: false,
+                ...(yield* attached),
+                ...(before.value.checkout.branch === undefined
+                  ? {}
+                  : { branch: before.value.checkout.branch }),
+              });
+            const [own, ...others] = yield* projectsOf(remotes);
+            const branch = branchAsked ?? `thread/${id.slice(0, 8)}`;
+            const request: CheckoutRequest = { kind: "newWorktree", branch };
+            const place = yield* prepareWithOthers(
+              { prepare: creator.prepare, discard: checkouts.discard },
+              request,
+              own.root,
+              others.map((other) => other.root),
+            );
+            const create = runtimes.create({
               id,
               projectRoot: own.root,
               checkout: place.checkout,
@@ -128,37 +146,45 @@ export const ThreadStartsInboundLive = Layer.effectDiscard(
               ...(model === undefined ? {} : { model: model.value }),
               ...(isStartMode(mode) ? { mode } : {}),
               ...(typeof title === "string" ? { title: title.trim() } : {}),
-              input: { text },
-            })
-            .pipe(
+              input: {
+                text,
+                ...quotedUnlessTyped(body?.["typed"]),
+                ...(planned.attachments.length === 0 ? {} : { attachments: planned.attachments }),
+              },
+            });
+            const thread = yield* Effect.andThen(planned.write, create).pipe(
               Effect.onError(() =>
-                Effect.forEach([place.checkout, ...place.extraCheckouts], checkouts.discard, {
-                  discard: true,
-                }),
+                Effect.andThen(
+                  planned.discard,
+                  Effect.forEach([place.checkout, ...place.extraCheckouts], checkouts.discard, {
+                    discard: true,
+                  }),
+                ),
               ),
             );
-          yield* store.appendActorEvents(
-            actorEventsOf(
-              person,
-              "thread.create",
-              { projectRoot: own.root, repositories: listed },
-              Date.now(),
-              thread,
+            yield* store.appendActorEvents(
+              actorEventsOf(
+                person,
+                "thread.create",
+                { projectRoot: own.root, repositories: listed },
+                Date.now(),
+                thread,
+              ),
+            );
+            return answer({ threadId: thread.id, created: true, branch, ...(yield* attached) });
+          });
+          return yield* joinedOrOutlivingItsCaller(
+            id,
+            start.pipe(
+              Effect.provideService(ActingPerson, person.id),
+              Effect.provideService(RoutedFor, { person: person.id }),
+              Effect.catch((error: { readonly message?: string }) =>
+                Effect.succeed(refusal(409, error.message ?? "the thread couldn't start now")),
+              ),
             ),
           );
-          return answer({ threadId: thread.id, created: true, branch });
-        });
-        return yield* joinedOrOutlivingItsCaller(
-          id,
-          start.pipe(
-            Effect.provideService(ActingPerson, person.id),
-            Effect.provideService(RoutedFor, { person: person.id }),
-            Effect.catch((error: { readonly message?: string }) =>
-              Effect.succeed(refusal(409, error.message ?? "the thread couldn't start now")),
-            ),
-          ),
-        );
-      }),
+        }),
+      { maxBytes: THREAD_MESSAGE_BODY_MAX },
     );
 
     yield* inbound.route("POST", "thread-start-model", (body) =>
@@ -171,7 +197,10 @@ export const ThreadStartsInboundLive = Layer.effectDiscard(
             Effect.map((here) => here.model),
           )) ?? (yield* discoverDefaultModel(hosts));
         const model = yield* resolveSessionModelHere(hosts, selected, { exact: true });
-        return answer({ model: { agent: model.agent, model: model.model } });
+        return answer({
+          model: { agent: model.agent, model: model.model },
+          mode: settings.agents.defaultMode,
+        });
       }).pipe(
         Effect.provideService(ActingPerson, person0(body)),
         Effect.provideService(RoutedFor, { person: person0(body) }),

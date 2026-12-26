@@ -43,7 +43,7 @@ import { useOrchestratorLedgers, useWorkspaces } from "@/orchestration/use-orche
 import { agentLabel } from "@/agents/agent-display";
 import { openInNewWindow } from "@/desktop/open-in-new-window";
 import { focusOtherWindow } from "@/desktop/open-thread";
-import { carryDraft, prefillDraftProject } from "@/composer/draft-prefill";
+import { carryDraft, pickDraftProject, prefillDraftProject } from "@/composer/draft-prefill";
 import { prItems, useAssignedIssueItems } from "./github-items";
 import { useStashMenuStore } from "@/composer/stash-store";
 import { shortcutHint } from "@/keyboard/bindings";
@@ -461,7 +461,7 @@ export function PaletteBody({
     label: project.name,
     hint: project.root,
     run: () => {
-      prefillDraftProject(project.root);
+      pickDraftProject(project.root);
       void navigate({ to: "/new" });
     },
   }));

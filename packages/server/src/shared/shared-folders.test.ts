@@ -82,6 +82,24 @@ const has = (root: string, path: string) =>
     () => false,
   );
 
+/** Waits for what the disk does in its own time, while the test clock stands still. */
+const eventually = (check: () => unknown) =>
+  Effect.promise(() => vi.waitFor(check, { timeout: 10_000, interval: 5 }));
+
+/** The same, the test clock moving on a round's interval at each look. */
+const eventuallyAsTimePasses = (check: () => unknown) =>
+  TestClock.testClockWith((clock) =>
+    eventually(async () => {
+      await Effect.runPromise(clock.adjust("20 millis"));
+      await check();
+    }),
+  );
+
+const evidenceThere = async (path: string) => {
+  const there = await Promise.all([1, 2, 3, 4, 5].map((n) => has(path, `evidence/shot-${n}.png`)));
+  return there.filter(Boolean).length;
+};
+
 describe("shared folders", () => {
   it("gives a thread on this machine the folder kept with Gram's data", async () => {
     const path = await Effect.runPromise(
@@ -118,12 +136,13 @@ describe("shared folders", () => {
             "from here",
           );
           yield* Effect.promise(() => writeFile(join(path!, "report.md"), "from there"));
-          yield* Effect.sleep("200 millis");
-          expect(yield* Effect.promise(() => readFile(join(own!, "report.md"), "utf8"))).toBe(
-            "from there",
+          // One interval passes, so one round has to bring it.
+          yield* TestClock.adjust("20 millis");
+          yield* eventually(async () =>
+            expect(await readFile(join(own!, "report.md"), "utf8")).toBe("from there"),
           );
         }),
-      ),
+      ).pipe(Effect.provide(TestClock.layer())),
     );
   });
 
@@ -131,8 +150,9 @@ describe("shared folders", () => {
     await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
+          const asked: string[] = [];
           const f = yield* folders(true, {
-            slowWrites: (path) => path.startsWith("evidence/"),
+            slowWrites: (path) => path.startsWith("evidence/") && asked.push(path) > 0,
             firstCopy: "500 millis",
           });
           const own = yield* f.folderOf(WS);
@@ -142,21 +162,25 @@ describe("shared folders", () => {
               await writeFile(join(own!, "evidence", `shot-${n}.png`), "x".repeat(4096 * n));
             await writeFile(join(own!, "notes.md"), "read me first");
           });
-          const started = Date.now();
-          const path = yield* f.forSession(threadOn(REMOTE));
+          const opening = yield* Effect.forkScoped(f.forSession(threadOn(REMOTE)));
+          yield* eventually(() => expect(asked).toHaveLength(1));
           // Five slow copies would hold it 1.5 s; it waits only the first copy's 500 ms.
-          expect(Date.now() - started).toBeLessThan(1000);
-          // The smallest file went first, so the notes are there when the session starts.
+          yield* TestClock.adjust("499 millis");
+          expect(opening.pollUnsafe()).toBeUndefined();
+          yield* TestClock.adjust("1 millis");
+          const path = yield* Fiber.join(opening);
+          expect(yield* Effect.promise(() => evidenceThere(path!))).toBeLessThan(5);
+          // The notes went before any evidence, so they are there when the session starts.
           expect(yield* Effect.promise(() => readFile(join(path!, "notes.md"), "utf8"))).toBe(
             "read me first",
           );
           // The rest follows in the background.
-          yield* Effect.sleep("2500 millis");
+          yield* eventuallyAsTimePasses(async () => expect(await evidenceThere(path!)).toBe(5));
           expect(
             yield* Effect.promise(() => readFile(join(path!, "evidence", "shot-5.png"), "utf8")),
           ).toHaveLength(4096 * 5);
         }),
-      ),
+      ).pipe(Effect.provide(TestClock.layer())),
     );
   });
 
@@ -275,24 +299,34 @@ describe("shared folders", () => {
       Effect.scoped(
         Effect.gen(function* () {
           // Twenty files that take 300 ms each to reach the machine: one six-second round.
-          const f = yield* folders(true, { slowWrites: () => true, firstCopy: "100 millis" });
+          const asked: string[] = [];
+          const f = yield* folders(true, {
+            slowWrites: (path) => asked.push(path) > 0,
+            firstCopy: "100 millis",
+          });
           const own = yield* f.folderOf(WS);
           yield* Effect.promise(async () => {
             await mkdir(join(own!, "evidence"));
             for (let n = 0; n < 20; n += 1)
               await writeFile(join(own!, "evidence", `shot-${n}.png`), `shot ${n}`);
           });
-          const path = yield* f.forSession(threadOn(REMOTE));
-          yield* Effect.sleep("200 millis");
+          const opening = yield* Effect.forkScoped(f.forSession(threadOn(REMOTE)));
+          yield* eventually(() => expect(asked).toHaveLength(1));
+          yield* TestClock.adjust("100 millis");
+          const path = yield* Fiber.join(opening);
+          // The next round is under way once it asks to write, its listings done.
+          yield* TestClock.adjust("20 millis");
+          yield* eventually(() => expect(asked).toHaveLength(2));
           yield* Effect.promise(() => writeFile(join(path!, "report.md"), "from there"));
-          const started = Date.now();
-          expect(yield* f.flush(REMOTE)).toBe(0);
-          expect(Date.now() - started).toBeLessThan(2000);
+          const flushing = yield* Effect.forkScoped(f.flush(REMOTE), { startImmediately: true });
+          // Time for the one file under way, and none for the nineteen after it.
+          yield* TestClock.adjust("300 millis");
+          expect(yield* Fiber.join(flushing)).toBe(0);
           expect(yield* Effect.promise(() => readFile(join(own!, "report.md"), "utf8"))).toBe(
             "from there",
           );
         }),
-      ),
+      ).pipe(Effect.provide(TestClock.layer())),
     );
   });
 
@@ -302,9 +336,11 @@ describe("shared folders", () => {
         Effect.gen(function* () {
           // A file that takes 1.5 s to reach the machine holds the lock for most of the 2 s the
           // flush has; each of the machine's files then takes 300 ms to read.
+          const asked: string[] = [];
+          const reads: string[] = [];
           const f = yield* folders(true, {
-            slowWrites: (path) => path.startsWith("evidence/"),
-            slowReads: (path) => path.startsWith("up/"),
+            slowWrites: (path) => path.startsWith("evidence/") && asked.push(path) > 0,
+            slowReads: (path) => path.startsWith("up/") && reads.push(path) > 0,
             slowMs: 1500,
             firstCopy: "10 millis",
             flushSends: "2 seconds",
@@ -315,21 +351,28 @@ describe("shared folders", () => {
             for (let n = 0; n < 3; n += 1)
               await writeFile(join(own!, "evidence", `shot-${n}.png`), `shot ${n}`);
           });
-          const path = yield* f.forSession(threadOn(REMOTE));
-          yield* Effect.sleep("150 millis");
+          const opening = yield* Effect.forkScoped(f.forSession(threadOn(REMOTE)));
+          yield* eventually(() => expect(asked).toHaveLength(1));
+          yield* TestClock.adjust("10 millis");
+          const path = yield* Fiber.join(opening);
+          // The next round is under way once it asks to write, its listings done.
+          yield* TestClock.adjust("20 millis");
+          yield* eventually(() => expect(asked).toHaveLength(2));
           yield* Effect.promise(async () => {
             await mkdir(join(path!, "up"));
             for (let n = 0; n < 10; n += 1)
               await writeFile(join(path!, "up", `r-${n}.md`), `r${n}`);
           });
-          const started = Date.now();
-          const unsent = yield* f.flush(REMOTE);
-          // Counted from when it was asked: it stops near 2 s, not 2 s after it got the lock.
-          expect(Date.now() - started).toBeLessThan(2700);
-          expect(unsent).toBeGreaterThan(0);
-          expect(unsent).toBeLessThan(10);
+          const flushing = yield* Effect.forkScoped(f.flush(REMOTE), { startImmediately: true });
+          yield* TestClock.adjust("1500 millis");
+          // Counted from when it was asked: files start at 1.5 s and 1.8 s, and none at 2.1 s.
+          for (const sent of [1, 2]) {
+            yield* eventually(() => expect(reads).toHaveLength(sent));
+            yield* TestClock.adjust("300 millis");
+          }
+          expect(yield* Fiber.join(flushing)).toBe(8);
         }),
-      ),
+      ).pipe(Effect.provide(TestClock.layer())),
     );
   });
 
@@ -378,7 +421,9 @@ describe("shared folders", () => {
     await mkdir(join(own, "work"), { recursive: true });
     for (let n = 0; n < 40; n += 1) await writeFile(join(own, "work", `w-${n}.md`), `w${n}`);
     await Effect.runPromise(
-      Effect.scoped(Effect.flatMap(folders(true), (f) => f.forSession(threadOn(REMOTE)))),
+      Effect.scoped(Effect.flatMap(folders(true), (f) => f.forSession(threadOn(REMOTE)))).pipe(
+        Effect.provide(TestClock.layer()),
+      ),
     );
     expect(await readFile(join(dir, "host", WS, "work", "w-39.md"), "utf8")).toBe("w39");
     // The same machine id resumes on a new disk: its mirror is somewhere new and empty.
@@ -387,7 +432,7 @@ describe("shared folders", () => {
         Effect.flatMap(folders(true, { hostRoot: join(dir, "new-disk") }), (f) =>
           f.forSession(threadOn(REMOTE)),
         ),
-      ),
+      ).pipe(Effect.provide(TestClock.layer())),
     );
     for (let n = 0; n < 40; n += 1)
       expect(await readFile(join(own, "work", `w-${n}.md`), "utf8")).toBe(`w${n}`);
@@ -408,14 +453,11 @@ describe("shared folders", () => {
             // The machine's sync may already have made it again: replaced either way.
             await mkdir(path!, { recursive: true });
           });
-          yield* Effect.promise(() =>
-            vi.waitFor(
-              async () => expect(await readFile(join(path!, "work", "w-7.md"), "utf8")).toBe("w7"),
-              { timeout: 10_000, interval: 20 },
-            ),
+          yield* eventuallyAsTimePasses(async () =>
+            expect(await readFile(join(path!, "work", "w-7.md"), "utf8")).toBe("w7"),
           );
         }),
-      ),
+      ).pipe(Effect.provide(TestClock.layer())),
     );
     for (let n = 0; n < 40; n += 1)
       expect(await readFile(join(own, "work", `w-${n}.md`), "utf8")).toBe(`w${n}`);
@@ -433,7 +475,9 @@ describe("shared folders", () => {
     await mkdir(bases, { recursive: true });
     await writeFile(join(bases, `${WS}.json`), JSON.stringify(files));
     const path = await Effect.runPromise(
-      Effect.scoped(Effect.flatMap(folders(true), (f) => f.forSession(threadOn(REMOTE)))),
+      Effect.scoped(Effect.flatMap(folders(true), (f) => f.forSession(threadOn(REMOTE)))).pipe(
+        Effect.provide(TestClock.layer()),
+      ),
     );
     for (let n = 0; n < 40; n += 1)
       expect(await readFile(join(own, "work", `w-${n}.md`), "utf8")).toBe(`w${n}`);

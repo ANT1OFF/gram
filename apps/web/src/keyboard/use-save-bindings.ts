@@ -6,9 +6,9 @@ import { errorMessage } from "@/api/errors";
 import { useBindingsStore, type BindingOverrides } from "./bindings-store";
 
 /**
- * Writes `keybindings.json` and takes the server's answer into the bindings store, with why the
- * last write failed. Settings → Keyboard and the Voice page's key both save through it, so they
- * edit the one file.
+ * Saves the shortcuts, to `keybindings.json` or as a signed-in person's own, and takes the server's
+ * answer into the bindings store, with why the last save failed. Settings → Keyboard and the Voice
+ * page's key both save through it, so they edit the one set.
  */
 export function useSaveBindings(): {
   save: (next: BindingOverrides) => Promise<void>;
@@ -21,7 +21,7 @@ export function useSaveBindings(): {
     try {
       useBindingsStore.getState().apply(await api.setKeybindings(next));
     } catch (cause) {
-      setError(`Couldn't save keybindings.json: ${errorMessage(cause)}`);
+      setError(`Couldn't save shortcuts: ${errorMessage(cause)}`);
     }
   };
   return { save, error };

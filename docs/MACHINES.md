@@ -492,6 +492,17 @@ up without the other CLIs (Codex's app-server, OpenCode's server) taking its CPU
 thread's session opens. Unset, empty, or naming no agent Gram knows, the host runs every agent;
 a name that is no agent is left out, with a warning in the host's log.
 
+## A machine made for its threads
+
+A host started with `GRAM_HOST_HOLDS_THREADS=1` says the machine was made for its threads' work
+alone and is itself what holds them in, such as a container a platform starts, where Codex's own
+command sandbox often can't start. A Codex session in Auto then runs commands and edits there
+without that sandbox and without a card, as in Bypass permissions, and still asks before what the
+workspace's rules ask about, such as a push. A Codex side chat there may run plain reads (`cat`,
+`rg`, `ls` and the like) and nothing else; when the machine's Codex has exec-policy rules of its
+own ("always allow"), it reads no files, since such a rule runs unseen. Never set it on a person's
+own computer.
+
 ## A machine's own MCP server
 
 A host started with `GRAM_HOST_MCP_SERVER`, JSON such as

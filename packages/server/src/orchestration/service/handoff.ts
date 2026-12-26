@@ -1,6 +1,5 @@
 import {
   InvalidState,
-  serializeDigest,
   type Handoff,
   type HandoffNote,
   type ModelRef,
@@ -15,6 +14,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
+import { digestInput } from "../digest-input.ts";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Option from "effect/Option";
@@ -39,7 +39,6 @@ import {
 } from "./handoff-words.ts";
 import type { OrchestrationShape } from "./shape.ts";
 import type { LedgerWatch } from "./ledger-watch.ts";
-import { mergeIntentText } from "../merge-intent-text.ts";
 
 /**
  * The key of a handoff's checkpoint prompt. Its own, so a digest asked for meanwhile can't replace
@@ -199,8 +198,7 @@ export const makeHandoff = (kit: OrchestrationKit, deps: HandoffDeps) => {
           ],
           ...(state.paused === undefined ? {} : { paused: state.paused }),
         };
-        const input: UserInput = { text: serializeDigest(digest, mergeIntentText), notice: digest };
-        return input;
+        return digestInput(digest, (yield* readOutbox(workspaceId)).wordsTold).input;
       }),
     accepted: () => Effect.void,
     failed: (_turnId, reason) =>

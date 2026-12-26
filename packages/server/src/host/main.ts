@@ -18,6 +18,7 @@ import {
   WorktreesLive,
 } from "@gram/git";
 import * as Effect from "effect/Effect";
+import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { openPortsOn } from "../ports/open-in.ts";
@@ -244,7 +245,8 @@ const hostService = (
       loginPath,
       hostedHooks,
     );
-    const repos = reposOn(proc, hostRepos());
+    const later = yield* FiberSet.makeRuntime<never>();
+    const repos = reposOn(proc, hostRepos(), {}, (work) => void later(work));
     if (hostId !== LOCAL_HOST_ID)
       yield* Effect.acquireRelease(
         Effect.sync(() => guardOrigins(hostOriginGuard(hostRepos()))),
@@ -285,10 +287,10 @@ const hostService = (
       })),
       admission,
       ...(hostId === LOCAL_HOST_ID ? {} : { admit: (cwd) => folders.gate.admit(cwd, "session") }),
-      ensure: (url) =>
+      ensure: (url, branch) =>
         Effect.acquireUseRelease(
           Effect.sync(() => (clones += 1)),
-          () => repos.ensure(url),
+          () => repos.ensureSoon(url, branch),
           () => Effect.sync(() => (clones -= 1)),
         ),
     });

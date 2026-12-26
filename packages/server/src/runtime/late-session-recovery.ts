@@ -10,7 +10,7 @@ import { locked, makeQueueItemId, type Runtime } from "./runtime-state.ts";
 /** Prepend a notice to a reopened conversation without resending its original input. */
 export const queueContinuation = (rt: Runtime, key: string, text: string) => {
   const id = makeQueueItemId();
-  rt.queue.unshift({ id, input: { text, author: "server" } });
+  rt.queue.unshift({ id, input: { text, author: "server", wordsFrom: [] } });
   rt.noticeKeys.set(id, key);
   rt.actors.set(id, "server");
 };

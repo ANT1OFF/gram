@@ -80,6 +80,7 @@ describe("CI job detail", () => {
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     const [thread, { text }] = send.mock.calls[0] as unknown as [ThreadId, { text: string }];
     expect(thread).toBe(T);
+    expect(send).toHaveBeenCalledWith(T, { text, quotesOthers: true });
     for (const part of ["check", "#7", props.check.link, "Run tests", diagnostic.evidence[0]!.text])
       expect(text).toContain(part);
     expect((await screen.findByRole("status")).textContent).toBe("Queued for the agent");

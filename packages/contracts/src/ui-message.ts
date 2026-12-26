@@ -4,7 +4,6 @@ import type { ThreadError } from "./agent-failure.ts";
 import type { BabysitReport, HumanReviewNotice, ReviewNotice } from "./babysit.ts";
 import {
   AgentKind,
-  InputAuthor,
   type IdleCompactNotice,
   PlanItem,
   SubagentUsage,
@@ -14,6 +13,7 @@ import type { ConversationRef } from "./conversations.ts";
 import type { ScreenContext } from "./companion-awareness.ts";
 import type { DreamReport } from "./dreams.ts";
 import { MessageId, TaskId, TurnId, WorkspaceId } from "./ids.ts";
+import { InputAuthor, WordsFields } from "./thread-words.ts";
 import type {
   Handoff,
   MemoryWrite,
@@ -112,6 +112,7 @@ export const MessageMetadataSchema = Schema.Struct({
    * knows who is signed in (sign-in through a fronting proxy). Absent everywhere else.
    */
   sentBy: Schema.optionalKey(Schema.String),
+  ...WordsFields,
 });
 export type MessageMetadata = typeof MessageMetadataSchema.Type;
 

@@ -11,9 +11,8 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { build } from "vite";
-
-import { hostManifest, NATIVE } from "./lib.mjs";
+import { bundle } from "./bundle.mjs";
+import { hostManifest } from "./lib.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const target = process.argv[2];
@@ -21,36 +20,10 @@ if (target === undefined) throw new Error("Pass the folder to build into");
 const out = resolve(target);
 const json = (path) => JSON.parse(readFileSync(join(root, path), "utf8"));
 
-// The same shape as the desktop app's own host bundle (apps/desktop/proc-worker-build.ts), left
-// readable: one file, everything inlined but the native addons.
-const bundle = async (input) => {
-  const result = await build({
-    configFile: false,
-    logLevel: "error",
-    ssr: { noExternal: true },
-    build: {
-      ssr: true,
-      write: false,
-      minify: false,
-      sourcemap: false,
-      rolldownOptions: {
-        input: join(root, input),
-        platform: "node",
-        external: [...NATIVE],
-        output: { format: "cjs", codeSplitting: false, keepNames: true, comments: { legal: true } },
-      },
-    },
-  });
-  const chunks = (Array.isArray(result) ? result : [result])
-    .flatMap((each) => each.output)
-    .filter((chunk) => chunk.type === "chunk");
-  if (chunks.length !== 1) throw new Error(`Expected one bundle of ${input}, got ${chunks.length}`);
-  return chunks[0].code;
-};
-const host = await bundle("packages/server/src/host/main.ts");
+const host = await bundle(root, "packages/server/src/host/main.ts");
 // The walk that resets an agent's home of Gram's own, which the host starts as a process of its
 // own from beside its bundle (`gateway/owned-home.ts`).
-const walker = await bundle("packages/server/src/gateway/owned-walker.ts");
+const walker = await bundle(root, "packages/server/src/gateway/owned-walker.ts");
 
 const workspace = json("package.json");
 mkdirSync(out, { recursive: true });

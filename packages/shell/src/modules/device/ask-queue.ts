@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { ASK_ARM_MS, type AskPageAnswer } from "./ask-page.ts";
+import { ASK_ARM_MS, askChoiceOf, type AskPageAnswer, saysYes } from "./ask-page.ts";
 import type { AskView } from "./ask-view.ts";
 import type { AskAnswer, AskRequest } from "./gate.ts";
 
@@ -16,8 +16,17 @@ export interface AskSurface {
   /** Draws an ask and settles once it is on screen. */
   readonly show: (show: string, view: AskView) => Promise<void>;
   readonly withdraw: (show: string, why: string) => void;
+  /** The ask on screen still asks, after a choice came to nothing: its second starts again. */
+  readonly again: (show: string) => void;
   /** Nothing left to ask: the window goes. */
   readonly hide: () => void;
+}
+
+/** A longer yes the app offers beside the plain one. */
+export interface AskChoice {
+  readonly label: string;
+  /** Has the person confirm it, and answers whether it holds: then this ask is allowed too. */
+  readonly take: () => Promise<boolean>;
 }
 
 export interface AskQueueOptions {
@@ -30,8 +39,12 @@ export interface AskQueueOptions {
 }
 
 export interface AskQueue {
-  /** The gate's `ask`. */
-  readonly ask: (request: AskRequest, withdrawn: AbortSignal) => Promise<AskAnswer>;
+  /** The gate's `ask`. `choices` are left out where the server says someone else wrote too. */
+  readonly ask: (
+    request: AskRequest,
+    withdrawn: AbortSignal,
+    choices?: ReadonlyArray<AskChoice>,
+  ) => Promise<AskAnswer>;
   /** Asks the person something of the app's own, in its turn: whether they said yes. */
   readonly offer: (view: AskView, withdrawn: AbortSignal) => Promise<boolean>;
   /** What the window answered, for the ask it showed. */
@@ -50,6 +63,7 @@ interface Waiting {
   readonly yes: AskAnswer;
   readonly done: (answer: AskAnswer) => void;
   readonly withdrawn: AbortSignal;
+  readonly choices: ReadonlyArray<AskChoice>;
 }
 
 type OnScreen =
@@ -58,6 +72,7 @@ type OnScreen =
       readonly show: string;
       readonly item: Waiting;
       readonly shownAt: number;
+      readonly choosing?: boolean;
     }
   | { readonly state: "withdrawn"; readonly show: string };
 
@@ -107,13 +122,18 @@ export const makeAskQueue = (options: AskQueueOptions): AskQueue => {
       });
   };
 
-  const wait = (view: () => AskView, yes: AskAnswer, withdrawn: AbortSignal) =>
+  const wait = (
+    view: () => AskView,
+    yes: AskAnswer,
+    withdrawn: AbortSignal,
+    choices: ReadonlyArray<AskChoice> = [],
+  ) =>
     new Promise<AskAnswer>((done) => {
       if (closed || withdrawn.aborted) {
         done(NO);
         return;
       }
-      const item: Waiting = { view, yes, done, withdrawn };
+      const item: Waiting = { view, yes, done, withdrawn, choices };
       withdrawn.addEventListener(
         "abort",
         () => {
@@ -138,6 +158,20 @@ export const makeAskQueue = (options: AskQueueOptions): AskQueue => {
       next();
     });
 
+  const settle = (item: Waiting, answer: AskAnswer) => {
+    onScreen = undefined;
+    item.done(answer);
+    next();
+  };
+
+  const take = async (show: string, item: Waiting, choice: AskChoice) => {
+    const taken = await choice.take().catch(() => false);
+    if (onScreen?.state !== "asking" || onScreen.show !== show) return;
+    if (taken) return settle(item, item.yes);
+    onScreen = { state: "asking", show, item, shownAt: options.elapsed() };
+    options.surface.again(show);
+  };
+
   const gone = (show: string) => {
     const current = onScreen;
     if (current === undefined || current.show !== show) return;
@@ -147,30 +181,33 @@ export const makeAskQueue = (options: AskQueueOptions): AskQueue => {
   };
 
   return {
-    ask: (request, withdrawn) =>
-      wait(() => options.view(request), { allowed: true, hash: request.hash }, withdrawn),
+    ask: (request, withdrawn, choices = []) => {
+      const offered = request.othersWrote ? [] : choices;
+      const view = () => ({
+        ...options.view(request),
+        ...(offered.length === 0 ? {} : { choices: offered.map(({ label }) => label) }),
+      });
+      return wait(view, { allowed: true, hash: request.hash }, withdrawn, offered);
+    },
     offer: async (view, withdrawn) =>
       (await wait(() => view, { allowed: true, hash: "" }, withdrawn)).allowed,
     answered: (show, answer) => {
       const current = onScreen;
       if (current === undefined || current.show !== show) return;
       if (current.state === "withdrawn") {
-        if (answer === "allow") return;
+        if (saysYes(answer)) return;
         onScreen = undefined;
         next();
         return;
       }
       if (answer === "dismiss") return;
-      if (answer === "allow") {
-        if (options.elapsed() - current.shownAt < ASK_ARM_MS) return;
-        onScreen = undefined;
-        current.item.done(current.item.yes);
-        next();
-        return;
-      }
-      onScreen = undefined;
-      current.item.done(NO);
-      next();
+      if (saysYes(answer) && options.elapsed() - current.shownAt < ASK_ARM_MS) return;
+      const at = askChoiceOf(answer);
+      if (at === undefined) return settle(current.item, answer === "allow" ? current.item.yes : NO);
+      const choice = current.item.choices[at];
+      if (choice === undefined || current.choosing === true) return;
+      onScreen = { ...current, choosing: true };
+      void take(show, current.item, choice);
     },
     gone,
     surfaceGone: () => {

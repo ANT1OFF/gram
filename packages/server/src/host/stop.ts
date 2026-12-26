@@ -203,10 +203,11 @@ export interface StopDeps {
   readonly protocols?: string;
   /**
    * The host's own clone of a repository, made when it has none (`repos.ts`): where a thread's
-   * folder is made again from. Without it nothing is restored.
+   * folder is made again from, with `branch` when the remote has it. Without it nothing is restored.
    */
   readonly ensure?: (
     url: string,
+    branch?: string,
   ) => Effect.Effect<{ readonly path: string }, { readonly message: string }>;
   /** The machine's home folder, for tests; the user's own otherwise. */
   readonly home?: string;
@@ -464,7 +465,7 @@ export const stopOn = (deps: StopDeps): HostStop => {
       const from = request.ref;
       if (from !== undefined && (expected === undefined || !isWipRefOf(from, request.threadId)))
         return yield* refused("That isn't a ref of this thread to put back.");
-      const { path: clone } = yield* ensure(request.url).pipe(
+      const { path: clone } = yield* ensure(request.url, request.branch).pipe(
         Effect.mapError((error) => refused(error.message)),
       );
       let into = samePath(clone, cwd) ? cwd : undefined;

@@ -54,6 +54,7 @@ import {
   REVIEW_GQL_FIELDS,
 } from "./review.ts";
 import { ReviewBots } from "./review-bots.ts";
+import { branchTipPath } from "./branch-tip.ts";
 import { withLaunchCi } from "./merge-ci.ts";
 import { isSameRepoHead } from "./open-prs.ts";
 import { Tools } from "./tools.ts";
@@ -695,13 +696,7 @@ const restBoundPr = (
   );
 
 const baseTip = (cwd: string, repo: string, branch: string) =>
-  ghApi(cwd, [
-    "--method",
-    "GET",
-    `repos/${repo}/commits/${encodeURIComponent(`heads/${branch}`)}`,
-    "--jq",
-    ".sha",
-  ]).pipe(
+  ghApi(cwd, ["--method", "GET", branchTipPath(repo, branch), "--jq", ".object.sha"]).pipe(
     Effect.mapError((e) => new PrLookupError({ message: e.message })),
     Effect.flatMap((out) => {
       const sha = out.stdout.trim();

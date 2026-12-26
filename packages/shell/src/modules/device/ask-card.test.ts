@@ -181,6 +181,21 @@ describe("the ask's card", () => {
     },
   );
 
+  it("holds a longer yes to the same second, and starts it again when nothing came of it", async () => {
+    const { clock, answers, card, say, view } = await setUp();
+    clock.at = ASK_ARM_MS - 1;
+    say(view, "choice-0");
+    expect(answers).toEqual([]);
+    clock.at = ASK_ARM_MS;
+    say(view, "choice-0");
+    say(view, "choice-12");
+    expect(answers).toEqual(["choice-0"]);
+    card.again(SHOW);
+    expect(view.webContents.ran.at(-1)).toBe("window.rearmAsk()");
+    say(view, "allow");
+    expect(answers).toEqual(["choice-0"]);
+  });
+
   it("takes a no at once, and answers nothing when its window closes or its page dies", async () => {
     const first = await setUp();
     first.say(first.view, "refuse");
@@ -237,6 +252,7 @@ describe("the ask's card", () => {
       surface: {
         show: (show, view) => surface.show(show, view),
         withdraw: (show, why) => surface.withdraw(show, why),
+        again: (show) => surface.again(show),
         hide: () => surface.hide(),
       },
       view: () => VIEW,

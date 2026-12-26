@@ -274,6 +274,61 @@ export const exportedFiles = (exports) =>
 /** The native modules a host bundle leaves to `require`: they load their own binaries. */
 export const NATIVE = ["@parcel/watcher", "node-pty"];
 
+const COPILOT = "@microsoft/copilot-sdk";
+
+/**
+ * The server as a folder that runs on its own (`build-server.mjs`): its bundles by file name, and
+ * the packages beside them. `.mjs` is what reads `import.meta`; the server finds the others by
+ * their names, as in the desktop app.
+ */
+export const standaloneServer = {
+  bundles: [
+    { file: "server.mjs", input: "packages/server/src/main.ts", format: "esm" },
+    { file: "proc-worker.js", input: "packages/git/src/proc-worker.ts", format: "cjs" },
+    { file: "gram-host.js", input: "packages/server/src/host/main.ts", format: "cjs" },
+    {
+      file: "owned-walker.js",
+      input: "packages/server/src/gateway/owned-walker.ts",
+      format: "cjs",
+    },
+    {
+      file: "headless-host.mjs",
+      input: "packages/shell/src/modules/agent-browser/headless-host.ts",
+      format: "esm",
+    },
+  ],
+  /** Copilot's runtime is a program in its SDK's platform package, found through the SDK's. */
+  beside: (platform, arch) => [COPILOT, `${COPILOT}-${platform}-${arch}`],
+  /** Bundled already, and only looked up by name: copied without what they depend on. */
+  alone: new Set([COPILOT]),
+};
+
+/**
+ * The folders of `names` and of everything they depend on, by package name, as installed. An
+ * optional dependency that isn't installed is another system's and left out; anything else missing
+ * throws, as do two versions of one package, which a flat `node_modules` can't hold.
+ */
+export const installedClosure = ({ names, alone = new Set(), from, folderOf, manifestIn }) => {
+  const found = new Map();
+  const add = (name, parents, optional) => {
+    const folder = parents.map((parent) => folderOf(name, parent)).find(Boolean);
+    if (folder === undefined) {
+      if (optional) return;
+      throw new Error(`${name} isn't installed`);
+    }
+    const before = found.get(name);
+    if (before === folder) return;
+    if (before !== undefined) throw new Error(`${name} is installed twice: ${before}, ${folder}`);
+    found.set(name, folder);
+    if (alone.has(name)) return;
+    const { dependencies = {}, optionalDependencies = {} } = manifestIn(folder);
+    for (const each of Object.keys({ ...dependencies, ...optionalDependencies }))
+      add(each, [folder], each in optionalDependencies);
+  };
+  for (const name of names) add(name, from, false);
+  return found;
+};
+
 /**
  * The `package.json` beside a standalone host bundle: only the native modules, at the exact
  * versions the workspace packages that use them pin. CommonJS, as the bundle is.

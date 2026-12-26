@@ -44,6 +44,9 @@ describe("startFontOverrides", () => {
     );
     useServerSettings.setState({ settings: DEFAULT_SETTINGS });
     expect(properties.has("--font-mono")).toBe(false);
+    useServerSettings.setState({ settings: { ...DEFAULT_SETTINGS, fonts: { ui: "Inter" } } });
+    expect(properties.has("--font-ui")).toBe(true);
     stop();
+    expect(properties.size).toBe(0);
   });
 });

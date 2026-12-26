@@ -1186,6 +1186,7 @@ POST /embed/v1/thread-messages
 
 - **The id** is the platform's, 1 to 200 printable characters with no space, and opaque to Gram. `label` (at most 120 characters) is how a person and the agent read where it is. The transcript shows "From Slack · #runbooks" under the message, and the agent reads a line above it naming the conversation and how to answer it.
 - **Who owns it.** The thread the platform first sends a message from it to owns it (`Thread.conversations`), unless another open thread already does: then the message is still delivered, and the agent is told another thread answers there. A thread owns at most 50.
+- **Who typed it.** `"typed": true` says that the person named typed the whole `text` themselves, signed in at the platform's own page. Leave it out for anything an agent, an automation or another app wrote or added to: without it the text counts as somebody unknown's, and a thread that holds such words can't use a computer whose person is away. The starts of [a thread](#a-persons-thread-started-in-repositories) and [a workspace](#a-persons-workspace-started-in-repositories) take it too. A `conversation`'s message counts as unknown either way. A server that predates it counts all such text as unknown.
 - **Claiming it for a thread.** A platform that moves a conversation to another thread of its own, such as when it replaces the thread that answered it with a new one, says so on the message it sends there: `"claimConversation": true` beside `conversation`. The addressed thread then owns the conversation, from whichever thread owned it, and is told to answer it with `reply`; the move is sent as `conversation.owner`. Only the platform's own message can claim: the flag is a field of `/embed/v1/thread-messages`, never of a `conversation` reference, so nothing an agent, a tool, a mirror or a client sends can set it, and it moves a conversation only into the thread the message is addressed to, which the message must already be allowed to reach. At the cap, a claim needs room from an idle conversation. If none qualifies, the conversation stays where it was. Without the flag, ownership is as above. A server that predates the flag ignores it.
 - **What the previous owner sees.** Its transcript keeps the messages it had. The conversation is no longer in its `Thread.conversations`, and its next `reply` there is refused, including one from a turn already under way: a reply is checked against the owner under the same lock a claim takes, so a conversation gets an answer from one thread, never from both. A message the platform still sends it from that conversation reaches it with the line that another thread answers there.
 - **Making room.** When an incoming conversation needs a slot in a full thread, Gram releases one conversation. It chooses the first older entry without an activity timestamp in stored order, or the least recently active entry if it has gone at least 30 days without a message to its owner, a reply or a transfer. Those activities timestamp an older entry too, so it is protected for 30 days. The host receives a `conversation.owner` event with no owner. The transcript stays, and a later host message can acquire the conversation again.
@@ -1285,6 +1286,7 @@ POST /embed/v1/thread-starts
 - The thread is placed as one the person started: on their own machine where machines are started for one person. With none of theirs running, it is refused with `409` and why.
 - `branch` defaults to `thread/<the thread id's first 8 characters>`; `title` to one made from the message; `model` to the saved default; `mode` to the saved default permission mode. `mode` is one New task offers: `default`, `acceptEdits`, `plan`, `auto` or `bypassPermissions`.
 - `key` names the start. Sent again, it answers the thread it made, with `created: false`, and makes nothing. Sent again while the first is still starting, it waits for that one's answer. A start goes on when its caller stops waiting.
+- `attachments` are the first message's files, as [a message](#a-persons-message-for-a-thread) carries them. The answer says how many the thread has in `attached`. Without it the thread was started without them, as by a server that predates them: send them as a message.
 - The thread is recorded as made by the person (`thread.create`). A repository that can't give it a worktree makes nothing: `409` with why. `400` for a body that isn't one.
 
 ## A person's workspace started in repositories
@@ -1301,6 +1303,7 @@ POST /embed/v1/workspace-starts
 
 - `repositories` are named and found as [a thread's start](#a-persons-thread-started-in-repositories) finds them; the first is the home project.
 - `name` defaults to the home repository's; one that is taken is numbered. `autonomy` (`supervised`, `publish` or `full`) and `model`, the orchestrator's, default to a new workspace's, as does every other setting. The answer says what the name and autonomy are.
+- `attachments` are the message's files, as for a thread's start, with the same `attached` in the answer. They need a `text`.
 - `key` names the start. Sent again, it answers the workspace it made, with `created: false`, and sends no message twice. Sent again while the first is still starting, it waits for that one's answer. A start goes on when its caller stops waiting.
 - The start is recorded as the person's (`workspace.start`). A workspace whose orchestrator can't open is taken away again: `409` with why. When only the message failed, or may or may not have arrived, the answer is `200` with why in `unsent`: read the thread, then send it as [a message](#a-persons-message-for-a-thread), since the start sent again answers the same. `400` for a body that isn't one.
 
@@ -1344,6 +1347,22 @@ POST /embed/v1/thread-settles
 - Only that person brings the copy back here later: a move in of a settled copy is refused for anyone else.
 - On the Gram it went to, the import names the server it came from (`server`), and the thread says its copy there is still open until that Gram hears the settle went through (`POST /threads/settled-there`). Until then it offers to make the copy there read-only.
 
+### Deleting a thread
+
+A closed thread is kept so that it can be reopened. When the platform must be rid of a thread and
+of what was said in it, it asks for that:
+
+```
+POST /embed/v1/thread-deletes
+{ "threadId": "..." }
+→ 200 { "deleted": true }
+```
+
+- The thread's session is stopped and the thread closed, whatever it was doing. Its messages, turns, queue, requests, side chats and attachments go, live and closed, and nobody can reopen it.
+- What the event sink's outbox still holds of it goes too: each of its events keeps its number and reads as `thread.removed`, so the receiver's sequence has no gap, but for `usage` and `sideChat.usage`, which carry no words. Nothing more is recorded of it, so the platform may delete its own copy once this has answered, and should drop what a batch already on its way still says.
+- It is the platform's own act, on no person's behalf, and whether it may is the platform's to decide. Asked again, and for a thread this server doesn't have, it answers the same. Anything else than `200` means that something may be left: ask again. A server that predates it answers `404` with `no such path`.
+- What it doesn't reach: files the agent wrote in its checkout or elsewhere, the platform's object store past the delete Gram asks of it when a thread closes, a reply's files, which go within 7 days, the record of who did what (`actor_events`), which holds no message, and copies made of the database before.
+
 ## Settings supplied from outside
 
 The deployment can set some of the settings for this server. A supplied setting reads as supplied to everything inside, and nothing inside can change it: the Settings page, a paired phone and an agent's `settings_propose` are each refused, with a message that says the service that runs this Gram set it.
@@ -1363,7 +1382,7 @@ GET /embed/v1/settings
 - Each `PUT` replaces everything supplied before. `{ "settings": {} }` supplies nothing, and `GET` then answers `null`.
 - The answer lists what was taken. A setting this build doesn't know is left out of it rather than refused, so a deployment can tell which of its settings are in force.
 - What is supplied is kept in the server's database and holds through a restart. It is applied only while the hosted features are on.
-- A setting that is no longer supplied keeps the value it last had, and can be changed inside again.
+- A setting that is no longer supplied keeps the value it last had, and can be changed inside again; a person with their own value of it (below) has theirs back.
 - `hosting.enabled` (until November 2026 `experimental.embedding`) can't be supplied: it is what turns this on (`GRAM_EMBEDDING`).
 - Every other setting can be supplied, the default permission mode, the terminal's shell and the editor command among them. Whoever holds `GRAM_EMBED_TOKEN` configures this server as its owner would, and the person using it can't undo that: give the token only to the service that is meant to.
 
@@ -1371,11 +1390,13 @@ The Settings page doesn't yet mark a supplied setting: a change to one fails wit
 
 ### A person's own settings
 
-Most settings are one value for the server. A few are a person's own view of the app, named one by one in the contract (`PERSONAL_SETTINGS` in `packages/contracts/src/settings.ts`); today that is `layout.grid`, the pane grid and its focused pane.
+Most settings are one value for the server. A few are a person's own view of the app, named one by one in the contract (`PERSONAL_SETTINGS` in `packages/contracts/src/settings.ts`); today that is `layout.grid`, the pane grid and its focused pane. How the app looks and sits in a window (`VIEW_SETTINGS` beside it: the transcript's text size and width, the fonts, the key that sends, the side panels' width and place, focus mode, and the overview sidebar and its sections) is also each signed-in person's own.
 
 - The server keeps one value of each per person (`person_settings`). The person is whoever the fronting proxy signed in (`sub`), or the one local person where nobody signs in that way, which is the desktop app: there nothing differs from before, and the grid it had saved is that person's.
-- `settings.get` answers the shared settings with the caller's own laid over them. A personal setting is read from the person's own rows only: someone who has saved none has none, whatever the shared row once held.
-- `settings.set` writes the personal part of a patch for the caller and the rest for everyone. A change to a personal setting sends `settings.changed` to that signed-in person's connections and to nobody else's.
+- `settings.get` answers the shared settings with the caller's own laid over them. One of `PERSONAL_SETTINGS` is read from the person's own rows only: someone who has saved none has none, whatever the shared row once held.
+- One of `VIEW_SETTINGS` reads as the server's value until the person saves their own. Clearing it (`null`) gives that person the app's default, not the server's value. Where nobody signs in through a proxy these are ordinary shared settings.
+- `settings.set` writes the personal part of a patch for the caller and the rest for everyone. A change to a personal setting sends `settings.changed` to that signed-in person's connections and to nobody else's; the panels' width and place, focus mode and the overview are saved without it, and an app mounted in front of Gram leaves them as each open window has them, so opening a panel in one doesn't move another's.
+- Keyboard shortcuts are each signed-in person's own as well: `keybindings.get` answers the server's `keybindings.json` until they save theirs with `keybindings.set`, a viewer included, and the file is never written for them. Their other windows get `keybindings.changed`; a change to the file reaches only people with none of their own. Saving takes the whole set, and Reset all gives the app's defaults, not the file's.
 - A viewer may send a patch of personal settings only. One that names anything shared is refused whole.
 - A supplied setting wins over a person's own as over the shared value, and a change to it is refused the same way.
 

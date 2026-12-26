@@ -18,6 +18,8 @@ import {
 } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
+import { deliverToWorker } from "./question-delivery.ts";
+import { AnsweringThread } from "../../runtime/answerer.ts";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import { redactText } from "../../logging/redact.ts";
@@ -149,6 +151,7 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
       yield* runtimes
         .respond(target.id, request.id, { kind: "question", answers }, request.shown)
         .pipe(
+          Effect.provideService(AnsweringThread, callerId),
           Effect.mapError((e) =>
             toolError(
               tool,
@@ -287,15 +290,6 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
         : [replaceQuestion(outbox, before), undefined];
     });
 
-  const deliverToWorker = (question: StoredWorkerQuestion, text: string) =>
-    runtimes
-      .sendNotice(question.threadId, `question:${question.id}`, { text })
-      .pipe(
-        Effect.map((sent): QuestionDelivery =>
-          sent.steered ? "steered" : sent.queued ? "queued" : "sent",
-        ),
-      );
-
   const settleDelivery = (
     workspaceId: WorkspaceId,
     closed: StoredWorkerQuestion,
@@ -342,7 +336,7 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
           ? "queued"
           : recorded
             ? "sent"
-            : yield* deliverToWorker(current, text).pipe(
+            : yield* deliverToWorker(kit, workspaceId, current, text).pipe(
                 Effect.catchIf(
                   (error) => error._tag === "InvalidState" && error.message === NOT_YOUR_MACHINE,
                   () => Effect.succeed("refused" as const),
@@ -544,7 +538,12 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
       if (claimed === before) {
         return publicQuestion(claimed);
       }
-      const delivered = yield* deliverToWorker(claimed, closedQuestionText(claimed)).pipe(
+      const delivered = yield* deliverToWorker(
+        kit,
+        workspaceId,
+        claimed,
+        closedQuestionText(claimed),
+      ).pipe(
         Effect.tapError(() =>
           before === undefined ? Effect.void : restoreQuestion(workspaceId, before, claimed),
         ),

@@ -545,6 +545,7 @@ export const makeObservers = (kit: OrchestrationKit, deps: ObserversDeps) => {
         yield* runtimes
           .sendNotice(other.id, `base-moved:${merged.url}`, {
             text: baseMovedText({ pr: merged.url, worker: thread.title, files: shared }),
+            wordsFrom: [thread.id],
           })
           .pipe(
             Effect.catch((e) =>

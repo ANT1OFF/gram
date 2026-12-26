@@ -33,6 +33,14 @@ import { attachmentsDir } from "../attachments/attachments.ts";
 import { ServerConfig } from "../config.ts";
 import * as Predicate from "effect/Predicate";
 
+/**
+ * What of a platform's text its person didn't write. `typed` is the platform's word that the person
+ * it names typed the whole of it, signed in at its own page. Without it an agent, an automation or
+ * another app may have, and the platform only passed it on.
+ */
+export const quotedUnlessTyped = (typed: unknown): Pick<UserInput, "quotesOthers"> =>
+  typed === true ? {} : { quotesOthers: true };
+
 /** The longest message, as the platform's own API takes it. */
 export const THREAD_MESSAGE_MAX = 20_000;
 
@@ -136,6 +144,7 @@ export const ThreadMessagesInboundLive = Layer.effectDiscard(
         if (!(yield* mayReachThread(store.getThread, ownerOf, threadId)))
           return "not-yours" as const;
         if (!readerMay({ subject: person.id }, readableByOf(threadId))) return "not-yours" as const;
+        yield* store.addThreadWords(threadId, { people: [person.id] });
         const result = yield* effect;
         yield* store.appendActorEvents(actorEventsOf(person, action, payload, Date.now(), result));
         return result;
@@ -181,6 +190,7 @@ export const ThreadMessagesInboundLive = Layer.effectDiscard(
         const writer = body?.["person"];
         const input: UserInput = {
           text,
+          ...quotedUnlessTyped(body?.["typed"]),
           ...(Predicate.isObject(writer) && typeof writer["name"] === "string"
             ? { writtenBy: writer["name"].trim() }
             : {}),
@@ -198,10 +208,11 @@ export const ThreadMessagesInboundLive = Layer.effectDiscard(
           mode === "queue"
             ? runtimes.send(id, input)
             : steerKept(runtimes, id, input, mode === "interrupt");
+        const { quotesOthers: _typed, ...same } = input;
         const received = store.messageReceipt(
           id,
           key,
-          ["embed", mode, input],
+          ["embed", mode, same],
           sendRpc.successSchema,
           sendRpc.errorSchema,
           Effect.andThen(

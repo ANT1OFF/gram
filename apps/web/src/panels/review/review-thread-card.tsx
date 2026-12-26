@@ -86,7 +86,10 @@ export function ReviewThreadCard({
     });
   const address = () =>
     action.run(async () => {
-      const result = await api.send(threadId, { text: addressThreadMessage(prNumber, thread) });
+      const result = await api.send(threadId, {
+        text: addressThreadMessage(prNumber, thread),
+        quotesOthers: true,
+      });
       return result.queued ? "Queued for the agent" : "Sent to the agent";
     });
   const sendReply = () =>

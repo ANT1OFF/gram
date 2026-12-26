@@ -14,6 +14,7 @@ import type { HostRepoIdentity } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import { redactUrlCredentials } from "./remote-url.ts";
 import { withCloneLock } from "./clone-lock.ts";
+import { branchesLater } from "./clone-later.ts";
 
 const CLONE_TIMEOUT_MS = 15 * 60_000;
 const FETCH_TIMEOUT_MS = 2 * 60_000;
@@ -185,15 +186,36 @@ const failed = (message: string) =>
  * remote's own `<host>/<owner>/<name>`. A clone is made beside its folder and moved in once whole,
  * so one that fails leaves nothing behind; one already there is fetched, and kept only when its
  * `origin` is the URL asked for. It uses this machine's own git credentials.
+ *
+ * `ensureSoon` is for one thread's folder to be made again from: a clone that isn't there yet comes
+ * with its default branch and `branch` alone, and `later` runs what brings the others. Without
+ * `later` it comes whole.
  */
 export const reposOn = (
   proc: ProcShape,
   root: string,
   extraEnv: Readonly<Record<string, string>> = {},
+  later?: (work: Effect.Effect<void>) => void,
 ) => {
   const on = Effect.provideService(Proc, proc);
   const env = { ...HOST_REPO_GIT_ENV, ...extraEnv };
-  const ensure = (url: string): Effect.Effect<{ readonly path: string }, WorktreeError> => {
+  const branches = branchesLater(proc, {
+    env,
+    fetchMs: FETCH_TIMEOUT_MS,
+    cloneMs: CLONE_TIMEOUT_MS,
+  });
+  const inFlight = new Set<string>();
+  const bringRest = (clone: string) => {
+    if (later === undefined || inFlight.has(clone)) return;
+    inFlight.add(clone);
+    later(
+      branches.rest(clone).pipe(Effect.ensuring(Effect.sync(() => void inFlight.delete(clone)))),
+    );
+  };
+  const ensured = (
+    url: string,
+    soon?: { readonly branch: string | undefined },
+  ): Effect.Effect<{ readonly path: string }, WorktreeError> => {
     const target = remoteOf(url);
     if ("error" in target)
       return Effect.fail(
@@ -236,47 +258,52 @@ export const reposOn = (
                 dirty: false,
               });
             }
-            yield* on(
-              remoteGit(
-                dest,
-                [
-                  "-c",
-                  "credential.interactive=false",
-                  "fetch",
-                  "--quiet",
-                  "--prune",
-                  "--end-of-options",
-                  "origin",
-                ],
-                {
-                  timeoutMs: FETCH_TIMEOUT_MS,
-                  env,
-                },
-              ),
-            ).pipe(Effect.ignore);
+            if (soon !== undefined && (yield* branches.owed(dest))) {
+              if (soon.branch !== undefined) yield* branches.one(dest, soon.branch);
+              bringRest(dest);
+            } else yield* branches.refresh(dest);
             return { path: realPathSync(dest) };
           }
           if (legacy) return yield* ensureIn(target.folder, false);
           mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
           const partial = `${dest}.cloning-${randomBytes(4).toString("hex")}`;
           const clone = Effect.gen(function* () {
+            const within = { timeoutMs: CLONE_TIMEOUT_MS, env };
             const cloned = yield* on(
-              remoteGit(
-                dirname(dest),
-                [
-                  "-c",
-                  "credential.interactive=false",
-                  "clone",
-                  "--quiet",
-                  "--end-of-options",
-                  url,
-                  partial,
-                ],
-                { timeoutMs: CLONE_TIMEOUT_MS, env },
-              ),
+              soon === undefined
+                ? remoteGit(
+                    dirname(dest),
+                    [
+                      "-c",
+                      "credential.interactive=false",
+                      "clone",
+                      "--quiet",
+                      "--end-of-options",
+                      url,
+                      partial,
+                    ],
+                    within,
+                  )
+                : remoteGit(
+                    dirname(dest),
+                    [
+                      "-c",
+                      "credential.interactive=false",
+                      "clone",
+                      "--quiet",
+                      "--single-branch",
+                      "--no-tags",
+                      "--end-of-options",
+                      url,
+                      partial,
+                    ],
+                    within,
+                  ),
             ).pipe(Effect.mapError((error) => failed(error.message)));
             if (cloned.status !== 0)
               return yield* failed(`Couldn't clone ${url}: ${cloned.stderr.trim()}`);
+            if (soon !== undefined && !(yield* branches.mark(partial)))
+              return yield* failed(`Couldn't set up the clone of ${url}.`);
             if (!(yield* contained)) return yield* outside;
             renameSync(partial, dest);
           });
@@ -287,6 +314,11 @@ export const reposOn = (
                 : Effect.sync(() => rmSync(partial, { recursive: true, force: true })),
             ),
           );
+          if (soon !== undefined) {
+            if (soon.branch !== undefined && !(yield* branches.has(dest, soon.branch)))
+              yield* branches.one(dest, soon.branch);
+            bringRest(dest);
+          }
           return { path: realPathSync(dest) };
         }).pipe(
           Effect.catchDefect((defect) =>
@@ -297,6 +329,9 @@ export const reposOn = (
     };
     return ensureIn(target.legacyFolder, true);
   };
+  const ensure = (url: string) => ensured(url);
+  const ensureSoon = (url: string, branch?: string) =>
+    ensured(url, later === undefined ? undefined : { branch });
   const read = (cwd: string, args: ReadonlyArray<string>) =>
     on(git(cwd, args, { timeoutMs: 5_000 })).pipe(
       Effect.map((out) => (out.status === 0 ? out.stdout.trim() || undefined : undefined)),
@@ -324,7 +359,7 @@ export const reposOn = (
         ...(branch === undefined ? {} : { branch }),
       };
     });
-  return { ensure, identify };
+  return { ensure, ensureSoon, identify };
 };
 
-export type HostRepos = ReturnType<typeof reposOn>;
+export type HostRepos = Omit<ReturnType<typeof reposOn>, "ensureSoon">;

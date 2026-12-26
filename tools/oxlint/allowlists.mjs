@@ -523,7 +523,7 @@ export const MAX_LINES = {
     "packages/server/src/git/local-checks.test.ts": 1762,
     "packages/server/src/git/local-checks.ts": 1953,
     "packages/server/src/git/merge-moved-base.test.ts": 1342,
-    "packages/server/src/git/merge-when-ready.ts": 1615,
+    "packages/server/src/git/merge-when-ready.ts": 1614,
     "packages/server/src/git/publisher.test.ts": 2029,
     "packages/server/src/git/publisher.ts": 1558,
     "packages/server/src/helper/scheduler.test.ts": 1680,

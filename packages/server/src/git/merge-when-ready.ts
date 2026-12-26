@@ -16,7 +16,7 @@ import {
   type Thread,
   type ThreadId,
 } from "@gram/contracts";
-import { gh, gitFailMsg, invalidatePrBadges, Pr, Proc } from "@gram/git";
+import { branchInPath, gh, gitFailMsg, invalidatePrBadges, Pr, Proc } from "@gram/git";
 import { autoMergeControls } from "./github-auto-merge-off.ts";
 import {
   userMergeApproverIsOrchestrator,
@@ -86,6 +86,7 @@ import {
   uncertaintyText,
   waitingText,
 } from "./merge-texts.ts";
+import { BASE_UNREAD, orUnread } from "./pr-unread.ts";
 export { parsePrRef } from "./pr-ref.ts";
 export { localCheckFailedText, prName } from "./check-texts.ts";
 import { featurePaused, PAUSED_BLOCKER, pauseKeys, pausedFor } from "./merge-pauses.ts";
@@ -302,7 +303,7 @@ export const MergeWhenReadyLive = Layer.effect(
       gh(cwd, args).pipe(Effect.provideService(Proc, proc));
 
     const readBase = (cwd: string, repo: string, branch: string) =>
-      run(cwd, ["api", `repos/${repo}/branches/${encodeURIComponent(branch)}`]).pipe(
+      run(cwd, ["api", `repos/${repo}/branches/${branchInPath(branch)}`]).pipe(
         Effect.flatMap((out) =>
           Effect.try({
             try: () =>
@@ -462,7 +463,7 @@ export const MergeWhenReadyLive = Layer.effect(
       about = "merge",
     ) =>
       runtimes
-        .sendNotice(thread.id, `${about}:${prName(bound)}`, { text })
+        .sendNotice(thread.id, `${about}:${prName(bound)}`, { text, wordsFrom: [] })
         .pipe(
           Effect.catch((e) =>
             Effect.logWarning("merge_when_ready notice not sent").pipe(
@@ -715,9 +716,9 @@ export const MergeWhenReadyLive = Layer.effect(
                           ...(laneDir === undefined ? {} : { laneDir }),
                         },
                       )
-                      .pipe(Effect.option);
-                    if (Option.isNone(read)) return { unread: true } as const;
-                    const fresh = read.value;
+                      .pipe(orUnread);
+                    if ("unread" in read) return read;
+                    const fresh = read.badge;
                     if (
                       fresh === undefined ||
                       !isBadgeOf(fresh, bound) ||
@@ -731,10 +732,8 @@ export const MergeWhenReadyLive = Layer.effect(
                     if (settled === "merged") foundMerged = true;
                     else if (settled !== undefined) return { unsettled: settled.pr } as const;
                     if (verificationAfter.has(key)) {
-                      if (fresh.baseRef === undefined) return { unread: true } as const;
-                      const verified = yield* readBase(ghCwd, bound.repo, fresh.baseRef);
-                      if (verified === undefined || currentBaseOf(fresh) !== verified)
-                        return { unread: true } as const;
+                      const verified = baseRef && (yield* readBase(ghCwd, bound.repo, baseRef));
+                      if (!verified || currentBaseOf(fresh) !== verified) return BASE_UNREAD;
                     }
                     const tip = currentBaseOf(fresh);
                     if (tip !== undefined && movedBases.get(key)?.includes(tip))
@@ -1524,6 +1523,7 @@ export const MergeWhenReadyLive = Layer.effect(
                       : done.cancelled !== undefined
                         ? localCheckCancelledText(bound, done)
                         : localCheckFailedText(bound, done),
+                  wordsFrom: [],
                 })
                 .pipe(Effect.ignore);
               if (bindingOf(now, bound)?.mergeWhenReady !== undefined)

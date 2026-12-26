@@ -14,6 +14,7 @@ import {
 } from "@gram/contracts";
 import { DESKTOP_ASK_REFUSAL, isDesktopAskId } from "@gram/contracts/host";
 import * as ByteSize from "effect/ByteSize";
+import { noteActed } from "../rpc/acted-words.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { Actor } from "../http/fronted-identity.ts";
@@ -71,7 +72,10 @@ const refusal = (status: number, tag: string, message: string) =>
 
 export interface AskAnswerDeps {
   readonly runtimes: Pick<ThreadRuntimesShape, "respond">;
-  readonly store: Pick<ThreadStoreShape, "appendActorEvents" | "listRequests">;
+  readonly store: Pick<
+    ThreadStoreShape,
+    "addThreadWords" | "appendActorEvents" | "getWorkspace" | "listRequests"
+  >;
   /**
    * For a worker question's ask (`worker-question-asks.ts`): reads it, and answers it as the
    * user. Absent, such an ask is refused.
@@ -197,6 +201,10 @@ export const answerAsk = (
       yield* record(WINDOW_REFUSAL);
       return refusal(403, "Forbidden", WINDOW_REFUSAL);
     }
+    const workspaceId =
+      parseOrchestratorQuestionAskId(requestId)?.workspaceId ??
+      parseWorkerQuestionAskId(requestId)?.workspaceId;
+    yield* noteActed(deps.store, actor.id, { threadId, workspaceId });
     const waited = parseWaitAskId(requestId);
     if (waited !== undefined) {
       const failed = yield* answerWait(deps, waited, threadId, answer, shown, actor.id, proof);

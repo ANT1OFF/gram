@@ -107,7 +107,12 @@ const fakeDeps = (found: WorkerQuestion | undefined, reach = true, fails?: strin
   const notes: Array<[string, AnswerNote | undefined]> = [];
   const deps: AskAnswerDeps = {
     runtimes: { respond: () => Effect.die("not a harness ask") },
-    store: { appendActorEvents: () => Effect.succeed(0), listRequests: () => Effect.succeed([]) },
+    store: {
+      appendActorEvents: () => Effect.succeed(0),
+      listRequests: () => Effect.succeed([]),
+      addThreadWords: () => Effect.void,
+      getWorkspace: () => Effect.die("no workspace is read here"),
+    },
     noteAnswer: (id, note) => Effect.sync(() => void notes.push([id, note])),
     workerQuestions: {
       find: () => Effect.succeed(found),
@@ -211,6 +216,8 @@ describe("answering a worker question's ask", () => {
         store: {
           appendActorEvents: () => Effect.succeed(0),
           listRequests: () => Effect.succeed([]),
+          addThreadWords: () => Effect.void,
+          getWorkspace: () => Effect.die("no workspace is read here"),
         },
         noteAnswer: (id, note) =>
           Effect.sync(() => void (note === undefined ? notes.delete(id) : notes.set(id, note))),

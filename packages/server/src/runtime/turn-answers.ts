@@ -4,13 +4,15 @@ import * as Context from "effect/Context";
 const TURNS_MOST = 1_000;
 
 /**
- * Who answered the cards of a turn, by the turn: input to it that no message of the thread shows.
- * `undefined` among them is an answer no signed-in person gave.
+ * Who else's words a turn took in, by the turn, which no message of the thread shows as theirs: who
+ * answered its cards, and who changed the Waiting on you items that a message's note or
+ * `list_waits` tells of.
+ * `undefined` among them is nobody known.
  */
 export const makeTurnAnswers = () => {
   const turns = new Map<TurnId, Set<string | undefined>>();
   return {
-    /** Said before the answer reaches the agent. */
+    /** Said before the words reach the agent. */
     note: (turnId: TurnId, person: string | undefined): void => {
       const people = turns.get(turnId) ?? new Set();
       people.add(person);

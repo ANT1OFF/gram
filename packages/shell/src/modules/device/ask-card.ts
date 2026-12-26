@@ -7,7 +7,7 @@ import {
   rearmAsk,
   withdrawAsk,
 } from "./ask-contents.ts";
-import { ASK_ARM_MS, type AskColors, askPage, type AskPageAnswer } from "./ask-page.ts";
+import { ASK_ARM_MS, type AskColors, askPage, type AskPageAnswer, saysYes } from "./ask-page.ts";
 import type { AskSurface } from "./ask-queue.ts";
 import type { AskView } from "./ask-view.ts";
 import { type AskWindowOptions, makeAskWindow } from "./ask-window.ts";
@@ -70,7 +70,7 @@ export const makeAskCard = (options: AskCardOptions): AskSurface => {
   let turn = 0;
 
   const answered = (show: string, answer: AskPageAnswer) => {
-    if (answer === "allow" && elapsed() - steadyAt < ASK_ARM_MS) return;
+    if (saysYes(answer) && elapsed() - steadyAt < ASK_ARM_MS) return;
     options.answered(show, answer);
   };
   const apart = makeAskWindow({
@@ -220,6 +220,13 @@ export const makeAskCard = (options: AskCardOptions): AskSurface => {
     withdraw: (show, why) => {
       if (card?.show === show) withdrawAsk(card.view.webContents, show, why);
       else apart.withdraw(show, why);
+    },
+    again: (show) => {
+      if (card?.show === show) steady(card);
+      else {
+        steadyAt = elapsed();
+        apart.again(show);
+      }
     },
     hide: () => {
       turn += 1;

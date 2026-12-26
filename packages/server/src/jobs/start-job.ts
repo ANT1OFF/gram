@@ -172,7 +172,12 @@ export const makeJobTools = Effect.gen(function* () {
         const state = yield* workspace(row);
         if (!row.parked && !state.paused && pausedFeatureOf(state, row) === undefined) {
           const accepted = yield* runtimes
-            .sendNotice(thread, "job:" + id, { text: jobNotice(job) }, { steer: false })
+            .sendNotice(
+              thread,
+              "job:" + id,
+              { text: jobNotice(job), wordsFrom: [] },
+              { steer: false },
+            )
             .pipe(
               Effect.as(true),
               Effect.catch((error) => Effect.succeed(error._tag === "AgentUnavailable")),

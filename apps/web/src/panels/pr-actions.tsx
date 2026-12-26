@@ -134,7 +134,7 @@ export function PrActions({
   const fix = agentFixOf(blockers);
   const ask = (text: string) =>
     void action.run(async () => {
-      const result = await api.send(threadId, { text });
+      const result = await api.send(threadId, { text, quotesOthers: true });
       return result.queued ? "Queued for the agent" : "Sent to the agent";
     });
   const takeNext = (step: BlockerAction) => {

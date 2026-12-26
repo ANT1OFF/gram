@@ -5,8 +5,10 @@ import {
   DEVICE_COMMAND_MAX_BYTES,
   DEVICE_TIMEOUT_DEFAULT_MS,
   DEVICE_TIMEOUT_MOST_MS,
+  DeviceAppResult,
   DeviceFileEntry,
   DeviceHello,
+  DeviceRefused,
   deviceApprovalBytes,
   deviceCommandProblem,
   deviceDialBytes,
@@ -442,14 +444,19 @@ describe("the device's service", () => {
       folders: [{ id: "f-0123456789abcdef", label: "app" }],
     };
     expect(Object.keys(DeviceHello.fields).toSorted()).toEqual([
+      "appTasks",
       "apps",
       "capabilities",
       "deviceId",
       "folders",
       "platform",
       "protocol",
+      "standing",
     ]);
     expect(Schema.decodeUnknownSync(DeviceHello)(hello)).toEqual(hello);
+    expect(() =>
+      Schema.decodeUnknownSync(DeviceHello)({ ...hello, standing: "/Users/ada/code/app" }),
+    ).toThrow();
     expect(() =>
       Schema.decodeUnknownSync(DeviceHello)({
         ...hello,
@@ -569,5 +576,18 @@ describe("HostedAccount", () => {
       { sub: "person-ada", name: "Ada", email: 1 },
     ])
       expect(decode(answer)._tag, JSON.stringify(answer)).toBe("None");
+  });
+});
+
+describe("an app a device can't start", () => {
+  const said = { kind: "refused", why: "app-unavailable", cantStart: true } as const;
+
+  it("is told apart by a server that knows of it, and plainly refused to an older one", () => {
+    expect(Schema.decodeUnknownSync(DeviceAppResult)(said)).toEqual(said);
+    const older = Schema.Union([Schema.Struct({ kind: Schema.Literal("closed") }), DeviceRefused]);
+    expect(Schema.decodeUnknownSync(older)(said)).toEqual({
+      kind: "refused",
+      why: "app-unavailable",
+    });
   });
 });

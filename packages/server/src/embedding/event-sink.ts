@@ -1,4 +1,3 @@
-import type { AnswerProof } from "./answer-proof.ts";
 import { errorDetailData, threadData } from "./thread-data.ts";
 import {
   approvalSubject,
@@ -11,12 +10,10 @@ import {
   type ServerEvent,
   type Thread,
   ThreadId,
-  type TurnId,
   type WorkerQuestion,
   type WorkspaceId,
 } from "@gram/contracts";
 import {
-  type DecisionAssignee,
   EMBEDDING_WIRE_VERSION,
   SinkAck,
   type SinkBatch,
@@ -50,7 +47,9 @@ import {
   workerQuestionAskId,
   workerQuestionHow,
 } from "./worker-question-asks.ts";
+import { makeForgottenThreads } from "./forgotten-threads.ts";
 import { openOutbox, type Outbox, type SinkEventInput } from "./outbox.ts";
+import type { AnswerNote, AskNote, CutTurn } from "./sink-notes.ts";
 import {
   isOrchestratorAsk,
   orchestratorQuestionAsk,
@@ -66,36 +65,9 @@ import { storeSinkReaders } from "./sink-readers.ts";
 /** An event as server code records it: the sink adds when, and the outbox its number. */
 export type SinkRecord = Omit<SinkEventInput, "at" | "type"> & { readonly type: SinkEventType };
 
-/** What the decision hook said about an approval it sent to a person, for its `ask.opened`. */
-export interface AskNote {
-  readonly decisionId: string;
-  readonly assignees?: ReadonlyArray<DecisionAssignee>;
-  readonly title?: string;
-}
-
-/** A person's answer to a card, for its `ask.resolved`. */
-export interface AnswerNote {
-  readonly decision?: "approve" | "reject";
-  readonly answeredBy?: string;
-  /** The request the answer came in, where it came as one (`ask-answer.ts`). */
-  readonly proof?: AnswerProof;
-  /**
-   * For a Done to an item of Waiting on you: the time of the resolution it is the answer of. The
-   * note is the item's answer only when the item was resolved at that time, by its person, so a
-   * Done refused, or beaten by another, never lends its proof to the resolution that happened.
-   */
-  readonly resolvedAt?: number;
-}
-
 const ANSWER_NOTES_KEPT = 1000;
 
-/** A turn that a restart or the loss of its machine cut off. */
-export interface CutTurn {
-  readonly threadId: ThreadId;
-  readonly turnId: TurnId;
-  /** When the turn began, epoch ms. */
-  readonly startedAt: number;
-}
+export type { AnswerNote, AskNote, CutTurn };
 
 export interface EventSinkShape {
   /** Records one event, if the sink is on. Never fails: a sink that can't write logs it. */
@@ -126,6 +98,11 @@ export interface EventSinkShape {
    * is published after this. Kept across restarts.
    */
   noteCreator(threadId: ThreadId, person: string): Effect.Effect<void>;
+  /**
+   * `threadId` is deleted for good: what its events said goes from the outbox, and nothing it
+   * says after this is recorded. False when that couldn't be written.
+   */
+  forgetThread(threadId: ThreadId): Effect.Effect<boolean>;
   /** A workspace's feature cards that changed, as the orchestration reconciled them. */
   featureCards(cards: ReadonlyArray<FeatureCard>): Effect.Effect<void>;
   /**
@@ -333,8 +310,10 @@ export const makeEventSink = (
         );
       });
 
-    const write = (events: ReadonlyArray<SinkRecord>): Effect.Effect<void> =>
+    const forgotten = makeForgottenThreads(outbox, (threadId) => creators.delete(threadId));
+    const write = (said: ReadonlyArray<SinkRecord>): Effect.Effect<void> =>
       Effect.gen(function* () {
+        const events = forgotten.without(said);
         if (events.length === 0) return;
         const unsent = yield* append(events);
         if (unsent > maxUnsent) {
@@ -811,6 +790,27 @@ export const makeEventSink = (
           Effect.gen(function* () {
             if (!(yield* isOn)) return;
             if (isOwnEvent(event)) {
+              if (event.type === "sideChat.used") {
+                const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } =
+                  event.tokens;
+                const model = models.get(event.threadId);
+                return yield* write([
+                  {
+                    type: "sideChat.usage",
+                    ...scoped(event.threadId),
+                    data: {
+                      id: event.answerId,
+                      startedAt: event.startedAt,
+                      ...(model === undefined ? {} : { model }),
+                      inputTokens,
+                      outputTokens,
+                      ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
+                      ...(cacheWriteTokens === undefined ? {} : { cacheWriteTokens }),
+                      ...(event.costUsd === undefined ? {} : { costUsd: event.costUsd }),
+                    },
+                  },
+                ]);
+              }
               if (event.type !== "turn.leftCut") return yield* recordMessages(event);
               return yield* write(
                 eventsOf({
@@ -948,7 +948,8 @@ export const makeEventSink = (
         const page = yield* read(threadId, { afterSeq: next.afterSeq, limit: MESSAGES_PAGE });
         const now = yield* Clock.currentTimeMillis;
         yield* Effect.sync(() => {
-          if (removed.has(threadId)) return outbox.appendBackfill(threadId, [], "done");
+          if (removed.has(threadId) || forgotten.has(threadId))
+            return outbox.appendBackfill(threadId, [], "done");
           const streamingNow = streaming(threadId);
           const taken = backfillPage(
             { page, afterSeq: next.afterSeq, limit: MESSAGES_PAGE },
@@ -1034,6 +1035,7 @@ export const makeEventSink = (
             answerNotes.delete(answerNotes.keys().next().value!);
           }
         }),
+      forgetThread: forgotten.forget,
       featureCards: (cards) =>
         Effect.gen(function* () {
           if (!(yield* isOn)) return;
@@ -1088,6 +1090,7 @@ export class EventSink extends Context.Service<EventSink, EventSinkShape>()(
     noteAsk: () => Effect.void,
     noteAnswer: () => Effect.void,
     noteCreator: () => Effect.void,
+    forgetThread: () => Effect.succeed(true),
     featureCards: () => Effect.void,
     setFeatureCardRefresh: () => Effect.void,
     setStreaming: () => Effect.void,
@@ -1120,7 +1123,9 @@ export class EventSink extends Context.Service<EventSink, EventSinkShape>()(
           events: hub.ownEvents(
             (event) =>
               isOwnEvent(event)
-                ? config.eventSinkMessages === true || event.type === "turn.leftCut"
+                ? config.eventSinkMessages === true ||
+                  event.type === "turn.leftCut" ||
+                  event.type === "sideChat.used"
                 : recorded(event),
             "event sink",
           ),

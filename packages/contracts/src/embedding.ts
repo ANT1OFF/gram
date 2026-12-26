@@ -189,6 +189,7 @@ export const SinkEventType = Schema.Literals([
   "ask.resolved",
   "featureCard.upsert",
   "usage",
+  "sideChat.usage",
   "decision",
   "message",
   "conversation.reply",

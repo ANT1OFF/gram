@@ -6,7 +6,7 @@ import { useApi } from "@/api/context";
 import { errorMessage } from "@/api/errors";
 import type { Api } from "@/api/types";
 import { Button } from "@/components/ui/button";
-import { prefillDraftProject } from "@/composer/draft-prefill";
+import { pickDraftProject } from "@/composer/draft-prefill";
 import { AddRepository } from "@/new-thread/add-repository";
 import {
   projectNameOf,
@@ -103,7 +103,7 @@ export function AddRepoDialog({
     if (workspace !== undefined) {
       await addWorkspaceRepo(api, queryClient, workspace, project);
     } else {
-      prefillDraftProject(project.root);
+      pickDraftProject(project.root);
       void navigate({ to: "/new" });
     }
     onClose();

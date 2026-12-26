@@ -133,7 +133,12 @@ export const makeHeavyTurns = (
 > => {
   const tell = (thread: ThreadId, text: string) =>
     deps.runtimes
-      .sendNotice(thread, HEAVY_TURN_KEY, { text, author: "server" }, { steer: true })
+      .sendNotice(
+        thread,
+        HEAVY_TURN_KEY,
+        { text, author: "server", wordsFrom: [] },
+        { steer: true },
+      )
       .pipe(
         Effect.as(true),
         Effect.catchCause((cause) =>

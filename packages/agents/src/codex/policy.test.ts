@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { autoAvailable, gatedHomeIsOwned, gateHoldsInMode, policyFor } from "./session.ts";
+import { autoAvailable, gateHoldsInMode, policyFor } from "./policy.ts";
+import { gatedHomeIsOwned } from "./session.ts";
 
 describe("policyFor and the outward gate's helpers", () => {
   it("maps each mode to a policy, and only bypass changes under the gate", () => {

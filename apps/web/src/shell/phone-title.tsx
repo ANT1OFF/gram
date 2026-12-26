@@ -16,7 +16,7 @@ import { useRouteThreadId } from "@/shell/route-params";
 import { threadStatusOf } from "@/sidebar/status";
 import { useThreadsStore } from "@/stores/threads";
 import { threadDisplayTitle } from "@/thread/thread-title";
-import { isNewForm, newFormName } from "@/shell/new-form-name";
+import { isNewForm, useNewFormName } from "@/shell/new-form-name";
 import { useViewSolo, useViewWorkspace } from "@/views/view-workspace";
 
 /** The words under the phone header's title, and whether they ask for you (amber then). */
@@ -103,6 +103,7 @@ export function usePhonePlace(): PhonePlace {
       ? undefined
       : s.threadsPage.places?.find((each) => each.ids.includes(threadId))?.name,
   );
+  const formName = useNewFormName(pathname, noun);
   if (summary !== undefined) {
     const { thread, status } = summary;
     const orchestrator = thread.role === "orchestrator";
@@ -134,7 +135,7 @@ export function usePhonePlace(): PhonePlace {
     return { title: embedTitle, line: embedGroup ?? place, asks: false };
   }
   const page = isNewForm(pathname)
-    ? newFormName(pathname, noun)
+    ? formName
     : PAGE_NAMES.find(([pattern]) => pattern.test(pathname))?.[1];
   return {
     title: page ?? (place === "" ? "Home" : place),

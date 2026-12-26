@@ -209,6 +209,7 @@ layer(testLayer, { excludeTestServices: true })(
           expect(preview.status).toBe(200);
           expect(JSON.parse(preview.body)).toEqual({
             model: { agent: "claude", model: "claude-opus-5-7" },
+            mode: "auto",
           });
 
           const start2 = yield* call(at, "/embed/v1/thread-starts", {
@@ -276,6 +277,7 @@ layer(testLayer, { excludeTestServices: true })(
           expect(aliasPreview.status).toBe(200);
           expect(JSON.parse(aliasPreview.body)).toEqual({
             model: { agent: "claude", model: "claude-opus-5-7" },
+            mode: "auto",
           });
           const aliasStart = yield* call(at, "/embed/v1/thread-starts", {
             person,

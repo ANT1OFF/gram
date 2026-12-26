@@ -79,6 +79,7 @@ export const resumeAfterMachineLost = (
     yield* runtimes.sendNotice(threadId, MACHINE_LOST_KEY, {
       text: text ?? machineLostText(lost.machine, lost.during),
       author: "server",
+      wordsFrom: [],
     });
     const resumedAt = thread.machineIncident?.at ?? lost.at ?? thread.lastError?.at;
     const next = yield* store

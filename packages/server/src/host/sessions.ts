@@ -39,6 +39,7 @@ import * as Stream from "effect/Stream";
 import { lstat, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { withInstalledPackages } from "./installed-packages.ts";
 import { type MachineMcpServer, machineServerFor } from "./machine-mcp-server.ts";
 import { appToolsAt } from "./remote-app-tools.ts";
 
@@ -523,27 +524,33 @@ export const sessionsOnHost = (
                       Effect.promise(() => threadTmpDir(request.threadId)),
                     ),
                     ([cwd, tmpDir]) =>
-                      host.open(
-                        withTmpDir(
-                          optionsFor(
-                            { ...request, cwd },
-                            remoteAppTools,
-                            (report) => {
-                              seen.last = report;
-                              PubSub.publishUnsafe(changes, report);
-                            },
-                            machine.mcpServer,
+                      Effect.map(
+                        host.open(
+                          withTmpDir(
+                            optionsFor(
+                              { ...request, cwd },
+                              remoteAppTools,
+                              (report) => {
+                                seen.last = report;
+                                PubSub.publishUnsafe(changes, report);
+                              },
+                              machine.mcpServer,
+                            ),
+                            tmpDir,
                           ),
-                          tmpDir,
                         ),
+                        (session) => ({
+                          session,
+                          told: withInstalledPackages(session.events, { cwd, tmpDir }),
+                        }),
                       ),
                   ),
               ),
             ),
-            Effect.flatMap((session) =>
+            Effect.flatMap(({ session, told }) =>
               Effect.flatMap(
                 eagerly(
-                  Stream.tap(session.events, (event) =>
+                  Stream.tap(told, (event) =>
                     Effect.sync(() => {
                       progress.read += 1;
                       const activity = activities.get(handle);

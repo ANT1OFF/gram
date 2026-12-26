@@ -25,7 +25,13 @@ import { Foldable } from "@/shell/foldable";
 import { PhoneMenuButton } from "@/shell/phone-drawer";
 import { ROUND } from "@/shell/phone-button-style";
 import { useHostAttention } from "@/embed/attention";
-import { useEmbedShell, useGramSettingKept, useHostPage, useRoomySidebar } from "@/embed/store";
+import {
+  useEmbedShell,
+  useGramSettingKept,
+  useHostFrame,
+  useHostPage,
+  useRoomySidebar,
+} from "@/embed/store";
 import { PhoneTitle } from "@/shell/phone-title";
 import { ShellToggle } from "@/shell/shell-toggle";
 import { TitlebarOverflow } from "@/shell/titlebar-overflow";
@@ -129,6 +135,7 @@ export function ShellTitlebar({
   const embedTitle = useEmbedPageTitle() ?? hostedShown?.name;
   const roomy = useRoomySidebar();
   const host = useHostAttention();
+  const frame = useHostFrame();
   const pathBar = usePathBar();
   const focusMode = useLayoutStore((s) => s.focusMode);
   const usageKept = useGramSettingKept("usage");
@@ -136,6 +143,8 @@ export function ShellTitlebar({
     (s) => s.settings.gram !== undefined || (s.settings.pages?.length ?? 0) > 0,
   );
   const hostPage = useHostPage() || (settings && hostSettings);
+
+  const besideHost = frame !== undefined && frame.navigationWidth > 0;
 
   if (phone && roomy) {
     return (
@@ -238,7 +247,7 @@ export function ShellTitlebar({
         "my-(--sidebar-inset) mr-(--sidebar-inset) rounded-(--sidebar-radius) border-x-(length:--sidebar-edge) border-t-(length:--sidebar-edge) border-x-sidebar-divider border-t-sidebar-divider",
         !sidebarShown && "ml-(--sidebar-inset)",
         titlebarAtEdge && "pr-[calc(var(--window-controls-inset)+--spacing(2))]",
-        !sidebarShown && "pl-[max(--spacing(2),var(--window-lights-inset))]",
+        !sidebarShown && !besideHost && "pl-[max(--spacing(2),var(--window-lights-inset))]",
         compactRail && "pl-[max(--spacing(2),calc(var(--window-lights-inset)-60px+--spacing(1)))]",
       )}
     >
@@ -248,7 +257,7 @@ export function ShellTitlebar({
         </div>
       ) : (
         <div className={cn("mr-auto flex min-w-0 items-center gap-1", carried && "flex-1")}>
-          {!sidebarShown && navAway === undefined && (
+          {!sidebarShown && navAway === undefined && !besideHost && (
             <ShellToggle
               icon={PanelLeftOpen}
               label="Show sidebar"
@@ -257,12 +266,13 @@ export function ShellTitlebar({
               onClick={toggleOverviewSidebar}
             />
           )}
-          {!sidebarShown && navAway === undefined && (
+          {!sidebarShown && navAway === undefined && frame === undefined && (
             <Foldable level={FOLD_ALL} gap={4}>
               <TopLeftNav className="mr-2" />
             </Foldable>
           )}
-          {(switcherInTitlebar || (!sidebarShown && navAway !== "sidebar")) && (
+          {(switcherInTitlebar ||
+            (!sidebarShown && navAway !== "sidebar" && frame === undefined)) && (
             <EmbedSwitcher placement="titlebar" />
           )}
           {embedTitle !== undefined && <EmbedPageTitle key={embedTitle} title={embedTitle} />}
@@ -340,7 +350,7 @@ export function ShellTitlebar({
           orchestration={!soloBar && hostedShown === undefined}
           hostPage={hostPage}
           folds={{
-            settings: !settings && !sidebarShown && navAway === undefined,
+            settings: !settings && !sidebarShown && navAway === undefined && frame === undefined,
             usage: !beforeSetup && usageKept,
             sideChat: !settings && panelOffered ? barThreadId : undefined,
             view: pathBar,

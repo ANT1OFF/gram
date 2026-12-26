@@ -15,6 +15,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ActingPerson } from "../embedding/person.ts";
 import { gitPlatformTest } from "../git/platform.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { closedThreadHandlers } from "../rpc/handlers/closed-threads.ts";
@@ -181,7 +182,15 @@ describe("thread.createFromProfile", () => {
         yield* turnOn;
         const runtimes = yield* ThreadRuntimes;
         const fake = yield* FakeAgentControl;
-        const thread = yield* start(profile({ input: "Draft the notes for 2.4." }));
+        const thread = yield* start(profile({ input: "Draft the notes for 2.4." })).pipe(
+          Effect.provideService(ActingPerson, "ada"),
+        );
+        // What a profile has a thread begin with is no word its person typed.
+        const kept = yield* ThreadStore;
+        yield* waitFor(
+          "its first message counted",
+          Effect.map(kept.threadWords(thread.id), ({ unknown }) => unknown),
+        );
         // The first message went to the session the profile opened.
         const first = yield* waitFor(
           "the first send",
