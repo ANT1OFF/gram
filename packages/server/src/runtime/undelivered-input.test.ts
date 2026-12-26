@@ -1,9 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
-import { LOCAL_HOST_ID, type ThreadId } from "@gram/contracts";
+import { HostId, LOCAL_HOST_ID, type ThreadId } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { RoutedFor } from "../host/ownership.ts";
+import { memoryMachineStore } from "../host/paired-machines.ts";
+import { RemoteHosts } from "../host/remote-hosts.ts";
 import { MachineOwnersForTests } from "../host/worker-host.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { AgentHosts } from "./agent-hosts.ts";
@@ -102,6 +104,74 @@ describe("input the agent's host didn't take", () => {
       expect(yield* queued(thread.id)).toEqual(["lost at launch"]);
       expect(yield* userTexts(thread.id)).toEqual([]);
     }).pipe(Effect.provide(layer)),
+  );
+});
+
+const BOX = HostId.make("box");
+
+const boxMachine = Layer.effect(
+  RemoteHosts,
+  Effect.gen(function* () {
+    const hosts = yield* RemoteHosts.make(memoryMachineStore());
+    return RemoteHosts.of({
+      ...hosts,
+      machines: {
+        ...hosts.machines,
+        get: (id) =>
+          id === BOX
+            ? { id: BOX, name: "box", platform: "linux-arm64", publicKey: "key", joinedAt: 0 }
+            : undefined,
+      },
+      origin: () => "https://box.test",
+    });
+  }),
+);
+
+const stoppingLayer = makeRuntimeTestLayer(
+  TurnHooks.layerNoop,
+  CheckoutService.layerNoGit,
+  TEST_CONFIG,
+  fakeAgentWithFailingSend(
+    "stopping",
+    () => new InputUndelivered({ message: "It is about to stop.", stopping: true }),
+  ),
+).pipe(Layer.provide(boxMachine));
+
+describe("input a joined machine that is about to stop didn't take", () => {
+  it.effect("waits, the thread saying that its machine went", () =>
+    Effect.gen(function* () {
+      const runtimes = yield* ThreadRuntimes;
+      const store = yield* ThreadStore;
+      const checkout = { kind: "main", path: "/work/repo" } as const;
+      const thread = yield* runtimes.create({ projectRoot: "/work/repo", checkout });
+      yield* statusOf(thread.id, "idle");
+      yield* store.updateThread(thread.id, (current) => ({
+        ...current,
+        checkout: { ...checkout, hostId: BOX },
+      }));
+      yield* runtimes.send(thread.id, { text: "stopping now" });
+      yield* statusOf(thread.id, "error");
+      const kept = yield* store.getThread(thread.id);
+      expect(kept.lastError?.machineLost?.machine).toBe("box");
+      expect(kept.machineIncident).toMatchObject({ machine: "box", state: "away" });
+      expect(yield* queued(thread.id)).toEqual(["stopping now"]);
+    }).pipe(Effect.provide(stoppingLayer)),
+  );
+
+  it.effect("says the same of the message the thread was started with", () =>
+    Effect.gen(function* () {
+      const runtimes = yield* ThreadRuntimes;
+      const store = yield* ThreadStore;
+      const thread = yield* runtimes.create({
+        projectRoot: "/work/repo",
+        checkout: { kind: "main", path: "/work/repo", hostId: BOX },
+        input: { text: "stopping at launch" },
+      });
+      yield* statusOf(thread.id, "error");
+      const kept = yield* store.getThread(thread.id);
+      expect(kept.lastError?.machineLost?.machine).toBe("box");
+      expect(yield* queued(thread.id)).toEqual(["stopping at launch"]);
+    }).pipe(Effect.provide(stoppingLayer)),
   );
 });
 

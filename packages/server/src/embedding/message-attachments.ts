@@ -9,7 +9,7 @@ import {
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { access, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sanitizeAttachmentName } from "../attachments/attachments.ts";
 import * as Predicate from "effect/Predicate";
@@ -86,6 +86,10 @@ export interface PlannedAttachments {
    * allowed to write in the thread, sending this exact message, puts anything there.
    */
   readonly write: Effect.Effect<void, InvalidState>;
+  /** Whether they are all there: a message its thread took without them wrote none. */
+  readonly kept: Effect.Effect<boolean>;
+  /** Takes away the folder of a thread that was never made. */
+  readonly discard: Effect.Effect<void>;
 }
 
 /**
@@ -130,5 +134,17 @@ export const planMessageAttachments = (
             catch: () =>
               new InvalidState({ message: "the message's attachments couldn't be stored" }),
           }),
+    kept: Effect.promise(() =>
+      Promise.all(files.map(({ path }) => access(path))).then(
+        () => files.length > 0,
+        () => false,
+      ),
+    ),
+    discard:
+      files.length === 0
+        ? Effect.void
+        : Effect.promise(() =>
+            rm(join(dir, threadId), { recursive: true, force: true }).catch(() => undefined),
+          ),
   };
 };

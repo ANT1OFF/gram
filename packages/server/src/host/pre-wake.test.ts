@@ -124,10 +124,37 @@ describe("a machine asked for ahead of its work", () => {
   );
 });
 
+describe("whether work can be placed on a thread's machine", () => {
+  it.effect("not while it is away or being stopped, and again once it is back", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { preWake, stops, back } = yield* setup();
+        expect(yield* preWake.isReady(THREAD)).toBe(false);
+        back();
+        expect(yield* preWake.isReady(THREAD)).toBe(true);
+        stops.readying(ID);
+        expect(yield* preWake.isReady(THREAD)).toBe(false);
+      }),
+    ),
+  );
+
+  it.effect("always where nobody would start it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        for (const options of [{ embedding: false }, { local: true }, { confirmed: false }]) {
+          const { preWake } = yield* setup(options);
+          expect(yield* preWake.isReady(THREAD)).toBe(true);
+        }
+      }),
+    ),
+  );
+});
+
 const recorder = () => {
   const asked: Array<{ threadId: string; until: number }> = [];
   const preWake: MachinePreWakeShape = {
     ahead: (threadId, until) => Effect.sync(() => void asked.push({ threadId, until })),
+    isReady: () => Effect.succeed(true),
   };
   return { asked, preWake };
 };

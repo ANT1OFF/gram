@@ -391,6 +391,7 @@ export const limitResumeInput = (resume: {
 }): UserInput => ({
   text: resume.retry ? LIMIT_RETRY_TEXT : resume.early ? LIMIT_CLEARED_TEXT : LIMIT_RESUME_TEXT,
   author: "server",
+  wordsFrom: [],
 });
 
 /** One window's reading, as `UsageLimitReadings.current` has it. */

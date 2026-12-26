@@ -435,7 +435,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
                   },
                 }),
             ...(thread.boundPr === undefined ? {} : { bound: thread.boundPr }),
-            ...(badge === undefined ? {} : { pr: badge }),
+            ...(yield* machineBranchPr.shown(thread, badge)),
           };
         }).pipe(Effect.mapError(failed("pr_status"))),
     });
@@ -1333,7 +1333,7 @@ export const PrAppToolsLive = Layer.effectDiscard(
             });
           const waiting =
             badge === undefined
-              ? "its state isn't known yet"
+              ? yield* machineBranchPr.whyUnknown(updated, pr)
               : mergeBlocker(
                   intent,
                   badge,

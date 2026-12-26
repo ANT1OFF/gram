@@ -1,8 +1,9 @@
 import * as os from "node:os";
 import { describe, expect, it } from "@effect/vitest";
-import { Proc } from "@gram/git";
+import { asGhCaller, Proc } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { markGithubRelayed } from "../embedding/github-relay.ts";
 import { testTools } from "../git/test-tools.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { startFromHandlers } from "./start-from.ts";
@@ -46,6 +47,19 @@ const handlers = (gh: "ready" | "signed-out" | "missing", calls: string[][]) =>
 const root = os.tmpdir();
 
 describe("startFromHandlers", () => {
+  it.effect("behind a relay, says branches are left for a search made for no thread", () =>
+    Effect.gen(function* () {
+      const calls: string[][] = [];
+      const h = yield* handlers("ready", calls);
+      markGithubRelayed(true);
+      const search = h["startFrom.search"]({ projectRoot: root, query: "", number: 42 });
+      expect(yield* search).toEqual({ gh: "signedOut", items: [] });
+      expect(calls).toEqual([]);
+      const forThread = yield* search.pipe(asGhCaller({ GH_TOKEN: "gram-thread:thr_1" }));
+      expect(forThread.gh).toBe("ready");
+    }).pipe(Effect.ensuring(Effect.sync(() => markGithubRelayed(false)))),
+  );
+
   it.effect("says why without gh, and runs nothing", () =>
     Effect.gen(function* () {
       for (const [gh, reach] of [

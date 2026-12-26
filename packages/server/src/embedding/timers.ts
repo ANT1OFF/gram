@@ -17,6 +17,11 @@ export interface TimersShape {
    * back.
    */
   readonly until: (key: string, at: number) => Effect.Effect<void>;
+  /**
+   * From here on the scheduler keeps every wait it has: the server is going down, and what is
+   * interrupted with it must still bring it back at its time.
+   */
+  readonly keepRegistered: Effect.Effect<void>;
 }
 
 const sleepUntil = (at: number): Effect.Effect<void> =>
@@ -30,7 +35,10 @@ const sleepUntil = (at: number): Effect.Effect<void> =>
             : Effect.andThen(Effect.sleep(Duration.millis(at - now)), sleepUntil(at)),
         );
 
-const local: TimersShape = { until: (_key, at) => sleepUntil(at) };
+const local: TimersShape = {
+  until: (_key, at) => sleepUntil(at),
+  keepRegistered: Effect.void,
+};
 
 /** How long past its time a registered wait gives the scheduler before it ends by itself. */
 export const FALLBACK_GRACE = Duration.seconds(30);
@@ -63,6 +71,7 @@ export const TimersLive = Layer.effect(
       readonly fired: Deferred.Deferred<void>;
     }
     const waiting = new Map<string, Waiting>();
+    let goingDown = false;
 
     const scope = yield* Effect.scope;
     const stale = yield* Queue.unbounded<string>();
@@ -140,7 +149,7 @@ export const TimersLive = Layer.effect(
         }
         const mine: Waiting = { at, fired: yield* Deferred.make<void>() };
         const forget = Effect.suspend(() => {
-          if (waiting.get(key) !== mine) return Effect.void;
+          if (goingDown || waiting.get(key) !== mine) return Effect.void;
           waiting.delete(key);
           return touch(key);
         });
@@ -168,6 +177,11 @@ export const TimersLive = Layer.effect(
         yield* sleepUntil(Math.min(at, (yield* Clock.currentTimeMillis) + 60_000));
       });
 
-    return { until };
+    return {
+      until,
+      keepRegistered: Effect.sync(() => {
+        goingDown = true;
+      }),
+    };
   }),
 );

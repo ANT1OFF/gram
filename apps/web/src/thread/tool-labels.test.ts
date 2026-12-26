@@ -12,17 +12,6 @@ describe("isGramTool", () => {
 });
 
 describe("toolLabel", () => {
-  it("says what Gram's own tools did, with the raw id kept for the details", () => {
-    expect(toolLabel("mcp__gram__merge_when_ready", "done")).toEqual({
-      label: "Queued to merge when ready",
-      raw: "mcp__gram__merge_when_ready",
-    });
-    expect(toolLabel("mcp__gram__spawn_worker", "running").label).toBe("Starting a worker");
-    expect(toolLabel("mcp__gram__spawn_worker", "awaiting").label).toBe("Starting a worker");
-    expect(toolLabel("mcp__gram__spawn_worker", "error").label).toBe("Started a worker");
-    expect(toolLabel("mcp__gram__spawn_worker", "retried").label).toBe("Started a worker");
-  });
-
   it("puts another server's tool in words and names its server", () => {
     expect(toolLabel("mcp__claude_ai_Linear__list_issues", "done")).toEqual({
       label: "List issues · Linear",

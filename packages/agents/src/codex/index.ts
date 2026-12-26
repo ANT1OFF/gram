@@ -12,16 +12,14 @@ export {
   type CodexServersConfig,
 } from "./servers.ts";
 export { codexSmokeTest, CodexSmokeFailed, type CodexSmokeOptions } from "./smoke.ts";
+export { autoAvailable, gateHoldsInMode, policyFor } from "./policy.ts";
 export {
   CODEX_CAPABILITIES,
   CodexHost,
   CodexHostLayer,
   codexHomeFor,
   gatedHomeIsOwned,
-  autoAvailable,
-  gateHoldsInMode,
   makeCodexHost,
-  policyFor,
   type CodexHostConfig,
 } from "./session.ts";
 export {

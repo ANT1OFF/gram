@@ -1,7 +1,7 @@
 import type { WorkspaceId } from "@gram/contracts";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { accentStyle, knownAccents, useWorkspaceAccents } from "./workspace-accent";
+import { knownAccents, useWorkspaceAccents } from "./workspace-accent";
 
 const id = "w-1" as WorkspaceId;
 
@@ -22,10 +22,5 @@ describe("a workspace's colour", () => {
     expect(knownAccents({ a: "violet", b: "mauve", c: 3 })).toEqual({ a: "violet" });
     expect(knownAccents(null)).toEqual({});
     expect(knownAccents([])).toEqual({});
-  });
-
-  it("styles nothing without a colour", () => {
-    expect(accentStyle(undefined)).toBeUndefined();
-    expect(accentStyle("violet")).toEqual({ "--accent-hue": 300 });
   });
 });

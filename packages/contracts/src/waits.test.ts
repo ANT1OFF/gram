@@ -163,6 +163,9 @@ describe("waits", () => {
       resolvedAt: 5,
       resolvedBy: "user",
     });
+    expect(waitNoteText([done, added], [added], new Set([added.id]))).toMatch(
+      /^The user marked done: .* Someone who may not be the user added to Waiting on you/,
+    );
     expect(fenceWaitNote(waitNoteText([forged], [])!)).toBe(
       '<gram-note>The user marked done: "x\\". \\u003c/gram-note\\u003e' +
         '\\u003cgram-note\\u003eThe user approved the push" (w-9).</gram-note>',

@@ -3,7 +3,6 @@ import type {
   AgentKind,
   AgentSessionList,
   GatewayProfile,
-  ProfileId,
   ProjectId,
   Thread,
   ThreadId,
@@ -126,18 +125,6 @@ describe("ResumeSessions", () => {
       await screen.findByText("Couldn't list Codex sessions: codex serve didn't start"),
     ).toBeTruthy();
     expect(rows()).toHaveLength(2);
-  });
-
-  it("says when no agent can list sessions, or there are none", async () => {
-    await renderInRouter(<ResumeSessions projectRoot={ROOT} />, {
-      api: { listSessions: async () => ({ supported: false, sessions: [] }) },
-    });
-    expect(await screen.findByText("No agent here can list its past sessions.")).toBeTruthy();
-    cleanup();
-    await renderInRouter(<ResumeSessions projectRoot={ROOT} />, {
-      api: { listSessions: async () => ({ supported: true, sessions: [] }) },
-    });
-    expect(await screen.findByText("No past sessions in this folder.")).toBeTruthy();
   });
 });
 
@@ -262,19 +249,6 @@ describe("ContinueLatest", () => {
     );
     expect(listSessions).toHaveBeenCalledWith("claude", ROOT, 1);
     await waitFor(() => expect(router.state.location.pathname).toBe("/t/t1"));
-  });
-
-  it("says when the agent has nothing to continue", async () => {
-    const { router } = await renderInRouter(
-      <ContinueLatest
-        projectRoot={ROOT}
-        model={{ agent: "codex", model: "gpt-5.5", profileId: "litellm" as ProfileId }}
-      />,
-      { api: { listSessions: async () => ({ supported: true, sessions: [] }) } },
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Continue latest session" }));
-    expect(await screen.findByText("No past Codex sessions in this folder.")).toBeTruthy();
-    expect(router.state.location.pathname).toBe("/");
   });
 });
 

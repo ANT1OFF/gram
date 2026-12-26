@@ -318,7 +318,7 @@ describe("Pr.status caching", () => {
               status: 0,
               stdout: JSON.stringify({ data: { repository: { object: null } } }),
             };
-          if (joined.includes("commits/heads%2Fmain"))
+          if (joined.includes("git/ref/heads/main"))
             return tipReadable ? { status: 0, stdout: `${tip}\n` } : { status: 1, stdout: "" };
           return {
             status: 0,

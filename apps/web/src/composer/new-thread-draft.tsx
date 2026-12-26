@@ -89,7 +89,7 @@ import { SLAB, SLAB_TEXTAREA } from "./styles";
 import { useAttachments } from "./use-attachments";
 import { useMentions } from "./use-mentions";
 import { DefaultUnavailable } from "./default-unavailable";
-import { startFromTitle, withStartFrom } from "./start-from";
+import { startFromTitle, startFromInput, withStartFrom } from "./start-from";
 import * as chat from "./start-from-chat";
 import { StartFromField, StartFromQuote } from "./start-from-lazy";
 import { prefillStartFrom } from "./start-from-prefill";
@@ -174,8 +174,7 @@ function ConfiguredNewThreadDraft() {
       ),
     );
   }, []);
-  const pathValue = typedRoot ?? defaultFolder ?? recents[0]?.root ?? "";
-  const folderStatus = useStartFolder(pathValue, recents);
+  const [pathValue, folderStatus] = useStartFolder(typedRoot, defaultFolder, recents);
   const folder = folderStatus.state === "valid" ? folderStatus.folder : undefined;
   const projectRoot = folder?.path ?? "";
   const project = projects.find((p) => p.root === projectRoot);
@@ -362,7 +361,7 @@ function ConfiguredNewThreadDraft() {
             ...(text !== "" || attachments.ready.length > 0
               ? {
                   input: {
-                    text,
+                    ...startFromInput(source, text),
                     ...(attachments.ready.length > 0 ? { attachments: attachments.ready } : {}),
                   },
                 }

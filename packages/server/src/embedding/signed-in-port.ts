@@ -52,6 +52,8 @@ export interface WorkerMachinePortShape {
     options?: {
       /** The latest time the app may send it (`WorkerMachineOp`'s `sendBy`). */
       readonly sendBy?: number;
+      /** Only with a token the app already holds (`WorkerMachineOp`'s `ifHeld`). */
+      readonly ifHeld?: boolean;
       readonly account?: string | undefined;
       /**
        * A release's run as it was when the release was decided (`knownRun`), `null` for none
@@ -354,6 +356,7 @@ export const bridgeWorkerMachines = (
         call,
         body,
         ...(options?.sendBy === undefined ? {} : { sendBy: options.sendBy }),
+        ...(options?.ifHeld === true ? { ifHeld: true } : {}),
         ...(options?.account === undefined ? {} : { account: options.account }),
       }).pipe(
         Effect.map((result) =>

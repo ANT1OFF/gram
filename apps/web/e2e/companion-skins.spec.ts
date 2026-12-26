@@ -63,14 +63,6 @@ const turnOn = async (page: Page) => {
 
 const figure = (page: Page) => page.getByTestId("companion-avatar").getByTestId("companion-figure");
 
-test("Settings has no companion section", async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto("/settings/appearance");
-  await expect(page.getByRole("heading", { name: "Fonts" }).first()).toBeVisible();
-  await expect(page.getByTestId("companion-settings")).toHaveCount(0);
-  await expect(page.getByTestId("companion-make")).toHaveCount(0);
-});
-
 test("the setup offers every shipped preset, and the pick is what the companion draws", async ({
   page,
 }) => {

@@ -36,6 +36,14 @@ describe("threadData", () => {
   it("sends none for a thread whose turns didn't fail, which clears an earlier one", () => {
     expect(threadData(thread())).not.toHaveProperty("lastError");
   });
+
+  it("names the machine a worker was put on, and none once it is back on its orchestrator's", () => {
+    const spawnedBy = { threadId: "lead", feature: "docs" };
+    expect(
+      threadData(thread({ spawnedBy: { ...spawnedBy, placement: { machine: "box-1" } } })),
+    ).toMatchObject({ spawnedByThreadId: "lead", machine: "box-1" });
+    expect(threadData(thread({ spawnedBy }))).not.toHaveProperty("machine");
+  });
 });
 
 describe("errorDetailData", () => {

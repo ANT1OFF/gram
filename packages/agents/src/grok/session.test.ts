@@ -60,11 +60,11 @@ describe("Grok Build permissions", () => {
 
   it("keeps outward review and gated Auto protection on a configured Grok home", () => {
     const guarded = guardedHome("/data/grok-owned-home");
-    const list = command("ls /data/grok-owned-home");
+    const write = command("touch /data/grok-owned-home/x");
     const external = { kind: "other", rawInput: { tool_name: "github__merge_pr", tool_input: {} } };
     for (const gate of ["all", "irreversible"] as const) {
-      expect(autoAnswer("auto", gate, list, ROOTS, guarded)).toBeUndefined();
-      expect(autoAnswer("bypassPermissions", gate, list, ROOTS, guarded)).toBe("allow");
+      expect(autoAnswer("auto", gate, write, ROOTS, guarded)).toBeUndefined();
+      expect(autoAnswer("bypassPermissions", gate, write, ROOTS, guarded)).toBe("allow");
       expect(autoAnswer("bypassPermissions", gate, external, ROOTS, guarded)).toBeUndefined();
       expect(
         autoAnswer(
@@ -118,6 +118,12 @@ describe("Grok Build permissions", () => {
       "cp f /data/*/.gr?k/",
       "cp f /data/*/.gro*/hooks",
       "cp f /data/*/.[g]rok/",
+      "echo x > /data/[!x]*/.grok/config.toml",
+      "rm -rf /data/*[!0-9]/.grok/hooks",
+      "rm -rf /data/[!a-fh-z]*",
+      "cd /data && rm -rf [!a-fh-z]*",
+      "case $x in /data/*[!0-9]) cp f /data/[!x]*;; esac",
+      "case $x in *[!0-9]*) cp f /data/[!x]*/x;; esac",
       "cp f /data/*/{.grok,x}/",
       "cp f /data/*/$'.grok'/",
       'cp f /data/*/$".grok"/',
@@ -131,6 +137,9 @@ describe("Grok Build permissions", () => {
       "awk '{print $1\"s\"}' names.txt",
       "cat $HOME/.grok/config.toml",
       "ls /data/*/src",
+      'case "$sha" in *[!0-9a-f]*|"") exit 2;; esac',
+      "case $sha in [!0-9a-f]*) exit 2;; esac",
+      'x=1; case "$x" in *[!0-9]*) echo BAD;; esac; [ "${#x}" -eq 1 ] || exit 2',
       "ls /data/*/.git* /data/*/.gr*dle",
       "ls -d */.*",
       "# don't\ngrep -o '\"[^\"]*\"' package.json",
@@ -143,10 +152,86 @@ describe("Grok Build permissions", () => {
       expect(asks(line), line).toBe("allow");
   });
 
+  it("lets a command list what is in Gram's home for Grok, and nothing more", () => {
+    const home = "/data/grok-owned-home";
+    const asks = (line: string, mode: PermissionMode = "auto") =>
+      autoAnswer(mode, "irreversible", command(line), ROOTS, guardedHome(home));
+    for (const line of [
+      `ls ${home}`,
+      `ls -la "$HOME/.cache" ${home}/.cache/ms-playwright 2>/dev/null || echo none`,
+      `find /usr /opt ${home} -name 'chrome' -o -name 'chromium' -type f 2>/dev/null | head -50; ls node_modules/x | head`,
+      `echo '---'; find /tmp ${home} -name 'chrome' -path '*playwright*' 2>/dev/null | head -20`,
+      `find ${home} -maxdepth 2 \\( -name a -o -name b \\) | sort -u | wc -l`,
+      `echo x\nls ${home}`,
+      `command -v chromium || true; ls /opt ${home} | wc -l`,
+    ])
+      expect(asks(line), line).toBe("allow");
+    for (const line of [
+      `cat ${home}/.grok/auth.json`,
+      `ls ${home} | cat - ${home}/.grok/auth.json`,
+      `ls ${home}; rm -rf ${home}/.grok`,
+      `ls ${home}; touch $_/x`,
+      `ls ${home} > /tmp/names; xargs -a /tmp/names rm`,
+      `ls ${home} | tee /tmp/names`,
+      `ls ${home} | cat > /tmp/names`,
+      `ls ${home} | xargs rm`,
+      `ls ${home} |\nxargs rm`,
+      `ls ${home} | head | sh`,
+      `ls ${home} |& xargs rm`,
+      `ls ${home} | sort -o /tmp/names`,
+      `ls ${home} | uniq - /tmp/names`,
+      `rm $(ls -d ${home}/*)`,
+      `d=$(true; ls -d ${home}; true); echo x > $d/x`,
+      `(ls -d ${home}) | xargs rm`,
+      `{ ls -d ${home}; } | xargs rm`,
+      `for f in a\ndo\nls -d ${home}\ndone | xargs rm`,
+      `exec > /tmp/names; ls -d ${home}; xargs -a /tmp/names rm`,
+      `xargs rm -rf <<EOF\nls ${home}\nEOF`,
+      `bash -c 'true; ls ${home}; true' | xargs rm`,
+      `bash -c "true; ls ${home}; true" | xargs rm`,
+      `find ${home} -name x -delete`,
+      `find ${home} -name x ''-delete`,
+      `find ${home} -name x '-delete'`,
+      `find ${home} -name x -del''ete`,
+      `find ${home} -exec rm {} +`,
+      `find ${home} -fprint /tmp/names`,
+      `find ${home} *`,
+      `find ${home} ''*`,
+      `find ${home} $x`,
+      `PATH=/tmp ls ${home}`,
+      `PATH=/tmp; ls ${home}`,
+      `export PATH=/tmp:/usr/bin; ls ${home}`,
+      `printf -v PATH /tmp; ls ${home}`,
+      `hash -p /tmp/ls ls; ls ${home}`,
+      `X=1 exec > /tmp/names; ls -d ${home}; xargs -a /tmp/names rm`,
+      `"exec" > /tmp/names; ls -d ${home}; xargs -a /tmp/names rm`,
+      `> /tmp/names exec; ls -d ${home}; xargs -a /tmp/names rm`,
+      `command exec > /tmp/names; ls -d ${home}; xargs -a /tmp/names rm`,
+      `builtin exec > /tmp/names; ls -d ${home}; xargs -a /tmp/names rm`,
+      `ls ${home} &`,
+      `echo x > /tmp/a; ls ${home}`,
+      `npx tool; ls ${home}`,
+      `command chmod +x ls; ls ${home}`,
+      `echo '/bin/cat "$1"/.grok/auth.json' > ls; chmod +x ls; wait -p PATH; ls ${home}`,
+      `true; - eval 'ls() cat $1'; ls ${home}/.grok/auth.json`,
+      `true; - exec > /tmp/n; ls -d ${home}/.grok/auth.json; xargs -a /tmp/n rm`,
+      `zstyle : p .; zstyle -s : p PATH; ls ${home}`,
+      `ls --zero -d ${home}/.grok/auth.json | wc -c --files0-from=-`,
+      `ls --zero -d ${home}/.grok/auth.json | sort --files0-from=-`,
+      `ls ${home} |`,
+    ])
+      expect(asks(line), line).toBeUndefined();
+    expect(asks(`ls ${home}`, "default")).toBeUndefined();
+    expect(asks(`ls ${home}`, "dontAsk")).toBe("deny");
+    expect(asks(`ls ${home}; gh pr merge 1`)).toBeUndefined();
+  });
+
   describe("a long connector answer Grok saved under its own home", () => {
     const home = "/data/grok-owned-home";
     const folder = `${home}/.grok/sessions/%2Fdata%2Fthreads%2Ft1/s-1/mcp`;
     const file = `${folder}/call-0d8f-8.txt`;
+    const script = (...code: ReadonlyArray<string>) =>
+      `python3 << 'PY'\np='${file}'\nraw=open(p).read()\n${code.join("\n")}\nPY`;
     const asks = (line: string, mode: PermissionMode = "auto", session = "s-1") =>
       autoAnswer(mode, "all", command(line), ROOTS, guardedHome(home), savedResults(home, session));
 
@@ -160,8 +245,49 @@ describe("Grok Build permissions", () => {
         `jq length ${folder}/*.json`,
         `python3 -c "\nimport json\np='${file}'\nprint(json.loads(open(p).read())['a'][:400] + '...')\n"`,
         `python3 - << 'PY'\nimport os\nbase="${folder}"\nprint(open(os.path.join(base, "call-1.txt")).read())\nPY`,
+        script(
+          `for f in raw.split():`,
+          `    lines=[ln for ln in f.splitlines() if ln.startswith('+')]`,
+        ),
+        script(
+          `for ln in raw.splitlines():  # it's one line`,
+          `    print(f'{len(ln):4} {ln}', ln[:80])`,
+        ),
+        script(`"""It's a line's text: 'x'"""`, `print(rf"\\{ln}" if (ln := raw) else '')`),
       ])
         expect(asks(line)).toBe("allow");
+    });
+
+    it("still shows the card where a script could run the link command", () => {
+      for (const line of [
+        script(`import os; ln = 1; os.system('ln -s ' + p + ' m')`),
+        script(`import subprocess as s; s.run(["ln", "-s", p, "m"])`),
+        script(`import os; os.system("""\nln -s ${folder} m""")`),
+        script(`import os; os.system(f"{'' or "ln -s a m"}")`),
+        script(`import os; os.system(f"{"ln -s a m"}")`),
+        script(`import os; os.system(f"{'' # }"\n}ln -s a m") # "`),
+        script(`import os; os.system(f"{{ ln -s a m; }}")`),
+        script(`import os, datetime as d; os.system(f"{d.date.today():ln -s a m}")`),
+        script(`# coding: utf-7\nimport os; os.system(+ACI-ln -s a m+ACI-)`),
+        script(`x = '`, `ln -s a m`),
+        script(`for ln in raw: pass`) + `\nln -s ${folder} m`,
+        script(`for ln in raw: pass`) + `; ln -s ${folder} m`,
+        script(`for ln in raw: pass`).replace("'PY'\n", "'PY' | sh\n"),
+        `bash << 'A'\n${script("x = 1", "A", `ln -s ${folder} m`)}`,
+        `python3 << 'A'\nprint(1)\nA\nln -s ${folder} m\nA`,
+        `cat ${file}; for ln in a; do ln -s ${folder} m; done`,
+        `env -u for ln in -s ${folder}`,
+        `$(echo ln) -s ${folder} m`,
+        `python3 << 'PY'\nPY\nln -s ${folder} m\nPY`,
+        script(`from sh import ln`, `ln("-s", p, "m")`),
+        script(`from sh import (`, `  ln`, `)`, `link = ln`),
+        script(`from sh import cat, \\`, `  ln`, `link = ln`),
+        script(`from sh import *`, `link = ln`),
+        script(`import sh`, `sh.ln("-s", p, "m")`),
+        script(`import os`, `def said(): return"{ ln -s a m; }"`, `os.system(said())`),
+        script(`import os`, `ln = 1`, `os.system(f"{ln=}")`),
+      ])
+        expect(asks(line), line).toBeUndefined();
     });
 
     it("still shows the card for the rest of that home, another session's, or a way out", () => {

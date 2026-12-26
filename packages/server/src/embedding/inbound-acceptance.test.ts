@@ -459,7 +459,9 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
         expect(missing.status).toBe(404);
         expect((yield* call(at, "/embed/v1/thread-messages", { body: message })).status).toBe(401);
 
-        // At rest: sent now, as the person's own words.
+        // At rest: sent now, as the person's own words. Several people may write as one from outside,
+        // so whose they are isn't known, sent or steered.
+        expect((yield* store.threadWords(thread.id)).unknown).toBe(false);
         const sent = yield* call(at, "/embed/v1/thread-messages", { token: TOKEN, body: message });
         expect(sent.status).toBe(200);
         expect(JSON.parse(sent.body)).toEqual({ queued: false });
@@ -473,6 +475,7 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
           ),
         );
         const session = yield* control.latest(thread.id);
+        expect((yield* store.threadWords(thread.id)).unknown).toBe(true);
         // Sent again under its key, as a caller that never heard the answer would: one message.
         const again = yield* call(at, "/embed/v1/thread-messages", { token: TOKEN, body: message });
         expect(JSON.parse(again.body)).toEqual({ queued: false });
@@ -707,6 +710,59 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("deletes a thread for good, open or closed, and says so again when asked again", () =>
+    Effect.gen(function* () {
+      const at = yield* port;
+      const runtimes = yield* ThreadRuntimes;
+      const store = yield* ThreadStore;
+      const repo = makeRepo(join(tmp, "deletes"));
+      const made = Effect.gen(function* () {
+        const thread = yield* runtimes.create({
+          projectRoot: repo,
+          checkout: { kind: "main", path: repo },
+        });
+        yield* store.upsertMessage(
+          thread.id,
+          {
+            id: `m-${thread.id}`,
+            role: "user",
+            parts: [{ type: "text", text: "my unforgettable zebra" }],
+          },
+          undefined,
+        );
+        const files = join(tmp, "data", "attachments", thread.id);
+        mkdirSync(files, { recursive: true });
+        writeFileSync(join(files, "passport.txt"), "zebra");
+        return thread;
+      });
+      const remove = (threadId: unknown, token: string | undefined = TOKEN) =>
+        call(at, "/embed/v1/thread-deletes", { token, body: { threadId } });
+      const kept = yield* made;
+      const open = yield* made;
+      const closed = yield* made;
+      yield* runtimes.close(closed.id);
+      expect(yield* store.listClosed).toHaveLength(1);
+
+      expect((yield* call(at, "/embed/v1/thread-deletes", { body: {} })).status).toBe(401);
+      for (const id of ["", "..", "../data", "a/b", 7, undefined])
+        expect((yield* remove(id)).status).toBe(400);
+      for (const id of [open.id, closed.id, open.id, "never-was"]) {
+        const deleted = yield* remove(id);
+        expect(deleted.status).toBe(200);
+        expect(JSON.parse(deleted.body)).toEqual({ deleted: true });
+      }
+
+      expect(yield* store.listClosed).toEqual([]);
+      expect(yield* store.listMessages(kept.id)).toHaveLength(1);
+      for (const { id } of [open, closed]) {
+        expect((yield* store.getThread(id).pipe(Effect.option))._tag).toBe("None");
+        expect(yield* store.listMessages(id)).toEqual([]);
+        expect(existsSync(join(tmp, "data", "attachments", id))).toBe(false);
+      }
+      expect(existsSync(join(tmp, "data", "attachments", kept.id))).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("gives a thread back only to a person who reaches it, and settles it for them", () =>
     Effect.gen(function* () {
       const at = yield* port;
@@ -791,6 +847,7 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
         expect(named.status).toBe(200);
         expect(JSON.parse(named.body)).toEqual({
           model: { agent: thread.model.agent, model: thread.model.model },
+          mode: (yield* store.getSettings).agents.defaultMode,
         });
         expect(thread.extraCheckouts).toEqual([
           expect.objectContaining({ kind: "worktree", branch: answered.branch }),
@@ -849,6 +906,55 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
       );
       yield* Effect.sleep("300 millis");
       expect(sentTo()).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("gives a start's files to the agent with its first message", () =>
+    Effect.gen(function* () {
+      const at = yield* port;
+      const control = yield* FakeAgentControl;
+      const { start, person } = yield* readyToStart;
+      const post = (body: object) =>
+        call(at, "/embed/v1/thread-starts", { token: TOKEN, body: { ...start, ...body } });
+      const notes = { name: "notes.md", mediaType: "text/markdown", data: btoa("# Notes") };
+      expect((yield* post({ key: "s-bad", attachments: [{ name: "a" }] })).status).toBe(400);
+
+      // Past what a call without files may carry.
+      const large = { ...notes, name: "large.txt", data: btoa("x".repeat(600_000)) };
+      const body = { key: "s-files", text: "Read the notes.", attachments: [notes, large] };
+      const made = JSON.parse((yield* post(body)).body);
+      expect(made).toMatchObject({ created: true, attached: 2 });
+      expect(JSON.parse((yield* post(body)).body)).toMatchObject({ created: false, attached: 2 });
+      const sent = yield* eventually(
+        "its first message",
+        Effect.sync(() =>
+          control.sessions
+            .flatMap((session) => session.sent)
+            .find((input) => input.text === body.text),
+        ),
+      );
+      expect(sent.attachments?.map(({ name }) => name)).toEqual(["notes.md", "large.txt"]);
+      expect(readFileSync(sent.attachments![0]!.path, "utf8")).toBe("# Notes");
+
+      // A thread made without them, as by a server that predates them, never says it has them.
+      const bare = { key: "s-bare", text: "Read it later." };
+      expect(JSON.parse((yield* post(bare)).body)).not.toHaveProperty("attached");
+      const asked = yield* post({ ...bare, attachments: [notes] });
+      expect(JSON.parse(asked.body)).toMatchObject({ created: false });
+      expect(JSON.parse(asked.body)).not.toHaveProperty("attached");
+
+      // A caller hears that its body is too large while it still sends it.
+      const huge = yield* call(at, "/embed/v1/thread-interrupt", {
+        token: TOKEN,
+        body: { filler: "x".repeat(20_000_000) },
+      });
+      expect(huge.status).toBe(413);
+
+      // One whose files can't be written is not made, and leaves nothing behind.
+      const lost = join(tmp, "data", "attachments", threadIdOfStart(person.id, "s-lost"));
+      writeFileSync(lost, "In the way.");
+      expect((yield* post({ key: "s-lost", attachments: [notes] })).status).toBe(409);
+      expect(existsSync(lost)).toBe(false);
     }).pipe(Effect.scoped),
   );
 

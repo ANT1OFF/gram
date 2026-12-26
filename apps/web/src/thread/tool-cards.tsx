@@ -344,6 +344,23 @@ function ShellCommand({ command, streaming }: { command: string; streaming: bool
   );
 }
 
+function CommandOutput({ output, stable }: { output: CommandResult; stable: boolean }) {
+  return (
+    <>
+      {(output.stdout || output.stderr) && (
+        <Pre>
+          <JsonText text={output.stdout} stable={stable} />
+          {output.stderr && <span className="text-destructive">{output.stderr}</span>}
+        </Pre>
+      )}
+      {output.interrupted && <p className="text-meta text-muted-foreground">Interrupted</p>}
+      {output.exitCode !== undefined && output.exitCode !== 0 && (
+        <p className="text-meta text-muted-foreground">Exit code {output.exitCode}</p>
+      )}
+    </>
+  );
+}
+
 function BashCard({ part }: { part: ToolPartOf<"Bash"> }) {
   const { output, text } = splitOutput(part.state === "output-available" ? part.output : undefined);
   const stable = part.state === "output-available" && part.preliminary !== true;
@@ -356,18 +373,12 @@ function BashCard({ part }: { part: ToolPartOf<"Bash"> }) {
         command={part.input?.command ?? ""}
         streaming={part.state === "input-streaming"}
       />
-      {output && (output.stdout || output.stderr) && (
-        <Pre>
-          <JsonText text={output.stdout} stable={stable} />
-          {output.stderr && <span className="text-destructive">{output.stderr}</span>}
-        </Pre>
-      )}
+      {output && <CommandOutput output={output} stable={stable} />}
       {text !== undefined && (
         <Pre>
           <JsonText text={text} stable={stable} />
         </Pre>
       )}
-      {output?.interrupted && <p className="text-meta text-muted-foreground">Interrupted</p>}
     </ToolShell>
   );
 }
@@ -610,6 +621,26 @@ const nativeWebSummary = (input: unknown): string | undefined => {
   );
 };
 
+interface CommandResult {
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly interrupted?: boolean | undefined;
+  readonly exitCode?: number | undefined;
+}
+
+const commandResultOf = (output: unknown): CommandResult | undefined => {
+  if (!Predicate.isObject(output)) return undefined;
+  const { stdout, stderr = "", interrupted, exitCode, ...rest } = record(output);
+  return typeof stdout === "string" && typeof stderr === "string" && Object.keys(rest).length === 0
+    ? {
+        stdout,
+        stderr,
+        interrupted: interrupted === true,
+        exitCode: typeof exitCode === "number" ? exitCode : undefined,
+      }
+    : undefined;
+};
+
 function GenericCard({ part, children }: { part: AnyToolPart; children?: ReactNode }) {
   const output = splitToolImageOutput(
     part.state === "output-available" ? part.output : undefined,
@@ -620,6 +651,7 @@ function GenericCard({ part, children }: { part: AnyToolPart; children?: ReactNo
     nativeWeb &&
     (missingOutput(output) || (typeof output === "object" && record(output)["results"] == null));
   const emptyRead = toolNameOf(part) === "Read" && missingOutput(output);
+  const ran = toolNameOf(part) === "Bash" ? commandResultOf(output) : undefined;
   const inputFields = record(part.input);
   const command = toolNameOf(part) === "Bash" ? inputFields["command"] : undefined;
   const otherInputs = Object.fromEntries(
@@ -673,20 +705,30 @@ function GenericCard({ part, children }: { part: AnyToolPart; children?: ReactNo
           })}
         </div>
       )}
-      {output !== undefined && !isOutputDeferred(part) && !emptyRead && !codexAgent && (
-        <Pre>
-          <JsonText
-            text={typeof output === "string" ? output : json(output)}
-            serialized={typeof output !== "string"}
-            stable={
-              part.state === "output-available" &&
-              part.preliminary !== true &&
-              !nativeWeb &&
-              toolNameOf(part) !== "Read"
-            }
-          />
-        </Pre>
+      {ran !== undefined && !isOutputDeferred(part) && (
+        <CommandOutput
+          output={ran}
+          stable={part.state === "output-available" && part.preliminary !== true}
+        />
       )}
+      {output !== undefined &&
+        ran === undefined &&
+        !isOutputDeferred(part) &&
+        !emptyRead &&
+        !codexAgent && (
+          <Pre>
+            <JsonText
+              text={typeof output === "string" ? output : json(output)}
+              serialized={typeof output !== "string"}
+              stable={
+                part.state === "output-available" &&
+                part.preliminary !== true &&
+                !nativeWeb &&
+                toolNameOf(part) !== "Read"
+              }
+            />
+          </Pre>
+        )}
       {part.state === "output-available" && (noWebResults || emptyRead) && (
         <p className="text-meta text-muted-foreground">No result details were provided.</p>
       )}

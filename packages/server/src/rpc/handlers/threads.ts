@@ -631,7 +631,7 @@ export const threadHandlers = Effect.gen(function* () {
           model: parent.model,
           mode: parent.mode,
           title: task.title,
-          input: { text: task.prompt },
+          input: { text: task.prompt, wordsFrom: [threadId] },
         };
         const accept = setTaskStatus(threadId, taskId, "accepted").pipe(Effect.asVoid);
         if (request === undefined) {

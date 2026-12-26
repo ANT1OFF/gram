@@ -1,6 +1,5 @@
 import {
   autonomyOf,
-  serializeDigest,
   prioritizeDigestReports,
   DIGEST_REPORTS_MAX,
   DIGEST_REPORT_INTERFACE_MAX,
@@ -10,12 +9,12 @@ import {
   type Thread,
   type ThreadId,
   type TurnId,
-  type UserInput,
   type WorkspaceState,
   type WorkspaceId,
 } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
+import { digestInput } from "../digest-input.ts";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Option from "effect/Option";
@@ -72,7 +71,6 @@ import type { Pauses } from "./pauses.ts";
 import { digestReports } from "./digest-reports.ts";
 import { makeCoalesce } from "./coalesce.ts";
 import { nudgeNote } from "../early-stop.ts";
-import { mergeIntentText } from "../merge-intent-text.ts";
 
 /** How long after a failed delivery the same digest is tried again: the first retry, then the second. */
 export const DELIVERY_RETRY_DELAYS: ReadonlyArray<Duration.Duration> = [
@@ -323,18 +321,19 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
         (thread) =>
           thread.workspaceId === workspaceId || thread.id === state.workspace.orchestratorThreadId,
       );
+      const waitItems = yield* Effect.forEach(waitThreads, (thread) =>
+        store.listWaits(thread.id, "all").pipe(
+          Effect.map((items) => ({
+            threadId: thread.id,
+            items,
+            title: thread.title,
+            stale: waitsStaleIn(thread),
+          })),
+        ),
+      );
       const waiting = digestWaiting({
         variant,
-        threads: yield* Effect.forEach(waitThreads, (thread) =>
-          store.listWaits(thread.id, "all").pipe(
-            Effect.map((items) => ({
-              threadId: thread.id,
-              items,
-              title: thread.title,
-              stale: waitsStaleIn(thread),
-            })),
-          ),
-        ),
+        threads: waitItems,
         now: readAt,
         since: outbox.lastDigestAt,
         orchestrator: state.workspace.orchestratorThreadId,
@@ -419,6 +418,13 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
         ...(wroteMinutesAgo === undefined ? {} : { userWroteMinutesAgo: wroteMinutesAgo }),
         ...(questions === undefined ? {} : { questions }),
       };
+      const settled = new Set(waiting?.resolved);
+      const { input, told } = digestInput(digest, outbox.wordsTold, [
+        ...waitItems
+          .filter(({ items }) => items.some((item) => settled.has(item.title)))
+          .map(({ threadId }) => threadId),
+        ...(outbox.liveRemovals ?? []).map((removal) => removal.threadId),
+      ]);
       yield* updateOutbox(workspaceId, (current) => [
         {
           ...current,
@@ -438,6 +444,7 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
             contextNoted: context.noted,
             tidyNoted: tidy.noted,
             interfacesRead: interfaces.read,
+            wordsTold: told,
             claimedAt: readAt,
             ...(limitNote === undefined ? {} : { limitNoted: true }),
           },
@@ -445,7 +452,6 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
         undefined,
       ]);
       carried.set(turnId, taken);
-      const input: UserInput = { text: serializeDigest(digest, mergeIntentText), notice: digest };
       return input;
     });
 
@@ -491,6 +497,7 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
             ...(flight.interfacesRead === undefined
               ? {}
               : { interfacesRead: flight.interfacesRead }),
+            ...(flight.wordsTold === undefined ? {} : { wordsTold: flight.wordsTold }),
           },
           flight.generation,
         ];
@@ -559,13 +566,19 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
           reason === "ended"
             ? "The orchestrator thread has ended. Close it and open a new orchestrator."
             : IN_ERROR_DETAIL,
+          undefined,
+          reason === "error",
         );
       }
-      if (failures >= DELIVERY_FAILURES_BEFORE_PAUSE) {
+      const wasRetry = selfResumed.has(workspaceId);
+      if (wasRetry || failures >= DELIVERY_FAILURES_BEFORE_PAUSE) {
+        const how = wasRetry ? "again" : `${failures} times in a row`;
         return yield* pause(
           workspaceId,
           "deliveryFailed",
-          `A digest failed to reach the orchestrator ${failures} times in a row (${reason}).`,
+          `A digest failed to reach the orchestrator ${how} (${reason}). Gram tries again by itself, at most 8 hours apart.`,
+          undefined,
+          true,
         );
       }
       const delay = DELIVERY_RETRY_DELAYS[failures - 1] ?? DELIVERY_RETRY_DELAYS.at(-1)!;

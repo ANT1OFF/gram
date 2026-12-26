@@ -349,7 +349,7 @@ export const makeWakeAlarms = (kit: OrchestrationKit, deps: WakeAlarmsDeps) => {
                 ? wakeDueText(alarm)
                 : prWakeText({ ...alarm, onPr: alarm.onPr }, fired);
           const delivered = yield* runtimes
-            .sendNotice(thread.id, `wake:${alarm.id}`, { text })
+            .sendNotice(thread.id, `wake:${alarm.id}`, { text, wordsFrom: [] })
             .pipe(
               Effect.as(true),
               Effect.catch((e) =>

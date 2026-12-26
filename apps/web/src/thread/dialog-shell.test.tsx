@@ -135,17 +135,6 @@ describe("Sheet", () => {
     await waitFor(() => expect(screen.queryByTestId("member-sheet")).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(opener));
   });
-
-  it("is wider for a page of settings", async () => {
-    render(
-      <Sheet open wide title="Settings" testId="wide-sheet" onClose={() => {}}>
-        Rows
-      </Sheet>,
-    );
-    expect((await screen.findByTestId("wide-sheet")).className).toContain(
-      "w-[min(36rem,calc(100vw-1rem))]",
-    );
-  });
 });
 
 function Both() {
@@ -284,16 +273,5 @@ describe("a dialog nested in a sheet", () => {
     await waitFor(() => expect(screen.queryByTestId("nested-confirm")).toBeNull());
     expect(onSheetClose).not.toHaveBeenCalled();
     expect(screen.getByTestId("member-sheet")).toBe(sheet);
-  });
-
-  it("dims the window itself on its own, outside any overlay", async () => {
-    render(
-      <DialogShell testId="alone" title="Alone" onClose={() => {}}>
-        <p>Body</p>
-      </DialogShell>,
-    );
-    await screen.findByTestId("alone");
-    expect(document.querySelector('[data-slot="nested-backdrop"]')).toBeNull();
-    expect(document.querySelector(".scrim")).not.toBeNull();
   });
 });

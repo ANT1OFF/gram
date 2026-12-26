@@ -4,6 +4,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { useShortcut } from "@/keyboard/registry";
 import { lazyPart } from "@/lib/lazy-part";
+import { useOverlayPart } from "@/lib/overlay-part";
 import { ScriptShortcuts } from "@/scripts/script-shortcuts";
 import { focusPaneComposer } from "@/shell/pane-focus";
 import { useLayoutStore } from "@/stores/layout";
@@ -30,7 +31,7 @@ export function ThreadDialogs() {
   const open = useThreadDialogs((s) => s.open);
   const dismiss = useThreadDialogs((s) => s.dismiss);
   const clearError = useThreadDialogs((s) => s.clearError);
-  const bodies = threadDialogBodies.useModule(dialog !== undefined);
+  const bodies = useOverlayPart(threadDialogBodies, dialog !== undefined, dismiss);
 
   useShortcut({
     id: "thread.close",

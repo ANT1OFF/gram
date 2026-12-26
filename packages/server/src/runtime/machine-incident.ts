@@ -59,3 +59,21 @@ export const withIncident = (
           at: incident.at,
         },
       };
+
+/** The thread with `error` kept and its machine's incident after it; with neither, once cleared. */
+export const withError = (
+  thread: Thread,
+  error: ThreadError | undefined,
+  at: number,
+  lost: MachineLostNote | undefined,
+  away: string | undefined,
+): Thread => {
+  const { lastError: _, machineIncident: __, ...rest } = thread;
+  if (error === undefined) return rest;
+  const incident = incidentAfter(thread, at, lost, away);
+  return {
+    ...rest,
+    lastError: withIncident(error, incident),
+    ...(incident === undefined ? {} : { machineIncident: incident }),
+  };
+};

@@ -141,17 +141,25 @@ describe("a person's own view", () => {
     expect(setsOnlyOwnView("settings.set", { patch: { layout: { grid } } })).toBe(true);
     expect(setsOnlyOwnView("settings.set", { patch: { layout: { grid: null } } })).toBe(true);
     for (const patch of [
+      { reading: { width: "wide" } },
+      { fonts: { monoSize: null }, composer: { sendKey: "enter" } },
+      { sidebar: { width: 300 }, panel: { width: 400, open: true }, layout: { focusMode: true } },
+    ])
+      expect(setsOnlyOwnView("settings.set", { patch })).toBe(true);
+    for (const patch of [
       {},
       { logLevel: "debug" },
       { layout: {} },
-      { layout: { focusMode: true } },
-      { layout: { grid, focusMode: true } },
+      { layout: { quietWhenIdle: true } },
+      { layout: { grid, quietWhenIdle: true } },
+      { reading: { width: "wide" }, terminal: { shell: "sh" } },
       { layout: { grid }, logLevel: "debug" },
       { grid },
     ])
       expect(setsOnlyOwnView("settings.set", { patch })).toBe(false);
     expect(setsOnlyOwnView("settings.set", {})).toBe(false);
-    expect(setsOnlyOwnView("keybindings.set", { patch: { layout: { grid } } })).toBe(false);
+    expect(setsOnlyOwnView("keybindings.set", { bindings: {} })).toBe(true);
+    expect(setsOnlyOwnView("palettes.upsert", { patch: { layout: { grid } } })).toBe(false);
   });
 });
 

@@ -42,7 +42,7 @@ import { docsRpc } from "./docs/rpc";
 import { pagesRpc } from "./pages/rpc";
 import { worktreesRpc } from "./worktrees/rpc";
 import { createConnectionMonitor, withSessionProbe } from "./connection";
-import { run, type RpcContext } from "./rpc-client";
+import { callsAnswered, run, type RpcContext } from "./rpc-client";
 import { createServed, gateClient, HANDSHAKE_TAG, startHandshake } from "./served";
 import { rpcProtocolLayer } from "./rpc-protocol";
 import type { Api } from "./types";
@@ -102,7 +102,7 @@ export async function createRpcApi(url: string, session?: GramServer["session"])
     kind: "rpc",
     connection,
     served,
-    close: () => void Effect.runPromise(Scope.close(scope, Exit.void)),
+    close: () => void callsAnswered().then(() => Effect.runPromise(Scope.close(scope, Exit.void))),
     ...agentRuntimeRpc(domain),
     ...agentSupportRpc(domain),
     ...appRpc(domain),

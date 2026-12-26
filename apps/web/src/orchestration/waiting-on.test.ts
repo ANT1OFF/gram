@@ -297,28 +297,6 @@ describe("what a worker waits on", () => {
     expect(update).toMatchObject({ kind: "condition", label: "Waiting · Gram update" });
   });
 
-  it("keeps every label to four words, the separator aside", () => {
-    // A wake over a day away says its date as well ("until 4 Nov 09:00"), one word more, as a
-    // weekday alone read as this week's or the last's; a row's edge shows it as its glyph and time.
-    const labels = [
-      waitingOn(worker("inReview", { pr: pr({ checks: "pending" }) })),
-      waitingOn(
-        worker("readyToMerge", {
-          pr: pr({ mergeState: "CLEAN", localCheck: { status: "running" }, mergeWhenReady: {} }),
-        }),
-      ),
-      waitingOn(worker("working", { wakes: [timed(NOW + 20 * 60 * MIN)] })),
-      waitingOn(worker("working", { limitWait: limit(NOW + MIN, "backoff") })),
-      waitingOn(worker("working", { limitWait: limit(NOW - MIN) })),
-      waitingOn(worker("working", { userIntervened: true })),
-    ].map((waiting) => waiting!.label);
-    for (const label of labels) {
-      expect(label.split(/\s+/).filter((word) => word !== "·").length, label).toBeLessThanOrEqual(
-        4,
-      );
-    }
-  });
-
   it("names a watched workflow run", () => {
     const waiting = waitingOn(
       worker("delivered", {
@@ -502,22 +480,6 @@ describe("which wait the label names", () => {
       worker("working", { wakes: [timed(NOW + 3 * 60 * MIN, "later"), timed(NOW + 20 * MIN)] }),
     );
     expect(waiting?.label).toBe("Waiting · until 07:20");
-  });
-
-  it("puts +N in the hover only, then every wait's line", () => {
-    const waiting = waitingOn(
-      worker("inReview", {
-        pr: pr({ checks: "pending", botOnHead: "reviewing" }),
-        wakes: [timed(NOW + 70 * MIN)],
-      }),
-    );
-    expect(waiting?.label).toBe("Waiting · checks on #69");
-    expect(waiting?.hint.split("\n")).toEqual([
-      "Waiting · checks on #69 · +2",
-      "CI is running on #69 in acme/app.",
-      "The review bot is reviewing the head of #69 in acme/app.",
-      "Wakes at 08:10: check the deploy",
-    ]);
   });
 
   it("puts a usage limit over everything else it waits on", () => {

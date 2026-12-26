@@ -1,6 +1,7 @@
 import { Dialog } from "@base-ui/react/dialog";
 
-import { lazyPart, useCancelOnEscape } from "@/lib/lazy-part";
+import { lazyPart } from "@/lib/lazy-part";
+import { useOverlayPart } from "@/lib/overlay-part";
 import { returnFocusTo, useOpener } from "@/lib/use-return-focus";
 import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
@@ -9,6 +10,11 @@ import { useThreadDialogs } from "@/thread/thread-dialogs-store";
 
 /** What the palette shows, with the commands, searches and stores it reaches into. */
 export const paletteBody = lazyPart(() => import("./palette-body"));
+
+/** Fetches the palette ahead of its first use; a failure is left for the press that opens it. */
+export const preloadPalette = (): void => {
+  paletteBody.preload().catch(() => {});
+};
 
 /**
  * `⌘K`: go to places (Workers, Memory, Quiet, the Inbox…), threads, workers, features and PRs; `>`
@@ -20,9 +26,8 @@ export function CommandPalette() {
   const initialQuery = useLayoutStore((s) => s.paletteQuery);
   const initialScope = useLayoutStore((s) => s.paletteScope);
   const closePalette = useLayoutStore((s) => s.closePalette);
-  const body = paletteBody.useModule(requested);
+  const body = useOverlayPart(paletteBody, requested, closePalette);
   const open = requested && body !== undefined;
-  useCancelOnEscape(requested && body === undefined, closePalette);
   const opener = useOpener(open);
 
   return (

@@ -10,7 +10,7 @@ import { FakeAgentControl } from "../runtime/fake-agent.ts";
 import { KEYLESS_ANSWER } from "../runtime/card-key.ts";
 import { RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
-import { answerAsk } from "./ask-answer.ts";
+import { answerAsk, type AskAnswerDeps } from "./ask-answer.ts";
 
 const ID = "r1" as RequestId;
 const allow: RequestAnswer = { kind: "approval", decision: "allow", scope: "once" };
@@ -29,7 +29,9 @@ const approval: AgentEvent = {
 
 /** The thread as a check made before its card was asked reads it: no card yet. */
 const before = (real: ThreadStoreShape) => ({
+  addThreadWords: real.addThreadWords,
   appendActorEvents: real.appendActorEvents,
+  getWorkspace: real.getWorkspace,
   listRequests: () => Effect.succeed([]),
 });
 
@@ -37,7 +39,7 @@ const before = (real: ThreadStoreShape) => ({
 const post = (
   threadId: string,
   shown: string | undefined,
-  seen?: (store: ThreadStoreShape) => Pick<ThreadStoreShape, "appendActorEvents" | "listRequests">,
+  seen?: (store: ThreadStoreShape) => AskAnswerDeps["store"],
 ) =>
   Effect.gen(function* () {
     const runtimes = yield* ThreadRuntimes;

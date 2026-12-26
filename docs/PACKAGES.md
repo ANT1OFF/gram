@@ -101,6 +101,11 @@ docker build -f docker/Dockerfile -t gram .
 docker build -f docker/Dockerfile --target host -t gram-host .
 ```
 
+The server's image holds the server and the web app in `/opt/gram`, which
+`node tools/packages/build-server.mjs <folder>` makes: one bundle, `server.mjs`, the programs it
+starts, and the few packages a bundle can't hold, at the lockfile's versions. A file named
+`REVISION` at the root of the checkout it is built from is kept as `/opt/gram/REVISION`.
+
 The host image holds the whole host in `/opt/gram-host`: one bundle, `gram-host.js`, and the two
 native modules it loads. That folder runs under any Node 26 on the same architecture and C
 library, so another image can take it instead of starting from this one:

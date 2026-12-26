@@ -210,6 +210,44 @@ describe("createSettingsSync", () => {
     sync.dispose();
   });
 
+  it("keeps this window's panels through a pull where a person's other windows save theirs", async () => {
+    const api = fakeApi();
+    const storage = memoryStorage();
+    const theme = createThemeStore(storage);
+    const sync = createSettingsSync({
+      api,
+      theme,
+      layout: useLayoutStore,
+      storage,
+      keepsPlace: true,
+    });
+    await sync.start();
+    useLayoutStore.getState().setSidebarWidth(270);
+    api.updateSettings.mockRejectedValueOnce(new Error("offline"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    api.getSettings.mockResolvedValue({
+      ...DEFAULT_SETTINGS,
+      appearance: { ...DEFAULT_SETTINGS.appearance, density: "compact" },
+      sidebar: { ...DEFAULT_SETTINGS.sidebar, width: 300 },
+      panel: { ...DEFAULT_SETTINGS.panel, width: 500 },
+      layout: { focusMode: true },
+    });
+    await sync.pull();
+
+    expect(theme.getState().density).toBe("compact");
+    expect(useLayoutStore.getState()).toMatchObject({
+      sidebarWidth: 270,
+      panelWidth: DEFAULT_SETTINGS.panel.width,
+      focusMode: false,
+    });
+    // The width it never got to save is still sent, and nothing else is.
+    api.updateSettings.mockClear();
+    await vi.advanceTimersByTimeAsync(SETTINGS_DEBOUNCE_MS * 2);
+    expect(api.updateSettings.mock.calls).toEqual([[{ sidebar: { width: 270 } }]]);
+    expect(storage.getItem(UNSYNCED_SETTINGS_KEY)).toBeNull();
+    sync.dispose();
+  });
+
   it("keeps a change made while a pull is in flight, and pushes it over what was pulled", async () => {
     const api = fakeApi();
     const { theme, sync, storage } = setup(api);

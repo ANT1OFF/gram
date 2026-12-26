@@ -18,6 +18,7 @@ import { GitStatePublisher } from "../../git/publisher.ts";
 import { publishMachineStates, sendQueuedOnJoin } from "../../host/machine-events.ts";
 import { RemoteHosts } from "../../host/remote-hosts.ts";
 import { logFileName } from "../../logging/daily-file.ts";
+import { ThreadStore } from "../../persistence/thread-store.ts";
 import { ServerLog, type ServerLogShape } from "../../logging/service.ts";
 import { openExternal } from "../../ports/open-external.ts";
 import { PanePort } from "../../browser/pane-port.ts";
@@ -26,6 +27,7 @@ import { ThreadRuntimes } from "../../runtime/thread-runtimes.ts";
 import { UsageLimitReadings } from "../../usage/limit-readings.ts";
 import { CompanionReach, companionEvents } from "../companion-reach.ts";
 import type { Handlers } from "./common.ts";
+import { keybindingsFor } from "./keybindings.ts";
 
 const LIVE_STATUSES: ReadonlySet<ThreadStatus> = new Set([
   "starting",
@@ -92,6 +94,7 @@ export const appHandlers = Effect.gen(function* () {
   const log = yield* ServerLog;
   const ports = yield* ThreadPorts;
   const publisher = yield* Effect.serviceOption(GitStatePublisher);
+  const store = yield* ThreadStore;
   const limits = yield* Effect.serviceOption(UsageLimitReadings);
   const machines = yield* Effect.serviceOption(RemoteHosts);
   const serverBrowser =
@@ -155,9 +158,21 @@ export const appHandlers = Effect.gen(function* () {
     "events.subscribe": () =>
       Stream.unwrap(
         Effect.gen(function* () {
-          const person = personKey(yield* ActingPerson);
+          const acting = yield* ActingPerson;
+          const person = personKey(acting);
           const reach = yield* Effect.serviceOption(CompanionReach);
-          const events = hub.serverEvents(snapshot, person);
+          const sent = hub.serverEvents(snapshot, person);
+          const events =
+            acting === undefined
+              ? sent
+              : Stream.mapEffect(sent, (event) =>
+                  event.type === "keybindings.changed"
+                    ? Effect.map(
+                        keybindingsFor(store, person, event.keybindings),
+                        (keybindings): ServerEvent => ({ ...event, keybindings }),
+                      )
+                    : Effect.succeed(event),
+                );
           return Option.isNone(reach)
             ? events
             : events.pipe(Stream.mapEffect(companionEvents(reach.value)), Stream.flattenIterable);

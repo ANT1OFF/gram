@@ -148,6 +148,7 @@ export const PrDependenciesLive = Layer.effect(
               const delivered = yield* runtimes
                 .sendNotice(thread.id, `dependency:${prRefText(dependency)}`, {
                   text: dependencyWakeText(bound, dependency, fired),
+                  wordsFrom: [],
                 })
                 .pipe(
                   Effect.as(true),

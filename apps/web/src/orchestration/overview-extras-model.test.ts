@@ -3,13 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import type { UsageLimits } from "@/stores/usage-limits";
 
-import {
-  footMeters,
-  MAX_SLOT_PIPS,
-  overviewPrRows,
-  prSubLine,
-  workerSlots,
-} from "./overview-extras-model";
+import { footMeters, MAX_SLOT_PIPS, overviewPrRows, workerSlots } from "./overview-extras-model";
 
 // Wednesday 15 October 2026, 14:40 local time.
 const NOW = new Date(2026, 9, 15, 14, 40).getTime();
@@ -69,11 +63,6 @@ describe("the overview's pull requests", () => {
     expect(overviewPrRows(requests, mine, { reviews: false, own: true })).toHaveLength(1);
     expect(overviewPrRows(requests, mine, { reviews: true, own: false })).toHaveLength(2);
     expect(overviewPrRows(requests, mine, { reviews: false, own: false })).toEqual([]);
-  });
-
-  it("puts the repo and author under the title", () => {
-    expect(prSubLine({ ref: "api#530", author: "jordan" })).toBe("api#530 · jordan");
-    expect(prSubLine({ ref: "api#530", author: undefined })).toBe("api#530");
   });
 });
 

@@ -100,16 +100,13 @@ import { PrDependenciesLive } from "../wakes/pr-dependencies.ts";
 import { ThreadWakesLive } from "../wakes/thread-wakes.ts";
 import { MachinePreWake } from "../host/pre-wake.ts";
 import { BranchHeadsLive } from "../wakes/branch-heads.ts";
-import { CiJobsLive } from "../wakes/ci-stuck.ts";
-import { wakeConditionsLayer } from "../wakes/condition-sources.ts";
-import { InstalledVersionsLive } from "../wakes/installed-versions.ts";
+import { WakeConditionsLive } from "../wakes/conditions-live.ts";
 import { UpstreamReleasesLive } from "../wakes/upstream-releases.ts";
-import { MachineStateLive } from "../wakes/machine.ts";
-import { AutoMergesLive } from "../git/auto-merges.ts";
 import { AppActivityLive } from "../git/activity.ts";
 import { ThreadVisibility } from "../git/visibility.ts";
 import type { GitPlatform } from "../git/platform.ts";
 import { LoopStallLog } from "../logging/loop-stalls.ts";
+import { startSteps } from "../logging/start-steps.ts";
 import { serverDatabaseFile } from "../persistence/database-file.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { embeddingEnabled, withEmbeddingSeed } from "../settings/embedding.ts";
@@ -153,6 +150,7 @@ import type { TurnHooks } from "../runtime/hooks.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { HOST_STOP_PATHS, hostStopRoute } from "./host-stop-routes.ts";
 import { ReplyRemindersLive } from "../thread-profiles/replies.ts";
+import { UnansweredCardsLive } from "../thread-profiles/unanswered.ts";
 import { startMachineUpkeep } from "./machine-upkeep.ts";
 import { makeMachineJobs } from "../host/machine-jobs.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
@@ -212,6 +210,8 @@ import {
   ViaProvisionedListener,
   withProvisionedListener,
 } from "./provisioned-listener.ts";
+
+const { step } = startSteps;
 
 const PROVISIONED_SWITCH_POLL = Duration.seconds(3);
 
@@ -853,16 +853,17 @@ export const ServerCore = Layer.unwrap(
       ConversationAppToolsLive,
       SuppliedSettingsLive,
       ReplyRemindersLive,
+      UnansweredCardsLive,
     )
-      .pipe(Layer.provideMerge(PrDependenciesLive))
-      .pipe(Layer.provideMerge(VerifyStatusLive))
+      .pipe(Layer.provideMerge(step("prDependencies", PrDependenciesLive)))
+      .pipe(Layer.provideMerge(step("verifyStatus", VerifyStatusLive)))
       .pipe(
-        Layer.provideMerge(MergeWhenReadyLive),
+        Layer.provideMerge(step("mergeWhenReady", MergeWhenReadyLive)),
         Layer.provideMerge(Layer.mergeAll(IssueReporter.layer, ConnectorConfigs.layer)),
         Layer.provideMerge(
           Layer.mergeAll(
-            DreamsLive,
-            RoutinesLive.pipe(
+            step("dreams", DreamsLive),
+            step("routines", RoutinesLive).pipe(
               Layer.provide(
                 RoutineEventSourcesLive.pipe(
                   Layer.provide(Layer.mergeAll(BranchHeadsLive, UpstreamReleasesLive)),
@@ -870,7 +871,7 @@ export const ServerCore = Layer.unwrap(
               ),
             ),
             ThreadArchiverLive,
-            WorktreeSweepLive,
+            step("worktreeSweep", WorktreeSweepLive),
             WorkerMachineReleaseLive,
             IdleMeasureLive,
             MainWatchLive.pipe(Layer.provide(BranchHeadsLive)),
@@ -878,36 +879,31 @@ export const ServerCore = Layer.unwrap(
           ),
         ),
         Layer.provideMerge(Layer.mergeAll(DreamFiles.layer, ThreadArchive.layer)),
-        Layer.provideMerge(OrchestrationLive.pipe(Layer.provideMerge(WorkerMachineSourcesLive))),
-        Layer.provideMerge(LocalChecksLive.pipe(Layer.provide(LocalCheckRunner.layer))),
-        Layer.provideMerge(OrchestrationMemoryLive),
         Layer.provideMerge(
-          Layer.mergeAll(BabysitLive, PrCommentWakesLive, RunMonitorLive, ThreadWakesLive).pipe(
-            Layer.provide(PrCommentReads.layer),
+          step("orchestration", OrchestrationLive).pipe(
+            Layer.provideMerge(WorkerMachineSourcesLive),
           ),
         ),
         Layer.provideMerge(
-          Layer.mergeAll(
-            PlanPrFactsLive,
-            wakeConditionsLayer(
-              Layer.mergeAll(
-                BranchHeadsLive,
-                CiJobsLive,
-                MachineStateLive,
-                AutoMergesLive,
-                UpstreamReleasesLive,
-                InstalledVersionsLive,
-              ),
-            ),
-          ),
+          step("localChecks", LocalChecksLive).pipe(Layer.provide(LocalCheckRunner.layer)),
         ),
+        Layer.provideMerge(step("orchestratorMemory", OrchestrationMemoryLive)),
         Layer.provideMerge(
           Layer.mergeAll(
-            GitStatePublisherLive,
+            step("babysit", BabysitLive),
+            step("prCommentWakes", PrCommentWakesLive),
+            step("runMonitor", RunMonitorLive),
+            step("threadWakes", ThreadWakesLive),
+          ).pipe(Layer.provide(PrCommentReads.layer)),
+        ),
+        Layer.provideMerge(Layer.mergeAll(PlanPrFactsLive, WakeConditionsLive)),
+        Layer.provideMerge(
+          Layer.mergeAll(
+            step("gitState", GitStatePublisherLive),
             config.headless === true ? LaunchChecksCache.layerNone : LaunchChecksCache.layer,
           ),
         ),
-        Layer.provideMerge(ReviewRequestsLive),
+        Layer.provideMerge(step("reviewRequests", ReviewRequestsLive)),
         Layer.provideMerge(
           Layer.mergeAll(HelperScheduler.layer, ComposerPresence.layer, MachinePreWake.layer),
         ),
@@ -923,15 +919,19 @@ export const ServerCore = Layer.unwrap(
           ),
         ),
         Layer.provideMerge(
-          Layer.mergeAll(ThreadRuntimes.layer, UsageLimitPoller.layer).pipe(
+          Layer.mergeAll(step("runtimes", ThreadRuntimes.layer), UsageLimitPoller.layer).pipe(
             Layer.provideMerge(UsageLimitReadings.layer),
           ),
         ),
         Layer.provideMerge(
-          Layer.mergeAll(WorkerHosts.placedCheckouts, ObjectStoreLive, SharedFolders.layer),
+          Layer.mergeAll(
+            WorkerHosts.placedCheckouts,
+            step("objectStore", ObjectStoreLive),
+            SharedFolders.layer,
+          ),
         ),
         Layer.provideMerge(
-          WorkerHosts.layerLocalOn.pipe(
+          step("machines", WorkerHosts.layerLocalOn).pipe(
             Layer.provideMerge(
               Layer.mergeAll(
                 GitCheckoutLive.pipe(Layer.provide(LocalHostProcess.worktrees)),
@@ -962,7 +962,7 @@ export const ServerCore = Layer.unwrap(
         ),
         Layer.provideMerge(
           DecisionHook.layer.pipe(
-            Layer.provideMerge(eventSinkHere),
+            Layer.provideMerge(step("eventSink", eventSinkHere)),
             Layer.provideMerge(
               Layer.mergeAll(
                 EventHub.layer,
@@ -975,7 +975,7 @@ export const ServerCore = Layer.unwrap(
                   Layer.provideMerge(EmbedInbound.layer),
                   Layer.provideMerge(Embedding.layer),
                 ),
-                GitHubRelayLive,
+                step("githubRelay", GitHubRelayLive),
               ),
             ),
           ),
@@ -983,10 +983,13 @@ export const ServerCore = Layer.unwrap(
         Layer.provideMerge(
           withHeadlessCheck(
             withEmbeddingSeed(
-              ThreadStore.layerSqlite(databaseFile, {
-                checkpointOffLoop: databaseFile !== ":memory:",
-                writerOffLoop: databaseFile !== ":memory:",
-              }),
+              step(
+                "threadStore",
+                ThreadStore.layerSqlite(databaseFile, {
+                  checkpointOffLoop: databaseFile !== ":memory:",
+                  writerOffLoop: databaseFile !== ":memory:",
+                }),
+              ),
             ),
           ),
         ),

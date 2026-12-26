@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { UpdateProgress } from "@gram/contracts";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { UPDATE_DIR_PREFIX } from "./config.ts";
 import {
@@ -20,6 +20,7 @@ const INTENT = { channel: "stable", tag: "v1.1.0", downgrade: false } as const;
 
 const noop = () => {};
 afterEach(() => {
+  vi.useRealTimers();
   if (root) rmSync(root, { recursive: true, force: true });
   root = undefined;
 });
@@ -49,6 +50,7 @@ function fakeUpdater(installer: string, overrides: Partial<Updater> = {}): Updat
 
 /** The service over recording seams: nothing is launched, hidden or exited for real. */
 function service(updater: Updater, overrides: Partial<UpdateServiceOptions> = {}) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const calls: string[] = [];
   const progress: UpdateProgress[] = [];
   const instance = createUpdateService({
@@ -68,8 +70,6 @@ function service(updater: Updater, overrides: Partial<UpdateServiceOptions> = {}
   return { instance, calls, progress };
 }
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
-
 describe("NSIS_UPDATE_ARGS", () => {
   it("are the flags electron-builder's installer reads for a silent update and relaunch", () => {
     expect(NSIS_UPDATE_ARGS).toEqual(["--updated", "/S", "--force-run"]);
@@ -88,7 +88,7 @@ describe("createUpdateService.install", () => {
     expect(result.updating).toBe(false);
     expect(calls).toEqual(["hide", "restartServer", "show"]);
     expect(existsSync(installer)).toBe(false);
-    await tick();
+    vi.advanceTimersByTime(0);
     expect(calls).not.toContain("exit");
   });
 
@@ -98,7 +98,7 @@ describe("createUpdateService.install", () => {
 
     expect(await instance.install(INTENT)).toEqual({ updating: true });
     expect(calls).toEqual(["hide", "stopServer", `spawn ${installer}`]);
-    await tick();
+    vi.advanceTimersByTime(0);
     expect(calls.at(-1)).toBe("exit");
     expect(progress.map((p) => p.stage)).toEqual(["downloading", "verifying", "installing"]);
   });
@@ -138,7 +138,7 @@ describe("createUpdateService.install", () => {
     expect(result).toEqual({ updating: false, error: "failed to launch installer: EACCES" });
     expect(calls).toEqual(["hide", "stopServer", "restartServer", "show"]);
     expect(existsSync(installer)).toBe(false);
-    await tick();
+    vi.advanceTimersByTime(0);
     expect(calls).not.toContain("exit");
   });
 
@@ -160,7 +160,7 @@ describe("createUpdateService.install", () => {
         "failed to launch installer: EACCES; the server didn't restart: server exited with code 1 before booting",
     });
     expect(calls).toEqual(["hide", "stopServer", "restartServer", "show"]);
-    await tick();
+    vi.advanceTimersByTime(0);
     expect(calls).not.toContain("exit");
     expect(await instance.install(INTENT)).not.toMatchObject({
       error: "an install is already in progress",

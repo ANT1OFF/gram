@@ -51,26 +51,6 @@ const open = async () => {
 };
 
 describe("Menu", () => {
-  it("opens from its trigger with Gram's menu popup and rows", async () => {
-    render(<Harness onRename={() => {}} onRemove={() => {}} />);
-    const popup = await open();
-    expect(popup.getAttribute("role")).toBe("menu");
-    expect(popup.getAttribute("data-surface")).toBe("overlay");
-    expect(popup.className).toContain("shadow-overlay");
-    // Never past the window: no taller or wider than the room beside the trigger, scrolling.
-    expect(popup.className).toContain("max-h-(--available-height)");
-    expect(popup.className).toContain("max-w-(--available-width)");
-    expect(popup.className).toContain("overflow-y-auto");
-    const rename = screen.getByRole("menuitem", { name: "Rename" });
-    expect(rename.className).toContain("data-[highlighted]:row-cursor");
-    expect(rename.className).not.toContain("text-destructive");
-    expect(screen.getByRole("menuitem", { name: "Remove" }).className).toContain(
-      "text-destructive",
-    );
-    expect(screen.getByRole("group", { name: "Member" })).toBeTruthy();
-    expect(screen.getByRole("separator")).toBeTruthy();
-  });
-
   it("runs a row's action and closes", async () => {
     const onRename = vi.fn();
     render(<Harness onRename={onRename} onRemove={() => {}} />);

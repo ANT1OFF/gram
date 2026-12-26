@@ -534,6 +534,7 @@ export const verifyTools = (deps: VerifyDeps): ReadonlyArray<AppToolDefinition> 
             deps.runtimes
               .sendNotice(threadId, `verify:${driver.name}`, {
                 text: driverEndedText(driver.name, done),
+                wordsFrom: [],
               })
               .pipe(Effect.ignore),
         });

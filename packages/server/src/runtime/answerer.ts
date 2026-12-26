@@ -1,4 +1,11 @@
-import type { RequestAnswer } from "@gram/contracts";
+import type { RequestAnswer, ThreadId } from "@gram/contracts";
+import * as Context from "effect/Context";
+
+/** The thread whose agent answers a card, where one does rather than a person (`answer_worker`). */
+export const AnsweringThread = Context.Reference<ThreadId | undefined>(
+  "@gram/server/AnsweringThread",
+  { defaultValue: () => undefined },
+);
 
 /**
  * A person other than the thread's user who answered its card, as the agent is told it: `undefined`

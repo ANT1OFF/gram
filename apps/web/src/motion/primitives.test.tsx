@@ -12,6 +12,7 @@ import { arrivalsOf, useArrivals } from "./arrivals";
 import { drawOn, strokeDelay } from "./draw-on";
 import { DrawnCheck } from "./drawn-check";
 import { expandPresence, type ExpandPresenceState } from "./expand-presence";
+import { PressScale } from "./press-scale";
 import { PulseOnce } from "./pulse-once";
 import { SegmentSlab } from "./segment-slab";
 import { SharedSlab } from "./shared-slab";
@@ -64,6 +65,21 @@ const checksBadge = (checks: string) => (
     ok
   </PulseOnce>
 );
+
+describe("PressScale", () => {
+  it("adds no tab stop around the button it moves", () => {
+    themeStore.setState({ motion: "system" });
+    render(
+      <LazyMotion features={domMax} strict>
+        <PressScale>
+          <button type="button">Allow once</button>
+        </PressScale>
+      </LazyMotion>,
+    );
+    const button = screen.getByRole("button", { name: "Allow once" });
+    expect(button.parentElement!.hasAttribute("tabindex")).toBe(false);
+  });
+});
 
 describe("PulseOnce", () => {
   it("never pulses for the state it mounted in", () => {

@@ -7,6 +7,7 @@ import {
   WorkspaceRoutine,
   type WorkspaceState,
 } from "@gram/contracts";
+import { noteActed } from "../rpc/acted-words.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -255,6 +256,7 @@ export const WorkspaceControlsInboundLive = Layer.effectDiscard(
         const holder: ThreadId | undefined = state.workspace.orchestratorThreadId;
         if (holder !== undefined && !(yield* mayReachThread(store.getThread, ownerOf, holder)))
           return refusal(409, NOT_YOUR_MACHINE);
+        yield* noteActed(store, person.id, { workspaceId: state.workspace.id });
         yield* changeOne(state, decoded.value);
         yield* store.appendActorEvents(
           actorEventsOf(

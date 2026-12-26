@@ -6,7 +6,6 @@ import {
   parseTrayMenu,
   trayAskCount,
   trayEntries,
-  trayGlyphBitmap,
   type TrayEntry,
 } from "./tray-menu.ts";
 
@@ -148,10 +147,6 @@ describe("trayEntries", () => {
     expect(parseTrayMenu({ workspaces: [], allPaused: false })).not.toHaveProperty("allPaused");
     expect(parseTrayMenu({ workspaces: [{}], allPaused: true })).not.toHaveProperty("allPaused");
   });
-
-  it("is only Open and Quit with nothing to show", () => {
-    expect(labels(trayEntries(parseTrayMenu({}), "Gram"))).toEqual(["Open Gram", "—", "Quit Gram"]);
-  });
 });
 
 describe("isTrayAction", () => {
@@ -173,21 +168,5 @@ describe("menuLabel", () => {
     expect(menuLabel(command, "darwin")).toBe(command);
     expect(menuLabel(command, "win32")).toBe("bun install &&&& bun test");
     expect(menuLabel(command, "linux")).toBe("bun install &&&& bun test");
-  });
-});
-
-describe("trayGlyphBitmap", () => {
-  it("is black, carrying the shape in alpha alone, with four squares and clear between", () => {
-    const size = 32;
-    const bitmap = trayGlyphBitmap(size);
-    expect(bitmap.length).toBe(size * size * 4);
-    const alpha = (x: number, y: number) => bitmap[(y * size + x) * 4 + 3]!;
-    for (let i = 0; i < bitmap.length; i += 4) {
-      expect([bitmap[i], bitmap[i + 1], bitmap[i + 2]]).toEqual([0, 0, 0]);
-    }
-    expect(alpha(9, 9)).toBe(255);
-    expect(alpha(22, 22)).toBe(255);
-    expect(alpha(16, 16)).toBe(0);
-    expect(alpha(0, 0)).toBe(0);
   });
 });

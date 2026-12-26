@@ -7,16 +7,17 @@ import {
   type MadeDevice,
 } from "./hosted-device.ts";
 
-const fakeDevice = (log: Array<string>, name: string): MadeDevice => ({
+const fakeDevice = (log: Array<string>, name: string, ended?: () => void): MadeDevice => ({
   device: {
     close: async () => {
       log.push(`close ${name}`);
     },
   } as unknown as HostedDevice,
-  end: () => log.push(`end ${name}`),
+  end: () => {
+    log.push(`end ${name}`);
+    ended?.();
+  },
 });
-
-const settle = () => new Promise((later) => setTimeout(later, 5));
 
 describe("the personal device in the main process", () => {
   it("reads only the server's embedding message", () => {
@@ -29,68 +30,83 @@ describe("the personal device in the main process", () => {
   it("is made only while the setting is on, and once the app is ready", async () => {
     const log: Array<string> = [];
     let made = 0;
-    const { promise: ready, resolve: beReady } = Promise.withResolvers<void>();
+    const waiting = Promise.withResolvers<void>();
+    const ready = Promise.withResolvers<void>();
+    const ended = Promise.withResolvers<void>();
+    let changed = Promise.withResolvers<void>();
     const host = createDeviceHost({
-      ready: () => ready,
-      make: async () => fakeDevice(log, `d${(made += 1)}`),
+      ready: () => {
+        waiting.resolve();
+        return ready.promise;
+      },
+      make: async () => fakeDevice(log, `d${(made += 1)}`, ended.resolve),
+      changed: () => changed.resolve(),
       failed: (error) => log.push(`failed ${String(error)}`),
     });
     expect(host.device()).toBeUndefined();
     host.setEmbedding(true);
-    await settle();
+    await waiting.promise;
     expect(made).toBe(0);
-    beReady();
-    await settle();
+    ready.resolve();
+    await changed.promise;
     expect(host.device()).toBeDefined();
     host.setEmbedding(false);
-    await settle();
+    await ended.promise;
     expect(host.device()).toBeUndefined();
     expect(log).toEqual(["close d1", "end d1"]);
+    changed = Promise.withResolvers<void>();
     host.setEmbedding(true);
-    await settle();
+    await changed.promise;
     expect(made).toBe(2);
   });
 
   it("keeps none made after a quit, or after the setting went off while it was made", async () => {
     const log: Array<string> = [];
+    const started = Promise.withResolvers<void>();
+    const ended = Promise.withResolvers<void>();
     const { promise: making, resolve: finish } = Promise.withResolvers<MadeDevice>();
     const host = createDeviceHost({
       ready: async () => undefined,
-      make: () => making,
+      make: () => {
+        started.resolve();
+        return making;
+      },
       failed: () => undefined,
     });
     host.setEmbedding(true);
-    await settle();
+    await started.promise;
     host.setEmbedding(false);
-    finish(fakeDevice(log, "late"));
-    await settle();
+    finish(fakeDevice(log, "late", ended.resolve));
+    await ended.promise;
     expect(host.device()).toBeUndefined();
     expect(log).toEqual(["close late", "end late"]);
 
+    const made = Promise.withResolvers<void>();
     const quitting = createDeviceHost({
       ready: async () => undefined,
       make: async () => fakeDevice(log, "q"),
+      changed: made.resolve,
       failed: () => undefined,
     });
     quitting.setEmbedding(true);
-    await settle();
+    await made.promise;
     await quitting.close();
     expect(quitting.device()).toBeUndefined();
     quitting.setEmbedding(false);
     quitting.setEmbedding(true);
-    await settle();
+    await quitting.close();
     expect(quitting.device()).toBeUndefined();
-    expect(log.slice(-2)).toEqual(["close q", "end q"]);
+    expect(log).toEqual(["close late", "end late", "close q", "end q"]);
   });
 
   it("tells a device still being made that the app quits, so it stops restoring and settles", async () => {
     const log: Array<string> = [];
-    let told: AbortSignal | undefined;
+    const started = Promise.withResolvers<AbortSignal>();
     const host = createDeviceHost({
       ready: async () => undefined,
       // Made once it is told to stop, as a restore stuck on a slow server is.
       make: (stopping) => {
-        told = stopping;
+        started.resolve(stopping);
         return new Promise((done) =>
           stopping.addEventListener("abort", () => done(fakeDevice(log, "slow")), { once: true }),
         );
@@ -98,31 +114,37 @@ describe("the personal device in the main process", () => {
       failed: () => undefined,
     });
     host.setEmbedding(true);
-    await settle();
-    expect(told?.aborted).toBe(false);
+    const told = await started.promise;
+    expect(told.aborted).toBe(false);
     await host.close();
-    expect(told?.aborted).toBe(true);
+    expect(told.aborted).toBe(true);
     expect(log).toEqual(["close slow", "end slow"]);
   });
 
   it("reports a device that didn't start, and tries again when the setting comes back", async () => {
     const failures: Array<unknown> = [];
     let attempts = 0;
+    let failed = Promise.withResolvers<void>();
     const host = createDeviceHost({
       ready: async () => undefined,
       make: async () => {
         attempts += 1;
         throw new Error("no");
       },
-      failed: (error) => failures.push(error),
+      failed: (error) => {
+        failures.push(error);
+        failed.resolve();
+      },
     });
     host.setEmbedding(true);
-    await settle();
+    await failed.promise;
     expect(failures).toHaveLength(1);
+    failed = Promise.withResolvers<void>();
     host.setEmbedding(false);
     host.setEmbedding(true);
-    await settle();
+    await failed.promise;
     expect(attempts).toBe(2);
+    expect(failures).toHaveLength(2);
   });
 
   it("names the agents' homes, never a relative one", () => {
@@ -136,18 +158,21 @@ describe("the device across an update", () => {
   it("stops for the update, and comes back when the restarted server says the setting is on", async () => {
     const log: Array<string> = [];
     let made = 0;
+    let changed = Promise.withResolvers<void>();
     const host = createDeviceHost({
       ready: async () => undefined,
       make: async () => fakeDevice(log, `u${(made += 1)}`),
+      changed: () => changed.resolve(),
       failed: () => undefined,
     });
     host.setEmbedding(true);
-    await settle();
+    await changed.promise;
     await host.stop();
     expect(host.device()).toBeUndefined();
     expect(log).toEqual(["close u1", "end u1"]);
+    changed = Promise.withResolvers<void>();
     host.setEmbedding(true);
-    await settle();
+    await changed.promise;
     expect(host.device()).toBeDefined();
     expect(made).toBe(2);
   });

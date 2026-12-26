@@ -1,9 +1,8 @@
 import {
-  fieldsOf,
   AWAITED_HOST_ID,
   type AwaitingMachine,
   embeddingOn,
-  InvalidState,
+  type InvalidState,
   orchestrationMode,
   type Thread,
   ThreadId,
@@ -21,13 +20,7 @@ import {
   type ProfileFile,
   orchestratorProfile,
 } from "@gram/contracts/server";
-import {
-  claimsUnowned,
-  holderOf,
-  keepsOwner,
-  mayPlaceAwaited,
-  sameOwner,
-} from "../host/ownership.ts";
+import { mayPlaceAwaited } from "../host/ownership.ts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -44,7 +37,6 @@ import { HOST_THREADS_DIR } from "../host/thread-places.ts";
 import { WAKE_WAIT_MS, type WorkerHostsShape } from "../host/worker-host.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { CreateThreadInput, ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
-import type { LostContinuation } from "./continue-lost.ts";
 import { layProfileFiles } from "./lay.ts";
 import {
   homeCharter,
@@ -61,6 +53,16 @@ import {
 } from "./own-folder.ts";
 import type { ProfileRepositories } from "./repositories.ts";
 import type { OrchestrationShape } from "../orchestration/service/shape.ts";
+import {
+  holderOfRecord,
+  makeThreadMover,
+  NOT_MOVABLE,
+  NOT_THE_THREADS_OWNER,
+  personOfRecord,
+  type ProfileMoved,
+  type ThreadMoverDeps,
+} from "./move.ts";
+import { NAME_A_MACHINE, PROFILES_OFF, refuse, SUPPLIED_ID } from "./refusals.ts";
 import { sameValue } from "./same-value.ts";
 
 type StartBase = Pick<
@@ -70,10 +72,14 @@ type StartBase = Pick<
 
 export { layProfileFiles } from "./lay.ts";
 
-/** What a caller hears while the hosted features are off. */
-export const PROFILES_OFF =
-  "Starting a thread from a profile is one of the hosted features, which are off here.";
-
+export {
+  MACHINE_STILL_THERE,
+  NOT_MOVABLE,
+  NOT_THE_THREADS_OWNER,
+  OWNER_UNKNOWN,
+  THREAD_AT_WORK,
+} from "./move.ts";
+export { NAME_A_MACHINE, PROFILES_OFF } from "./refusals.ts";
 export { NOT_PLACED_HERE, PROFILE_THREADS_DIR } from "./own-folder.ts";
 
 /** The name of the project those threads are filed under. */
@@ -82,9 +88,6 @@ export const PROFILE_THREADS_PROJECT = "Profile threads";
 /** What a caller hears where there is no git to clone with (a test layer without `Proc`). */
 export const NO_REPOSITORIES_HERE =
   "A profile whose workplace is repositories can't be started here: this server has no git to clone them with.";
-
-/** What a caller hears for a placement on this machine: `on` names a joined one. */
-export const NAME_A_MACHINE = "Name a joined machine to place the thread on, or none.";
 
 /** What a start asked for again hears when it names another machine than the thread's. */
 export const ON_ANOTHER_MACHINE = "The thread with that id is on another machine.";
@@ -172,50 +175,21 @@ export interface ProfileStarted {
   readonly created: boolean;
 }
 
-/** A thread moved, and whether this call moved it. */
-export interface ProfileMoved {
-  readonly thread: Thread;
-  readonly moved: boolean;
-}
-
-/** What a move hears for a thread that isn't one started from a profile into a folder of its own. */
-export const NOT_MOVABLE =
-  "Only a thread started from a profile that works in a folder of its own, on a joined machine, moves.";
-
-/** What a move hears for a machine started for someone else than the thread's. */
-export const NOT_THE_THREADS_OWNER =
-  "That machine was started for someone else than the thread is for, so the thread can't move to it.";
-
-/** What a move hears for a thread whose machine is no longer on record. */
-export const OWNER_UNKNOWN =
-  "The thread's machine is no longer on record, so who the thread is for can't be told. It doesn't move.";
-
-/** What a move hears for a thread at work. */
-export const THREAD_AT_WORK =
-  "The thread is at work, or has something open on its machine, so it doesn't move now.";
-
-/** What a move hears while the thread's machine is still there. */
-export const MACHINE_STILL_THERE =
-  "The thread's machine is online, so the thread stays on it. Move it once that machine is gone.";
-
-export interface ProfileStarterDeps {
+export interface ProfileStarterDeps extends Pick<
+  ThreadMoverDeps,
+  "machines" | "lostTurn" | "putBack"
+> {
   readonly store: Pick<
     ThreadStoreShape,
     "getSettings" | "listProfiles" | "ensureProject" | "getThread" | "listClosed"
   > &
-    Partial<Pick<ThreadStoreShape, "listThreads" | "setThreadReaders">>;
+    Partial<Pick<ThreadStoreShape, "listThreads" | "setThreadReaders" | "eraseClosed">>;
   /**
    * With `relocate` where threads can be moved (`moveOne`), and `updateThread` and `startSession`
    * where one can wait for its machine.
    */
   readonly runtimes: Pick<ThreadRuntimesShape, "create" | "close"> &
     Partial<Pick<ThreadRuntimesShape, "relocate" | "updateThread" | "startSession" | "send">>;
-  /**
-   * The joined machines' records, for whom each was started (`owner`, `onDemand`, where the
-   * server records them): a thread moves only between machines started for the same person and
-   * the same purpose, or between machines started for nobody. Absent: nothing moves.
-   */
-  readonly machines?: { readonly get: (id: HostId) => object | undefined } | undefined;
   /** The server's data folder (`ServerConfig.dataDir`). */
   readonly dataDir: string;
   /** Clones and worktrees for a workplace of repositories; absent where there is no git. */
@@ -229,13 +203,7 @@ export interface ProfileStarterDeps {
   readonly orchestration?:
     | Pick<OrchestrationShape, "openFromProfile" | "removeWorkspace">
     | undefined;
-  /** Carries on the turn a machine gone for good took with it; absent, such a turn only ends. */
-  readonly lostTurn?: LostContinuation | undefined;
 }
-
-const refuse = (message: string) => new InvalidState({ message });
-
-const SUPPLIED_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export const makeProfileStarter = ({
   store,
@@ -246,10 +214,14 @@ export const makeProfileStarter = ({
   machines,
   orchestration,
   lostTurn,
+  putBack,
 }: ProfileStarterDeps) => {
   const placesOn = (hostId: HostId) => sharedPlacesOn(hosts, hostId);
 
   const starting = makeKeyedLock<ThreadId>();
+
+  const undone = (id: ThreadId) =>
+    runtimes.close(id).pipe(Effect.ignore, Effect.andThen(store.eraseClosed?.(id) ?? Effect.void));
 
   const startOne = (
     value: unknown,
@@ -367,7 +339,9 @@ export const makeProfileStarter = ({
         ...(profile.name === undefined || profile.name.trim() === ""
           ? {}
           : { title: profile.name.trim(), kept: { userNamed: false } }),
-        ...(profile.input === undefined ? {} : { input: { text: profile.input } }),
+        ...(profile.input === undefined
+          ? {}
+          : { input: { text: profile.input, quotesOthers: true } }),
         profile: profileBindingOf(profile),
         ...(readableBy === undefined ? {} : { readableBy }),
       };
@@ -395,14 +369,11 @@ export const makeProfileStarter = ({
           Effect.onExit((exit) =>
             Exit.isSuccess(exit)
               ? Effect.void
-              : runtimes
-                  .close(id)
-                  .pipe(
-                    Effect.ignore,
-                    Effect.andThen(
-                      Effect.forEach(checkouts, repositories.discard, { discard: true }),
-                    ),
+              : undone(id).pipe(
+                  Effect.andThen(
+                    Effect.forEach(checkouts, repositories.discard, { discard: true }),
                   ),
+                ),
           ),
         );
       }
@@ -430,9 +401,7 @@ export const makeProfileStarter = ({
       const folder = yield* makeOwnFolder({ dataDir, hosts }, id, files, hostId);
       return yield* make(folder.checkout).pipe(
         Effect.onExit((exit) =>
-          Exit.isSuccess(exit)
-            ? Effect.void
-            : runtimes.close(id).pipe(Effect.ignore, Effect.andThen(folder.remove)),
+          Exit.isSuccess(exit) ? Effect.void : undone(id).pipe(Effect.andThen(folder.remove)),
         ),
       );
     });
@@ -535,7 +504,9 @@ export const makeProfileStarter = ({
           ...(profile.name === undefined || profile.name.trim() === ""
             ? {}
             : { title: profile.name.trim(), kept: { userNamed: false } }),
-          ...(profile.input === undefined ? {} : { input: { text: profile.input } }),
+          ...(profile.input === undefined
+            ? {}
+            : { input: { text: profile.input, quotesOthers: true } }),
           profile: profileBindingOf(profile),
           projectRoot: root,
           checkout: { kind: "main", path: awaitedFolder(id), hostId: AWAITED_HOST_ID },
@@ -545,11 +516,7 @@ export const makeProfileStarter = ({
       });
       return yield* (
         startedBy === undefined ? made : made.pipe(Effect.provideService(ActingPerson, startedBy))
-      ).pipe(
-        Effect.onExit((exit) =>
-          Exit.isSuccess(exit) ? Effect.void : runtimes.close(id).pipe(Effect.ignore),
-        ),
-      );
+      ).pipe(Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : undone(id))));
     });
 
   const placeAwaited = (
@@ -672,142 +639,21 @@ export const makeProfileStarter = ({
     return said;
   }).pipe(Effect.orElseSucceed(() => 0));
 
-  const moveOne = (
-    threadId: ThreadId,
-    to: HostId,
-    value?: unknown,
-    options: { readonly lost?: boolean; readonly continueTurn?: boolean } = {},
-  ): Effect.Effect<ProfileMoved, InvalidState> =>
-    Effect.gen(function* () {
-      if (!embeddingOn(yield* store.getSettings)) return yield* refuse(PROFILES_OFF);
-      if (!SUPPLIED_ID.test(threadId)) return yield* refuse("Not a thread id.");
-      if (to === LOCAL_HOST_ID) return yield* refuse(NAME_A_MACHINE);
-      return yield* starting.withLock(
-        threadId,
-        Effect.gen(function* () {
-          const found = yield* store.getThread(threadId).pipe(Effect.option);
-          if (Option.isNone(found)) {
-            const closed = (yield* store.listClosed).some((c) => c.thread.id === threadId);
-            return yield* refuse(closed ? "The thread with that id was closed." : NOT_MOVABLE);
-          }
-          const thread = found.value;
-          const { checkout } = thread;
-          const from = checkout.hostId;
-          if (thread.profile === undefined || !ownFolder(checkout, threadId) || from === undefined)
-            return yield* refuse(NOT_MOVABLE);
-          if (thread.awaitingMachine !== undefined) return yield* placeAwaited(thread, to, value);
-          if (from === to) return { thread, moved: false };
-          if (
-            thread.currentCheckout !== undefined ||
-            (thread.extraCheckouts ?? []).length > 0 ||
-            (thread.additionalDirectories ?? []).length > 0
-          )
-            return yield* refuse(NOT_MOVABLE);
-          const { relocate } = runtimes;
-          if (hosts === undefined || machines === undefined || relocate === undefined)
-            return yield* refuse(NOT_PLACED_HERE);
-          const away = Effect.suspend(() => hosts.get(from)).pipe(
-            Effect.as(false),
-            Effect.orElseSucceed(() => true),
-          );
-          if (!(yield* away)) return yield* refuse(MACHINE_STILL_THERE);
-          const source = machines.get(from);
-          if (source === undefined) return yield* refuse(OWNER_UNKNOWN);
-          const target = machines.get(to);
-          const ownerOf = (id: HostId) =>
-            id === from
-              ? holderOfRecord(from, source)
-              : id === to && target !== undefined
-                ? holderOfRecord(to, target)
-                : undefined;
-          const keeps =
-            claimsUnowned(ownerOf, from, to) ||
-            (keepsOwner(ownerOf, thread, { hostId: to }) &&
-              sameOwner(ownerOf, checkout, { hostId: to }));
-          if (
-            target === undefined ||
-            !keeps ||
-            !sameKind(stringField(source, "onDemand"), stringField(target, "onDemand"))
-          )
-            return yield* refuse(NOT_THE_THREADS_OWNER);
-          let files: ReadonlyArray<ProfileFile> = [];
-          if (value !== undefined) {
-            const decoded = decodeThreadProfile(value);
-            if (!decoded.ok)
-              return yield* refuse(`That profile can't be applied. ${decoded.problems.join(" ")}`);
-            if (!sameValue(profileBindingOf(decoded.profile), thread.profile))
-              return yield* refuse("That isn't the profile the thread was started from.");
-            files = profileFilesOf(decoded.profile);
-          }
-          const places = yield* placesOn(to);
-          let made = false;
-          const prepare = Effect.gen(function* () {
-            yield* places.remove(threadId);
-            const { path } = yield* places.make(threadId, files);
-            made = true;
-            if (path !== checkout.path)
-              return yield* refuse(
-                "That machine keeps thread folders at another path, so the thread can't move to it.",
-              );
-            if (!(yield* away)) return yield* refuse(MACHINE_STILL_THERE);
-            return { ...checkout, hostId: to };
-          });
-          const carryOn =
-            options.lost === true &&
-            lostTurn !== undefined &&
-            (yield* lostTurn.owed(thread)) &&
-            options.continueTurn !== false;
-          const moved = yield* relocate(threadId, {
-            from: checkout,
-            prepare,
-            ...(options.lost === true ? { endWork: true } : {}),
-          }).pipe(
-            Effect.tapError(() => (made ? places.remove(threadId) : Effect.void)),
-            Effect.mapError((error) =>
-              error._tag === "ThreadNotFound"
-                ? refuse(NOT_MOVABLE)
-                : error.message === "the thread is at work"
-                  ? refuse(THREAD_AT_WORK)
-                  : error,
-            ),
-          );
-          yield* Effect.logInfo("a thread was moved to another machine").pipe(
-            Effect.annotateLogs({ threadId, from, to }),
-          );
-          if (carryOn) yield* lostTurn.send(threadId);
-          return { thread: moved, moved: true };
-        }),
-      );
-    });
+  const moveOne = makeThreadMover({
+    store,
+    runtimes,
+    repositories,
+    hosts,
+    machines,
+    lostTurn,
+    putBack,
+    starting,
+    placeAwaited,
+  });
 
   return { start, startOne, moveOne, waitOne, expireWaits };
 };
 
 const awaitedFolder = (threadId: ThreadId): string => `/${HOST_THREADS_DIR}/${threadId}`;
-
-const ownFolder = (checkout: Thread["checkout"], threadId: ThreadId): boolean => {
-  if (checkout.kind !== "main" || checkout.hostId === undefined) return false;
-  const parts = checkout.path.split(/[\\/]/);
-  return parts.at(-1) === threadId && parts.at(-2) === HOST_THREADS_DIR;
-};
-
-const sameKind = (from: string | undefined, to: string | undefined): boolean =>
-  from === to || (from === undefined && to === "thread");
-
-const holderOfRecord = (id: HostId, record: object): string | undefined =>
-  holderOf({
-    id,
-    owner: stringField(record, "owner"),
-    onDemand: stringField(record, "onDemand"),
-    via: stringField(record, "via"),
-  });
-
-const personOfRecord = (record: object): string | undefined =>
-  stringField(record, "owner") === undefined ? undefined : stringField(record, "person");
-
-const stringField = (record: object, field: string): string | undefined => {
-  const value = fieldsOf(record).get(field);
-  return typeof value === "string" ? value : undefined;
-};
 
 export type ProfileStarter = ReturnType<typeof makeProfileStarter>;

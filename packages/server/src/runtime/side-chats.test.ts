@@ -73,9 +73,10 @@ const HALF_ANSWER: ReadonlyArray<AgentEvent> = [
   { type: "chunk", messageId: M, chunk: { type: "text-delta", id: "t", delta: "half an ans" } },
 ];
 
-const usage = (inputTokens: number): AgentEvent => ({
+const usage = (inputTokens: number, costUsd?: number): AgentEvent => ({
   type: "usage",
   tokens: { inputTokens, outputTokens: 5 },
+  ...(costUsd === undefined ? {} : { costUsd }),
 });
 
 describe("a side chat", () => {
@@ -306,6 +307,33 @@ describe("a side chat", () => {
       yield* TestClock.adjust("1 second");
       expect(yield* used).toMatchObject({ answers: 2, totals: { totalTokens: 150 } });
     }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("tells the server what each answer used, at that answer's own cost", () =>
+    Effect.gen(function* () {
+      const { runtimes, thread } = yield* answered;
+      const hub = yield* EventHub;
+      const heard = yield* hub
+        .ownEvents((event) => event.type === "sideChat.used", "test")
+        .pipe(Stream.take(2), Stream.runCollect, Effect.forkScoped({ startImmediately: true }));
+      yield* runtimes.sideChats.ask(thread.id, { text: "one" });
+      const side = yield* sideSession();
+      yield* side.emit(usage(10, 0.1), usage(100, 0.5));
+      yield* side.completeTurn("first");
+      yield* settled(thread.id, 2);
+      yield* runtimes.sideChats.ask(thread.id, { text: "two" });
+      yield* sideSession(2);
+      yield* side.emit(usage(40, 0.75));
+      yield* side.completeTurn("second");
+      expect(yield* Fiber.join(heard)).toMatchObject([
+        {
+          threadId: thread.id,
+          tokens: { inputTokens: 100, outputTokens: 5 },
+          costUsd: 0.5,
+        },
+        { threadId: thread.id, tokens: { inputTokens: 40 }, costUsd: 0.25 },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
   );
 
   it.effect("ends with its thread", () =>

@@ -54,10 +54,14 @@ export const watchPresence = (
   let idle = monitor.getSystemIdleState(PRESENCE_IDLE_SECONDS);
   const known = idle !== "unknown";
   const listeners = new Set<() => void>();
-  const present = () => !asleep && !locked && !resigned && idle === "active";
-  let was = present();
+  const awake = () => !asleep && !resigned;
+  const unlocked = () => awake() && !locked && (idle === "active" || idle === "idle");
+  const present = () => unlocked() && idle === "active";
+  const standing = () =>
+    present() ? "present" : unlocked() ? "idle" : awake() ? "locked" : "away";
+  let was = standing();
   const publish = () => {
-    const now = present();
+    const now = standing();
     if (now === was) return;
     was = now;
     for (const listener of listeners) listener();
@@ -95,6 +99,8 @@ export const watchPresence = (
   });
   return {
     present: () => known && present(),
+    unlocked: () => known && unlocked(),
+    awake: () => known && awake(),
     known: () => known,
     onChange: (changed) => {
       listeners.add(changed);

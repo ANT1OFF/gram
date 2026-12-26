@@ -10,7 +10,13 @@ import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterAll, describe, expect, layer, test } from "@effect/vitest";
-import { GramRpcs, type ServerEvent, ThreadId, type ThreadFeedEvent } from "@gram/contracts";
+import {
+  GramRpcs,
+  HostId,
+  type ServerEvent,
+  ThreadId,
+  type ThreadFeedEvent,
+} from "@gram/contracts";
 import { PROFILE_START_PATH, THREAD_READERS_PATH } from "@gram/contracts/server";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -458,6 +464,48 @@ describe("threads readable by one person", () => {
           forgetForeignPathsForTest();
         }
       }),
+    );
+
+    it.effect(
+      "are told apart from another person's thread at the same path on another machine",
+      () =>
+        Effect.gen(function* () {
+          const { port } = yield* info;
+          const store = yield* ThreadStore;
+          const REPO = "/srv/repos/example.test/acme/app";
+          const place = (threadId: ThreadId, readableBy: string, hostId: string) =>
+            Effect.gen(function* () {
+              expect((yield* start(port, threadId, { readableBy })).status).toBe(200);
+              yield* idle(threadId);
+              yield* store.updateThread(threadId, (thread) => ({
+                ...thread,
+                checkout: { kind: "main", path: REPO, repoRoot: REPO, hostId: HostId.make(hostId) },
+              }));
+            });
+          const [adas, mos, beside] = ["4a", "4b", "4c"].map((end) =>
+            ThreadId.make(`7c2e3b01-4d5f-4a6b-9c7d-8e9f0a1b2c${end}`),
+          ) as [ThreadId, ThreadId, ThreadId];
+          yield* place(adas, "ada", "m-ada");
+          yield* place(mos, "mo", "m-mo");
+          const moClient = yield* as(port, mo);
+          const reads = (threadId: ThreadId) => [
+            outcome(moClient["fs.list"]({ threadId, path: "." })),
+            outcome(moClient["fs.files"]({ threadId, path: REPO })),
+            outcome(moClient["fs.file"]({ threadId, path: `${REPO}/README.md` })),
+            outcome(moClient["fs.image"]({ threadId, path: `${REPO}/logo.png` })),
+            outcome(moClient["fs.preview"]({ threadId, path: `${REPO}/README.md` })),
+          ];
+          // Past the readers' rule, the reads stop at Mo's machine, which isn't joined here.
+          for (const read of reads(mos)) expect(yield* read).not.toContain(NOT_READABLE);
+          for (const read of reads(adas)) expect(yield* read).toContain(NOT_READABLE);
+          // A call that names no thread to say which machine is refused as before.
+          for (const path of [REPO, `${REPO}/README.md`])
+            expect(yield* outcome(moClient["worktree.status"]({ path }))).toContain(NOT_READABLE);
+
+          // One machine that holds both people's threads tells the paths apart by nothing.
+          yield* place(beside, "ada", "m-mo");
+          for (const read of reads(mos)) expect(yield* read).toContain(NOT_READABLE);
+        }),
     );
 
     it.effect("keep their content off the routes outside the socket too", () =>

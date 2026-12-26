@@ -20,14 +20,21 @@ const MEDIA_TYPES: Record<string, string> = {
 export const imageMediaType = (path: string): string | undefined =>
   MEDIA_TYPES[extname(path).slice(1).toLowerCase()];
 
+const FONT_TYPES: Record<string, string> = {
+  woff: "font/woff",
+  woff2: "font/woff2",
+  ttf: "font/ttf",
+  otf: "font/otf",
+};
+
 const notFound = (path: string) =>
   new NotFound({ entity: "file", id: path, message: `File not found: ${path}` });
 
 /**
  * An image as base64 for the Files panel, read through one handle: `opened` when the caller checked
- * and opened the file, else `path` opened here. Only the known image extensions are served, so this
- * can't be used to read arbitrary files as bytes; the renderer shows SVG through `<img>`, never
- * inline.
+ * and opened the file, else `path` opened here. Only the known image extensions are served, and the
+ * fonts a previewed page is set in, so this can't be used to read arbitrary files as bytes; the
+ * renderer shows SVG through `<img>`, never inline.
  */
 export const readImage = (
   path: string,
@@ -35,7 +42,7 @@ export const readImage = (
   opened?: FileHandle,
 ): Effect.Effect<FileImage, NotFound | InvalidState> =>
   Effect.gen(function* () {
-    const mediaType = imageMediaType(path);
+    const mediaType = imageMediaType(path) ?? FONT_TYPES[extname(path).slice(1).toLowerCase()];
     if (mediaType === undefined) {
       return yield* new InvalidState({ message: `Not a previewable image: ${path}` });
     }

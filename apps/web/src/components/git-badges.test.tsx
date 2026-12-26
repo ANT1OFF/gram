@@ -76,18 +76,6 @@ const git = (overrides: Partial<GitState> = {}): GitState => ({
 afterEach(cleanup);
 
 describe("prBadgeGlyphs", () => {
-  it("draws the PR's own state, then its checks", () => {
-    expect(prBadgeGlyphs(pr({ checks: "failing" }))).toMatchObject({
-      state: { tone: "text-success" },
-      checks: { tone: "text-destructive" },
-    });
-    expect(prBadgeGlyphs(pr({ checks: "none" })).checks).toBeUndefined();
-    expect(prBadgeGlyphs(pr({ isDraft: true, checks: "pending" }))).toMatchObject({
-      state: { tone: "text-muted-foreground" },
-      checks: { tone: "text-status-working" },
-    });
-  });
-
   it("leaves a merged or closed PR its one glyph", () => {
     expect(prBadgeGlyphs(pr({ state: "MERGED" }))).toMatchObject({
       state: { tone: "text-merged" },
@@ -170,20 +158,6 @@ describe("PR chips", () => {
     expect(
       reviewDecisionMarkOf(pr({ reviewDecision: "APPROVED", state: "CLOSED" })),
     ).toBeUndefined();
-  });
-
-  it("renders an icon and the mark's word with its detail as its tooltip", () => {
-    render(
-      <PrChip
-        group="merge"
-        mark={mergeStateMarkOf(pr({ mergeState: "BEHIND", baseRef: "main" }))}
-        testId="chip"
-      />,
-    );
-    const chip = screen.getByTestId("chip");
-    expect(chip.textContent).toBe("Out of date");
-    expect(chip.getAttribute("data-state")).toBe("behind");
-    expect(chip.getAttribute("title")).toBe("Behind main");
   });
 });
 

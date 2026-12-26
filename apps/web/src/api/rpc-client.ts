@@ -6,6 +6,8 @@ import type * as RpcClient from "effect/rpc/RpcClient";
 import { RpcClientError } from "effect/rpc/RpcClientError";
 import * as Stream from "effect/Stream";
 
+import { sleep } from "@/lib/sleep";
+
 import { RECONNECT_WAIT_MS, resubscribing, type ConnectionControl } from "./connection";
 import { tagOf } from "./errors";
 
@@ -18,37 +20,63 @@ export interface RpcContext {
   readonly connection: ConnectionControl;
 }
 
-/** Runs an RPC call, rejecting with the contract's tagged error itself rather than a wrapper. */
-/** `signal` interrupts the call, and with it the server's handler. */
-export async function run<A, E>(effect: Effect.Effect<A, E>, signal?: AbortSignal): Promise<A> {
-  const exit = await Effect.runPromiseExit(effect, signal === undefined ? undefined : { signal });
-  if (Exit.isSuccess(exit)) return exit.value;
-  throw Cause.squash(exit.cause);
+const underWay = new Set<symbol>();
+const counted = async <A>(call: () => Promise<A>): Promise<A> => {
+  const mine = Symbol("call");
+  underWay.add(mine);
+  try {
+    return await call();
+  } finally {
+    underWay.delete(mine);
+  }
+};
+
+/**
+ * Waits until every call has its answer, at most a minute: closing the socket stops what the
+ * server is doing for one. A thread is made in one call and gets its message in the next, so it
+ * looks again shortly after the last.
+ */
+export async function callsAnswered(longestMs = 60_000, lookEveryMs = 100): Promise<void> {
+  const over = AbortSignal.timeout(longestMs);
+  do await sleep(lookEveryMs);
+  while (underWay.size > 0 && !over.aborted);
 }
+
+/**
+ * Runs an RPC call, rejecting with the contract's tagged error itself rather than a wrapper.
+ * `signal` interrupts the call, and with it the server's handler.
+ */
+export const run = <A, E>(effect: Effect.Effect<A, E>, signal?: AbortSignal): Promise<A> =>
+  counted(async () => {
+    const exit = await Effect.runPromiseExit(effect, signal === undefined ? undefined : { signal });
+    if (Exit.isSuccess(exit)) return exit.value;
+    throw Cause.squash(exit.cause);
+  });
 
 /** Only message RPCs have durable receipts and may be replayed after a lost socket reply.
  * The Effect (and its client message id) is constructed once, outside this retry loop. */
-export async function runMessage<A, E>(
+export const runMessage = <A, E>(
   effect: Effect.Effect<A, E>,
   connection: ConnectionControl,
-): Promise<A> {
-  const abort = AbortSignal.timeout(RECONNECT_WAIT_MS);
-  for (;;) {
-    try {
-      return await run(effect);
-    } catch (error) {
-      if (
-        !(error instanceof RpcClientError) ||
-        !error.reason._tag.startsWith("Socket") ||
-        abort.aborted ||
-        connection.get().status === "expired"
-      )
-        throw error;
-      await connection.wait(500, abort);
-      if (abort.aborted || connection.get().status === "expired") throw error;
+): Promise<A> =>
+  counted(async () => {
+    const abort = AbortSignal.timeout(RECONNECT_WAIT_MS);
+    for (;;) {
+      try {
+        return await run(effect);
+      } catch (error) {
+        if (
+          !(error instanceof RpcClientError) ||
+          !error.reason._tag.startsWith("Socket") ||
+          abort.aborted ||
+          connection.get().status === "expired"
+        )
+          throw error;
+        await connection.wait(500, abort);
+        if (abort.aborted || connection.get().status === "expired") throw error;
+      }
     }
-  }
-}
+  });
 
 /** Adapts a Stream to an AsyncIterable that interrupts the stream (and the server fiber) on abort. */
 export async function* iterate<A, E>(

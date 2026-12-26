@@ -1,3 +1,4 @@
+import { fieldsOf } from "@gram/contracts";
 import type { SinkEvent } from "@gram/contracts/server";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
@@ -20,6 +21,24 @@ const numberOf = (row: Row, column: string): number | undefined => {
 const eventOf = (row: Row): SinkEvent =>
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the outbox stores only the SinkEvents it serialised itself
   JSON.parse(textOf(row, "body") ?? "null") as SinkEvent;
+
+const isUsage = (type: string) => type === "usage" || type === "sideChat.usage";
+
+/** `event` with nothing `threadId` said: itself when it says nothing of the thread. */
+export const withoutThread = <E extends Omit<SinkEvent, "seq" | "at">>(
+  event: E,
+  threadId: string,
+): E => {
+  if (isUsage(event.type)) return event;
+  if (event.threadId === threadId)
+    return { ...event, type: "thread.removed", data: { id: threadId } };
+  const threads = event.type === "sink.started" ? event.data["threads"] : undefined;
+  if (!Array.isArray(threads)) return event;
+  const others = threads.filter((thread: unknown) => fieldsOf(thread).get("id") !== threadId);
+  return others.length === threads.length
+    ? event
+    : { ...event, data: { ...event.data, threads: others } };
+};
 
 /** An event as it is recorded; the outbox gives it its `seq`. */
 export type SinkEventInput = Omit<SinkEvent, "seq">;
@@ -80,6 +99,12 @@ export interface Outbox {
    */
   readonly setCreator: (threadId: string, person: string | undefined) => void;
   readonly creators: () => Map<string, string>;
+  /**
+   * Drops what is kept of a thread that is deleted: who started it, its place on the backfill and
+   * what its events say. Each keeps its `seq` as a `thread.removed`, for a receiver that asks for
+   * it again, and what the thread used stays.
+   */
+  readonly forget: (threadId: string) => void;
   readonly close: () => void;
 }
 
@@ -107,6 +132,8 @@ export const openOutbox = (file: string, keepsConfirmed = OUTBOX_KEEPS_CONFIRMED
     "INSERT INTO creators (thread_id, person) VALUES (?, ?) ON CONFLICT (thread_id) DO UPDATE SET person = excluded.person",
   );
   const dropCreator = db.prepare("DELETE FROM creators WHERE thread_id = ?");
+  const naming = db.prepare("SELECT seq, body FROM events WHERE instr(body, ?) > 0 ORDER BY seq");
+  const rewrite = db.prepare("UPDATE events SET body = ? WHERE seq = ?");
   const allCreators = db.prepare("SELECT thread_id, person FROM creators");
   const dropMeta = db.prepare("DELETE FROM meta WHERE key = ?");
   const queueBackfill = db.prepare(
@@ -220,6 +247,16 @@ export const openOutbox = (file: string, keepsConfirmed = OUTBOX_KEEPS_CONFIRMED
             : [[threadId, person] as const];
         }),
       ),
+    forget: (threadId) =>
+      transaction(() => {
+        for (const row of naming.all(JSON.stringify(threadId))) {
+          const event = eventOf(row);
+          const told = withoutThread(event, threadId);
+          if (told !== event) rewrite.run(JSON.stringify(told), event.seq);
+        }
+        dropCreator.run(threadId);
+        dropBackfill.run(threadId);
+      }),
     close: () => db.close(),
   };
 };

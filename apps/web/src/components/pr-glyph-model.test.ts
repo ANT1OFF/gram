@@ -2,7 +2,6 @@ import type { PrReviewState } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 
 import {
-  PR_GLYPH_DISPLAY,
   prGlyphLabel,
   prGlyphOf,
   prGlyphWords,
@@ -10,7 +9,7 @@ import {
   type PrGlyphKind,
   type PrGlyphSource,
 } from "./pr-glyph-model";
-import { botAsksChanges, CHECKS_DISPLAY } from "./pr-marks-model";
+import { botAsksChanges } from "./pr-marks-model";
 import { reviewStatusOf } from "./review-glyph";
 
 const open: PrGlyphSource = {
@@ -110,23 +109,6 @@ describe("one glyph everywhere", () => {
     expect(prGlyphWords(windowsRed)).toBe("Ready, checks passing");
     expect(prGlyphLabel(7, windowsRed)).toBe("PR #7 ready, checks passing");
     expect(prGlyphWords({ ...windowsRed, requiredChecks: "pending" })).toBe("Checks running");
-  });
-
-  it("says failing CI its worker fixes in place of the plain words", () => {
-    const red: PrGlyphSource = { ...open, checks: "failing" };
-    expect(prGlyphWords(red)).toBe("Checks failing");
-    expect(prGlyphLabel(7, red, { fixing: true })).toBe(
-      "PR #7 checks failing; its worker is fixing them",
-    );
-    expect(prGlyphLabel(7, { ...red, isDraft: true }, { fixing: true })).toBe(
-      "PR #7 draft, checks failing; its worker is fixing them",
-    );
-  });
-});
-
-describe("PR_GLYPH_DISPLAY", () => {
-  it("draws checks still running with the checks' running mark, everywhere a glyph is drawn", () => {
-    expect(PR_GLYPH_DISPLAY.pending).toEqual(CHECKS_DISPLAY.pending);
   });
 });
 

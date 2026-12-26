@@ -1,9 +1,7 @@
 import type { FeatureCard, FeatureCardWorker, ThreadId, WorkspaceId } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 
-import { LABEL_WORD_CAP, labelWords, MENU_CAP } from "@/palette/menu-caps";
-
-import { aboutFeature, featureMenuLabel, featureSheet, FEATURE_MENU } from "./feature-sheet-model";
+import { aboutFeature, featureSheet } from "./feature-sheet-model";
 import type { RailFacts } from "./rail-model";
 
 const worker = (id: string, over: Partial<FeatureCardWorker> = {}): FeatureCardWorker => ({
@@ -79,23 +77,5 @@ describe("featureSheet", () => {
     expect(aboutFeature(bare.row)).toBe(
       'About the feature mail-trigger: "Queue" [thread Queue] editing code.\n\n',
     );
-  });
-});
-
-const labels = (state: { paused: boolean; staged: boolean }) =>
-  FEATURE_MENU.map((item) => featureMenuLabel(item, state));
-
-describe("the feature menu", () => {
-  it("keeps to the menu cap, each label a few words", () => {
-    expect(FEATURE_MENU.length).toBeLessThanOrEqual(MENU_CAP);
-    for (const label of FEATURE_MENU) {
-      expect(labelWords(label), label).toBeLessThanOrEqual(LABEL_WORD_CAP);
-    }
-  });
-
-  it("says Resume on a paused feature, and Edit plan… on one with a stage", () => {
-    const plain = labels({ paused: false, staged: false });
-    const changed = labels({ paused: true, staged: true }).filter((label, i) => label !== plain[i]);
-    expect(changed).toEqual(["Edit plan…", "Resume"]);
   });
 });

@@ -26,7 +26,9 @@ export const publishWithdrawals =
             : status === "merging"
               ? `Gram was already merging ${ref} when automatic merging was turned off. The merge may still complete.`
               : `Automatic merging was turned off. Gram removed ${ref} from the automatic queue. Queue it manually if it should still merge.`;
-        yield* kit.runtimes.sendNotice(id, `merge:${ref}`, { text }).pipe(Effect.ignore);
+        yield* kit.runtimes
+          .sendNotice(id, `merge:${ref}`, { text, wordsFrom: [] })
+          .pipe(Effect.ignore);
       }
       return saved;
     });

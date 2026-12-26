@@ -13,6 +13,7 @@ import {
 } from "./titlebar-menu";
 import { threadRow } from "./thread-row";
 import { shot } from "./shots";
+import { sizeOf } from "./size";
 
 declare global {
   interface Window {
@@ -231,7 +232,7 @@ if (phase !== "before") {
         await setLayout(page, "3 columns");
         await expect(rail).toBeHidden();
         await expect(contents).toBeVisible();
-        expect((await contents.boundingBox())!.width).toBeGreaterThanOrEqual(28);
+        expect((await sizeOf(contents)).width).toBeGreaterThanOrEqual(28);
         await capture("narrow-rest");
         await contents.hover();
         await expect(hint).toHaveText("Contents · loaded prompts and chapters");

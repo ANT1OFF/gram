@@ -2,6 +2,8 @@
 import type { ThreadId } from "@gram/contracts";
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { EMPTY_SHELL, useEmbedShell } from "@/embed/store";
+
 import {
   CHAT_MIN_WIDTH,
   clampWidth,
@@ -540,6 +542,15 @@ describe("panel requests", () => {
     expect(s().panelTab).toBe("files");
     expect(s().panelTargets.files).toMatchObject({ threadId: B, target: "/repo/README.md" });
     expect(s().previewPages[B]).toBeUndefined();
+
+    // HTML shows its source, or its page in the Preview tab where the app around gave it a frame.
+    s().previewFile(B, "/repo/v1.html", { previewPane: false });
+    expect(s().panelTargets.files).toMatchObject({ target: "/repo/v1.html" });
+    useEmbedShell.setState({ pageFrame: "/page-frame.html" });
+    s().previewFile(B, "/repo/v1.html#board", { previewPane: false, theme: "dark" });
+    expect(s().panelTab).toBe("preview");
+    expect(s().previewPages[B]).toMatchObject({ file: "/repo/v1.html", at: "?theme=dark#board" });
+    useEmbedShell.setState(EMPTY_SHELL);
   });
 });
 

@@ -92,6 +92,31 @@ describe("a worker machine this app forgot", () => {
       }),
   );
 
+  it.effect(
+    "is looked for only while something else uses the server, and told whether it was",
+    () =>
+      Effect.gen(function* () {
+        let held = false;
+        const app = fakeApp({
+          held: () => held,
+          answer: () => ({ status: 200, body: { machines: [] } }),
+        });
+        const found = { registered: new Set<string>(), threads, over: () => true };
+        const reconcile = releaseForgotten(
+          bridgeWorkerMachines(app.port),
+          SERVER,
+          found,
+          new Map(),
+          { gapMs: 0 },
+        );
+        expect(yield* reconcile).toBe(false);
+        expect(app.calls).toEqual([]);
+        held = true;
+        expect(yield* reconcile).toBe(true);
+        expect(app.calls.map((each) => each.call)).toEqual(["machines"]);
+      }),
+  );
+
   it.effect("stops releasing when the server rate-limits it", () =>
     Effect.gen(function* () {
       const app = fakeApp({

@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 
 import { bootTheme } from "@/embed/theme-boot";
 import type { HostTheme } from "@/embed/contract";
-import { paletteChoices } from "@/settings/palette-choices";
 
 import {
   HOST_PALETTE_IDS,
@@ -87,13 +86,6 @@ describe("a theme the mounting page gives Gram", () => {
     expect(css).not.toContain("data-palette");
   });
 
-  it("leaves the sidebar flush, square and in its rows' colours without a sidebar theme", () => {
-    const css = hostThemeCss(THEME);
-    expect(css).not.toContain("--sidebar-");
-    expect(hostThemeCss({ sidebar: {} })).toBe("");
-    expect(hostThemeCss({ sidebar: { mode: "flush" } })).toBe("");
-  });
-
   it("draws an inset sidebar with a margin, the lg radius and an outline", () => {
     const css = hostThemeCss({ sidebar: { mode: "inset" } });
     expect(css).toMatch(/html\[data-look\] \{[^}]*--sidebar-inset: 8px;/);
@@ -141,12 +133,5 @@ describe("a theme the mounting page gives Gram", () => {
     stop();
     installHostTheme(document, undefined);
     expect(document.getElementById("gram-host-theme")).toBeNull();
-  });
-
-  it("shows the default card under the host's name in Settings", () => {
-    const [first] = paletteChoices("neutral-dark", [], THEME);
-    expect(first).toMatchObject({ id: "neutral-dark", name: "House" });
-    expect(first?.swatch).toContain("#0b0c0d");
-    expect(paletteChoices("neutral-dark", [])[0]?.name).toBe("Neutral");
   });
 });

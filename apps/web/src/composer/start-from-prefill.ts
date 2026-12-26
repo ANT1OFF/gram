@@ -18,6 +18,9 @@ export function prefillStartFrom(seed: StartFromSeed | undefined) {
   pending = seed;
 }
 
+/** Whether a pick or an issue waits for the next New form. */
+export const startFromHanded = (): boolean => pending !== undefined;
+
 const takePending = () => {
   const taken = pending;
   pending = undefined;

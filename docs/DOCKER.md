@@ -68,9 +68,11 @@ are much slower across that boundary.
   request still needs a loopback `Host`, the launch cookie and the page's key.
 - To use another port, change the mapping's two sides and `GRAM_PORT` together. A `Host` that
   doesn't match the server's port is refused.
-- The image holds the server's code already compiled, in `/opt/gram-compile-cache`, which the
-  image's own command loads, so a container starts sooner. A command of your own
-  keeps that with `node --import /opt/gram/docker/use-compile-cache.mjs` before the server's path.
+- The image holds no source checkout. `/opt/gram` is the server built to run on its own: one file,
+  `server.mjs`, with what it starts beside it and the web app in `web`
+  ([how](PACKAGES.md#images)). Its code is already compiled, in `/opt/gram-compile-cache`, which
+  the image's own command loads, so a container starts sooner. A command of your own keeps that
+  with `node --import /opt/gram/use-compile-cache.mjs /opt/gram/server.mjs`.
 - Phone access, the desktop app's tray and native notifications aren't part of the container.
 - Sign-ins that return to `localhost`, such as connectors' and Codex's browser login, can't reach
   the container. Previews of an agent's dev server run on the container's loopback and don't open
@@ -174,7 +176,7 @@ sent. The claims:
   can read threads, diffs, docs, memory and settings, and change nothing but their own view
   (below). A viewer can read any file in a thread's folders, including ones that hold secrets,
   such as `.env`. Neither changes the server's own setup: its settings beyond a person's own
-  view, gateway profiles and keys, connectors, agent CLI installs, keybindings and palettes. Nor
+  view, gateway profiles and keys, connectors, agent CLI installs, `keybindings.json` and palettes. Nor
   do they read the agent sessions in its own accounts, its diagnostics or its logs. The deployment
   supplies those ([settings supplied from outside](EMBEDDING.md#settings-supplied-from-outside)).
   On a headless server no member browses its disk, adds or clones a project onto it, or lists
@@ -313,6 +315,9 @@ each turn's usage, and every decision the hook made.
   goes as before.
 - With sign-in through a fronting proxy, a thread's events say who started it (`createdBy`).
   Each usage reading names its turn (`turnId`); readings are running totals for that turn.
+- An answer in a thread's side chat is no turn of the thread: once it ends, its use is sent on the
+  thread as `sideChat.usage` `{id, startedAt, model?, inputTokens, outputTokens, cacheReadTokens?,
+  cacheWriteTokens?, costUsd?}`, the cost of that answer alone.
 - The last 10,000 confirmed events are kept in case the receiver falls back. If it asks for older
   ones, or the file is lost, a new `source` id starts again at 1. An `ack` above the last number
   in the POST it answers is not believed, and the same events are sent again.

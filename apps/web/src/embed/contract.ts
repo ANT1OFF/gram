@@ -36,6 +36,36 @@ export interface ShellHome {
   readonly component: ComponentType<ShellPageProps>;
 }
 
+/**
+ * The embedding app's own forms for starting work, in place of Gram's at `/new`, `/new-task` and
+ * `/new-workspace`. `params.workspace` is the workspace it was opened from, if any. Gram's own is
+ * shown for one left out, for what only it can take (a draft, an issue or a picked project handed
+ * to it), and where `keeps` says so.
+ */
+export interface ShellNewForms {
+  readonly thread?: ShellHome;
+  readonly task?: ShellHome;
+  readonly workspace?: ShellHome;
+  /** Whether Gram's own form stays at this address: a path under the app and its query. */
+  readonly keeps?: (pathname: string, search: string) => boolean;
+}
+
+/**
+ * The frame of an app that draws its own navigation beside Gram and stays while Gram comes and goes.
+ * Gram then draws no navigation and offers no search of its own: the title bar, the page and the
+ * right panel are what it adds.
+ */
+export interface ShellFrame {
+  /** How wide the app's navigation is beside Gram, in px; 0 while none shows. */
+  readonly navigationWidth: number;
+  /** What waits in the hidden navigation, in words ("Inbox 2"): a dot on the button that opens it. */
+  readonly waiting?: string;
+  /** Shows or hides the navigation: ⌘B, and the title bar's first button while none shows. */
+  readonly onNavigation: () => void;
+  /** Opens or closes the app's own search: ⌘K. */
+  readonly onSearch: () => void;
+}
+
 export interface ShellPageProps {
   /** The path's parameters, by name. */
   readonly params: Readonly<Record<string, string>>;
@@ -497,8 +527,8 @@ export interface ShellToolCard {
 export interface ShellDocumentPage {
   /**
    * The name of the page the window is on, as the title bar says it: an added page's, the home's,
-   * or the page of every thread's; "Settings" on any Settings page. Undefined on Gram's other
-   * pages, a thread's among them.
+   * or the page of every thread's; "Settings" on any Settings page; a thread's title on its page.
+   * Undefined on Gram's other pages.
    */
   readonly name: string | undefined;
   /** How many things need the person, by Gram's own count of its threads: 0 when nothing does. */
@@ -795,6 +825,13 @@ export interface ShellPalette {
 }
 
 export interface ShellContributions {
+  /**
+   * Hears which thread the window is on, by its id: once as the app starts, then each time that
+   * changes, `undefined` on any page that is not a thread's. Heard in every layout, with the sidebar
+   * hidden, on a phone and in a pane. A thread shown inside a page of yours (`ShellThread`) is not
+   * told. Read once, when the app mounts.
+   */
+  readonly onThread?: (threadId: string | undefined) => void;
   /** Pages beside Gram's own. Read once, when the app mounts. */
   readonly routes?: readonly ShellRoute[];
   /**
@@ -802,6 +839,8 @@ export interface ShellContributions {
    * welcome ("Open a repository"), which is then never shown. Read once, when the app mounts.
    */
   readonly home?: ShellHome;
+  /** Forms for starting work, in place of Gram's own. Read once, when the app mounts. */
+  readonly newForms?: ShellNewForms;
   /** Groups of destinations. Replaceable later through `GramHandle.update`. */
   readonly navigation?: readonly ShellNavigationGroup[];
   /** Pages and commands the palette lists beside Gram's own. Replaceable through `GramHandle.update`. */
@@ -831,6 +870,11 @@ export interface ShellContributions {
   readonly machines?: ShellMachines;
   /** The prompt box's model list, narrowed. Replaceable through `GramHandle.update`. */
   readonly models?: ShellModels;
+  /**
+   * The embedding app draws the navigation itself, around Gram: `navigation`, `workspaceSwitcher` and
+   * `newEntry` then show only in the palette. Replaceable through `GramHandle.update`.
+   */
+  readonly frame?: ShellFrame;
   /** The open sidebar's look, its head and its account. Replaceable through `GramHandle.update`. */
   readonly sidebar?: ShellSidebar;
   /** Cards of the embedding app's under its own tools' calls. Read once, when the app mounts. */
@@ -1144,6 +1188,16 @@ export interface MountOptions {
    * opens the palette, ⌘⌥B shows and hides the right panel.
    */
   readonly chrome?: "window" | "pane";
+  /**
+   * The address on this origin of the document an HTML file of a thread's is shown in, in the Preview
+   * tab: `/page-frame.html`. An agent wrote the file, so it needs an address of its own, whose
+   * `Content-Security-Policy` has `sandbox allow-scripts allow-forms`, lets inline and `data:` scripts
+   * and styles run, and lets nothing load or connect. The document posts `{ type: "gram-page-ready" }`
+   * to its parent, and puts the `html` of the `{ type: "gram-page", html }` it is answered with in its
+   * own place (`document.open`, `write`, `close`), once and from its parent only. Left out, HTML files
+   * are shown as their source.
+   */
+  readonly pageFrame?: string;
 }
 
 /**
@@ -1233,6 +1287,7 @@ export interface GramHandle {
       | "threadsPage"
       | "newEntry"
       | "sidebar"
+      | "frame"
       | "document"
       | "models"
       | "palette"

@@ -3,8 +3,10 @@ import {
   localPortUrl,
   loopbackUrl,
   previewAddress,
+  previewFileFragment,
   previewFileKind,
   previewFileTarget,
+  webUrl,
   type DesktopPreview,
   type PreviewState,
   type ThreadId,
@@ -13,6 +15,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowRight,
+  CodeXml,
   ExternalLink,
   Globe,
   History,
@@ -29,6 +32,7 @@ import { useApi } from "@/api/context";
 import { useExternalSync } from "@/lib/effects";
 import { openContentUrl } from "@/api/open-external";
 import { Button } from "@/components/ui/button";
+import { useEmbedShell } from "@/embed/store";
 import { spin } from "@/motion";
 import { useServerBrowser } from "@/settings/use-diagnostics";
 import { useLayoutStore } from "@/stores/layout";
@@ -40,6 +44,8 @@ import { errorMessage, isNotFound } from "@/api/errors";
 import { FileQuickLook, useFileWrites } from "./files/file-quick-look";
 import { showFileAt } from "./files/files-store";
 import { MarkdownPreview } from "./files/markdown-preview";
+import { linkedFile } from "./files/page-document";
+import { PageFrame } from "./files/page-frame";
 import { markdownRoot } from "@/thread/preview-files";
 import { BrowserInspectionPanel } from "./browser-inspection";
 import { PanelMessage } from "./panel-message";
@@ -93,16 +99,99 @@ const load = (
 /**
  * The Preview tab: the thread's local app, or any web page the user opens, drawn by the shell over
  * the placeholder below the address strip. The page is the shell's, one per thread and not this document's, so it is hidden while a
- * popup overlaps it and a message takes its place when it can't load.
+ * popup overlaps it and a message takes its place when it can't load. Where there is no shell and the
+ * embedding app gave pages a frame, an HTML file is drawn here in it (`PageFrame`).
  */
 export function PreviewPane({ threadId }: { threadId: ThreadId }) {
   const bridge = previewBridge();
   const page = useLayoutStore((s) => s.previewPages[threadId]);
+  const framed = useEmbedShell((s) => s.pageFrame !== undefined);
   const serverBrowser = useServerBrowser();
   const server = useServerPage(threadId, bridge === undefined && serverBrowser);
   if (server !== undefined && (page === undefined || page.driven === true))
     return <ServerPreview threadId={threadId} view={server} />;
+  const file = page?.file;
+  if (bridge === undefined && framed && file !== undefined && previewFileKind(file) === "html")
+    return <PagePreview key={page!.id} threadId={threadId} file={file} at={page!.at} />;
   return <ShellPreview threadId={threadId} bridge={bridge} />;
+}
+
+const ANSWERING_CLICK_LASTS_MS = 5_000;
+let pageAsksFrom = 0;
+
+function PagePreview({
+  threadId,
+  file,
+  at = "",
+}: {
+  threadId: ThreadId;
+  file: string;
+  at: string | undefined;
+}) {
+  const api = useApi();
+  const previewFile = useLayoutStore((s) => s.previewFile);
+  const thread = useThreadsStore((s) => s.byId[threadId]?.thread);
+  const { count } = useFileWrites(threadId, file);
+  const [reloads, setReloads] = useState(0);
+  const [poppedOut, setPoppedOut] = useState(false);
+  const follow = (href: string) => {
+    const url = webUrl(href);
+    if (url !== undefined) {
+      if (Date.now() < pageAsksFrom) return;
+      pageAsksFrom = Infinity;
+      void openContentUrl(api, url).finally(() => {
+        pageAsksFrom = Date.now() + ANSWERING_CLICK_LASTS_MS;
+      });
+      return;
+    }
+    const linked = linkedFile(href, file);
+    if (linked !== undefined && previewFileKind(previewFileFragment(linked).path) !== undefined)
+      previewFile(threadId, linked, { previewPane: false });
+  };
+  return (
+    <div data-testid="preview-pane" className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-center gap-0.5 border-b border-border p-1.5">
+        <ToolButton label="Reload" disabled={false} onClick={() => setReloads((n) => n + 1)}>
+          <RotateCw />
+        </ToolButton>
+        <span
+          data-testid="preview-file"
+          className="mx-1 min-w-0 flex-1 truncate font-mono text-meta text-muted-foreground"
+          title={file}
+        >
+          {file.slice(file.lastIndexOf("/") + 1)}
+          {at.includes("#") ? at.slice(at.indexOf("#")) : ""}
+        </span>
+        <ToolButton
+          label="Show source"
+          disabled={false}
+          onClick={() =>
+            showFileAt(threadId, thread === undefined ? [] : checkoutRoots(thread), file)
+          }
+        >
+          <CodeXml />
+        </ToolButton>
+        <ToolButton
+          label="Pop out: read it in a window over the app"
+          disabled={false}
+          testId="preview-pop-out"
+          onClick={() => setPoppedOut(true)}
+        >
+          <PictureInPicture2 />
+        </ToolButton>
+      </div>
+      <PageFrame
+        threadId={threadId}
+        path={file}
+        at={at}
+        reads={`${count}:${reloads}`}
+        onLink={follow}
+      />
+      {poppedOut && (
+        <FileQuickLook threadId={threadId} path={file} onClose={() => setPoppedOut(false)} />
+      )}
+    </div>
+  );
 }
 
 function ShellPreview({

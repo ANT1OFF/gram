@@ -63,20 +63,6 @@ describe("groupShortcuts", () => {
       ["layout.preset3", ["ctrl+shift+3"]],
     ]);
   });
-
-  it("lists every catalog group, whatever is mounted", () => {
-    const sections = groupShortcuts(bindingRows(SHORTCUT_CATALOG, {}));
-    expect(sections.map((s) => s.group)).toEqual([
-      "App",
-      "Navigation",
-      "Thread",
-      "Composer",
-      "Terminal",
-    ]);
-    const ids = sections.flatMap((s) => s.rows.map((x) => x.id));
-    expect(ids).toContain("terminal.find");
-    expect(ids).toContain("approval.deny");
-  });
 });
 
 describe("filterShortcuts", () => {

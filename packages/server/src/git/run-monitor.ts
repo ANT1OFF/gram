@@ -28,6 +28,7 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { GitServerConfig } from "./platform.ts";
 import { makeKeyedLock } from "./keyed-lock.ts";
+import { repoOfIdentity } from "./repo-reach.ts";
 
 const has = (list: ReadonlyArray<RunWatch>, watch: RunWatch) =>
   list.some((w) => w.runId === watch.runId && w.repo === watch.repo);
@@ -117,16 +118,11 @@ const runDoneText = (
   failedJobs: ReadonlyArray<string>,
 ): string => {
   const conclusion = /^[a-z_]{1,30}$/.test(run.conclusion ?? "") ? run.conclusion! : "done";
-  const named = [run.workflowName, run.displayTitle].filter(
-    (part): part is string => part !== undefined && part !== "",
-  );
   const lines = [
     `Workflow run ${watch.repo} #${watch.runId} completed: ${conclusion}.${run.url === undefined ? "" : ` ${run.url}`}`,
   ];
-  if (named.length > 0)
-    lines.push(
-      `Its workflow and title:\n${fenceNames("the run's workflow name and title", named)}`,
-    );
+  if (run.workflowName !== undefined && run.workflowName !== "")
+    lines.push(`Its workflow:\n${fenceNames("the run's workflow name", [run.workflowName])}`);
   if (failedJobs.length > 0)
     lines.push(
       `Failed jobs:\n${fenceNames("the failed jobs' names", failedJobs, FAILED_JOBS_NAMED)}`,
@@ -232,7 +228,7 @@ export const RunMonitorLive = Layer.effect(
         const thread = yield* store
           .getThread(threadId)
           .pipe(Effect.mapError((e) => refuse(e.message)));
-        const cwd = thread.checkout.path;
+        const cwd = yield* ghFolderOf(thread.checkout);
         const ref = input.run === undefined ? undefined : parseRunRef(input.run);
         if (input.run !== undefined && ref === undefined) {
           return yield* refuse(`"${input.run}" is neither a run id nor a run's URL.`);
@@ -246,7 +242,9 @@ export const RunMonitorLive = Layer.effect(
           ref?.repo ??
           input.repo ??
           thread.boundPr?.repo ??
-          (yield* originOwnerRepo(cwd).pipe(Effect.provideService(Proc, proc)));
+          (isLocalHost(thread.checkout)
+            ? yield* originOwnerRepo(cwd).pipe(Effect.provideService(Proc, proc))
+            : repoOfIdentity(thread.checkout.cloneIdentity));
         if (repo === undefined || !REPO.test(repo)) {
           return yield* refuse(
             "Can't tell which repository the run is in; pass `repo` as owner/repo.",
@@ -351,7 +349,7 @@ export const RunMonitorLive = Layer.effect(
           const current = yield* store.getThread(thread.id).pipe(Effect.option);
           if (Option.isNone(current) || current.value.parked) return;
           if (!(current.value.runWatches ?? []).some(same)) return;
-          const accepted = yield* runtimes.sendNotice(thread.id, key, { text }).pipe(
+          const accepted = yield* runtimes.sendNotice(thread.id, key, { text, wordsFrom: [] }).pipe(
             Effect.as(true),
             Effect.catch((e) =>
               Effect.logWarning("run monitor notice not sent").pipe(

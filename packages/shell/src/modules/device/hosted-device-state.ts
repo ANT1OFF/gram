@@ -133,6 +133,16 @@ export interface DeviceActivity {
 /** Whether the person is at the machine: unlocked, not idle, and the session theirs. */
 export interface Presence {
   readonly present: () => boolean;
+  /**
+   * As `present`, however long since the person touched the machine: not asleep, not locked, the
+   * session still theirs. Left out, `present` answers for it.
+   */
+  readonly unlocked?: () => boolean;
+  /**
+   * The machine isn't asleep and its screen is in this user's session, whoever is at it: not
+   * another user's by fast user switching. Left out, `unlocked` answers for it.
+   */
+  readonly awake?: () => boolean;
   /** Whether lock and idle can be told on this system at all; lending needs it. */
   readonly known: () => boolean;
   /** Calls back on any change; answers with a way to stop. */

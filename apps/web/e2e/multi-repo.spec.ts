@@ -1,9 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { openPanelTab } from "./panel-tab";
-import { seedTheme } from "./seed-theme";
 import { motionDone } from "./settled";
-import { shot } from "./shots";
 import { openOrchestrator, openWorkerFull } from "./thread-row";
 
 // A worker across three repositories, on the mock's board scenario: its PR in its own repository
@@ -11,13 +9,6 @@ import { openOrchestrator, openWorkerFull } from "./thread-row";
 // repositories, the PR tab lists a section per repository under the merge order, and the Files tab
 // has a root per repository. With `GRAM_E2E_SHOTS` set, pictures go to
 // e2e/__screenshots__/multi-repo/.
-
-const DIR = "e2e/__screenshots__/multi-repo";
-
-const THEMES = {
-  dark: { palette: "neutral-dark", mode: "dark", motion: "off" },
-  light: { palette: "neutral", mode: "light", motion: "off" },
-} as const;
 
 /**
  * The board, its worker across repositories given a second PR (and `more` beside it in that
@@ -222,53 +213,3 @@ test("a worker's chips across repositories keep one line and fold what doesn't f
     await expect.poll(() => chipLine(page, made.inReview)).toEqual(whole);
   }
 });
-
-for (const mode of ["dark", "light"] as const) {
-  test(`pictures of chips across repositories, ${mode}`, async ({ page }) => {
-    test.skip(process.env["GRAM_E2E_SHOTS"] === undefined, "pictures only");
-    await seedTheme(page, THEMES[mode]);
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await openSpanning(page, 2);
-    await motionDone(page);
-    await shot(page.getByTestId("overview-sidebar"), { path: `${DIR}/${mode}-chips.png` });
-    await dragEdge(page, "left-resize", 160);
-    await motionDone(page);
-    await shot(page.getByTestId("overview-sidebar"), { path: `${DIR}/${mode}-chips-wide.png` });
-    await dragEdge(page, "left-resize", -1440);
-    await motionDone(page);
-    await shot(page.getByTestId("overview-sidebar"), { path: `${DIR}/${mode}-chips-narrow.png` });
-  });
-
-  test(`pictures of a worker across repositories, ${mode}`, async ({ page }) => {
-    test.skip(process.env["GRAM_E2E_SHOTS"] === undefined, "pictures only");
-    await seedTheme(page, THEMES[mode]);
-    await page.setViewportSize({ width: 1440, height: 900 });
-    const made = await openSpanning(page);
-    await page.getByTestId("left-resize").focus();
-    for (let i = 0; i < 8; i++) await page.keyboard.press("ArrowRight");
-    await motionDone(page);
-    await shot(page.getByTestId("overview-sidebar"), { path: `${DIR}/${mode}-sidebar.png` });
-    await openPrTab(page, made.inReview);
-    await page.mouse.move(800, 10);
-    const panel = page.getByTestId("right-panel");
-    await motionDone(page);
-    await shot(page, { path: `${DIR}/${mode}-pr.png` });
-    await openPanelTab(panel, "Files");
-    await motionDone(page);
-    await shot(page, { path: `${DIR}/${mode}-files.png` });
-    await panel.getByLabel("Filter files").fill("retry");
-    await motionDone(page);
-    await shot(page, { path: `${DIR}/${mode}-files-filter.png` });
-    await panel.getByLabel("Filter files").fill("");
-
-    await page.setViewportSize({ width: 390, height: 844 });
-    await motionDone(page);
-    await shot(page, { path: `${DIR}/${mode}-phone-thread.png` });
-    await page.getByTestId("phone-panel-pr").click();
-    await motionDone(page);
-    await shot(page, { path: `${DIR}/${mode}-phone-pr.png` });
-    await panel.locator('[data-panel-tab="files"]').click();
-    await motionDone(page);
-    await shot(page, { path: `${DIR}/${mode}-phone-files.png` });
-  });
-}

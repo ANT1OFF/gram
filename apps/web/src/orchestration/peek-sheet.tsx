@@ -1,7 +1,8 @@
 import type { ThreadId } from "@gram/contracts";
 import { useId, type KeyboardEvent } from "react";
 
-import { lazyPart, useCancelOnEscape } from "@/lib/lazy-part";
+import { lazyPart } from "@/lib/lazy-part";
+import { useOverlayPart } from "@/lib/overlay-part";
 import { returnFocusTo, useOpener } from "@/lib/use-return-focus";
 import { cn } from "@/lib/utils";
 import { useCloseOnNavigate } from "@/settings/workspace-sheet";
@@ -32,12 +33,11 @@ export function useOpenFull() {
  */
 export function PeekSheet() {
   const requested = usePeekStore((s) => s.open);
-  const body = peekSheetBody.useModule(requested);
+  const close = usePeekStore((s) => s.close);
+  const body = useOverlayPart(peekSheetBody, requested, close);
   const open = requested && body !== undefined;
   const target = usePeekStore((s) => s.target);
   const container = usePeekStore((s) => s.container);
-  const close = usePeekStore((s) => s.close);
-  useCancelOnEscape(requested && body === undefined, close);
   const opener = useOpener(open);
   const titleId = useId();
   const openFull = useOpenFull();

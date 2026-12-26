@@ -1,7 +1,9 @@
-import { configure } from "@testing-library/dom";
 import { beforeEach } from "vitest";
 
 if (typeof window !== "undefined") {
+  const { configure } = await import("@testing-library/dom");
+  configure({ asyncUtilTimeout: 5000 });
+
   const local = window.localStorage;
   const session = window.sessionStorage;
   beforeEach(() => {
@@ -26,5 +28,3 @@ if (typeof window !== "undefined") {
     };
   }
 }
-
-configure({ asyncUtilTimeout: 5000 });

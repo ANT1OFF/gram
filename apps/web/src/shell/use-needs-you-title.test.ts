@@ -156,4 +156,13 @@ describe("useNeedsYouTitle in an app in front of Gram", () => {
     act(() => useEmbedShell.setState({ document: {} }));
     expect(document.title).toBe("(1) Gram");
   });
+
+  it("gives a thread's page the thread's title", async () => {
+    useEmbedShell.setState({ document: { title: ({ name }) => name ?? "-" } });
+    useThreadsStore.setState({ byId: byId(summary("Fix the flaky test", "running")) });
+    await renderInRouter(createElement(Title), {
+      path: "/t/Fix%20the%20flaky%20test",
+    });
+    expect(document.title).toBe("Fix the flaky test");
+  });
 });

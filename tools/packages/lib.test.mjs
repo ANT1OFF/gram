@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -11,6 +11,7 @@ import {
   dependencySpec,
   distTag,
   hostManifest,
+  installedClosure,
   PREBUILT,
   prebuiltManifest,
   publishedName,
@@ -19,6 +20,7 @@ import {
   publishOrder,
   releaseVersion,
   sourceKind,
+  standaloneServer,
 } from "./lib.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -220,6 +222,61 @@ describe("the standalone host", () => {
       "node-pty": catalog["node-pty"],
     });
     expect(manifest.private).toBe(true);
+  });
+});
+
+describe("the standalone server", () => {
+  const packages = {
+    "/r/node_modules/native": {
+      dependencies: { helper: "1" },
+      optionalDependencies: { "native-linux": "1", "native-darwin": "1" },
+    },
+    "/r/node_modules/helper": { dependencies: { native: "1" } },
+    "/r/node_modules/native-linux": {},
+    "/r/node_modules/alone": { dependencies: { "not-installed": "1" } },
+    "/r/node_modules/nests": { dependencies: { helper: "2" } },
+    "/r/node_modules/nests/node_modules/helper": {},
+  };
+  const folderOf = (name, from) =>
+    [`${from}/node_modules/${name}`, `/r/node_modules/${name}`].find((at) =>
+      Object.hasOwn(packages, at),
+    );
+  const closure = (names, alone) =>
+    installedClosure({
+      names,
+      alone: new Set(alone),
+      from: ["/r/packages/a"],
+      folderOf,
+      manifestIn: (folder) => packages[folder],
+    });
+
+  it("bundles entries that exist, each under the name the server looks for", () => {
+    for (const { input } of standaloneServer.bundles)
+      expect(existsSync(join(root, input)), input).toBe(true);
+    expect(standaloneServer.bundles.map(({ file }) => file)).toEqual([
+      "server.mjs",
+      "proc-worker.js",
+      "gram-host.js",
+      "owned-walker.js",
+      "headless-host.mjs",
+    ]);
+  });
+
+  it("takes along what a package needs, and leaves out another system's optional parts", () => {
+    expect([...closure(["native"])]).toEqual([
+      ["native", "/r/node_modules/native"],
+      ["helper", "/r/node_modules/helper"],
+      ["native-linux", "/r/node_modules/native-linux"],
+    ]);
+  });
+
+  it("copies a package named alone without its dependencies", () => {
+    expect([...closure(["alone"], ["alone"]).keys()]).toEqual(["alone"]);
+  });
+
+  it("refuses a missing dependency, and two versions of one package", () => {
+    expect(() => closure(["alone"])).toThrow(/not-installed isn't installed/);
+    expect(() => closure(["native", "nests"])).toThrow(/helper is installed twice/);
   });
 });
 

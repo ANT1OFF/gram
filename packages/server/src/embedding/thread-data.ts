@@ -34,6 +34,9 @@ export const threadData = (thread: Thread, status?: string): Record<string, unkn
   agent: thread.model.agent,
   ...(status === undefined ? {} : { status }),
   ...(thread.spawnedBy === undefined ? {} : { spawnedByThreadId: thread.spawnedBy.threadId }),
+  ...(thread.spawnedBy?.placement === undefined
+    ? {}
+    : { machine: thread.spawnedBy.placement.machine }),
   ...(thread.limitWait === undefined ? {} : { limitWait: limitWaitData(thread.limitWait) }),
   ...(thread.lastError === undefined ? {} : { lastError: lastErrorData(thread.lastError) }),
   ...(thread.parked ? { archived: true } : {}),

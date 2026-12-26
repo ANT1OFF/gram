@@ -1,3 +1,5 @@
+import { useEmbedShell } from "@/embed/store";
+
 /** Whether `pathname` is one of the New form's pages. */
 export const isNewForm = (pathname: string): boolean =>
   pathname === "/new" || pathname === "/new-task" || pathname === "/new-workspace";
@@ -8,3 +10,16 @@ export const isNewForm = (pathname: string): boolean =>
  */
 export const newFormName = (pathname: string, noun: string): string =>
   pathname === "/new-workspace" ? `New ${noun.toLowerCase()}` : "New task";
+
+const FORM_AT = [
+  ["/new", "thread"],
+  ["/new-task", "task"],
+  ["/new-workspace", "workspace"],
+] as const;
+
+/** `newFormName`, or the embedding app's name for its own form there. */
+export const useNewFormName = (pathname: string, noun: string): string => {
+  const form = FORM_AT.find(([at]) => at === pathname)?.[1];
+  const title = useEmbedShell((s) => (form ? s.newForms[form]?.title : undefined));
+  return title ?? newFormName(pathname, noun);
+};

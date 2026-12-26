@@ -217,3 +217,55 @@ describe("readying a machine to stop", () => {
     }),
   );
 });
+
+const stopWith = (presence?: (cwd: string) => Effect.Effect<boolean | undefined>) => {
+  const { stops } = world({});
+  const blocked = THREADS.filter((thread) => ["t-worker", "t-here"].includes(thread.id));
+  for (const thread of blocked) stops.block(MACHINE, thread.id, "Nothing was kept of it.");
+  const deps = {
+    hosts: {
+      connection: () =>
+        Effect.succeed({
+          ...(presence === undefined ? {} : { git: { presence } }),
+          hello: { capabilities: [], features: ["stop-detached"] },
+          stop: {
+            cancel: Effect.void,
+            prepare: () => Effect.succeed({ idle: true, busy: IDLE, kept: [] }),
+          },
+        }),
+      stops,
+    },
+    store: { listThreads: Effect.succeed(blocked) },
+    runtimes: { restSession: () => Effect.succeed("none") },
+  } as unknown as StopResumeDeps;
+  return Effect.map(prepareStop(deps, MACHINE), (prepared) =>
+    prepared.kept.map(({ threadId, pushed }) => ({ threadId, pushed })),
+  );
+};
+describe("a folder that wasn't put back at the last resume", () => {
+  const worker = { threadId: "t-worker", pushed: false };
+  const here = { threadId: "t-here", pushed: false };
+
+  it.effect("isn't named as unsafe when the machine says it isn't there", () =>
+    Effect.gen(function* () {
+      expect(yield* stopWith(() => Effect.succeed(false))).toEqual([]);
+      expect(yield* stopWith((cwd) => Effect.succeed(cwd.endsWith("/here")))).toEqual([here]);
+    }),
+  );
+
+  it.effect("is unsafe when it is there, or the machine couldn't say", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        for (const presence of [
+          () => Effect.succeed(true),
+          () => Effect.succeed(undefined),
+          undefined,
+        ])
+          expect(yield* stopWith(presence)).toEqual([worker, here]);
+        const late = yield* Effect.forkScoped(stopWith(() => Effect.never));
+        yield* TestClock.adjust("11 seconds");
+        expect(yield* Fiber.join(late)).toEqual([worker, here]);
+      }),
+    ),
+  );
+});

@@ -18,6 +18,7 @@ import { setServerBase } from "@/api/server-base";
 import type { Api } from "@/api/types";
 import { installKeyboard } from "@/keyboard/registry";
 import { setAppBasePath, appBasePath } from "@/lib/app-path";
+import { preloadPalette } from "@/palette/command-palette";
 import { PanelMessage } from "@/panels/panel-message";
 import { keepAppearanceOn } from "@/settings-sync";
 import { createAppRouter } from "@/router";
@@ -36,6 +37,7 @@ import type {
 } from "./contract";
 import { carryMessages } from "./carried-messages";
 import { ChatScreen, preloadChatScreen } from "./chat-screen";
+import { hearOpenThread } from "./open-thread";
 import { EMPTY_SHELL, routeProblem, shellFor, useEmbedShell } from "./store";
 import { clearThreadNotice, clearThreadNotices, setThreadNotice } from "./thread-notice";
 import { useNavigationStore } from "@/stores/navigation";
@@ -99,6 +101,7 @@ export const mountGram: MountGram = async (options) => {
   }
   mounted = true;
   pageServer = server;
+  let opened: Api | undefined;
   try {
     setServerBase(mock ? undefined : options.server?.base);
     setAppBasePath(options.basePath);
@@ -120,6 +123,7 @@ export const mountGram: MountGram = async (options) => {
       mock ? "mock" : "rpc",
       typeof options.server === "object" ? options.server.session : undefined,
     );
+    opened = gram;
     if (mock) {
       await withHostedMock(gram);
       for (const thread of options.mockThreads ?? []) await window.gramMock?.simulateThread(thread);
@@ -150,12 +154,15 @@ export const mountGram: MountGram = async (options) => {
       newEntry: shell.newEntry,
       toolCards: shell.toolCards ?? [],
       home: shell.home?.component,
+      newForms: shell.newForms ?? {},
       sidebar: shell.sidebar ?? {},
       document: shell.document ?? {},
       repositories: shell.repositories,
       environments: shell.environments,
       settings: shell.settings ?? {},
       chrome: options.chrome === "pane" ? "pane" : "window",
+      frame: shell.frame,
+      pageFrame: options.pageFrame,
       titles: Object.fromEntries([
         ...(shell.routes ?? []).flatMap((route) =>
           route.title === undefined ? [] : [[route.path, route.title] as const],
@@ -164,6 +171,7 @@ export const mountGram: MountGram = async (options) => {
       ]),
     });
     const stopKeyboard = installKeyboard();
+    const stopHearing = hearOpenThread(router, shell.onThread);
 
     const root = createRoot(options.element);
     root.render(
@@ -176,7 +184,10 @@ export const mountGram: MountGram = async (options) => {
       </StrictMode>,
     );
 
-    const stopWarming = whenIdleAfterPaint(preloadChatScreen);
+    const stopWarming = whenIdleAfterPaint(() => {
+      preloadChatScreen();
+      if (hosted) preloadPalette();
+    });
 
     const handle: GramHandle = {
       shell: hosted ? "on" : "off",
@@ -191,6 +202,7 @@ export const mountGram: MountGram = async (options) => {
           ...("threadsPage" in next ? { threadsPage: next.threadsPage ?? {} } : {}),
           ...("newEntry" in next ? { newEntry: next.newEntry } : {}),
           ...("sidebar" in next ? { sidebar: next.sidebar ?? {} } : {}),
+          ...("frame" in next ? { frame: next.frame } : {}),
           ...("document" in next ? { document: next.document ?? {} } : {}),
           ...("models" in next ? { models: next.models ?? {} } : {}),
           ...("palette" in next ? { palette: next.palette ?? {} } : {}),
@@ -205,6 +217,7 @@ export const mountGram: MountGram = async (options) => {
       unmount: () => {
         stopWarming();
         stopKeyboard();
+        stopHearing();
         root.unmount();
         router.history.destroy();
         useEmbedShell.setState(EMPTY_SHELL);
@@ -216,6 +229,7 @@ export const mountGram: MountGram = async (options) => {
     };
     return handle;
   } catch (error) {
+    opened?.close?.();
     mounted = false;
     throw error;
   }

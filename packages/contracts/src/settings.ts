@@ -1343,6 +1343,31 @@ export const PERSONAL_SETTINGS: ReadonlyArray<readonly [section: string, field: 
 ];
 
 /**
+ * The settings that only change how the app looks and sits in one person's window. Someone signed
+ * in through a proxy keeps their own value of each over the server's, which they read until they
+ * choose one. Where nobody signs in that way they are ordinary shared settings. A setting the
+ * server itself acts on is never one of these.
+ */
+export const VIEW_SETTINGS: ReadonlyArray<readonly [section: string, field: string]> = [
+  ["reading", "textSize"],
+  ["reading", "width"],
+  ["fonts", "ui"],
+  ["fonts", "mono"],
+  ["fonts", "monoSize"],
+  ["composer", "sendKey"],
+  ["sidebar", "width"],
+  ["panel", "side"],
+  ["panel", "open"],
+  ["panel", "width"],
+  ["panel", "tab"],
+  ["layout", "focusMode"],
+  ["layout", "overviewSidebar"],
+  ["layout", "overviewSections"],
+];
+
+const OWN_SETTINGS = [...PERSONAL_SETTINGS, ...VIEW_SETTINGS];
+
+/**
  * The settings that name a program the server runs or a folder on its disk, each by its path (a
  * section and a field). On a server people sign in to through a proxy, only the app on the
  * server's own machine changes these (`settings.set` refuses anyone else): to a signed-in person
@@ -1375,19 +1400,23 @@ export const hostSettingChangedBy = (
 /** The name a personal setting's value is kept under: its path, dotted. */
 export const personalSettingKey = (path: ReadonlyArray<string>): string => path.join(".");
 
-/** Whether `path`, as `settingsPatchPaths` gives it, is one of `PERSONAL_SETTINGS`. */
+/** Whether a signed-in person keeps their own value of `path`, as `settingsPatchPaths` gives it. */
 export const isPersonalSetting = (path: ReadonlyArray<string>): boolean =>
-  PERSONAL_SETTINGS.some(
+  OWN_SETTINGS.some(
     (personal) => personal.length === path.length && personal.every((key, at) => key === path[at]),
   );
 
-/** `patch` as its two parts: what it sets of a person's own view, and what it sets for everyone. */
+/**
+ * `patch` as its two parts: what it sets of a person's own view, and what it sets for everyone.
+ * `VIEW_SETTINGS` are the person's own only where they are `signedIn` through a proxy.
+ */
 export const splitSettingsPatch = (
   patch: SettingsPatch,
+  signedIn: boolean,
 ): { readonly personal: SettingsPatch; readonly shared: SettingsPatch } => {
   const personal: Record<string, Record<string, unknown>> = {};
   const shared: Record<string, unknown> = { ...patch };
-  for (const [section, field] of PERSONAL_SETTINGS) {
+  for (const [section, field] of signedIn ? OWN_SETTINGS : PERSONAL_SETTINGS) {
     const given = shared[section];
     if (!Predicate.isObject(given) || !(field in given)) continue;
     const { [field]: value, ...rest } = given;

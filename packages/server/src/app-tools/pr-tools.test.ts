@@ -384,7 +384,7 @@ const fenced = (lines: string) =>
 const runDone = (id: number, conclusion: string, failed: ReadonlyArray<string>) => {
   return new RegExp(
     `^Workflow run acme/web #${id} completed: ${conclusion}\\. https://github\\.com/acme/web/actions/runs/${id}\\n` +
-      `Its workflow and title:\\n${fenced("release\\nv0\\.8\\.0-rc\\.1")}` +
+      `Its workflow:\\n${fenced("release")}` +
       (failed.length === 0 ? "" : `\\nFailed jobs:\\n${fenced(failed.join("\\n"))}`) +
       "$",
   );

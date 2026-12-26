@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useThreadsStore } from "@/stores/threads";
 
-import { ship, shippedMessage, useShipStore, type ShipItem } from "./work-ship";
+import { forShipment, ship, shippedMessage, useShipStore, type ShipItem } from "./work-ship";
 
 // Shipping merges only the commits the person was shown, one at a time, and says what did not go.
 
@@ -48,6 +48,15 @@ beforeEach(() => {
   useThreadsStore.setState({
     byId: Object.fromEntries(["1", "2"].map((id) => [id, summary(id, `${id}-head`)])) as never,
   });
+});
+
+it("limits a review handoff to the reviewed commit even when more changes look good", () => {
+  const one = item("1");
+  const two = item("2");
+  expect(forShipment([one, two], one.pr.key)).toEqual([one]);
+  expect(forShipment([item("1", "changed"), two], one.pr.key)).toEqual([]);
+  expect(forShipment([{ ...one, stage: "review" }, two], one.pr.key)).toEqual([]);
+  expect(forShipment([one, two], undefined)).toEqual([one, two]);
 });
 
 describe("ship", () => {

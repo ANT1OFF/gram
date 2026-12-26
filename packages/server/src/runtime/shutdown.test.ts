@@ -16,6 +16,7 @@ import {
   unattestedEssential,
   UPDATE_ESSENTIALS,
 } from "./shutdown.ts";
+import { Timers } from "../embedding/timers.ts";
 import { ThreadRuntimes, type ThreadRuntimesShape } from "./thread-runtimes.ts";
 
 // Only the shutdown service port is provided. No agent, database or provider process is started.
@@ -26,6 +27,21 @@ const service = (shutdown: Effect.Effect<void>, remaining: () => number) =>
     working: Effect.succeed([]),
     shutdown,
   }) as unknown as ThreadRuntimesShape;
+
+it.effect("has the scheduler keep its waits before anything they belong to stops", () =>
+  Effect.gen(function* () {
+    const calls: string[] = [];
+    const says = (what: string) => Effect.sync(() => void calls.push(what));
+    yield* stopForShutdown(() => {}).pipe(
+      Effect.provideService(
+        ThreadRuntimes,
+        service(says("sessions stopped"), () => 0),
+      ),
+      Effect.provideService(Timers, { until: () => Effect.never, keepRegistered: says("kept") }),
+    );
+    expect(calls).toEqual(["kept", "sessions stopped"]);
+  }),
+);
 
 describe("update shutdown completion", () => {
   it.effect("attests only after session persistence and provided layer teardown finish", () =>

@@ -8,6 +8,7 @@ let latest: { readonly root: string | undefined; readonly seq: number } = {
   root: undefined,
   seq: 0,
 };
+let projectPicked = false;
 const listeners = new Set<() => void>();
 
 /**
@@ -15,11 +16,21 @@ const listeners = new Set<() => void>();
  * for the draft already open, which a navigation to `/new` doesn't remount.
  */
 export function prefillDraftProject(root: string | undefined) {
+  projectPicked = false;
   pendingRoot = root;
   if (root === undefined) return;
   latest = { root, seq: latest.seq + 1 };
   for (const listener of listeners) listener();
 }
+
+/** `prefillDraftProject` for a project the user picked by name, which the next `/new` must open on when none is open. */
+export function pickDraftProject(root: string) {
+  prefillDraftProject(root);
+  projectPicked = listeners.size === 0;
+}
+
+/** Whether a draft or a picked project waits for the next New form. */
+export const draftHanded = (): boolean => carried !== undefined || projectPicked;
 
 export function draftProjectPrefill(): string | undefined {
   return pendingRoot;
@@ -72,6 +83,7 @@ export function carriedDraft(): CarriedDraft | undefined {
 
 export function dropCarriedDraft() {
   carried = undefined;
+  projectPicked = false;
 }
 
 let pendingTarget: TaskTarget | undefined;

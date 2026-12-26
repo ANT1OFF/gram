@@ -43,6 +43,7 @@ import type {
 } from "@gram/contracts";
 import { limitDetail, limitExpiresAt } from "@gram/contracts";
 import type { ResumeHold, QueueHold, TurnHold } from "./turn-holds.ts";
+import type { TimersShape } from "../embedding/timers.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { NotifyObservers } from "./runtime-observer.ts";
 import type { UsageLimitReadingsShape } from "../usage/limit-readings.ts";
@@ -64,6 +65,7 @@ export interface LimitResumeDeps {
   readonly publishUpsert: (thread: Thread) => Effect.Effect<void>;
   readonly limitReadings: Option.Option<UsageLimitReadingsShape>;
   readonly limitTimers: FiberMap.FiberMap<ThreadId>;
+  readonly timers: TimersShape;
   readonly limitHits: Map<string, number>;
   readonly hitResets: Map<string, number>;
   readonly earlyReleases: Map<string, EarlyReleases>;
@@ -104,6 +106,7 @@ export const makeLimitResume = ({
   publishUpsert,
   limitReadings,
   limitTimers,
+  timers,
   limitHits,
   hitResets,
   earlyReleases,
@@ -376,13 +379,13 @@ export const makeLimitResume = ({
       return true;
     });
 
+  const waitUntil = (threadId: ThreadId, at: number) => timers.until(`limit:${threadId}`, at);
+
   const armResume = (threadId: ThreadId, at: number, now: number) =>
     FiberMap.run(
       limitTimers,
       threadId,
-      Effect.sleep(Duration.millis(Math.max(0, at - now))).pipe(
-        Effect.andThen(resumeWhenFree(threadId)),
-      ),
+      waitUntil(threadId, Math.max(at, now)).pipe(Effect.andThen(resumeWhenFree(threadId))),
     );
 
   const scheduleAccount = (account: string, only?: ThreadId): Effect.Effect<void> =>
@@ -525,7 +528,7 @@ export const makeLimitResume = ({
           const slot = releaseSlot(releaseWaves.get(wait.account), now);
           releaseWaves.set(wait.account, slot.wave);
           if (slot.at > now) {
-            yield* Effect.sleep(Duration.millis(slot.at - now));
+            yield* waitUntil(threadId, slot.at);
             continue;
           }
         }
@@ -533,7 +536,7 @@ export const makeLimitResume = ({
           const rt = yield* getRuntime(threadId);
           const delay = yield* release.extendPoolWait(rt, thread.value);
           if (delay !== undefined) {
-            yield* Effect.sleep(Duration.millis(delay));
+            yield* waitUntil(threadId, (yield* Clock.currentTimeMillis) + delay);
             continue;
           }
         }

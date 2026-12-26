@@ -13,15 +13,16 @@ test.afterEach(async () => {
   await h?.stop();
 });
 
-test("first run lists the supported tools and persists an explicit skip", async ({ page }) => {
+test("first run shows the ready agents, needs no tools and persists an explicit skip", async ({
+  page,
+}) => {
   await h.open(page);
   const welcome = page.getByTestId("welcome");
-  const tools = welcome.getByRole("list", { name: "Tools" }).getByRole("listitem");
-  await expect(tools).toHaveText([/Claude Code/, /Codex/, /git/, /GitHub CLI/]);
-  // The harness owns subscription readiness and gh; none of these probes use host accounts.
-  for (const tool of ["claude", "codex", "git", "gh"]) {
-    await expect(welcome.locator(`[data-tool="${tool}"]`)).toHaveAttribute("data-state", "ready");
-  }
+  const agents = welcome.getByText("Runs with Claude Code or Codex", { exact: true });
+  await expect(agents).toBeVisible();
+  await expect(agents).toHaveAttribute("data-ready", "true");
+  // Only tools needing attention get rows, including missing git or a signed-out GitHub CLI.
+  await expect(welcome.getByRole("list", { name: "Tools to set up" })).toHaveCount(0);
   await page.reload();
   await expect(welcome).toBeVisible();
   await welcome.getByRole("button", { name: "Skip", exact: true }).click();
@@ -36,7 +37,12 @@ test("first run selects a repository, creates the workspace on one sheet, and pe
 }, testInfo) => {
   await h.open(page);
   const welcome = page.getByTestId("welcome");
-  await welcome.getByRole("button", { name: "Other folder", exact: true }).click();
+  // Pick the local echo models ourselves, starting with an empty worker roster.
+  const recommended = welcome.getByRole("switch", { name: "Recommended setup" });
+  await expect(recommended).toBeChecked();
+  await recommended.click();
+  await expect(recommended).not.toBeChecked();
+  await welcome.getByRole("button", { name: "Open a folder…" }).click();
   const addRepo = welcome.getByRole("combobox", { name: "Folder, GitHub repo or URL" });
   await addRepo.fill(`${h.root}/missing-repository`);
   await addRepo.press("Enter");
@@ -54,25 +60,27 @@ test("first run selects a repository, creates the workspace on one sheet, and pe
   await expect(welcome).toBeVisible();
   await page.reload();
   await expect(welcome).toBeVisible();
-  await welcome
-    .getByRole("list", { name: "Repositories" })
-    .getByRole("button", { name: /^web/ })
-    .click();
+  await expect(recommended).toHaveAttribute("aria-checked", "false");
+  const repo = welcome.getByRole("radio", { name: /^web/ });
+  await repo.click();
+  await expect(repo).toBeChecked();
+  await welcome.getByRole("button", { name: "Open web" }).click();
   await expect(sheet.getByTestId("new-workspace-repo")).toHaveText("web");
 
   // Empty selection is refused, and selecting the repo again recovers on the same sheet.
   await sheet.getByRole("button", { name: "Remove web", exact: true }).click();
   await sheet.getByRole("button", { name: /^Start/ }).click();
   await expect(sheet.getByRole("alert")).toHaveText("Pick at least one repository.");
-  await sheet.getByRole("checkbox", { name: /web/ }).check();
+  // A selected row becomes a chip and leaves the checklist.
+  await sheet.getByRole("checkbox", { name: /^web/ }).click();
+  await expect(sheet.getByTestId("new-workspace-repo")).toHaveText("web");
+  const survey = sheet.getByLabel(/Read the repositories first/);
+  await expect(survey).toBeChecked();
+  await survey.uncheck();
   await sheet.getByLabel("What should it work on?").fill("Plan the needle notes");
   await sheet.getByRole("radio", { name: "Supervised", exact: true }).click();
-  await sheet.getByRole("radio", { name: "Full", exact: true }).click();
-  const confirm = sheet.getByRole("alertdialog", { name: "Turn on Full autonomy?" });
-  await confirm.getByRole("button", { name: "Keep Supervised", exact: true }).click();
   await expect(sheet.getByRole("radio", { name: "Supervised", exact: true })).toBeChecked();
   await sheet.getByRole("radio", { name: "Full", exact: true }).click();
-  await confirm.getByRole("button", { name: "Turn on Full", exact: true }).click();
   await expect(sheet.getByRole("radio", { name: "Full", exact: true })).toBeChecked();
   await page.screenshot({ path: testInfo.outputPath("workspace-sheet.png") });
   await sheet.getByRole("button", { name: /^Start/ }).click();
@@ -86,13 +94,30 @@ test("first run selects a repository, creates the workspace on one sheet, and pe
   await expect(welcome).toBeHidden();
   await expect(page.getByTestId("gateway-offer")).toHaveCount(0);
 
-  // Models now live in workspace settings, rather than creation steps.
-  await h.open(page, "/settings/workspaces");
+  const workspaces = `${h.origin_url()}/settings/workspaces`;
+  await page.goto(workspaces);
   const made = page.getByRole("listitem", { name: "Workspace web", exact: true });
   await expect(made.getByTestId("workspace-autonomy")).toHaveText("Full");
   await made.getByTestId("workspace-link").click();
   const settingsUrl = page.url();
   const settings = page.getByTestId("workspace-page");
+  // The creation sheet picks a level directly. Raising a saved workspace to Full needs consent.
+  const autonomy = settings.getByTestId("autonomy");
+  await expect(autonomy.getByRole("radio", { name: "Full" })).toBeChecked();
+  await autonomy.getByRole("radio", { name: "Supervised" }).click();
+  await expect(settings.getByTestId("workspace-autonomy")).toHaveAttribute(
+    "data-autonomy",
+    "supervised",
+  );
+  await autonomy.getByRole("radio", { name: "Full" }).click();
+  const confirm = autonomy.getByRole("alertdialog", { name: "Turn on Full autonomy?" });
+  await confirm.getByRole("button", { name: "Keep Supervised", exact: true }).click();
+  await expect(autonomy.getByRole("radio", { name: "Supervised", exact: true })).toBeChecked();
+  await autonomy.getByRole("radio", { name: "Full", exact: true }).click();
+  await confirm.getByRole("button", { name: "Turn on Full", exact: true }).click();
+  await expect(autonomy.getByRole("radio", { name: "Full" })).toBeChecked();
+  await expect(settings.getByTestId("workspace-autonomy")).toHaveAttribute("data-autonomy", "full");
+
   await expect(settings.getByTestId("worker-model")).toHaveCount(0);
   await expect(
     settings
@@ -121,7 +146,7 @@ test("first run selects a repository, creates the workspace on one sheet, and pe
   ).toContainText("Fake Opus (echo)");
   await expect(page).toHaveURL(settingsUrl);
 
-  await h.open(page, "/settings/workspaces");
+  await page.goto(workspaces);
   await made.getByRole("button", { name: "Workspace web actions", exact: true }).click();
   await page.getByRole("menuitem", { name: "New workspace like this…", exact: true }).click();
   await expect(sheet.getByTestId("new-workspace-from")).toHaveText("Setup from web");

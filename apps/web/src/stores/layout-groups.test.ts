@@ -42,10 +42,6 @@ describe("review requests collapse", () => {
     expect(sanitizeReviewRequestsView({ reviewRequestsCollapsedRepos: "example/api" })).toEqual({});
   });
 
-  it("groups by repository until told otherwise", () => {
-    expect(useLayoutStore.getState().reviewRequestsGrouped).toBe(true);
-  });
-
   it("opens the right panel on Reviews when the list moves there, and leaves that tab with it", () => {
     useLayoutStore.setState({ panelOpen: false });
     useLayoutStore.getState().setReviewRequestsPlacement("panel");

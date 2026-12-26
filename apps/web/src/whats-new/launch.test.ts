@@ -55,14 +55,6 @@ describe("the Recommended models highlight", () => {
     "Scoped on Codex: gpt-6.1-sol · medium → gpt-6.2-sol · medium",
   ])!;
 
-  it("says what moved, and that the user's own picks didn't", () => {
-    expect(item.title).toBe("Recommended models");
-    expect(item.body).toBe(
-      "Model slots that follow the recommendation now use: Scoped on Codex: gpt-6.1-sol · medium → gpt-6.2-sol · medium. Models you picked yourself are unchanged.",
-    );
-    expect(recommendedModelsItem([])).toBeUndefined();
-  });
-
   it("ends the running version's highlights, shown once with that update", () => {
     const releases = withHighlight(RELEASES, "0.3.0", item);
     expect(titles(whatsNewOnLaunch(releases, "0.2.0", "0.3.0", {}))).toEqual([

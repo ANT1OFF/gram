@@ -7,7 +7,9 @@ import type {
   ShellAttention,
   ShellContributions,
   ShellDocument,
+  ShellFrame,
   ShellNavigationGroup,
+  ShellNewForms,
   ShellNavigationItem,
   ShellNavigationPlacement,
   ShellNewEntry,
@@ -56,6 +58,8 @@ export interface EmbedShellState {
   readonly mounted: boolean;
   /** The page at `/` in place of Gram's home. Set once, at mount. */
   readonly home: ComponentType<ShellPageProps> | undefined;
+  /** The embedding app's forms for starting work. Set once, at mount. */
+  readonly newForms: ShellNewForms;
   /** The open sidebar's look, its head and its account. */
   readonly sidebar: ShellSidebar;
   /** The embedding app's cards under its own tools' calls. Set once, at mount. */
@@ -73,6 +77,10 @@ export interface EmbedShellState {
    * (`MountOptions.chrome`). Set once, at mount, whether or not the server's hosted features are on.
    */
   readonly chrome: "window" | "pane";
+  /** The embedding app's own frame around Gram; Gram draws its navigation while undefined. */
+  readonly frame: ShellFrame | undefined;
+  /** Where HTML files are shown as pages (`MountOptions.pageFrame`); nowhere while undefined. */
+  readonly pageFrame: string | undefined;
 }
 
 export const useEmbedShell = create<EmbedShellState>()(() => ({
@@ -90,6 +98,7 @@ export const useEmbedShell = create<EmbedShellState>()(() => ({
   palette: {},
   newEntry: undefined,
   home: undefined,
+  newForms: {},
   sidebar: {},
   toolCards: [],
   document: {},
@@ -97,6 +106,8 @@ export const useEmbedShell = create<EmbedShellState>()(() => ({
   environments: undefined,
   settings: {},
   chrome: "window",
+  frame: undefined,
+  pageFrame: undefined,
 }));
 
 /** What the store holds before anything is added, and again after `unmount`. */
@@ -115,6 +126,7 @@ export const EMPTY_SHELL: EmbedShellState = {
   palette: {},
   newEntry: undefined,
   home: undefined,
+  newForms: {},
   sidebar: {},
   toolCards: [],
   document: {},
@@ -122,6 +134,8 @@ export const EMPTY_SHELL: EmbedShellState = {
   environments: undefined,
   settings: {},
   chrome: "window",
+  frame: undefined,
+  pageFrame: undefined,
 };
 
 /** Whether the app is in another app's pane, drawing no navigation or title bar of its own. */
@@ -384,3 +398,6 @@ export const useMachineFacts = () =>
   useEmbedShell((s) => s.machines.facts)
     ?.slice(0, 5)
     .filter((each) => each.length <= 120) ?? [];
+
+/** The embedding app's own frame, when it draws the navigation around Gram. */
+export const useHostFrame = (): ShellFrame | undefined => useEmbedShell((s) => s.frame);

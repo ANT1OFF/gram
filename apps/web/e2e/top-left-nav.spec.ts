@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { sizeOf } from "./size";
+
 // Settings once in the window in the Orchestrator layout: at the overview's foot beside History
 // while it is shown, clear of the header's two sidebar toggles; at the title bar's left while it is
 // hidden, never both. Usage has one way in, the title bar's
@@ -100,7 +102,7 @@ test("usage has one way in: an icon before any reading, then the meter, which wa
   await expect(page.getByRole("link", { name: "Usage", exact: true })).toHaveCount(1);
   await link.hover();
   await expect(hint).toHaveText("Usage");
-  const box = (await link.boundingBox())!;
+  const box = await sizeOf(link);
   expect(box.width).toBeGreaterThanOrEqual(28);
   expect(box.height).toBeGreaterThanOrEqual(28);
   await link.click();
@@ -124,7 +126,7 @@ test("usage has one way in: an icon before any reading, then the meter, which wa
   );
   await expect(link).toHaveCount(0);
   await expect(meter).not.toHaveAttribute("data-warn");
-  expect((await meter.boundingBox())!.height).toBeGreaterThanOrEqual(28);
+  expect((await sizeOf(meter)).height).toBeGreaterThanOrEqual(28);
 
   await page.evaluate(() =>
     window.gramMock!.simulateUsageLimit({

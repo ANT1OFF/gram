@@ -29,6 +29,7 @@ let asked: string[] = [];
 
 const keeper = (): TokenKeeper => ({
   subject: "person-ada",
+  holds: () => true,
   token: async (scope) => {
     asked.push(scope);
     return tokenFor;

@@ -44,13 +44,6 @@ describe("TaskChip", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/t/started-thread"));
     expect(acceptTask).toHaveBeenCalledExactlyOnceWith("t-1", "task-1");
   });
-  it("says the task starts in a worktree of its own, named or not", () => {
-    expect(where(chip())).toBe("new branch · new worktree");
-    cleanup();
-    expect(where(chip({ branch: "fix/spec", checkout: "new-worktree" }))).toBe(
-      "fix/spec · new worktree",
-    );
-  });
 
   it("says so when the task would share this thread's checkout", () => {
     expect(where(chip({ checkout: "current", branch: "ignored" }))).toBe(

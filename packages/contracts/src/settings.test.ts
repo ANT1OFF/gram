@@ -628,15 +628,7 @@ describe("layout.grid", () => {
 });
 
 describe("panel and focus mode", () => {
-  const decodeSettings = Schema.decodeUnknownSync(Settings);
   const decodePatch = Schema.decodeUnknownSync(SettingsPatch);
-
-  it("defaults the panel and leaves the layout unset", () => {
-    expect(DEFAULT_SETTINGS.panel).toEqual({ side: "right", open: true, width: 352, tab: "diff" });
-    expectRoundTrip(Settings, DEFAULT_SETTINGS);
-    const decoded = decodeSettings(Schema.encodeSync(Settings)(DEFAULT_SETTINGS));
-    expect(decoded.layout).toBeUndefined();
-  });
 
   it("sets and clears Quiet when idle beside the other layout fields", () => {
     const on = applySettingsPatch(
@@ -970,22 +962,37 @@ describe("personal settings", () => {
   it("names the pane grid, and nothing the server acts on", () => {
     expect(PERSONAL_SETTINGS.map(personalSettingKey)).toEqual(["layout.grid"]);
     expect(isPersonalSetting(["layout", "grid"])).toBe(true);
+    expect(isPersonalSetting(["reading", "width"])).toBe(true);
     for (const path of [["layout"], ["layout", "settleAfterDays"], ["grid"], ["logLevel"]])
       expect(isPersonalSetting(path)).toBe(false);
   });
 
   it("splits a patch into a person's own part and the shared part", () => {
-    expect(splitSettingsPatch({ layout: { grid, focusMode: true }, logLevel: "debug" })).toEqual({
+    expect(
+      splitSettingsPatch({ layout: { grid, focusMode: true }, logLevel: "debug" }, false),
+    ).toEqual({
       personal: { layout: { grid } },
       shared: { layout: { focusMode: true }, logLevel: "debug" },
     });
-    expect(splitSettingsPatch({ layout: { grid: null } })).toEqual({
+    expect(splitSettingsPatch({ layout: { grid: null } }, false)).toEqual({
       personal: { layout: { grid: null } },
       shared: {},
     });
-    expect(splitSettingsPatch({ logLevel: "debug" })).toEqual({
+    expect(splitSettingsPatch({ logLevel: "debug" }, true)).toEqual({
       personal: {},
       shared: { logLevel: "debug" },
+    });
+  });
+
+  it("counts how the app looks as a person's own only where they signed in", () => {
+    const patch = { reading: { width: "wide" as const }, layout: { grid, settleAfterDays: 3 } };
+    expect(splitSettingsPatch(patch, true)).toEqual({
+      personal: { reading: { width: "wide" }, layout: { grid } },
+      shared: { layout: { settleAfterDays: 3 } },
+    });
+    expect(splitSettingsPatch(patch, false)).toEqual({
+      personal: { layout: { grid } },
+      shared: { reading: { width: "wide" }, layout: { settleAfterDays: 3 } },
     });
   });
 

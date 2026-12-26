@@ -158,6 +158,11 @@ export const ThreadProfile = Schema.Struct({
   role: Schema.optionalKey(ProfileRole),
   /** Absent: whatever the thread writes is its answer. */
   replies: Schema.optionalKey(ProfileReplies),
+  /**
+   * Nobody follows the thread, as when a program started it: a card left unanswered is declined
+   * after a while, so its agent goes on without. Absent: a card waits for as long as it takes.
+   */
+  unattended: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ThreadProfile = typeof ThreadProfile.Type;
 
@@ -342,6 +347,7 @@ export const profileBindingOf = (profile: ThreadProfile): ThreadProfileBinding =
         ],
       }),
   ...(profile.replies === undefined ? {} : { replies: profile.replies }),
+  ...(profile.unattended === undefined ? {} : { unattended: profile.unattended }),
 });
 
 /**

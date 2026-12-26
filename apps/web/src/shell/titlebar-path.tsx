@@ -15,7 +15,7 @@ import { SEGMENT_SLAB } from "@/lib/selection";
 import { useOrchestratorQuestions } from "@/orchestration/use-orchestrator-questions";
 import { useOpenWork } from "@/orchestration/open-work";
 import { openWorkspaceSettings } from "@/settings/workspace-sheet";
-import { isNewForm, newFormName } from "@/shell/new-form-name";
+import { isNewForm, useNewFormName } from "@/shell/new-form-name";
 import { useRouteThreadId } from "@/shell/route-params";
 import { WorkspaceSwitcher } from "@/shell/workspace-switcher";
 import { usePhone } from "@/lib/use-phone";
@@ -52,6 +52,7 @@ export function TitlebarPath({ solo, narrow }: { solo: boolean; narrow: boolean 
   const pathname = useLocation({ select: (location) => location.pathname });
   const fresh = isNewForm(pathname);
   const noun = useThreadsWorkspaceNoun();
+  const formName = useNewFormName(pathname, noun);
   const workspace = useViewWorkspace();
   const route = useRouteThreadId();
   const place = useEmbedShell((s) =>
@@ -79,7 +80,7 @@ export function TitlebarPath({ solo, narrow }: { solo: boolean; narrow: boolean 
       <Step />
       {fresh && (
         <span aria-current="page" className="px-2 text-body font-medium text-foreground">
-          {newFormName(pathname, noun)}
+          {formName}
         </span>
       )}
       {!fresh && !solo && (

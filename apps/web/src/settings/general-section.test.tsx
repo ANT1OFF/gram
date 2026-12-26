@@ -2,19 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { KeepInTraySetting, LaunchAtLoginSetting, sendWithDescription } from "./general-section";
-
-describe("sendWithDescription", () => {
-  it("names the shortcut once when both composers share it", () => {
-    expect(sendWithDescription("⌘↵", "⌘↵")).toContain("(now ⌘↵)");
-  });
-
-  it("names each when they were bound apart, and says so when one is off", () => {
-    expect(sendWithDescription("⌥S", "⌘↵")).toContain("(now ⌥S in a thread and ⌘↵ on New thread)");
-    expect(sendWithDescription("", "⌘↵")).toContain("turned off in a thread");
-    expect(sendWithDescription("", "")).toContain("(now turned off)");
-  });
-});
+import { KeepInTraySetting, LaunchAtLoginSetting } from "./general-section";
 
 describe("KeepInTraySetting", () => {
   afterEach(() => {

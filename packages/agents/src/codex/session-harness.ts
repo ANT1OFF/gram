@@ -63,6 +63,7 @@ export const harness = (
     readonly steerFailure?: string;
     readonly respond?: Effect.Effect<void>;
     readonly repeatModelCursor?: boolean;
+    readonly machineHolds?: boolean;
   } = {},
 ) => {
   const calls: Array<[string, unknown]> = [];
@@ -271,7 +272,10 @@ export const harness = (
       ),
     messages: Stream.empty,
   };
-  const layer = CodexHostLayer({ newId: options.newId ?? (() => "id-1") }).pipe(
+  const layer = CodexHostLayer({
+    newId: options.newId ?? (() => "id-1"),
+    ...(options.machineHolds === undefined ? {} : { machineHolds: options.machineHolds }),
+  }).pipe(
     Layer.provide(
       Layer.merge(
         Layer.succeed(CodexServers)({

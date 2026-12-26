@@ -2,7 +2,6 @@ import type { ThreadId } from "@gram/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createMockApi } from "./mock";
-import { MOCK_WORKTREES_KEY } from "./mock-worktrees-many";
 import type { ApiServerEvent } from "./types";
 
 afterEach(() => {
@@ -38,29 +37,6 @@ describe("MockApi worktrees", () => {
     const list = await api.listWorktrees(API);
     expect(list.worktrees.some((w) => w.path === EXPERIMENT)).toBe(false);
     await expect(api.worktreeStatus(EXPERIMENT)).rejects.toMatchObject({ _tag: "GitError" });
-  });
-
-  it("lists several removable worktrees when e2e asks for many", async () => {
-    vi.stubGlobal("sessionStorage", {
-      getItem: (key: string) => (key === MOCK_WORKTREES_KEY ? "many" : null),
-    });
-    const api = createMockApi({ speed: 0, autoplay: false });
-    const paths = (await api.listWorktrees(API)).worktrees.map((w) => w.path);
-    expect(paths).toEqual(
-      expect.arrayContaining([
-        EXPERIMENT,
-        `${API}/.worktrees/spike-retry`,
-        `${API}/.worktrees/docs-refresh`,
-        `${API}/.worktrees/perf-probe`,
-      ]),
-    );
-    expect(await api.worktreeStatus(`${API}/.worktrees/docs-refresh`)).toMatchObject({
-      branch: "docs/refresh",
-      changedFiles: 1,
-    });
-    await api.removeWorktree(`${API}/.worktrees/spike-retry`, { force: false });
-    const after = (await api.listWorktrees(API)).worktrees.map((w) => w.path);
-    expect(after).not.toContain(`${API}/.worktrees/spike-retry`);
   });
 
   it("refuses the main checkout and a worktree a thread has open", async () => {

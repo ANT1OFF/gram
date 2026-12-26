@@ -85,6 +85,7 @@ const fakeGate = () => {
       if (holdList !== undefined) await holdList;
       return { kind: "refused", why: "credential-path" };
     },
+    usingAnApp: () => false,
     app: async (payload, signal) => {
       leaves(payload.requestId, signal);
       return { kind: "refused", why: "app-not-lent" };
@@ -93,6 +94,7 @@ const fakeGate = () => {
       cancelled.push(id);
     },
     idle: async () => undefined,
+    stepAway: () => undefined,
     stopAll: (why) => {
       stopped.push(why);
       order.push(`stopped ${why}`);

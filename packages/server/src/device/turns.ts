@@ -17,13 +17,24 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import { ServerConfig } from "../config.ts";
 import { ThreadStore, type ThreadStoreShape } from "../persistence/thread-store.ts";
+import { othersIn } from "../persistence/thread-words.ts";
 import { makeQueueItemId } from "../runtime/runtime-state.ts";
 import { TurnAnswers } from "../runtime/turn-answers.ts";
 import type { Devices, OnlineDevice } from "./devices.ts";
 import { turnGrantHolds } from "./keys.ts";
 import { LentDevices } from "./service.ts";
+
+/** What a person said yes to for as long as a turn lasts: the apps, and the grant they were asked with. */
+export interface AppTask {
+  readonly grant: SignedTurnGrant;
+  readonly apps: ReadonlySet<string>;
+}
+
+/** Why the device refused. `app-cant-start` is `app-unavailable` with its `cantStart`. */
+export type DeviceRefusal = DeviceRefusalReason | "app-cant-start";
 
 /** The one turn of a thread that may ask a person's device, and what it may ask with. */
 export interface DeviceTurn {
@@ -33,10 +44,17 @@ export interface DeviceTurn {
   readonly person: string;
   readonly workspace: string;
   readonly deviceId: DeviceId;
-  /** The grant of their latest message in the turn. */
-  readonly grant: SignedTurnGrant;
+  /**
+   * The grant of their latest message in the turn. Without one the turn may only ask under a
+   * permission the person gave a folder beforehand, which the device alone knows of.
+   */
+  readonly grant?: SignedTurnGrant | undefined;
+  /** Why it has no grant, where it has none. */
+  readonly noGrant?: NoDeviceTurn | undefined;
   /** Requests the device refused for good in this turn, by what they asked. */
-  readonly refused: Map<string, DeviceRefusalReason>;
+  readonly refused: Map<string, DeviceRefusal>;
+  /** The apps open on the device for this turn (`appTask`). */
+  appTask?: AppTask | undefined;
 }
 
 /**
@@ -67,14 +85,17 @@ export interface NoDeviceTurn {
 }
 
 export type DeviceStanding =
-  | { readonly turn: DeviceTurn }
+  | { readonly turn: DeviceTurn; readonly none?: undefined }
   | { readonly turn?: undefined; readonly none: NoDeviceTurn };
 
 export interface DeviceTurnsOptions {
-  readonly devices: Pick<Devices, "list" | "ownedBy">;
+  readonly devices: Pick<Devices, "list" | "ownedBy" | "standingOf">;
   /** The public origin the person signed in to, which a grant must name. */
   readonly origin: string;
-  readonly store: Pick<ThreadStoreShape, "getThread" | "lastTurn" | "listTurns" | "turnMessages">;
+  readonly store: Pick<
+    ThreadStoreShape,
+    "getThread" | "lastTurn" | "listTurns" | "threadWords" | "turnMessages"
+  >;
   readonly now?: () => number;
   /** How often a wait checks that its turn may still ask; a second by default. */
   readonly recheckEvery?: Duration.Duration;
@@ -96,11 +117,12 @@ interface WrittenByPerson {
 
 interface OpenTurn {
   readonly id: TurnId;
-  readonly refused: Map<string, DeviceRefusalReason>;
+  readonly refused: Map<string, DeviceRefusal>;
   hadOtherInput: boolean;
   declinedToLend: boolean;
   offering?: Deferred.Deferred<void> | undefined;
   bound?: { -readonly [K in keyof DeviceTurn]: DeviceTurn[K] } | undefined;
+  beforehand?: DeviceTurn | undefined;
 }
 
 interface Kept {
@@ -162,7 +184,17 @@ const signerOf = (
  * person wrote from a window of their own (`sending`, `steering`), and the latest of those carries
  * a grant in its time. So a message they write in the middle of their own turn keeps it, or gives
  * it, the computer. Another person's message, another thread's, a wake or a notice, or
- * someone else's answer to a card of the turn, ends that for good, and no later message gives a turn it was in the computer.
+ * someone else's answer to a card of the turn or change to what waits on the user, ends that for good, and no later message gives a turn it was in the computer.
+ *
+ * The embedding host's automatic decision on an action (`DecisionHook`) isn't such input, though the
+ * agent reads its reason: it is the rule of whoever runs the server, the same that is asked before
+ * every request to a computer, and it only ever holds the agent back. A person who answers a card
+ * the host asked for is a person answering a card.
+ *
+ * A turn with no such grant may still ask under a permission the person gave a folder beforehand,
+ * whatever began it, where nobody else's words ever entered the thread (`ThreadStore.threadWords`).
+ * It is then sent as that (`DeviceRequestBy.standing`), to the one computer of theirs that is
+ * dialled in and knows such requests, which goes by its own record of what they allowed.
  *
  * Where their latest message came with the app's word that it can be asked again
  * (`DeviceNoGrant.offer`), `wantDevice` has the page that sent it ask the app, once for that message.
@@ -245,11 +277,53 @@ export const makeDeviceTurns = (options: DeviceTurnsOptions) => {
   interface Looked {
     readonly standing: DeviceStanding;
     readonly open?: OpenTurn;
+    /** Every input the open turn has taken is a message of its person's. */
+    readonly allTheirs?: boolean;
     /** Their latest message in the open turn, when every input is theirs. */
     readonly latest?: WrittenByPerson;
   }
 
+  const askedBeforehand = (threadId: ThreadId, open: OpenTurn, noGrant: NoDeviceTurn) =>
+    Effect.gen(function* () {
+      const thread = yield* options.store.getThread(threadId).pipe(Effect.option);
+      if (Option.isNone(thread)) return undefined;
+      const { spawnedBy, role, startedBy } = thread.value;
+      if (spawnedBy !== undefined || role === "dream") return undefined;
+      const words = yield* options.store.threadWords(threadId);
+      const [only, ...more] = words.people;
+      const person = startedBy ?? (role === "orchestrator" && more.length === 0 ? only : undefined);
+      if (person === undefined || othersIn(words, person)) return undefined;
+      const [device, ...others] = options.devices.standingOf(person);
+      if (device === undefined || others.length > 0) return undefined;
+      const { deviceId, workspace } = device;
+      const before = open.beforehand;
+      if (
+        before?.person !== person ||
+        before.deviceId !== deviceId ||
+        before.workspace !== workspace
+      )
+        open.beforehand = {
+          threadId,
+          turnId: open.id,
+          person,
+          workspace,
+          deviceId,
+          refused: open.refused,
+          noGrant,
+        };
+      return open.beforehand;
+    });
+
   const look = (threadId: ThreadId): Effect.Effect<Looked> =>
+    Effect.gen(function* () {
+      const looked = yield* lookAtMessages(threadId);
+      const { open, standing } = looked;
+      if (open === undefined || standing.turn !== undefined) return looked;
+      const turn = yield* askedBeforehand(threadId, open, standing.none);
+      return turn === undefined ? looked : { ...looked, standing: { turn } };
+    });
+
+  const lookAtMessages = (threadId: ThreadId): Effect.Effect<Looked> =>
     Effect.gen(function* () {
       const settling = binding.get(threadId);
       if (settling !== undefined)
@@ -289,7 +363,7 @@ export const makeDeviceTurns = (options: DeviceTurnsOptions) => {
           bound.workspace === device.workspace
         ) {
           bound.grant = grant;
-          return { standing: { turn: bound }, open, latest };
+          return { standing: { turn: bound }, open, latest, allTheirs: true };
         }
         open.bound = {
           threadId,
@@ -300,7 +374,7 @@ export const makeDeviceTurns = (options: DeviceTurnsOptions) => {
           grant,
           refused: open.refused,
         };
-        return { standing: { turn: open.bound }, open, latest };
+        return { standing: { turn: open.bound }, open, latest, allTheirs: true };
       }
       const problem = yield* threadProblem(threadId, person);
       if (problem !== undefined) return { standing: { none: problem }, open };
@@ -310,7 +384,7 @@ export const makeDeviceTurns = (options: DeviceTurnsOptions) => {
         signed === undefined && open.declinedToLend
           ? none("declined", latest.none.how)
           : { none: signed === undefined ? latest.none : { why: "grant-over" } };
-      return { standing, open, latest };
+      return { standing, open, latest, allTheirs: true };
     });
 
   const offerThroughPage = (threadId: ThreadId, open: OpenTurn, latest: WrittenByPerson) =>
@@ -410,13 +484,21 @@ export const makeDeviceTurns = (options: DeviceTurnsOptions) => {
     current: (threadId: ThreadId): Effect.Effect<DeviceTurn | undefined> =>
       Effect.map(look(threadId), ({ standing }) => standing.turn),
     /**
+     * The turn `threadId` is in, while it uses apps its person said yes to: also once the message's
+     * ten minutes are over. It ends with the turn, or as something the person didn't write joins it.
+     */
+    usingApps: (threadId: ThreadId): Effect.Effect<DeviceTurn | undefined> =>
+      Effect.map(look(threadId), ({ allTheirs, open }) =>
+        allTheirs === true && open?.bound?.appTask !== undefined ? open.bound : undefined,
+      ),
+    /**
      * `standing`, once the person was offered to let this turn ask their computer, where their
      * latest message allows an offer. Calls made while one offer is out wait for the same one.
      */
     wantDevice: (threadId: ThreadId): Effect.Effect<DeviceStanding> =>
       Effect.gen(function* () {
         const { standing, open, latest } = yield* look(threadId);
-        if (standing.turn !== undefined || open === undefined || latest === undefined)
+        if (standing.turn?.grant !== undefined || open === undefined || latest === undefined)
           return standing;
         if (open.offering !== undefined) yield* Deferred.await(open.offering);
         else {
@@ -509,7 +591,7 @@ export const makeDeviceTurns = (options: DeviceTurnsOptions) => {
         }
         latest.signed = signed;
         yield* Deferred.succeed(page.answer, answer);
-        return { bound: (yield* look(threadId)).standing.turn !== undefined };
+        return { bound: (yield* look(threadId)).standing.turn?.grant !== undefined };
       }),
   };
 };

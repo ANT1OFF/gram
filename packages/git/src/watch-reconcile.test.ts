@@ -12,7 +12,13 @@ import { Proc } from "./proc.ts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { RECONCILE_MAX_MS, RECONCILE_MS, watchGitState, type GitStateChange } from "./watch.ts";
+import {
+  DEBOUNCE_MS,
+  RECONCILE_MAX_MS,
+  RECONCILE_MS,
+  watchGitState,
+  type GitStateChange,
+} from "./watch.ts";
 
 const model = vi.hoisted(() => ({
   head: "initial",
@@ -190,12 +196,15 @@ describe("macOS watcher reconciliation", () => {
       Object.defineProperty(process, "platform", { value: "linux" });
       const { changes, initial } = yield* start;
       expect(initial.live).toBe(true);
-      for (const callback of model.callbacks) callback(new Error("overflow"), []);
-      // The recompute, after the debounce's real timer, finds the same state and sends it for the
-      // lost watch alone.
-      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 600)));
-      for (let i = 0; i < 20; i++) yield* Effect.yieldNow;
-      expect(yield* latest(changes)).toMatchObject({
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        for (const callback of model.callbacks) callback(new Error("overflow"), []);
+        vi.advanceTimersByTime(DEBOUNCE_MS);
+      } finally {
+        vi.useRealTimers();
+      }
+      // The state is unchanged. Losing the watch alone must cause a new event.
+      expect(yield* Queue.take(changes)).toMatchObject({
         seq: 2,
         live: false,
         state: { head: "initial" },

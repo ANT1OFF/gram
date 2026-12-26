@@ -48,6 +48,7 @@ export const makeMemoryNotices = ({
                 " The machine reports a count and cannot identify the process. If your command " +
                 "was cut off, check its output and side effects. Reduce its concurrency or ask for more " +
                 "room with request_resources before rerunning a heavy step.",
+              wordsFrom: [],
             },
             { steer: "only" },
           )

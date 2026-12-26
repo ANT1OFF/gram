@@ -58,16 +58,33 @@ export function projectFolderStatus(
 }
 
 /**
- * Where a new thread starts: a real, readable folder here, or on a headless server, whose own disk
- * is never browsed, one of its `projects`.
+ * The folder a new thread opens on: what was picked, else the default, else the project used last.
+ * A default a headless server has no project for is passed over: nothing could start there.
+ */
+export const openingFolder = (
+  picked: string | undefined,
+  defaultFolder: string | undefined,
+  projects: ReadonlyArray<{ readonly root: string }>,
+  headless: boolean,
+): string => {
+  const usable =
+    headless && !projects.some((each) => each.root === defaultFolder) ? undefined : defaultFolder;
+  return picked ?? usable ?? projects[0]?.root ?? "";
+};
+
+/**
+ * Where a new thread starts, and whether it can: a real, readable folder here, or on a headless
+ * server, whose own disk is never browsed, one of its `projects`.
  */
 export function useStartFolder(
-  path: string,
+  picked: string | undefined,
+  defaultFolder: string | undefined,
   projects: ReadonlyArray<{ readonly root: string }>,
-): FolderStatus {
+): readonly [path: string, status: FolderStatus] {
   const headless = useLaunchChecks().checks?.headless === true;
+  const path = openingFolder(picked, defaultFolder, projects, headless);
   const browsed = useFolderStatus(headless ? "" : path);
-  return headless ? projectFolderStatus(path, projects) : browsed;
+  return [path, headless ? projectFolderStatus(path, projects) : browsed];
 }
 
 /** Whether `path` is a real, readable folder, checked as the user types. */

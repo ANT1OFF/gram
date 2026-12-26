@@ -1,7 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { openOrchestrator } from "./thread-row";
-
 // A finished worker whose conversation isn't stored here (the realistic mock seeds none for its
 // merged workers) shows what Gram kept of it, not "No messages yet"; a thread that never started
 // still says that.
@@ -112,26 +110,4 @@ test("a finished worker's outcome finds it in History, or resumes from its repor
   await expect(page.getByRole("radio", { name: "Team" })).toBeChecked();
   await expect(page.getByText("Planned by the Gram orchestrator")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Send to team/ })).toBeVisible();
-});
-
-test("a new orchestrator's empty chat says so as every empty view does, with what to do", async ({
-  page,
-}) => {
-  await page.addInitScript(() => sessionStorage.setItem("gram.mock.fresh", "1"));
-  await page.goto("/");
-  await page.getByTestId("overview-sidebar").waitFor();
-  const orchestrator = await page.evaluate(async () => {
-    const mock = window.gramMock!;
-    const home = mock.world.projects()[0]!;
-    const state = await mock.saveWorkspace({
-      name: home.name,
-      projectIds: [home.id],
-      homeProjectId: home.id,
-    });
-    return (await mock.openOrchestrator({ workspaceId: state.workspace.id })).id;
-  });
-  await openOrchestrator(page, orchestrator);
-  const empty = page.getByTestId("transcript-empty");
-  await expect(empty.getByTestId("empty-title")).toHaveText("No messages yet");
-  await expect(empty.getByTestId("empty-line")).toContainText("Say what needs doing");
 });

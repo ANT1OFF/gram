@@ -14,7 +14,7 @@ const upstream = createRequire(resolve(process.argv[2], "package.json"));
 const { Manifest, VERSION } = upstream("release-please");
 const { FileNotFoundError } = upstream("release-please/build/src/errors");
 const { load } = upstream("js-yaml");
-assert.equal(VERSION, "17.6.0", "Test the runtime bundled in the pinned action");
+assert.equal(VERSION, "17.12.0", "Test the runtime bundled in the pinned action");
 // The repository's single first commit, which the v1.0.0 release is tagged on. Invented.
 const baseline = "1".repeat(40);
 const silent = { info() {}, warn() {}, debug() {}, error() {} };
@@ -338,7 +338,7 @@ test("workflow grants write scopes only to pinned API actions on trusted main", 
   assert.equal(appToken.if, "vars.RELEASE_PLEASE_APP_CLIENT_ID != ''");
   assert.equal(
     appToken.uses,
-    "actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510",
+    "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc",
   );
   assert.deepEqual(appToken.with, {
     "client-id": "${{ vars.RELEASE_PLEASE_APP_CLIENT_ID }}",
@@ -348,7 +348,7 @@ test("workflow grants write scopes only to pinned API actions on trusted main", 
   });
   assert.equal(
     release.uses,
-    "googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7",
+    "googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a",
   );
   assert.equal(release.with["skip-github-release"], true);
   assert.equal(release.with.token, "${{ steps.app-token.outputs.token || github.token }}");

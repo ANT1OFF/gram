@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import { kitLoopPeriod } from "./companion-kit.ts";
-import { kitFromParams, kitProblems } from "./companion-kit-rules.ts";
 import { decodeCompanionSkin } from "./companion-skin.ts";
 
 const kitSkin = (kit: unknown, extra: Record<string, unknown> = {}) => ({
@@ -112,34 +111,5 @@ describe("the kit schema", () => {
         expect(
           kitLoopPeriod({ target: "accessory", preset, intensity: 1, duration: 0.75 }, calm),
         ).toBeGreaterThanOrEqual(1600);
-  });
-});
-
-describe("kitFromParams", () => {
-  it("draws Beacon as a squircle with an antenna, a ring and the legacy motion", () => {
-    const kit = kitFromParams({
-      shape: "squircle",
-      eyes: "line",
-      mouth: "flat",
-      accessory: "antenna",
-      mark: "none",
-    });
-    expect(kit.body).toEqual({ kind: "squircle", roundness: 0.625 });
-    expect(kit.accessories).toEqual([{ kind: "antenna" }]);
-    expect(kit.mark.kind).toBe("ring");
-    expect(kit.motion.states.working?.[0]?.preset).toBe("glow");
-    expect(kitProblems(kit, "lively")).toEqual([]);
-  });
-
-  it("keeps Pebble's state mark and no face", () => {
-    const kit = kitFromParams({
-      shape: "circle",
-      eyes: "none",
-      mouth: "none",
-      accessory: "none",
-      mark: "state",
-    });
-    expect(kit.mark.kind).toBe("state");
-    expect(kitProblems(kit, "calm")).toEqual([]);
   });
 });

@@ -208,15 +208,6 @@ describe("AiHelpersSection", () => {
     );
   });
 
-  it("says automatic has no fallback while Luna, its only one, is the model", async () => {
-    const api = mockApi();
-    await onExample(api, { helperModel: "gpt-6-luna" });
-    await renderInRouter(<AiHelpersSection />, { api });
-    expect((await picker("Helper fallback for Personal Gateway")).textContent).toMatch(
-      /Automatic — none, as .+ is the model/,
-    );
-  });
-
   it("starts on the first model where Haiku 5.5 isn't listed, with no fallback", async () => {
     await renderInRouter(<AiHelpersSection />, { api: mockApi() });
     expect((await picker("Helper model for Personal Gateway")).textContent).toContain(

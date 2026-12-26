@@ -354,13 +354,27 @@ const editedByOrchestrator = (item: WaitItem): boolean => {
  * next message. `news` are the items whose state the agent hasn't heard: resolved by the user, the
  * helper or its orchestrator, each told by how it ended (`WaitEnding`) or as deleted, edited by its
  * orchestrator, added or kept by the user, or reopened after the agent was told they were done. The rest of `open` follows as still
- * waiting. `undefined` without news.
+ * waiting. `others` are the news not known to be the user's own doing, told as that.
+ * `undefined` without news.
  */
 export const waitNoteText = (
   news: ReadonlyArray<WaitItem>,
   open: ReadonlyArray<WaitItem>,
+  others: ReadonlySet<WaitId> = new Set(),
 ): string | undefined => {
   if (news.length === 0) return undefined;
+  const told = (
+    items: ReadonlyArray<WaitItem>,
+    did: string,
+    names: (items: ReadonlyArray<WaitItem>) => string,
+  ) => {
+    const users = items.filter((item) => !others.has(item.id));
+    const rest = items.filter((item) => others.has(item.id));
+    return [
+      users.length === 0 ? undefined : `The user ${did}: ${names(users)}.`,
+      rest.length === 0 ? undefined : `Someone who may not be the user ${did}: ${names(rest)}.`,
+    ];
+  };
   const fresh = new Set(news.map((item) => item.id));
   const resolved = news.filter((item) => !waitIsOpen(item));
   const byOrchestrator = resolved.filter((item) => item.resolverThread !== undefined);
@@ -384,13 +398,11 @@ export const waitNoteText = (
   );
   const still = open.filter((item) => !fresh.has(item.id));
   const sentences = [
-    marked.length === 0 ? undefined : `The user marked done: ${named(marked)}.`,
+    ...told(marked, "marked done", named),
     inferred.length === 0
       ? undefined
       : `Gram took the user’s message as marking done: ${named(inferred)}.`,
-    dismissed.length === 0
-      ? undefined
-      : `The user dismissed, without doing it, as no longer needed: ${namedWhy(dismissed)}.`,
+    ...told(dismissed, "dismissed, without doing it, as no longer needed", namedWhy),
     withdrawn.length === 0
       ? undefined
       : `Your orchestrator withdrew from the user's list: ${namedWhy(withdrawn)}.`,
@@ -401,10 +413,8 @@ export const waitNoteText = (
     editedThere.length === 0
       ? undefined
       : `Your orchestrator edited, so it now reads: ${named(editedThere)}.`,
-    added.length === 0
-      ? undefined
-      : `The user added to Waiting on you, to act on themselves: ${named(added)}.`,
-    reopened.length === 0 ? undefined : `The user reopened: ${named(reopened)}.`,
+    ...told(added, "added to Waiting on you, to act on themselves", named),
+    ...told(reopened, "reopened", named),
     still.length === 0 ? undefined : `Still waiting: ${named(still)}.`,
   ].filter((sentence) => sentence !== undefined);
   return sentences.join(" ");

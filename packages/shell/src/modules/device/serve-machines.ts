@@ -91,6 +91,7 @@ const decodeCall = Schema.decodeUnknownOption(
     ),
     sendBy: Schema.optional(Schema.Number.check(Schema.makeFilter(Number.isSafeInteger))),
     account: Schema.optional(Schema.String.check(Schema.isMaxLength(64))),
+    ifHeld: Schema.optional(Schema.Boolean),
   }),
 );
 
@@ -503,13 +504,14 @@ export const answerWorkerMachines = async (
   if (op === "call") {
     const decoded = decodeCall(message);
     if (Option.isNone(decoded)) return respond(MALFORMED);
-    const { call, body, sendBy, account } = decoded.value;
+    const { call, body, sendBy, account, ifHeld } = decoded.value;
     const answered = await device.workerMachineCall(
       origin.value.origin,
       call,
       body,
       sendBy,
       account,
+      ifHeld,
     );
     return respond(
       answered.ok

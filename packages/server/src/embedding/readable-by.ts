@@ -72,10 +72,31 @@ const NO_READERS: ReadonlySet<string> = new Set();
 
 const workspaceReaders = new Map<string, string>();
 
-const foldersOf = new Map<ThreadId, Set<string>>();
+type Machines = Set<string | undefined>;
+
+const foldersOf = new Map<ThreadId, Map<string, Machines>>();
 
 const machinesOf = new Map<ThreadId, Set<string | undefined>>();
-const reposOf = new Map<ThreadId, Set<string>>();
+const reposOf = new Map<ThreadId, Map<string, Machines>>();
+
+const noteAt = (
+  notes: Map<ThreadId, Map<string, Machines>>,
+  id: ThreadId,
+  path: string,
+  machine: string | undefined,
+): void => {
+  let paths = notes.get(id);
+  if (paths === undefined) notes.set(id, (paths = new Map<string, Machines>()));
+  let machines = paths.get(path);
+  if (machines === undefined) paths.set(path, (machines = new Set<string | undefined>()));
+  machines.add(machine);
+};
+
+const pathsOn = (
+  paths: ReadonlyMap<string, Machines>,
+  machine: string | undefined,
+): ReadonlyArray<string> =>
+  [...paths].flatMap(([path, on]) => (machine === undefined || on.has(machine) ? [path] : []));
 
 interface CheckoutAt {
   readonly path: string;
@@ -118,9 +139,7 @@ export const notePrivacy = (
   const paths = [thread.checkout, thread.currentCheckout, ...(thread.extraCheckouts ?? [])];
   for (const each of paths) {
     if (each === undefined || typeof each.path !== "string" || !isAbsolute(each.path)) continue;
-    let folders = foldersOf.get(thread.id);
-    if (folders === undefined) foldersOf.set(thread.id, (folders = new Set()));
-    folders.add(resolve(each.path));
+    noteAt(foldersOf, thread.id, resolve(each.path), machineKey(each.hostId));
     let machines = machinesOf.get(thread.id);
     if (machines === undefined) machinesOf.set(thread.id, (machines = new Set()));
     const machine = machineKey(each.hostId);
@@ -128,11 +147,8 @@ export const notePrivacy = (
       machines.add(machine);
       for (const listener of placedListeners) listener(thread.readableBy, machine);
     }
-    if (typeof each.repoRoot === "string" && isAbsolute(each.repoRoot)) {
-      let repos = reposOf.get(thread.id);
-      if (repos === undefined) reposOf.set(thread.id, (repos = new Set()));
-      repos.add(resolve(each.repoRoot));
-    }
+    if (typeof each.repoRoot === "string" && isAbsolute(each.repoRoot))
+      noteAt(reposOf, thread.id, resolve(each.repoRoot), machine);
   }
 };
 
@@ -172,17 +188,20 @@ export const machineHoldsUnreadable = (
 
 /**
  * Whether any of `paths` (absolute) is in a repository a thread `reader` may not see has a
- * checkout of: another checkout of it shares its `.git`, where that thread's commits are.
+ * checkout of: another checkout of it shares its `.git`, where that thread's commits are. With
+ * `machine`, as `touchesUnreadable` takes it.
  */
 export const sharesRepoWithUnreadable = (
   reader: Reader | undefined,
   paths: ReadonlyArray<string>,
   level: Level = "act",
   onDisk = false,
+  machine?: string | undefined,
 ): boolean => {
   if (paths.length === 0 || !anyPrivate()) return false;
   const repos: Array<string> = [];
-  for (const [id, roots] of reposOf) if (!readerMay(reader, at(id, level))) repos.push(...roots);
+  for (const [id, roots] of reposOf)
+    if (!readerMay(reader, at(id, level))) repos.push(...pathsOn(roots, machine));
   if (repos.length === 0) return false;
   return paths.some((path) => {
     const written = resolve(path);
@@ -202,7 +221,7 @@ export const logLinesFor = (
   if (!anyPrivate()) return lines;
   const hidden: Array<string> = [];
   for (const [id] of known)
-    if (!readerMay(reader, at(id, "read"))) hidden.push(id, ...(foldersOf.get(id) ?? []));
+    if (!readerMay(reader, at(id, "read"))) hidden.push(id, ...(foldersOf.get(id)?.keys() ?? []));
   if (hidden.length === 0) return lines;
   return lines.filter((line) => !hidden.some((needle) => line.includes(needle)));
 };
@@ -465,12 +484,13 @@ const within = (path: string, folder: string): boolean => isInside(folder, path)
 const unreadableFolders = (
   reader: Reader | undefined,
   level: Level,
-  onDisk = false,
+  onDisk: boolean,
+  machine: string | undefined,
 ): ReadonlyArray<string> => {
   const folders: Array<string> = [];
   for (const [id, paths] of foldersOf) {
     if (readerMay(reader, at(id, level))) continue;
-    for (const path of paths) {
+    for (const path of pathsOn(paths, machine)) {
       folders.push(path);
       const real = realOf(path, onDisk);
       if (real !== path) folders.push(real);
@@ -479,15 +499,20 @@ const unreadableFolders = (
   return folders;
 };
 
-/** Whether any of `paths` (absolute) lies in a folder of a thread `reader` may not see. */
+/**
+ * Whether any of `paths` (absolute) lies in a folder of a thread `reader` may not see. With
+ * `machine`, the joined machine a call is certain to read the paths on, only that machine's folders
+ * count: two machines may each hold a repository at one path. Without it, every machine's do.
+ */
 export const touchesUnreadable = (
   reader: Reader | undefined,
   paths: ReadonlyArray<string>,
   level: Level = "act",
   onDisk = false,
+  machine?: string | undefined,
 ): boolean => {
   if (paths.length === 0 || !anyPrivate()) return false;
-  const folders = unreadableFolders(reader, level, onDisk);
+  const folders = unreadableFolders(reader, level, onDisk, machine);
   if (folders.length === 0) return false;
   return paths.some((path) => {
     const written = resolve(path);
@@ -535,7 +560,8 @@ export const pathsMentioned = (
 /**
  * `result` of a listing (`fs.list`, `fs.files`, a worktree list) with no entry inside a folder of a
  * thread `reader` may not see: each array's objects whose `path`, against `base` where relative,
- * lies there are left out. Unchanged while no thread is readable by one person.
+ * lies there are left out. Unchanged while no thread is readable by one person. With `machine`, as
+ * `touchesUnreadable` takes it.
  */
 export const withoutUnreadable = (
   reader: Reader | undefined,
@@ -543,9 +569,10 @@ export const withoutUnreadable = (
   base: string | undefined,
   level: Level = "act",
   onDisk = false,
+  machine?: string | undefined,
 ): unknown => {
   if (!anyPrivate()) return result;
-  const folders = unreadableFolders(reader, level, onDisk);
+  const folders = unreadableFolders(reader, level, onDisk, machine);
   if (folders.length === 0) return result;
   const bases = base === undefined ? [] : [resolve(base), realOf(base, onDisk)];
   const hidden = (path: string): boolean => {

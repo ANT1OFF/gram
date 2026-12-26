@@ -2,6 +2,13 @@ import * as Schema from "effect/Schema";
 
 /** A device lends at most this many apps to a workspace. */
 export const DEVICE_APPS_MOST = 8;
+/**
+ * How long after the person's message a yes that lasts as long as the task may last, whatever the
+ * task does. The server ends it sooner, as the turn does.
+ */
+export const DEVICE_APP_TASK_MOST_MS = 2 * 60 * 60_000;
+/** The same for a yes that covers an app which can run any command, such as a terminal. */
+export const DEVICE_COMMAND_APP_MOST_MS = 60 * 60_000;
 /** One `type` action carries at most this many characters. */
 export const DEVICE_APP_TEXT_MOST = 2_000;
 /** What an app's window reads as, in text, is sent up to this many characters. */
@@ -11,9 +18,11 @@ export const DEVICE_APP_IMAGE_MOST_BYTES = 3 * 1024 * 1024;
 
 const Text = (max: number) => Schema.String.check(Schema.isMaxLength(max));
 
+const AppId = Schema.String.check(Schema.isPattern(/^a-[a-f0-9]{16}$/));
+
 /** A lent app as the server sees it: an opaque id and its name. */
 export const DeviceApp = Schema.Struct({
-  id: Schema.String.check(Schema.isPattern(/^a-[a-f0-9]{16}$/)),
+  id: AppId,
   label: Text(128),
 });
 export type DeviceApp = typeof DeviceApp.Type;
@@ -22,12 +31,27 @@ const Point = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 20_000 })
 const Element = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100_000 }));
 
 /**
- * One step in a lent app. `open` is asked of the person; the rest work only in the app they said
- * yes to, for the same thread and message, until its time is up or they stop it. `x` and `y` are
- * pixels of the last picture, and `element` a number its text gives.
+ * One step in a lent app. `open` is asked of the person; the rest work only in what they said yes
+ * to, for the same thread and message, until its time is up or they stop it. `x` and `y` are
+ * pixels of that app's last picture, and `element` a number its text gives.
+ *
+ * `open` with a `task` asks once for every app the task needs, the one it opens among them. That
+ * yes lasts until the server closes it, as it does when the turn ends, and at most
+ * `DEVICE_APP_TASK_MOST_MS`. Without one it covers the one app, until the message's grant ends. A
+ * device takes a `task` when its hello says `appTasks`.
  */
 export const DeviceAppAction = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("open") }),
+  Schema.Struct({
+    kind: Schema.Literal("open"),
+    task: Schema.optionalKey(
+      Schema.Struct({
+        apps: Schema.Array(AppId).check(
+          Schema.isMinLength(1),
+          Schema.isMaxLength(DEVICE_APPS_MOST),
+        ),
+      }),
+    ),
+  }),
   Schema.Struct({ kind: Schema.Literal("look") }),
   Schema.Struct({
     kind: Schema.Literal("click"),

@@ -335,6 +335,11 @@ export const makeDevices = (options: DevicesOptions = {}) => {
       const entry = online.get(keyOf(deviceId, workspace));
       return entry !== undefined && entry.device.owner.id === owner ? entry.device : undefined;
     },
+    /** `owner`'s devices dialled in now that know requests under a standing permission. */
+    standingOf: (owner: string): ReadonlyArray<OnlineDevice> =>
+      [...online.values()]
+        .map((entry) => entry.device)
+        .filter((device) => device.owner.id === owner && device.hello.standing === true),
     /** Ends every connection, as hosted features turning off or the server stopping does. */
     closeAll: (why: string) => {
       for (const entry of online.values()) entry.close(why);

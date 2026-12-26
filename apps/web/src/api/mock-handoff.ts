@@ -73,7 +73,7 @@ export const failHandoff = (
     type: "notify",
     kind: "needsInput",
     title: `Orchestration paused: the orchestrator stopped on an error (${state.workspace.name})`,
-    body: `${text} Sort that out, then resume it from its chat. Gram also tries again by itself from time to time.`,
+    body: `${text} Sort that out, then resume it from its chat. Gram also tries again by itself, at most 8 hours apart.`,
     threadId: orchestrator.id,
   });
   return {

@@ -197,7 +197,10 @@ function JobEvidence({
             disabled={ask.pending}
             onClick={() =>
               void ask.run(async () => {
-                const result = await api.send(threadId, { text: fixJobMessage(data) });
+                const result = await api.send(threadId, {
+                  text: fixJobMessage(data),
+                  quotesOthers: true,
+                });
                 return result.queued ? "Queued for the agent" : "Sent to the agent";
               })
             }

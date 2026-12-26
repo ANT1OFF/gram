@@ -31,6 +31,8 @@ export interface DeviceLogEntry {
   readonly what: string;
   /** How it was answered: allowed, taken back by the server, or why it was refused. */
   readonly answer: "allowed" | "withdrawn" | DeviceRefusalReason;
+  /** It was allowed beforehand, for when the person is away, and nobody was asked. */
+  readonly standing?: boolean;
   readonly exitCode?: number;
   readonly signal?: string;
   readonly timedOut?: boolean;

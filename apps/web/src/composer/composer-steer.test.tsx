@@ -307,15 +307,6 @@ describe("Composer steer", () => {
     },
   );
 
-  it("keeps Stop the solid pill, its ring turning, while the turn runs", async () => {
-    const { textarea } = await setup();
-    fireEvent.change(textarea, { target: { value: "" } });
-    const stop = screen.getByRole("button", { name: "Stop" });
-    expect(stop.hasAttribute("data-waiting")).toBe(false);
-    expect(stop.className).toContain("bg-foreground");
-    expect(screen.getByTestId("stop-ring")).toBeTruthy();
-  });
-
   it("turns to Queue while ⌥ is down and to Interrupt while ⌘ is, and back to Steer", async () => {
     const { textarea } = await setup();
     fireEvent.change(textarea, { target: { value: "use vitest" } });
@@ -346,14 +337,6 @@ describe("Composer steer", () => {
     );
     // With a draft, ⌘. stops the turn for it in one step; it never stops it bare.
     expect(interrupt).not.toHaveBeenCalled();
-  });
-
-  it("shows the way in before anything is typed, and says it in the empty field", async () => {
-    const { textarea } = await setup();
-    fireEvent.change(textarea, { target: { value: "" } });
-    expect(screen.getByTestId("delivery-button").textContent).toContain("Steer");
-    expect(textarea.placeholder).toMatch(/^Steer the agent…/);
-    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
   });
 
   it("sends the way picked on the chip, for that message only", async () => {

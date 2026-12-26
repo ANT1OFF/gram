@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { BUILT_IN_SKINS, DEFAULT_SKIN_ID, MOTE, PEBBLE } from "../companion-skin";
 import { skinContrastProblems } from "../skin-contrast";
 import bundle from "./companion-presets.json";
 import {
@@ -22,13 +21,6 @@ describe("the presets Gram ships", () => {
   it("have unique ids and each reads on Gram's glass in every mode", () => {
     expect(new Set(SHIPPED_PRESETS.map((skin) => skin.id)).size).toBe(SHIPPED_PRESETS.length);
     for (const skin of SHIPPED_PRESETS) expect(skinContrastProblems(skin, {})).toEqual([]);
-  });
-
-  it("are what the picker offers, with the default icon first", () => {
-    expect(BUILT_IN_SKINS[0]?.id).toBe(DEFAULT_SKIN_ID);
-    expect(BUILT_IN_SKINS.map((skin) => skin.id).toSorted()).toEqual(
-      [...new Set([MOTE.id, PEBBLE.id, ...SHIPPED_PRESETS.map((skin) => skin.id)])].toSorted(),
-    );
   });
 });
 

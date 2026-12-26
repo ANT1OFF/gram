@@ -481,13 +481,14 @@ describe("what the code review asked to hold", () => {
         [
           "-e",
           `const fs = require("node:fs");
-           const [at, outside] = process.argv.slice(1);
-           for (;;) {
+           const [at, outside, parent] = process.argv.slice(1);
+           while (String(process.ppid) === parent) {
              try { fs.renameSync(at, at + ".kept"); fs.symlinkSync(outside, at); } catch {}
              try { fs.unlinkSync(at); fs.renameSync(at + ".kept", at); } catch {}
            }`,
           join(folder.path, "d"),
           outside,
+          String(process.pid),
         ],
         { stdio: "ignore" },
       );

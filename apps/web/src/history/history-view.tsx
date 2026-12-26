@@ -2,7 +2,8 @@ import { Dialog } from "@base-ui/react/dialog";
 import { useState } from "react";
 import { create } from "zustand";
 
-import { lazyPart, useCancelOnEscape } from "@/lib/lazy-part";
+import { lazyPart } from "@/lib/lazy-part";
+import { useOverlayPart } from "@/lib/overlay-part";
 import { returnFocusTo, useOpener } from "@/lib/use-return-focus";
 import { cn } from "@/lib/utils";
 import { PHONE_SHEET } from "@/thread/dialog-shell";
@@ -42,10 +43,9 @@ export const useHistoryStore = create<HistoryState>()((set) => ({
  */
 export function HistoryView() {
   const requested = useHistoryStore((s) => s.open);
-  const body = historyBody.useModule(requested);
-  const open = requested && body !== undefined;
   const close = useHistoryStore((s) => s.close);
-  useCancelOnEscape(requested && body === undefined, close);
+  const body = useOverlayPart(historyBody, requested, close);
+  const open = requested && body !== undefined;
   const opener = useOpener(open);
   const [picked, setPicked] = useState(false);
   return (

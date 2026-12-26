@@ -219,7 +219,7 @@ export const makeWaitWakes = ({
             yield* retry(threadId);
             return undefined;
           }
-          return { text: WAIT_NEWS_TEXT } satisfies UserInput;
+          return { text: WAIT_NEWS_TEXT, wordsFrom: [] } satisfies UserInput;
         }),
       accepted: () => Effect.sync(() => void failing.delete(threadId)),
       failed: (_turnId, reason) => failed(threadId, tried, reason),

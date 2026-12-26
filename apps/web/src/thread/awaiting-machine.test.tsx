@@ -9,12 +9,7 @@ import { formatClockTime } from "@/lib/time";
 import { useMachines } from "@/stores/machines";
 import { useThreadsStore } from "@/stores/threads";
 
-import {
-  AwaitingMachine,
-  AwaitingMachineChip,
-  MachineStarting,
-  resetAskedAgain,
-} from "./awaiting-machine";
+import { AwaitingMachine, MachineStarting, resetAskedAgain } from "./awaiting-machine";
 import { ASKED_LAPSE_MS, WAIT_WORDS } from "./awaiting-machine-model";
 import { MachineChip } from "./machine-chip";
 
@@ -261,13 +256,6 @@ describe("a waiting thread's header chip", () => {
     expect(chip.getAttribute("data-machine-state")).toBe("starting");
     expect(chip.textContent).toBe(WAIT_WORDS.chip.starting);
     expect(document.body.textContent).not.toContain("no longer joined");
-  });
-
-  it("says no machine came", () => {
-    render(<AwaitingMachineChip thread={failed()} />);
-    const chip = screen.getByTestId("pane-machine");
-    expect(chip.getAttribute("data-machine-state")).toBe("no machine");
-    expect(chip.textContent).toBe(WAIT_WORDS.chip.failed);
   });
 });
 

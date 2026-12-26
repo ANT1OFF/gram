@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 
+import { Timers } from "../embedding/timers.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { KeptSessions } from "./kept-sessions.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
@@ -165,6 +166,7 @@ export interface KeptRunningNotice {
 export const stopForShutdown = (post: (progress: ShutdownProgress | KeptRunningNotice) => void) =>
   Effect.gen(function* () {
     const runtimes = yield* ThreadRuntimes;
+    yield* (yield* Timers).keepRegistered;
     yield* runtimes.stopAccepting;
     const agents = yield* runtimes.openSessions;
     yield* Effect.sync(() => post({ type: "shutdown", phase: "sessions", agents, working: 0 }));

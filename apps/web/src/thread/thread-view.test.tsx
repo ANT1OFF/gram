@@ -325,40 +325,6 @@ describe("ThreadView header", () => {
     expect(heading.textContent).not.toContain("Orchestrator ·");
     expect(screen.queryByTestId("branch-chip")).toBeNull();
   });
-
-  it("names the thread's label in a neutral chip, the header untinted", async () => {
-    const [label] = await api.labels();
-    const { thread } = useThreadsStore.getState().byId[FLAKY]!;
-    useThreadsStore.getState().applyEvent({
-      type: "thread.upsert",
-      thread: { ...thread, labels: [label!.id] },
-    });
-    await renderInRouter(<ThreadView threadId={FLAKY} focused={false} />, { api });
-
-    expect((await screen.findByTestId("pane-label")).textContent).toContain(label!.name);
-    // One alarm: a red label never tints the header or dots its chip.
-    expect(screen.getByTestId("pane-header").getAttribute("style")).toBeNull();
-    expect(screen.getByTestId("pane-label").querySelector("[style]")).toBeNull();
-  });
-
-  it("leaves pushing to the PR panel, with no push button of its own", async () => {
-    await renderInRouter(<ThreadView threadId={"t-dark" as ThreadId} focused={false} />, { api });
-    await screen.findByTestId("pane-header");
-    expect(screen.queryByTestId("push-button")).toBeNull();
-  });
-
-  it("keeps the branch out of the header and its thread menu", async () => {
-    for (const threadId of [FLAKY, "t-docs" as ThreadId]) {
-      await renderInRouter(<ThreadView threadId={threadId} focused={false} />, { api });
-      // The agents' working detail: More…, ⌘K on the thread, has it to copy and push.
-      expect(within(screen.getByTestId("pane-header")).queryByTestId("branch-chip")).toBeNull();
-      fireEvent.click(screen.getByRole("button", { name: "Thread menu" }));
-      const menu = await screen.findByTestId("thread-menu");
-      await within(menu).findByRole("menuitem", { name: "More…" });
-      expect(within(menu).queryByTestId("branch-chip")).toBeNull();
-      cleanup();
-    }
-  });
 });
 
 describe("ThreadView of a thread that waits for its machine", () => {

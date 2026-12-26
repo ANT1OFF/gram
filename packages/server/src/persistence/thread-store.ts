@@ -49,7 +49,9 @@ import {
   Palette,
   type PaletteId,
   PendingRequest,
+  KeybindingOverrides,
   PERSONAL_SETTINGS,
+  VIEW_SETTINGS,
   personalSettingKey,
   type PlanItem,
   type ProfileId,
@@ -75,6 +77,7 @@ import {
   ThreadId,
   ThreadNotFound,
   ThreadPlan,
+  type ThreadWords,
   ThreadWake,
   TurnEndReason,
   TurnId,
@@ -104,8 +107,7 @@ import { SqlClient, SqlError } from "../platform/unstable.ts";
 import { MigrationsLayer } from "./migrations.ts";
 import { graduatedAppRow, graduatedSuppliedJson, suppliedOverlay } from "./graduated-settings.ts";
 import { noteForeignCheckouts } from "../host/foreign-paths.ts";
-import { orphanCleanups, queuedMessagesCleanup } from "./boot-cleanup.ts";
-import { pruneHistory } from "./history-prune.ts";
+import { cleanUp, queuedMessagesCleanup } from "./boot-cleanup.ts";
 import { armedByOther, reactivatedClaims } from "./pr-claims.ts";
 import { backfillProjectOrigins, originOfRow, originToRecord } from "./project-origins.ts";
 import { notePrivacy, noteReaders } from "../embedding/readable-by.ts";
@@ -154,10 +156,11 @@ import {
   type StoredPrMergeDecision,
 } from "./pr-merge-decisions.ts";
 import { makeMessageReceipts } from "./message-receipts.ts";
+import { makeThreadWordRows, type WordsAdded, wordsOfMessage } from "./thread-words.ts";
 import { makeWaitRows } from "./wait-rows.ts";
 import { MergeFence, type PendingMerge } from "./merge-fence.ts";
 import { makeThreadList, rememberedRows } from "./thread-list.ts";
-import { DAY_MS } from "../zone-time.ts";
+import { afterStart } from "../platform/after-start.ts";
 import * as Predicate from "effect/Predicate";
 
 /**
@@ -406,8 +409,6 @@ export interface ActorEventEntry {
 export interface ActorEventRecord extends ActorEventEntry {
   readonly seq: number;
 }
-
-const RESOLVED_WAITS_KEPT_MS = 30 * DAY_MS;
 
 /** A thread's plan and the agent's latest todo list, as `thread_plans` keeps them. */
 export interface ThreadPlanRecord {
@@ -678,6 +679,8 @@ export interface ThreadStoreShape extends PrCreationStore, SideChatStore {
     workers?: ReadonlyArray<ClosedWorker>,
   ): Effect.Effect<void>;
   forgetClosed(threadId: ThreadId): Effect.Effect<void>;
+  /** Deletes what `closeThread` kept of a thread, conversation included. A live thread keeps its own. */
+  eraseClosed(threadId: ThreadId): Effect.Effect<void>;
   /** Where a workspace's last closed orchestrator ran (`private-readers.ts` `holderMachinesIn`). */
   closedHolderOf(workspaceId: WorkspaceId): Effect.Effect<ClosedHolder>;
   /**
@@ -842,6 +845,16 @@ export interface ThreadStoreShape extends PrCreationStore, SideChatStore {
   ): Effect.Effect<ReadonlyArray<GramUIMessage>>;
 
   startTurn(threadId: ThreadId, turnId: TurnId, startedAt: number): Effect.Effect<void>;
+  /**
+   * Whose words ever entered the thread. A thread from before this was kept, one that had a turn
+   * under a release that doesn't keep it, and a record that can't be read count as `unknown`.
+   */
+  threadWords(threadId: ThreadId): Effect.Effect<ThreadWords>;
+  /**
+   * Records words before the agent can read them. `upsertMessage` does it for a message's own. A
+   * record only grows, whatever a rewind or an undo removes.
+   */
+  addThreadWords(threadId: ThreadId, added: WordsAdded | undefined): Effect.Effect<void>;
   endTurn(
     turnId: TurnId,
     end: { endedAt: number; reason: TurnEndReason; usage?: UsageSummary },
@@ -949,7 +962,8 @@ export interface ThreadStoreShape extends PrCreationStore, SideChatStore {
   listWaitNews(threadId: ThreadId): Effect.Effect<ReadonlyArray<WaitItem>>;
   /**
    * Records that the agent heard of `items` at `at`, each as given. One resolved or reopened since
-   * it was read is news again: what the agent heard of it is no longer so.
+   * it was read is news again: what the agent heard of it is no longer so. One changed otherwise
+   * (`revision`) stays as it is: news, unless the agent made the change.
    */
   markWaitsTold(
     threadId: ThreadId,
@@ -1018,15 +1032,24 @@ export interface ThreadStoreShape extends PrCreationStore, SideChatStore {
   putSuppliedSettings(patch: SettingsPatch | undefined): Effect.Effect<Settings>;
   /**
    * The settings as `person` reads them: the shared settings, their own view laid over them
-   * (`PERSONAL_SETTINGS`, kept per person in `person_settings`), and what is supplied over both.
-   * A personal setting is read from the person's own rows only, never from the shared row.
+   * (`PERSONAL_SETTINGS` and `VIEW_SETTINGS`, kept per person in `person_settings`), and what is
+   * supplied over both. One of `PERSONAL_SETTINGS` is never read from the shared row; one of
+   * `VIEW_SETTINGS` is, until the person has a row of their own.
    */
   getSettingsFor(person: string): Effect.Effect<Settings>;
   /**
-   * Writes the personal settings `patch` names for `person`, `null` clearing one, and nothing
-   * else of it; answers the settings as that person now reads them.
+   * Writes the settings of their own that `patch` names for `person`, and nothing else of it;
+   * answers the settings as that person now reads them. `null` clears one; of `VIEW_SETTINGS` it
+   * is kept, so that person has the app's default whatever the shared value is.
    */
   putPersonSettings(person: string, patch: SettingsPatch): Effect.Effect<Settings>;
+  /**
+   * The keyboard shortcuts `person` saved for themselves, kept in `person_settings`; `undefined`
+   * until they save any, which leaves them the server's `keybindings.json`.
+   */
+  getPersonKeybindings(person: string): Effect.Effect<KeybindingOverrides | undefined>;
+  /** Replaces the shortcuts of their own `person` keeps; `{}` keeps none changed. */
+  putPersonKeybindings(person: string, bindings: KeybindingOverrides): Effect.Effect<void>;
   /** Read-modify-write in one transaction; `f` answering `undefined` writes nothing. */
   updateSeenConnectors(
     f: (seen: ReadonlyArray<SeenConnector>) => ReadonlyArray<SeenConnector> | undefined,
@@ -1531,14 +1554,14 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
           }
         });
 
-      yield* tx(
-        Effect.gen(function* () {
-          for (const cleanup of orphanCleanups(sql)) yield* cleanup;
-          yield* sql`DELETE FROM wait_items
-            WHERE resolved_at < ${Date.now() - RESOLVED_WAITS_KEPT_MS}`;
-        }),
+      const openedAt = Date.now();
+      const takenOut = new Set<string>();
+      yield* afterStart(
+        Effect.suspend(() => cleanUp(sql, { now: Date.now(), startedAt: openedAt, takenOut })).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+        ),
+        "1 minute",
       );
-      yield* pruneHistory(sql, Date.now());
 
       interface StoredMessageRow {
         readonly id: string;
@@ -1563,6 +1586,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         );
 
       const waitRows = makeWaitRows({ sql, unreadable, run, tx });
+      const wordRows = makeThreadWordRows(sql);
 
       const readPlan = (threadId: string) =>
         Effect.gen(function* () {
@@ -1901,6 +1925,12 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
           Effect.gen(function* () {
             const rev = yield* takeRev(threadId);
             const pending = options?.streaming === true ? rev : null;
+            const words = wordsOfMessage(message);
+            if (words !== undefined) {
+              const known = yield* sql`SELECT 1 FROM messages
+                WHERE thread_id = ${threadId} AND id = ${message.id}`;
+              if (known.length === 0) yield* wordRows.add(threadId, words);
+            }
             yield* sql`INSERT INTO messages
                 (thread_id, id, seq, role, turn_id, message, rev, search_pending)
               VALUES (${threadId}, ${message.id},
@@ -1959,6 +1989,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         Effect.map((r) => graduatedAppRow(r[0]?.value)),
       );
       const SUPPLIED_KEY = "supplied";
+      const KEYBINDINGS_KEY = "keybindings";
       let supplied: { readonly patch: SettingsPatch | undefined } | undefined;
       const readSupplied = Effect.gen(function* () {
         if (supplied !== undefined) return supplied.patch;
@@ -1995,7 +2026,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
           }>`SELECT key, value FROM person_settings WHERE person = ${person}`;
           const held = new Map(rows.map((row) => [row.key, row.value]));
           const patches: Array<SettingsPatch> = [];
-          for (const path of PERSONAL_SETTINGS) {
+          for (const path of [...PERSONAL_SETTINGS, ...VIEW_SETTINGS]) {
             const stored = held.get(personalSettingKey(path));
             if (stored === undefined) continue;
             try {
@@ -2538,6 +2569,8 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                 yield* readThread(thread.id).pipe(Effect.option),
               );
               const incoming = yield* admitted(sql, before, thread, Date.now());
+              if (before === undefined)
+                yield* wordRows.begin(thread.id, thread.agentSessionId !== undefined);
               return yield* writeThread(
                 yield* holdForReservations(
                   before,
@@ -2667,8 +2700,10 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                 SELECT thread_id, id, seq, role, turn_id, message FROM messages
                 WHERE thread_id = ${id}`;
               yield* sql`INSERT INTO closed_turns
-                (id, thread_id, started_at, ended_at, reason, usage, cost_usd, checkpoint_ref)
-                SELECT id, thread_id, started_at, ended_at, reason, usage, cost_usd, checkpoint_ref
+                (id, thread_id, started_at, ended_at, reason, usage, cost_usd, checkpoint_ref,
+                  words_kept)
+                SELECT id, thread_id, started_at, ended_at, reason, usage, cost_usd, checkpoint_ref,
+                  words_kept
                 FROM turns WHERE thread_id = ${id}`;
               for (const table of [
                 "queue_items",
@@ -2698,8 +2733,10 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                 SELECT thread_id, id, seq, role, turn_id, message, ${rev} FROM closed_messages
                 WHERE thread_id = ${id} ORDER BY seq`;
               yield* sql`INSERT INTO turns
-                (id, thread_id, started_at, ended_at, reason, usage, cost_usd, checkpoint_ref)
-                SELECT id, thread_id, started_at, ended_at, reason, usage, cost_usd, checkpoint_ref
+                (id, thread_id, started_at, ended_at, reason, usage, cost_usd, checkpoint_ref,
+                  words_kept)
+                SELECT id, thread_id, started_at, ended_at, reason, usage, cost_usd, checkpoint_ref,
+                  words_kept
                 FROM closed_turns WHERE thread_id = ${id}`;
               yield* purgeHistory(id);
             }),
@@ -2753,6 +2790,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
             for (const row of rows) {
               const decoded = decodeStored(Thread, row.data);
               if (!decoded.ok) continue;
+              takenOut.add(row.thread_id);
               yield* sql`DELETE FROM closed_threads WHERE thread_id = ${row.thread_id}`;
               const workers =
                 row.workers === null ? undefined : decodeStored(ClosedWorkers, row.workers);
@@ -2775,6 +2813,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
               if (row === undefined) return undefined;
               const decoded = decodeStored(Thread, row.data);
               if (!decoded.ok) return undefined;
+              takenOut.add(threadId);
               yield* sql`DELETE FROM closed_threads WHERE thread_id = ${threadId}`;
               const workers =
                 row.workers === null ? undefined : decodeStored(ClosedWorkers, row.workers);
@@ -2792,6 +2831,15 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
               yield* sql`DELETE FROM closed_threads WHERE thread_id = ${threadId}`;
               yield* sql`DELETE FROM message_receipts WHERE thread_id = ${threadId}
                 AND thread_id NOT IN (SELECT id FROM threads)`;
+            }),
+          ),
+        eraseClosed: (threadId) =>
+          tx(
+            Effect.gen(function* () {
+              yield* rememberPrivate("closed_threads", [threadId]);
+              yield* sql`DELETE FROM closed_threads WHERE thread_id = ${threadId}`;
+              yield* purgeHistory(threadId);
+              yield* wordRows.forget(threadId);
             }),
           ),
 
@@ -3082,6 +3130,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                 (message): GramUIMessage => ({ ...message, id: randomUUID() }),
               );
               const rev = yield* takeRev(to, true);
+              yield* wordRows.add(to, { threads: [from] });
               for (const [index, message] of copies.entries()) {
                 yield* sql`INSERT INTO messages (thread_id, id, seq, role, turn_id, message, rev)
                   VALUES (${to}, ${message.id}, ${index + 1}, ${message.role}, NULL,
@@ -3093,9 +3142,12 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
 
         startTurn: (threadId, turnId, startedAt) =>
           run(
-            sql`INSERT INTO turns (id, thread_id, started_at)
-              VALUES (${turnId}, ${threadId}, ${startedAt})`,
+            sql`INSERT INTO turns (id, thread_id, started_at, words_kept)
+              VALUES (${turnId}, ${threadId}, ${startedAt}, 1)`,
           ),
+        threadWords: (threadId) => run(wordRows.read(threadId)),
+        addThreadWords: (threadId, added) =>
+          added === undefined ? Effect.void : tx(wordRows.add(threadId, added)),
         endTurn: (turnId, { endedAt, reason, usage }) =>
           run(
             sql`UPDATE turns SET ended_at = ${endedAt}, reason = ${reason},
@@ -3381,13 +3433,16 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         putPersonSettings: (person, patch) =>
           tx(
             Effect.gen(function* () {
-              const encoded = Schema.encodeSync(SettingsPatch)(splitSettingsPatch(patch).personal);
-              for (const path of PERSONAL_SETTINGS) {
+              const encoded = Schema.encodeSync(SettingsPatch)(
+                splitSettingsPatch(patch, true).personal,
+              );
+              for (const path of [...PERSONAL_SETTINGS, ...VIEW_SETTINGS]) {
                 const section = fieldsOf(encoded).get(path[0]);
                 if (!Predicate.isObject(section) || !(path[1] in section)) continue;
                 const value = section[path[1]];
                 const key = personalSettingKey(path);
-                if (value === null || value === undefined) {
+                const clears = value === null && PERSONAL_SETTINGS.includes(path);
+                if (clears || value === undefined) {
                   yield* sql`DELETE FROM person_settings WHERE person = ${person} AND key = ${key}`;
                 } else {
                   yield* sql`INSERT INTO person_settings (person, key, value)
@@ -3397,6 +3452,27 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
               }
               return yield* readSettingsFor(person);
             }),
+          ),
+        getPersonKeybindings: (person) =>
+          run(
+            Effect.gen(function* () {
+              const rows = yield* sql<{ value: string }>`SELECT value FROM person_settings
+                WHERE person = ${person} AND key = ${KEYBINDINGS_KEY}`;
+              const stored = rows[0]?.value;
+              if (stored === undefined) return undefined;
+              return yield* readableRow(
+                unreadable,
+                "person_settings",
+                KEYBINDINGS_KEY,
+                decodeStored(KeybindingOverrides, stored),
+              );
+            }),
+          ),
+        putPersonKeybindings: (person, bindings) =>
+          run(
+            sql`INSERT INTO person_settings (person, key, value)
+              VALUES (${person}, ${KEYBINDINGS_KEY}, ${JSON.stringify(bindings)})
+              ON CONFLICT (person, key) DO UPDATE SET value = excluded.value`.pipe(Effect.asVoid),
           ),
         getSuppliedSettings: run(readSupplied),
         putSuppliedSettings: (patch) =>

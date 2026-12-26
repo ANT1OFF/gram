@@ -7,6 +7,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 import { OVERVIEW_STOP } from "@/shell/focus-regions";
 import { useShowingNotFound } from "@/shell/not-found";
+import { useThreadsStore } from "@/stores/threads";
 
 import { Glide } from "./glide";
 import { useStripOpen } from "./strip-open";
@@ -555,12 +556,17 @@ export function useEmbedPageTitle(): string | undefined {
 
 /**
  * The page's name for the browser tab an embedding app titles: the title bar's (`useEmbedPageTitle`),
- * else the section of Gram's own the window is in, such as Settings.
+ * else the section of Gram's own the window is in, such as Settings, or the title of the open thread.
  */
 export function useEmbedDocumentName(): string | undefined {
   const title = useEmbedPageTitle();
   const path = useMatches({ select: (matches) => matches.at(-1)?.fullPath as string | undefined });
+  const { threadId } = useParams({ strict: false });
+  const thread = useThreadsStore((s) =>
+    path === "/t/$threadId" && threadId !== undefined ? s.byId[threadId]?.thread.title : undefined,
+  );
   if (title !== undefined) return title;
+  if (thread) return thread;
   return path === "/settings" || path?.startsWith("/settings/") === true ? "Settings" : undefined;
 }
 

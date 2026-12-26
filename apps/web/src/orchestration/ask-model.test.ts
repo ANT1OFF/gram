@@ -63,11 +63,6 @@ describe("the ask stack's asks", () => {
     expect(askOf(solo!).context).toBe("Title of s");
   });
 
-  it("names one worker by its title alone, and its feature only over several of its workers", () => {
-    const [one] = groupInbox([entry("a", "mail", push("r-a"))]);
-    expect(askOf(one!).context).toBe("Title of a");
-  });
-
   it("makes equal pushes one ask that says what they do, holds the exact command and answers them all", () => {
     const [group] = groupInbox([
       entry("a", "mail", push("r-a")),

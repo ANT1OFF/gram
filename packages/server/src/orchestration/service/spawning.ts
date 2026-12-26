@@ -22,7 +22,6 @@ import {
   resolveSessionModel,
   type Thread,
   type ThreadId,
-  type UserInput,
   type WorkspaceId,
   pauseLiftedBy,
 } from "@gram/contracts";
@@ -30,6 +29,7 @@ import { profileFilesOf } from "@gram/contracts/server";
 import { OWNERS_DIFFER, sameOwner } from "../../host/ownership.ts";
 import { samePath } from "@gram/git";
 import * as Clock from "effect/Clock";
+import { briefInput } from "../brief-input.ts";
 import * as Effect from "effect/Effect";
 import { heldCheckoutPaths } from "../../runtime/create-in-checkout.ts";
 import { workerBrowserProblem } from "../../runtime/browser-status.ts";
@@ -560,16 +560,7 @@ export const makeSpawning = (kit: OrchestrationKit, deps: SpawningDeps) => {
                   }),
                 )
               : undefined;
-          const brief: UserInput = {
-            text: input.brief,
-            origin: {
-              threadId: caller.id,
-              title: caller.title,
-              depth: 1,
-              role: "orchestrator",
-              ...(askedBy === undefined ? {} : { askedBy }),
-            },
-          };
+          const brief = briefInput(input, caller, askedBy);
           const existing = requestedId === undefined ? undefined : yield* findThread(requestedId);
           if (existing !== undefined) {
             if (existing.spawnedBy === undefined || existing.workspaceId !== workspaceId) {

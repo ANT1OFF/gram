@@ -706,7 +706,7 @@ describe("sign-in through a fronting proxy", () => {
           expect(
             yield* refusal(
               veraClient["settings.set"]({
-                patch: { layout: { grid: grid("vera-a", "vera-b"), focusMode: true } },
+                patch: { layout: { grid: grid("vera-a", "vera-b"), quietWhenIdle: true } },
               }),
             ),
           ).toContain(VIEWER_REFUSAL);
@@ -719,13 +719,78 @@ describe("sign-in through a fronting proxy", () => {
           expect(
             yield* refusal(
               graceClient["settings.set"]({
-                patch: { layout: { grid: grid("grace-a", "grace-b"), focusMode: true } },
+                patch: { layout: { grid: grid("grace-a", "grace-b"), quietWhenIdle: true } },
               }),
             ),
           ).toContain(DEPLOYMENT_REFUSAL);
           expect((yield* graceClient["settings.get"]()).layout).toEqual({
             grid: grid("grace-left", "grace-right"),
           });
+
+          // How the app looks is their own too, a viewer's as much as a member's.
+          const reads = (whose: typeof adaClient) =>
+            Effect.map(whose["settings.get"](), (settings) => settings.reading);
+          yield* graceClient["settings.set"]({
+            patch: { reading: { width: "wide", textSize: 16 }, sidebar: { width: 300 } },
+          });
+          yield* veraClient["settings.set"]({ patch: { reading: { width: "full" } } });
+          expect(yield* reads(graceClient)).toEqual({ width: "wide", textSize: 16 });
+          expect((yield* graceClient["settings.get"]()).sidebar.width).toBe(300);
+          expect(yield* reads(veraClient)).toEqual({ width: "full" });
+          expect(yield* reads(adaClient)).toBeUndefined();
+
+          // Shortcuts too: each starts from the server's file, which nobody's save touches.
+          const shortcuts = (whose: typeof adaClient) =>
+            Effect.map(whose["keybindings.get"](), (state) => state.bindings);
+          const file = yield* shortcuts(adaClient);
+          const adaKeys: Array<unknown> = [];
+          const graceKeys: Array<unknown> = [];
+          for (const [whose, keys] of [
+            [adaOtherTab, adaKeys],
+            [graceClient, graceKeys],
+          ] as const)
+            yield* Effect.forkScoped(
+              Stream.runForEach(whose["events.subscribe"](), (event) =>
+                Effect.sync(() => {
+                  if (event.type === "threads.snapshot") keys.push("ready");
+                  if (event.type === "keybindings.changed") keys.push(event.keybindings.bindings);
+                }),
+              ),
+            );
+          yield* waitReal(
+            "both to listen",
+            Effect.sync(() => adaKeys.includes("ready") && graceKeys.includes("ready")),
+          );
+          const adaOwn = yield* adaClient["keybindings.set"]({
+            bindings: { "sidebar.toggle": "Mod+Shift+B" },
+          });
+          expect(adaOwn.bindings).toEqual({ "sidebar.toggle": "mod+shift+b" });
+          yield* waitReal(
+            "Ada's other tab to hear of it",
+            Effect.sync(() => adaKeys.length > 1),
+          );
+          yield* veraClient["keybindings.set"]({ bindings: { "panel.toggle": null } });
+          expect(yield* shortcuts(adaOtherTab)).toEqual({ "sidebar.toggle": "mod+shift+b" });
+          expect(yield* shortcuts(veraClient)).toEqual({ "panel.toggle": null });
+          expect(yield* shortcuts(graceClient)).toEqual(file);
+          const broken = adaClient["keybindings.set"]({ bindings: { "panel.toggle": "mod+" } });
+          expect((yield* Effect.flip(broken))._tag).toBe("InvalidState");
+          // The file changes: Grace has none of her own and takes it, Ada keeps hers.
+          yield* hub.publish({
+            type: "keybindings.changed",
+            keybindings: { path: "/k.json", bindings: { "focus.toggle": "mod+j" }, problems: [] },
+          });
+          yield* waitReal(
+            "both to hear of the file",
+            Effect.sync(() => adaKeys.length > 2 && graceKeys.length > 1),
+          );
+          expect(graceKeys).toEqual(["ready", { "focus.toggle": "mod+j" }]);
+          expect(adaKeys.slice(1)).toEqual([
+            { "sidebar.toggle": "mod+shift+b" },
+            { "sidebar.toggle": "mod+shift+b" },
+          ]);
+          yield* adaClient["keybindings.set"]({ bindings: {} });
+          expect(yield* shortcuts(adaClient)).toEqual({});
 
           // Clearing is a person's own as well.
           yield* adaClient["settings.set"]({ patch: { layout: { grid: null } } });

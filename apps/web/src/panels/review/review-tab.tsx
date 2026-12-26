@@ -271,6 +271,7 @@ function BulkActions({
               void address.run(async () => {
                 const result = await api.send(threadId, {
                   text: addressBlockersMessage(prNumber, blockers),
+                  quotesOthers: true,
                 });
                 return result.queued ? "Queued for the agent" : "Sent to the agent";
               })

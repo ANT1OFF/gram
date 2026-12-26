@@ -100,9 +100,4 @@ describe("a thread's trace", () => {
     fireEvent.click(screen.getByTestId("trace-close"));
     expect(onClose).toHaveBeenCalled();
   });
-
-  it("says so when a turn made no tool calls", () => {
-    show("turn-2");
-    expect(screen.getByTestId("trace-empty").textContent).toContain("no tool calls");
-  });
 });

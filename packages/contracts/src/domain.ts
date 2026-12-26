@@ -31,6 +31,7 @@ import {
   TurnId,
   WorkspaceId,
 } from "./ids.ts";
+import { InputAuthor, WordsFields } from "./thread-words.ts";
 import {
   MessageOrigin,
   OrchestrationDigest,
@@ -804,6 +805,8 @@ export const ThreadProfileBinding = Schema.Struct({
   models: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Absent: whatever it writes is its answer. */
   replies: Schema.optionalKey(ProfileReplies),
+  /** Nobody follows it: a card left unanswered is declined in time. Absent: it waits for a person. */
+  unattended: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ThreadProfileBinding = typeof ThreadProfileBinding.Type;
 
@@ -1299,10 +1302,6 @@ export const IdleCompactNotice = Schema.Struct({
 });
 export type IdleCompactNotice = typeof IdleCompactNotice.Type;
 
-/** Who wrote a user-role input: the user at a Gram surface, or Gram itself (a notice). */
-export const InputAuthor = Schema.Literals(["user", "server"]);
-export type InputAuthor = typeof InputAuthor.Type;
-
 export const UserInput = Schema.Struct({
   text: Schema.String,
   attachments: Schema.optionalKey(Schema.Array(Attachment)),
@@ -1334,6 +1333,7 @@ export const UserInput = Schema.Struct({
    * notice queued by its key alone, which is Gram's. Only `user` is ever taken as the user's own words.
    */
   author: Schema.optionalKey(InputAuthor),
+  ...WordsFields,
   /**
    * What the person was in on their own screen as they sent it from the companion, read when they
    * sent it: the agent reads it as one line above the text, the transcript as a note under it.

@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 
+import { retryUntilLoaded } from "./code-loads";
 import { useSubscription } from "./effects";
 
 /**
@@ -12,12 +13,14 @@ export interface LazyPart<T> {
   readonly preload: () => Promise<T>;
   /** The module if it has loaded, without asking for it. */
   readonly current: () => T | undefined;
+  /** Tells `listener` when the module loads. */
+  readonly subscribe: (listener: () => void) => () => void;
   /**
-   * The module once loaded, asking for it while `wanted`. A surface that opens over the app passes
-   * its open flag, and opens once this returns the module: it then opens the way it always did, with
-   * its enter transition and initial focus, rather than as an empty frame that fills in. Named as a
-   * hook, not `use`, which the React Compiler takes for React's own `use()` and lets run
-   * conditionally.
+   * The module once loaded, asking for it while `wanted`, and again after a failure. A surface that
+   * opens over the app passes its open flag, and opens once this returns the module: it then opens
+   * the way it always did, with its enter transition and initial focus, rather than as an empty
+   * frame that fills in. Named as a hook, not `use`, which the React Compiler takes for React's own
+   * `use()` and lets run conditionally.
    */
   readonly useModule: (wanted: boolean) => T | undefined;
 }
@@ -53,11 +56,21 @@ export function lazyPart<T>(load: () => Promise<T>): LazyPart<T> {
     const module = useSyncExternalStore(subscribe, current, current);
     const missing = wanted && module === undefined;
     useEffect(() => {
-      if (missing) preload().catch((error: unknown) => console.error("lazy part: load", error));
+      if (!missing) return;
+      let wantedStill = true;
+      let stop: (() => void) | undefined;
+      preload().catch((error: unknown) => {
+        console.error("lazy part: load", error);
+        if (wantedStill) stop = retryUntilLoaded(preload);
+      });
+      return () => {
+        wantedStill = false;
+        stop?.();
+      };
     }, [missing]);
     return module;
   };
-  const part: LazyPart<T> = { preload, current, useModule };
+  const part: LazyPart<T> = { preload, current, subscribe, useModule };
   parts.push(part);
   return part;
 }

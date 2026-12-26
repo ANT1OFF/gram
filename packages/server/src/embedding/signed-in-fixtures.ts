@@ -29,6 +29,8 @@ export const fakeApp = (options: {
     readonly formerAccounts: ReadonlyArray<string>;
   }>;
   readonly answer: (call: Call) => { readonly status: number; readonly body: unknown };
+  /** Whether the app holds a token already: a call that asks for one held is refused without. */
+  readonly held?: () => boolean;
   readonly relayed?: (name: string, toServer: (message: unknown) => void) => void;
   readonly fromServer?: (message: Record<string, unknown>) => void;
 }) => {
@@ -53,6 +55,8 @@ export const fakeApp = (options: {
       asked.push(op);
       if (op === "server") respond({ ok: true, ...(options.server ?? { server: SERVER }) });
       else if (op === "marks") respond({ ok: true, marks: options.marks?.() ?? [] });
+      else if (op === "call" && message["ifHeld"] === true && options.held?.() === false)
+        respond({ ok: false, why: "not in use" });
       else if (op === "call") {
         const call = {
           call: message["call"] as string,

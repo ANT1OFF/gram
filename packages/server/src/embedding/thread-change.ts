@@ -1,4 +1,5 @@
 import { InvalidState, type LabelId, type Thread, ThreadId } from "@gram/contracts";
+import { noteActed } from "../rpc/acted-words.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -101,6 +102,8 @@ export const ThreadChangeInboundLive = Layer.effectDiscard(
           if (!readerMay(reader, readableByOf(id))) return refusal(409, ONLY_READS);
           if (!(yield* mayReachThread(store.getThread, ownerOf, id)))
             return refusal(409, NOT_YOUR_MACHINE);
+          if (decoded.value.title !== undefined)
+            yield* noteActed(store, person.id, { threadId: id });
           yield* changeOne(thread, decoded.value);
           yield* store.appendActorEvents(
             actorEventsOf(

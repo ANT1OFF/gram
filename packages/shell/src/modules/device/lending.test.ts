@@ -12,6 +12,7 @@ import {
 import { DeviceRpcs } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -19,6 +20,7 @@ import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AllowedBeforehand } from "./beforehand.ts";
 import { checkLendable } from "./folders.ts";
 import type { AskAnswer, AskRequest, GateFolder } from "./gate.ts";
 import { makeGrantLedger } from "./grants.ts";
@@ -90,6 +92,7 @@ const fakeKeeper = (lastsMs: { value: number }, elapsed: () => number) => {
     },
     unsaved: () => false,
     settle: async () => undefined,
+    holds: () => false,
     token: async (scope) => keeper.fresh(scope),
     fresh: async (scope): Promise<TokenFor> => {
       asked.push(scope);
@@ -137,7 +140,12 @@ const until = (done: () => boolean, what: string) =>
 
 /** The device lending to a fake control plane, which takes each dial as the device makes it. */
 const setUp = async (
-  options: { lastsMs?: number; dialFails?: boolean; retryFirstMs?: number } = {},
+  options: {
+    lastsMs?: number;
+    dialFails?: boolean;
+    retryFirstMs?: number;
+    beforehand?: AllowedBeforehand;
+  } = {},
 ) => {
   const key = devicePrivateKeyFrom(generateDeviceKey().privateKeyPem);
   const deviceId = deviceIdOf(devicePublicKeyText(key));
@@ -149,6 +157,8 @@ const setUp = async (
   const limits = makeAskLimits(elapsed);
   const state = {
     present: true,
+    unlocked: true,
+    awake: true,
     workspaces: [
       { id: "w1", folders: new Map([[FOLDER_ID, folder]]), capabilities: ["read", "exec"] },
     ] as Array<LentWorkspace>,
@@ -161,6 +171,7 @@ const setUp = async (
     pair: Effect.Success<ReturnType<typeof socketPair>>;
   }> = [];
   const connections: Array<string> = [];
+  const using: Array<AbortController> = [];
   const scope = await Effect.runPromise(Scope.make());
   const lending = await Effect.runPromise(
     makeServerLending({
@@ -174,7 +185,22 @@ const setUp = async (
       grants,
       limits,
       workspaces: () => state.workspaces,
-      present: () => state.present,
+      present: () => state.present && state.unlocked,
+      unlocked: () => state.unlocked,
+      awake: () => state.awake,
+      ...(options.beforehand === undefined ? {} : { beforehand: options.beforehand }),
+      appHost: {
+        lent: () => new Map(),
+        open: async () => {
+          const over = new AbortController();
+          using.push(over);
+          return {
+            act: async () => ({ kind: "seen", title: "Budget", text: "" }),
+            end: () => over.abort("ended"),
+            over: over.signal,
+          };
+        },
+      },
       ask: (request) => state.answer(request),
       environment: () => ({ env: { PATH: process.env.PATH ?? "/bin" }, secrets: [] }),
       log: async () => undefined,
@@ -225,6 +251,7 @@ const setUp = async (
     limits,
     lasts,
     connections,
+    using,
     close,
     deviceId,
     key,
@@ -232,6 +259,58 @@ const setUp = async (
 };
 
 describe.skipIf(process.platform === "win32")("lending to a hosted server", () => {
+  it("stays connected while the person is away only where they allowed a folder for that, until the machine sleeps", async () => {
+    let allowed = true;
+    const { lending, state, dials, client, request, close } = await setUp({
+      beforehand: {
+        any: (workspace) => allowed && workspace === "w1",
+        allow: async () => ({ ended: new AbortController().signal, release: () => undefined }),
+      },
+    });
+    state.answer = () => new Promise(() => undefined);
+    const [w1] = state.workspaces;
+    state.workspaces = [{ ...w1!, id: "w2" }, w1!];
+    lending.sync();
+    await until(() => dials.length === 2, "two dials");
+    expect(dials[1]!.url.href).toContain("workspace=w1");
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const rpc = yield* client();
+        expect(yield* rpc["device.hello"]()).toMatchObject({ standing: true });
+        const { grant: _, ...withoutGrant } = request("r1");
+        const asked = yield* rpc["device.files.read"]({
+          ...request("r2"),
+          path: "README.md",
+          maxBytes: 10,
+        }).pipe(Effect.forkScoped);
+        yield* Effect.sleep(50);
+        state.present = false;
+        lending.sync();
+        expect(yield* Fiber.join(asked)).toEqual({ kind: "refused", why: "away" });
+        expect(
+          yield* rpc["device.files.read"]({
+            ...withoutGrant,
+            standing: true,
+            path: "README.md",
+            maxBytes: 10,
+          }),
+        ).toMatchObject({ kind: "read", standing: true });
+        yield* Effect.promise(() => until(() => lending.running().length === 1, "a hang-up"));
+        expect(lending.running()).toEqual(["w1"]);
+      }).pipe(Effect.scoped),
+    );
+    state.awake = false;
+    lending.sync();
+    await until(() => lending.running().length === 0, "a hang-up as it sleeps");
+    state.awake = true;
+    lending.sync();
+    await until(() => lending.running().length === 1, "a dial once it is awake");
+    allowed = false;
+    lending.sync();
+    await until(() => lending.running().length === 0, "a hang-up once nothing is allowed");
+    await close();
+  });
+
   it("dials each lent workspace with signed headers, and serves its requests", async () => {
     const { lending, dials, client, request, close, deviceId, key } = await setUp();
     lending.sync();
@@ -305,6 +384,146 @@ describe.skipIf(process.platform === "win32")("lending to a hosted server", () =
     const ended = await answer;
     expect(ended).not.toEqual({ kind: "read" });
     expect(dials).toHaveLength(1);
+    await close();
+  });
+
+  it("stays through a still mouse while a thread uses an app, for that alone, and not a lock", async () => {
+    const { lending, state, dials, client, request, using, close } = await setUp();
+    const appId = "a-0123456789abcdef";
+    const identity = "com.apple.iWork.Numbers";
+    state.workspaces = [
+      {
+        id: "w1",
+        folders: new Map([[FOLDER_ID, folder]]),
+        capabilities: ["read", "exec"],
+        apps: new Map([[appId, { label: "Numbers", identity }]]),
+      },
+    ];
+    lending.sync();
+    await until(() => dials.length === 1, "a dial");
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const rpc = yield* client();
+        const { folderId, ...by } = request("r1");
+        const open = { kind: "open", task: { apps: [appId] } } as const;
+        expect(yield* rpc["device.app"]({ ...by, appId, action: open })).toMatchObject({
+          kind: "seen",
+        });
+        state.present = false;
+        lending.sync();
+        const look = { ...by, requestId: "r2", appId, action: { kind: "look" } as const };
+        expect(yield* rpc["device.app"](look)).toMatchObject({ kind: "seen" });
+        expect(
+          yield* rpc["device.files.read"]({
+            ...request("r3"),
+            folderId,
+            path: "README.md",
+            maxBytes: 10,
+          }),
+        ).toEqual({ kind: "refused", why: "away" });
+      }).pipe(Effect.scoped, Effect.ensuring(Effect.sync(() => (state.unlocked = false)))),
+    );
+    lending.sync();
+    await until(() => lending.running().length === 0, "the connection ends");
+    expect(using[0]?.signal.aborted).toBe(true);
+    await close();
+  });
+
+  it("closes the app once locked, where a folder allowed for when away keeps the connection", async () => {
+    const { lending, state, dials, client, request, using, close } = await setUp({
+      beforehand: {
+        any: () => true,
+        allow: async () => ({ ended: new AbortController().signal, release: () => undefined }),
+      },
+    });
+    const appId = "a-0123456789abcdef";
+    const apps = new Map([[appId, { label: "Notes", identity: "com.apple.Notes" }]]);
+    state.workspaces = state.workspaces.map((workspace) => ({ ...workspace, apps }));
+    lending.sync();
+    await until(() => dials.length === 1, "a dial");
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const rpc = yield* client();
+        const { folderId: _, ...by } = request("r1");
+        const open = { kind: "open", task: { apps: [appId] } } as const;
+        expect(yield* rpc["device.app"]({ ...by, appId, action: open })).toMatchObject({
+          kind: "seen",
+        });
+        state.present = false;
+        lending.sync();
+        expect(using[0]?.signal.aborted).toBe(false);
+        state.unlocked = false;
+        lending.sync();
+        expect(using[0]?.signal.aborted).toBe(true);
+        expect(lending.running()).toEqual(["w1"]);
+      }).pipe(Effect.scoped),
+    );
+    await close();
+  });
+
+  it("stops a command under way once the mouse is still, and leaves the app open", async () => {
+    const { lending, state, dials, client, request, close } = await setUp();
+    const appId = "a-0123456789abcdef";
+    const apps = new Map([[appId, { label: "Notes", identity: "com.apple.Notes" }]]);
+    state.workspaces = state.workspaces.map((workspace) => ({ ...workspace, apps }));
+    lending.sync();
+    await until(() => dials.length === 1, "a dial");
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const rpc = yield* client();
+        const { folderId: _, ...by } = request("r1");
+        const open = { kind: "open", task: { apps: [appId] } } as const;
+        yield* rpc["device.app"]({ ...by, appId, action: open });
+        const events: Array<DeviceExecEvent> = [];
+        const command = yield* rpc["device.exec"]({
+          ...request("r2"),
+          command: "sleep 20; echo ran",
+        }).pipe(
+          Stream.runForEach((event) => Effect.sync(() => void events.push(event))),
+          Effect.forkScoped,
+        );
+        yield* Effect.promise(() =>
+          until(() => events.some(({ kind }) => kind === "started"), "the command starts"),
+        );
+        state.present = false;
+        lending.sync();
+        yield* Fiber.join(command);
+        expect(events.some(({ kind }) => kind === "output")).toBe(false);
+        expect(events.at(-1)?.kind).toBe("exit");
+        const look = { kind: "look" } as const;
+        expect(
+          yield* rpc["device.app"]({ ...by, requestId: "r3", appId, action: look }),
+        ).toMatchObject({ kind: "seen" });
+      }).pipe(Effect.scoped),
+    );
+    await close();
+  });
+
+  it("hangs up once a thread is done with the app, when the person is away by then", async () => {
+    const { lending, state, dials, client, request, close } = await setUp();
+    const appId = "a-0123456789abcdef";
+    const apps = new Map([[appId, { label: "Notes", identity: "com.apple.Notes" }]]);
+    state.workspaces = [{ id: "w1", folders: new Map(), capabilities: ["read", "exec"], apps }];
+    lending.sync();
+    await until(() => dials.length === 1, "a dial");
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const rpc = yield* client();
+        const { folderId: _, ...by } = request("r1");
+        yield* rpc["device.app"]({
+          ...by,
+          appId,
+          action: { kind: "open", task: { apps: [appId] } },
+        });
+        state.present = false;
+        lending.sync();
+        expect(lending.running()).toEqual(["w1"]);
+        yield* rpc["device.app"]({ ...by, requestId: "r2", appId, action: { kind: "close" } });
+        yield* Effect.promise(() =>
+          until(() => lending.running().length === 0, "the connection ends"),
+        );
+      }).pipe(Effect.scoped),
+    );
     await close();
   });
 
@@ -470,7 +689,10 @@ describe.skipIf(process.platform === "win32")("lending to a hosted server", () =
     }));
     lending.sync();
     await until(() => dials.length === 2, "a dial that names the app");
-    expect((await hello()).apps).toEqual([{ id: "a-0123456789abcdef", label: "Numbers" }]);
+    expect(await hello()).toMatchObject({
+      apps: [{ id: "a-0123456789abcdef", label: "Numbers" }],
+      appTasks: true,
+    });
     await close();
   });
 

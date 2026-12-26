@@ -11,14 +11,19 @@ import * as Stream from "effect/Stream";
 import { TRANSCRIPT_TOOL_MAX_CHARS } from "../transcript-text.ts";
 import type { AgentSession, OpenSessionOptions } from "../host.ts";
 import type { ServerNotification } from "./protocol/ServerNotification.ts";
-import type { ServerRequest } from "./protocol/ServerRequest.ts";
 import { CodexRpcError } from "./rpc.ts";
 import { CodexHost, COMPUTER_USE_PLUGINS, computerUseOff } from "./session.ts";
 import { startupDiagnostic } from "./startup-diagnostic.ts";
 import { confinedConfig, leftOutConfig, unconfinedServers } from "./thread-config.ts";
 import { codexFixture, serverMessages } from "./testing.ts";
 import { toCodexTranscript } from "./transcript.ts";
-import { gatewayModel, manualTurn, profile } from "./session-fixtures.ts";
+import {
+  commandRequest,
+  gatewayModel,
+  manualTurn,
+  patchRequest,
+  profile,
+} from "./session-fixtures.ts";
 
 import { harness, openSession, project, take, thread } from "./session-harness.ts";
 
@@ -508,38 +513,6 @@ describe("CodexSession", () => {
     }),
   );
 });
-
-const commandRequest = (id: number, command: string, extra: Record<string, unknown> = {}) =>
-  ({
-    method: "item/commandExecution/requestApproval",
-    id,
-    params: {
-      kind: "command",
-      threadId: "thr_1",
-      turnId: "turn_9",
-      itemId: `call_${id}`,
-      startedAtMs: 0,
-      environmentId: "local",
-      command: `/bin/zsh -lc '${command}'`,
-      cwd: "/repo",
-      commandActions: [{ type: "unknown", command }],
-      proposedExecpolicyAmendment: command.split(" "),
-      // What codex 0.154.0 offers under `untrusted`: no `decline`.
-      availableDecisions: [
-        "accept",
-        { acceptWithExecpolicyAmendment: { execpolicy_amendment: command.split(" ") } },
-        "cancel",
-      ],
-      ...extra,
-    },
-  }) as unknown as ServerRequest;
-
-const patchRequest = (id: number) =>
-  ({
-    method: "item/fileChange/requestApproval",
-    id,
-    params: { threadId: "thr_1", turnId: "turn_9", itemId: `call_${id}`, startedAtMs: 0 },
-  }) as unknown as ServerRequest;
 
 const threadStatus = (...activeFlags: ReadonlyArray<string>) =>
   ({

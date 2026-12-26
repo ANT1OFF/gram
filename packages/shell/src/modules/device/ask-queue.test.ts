@@ -29,20 +29,24 @@ const request = (requestId: string, command = "npm test"): AskRequest => ({
 const fakeSurface = () => {
   const shown: Array<{ show: string; command: string }> = [];
   const withdrawn: Array<string> = [];
+  const again: Array<string> = [];
+  const choices: Array<ReadonlyArray<string> | undefined> = [];
   let hidden = 0;
   const surface: AskSurface = {
     show: async (show, view) => {
+      choices.push(view.choices);
       shown.push({
         show,
         command: view.target.pieces.map((piece) => ("text" in piece ? piece.text : "")).join(""),
       });
     },
     withdraw: (show) => withdrawn.push(show),
+    again: (show) => again.push(show),
     hide: () => {
       hidden += 1;
     },
   };
-  return { surface, shown, withdrawn, hidden: () => hidden };
+  return { surface, shown, withdrawn, again, choices, hidden: () => hidden };
 };
 
 const setUp = () => {
@@ -144,6 +148,7 @@ describe("the asks, one at a time", () => {
             fail = () => failed(new Error("gone"));
           }),
         withdraw: (show) => withdrawn.push(show),
+        again: () => undefined,
         hide: () => undefined,
       },
       view: (asked) => {
@@ -200,6 +205,7 @@ describe("the asks, one at a time", () => {
           throw new Error("gone");
         },
         withdraw: () => undefined,
+        again: () => undefined,
         hide: () => undefined,
       },
       view: (asked) => askView({ request: asked, machine: "this computer" }),
@@ -230,7 +236,7 @@ describe("what the ask says", () => {
     expect(view.warnings).toEqual(
       expect.arrayContaining([
         "This has characters you can't see, drawn as codes.",
-        "The server says someone else also wrote to this thread since you did.",
+        "Someone else's words may be in this thread, so you are asked each time. A new thread starts clean.",
       ]),
     );
     expect(view.facts).toEqual(
@@ -360,5 +366,78 @@ describe("an offer of the app's own", () => {
     await tick();
     takeBack.abort();
     expect(await back).toBe(false);
+  });
+});
+
+const offeredChoices = async (othersWrote = false) => {
+  const set = setUp();
+  const confirms: Array<(held: boolean) => void> = [];
+  const choice = (label: string) => ({
+    label,
+    take: () => new Promise<boolean>((done) => confirms.push(done)),
+  });
+  const takeBack = new AbortController();
+  const answer = set.queue.ask({ ...request("r1"), othersWrote }, takeBack.signal, [
+    choice("For an hour"),
+    choice("Always"),
+  ]);
+  await tick();
+  const show = set.fake.shown[0]!.show;
+  return { ...set, confirms, answer, show, takeBack };
+};
+
+describe("a longer yes beside the plain one", () => {
+  it("allows the ask only after its full second, and once the person confirmed it", async () => {
+    const { queue, fake, clock, confirms, answer, show } = await offeredChoices();
+    expect(fake.choices).toEqual([["For an hour", "Always"]]);
+    clock.at = ASK_ARM_MS - 1;
+    queue.answered(show, "choice-1");
+    expect(confirms).toHaveLength(0);
+    clock.at = ASK_ARM_MS;
+    queue.answered(show, "choice-7");
+    queue.answered(show, "choice-1");
+    queue.answered(show, "choice-0");
+    expect(confirms).toHaveLength(1);
+    expect(queue.waiting()).toBe(1);
+    confirms[0]!(true);
+    expect(await answer).toEqual({ allowed: true, hash: "hash-r1" });
+  });
+
+  it("goes on asking when it wasn't confirmed, from a new second", async () => {
+    const { queue, fake, clock, confirms, answer, show } = await offeredChoices();
+    clock.at = ASK_ARM_MS;
+    queue.answered(show, "choice-0");
+    clock.at += 5_000;
+    confirms[0]!(false);
+    await tick();
+    expect(fake.again).toEqual([show]);
+    queue.answered(show, "allow");
+    queue.answered(show, "choice-0");
+    expect(queue.waiting()).toBe(1);
+    expect(confirms).toHaveLength(1);
+    clock.at += ASK_ARM_MS;
+    queue.answered(show, "allow");
+    expect(await answer).toEqual({ allowed: true, hash: "hash-r1" });
+  });
+
+  it("allows nothing once the ask was taken back or refused while it was confirmed", async () => {
+    for (const end of ["taken back", "refused"]) {
+      const { queue, clock, confirms, answer, show, takeBack } = await offeredChoices();
+      clock.at = ASK_ARM_MS;
+      queue.answered(show, "choice-0");
+      if (end === "refused") queue.answered(show, "refuse");
+      else takeBack.abort();
+      confirms[0]!(true);
+      expect(await answer, end).toEqual({ allowed: false });
+    }
+  });
+
+  it("isn't offered, or taken, when someone else wrote in the thread too", async () => {
+    const { queue, fake, clock, confirms, show } = await offeredChoices(true);
+    expect(fake.choices).toEqual([undefined]);
+    clock.at = ASK_ARM_MS;
+    queue.answered(show, "choice-0");
+    expect(confirms).toHaveLength(0);
+    expect(queue.waiting()).toBe(1);
   });
 });

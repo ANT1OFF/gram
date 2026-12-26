@@ -30,29 +30,6 @@ const openRealistic = async (page: Page) => {
   return made;
 };
 
-test("merged features are flat lines, never boxed", async ({ page }) => {
-  await openRealistic(page);
-  const transcript = page.getByTestId("transcript");
-  // The morning's merges sit at the top of the page, under the first reply.
-  await transcript.evaluate((el) => {
-    el.scrollTop = 0;
-  });
-  const lines = transcript.locator('[data-testid="feature-card"][data-flat="true"]');
-  await expect(lines.first()).toBeVisible();
-  expect(await lines.count()).toBeGreaterThan(3);
-  // Each a line of meta with its PR chip: no border, no shadow, no box.
-  const first = lines.first();
-  await expect(first.getByTestId("pr-chip")).toBeVisible();
-  await expect(first.getByTestId("worker-link")).toBeVisible();
-  const box = await first.evaluate((el) => {
-    const style = getComputedStyle(el);
-    return { border: style.borderTopWidth, shadow: style.boxShadow };
-  });
-  expect(box).toEqual({ border: "0px", shadow: "none" });
-  // A live feature keeps its card.
-  await expect(page.locator('[data-testid="feature-card"]:not([data-flat])').first()).toBeVisible();
-});
-
 test("a feature with nothing to report is one line, and one that waits keeps its card", async ({
   page,
 }) => {

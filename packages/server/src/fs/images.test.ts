@@ -35,6 +35,14 @@ describe("readImage", () => {
     });
   });
 
+  it("serves a page's fonts, which are no image to the rest of the app", async () => {
+    writeFileSync(join(dir, "inter.woff2"), PNG);
+    await expect(
+      Effect.runPromise(readImage(join(dir, "inter.woff2"), 1024)),
+    ).resolves.toMatchObject({ mediaType: "font/woff2", base64: PNG.toString("base64") });
+    expect(imageMediaType("inter.woff2")).toBeUndefined();
+  });
+
   it("flags oversized images without bytes", async () => {
     const image = await Effect.runPromise(readImage(join(dir, "logo.png"), 4));
     expect(image).toEqual({

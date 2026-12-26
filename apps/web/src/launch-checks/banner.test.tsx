@@ -22,13 +22,7 @@ import { useServerSettings } from "@/settings-sync/store";
 
 import { useWelcome } from "@/welcome/welcome-state";
 
-import {
-  issuesChipText,
-  LaunchChecksBanner,
-  LaunchIssuesChip,
-  useBannerFold,
-  useLaunchIssues,
-} from "./banner";
+import { LaunchChecksBanner, LaunchIssuesChip, useBannerFold, useLaunchIssues } from "./banner";
 import { AgentChecks, ToolChecks } from "./tool-checks";
 
 const SIGNED_OUT: LaunchChecks = {
@@ -300,7 +294,8 @@ describe("LaunchChecksBanner", () => {
     const banner = await screen.findByTestId("launch-checks-banner");
     // Re-check is the banner's own: it stays up.
     fireEvent.click(screen.getByRole("button", { name: "Re-check" }));
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(launchChecks).toHaveBeenLastCalledWith(true);
+    await screen.findByRole("button", { name: "Re-check", busy: false });
     expect(banner.isConnected).toBe(true);
 
     fireEvent.click(screen.getByRole("button", { name: "Elsewhere" }));
@@ -666,23 +661,5 @@ describe("AgentChecks", () => {
       "can't check: npm isn't installed",
     );
     expect(screen.queryByTestId("registry-sign-in")).toBeNull();
-  });
-});
-
-describe("issuesChipText", () => {
-  it("names one problem on the count's line, and says a click shows it", () => {
-    expect(
-      issuesChipText(["gh isn't signed in. Run `gh auth login` to turn on PR badges."]),
-    ).toEqual({
-      label:
-        "1 setup problem: gh isn't signed in. Run gh auth login to turn on PR badges.\nClick to show it",
-      name: "1 setup problem: gh isn't signed in. Run gh auth login to turn on PR badges. Show it",
-    });
-  });
-
-  it("lists several, one a line", () => {
-    expect(issuesChipText(["A is off.", "B is off."]).label).toBe(
-      "2 setup problems: A is off.\nB is off.\nClick to show them",
-    );
   });
 });

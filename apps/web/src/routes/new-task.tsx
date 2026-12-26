@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 
 import { NewTaskDraft } from "@/composer/new-task-draft";
+import { NewForm } from "@/embed/new-form";
 
 /** `?workspace=<id>` aims the draft at that workspace. */
 export interface NewTaskSearch {
@@ -21,5 +22,9 @@ export const Route = createFileRoute("/new-task")({
 
 function NewTaskPage() {
   const { workspace } = Route.useSearch();
-  return <NewTaskDraft initialWorkspace={workspace} />;
+  return (
+    <NewForm of="task">
+      <NewTaskDraft initialWorkspace={workspace} />
+    </NewForm>
+  );
 }

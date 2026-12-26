@@ -468,6 +468,16 @@ export const RoutineClaim = Schema.Struct({
 });
 export type RoutineClaim = typeof RoutineClaim.Type;
 
+/** How a routine's runs stand with the stopped machine they were to start a worker on. */
+export const RoutineMachine = Schema.Struct({
+  /** Epoch ms a due run had the machine started and began to wait for it; absent once it ran. */
+  askedAt: Schema.optionalKey(Schema.Number),
+  /** How many runs in a row had the machine started and then failed, and when the last one did. */
+  misses: Schema.optionalKey(Schema.Int),
+  failedAt: Schema.optionalKey(Schema.Number),
+});
+export type RoutineMachine = typeof RoutineMachine.Type;
+
 /** How a routine's runs stand, kept in the workspace's outbox under its id. */
 export const RoutineState = Schema.Struct({
   /**
@@ -489,6 +499,7 @@ export const RoutineState = Schema.Struct({
   waiting: Schema.optionalKey(Schema.Literal("paused")),
   /** An event routine's watch. */
   trigger: Schema.optionalKey(RoutineTriggerState),
+  machine: Schema.optionalKey(RoutineMachine),
 });
 export type RoutineState = typeof RoutineState.Type;
 

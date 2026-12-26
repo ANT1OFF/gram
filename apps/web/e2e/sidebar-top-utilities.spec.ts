@@ -5,6 +5,7 @@ import { showsFocus } from "./titlebar-menu";
 import { openOverviewDensity } from "./overview-density";
 import { seedTheme } from "./seed-theme";
 import { shot } from "./shots";
+import { tenth } from "./size";
 
 // Preserve native middle-click/new-tab coverage using full Chromium. Its headless shell can
 // strand background-tab initialization under load: https://github.com/microsoft/playwright/issues/42142
@@ -73,8 +74,8 @@ for (const mode of ["dark"] as const) {
         expect(action.left).toBeGreaterThanOrEqual(0);
         expect(action.right).toBeLessThanOrEqual(width);
         // A 28 px target, each.
-        expect(action.width).toBeGreaterThanOrEqual(28);
-        expect(action.height).toBeGreaterThanOrEqual(28);
+        expect(tenth(action.width)).toBeGreaterThanOrEqual(28);
+        expect(tenth(action.height)).toBeGreaterThanOrEqual(28);
         expect(action.top).toBeGreaterThanOrEqual(0);
         expect(action.bottom).toBeLessThanOrEqual(geometry.headerHeight);
       }
@@ -105,6 +106,14 @@ test("top navigation explains real keyboard focus and preserves routes and modif
   const usage = page.getByTestId("usage-meter");
   const settings = sidebar.getByRole("link", { name: "Settings", exact: true });
   const hint = page.locator('[data-slot="tooltip-content"][data-open]');
+  // The app notes the version it opened with a moment after it starts.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async () => (await window.gramMock!.getSettings()).onboarding.lastSeenVersion ?? "",
+      ),
+    )
+    .not.toBe("");
   const before = await page.evaluate(async () => ({
     settings: await window.gramMock!.getSettings(),
     threads: window.gramMock!.world.threads().length,

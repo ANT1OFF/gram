@@ -418,6 +418,8 @@ export interface TokenKeeper {
   readonly subject: string;
   /** A token for one use, renewed when it is near its end. */
   readonly token: (scope: HostedScope) => Promise<TokenFor>;
+  /** Whether `token` would answer with one already held, asking the server nothing. */
+  readonly holds: (scope: HostedScope) => boolean;
   /** A token for one use, never one handed out before: for a dial, and `device.token`. */
   readonly fresh: (scope: HostedScope) => Promise<TokenFor>;
   /** The server's last `DPoP-Nonce`, shared with calls made with the tokens. */
@@ -536,16 +538,21 @@ export const makeTokenKeeper = (options: TokenKeeperOptions): TokenKeeper => {
     return next;
   };
 
+  const heldToken = (scope: HostedScope): HostedToken | undefined => {
+    const held = tokens.get(scope);
+    return !ended &&
+      held !== undefined &&
+      held.expiresAt - HOSTED_TOKEN_RENEW_BEFORE_MS > options.now()
+      ? held
+      : undefined;
+  };
+
   return {
     subject: options.subject,
+    holds: (scope) => heldToken(scope) !== undefined,
     token: async (scope) => {
-      const held = tokens.get(scope);
-      if (
-        !ended &&
-        held !== undefined &&
-        held.expiresAt - HOSTED_TOKEN_RENEW_BEFORE_MS > options.now()
-      )
-        return { ok: true, token: held };
+      const held = heldToken(scope);
+      if (held !== undefined) return { ok: true, token: held };
       const waiting = pending.get(scope);
       if (waiting !== undefined) return waiting;
       const renewal = renew(scope, true).finally(() => pending.delete(scope));

@@ -1,4 +1,4 @@
-import { InvalidState, NotFound, NotImplemented } from "@gram/contracts";
+import { InvalidState, NotFound } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 
 import { errorMessage, folderProblem, isNotImplemented } from "./errors";
@@ -30,16 +30,6 @@ describe("folderProblem", () => {
 });
 
 describe("errorMessage", () => {
-  it("turns NotImplemented into a friendly state", () => {
-    const error = new NotImplemented({ rpc: "git.prDetail" });
-    expect(isNotImplemented(error)).toBe(true);
-    expect(errorMessage(error)).toBe("Not available yet");
-  });
-
-  it("falls back to the tag when a tagged error has no message", () => {
-    expect(errorMessage(new NotFound({ entity: "queueItem", id: "q1" }))).toBe("NotFound");
-  });
-
   it("uses plain error messages", () => {
     expect(isNotImplemented(new Error("boom"))).toBe(false);
     expect(errorMessage(new Error("boom"))).toBe("boom");

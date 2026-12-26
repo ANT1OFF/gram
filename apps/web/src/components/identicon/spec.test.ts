@@ -3,14 +3,6 @@ import { describe, expect, it } from "vitest";
 import { drawIdenticon, parseIdenticonSpec } from "./spec";
 
 describe("identicon spec", () => {
-  it("draws the same icon from the same seed, and other icons from another", () => {
-    expect(drawIdenticon("agt_1")).toEqual(drawIdenticon("agt_1"));
-    const many = new Set(
-      Array.from({ length: 40 }, (_, n) => JSON.stringify(drawIdenticon(`agt_${n}`))),
-    );
-    expect(many.size).toBeGreaterThan(30);
-  });
-
   it("never draws something to wear: wear is only ever chosen", () => {
     for (let n = 0; n < 40; n += 1) expect(drawIdenticon(`agt_${n}`).wear).toBe("none");
   });

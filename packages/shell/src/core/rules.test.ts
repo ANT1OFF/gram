@@ -11,7 +11,6 @@ import {
   isThreadIdArg,
   isTrustedSenderUrl,
   isWindowId,
-  overlayDotBitmap,
   parseGridLayout,
   parseInstallIntent,
   parseNotification,
@@ -213,17 +212,6 @@ describe("badgeCount", () => {
     expect(badgeCount(1e9)).toBe(9999);
     for (const input of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, "3", null])
       expect(badgeCount(input)).toBe(0);
-  });
-});
-
-describe("overlayDotBitmap", () => {
-  it("draws an opaque centre and transparent corners", () => {
-    const size = 16;
-    const bitmap = overlayDotBitmap(size);
-    expect(bitmap).toHaveLength(size * size * 4);
-    const alpha = (x: number, y: number) => bitmap[(y * size + x) * 4 + 3];
-    expect(alpha(8, 8)).toBe(255);
-    expect(alpha(0, 0)).toBe(0);
   });
 });
 

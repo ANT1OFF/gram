@@ -87,6 +87,7 @@ const setUp = async (more: Partial<DeviceGateOptions> = {}) => {
   const asks = window();
   const state = {
     present: true,
+    awake: true,
     lent: true,
     capabilities: ["read", "exec"] as Array<DeviceCapability>,
   };
@@ -97,6 +98,7 @@ const setUp = async (more: Partial<DeviceGateOptions> = {}) => {
     folders: () => new Map(state.lent ? [[FOLDER_ID, folder]] : []),
     capabilities: () => state.capabilities,
     present: () => state.present,
+    awake: () => state.awake,
     grants,
     limits,
     ask: asks.ask,
@@ -623,5 +625,263 @@ describe.skipIf(process.platform === "win32")("the device's gate", () => {
     gate.stopAll("away");
     expect(await reading).toEqual({ kind: "refused", why: "paused" });
     await gate.idle();
+  });
+});
+
+/** What the person allowed beforehand: the folder, until `end`. */
+const allowedBeforehand = () => {
+  const ended = new AbortController();
+  const asked: Array<unknown> = [];
+  const state = { allowed: true, released: 0 };
+  return {
+    asked,
+    state,
+    end: () => ended.abort(),
+    allow: async (...folder: ReadonlyArray<unknown>) => {
+      asked.push(folder);
+      return state.allowed
+        ? { ended: ended.signal, release: () => void (state.released += 1) }
+        : undefined;
+    },
+  };
+};
+
+const personAway = async (more: Partial<DeviceGateOptions> = {}) => {
+  const beforehand = allowedBeforehand();
+  const gate = await setUp({ beforehand, ...more });
+  gate.state.present = false;
+  const by = (requestId: string, over: Partial<ExecPayload> = {}) => {
+    const { grant: _, ...rest } = gate.by(requestId);
+    return { ...rest, standing: true, ...over };
+  };
+  return { ...gate, by, beforehand };
+};
+
+type Away = Awaited<ReturnType<typeof personAway>>;
+
+const running = async (w: Away, command = "echo on; exec sleep 60") => {
+  const events: Array<DeviceExecEvent> = [];
+  const over = w.gate.exec({ ...w.by("r1"), command }, (event) => events.push(event));
+  await vi.waitFor(() => expect(events).toContainEqual({ kind: "started", standing: true }));
+  return { events, over };
+};
+
+describe.skipIf(process.platform === "win32")("a folder allowed beforehand", () => {
+  it("runs a command with nobody there and no grant, asks nobody, and says so", async () => {
+    const { exec, by, asks, log, beforehand, folder } = await personAway();
+    const events = await exec({ ...by("r1"), command: "pwd" });
+    expect(events[0]).toEqual({ kind: "started", standing: true });
+    expect(outputOf(events).trim()).toBe(folder.path);
+    expect(asks.shown).toEqual([]);
+    expect(beforehand.asked).toEqual([[WORKSPACE, { id: FOLDER_ID, path: folder.path }]]);
+    expect(beforehand.state.released).toBe(1);
+    expect(log).toMatchObject([{ answer: "allowed", standing: true, exitCode: 0 }]);
+  });
+
+  it("reads and lists there the same way", async () => {
+    const { gate, by, log } = await personAway();
+    expect(await gate.read({ ...by("r1"), path: "README.md", maxBytes: 99 })).toMatchObject({
+      kind: "read",
+      standing: true,
+    });
+    expect(await gate.list({ ...by("r2"), path: "", limit: 9 })).toMatchObject({
+      kind: "listed",
+      standing: true,
+    });
+    expect(log.map(({ standing }) => standing)).toEqual([true, true]);
+  });
+
+  const nobody = "nobody-there" as const;
+  it.each([
+    [
+      "the person allowed nothing",
+      nobody,
+      {},
+      (w: Away): void => {
+        w.beforehand.state.allowed = false;
+      },
+    ],
+    ["the server doesn't say the thread may", nobody, { standing: false }, () => {}],
+    ["someone else wrote in the thread", nobody, { othersWrote: true }, () => {}],
+    [
+      "it is for someone else",
+      "not-for-this-person",
+      { actor: { id: "bo", name: "Bo" } },
+      () => {},
+    ],
+    [
+      "the machine sleeps, or lending is off",
+      "away",
+      {},
+      (w: Away): void => {
+        w.state.awake = false;
+      },
+    ],
+    ["lending is paused", "paused", {}, (w: Away) => w.limits.pause()],
+    [
+      "it is lent for reading",
+      "read-only",
+      {},
+      (w: Away): void => {
+        w.state.capabilities = ["read"];
+      },
+    ],
+    [
+      "the folder isn't lent now",
+      nobody,
+      {},
+      (w: Away): void => {
+        w.state.lent = false;
+      },
+    ],
+    ["another folder is named", nobody, { folderId: "f-aaaaaaaaaaaaaaaa" }, () => {}],
+    ["it works outside the folder", "outside-folders", { cwd: "../.." }, () => {}],
+    ["the command is too long", "too-large", { command: "x".repeat(9000) }, () => {}],
+  ] as const)("runs nothing when %s", async (_, why, over, arrange) => {
+    const w = await personAway();
+    arrange(w);
+    const events = await w.exec({ ...w.by("r1"), command: "touch ran", ...over });
+    expect(events).toEqual([{ kind: "refused", why }]);
+    expect(w.asks.shown).toEqual([]);
+    await expect(fs.stat(join(app, "ran"))).rejects.toThrow();
+  });
+
+  it("runs nothing when what was allowed can't be read", async () => {
+    const w = await personAway({
+      beforehand: { allow: () => Promise.reject(new Error("unreadable")) },
+    });
+    expect(await w.exec({ ...w.by("r1"), command: "pwd" })).toEqual([
+      { kind: "refused", why: "nobody-there" },
+    ]);
+  });
+
+  it("runs nothing where nothing keeps such permissions", async () => {
+    const plain = await setUp();
+    const { grant: _, ...by } = plain.by("r1");
+    expect(await plain.exec({ ...by, standing: true, command: "pwd" })).toEqual([
+      { kind: "refused", why: "nobody-there" },
+    ]);
+  });
+
+  it("keeps credentials out of reach", async () => {
+    const { gate, by } = await personAway();
+    expect(await gate.read({ ...by("r1"), path: ".env", maxBytes: 99 })).toEqual({
+      kind: "refused",
+      why: "credential-path",
+    });
+  });
+
+  it("counts towards how much a server may ask", async () => {
+    const { exec, by } = await personAway();
+    for (let index = 0; index < ASKS_PER_WINDOW; index += 1)
+      await exec({ ...by(`r${index}`), command: "true" });
+    expect(await exec({ ...by("one-more"), command: "true" })).toEqual([
+      { kind: "refused", why: "too-many-requests" },
+    ]);
+  });
+
+  it("never lets an app be used", async () => {
+    const { gate, by, grant } = await personAway();
+    const used = await gate.app({
+      ...by("r1"),
+      grant,
+      appId: "a-0123456789abcdef",
+      action: { kind: "open" },
+    });
+    expect(used).toMatchObject({ kind: "refused" });
+  });
+
+  it("asks the person who is there, with their grant, where they allowed nothing", async () => {
+    const w = await personAway();
+    w.beforehand.state.allowed = false;
+    w.state.present = true;
+    const events = await w.exec({ ...w.by("r1"), grant: w.grant, command: "true" });
+    expect(w.asks.shown).toHaveLength(1);
+    expect(events).toContainEqual({ kind: "started" });
+    expect(w.log).toMatchObject([{ answer: "allowed" }]);
+    expect(w.log[0]).not.toHaveProperty("standing");
+  });
+
+  it("starts nothing once the permission ended while the folder was looked at", async () => {
+    const w = await personAway();
+    const events = await w.exec({
+      ...w.by("r1"),
+      command: "touch ran",
+      get cwd() {
+        w.beforehand.end();
+        return "src";
+      },
+    });
+    expect(events).toEqual([{ kind: "refused", why: "nobody-there" }]);
+  });
+
+  it.each([
+    ["the permission ends", (w: Away) => w.beforehand.end()],
+    ["lending stops or the machine sleeps", (w: Away) => w.gate.stopAll("away")],
+    ["it is paused", (w: Away) => w.gate.stopAll("paused")],
+    ["the server takes it back", (w: Away) => w.gate.cancel("r1")],
+  ] as const)("stops a running command when %s", async (_, stop) => {
+    const w = await personAway();
+    const { events, over } = await running(w);
+    stop(w);
+    await over;
+    expect(events.at(-1)).toMatchObject({ kind: "exit", signal: "SIGTERM" });
+  });
+
+  it.each([
+    ["is only idle, with the app they said yes to", true, "seen"],
+    ["locks the machine, without that app", false, "refused"],
+  ] as const)("runs on when the person %s", async (_, unlocked, step) => {
+    const at = { unlocked: true };
+    const numbers = "a-0123456789abcdef";
+    const over = new AbortController();
+    const w = await personAway({
+      unlocked: () => at.unlocked,
+      apps: {
+        lent: () => new Map([[numbers, { label: "Numbers", identity: "com.apple.iWork.Numbers" }]]),
+        host: {
+          open: async () => ({
+            act: async () => ({ kind: "seen", title: "Budget", text: "" }),
+            end: () => over.abort("ended"),
+            over: over.signal,
+          }),
+        },
+      },
+    });
+    w.state.present = true;
+    const { requestId: _id, thread, actor } = w.by("a");
+    const use = (id: string, kind: "look" | "open") =>
+      w.gate.app({
+        requestId: id,
+        thread,
+        actor,
+        grant: w.grant,
+        appId: numbers,
+        action: kind === "open" ? { kind, task: { apps: [numbers] } } : { kind },
+      });
+    expect(await use("a1", "open")).toMatchObject({ kind: "seen" });
+    const { events, over: ran } = await running(w, "sleep 0.3; echo through");
+    w.state.present = false;
+    at.unlocked = unlocked;
+    w.gate.stepAway({ appsGoOn: unlocked });
+    expect(await use("a2", "look")).toMatchObject({ kind: step });
+    expect(over.signal.aborted).toBe(!unlocked);
+    await ran;
+    expect(outputOf(events)).toBe("through\n");
+  });
+
+  it("lets it run on when the person leaves, and ends what they were asked", async () => {
+    const w = await personAway();
+    w.state.present = true;
+    w.asks.answer(() => new Promise(() => {}));
+    const { events, over } = await running(w, "sleep 0.3; echo through");
+    const asked = w.exec({ ...w.by("r2"), standing: false, grant: w.grant, command: "true" });
+    await shownAsks(w.asks, 1);
+    w.state.present = false;
+    w.gate.stepAway({ appsGoOn: true });
+    expect(await asked).toEqual([{ kind: "asked" }, { kind: "refused", why: "away" }]);
+    await over;
+    expect(outputOf(events)).toBe("through\n");
+    expect(events.at(-1)).toMatchObject({ kind: "exit", code: 0 });
   });
 });

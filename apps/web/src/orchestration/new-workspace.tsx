@@ -25,7 +25,8 @@ import { FormError } from "@/components/form-error";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input, Textarea } from "@/components/ui/input";
-import { carriedDraft } from "@/composer/draft-prefill";
+import { useMountEffect } from "@/lib/effects";
+import { carriedDraft, dropCarriedDraft } from "@/composer/draft-prefill";
 import { useModelsSettled } from "@/composer/models";
 import {
   needsMachine,
@@ -131,6 +132,7 @@ export function NewWorkspaceSheet({
     [settings, claudeModels, codexModels],
   );
   const [carried] = useState(() => carriedDraft()?.text);
+  useMountEffect(dropCarriedDraft);
   const [shown, setShown] = useState(false);
   if (loaded && !shown) setShown(true);
 

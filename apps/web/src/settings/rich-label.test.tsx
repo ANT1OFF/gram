@@ -45,13 +45,6 @@ const settingOf = (text: string) =>
   )!;
 
 describe("rich setting labels", () => {
-  it("draws a name and a line that are more than words", () => {
-    rows();
-    const row = settingOf("Deploy key");
-    expect(row.querySelector("[data-setting-label] code")?.textContent).toBe("ssh-ed25519");
-    expect(screen.getByRole("link", { name: "How keys work" })).toBeTruthy();
-  });
-
   it("names the reset and the ⓘ by the label's words", () => {
     rows();
     expect(screen.getByRole("button", { name: "Reset Deploy key to default" })).toBeTruthy();

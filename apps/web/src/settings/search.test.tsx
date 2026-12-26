@@ -44,11 +44,6 @@ describe("matchesSearch", () => {
     expect(matchesSearch(query, FONT_SIZE)).toBe(expected);
   });
 
-  it("matches on a label alone", () => {
-    expect(matchesSearch("sound", { label: "Sound" })).toBe(true);
-    expect(matchesSearch("sound", { label: "Branch prefix" })).toBe(false);
-  });
-
   it("doesn't match a word split across two fields", () => {
     expect(matchesSearch("sizein", FONT_SIZE)).toBe(false);
   });

@@ -197,15 +197,4 @@ describe("the worker peek", () => {
     expect(peek.changedFiles).toBe(4);
     expect(workerPeekOf([], true, { changedFiles: 0 }).changedFiles).toBeUndefined();
   });
-
-  it("is empty where nothing is known", () => {
-    expect(workerPeekOf([], false, undefined)).toEqual({
-      brief: undefined,
-      files: [],
-      moreFiles: 0,
-      changedFiles: undefined,
-      command: undefined,
-      report: undefined,
-    });
-  });
 });

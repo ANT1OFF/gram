@@ -47,6 +47,7 @@ const FROZEN: Readonly<Record<string, string>> = {
   "0031_withdrawal_outcomes": "4137f7d07418f77d49a6aa7bda33a64ce3506390030b32de9a18eb133030b3a9",
   "0032_side_chats": "d22be4722652b578e2133940e28d5620a56e768a34ea7efdbbf0551323185491",
   "0033_side_answers": "4447ee589cc34e7f7c93c976da6a1d0a8de91630afa8df344636c00f3186ccfd",
+  "0034_thread_words": "0cfe056cdf6c93f95b79cc8550a68c9894afd3ceed9cdaa14c6b465cb8bf792e",
 };
 
 const FIX =

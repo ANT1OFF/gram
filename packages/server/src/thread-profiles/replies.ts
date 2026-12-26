@@ -67,7 +67,7 @@ export const ReplyRemindersLive = Layer.effectDiscard(
           );
           const reason = turns[at(prompted?.metadata?.turnId)]?.reason;
           if (reason !== undefined && reason !== "completed") return;
-          return { text: REPLY_REMINDER };
+          return { text: REPLY_REMINDER, wordsFrom: [] };
         }),
       accepted: () => Effect.void,
       failed: (_turnId, reason) =>

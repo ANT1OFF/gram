@@ -244,6 +244,7 @@ const harness = Effect.gen(function* () {
           }),
         ),
       ),
+    keepRegistered: Effect.void,
   };
   const compactor = yield* makeIdleCompactor({
     runtimes: {
@@ -302,6 +303,7 @@ describe("makeIdleCompactor", () => {
       expect(h.requests).toHaveLength(1);
       expect(yield* h.build()).toEqual({
         text: "/compact",
+        wordsFrom: [],
         notice: { kind: "idleCompact", contextTokens: 400_000, workspaceId },
       });
     }).pipe(Effect.scoped),

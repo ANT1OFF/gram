@@ -37,7 +37,6 @@ import {
 import { reposOn } from "./repos.ts";
 import {
   appLayout,
-  busyText,
   compareReleases,
   makeSelfUpdate,
   supervisorRunning,
@@ -221,13 +220,6 @@ describe("releases", () => {
     expect(releaseAsset("1.17.0", "linux", "x64")).toBe("gram_1.17.0_x86_64.AppImage");
     expect(releaseAsset("1.17.0", "linux", "arm64")).toBeUndefined();
     expect(releaseAsset("1.17.0", "darwin", "x64")).toBeUndefined();
-  });
-
-  it("words what keeps a machine busy", () => {
-    expect(busyText({ turns: 1, terminals: 2, clones: 0, checks: 0 })).toBe(
-      "1 running turn and 2 busy terminals",
-    );
-    expect(busyText({ turns: 0, terminals: 0, clones: 1, checks: 0 })).toBe("1 clone");
   });
 });
 

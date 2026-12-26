@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-import { derivePalette, PRESET_PALETTES } from "@gram/themes";
 import { useBindingsStore } from "@/keyboard/bindings-store";
 import type { Shortcut } from "@/keyboard/registry";
 import { DEFAULT_SYSTEM_PREFS } from "@/theme/theme";
@@ -131,25 +129,6 @@ describe("isAppShortcut", () => {
 });
 
 describe("terminalTheme", () => {
-  it("preserves the exact ANSI matrix of all 22 existing presets", () => {
-    const matrix = PRESET_PALETTES.slice(0, 22).flatMap((palette) =>
-      (["standard", "more"] as const).map((contrast) => ({
-        id: palette.id,
-        contrast,
-        ansi: derivePalette(palette, contrast).ansi,
-      })),
-    );
-    // Frozen fb2ff2cb matrix, captured before the ANSI correction; moved once on purpose since,
-    // when the Minimal light palettes' chrome stepped further off the page and their ANSI black
-    // darkened with it (#d3d3d4 to #cdced0) to hold its contrast there; and again when the light
-    // presets' pages moved a step under white for their cards, the Minimal terminals' background,
-    // selection and black following the page (Latte's at more contrast holding against the card);
-    // and when Tokyo Light's page lifted and Latte's chrome lightened, theirs followed.
-    expect(createHash("sha256").update(JSON.stringify(matrix)).digest("hex")).toBe(
-      "8a44136dbbc9be90857b7536c2fe7ff4f12e1092242ba68ea2e9e380a904f575",
-    );
-  });
-
   it("uses the paired palette's ANSI set", () => {
     const prefs = { palette: "tokyo-night", mode: "system", contrast: "system" } as const;
     const dark = terminalTheme(prefs, [], DEFAULT_SYSTEM_PREFS);

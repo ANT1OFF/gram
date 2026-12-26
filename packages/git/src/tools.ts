@@ -4,6 +4,7 @@ import * as nodePath from "node:path";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Semaphore from "effect/Semaphore";
 import { gh } from "./exec.ts";
 import { PathProbe, Proc } from "./proc.ts";
 
@@ -73,6 +74,17 @@ export class Tools extends Context.Service<
   }
 >()("@gram/git/Tools") {}
 
+let routed = false;
+
+/**
+ * Says whether every `gh` this process runs goes through an embedder's route, which holds the
+ * credentials. There, `gh` has no sign-in of its own for `gh auth status` to find, and the route
+ * answers each call for the caller it names: `ghReady` then asks only whether `gh` is installed.
+ */
+export const markGhRouted = (on: boolean): void => {
+  routed = on;
+};
+
 const PRESENT_TTL_MS = 300_000;
 const ABSENT_TTL_MS = 10_000;
 const GH_READY_TTL_MS = 300_000;
@@ -99,7 +111,9 @@ export const ToolsLive = Layer.effect(
         return value;
       });
 
+    const oneCheck = Semaphore.makeUnsafe(1);
     const ghReady = Effect.gen(function* () {
+      if (routed) return yield* present("gh");
       const now = Date.now();
       if (
         ghAuth &&
@@ -116,7 +130,7 @@ export const ToolsLive = Layer.effect(
       );
       ghAuth = { at: Date.now(), value };
       return value;
-    });
+    }).pipe(oneCheck.withPermits(1));
 
     const check = Effect.gen(function* () {
       const ghAuthed = yield* ghReady;

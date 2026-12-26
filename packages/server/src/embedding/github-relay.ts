@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { markGhRouted } from "@gram/git";
 import { embeddingOn, type ThreadId } from "@gram/contracts";
 import { ENDPOINT_UNUSABLE, type EndpointConfig, ServerConfig } from "../config.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -77,6 +78,7 @@ export const githubRelayed = (): boolean => relaying;
  */
 export const markGithubRelayed = (on: boolean): void => {
   relaying = on;
+  markGhRouted(on);
 };
 
 /** The thread a request's `Authorization` names, if it names one. */

@@ -181,9 +181,7 @@ for (const [provider, mode] of [
       await expect(card.locator("pre .text-destructive")).toHaveText(stderr);
     } else {
       await expect(card).toContainText('"cwd": "/synthetic/project"');
-      await expect(card.locator("pre").last()).toHaveText(
-        JSON.stringify({ stdout, stderr: "", interrupted: false, exitCode: 0 }, null, 2),
-      );
+      await expect(card.locator("pre").last()).toHaveText(stdout);
     }
     await expect(page.locator("html")).toHaveAttribute("data-mode", mode);
     await card.scrollIntoViewIfNeeded();
@@ -264,9 +262,7 @@ if (phase === "after") {
       card.locator('code[data-language=shellscript] [style*="--shiki-dark"]'),
     ).toHaveCount(0);
     await expect(card).toContainText('"cwd": "/synthetic/project"');
-    await expect(card.locator("pre").last()).toHaveText(
-      JSON.stringify({ stdout, stderr: "", interrupted: false, exitCode: 0 }, null, 2),
-    );
+    await expect(card.locator("pre").last()).toHaveText(stdout);
     await shot(page, { path: "e2e/__screenshots__/command-load-fallback.after.png" });
     expect(runtimeErrors).toEqual([]);
     // The bundle has two shellscript chunks and the dev server one module; this fixture blocks

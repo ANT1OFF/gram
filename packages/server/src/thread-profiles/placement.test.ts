@@ -12,11 +12,13 @@ import {
   InvalidState,
   LOCAL_HOST_ID,
   type Thread,
-  type ThreadId,
+  ThreadId,
   ThreadNotFound,
 } from "@gram/contracts";
 import type { ProfileFile, ThreadProfile } from "@gram/contracts/server";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -69,6 +71,7 @@ const headless = (
     | { readonly call: "close"; readonly threadId: ThreadId }
   > = [];
   const created: Array<CreateThreadInput> = [];
+  const closed = new Set<ThreadId>();
   const places: HostThreadPlaces = {
     make: (threadId, files) =>
       Effect.sync(() => {
@@ -93,7 +96,10 @@ const headless = (
       listProfiles: Effect.succeed([]),
       ensureProject: () => Effect.void as never,
       getThread: (threadId) => Effect.fail(new ThreadNotFound({ threadId })),
-      listClosed: Effect.succeed([]),
+      listClosed: Effect.sync(() =>
+        [...closed].map((id) => ({ thread: { id } as Thread, closedAt: 1 })),
+      ),
+      eraseClosed: (threadId) => Effect.sync(() => void closed.delete(threadId)),
     },
     runtimes: {
       create: (input) => {
@@ -103,7 +109,11 @@ const headless = (
           Effect.succeed({ id: input.id, checkout: input.checkout } as Thread)
         );
       },
-      close: (threadId) => Effect.sync(() => void calls.push({ call: "close", threadId })) as never,
+      close: (threadId) =>
+        Effect.sync(() => {
+          calls.push({ call: "close", threadId });
+          closed.add(threadId);
+        }) as never,
     },
     dataDir,
     repositories: options.repositories,
@@ -179,6 +189,44 @@ describe("a profile thread on a headless server", () => {
       yield* Effect.addFinalizer(() => Effect.sync(cleanup));
       yield* starter.start(profile()).pipe(Effect.flip);
       expect(calls.map((each) => each.call)).toEqual(["make", "close", "remove"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("starts under the same id again after a start that was cut off half way", () =>
+    Effect.gen(function* () {
+      const opening = yield* Deferred.make<void>();
+      const { starter, created, cleanup } = headless({
+        headless: false,
+        create: (input) =>
+          created.length === 1
+            ? Deferred.succeed(opening, undefined).pipe(Effect.andThen(Effect.never))
+            : Effect.succeed({ id: input.id, checkout: input.checkout } as Thread),
+        repositories: {
+          prepare: () =>
+            Effect.succeed({
+              projectRoot: "/data/clone",
+              checkout: { kind: "worktree", path: "/machine/t", hostId: MACHINE, branch: "t" },
+              extraCheckouts: [],
+            }),
+          exclude: () => Effect.void,
+          discard: () => Effect.void,
+        },
+      });
+      yield* Effect.addFinalizer(() => Effect.sync(cleanup));
+      const threadId = ThreadId.make("0f8fad5b-d9cb-469f-a165-70867728950e");
+      const start = starter.startOne(
+        profile({
+          workplace: {
+            kind: "repositories",
+            repositories: [{ url: "https://git.example.test/acme/widgets.git" }],
+          },
+        }),
+        { on: MACHINE, threadId },
+      );
+      const first = yield* Effect.forkScoped(start);
+      yield* Deferred.await(opening);
+      yield* Fiber.interrupt(first);
+      expect(yield* start).toMatchObject({ created: true, thread: { id: threadId } });
     }).pipe(Effect.scoped),
   );
 

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { NotImplemented, type PrReview, type ThreadId } from "@gram/contracts";
+import type { PrReview, ThreadId } from "@gram/contracts";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -136,6 +136,7 @@ describe("ReviewTab", () => {
       text: expect.stringMatching(
         /^Address review finding on PR #412 — `src\/retry.ts:38-42` \[blocker\]:\n\n> `retry` swallows/,
       ),
+      quotesOthers: true,
     });
   });
 
@@ -182,6 +183,7 @@ describe("ReviewTab", () => {
     await waitFor(() => expect(api.send).toHaveBeenCalledOnce());
     const text = (api.send.mock.calls[0] as unknown as [ThreadId, { text: string }])[1].text;
     expect(text).toMatch(/^Address all 2 review blockers on PR #412:/);
+    expect(api.send).toHaveBeenCalledWith(T, { text, quotesOthers: true });
     expect(text).toContain("`src/retry.ts:38-42`");
     expect(text).toContain("`src/retry.test.ts:13`");
 
@@ -237,14 +239,5 @@ describe("ReviewTab", () => {
     );
     expect(await screen.findByText("No bot review on this PR yet")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Request re-review" })).toBeTruthy();
-  });
-
-  it("shows a friendly state when the server hasn't implemented git.prReview", async () => {
-    renderWithApi(<ReviewTab threadId={T} />, {
-      prReview: vi.fn(async (): Promise<PrReview> => {
-        throw new NotImplemented({ rpc: "git.prReview" });
-      }),
-    });
-    expect(await screen.findByText("The review tab isn't available yet.")).toBeTruthy();
   });
 });

@@ -36,6 +36,8 @@ test("reruns failed checks, squash-merges from the PR panel, and the thread sett
   await page.getByRole("combobox", { name: "First prompt" }).fill("Ship the banner");
   await page.getByRole("button", { name: "Start chat" }).click();
   await expect(page).toHaveURL(/\/t\/[^/]+$/, { timeout: 30_000 });
+  // A commit during setup invalidates the revision the worktree hook is about to run on.
+  await expect(page.getByText("echo: Ship the banner", { exact: true })).toBeVisible();
 
   const worktree = h.worktreeOnBranch(BRANCH_NAME);
   mkdirSync(join(worktree, "src"), { recursive: true });
@@ -49,7 +51,7 @@ test("reruns failed checks, squash-merges from the PR panel, and the thread sett
   await expect(panel.getByTestId("push-button")).toBeHidden();
   await panel.getByTestId("create-pr-button").click();
   await page.getByTestId("create-pr-dialog").getByRole("button", { name: "Create PR" }).click();
-  await expect(page.getByTestId("pane-pr-badge")).toContainText("#1");
+  await expect(panel.getByRole("button", { name: "acme/web#1", exact: true })).toBeVisible();
 
   // CI goes red; its run can be rerun from the Checks section.
   h.setChecks(1, "failing");
@@ -76,6 +78,20 @@ test("reruns failed checks, squash-merges from the PR panel, and the thread sett
   const dialog = page.getByTestId("pr-merge-dialog");
   await expect(dialog).toContainText("Merge #1 into main?");
   await expect(dialog.getByRole("radio", { name: "Squash and merge" })).toBeChecked();
+  // A toast can expire while the real server sweeps again. Count each distinct mount, including
+  // a duplicate that replaced the first one before we could inspect the screen.
+  const mergeToasts = await page.evaluateHandle(() => {
+    const seen = new Set<Element>();
+    const observer = new MutationObserver(() => {
+      for (const toast of document.querySelectorAll('[data-testid="toast"]'))
+        if (toast.textContent?.includes("#1 merged")) seen.add(toast);
+    });
+    observer.observe(document.body, { subtree: true, childList: true });
+    return () => {
+      observer.disconnect();
+      return seen.size;
+    };
+  });
   await dialog.getByRole("button", { name: "Squash and merge" }).click();
   await expect(dialog).toBeHidden();
   await expect(panel.getByText("Merged #1.")).toBeVisible();
@@ -85,16 +101,18 @@ test("reruns failed checks, squash-merges from the PR panel, and the thread sett
   await expect(page.getByTestId("toast").filter({ hasText: "#1 merged" })).toBeVisible({
     timeout: 15_000,
   });
-  await expect(page.getByTestId("pane-status")).toHaveText("Completed");
+  await expect(page.getByTestId("pane-status")).toHaveText("Done");
+  await expect(page.getByTestId("pr-row").getByRole("img", { name: "Merged" })).toBeVisible();
   await expect(panel.getByTestId("pr-actions")).toHaveCount(0);
-  // Later sweeps see the same merged badge and don't notify again (toasts last six seconds).
+  // Later sweeps see the same merged badge and must not notify again.
   await page.waitForTimeout(3200);
-  await expect(page.getByTestId("toast").filter({ hasText: "#1 merged" })).toHaveCount(1);
+  expect(await mergeToasts.evaluate((count) => count())).toBe(1);
+  await mergeToasts.dispose();
 
   // Work carried on after the merge takes the thread out of Settled; the merge doesn't put it back.
   writeFileSync(join(worktree, "src", "banner.ts"), 'export const banner = "Welcome back";\n');
   h.git(worktree, "commit", "-qam", "Reword the banner");
-  await expect(page.getByTestId("pane-status")).not.toHaveText("Completed", { timeout: 15_000 });
+  await expect(page.getByTestId("pane-status")).not.toHaveText("Done", { timeout: 15_000 });
   await page.waitForTimeout(3200);
-  await expect(page.getByTestId("pane-status")).not.toHaveText("Completed");
+  await expect(page.getByTestId("pane-status")).not.toHaveText("Done");
 });

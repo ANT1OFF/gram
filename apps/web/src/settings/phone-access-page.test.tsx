@@ -1,8 +1,6 @@
-// @vitest-environment happy-dom
-import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { deviceSeen, QrCode } from "./phone-access-page";
+import { deviceSeen } from "./phone-access-page";
 
 const HOUR = 60 * 60_000;
 const NOW = Date.parse("2026-06-15T10:00:00Z");
@@ -24,13 +22,5 @@ describe("phone access page", () => {
       /^Paired 2 Jun · last seen on 6 May /,
     );
     expect(deviceSeen(device(), NOW)).toBe("Paired 2 Jun · not seen since");
-  });
-
-  it("draws the link as a QR code with a light quiet zone in either theme", () => {
-    render(<QrCode text="https://mac.tail-example.ts.net:9443/remote/connect#pair=x" label="QR" />);
-    const svg = screen.getByRole("img", { name: "QR" });
-    const [ground, modules] = svg.children;
-    expect(ground?.getAttribute("fill")).toBe("white");
-    expect(modules?.getAttribute("d")).toMatch(/^M4 4h1v1h-1z/);
   });
 });

@@ -17,6 +17,7 @@ import { PresenceItem, PresenceList } from "@/motion";
 import { errorMessage } from "@/api/errors";
 import { useThreadsStore } from "@/stores/threads";
 import { useUndoToasts, type UndoToast } from "@/stores/undo-toasts";
+import { dismissUnloaded, useUnloaded } from "@/stores/unloaded";
 
 import { useToastDock } from "./toast-dock";
 
@@ -90,6 +91,7 @@ export function Toasts() {
     return () => timers.forEach(clearTimeout);
   }, [notifications, dismissed]);
 
+  const unloaded = useUnloaded((s) => s.shown);
   const undos = useUndoToasts((s) => s.toasts);
   useEffect(() => {
     const timers = undos.map((toast) =>
@@ -186,6 +188,7 @@ export function Toasts() {
         {undos.slice(-MAX_VISIBLE).map((toast) => (
           <UndoItem key={toastKey(toast)} toast={toast} />
         ))}
+        {unloaded && <UnloadedItem key="unloaded" />}
       </PresenceList>
     </ol>
   );
@@ -193,47 +196,91 @@ export function Toasts() {
   return docked ? createPortal(list, dock) : list;
 }
 
-function UndoItem({ toast }: { toast: UndoToast }) {
-  const dismiss = () => useUndoToasts.getState().dismiss(toast);
+function ActionToast({
+  testId,
+  title,
+  body,
+  action,
+  onAction,
+  onDismiss,
+}: {
+  testId: string;
+  title: string;
+  body?: string;
+  action: string;
+  onAction: () => void;
+  onDismiss: () => void;
+}) {
   return (
     <PresenceItem
       as="li"
       from="right"
-      data-testid="undo-toast"
+      data-testid={testId}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         event.preventDefault();
         event.stopPropagation();
-        dismiss();
+        onDismiss();
       }}
       className="pointer-events-auto mb-2 flex items-center gap-2 rounded-(--radius-lg) border border-edge bg-popover p-3 text-reading text-popover-foreground shadow-(--shadow-raised)"
     >
-      <span className="min-w-0 flex-1 font-medium">{toast.title}</span>
+      <span className="min-w-0 flex-1 font-medium">
+        {title}
+        {body !== undefined && (
+          <span className="block text-meta font-normal text-muted-foreground">{body}</span>
+        )}
+      </span>
       <button
         type="button"
         className="inline-flex shrink-0 items-center gap-1 rounded-sm font-medium text-link outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-        onClick={() => {
-          dismiss();
-          toast.undo().catch((error: unknown) =>
-            useThreadsStore.getState().applyEvent({
-              type: "notify",
-              kind: "error",
-              title: "Couldn't undo",
-              body: errorMessage(error),
-            }),
-          );
-        }}
+        onClick={onAction}
       >
-        Undo
+        {action}
       </button>
       <button
         type="button"
         aria-label="Dismiss"
         className="shrink-0 rounded-sm text-muted-foreground transition-colors duration-(--dur-fast) outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        onClick={dismiss}
+        onClick={onDismiss}
       >
         <X className="size-icon-row" />
       </button>
     </PresenceItem>
+  );
+}
+
+function UndoItem({ toast }: { toast: UndoToast }) {
+  const dismiss = () => useUndoToasts.getState().dismiss(toast);
+  return (
+    <ActionToast
+      testId="undo-toast"
+      title={toast.title}
+      action="Undo"
+      onAction={() => {
+        dismiss();
+        toast.undo().catch((error: unknown) =>
+          useThreadsStore.getState().applyEvent({
+            type: "notify",
+            kind: "error",
+            title: "Couldn't undo",
+            body: errorMessage(error),
+          }),
+        );
+      }}
+      onDismiss={dismiss}
+    />
+  );
+}
+
+function UnloadedItem() {
+  return (
+    <ActionToast
+      testId="unloaded-toast"
+      title="That couldn't be opened"
+      body="Reload to get the latest version."
+      action="Reload"
+      onAction={() => window.location.reload()}
+      onDismiss={dismissUnloaded}
+    />
   );
 }

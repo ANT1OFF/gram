@@ -149,11 +149,6 @@ describe("DocCard", () => {
     expect(useDocPane.getState().open[WS]).toBe(card.id);
     expect(revealed).toHaveBeenCalledWith("docs");
   });
-
-  it("says Updated for an update", () => {
-    renderWithApi(<DocCard card={{ ...card, action: "updated", revision: 2 }} />, {});
-    expect(screen.getByTestId("doc-card").textContent).toContain("Updated by cp-artifacts");
-  });
 });
 
 describe("DocsStrip", () => {
@@ -298,11 +293,6 @@ describe("DocsPanel", () => {
       "changed since you opened it",
     );
     expect(screen.getByTestId<HTMLTextAreaElement>("doc-editor").value).toBe("Mine.");
-  });
-
-  it("says docs need a workspace where the window is on none", () => {
-    renderWithApi(<DocsPanel workspaceId={undefined} />, docsApi([]).api);
-    expect(document.body.textContent).toContain("Docs belong to a workspace");
   });
 });
 

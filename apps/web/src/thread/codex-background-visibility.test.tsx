@@ -42,6 +42,39 @@ it("reloads partial Codex command output as running and clears preliminary on au
   expect(runState([final]).active).toBeUndefined();
 });
 
+const partWith = (output: unknown) =>
+  card({
+    ...displayed.completed,
+    parts: displayed.completed.parts.map((each) =>
+      each.type === "dynamic-tool" ? { ...each, output } : each,
+    ),
+  });
+
+const shownWith = (output: unknown) => {
+  cleanup();
+  render(<ToolCard part={partWith(output)} {...props} />);
+  fireEvent.click(screen.getByRole("button"));
+  return screen.getByTestId("tool-card");
+};
+
+it("shows what a Codex command printed as its lines, its errors apart, and an interruption", () => {
+  const ran = shownWith({
+    stdout: "one\ntwo\n",
+    stderr: "careful\n",
+    interrupted: false,
+    exitCode: 0,
+  });
+  expect(ran.textContent).toContain("one\ntwo\n");
+  expect(ran.textContent).not.toMatch(/stdout|interrupted|exit/i);
+  expect(ran.querySelector(".text-destructive")?.textContent).toBe("careful\n");
+  expect(shownWith({ stdout: "one", stderr: "", interrupted: true }).textContent).toContain(
+    "Interrupted",
+  );
+  expect(shownWith({ stdout: "", stderr: "", exitCode: 2 }).textContent).toContain("Exit code 2");
+  // Anything more than a command's result is still shown whole.
+  expect(shownWith({ stdout: "one", stderr: "", note: "kept" }).textContent).toContain("kept");
+});
+
 it("folds late snapshots into one finished message and does not offer unsupported per-task Stop", async () => {
   const feed = createThreadFeed({ scheduler: syncScheduler });
   feed.apply({ type: "messages", messages: [displayed.background as GramUIMessage] });

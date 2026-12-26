@@ -6,9 +6,13 @@ import {
   LOCAL_HOST_ID,
   type Thread,
 } from "@gram/contracts";
-import { git, prHead, prProvenance, type Proc, samePath } from "@gram/git";
+import { git, prHead, type Proc, readPrProvenance, samePath } from "@gram/git";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import { tmpdir } from "node:os";
+import { folderExists } from "../fs/folders.ts";
 import { cloneUrlOf } from "../host/repos.ts";
+import { redactedOneLine } from "./pr-unread.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 
 const sameRepo = (a: string | undefined, b: string) => a?.toLowerCase() === b.toLowerCase();
@@ -28,6 +32,10 @@ export const OWNERSHIP_BLOCKERS = {
   headNotHere: "its head is not checked out in a worktree the worker holds here",
   headUnknown: "its head could not be verified",
   headMoved: "its head moved since the reviewed head was checked",
+  projectsUnread: "the workspace's projects could not be read",
+  prUnread: "the pull request could not be read",
+  hostUnknown: "its host could not be read",
+  timedOut: "its ownership check ran out of time",
   unverified: "its ownership could not be verified",
   otherThread: "another thread binds it",
 } as const;
@@ -93,9 +101,27 @@ const EXPLANATIONS: Record<string, OwnershipExplanation> = {
     reason: "its head moved after Gram checked it",
     fix: "Call again so Gram checks the new head.",
   },
+  [OWNERSHIP_BLOCKERS.projectsUnread]: {
+    reason: "Gram couldn't read the workspace's projects from its own records",
+    fix: "Retry once; ask your orchestrator if it persists. read_app_logs has the failure.",
+  },
+  [OWNERSHIP_BLOCKERS.prUnread]: {
+    reason: "Gram couldn't read the pull request on GitHub from the machine it runs on",
+    fix: "Retry once; if GitHub or the way to it refuses again, tell your orchestrator what it said. gh working on your own machine doesn't change this.",
+    orchestratorFix:
+      "Retry once; if GitHub or the way to it refuses again, tell the user what it said. gh working on a worker's machine doesn't change this.",
+  },
+  [OWNERSHIP_BLOCKERS.hostUnknown]: {
+    reason: "GitHub's answer didn't say which host the pull request is on",
+    fix: TRY_AGAIN,
+  },
+  [OWNERSHIP_BLOCKERS.timedOut]: {
+    reason: "the check didn't finish in time",
+    fix: "Retry; ask your orchestrator if it persists.",
+  },
   [OWNERSHIP_BLOCKERS.unverified]: {
-    reason: "Gram couldn't read the workspace's projects or the pull request on GitHub",
-    fix: "Check that GitHub is reachable, then retry; ask your orchestrator if it persists.",
+    reason: "the check itself failed",
+    fix: "Retry once; ask your orchestrator if it persists. read_app_logs has the failure.",
   },
   [OWNERSHIP_BLOCKERS.otherThread]: {
     reason: "another thread has it as its pull request, so it is that thread's to merge",
@@ -134,18 +160,22 @@ export const ownershipFix = (
   return `${audience === "orchestrator" ? (orchestratorFix ?? fix) : fix}${unblocks ? ` Gram can then ${act} without asking.` : ""}`;
 };
 
-/** An ownership doubt at full autonomy is the agent's to resolve, never an approval request. */
+/**
+ * An ownership doubt at full autonomy is the agent's to resolve, never an approval request.
+ * `detail` is what the failed read itself said, on one line and redacted, when a read failed.
+ */
 export const ownershipRefusalText = (
   blocker: string,
   audience: "worker" | "orchestrator",
   tool: string,
+  detail?: string,
 ): string => {
   const explanation = explainOwnershipBlocker(blocker);
   const fix =
     audience === "orchestrator"
       ? (explanation.orchestratorFix ?? explanation.fix)
       : explanation.fix;
-  return `Full auto covers only the workspace's own pull requests, and Gram couldn't confirm this one is the worker's own: ${explanation.reason}. ${fix} Then call ${tool} again so Gram verifies ownership. The call was refused; the user wasn't asked.`;
+  return `Full auto covers only the workspace's own pull requests, and Gram couldn't confirm this one is the worker's own: ${explanation.reason}${detail === undefined ? "" : ` (${detail})`}. ${fix} Then call ${tool} again so Gram verifies ownership. The call was refused; the user wasn't asked.`;
 };
 
 const heldWorktrees = (thread: Thread) =>
@@ -303,6 +333,35 @@ const boundByAnotherThreadOrUnreadable = (thread: Thread, repo: string, number: 
 
 type OpenedBy = "own-or-bot" | "own" | "anyone";
 
+class NotOwned {
+  readonly blocker: string;
+  readonly detail: string | undefined;
+  constructor(blocker: string, detail?: string) {
+    this.blocker = blocker;
+    this.detail = detail;
+  }
+}
+
+interface CheckProgress {
+  readingNow: string;
+}
+
+const notOwned = (blocker: string) => new NotOwned(blocker);
+
+const unreadable = (blocker: string) => (error: { readonly message: string }) =>
+  new NotOwned(blocker, redactedOneLine(error.message) ?? "it gave no reason");
+
+const logUnread = (thread: Thread, repo: string, number: number, found: NotOwned, step: string) =>
+  Effect.logWarning("a pull request's ownership could not be checked").pipe(
+    Effect.annotateLogs({
+      threadId: thread.id,
+      pr: `${repo}#${number}`,
+      step,
+      blocker: found.blocker,
+      error: found.detail ?? "",
+    }),
+  );
+
 const headCheckedOutHere = (
   thread: Thread,
   head: string | undefined,
@@ -326,49 +385,77 @@ const checkWorkerPr = (
   number: number,
   reviewedHead: string | undefined,
   authors: OpenedBy,
+  progress: CheckProgress = { readingNow: "" },
 ) =>
   Effect.gen(function* () {
     const store = yield* ThreadStore;
-    if (thread.workspaceId === undefined) return OWNERSHIP_BLOCKERS.noWorkspace;
-    const { workspace } = yield* store.getWorkspace(thread.workspaceId);
+    if (thread.workspaceId === undefined) return notOwned(OWNERSHIP_BLOCKERS.noWorkspace);
+    progress.readingNow = "the workspace's projects";
+    const { workspace } = yield* store
+      .getWorkspace(thread.workspaceId)
+      .pipe(Effect.mapError(unreadable(OWNERSHIP_BLOCKERS.projectsUnread)));
     const project = (yield* store.listProjects).find(
       (candidate) =>
         workspace.projectIds.includes(candidate.id) &&
         candidate.originIdentity !== undefined &&
         mayNameRepo(cloneUrlOf(candidate.originIdentity), repo),
     );
-    if (project?.originIdentity === undefined) return OWNERSHIP_BLOCKERS.repoNotInWorkspace;
-    const cwd = project.repoRoot ?? project.root;
-    const head = yield* prHead(cwd, number, repo);
-    if (!sameRepo(head.repo, repo)) return OWNERSHIP_BLOCKERS.otherRepo;
+    if (project?.originIdentity === undefined)
+      return notOwned(OWNERSHIP_BLOCKERS.repoNotInWorkspace);
+    const folder = project.repoRoot ?? project.root;
+    const cwd = (yield* folderExists(folder)) ? folder : tmpdir();
+    progress.readingNow = "the pull request";
+    const head = yield* prHead(cwd, number, repo).pipe(
+      Effect.mapError(unreadable(OWNERSHIP_BLOCKERS.prUnread)),
+    );
+    if (!sameRepo(head.repo, repo)) return notOwned(OWNERSHIP_BLOCKERS.otherRepo);
     if (head.state !== "OPEN")
-      return head.state === undefined
-        ? OWNERSHIP_BLOCKERS.stateUnknown
-        : `it is ${head.state.toLowerCase()}`;
-    if (head.fork) return OWNERSHIP_BLOCKERS.fork;
+      return notOwned(
+        head.state === undefined
+          ? OWNERSHIP_BLOCKERS.stateUnknown
+          : `it is ${head.state.toLowerCase()}`,
+      );
+    if (head.fork) return notOwned(OWNERSHIP_BLOCKERS.fork);
     if (authors !== "anyone") {
-      const provenance = yield* prProvenance(cwd, repo, number);
-      if (provenance === undefined) return OWNERSHIP_BLOCKERS.authorUnknown;
-      if (!provenance.sameRepo) return OWNERSHIP_BLOCKERS.fork;
+      progress.readingNow = "who opened the pull request";
+      const provenance = yield* readPrProvenance(cwd, repo, number).pipe(
+        Effect.mapError(unreadable(OWNERSHIP_BLOCKERS.authorUnknown)),
+      );
+      if (!provenance.sameRepo) return notOwned(OWNERSHIP_BLOCKERS.fork);
       const { login, kind } = provenance.author;
-      if (kind === "other") return OWNERSHIP_BLOCKERS.authorUnknown;
+      if (kind === "other") return notOwned(OWNERSHIP_BLOCKERS.authorUnknown);
       const ownLogin = kind === "User" && login.toLowerCase() === provenance.viewer.toLowerCase();
-      if (!ownLogin && !(authors === "own-or-bot" && kind === "Bot")) return openedBy(login);
+      if (!ownLogin && !(authors === "own-or-bot" && kind === "Bot"))
+        return notOwned(openedBy(login));
     }
     if (reviewedHead !== undefined && head.headRefOid !== reviewedHead)
-      return head.headRefOid === undefined
-        ? OWNERSHIP_BLOCKERS.headUnknown
-        : OWNERSHIP_BLOCKERS.headMoved;
+      return notOwned(
+        head.headRefOid === undefined
+          ? OWNERSHIP_BLOCKERS.headUnknown
+          : OWNERSHIP_BLOCKERS.headMoved,
+      );
     const prHost = prHostOf(head.url);
-    if (prHost === undefined) return OWNERSHIP_BLOCKERS.unverified;
+    if (prHost === undefined) return notOwned(OWNERSHIP_BLOCKERS.hostUnknown);
     if (!remoteNamesRepo(cloneUrlOf(project.originIdentity), repo, prHost))
-      return OWNERSHIP_BLOCKERS.otherRepo;
+      return notOwned(OWNERSHIP_BLOCKERS.otherRepo);
+    progress.readingNow = "which threads hold the pull request";
     if (yield* boundByAnotherThreadOrUnreadable(thread, repo, number))
-      return OWNERSHIP_BLOCKERS.otherThread;
+      return notOwned(OWNERSHIP_BLOCKERS.otherThread);
     if (authors === "own" && !(yield* headCheckedOutHere(thread, head.headRefOid)))
-      return OWNERSHIP_BLOCKERS.headNotHere;
+      return notOwned(OWNERSHIP_BLOCKERS.headNotHere);
     return { path: cwd, branch: head.headRefName };
-  }).pipe(Effect.catchCause(() => Effect.succeed(OWNERSHIP_BLOCKERS.unverified)));
+  }).pipe(
+    Effect.catchCause((cause) => {
+      const failure = Cause.squash(cause);
+      const found =
+        failure instanceof NotOwned
+          ? failure
+          : unreadable(OWNERSHIP_BLOCKERS.unverified)(
+              failure instanceof Error ? failure : { message: String(failure) },
+            );
+      return logUnread(thread, repo, number, found, progress.readingNow).pipe(Effect.as(found));
+    }),
+  );
 
 /** The workspace's own PR (`checkWorkerPr`, `own-or-bot`): what full auto merges. */
 export const workerPrOwnership = (
@@ -376,7 +463,10 @@ export const workerPrOwnership = (
   repo: string,
   number: number,
   reviewedHead?: string,
-) => checkWorkerPr(thread, repo, number, reviewedHead, "own-or-bot");
+) =>
+  checkWorkerPr(thread, repo, number, reviewedHead, "own-or-bot").pipe(
+    Effect.map((found) => (found instanceof NotOwned ? found.blocker : found)),
+  );
 
 /** Open, non-fork PR in a workspace project's repo, whoever opened it; confers no ownership. */
 export const workerPrIdentity = (
@@ -386,7 +476,7 @@ export const workerPrIdentity = (
   reviewedHead?: string,
 ) =>
   checkWorkerPr(thread, repo, number, reviewedHead, "anyone").pipe(
-    Effect.map((result) => typeof result === "object"),
+    Effect.map((result) => !(result instanceof NotOwned)),
   );
 
 /**
@@ -417,7 +507,7 @@ export const workerPrBlocker = (
   reviewedHead?: string,
 ) =>
   checkWorkerPr(thread, repo, number, reviewedHead, "own").pipe(
-    Effect.map((ownership) => (typeof ownership === "string" ? ownership : undefined)),
+    Effect.map((found) => (found instanceof NotOwned ? found.blocker : undefined)),
   );
 
 /** Whether full auto covers this PR as the workspace's own (`workerPrOwnership`). */
@@ -427,6 +517,11 @@ export const workerOwnsPr = (thread: Thread, repo: string, number: number) =>
 /** The refusal for a merge call on a PR that is merged or closed: there is nothing to merge. */
 export const endedPrText = (repo: string, number: number, state: "merged" | "closed") =>
   `${repo}#${number} is ${state}, so there is nothing to merge; check it with pr_status. Nobody was asked.`;
+
+const refusalFor = (
+  found: NotOwned,
+  { audience, tool }: { readonly audience: "worker" | "orchestrator"; readonly tool: string },
+) => ownershipRefusalText(found.blocker, audience, tool, found.detail);
 
 /**
  * At `full` autonomy, every ownership doubt returns a refusal to the calling agent instead of a
@@ -446,30 +541,36 @@ export const ownershipRefusal = (
     readonly localCheck?: boolean;
   },
 ) =>
-  Effect.gen(function* () {
-    const ownership = yield* checkWorkerPr(
-      thread,
-      repo,
-      number,
-      undefined,
-      options.localCheck === true ? "own" : "own-or-bot",
-    );
-    if (typeof ownership !== "string") return undefined;
-    const state =
-      ownership === "it is merged" ? "merged" : ownership === "it is closed" ? "closed" : undefined;
-    if (state !== undefined) return endedPrText(repo, number, state);
-    return ownershipRefusalText(ownership, options.audience, options.tool);
-  }).pipe(
-    Effect.timeoutOrElse({
-      duration: "4 seconds",
-      orElse: () =>
-        Effect.succeed(
-          ownershipRefusalText(OWNERSHIP_BLOCKERS.unverified, options.audience, options.tool),
-        ),
-    }),
-    Effect.catchCause(() =>
-      Effect.succeed(
-        ownershipRefusalText(OWNERSHIP_BLOCKERS.unverified, options.audience, options.tool),
+  Effect.suspend(() => {
+    const progress: CheckProgress = { readingNow: "" };
+    return Effect.gen(function* () {
+      const found = yield* checkWorkerPr(
+        thread,
+        repo,
+        number,
+        undefined,
+        options.localCheck === true ? "own" : "own-or-bot",
+        progress,
+      );
+      if (!(found instanceof NotOwned)) return undefined;
+      if (found.blocker === "it is merged") return endedPrText(repo, number, "merged");
+      if (found.blocker === "it is closed") return endedPrText(repo, number, "closed");
+      return refusalFor(found, options);
+    }).pipe(
+      Effect.timeoutOrElse({
+        duration: "4 seconds",
+        orElse: () => {
+          const found = new NotOwned(
+            OWNERSHIP_BLOCKERS.timedOut,
+            `4 seconds ran out reading ${progress.readingNow}`,
+          );
+          return logUnread(thread, repo, number, found, progress.readingNow).pipe(
+            Effect.as(refusalFor(found, options)),
+          );
+        },
+      }),
+      Effect.catchCause(() =>
+        Effect.succeed(refusalFor(notOwned(OWNERSHIP_BLOCKERS.unverified), options)),
       ),
-    ),
-  );
+    );
+  });

@@ -64,5 +64,10 @@ export function startReadingPrefs(root: Pick<HTMLElement, "style">): () => void 
     }
   };
   apply();
-  return useServerSettings.subscribe(apply);
+  const stop = useServerSettings.subscribe(apply);
+  return () => {
+    stop();
+    for (const name of Object.keys(readingVars(readingOf(undefined))))
+      root.style.removeProperty(name);
+  };
 }

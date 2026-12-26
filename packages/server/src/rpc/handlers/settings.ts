@@ -40,6 +40,12 @@ export const sentSettings = <
   return { ...settings, agents };
 };
 
+const changesOtherWindows = (personal: SettingsPatch): boolean =>
+  settingsPatchPaths(personal).some(
+    ([section, field]) =>
+      field === "grid" || field === "side" || !["sidebar", "panel", "layout"].includes(section!),
+  );
+
 /** `settings.*`, `labels.*` and `palettes.*`; `profiles.*` live in `gateway.ts`. */
 export const settingsHandlers = Effect.gen(function* () {
   const store = yield* ThreadStore;
@@ -51,11 +57,11 @@ export const settingsHandlers = Effect.gen(function* () {
     Effect.gen(function* () {
       const acting = yield* ActingPerson;
       const person = personKey(acting);
-      const { personal, shared } = splitSettingsPatch(patch);
+      const { personal, shared } = splitSettingsPatch(patch, acting !== undefined);
       if (settingsPatchPaths(shared).length > 0) yield* writer.set(shared);
       if (settingsPatchPaths(personal).length === 0) return yield* store.getSettingsFor(person);
       const settings = yield* store.putPersonSettings(person, personal);
-      if (acting !== undefined && hub !== undefined)
+      if (acting !== undefined && hub !== undefined && changesOtherWindows(personal))
         yield* hub.publishTo(person, { type: "settings.changed" });
       return settings;
     });

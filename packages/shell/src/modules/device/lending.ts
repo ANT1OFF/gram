@@ -20,6 +20,7 @@ import {
   makeDeviceGate,
 } from "./gate.ts";
 import type { AppHost, GateApp } from "./app-use.ts";
+import type { AllowedBeforehand } from "./beforehand.ts";
 import type { GrantLedger } from "./grants.ts";
 import type { TokenKeeper } from "./hosted.ts";
 import type { AskLimits } from "./limits.ts";
@@ -29,7 +30,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 /**
  * Lending this machine to one hosted server's workspaces: one connection per lent workspace,
  * dialled with a fresh token and fresh headers each time, served through its own gate, and
- * closed by the device itself: when the person is away or stops lending, when the server is
+ * closed by the device itself: when the person is away (unless they allowed a folder of the
+ * workspace beforehand for that) or stops lending, when the server is
  * paused, when the sign-in ends, and at the token's expiry unless it was renewed before.
  */
 
@@ -82,6 +84,12 @@ export interface ServerLendingOptions extends Pick<
   readonly workspaces: () => ReadonlyArray<LentWorkspace>;
   /** Lending is on, the screen unlocked and the person at the machine. */
   readonly present: () => boolean;
+  /** As `present`, however long since the person touched the machine. `present` when left out. */
+  readonly unlocked?: () => boolean;
+  /** Lending is on and the machine awake, whoever is there. Left out, `unlocked` tells. */
+  readonly awake?: () => boolean;
+  /** What the person allowed beforehand, for when they are away. Left out, nothing. */
+  readonly beforehand?: AllowedBeforehand | undefined;
   /** The wall clock, for what the server reads. */
   readonly now: () => number;
   /**
@@ -145,8 +153,15 @@ export const makeServerLending = (
     const connect = options.connect ?? connectWebSocket;
     const first = options.retryFirstMs ?? LENDING_RETRY_FIRST_MS;
 
-    const mayLend = () =>
-      options.present() && !options.limits.paused() && !options.keeper.signedOut();
+    const unlocked = options.unlocked ?? options.present;
+    const awake = options.awake ?? unlocked;
+    const usingAnApp = () => [...running.values()].some(({ gate }) => gate?.usingAnApp() === true);
+    const mayLend = (id: string) =>
+      (options.present() ||
+        (unlocked() && usingAnApp()) ||
+        (awake() && options.beforehand?.any(id) === true)) &&
+      !options.limits.paused() &&
+      !options.keeper.signedOut();
 
     const lentNow = (id: string) => options.workspaces().find((workspace) => workspace.id === id);
 
@@ -165,7 +180,8 @@ export const makeServerLending = (
         ),
         ...(apps.length === 0
           ? {}
-          : { apps: apps.map(([appId, { label }]) => ({ id: appId, label })) }),
+          : { apps: apps.map(([appId, { label }]) => ({ id: appId, label })), appTasks: true }),
+        ...(options.beforehand === undefined ? {} : { standing: true }),
       };
     };
 
@@ -185,11 +201,12 @@ export const makeServerLending = (
           now: options.now(),
         });
         const socket = yield* connect(url, headers);
-        const lendingHere = () =>
-          options.present() &&
+        const lentHere = () =>
+          awake() &&
           !options.keeper.signedOut() &&
           entry.closing !== true &&
           lentNow(id) !== undefined;
+        const lendingHere = () => unlocked() && lentHere();
         const gate = makeDeviceGate({
           origin: options.origin,
           workspace: id,
@@ -200,12 +217,16 @@ export const makeServerLending = (
             : {
                 apps: {
                   host: appHost,
+                  over: () => lendAgain(),
                   lent: () =>
                     (lendingHere() ? lentNow(id)?.apps : undefined) ?? new Map<string, GateApp>(),
                 },
               }),
-          capabilities: () => (lendingHere() ? (lentNow(id)?.capabilities ?? []) : []),
-          present: lendingHere,
+          capabilities: () => (lentHere() ? (lentNow(id)?.capabilities ?? []) : []),
+          present: () => options.present() && lentHere(),
+          unlocked: lendingHere,
+          awake: lentHere,
+          ...(options.beforehand === undefined ? {} : { beforehand: options.beforehand }),
           grants: options.grants,
           limits: options.limits,
           ask: options.ask,
@@ -248,7 +269,7 @@ export const makeServerLending = (
     const loop = (id: string, entry: Running) =>
       Effect.gen(function* () {
         for (;;) {
-          if (!mayLend() || lentNow(id) === undefined) return;
+          if (!mayLend(id) || lentNow(id) === undefined) return;
           const end = yield* once(id, entry).pipe(
             Effect.catchCause(() => Effect.succeed("failed" as const)),
           );
@@ -298,7 +319,14 @@ export const makeServerLending = (
     const lendAgain = () => {
       if (over || stopped) return;
       if (!options.present()) options.grants.withdraw({ origin: options.origin });
-      const lent = new Set(mayLend() ? options.workspaces().map((workspace) => workspace.id) : []);
+      const lent = new Set(
+        options
+          .workspaces()
+          .map((workspace) => workspace.id)
+          .filter(mayLend),
+      );
+      if (!options.present())
+        for (const id of lent) running.get(id)?.gate?.stepAway({ appsGoOn: unlocked() });
       for (const id of running.keys())
         if (!lent.has(id))
           void end(id, options.limits.paused() ? "paused" : "away").catch(() => undefined);

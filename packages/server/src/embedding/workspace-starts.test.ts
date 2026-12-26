@@ -3,7 +3,7 @@ import { autonomyOf, InvalidState, type ThreadId, type WorkspaceId } from "@gram
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Semaphore from "effect/Semaphore";
-import { mkdirSync, renameSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { hasGit, makeRepo, run } from "../git/test-repo.ts";
 import type { OrchestrationKit } from "../orchestration/service/kit.ts";
@@ -123,6 +123,42 @@ describe.skipIf(!hasGit)("a workspace a person signed in outside starts", GIT_HE
           const other = yield* call({ ...start, person: { id: "user-8" } });
           expect(other.body.workspaceId).not.toBe(made.workspaceId);
           expect(other.body.name).toBe("api (2)");
+        }),
+      );
+    }),
+  );
+
+  it.effect("gives the first message's files to its orchestrator, once", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const call = yield* served(world);
+          const attachments = [
+            { name: "plan.md", mediaType: "text/markdown", data: btoa("# Plan") },
+          ];
+          const { text: _text, ...quiet } = start;
+          expect((yield* call({ ...quiet, attachments })).status).toBe(400);
+          const made = yield* call({ ...start, attachments });
+          expect(made.body).toMatchObject({ created: true, attached: 1 });
+          expect(made.body).not.toHaveProperty("unsent");
+          yield* waitReal(
+            "the first message",
+            Effect.map(sentTo(made.body.threadId, start.text), (sent) => sent.length === 1),
+          );
+          const [sent] = yield* sentTo(made.body.threadId, start.text);
+          expect(sent!.attachments).toMatchObject([{ name: "plan.md" }]);
+          expect(readFileSync(sent!.attachments![0]!.path, "utf8")).toBe("# Plan");
+          const again = yield* call({ ...start, attachments });
+          expect(again.body).toMatchObject({ created: false, attached: 1 });
+          const bare = { ...start, key: "p-bare", text: "Read it later." };
+          expect((yield* call(bare)).body).not.toHaveProperty("attached");
+          const asked = yield* call({ ...bare, attachments });
+          expect(asked.body).toMatchObject({ created: false });
+          expect(asked.body).not.toHaveProperty("attached");
+          expect(asked.body).not.toHaveProperty("unsent");
+          expect(yield* sentTo(made.body.threadId, start.text)).toHaveLength(1);
         }),
       );
     }),

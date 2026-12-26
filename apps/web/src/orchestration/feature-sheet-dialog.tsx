@@ -2,6 +2,7 @@ import { useLocation } from "@tanstack/react-router";
 import { useEffect, useId, useRef } from "react";
 
 import { lazyPart } from "@/lib/lazy-part";
+import { useOverlayPart } from "@/lib/overlay-part";
 import { returnFocusTo, useOpener } from "@/lib/use-return-focus";
 import { Dialog, OverlayBackdrop, OverlayContent, SHEET_POPUP } from "@/thread/dialog-shell";
 
@@ -14,10 +15,10 @@ const FEATURE_SHEET_TEST_ID = "feature-sheet";
 /** The feature sheet, mounted once. Esc, the close button or going anywhere else closes it. */
 export function FeatureSheet() {
   const requested = useFeatureSheet((s) => s.open);
-  const body = featureSheetBody.useModule(requested);
+  const close = useFeatureSheet((s) => s.close);
+  const body = useOverlayPart(featureSheetBody, requested, close);
   const open = requested && body !== undefined;
   const target = useFeatureSheet((s) => s.target);
-  const close = useFeatureSheet((s) => s.close);
   const opener = useOpener(open);
   const titleId = useId();
   useCloseOnNavigate(open, close);

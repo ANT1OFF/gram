@@ -40,16 +40,12 @@ it.each([false, true])(
     expect(code.closest("pre")!.textContent).toBe(`$ ${command}`);
     if (dynamic) {
       expect(container.querySelectorAll("pre")[1]!.textContent).toBe('{\n  "cwd": "/synthetic"\n}');
-      expect(container.querySelectorAll("pre")[2]!.textContent).toBe(
-        JSON.stringify((part(true) as { output: unknown }).output, null, 2),
-      );
-    } else {
-      expect(container.querySelectorAll("pre")[1]!.textContent).toBe(
-        '{"answer":2}\nsynthetic warning\n',
-      );
-      expect(container.querySelector(".text-destructive")!.textContent).toBe("synthetic warning\n");
-      expect(screen.getByText("Interrupted")).toBeTruthy();
     }
+    expect(container.querySelectorAll("pre")[dynamic ? 2 : 1]!.textContent).toBe(
+      '{"answer":2}\nsynthetic warning\n',
+    );
+    expect(container.querySelector(".text-destructive")!.textContent).toBe("synthetic warning\n");
+    expect(screen.getByText("Interrupted")).toBeTruthy();
   },
 );
 

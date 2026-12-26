@@ -2,25 +2,18 @@ import {
   briefFooterOf,
   fieldsOf,
   InvalidState,
-  type ModelRef,
   NotFound,
-  type ProjectId,
   ROUTINE_EVENT_COOLDOWN_MINUTES,
   ROUTINE_EVENTS_PER_RUN,
   ROUTINE_RUN_DETAIL_MAX,
   type RoutineClaim,
   RoutineId,
   type RoutineRun,
-  type RoutineSchedule,
   routineSlug,
   type RoutineState,
   type RoutineStatus,
-  type RoutineTrigger,
-  type RoutineWhen,
-  routineWhenKey,
   routineWhenText,
   type Thread,
-  type ThreadId,
   type WorkspaceId,
   type WorkspaceRoutine,
   type WorkspaceState,
@@ -38,6 +31,7 @@ import { RoutineRegistry, type ToldRoutine } from "../embedding/routine-registry
 import { Timers } from "../embedding/timers.ts";
 import { EventHub } from "../events/event-hub.ts";
 import { ownerSubject, threadOwner } from "../host/ownership.ts";
+import { preWakeOrOff } from "../host/pre-wake.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
 import { redactText } from "../logging/redact.ts";
 import { isLiveWorker } from "../orchestration/ledger.ts";
@@ -51,8 +45,26 @@ import { localZone } from "../zone-time.ts";
 import { routineBrief, routineEventBlock, routineNote } from "./brief.ts";
 import { mergeLook, requeued } from "./event-queue.ts";
 import { lookContextOf, pollEveryOf, RoutineEventSources } from "./events.ts";
+import {
+  machineAskedAt,
+  machineWaitEnd,
+  ROUTINE_MACHINE_AWAY,
+  ROUTINE_MACHINE_LOOK,
+  waitsForMachine,
+} from "./machine-wait.ts";
+import { occurrencePhase, unsettled } from "./occurrence.ts";
 import { lookedElsewhere, outsideLookAt, routineWatchOf, toldRoutineOf } from "./outside-looks.ts";
-import { nextRunAfter, runStamp } from "./schedule.ts";
+import {
+  nextAfter,
+  reckoned,
+  recorded,
+  type Routine,
+  scheduleKeyOf,
+  stale,
+  stateOf,
+  withoutClaim,
+} from "./routine-state.ts";
+import { runStamp } from "./schedule.ts";
 import { turnOffRoutines } from "./turn-off.ts";
 
 /** How long after the server starts a run it missed while Gram was closed runs. */
@@ -82,61 +94,13 @@ export interface RoutinesShape {
 
 export class Routines extends Context.Service<Routines, RoutinesShape>()("@gram/server/Routines") {}
 
-interface Routine extends RoutineState {
-  readonly workspaceId: WorkspaceId;
-  readonly id: RoutineId;
-  readonly name: string;
-  readonly brief: string;
-  readonly schedule?: RoutineSchedule | undefined;
-  readonly on?: RoutineTrigger | undefined;
-  readonly project?: ProjectId | undefined;
-  readonly model?: ModelRef | undefined;
-  readonly target?: "orchestrator" | undefined;
-  readonly enabled: boolean;
-  readonly charterGeneration: number;
-}
+type Wake =
+  | { readonly at: number }
+  | { readonly after: Duration.Duration; readonly here?: boolean };
 
-const scheduleKeyOf = (routine: RoutineWhen) => routineWhenKey(routine);
+const MACHINE_LOOK: Wake = { after: ROUTINE_MACHINE_LOOK, here: true };
 
 const COOLDOWN_MS = ROUTINE_EVENT_COOLDOWN_MINUTES * 60_000;
-
-const nextAfter = (routine: Pick<Routine, "schedule" | "on">, at: number): number =>
-  routine.on !== undefined
-    ? at + Duration.toMillis(pollEveryOf(routine.on))
-    : nextRunAfter(routine.schedule!, at, localZone());
-
-const stale = (routine: Routine) =>
-  routine.nextRunAt === undefined ||
-  routine.scheduleKey !== scheduleKeyOf(routine) ||
-  (routine.generation ?? 0) !== routine.charterGeneration;
-
-const reckoned = (routine: Routine, now: number): Routine => {
-  const { waiting: _waiting, trigger: _trigger, ...rest } = routine;
-  return {
-    ...rest,
-    nextRunAt: routine.on !== undefined ? now : nextAfter(routine, now),
-    scheduleKey: scheduleKeyOf(routine),
-    generation: routine.charterGeneration,
-    ...(routine.on !== undefined
-      ? {
-          trigger:
-            routine.trigger?.firedAt === undefined ? {} : { firedAt: routine.trigger.firedAt },
-        }
-      : {}),
-  };
-};
-
-const stateOf = (routine: Routine): RoutineState => ({
-  ...(routine.nextRunAt === undefined ? {} : { nextRunAt: routine.nextRunAt }),
-  ...(routine.scheduleKey === undefined ? {} : { scheduleKey: routine.scheduleKey }),
-  ...(routine.generation === undefined ? {} : { generation: routine.generation }),
-  ...(routine.lastRun === undefined ? {} : { lastRun: routine.lastRun }),
-  ...(routine.claim === undefined ? {} : { claim: routine.claim }),
-  ...(routine.lastWorker === undefined ? {} : { lastWorker: routine.lastWorker }),
-  ...(routine.lastHeld === undefined ? {} : { lastHeld: routine.lastHeld }),
-  ...(routine.waiting === undefined ? {} : { waiting: routine.waiting }),
-  ...(routine.trigger === undefined ? {} : { trigger: routine.trigger }),
-});
 
 const notFound = (id: string) =>
   new NotFound({ entity: "routine", id, message: "No such routine. It may have been removed." });
@@ -146,99 +110,6 @@ const detailOf = (text: string) => redactText(text).slice(0, ROUTINE_RUN_DETAIL_
 const timerKey = (workspaceId: WorkspaceId, id: RoutineId) => `${workspaceId}\u0000${id}`;
 
 const outsideKey = (workspaceId: WorkspaceId, id: RoutineId) => `routine:${workspaceId}:${id}`;
-
-const recorded = (
-  routine: Routine,
-  ran: RoutineRun,
-  manual: boolean,
-  claim: RoutineClaim | undefined,
-): Routine => {
-  const {
-    waiting: _waiting,
-    lastRun: _lastRun,
-    nextRunAt: _nextRunAt,
-    claim: _claim,
-    lastWorker,
-    lastHeld: _lastHeld,
-    ...rest
-  } = routine;
-  const nextRunAt = manual
-    ? routine.nextRunAt
-    : routine.enabled
-      ? nextAfter(routine, ran.at)
-      : undefined;
-  const worker = claim?.threadId ?? (ran.outcome === "started" ? ran.threadId : lastWorker);
-  const held = claim?.threadId === undefined ? claim?.heldId : undefined;
-  return {
-    ...rest,
-    lastRun: manual ? { ...ran, manual: true } : ran,
-    ...(nextRunAt === undefined ? {} : { nextRunAt }),
-    ...(claim === undefined ? {} : { claim }),
-    ...(worker === undefined ? {} : { lastWorker: worker }),
-    ...(held === undefined ? {} : { lastHeld: held }),
-  };
-};
-
-const withoutClaim = (routine: Routine, threadId?: ThreadId): Routine => {
-  const { claim: _claim, lastHeld: _held, ...rest } = routine;
-  return threadId === undefined ? rest : { ...rest, lastWorker: threadId };
-};
-
-/** Where an occurrence stands; see the lifecycle above. */
-export type Phase =
-  | { readonly phase: "pending" }
-  | { readonly phase: "held"; readonly heldId: string }
-  | { readonly phase: "spawning"; readonly threadId: ThreadId }
-  | { readonly phase: "live"; readonly threadId: ThreadId; readonly title: string }
-  | { readonly phase: "settled"; readonly threadId?: ThreadId };
-
-/** The durable facts an occurrence's phase is read from, gathered by `phaseOf`. */
-export interface OccurrenceFacts {
-  /** The claim as kept: whether it was seen held, or seen to make a worker. */
-  readonly claim: Pick<RoutineClaim, "heldId" | "threadId">;
-  /** The held brief whose request id is the claim's, if one is in the outbox. */
-  readonly heldId: string | undefined;
-  /** The spawn of the claim's request id was begun: its thread id is in the outbox's requests. */
-  readonly requested: boolean;
-  /** The thread the claim's request id names: absent when no row has it. */
-  readonly thread:
-    | {
-        readonly id: ThreadId;
-        readonly title: string;
-        /** Still this routine's worker in its workspace: not detached or moved. */
-        readonly mine: boolean;
-        /** Its spawn finished: the spawn's audit entry is there. */
-        readonly spawned: boolean;
-        /** Not parked, and live on the ledger (or not on it yet). */
-        readonly live: boolean;
-      }
-    | undefined;
-  /** The thread the claim's request id names was closed. */
-  readonly closed: boolean;
-}
-
-/**
- * Where an occurrence stands, from its facts alone. A brief still held wins; then the thread its
- * request id names; and with neither, it is pending only while nothing durable says it got further
- * (it was seen held or making a worker, or that worker was closed), else it settled.
- */
-export const occurrencePhase = (facts: OccurrenceFacts): Phase => {
-  if (facts.heldId !== undefined) return { phase: "held", heldId: facts.heldId };
-  const thread = facts.thread;
-  if (thread === undefined) {
-    const got =
-      facts.claim.heldId !== undefined || facts.claim.threadId !== undefined || facts.closed;
-    return got ? { phase: "settled" } : { phase: "pending" };
-  }
-  if (!thread.mine) return { phase: "settled" };
-  if (!thread.spawned) return { phase: "spawning", threadId: thread.id };
-  return thread.live
-    ? { phase: "live", threadId: thread.id, title: thread.title }
-    : { phase: "settled", threadId: thread.id };
-};
-
-const unsettled = (phase: Phase) =>
-  phase.phase === "held" || phase.phase === "spawning" || phase.phase === "live";
 
 const charterRoutines = (state: WorkspaceState) =>
   (state.charter.routines ?? []).flatMap((routine) =>
@@ -286,6 +157,7 @@ export const RoutinesLive = Layer.effect(
     const armed = new Set<string>();
     const disarm = (key: string) =>
       Effect.sync(() => armed.delete(key)).pipe(Effect.andThen(FiberMap.remove(timers, key)));
+    const preWake = yield* preWakeOrOff;
     const lock = yield* Semaphore.make(1);
     let started = false;
 
@@ -318,12 +190,7 @@ export const RoutinesLive = Layer.effect(
         }
       });
 
-    const arm = (
-      routine: Routine,
-      wake?:
-        | { readonly at: number }
-        | { readonly after: Duration.Duration; readonly here?: boolean },
-    ): Effect.Effect<void> =>
+    const arm = (routine: Routine, wake?: Wake): Effect.Effect<void> =>
       Effect.gen(function* () {
         const key = timerKey(routine.workspaceId, routine.id);
         const scheduled = routine.enabled && routine.nextRunAt !== undefined;
@@ -471,6 +338,9 @@ export const RoutinesLive = Layer.effect(
             ? undefined
             : routineEventBlock(claim.events, claim.more ?? 0);
         if (routine.target === "orchestrator") {
+          const told = state.workspace.orchestratorThreadId;
+          if (event !== undefined && told !== undefined)
+            yield* store.addThreadWords(told, { people: [undefined] });
           yield* orchestration.addNote(
             workspaceId,
             routineNote(routine, event),
@@ -626,6 +496,28 @@ export const RoutinesLive = Layer.effect(
         return { routine: recorded(routine, ran, manual, kept), ran };
       });
 
+    const runWhenPlaced = (
+      routine: Routine,
+      state: WorkspaceState,
+      now: number,
+      claim: RoutineClaim,
+      asked: { readonly byHand: boolean; readonly as: Routine },
+    ) =>
+      Effect.gen(function* () {
+        const run = runClaim(routine, state, now, claim, claim.manual === true);
+        const project = routine.project ?? state.workspace.homeProjectId;
+        const placed = routine.target === undefined && state.workspace.projectIds.includes(project);
+        const holder = placed ? yield* holderOf(state) : undefined;
+        if (holder === undefined || (yield* preWake.isReady(holder))) return yield* run;
+        const askedAt = asked.byHand ? now : machineAskedAt(routine.machine, now);
+        if (askedAt === undefined) return yield* run;
+        yield* preWake.ahead(holder, machineWaitEnd(askedAt), "routine");
+        return {
+          routine: { ...asked.as, machine: { ...routine.machine, askedAt } },
+          away: true as const,
+        };
+      });
+
     const runOnce = (stored: Routine, state: WorkspaceState, now: number, manual: boolean) =>
       orchestration.withHeldReleases(
         stored.workspaceId,
@@ -633,6 +525,7 @@ export const RoutinesLive = Layer.effect(
           | { readonly routine: Routine; readonly ran: RoutineRun }
           | { readonly routine: Routine; readonly busy: string }
           | { readonly routine: Routine; readonly stale: true }
+          | { readonly routine: Routine; readonly away: true }
           | { readonly routine: Routine; readonly idle: true; readonly until?: number }
         > {
           let routine = stored;
@@ -652,7 +545,10 @@ export const RoutinesLive = Layer.effect(
                   busy: `The worker from its last run, "${phase.title}", is still live.`,
                 };
               case "spawning":
-                return yield* runClaim(routine, state, now, last, last.manual === true);
+                return yield* runWhenPlaced(routine, state, now, last, {
+                  byHand: manual,
+                  as: routine,
+                });
               case "pending":
                 if (
                   last.manual !== true &&
@@ -660,7 +556,10 @@ export const RoutinesLive = Layer.effect(
                     ? last.events !== undefined
                     : last.slot === routine.nextRunAt)
                 ) {
-                  return yield* runClaim(routine, state, now, last, false);
+                  return yield* runWhenPlaced(routine, state, now, last, {
+                    byHand: manual,
+                    as: routine,
+                  });
                 }
                 routine =
                   last.events === undefined
@@ -702,7 +601,8 @@ export const RoutinesLive = Layer.effect(
                 requestId: `routine:${routine.id}:${routine.nextRunAt}`,
                 slot: routine.nextRunAt!,
               };
-          if (routine.on === undefined) return yield* runClaim(routine, state, now, slot, manual);
+          if (routine.on === undefined)
+            return yield* runWhenPlaced(routine, state, now, slot, { byHand: manual, as: routine });
           const trigger = routine.trigger ?? {};
           const pending = trigger.pending ?? [];
           if (pending.length === 0 && !manual) return { routine, idle: true as const };
@@ -716,12 +616,12 @@ export const RoutinesLive = Layer.effect(
             ...(events.length === 0 ? {} : { events }),
             ...(more === 0 ? {} : { more }),
           };
-          return yield* runClaim(
+          return yield* runWhenPlaced(
             { ...routine, trigger: { ...watch, firedAt: now } },
             state,
             now,
             claim,
-            manual,
+            { byHand: manual, as: routine },
           );
         }),
       );
@@ -818,7 +718,7 @@ export const RoutinesLive = Layer.effect(
             })
           : nextAfter(routine, now);
         const cooled = (merged?.firedAt ?? Number.NEGATIVE_INFINITY) + COOLDOWN_MS;
-        const wait = (next: Routine, at: number, blocked?: string) =>
+        const wait = (next: Routine, at: number, blocked?: string, wake: Wake = { at }) =>
           Effect.gen(function* () {
             const { blocked: _was, ...trigger } = next.trigger ?? {};
             const waits = (trigger.pending?.length ?? 0) + (trigger.dropped ?? 0) > 0;
@@ -831,7 +731,7 @@ export const RoutinesLive = Layer.effect(
               yield* write(kept);
               yield* changed(stored.workspaceId);
             }
-            return yield* arm(kept, { at });
+            return yield* arm(kept, wake);
           });
         const { waiting: _waiting, ...unpaused } = routine;
         if (state.paused !== undefined) {
@@ -854,6 +754,7 @@ export const RoutinesLive = Layer.effect(
         if ("busy" in outcome) {
           return yield* wait(outcome.routine, look, outcome.busy);
         }
+        if ("away" in outcome) return yield* wait(outcome.routine, look, undefined, MACHINE_LOOK);
         const next = outcome.routine;
         const again =
           outcome.ran.outcome === "failed" &&
@@ -931,6 +832,10 @@ export const RoutinesLive = Layer.effect(
         const outcome = yield* runOnce(stored, state, now, false);
         if ("stale" in outcome) return yield* restale(workspaceId, id, now);
         if ("idle" in outcome) return yield* arm(outcome.routine);
+        if ("away" in outcome) {
+          yield* write(outcome.routine);
+          return yield* arm(outcome.routine, MACHINE_LOOK);
+        }
         const next =
           "busy" in outcome
             ? recorded(
@@ -976,7 +881,13 @@ export const RoutinesLive = Layer.effect(
                 stored.waiting !== undefined ||
                 stored.trigger !== undefined
               ) {
-                const { nextRunAt: _next, waiting: _waiting, trigger: _trigger, ...rest } = routine;
+                const {
+                  nextRunAt: _next,
+                  waiting: _waiting,
+                  trigger: _trigger,
+                  machine: _machine,
+                  ...rest
+                } = routine;
                 yield* write(rest);
                 touched = true;
               }
@@ -1018,7 +929,10 @@ export const RoutinesLive = Layer.effect(
               ) {
                 yield* arm(routine, { after: Duration.zero });
               } else if (!armed.has(timerKey(workspaceId, routine.id)) || touched) {
-                yield* arm(routine);
+                yield* arm(
+                  routine,
+                  waitsForMachine(routine.machine, now) ? MACHINE_LOOK : undefined,
+                );
               }
             }
             if (touched) yield* changed(workspaceId);
@@ -1055,6 +969,9 @@ export const RoutinesLive = Layer.effect(
           if ("busy" in outcome) {
             if (outcome.routine !== routine) yield* changed(workspaceId);
             return yield* new InvalidState({ message: outcome.busy });
+          }
+          if ("away" in outcome) {
+            return yield* new InvalidState({ message: ROUTINE_MACHINE_AWAY });
           }
           if ("stale" in outcome || "idle" in outcome) {
             return yield* new InvalidState({ message: "The routine changed; try again." });

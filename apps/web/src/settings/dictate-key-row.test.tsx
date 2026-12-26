@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useBindingsStore, type BindingOverrides } from "@/keyboard/bindings-store";
 import { renderWithApi } from "@/panels/test-utils";
 
-import { DictateKeyRow, dictateKeyHelp } from "./dictate-key-row";
+import { DictateKeyRow } from "./dictate-key-row";
 
 /** An API whose `keybindings.json` is `bindings`, saved as Settings → Keyboard saves it. */
 const keybindingsApi = () => {
@@ -80,13 +80,5 @@ describe("DictateKeyRow", () => {
     open({ "composer.dictate": "altright" }, false);
     expect(shown()).toBe("Right Alt");
     expect(screen.getByTestId("dictate-key-warnings").textContent).toContain("AltGr");
-  });
-});
-
-describe("dictateKeyHelp", () => {
-  it("says how a modifier held alone and a chord each talk", () => {
-    expect(dictateKeyHelp("altright")).toContain("double-tap it to keep listening");
-    expect(dictateKeyHelp("mod+shift+space")).toContain("tap it to start and stop");
-    expect(dictateKeyHelp(undefined)).toContain("mic button");
   });
 });

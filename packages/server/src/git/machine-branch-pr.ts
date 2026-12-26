@@ -5,12 +5,23 @@ import {
   type PrStatus,
   type Thread,
 } from "@gram/contracts";
-import { gh, git, isSameRepoHead, originOwnerRepo, Proc, repoFromPrUrl } from "@gram/git";
+import {
+  gh,
+  git,
+  isSameRepoHead,
+  originOwnerRepo,
+  Pr,
+  Proc,
+  repoFromPrUrl,
+  Tools,
+} from "@gram/git";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { cloneIdentityOf } from "../host/repos.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
-import { isBadgeOf } from "./extra-prs.ts";
+import { isBadgeOf, type PrRef } from "./extra-prs.ts";
+import { whyPrUnknown } from "./pr-unread.ts";
 import { GitStatePublisher } from "./publisher.ts";
 
 const sameRepo = (a: string | undefined, b: string) => a?.toLowerCase() === b.toLowerCase();
@@ -100,6 +111,7 @@ const openPrNumber = (root: string, repo: string, branch: string) =>
  * For a thread on another machine, what its published git state leaves out: its origin, and the
  * open PR of its branch with its badge. The branch is the one its host last published, else the
  * one Gram recorded as it made the worktree. Only asked when the published state has no answer.
+ * `shown` is a thread's badge as `pr_status` gives it, or why its bound PR has none (`whyUnknown`).
  */
 export const MachineBranchPr = Effect.gen(function* () {
   const store = yield* ThreadStore;
@@ -112,9 +124,12 @@ export const MachineBranchPr = Effect.gen(function* () {
     Effect.map(here(cloneProjectOf(thread)), (project) => project?.repo);
 
   const boundBadge = (thread: Thread, bound: { readonly repo: string; readonly number: number }) =>
-    Effect.map(publisher.stateForThread(thread), (state) =>
-      state?.pr !== undefined && isBadgeOf(state.pr, bound) ? state.pr : undefined,
-    );
+    Effect.gen(function* () {
+      const published = (yield* publisher.stateForThread(thread))?.pr;
+      if (published !== undefined && isBadgeOf(published, bound)) return published;
+      const read = yield* publisher.badgeFor(thread);
+      return read !== undefined && isBadgeOf(read, bound) ? read : undefined;
+    });
 
   const discover = (thread: Thread): Effect.Effect<PrStatus | undefined> =>
     Effect.gen(function* () {
@@ -138,5 +153,16 @@ export const MachineBranchPr = Effect.gen(function* () {
   const pr = (thread: Thread): Effect.Effect<PrStatus | undefined> =>
     thread.boundPr === undefined ? discover(thread) : boundBadge(thread, thread.boundPr);
 
-  return { origin, pr };
+  const reads = Context.make(Pr, yield* Pr).pipe(Context.add(Tools, yield* Tools));
+  const whyUnknown = (thread: Thread, ref: PrRef): Effect.Effect<string> =>
+    whyPrUnknown(thread, ref).pipe(Effect.provideContext(reads));
+
+  const shown = (thread: Thread, badge: PrStatus | undefined) =>
+    badge !== undefined
+      ? Effect.succeed({ pr: badge })
+      : thread.boundPr === undefined
+        ? Effect.succeed({})
+        : Effect.map(whyUnknown(thread, thread.boundPr), (unknown) => ({ unknown }));
+
+  return { origin, pr, shown, whyUnknown };
 });

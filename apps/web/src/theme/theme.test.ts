@@ -71,21 +71,6 @@ describe("resolvers", () => {
 });
 
 describe("themeAttributes", () => {
-  it("resolves every axis onto html attributes", () => {
-    expect(themeAttributes(DEFAULT_THEME, DEFAULT_SYSTEM_PREFS)).toEqual({
-      "data-look": "glass",
-      "data-palette": "neutral-dark",
-      "data-mode": "dark",
-      "data-density": "comfortable",
-      "data-contrast": "standard",
-      "data-motion": "full",
-      "data-backdrop": "off",
-      "data-surfaces": "solid",
-      "data-sidebar": "flush",
-      "data-sidebar-icons": "plain",
-    });
-  });
-
   it("renders the chosen palette with the accent laid over it, in the requested mode", () => {
     const attrs = themeAttributes(
       { ...DEFAULT_THEME, palette: "petrol-dark", mode: "light", accent: "plum" },

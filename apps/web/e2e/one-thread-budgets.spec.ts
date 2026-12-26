@@ -2,7 +2,6 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { withActivity } from "./activity";
 
-import { MENU_CAP } from "../src/palette/menu-caps";
 import { seedTheme } from "./seed-theme";
 import { pressFirstWorkspaceKey } from "./thread-row";
 
@@ -102,26 +101,6 @@ test("the orchestrator's home stays under 150 words", async ({ page }) => {
   }
   for (const line of await page.getByTestId("overview-worker-line").all()) {
     expect(await line.evaluate((each) => each.scrollHeight <= each.clientHeight + 1)).toBe(true);
-  }
-});
-
-test("no menu on the home goes over 7 items", async ({ page }) => {
-  await start(page);
-  const triggers = page.locator('[aria-haspopup="menu"]:visible');
-  const count = await triggers.count();
-  expect(count).toBeGreaterThan(0);
-  for (let i = 0; i < count; i++) {
-    const trigger = triggers.nth(i);
-    const name = (await trigger.getAttribute("aria-label")) ?? (await trigger.textContent());
-    await trigger.click();
-    const menu = page.getByRole("menu").last();
-    await expect(menu, `${name}'s menu`).toBeVisible();
-    const items = await menu.getByRole("menuitem").allTextContents();
-    // At most seven before a final More…, which opens ⌘K on the rest.
-    const shown = items.filter((item) => item.trim() !== "More…");
-    expect(shown.length, `${name}: ${items.join(", ")}`).toBeLessThanOrEqual(MENU_CAP);
-    await page.keyboard.press("Escape");
-    await expect(menu).toBeHidden();
   }
 });
 

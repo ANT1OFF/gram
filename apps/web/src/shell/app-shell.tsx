@@ -12,6 +12,7 @@ import { useMotionLevel } from "@/motion";
 import { OverviewRail } from "@/orchestration/overview-rail";
 import { OverviewSidebar, useCarryOverviewFocus } from "@/orchestration/overview-sidebar";
 import { ConnectionBanner } from "@/shell/connection-banner";
+import { MissingCodeNotice } from "@/shell/missing-code-notice";
 import { PhoneDrawer } from "@/shell/phone-drawer";
 import { PhonePanelRow, PhoneWorkspaceRow } from "@/shell/phone-panels";
 import { useWorkspacePlaces } from "@/shell/titlebar-path";
@@ -28,6 +29,7 @@ import {
   SIDEBAR_WIDTH,
   useLayoutStore,
 } from "@/stores/layout";
+import { useHostFrame } from "@/embed/store";
 import { UpdateNotice } from "@/updates/update-notice";
 import { QuietLayer, useLastChat } from "@/views/view-frame";
 import { useViewStore } from "@/views/view-store";
@@ -81,6 +83,7 @@ export function AppShell() {
     chatWidth,
     pane,
   } = useShellLayout();
+  const host = useHostFrame();
   useWorkspaceKeys();
   const atPlace = useWorkspacePlaces(false)?.some((place) => place.current) === true;
   useCarryOverviewFocus(settings ? "none" : fit.sidebar);
@@ -165,7 +168,7 @@ export function AppShell() {
           <ShellTitlebar
             sidebarShown={sidebarShown}
             navAway={navAway}
-            needsYouPill={sidebarShown || settings || navAway !== undefined}
+            needsYouPill={sidebarShown || settings || navAway !== undefined || host !== undefined}
             settings={settings}
             compactRail={fit.sidebar === "compact"}
             panelShown={panelShown}
@@ -176,6 +179,7 @@ export function AppShell() {
         {phone && !panelShown && <PhoneWorkspaceRow />}
         {phone && hasThread && !panelBarred && !panelShown && !atPlace && <PhonePanelRow />}
         <ConnectionBanner />
+        <MissingCodeNotice />
         <UpdateNotice />
         <LaunchChecksBanner />
         <Outlet />
@@ -259,7 +263,7 @@ export function AppShell() {
           )}
         </Suspense>
       )}
-      {phone && <PhoneDrawer />}
+      {phone && host === undefined && <PhoneDrawer />}
       <QuietLayer />
       <MenuBar />
       {tunerOpen && (

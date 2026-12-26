@@ -33,8 +33,12 @@ RUN node tools/packages/build-host.mjs /opt/gram-host \
 FROM scratch AS host-files
 COPY --from=host-build /opt/gram-host /
 
+# The server and the web app as a folder that runs on its own: the server is one file, so a start
+# from a slow disk reads that instead of thousands, and nothing only a build needs is in the image.
 FROM build AS server-build
-RUN bun run --filter @gram/web build
+RUN bun run --filter @gram/web build \
+  && node tools/packages/build-server.mjs /opt/gram-server \
+  && cp docker/use-compile-cache.mjs /opt/gram-server/
 
 # What both images run on: the tools threads use, the agents, and the user they run as.
 FROM ${NODE_IMAGE} AS runtime
@@ -83,10 +87,11 @@ CMD ["gram-host", "run"]
 # (docker/use-compile-cache.mjs). Made as the user and at the path the server runs under: Node ties
 # its cache to both.
 FROM runtime AS compile-cache
-COPY --from=server-build /opt/gram /opt/gram
+COPY --from=server-build /opt/gram-server /opt/gram
+COPY docker/build-compile-cache.mjs /tmp/
 RUN install -d -o gram -g gram /opt/gram-compile-cache
 USER gram
-RUN node /opt/gram/docker/build-compile-cache.mjs /opt/gram-compile-cache
+RUN node /tmp/build-compile-cache.mjs /opt/gram-compile-cache /opt/gram/server.mjs
 
 # The server and the web app: the default target.
 FROM runtime AS control-plane
@@ -104,7 +109,7 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends python3 \
   && rm -rf /var/lib/apt/lists/*
 # Owned by root: the agents run as gram and can't rewrite the server they run under.
-COPY --from=server-build /opt/gram /opt/gram
+COPY --from=server-build /opt/gram-server /opt/gram
 COPY --from=compile-cache --chown=root:root /opt/gram-compile-cache /opt/gram-compile-cache
 USER gram
 WORKDIR /home/gram
@@ -113,10 +118,10 @@ WORKDIR /home/gram
 ENV GRAM_CONTAINER=1 \
   GRAM_LISTEN_HOST=0.0.0.0 \
   GRAM_PORT=4317 \
-  GRAM_WEB_ROOT=/opt/gram/apps/web/dist \
+  GRAM_WEB_ROOT=/opt/gram/web \
   GRAM_DATA_DIR=/home/gram/.gram-state \
   GRAM_FAKE_AGENT=0 \
   GRAM_BROWSER_EXECUTABLE=/usr/bin/chromium
 EXPOSE 4317
 ENTRYPOINT ["/usr/bin/tini", "--"]
-CMD ["node", "--import", "/opt/gram/docker/use-compile-cache.mjs", "/opt/gram/packages/server/src/main.ts"]
+CMD ["node", "--import", "/opt/gram/use-compile-cache.mjs", "/opt/gram/server.mjs"]

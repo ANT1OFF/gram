@@ -37,7 +37,7 @@ export const refusedText = (bound: BoundPr, head: string, why: string) =>
 export const launchHeldText = (
   launched:
     | { readonly lagging: string }
-    | { readonly unread: true }
+    | { readonly unread: string }
     | { readonly blocked: string }
     | { readonly unsettled: Pick<BoundPr, "repo" | "number"> },
   baseRef: string | undefined,
@@ -45,7 +45,7 @@ export const launchHeldText = (
   "lagging" in launched
     ? `GitHub still reads ${launched.lagging.slice(0, 7)} as the tip of ${baseRef ?? "its base"}, which a merge by Gram moved on from`
     : "unread" in launched
-      ? "its state on GitHub couldn't be read"
+      ? launched.unread
       : "blocked" in launched
         ? `the launch's fresh read of GitHub holds it: ${launched.blocked}`
         : `whether ${prName(launched.unsettled)} merged isn't known yet, and that decides the base`;

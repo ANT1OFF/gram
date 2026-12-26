@@ -80,11 +80,17 @@ export const removeDir = (
   }
 };
 
+/** Runs git without the maintenance a commit leaves in the background, so nothing changes `cwd` after. */
 export const run = (cwd: string, ...args: Array<string>): string =>
-  execFileSync("git", args, {
+  execFileSync("git", ["-c", "maintenance.auto=false", ...args], {
     cwd,
     encoding: "utf8",
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_SYSTEM: process.env["GIT_CONFIG_SYSTEM"] ?? "/dev/null",
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
 
@@ -98,10 +104,10 @@ export const makeRepo = (tmp: string): string => {
   const repo = nodePath.join(tmp, "repo");
   fs.mkdirSync(repo, { recursive: true });
   run(repo, "init", "-q", "-b", "main");
-  run(repo, "config", "user.email", "t@t");
-  run(repo, "config", "user.name", "t");
-  run(repo, "config", "commit.gpgsign", "false");
-  run(repo, "config", "core.autocrlf", "false");
+  fs.appendFileSync(
+    nodePath.join(repo, ".git", "config"),
+    "[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[core]\n\tautocrlf = false\n",
+  );
   write(nodePath.join(repo, "tracked.txt"), "tracked\n");
   write(nodePath.join(repo, ".gitignore"), ".worktrees/\n.claude/settings.local.json\n");
   run(repo, "add", "-A");

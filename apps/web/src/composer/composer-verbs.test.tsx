@@ -21,7 +21,7 @@ import { useThreadDialogs } from "@/thread/thread-dialogs-store";
 import { useViewStore } from "@/views/view-store";
 
 import { Composer } from "./composer";
-import { pendingTaskTarget, dropTaskTarget } from "./draft-prefill";
+import { dropTaskTarget } from "./draft-prefill";
 
 const THREAD = "t-orch" as ThreadId;
 const WORKSPACE = "w-billing";
@@ -140,7 +140,7 @@ describe("Composer / verbs on the orchestrator", () => {
 
     await pick("/task");
     await waitFor(() => expect(router.state.location.pathname).toBe("/new-task"));
-    expect(pendingTaskTarget()).toEqual({ kind: "workspace", workspaceId: WORKSPACE });
+    expect(router.state.location.search).toEqual({ workspace: WORKSPACE });
 
     await pick("/pause");
     await waitFor(() => expect(setPaused).toHaveBeenCalledWith(WORKSPACE, true));

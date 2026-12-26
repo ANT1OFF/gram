@@ -18,7 +18,6 @@ import {
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
@@ -113,6 +112,7 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
     readOutbox,
     findWorkspace,
     limitAlarms,
+    wakeClock,
     signals,
     heldPending,
     heldReleases,
@@ -155,9 +155,9 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
         yield* FiberMap.run(
           limitAlarms,
           workspaceId,
-          Effect.sleep(Duration.millis(Math.max(0, at - now))).pipe(
-            Effect.andThen(signals.offer({ type: "limitReset", workspaceId })),
-          ),
+          wakeClock
+            .until(`limit-reset:${workspaceId}`, Math.max(at, now))
+            .pipe(Effect.andThen(signals.offer({ type: "limitReset", workspaceId }))),
         );
       }
       if (!held.some((brief) => heldDueAt(brief) <= now) || heldPending.has(workspaceId)) return;

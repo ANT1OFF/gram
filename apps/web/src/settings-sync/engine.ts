@@ -48,6 +48,12 @@ export interface SettingsSyncOptions {
    * server's appearance and palettes are neither read nor written.
    */
   appearance?: AppearanceHome;
+  /**
+   * Leaves the side panels, focus mode and the overview where this window has them when the
+   * settings are pulled again: a person's other windows save theirs under the same name. They are
+   * still saved, and read at start.
+   */
+  keepsPlace?: boolean;
 }
 
 /** Where a person's look is kept: with the server's settings, or in this browser. */
@@ -112,8 +118,12 @@ export function createSettingsSync(options: SettingsSyncOptions) {
     overviewHidden: layout.getState().overviewHidden,
   });
 
-  const apply = (settings: Settings) => {
+  const applyLook = (settings: Settings) => {
     if (onServer) theme.getState().setTheme(prefsFromAppearance(settings.appearance));
+  };
+
+  const apply = (settings: Settings) => {
+    applyLook(settings);
     const { sidebar, panel } = settings;
     layout.getState().setSidebarWidth(sidebar.width);
     layout.getState().setPanel({ open: panel.open, width: panel.width, tab: tabToShow(panel.tab) });
@@ -248,11 +258,15 @@ export function createSettingsSync(options: SettingsSyncOptions) {
       let ackedPalettes: readonly Palette[] | undefined;
       let localPalettes: readonly Palette[] = [];
       let pulledSettings: Settings | undefined;
+      let placed: SyncedSettings | undefined;
+      const applyPulled = (settings: Settings) =>
+        placed === undefined ? apply(settings) : applyLook(settings);
       try {
         await flush();
         await pushing;
         const [settings, palettes] = await Promise.allSettled([api.getSettings(), readPalettes()]);
         if (disposed) return;
+        placed = options.keepsPlace === true ? confirmed : undefined;
         edited = confirmed ? settingsPatch(confirmed, current()) : undefined;
         localPalettes = theme.getState().customPalettes;
 
@@ -268,8 +282,11 @@ export function createSettingsSync(options: SettingsSyncOptions) {
           }
           if (settings.status === "fulfilled") {
             pulledSettings = settings.value;
-            apply(settings.value);
-            synced = confirmed = current();
+            applyPulled(settings.value);
+            synced = confirmed =
+              placed === undefined
+                ? current()
+                : { ...placed, ...(onServer ? { appearance: current().appearance! } : {}) };
             recordUnsynced();
             options.onLoaded?.(settings.value);
           } else {
@@ -297,7 +314,7 @@ export function createSettingsSync(options: SettingsSyncOptions) {
             ]);
         }
       }
-      if (pulledSettings && edited) apply(applySettingsPatch(pulledSettings, edited));
+      if (pulledSettings && edited) applyPulled(applySettingsPatch(pulledSettings, edited));
       if (synced || syncedPalettes) listen();
       schedule();
     },

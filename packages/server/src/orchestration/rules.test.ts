@@ -88,7 +88,6 @@ import {
   type RestartCost,
   regroup,
   REQUEST_PENDING_WAKE_MS,
-  requestWakeMs,
   scopeOverlap,
   sharedPathsText,
   stageUpdate,
@@ -2624,15 +2623,6 @@ describe("retried requests", () => {
     expect(decodeOutbox(encodeOutbox(outbox)).sentRequests).toEqual(outbox.sentRequests);
     const { sentRequests: _, ...before } = outbox;
     expect(decodeOutbox(encodeOutbox(before)).sentRequests).toBeUndefined();
-  });
-});
-
-describe("request wake timing", () => {
-  it("is a minute for a question at every level, and ten for everything else", () => {
-    expect(requestWakeMs("question")).toBe(QUESTION_WAKE_MS);
-    for (const kind of ["approval", "plan"]) {
-      expect(requestWakeMs(kind)).toBe(REQUEST_PENDING_WAKE_MS);
-    }
   });
 });
 

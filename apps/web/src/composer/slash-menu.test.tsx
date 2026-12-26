@@ -35,24 +35,6 @@ describe("SlashMenu", () => {
     expect(scrolled).toEqual(["slash-0", "slash-11"]);
   });
 
-  it("heads Gram's commands when they end the list, and marks each when they don't", () => {
-    const agent = { name: "deploy", description: "The user's" };
-    const native = { name: "new", description: "New thread", action: "newThread" as const };
-    const { rerender } = render(
-      <SlashMenu id="slash" commands={[agent, native]} activeIndex={0} onChoose={() => {}} />,
-    );
-    expect(screen.getByText("Gram")).toBeTruthy();
-    expect(screen.queryAllByTitle("Gram does this")).toHaveLength(0);
-    rerender(
-      <SlashMenu id="slash" commands={[native, agent]} activeIndex={0} onChoose={() => {}} />,
-    );
-    expect(screen.queryByText("Gram")).toBeNull();
-    expect(screen.getAllByTitle("Gram does this")).toHaveLength(1);
-    expect(screen.getByRole("option", { name: /new/ }).getAttribute("aria-description")).toBe(
-      "Gram does this",
-    );
-  });
-
   it("glides the highlight for a deliberate move, and jumps it for a held key's repeats", () => {
     let now = 0;
     vi.spyOn(performance, "now").mockImplementation(() => now);

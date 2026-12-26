@@ -53,7 +53,6 @@ import {
   type BrowserScope,
   type BrowserSurfaces,
   type OpenSessionOptions,
-  type OutwardGate,
 } from "../host.ts";
 import { declineReason } from "../interruption.ts";
 import { codexServerEntry, describeCodexEntry } from "../mcp-native.ts";
@@ -86,6 +85,14 @@ import type { ThreadStartParams } from "./protocol/v2/ThreadStartParams.ts";
 import type { ThreadTurnsListResponse } from "./protocol/v2/ThreadTurnsListResponse.ts";
 import type { Turn } from "./protocol/v2/Turn.ts";
 import type { TurnStartParams } from "./protocol/v2/TurnStartParams.ts";
+import { asksAboutEverything, asksPlainRead } from "./plain-read.ts";
+import {
+  autoAvailable,
+  gateAnswersInMode,
+  policyFor,
+  READ_ONLY_POLICY,
+  READS_ONLY_POLICY,
+} from "./policy.ts";
 import { GATE_ACCEPT, gateVerdict, responseFor, toPendingRequest } from "./requests.ts";
 import { threadNotOpened, unavailable, unavailableNaming } from "./open-failure.ts";
 import { isServerRequest, type CodexRpc } from "./rpc.ts";
@@ -139,6 +146,13 @@ export interface CodexHostConfig {
   /** Watchdog for `interrupt()`; the runtime closes and resumes on `InterruptHung`. */
   readonly interruptTimeoutMs?: number;
   readonly newId?: () => string;
+  /**
+   * The machine this host runs on was made for the threads' work and is itself what holds them in:
+   * an `auto` session runs its commands and edits there with no sandbox of Codex's own and no card,
+   * as `bypassPermissions` does, and the outward gate still asks. For a machine where Codex's
+   * sandbox can't start, never a person's own computer.
+   */
+  readonly machineHolds?: boolean;
 }
 
 const VARIANTS: ReadonlySet<string> = new Set(ReasoningVariant.literals);
@@ -178,95 +192,6 @@ const catalogModel = (model: Model): AgentModel => {
     ...(model.isDefault ? { isDefault: true } : {}),
   };
 };
-
-/**
- * Codex's approval policy, sandbox and approvals reviewer for a permission mode, and what changes
- * when the session is under the outward gate (`OpenSessionOptions.outwardGate`) or its CLI takes the
- * automatic reviewer (`codexAutoReviewSupported`). Policy and sandbox measured on codex 0.154.0:
- *
- * | Mode                             | Ungated                          | Gated                              |
- * | -------------------------------- | -------------------------------- | ---------------------------------- |
- * | `bypassPermissions`              | `never` + `danger-full-access`   | `untrusted` + `danger-full-access` |
- * | `auto`                           | `on-request` + `workspace-write` | the same                           |
- * | `default`, `acceptEdits`, `plan` | `on-request` + `workspace-write` | the same                           |
- * | `dontAsk`                        | `never` + `workspace-write`      | the same                           |
- *
- * The reviewer (who answers an approval request) is `user` in every gated session, and in every
- * ungated one on a CLI that has the automatic reviewer, except `auto` there: `auto_review`, a Codex
- * subagent that approves or denies each request and hands a denial back to the agent, which goes on
- * another way or says what stayed blocked. Nothing reaches the client then, and the user is asked
- * only by the agent's own words. That is Gram's Auto. On an older CLI the reviewer is left to the
- * home's config, as before it existed, and `auto` is not Auto: the session reports `default`
- * (`autoAvailable`).
- *
- * - Bypass: `never` with full access runs `git push` with no request, so a gated session never sends
- *   it. Under `untrusted` Codex asks about every command and every patch with the whole command line
- *   in the request; the adapter accepts all but the outward commands unseen (`gateVerdict`), and
- *   those become a once-only card.
- * - The sandboxed modes: the sandbox has no network, so a plain push fails, and an escalated one is
- *   a request whose card shows the command, once-only. Nothing is accepted unseen here: in a sandbox
- *   an escalation request differs from a plain one by nothing but a `reason` the model writes, so
- *   accepting on the command alone would grant every escalation.
- * - Gated `auto`: the automatic reviewer would answer the outward request in the user's place, and
- *   the gate never see it, so a gated session has no Auto and names the user whatever the home's
- *   config says.
- * - `dontAsk`: nothing can ask. The sandbox still blocks the network, but the gate doesn't hold
- *   (`gateHoldsInMode`).
- *
- * The gate's level (`OutwardGate`) changes none of this, only which commands count: at
- * `irreversible` a push and a new PR are accepted unseen in bypass like any other command, and in a
- * sandboxed mode their escalation is an ordinary card (without "always", see `toPendingRequest`).
- */
-export const policyFor = (
-  mode: PermissionMode,
-  outwardGate: boolean | OutwardGate = false,
-  autoReviewer = false,
-): {
-  readonly approvalPolicy: AskForApproval;
-  readonly sandbox: SandboxMode;
-  readonly approvalsReviewer?: ApprovalsReviewer;
-} => {
-  const gated = gateLevel(outwardGate) !== undefined;
-  const reviewer: { readonly approvalsReviewer?: ApprovalsReviewer } = gated
-    ? { approvalsReviewer: "user" }
-    : autoReviewer
-      ? { approvalsReviewer: mode === "auto" ? "auto_review" : "user" }
-      : {};
-  switch (mode) {
-    case "bypassPermissions":
-      return {
-        approvalPolicy: gated ? "untrusted" : "never",
-        sandbox: "danger-full-access",
-        ...reviewer,
-      };
-    case "dontAsk":
-      return { approvalPolicy: "never", sandbox: "workspace-write", ...reviewer };
-    default:
-      return { approvalPolicy: "on-request", sandbox: "workspace-write", ...reviewer };
-  }
-};
-
-/** A read-only session's: Codex's own sandbox refuses every write and the network, and nothing asks. */
-export const READ_ONLY_POLICY: ReturnType<typeof policyFor> = {
-  approvalPolicy: "never",
-  sandbox: "read-only",
-};
-
-/**
- * Whether `auto` is Codex's automatic reviewer here: ungated, on a CLI that has it. Elsewhere a
- * session opened or switched to `auto` runs and reports `default`, which orchestration moves to
- * `bypassPermissions` (`modeAfterDowngrade`).
- */
-export const autoAvailable = (outwardGate: boolean | OutwardGate, autoReviewer: boolean): boolean =>
-  gateLevel(outwardGate) === undefined && autoReviewer;
-
-/**
- * Whether the outward gate can hold in `mode`: every mode but `dontAsk`, whose `never` policy leaves
- * Codex nothing to ask with. For the server to decide which modes a gated thread may be put in.
- */
-export const gateHoldsInMode = (mode: PermissionMode): boolean => mode !== "dontAsk";
-
-const gateAnswersInMode = (mode: PermissionMode): boolean => mode === "bypassPermissions";
 
 /**
  * Whether a gated session may run on `home`. Only Gram's own `CODEX_HOME` will do, and only
@@ -754,10 +679,26 @@ export const makeCodexHost = (
       }
       const needs = [o.cwd, ...server.generated];
       const autoReviewer = home !== "gateway" && codexAutoReviewSupported(server.cliVersion);
+      const machineHolds = config.machineHolds === true;
+      const readsAsked =
+        o.readOnly === true &&
+        machineHolds &&
+        (yield* server.rpc.request("config/read", { includeLayers: true, cwd: o.cwd }).pipe(
+          Effect.map(asksAboutEverything),
+          Effect.orElseSucceed(() => false),
+        ));
+      const unaskedIn = (wanted: PermissionMode): boolean =>
+        o.readOnly !== true && (gateAnswersInMode(wanted) || (machineHolds && wanted === "auto"));
       const policyOf = (wanted: PermissionMode) =>
-        o.readOnly === true ? READ_ONLY_POLICY : policyFor(wanted, gated, autoReviewer);
+        o.readOnly === true
+          ? readsAsked
+            ? READS_ONLY_POLICY
+            : READ_ONLY_POLICY
+          : policyFor(unaskedIn(wanted) ? "bypassPermissions" : wanted, gated, autoReviewer);
       const runnable = (wanted: PermissionMode): PermissionMode =>
-        wanted === "auto" && !autoAvailable(gated, autoReviewer) ? "default" : wanted;
+        wanted === "auto" && !machineHolds && !autoAvailable(gated, autoReviewer)
+          ? "default"
+          : wanted;
       let mode: PermissionMode = runnable(o.permissionMode ?? "default");
       const downgradedAtOpen = mode !== (o.permissionMode ?? "default");
       let model = o.model;
@@ -983,8 +924,7 @@ export const makeCodexHost = (
         Queue.offerUnsafe(events, event);
       };
       const answersItself = (): boolean =>
-        (gated && gateAnswersInMode(mode)) ||
-        (mode === "auto" && autoAvailable(gated, autoReviewer));
+        (gated && unaskedIn(mode)) || (mode === "auto" && autoAvailable(gated, autoReviewer));
       if (downgradedAtOpen) emit({ type: "mode", mode });
       const pending = new Map<RequestId, ServerRequest>();
       const run = yield* FiberSet.makeRuntime();
@@ -1032,7 +972,11 @@ export const makeCodexHost = (
       const handleRequest = (request: ServerRequest) => {
         if (request.method === "item/commandExecution/requestApproval")
           outwardLog.starting(request.params.itemId, "Bash", { command: request.params.command });
-        if (gated && gateVerdict(request, gateAnswersInMode(mode), level) === "accept") {
+        if (
+          readsAsked
+            ? asksPlainRead(request)
+            : gated && gateVerdict(request, unaskedIn(mode), level) === "accept"
+        ) {
           run(
             rpc
               .respond(request.id, GATE_ACCEPT)
@@ -1368,7 +1312,10 @@ export const makeCodexHost = (
             const request = pending.get(requestId);
             if (request === undefined) return Effect.void;
             return rpc
-              .respond(request.id, responseFor(request, answer, level ?? false, promptsOnce))
+              .respond(
+                request.id,
+                responseFor(request, answer, level ?? false, promptsOnce, readsAsked),
+              )
               .pipe(
                 Effect.catchDefect(() =>
                   Effect.fail(

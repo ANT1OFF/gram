@@ -450,7 +450,7 @@ export const makeAgentSwitch = ({
                 : t,
             )
             .pipe(Effect.orDie);
-          return { text: notePrompt(target.agent) };
+          return { text: notePrompt(target.agent), wordsFrom: [] };
         }),
       );
       const note = yield* noteFrom(threadId, outcome, previous.agent);
@@ -628,7 +628,7 @@ export const makeAgentSwitch = ({
           store.getThread(threadId).pipe(
             Effect.map((current) =>
               claimOf(current, attemptId)?.phase === "ready" && !current.parked
-                ? { text }
+                ? { text, wordsFrom: [] }
                 : undefined,
             ),
             Effect.orElseSucceed(() => undefined),

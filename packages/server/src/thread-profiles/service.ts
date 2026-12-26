@@ -8,6 +8,7 @@ import { ServerConfig } from "../config.ts";
 import { EventSink } from "../embedding/event-sink.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { Orchestration } from "../orchestration/service.ts";
+import { HOST_RESTORE_MS } from "../host/budgets.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { makeThreadCreator } from "../runtime/create-in-checkout.ts";
@@ -43,7 +44,22 @@ export const profileStarterHere = Effect.gen(function* () {
     lostTurn: makeLostContinuation(config, store, runtimes, sink),
     ...(remote === undefined
       ? {}
-      : { machines: { get: (id) => remote.machines.get(id) ?? remote.machines.awayOf(id) } }),
+      : {
+          machines: { get: (id) => remote.machines.get(id) ?? remote.machines.awayOf(id) },
+          putBack: (to, request) =>
+            remote.connection(to).pipe(
+              Effect.flatMap(({ stop }) =>
+                stop.restore === undefined
+                  ? Effect.fail({ message: "it doesn't put saved work back; update its host." })
+                  : stop.restore(request).pipe(
+                      Effect.timeoutOrElse({
+                        duration: HOST_RESTORE_MS,
+                        orElse: () => Effect.fail({ message: "it didn't answer." }),
+                      }),
+                    ),
+              ),
+            ),
+        }),
     repositories:
       proc === undefined
         ? undefined

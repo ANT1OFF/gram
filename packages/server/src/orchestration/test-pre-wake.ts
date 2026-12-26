@@ -23,6 +23,12 @@ export const preWakesOf = (world: object): Array<PreWakeAsk> => {
   return made;
 };
 
+const away = new WeakSet<object>();
+
+/** Has every thread's machine in `world` stopped, or there again. */
+export const setMachinesAway = (world: object, stopped: boolean) =>
+  Effect.sync(() => void (stopped ? away.add(world) : away.delete(world)));
+
 /** A `MachinePreWake` that only records each ask in `preWakesOf(world)`. */
 export const recordingPreWake = (world: object) =>
   Layer.succeed(MachinePreWake)({
@@ -30,4 +36,5 @@ export const recordingPreWake = (world: object) =>
       Effect.map(Clock.currentTimeMillis, (at) => {
         preWakesOf(world).push({ threadId, until, why, at });
       }),
+    isReady: () => Effect.sync(() => !away.has(world)),
   });

@@ -78,7 +78,7 @@ test("each verb does what Gram does for it elsewhere", async ({ page }) => {
   await backHome(page, orchestrator);
 
   await pick(page, "task", true);
-  await expect(page).toHaveURL(/\/new-task$/);
+  await expect(page).toHaveURL(/\/new-task\?workspace=[^&]+$/);
   // The URL can change before the draft mounts and takes focus. Wait for that initial focus
   // before backHome blurs it; otherwise it can take focus again before ⌘1, which skips typing.
   await expect(page.getByRole("combobox", { name: "What needs doing", exact: true })).toBeFocused();

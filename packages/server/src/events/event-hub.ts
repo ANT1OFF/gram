@@ -3,6 +3,7 @@ import {
   type ServerEvent,
   type ThreadFeedEvent,
   ThreadId,
+  type UsageSummary,
   waitsFor,
 } from "@gram/contracts";
 import * as Context from "effect/Context";
@@ -55,18 +56,28 @@ export const isThreadRemoved = (
 
 /**
  * What only the server's own consumers hear (`ownEvents`), never a window: a stored message that
- * is whole, a thread whose stored messages were all written at once, or a turn a restart cut off
- * that nothing carries on.
+ * is whole, a thread whose stored messages were all written at once, a turn a restart cut off
+ * that nothing carries on, or what an answer in a thread's side chat used.
  */
 export type OwnEvent =
   | { readonly type: "message.settled"; readonly threadId: ThreadId; readonly messageId: string }
   | { readonly type: "messages.replaced"; readonly threadId: ThreadId }
-  | { readonly type: "turn.leftCut"; readonly threadId: ThreadId };
+  | { readonly type: "turn.leftCut"; readonly threadId: ThreadId }
+  | {
+      readonly type: "sideChat.used";
+      readonly threadId: ThreadId;
+      readonly answerId: string;
+      readonly startedAt: number;
+      readonly tokens: UsageSummary["tokens"];
+      /** What this answer alone cost, where the agent priced it. */
+      readonly costUsd?: number | undefined;
+    };
 
 const OWN_TYPES: ReadonlySet<string> = new Set([
   "message.settled",
   "messages.replaced",
   "turn.leftCut",
+  "sideChat.used",
 ]);
 
 /** Whether an `ownEvents` item is one only the server's own consumers hear. */

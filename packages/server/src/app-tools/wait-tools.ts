@@ -12,14 +12,13 @@ import {
   type WaitChange,
   waitEndingOf,
   WaitId,
-  type WaitItem,
   WaitKind,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes.ts";
-import type { ThreadWaitsShape } from "../waits/service.ts";
+import type { ListedWait, ThreadWaitsShape } from "../waits/service.ts";
 import { waitsStaleIn } from "../orchestration/digest-waiting.ts";
 import { inputAliases } from "./input.ts";
 import { defineAppTool, failed } from "./definition.ts";
@@ -69,14 +68,18 @@ const homeOf = (thread: Thread) => {
   };
 };
 
-const listedWait = (item: WaitItem, now: number, home?: Thread) => ({
+const MAYBE_NOT_USER = "someone who may not be the user";
+
+const listedWait = ({ item, others }: ListedWait, now: number, home?: Thread) => ({
   id: item.id,
   ...(home === undefined ? {} : homeOf(home)),
   kind: item.kind,
   title: item.title,
   state: item.deletedAt !== undefined ? "deleted" : (waitEndingOf(item) ?? "open"),
-  source: item.source,
-  ...(item.resolvedBy === undefined ? {} : { resolvedBy: item.resolvedBy }),
+  source: others && item.source === "user" ? MAYBE_NOT_USER : item.source,
+  ...(item.resolvedBy === undefined
+    ? {}
+    : { resolvedBy: others && item.resolvedBy === "user" ? MAYBE_NOT_USER : item.resolvedBy }),
   ...(item.resolverThread === undefined ? {} : { resolvedByThread: item.resolverThread }),
   ...(item.note === undefined ? {} : { note: item.note }),
   age: waitAge(item.createdAt, now),
@@ -323,20 +326,20 @@ export const waitAppTools = (
           const now = Date.now();
           if (!orchestrator || named !== undefined) {
             const target = yield* targetOf("list_waits", threads, runtimes, caller, named);
-            const items = yield* waits.listForAgent(target, which, target === caller);
-            return { waits: items.map((item) => listedWait(item, now)) };
+            const items = yield* waits.listForAgent(target, which, caller);
+            return { waits: items.map((listed) => listedWait(listed, now)) };
           }
           const homes = yield* workspaceThreadsOf(threads, caller);
           const rows = yield* Effect.forEach(homes, (thread) =>
             waits
-              .listForAgent(thread.id, which, thread.id === caller)
-              .pipe(Effect.map((items) => items.map((item) => ({ item, thread })))),
+              .listForAgent(thread.id, which, caller)
+              .pipe(Effect.map((items) => items.map((listed) => ({ listed, thread })))),
           );
           return {
             waits: rows
               .flat()
-              .toSorted((a, b) => a.item.createdAt - b.item.createdAt)
-              .map(({ item, thread }) => listedWait(item, now, thread)),
+              .toSorted((a, b) => a.listed.item.createdAt - b.listed.item.createdAt)
+              .map(({ listed, thread }) => listedWait(listed, now, thread)),
           };
         }),
     }),

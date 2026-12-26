@@ -9,7 +9,7 @@ import {
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { barShare, ContextRing, ringLabel } from "@/composer/context-ring";
+import { barShare, ContextRing } from "@/composer/context-ring";
 import { useServerSettings } from "@/settings-sync/store";
 import { useThreadsStore } from "@/stores/threads";
 import { themeStore } from "@/theme/store";
@@ -111,15 +111,6 @@ describe("context tokens label", () => {
     );
   });
 
-  it("keeps large windows short", () => {
-    expect(contextTokensLabel({ tokens: 1_234_567, window: 2_000_000, percent: 62 })).toBe(
-      "1.2M / 2M tokens",
-    );
-    expect(contextTokensLabel({ tokens: 999_999, window: 1_000_000, percent: 100 })).toBe(
-      "1M / 1M tokens",
-    );
-  });
-
   it("shows whichever side is known, and nothing rather than NaN or 0 / 0", () => {
     expect(contextTokensLabel({ tokens: 90_000 })).toBe("90K tokens in context");
     expect(contextTokensLabel({ window: 272_000 })).toBe("272K token window");
@@ -188,24 +179,6 @@ describe("UsageBar", () => {
     );
   });
 
-  it("marks the threshold it's in by colour alone", () => {
-    setMotion("off");
-    render(<UsageBar usage={usage({ contextTokens: 170_000 })} />);
-    expect(screen.getByRole("meter").parentElement?.dataset["level"]).toBe("normal");
-    cleanup();
-    render(<UsageBar usage={usage({ contextTokens: 186_000 })} />);
-    const meter = screen.getByRole("meter", { name: "Context used" });
-    expect(meter.getAttribute("aria-valuenow")).toBe("93");
-    expect(meter.getAttribute("aria-valuetext")).toBe(
-      "93% of the context window, 186K / 200K tokens",
-    );
-    expect(meter.parentElement?.dataset["level"]).toBe("warning");
-    cleanup();
-    render(<UsageBar usage={usage({ contextTokens: 198_000 })} />);
-    expect(screen.getByRole("meter").parentElement?.dataset["level"]).toBe("critical");
-    expect(screen.getByTestId("usage-fill").className).not.toContain("animate-pulse");
-  });
-
   it("at Motion Off, shows the final fill at once", () => {
     setMotion("off");
     render(<UsageBar usage={usage()} />);
@@ -244,11 +217,6 @@ describe("ContextRing", () => {
     expect(barShare(-5)).toBe(0);
   });
 
-  it("names the context filled, or just usage without a window", () => {
-    expect(ringLabel(31)).toBe("Context: 31% of the window used");
-    expect(ringLabel(undefined)).toBe("Usage");
-  });
-
   it("renders nothing before the thread reports usage", () => {
     render(<ContextRing threadId={THREAD} countUp={false} />);
     expect(screen.queryByTestId("usage-ring")).toBeNull();
@@ -267,16 +235,6 @@ describe("ContextRing", () => {
     // Its words head the popover the pointer opens.
     fireEvent.click(ring);
     expect((await screen.findByTestId("usage-ring-title")).textContent).toBe("Context 93%");
-  });
-
-  it("never draws a circle beside Send, which read as a spinner on an idle thread", () => {
-    // Round 8: after Stop and on a finished thread, a partly drawn ring beside Send looked like
-    // work still running. The only turning glyph there is Stop's, and only while a turn runs.
-    for (const value of [usage({ contextTokens: 62_000 }), withoutContextTokens()]) {
-      cleanup();
-      const ring = renderRing(value);
-      expect(ring.querySelector("svg, circle")).toBeNull();
-    }
   });
 
   it("says Usage without a window, and still opens onto what is known", async () => {

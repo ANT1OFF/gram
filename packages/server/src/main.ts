@@ -19,6 +19,7 @@ import { OpenCodeHost, OpenCodeHostLive } from "@gram/agents/opencode";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import { homedir } from "node:os";
 import { ManagedRuntimes } from "./agent-runtime/service.ts";
@@ -50,8 +51,10 @@ import { embeddingEnabled } from "./settings/embedding.ts";
 import { securePrivateDir } from "./logging/data-dir.ts";
 import { createLogger, logDirFor } from "./logging/logger.ts";
 import { ServerLog, serverLogLayer } from "./logging/service.ts";
+import { startSteps } from "./logging/start-steps.ts";
 import { ThreadStore } from "./persistence/thread-store.ts";
 import { sealForUpdate } from "./persistence/update-seal.ts";
+import { ServerAnswers } from "./platform/after-start.ts";
 import { OpenerLive, openerFenced } from "./platform/opener.ts";
 import { TailscaleLive } from "./http/remote-control.ts";
 import { HttpServer } from "./platform/unstable.ts";
@@ -77,6 +80,8 @@ import { plainTail } from "./terminal/plain-text.ts";
 import { writeServerAgentGuide } from "./guide/agent-guide.ts";
 import { usageHistoryRootsLayer } from "./usage/history-roots.ts";
 import { keepServerFolders } from "./host/foreign-paths.ts";
+
+startSteps.loaded();
 
 const parentPort = (
   process as {
@@ -291,6 +296,8 @@ parentPort?.on("message", ({ data }) => {
   }, SHUTDOWN_DEADLINE_MS).unref();
 });
 
+const answering = Latch.makeUnsafe(false);
+
 const program = Effect.gen(function* () {
   const server = yield* HttpServer.HttpServer;
   const { token } = yield* LaunchToken;
@@ -305,6 +312,7 @@ const program = Effect.gen(function* () {
       port,
       logDir,
       ...(config.headless ? { headless: true } : {}),
+      ...startSteps.report(),
     },
     "server started",
   );
@@ -329,6 +337,7 @@ const program = Effect.gen(function* () {
       parentPort.postMessage({ type: "boot", url: `http://127.0.0.1:${port}/?boot=${token}` });
       console.log(`boot http://127.0.0.1:${port}/`);
     }
+    answering.openUnsafe();
   });
   const stopSessions = stopForShutdown((progress) => {
     // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Electron MessagePortMain
@@ -391,6 +400,7 @@ program.pipe(
     ),
   ),
   Effect.provideService(ServerWork, true),
+  Effect.provideService(ServerAnswers, answering.await),
   Effect.onExit((ended) =>
     essentialsSealed
       ? Effect.sync(() =>

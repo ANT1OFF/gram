@@ -1,3 +1,4 @@
+import { useEmbedShell } from "@/embed/store";
 import { focusLost } from "@/lib/use-return-focus";
 import { gridShown, paneComposerNow } from "@/shell/pane-focus";
 import { useLayoutStore } from "@/stores/layout";
@@ -12,6 +13,8 @@ export const OVERVIEW_ROOT = "data-overview";
  * An auto-hidden navigation slides into view or away instead, and the dock's Overview opens or closes.
  */
 export const toggleOverviewSidebar = (): void => {
+  const { frame } = useEmbedShell.getState();
+  if (frame !== undefined) return frame.onNavigation();
   const nav = navigationNow();
   const navigation = useNavigationStore.getState();
   if (nav.autoHide) {

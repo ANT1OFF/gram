@@ -277,6 +277,7 @@ describe("ThreadProfile", () => {
         autonomy: "full",
         input: "Go.",
         replies: "sent",
+        unattended: true,
       }),
     ).toEqual({
       name: "Triage",
@@ -286,6 +287,7 @@ describe("ThreadProfile", () => {
       server: { name: "w", url: "https://mcp.example.test" },
       fallbacks: [{ model: "n" }],
       replies: "sent",
+      unattended: true,
     });
   });
 

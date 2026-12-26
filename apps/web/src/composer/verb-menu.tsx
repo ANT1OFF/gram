@@ -27,7 +27,6 @@ import { useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 import { useThreadDialogs } from "@/thread/thread-dialogs-store";
 
-import { prefillTaskTarget } from "./draft-prefill";
 import { POPOVER } from "./slash-menu";
 import { orchestratorVerbs, VERB_COLUMNS, type Verb, type VerbId } from "./verbs";
 
@@ -72,8 +71,7 @@ export function useOrchestratorVerbs(threadId: ThreadId): OrchestratorVerbs | un
   const run = (id: VerbId) => {
     switch (id) {
       case "task":
-        prefillTaskTarget({ kind: "workspace", workspaceId });
-        return void navigate({ to: "/new-task" });
+        return void navigate({ to: "/new-task", search: { workspace: workspaceId } });
       case "pause":
       case "resume":
         if (state === undefined) return;

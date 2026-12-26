@@ -38,6 +38,7 @@ export const READS = [
   { path: /^tools\/(classify-ci|check-ci-source|qualify-ci)\.mjs$/, by: ["packages/git"] },
   { path: /^tools\/notices\//, by: ["apps/desktop", "apps/web"] },
   { path: /^tools\/sherpa-onnx(\/|$)/, by: ["apps/desktop"] },
+  { path: /^packages\/shell\/src\/modules\/agent-browser\//, by: ["packages/server"] },
 ];
 
 /** Every workspace: its directory, package name, Vitest project and the workspaces it uses. */

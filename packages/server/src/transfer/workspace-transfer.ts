@@ -40,7 +40,7 @@ import { redactText } from "../logging/redact.ts";
 import { renderClosedThread, ThreadArchive } from "../orchestration/archive.ts";
 import { checkMemorySet, OrchestrationMemory } from "../orchestration/memory.ts";
 import { decodeOutbox, emptyOutbox, encodeOutbox } from "../orchestration/outbox.ts";
-import { Orchestration } from "../orchestration/service.ts";
+import { Orchestration, userCanPause } from "../orchestration/service.ts";
 import { migrations } from "../persistence/migrations.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { recordedOriginUrl, shareableRemote } from "./recorded-remote.ts";
@@ -471,7 +471,7 @@ export class WorkspaceTransfer extends Context.Service<WorkspaceTransfer, Worksp
         Effect.gen(function* () {
           yield* requireOn;
           const before = yield* store.getWorkspace(input.workspaceId);
-          const pauseHere = input.pause !== false && before.paused === undefined;
+          const pauseHere = input.pause !== false && userCanPause(before.paused);
           if (pauseHere) yield* orchestration.setPaused(input.workspaceId, true);
           const bundle = yield* snapshot(input.workspaceId).pipe(
             Effect.onError(() =>

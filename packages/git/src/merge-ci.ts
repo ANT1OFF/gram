@@ -2,6 +2,7 @@ import { currentBaseOf, type ChecksRollup, type PrStatus } from "@gram/contracts
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Predicate from "effect/Predicate";
+import { branchTipPath } from "./branch-tip.ts";
 import { ghApi, git } from "./exec.ts";
 import { CI_LANES, ciDiffArgs, ciLanes, DOCUMENTATION_POLICY } from "./ci-policy.ts";
 import { remoteGit } from "./remote-git.ts";
@@ -357,11 +358,9 @@ const confirmUnmoved = (cwd: string, repo: string, badge: ExactBadge) =>
       prBase["ref"] !== badge.baseRef
     )
       throw new Error("Merge CI PR head or base branch changed");
-    const tipOut = yield* ghApi(cwd, [
-      `repos/${repo}/commits/${encodeURIComponent(`heads/${badge.baseRef}`)}`,
-    ]);
+    const tipOut = yield* ghApi(cwd, [branchTipPath(repo, badge.baseRef)]);
     if (tipOut.status !== 0 || tipOut.truncated) throw new Error("Merge CI base tip lookup failed");
-    if (json(tipOut.stdout)["sha"] !== (currentBaseOf(badge) ?? badge.baseRefOid))
+    if (record(json(tipOut.stdout)["object"])["sha"] !== (currentBaseOf(badge) ?? badge.baseRefOid))
       throw new Error("Merge CI base moved during its verification");
   });
 

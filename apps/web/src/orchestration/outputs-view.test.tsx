@@ -110,12 +110,4 @@ describe("OutputsView", () => {
     expect(within(away).queryByRole("button", { name: /^Open .*summary/ })).toBeNull();
     expect(within(away).getByTestId("output-open-thread")).toBeTruthy();
   });
-
-  it("says so when nothing was made yet", async () => {
-    vi.spyOn(api, "listOutputs").mockResolvedValue({ outputs: [] });
-    await renderInRouter(<OutputsView workspaceId={workspaceId} />, { api });
-    expect(
-      within(await screen.findByTestId("outputs-empty")).getByTestId("empty-title").textContent,
-    ).toBe("No files yet");
-  });
 });

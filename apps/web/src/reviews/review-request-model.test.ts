@@ -60,14 +60,6 @@ describe("a review request's marks", () => {
     ]);
     expect(red.review?.word).toBe("Changes requested");
   });
-
-  it("says a bot review of an earlier commit in the overview's words", () => {
-    expect(marks({ bot: { verdict: "approved", onHead: false } }).bot).toEqual({
-      kind: "quiet",
-      word: "earlier review",
-      detail: "Review bot: reviewed an earlier commit",
-    });
-  });
 });
 
 describe("reviewRequestAge", () => {

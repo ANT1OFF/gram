@@ -19,7 +19,7 @@ export const fontOverrides = (
   "--font-mono": family(fonts?.mono, MONO_FALLBACK),
 });
 
-/** Keeps `root`'s inline font variables in step with the fonts setting, over the look's fonts. */
+/** Keeps `root`'s inline font variables in step with the fonts setting, over the look's fonts. Its stop takes them off. */
 export function startFontOverrides(root: Pick<HTMLElement, "style">): () => void {
   const apply = () => {
     for (const [name, value] of Object.entries(
@@ -30,5 +30,9 @@ export function startFontOverrides(root: Pick<HTMLElement, "style">): () => void
     }
   };
   apply();
-  return useServerSettings.subscribe(apply);
+  const stop = useServerSettings.subscribe(apply);
+  return () => {
+    stop();
+    for (const name of Object.keys(fontOverrides(undefined))) root.style.removeProperty(name);
+  };
 }

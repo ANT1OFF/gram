@@ -229,15 +229,15 @@ const NoPr = Layer.succeed(Pr, {
 export const gitPlatformTest = (
   options: {
     readonly pr?: Layer.Layer<Pr, never, Proc | Tools | ReviewBots>;
-    readonly prReviews?: Layer.Layer<PrReviews>;
+    readonly prReviews?: Layer.Layer<PrReviews, never, Proc | Tools>;
     readonly prActions?: Layer.Layer<PrActions>;
     readonly config?: Partial<GitServerConfigShape>;
     readonly quota?: Layer.Layer<GhQuota>;
-    readonly openPrs?: Layer.Layer<OpenPrs>;
+    readonly openPrs?: Layer.Layer<OpenPrs, never, Proc | Tools>;
     /** Every process the platform starts goes through it, so a harness can watch them. */
     readonly proc?: Layer.Layer<Proc>;
     /** Explicit host readiness; omitted means git present, gh missing, Claude missing. */
-    readonly tools?: Layer.Layer<Tools>;
+    readonly tools?: Layer.Layer<Tools, never, PathProbe | Proc>;
   } = {},
 ): Layer.Layer<GitPlatform> =>
   platform(

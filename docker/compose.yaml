@@ -19,7 +19,7 @@ services:
     # user, so Chromium runs without its own sandbox here; it opens no page for a thread on another
     # machine (docs/DOCKER.md#the-agent-browser).
     environment:
-      GRAM_HEADLESS_BROWSER: /opt/gram/packages/shell/src/modules/agent-browser/headless-host.ts
+      GRAM_HEADLESS_BROWSER: /opt/gram/headless-host.mjs
       GRAM_BROWSER_SANDBOX: "0"
     init: false
     restart: unless-stopped

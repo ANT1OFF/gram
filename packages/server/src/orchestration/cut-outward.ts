@@ -146,7 +146,7 @@ const sendContinuation = (
   threadId: Thread["id"],
   text: string,
 ): Effect.Effect<boolean> =>
-  runtimes.sendNotice(threadId, RESTART_CONTINUE_KEY, { text }).pipe(
+  runtimes.sendNotice(threadId, RESTART_CONTINUE_KEY, { text, wordsFrom: [] }).pipe(
     Effect.as(true),
     Effect.catch((e) =>
       Effect.logWarning("couldn't continue a thread the restart cut off").pipe(

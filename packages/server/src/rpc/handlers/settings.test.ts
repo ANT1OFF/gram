@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { vi } from "vitest";
 import { TurnActivity } from "../../runtime/turn-activity.ts";
 import { describe, expect, it } from "@effect/vitest";
@@ -25,6 +28,8 @@ import { TEST_CONFIG } from "../../runtime/test-harness.ts";
 import { localAppHeadersForTests } from "../../http/local-app.ts";
 import { EMBEDDING_LOCAL_ONLY, embeddingEnabled } from "../../settings/embedding.ts";
 import { suppliedRefusal } from "../../settings/supplied.ts";
+import { KEYBINDINGS_FILE } from "../../keybindings/keybindings.ts";
+import { keybindingsHandlers } from "./keybindings.ts";
 import { hostSettingRefusal, settingsHandlers } from "./settings.ts";
 
 const TestLayer = ServerCore.pipe(
@@ -122,6 +127,49 @@ describe("a person's own settings", () => {
     }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 
+  it.effect("lay how the app looks over the server's own, for whoever is signed in", () =>
+    Effect.gen(function* () {
+      const handlers = yield* settingsHandlers;
+      const store = yield* ThreadStore;
+      const hub = yield* EventHub;
+      const asAda = Effect.provideService(ActingPerson, "ada");
+      const asGrace = Effect.provideService(ActingPerson, "grace");
+      const get = handlers["settings.get"];
+      const set = (patch: SettingsPatch) => handlers["settings.set"]({ patch });
+
+      // With no sign-in it is the shared setting it always was, and what others start from.
+      yield* set({ reading: { width: "narrow" }, panel: { width: 400 } });
+      expect((yield* store.getSettings).reading).toEqual({ width: "narrow" });
+      expect((yield* get().pipe(asAda)).reading).toEqual({ width: "narrow" });
+
+      const heard: Array<string> = [];
+      yield* Effect.forkScoped(
+        Stream.runForEach(
+          hub.serverEvents(Effect.succeed({ type: "threads.snapshot", threads: [] }), "id:ada"),
+          (event) => Effect.sync(() => heard.push(event.type)),
+        ),
+      );
+      yield* Effect.yieldNow;
+      const panel = yield* set({ sidebar: { width: 300 }, panel: { width: 500 } }).pipe(asAda);
+      expect([panel.sidebar.width, panel.panel.width]).toEqual([300, 500]);
+      yield* Effect.yieldNow;
+      expect(heard).toEqual(["threads.snapshot"]);
+      yield* set({ reading: { width: "wide" } }).pipe(asAda);
+      yield* Effect.yieldNow;
+      expect(heard).toEqual(["threads.snapshot", "settings.changed"]);
+
+      expect((yield* get().pipe(asAda)).reading).toEqual({ width: "wide" });
+      expect((yield* get().pipe(asGrace)).reading).toEqual({ width: "narrow" });
+      expect((yield* get().pipe(asGrace)).panel.width).toBe(400);
+      expect((yield* store.getSettings).reading).toEqual({ width: "narrow" });
+
+      // Back to Comfortable, which is saved as cleared, holds over the server's narrow.
+      yield* set({ reading: { width: null } }).pipe(asAda);
+      expect((yield* get().pipe(asAda)).reading?.width).toBeUndefined();
+      expect((yield* get()).reading).toEqual({ width: "narrow" });
+    }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+  );
+
   it.effect("give way to what is supplied, which can't be changed", () =>
     Effect.gen(function* () {
       const handlers = yield* settingsHandlers;
@@ -138,9 +186,49 @@ describe("a person's own settings", () => {
         patch: { layout: { grid: grid("t-other") } },
       }).pipe(Effect.flip);
       expect(refused).toEqual(new InvalidState({ message: suppliedRefusal(["layout", "grid"]) }));
+      // How the app looks gives way too, for someone signed in with a choice of their own.
+      const asAda = Effect.provideService(ActingPerson, "ada");
+      const wide = { patch: { reading: { width: "wide" as const } } };
+      yield* handlers["settings.set"](wide).pipe(asAda);
+      yield* store.putSuppliedSettings({
+        layout: { grid: grid("t-supplied") },
+        reading: { width: "full" },
+      });
+      expect((yield* handlers["settings.get"]().pipe(asAda)).reading?.width).toBe("full");
+      expect(yield* handlers["settings.set"](wide).pipe(asAda, Effect.flip)).toEqual(
+        new InvalidState({ message: suppliedRefusal(["reading", "width"]) }),
+      );
       // No longer supplied, the person's own shows again.
       yield* store.putSuppliedSettings(undefined);
       expect((yield* handlers["settings.get"]()).layout?.grid).toEqual(grid("t-mine"));
+    }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+  );
+});
+
+describe("keyboard shortcuts", () => {
+  it.effect("are the file's with no sign-in, and a signed-in person's never touch it", () =>
+    Effect.gen(function* () {
+      const dataDir = yield* Effect.acquireRelease(
+        Effect.sync(() => mkdtempSync(join(tmpdir(), "gram-shortcuts-"))),
+        (dir) => Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
+      );
+      const handlers = yield* keybindingsHandlers.pipe(
+        Effect.provide(ServerConfig.layer({ ...TEST_CONFIG, dataDir })),
+      );
+      const store = yield* ThreadStore;
+      const file = () => readFileSync(join(dataDir, KEYBINDINGS_FILE), "utf8");
+      const bindings = { "sidebar.toggle": "mod+b" };
+      yield* handlers["keybindings.set"]({ bindings });
+      expect(JSON.parse(file()).bindings).toEqual(bindings);
+      expect(yield* store.getPersonKeybindings(LOCAL_PERSON)).toBeUndefined();
+
+      const before = file();
+      const asAda = Effect.provideService(ActingPerson, "ada");
+      expect((yield* handlers["keybindings.get"]().pipe(asAda)).bindings).toEqual(bindings);
+      yield* handlers["keybindings.set"]({ bindings: {} }).pipe(asAda);
+      expect((yield* handlers["keybindings.get"]().pipe(asAda)).bindings).toEqual({});
+      expect((yield* handlers["keybindings.get"]()).bindings).toEqual(bindings);
+      expect(file()).toBe(before);
     }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 });
@@ -153,7 +241,7 @@ describe("settings that name a program or folder on the server", () => {
       yield* handlers["settings.set"]({ patch: { editor: { command: "code -g" } } });
       const asAda = Effect.provideService(ActingPerson, "ada");
       const patches: ReadonlyArray<SettingsPatch> = [
-        { editor: { command: "/bin/sh -c {path}" }, layout: { focusMode: true } },
+        { editor: { command: "/bin/sh -c {path}" }, layout: { quietWhenIdle: true } },
         { editor: { command: null } },
         { terminal: { shell: "/tmp/payload" } },
         { agents: { defaultFolder: "/" } },
@@ -173,12 +261,12 @@ describe("settings that name a program or folder on the server", () => {
       // Nothing of a refused patch was written.
       const stored = yield* store.getSettings;
       expect(stored.editor.command).toBe("code -g");
-      expect(stored.layout?.focusMode).toBeUndefined();
+      expect(stored.layout?.quietWhenIdle).toBeUndefined();
       // Repeating the value changes nothing, so a whole section's save passes, as do other settings.
       yield* handlers["settings.set"]({
-        patch: { editor: { command: "code -g" }, layout: { focusMode: true } },
+        patch: { editor: { command: "code -g" }, layout: { quietWhenIdle: true } },
       }).pipe(asAda);
-      expect((yield* store.getSettings).layout?.focusMode).toBe(true);
+      expect((yield* store.getSettings).layout?.quietWhenIdle).toBe(true);
       // The app on the server's own machine still changes them, signed in or not.
       yield* handlers["settings.set"](
         { patch: { editor: { command: "zed" } } },

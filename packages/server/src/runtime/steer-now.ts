@@ -1,10 +1,18 @@
 import type { AgentSession, SteerOptions } from "@gram/agents";
-import { InvalidState, type QueueItemId, type TurnId, type UserInput } from "@gram/contracts";
+import {
+  type GramUIMessage,
+  InvalidState,
+  type QueueItemId,
+  type TurnId,
+  type UserInput,
+} from "@gram/contracts";
 import { randomUUID } from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import { storedActor } from "../host/ownership.ts";
+import { ActingPerson } from "../embedding/person.ts";
+import { fromStored, storedActor } from "../host/ownership.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
+import { wordsOfMessage } from "../persistence/thread-words.ts";
 import type { ThreadWaitsShape } from "../waits/service.ts";
 import type { FeedWriter } from "./feed-writer.ts";
 import { makeQueueItemId, type Runtime, type Turn } from "./runtime-state.ts";
@@ -20,7 +28,7 @@ import {
   untakenSteer,
 } from "./steer-landed.ts";
 import type { ThreadSteerOptions } from "./thread-runtimes-shape.ts";
-import { inputForAgent, userParts, withSender } from "./user-input.ts";
+import { inputForAgent, userParts, withSender, writtenIn } from "./user-input.ts";
 
 const unlessClosed = (rt: Runtime, write: Effect.Effect<void>) =>
   write.pipe(Effect.catchDefect((defect) => (rt.closing ? Effect.void : Effect.die(defect))));
@@ -51,6 +59,8 @@ export interface SteerNowDeps {
  * `unconfirmed` until the agent answers: a crash from there on keeps it and never sends it again,
  * while one before leaves a queued item queued. The two share an id, so a boot that finds both
  * knows the steer hadn't gone out (`deleteQueuedMessages`).
+ *
+ * A queued item is saved as sent by whoever wrote it last, who may not be whose call sends it.
  *
  * Input to `keep` (`ThreadSteerOptions`) is on the stored queue until then, and stays there when
  * the agent doesn't take it, which fails as `InvalidState` with `kept`. So does input sent after it
@@ -95,17 +105,26 @@ export const makeSteerNow = ({
         const input = yield* withWaitNote(rt, sent, turn.id);
         const messageId = item?.item.id ?? randomUUID();
         const now = yield* Clock.currentTimeMillis;
-        const message = yield* withSender({
+        const writer = item === undefined ? undefined : rt.actors.get(item.item.id);
+        const stamped =
+          writer === undefined
+            ? withSender
+            : (unstamped: GramUIMessage) =>
+                withSender(unstamped).pipe(
+                  Effect.provideService(ActingPerson, fromStored(writer)?.person),
+                );
+        const message = yield* stamped({
           id: messageId,
           role: "user",
           parts: userParts(input, messageId),
           metadata: {
             turnId: turn.id,
             createdAt: now,
-            ...(input.author === undefined ? {} : { author: input.author }),
+            ...writtenIn(input),
             delivery: options?.interrupt === true ? "interrupt" : "steer",
           },
         });
+        yield* store.addThreadWords(rt.threadId, wordsOfMessage(message));
         const read = yield* inputForAgent(store, rt.threadId, input);
         const keeps = item !== undefined || sent.author !== "server";
         const refused = Effect.gen(function* () {

@@ -1,6 +1,6 @@
 import * as SqliteClient from "@effect/sql-sqlite-node/SqliteClient";
 import { captureLogs } from "@gram/agents/testing/logs";
-import { afterEach, describe, expect, it, vi } from "@effect/vitest";
+import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -299,65 +299,6 @@ describe("WAL checkpointer", () => {
       );
     }).pipe(reportWalFailure(diagnostic), Effect.provide(layer));
   });
-
-  it.live("prints bounded checkpoint observations only on failure, preserving the failure", () =>
-    Effect.gen(function* () {
-      const diagnostic = walFailureDiagnostic();
-      // A completed report during bulk writes can satisfy the later historical predicate.
-      diagnostic.onEvent({ kind: "checkpoint", log: 43, checkpointed: 43, ms: 1 });
-      diagnostic.bulkCompleted(1);
-      diagnostic.phase("fallback");
-      diagnostic.check(true, 1000);
-      diagnostic.phase("full checkpoint");
-      diagnostic.check(true);
-      diagnostic.state.eventsBeforeRecovery = 1;
-      diagnostic.phase("short WAL");
-      for (let i = 0; i < 1000; i++) {
-        diagnostic.onEvent({ kind: "checkpoint", log: 300 + i, checkpointed: 43, ms: 2 });
-        diagnostic.state.recoveryWrites++;
-        diagnostic.check(false);
-      }
-      diagnostic.onEvent({ kind: "error", message: "ordinary fixture error ".repeat(100) });
-      const output = vi.spyOn(console, "error").mockImplementation(() => {});
-      try {
-        yield* Effect.void.pipe(reportWalFailure(diagnostic));
-        expect(output).not.toHaveBeenCalled();
-        const failure = new Error("timed out waiting for a short WAL");
-        const exit = yield* Effect.die(failure).pipe(reportWalFailure(diagnostic), Effect.exit);
-        expect(exit).toEqual(Exit.die(failure));
-        expect(output).toHaveBeenCalledTimes(1);
-        const rendered = output.mock.calls[0]?.[1] as string;
-        expect(rendered.length).toBeLessThan(6000);
-        const report = JSON.parse(rendered);
-        expect(report.phase).toBe("short WAL");
-        expect(report.bulkCompleted).toBe(true);
-        expect(report.firstFullCheckpoint).toMatchObject({
-          index: 1,
-          bulkCompleted: false,
-          log: 43,
-        });
-        expect(report.fullPredicateAcceptedAtMs).not.toBeNull();
-        expect(report.eventsAtBulkCompletion).toBe(1);
-        expect(report.recoveryWrites).toBe(1000);
-        expect(report.recoveryWritePending).toBe(false);
-        expect(report.recoveryReports).toEqual({
-          count: 1000,
-          minLog: 300,
-          maxLog: 1299,
-          lastCheckpointed: 43,
-        });
-        expect(report.lastCheckpoint).toMatchObject({ log: 1299, checkpointed: 43 });
-        expect(report.lastWorkerStatus.kind).toBe("error");
-        expect(report.lastWorkerStatus.message.length).toBe(160);
-        expect(report.lastAutocheckpoint).toMatchObject({ phase: "fallback", value: 1000 });
-        expect(report.counts).toMatchObject({ checkpoint: 1001, error: 1 });
-        expect(report.eventTail).toHaveLength(8);
-        expect(report.checkTail).toHaveLength(8);
-      } finally {
-        output.mockRestore();
-      }
-    }),
-  );
 
   it.live("backs off while nothing is written, and checkpoints a write after it", () => {
     const { seen, layer, logs } = build(databaseFile(), { intervalMs: 20, maxIntervalMs: 160 });

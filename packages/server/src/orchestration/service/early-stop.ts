@@ -94,7 +94,7 @@ export const makeEarlyStop = (kit: OrchestrationKit, survey: LedgerWatch["survey
       )
         return false;
       const text = step.kind === "continue" ? continueText(step.open) : step.text;
-      const sent = yield* runtimes.sendNotice(thread.id, WRAP_UP_KEY, { text }).pipe(
+      const sent = yield* runtimes.sendNotice(thread.id, WRAP_UP_KEY, { text, wordsFrom: [] }).pipe(
         Effect.as(true),
         Effect.catch((e) =>
           Effect.logWarning("couldn't send a worker its wrap-up turn").pipe(

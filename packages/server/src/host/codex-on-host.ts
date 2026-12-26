@@ -10,6 +10,9 @@ import { ownedCodexProvider, prepareOwnedCodexHome } from "../gateway/codex-owne
 import { hostModelOf, loginShell, type ShellRun } from "./claude-sign-in.ts";
 import { parseToolVersion } from "../launch-checks/checks.ts";
 
+/** Set to 1 by what started this machine for threads' work alone (`CodexHostConfig.machineHolds`). */
+export const HOST_HOLDS_THREADS_ENV = "GRAM_HOST_HOLDS_THREADS";
+
 /**
  * The machine's Codex, its native gated home in `dataDir` (the host's own folder). The app-server's
  * environment is the host's login shell's, so a `CODEX_HOME` or provider key the host was started
@@ -17,6 +20,7 @@ import { parseToolVersion } from "../launch-checks/checks.ts";
  */
 export const hostCodexLive = (dataDir: string, home = homedir()): Layer.Layer<CodexHost> =>
   CodexHostLive({
+    machineHolds: process.env[HOST_HOLDS_THREADS_ENV] === "1",
     servers: {
       ownedHome: {
         prepare: (userEnv) => prepareOwnedCodexHome(dataDir, home, userEnv),

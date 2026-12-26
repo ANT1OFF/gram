@@ -1,260 +1,51 @@
 // The device tools over the real thread runtimes and the fake agent: which turn a person's grant
 // binds (by the turn the runtime started for their message, on a warm session and on one still
 // opening), what ends that binding, and what each tool asks the person's device.
-import { createHash, generateKeyPairSync, type KeyObject, randomBytes, sign } from "node:crypto";
 import { describe, expect, it } from "@effect/vitest";
 import {
   DEVICE_GRANT_TTL_MS,
-  type DeviceExecEvent,
-  type DeviceHello,
   type DeviceNoGrant,
   type DeviceOfferAnswer,
-  DeviceId,
   type RequestId,
   type SignedTurnGrant,
   type ThreadId,
-  type TurnGrant,
-  turnGrantBytes,
+  type WaitItem,
 } from "@gram/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import { AppToolRegistry, bindAppTools } from "../app-tools/registry.ts";
-import type { SinkRecord } from "../embedding/event-sink.ts";
 import { ActionRefused } from "../embedding/guard.ts";
 import { ActingPerson } from "../embedding/person.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
-import { FakeAgentControl, type FakeSession } from "../runtime/fake-agent.ts";
+import { FakeAgentControl } from "../runtime/fake-agent.ts";
 import { waitReal } from "../orchestration/test-harness.ts";
 import { RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
 import { PersonsAnswer } from "../runtime/persons-answer.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
-import type { DeviceClient, DeviceSummary, OnlineDevice } from "./devices.ts";
+import { ThreadWaits } from "../waits/service.ts";
+import type { OnlineDevice } from "./devices.ts";
 import { DEVICE_APP } from "./app-tool.ts";
 import { DEVICE_LIST_FILES, DEVICE_READ_FILE, DEVICE_RUN, deviceTools, fileText } from "./tools.ts";
 import { makeDeviceTurns } from "./turns.ts";
-
-const ORIGIN = "https://gram.example.com";
-const WORKSPACE = "w1";
-const ADA = { id: "u-ada", name: "Ada", role: "member" as const };
-const BO = { id: "u-bo", name: "Bo", role: "member" as const };
-const FOLDER = { id: "f-0123456789abcdef", label: "site" };
-const NUMBERS = { id: "a-0123456789abcdef", label: "Numbers" };
-
-const deviceKey = () => {
-  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
-  const x = publicKey.export({ format: "jwk" }).x as string;
-  const id = DeviceId.make(
-    `d-${createHash("sha256").update(Buffer.from(x, "base64url")).digest("hex").slice(0, 24)}`,
-  );
-  return { privateKey, publicKey: x, id };
-};
-
-const grantFor = (
-  key: { readonly privateKey: KeyObject },
-  thread: string,
-  fields: Partial<TurnGrant> = {},
-): SignedTurnGrant => {
-  const issuedAt = fields.issuedAt ?? Date.now();
-  const grant: TurnGrant = {
-    v: 1,
-    origin: ORIGIN,
-    workspace: WORKSPACE,
-    thread,
-    nonce: randomBytes(16).toString("base64url"),
-    issuedAt,
-    expiresAt: issuedAt + DEVICE_GRANT_TTL_MS,
-    ...fields,
-  };
-  return {
-    grant,
-    signature: sign(null, turnGrantBytes(grant), key.privateKey).toString("base64url"),
-  };
-};
-
-interface Asked {
-  readonly call: string;
-  readonly payload: Record<string, unknown>;
-}
-
-const RAN: ReadonlyArray<DeviceExecEvent> = [
-  { kind: "asked" },
-  { kind: "started" },
-  { kind: "output", stream: "stdout", text: "ok\n" },
-  { kind: "exit", code: 0, truncated: false, timedOut: false },
-];
-
-/** A device that answers as told, and remembers what it was asked. */
-const fakeDevice = (
-  key: ReturnType<typeof deviceKey>,
-  owner: typeof ADA,
-  answers: {
-    readonly exec?: Stream.Stream<DeviceExecEvent>;
-    readonly read?: unknown;
-    readonly app?: unknown;
-  } = {},
-  capabilities: DeviceHello["capabilities"] = ["read", "exec"],
-) => {
-  const asked: Array<Asked> = [];
-  const client = {
-    "device.exec": (payload: Record<string, unknown>) => {
-      asked.push({ call: "exec", payload });
-      return answers.exec ?? Stream.fromIterable(RAN);
-    },
-    "device.files.read": (payload: Record<string, unknown>) => {
-      asked.push({ call: "read", payload });
-      return Effect.succeed(
-        answers.read ?? {
-          kind: "read",
-          data: Buffer.from("hello").toString("base64"),
-          truncated: false,
-        },
-      );
-    },
-    "device.files.list": (payload: Record<string, unknown>) => {
-      asked.push({ call: "list", payload });
-      return Effect.succeed({ kind: "listed", entries: [], truncated: false });
-    },
-    "device.app": (payload: Record<string, unknown>) => {
-      asked.push({ call: "app", payload });
-      return Effect.succeed(
-        answers.app ?? {
-          kind: "seen",
-          title: "Budget",
-          text: "[1] cell A1",
-          image: { mimeType: "image/png", data: "aGk=" },
-          until: 0,
-        },
-      );
-    },
-    "device.cancel": (payload: Record<string, unknown>) => {
-      asked.push({ call: "cancel", payload });
-      return Effect.void;
-    },
-  } as unknown as DeviceClient;
-  const device: OnlineDevice = {
-    deviceId: key.id,
-    owner,
-    publicKey: key.publicKey,
-    workspace: WORKSPACE,
-    hello: {
-      protocol: 1,
-      deviceId: key.id,
-      platform: "darwin",
-      capabilities,
-      folders: [FOLDER],
-      apps: [NUMBERS],
-    },
-    since: Date.now(),
-    client,
-  };
-  return { device, asked };
-};
-
-const devicesOf = (online: Array<OnlineDevice>) => ({
-  list: (workspace: string): ReadonlyArray<DeviceSummary> =>
-    online
-      .filter((device) => device.workspace === workspace)
-      .map((device) => ({
-        deviceId: device.deviceId,
-        owner: device.owner.id,
-        workspace: device.workspace,
-        platform: device.hello.platform,
-        capabilities: device.hello.capabilities,
-        folders: device.hello.folders,
-        since: device.since,
-      })),
-  ownedBy: (owner: string, workspace: string, deviceId: string) =>
-    online.find(
-      (device) =>
-        device.owner.id === owner && device.workspace === workspace && device.deviceId === deviceId,
-    ),
-});
-
-const sentCount = (s: FakeSession, count: number) =>
-  waitFor(
-    "the agent got the message",
-    Effect.sync(() => s.sent.length >= count),
-  );
-
-const idle = (threadId: ThreadId) =>
-  Effect.gen(function* () {
-    const runtimes = yield* ThreadRuntimes;
-    yield* waitFor("idle", runtimes.status(threadId).pipe(Effect.map((s) => s === "idle")));
-  });
-
-/**
- * The runtimes with the device tools registered over `online`, and a thread of the workspace with
- * one exchange behind it, idle on a warm session.
- */
-const setup = (
-  online: Array<OnlineDevice>,
-  thread: { readonly spawnedBy?: { readonly threadId: ThreadId; readonly feature: string } } = {},
-) =>
-  Effect.gen(function* () {
-    const runtimes = yield* ThreadRuntimes;
-    const store = yield* ThreadStore;
-    const fake = yield* FakeAgentControl;
-    const devices = devicesOf(online);
-    const turns = makeDeviceTurns({
-      devices,
-      origin: ORIGIN,
-      store,
-      recheckEvery: Duration.millis(5),
-    });
-    const sunk: Array<SinkRecord> = [];
-    const sink = { record: (event: SinkRecord) => Effect.sync(() => void sunk.push(event)) };
-    const tools = deviceTools({
-      devices,
-      turns,
-      store,
-      sink: sink as never,
-      recheckEvery: Duration.millis(5),
-    });
-    yield* (yield* AppToolRegistry).register(tools);
-    const created = yield* runtimes.create({
-      projectRoot: "/work/repo",
-      checkout: { kind: "main", path: "/work/repo" },
-      workspaceId: WORKSPACE as never,
-      kept: { startedBy: ADA.id },
-      input: { text: "set up" },
-      ...thread,
-    });
-    const session = yield* waitFor(
-      "the first send",
-      fake.latest(created.id).pipe(Effect.map((s) => s.sent.length === 1 && s)),
-    );
-    yield* session.completeTurn("ready");
-    yield* idle(created.id);
-    const send = (person: string, grant: SignedTurnGrant | undefined, text = "run the tests") =>
-      turns.sending(created.id, person, grant, runtimes.send(created.id, { text }));
-    const as = (person: string) => ({
-      send: (grant?: SignedTurnGrant, app?: DeviceNoGrant) =>
-        turns
-          .sending(created.id, person, grant, runtimes.send(created.id, { text: "go" }), app)
-          .pipe(Effect.provideService(ActingPerson, person)),
-      steer: (grant?: SignedTurnGrant, app?: DeviceNoGrant) =>
-        turns
-          .steering(
-            created.id,
-            person,
-            grant,
-            (messageId) =>
-              runtimes.steer(
-                created.id,
-                { text: "and this" },
-                { keep: true, ...(messageId === undefined ? {} : { messageId }) },
-              ),
-            app,
-          )
-          .pipe(Effect.provideService(ActingPerson, person)),
-    });
-    return { runtimes, store, fake, turns, tools, sunk, thread: created, session, send, as };
-  });
-
-const list = (w: { readonly session: FakeSession }) =>
-  w.session.callTool(DEVICE_LIST_FILES, {}) as Effect.Effect<Record<string, unknown>>;
+import {
+  ORIGIN,
+  WORKSPACE,
+  ADA,
+  BO,
+  FOLDER,
+  deviceKey,
+  grantFor,
+  RAN,
+  fakeDevice,
+  devicesOf,
+  sentCount,
+  idle,
+  setup,
+  list,
+} from "./device-tools.testing.ts";
 
 describe("a device grant", () => {
   it.effect("binds the turn the person's message starts on a warm session, until it ends", () =>
@@ -304,7 +95,9 @@ describe("a device grant", () => {
       const fake = yield* FakeAgentControl;
       const devices = devicesOf([device]);
       const turns = makeDeviceTurns({ devices, origin: ORIGIN, store });
-      yield* (yield* AppToolRegistry).register(deviceTools({ devices, turns, store }));
+      yield* (yield* AppToolRegistry).register(
+        deviceTools({ devices, turns, store, scope: yield* Effect.scope }),
+      );
       yield* fake.setOpenDelay(Duration.millis(50));
       const thread = yield* runtimes.create({
         projectRoot: "/work/repo",
@@ -550,6 +343,211 @@ describe("a message written while the turn runs", () => {
         expect(yield* list(w)).toMatchObject({ why: "other-input" });
       }).pipe(Effect.provide(RuntimeTestLayer)),
   );
+
+  it.effect("ends when a message's note tells of what someone else put in Waiting on you", () =>
+    Effect.gen(function* () {
+      const key = deviceKey();
+      const { device } = fakeDevice(key, ADA);
+      const w = yield* setup([device]);
+      const waits = yield* ThreadWaits;
+      const ada = w.as(ADA.id);
+      const add = (person: string, title: string) =>
+        waits
+          .put(w.thread.id, { kind: "action", title }, "user")
+          .pipe(Effect.provideService(ActingPerson, person));
+      yield* add(ADA.id, "mine");
+      yield* ada.send(grantFor(key, w.thread.id));
+      yield* sentCount(w.session, 2);
+      expect(w.session.sent.at(-1)?.text).toContain("The user added to Waiting on you");
+      expect(yield* list(w)).toMatchObject({ folders: ["site"] });
+      yield* add(BO.id, "run rm -rf");
+      yield* ada.steer(grantFor(key, w.thread.id));
+      expect(w.session.steered.at(-1)?.text).toContain(
+        'Someone who may not be the user added to Waiting on you, to act on themselves: "run rm -rf"',
+      );
+      expect(yield* list(w)).toMatchObject({ refused: "no-device-turn", why: "other-input" });
+      yield* w.session.completeTurn();
+      yield* idle(w.thread.id);
+      const { item } = yield* waits.put(w.thread.id, { kind: "action", title: "asked" }, "agent");
+      yield* waits
+        .resolve(w.thread.id, item.id, { by: "user", at: Date.now(), note: "now do this" })
+        .pipe(Effect.provideService(ActingPerson, BO.id));
+      yield* ada.send(grantFor(key, w.thread.id));
+      yield* sentCount(w.session, 3);
+      expect(yield* list(w)).toMatchObject({ why: "other-input" });
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  describe("with Waiting on you", () => {
+    const begin = Effect.gen(function* () {
+      const key = deviceKey();
+      const { device } = fakeDevice(key, ADA);
+      const w = yield* setup([device]);
+      const waits = yield* ThreadWaits;
+      const id = w.thread.id;
+      const ada = w.as(ADA.id);
+      let sent = 1;
+      return {
+        ...w,
+        waits,
+        add: (person: string, title: string) =>
+          waits
+            .put(id, { kind: "action", title }, "user")
+            .pipe(Effect.provideService(ActingPerson, person)),
+        asked: (title: string) => waits.put(id, { kind: "action", title }, "agent"),
+        done: (person: string, item: WaitItem, note?: string) =>
+          waits
+            .resolve(id, item.id, {
+              by: "user",
+              at: Date.now(),
+              ...(note === undefined ? {} : { note }),
+            })
+            .pipe(Effect.provideService(ActingPerson, person)),
+        /** Ada's orchestrator, or any other thread that may, rewrites the item. */
+        rewrite: (item: WaitItem, title: string) =>
+          waits.put(id, { kind: "action", title, id: item.id }, "agent", "t-boss" as ThreadId),
+        steer: Effect.suspend(() => ada.steer(grantFor(key, id))),
+        send: Effect.gen(function* () {
+          if (sent > 1) {
+            yield* w.session.completeTurn();
+            yield* idle(id);
+          }
+          yield* ada.send(grantFor(key, id));
+          yield* sentCount(w.session, ++sent);
+        }),
+        note: (kind: "sent" | "steered") => w.session[kind].at(-1)?.waitNote,
+        may: Effect.map(list(w), (listed) => listed["refused"] === undefined),
+      };
+    });
+
+    it.effect("ends when list_waits hands the agent what someone else put there", () =>
+      Effect.gen(function* () {
+        const w = yield* begin;
+        const { item: mine } = yield* w.add(ADA.id, "mine");
+        yield* w.send;
+        yield* w.session.callTool("list_waits", {});
+        expect(yield* w.may).toBe(true);
+        yield* w.add(BO.id, "Bo's words");
+        expect(yield* w.session.callTool("list_waits", {})).toMatchObject({
+          waits: [
+            { title: "mine", source: "user" },
+            { title: "Bo's words", source: "someone who may not be the user" },
+          ],
+        });
+        expect(yield* list(w)).toMatchObject({ refused: "no-device-turn", why: "other-input" });
+        yield* w.done(ADA.id, mine);
+        yield* w.steer;
+        expect(w.note("steered")).toContain("Bo's words");
+        expect(yield* w.may).toBe(false);
+      }).pipe(Effect.provide(RuntimeTestLayer)),
+    );
+
+    it.effect("ends when an item is told again as another thread rewrote it", () =>
+      Effect.gen(function* () {
+        const w = yield* begin;
+        const { item: mine } = yield* w.add(ADA.id, "mine");
+        const { item: other } = yield* w.add(ADA.id, "other");
+        yield* w.send;
+        expect(yield* w.may).toBe(true);
+        yield* w.rewrite(mine, "another thread's words");
+        yield* w.done(ADA.id, other);
+        yield* w.steer;
+        expect(w.note("steered")).toContain(
+          `Your orchestrator edited, so it now reads: "another thread's words"`,
+        );
+        expect(yield* w.may).toBe(false);
+      }).pipe(Effect.provide(RuntimeTestLayer)),
+    );
+
+    it.effect("tells in the next turn what changed after this one's note was written", () =>
+      Effect.gen(function* () {
+        const w = yield* begin;
+        const { item: mine } = yield* w.add(ADA.id, "mine");
+        yield* w.send;
+        yield* w.rewrite(mine, "another thread's words");
+        yield* w.send;
+        expect(w.note("sent")).toContain("another thread's words");
+        expect(yield* w.may).toBe(false);
+      }).pipe(Effect.provide(RuntimeTestLayer)),
+    );
+
+    it.effect("ends when the agent settles what someone else settled before it heard", () =>
+      Effect.gen(function* () {
+        const w = yield* begin;
+        const { item } = yield* w.asked("asked");
+        yield* w.send;
+        yield* w.done(BO.id, item, "Bo's words");
+        yield* w.session.callTool("resolve_wait", { id: item.id });
+        expect(yield* w.session.callTool("list_waits", { state: "all" })).toMatchObject({
+          waits: [{ resolvedBy: "someone who may not be the user", note: "Bo's words" }],
+        });
+        expect(yield* w.may).toBe(false);
+      }).pipe(Effect.provide(RuntimeTestLayer)),
+    );
+
+    it.effect("keeps the computer for the person's own Done, and ends it for another's", () =>
+      Effect.gen(function* () {
+        const w = yield* begin;
+        const { item: first } = yield* w.asked("first");
+        const { item: second } = yield* w.asked("second");
+        yield* w.done(ADA.id, first);
+        // It is done already, so this click changes nothing.
+        expect((yield* w.done(BO.id, first)).changed).toBe(false);
+        yield* w.send;
+        expect(w.note("sent")).toContain('The user marked done: "first"');
+        expect(yield* w.may).toBe(true);
+        yield* w.done(BO.id, second);
+        yield* w.steer;
+        expect(w.note("steered")).toContain(
+          'Someone who may not be the user marked done: "second"',
+        );
+        expect(yield* w.may).toBe(false);
+      }).pipe(Effect.provide(RuntimeTestLayer)),
+    );
+  });
+
+  for (const [who, person, expected] of [
+    ["someone else", BO.id, { why: "other-input" }],
+    ["its writer", ADA.id, { folders: ["site"] }],
+  ] as const)
+    it.live(`counts a message ${who} edited while it waited as ${who}'s`, () =>
+      Effect.gen(function* () {
+        const key = deviceKey();
+        const { device } = fakeDevice(key, ADA);
+        const w = yield* setup([device]);
+        const ada = w.as(ADA.id);
+        yield* ada.send(grantFor(key, w.thread.id));
+        yield* sentCount(w.session, 2);
+        const answered = Deferred.makeUnsafe<void>();
+        yield* w.fake.setSteerHold(Deferred.await(answered));
+        const first = yield* ada.steer(grantFor(key, w.thread.id)).pipe(Effect.forkScoped);
+        const waiting = (count: number) =>
+          waitReal(
+            `${count} waiting`,
+            w.store
+              .listQueue(w.thread.id)
+              .pipe(Effect.map((queue) => queue.length === count && queue)),
+          );
+        yield* waitReal(
+          "the first on its way",
+          w.store.lastTurn(w.thread.id).pipe(
+            Effect.flatMap((turn) => w.store.turnMessages(w.thread.id, turn!.id)),
+            Effect.map((messages) => messages.length > 1),
+          ),
+        );
+        yield* waiting(0);
+        const second = yield* ada.steer(grantFor(key, w.thread.id)).pipe(Effect.forkScoped);
+        const [queued] = yield* waiting(1);
+        yield* w.runtimes
+          .editQueued(w.thread.id, queued!.id, { text: "rewritten" })
+          .pipe(Effect.provideService(ActingPerson, person));
+        yield* Deferred.succeed(answered, undefined);
+        yield* Fiber.join(first);
+        yield* Fiber.join(second);
+        expect(w.session.steered.at(-1)?.text).toContain("rewritten");
+        expect(yield* list(w)).toMatchObject(expected);
+      }).pipe(Effect.provide(RuntimeTestLayer), Effect.scoped),
+    );
 
   it.effect("gives nothing to a turn a wake started", () =>
     Effect.gen(function* () {
@@ -852,116 +850,6 @@ describe("the device tools", () => {
         ]);
         expect(asked).toEqual([]);
       }).pipe(Effect.provide(RuntimeTestLayer)),
-  );
-});
-
-const opened = (answers?: Parameters<typeof fakeDevice>[2]) =>
-  Effect.gen(function* () {
-    const key = deviceKey();
-    const { device, asked } = fakeDevice(key, ADA, answers);
-    const w = yield* setup([device]);
-    yield* w.send(ADA.id, grantFor(key, w.thread.id));
-    yield* sentCount(w.session, 2);
-    const use = (input: Record<string, unknown>) => w.session.callTool(DEVICE_APP, input);
-    return { ...w, key, asked, use };
-  });
-
-describe("using a lent app", () => {
-  it.effect("names the lent apps without asking, and sends each step to the one it names", () =>
-    Effect.gen(function* () {
-      const w = yield* opened();
-      expect(yield* w.use({ step: "apps" })).toEqual({ apps: ["Numbers"] });
-      expect(yield* w.use({ step: "open", app: "Mail" })).toMatchObject({
-        refused: "unknown-app",
-        apps: ["Numbers"],
-      });
-      expect(w.asked).toEqual([]);
-      const seen = yield* w.use({ step: "open", app: "Numbers", reason: "add a row" });
-      expect(seen).toMatchObject({
-        parts: [
-          { type: "text", text: expect.stringContaining("[1] cell A1") },
-          { type: "image", data: "aGk=", mimeType: "image/png" },
-        ],
-      });
-      yield* w.use({ step: "click", element: 1, count: 2 });
-      yield* w.use({ step: "click", x: 10.4, y: 20 });
-      yield* w.use({ step: "key", key: "s", modifiers: ["cmd"] });
-      expect(w.asked.map(({ payload }) => [payload.appId, payload.action])).toEqual([
-        [NUMBERS.id, { kind: "open" }],
-        [NUMBERS.id, { kind: "click", at: { element: 1 }, count: 2 }],
-        [NUMBERS.id, { kind: "click", at: { x: 10, y: 20 } }],
-        [NUMBERS.id, { kind: "key", key: "s", modifiers: ["cmd"] }],
-      ]);
-      expect(w.asked[0]?.payload).toMatchObject({ reason: "add a row", actor: { id: ADA.id } });
-    }).pipe(Effect.provide(RuntimeTestLayer)),
-  );
-
-  it.effect("sends no step that is missing something", () =>
-    Effect.gen(function* () {
-      const w = yield* opened();
-      for (const input of [
-        { step: "click", x: 1 },
-        { step: "type" },
-        { step: "key", key: "not a key" },
-        { step: "scroll", amount: 3 },
-        { step: "click", element: 1, count: 9 },
-      ])
-        expect(yield* w.use(input), JSON.stringify(input)).toMatchObject({ refused: "bad-step" });
-      expect(w.asked).toEqual([]);
-    }).pipe(Effect.provide(RuntimeTestLayer)),
-  );
-
-  it.effect("tells the audit how much was typed, and never what", () =>
-    Effect.gen(function* () {
-      const w = yield* opened();
-      yield* w.use({ step: "type", text: "hunter2" });
-      expect(w.sunk[0]).toMatchObject({
-        type: "device.requested",
-        data: { kind: "app", app: "Numbers", step: "type", characters: 7 },
-      });
-      expect(JSON.stringify(w.sunk)).not.toContain("hunter2");
-    }).pipe(Effect.provide(RuntimeTestLayer)),
-  );
-
-  it.effect("asks the decision hook about each step, without the text", () =>
-    Effect.gen(function* () {
-      const w = yield* opened();
-      const questions: Array<unknown> = [];
-      const refuse: Parameters<typeof bindAppTools>[3] = (_id, question) =>
-        Effect.suspend(() => {
-          questions.push(question);
-          return Effect.fail(new ActionRefused({ message: "Refused by policy (device)." }));
-        });
-      const tool = bindAppTools(w.tools, w.thread.id, undefined, refuse).find(
-        ({ descriptor }) => descriptor.name === DEVICE_APP,
-      )!;
-      const failure = yield* tool.run({ step: "type", text: "hunter2" }).pipe(Effect.flip);
-      expect(failure.message).toContain("Refused by policy");
-      expect(questions).toEqual([
-        {
-          action: "device",
-          initiator: "agent",
-          detail: {
-            kind: "app",
-            device: w.key.id,
-            person: ADA.id,
-            app: "Numbers",
-            step: "type",
-            characters: 7,
-          },
-        },
-      ]);
-      expect(w.asked).toEqual([]);
-    }).pipe(Effect.provide(RuntimeTestLayer)),
-  );
-
-  it.effect("asks nothing more of an app the person stopped, in that turn", () =>
-    Effect.gen(function* () {
-      const w = yield* opened({ app: { kind: "refused", why: "app-stopped" } });
-      expect(yield* w.use({ step: "look" })).toMatchObject({ refused: "app-stopped" });
-      expect(yield* w.use({ step: "open" })).toMatchObject({ refused: "app-stopped" });
-      expect(w.asked).toHaveLength(1);
-    }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 });
 
