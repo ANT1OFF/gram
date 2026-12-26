@@ -122,3 +122,17 @@ describe.each(["antigravity", "grok"] as const)("a `node -e` script of %s in Aut
       expect(answer(line), line).toBeUndefined();
   });
 });
+
+describe("a very long command line", () => {
+  const size = 150_000;
+
+  it.each([
+    ["blank lines", "\n".repeat(size)],
+    ["tabs after a pattern of `case`", `case x in *|${"\t".repeat(size)}`],
+    ["a set that never closes in a `node -e` script", `node -e '[${"a-z".repeat(size)}'`],
+  ])("is read before the test's time limit: %s", (_, line) => {
+    const call = { kind: "execute", rawInput: {} };
+    expect(touchesGuarded(call, ["/data"], [], ["owned-home"], line)).toBe(false);
+    expect(touchesGuarded(call, ["/data"], [], ["owned-home"], `${line} owned-home`)).toBe(true);
+  });
+});

@@ -62,7 +62,7 @@ const REACHES_OUT =
   /child_process|\bfs\b|glob|require|import|process(?!\.(?:argv|cwd|exit|stderr|stdout)\b)|(?<!\s--)\beval\b|\b(?:vm|repl|inspector)\b|Function|constructor|\bmodule[.[]|\bthis\b|Reflect|Worker|spawn|exec(?:File|Sync)/;
 
 const ANY_NAME =
-  /(?<![^\s;&|()<>'"`=\\/])(?:[*?]|\[(?![!^])[^[\]]*a-z[^[\]]*\])+(?![^\s;&|()<>'"`=\\/])/gi;
+  /(?<![^\s;&|()<>'"`=\\/])(?:[*?]|\[(?![!^])(?=[^[\]]*a-z)[^[\]]*\])+(?![^\s;&|()<>'"`=\\/])/gi;
 
 /**
  * `command` with each regular expression of a script it hands to `node -e` that takes any letter

@@ -24,11 +24,13 @@ const tests = (count, extra) =>
  * run.mjs's arguments for each CI job of a check of `scope` (affected.mjs): the static stages, then
  * the tests' shards. The `tools` tests read sources across the workspaces, so they run with any.
  */
-export function checkParts(scope, totals) {
-  if (scope.all) return ["--only static", ...tests(SHARDS, "")];
+export function checkParts(scope, totals, limit = SHARDS) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > SHARDS)
+    throw new Error(`--max-shards must be an integer between 1 and ${SHARDS}`);
+  if (scope.all) return ["--only static", ...tests(limit, "")];
   if (scope.projects.length === 0) return ["--only static"];
   const projects = [...new Set([...scope.projects, "tools"])];
   const seconds = projects.reduce((sum, project) => sum + (totals.get(project) ?? 0), 0);
-  const count = Math.min(SHARDS, Math.max(1, Math.ceil(seconds / SECONDS_PER_SHARD)));
+  const count = Math.min(limit, Math.max(1, Math.ceil(seconds / SECONDS_PER_SHARD)));
   return ["--only static", ...tests(count, ` --projects ${projects.join(",")}`)];
 }

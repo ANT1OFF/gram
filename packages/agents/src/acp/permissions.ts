@@ -229,7 +229,7 @@ export const asShellJoins = (command: string): string =>
 const SHELL_SUBSTITUTION = /\$\([^()]*\)|`[^`]*`|\$\{[^{}]*\}|\$(?:\w+|[@*#?!$-])/g;
 
 const CHARACTER_CHECK =
-  /((?:^|[;&|\n])\s*case\s+\S+\s+in\s+)(?:[*?]|\[[!^][\w.-]+\])+(?=\s*(?:\|\s*(?:""|'')?\s*)?\))/g;
+  /((?:^|[;&|\n])[^\S\n]*case\s+\S+\s+in\s+)(?:[*?]|\[[!^][\w.-]+\])+(?=\s*(?:\|\s*(?:(?:""|'')\s*)?)?\))/g;
 
 const besideCharacterChecks = (line: string): string => line.replace(CHARACTER_CHECK, "$1");
 

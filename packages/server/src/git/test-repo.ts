@@ -80,8 +80,9 @@ export const removeDir = (
   }
 };
 
+/** Runs git without the maintenance a commit leaves in the background, so nothing changes `cwd` after. */
 export const run = (cwd: string, ...args: Array<string>): string =>
-  execFileSync("git", args, {
+  execFileSync("git", ["-c", "maintenance.auto=false", ...args], {
     cwd,
     encoding: "utf8",
     env: {

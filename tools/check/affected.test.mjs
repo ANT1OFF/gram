@@ -155,6 +155,20 @@ describe("the check's CI jobs", () => {
     ]);
   });
 
+  it("packs a limited runner pool without dropping static checks or projects", () => {
+    expect(checkParts({ all: true }, seconds, 2)).toEqual([
+      "--only static",
+      "--only tests --shard 1/2",
+      "--only tests --shard 2/2",
+    ]);
+    expect(checkParts({ all: false, projects: ["web"] }, seconds, 1)).toEqual([
+      "--only static",
+      "--only tests --shard 1/1 --projects web,tools",
+    ]);
+    for (const limit of [0, -1, NaN, 1.5, SHARDS + 1])
+      expect(() => checkParts({ all: true }, seconds, limit)).toThrow("--max-shards");
+  });
+
   it("hold only the affected projects and the tools, over as many shards as they fill", () => {
     expect(checkParts({ all: false, projects: ["web"] }, seconds)).toEqual([
       "--only static",
