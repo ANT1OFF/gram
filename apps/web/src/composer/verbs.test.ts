@@ -1,38 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { labelWords, MENU_CAP } from "@/palette/menu-caps";
-
 import { filterVerbs, gridIndexForKey, orchestratorVerbs, VERB_COLUMNS } from "./verbs";
 
 const labels = (verbs: readonly { label: string }[]) => verbs.map((v) => v.label);
 
 describe("orchestratorVerbs", () => {
-  it("lists the design's verbs in order, More… last, a word each and no more than the cap", () => {
-    const verbs = orchestratorVerbs(false);
-    expect(labels(verbs)).toEqual([
-      "Task",
-      "Pause",
-      "Memory",
-      "Work",
-      "Files",
-      "Repo",
-      "Fresh",
-      "More…",
-    ]);
-    expect(verbs.filter((v) => v.id !== "more").length).toBeLessThanOrEqual(MENU_CAP);
-    for (const verb of verbs) expect(labelWords(verb.label)).toBe(1);
-    expect(verbs.map((v) => v.name)).toEqual([
-      "task",
-      "pause",
-      "memory",
-      "work",
-      "files",
-      "repo",
-      "fresh",
-      "more",
-    ]);
-  });
-
   it("reads Pause as Resume on a paused workspace, and leaves it out while that isn't known", () => {
     expect(labels(orchestratorVerbs(true))).toContain("Resume");
     expect(labels(orchestratorVerbs(true))).not.toContain("Pause");

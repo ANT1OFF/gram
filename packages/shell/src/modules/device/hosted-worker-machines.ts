@@ -221,6 +221,12 @@ export const ANOTHER_ACCOUNT = {
   why: "This computer is signed in to that server as someone else now, so nothing was sent for this machine: sign in as the person it was started for.",
 };
 
+/** Why a call this machine makes by itself wasn't sent: nothing here has used that server lately. */
+export const NOT_IN_USE = {
+  ok: false as const,
+  why: "Nothing here has used that server in a while, so it wasn't asked.",
+};
+
 /** A device's worker-machine calls, each to the server signed in at its origin. */
 export interface HostedWorkerMachines {
   /**
@@ -243,6 +249,7 @@ export interface HostedWorkerMachines {
   /**
    * One call about a worker's machine, with the person's sign-in. A pause holds back a start, never
    * a status, a release or a stop, which only look or give back.
+   * With `ifHeld` it is sent only with a token already held, else answered `NOT_IN_USE`.
    */
   readonly workerMachineCall: (
     origin: string,
@@ -250,6 +257,7 @@ export interface HostedWorkerMachines {
     body: Readonly<Record<string, unknown>>,
     sendBy?: number,
     account?: string,
+    ifHeld?: boolean,
   ) => Promise<
     | { readonly ok: true; readonly status: number; readonly body: unknown }
     | { readonly ok: false; readonly why: string; readonly signIn?: true }
@@ -368,10 +376,11 @@ export const hostedWorkerMachines = <S extends WorkerMachineServerSide>(deps: {
       return logos(origin, server.discovery, callsOf(server).fetch);
     },
 
-    workerMachineCall: async (origin, call, body, sendBy, account) => {
+    workerMachineCall: async (origin, call, body, sendBy, account, ifHeld) => {
       const server = known(origin);
       if (server === undefined || server.keeper.signedOut()) return notSignedIn(origin, server);
       if (!ownMark(server, account)) return ANOTHER_ACCOUNT;
+      if (ifHeld === true && !server.keeper.holds("machines:workers")) return NOT_IN_USE;
       if (call === "start" && server.limits.paused())
         return {
           ok: false,

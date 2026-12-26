@@ -37,6 +37,7 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
+import { identity } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -66,6 +67,7 @@ import { WorkerHosts } from "../host/worker-host.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { folderOwedResume } from "../host/stop-marks.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
+import { type InTurn, serverAnswers, turnsAfterStart } from "../platform/after-start.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { AppActivity, onScreen, type ActivityLevel } from "./activity.ts";
 import { GitRefresh, GitServerConfig } from "./platform.ts";
@@ -168,6 +170,8 @@ export interface GitStatePublisherShape {
 }
 
 export { pushedEventTouches, type PushedRepoEvent };
+
+const FOLDERS_READ_AT_ONCE_IN_A_START = 4;
 
 const PUSHED_EVENT_SETTLE = Duration.seconds(1);
 
@@ -1061,6 +1065,8 @@ export const GitStatePublisherLive = Layer.effectContext(
         yield* FiberMap.remove(refreshers, refresherKey(key, false));
       });
 
+    let inTurn: InTurn = yield* turnsAfterStart(FOLDERS_READ_AT_ONCE_IN_A_START);
+
     const sync = syncLock.withPermits(1)(
       Effect.gen(function* () {
         const allThreads = yield* store.listThreads;
@@ -1101,7 +1107,7 @@ export const GitStatePublisherLive = Layer.effectContext(
           yield* FiberMap.run(
             watchers,
             key,
-            refreshIn(spot, { remote: config.sweepInterval !== undefined }).pipe(
+            inTurn(refreshIn(spot, { remote: config.sweepInterval !== undefined })).pipe(
               Effect.andThen(
                 Stream.runForEach(gitOn(spot).watch([spot.path]), (change) =>
                   Effect.suspend(() => {
@@ -1444,6 +1450,7 @@ export const GitStatePublisherLive = Layer.effectContext(
     });
 
     yield* sync;
+    inTurn = identity;
     const syncChanges = upsertsChanging(besidesActivity);
     yield* hub.serverEvents(Effect.succeed({ type: "threads.snapshot", threads: [] })).pipe(
       Stream.filter(
@@ -1538,6 +1545,7 @@ export const GitStatePublisherLive = Layer.effectContext(
     let away = false;
     if (config.sweepInterval !== undefined) {
       yield* Effect.gen(function* () {
+        yield* serverAnswers;
         if (Option.isSome(activity) && !onScreen(yield* activity.value.level)) away = true;
         const level = Option.isNone(activity)
           ? "active"

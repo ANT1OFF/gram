@@ -14,9 +14,6 @@ import {
   type ServerEvent,
   type ThreadId,
 } from "@gram/contracts";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -31,11 +28,19 @@ import { EventHub } from "../events/event-hub.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { closeAtRest } from "./close-at-rest.ts";
 import { FakeAgentControl, type FakeSession } from "./fake-agent.ts";
-import { RuntimeTestLayer, waitFor, respondAsShown } from "./test-harness.ts";
+import {
+  RuntimeTestLayer as InMemoryRuntimeTestLayer,
+  makeClonedRuntimeTestLayer,
+  runtimeTestDir,
+  waitFor,
+  respondAsShown,
+} from "./test-harness.ts";
 import { failureText, requestHost, unavailableError } from "./thread-error.ts";
 import { RETRY_DEADLINE, retryFacts, ThreadRuntimes } from "./thread-runtimes.ts";
 import { machineAwayEnded } from "./host-agent-sessions.ts";
 import { resumeAfterMachineLost } from "./machine-lost.ts";
+
+const RuntimeTestLayer = makeClonedRuntimeTestLayer();
 
 const createRunning = (text = "one") =>
   Effect.gen(function* () {
@@ -51,7 +56,18 @@ const createRunning = (text = "one") =>
       fake.latest(thread.id).pipe(Effect.map((s) => s.sent.length === 1 && s)),
     );
     yield* waitStatus(thread.id, "running");
-    return { thread, session };
+    const emitChunks = (...events: AgentEvent[]) =>
+      Effect.gen(function* () {
+        const before = (yield* runtimes.replay(thread.id)).lastSeq;
+        yield* session.emit(...events);
+        yield* waitFor(
+          "replayed chunks",
+          runtimes
+            .replay(thread.id)
+            .pipe(Effect.map((replay) => replay.lastSeq >= before + events.length)),
+        );
+      });
+    return { thread, session, emitChunks };
   });
 
 /** `ThreadPorts` whose fresh scan finds `busy` running a terminal command. */
@@ -169,18 +185,7 @@ describe("ThreadRuntimes", () => {
   it.effect("counts foreground subagent progress without tracking its tools as parent tools", () =>
     Effect.gen(function* () {
       const runtimes = yield* ThreadRuntimes;
-      const { thread, session } = yield* createRunning();
-      const emit = (...events: AgentEvent[]) =>
-        Effect.gen(function* () {
-          const before = (yield* runtimes.replay(thread.id)).lastSeq;
-          yield* session.emit(...events);
-          yield* waitFor(
-            "delegated chunks",
-            runtimes
-              .replay(thread.id)
-              .pipe(Effect.map((replay) => replay.lastSeq >= before + events.length)),
-          );
-        });
+      const { thread, emitChunks: emit } = yield* createRunning();
       const main = "delegating" as MessageId;
       const nested = "foreground" as MessageId;
       yield* emit(
@@ -239,18 +244,7 @@ describe("ThreadRuntimes", () => {
   it.effect("excludes background and earlier-turn subagents from a current silent tool", () =>
     Effect.gen(function* () {
       const runtimes = yield* ThreadRuntimes;
-      const { thread, session } = yield* createRunning();
-      const emit = (...events: AgentEvent[]) =>
-        Effect.gen(function* () {
-          const before = (yield* runtimes.replay(thread.id)).lastSeq;
-          yield* session.emit(...events);
-          yield* waitFor(
-            "background chunks",
-            runtimes
-              .replay(thread.id)
-              .pipe(Effect.map((replay) => replay.lastSeq >= before + events.length)),
-          );
-        });
+      const { thread, session, emitChunks: emit } = yield* createRunning();
       const main = "first" as MessageId;
       const old = "old-subagent" as MessageId;
       yield* emit(
@@ -383,7 +377,7 @@ describe("ThreadRuntimes", () => {
   it.effect("counts the agent saying again that its turn runs as progress on a held tool", () =>
     Effect.gen(function* () {
       const runtimes = yield* ThreadRuntimes;
-      const { thread, session } = yield* createRunning();
+      const { thread, session, emitChunks } = yield* createRunning();
       const messageId = "hook-reply" as MessageId;
       yield* session.emit({ type: "chunk", messageId, chunk: { type: "start", messageId } });
       yield* session.emit({
@@ -407,9 +401,14 @@ describe("ThreadRuntimes", () => {
       // A long hook on the call: Claude beats `running` while it waits, and says nothing else.
       for (let minute = 0; minute < 15; minute++) {
         yield* TestClock.adjust("1 minute");
+        // Metadata appears in the replay without counting as tool progress. Its arrival
+        // means the preceding beat was handled before the next minute's look.
         yield* session.emit({ type: "status", status: "running" });
-        // Handled before the next minute's look.
-        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 10)));
+        yield* emitChunks({
+          type: "chunk",
+          messageId,
+          chunk: { type: "message-metadata", messageMetadata: {} },
+        });
       }
       expect(yield* runtimes.quiet(thread.id)).toBeUndefined();
       // Once the beats stop, the watch measures from the last one.
@@ -1999,7 +1998,7 @@ describe("ThreadRuntimes", () => {
       expect(session.options).toMatchObject({ untrustedTree: true });
       // An own folder that brings no agent settings of its own: one that can't be read counts as
       // untrusted until the user trusts it.
-      const root = mkdtempSync(join(tmpdir(), "gram-own-"));
+      const root = yield* runtimeTestDir("gram-own-");
       const own = yield* runtimes.create({
         projectRoot: root,
         checkout: { kind: "main", path: root },
@@ -2347,7 +2346,7 @@ describe("ThreadRuntimes", () => {
             .getMessage(thread.id, messageId)
             .pipe(Effect.map((stored) => stored?.parts.length === parts + 1)),
         );
-      }).pipe(Effect.provide(RuntimeTestLayer)),
+      }).pipe(Effect.provide(InMemoryRuntimeTestLayer)),
   );
 
   it.effect("stores a background transcript's held parts when its session ends between turns", () =>
@@ -2366,7 +2365,7 @@ describe("ThreadRuntimes", () => {
           .getMessage(thread.id, lane)
           .pipe(Effect.map((stored) => stored?.parts.length === parts + 1)),
       );
-    }).pipe(Effect.provide(RuntimeTestLayer)),
+    }).pipe(Effect.provide(InMemoryRuntimeTestLayer)),
   );
 
   it("reads Codex's retry attempt and status from its adapter's line, and nothing else", () => {

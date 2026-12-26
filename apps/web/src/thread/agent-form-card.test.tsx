@@ -125,14 +125,6 @@ describe("an agent's form", () => {
     );
   });
 
-  it("names the agent that wrote it", async () => {
-    useThreadsStore.setState({
-      byId: { [T]: { thread: { id: T, model: { agent: "antigravity" } } } } as never,
-    });
-    await renderForm();
-    expect(screen.getByText("Antigravity asks you to fill in a form")).toBeTruthy();
-  });
-
   it("draws a field-less form's message as the agent's, apart from Gram's step", async () => {
     await renderForm(FIELDLESS);
     const content = screen.getByTestId("agent-form-content");

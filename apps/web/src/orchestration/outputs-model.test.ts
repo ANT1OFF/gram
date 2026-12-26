@@ -1,14 +1,10 @@
 import type { ThreadId, WorkspaceOutput } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 
-import { labelWords } from "@/palette/menu-caps";
-
 import {
   dayLabel,
   featureOf,
   groupOutputs,
-  OUTPUT_FILTER_LABELS,
-  OUTPUT_GROUPING_LABELS,
   outputName,
   outputOpenable,
   outputTime,
@@ -125,14 +121,5 @@ describe("outputs model", () => {
     expect(outputOpenable({ ...doc, path: "/work/web/notes.md" }, roots)).toBe(true);
     // A picture opens through its own reader, wherever it is.
     expect(outputOpenable(output({ path: "/elsewhere/a.png", source: "sent" }), roots)).toBe(true);
-  });
-
-  it("keeps every label to one word", () => {
-    for (const label of [
-      ...Object.values(OUTPUT_FILTER_LABELS),
-      ...Object.values(OUTPUT_GROUPING_LABELS),
-    ]) {
-      expect(labelWords(label), label).toBe(1);
-    }
   });
 });

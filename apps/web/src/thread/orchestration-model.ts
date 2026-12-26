@@ -197,7 +197,7 @@ export const pausedOnErrorText = (
         }
       : {
           reason: `The orchestrator stopped on an error: ${orchestrator.thread.lastError.text.trim()}`,
-          next: "Sort that out, then Resume to start it again. Gram also tries again by itself from time to time.",
+          next: "Sort that out, then Resume to start it again. Gram also tries again by itself, at most 8 hours apart.",
         }
     : undefined;
 

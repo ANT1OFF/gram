@@ -209,6 +209,7 @@ describe.skipIf(!E2E)("Windows update install path", () => {
     async () => {
       const calls: string[] = [];
       let launched: string | undefined;
+      const exited = Promise.withResolvers<void>();
       const service = createUpdateService({
         updater: asNode(nodeVersion),
         stopServer: async () => void calls.push("stopServer"),
@@ -218,7 +219,10 @@ describe.skipIf(!E2E)("Windows update install path", () => {
           calls.push("hide");
           return () => void calls.push("show");
         },
-        exit: () => void calls.push("exit"),
+        exit: () => {
+          calls.push("exit");
+          exited.resolve();
+        },
         spawnInstaller: async (installer) => {
           launched = installer;
           calls.push("spawn");
@@ -227,7 +231,7 @@ describe.skipIf(!E2E)("Windows update install path", () => {
       });
 
       expect(await service.install(intent(`v${nodeVersion}`))).toEqual({ updating: true });
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await exited.promise;
       expect(calls).toEqual([
         "downloading",
         "verifying",

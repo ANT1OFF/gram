@@ -49,34 +49,55 @@ const lintEach = (
     if (result.error) throw result.error;
     const output = JSON.parse(result.stdout);
     expect(result.status, result.stderr).toBe(output.diagnostics.length ? 1 : 0);
-    return files.map((file) =>
-      output.diagnostics.filter((d) => resolve(dir, d.filename) === file || d.filename === file),
-    );
+    expect(output.number_of_files).toBe(files.length);
+    const byFile = Map.groupBy(output.diagnostics, (d) => resolve(dir, d.filename));
+    return files.map((file) => byFile.get(file) ?? []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 };
 const lint = (source, rule, extension) => lintEach([source], rule, extension)[0];
 
-/** The rule codes the repository's own config reports for a probe file placed in `dir`. */
-const probeConfig = (
-  dir,
-  source = 'import { realpath } from "node:fs/promises";\nexport const r = realpath;\n',
-) => {
-  const file = join(root, dir, `.gram-lint-probe-${process.pid}.ts`);
-  writeFileSync(file, source);
+/** Run a rule once over its pending files, preserving each source's parser and diagnostics. */
+const pendingCounts = (rule, files) => {
+  const counts = new Map();
+  beforeAll(() => {
+    if (!files.length) return;
+    const diagnostics = lintEach(
+      files.map((file) => readFileSync(join(root, file), "utf8")),
+      rule,
+      ".ts",
+      "error",
+      files.map((file, i) => `fixture-${i}${extname(file)}`),
+    );
+    files.forEach((file, i) => counts.set(file, diagnostics[i].length));
+  });
+  return counts;
+};
+
+/** Keep each probe in its target package, but start the repository's linter only once. */
+const probeConfigs = (probes) => {
+  const files = probes.map(([dir, , ext = ".ts"], i) =>
+    join(root, dir, `.gram-lint-probe-${process.pid}-${i}${ext}`),
+  );
   try {
+    files.forEach((file, i) => writeFileSync(file, probes[i][1]));
     const result = spawnSync(
       process.execPath,
-      [join(root, "node_modules/oxlint/bin/oxlint"), "--format", "json", file],
+      [join(root, "node_modules/oxlint/bin/oxlint"), "--format", "json", ...files],
       { cwd: root, encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL" },
     );
     if (result.error) throw result.error;
-    return JSON.parse(result.stdout).diagnostics.map((d) => d.code);
+    const output = JSON.parse(result.stdout);
+    expect(output.number_of_files, result.stderr).toBe(files.length);
+    return files.map((file) =>
+      output.diagnostics.filter((d) => resolve(root, d.filename) === file).map((d) => d.code),
+    );
   } finally {
-    rmSync(file, { force: true });
+    for (const file of files) rmSync(file, { force: true });
   }
 };
+const probeConfig = (dir, source, extension) => probeConfigs([[dir, source, extension]])[0];
 
 describe("no-bare-fork", () => {
   it("rejects every bare fork and runner, including aliases and computed access", () => {
@@ -232,9 +253,15 @@ describe("no-raw-path", () => {
   });
 
   it("is on for the server and git packages under the repository's own config, off elsewhere", () => {
-    expect(probeConfig("packages/server/src")).toContain("gram(no-raw-path)");
-    expect(probeConfig("packages/git/src")).toContain("gram(no-raw-path)");
-    expect(probeConfig("packages/shell/src")).not.toContain("gram(no-raw-path)");
+    const source = 'import { realpath } from "node:fs/promises";\nexport const r = realpath;\n';
+    const [server, git, shell] = probeConfigs([
+      ["packages/server/src", source],
+      ["packages/git/src", source],
+      ["packages/shell/src", source],
+    ]);
+    expect(server).toContain("gram(no-raw-path)");
+    expect(git).toContain("gram(no-raw-path)");
+    expect(shell).not.toContain("gram(no-raw-path)");
   });
 
   // The allowlist only shrinks: a pending file that no longer breaks the rule must come off it.
@@ -366,36 +393,19 @@ describe("no-sleep", () => {
   });
 
   it("is on everywhere under the repository's own config", () => {
-    const file = join(root, "apps/web/src", `.gram-sleep-probe-${process.pid}.ts`);
-    writeFileSync(file, "export const s = new Promise((r) => setTimeout(r, 1));\n");
-    try {
-      const result = spawnSync(
-        process.execPath,
-        [join(root, "node_modules/oxlint/bin/oxlint"), "--format", "json", file],
-        { cwd: root, encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL" },
-      );
-      if (result.error) throw result.error;
-      expect(JSON.parse(result.stdout).diagnostics.map((d) => d.code)).toContain("gram(no-sleep)");
-    } finally {
-      rmSync(file, { force: true });
-    }
+    expect(
+      probeConfig("apps/web/src", "export const s = new Promise((r) => setTimeout(r, 1));\n"),
+    ).toContain("gram(no-sleep)");
   });
 
   // The allowance only shrinks: a file that has lost a sleep must lower its count in the same change.
-  // One oxlint run per extension, so the parser is the file's own.
   const pending = Object.entries(ALLOWLISTS["no-sleep"].pending);
-  const found = new Map();
-  for (const extension of new Set(pending.map(([file]) => extname(file)))) {
-    const files = pending.map(([file]) => file).filter((file) => extname(file) === extension);
-    const diagnostics = lintEach(
-      files.map((file) => readFileSync(join(root, file), "utf8")),
-      rule,
-      extension,
-    );
-    files.forEach((file, i) => found.set(file, diagnostics[i].length));
-  }
+  const counts = pendingCounts(
+    rule,
+    pending.map(([file]) => file),
+  );
   it.each(pending)("%s keeps exactly the %i sleeps it is allowed", (file, count) => {
-    expect(found.get(file), `lower ${file}'s count in tools/oxlint/allowlists.mjs`).toBe(count);
+    expect(counts.get(file), `lower ${file}'s count in tools/oxlint/allowlists.mjs`).toBe(count);
   });
 });
 
@@ -476,9 +486,8 @@ describe("no-raw-effect", () => {
   });
 
   it("is on under the repository's own config, with the named effects' dependencies checked", () => {
-    const file = join(root, "apps/web/src", `.gram-effect-probe-${process.pid}.tsx`);
-    writeFileSync(
-      file,
+    const codes = probeConfig(
+      "apps/web/src",
       `import { useEffect } from "react";
 import { useSubscription } from "@/lib/effects";
 export function Probe({ store }: { store: { subscribe: () => () => void } }) {
@@ -487,36 +496,20 @@ export function Probe({ store }: { store: { subscribe: () => () => void } }) {
   return null;
 }
 `,
+      ".tsx",
     );
-    try {
-      const result = spawnSync(
-        process.execPath,
-        [join(root, "node_modules/oxlint/bin/oxlint"), "--format", "json", file],
-        { cwd: root, encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL" },
-      );
-      if (result.error) throw result.error;
-      const codes = JSON.parse(result.stdout).diagnostics.map((d) => d.code);
-      expect(codes).toContain("gram(no-raw-effect)");
-      expect(codes.some((code) => /exhaustive-deps/.test(code))).toBe(true);
-    } finally {
-      rmSync(file, { force: true });
-    }
+    expect(codes).toContain("gram(no-raw-effect)");
+    expect(codes.some((code) => /exhaustive-deps/.test(code))).toBe(true);
   });
 
   // The allowance only shrinks: a file that has lost a raw effect lowers its count in the same change.
   const pending = Object.entries(ALLOWLISTS["no-raw-effect"].pending);
-  const found = new Map();
-  for (const extension of new Set(pending.map(([file]) => extname(file)))) {
-    const files = pending.map(([file]) => file).filter((file) => extname(file) === extension);
-    const diagnostics = lintEach(
-      files.map((file) => readFileSync(join(root, file), "utf8")),
-      rule,
-      extension,
-    );
-    files.forEach((file, i) => found.set(file, diagnostics[i].length));
-  }
+  const counts = pendingCounts(
+    rule,
+    pending.map(([file]) => file),
+  );
   it.each(pending)("%s keeps exactly the %i raw effects it is allowed", (file, count) => {
-    expect(found.get(file), `lower ${file}'s count in tools/oxlint/allowlists.mjs`).toBe(count);
+    expect(counts.get(file), `lower ${file}'s count in tools/oxlint/allowlists.mjs`).toBe(count);
   });
 });
 
@@ -566,18 +559,12 @@ describe("no-timer", () => {
 
   // The allowance only shrinks: a file that has lost a timer must lower its count in the same change.
   const pending = Object.entries(ALLOWLISTS["no-timer"].pending);
-  const found = new Map();
-  for (const extension of new Set(pending.map(([file]) => extname(file)))) {
-    const files = pending.map(([file]) => file).filter((file) => extname(file) === extension);
-    const diagnostics = lintEach(
-      files.map((file) => readFileSync(join(root, file), "utf8")),
-      rule,
-      extension,
-    );
-    files.forEach((file, i) => found.set(file, diagnostics[i].length));
-  }
+  const counts = pendingCounts(
+    rule,
+    pending.map(([file]) => file),
+  );
   it.each(pending)("%s keeps exactly the %i timers it is allowed", (file, count) => {
-    expect(found.get(file), `lower ${file}'s count in tools/oxlint/allowlists.mjs`).toBe(count);
+    expect(counts.get(file), `lower ${file}'s count in tools/oxlint/allowlists.mjs`).toBe(count);
   });
 });
 
@@ -900,12 +887,14 @@ describe("button-pending", () => {
     ).toEqual([]);
   });
 
-  it.each(Object.entries(ALLOWLISTS["button-pending"].pending))(
-    "keeps exactly its listed swaps in %s",
-    (file, count) => {
-      expect(lint(readFileSync(join(root, file), "utf8"), rule, ".tsx")).toHaveLength(count);
-    },
+  const pending = Object.entries(ALLOWLISTS["button-pending"].pending);
+  const counts = pendingCounts(
+    rule,
+    pending.map(([file]) => file),
   );
+  it.each(pending)("keeps exactly its listed swaps in %s", (file, count) => {
+    expect(counts.get(file)).toBe(count);
+  });
 });
 
 describe("clock-24h", () => {
@@ -954,20 +943,19 @@ describe("clock-24h", () => {
 
   it("is on for the web app under the repository's own config", () => {
     const source = "export const t = new Date(0).toLocaleTimeString();\n";
-    expect(probeConfig("apps/web/src", source)).toContain("gram(clock-24h)");
-    expect(probeConfig("packages/server/src", source)).not.toContain("gram(clock-24h)");
+    const [web, server] = probeConfigs([
+      ["apps/web/src", source],
+      ["packages/server/src", source],
+    ]);
+    expect(web).toContain("gram(clock-24h)");
+    expect(server).not.toContain("gram(clock-24h)");
   });
 });
 
 // The runtime graph: the renderer and the shared packages load no Node or
 // Electron, only the shell imports Electron at runtime, and no package imports an app.
-const restricted = (dir, source) =>
-  probeConfig(dir, `${source}\nexport const probe = 1;\n`).includes(
-    "eslint(no-restricted-imports)",
-  );
-
 describe("import boundaries", () => {
-  it.each([
+  const refused = [
     ["apps/web/src", 'import "node:path";'],
     ["apps/web/src", 'import { app } from "electron";'],
     ["apps/web/src", 'import "@gram/server";'],
@@ -985,11 +973,8 @@ describe("import boundaries", () => {
     ["apps/desktop/src/main", 'import "@gram/web";'],
     ["apps/desktop/src/main", 'import "@gram/agents";'],
     ["apps/desktop/src/main", 'import "@gram/server/main";'],
-  ])("refuses in %s: %s", (dir, source) => {
-    expect(restricted(dir, source)).toBe(true);
-  });
-
-  it.each([
+  ];
+  const allowed = [
     ["apps/web/src", 'import "@gram/contracts";'],
     ["apps/web/src", 'import type { HostStatus } from "@gram/contracts/host";'],
     ["packages/server/src", 'import { HostRpcs } from "@gram/contracts/host";'],
@@ -1000,24 +985,37 @@ describe("import boundaries", () => {
     ["apps/desktop/src/preload", 'import { Channels } from "@gram/shell/channels";'],
     ["apps/desktop/src/preload", 'import type { DesktopBridge } from "@gram/contracts";'],
     ["apps/desktop/src/main", 'import { createLogger } from "@gram/server/logging";'],
-  ])("allows in %s: %s", (dir, source) => {
-    expect(restricted(dir, source)).toBe(false);
+  ];
+  const probes = [...refused, ...allowed];
+  let diagnostics;
+  beforeAll(() => {
+    diagnostics = probeConfigs(
+      probes.map(([dir, source]) => [dir, `${source}\nexport const probe = 1;\n`]),
+    );
   });
+  for (const [i, [dir, source]] of probes.entries()) {
+    const restricted = i < refused.length;
+    it(`${restricted ? "refuses" : "allows"} in ${dir}: ${source}`, () => {
+      expect(diagnostics[i].includes("eslint(no-restricted-imports)")).toBe(restricted);
+    });
+  }
 });
 
-const crosses = (dir, specifier) =>
-  probeConfig(dir, `import { x } from "${specifier}";\nexport const probe = x;\n`).includes(
-    "gram(no-cross-package-path)",
-  );
+const importProbe = (specifier) => `import { x } from "${specifier}";\nexport const probe = x;\n`;
 
 describe("no-cross-package-path", () => {
+  const code = "gram(no-cross-package-path)";
   it("refuses a relative path out of one package's sources into another package or app", () => {
-    expect(crosses("packages/git/src", "../../server/src/main")).toBe(true);
-    expect(crosses("packages/server/src", "../../../apps/web/src/main")).toBe(true);
+    const [git, server] = probeConfigs([
+      ["packages/git/src", importProbe("../../server/src/main")],
+      ["packages/server/src", importProbe("../../../apps/web/src/main")],
+    ]);
+    expect(git).toContain(code);
+    expect(server).toContain(code);
   });
 
   it("allows a relative path that stays inside the package", () => {
-    expect(crosses("packages/server/src", "./main")).toBe(false);
+    expect(probeConfig("packages/server/src", importProbe("./main"))).not.toContain(code);
   });
 });
 
@@ -1056,8 +1054,12 @@ describe("settings-entry", () => {
 
   it("is on for the web app under the repository's own config", () => {
     const source = 'navigate({ to: "/settings" });\n';
-    expect(probeConfig("apps/web/src", source)).toContain("gram(settings-entry)");
-    expect(probeConfig("packages/server/src", source)).not.toContain("gram(settings-entry)");
+    const [web, server] = probeConfigs([
+      ["apps/web/src", source],
+      ["packages/server/src", source],
+    ]);
+    expect(web).toContain("gram(settings-entry)");
+    expect(server).not.toContain("gram(settings-entry)");
   });
 });
 
@@ -1129,8 +1131,10 @@ describe("no-raw-git", () => {
     expect(lint(`spawn("ssh", ["host"]); execFileSync("github-thing", []);`, rule)).toEqual([]);
   });
 
-  it.each(ALLOWLISTS["no-raw-git"].pending)("still has an unmoved site in %s", (file) => {
-    expect(lint(readFileSync(join(root, file), "utf8"), rule).length).toBeGreaterThan(0);
+  const files = ALLOWLISTS["no-raw-git"].pending;
+  const counts = pendingCounts(rule, files);
+  it.each(files)("still has an unmoved site in %s", (file) => {
+    expect(counts.get(file)).toBeGreaterThan(0);
   });
 });
 
@@ -1169,7 +1173,11 @@ describe("web-preferences", () => {
 
   it("holds the desktop app and the shell to it", () => {
     const source = "export const w = { webPreferences: { sandbox: false } };";
-    for (const dir of ["apps/desktop/src/main", "packages/shell/src"])
-      expect(probeConfig(dir, source)).toContain("gram(web-preferences)");
+    const [desktop, shell] = probeConfigs([
+      ["apps/desktop/src/main", source],
+      ["packages/shell/src", source],
+    ]);
+    expect(desktop).toContain("gram(web-preferences)");
+    expect(shell).toContain("gram(web-preferences)");
   });
 });

@@ -144,7 +144,7 @@ What changes while events are pushed:
 
 ## An outside scheduler
 
-A wake an agent set, a snooze and a routine's next run each wait for a time. The server waits in
+A wake an agent set, a snooze, a routine's next run and a usage limit's reset each wait for a time. The server waits in
 its own process, which is enough while it runs. A server that is stopped while idle fires nothing,
 so with `GRAM_SCHEDULER_URL` set each wait is also registered with the deployment's scheduler,
 which starts the server if it has to and calls back when the time comes.
@@ -164,7 +164,10 @@ DELETE <GRAM_SCHEDULER_URL>/timers/<key>
 
 `PUT` replaces whatever the key held, and `DELETE` of a key the scheduler doesn't hold may answer
 `404`. Keys are `wake:<id>`, `workspace-wake:<id>`, `snooze:<thread>`,
-`routine:<workspace>:<routine>` and `idle-compact:<thread>` (an
+`routine:<workspace>:<routine>`, `limit:<thread>` (a thread waiting for a usage limit to reset),
+`limit-reset:<workspace>` (a brief held, or new workers paused, until one does),
+`recovery:<workspace>` (the next try at an orchestrator that stopped in error) and
+`idle-compact:<thread>` (an
 [idle compaction](AGENTS_AND_FEATURES.md#idle-compaction) due before the thread's prompt cache
 expires), percent-encoded in the path. Redirects are not followed.
 
@@ -184,6 +187,7 @@ its copy.
 
 What to rely on:
 
+- **A server that is stopped takes nothing back.** Every wait it registered stays with the scheduler.
 - **The server's store stays the record.** What is due, and for whom, is decided by the server from
   its own database. A call for a time that hasn't come by the server's clock is waited out, not
   obeyed, so a scheduler can't fire a wake early.
@@ -1122,8 +1126,9 @@ before the stop, while the threads' prompt caches are still warm.
 ```
 POST /embed/v1/idle-stop
 {}
-→ 200 { "compacting": 2 }
-→ 200 { "compacting": 0 }
+→ 200 { "compacting": 2, "working": 0 }
+→ 200 { "compacting": 0, "working": 1 }
+→ 200 { "compacting": 0, "working": 0 }
 ```
 
 - Every idle compaction waiting for its time whose deadline hasn't passed goes now, through the same
@@ -1132,6 +1137,13 @@ POST /embed/v1/idle-stop
 - `compacting` is how many threads are compacting or about to. Ask again before stopping, and stop
   once it is `0`. A compaction whose end the server hasn't seen after ten minutes isn't counted, so a
   stop never waits on one for longer.
+- `working` is how many threads something still runs for after their turn: a job, a background shell
+  or subagent of the agent's, or a workflow run it watches. Its end is what brings the agent back,
+  and a stopped server would cut it off or miss it, so keep the server up while there are any.
+  Nothing is compacted meanwhile.
+- A thread that waits for a usage limit to reset isn't counted: the scheduler is told the time, as it
+  is of a wake.
+- No answer doesn't mean that nothing runs: ask again. A server from before `working` leaves it out.
 - The compaction is a turn like any other: its status and usage reach the event sink, which a
   deployment that reads activity from them will see.
 - It stops nothing itself. Called on a server that will go on running, it only compacts sooner.

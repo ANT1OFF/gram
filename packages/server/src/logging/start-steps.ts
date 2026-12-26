@@ -4,6 +4,10 @@ import { statementObservers } from "../persistence/writer-worker.ts";
 
 const SLOW_STEP_MS = 100;
 
+const SLOW_STATEMENTS = 8;
+
+const SQL_CHARS = 160;
+
 const now = (): number => Math.round(performance.now());
 
 /** How long a start took and on what, every time in ms and counted from the process's own start. */
@@ -17,6 +21,12 @@ export interface StartReport {
   /** Database statements run, and how long the database took over them. */
   readonly statements: number;
   readonly statementsMs: number;
+  /** The statements that took 100 ms or more in all, slowest first: their text, never a value. */
+  readonly slowStatements: ReadonlyArray<{
+    readonly sql: string;
+    readonly times: number;
+    readonly ms: number;
+  }>;
   /** The steps that took longest to build, in the order they ended: when each ended, and its ms. */
   readonly steps: Readonly<Record<string, { readonly at: number; readonly ms: number }>>;
 }
@@ -27,9 +37,12 @@ export const makeStartSteps = () => {
   const steps = new Map<string, { readonly at: number; readonly ms: number }>();
   let statements = 0;
   let statementsMs = 0;
-  const observe = ({ ms }: { readonly ms: number }) => {
+  const bySql = new Map<string, { times: number; ms: number }>();
+  const observe = ({ sql, ms }: { readonly sql: string; readonly ms: number }) => {
     statements += 1;
     statementsMs += ms;
+    const same = bySql.get(sql) ?? { times: 0, ms: 0 };
+    bySql.set(sql, { times: same.times + 1, ms: same.ms + ms });
   };
   statementObservers.add(observe);
 
@@ -66,6 +79,15 @@ export const makeStartSteps = () => {
         cpuMs: Math.round((user + system) / 1000),
         statements,
         statementsMs: Math.round(statementsMs),
+        slowStatements: [...bySql]
+          .filter(([, { ms }]) => ms >= SLOW_STEP_MS)
+          .toSorted(([, a], [, b]) => b.ms - a.ms)
+          .slice(0, SLOW_STATEMENTS)
+          .map(([sql, { times, ms }]) => ({
+            sql: sql.replace(/\s+/g, " ").trim().slice(0, SQL_CHARS),
+            times,
+            ms: Math.round(ms),
+          })),
         steps: Object.fromEntries(steps),
       };
     },

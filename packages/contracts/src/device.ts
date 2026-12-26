@@ -964,6 +964,11 @@ export type WorkerMachineOp =
        */
       readonly sendBy?: number;
       /**
+       * Sent only with a token already held, never renewing one: for what this machine's server asks
+       * by itself, which should not keep a hosting server up that nobody uses.
+       */
+      readonly ifHeld?: boolean;
+      /**
        * The sign-in it is for (`WorkerMachineServer.account`): signed in there as someone else,
        * the app sends nothing and says so.
        */

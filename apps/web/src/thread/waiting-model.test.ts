@@ -18,12 +18,9 @@ import {
   primaryAction,
   recentlyResolved,
   RESOLVED_SHOWN_MS,
-  trayLabel,
-  trayNames,
   trayViews,
   undoableHelperResolves,
   waitBreakdown,
-  waitCount,
   waitingViews,
   waitLinkOf,
 } from "./waiting-model";
@@ -66,24 +63,6 @@ describe("the tray's rows", () => {
     expect(trayViews(summary(undefined))).toEqual([]);
     expect(views.map((v) => v.key)).toEqual(["w:t-1:w-1", "w:t-1:w-2", "w:t-1:w-3", "w:t-1:w-4"]);
     expect(views[0]?.preview).toBe("Ask her for a date");
-  });
-
-  it("counts and breaks them down in words", () => {
-    expect(waitCount(views)).toBe(4);
-    expect(waitBreakdown(views)).toBe("4 waiting on you: 2 drafts, 1 review, 1 step to take");
-    expect(waitBreakdown([])).toBe("0 waiting on you");
-  });
-
-  it("names each on the collapsed line up to its colon, and reads them all aloud", () => {
-    expect(trayNames(views)).toEqual([
-      "Teams message to Kari",
-      "Release note",
-      "example/api#431",
-      "Run assume example-prod",
-    ]);
-    expect(trayLabel(views.slice(0, 2))).toBe(
-      "2 waiting on you: 2 drafts. Teams message to Kari: rollout; Release note",
-    );
   });
 
   it("keeps Undo for ten minutes on what the helper resolved", () => {

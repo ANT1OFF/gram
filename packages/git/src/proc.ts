@@ -25,6 +25,7 @@ import {
   guardFor,
   gitlinkPaths,
   nestedGitDir,
+  outsideRepositories,
   submoduleGitDirs,
   leadingOptions,
   parseConfigList,
@@ -408,7 +409,13 @@ const gitlinkedGitDirs = (
     return { dirs: found, dotGits };
   });
 
+interface OutsideGuard {
+  readonly outside: true;
+  readonly guard: Guard;
+}
+
 interface CachedGuard {
+  readonly outside?: undefined;
   readonly signature: string;
   readonly gitDir: string;
   readonly commonDir: string;
@@ -417,8 +424,11 @@ interface CachedGuard {
   readonly guard: Guard;
 }
 
+const namesGitDir = (env: Readonly<Record<string, string>>): boolean =>
+  Object.keys(env).some((name) => name.toUpperCase() === "GIT_DIR");
+
 const makeRepoConfigGuard = (runner: CommandRunner["Service"]) => {
-  const cache = new Map<string, CachedGuard>();
+  const cache = new Map<string, CachedGuard | OutsideGuard>();
   const locks = new Map<string, { readonly lock: Semaphore.Semaphore; users: number }>();
   const withKeyLock = <A, E>(key: string, effect: Effect.Effect<A, E>): Effect.Effect<A, E> =>
     Effect.acquireUseRelease(
@@ -439,8 +449,14 @@ const makeRepoConfigGuard = (runner: CommandRunner["Service"]) => {
         }),
     );
 
+  const keep = (key: string, found: CachedGuard | OutsideGuard) => {
+    if (cache.size >= GUARD_CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+    cache.set(key, found);
+  };
+
   const validHit = (key: string, cwd: string): Guard | undefined => {
     const hit = cache.get(key);
+    if (hit?.outside === true) return outsideRepositories(cwd) ? hit.guard : undefined;
     if (
       hit !== undefined &&
       discoverySignature(
@@ -550,9 +566,9 @@ const makeRepoConfigGuard = (runner: CommandRunner["Service"]) => {
           }
         }
         const guard = guardFor(parseConfigList(listing.stdout), nested);
-        if (dirs.status === 0 && gitDir && commonDir && !guard.includes && cacheable) {
-          if (cache.size >= GUARD_CACHE_LIMIT) cache.delete(cache.keys().next().value!);
-          cache.set(key, {
+        if (!cacheable || guard.includes) return guard;
+        if (dirs.status === 0 && gitDir && commonDir) {
+          keep(key, {
             signature: discoverySignature(
               options.cwd,
               gitDir,
@@ -567,6 +583,8 @@ const makeRepoConfigGuard = (runner: CommandRunner["Service"]) => {
             gitlinkDotGits: dotGits,
             guard,
           });
+        } else if (dirs.status !== 0 && !namesGitDir(env) && outsideRepositories(options.cwd)) {
+          keep(key, { outside: true, guard });
         }
         return guard;
       });

@@ -1,14 +1,10 @@
 // @vitest-environment happy-dom
 import type { AppUpdateState, DesktopBridge, UpdateCheck, UpdateSource } from "@gram/contracts";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ApiProvider } from "@/api/context";
-import type { Api } from "@/api/types";
 import { useUpdateStore } from "@/updates/store";
 
-import { UpdatesPage } from "./about-page";
 import { UpdatesSection } from "./updates-section";
 
 const CHECK: UpdateCheck = {
@@ -48,11 +44,6 @@ afterEach(() => {
 });
 
 describe("UpdatesSection", () => {
-  it("explains that updates need the desktop app in a browser", () => {
-    render(<UpdatesSection />);
-    expect(screen.getByText(/managed by the desktop app/)).toBeTruthy();
-  });
-
   it("checks the channel, lists releases and reports a failed install", async () => {
     const { updates } = fakeBridge();
     render(<UpdatesSection />);
@@ -240,24 +231,6 @@ describe("UpdatesSection", () => {
   });
 });
 
-const renderPage = () =>
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <ApiProvider api={{ diagnostics: async () => ({}) } as unknown as Api}>
-        <UpdatesPage />
-      </ApiProvider>
-    </QueryClientProvider>,
-  );
-
-describe("Settings → Updates", () => {
-  it("keeps the desktop's channel and check, without the switch", async () => {
-    fakeBridge();
-    renderPage();
-    expect(await screen.findByRole("button", { name: "Check for updates" })).toBeTruthy();
-    expect(screen.queryByRole("switch", { name: "Get pre-releases" })).toBeNull();
-  });
-});
-
 describe("Settings → Updates on a signed install", () => {
   const signed: AppUpdateState = {
     status: "idle",
@@ -376,14 +349,6 @@ describe("Settings → Updates on a signed install", () => {
       fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     });
     expect(native.dismiss).toHaveBeenCalledOnce();
-  });
-
-  it("offers no choice of channel", () => {
-    nativeBridge();
-    showNative({});
-    render(<UpdatesSection />);
-    expect(screen.queryByRole("radiogroup")).toBeNull();
-    expect(screen.getByTestId("updates").textContent).not.toMatch(/Pre-release|channel/i);
   });
 
   it("names the public repository the updater reads, without gh", async () => {

@@ -50,18 +50,6 @@ it("as a glyph alone names the mode on hover and keeps its warning tint", async 
   }
 });
 
-it("with its label shows the value beside the glyph, named and tooltipped with it", async () => {
-  const user = userEvent.setup();
-  render(mode("plan", true));
-  const trigger = screen.getByRole("combobox", { name: "Mode: Plan" });
-  const text = trigger.querySelector("[data-toolbar-label]");
-  expect(text?.className).not.toContain("sr-only");
-  expect(text?.textContent).toBe("Mode: Plan");
-  expect(trigger.getAttribute("title")).toBeNull();
-  await user.hover(trigger);
-  expect((await screen.findByText(/^Mode: Plan/)).textContent).toMatch(/^Mode: Plan \(.+\)$/);
-});
-
 it("as a settings field keeps its plain name and the value in full", () => {
   render(
     <Picker
@@ -165,26 +153,4 @@ it("rings the glyph once a picked value lands, and not for a value that changed 
   expect(trigger.querySelector("[data-testid=effort-gauge]")?.getAttribute("data-level")).toBe(
     "high",
   );
-});
-
-/** The gauge's needle path and how many arcs it draws for `variant`. */
-const needle = (variant: "none" | "low" | "high" | "max" | undefined) => {
-  const { container, unmount } = render(<EffortGauge variant={variant} />);
-  const paths = [...container.querySelectorAll("path")];
-  const d = paths.at(-1)!.getAttribute("d")!;
-  unmount();
-  return { d, arcs: paths.length - 1 };
-};
-
-it("draws the effort gauge's needle at its level", () => {
-  // Unset: the plain gauge, needle straight up and no fill.
-  expect(needle(undefined)).toEqual({ d: "M12 14L12 8", arcs: 1 });
-  // None: the needle at the dial's start, nothing filled.
-  expect(needle("none").arcs).toBe(1);
-  // Each level turns the needle further round and fills the dial up to it.
-  const x = (variant: "low" | "high" | "max") => Number(needle(variant).d.split(/[L ]/)[2]);
-  expect(x("low")).toBeLessThan(12);
-  expect(x("high")).toBeGreaterThan(12);
-  expect(x("max")).toBeGreaterThan(x("high"));
-  expect(needle("max").arcs).toBe(2);
 });

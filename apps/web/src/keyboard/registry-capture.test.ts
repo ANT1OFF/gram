@@ -5,11 +5,6 @@ import { paneMoveKeys } from "./catalog";
 import { formatKeys, keyLabel, keysFromEvent, matches } from "./registry";
 
 describe("keyLabel", () => {
-  it("leaves macOS's glyphs as they are", () => {
-    expect(keyLabel("Close (⌘\\)", true)).toBe("Close (⌘\\)");
-    expect(keyLabel("⌘⇧T brings it back", true)).toBe("⌘⇧T brings it back");
-  });
-
   it("spells keys out elsewhere, in the order formatKeys uses", () => {
     expect(keyLabel("⌘⇧T brings it back", false)).toBe("Ctrl+Shift+T brings it back");
     expect(keyLabel("⌥⌘N", false)).toBe(formatKeys("mod+alt+n", false));

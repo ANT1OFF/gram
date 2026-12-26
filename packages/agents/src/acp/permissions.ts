@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { OutwardGate } from "../host.ts";
 import { gateAsks, outwardKind } from "../outward.ts";
 import { type Json, record, records, text } from "./json.ts";
+import { besideNodePatterns } from "./scripts.ts";
 
 /** The ACP option to pick for an answer, from the ones the request offered. */
 export interface PermissionOption {
@@ -227,10 +228,16 @@ export const asShellJoins = (command: string): string =>
 
 const SHELL_SUBSTITUTION = /\$\([^()]*\)|`[^`]*`|\$\{[^{}]*\}|\$(?:\w+|[@*#?!$-])/g;
 
+const CHARACTER_CHECK =
+  /((?:^|[;&|\n])\s*case\s+\S+\s+in\s+)(?:[*?]|\[[!^][\w.-]+\])+(?=\s*(?:\|\s*(?:""|'')?\s*)?\))/g;
+
+const besideCharacterChecks = (line: string): string => line.replace(CHARACTER_CHECK, "$1");
+
 const lineGuarded = (command: string, guarded: ReadonlySet<string>): boolean => {
-  const joined = asShellJoins(command).toLowerCase();
-  const named = [command.toLowerCase(), joined].some(
-    (line) => [...guarded].some((name) => line.includes(name)) || globsGuarded(line, guarded),
+  const line = besideCharacterChecks(besideNodePatterns(command).toLowerCase());
+  const joined = besideCharacterChecks(asShellJoins(command).toLowerCase());
+  const named = [line, joined].some(
+    (each) => [...guarded].some((name) => each.includes(name)) || globsGuarded(each, guarded),
   );
   const completed = joined.replace(SHELL_SUBSTITUTION, "*");
   const hidden = new Set([...guarded].filter((name) => name.startsWith(".")));

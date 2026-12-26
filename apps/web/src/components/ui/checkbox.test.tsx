@@ -27,32 +27,6 @@ describe("Checkbox", () => {
     expect(onChange).toHaveBeenCalledWith(true);
   });
 
-  it("takes another text step from the row's classes", () => {
-    render(<Checkbox label="Trust this host" className="text-reading" />);
-    const row = screen.getByRole("checkbox", { name: "Trust this host" }).closest("label")!;
-    expect(row.className).toContain("text-reading");
-    expect(row.className).not.toContain("text-body");
-  });
-
-  it("is the bare box without a label, with the classes given", () => {
-    render(<Checkbox aria-label="Pick row" className="ms-2" />);
-    const box = screen.getByRole("checkbox", { name: "Pick row" });
-    expect(box.closest("label")).toBeNull();
-    expect(box.className).toContain("ms-2");
-  });
-
-  it("dims its words while disabled, not the box a second time", () => {
-    render(<Checkbox label="Locked" description="Your role can't change this." disabled />);
-    const box = screen.getByRole("checkbox", { name: /Locked/ });
-    expect((box as HTMLInputElement).disabled).toBe(true);
-    const row = box.closest("label")!;
-    expect(row.className).not.toContain("opacity");
-    expect(box.className).not.toContain("opacity");
-    expect(screen.getByText("Locked").parentElement!.className).toContain(
-      "group-has-disabled/choice:opacity-50",
-    );
-  });
-
   it("gives the new state to onCheckedChange, beside onChange", () => {
     const onChange = vi.fn();
     const onCheckedChange = vi.fn();

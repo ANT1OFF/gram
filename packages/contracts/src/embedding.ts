@@ -113,9 +113,10 @@ export type DecisionResponse = typeof DecisionResponse.Type;
  *   receiver holds open is withdrawn (a server that restarts drops its cards, so the list is then
  *   empty).
  *   `data.restarted` is true on the first one a server process sends.
- * - `thread.upsert` `{id, title?, role?, status?, spawnedByThreadId?, model?, createdBy?,
- *   limitWait?}` (`createdBy` is the id of the signed-in person who started the thread, where
- *   known; `limitWait` `{kind, resumeAt, since, resetsAt?, cancelled?, detail?}`, epoch ms, while
+ * - `thread.upsert` `{id, title?, role?, status?, spawnedByThreadId?, machine?, model?, createdBy?,
+ *   limitWait?}` (`machine` names the machine for workers a worker was put on, and is absent for a
+ *   thread on its orchestrator's own; `createdBy` is the id of the signed-in person who started the
+ *   thread, where known; `limitWait` `{kind, resumeAt, since, resetsAt?, cancelled?, detail?}`, epoch ms, while
  *   the thread waits out a provider limit: idle then, but not done, as it resumes on its own at
  *   `resumeAt` unless `cancelled`; absent once the wait has ended, and every change to it sends
  *   the thread again),

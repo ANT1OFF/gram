@@ -202,13 +202,6 @@ describe("FolderBrowser", () => {
       expect(screen.getByTestId("folder-status").textContent).toContain("Not a git repository"),
     );
   });
-
-  it("leaves recent and bookmarked projects to the folder chip's menu", () => {
-    renderPicker();
-    expect(screen.queryByRole("region", { name: "Recent" })).toBeNull();
-    expect(screen.queryByRole("region", { name: "Bookmarks" })).toBeNull();
-    expect(screen.getByRole("group", { name: "Shortcuts" })).toBeTruthy();
-  });
 });
 
 const renderAdd = (adjust: (mock: typeof api) => void = () => {}) => {

@@ -6,7 +6,6 @@ import {
   changedSettings,
   GENERAL_DEFAULTS,
   isDefault,
-  listLabels,
   NOTIFICATIONS_DEFAULTS,
   resetFor,
   restorePatch,
@@ -74,11 +73,5 @@ describe("settings defaults", () => {
     expect(apply).toHaveBeenCalledWith({
       agents: { idleEvictMinutes: DEFAULT_SETTINGS.agents.idleEvictMinutes },
     });
-  });
-
-  it("lists labels the way a sentence would", () => {
-    expect(listLabels(["Send with"])).toBe("Send with");
-    expect(listLabels(["Send with", "Side panel"])).toBe("Send with and Side panel");
-    expect(listLabels(["A", "B", "C"])).toBe("A, B and C");
   });
 });

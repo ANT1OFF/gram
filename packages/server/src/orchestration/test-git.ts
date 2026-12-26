@@ -1,12 +1,33 @@
+import { afterAll } from "@effect/vitest";
 import { PrLive, Proc, ProcLive, ToolsLive } from "@gram/git";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { cpSync } from "node:fs";
+import { join } from "node:path";
+import { makeRepo, removeDir, tempDir } from "../git/test-repo.ts";
 import { gitPlatformTest } from "../git/platform.ts";
 import { PrReviews } from "../git/review.ts";
 import { OpenPrs } from "../github/open-prs.ts";
 import { fakeGh } from "./test-gh.ts";
 import type { World } from "./test-harness.ts";
+
+let template: string | undefined;
+afterAll(() => {
+  if (template !== undefined) removeDir(template);
+  template = undefined;
+});
+
+/** Build the initial commit once per file. Each world owns its index, refs and working tree. */
+export const worldRepo = (dir: string) => {
+  if (template === undefined) {
+    template = tempDir();
+    makeRepo(template);
+  }
+  const repo = join(dir, "repo");
+  cpSync(join(template, "repo"), repo, { recursive: true, errorOnExist: true, force: false });
+  return repo;
+};
 
 /** How many processes a world's server runs now, and has started. */
 export const gitActivity = { running: 0, started: 0 };

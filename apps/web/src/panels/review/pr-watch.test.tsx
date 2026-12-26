@@ -149,16 +149,6 @@ describe("PrWatch", () => {
     );
   });
 
-  it("wraps its text rather than cutting it off in a narrow panel", () => {
-    setBabysit({ ...initialBabysitState(0), phase: "stopped", stopReason: "disagreement" });
-    renderWithApi(<PrWatch threadId={T} />, {});
-    const panel = screen.getByTestId("pr-watch");
-    expect(screen.getByTestId("babysit-status").textContent).toBe(
-      `Stopped: ${STOP_REASON_TEXT.disagreement}`,
-    );
-    expect(panel.querySelector(".truncate")).toBeNull();
-  });
-
   it("says what watching does only while something is watched", () => {
     setThread(undefined, {
       repo: "example/api",

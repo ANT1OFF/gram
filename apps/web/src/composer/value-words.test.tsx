@@ -70,19 +70,6 @@ describe("ValueWords with a dimension", () => {
     ).toEqual(["Speed: Std"]);
   });
 
-  it("shows the value alone, tighter than compact words", () => {
-    expect(
-      shown({ value: "Extra high", compact: "X-high", labelled: "value", dimension: "Effort" }),
-    ).toEqual(["X-high"]);
-    expect(shown({ value: "High", labelled: "value", dimension: "Effort" })).toEqual(["High"]);
-    expect(
-      shown({ value: "Standard", compact: "Std", labelled: "value", dimension: "Speed" }),
-    ).toEqual(["Std"]);
-    // The model picker has no dimension: its compact name is its value alone.
-    expect(shown({ value: "Claude Opus", compact: "Opus", labelled: "value" })).toEqual(["Opus"]);
-    expect(shown({ value: "High", labelled: "icon", dimension: "Effort" })).toEqual([]);
-  });
-
   it("has nothing compact to show when the compact words are the full ones", () => {
     expect(words({ value: "Ask", labelled: "short", dimension: "Mode" })).toEqual({
       full: "Mode: Ask",

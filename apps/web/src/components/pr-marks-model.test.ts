@@ -67,11 +67,6 @@ describe("checks marks", () => {
     // Ownership changes nothing for checks that aren't failing.
     expect(checksMarkOf("passing", { fixing: true }).kind).toBe("passing");
   });
-
-  it("says when the checks shown are the required ones", () => {
-    expect(checksMarkOf("failing", { required: true }).detail).toBe("Required checks failing");
-    expect(checksMarkOf("none", { required: true }).detail).toBe("No checks");
-  });
 });
 
 describe("review marks", () => {

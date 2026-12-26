@@ -23,7 +23,7 @@ import { useThreadDialogs } from "@/thread/thread-dialogs-store";
 import { openBesideFrom } from "./beside-store";
 import { useWorkspaces } from "./use-orchestration";
 import { reviewablePr, reviewStage, useLooksGood } from "./work-review";
-import { ship, useShipStore, type ShipItem, type ShipState } from "./work-ship";
+import { forShipment, ship, useShipStore, type ShipItem, type ShipState } from "./work-ship";
 import { useWorkerGroups } from "./workers-panel";
 
 const NO_SHIP: ShipSettings = {};
@@ -125,7 +125,8 @@ function ShipBody({ workspaceId, onClose }: { workspaceId: WorkspaceId; onClose:
   const orchestrator = useWorkspaces().find((each) => each.workspace.id === workspaceId)?.workspace
     .orchestratorThreadId;
   const settings = useServerSettings((s) => s.settings?.work?.ship?.[workspaceId]) ?? NO_SHIP;
-  const offered = useShipItems(workspaceId);
+  const only = useShipStore((s) => s.only);
+  const offered = forShipment(useShipItems(workspaceId), only);
   const run = useShipStore((s) => s.runs[workspaceId]);
   const [picks, setPicks] = useState<Readonly<Record<string, boolean>>>({});
   const [after, setAfter] = useState(settings.after ?? "");

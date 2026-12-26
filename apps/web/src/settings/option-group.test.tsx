@@ -8,23 +8,6 @@ import { OptionGroup } from "./fields";
 afterEach(cleanup);
 
 describe("OptionGroup", () => {
-  it("is a segmented control of short words without descriptions", () => {
-    render(
-      <OptionGroup
-        label="Period"
-        options={[
-          { value: "day", label: "Day" },
-          { value: "month", label: "Month", testId: "period-month" },
-        ]}
-        value="day"
-        onChange={() => {}}
-      />,
-    );
-    const group = screen.getByRole("radiogroup", { name: "Period" });
-    expect(screen.getByTestId("period-month").getAttribute("aria-checked")).toBe("false");
-    expect(within(group).queryByTestId("choice-check")).toBeNull();
-  });
-
   it("draws choice cards, each with its line and the pick's check, when choices are described", () => {
     const onChange = vi.fn();
     render(

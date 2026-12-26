@@ -83,7 +83,7 @@ import type { UpstreamRelease } from "../wakes/upstream-releases.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { recordingPreWake } from "./test-pre-wake.ts";
 import { fakeGh } from "./test-gh.ts";
-import { countedProc, ghOf, gitActivity, relayedGit } from "./test-git.ts";
+import { countedProc, ghOf, gitActivity, relayedGit, worldRepo } from "./test-git.ts";
 import {
   fakeAutoMerges,
   fakeBranchHeads,
@@ -306,7 +306,7 @@ export const makeWorld = Effect.gen(function* () {
   yield* Effect.addFinalizer(() => Effect.sync(() => removeDir(dir)));
   const world: World = {
     dir,
-    repo: makeRepo(dir),
+    repo: worldRepo(dir),
     states: new Map(),
     refreshed: [],
     branchPrs: new Map(),

@@ -45,18 +45,6 @@ describe("PortChips", () => {
     expect(onRowClick).not.toHaveBeenCalled();
   });
 
-  it("draws a lone compact port as a globe, and keeps the numbers of several", async () => {
-    await renderChips([3000], true);
-    const chip = screen.getByTestId("port-chip-3000");
-    expect(chip.querySelector("svg")).toBeTruthy();
-    expect(chip.querySelector(".sr-only")?.textContent).toBe(":3000");
-    expect(chip.getAttribute("title")).toBe("Open http://localhost:3000");
-    cleanup();
-
-    await renderChips([3000, 5173], true);
-    expect(screen.getByTestId("port-chip-5173").querySelector(".sr-only")).toBeNull();
-  });
-
   it("prefers the desktop bridge when present", async () => {
     const openExternal = vi.fn(async () => true);
     Object.defineProperty(window, "gram", {

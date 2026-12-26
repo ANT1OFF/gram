@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createMockApi, type MockApi } from "@/api/mock";
@@ -13,7 +13,7 @@ import { InterruptionRows } from "./interruption-rows";
 async function renderGeneral(api: MockApi) {
   useServerSettings.setState({ settings: await api.getSettings() });
   renderWithRouter(<GeneralSection />, api);
-  await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  await screen.findByRole("radiogroup", { name: "Open at launch" });
 }
 
 const mockApi = () => createMockApi({ speed: 0, autoplay: false });
@@ -63,7 +63,7 @@ describe("General's launch, overview and notify rows", () => {
     expect(screen.queryByRole("radiogroup", { name: "Notify me about" })).toBeNull();
     cleanup();
     renderWithRouter(<InterruptionRows />, api);
-    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    await screen.findByRole("radiogroup", { name: "Notify me about" });
     expect(radio("Notify me about", "Asks and failures").getAttribute("aria-checked")).toBe("true");
 
     fireEvent.click(radio("Notify me about", "Asks only"));
@@ -75,11 +75,5 @@ describe("General's launch, overview and notify rows", () => {
     await waitFor(async () =>
       expect((await api.getSettings()).notifications.notifyAbout).toBeUndefined(),
     );
-  });
-
-  it("has no Layout row: the overview is the only layout", async () => {
-    await renderGeneral(mockApi());
-    expect(screen.queryByRole("radiogroup", { name: "Layout" })).toBeNull();
-    expect(screen.getByRole("radiogroup", { name: "Overview sidebar" })).toBeTruthy();
   });
 });

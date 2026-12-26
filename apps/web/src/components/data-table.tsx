@@ -37,8 +37,13 @@ export interface DataTableProps<T> {
   onSortChange?: (sort: DataTableSort) => void;
   /** The sort it starts with when you don't keep it. */
   defaultSort?: DataTableSort;
-  /** Called when a row is clicked or opened with Enter: the row reads as one control. */
+  /** Called when a row is clicked or opened from the keyboard: its first cell is the control. */
   onRowOpen?: (row: T) => void;
+  /** Draws the first cell of a row that opens as a link of your own. It is a button without it. */
+  rowLink?: (
+    row: T,
+    link: { readonly className: string; readonly children: ReactNode },
+  ) => ReactNode;
   /** The row that is open beside the table, drawn as chosen. */
   selectedKey?: string;
   /** What shows in place of the rows when there are none. */
@@ -48,6 +53,9 @@ export interface DataTableProps<T> {
   className?: string;
   testId?: string;
 }
+
+const ROW_CONTROL =
+  "-mx-1.5 -my-0.5 block w-[calc(100%+--spacing(3))] truncate px-1.5 py-0.5 rounded-(--radius-sm) text-left outline-none focus-visible:focus-ring-inset";
 
 const compare = (a: string | number | undefined, b: string | number | undefined) => {
   if (a === undefined) return b === undefined ? 0 : 1;
@@ -59,8 +67,9 @@ const compare = (a: string | number | undefined, b: string | number | undefined)
 
 /**
  * A table of records with headers that sort it: dense rows in UI text, figures on the right in
- * tabular numbers, the header kept in view while it scrolls, and rows that open with a click or
- * Enter. Sorting keeps rows whose value is missing at the end either way.
+ * tabular numbers, the header kept in view while it scrolls, and rows that open with a click
+ * anywhere or from the control in their first cell. Sorting keeps rows whose value is missing at
+ * the end either way.
  */
 export function DataTable<T>({
   label,
@@ -71,6 +80,7 @@ export function DataTable<T>({
   onSortChange,
   defaultSort,
   onRowOpen,
+  rowLink,
   selectedKey,
   empty,
   maxHeight,
@@ -175,28 +185,39 @@ export function DataTable<T>({
                   key={key}
                   data-testid="data-table-row"
                   aria-selected={selectedKey === undefined ? undefined : selectedKey === key}
-                  tabIndex={onRowOpen === undefined ? undefined : 0}
-                  onClick={onRowOpen === undefined ? undefined : () => onRowOpen(row)}
-                  onKeyDown={
+                  onClick={
                     onRowOpen === undefined
                       ? undefined
                       : (event) => {
-                          if (event.key === "Enter") onRowOpen(row);
+                          const { target } = event;
+                          if (target instanceof Element && target.closest("a, button")) return;
+                          onRowOpen(row);
                         }
                   }
                   className={cn(
                     "border-b border-border/60 last:border-b-0",
-                    onRowOpen !== undefined &&
-                      "cursor-pointer outline-none hover:bg-accent focus-visible:bg-accent",
+                    onRowOpen !== undefined && "cursor-pointer hover:bg-accent",
                     selectedKey === key && "bg-accent",
                   )}
                 >
-                  {columns.map((each) => (
+                  {columns.map((each, at) => (
                     <td
                       key={each.id}
                       className={cn("truncate px-3 py-1.5 align-middle", end(each), phone(each))}
                     >
-                      {each.cell(row)}
+                      {onRowOpen === undefined || at > 0 ? (
+                        each.cell(row)
+                      ) : rowLink === undefined ? (
+                        <button
+                          type="button"
+                          className={ROW_CONTROL}
+                          onClick={() => onRowOpen(row)}
+                        >
+                          {each.cell(row)}
+                        </button>
+                      ) : (
+                        rowLink(row, { className: ROW_CONTROL, children: each.cell(row) })
+                      )}
                     </td>
                   ))}
                 </tr>

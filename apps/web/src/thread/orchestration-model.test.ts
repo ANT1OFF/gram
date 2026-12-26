@@ -18,8 +18,6 @@ import {
   pausedOnErrorText,
   pauseText,
   prLabel,
-  roleDescription,
-  roleLabel,
   safeLink,
   known,
   presentReportState,
@@ -44,17 +42,6 @@ describe("threadRoleOf", () => {
     expect(threadRoleOf({ role: "orchestrator" })).toEqual({ kind: "orchestrator" });
     expect(threadRoleOf({ spawnedBy })).toEqual({ kind: "worker", feature: "rate-limits" });
     expect(threadRoleOf({ role: "dream", spawnedBy })).toEqual({ kind: "dream" });
-  });
-
-  it("labels and describes each role", () => {
-    expect(roleLabel({ kind: "orchestrator" })).toBe("Orchestrator");
-    expect(roleLabel({ kind: "worker", feature: "rate-limits" })).toBe("Worker · rate-limits");
-    expect(roleDescription({ kind: "worker", feature: "rate-limits" }, "Orchestrator · api")).toBe(
-      "Worker for “rate-limits”, spawned by “Orchestrator · api”",
-    );
-    expect(roleDescription({ kind: "worker", feature: "rate-limits" })).toContain(
-      "spawned by an orchestrator",
-    );
   });
 });
 

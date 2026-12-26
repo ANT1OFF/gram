@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseWordFilters, timeBounds, matchesWordFilters } from "./word-filters";
 import type { ThreadSummary } from "@gram/contracts";
+const now = new Date(2026, 9, 15, 14, 30).getTime();
 const workspaces = [
   { id: "w-api", name: "agent-platform" },
   { id: "w-bill", name: "Billing App" },
@@ -60,7 +61,6 @@ describe("go to in words grammar", () => {
   );
 
   it("uses local midnight, Monday and exclusive yesterday end", () => {
-    const now = new Date(2026, 9, 15, 14, 30).getTime();
     expect(timeBounds("thisWeek", now)[0]).toBe(new Date(2026, 9, 12).getTime());
     expect(timeBounds("yesterday", now)).toEqual([
       new Date(2026, 9, 14).getTime(),
@@ -68,8 +68,27 @@ describe("go to in words grammar", () => {
     ]);
   });
 
+  it.each([
+    ["new year", new Date(2026, 0, 1), new Date(2025, 11, 31)],
+    ["leap day", new Date(2024, 2, 1), new Date(2024, 1, 29)],
+    ["US spring change", new Date(2026, 2, 9), new Date(2026, 2, 8)],
+    ["US autumn change", new Date(2026, 10, 2), new Date(2026, 10, 1)],
+  ] as const)("includes yesterday up to local midnight across %s", (_case, today, yesterday) => {
+    const midnight = today.getTime();
+    const matches = (lastActivityAt: number) =>
+      matchesWordFilters(
+        { thread: { lastActivityAt } } as ThreadSummary,
+        "thread",
+        [{ field: "time", value: "yesterday" }],
+        midnight,
+      );
+    expect(matches(yesterday.getTime() - 1)).toBe(false);
+    expect(matches(yesterday.getTime())).toBe(true);
+    expect(matches(midnight - 1)).toBe(true);
+    expect(matches(midnight)).toBe(false);
+  });
+
   it("dates asks by their own update rather than unrelated thread activity", () => {
-    const now = new Date(2026, 9, 15, 14, 30).getTime();
     const summary = { thread: { lastActivityAt: now } } as ThreadSummary;
     expect(
       matchesWordFilters(
@@ -86,34 +105,32 @@ describe("go to in words grammar", () => {
   });
   it("matches live facts, ignores suggested asks and requires known PR recency", () => {
     const summary = {
-      thread: { workspaceId: "w-api", lastActivityAt: Date.now() },
+      thread: { workspaceId: "w-api", lastActivityAt: now },
       status: "idle",
       pendingRequests: [],
       waits: [{ suggested: true }],
       git: { pr: { checks: "failing", state: "OPEN" } },
     } as unknown as ThreadSummary;
-    expect(
-      matchesWordFilters(summary, "worker", [{ field: "state", value: "waiting" }], Date.now()),
-    ).toBe(false);
-    expect(
-      matchesWordFilters(summary, "pr", [{ field: "state", value: "failing" }], Date.now()),
-    ).toBe(true);
-    expect(matchesWordFilters(summary, "pr", [{ field: "time", value: "today" }], Date.now())).toBe(
+    expect(matchesWordFilters(summary, "worker", [{ field: "state", value: "waiting" }], now)).toBe(
       false,
     );
+    expect(matchesWordFilters(summary, "pr", [{ field: "state", value: "failing" }], now)).toBe(
+      true,
+    );
+    expect(matchesWordFilters(summary, "pr", [{ field: "time", value: "today" }], now)).toBe(false);
     expect(
-      matchesWordFilters(summary, "worker", [{ field: "workspace", value: "other" }], Date.now()),
+      matchesWordFilters(summary, "worker", [{ field: "workspace", value: "other" }], now),
     ).toBe(false);
   });
   it("reads working and idle as the thread's glyph does: work under a resting thread is working", () => {
     const resting = {
-      thread: { id: "t", lastActivityAt: Date.now() },
+      thread: { id: "t", lastActivityAt: now },
       status: "idle",
       pendingRequests: [],
       background: [{ id: "b-1", kind: "shell", command: "bun run check", description: "" }],
     } as unknown as ThreadSummary;
     const state = (value: string) =>
-      matchesWordFilters(resting, "thread", [{ field: "state", value }] as never, Date.now());
+      matchesWordFilters(resting, "thread", [{ field: "state", value }] as never, now);
     expect(state("working")).toBe(true);
     expect(state("idle")).toBe(false);
   });

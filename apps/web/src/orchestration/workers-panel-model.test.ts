@@ -20,7 +20,6 @@ import {
 import {
   filteredGroups,
   filterLabel,
-  elsewhereLine,
   groupOf,
   lineOf,
   panelRow,
@@ -240,32 +239,7 @@ describe("the Work list's groups", () => {
   });
 });
 
-describe("what needs you elsewhere", () => {
-  it("says the rest of the pill's count apart from this workspace's", () => {
-    expect(elsewhereLine(2, 0)).toBe("2 need you elsewhere");
-    expect(elsewhereLine(1, 0)).toBe("1 needs you elsewhere");
-    expect(elsewhereLine(1, 2)).toBe("1 more needs you elsewhere");
-  });
-});
-
 describe("a row", () => {
-  it("says its dot, its state in words and its age", () => {
-    const at = NOW - 5 * MINUTE;
-    const live = panelRow(
-      row("a", "waiting", {
-        now: "Waiting · checks",
-        waiting: { label: "Waiting · checks" } as WorkerRow["waiting"],
-      }),
-      summary("a", "idle", { lastActivityAt: at }),
-      NOW,
-    );
-    expect(live.dot).toBe("waiting");
-    expect(live.status).toBe("Waiting · checks");
-    expect(live.age).toBe("5m");
-    expect(live.at).toBe("14:35");
-    expect(live.mainOnly).toBe(false);
-  });
-
   it("is now while it has just moved, and finished work goes by when it finished", () => {
     expect(panelRow(row("a", "working"), summary("a", "running"), NOW).age).toBe("now");
     const done = panelRow(

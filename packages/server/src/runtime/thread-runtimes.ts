@@ -111,6 +111,7 @@ import {
   BACKGROUND_WORK,
 } from "./runtime-state.ts";
 import { makeFeedWriter, makeFeedMethods, unsettledIn } from "./feed-writer.ts";
+import { makeWorkingThreads } from "./working-threads.ts";
 import { makeLimitResume, makeLimitMethods } from "./limit-resume.ts";
 import { makeTurnLifecycle } from "./turn-lifecycle.ts";
 import { makeMessageQueue, makeQueueMethods } from "./message-queue.ts";
@@ -120,6 +121,7 @@ import { checkFastSelection, resolveThreadModelSwitch } from "./model-slots.ts";
 import { makeAgentEvents } from "./agent-events.ts";
 import { SHARED_NAMED_STEER_WAIT, sessionFolder, SharedFolders } from "../shared/shared-folders.ts";
 import { DecisionHook } from "../embedding/decision-hook.ts";
+import { Timers } from "../embedding/timers.ts";
 import { EventSink } from "../embedding/event-sink.ts";
 import { makeHookedRequests } from "../embedding/hooked-requests.ts";
 import { makeSessionSwitch, makeSwitchMethods } from "./session-switch.ts";
@@ -284,6 +286,7 @@ const make = Effect.gen(function* () {
   const retryDeadlines = yield* FiberMap.make<ThreadId>();
   const retryStops = yield* FiberMap.make<ThreadId>();
   const limitTimers = yield* FiberMap.make<ThreadId>();
+  const timers = yield* Timers;
   const decisions = Option.getOrUndefined(yield* Effect.serviceOption(DecisionHook));
   const sharedFolders = Option.getOrUndefined(yield* Effect.serviceOption(SharedFolders));
   const eventSink = Option.getOrUndefined(yield* Effect.serviceOption(EventSink));
@@ -488,6 +491,7 @@ const make = Effect.gen(function* () {
     failPendingDeliveries,
     setStatus,
     failUnavailable,
+    failUndelivered,
     keepError,
     recordFailure,
     publishFailure,
@@ -527,11 +531,11 @@ const make = Effect.gen(function* () {
     ...(remoteHosts === undefined
       ? {}
       : {
-          awayMachine: (thread: Thread) => {
+          awayMachine: (thread: Thread, stopping = false) => {
             const id = sessionHostOf(thread);
             if (id === LOCAL_HOST_ID) return undefined;
             const machine = remoteHosts.machines.get(id);
-            return machine === undefined || remoteHosts.origin(id) !== undefined
+            return machine === undefined || (!stopping && remoteHosts.origin(id) !== undefined)
               ? undefined
               : machine.name;
           },
@@ -579,6 +583,7 @@ const make = Effect.gen(function* () {
     publishUpsert,
     limitReadings,
     limitTimers,
+    timers,
     limitHits,
     hitResets,
     earlyReleases,
@@ -704,6 +709,7 @@ const make = Effect.gen(function* () {
     startIdleTimer,
     failPendingDeliveries,
     failUnavailable,
+    failUndelivered,
     waitWithAccount,
     endWaitForUser,
     queueHoldsFor,
@@ -1881,23 +1887,7 @@ const make = Effect.gen(function* () {
         ),
       ),
     unreadInput: unreadInputOf(store, runtimes),
-    working: Effect.gen(function* () {
-      const working = new Set(sideChats.answering());
-      for (const rt of runtimes.values()) {
-        const busy = yield* locked(
-          rt,
-          Effect.sync(
-            () =>
-              rt.status === "starting" ||
-              rt.turn !== undefined ||
-              rt.background.length > 0 ||
-              rt.activity.subagentsRunning,
-          ),
-        );
-        if (busy) working.add(rt.threadId);
-      }
-      return [...working];
-    }),
+    ...makeWorkingThreads(runtimes, sideChats),
     shutdown: Effect.suspend(() => {
       shuttingDown = true;
       if (kept.on) detachKept();

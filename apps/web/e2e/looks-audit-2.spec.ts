@@ -102,13 +102,20 @@ const auditContrast = (root: Locator, contrast: Theme["contrast"]) =>
       canvas.width = 1;
       canvas.height = 1;
       const context = canvas.getContext("2d", { willReadFrequently: true })!;
-      const rgba = (color: string): [number, number, number, number] => {
+      // Resolving CSS colours through the canvas is expensive. One synchronous audit only
+      // needs a single pixel read per distinct colour, regardless of how many nodes share it.
+      const colors = new Map<string, [number, number, number, number]>();
+      const rgba = (color: string) => {
+        const known = colors.get(color);
+        if (known) return known;
         context.clearRect(0, 0, 1, 1);
         context.fillStyle = "#0000";
         context.fillStyle = color;
         context.fillRect(0, 0, 1, 1);
         const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
-        return [r!, g!, b!, a! / 255];
+        const pixel: [number, number, number, number] = [r!, g!, b!, a! / 255];
+        colors.set(color, pixel);
+        return pixel;
       };
       // In-page helpers stay inside the evaluated function: Playwright serialises only its body.
       // oxlint-disable-next-line unicorn/consistent-function-scoping -- runs in the page: Playwright serialises only the evaluated function
@@ -129,22 +136,26 @@ const auditContrast = (root: Locator, contrast: Theme["contrast"]) =>
       };
       const backdrop =
         document.documentElement.dataset["mode"] === "light" ? [255, 255, 255, 1] : [0, 0, 0, 1];
-      const background = (start: Element) => {
-        const layers: number[][] = [];
-        for (let node: Element | null = start; node; node = node.parentElement) {
-          const layer = rgba(getComputedStyle(node).backgroundColor);
-          if (layer[3] > 0) layers.push(layer);
-          if (layer[3] === 1) break;
+      // Composite each ancestor once in this synchronous walk. A faded or disabled ancestor
+      // excludes the whole branch, even where a child paints an opaque background.
+      const layers = new Map<Element, number[] | null>();
+      const background = (node: Element): number[] | null => {
+        const known = layers.get(node);
+        if (known !== undefined) return known;
+        const below = node.parentElement ? background(node.parentElement) : backdrop;
+        const style = getComputedStyle(node);
+        if (
+          !below ||
+          Number(style.opacity) < 1 ||
+          node.matches(":disabled, [aria-disabled='true']")
+        ) {
+          layers.set(node, null);
+          return null;
         }
-        return layers.reduceRight((below, layer) => over(layer, below), backdrop);
-      };
-      // oxlint-disable-next-line unicorn/consistent-function-scoping -- runs in the page: Playwright serialises only the evaluated function
-      const faded = (start: Element) => {
-        for (let node: Element | null = start; node; node = node.parentElement) {
-          if (Number(getComputedStyle(node).opacity) < 1) return true;
-          if (node.matches(":disabled, [aria-disabled='true']")) return true;
-        }
-        return false;
+        const layer = rgba(style.backgroundColor);
+        const color = layer[3] === 0 ? below : over(layer, below);
+        layers.set(node, color);
+        return color;
       };
 
       const failures: Failure[] = [];
@@ -155,11 +166,12 @@ const auditContrast = (root: Locator, contrast: Theme["contrast"]) =>
         const text = node.textContent?.trim() ?? "";
         if (!parent || text === "" || parent.getClientRects().length === 0) continue;
         const style = getComputedStyle(parent);
-        if (style.visibility === "hidden" || faded(parent)) continue;
+        if (style.visibility === "hidden") continue;
+        const bg = background(parent);
+        if (!bg) continue;
         const size = Number.parseFloat(style.fontSize);
         const large = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700);
         const floor = more ? (large ? 4.5 : 7) : large ? 3 : 4.5;
-        const bg = background(parent);
         const fg = over(rgba(style.color), bg);
         const value = ratio(fg, bg);
         checked++;
@@ -231,7 +243,7 @@ const SURFACES: Surface[] = [
   {
     name: "launch-banner",
     open: async (page) => {
-      await page.goto("/t/t-flaky");
+      // The theme run starts on this thread with the setup banner expanded.
       const banner = page.getByTestId("launch-checks-banner");
       await expect(banner).toContainText("gh isn't installed");
       await expect(banner.locator("svg").first()).toBeVisible();
@@ -482,6 +494,14 @@ for (const theme of THEMES) {
         }
         if (checked === 0 && surface.name !== "window-title")
           found.push(`${surface.name}: no text`);
+        // A key outside the banner folds it to a chip. Start the keyboard probe inside
+        // the banner so Shift leaves its controls available for the focus audit.
+        if (surface.name === "launch-banner") {
+          const details = root.getByText("Details", { exact: true });
+          await expect(details).toBeVisible();
+          await details.focus();
+          await expect(details).toBeFocused();
+        }
         for (const control of await auditFocus(page, root)) {
           found.push(`${surface.name}: no focus indicator on "${control}"`);
         }

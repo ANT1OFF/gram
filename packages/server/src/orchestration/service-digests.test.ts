@@ -783,7 +783,8 @@ describe.skipIf(!hasGit)("orchestration service", () => {
           expect(
             notifications(events).filter((title) => title.includes("couldn't be reached")),
           ).toHaveLength(1);
-          yield* TestClock.adjust("10 minutes");
+          // Nothing is sent before the first look at it, a minute after the pause.
+          yield* TestClock.adjust("50 seconds");
           yield* settle;
           expect(resumed.sent).toHaveLength(1);
 

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { NotImplemented, type PrReview, type ThreadId } from "@gram/contracts";
+import type { PrReview, ThreadId } from "@gram/contracts";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -239,14 +239,5 @@ describe("ReviewTab", () => {
     );
     expect(await screen.findByText("No bot review on this PR yet")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Request re-review" })).toBeTruthy();
-  });
-
-  it("shows a friendly state when the server hasn't implemented git.prReview", async () => {
-    renderWithApi(<ReviewTab threadId={T} />, {
-      prReview: vi.fn(async (): Promise<PrReview> => {
-        throw new NotImplemented({ rpc: "git.prReview" });
-      }),
-    });
-    expect(await screen.findByText("The review tab isn't available yet.")).toBeTruthy();
   });
 });

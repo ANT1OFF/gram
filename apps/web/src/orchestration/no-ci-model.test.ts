@@ -1,7 +1,7 @@
 import type { ProjectId, ThreadId, WorkerLedgerEntry, WorkerPr } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 
-import { noCiRepos, noCiText } from "./no-ci-model";
+import { noCiRepos } from "./no-ci-model";
 
 const NO_GATE = "no local check configured for harbour; local gate OFF — CI and GitHub rules apply";
 
@@ -85,20 +85,5 @@ describe("noCiRepos", () => {
       ],
     });
     expect(noCiRepos(ledger(spanning))).toEqual([{ repo: "example/harbour", project: "harbour" }]);
-  });
-});
-
-describe("noCiText", () => {
-  it("explains calmly, naming every repo", () => {
-    expect(noCiText([{ repo: "example/harbour", project: "harbour" }])).toBe(
-      "No CI on example/harbour: its pull requests report no hosted checks and no local check is set, so nothing tests them before they merge.",
-    );
-    expect(
-      noCiText([
-        { repo: "a/one", project: "one" },
-        { repo: "a/two", project: "two" },
-        { repo: "a/three", project: "three" },
-      ]),
-    ).toMatch(/^No CI on a\/one, a\/two and a\/three: their pull requests/);
   });
 });

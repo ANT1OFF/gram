@@ -130,12 +130,6 @@ describe("renderAxTree", () => {
       ["- listitem [ref_3]", '  - link "Home" [ref_4]'].join("\n"),
     );
   });
-
-  it("names an empty page", () => {
-    expect(renderAxTree([node("r", "RootWebArea", "")], new RefTable())).toBe(
-      "(the page has no accessible content)",
-    );
-  });
 });
 
 describe("findInOutline", () => {

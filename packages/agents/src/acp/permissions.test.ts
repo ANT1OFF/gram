@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { autoAnswer as antigravityAnswer } from "../antigravity/extensions.ts";
+import { autoAnswer as grokAnswer, guardedHome } from "../grok/extensions.ts";
 import { touchesGuarded } from "./permissions.ts";
 
 const names = (line: string) =>
@@ -27,5 +29,96 @@ describe("a guarded folder named in a command", () => {
       "echo \"$HOME\" $'a\\n'",
     ])
       expect(names(line), line).toBe(false);
+  });
+});
+
+const inAuto = (agent: "antigravity" | "grok", command: string) =>
+  agent === "grok"
+    ? grokAnswer(
+        "auto",
+        "irreversible",
+        { kind: "execute", rawInput: { command } },
+        ["/work"],
+        guardedHome("/data/grok-owned-home"),
+      )
+    : antigravityAnswer(
+        "auto",
+        "irreversible",
+        { kind: "execute", rawInput: { CommandLine: command } },
+        ["/work"],
+        "gram",
+        ["antigravity-owned-home"],
+      );
+
+describe.each(["antigravity", "grok"] as const)("a `case` in a command of %s in Auto", (agent) => {
+  const home = `/data/${agent}-owned-home`;
+  const answer = (command: string) => inAuto(agent, command);
+
+  it("may check which characters a word has without a card", () => {
+    for (const line of [
+      'case "$sha" in *[!0-9a-f]*|"" ) echo "BAD SHA"; exit 2;; esac',
+      'base=1a2b; case "$base" in *[!0-9a-f]* ) exit 2;; esac; git checkout "$base"',
+      "true\ncase $sha in [^0-9a-f]*) exit 2;; esac",
+    ])
+      expect(answer(line), line).toBe("allow");
+  });
+
+  it("hides nothing else the line says", () => {
+    for (const line of [
+      `(rm -rf case ${home} in *)`,
+      `(cat case ${home}/.x/auth.json in *)`,
+      `case $(rm\${IFS}-rf\${IFS}${home}) in *) ;; esac`,
+      `case $(rm\${IFS}-rf\${IFS}${home}) in *[!0-9]*) ;; esac`,
+      `case $(>${home}/.x/config.toml) in *) ;; esac`,
+      `case \${x:=${home}} in *) cat $x/.x/auth.json;; esac`,
+      `case \${x:=${home}} in *[!0-9]*) cat $x/.x/auth.json;; esac`,
+      `case ${home} in *[!0-9]*) ;; esac`,
+      `cd /data; case 1 in [!$(rm -rf ${agent}-owned-home)]*) ;; esac`,
+      `cd /data; case 1 in [!\`rm -rf ${agent}-owned-home\`]*) ;; esac`,
+      "cd /data; (rm -rf case x in [!x]*)",
+      "cd /data; rm -rf case x in [!x]*",
+      "case x in *[!0-9]*) rm -rf /data/[!x]*/x;; esac",
+    ])
+      expect(answer(line), line).toBeUndefined();
+  });
+});
+
+describe.each(["antigravity", "grok"] as const)("a `node -e` script of %s in Auto", (agent) => {
+  const answer = (command: string) => inAuto(agent, command);
+
+  it("may hold regular expressions that take any letter without a card", () => {
+    for (const line of [
+      `node -e 'console.log(/^[a-z0-9-]*\\/[A-Za-z0-9._-]*[A-Za-z0-9_-]$/.test("a/b"))'`,
+      `node --input-type=module -e '\nconst NAME = /(?:^|["'\\''(])([A-Za-z0-9._-]*[A-Za-z0-9_-])(?=$|\\s)/;\nconsole.log(NAME.exec("a b"));\n'`,
+      `node --eval 'console.log(/[a-z]*/.exec("a"))'`,
+      `node -p '"a-b".replace(/[a-z]*/, "")'`,
+    ])
+      expect(answer(line), line).toBe("allow");
+  });
+
+  it("still asks where the set could be a wildcard for its own folder, or the folder is named", () => {
+    for (const line of [
+      "rm -rf /data/[a-z]*/x",
+      "rm -rf /data/[a-z-]*",
+      "bash -c 'rm -rf /data/[a-z]*/x'",
+      "find /data -path '/data/[a-z]*' -delete",
+      `node -e 'require("child_process").execSync("rm -rf /data/[a-z]*/x")'`,
+      `node -e 'child_process.execSync("rm -rf /data/[a-z]*/x")'`,
+      `node -e 'fs.globSync("/data/[a-z]*/x").forEach((f) => fs.rmSync(f))'`,
+      `node --input-type=module -e 'import { exec } from "node:child_process"; exec("rm -rf /data/[a-z]*/x")'`,
+      `node -p 'require("node:fs").readFileSync("a.txt", "utf8").replace(/[a-z]*/, "")'`,
+      `node --input-type=module -e 'import { readFileSync } from "node:fs"; console.log(/([a-z]*)/.exec(readFileSync("a", "utf8")))'`,
+      `node -e 'fs["glo" + "bSync"]("/data/[a-z]*").forEach((f) => fs.rmSync(f))'`,
+      `node -e 'vm.runInThisContext("/data/[a-z]*")'`,
+      `node -e '(0, eval)("/data/[a-z]*")'`,
+      `node --eval 'eval("/data/[a-z]*")'`,
+      `node -e 'process.getBuiltinModule("fs").rmSync("/data/[a-z]*")'`,
+      `node -e 'console.log("rm -rf /data/[a-z]*/x")' | sh`,
+      `node -e 'console.log(1)'; rm -rf /data/[a-z]*/x`,
+      `node -e '1' "$(rm -rf /data/[a-z]*/x)"`,
+      `node -e 'fs.rmSync("/data/${agent}-owned-home/x"); /[a-z]*/.test("a")'`,
+      `node -e 'fs.rmSync("/data/${agent}-[a-z]*")'`,
+    ])
+      expect(answer(line), line).toBeUndefined();
   });
 });

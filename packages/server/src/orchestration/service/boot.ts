@@ -7,7 +7,7 @@ import {
   tellCut,
   tellLeftCut,
 } from "./cut-threads.ts";
-import { workersOf, inErrorPause, AWAY_REASON, type OrchestrationKit } from "./kit.ts";
+import { workersOf, recoverablePause, AWAY_REASON, type OrchestrationKit } from "./kit.ts";
 import type { Digests } from "./digests.ts";
 import type { HandoffPart } from "./handoff.ts";
 import type { Workers } from "./workers.ts";
@@ -31,7 +31,7 @@ export interface BootDeps {
   readonly followPark: Pauses["followPark"];
   readonly resumeHandoff: HandoffPart["resumeHandoff"];
   readonly wake: Digests["wake"];
-  readonly armRecovery: Pauses["armRecovery"];
+  readonly resumeRecovery: Pauses["resumeRecovery"];
   /** Plans again the idle compaction a thread's last turn left owed before the restart. */
   readonly resumeIdleCompact: (thread: Thread) => Effect.Effect<void>;
 }
@@ -50,7 +50,6 @@ export const makeBoot = (kit: OrchestrationKit, deps: BootDeps) => {
     completedSeen,
     sampleExtras,
     updateOutbox,
-    recovering,
   } = kit;
   const {
     quarantineOutbox,
@@ -66,7 +65,7 @@ export const makeBoot = (kit: OrchestrationKit, deps: BootDeps) => {
     followPark,
     resumeHandoff,
     wake,
-    armRecovery,
+    resumeRecovery,
     resumeIdleCompact,
   } = deps;
 
@@ -133,14 +132,12 @@ export const makeBoot = (kit: OrchestrationKit, deps: BootDeps) => {
         yield* followPark(state.workspace.id, thread);
         yield* resumeHandoff(state.workspace.id, thread);
       }
+      if (state.paused === undefined || recoverablePause(state.paused))
+        yield* resumeRecovery(state.workspace.id, state.paused !== undefined);
       if (state.paused === undefined && thread?.parked !== true) {
         const left = yield* readOutbox(state.workspace.id);
         const noted = left.notes.length > 0 || (left.dueWakes ?? []).length > 0;
         yield* wake(state.workspace.id, AWAY_REASON, restartNoted || noted);
-      }
-      if (state.paused !== undefined && inErrorPause(state.paused)) {
-        recovering.set(state.workspace.id, 0);
-        yield* armRecovery(state.workspace.id);
       }
     }
     if (heard && continuesCutTurns(config, settings))

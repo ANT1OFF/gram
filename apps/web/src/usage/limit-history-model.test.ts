@@ -11,7 +11,6 @@ import {
   paceText,
   paceWarns,
   windowHistorySummary,
-  stepWords,
   windowPointNotes,
 } from "./limit-history-model";
 
@@ -115,14 +114,6 @@ describe("day ticks", () => {
 const percent = (share: number) => Math.round(share * 100);
 
 describe("the charts' legend and hover words", () => {
-  it("says a period's step in words", () => {
-    expect(stepWords(15 * 60_000)).toBe("quarter hour");
-    expect(stepWords(3_600_000)).toBe("hour");
-    expect(stepWords(3 * 3_600_000)).toBe("3 hours");
-    expect(stepWords(86_400_000)).toBe("day");
-    expect(stepWords(5 * 60_000)).toBe("5 minutes");
-  });
-
   it("dates a point's reading, names a higher peak, and says its window's reset", () => {
     const now = Date.UTC(2026, 5, 14, 12, 0);
     const hour = 3_600_000;

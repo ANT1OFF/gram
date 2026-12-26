@@ -530,6 +530,8 @@ export interface ThreadRuntimesShape {
    * runtimes; `app.diagnostics` adds those.
    */
   readonly working: Effect.Effect<ReadonlyArray<ThreadId>>;
+  /** The threads with a background shell, subagent or monitor still going, in a turn or after it. */
+  readonly workingAfterTurn: Effect.Effect<ReadonlyArray<ThreadId>>;
   /** Each open agent session's own OS process, where the agent runs one locally. */
   readonly processIds: Effect.Effect<ReadonlyArray<readonly [ThreadId, number]>>;
   /**

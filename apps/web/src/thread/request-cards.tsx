@@ -87,6 +87,8 @@ import { AlwaysRules } from "./always-rules";
 import { useApprovalSlots } from "./approval-slots";
 import { LazyAgentFormCard, usePreloadAgentFormCard } from "./lazy-agent-form-card";
 import { PlanModeChoice, planModesOf } from "./plan-modes";
+import { RequestArrival } from "./request-arrival";
+import { approvalTitle, PLAN_TITLE, QUESTION_TITLE } from "./request-title";
 import { useRespond } from "./use-respond";
 import { RoleChip } from "./role-chip";
 
@@ -165,6 +167,7 @@ export function RequestCards({
   usePreloadAgentFormCard();
   return (
     <RequestRoleContext value={thread}>
+      {!sheet && !compact && <RequestArrival requests={requests} />}
       {!sheet && <Receipt threadId={threadId} approvals={approvals} slots={slots} />}
       {slots !== undefined && approvals.length > 0 && (
         <PlacedApprovals threadId={threadId} requests={approvals} focused={focused} slots={slots} />
@@ -1215,19 +1218,7 @@ export function ApprovalCard({
       testId="approval-card"
       requestId={request.id}
       icon={<ShieldQuestion aria-hidden className="size-icon-row text-status-needs-mark" />}
-      title={
-        pause !== undefined
-          ? pause.lead
-          : settings !== undefined
-            ? "Change Gram settings?"
-            : workspace !== undefined
-              ? workspace.action === "create"
-                ? `Create workspace “${workspace.workspace.name}”?`
-                : `Change workspace “${workspace.workspace.name}”?`
-              : mcpServer !== undefined
-                ? `${mcpServer.action === "replace" ? "Replace" : "Add"} MCP server “${mcpServer.name}”?`
-                : (browser?.title ?? plainRequest(request).asks)
-      }
+      title={approvalTitle(request)}
       footer={
         pause !== undefined ? (
           <>
@@ -1379,7 +1370,7 @@ export function QuestionCard({
       testId="question-card"
       requestId={request.id}
       icon={<MessageCircleQuestion aria-hidden className="size-icon-row text-status-needs-mark" />}
-      title="The agent has a question"
+      title={QUESTION_TITLE}
       answerKeys
       footer={
         <>
@@ -1577,7 +1568,7 @@ export function PlanCard({ threadId, request }: { threadId: ThreadId; request: P
       testId="plan-card"
       requestId={request.id}
       icon={<ListChecks aria-hidden className="size-icon-row text-status-needs-mark" />}
-      title="Review the plan"
+      title={PLAN_TITLE}
       footer={
         stage === "review" ? (
           <>

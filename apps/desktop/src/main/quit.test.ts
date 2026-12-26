@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import {
   createQuit,
   QUIT_DEADLINE_MS,
-  quitDetail,
   keptRunningFromMessage,
   serverShutdownFromMessage,
   SHOW_PROGRESS_AFTER_MS,
@@ -181,19 +180,6 @@ describe("serverShutdownFromMessage", () => {
     });
     expect(serverShutdownFromMessage({ type: "boot", url: "x" })).toBeNull();
     expect(serverShutdownFromMessage("shutdown")).toBeNull();
-  });
-});
-
-describe("quitDetail", () => {
-  it("says what is stopping and what is interrupted", () => {
-    expect(quitDetail({ step: "server", agents: 3, working: 2 })).toBe(
-      "Stopping 3 agents. 2 running threads are interrupted.",
-    );
-    expect(quitDetail({ step: "server", agents: 1, working: 1 })).toBe(
-      "Stopping 1 agent. 1 running thread is interrupted.",
-    );
-    expect(quitDetail({ step: "speech", agents: 0, working: 0 })).toBe("Saving your threads…");
-    expect(quitDetail({ step: "forcing", agents: 3, working: 2 })).toBe("Stopping everything now…");
   });
 });
 

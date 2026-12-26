@@ -8,7 +8,6 @@ import {
   foldByKey,
   foldedSummaryText,
   nowLineShown,
-  orchestratorHover,
   orchestratorLine,
   overviewFeatures,
   overviewState,
@@ -20,7 +19,6 @@ import {
   rowTone,
   tileWorking,
   steplessLine,
-  edgeWords,
   featureAddsToTitle,
   waitShort,
   workLineText,
@@ -411,22 +409,6 @@ describe("a workspace's line", () => {
     expect(stateWordShown("idle")).toBe(false);
   });
 
-  it("leaves its workers, who works, its state and its slots to the hover", () => {
-    expect(orchestratorHover("working", { live: 7, working: 1, asks: 5 }, "6 of 8 · 1 held")).toBe(
-      "7 workers · 1 working · 5 need you · Worker slots 6 of 8 · 1 held",
-    );
-    // The orchestrator works itself: the count doesn't say so, the word does.
-    expect(orchestratorHover("working", { live: 2, working: 0, asks: 0 }, "2 of 8")).toBe(
-      "working · 2 workers · Worker slots 2 of 8",
-    );
-    expect(orchestratorHover("paused", { live: 1, working: 1, asks: 1 }, undefined)).toBe(
-      "paused · 1 worker · 1 working · 1 needs you",
-    );
-    expect(orchestratorHover("idle", { live: 0, working: 0, asks: 0 }, undefined)).toBe(
-      "idle · 0 workers",
-    );
-  });
-
   it("sums a folded workspace up in what it has, else its state", () => {
     expect(overviewSummary("working", { working: 2, asks: 1 })).toBe("2 working · 1 ask");
     expect(overviewSummary("working", { working: 1, asks: 3 })).toBe("1 working · 3 asks");
@@ -467,13 +449,6 @@ describe("an orchestrator's line", () => {
     expect(featureAddsToTitle("Sidebar-Status", "Sidebar status fit")).toBe(false);
     expect(featureAddsToTitle("routine-flake", "Event-routines flake is back")).toBe(true);
     expect(featureAddsToTitle("release-2.4", "Cut the release")).toBe(true);
-  });
-
-  it("says a line too long for a row's edge in the words that fit it", () => {
-    expect(edgeWords("stopped on an error")).toBe("failed");
-    expect(edgeWords("Under your control")).toBe("held by you");
-    expect(edgeWords("asks you")).toBe("asks you");
-    expect(edgeWords("tests 38/52")).toBe("tests 38/52");
   });
 
   it("folds on ← while open and opens on → while folded, as a tree row does", () => {

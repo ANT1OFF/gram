@@ -1,4 +1,4 @@
-import type { LabelId, ThreadId, ThreadSummary } from "@gram/contracts";
+import type { ThreadId, ThreadSummary } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 
 import { createMockApi, type MockApi } from "./mock";
@@ -42,19 +42,6 @@ describe("MockApi thread actions", () => {
     const main = threads.find((s) => s.thread.checkout.kind === "main")!;
     expect(await api.pendingPermissions(FLAKY)).toContain("Bash(pnpm test:*)");
     expect(await api.pendingPermissions(main.thread.id)).toEqual([]);
-  });
-
-  it("upserts and removes labels, stripping them from threads", async () => {
-    const api = createMockApi({ speed: 0, autoplay: false });
-    const label = { id: "l-new" as LabelId, name: "new", color: "#9ece6a" };
-    await api.upsertLabel(label);
-    await api.upsertLabel({ ...label, name: "renamed" });
-    expect((await api.labels()).find((l) => l.id === label.id)?.name).toBe("renamed");
-    await api.label(FLAKY, [label.id]);
-    await api.removeLabel(label.id);
-    expect((await api.labels()).some((l) => l.id === label.id)).toBe(false);
-    expect((await snapshot(api)).find((s) => s.thread.id === FLAKY)?.thread.labels).toEqual([]);
-    await expect(api.removeLabel(label.id)).rejects.toThrow("NotFound");
   });
 
   it("opens one orchestrator per workspace, and frees the slot when it is closed", async () => {

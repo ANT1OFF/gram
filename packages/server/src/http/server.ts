@@ -150,6 +150,7 @@ import type { TurnHooks } from "../runtime/hooks.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { HOST_STOP_PATHS, hostStopRoute } from "./host-stop-routes.ts";
 import { ReplyRemindersLive } from "../thread-profiles/replies.ts";
+import { UnansweredCardsLive } from "../thread-profiles/unanswered.ts";
 import { startMachineUpkeep } from "./machine-upkeep.ts";
 import { makeMachineJobs } from "../host/machine-jobs.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
@@ -852,6 +853,7 @@ export const ServerCore = Layer.unwrap(
       ConversationAppToolsLive,
       SuppliedSettingsLive,
       ReplyRemindersLive,
+      UnansweredCardsLive,
     )
       .pipe(Layer.provideMerge(step("prDependencies", PrDependenciesLive)))
       .pipe(Layer.provideMerge(step("verifyStatus", VerifyStatusLive)))

@@ -106,6 +106,14 @@ test("top navigation explains real keyboard focus and preserves routes and modif
   const usage = page.getByTestId("usage-meter");
   const settings = sidebar.getByRole("link", { name: "Settings", exact: true });
   const hint = page.locator('[data-slot="tooltip-content"][data-open]');
+  // The app notes the version it opened with a moment after it starts.
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async () => (await window.gramMock!.getSettings()).onboarding.lastSeenVersion ?? "",
+      ),
+    )
+    .not.toBe("");
   const before = await page.evaluate(async () => ({
     settings: await window.gramMock!.getSettings(),
     threads: window.gramMock!.world.threads().length,

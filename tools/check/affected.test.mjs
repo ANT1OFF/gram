@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { affected, READS, workspaces } from "./affected.mjs";
-import { checkParts, testFiles } from "./parts.mjs";
+import { SHARDS, checkParts, testSeconds } from "./parts.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const graph = workspaces(root);
@@ -141,41 +141,37 @@ describe("affected projects", () => {
 });
 
 describe("the check's CI jobs", () => {
-  const counts = new Map([
-    ["web", 640],
-    ["server", 800],
-    ["desktop", 50],
-    ["tools", 30],
+  const seconds = new Map([
+    ["web", 1500],
+    ["server", 5800],
+    ["desktop", 100],
+    ["tools", 90],
   ]);
 
-  it("are the static stages and four shards of everything", () => {
-    expect(checkParts({ all: true }, counts)).toEqual([
+  it("are the static stages and every shard of everything", () => {
+    expect(checkParts({ all: true }, seconds)).toEqual([
       "--only static",
-      "--only tests --shard 1/4",
-      "--only tests --shard 2/4",
-      "--only tests --shard 3/4",
-      "--only tests --shard 4/4",
+      ...Array.from({ length: SHARDS }, (_, i) => `--only tests --shard ${i + 1}/${SHARDS}`),
     ]);
   });
 
   it("hold only the affected projects and the tools, over as many shards as they fill", () => {
-    expect(checkParts({ all: false, projects: ["web"] }, counts)).toEqual([
+    expect(checkParts({ all: false, projects: ["web"] }, seconds)).toEqual([
       "--only static",
       "--only tests --shard 1/2 --projects web,tools",
       "--only tests --shard 2/2 --projects web,tools",
     ]);
-    expect(checkParts({ all: false, projects: ["tools"] }, counts)).toEqual([
+    expect(checkParts({ all: false, projects: ["tools"] }, seconds)).toEqual([
       "--only static",
       "--only tests --shard 1/1 --projects tools",
     ]);
-    expect(checkParts({ all: false, projects: ["web", "server", "desktop"] }, counts)).toHaveLength(
-      5,
-    );
-    expect(checkParts({ all: false, projects: [] }, counts)).toEqual(["--only static"]);
+    const most = new Map([["server", 1_000_000]]);
+    expect(checkParts({ all: false, projects: ["server"] }, most)).toHaveLength(SHARDS + 1);
+    expect(checkParts({ all: false, projects: [] }, seconds)).toEqual(["--only static"]);
   });
 
-  it("count every project's test files", () => {
-    const found = testFiles(tracked, graph);
+  it("count every project's test files by their time", () => {
+    const found = testSeconds(tracked, graph);
     for (const project of [...graph.map((ws) => ws.project), "tools"])
       expect(found.get(project), project).toBeGreaterThan(0);
   });

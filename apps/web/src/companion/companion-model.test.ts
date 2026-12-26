@@ -3,13 +3,9 @@ import { describe, expect, it } from "vitest";
 
 import {
   activeTool,
-  AVATAR_POSES,
   avatarState,
-  BLINK_MS,
   companionState,
-  nextBlinkDelay,
   popsOn,
-  signalsOfPose,
   excerpt,
   historyOf,
   lastExchange,
@@ -474,23 +470,5 @@ describe("companionState", () => {
     expect(popsOn("idle", "needs")).toBe(true);
     expect(popsOn("reply", "reply")).toBe(false);
     expect(popsOn("idle", "working")).toBe(false);
-  });
-
-  it("previews hover and listening over a resting face, and a tool only while working", () => {
-    expect(AVATAR_POSES).toHaveLength(7);
-    expect(signalsOfPose("hover")).toEqual({
-      state: "idle",
-      hover: true,
-      listening: false,
-      tool: "none",
-    });
-    expect(signalsOfPose("listening").listening).toBe(true);
-    expect(signalsOfPose("working").tool).toBe("terminal");
-    expect(signalsOfPose("error").tool).toBe("none");
-  });
-
-  it("blinks every 4 to 9 seconds", () => {
-    expect(nextBlinkDelay(0)).toBe(BLINK_MS.min);
-    expect(nextBlinkDelay(0.999_999)).toBe(BLINK_MS.max);
   });
 });

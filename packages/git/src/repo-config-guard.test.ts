@@ -405,6 +405,41 @@ describe.skipIf(!hasGit)("Gram's own git and a submodule's config", () => {
       }).pipe(provide),
   );
 
+  it.live.skipIf(process.platform === "win32")(
+    "looks a folder in no repository over once, until it is in one",
+    () =>
+      Effect.gen(function* () {
+        const { repo, root, plant, ran, marker } = setup();
+        plant("core.fsmonitor", "fsmonitor");
+        const inner = nodePath.join(root, "plain", "inner");
+        fs.mkdirSync(inner, { recursive: true });
+        const bin = nodePath.join(root, "bin");
+        fs.mkdirSync(bin);
+        const log = marker("looks").replace("ran-", "log-");
+        const realGit = (process.env["PATH"] ?? "")
+          .split(nodePath.delimiter)
+          .map((dir) => nodePath.join(dir, "git"))
+          .find((path) => fs.existsSync(path));
+        const counted = nodePath.join(bin, "git");
+        fs.writeFileSync(counted, `#!/bin/sh\necho "$*" >> '${log}'\nexec '${realGit}' "$@"\n`);
+        fs.chmodSync(counted, 0o755);
+        const proc = yield* Proc;
+        const status = proc.run(counted, ["status", "--porcelain"], { cwd: inner });
+        const looks = () =>
+          fs.readFileSync(log, "utf8").match(/^config --list --show-scope/gm)?.length ?? 0;
+        const all = yield* Effect.all([status, status, status], { concurrency: "unbounded" });
+        expect(all.map((out) => out.status)).toEqual([128, 128, 128]);
+        expect((yield* status).status).toBe(128);
+        expect(looks()).toBe(1);
+        fs.cpSync(nodePath.join(repo, ".git"), nodePath.join(root, "plain", ".git"), {
+          recursive: true,
+        });
+        expect((yield* status).status).toBe(0);
+        expect(looks()).toBeGreaterThan(1);
+        expect(ran()).toEqual([]);
+      }).pipe(provide),
+  );
+
   it.live("sees a submodule config an agent writes after Gram's last call", () =>
     Effect.gen(function* () {
       const { repo, ran, modules, plantIn } = withSubmodules();

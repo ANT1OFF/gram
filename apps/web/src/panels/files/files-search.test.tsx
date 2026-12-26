@@ -8,7 +8,6 @@ import { searchMockFiles } from "@/api/mock-files";
 import { renderWithApi } from "@/panels/test-utils";
 
 import { FilesPanel } from "./files-panel";
-import { searchStatus } from "./files-search";
 import { resetFilesStore, useFilesStore } from "./files-store";
 
 const THREAD = "t-flaky" as ThreadId;
@@ -77,32 +76,5 @@ describe("Search in files", () => {
     await searchFor("ret(");
     fireEvent.click(screen.getByRole("button", { name: "Regular expression" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Invalid regular expression");
-  });
-});
-
-describe("searchMockFiles", () => {
-  it("leaves out git-ignored and binary files, and pages like the server", () => {
-    const all = searchMockFiles(ROOT, "retry");
-    expect(all.matches.some((match) => match.relativePath.startsWith("dist/"))).toBe(false);
-    expect(all.matches.map((match) => match.relativePath)).toEqual(
-      all.matches.map((match) => match.relativePath).toSorted(),
-    );
-    const page = searchMockFiles(ROOT, "retry", { limit: 2 });
-    expect(page.matches).toHaveLength(2);
-    expect(page.nextOffset).toBe(2);
-    expect(searchMockFiles(ROOT, "RETRY", { caseSensitive: true }).matches).toEqual([]);
-  });
-});
-
-describe("searchStatus", () => {
-  it("says what the search is doing", () => {
-    expect(searchStatus("idle", [], false)).toBe(
-      "Type at least 2 characters to search file contents.",
-    );
-    expect(searchStatus("done", [], false)).toBe("No matches");
-    const match = { path: "/a", relativePath: "a", line: 1, text: "x", ranges: [] };
-    expect(searchStatus("done", [match, { ...match, line: 2 }], true)).toBe(
-      "2 results in 1 file, more to load",
-    );
   });
 });

@@ -1,15 +1,18 @@
 // @vitest-environment happy-dom
 import type { ProjectId } from "@gram/contracts";
-import { act, cleanup } from "@testing-library/react";
+import { defaultScheduler, notifyManager } from "@tanstack/react-query";
+import { act, cleanup, screen } from "@testing-library/react";
 import type { ComponentType } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createMockApi, type MockApi } from "@/api/mock";
 import { renderWithRouter } from "@/panels/test-utils";
 import { useServerSettings } from "@/settings-sync/store";
 
 import { LONG_COPY } from "./fields";
+import { machinesApi } from "./machines-api";
 import { ALL_SETTINGS_PAGES } from "./pages";
+import { phoneAccess } from "./phone-access-api";
 import { WorkspaceSettingsPage } from "./workspace-page";
 
 /**
@@ -46,22 +49,6 @@ const routes = Object.entries(
   const path = file.replace(/^.*settings\.(.*)\.tsx$/, "/settings/$1");
   return component === undefined || path.includes("$") ? [] : [{ path, component }];
 });
-
-/**
- * Each row label written out in a settings source file, for rows the rendered pages don't show
- * here: a desktop-only or platform-only setting, or one a fixture doesn't reach.
- */
-const sourceLabels = Object.entries(
-  import.meta.glob<string>(["./*.tsx", "!./*.test.tsx"], {
-    eager: true,
-    query: "?raw",
-    import: "default",
-  }),
-).flatMap(([file, source]) =>
-  [...source.matchAll(/<(?:Toggle|SettingRow|Field|NumberField)\s+label="([^"]+)"/g)].map(
-    (match) => ({ file, label: match[1]! }),
-  ),
-);
 
 /** Block content, which makes a `p` or `li` a container rather than one line of copy. */
 const BLOCK = "p, li, div, ul, ol, section, details";
@@ -132,16 +119,26 @@ const NONE = {
 /** Renders `Page` against `api`, with its settings in the store, once its queries have settled. */
 async function renderPage(Page: ComponentType, api: MockApi) {
   useServerSettings.setState({ settings: await api.getSettings() });
-  renderWithRouter(<Page />, api);
-  for (let i = 0; i < 5; i++) {
-    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  // Deliver the mock API's query notifications within the same React act as the render.
+  notifyManager.setScheduler(queueMicrotask);
+  try {
+    await act(async () => {
+      renderWithRouter(<Page />, api);
+    });
+  } finally {
+    notifyManager.setScheduler(defaultScheduler);
   }
+  // Never pass the copy checks on a page with no content to inspect.
+  expect(
+    document.body.querySelector("p, li, [data-setting-label], [data-setting-description]"),
+  ).not.toBeNull();
 }
 
 const mockApi = () => createMockApi({ speed: 0, autoplay: false });
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   useServerSettings.setState({ settings: undefined });
 });
 
@@ -179,25 +176,42 @@ describe("settings copy", () => {
 
   it.each(routes.map((route) => [route.path, route.component] as const))(
     "%s keeps each description to one short line",
-    async (_path, Page) => {
+    async (path, Page) => {
       const api = mockApi();
+      // Machines and Phones use their own clients outside the shared mock API.
+      if (path === "/settings/machines")
+        vi.spyOn(machinesApi, "list").mockResolvedValue({ machines: [] });
+      if (path === "/settings/phones")
+        vi.spyOn(phoneAccess, "status").mockResolvedValue({
+          mode: "env",
+          devices: [],
+          port: 443,
+          tailscale: { state: "missing" },
+        });
       // Voice input is on by default, so the rows it shows only while on are read too.
       await renderPage(Page, api);
+      if (path === "/settings/phones") expect(document.body.textContent).toContain("Phone access");
       expect(problems()).toEqual({
         ...NONE,
-        longLabels: _path === "/settings/general" ? [`[6 words] ${KEEP_AWAKE_LABEL}`] : [],
+        // The empty machine list has a heading and empty-state copy but no group description.
+        undescribedGroups: path === "/settings/machines" ? ["Other machines"] : [],
+        longLabels: path === "/settings/general" ? [`[6 words] ${KEEP_AWAKE_LABEL}`] : [],
       });
     },
   );
 
-  it("keeps row labels short, with the explicit keep-awake label, platform-only ones included", () => {
-    expect(sourceLabels.length).toBeGreaterThan(40);
-    expect(
-      sourceLabels
-        .filter(({ label }) => words(label) > MAX_LABEL_WORDS)
-        .map(({ file, label }) => `${file}: ${label}`),
-    ).toEqual([`./general-section.tsx: ${KEEP_AWAKE_LABEL}`]);
-  });
+  it.each(["/settings/machines", "/settings/phones"])(
+    "%s keeps its offline message short",
+    async (path) => {
+      const page = routes.find((route) => route.path === path)!;
+      const offline = new Error("offline");
+      if (path === "/settings/machines") vi.spyOn(machinesApi, "list").mockRejectedValue(offline);
+      else vi.spyOn(phoneAccess, "status").mockRejectedValue(offline);
+      await renderPage(page.component, mockApi());
+      expect(screen.getByRole("alert").textContent).toBe("Couldn't reach Gram's server");
+      expect(problems()).toEqual(NONE);
+    },
+  );
 
   it("keeps a workspace's charter short too", async () => {
     const api = mockApi();

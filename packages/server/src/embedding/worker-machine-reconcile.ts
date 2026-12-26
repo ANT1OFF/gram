@@ -4,7 +4,10 @@ import type { WorkerMachinePortShape } from "./signed-in-port.ts";
 import { ReleaseRateLimited, tellSignedInRelease } from "./signed-in-calls.ts";
 import { parseProvidedMachines, type ProvidedWorkerMachine } from "./worker-seats.ts";
 
-/** How often the server's list of the person's machines is held against what is registered here. */
+/**
+ * How often the server's list of the person's machines is held against what is registered here, at
+ * most: only while something else here uses that server, since asking alone would keep it up.
+ */
 export const RECONCILE_EVERY_MS = 30 * 60_000;
 /** The most releases one reconcile sends, a gap apart, so a backlog is cleared over a few. */
 export const RECONCILE_MOST = 8;
@@ -43,9 +46,11 @@ export const listedThere = (
   account: string | undefined,
 ): Effect.Effect<ReadonlyArray<ProvidedWorkerMachine> | undefined> =>
   Effect.gen(function* () {
-    const all = yield* port.call(origin, "machines", { all: true }, { account });
+    const all = yield* port.call(origin, "machines", { all: true }, { account, ifHeld: true });
     const answered =
-      all.ok && all.status === 400 ? yield* port.call(origin, "machines", {}, { account }) : all;
+      all.ok && all.status === 400
+        ? yield* port.call(origin, "machines", {}, { account, ifHeld: true })
+        : all;
     return answered.ok ? parseProvidedMachines(answered.status, answered.body) : undefined;
   });
 
@@ -53,7 +58,7 @@ export const listedThere = (
  * Releases the machines of a signed-in server's list that this app forgot (`forgottenMachines`),
  * at most `RECONCILE_MOST`, `gapMs` apart, each not told again within `RECONCILE_TOLD_FOR_MS`
  * (`told`, by name). A release is the release pass's own: refused there while a worker is seated.
- * A `429` ends it.
+ * A `429` ends it. Whether the server answered its list: if not, it is worth asking again soon.
  */
 export const releaseForgotten = <T extends Pick<Thread, "id" | "spawnedBy">>(
   port: WorkerMachinePortShape,
@@ -69,7 +74,7 @@ export const releaseForgotten = <T extends Pick<Thread, "id" | "spawnedBy">>(
   Effect.gen(function* () {
     const now = options.now ?? Date.now;
     const listed = yield* listedThere(port, server.origin, server.account);
-    if (listed === undefined) return;
+    if (listed === undefined) return false;
     for (const [name, at] of told) if (now() - at >= RECONCILE_TOLD_FOR_MS) told.delete(name);
     const due = forgottenMachines(listed, found.registered, found.threads, found.over)
       .filter((machine) => !told.has(machine.name))
@@ -91,6 +96,7 @@ export const releaseForgotten = <T extends Pick<Thread, "id" | "spawnedBy">>(
       yield* Effect.logWarning("a forgotten worker machine's release could not be told").pipe(
         Effect.annotateLogs({ machine: machine.name, reason: sent.failure.message }),
       );
-      if (sent.failure instanceof ReleaseRateLimited) return;
+      if (sent.failure instanceof ReleaseRateLimited) return true;
     }
+    return true;
   });

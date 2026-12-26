@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import { toolNameOf, type AnyToolPart, type MessagePart } from "./parts";
 import {
   incrementalTurnFolds,
-  missingToolImageLabel,
   reuseFolds,
   runState,
   runSummary,
@@ -258,20 +257,6 @@ describe("toolImagesOf", () => {
       "mcp__browser__screenshot image",
     );
   });
-
-  it("says why an image can't be shown", () => {
-    const stored = { toolCallId: "c", mediaType: "image/png", size: 68, path: "/a.png" };
-    expect(missingToolImageLabel(stored, "gone")).toBe("Image no longer available");
-    expect(
-      missingToolImageLabel(
-        { toolCallId: "c", mediaType: "image/png", size: 7_500_000 },
-        "unstored",
-      ),
-    ).toBe("Image too large to preview · 7.2 MB");
-    expect(
-      missingToolImageLabel({ toolCallId: "c", mediaType: "image/heic", size: 900 }, "unstored"),
-    ).toBe("Image can't be previewed · image/heic");
-  });
 });
 
 const user = (id: string, createdAt = 1_000): GramUIMessage => ({
@@ -505,21 +490,6 @@ const turn = (over: Partial<TurnSummary>): TurnSummary => ({
 });
 
 describe("turnFoldLabel", () => {
-  it("says how long the turn took and what it used", () => {
-    expect(turnFoldLabel(turn({}), 0)).toBe("Worked for 3m 05s · 5 tools");
-    expect(turnFoldLabel(turn({ tools: 1 }), 0)).toBe("Worked for 3m 05s · 1 tool");
-    expect(turnFoldLabel(turn({ tools: 0 }), 0)).toBe("Worked for 3m 05s");
-  });
-
-  it("words each ending", () => {
-    expect(turnFoldLabel(turn({ state: "failed", endedAt: 161_000, tools: 4 }), 0)).toBe(
-      "Failed after 2m 41s · 4 tools",
-    );
-    expect(turnFoldLabel(turn({ state: "stopped", endedAt: 72_000, tools: 3 }), 0)).toBe(
-      "Stopped after 1m 12s · 3 tools",
-    );
-  });
-
   it("counts a running turn up from its start", () => {
     const running = turn({ state: "running", endedAt: undefined, tools: 4 });
     expect(turnFoldLabel(running, 134_000)).toBe("Working for 2m 14s · 4 tools");

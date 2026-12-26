@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 // Splits the check over CI jobs: prints a JSON array of run.mjs argument strings, one per job.
 // With `--base <ref>`, only the projects the change since that commit can affect, over as many
-// shards as their test files fill; without it, everything. The static stages always run.
+// shards as the time of their test files fills; without it, everything. The static stages always run.
 //
 //   node tools/check/plan.mjs [--base <ref>]
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { affected, workspaces } from "./affected.mjs";
-import { checkParts, testFiles } from "./parts.mjs";
+import { checkParts, testSeconds } from "./parts.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const git = (args) =>
@@ -30,5 +30,5 @@ process.stderr.write(
   `Affected: ${scope.all ? `everything (${scope.reason})` : scope.projects.join(", ") || "no Vitest project"}\n`,
 );
 process.stdout.write(
-  `${JSON.stringify(checkParts(scope, testFiles(git(["ls-files", "-z"]), graph)))}\n`,
+  `${JSON.stringify(checkParts(scope, testSeconds(git(["ls-files", "-z"]), graph)))}\n`,
 );

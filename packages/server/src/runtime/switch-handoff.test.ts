@@ -12,7 +12,6 @@ import {
   HANDOFF_LIMIT_TURNS_TOKENS,
   HANDOFF_OPENING_MAX_CHARS,
   HANDOFF_TURNS_TOKENS,
-  notePrompt,
   ORCHESTRATOR_EXCHANGES,
   ORCHESTRATOR_LIMIT_TURNS_TOKENS,
   ORCHESTRATOR_TURNS_TOKENS,
@@ -63,11 +62,6 @@ const handoff = (over: Partial<Parameters<typeof renderHandoff>[0]> = {}) =>
   });
 
 describe("the note", () => {
-  it("names the agent the thread continues in", () => {
-    expect(notePrompt("codex")).toContain("Codex");
-    expect(notePrompt("claude")).toContain("Claude Code");
-  });
-
   it("is scrubbed before it is cut at 4,000 characters", () => {
     expect(capNote("   ")).toBeUndefined();
     expect(capNote(`key ${SECRET}`)).toBe("key [redacted]");

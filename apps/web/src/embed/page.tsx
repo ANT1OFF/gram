@@ -44,11 +44,20 @@ export function Page({
   children: ReactNode;
 }) {
   const Heading = headingLevel === 2 ? "h2" : "h1";
+  const unlined = description === undefined;
   const header = (
-    <header className="flex flex-wrap items-start gap-x-3 gap-y-2">
+    <header
+      className={cn(
+        "flex flex-wrap items-start gap-x-3 gap-y-2",
+        hideTitleOnPhone && unlined && actions === undefined && "phone:contents",
+      )}
+    >
       <div
         data-slot="page-heading"
-        className={cn("flex min-w-0 flex-1 flex-col gap-1", hideTitleOnPhone && "phone:basis-full")}
+        className={cn(
+          "flex min-w-0 flex-1 flex-col gap-1",
+          hideTitleOnPhone && (unlined ? "phone:contents" : "phone:basis-full"),
+        )}
       >
         <Heading
           className={cn(
@@ -62,7 +71,9 @@ export function Page({
           <p className="text-body text-muted-foreground">{description}</p>
         )}
       </div>
-      {actions !== undefined && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      {actions !== undefined && (
+        <div className="flex max-w-full shrink-0 items-center gap-2">{actions}</div>
+      )}
     </header>
   );
   return (
@@ -77,8 +88,10 @@ export function Page({
         {above === undefined ? (
           header
         ) : (
-          <div className="flex flex-col gap-3">
-            <div data-slot="page-above">{above}</div>
+          <div className="flex flex-col gap-3 phone:has-[>:empty]:contents">
+            <div data-slot="page-above" className="empty:hidden">
+              {above}
+            </div>
             {header}
           </div>
         )}

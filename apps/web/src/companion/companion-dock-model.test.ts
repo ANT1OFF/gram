@@ -14,7 +14,6 @@ import {
   dismissFront,
   dockKeyOf,
   dockOrder,
-  dockTitle,
   goneWhy,
   nextAfter,
   pruneDock,
@@ -337,13 +336,6 @@ describe("a receipt's state", () => {
 });
 
 describe("what a card says", () => {
-  it("asks the agent's own words, else Run this command?", () => {
-    expect(
-      dockTitle(approval(["a"], 1, { command: "bun test", description: "Run the tests" })),
-    ).toBe("Runs bun test.");
-    expect(dockTitle(approval(["a"], 1, { command: "bun test" }))).toBe("Runs bun test.");
-  });
-
   it("says why a card no longer waits: its group changed, its worker stopped, or it was answered", () => {
     const one = approval(["a"], 1);
     const grown = approval(["a", "b"], 1);

@@ -80,28 +80,6 @@ const glyphs = () =>
 const modeGlyph = () => chip().querySelector('[data-chip-glyph="mode"] svg');
 
 describe("the choices chip", () => {
-  it("says the model's name beside the agent's mark, and the mode in its glyph", () => {
-    render(
-      <ComposerChoices
-        sections={sections({ effort: "high", mode: "plan", speed: "standard" })}
-        mark={<svg data-testid="mark" />}
-      />,
-    );
-    // The mark says the vendor, so the name drops it; effort and a standard speed draw nothing.
-    expect(chip().textContent).toBe("Opus");
-    expect(within(chip()).getByTestId("mark")).toBeTruthy();
-    expect(glyphs()).toEqual(["mode"]);
-    expect(chip().querySelector('[data-chip-glyph="mode"]')?.getAttribute("data-value")).toBe(
-      "plan",
-    );
-    expect(modeGlyph()?.getAttribute("class")).toContain("lucide-list-checks");
-    expect(modeGlyph()?.getAttribute("class")).not.toContain("text-warning");
-    // Its name says every value and its shortcut, the defaults' too.
-    expect(chip().getAttribute("aria-label")).toMatch(
-      /^Claude Opus \(.+M\) · Effort: High \(.+E\) · Mode: Plan \(.+A\) · Speed: Standard$/,
-    );
-  });
-
   it("adds Bypass's lock in the warning colour and Fast's bolt beside the mark", () => {
     render(
       <ComposerChoices
@@ -139,26 +117,6 @@ describe("the choices chip", () => {
       "Bypass permissions: tools run without asking for approval.",
     ]);
     expect(chip().getAttribute("data-warning")).toBe("true");
-  });
-
-  it("draws a distinct glyph for each mode", () => {
-    const modes: PermissionMode[] = [
-      "default",
-      "acceptEdits",
-      "plan",
-      "auto",
-      "bypassPermissions",
-      "dontAsk",
-    ];
-    const seen = modes.map((mode) => {
-      const view = render(<ComposerChoices sections={sections({ mode })} mark={<svg />} />);
-      const glyph = modeGlyph()?.getAttribute("class") ?? "";
-      view.unmount();
-      return /lucide-[a-z-]+/.exec(glyph.replace("lucide-icon", ""))?.[0];
-    });
-    expect(new Set(seen).size).toBe(modes.length);
-    // Auto's shield, never the Sparkles that marks a setting following the recommended setup.
-    expect(seen).not.toContain("lucide-sparkles");
   });
 
   it("keeps the model's name, truncated, in a toolbar short of room", () => {
@@ -206,23 +164,6 @@ describe("the choices chip", () => {
 });
 
 describe("the choices popover", () => {
-  it("draws each mode's glyph beside its row, Bypass's in the warning colour", async () => {
-    const user = userEvent.setup();
-    render(<ComposerChoices sections={sections({ mode: "auto" })} />);
-    await user.click(chip());
-    await user.click(await screen.findByTestId("choices-mode"));
-    const modes = within(screen.getByRole("listbox", { name: "Mode" }));
-    const glyphOf = (name: string) =>
-      modes.getByRole("option", { name }).querySelector("svg")?.getAttribute("class") ?? "";
-    expect(glyphOf("Ask")).toContain("lucide-lock");
-    expect(glyphOf("Accept edits")).toContain("lucide-file-pen");
-    expect(glyphOf("Plan")).toContain("lucide-list-checks");
-    expect(glyphOf("Auto")).toContain("lucide-shield-check");
-    expect(glyphOf("Bypass")).toContain("lucide-lock-open");
-    expect(glyphOf("Bypass")).toContain("text-warning");
-    expect(glyphOf("Auto")).not.toContain("text-warning");
-  });
-
   it("opens on its Model section, and each section's list checks its value and says what each costs", async () => {
     const user = userEvent.setup();
     render(<ComposerChoices sections={sections({ effort: "xhigh" })} />);

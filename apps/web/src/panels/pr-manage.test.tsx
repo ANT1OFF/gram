@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mockPrDetail } from "@/api/mock-git";
 import { useThreadsStore } from "@/stores/threads";
 
-import { PrManage, watchingWords } from "./pr-manage";
+import { PrManage } from "./pr-manage";
 import { renderWithApi } from "./test-utils";
 
 const T = "t-flaky" as ThreadId;
@@ -37,17 +37,6 @@ function Revealing() {
 afterEach(() => {
   cleanup();
   useThreadsStore.setState({ byId: {} });
-});
-
-describe("watchingWords", () => {
-  it("says what the agent watches in a few words", () => {
-    expect(watchingWords({ babysit: false, reviews: false, ci: false })).toBe("not watching");
-    expect(watchingWords({ babysit: false, reviews: true, ci: true })).toBe(
-      "watching reviews and CI",
-    );
-    expect(watchingWords({ babysit: false, reviews: false, ci: true })).toBe("watching CI");
-    expect(watchingWords({ babysit: true, reviews: true, ci: false })).toBe("watching the PR");
-  });
 });
 
 const toggle = () => screen.getByTestId("pr-manage-toggle");

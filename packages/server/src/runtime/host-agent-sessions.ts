@@ -35,6 +35,7 @@ import { type AttachmentsOnMachine, carryAttachments } from "../host/carry-attac
 import type { HostSessionsConnection } from "../host/protocol.ts";
 import { openAfterRedial, type StartRetry } from "../host/start-retry.ts";
 import { AgentHosts } from "./agent-hosts.ts";
+import { STOPPING } from "../host/stop.ts";
 import { InputUndelivered } from "./undelivered.ts";
 import { defined } from "../defined.ts";
 
@@ -207,7 +208,10 @@ const openRequest = (handle: string, agent: AgentKind, o: OpenSessionOptions): H
 
 const undelivered = (error: HostFailed) =>
   Effect.die(
-    new InputUndelivered({ message: `The agent's machine didn't take it: ${error.message}` }),
+    new InputUndelivered({
+      message: `The agent's machine didn't take it: ${error.message}`,
+      ...(error.message === STOPPING ? { stopping: true } : {}),
+    }),
   );
 
 const logFailed = (call: string) => (error: HostFailed) =>

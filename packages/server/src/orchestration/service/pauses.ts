@@ -15,23 +15,14 @@ import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
-import * as Option from "effect/Option";
-import {
-  accountOf,
-  clockText,
-  limitClearedBy,
-  pauseResumePlan,
-  spanText,
-} from "../../runtime/limit-wait.ts";
-import type { WorkerFacts } from "../ledger.ts";
+import { clockText, pauseResumePlan, spanText } from "../../runtime/limit-wait.ts";
 import { dueAtPause } from "../worker-questions.ts";
 import { readOutbox as readStoredOutbox, type PauseResume } from "../outbox.ts";
-import type { PendingReason } from "../rules.ts";
 import {
   OUTBOX_UNREADABLE_DETAIL,
   workersOf,
-  IN_ERROR_DETAIL,
-  inErrorPause,
+  recoverablePause,
+  userCanPause,
   CHARTER_MOVED,
   heldByUser,
   type OrchestrationKit,
@@ -39,31 +30,12 @@ import {
 import type { OrchestrationShape } from "./shape.ts";
 import type { Features } from "./features.ts";
 import type { HandoffPart } from "./handoff.ts";
+import { makeRecovery, type Wake } from "./recovery.ts";
 
-/**
- * How long a `deliveryFailed` pause waits before each look at whether its orchestrator's agent can
- * be reached again, and the pause lifted; the last repeats for as long as it can't.
- */
-export const RECOVERY_DELAYS: ReadonlyArray<Duration.Duration> = [
-  Duration.minutes(1),
-  Duration.minutes(2),
-  Duration.minutes(5),
-  Duration.minutes(10),
-  Duration.minutes(30),
-];
-/**
- * How long an orchestrator whose agent can't run its model is left alone before a look tries it
- * again. Another try starts the agent only to be refused the same way, until someone picks another
- * model or the model is granted.
- */
-export const MODEL_ERROR_REST_MS = Duration.toMillis(Duration.days(1));
 /** The `sendNotice` key of what a worker the user's pause stopped is told as it resumes. */
 export const PAUSE_RESUME_KEY = "pause-resume";
 const pauseResumeText = (entry: PauseResume) =>
   `The user paused this workspace at ${clockText(entry.pausedAt)} and resumed it at ${clockText(entry.resumedAt)}. You were asked to stop while it was paused, and nothing was cut off. Continue where you left off.`;
-
-const restsOnModel = (error: Thread["lastError"], now: number): boolean =>
-  error?.kind === "modelUnavailable" && !error.retryable && now - error.at < MODEL_ERROR_REST_MS;
 
 /** What pauses take from the rest of the service. */
 export interface PausesDeps {
@@ -71,12 +43,7 @@ export interface PausesDeps {
     workspaceId: WorkspaceId,
     orchestratorId: ThreadId | undefined,
   ) => Effect.Effect<void>;
-  readonly wake: (
-    workspaceId: WorkspaceId,
-    reason: string,
-    withoutDiff?: boolean,
-    about?: Omit<PendingReason, "reason">,
-  ) => Effect.Effect<void>;
+  readonly wake: Wake;
   readonly armAlarms: (workspaceId: WorkspaceId) => Effect.Effect<void>;
   readonly noteForNextDigest: Features["noteForNextDigest"];
   readonly armLimitResume: (workspaceId: WorkspaceId) => Effect.Effect<void>;
@@ -96,9 +63,7 @@ export const makePauses = (kit: OrchestrationKit, deps: PausesDeps) => {
     orchestrationChanged,
     recovering,
     hub,
-    recoveryTimers,
     signals,
-    selfResumed,
     findThread,
     runtimes,
     updateOutbox,
@@ -107,10 +72,11 @@ export const makePauses = (kit: OrchestrationKit, deps: PausesDeps) => {
     orchestratorState,
     listeningWorkspace,
     releaseSetAside,
-    limitReadings,
   } = kit;
   const { cancelDelivery, wake, armAlarms, noteForNextDigest, armLimitResume, abandonHandoff } =
     deps;
+  const recovery = makeRecovery(kit, { wake, armAlarms });
+  const { armRecovery, endRecovery } = recovery;
 
   const quarantineOutbox = (workspaceId: WorkspaceId) =>
     Effect.gen(function* () {
@@ -131,7 +97,7 @@ export const makePauses = (kit: OrchestrationKit, deps: PausesDeps) => {
     });
 
   const STOPPED_ON_ERROR_NEXT =
-    "Sort that out, then resume it from its chat. Gram also tries again by itself from time to time.";
+    "Sort that out, then resume it from its chat. Gram also tries again by itself, at most 8 hours apart.";
 
   const PAUSE_TITLES: Record<PauseReason, string> = {
     user: "Orchestration paused",
@@ -144,6 +110,7 @@ export const makePauses = (kit: OrchestrationKit, deps: PausesDeps) => {
     reason: PauseReason,
     detail?: string,
     replaces?: PauseReason | "any",
+    retries = false,
   ) =>
     Effect.gen(function* () {
       const at = yield* Clock.currentTimeMillis;
@@ -155,14 +122,20 @@ export const makePauses = (kit: OrchestrationKit, deps: PausesDeps) => {
             if (
               current.paused !== undefined &&
               replaces !== "any" &&
-              current.paused.reason !== replaces
+              current.paused.reason !== replaces &&
+              !(reason === "user" && userCanPause(current.paused))
             ) {
               return current;
             }
             taken = true;
             return {
               ...current,
-              paused: { reason, ...(detail === undefined ? {} : { detail }), at },
+              paused: {
+                reason,
+                ...(detail === undefined ? {} : { detail }),
+                at,
+                ...(retries ? { retries } : {}),
+              },
             };
           })
           .pipe(Effect.orElseSucceed(() => undefined)),
@@ -196,12 +169,15 @@ export const makePauses = (kit: OrchestrationKit, deps: PausesDeps) => {
       yield* Effect.logInfo("orchestration paused").pipe(
         Effect.annotateLogs({ workspaceId, reason }),
       );
-      if (reason === "user") yield* haltWorkspace(workspaceId);
+      if (reason === "user") {
+        yield* endRecovery(workspaceId);
+        yield* haltWorkspace(workspaceId);
+      }
       yield* forwardQuestionsInTriageToTheUser(workspaceId, at);
       yield* workspacesChanged;
       yield* orchestrationChanged(workspaceId);
       if (reason === "user" || reason === "parked") return;
-      const recoverable = reason === "deliveryFailed" && detail === IN_ERROR_DETAIL;
+      const recoverable = state.paused !== undefined && recoverablePause(state.paused);
       const told = recoverable && recovering.has(workspaceId);
       if (recoverable) yield* armRecovery(workspaceId);
       else if (recovering.has(workspaceId)) yield* endRecovery(workspaceId);
@@ -225,92 +201,6 @@ export const makePauses = (kit: OrchestrationKit, deps: PausesDeps) => {
       };
       const reader = readableByOfWorkspace(workspaceId, holder);
       yield* reader === undefined ? hub.publish(notice) : hub.publishTo(personKey(reader), notice);
-    });
-
-  const armRecovery = (workspaceId: WorkspaceId) =>
-    Effect.suspend(() => {
-      const looks = recovering.get(workspaceId) ?? 0;
-      recovering.set(workspaceId, looks);
-      return FiberMap.run(
-        recoveryTimers,
-        workspaceId,
-        Effect.sleep(RECOVERY_DELAYS[looks] ?? RECOVERY_DELAYS.at(-1)!).pipe(
-          Effect.andThen(signals.offer({ type: "recoveryDue", workspaceId })),
-        ),
-      );
-    }).pipe(Effect.asVoid);
-
-  const endRecovery = (workspaceId: WorkspaceId) =>
-    Effect.suspend(() => {
-      recovering.delete(workspaceId);
-      selfResumed.delete(workspaceId);
-      return FiberMap.remove(recoveryTimers, workspaceId);
-    });
-
-  const onRecoveryDue = (workspaceId: WorkspaceId) =>
-    Effect.gen(function* () {
-      const state = yield* findWorkspace(workspaceId);
-      if (state?.paused === undefined || !inErrorPause(state.paused))
-        return yield* endRecovery(workspaceId);
-      const holder = state.workspace.orchestratorThreadId;
-      const thread = holder === undefined ? undefined : yield* findThread(holder);
-      if (thread === undefined) return yield* endRecovery(workspaceId);
-      if (thread.parked) return yield* armRecovery(workspaceId);
-      if (restsOnModel(thread.lastError, yield* Clock.currentTimeMillis)) {
-        recovering.set(workspaceId, (recovering.get(workspaceId) ?? 0) + 1);
-        return yield* armRecovery(workspaceId);
-      }
-      const status = yield* runtimes
-        .status(thread.id)
-        .pipe(Effect.orElseSucceed((): WorkerFacts["status"] => "cold"));
-      if (status === "ended") return yield* endRecovery(workspaceId);
-      recovering.set(workspaceId, (recovering.get(workspaceId) ?? 0) + 1);
-      let lifted = false;
-      yield* store
-        .updateWorkspace(workspaceId, (current) => {
-          if (current.paused?.reason !== "deliveryFailed") return current;
-          lifted = true;
-          const { paused: _, ...rest } = current;
-          return rest;
-        })
-        .pipe(Effect.orElseSucceed(() => undefined));
-      if (!lifted) return yield* endRecovery(workspaceId);
-      selfResumed.add(workspaceId);
-      yield* updateOutbox(workspaceId, (outbox) => [{ ...outbox, failures: 0 }, undefined]);
-      yield* store.appendOrchestrationEvent(workspaceId, {
-        at: yield* Clock.currentTimeMillis,
-        kind: "resume",
-        data: { by: "recovery" },
-      });
-      yield* Effect.logInfo("orchestration resuming by itself").pipe(
-        Effect.annotateLogs({ workspaceId, looks: recovering.get(workspaceId) ?? 0 }),
-      );
-      yield* workspacesChanged;
-      yield* orchestrationChanged(workspaceId);
-      yield* wake(workspaceId, "the orchestrator could be reached again", true);
-      yield* armAlarms(workspaceId);
-    });
-
-  const recoverAtHeadroom = (workspaceId: WorkspaceId) =>
-    Effect.gen(function* () {
-      if (Option.isNone(limitReadings)) return;
-      const state = yield* findWorkspace(workspaceId);
-      if (state?.paused === undefined || !inErrorPause(state.paused)) return;
-      const holder = state.workspace.orchestratorThreadId;
-      const thread = holder === undefined ? undefined : yield* findThread(holder);
-      const error = thread?.lastError;
-      if (thread === undefined || error?.kind !== "rateLimit") return;
-      if (thread.parked || thread.limitWait?.cancelled === true) return;
-      const now = yield* Clock.currentTimeMillis;
-      const readings = (yield* limitReadings.value.current).map((record) => ({
-        ...record,
-        accountScope: undefined,
-      }));
-      if (!limitClearedBy(readings, accountOf(thread.model), error.at, now)) return;
-      yield* Effect.logInfo("the limit that stopped the orchestrator no longer applies").pipe(
-        Effect.annotateLogs({ workspaceId }),
-      );
-      yield* onRecoveryDue(workspaceId);
     });
 
   const haltWorkspace = (workspaceId: WorkspaceId) =>
@@ -594,7 +484,8 @@ export const makePauses = (kit: OrchestrationKit, deps: PausesDeps) => {
           store.updateWorkspaceAudited(
             workspaceId,
             (current) => {
-              if ((current.paused !== undefined) === paused) return undefined;
+              if (paused ? !userCanPause(current.paused) : current.paused === undefined)
+                return undefined;
               if (paused) return { ...current, paused: { reason: "user" as const, at } };
               lifted = current.paused;
               const { paused: _, ...rest } = current;
@@ -623,15 +514,13 @@ export const makePauses = (kit: OrchestrationKit, deps: PausesDeps) => {
       if (!holder.parked && state.paused?.reason === "parked") {
         yield* setPaused(workspaceId, false).pipe(Effect.ignore);
       }
+      yield* recovery.recoverOnChange(workspaceId);
     });
 
   return {
+    ...recovery,
     quarantineOutbox,
     pause,
-    armRecovery,
-    endRecovery,
-    onRecoveryDue,
-    recoverAtHeadroom,
     armPauseResumes,
     forgetStopped,
     recordHeldStop,

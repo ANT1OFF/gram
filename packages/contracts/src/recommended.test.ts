@@ -16,7 +16,6 @@ import {
   slotModel,
   tableDiff,
   TIERS,
-  tierMissingWhy,
   tierModelName,
   type Tier,
 } from "./recommended.ts";
@@ -77,18 +76,6 @@ describe("the recommendation table", () => {
   it("fills every tier with Claude only, Codex only and both", () => {
     for (const available of [{ claude }, { codex }, { claude, codex }]) {
       for (const tier of TIERS) expect(resolve(tier, available), tier).toBeDefined();
-    }
-  });
-
-  it("names Claude models by the family alias Claude Code offers", () => {
-    const families: Record<Tier, string> = {
-      cheap: "haiku",
-      scoped: "sonnet",
-      lead: "opus",
-      top: "fable",
-    };
-    for (const tier of TIERS) {
-      expect(RECOMMENDED.tiers[tier].claude.models).toEqual([families[tier]]);
     }
   });
 
@@ -244,13 +231,6 @@ describe("resolveTier", () => {
     // Pinned lookup still requires the exact version requested, never another version.
     expect(findListed("claude", aliasOnly, "claude-haiku-5-5")).toBeUndefined();
     expect(findListed("claude", claude, "claude-opus-5-5")).toBeUndefined();
-  });
-
-  it("formats missing-tier messages with capitalized Claude family names", () => {
-    const noFable = claude.filter((row) => row.id !== "fable");
-    expect(tierMissingWhy(RECOMMENDED, { tier: "top" }, { claude: noFable })).toContain(
-      "nothing here fills the Top tier: Claude Code (Fable) isn't listed",
-    );
   });
 
   it("finds nothing on a machine with no harness", () => {

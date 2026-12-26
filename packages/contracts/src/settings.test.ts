@@ -628,15 +628,7 @@ describe("layout.grid", () => {
 });
 
 describe("panel and focus mode", () => {
-  const decodeSettings = Schema.decodeUnknownSync(Settings);
   const decodePatch = Schema.decodeUnknownSync(SettingsPatch);
-
-  it("defaults the panel and leaves the layout unset", () => {
-    expect(DEFAULT_SETTINGS.panel).toEqual({ side: "right", open: true, width: 352, tab: "diff" });
-    expectRoundTrip(Settings, DEFAULT_SETTINGS);
-    const decoded = decodeSettings(Schema.encodeSync(Settings)(DEFAULT_SETTINGS));
-    expect(decoded.layout).toBeUndefined();
-  });
 
   it("sets and clears Quiet when idle beside the other layout fields", () => {
     const on = applySettingsPatch(

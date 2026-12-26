@@ -64,7 +64,8 @@ import type { ThreadWaitsShape } from "../waits/service.ts";
 import type { TurnActivity } from "./turn-activity.ts";
 import type { FeedWriter } from "./feed-writer.ts";
 import type { OutwardTurnsShape } from "./outward-turns.ts";
-import { incidentAfter, withIncident, type MachineLostNote } from "./machine-incident.ts";
+import { type InputUndelivered, keptWords } from "./undelivered.ts";
+import { type MachineLostNote, withError } from "./machine-incident.ts";
 
 /** What a thread's turns and status read and change beside its `Runtime`. */
 export interface TurnLifecycleDeps {
@@ -89,10 +90,11 @@ export interface TurnLifecycleDeps {
   readonly setRetrying: (rt: Runtime, retrying: boolean, detail?: string) => Effect.Effect<void>;
   readonly clearPendingRequests: (rt: Runtime, reason: string) => Effect.Effect<void>;
   /**
-   * The name of the joined machine the thread runs on, while it is offline: a failure then is the
-   * machine's (`Thread.machineIncident`). Absent where there are no joined machines.
+   * The name of the joined machine the thread runs on, while it is offline or said that it is about
+   * to stop: a failure then is the machine's (`Thread.machineIncident`). Absent where there are no
+   * joined machines.
    */
-  readonly awayMachine?: (thread: Thread) => string | undefined;
+  readonly awayMachine?: (thread: Thread, stopping?: boolean) => string | undefined;
   readonly restoreGate?: ((thread: Thread) => "wait" | "blocked" | undefined) | undefined;
   /**
    * What each open turn does outwardly (`OutwardTurns`), begun with the turn and ended with it,
@@ -255,7 +257,12 @@ export const makeTurnLifecycle = ({
       yield* setStatus(rt, "error", text ?? detail);
     });
 
-  const keepError = (rt: Runtime, error: ThreadError | undefined, lost?: MachineLostNote) =>
+  const keepError = (
+    rt: Runtime,
+    error: ThreadError | undefined,
+    lost?: MachineLostNote,
+    stopping?: boolean,
+  ) =>
     Effect.gen(function* () {
       const thread = yield* store.getThread(rt.threadId).pipe(Effect.option);
       if (Option.isNone(thread)) return undefined;
@@ -267,22 +274,31 @@ export const makeTurnLifecycle = ({
         return undefined;
       const at = yield* Clock.currentTimeMillis;
       const away =
-        error === undefined || lost !== undefined ? undefined : awayMachine?.(thread.value);
+        error === undefined || lost !== undefined
+          ? undefined
+          : awayMachine?.(thread.value, stopping);
       const next = yield* store
-        .updateThread(rt.threadId, (current) => {
-          const { lastError: _, machineIncident: __, ...rest } = current;
-          if (error === undefined) return rest;
-          const incident = incidentAfter(current, at, lost, away);
-          return {
-            ...rest,
-            lastError: withIncident(error, incident),
-            ...(incident === undefined ? {} : { machineIncident: incident }),
-          };
-        })
+        .updateThread(rt.threadId, (current) => withError(current, error, at, lost, away))
         .pipe(Effect.orDie);
       yield* publishUpsert(next);
       yield* followSpendCap(waits, rt.threadId, thread.value.lastError, next.lastError, at);
       return next.lastError;
+    });
+
+  const failUndelivered = (rt: Runtime, lost: InputUndelivered) =>
+    Effect.gen(function* () {
+      const text = keptWords(lost);
+      const thread = yield* store.getThread(rt.threadId).pipe(Effect.option);
+      if (Option.isSome(thread) && awayMachine?.(thread.value, lost.stopping) !== undefined) {
+        const at = yield* Clock.currentTimeMillis;
+        yield* keepError(
+          rt,
+          { kind: "unknown", retryable: true, text, at },
+          undefined,
+          lost.stopping,
+        );
+      }
+      yield* setStatus(rt, "error", text);
     });
 
   const recordFailure = (
@@ -695,6 +711,7 @@ export const makeTurnLifecycle = ({
     setStatus,
     failUnavailable,
     keepError,
+    failUndelivered,
     recordFailure,
     publishFailure,
     scheduleActivity,

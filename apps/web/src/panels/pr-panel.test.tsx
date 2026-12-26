@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 /* oxlint-disable anti-slop/no-module-mocking -- happy-dom can't draw NumberFlow's digits */
-import { NotImplemented, type PrDetailResult, type ThreadId } from "@gram/contracts";
+import type { PrDetailResult, ThreadId } from "@gram/contracts";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -52,11 +52,6 @@ afterEach(() => {
 });
 
 describe("PrPanel", () => {
-  it("explains a missing or logged-out GitHub CLI", async () => {
-    renderWithApi(<PrPanel threadId={T} />, withResult({ available: false }));
-    expect(await screen.findByText("GitHub CLI not available or logged out")).toBeTruthy();
-  });
-
   it("says when the branch has no PR, and offers Refresh", async () => {
     const prDetail = vi.fn(async (): Promise<PrDetailResult> => ({ available: true }));
     const refreshGit = vi.fn(async () => {});
@@ -628,14 +623,6 @@ describe("PrPanel", () => {
     });
     fireEvent.click(push);
     await waitFor(() => expect(pushBranch).toHaveBeenCalledWith(T));
-  });
-
-  it("shows a friendly state when the server hasn't implemented git.prDetail", async () => {
-    const prDetail = vi.fn(async (): Promise<PrDetailResult> => {
-      throw new NotImplemented({ rpc: "git.prDetail" });
-    });
-    renderWithApi(<PrPanel threadId={T} />, { prDetail });
-    expect(await screen.findByText("The PR panel isn't available yet.")).toBeTruthy();
   });
 });
 

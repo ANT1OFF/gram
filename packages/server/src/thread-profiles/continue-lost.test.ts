@@ -110,7 +110,7 @@ describe("carrying on a turn its machine took with it", () => {
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 
-  it.effect("owes nothing for a machine lost more than an hour ago", () =>
+  it.effect("still owes it two hours later, as long as a new machine may take", () =>
     Effect.gen(function* () {
       const { store, thread, lost, move } = yield* running();
       yield* move;
@@ -119,6 +119,19 @@ describe("carrying on a turn its machine took with it", () => {
         machineIncident: { at: 1, machine: "Sandbox", state: "lost" as const },
       }));
       yield* TestClock.adjust("2 hours");
+      expect(yield* lost.owed(failed)).toBe(true);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("owes nothing for a machine lost more than three hours ago", () =>
+    Effect.gen(function* () {
+      const { store, thread, lost, move } = yield* running();
+      yield* move;
+      const failed = yield* store.updateThread(thread.id, (current) => ({
+        ...current,
+        machineIncident: { at: 1, machine: "Sandbox", state: "lost" as const },
+      }));
+      yield* TestClock.adjust("181 minutes");
       expect(yield* lost.owed(failed)).toBe(false);
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );

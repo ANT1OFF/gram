@@ -622,6 +622,11 @@ export const OutboxState = Schema.Struct({
   limited: Schema.optionalKey(OrchestratorLimit),
   /** Workers the user's last resume hasn't let go of yet, soonest first; absent with none. */
   resuming: Schema.optionalKey(Schema.Array(PauseResume)),
+  /**
+   * The looks an orchestrator in error has had, and when the next is due (epoch ms): kept so that a
+   * server stopped between them goes on with the growing waits. Absent when it isn't recovering.
+   */
+  recovery: Schema.optionalKey(Schema.Struct({ looks: Schema.Int, at: Schema.Number })),
   /** The workers' questions, open and closed, oldest first; absent with none. */
   questions: Schema.optionalKey(Schema.Array(StoredWorkerQuestion)),
   /** The number of the last question id handed out (`WQ<n>`); absent before the first. */

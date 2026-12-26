@@ -16,7 +16,7 @@ describe.each(["antigravity", "grok"] as const)("%s leaving Bypass", (agent) => 
             request: async (method: string) => {
               if (method === "session/new") return { sessionId: "session" };
               if (method !== "session/prompt") return {};
-              const command = `ls /data/${agent}-owned-home`;
+              const command = `touch /data/${agent}-owned-home/x`;
               answers.push(
                 await handlers.request("session/request_permission", {
                   sessionId: "session",

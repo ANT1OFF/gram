@@ -5,6 +5,7 @@ import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "@effect/vitest";
+import { vi } from "vitest";
 import * as NodeSocket from "@effect/platform-node/NodeSocket";
 import {
   HOST_PROTOCOL_VERSION,
@@ -21,6 +22,7 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Redacted from "effect/Redacted";
 import * as References from "effect/References";
+import { waitFor } from "../runtime/test-harness.ts";
 import { HttpServerRequest, HttpServerResponse } from "../platform/unstable.ts";
 import {
   claudeTokenCaptureFor,
@@ -177,6 +179,10 @@ const fakeProcess = () => {
   };
   return {
     process,
+    ready: waitFor(
+      "capture listeners",
+      Effect.sync(() => exits.length > 0 && data.length > 0),
+    ),
     print: (chunk: string) => data.forEach((listener) => listener(chunk)),
     exit: () => exits.forEach((listener) => listener()),
     written,
@@ -184,7 +190,11 @@ const fakeProcess = () => {
   };
 };
 
-const settle = Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 20)));
+const waitForSend = (capture: ClaudeTokenCapture) =>
+  waitFor(
+    "capture to finish",
+    Effect.sync(() => !capture.busy()),
+  );
 
 describe("the setup-token capture", () => {
   it.effect("sends the token to each consented machine and keeps it out of every view", () =>
@@ -202,7 +212,7 @@ describe("the setup-token capture", () => {
         joinOf: () => "join",
       });
       const { captureId } = yield* capture.begin(["m-a", "m-refuses"]);
-      yield* settle;
+      yield* fake.ready;
       const views: Array<CaptureView | undefined> = [capture.view(captureId)];
       fake.print("Paste code here if prompted > ");
       views.push(capture.view(captureId));
@@ -212,7 +222,7 @@ describe("the setup-token capture", () => {
       fake.print(`\r\n${FAKE_TOKEN}\r\n`);
       views.push(capture.view(captureId));
       expect(fake.killed()).toBe(true);
-      yield* settle;
+      yield* waitForSend(capture);
       const done = capture.view(captureId);
       views.push(done);
       expect(done).toEqual({
@@ -244,7 +254,7 @@ describe("the setup-token capture", () => {
         joinOf: () => "join",
       });
       const first = yield* capture.begin(["m-a"]);
-      yield* settle;
+      yield* ended.ready;
       ended.print("error: not signed in\r\n");
       ended.exit();
       expect(capture.view(first.captureId)).toMatchObject({ state: "failed" });
@@ -257,13 +267,19 @@ describe("the setup-token capture", () => {
         joinOf: () => "join",
       });
       const run = yield* second.begin(["m-a"]);
-      yield* settle;
+      yield* cancelled.ready;
       expect(second.cancel(run.captureId)).toBe(true);
       expect(cancelled.killed()).toBe(true);
       // A token printed after the cancel is ignored.
       cancelled.print(`${FAKE_TOKEN}\r\n`);
       expect(second.view(run.captureId)).toEqual({ state: "cancelled" });
 
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          vi.useRealTimers();
+        }),
+      );
       const slow = fakeProcess();
       const third = yield* makeClaudeTokenCapture({
         start: () => slow.process,
@@ -273,12 +289,14 @@ describe("the setup-token capture", () => {
         timeoutMs: 5,
       });
       const late = yield* third.begin(["m-a"]);
-      yield* settle;
-      yield* settle;
+      yield* slow.ready;
+      vi.advanceTimersByTime(4);
+      expect(third.view(late.captureId)?.state).toBe("waiting");
+      vi.advanceTimersByTime(1);
       expect(third.view(late.captureId)).toMatchObject({ state: "failed" });
       expect(slow.killed()).toBe(true);
       slow.print(`${FAKE_TOKEN}\r\n`);
-      yield* settle;
+      yield* waitForSend(third);
       expect(sends).toEqual([]);
       // Another page doesn't see a run by a guessed id.
       expect(third.view("someone-else")).toBeUndefined();
@@ -524,6 +542,7 @@ describe("the machines routes for the token", () => {
       );
       replies.push(started.text);
       const { captureId } = JSON.parse(started.text) as { captureId: string };
+      yield* fake.ready;
       fake.print("Paste code here if prompted > ");
       // Only a printable code reaches the command: no control characters.
       const control = yield* post(
@@ -539,7 +558,7 @@ describe("the machines routes for the token", () => {
       );
       expect(fake.written).toEqual(["abc#def\r"]);
       fake.print(`${FAKE_TOKEN}\r\n`);
-      yield* settle;
+      yield* waitForSend(capture);
       const status = yield* post(hosts, MACHINES_TOKEN_STATUS_PATH, { captureId }, capture);
       replies.push(status.text);
       expect(JSON.parse(status.text)).toEqual({

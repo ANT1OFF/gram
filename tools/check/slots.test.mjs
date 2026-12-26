@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -31,8 +31,9 @@ const owner = (pid = process.pid) => ({ pid, host: hostname(), cwd: "/w", since:
 
 /** A pid that was ours and has certainly exited. */
 const deadPid = () =>
-  new Promise((resolve) => {
-    const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
+  new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["--version"], { stdio: "ignore" });
+    child.once("error", reject);
     child.once("exit", () => resolve(child.pid));
   });
 
@@ -66,17 +67,21 @@ describe("check slots", () => {
     expect(JSON.parse(readFileSync(join(claimed, "owner.json"), "utf8")).pid).toBe(process.pid);
 
     const other = fresh();
-    mkdirSync(join(other, "slot-0"));
-    expect(tryClaim({ dir: other, slots: 1, owner: owner(), graceMs: 60_000 })).toBeUndefined();
+    const slot = join(other, "slot-0");
+    mkdirSync(slot);
+    const deadline = statSync(slot).mtimeMs + 60_000;
+    expect(
+      tryClaim({ dir: other, slots: 1, owner: owner(), graceMs: 60_000, now: deadline }),
+    ).toBeUndefined();
     expect(
       tryClaim({
         dir: other,
         slots: 1,
         owner: owner(),
-        now: Date.now() + 120_000,
+        now: deadline + 1,
         graceMs: 60_000,
       }),
-    ).toBe(join(other, "slot-0"));
+    ).toBe(slot);
   });
 
   it("never reclaims another machine's slot on a shared cache", () => {
@@ -92,18 +97,18 @@ describe("check slots", () => {
   it("waits for a held slot and takes it once released", async () => {
     const dir = fresh();
     const releaseFirst = await acquireSlot({ dir, slots: 1, pollMs: 10 });
-    let waitedFor;
+    const blocked = Promise.withResolvers();
     let secondHeld = false;
     const second = acquireSlot({
       dir,
       slots: 1,
-      pollMs: 10,
-      onWait: (who) => (waitedFor = who),
+      pollMs: 1,
+      onWait: blocked.resolve,
     }).then((free) => {
       secondHeld = true;
       return free;
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    const waitedFor = await blocked.promise;
     expect(secondHeld).toBe(false);
     expect(waitedFor?.[0]?.pid).toBe(process.pid);
     releaseFirst();

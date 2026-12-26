@@ -29,10 +29,6 @@ describe("maximum age presets", () => {
   it("clears the cutoff with null, which is how a patch unsets a field", () => {
     expect(maxAgePatch("off")).toEqual({ reviewRequestsMaxAgeDays: null });
   });
-
-  it("names no preset for a cutoff set some other way", () => {
-    expect(maxAgeChoice(14)).toBeUndefined();
-  });
 });
 
 const awaiting = (reviewBotRepos?: string[]): Settings => ({

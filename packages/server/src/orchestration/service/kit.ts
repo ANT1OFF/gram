@@ -171,15 +171,22 @@ export interface OutsideRepo {
 export const repoLabel = (repo: OutsideRepo): string =>
   repo.unknown === true ? `${repo.name} (${repo.root})` : repo.name;
 
-/** The `deliveryFailed` pause for an orchestrator in error: the one a recovery lifts by itself. */
+/** The `deliveryFailed` pause for an orchestrator in error, which a recovery lifts by itself. */
 export const IN_ERROR_DETAIL =
   "The orchestrator thread is in error. Open it to see why, then resume; Gram also tries again by itself from time to time.";
 
-/** Whether a stored pause is the in-error one. */
-export const inErrorPause = (paused: {
+/** Whether a recovery lifts a stored pause: by its words too, for one stored before `retries`. */
+export const recoverablePause = (paused: {
   readonly reason: string;
   readonly detail?: string | undefined;
-}) => paused.reason === "deliveryFailed" && paused.detail === IN_ERROR_DETAIL;
+  readonly retries?: boolean | undefined;
+}) =>
+  paused.reason === "deliveryFailed" &&
+  (paused.retries === true || paused.detail === IN_ERROR_DETAIL);
+
+/** Whether the user's own pause takes the place of what stands, so that no recovery lifts it. */
+export const userCanPause = (paused: Parameters<typeof recoverablePause>[0] | undefined) =>
+  paused === undefined || recoverablePause(paused);
 /** Why an approved change by chat was refused: what it was approved against has moved. */
 export const CHARTER_MOVED =
   "This workspace's settings changed after the card was shown, so what was approved no longer matches; nothing changed.";

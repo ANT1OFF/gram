@@ -19,7 +19,8 @@ import { MergeFreezes, MergeFreezesNone } from "../git/merge-freezes.ts";
 import { MergeWhenReadyLive } from "../git/merge-when-ready.ts";
 import { GitStatePublisherLive } from "../git/publisher.ts";
 import { RunMonitorLive } from "../git/run-monitor.ts";
-import { makeRepo, removeDir, run, tempDir } from "../git/test-repo.ts";
+import { removeDir, run, tempDir } from "../git/test-repo.ts";
+import { worldRepo } from "../orchestration/test-git.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import type { FakeAgentControlShape } from "../runtime/fake-agent.ts";
 import { makeRuntimeTestLayer, RuntimeTestLayer, TEST_CONFIG } from "../runtime/test-harness.ts";
@@ -225,7 +226,7 @@ afterAll(() => {
 export const liveThread = Effect.gen(function* () {
   const dir = tempDir();
   dirs.push(dir);
-  const repo = makeRepo(dir);
+  const repo = worldRepo(dir);
   const runtimes = yield* ThreadRuntimes;
   const registry = yield* AppToolRegistry;
   const store = yield* ThreadStore;

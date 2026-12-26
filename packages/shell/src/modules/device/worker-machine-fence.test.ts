@@ -5,7 +5,7 @@ import type { HostedDiscovery } from "@gram/contracts";
 import { describe, expect, it, vi } from "vitest";
 import type { TokenKeeper } from "./hosted.ts";
 import type { HostedDevice } from "./hosted-device.ts";
-import { ANOTHER_ACCOUNT, hostedWorkerMachines } from "./hosted-worker-machines.ts";
+import { ANOTHER_ACCOUNT, hostedWorkerMachines, NOT_IN_USE } from "./hosted-worker-machines.ts";
 import { makeWorkerMachineRelays } from "./serve-machines.ts";
 import { devicePrivateKeyFrom, generateDeviceKey } from "./keys.ts";
 import { STOP_TOO_LATE, SUPERSEDED } from "./worker-machine-fence.ts";
@@ -26,11 +26,17 @@ const discovery = {
  * answers wait on `answer`, recording each request as it goes out.
  */
 const setup = (
-  gates: { renewed?: Promise<void>; answer?: Promise<void>; stopStatus?: number } = {},
+  gates: {
+    renewed?: Promise<void>;
+    answer?: Promise<void>;
+    stopStatus?: number;
+    held?: () => boolean;
+  } = {},
 ) => {
   const sent: string[] = [];
   const keeper = {
     subject: "ada",
+    holds: () => gates.held?.() ?? true,
     token: async () => {
       await gates.renewed;
       return {
@@ -67,6 +73,21 @@ const setup = (
 };
 
 const waitFor = (done: () => boolean) => vi.waitUntil(done, { timeout: 2_000, interval: 2 });
+
+describe("a call this machine makes by itself", () => {
+  it("is sent only with a token already held, so it never renews a sign-in nobody uses", async () => {
+    let held = false;
+    const { machines, sent } = setup({ held: () => held });
+    const list = (ifHeld?: boolean) =>
+      machines.workerMachineCall(ORIGIN, "machines", { all: true }, undefined, MARK, ifHeld);
+    expect(await list(true)).toEqual(NOT_IN_USE);
+    expect(sent).toEqual([]);
+    expect((await list()).ok).toBe(true);
+    held = true;
+    expect((await list(true)).ok).toBe(true);
+    expect(sent).toEqual(["machines", "machines"]);
+  });
+});
 
 describe("a worker machine's stop, as the app sends it", () => {
   it("is dropped when a newer start of its name comes while it waits to go out", async () => {

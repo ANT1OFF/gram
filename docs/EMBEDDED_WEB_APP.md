@@ -916,7 +916,8 @@ For records and trees at scale:
 - `DataTable<T>`: a table with headers that sort it. `columns` (`{ id, header, cell(row),
   sortValue?, align?, width?, hideOnPhone? }`, the `DataTableColumn<T>` type), `rows`, `rowKey`,
   `label`, and the sort kept by you (`sort`, `onSortChange`) or by it (`defaultSort`).
-  `onRowOpen` makes each row open with a click or Enter, `selectedKey` draws one as chosen,
+  `onRowOpen` makes each row open with a click, or from its first cell, which becomes a button;
+  `rowLink(row, { className, children })` draws that cell as your own link instead. `selectedKey` draws one as chosen,
   `empty` shows when there are no rows, and `maxHeight` gives it its own scroll with the header
   kept in view. Rows whose sort value is missing stay at the end.
 - `TreeChart`: the same `TreeNode`s as `TreeList`, drawn top-down as boxes joined by lines, as an

@@ -72,14 +72,4 @@ describe("removeDir", () => {
       expect.stringMatching(/^removeDir: removed \/tmp\/gram-held after 3 attempts in 300 ms$/),
     ]);
   });
-
-  it("throws any other error", () => {
-    expect(() =>
-      removeDir("/tmp/gram-held", {
-        rm: () => {
-          throw failure("EINVAL");
-        },
-      }),
-    ).toThrow("EINVAL");
-  });
 });

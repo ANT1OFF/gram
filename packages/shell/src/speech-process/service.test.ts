@@ -1,5 +1,5 @@
 import type { SpeechServerMessage } from "@gram/contracts";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createUtterance, planClip } from "./accurate.ts";
 import type { SpeechAccuratePaths, SpeechModelPaths, SpeechProcessMessage } from "./protocol.ts";
@@ -302,7 +302,7 @@ describe("speech service", () => {
 /** The accurate pass: speech is any sample of 1, and the text says how many frames of it it heard. */
 const fakePass = (
   calls: string[] = [],
-  delay: Promise<void> = Promise.resolve(),
+  delay: () => Promise<void> = () => Promise.resolve(),
 ): AccuratePass => ({
   segments: (samples) => {
     const segments: { start: number; end: number }[] = [];
@@ -318,7 +318,7 @@ const fakePass = (
     return segments;
   },
   transcribe: async (samples) => {
-    await delay;
+    await delay();
     const frames = Math.round(samples.filter((sample) => sample === 1).length / 1_600);
     calls.push(`transcribe ${samples.length}`);
     return `Heard ${frames}.`;
@@ -333,8 +333,14 @@ const ACCURATE: SpeechAccuratePaths = {
   vad: "/v/silero_vad_v5.onnx",
 };
 
-const settle = async () => {
-  for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+const heldPass = () => {
+  const entered = Promise.withResolvers<void>();
+  const hold = Promise.withResolvers<void>();
+  const pass = fakePass([], () => {
+    entered.resolve();
+    return hold.promise;
+  });
+  return { pass, transcribing: entered.promise, release: hold.resolve };
 };
 
 const openAccurate = (loadAccurate: SpeechRuntime["loadAccurate"]) => {
@@ -346,17 +352,27 @@ const openAccurate = (loadAccurate: SpeechRuntime["loadAccurate"]) => {
   return { port, logs, toMain, service };
 };
 
+// Flush the queued decoding promises without spending any of the fallback budget.
+const flushDecoding = () => vi.advanceTimersByTimeAsync(0);
+
 describe("speech service, accurate mode", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    return () => {
+      vi.useRealTimers();
+    };
+  });
+
   it("commits the offline model's text for each utterance, trimmed of its silence", async () => {
     const calls: string[] = [];
     const { port, logs } = openAccurate(async () => fakePass(calls));
     port.send({ type: "audio", samples: speech() });
     port.send({ type: "audio", samples: speech() });
     port.send({ type: "audio", samples: silence() });
-    await settle();
+    await flushDecoding();
     port.send({ type: "audio", samples: speech() });
     port.send({ type: "stop" });
-    await settle();
+    await flushDecoding();
     expect(port.sent.slice(1)).toEqual([
       { type: "partial", text: "word" },
       { type: "partial", text: "word word" },
@@ -372,16 +388,15 @@ describe("speech service, accurate mode", () => {
   });
 
   it("holds the next utterance's partials until this one's text has committed", async () => {
-    let release!: () => void;
-    const slow = new Promise<void>((resolve) => (release = resolve));
-    const { port } = openAccurate(async () => fakePass([], slow));
+    const { pass, transcribing, release } = heldPass();
+    const { port } = openAccurate(async () => pass);
     port.send({ type: "audio", samples: speech() });
     port.send({ type: "audio", samples: silence() });
     port.send({ type: "audio", samples: speech() });
-    await settle();
+    await transcribing;
     expect(port.sent.at(-1)).toEqual({ type: "partial", text: "word" });
     release();
-    await settle();
+    await flushDecoding();
     expect(port.sent.slice(2)).toEqual([
       { type: "final", text: "Heard 1.", reason: "endpoint" },
       { type: "partial", text: "word" },
@@ -397,7 +412,7 @@ describe("speech service, accurate mode", () => {
     port.send({ type: "audio", samples: speech() });
     port.send({ type: "audio", samples: silence() });
     port.send({ type: "stop" });
-    await settle();
+    await flushDecoding();
     expect(port.sent.filter((message) => message.type === "final")).toEqual([
       { type: "final", text: "", reason: "stop" },
     ]);
@@ -412,18 +427,17 @@ describe("speech service, accurate mode", () => {
     });
     port.send({ type: "audio", samples: speech() });
     port.send({ type: "stop" });
-    await settle();
+    await flushDecoding();
     expect(port.sent.at(-1)).toEqual({ type: "final", text: "word", reason: "stop" });
     const again = fakePort();
     service.receive(
       { type: "open", sessionId: "s2", model: MODEL, threads: 2, accurate: ACCURATE },
       [again.port],
     );
-    await settle();
     expect(attempts).toBe(2);
   });
 
-  it("loads the pass once and keeps it across sessions until release", async () => {
+  it("loads the pass once and keeps it across sessions until release", () => {
     let loads = 0;
     const { port, service } = openAccurate(async () => {
       loads++;
@@ -435,7 +449,6 @@ describe("speech service, accurate mode", () => {
       { type: "open", sessionId: "s2", model: MODEL, threads: 2, accurate: ACCURATE },
       [second.port],
     );
-    await settle();
     expect(loads).toBe(1);
     service.receive({ type: "release" }, []);
     const third = fakePort();
@@ -443,19 +456,18 @@ describe("speech service, accurate mode", () => {
       { type: "open", sessionId: "s3", model: MODEL, threads: 2, accurate: ACCURATE },
       [third.port],
     );
-    await settle();
     expect(loads).toBe(2);
   });
 
   it("drops what an utterance was still committing when the page cancels", async () => {
-    let release!: () => void;
-    const slow = new Promise<void>((resolve) => (release = resolve));
-    const { port } = openAccurate(async () => fakePass([], slow));
+    const { pass, transcribing, release } = heldPass();
+    const { port } = openAccurate(async () => pass);
     port.send({ type: "audio", samples: speech() });
     port.send({ type: "stop" });
+    await transcribing;
     port.send({ type: "cancel" });
     release();
-    await settle();
+    await flushDecoding();
     expect(port.sent.filter((message) => message.type === "final")).toEqual([]);
     expect(port.closed()).toBe(true);
   });

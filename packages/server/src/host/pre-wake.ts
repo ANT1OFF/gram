@@ -33,7 +33,7 @@ export const DRAFT_TYPED_WITHIN_MS = 10_000;
 export const DRAFT_PRE_WAKE_AGAIN_MS = 10 * 60_000;
 const BACK_LOOK = "1 second";
 
-export type PreWakeReason = "wake" | "draft";
+export type PreWakeReason = "wake" | "draft" | "routine";
 
 export interface MachinePreWakeShape {
   /**
@@ -44,13 +44,22 @@ export interface MachinePreWakeShape {
    * machine started early is stopped when idle like any other.
    */
   readonly ahead: (threadId: ThreadId, until: number, why: PreWakeReason) => Effect.Effect<void>;
+  /**
+   * Whether work can be placed on the thread's machine now. Not while a hosted machine is away,
+   * is being stopped, or puts its threads back after a stop. True wherever asking for the machine
+   * would change nothing, so nobody waits for one that isn't started for them.
+   */
+  readonly isReady: (threadId: ThreadId) => Effect.Effect<boolean>;
 }
 
 export class MachinePreWake extends Context.Service<MachinePreWake, MachinePreWakeShape>()(
   "@gram/server/MachinePreWake",
 ) {
   /** Asks for nothing: as with no layer at all. */
-  static readonly off: MachinePreWakeShape = { ahead: () => Effect.void };
+  static readonly off: MachinePreWakeShape = {
+    ahead: () => Effect.void,
+    isReady: () => Effect.succeed(true),
+  };
   static readonly layer = Layer.effect(
     MachinePreWake,
     Effect.gen(function* () {
@@ -82,15 +91,25 @@ export const makeMachinePreWake = (deps: {
           yield* Effect.sleep(BACK_LOOK);
         }
       });
+    const startable = (threadId: ThreadId) =>
+      Effect.gen(function* () {
+        if (!embeddingOn(yield* store.getSettings)) return undefined;
+        const checkout = effectiveCheckout(yield* store.getThread(threadId));
+        if (isLocalHost(checkout)) return undefined;
+        const id = hostOf(checkout);
+        const machine = remote.machines.get(id) ?? remote.machines.awayOf(id);
+        return machine?.confirmedAt === undefined ? undefined : id;
+      });
+    const isReady: MachinePreWakeShape["isReady"] = (threadId) =>
+      Effect.gen(function* () {
+        const id = yield* startable(threadId);
+        if (id === undefined) return true;
+        return (yield* isBack(id)) && !remote.stops.holding(id) && !remote.stops.resuming(id);
+      }).pipe(Effect.orElseSucceed(() => true));
     const ahead: MachinePreWakeShape["ahead"] = (threadId, until, why) =>
       Effect.gen(function* () {
-        if (!embeddingOn(yield* store.getSettings)) return;
-        const thread = yield* store.getThread(threadId);
-        const checkout = effectiveCheckout(thread);
-        if (isLocalHost(checkout)) return;
-        const id = hostOf(checkout);
-        if ((remote.machines.get(id) ?? remote.machines.awayOf(id))?.confirmedAt === undefined)
-          return;
+        const id = yield* startable(threadId);
+        if (id === undefined || (yield* FiberMap.has(holds, id))) return;
         if (yield* isBack(id)) return;
         const now = yield* Clock.currentTimeMillis;
         if (until <= now) return;
@@ -102,7 +121,7 @@ export const makeMachinePreWake = (deps: {
           onlyIfMissing: true,
         });
       }).pipe(Effect.ignore);
-    return MachinePreWake.of({ ahead });
+    return MachinePreWake.of({ ahead, isReady });
   });
 
 /**

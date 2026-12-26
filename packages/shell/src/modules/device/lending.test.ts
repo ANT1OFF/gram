@@ -92,6 +92,7 @@ const fakeKeeper = (lastsMs: { value: number }, elapsed: () => number) => {
     },
     unsaved: () => false,
     settle: async () => undefined,
+    holds: () => false,
     token: async (scope) => keeper.fresh(scope),
     fresh: async (scope): Promise<TokenFor> => {
       asked.push(scope);

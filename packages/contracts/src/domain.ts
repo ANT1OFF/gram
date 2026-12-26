@@ -805,6 +805,8 @@ export const ThreadProfileBinding = Schema.Struct({
   models: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Absent: whatever it writes is its answer. */
   replies: Schema.optionalKey(ProfileReplies),
+  /** Nobody follows it: a card left unanswered is declined in time. Absent: it waits for a person. */
+  unattended: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ThreadProfileBinding = typeof ThreadProfileBinding.Type;
 

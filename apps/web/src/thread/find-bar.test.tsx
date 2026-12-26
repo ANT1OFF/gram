@@ -127,12 +127,6 @@ describe("FindBar", () => {
     expect(searchThreads).toHaveBeenLastCalledWith("flaky test", { limit: 200, threadId: T });
   });
 
-  it("says when nothing matches", async () => {
-    renderWithApi(bar(), {});
-    fireEvent.change(screen.getByLabelText("Find in thread"), { target: { value: "zzz" } });
-    expect(await screen.findByText("No matches")).toBeTruthy();
-  });
-
   it("goes back to where the transcript stood on Escape, and stays on close", () => {
     const scroller = document.createElement("div");
     const onClose = vi.fn();

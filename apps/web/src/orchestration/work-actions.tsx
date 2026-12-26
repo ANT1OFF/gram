@@ -1,7 +1,8 @@
 import type { ThreadId } from "@gram/contracts";
-import { Check } from "lucide-react";
+import { Check, Rocket } from "lucide-react";
 import { useRef, useState, type RefObject } from "react";
 
+import { useServes } from "@/api/use-serves";
 import { useApi } from "@/api/context";
 import { errorMessage } from "@/api/errors";
 import { openThreadPanel } from "@/components/git-badges";
@@ -14,6 +15,7 @@ import { useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 import { useThreadDialogs } from "@/thread/thread-dialogs-store";
 
+import { useShipStore } from "./work-ship";
 import { reviewablePr, useLooksGood, useSetLooksGood } from "./work-review";
 
 /**
@@ -36,7 +38,11 @@ export function WorkActions({
   size?: "xs" | "default";
 }) {
   const api = useApi();
-  const pr = reviewablePr(useThreadsStore((s) => s.byId[worker]));
+  const summary = useThreadsStore((s) => s.byId[worker]);
+  const pr = reviewablePr(summary);
+  const workspaceId = summary?.thread.workspaceId;
+  const pinned = useServes("pr.mergeReviewed");
+  const shipping = useShipStore((s) => workspaceId && s.runs[workspaceId]?.running);
   const approved = useLooksGood();
   const good = pr !== undefined && approved.has(pr.key);
   const setGood = useSetLooksGood();
@@ -45,13 +51,19 @@ export function WorkActions({
   const goodKeys = useShortcutHint("work.good");
   const changeKeys = useShortcutHint("work.change");
 
-  const say = async (on: boolean) => {
-    if (pr === undefined) return;
-    if (on) onNext();
+  const say = async (on: boolean, confirm = false) => {
+    if (pr === undefined || sending) return;
+    if (on && !confirm) onNext();
+    if (confirm) setSending(true);
     try {
       await setGood(pr.key, on);
+      if (confirm && workspaceId && pinned && pane.current?.isConnected) {
+        useShipStore.getState().show(workspaceId, pr.key);
+      }
     } catch (error) {
       useThreadDialogs.getState().fail(`Couldn't save that: ${errorMessage(error)}`);
+    } finally {
+      if (confirm) setSending(false);
     }
   };
   const send = async () => {
@@ -129,6 +141,7 @@ export function WorkActions({
         size={size}
         variant={good ? "outline" : "default"}
         data-testid="work-looks-good"
+        disabled={sending}
         aria-pressed={good}
         title={withHint(good ? "Take it back" : "Ready to ship", goodKeys)}
         className={size === "xs" ? "h-7 shrink-0" : "h-11 flex-1"}
@@ -137,6 +150,21 @@ export function WorkActions({
         {good && <Check aria-hidden />}
         Looks good
       </Button>
+      {pinned && workspaceId && !good && !shipping && (
+        <Button
+          size={size}
+          variant="outline"
+          data-testid="work-review-ship"
+          aria-label="Looks good, review shipping this change"
+          aria-haspopup="dialog"
+          title="Looks good, review shipping this change"
+          disabled={sending}
+          className={size === "xs" ? "size-7 shrink-0 p-0" : "size-11 shrink-0 p-0"}
+          onClick={() => void say(true, true)}
+        >
+          <Rocket aria-hidden />
+        </Button>
+      )}
     </>
   );
 }

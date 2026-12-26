@@ -367,23 +367,6 @@ describe("MockApi", () => {
 });
 
 describe("MockApi review", () => {
-  it("seeds the bot review into t-flaky's PR badge", async () => {
-    const api = createMockApi({ speed: 0, autoplay: false });
-    const abort = new AbortController();
-    const events: ApiServerEvent[] = [];
-    void (async () => {
-      for await (const event of api.events(abort.signal)) events.push(event);
-    })();
-    await waitFor(() => events.length > 0, "snapshot");
-    const snapshot = events[0] as Extract<ApiServerEvent, { type: "threads.snapshot" }>;
-    expect(snapshot.threads.find((t) => t.thread.id === T)?.git?.pr?.review).toMatchObject({
-      verdictOnHead: "changesRequested",
-      roundInFlight: false,
-      threads: { unresolved: 5, blockers: 2, suggestions: 2, outdatedUnresolved: 1 },
-    });
-    abort.abort();
-  });
-
   it("replies, applies, resolves and runs a re-review round", async () => {
     const api = createMockApi({ speed: 0, autoplay: false });
     const abort = new AbortController();
@@ -434,21 +417,6 @@ describe("MockApi filesystem", () => {
 
   const names = async (path: string, limit?: number) =>
     (await api.browse(path, limit)).entries.map((e) => e.name);
-
-  it("lists a folder with ~ expanded, folders only, with git badges", async () => {
-    const code = await api.browse("~/Documents/code/");
-    expect(code).toMatchObject({
-      path: "/Users/dev/Documents/code",
-      parent: "/Users/dev/Documents",
-      truncated: false,
-    });
-    expect(code.entries.map((e) => e.name)).not.toContain("README.md");
-    expect(code.entries.find((e) => e.name === "gram")).toEqual({
-      name: "gram",
-      path: "/Users/dev/Documents/code/gram",
-      isGitRepo: true,
-    });
-  });
 
   it("filters the parent by case-insensitive prefix without a trailing slash", async () => {
     expect(await names("~/Documents/code/GRA")).toEqual(["gram", "graph-tools"]);

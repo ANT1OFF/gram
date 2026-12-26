@@ -133,6 +133,8 @@ export const OrchestrationPause = Schema.Struct({
   detail: Schema.optionalKey(Schema.String),
   /** Epoch ms. */
   at: Schema.Number,
+  /** Gram lifts it by itself from time to time, to try the orchestrator again. */
+  retries: Schema.optionalKey(Schema.Boolean),
   /** The threads whose turn the user's pause stopped, which the resume tells to continue. */
   stopped: Schema.optionalKey(Schema.Array(ThreadId)),
 });

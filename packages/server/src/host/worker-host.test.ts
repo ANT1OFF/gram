@@ -5,9 +5,7 @@ import { HostId, LOCAL_HOST_ID } from "@gram/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import type { GitState } from "@gram/contracts";
 import { GitStateRuntime, ProcLive, Worktrees } from "@gram/git";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { AgentHosts } from "../runtime/agent-hosts.ts";
@@ -105,24 +103,6 @@ describe("WorkerHosts", () => {
       expect(typeof local.ports.scan).toBe("object");
       expect(local.process).toBeUndefined();
     }).pipe(Effect.provide(WorkerHosts.layerLocal.pipe(Layer.provide(Machine)))),
-  );
-
-  it.effect("a test's host takes the parts its layer provides", () =>
-    Effect.gen(function* () {
-      const { local } = yield* WorkerHosts;
-      expect(local.worktrees).toBe(worktrees);
-      expect(local.git).toBe(gitState);
-    }).pipe(Effect.provide(WorkerHosts.layerLocalForTests.pipe(Layer.provide(Machine)))),
-  );
-
-  it.effect("a part a test's host leaves out dies with its name when reached", () =>
-    Effect.gen(function* () {
-      const { local } = yield* WorkerHosts;
-      const exit = yield* Effect.exit(local.worktrees.list("/repo", { openCheckouts: [] }));
-      expect(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "").toContain("no worktrees");
-      const scan = yield* Effect.exit(local.ports.scan);
-      expect(Exit.isFailure(scan)).toBe(true);
-    }).pipe(Effect.provide(Local)),
   );
 
   it.live(

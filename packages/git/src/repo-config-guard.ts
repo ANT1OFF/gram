@@ -1,6 +1,7 @@
 import * as fs from "node:fs";
 import { devNull } from "node:os";
 import * as nodePath from "node:path";
+import { tryRealPathSync } from "./paths.ts";
 
 export interface ConfigEntry {
   readonly scope: string;
@@ -488,6 +489,27 @@ const lstatOrUndefined = (path: string): fs.BigIntStats | undefined => {
     return fs.lstatSync(path, { bigint: true });
   } catch {
     return undefined;
+  }
+};
+
+/**
+ * Whether git finds no repository from `cwd`: neither it nor a folder above it, by its real path as
+ * git walks it, holds a `.git` or the `HEAD` of a bare one. False when that can't be told.
+ */
+export const outsideRepositories = (cwd: string): boolean => {
+  let dir = tryRealPathSync(cwd);
+  if (dir === undefined) return false;
+  try {
+    for (;;) {
+      for (const name of [".git", "HEAD"])
+        if (fs.lstatSync(nodePath.join(dir, name), { throwIfNoEntry: false }) !== undefined)
+          return false;
+      const parent = nodePath.dirname(dir);
+      if (parent === dir) return true;
+      dir = parent;
+    }
+  } catch {
+    return false;
   }
 };
 

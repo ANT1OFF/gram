@@ -61,14 +61,11 @@ describe("Resume workers on restart", () => {
   });
   it("defaults off", async () => {
     renderToggle(DEFAULT_SETTINGS);
-    await screen.findByRole("switch", { name: "Resume workers on restart" });
-    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(await toggle()).toBe("false");
   });
 
   it("shows an explicit choice", async () => {
     renderToggle(chosen(false));
-    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(await toggle()).toBe("false");
     cleanup();
     renderToggle(chosen(true));

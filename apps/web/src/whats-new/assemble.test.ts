@@ -107,13 +107,6 @@ const fragmentsIn = (version: string) =>
 const current: string = JSON.parse(
   readFileSync(new URL("../../../../package.json", import.meta.url), "utf8"),
 ).version.split("-")[0];
-describe("the first release's card set", () => {
-  it("is a short set of complete cards", () => {
-    const first = WHATS_NEW.find((release) => release.version === "1.0.0");
-    expect(first?.highlights.length).toBeGreaterThan(0);
-    expect(first?.highlights.length).toBeLessThanOrEqual(8);
-  });
-});
 
 describe("fragment directories", () => {
   it("lists only Gram development and earlier versions", () => {

@@ -107,8 +107,7 @@ import { SqlClient, SqlError } from "../platform/unstable.ts";
 import { MigrationsLayer } from "./migrations.ts";
 import { graduatedAppRow, graduatedSuppliedJson, suppliedOverlay } from "./graduated-settings.ts";
 import { noteForeignCheckouts } from "../host/foreign-paths.ts";
-import { orphanCleanups, queuedMessagesCleanup } from "./boot-cleanup.ts";
-import { pruneHistory } from "./history-prune.ts";
+import { cleanUp, queuedMessagesCleanup } from "./boot-cleanup.ts";
 import { armedByOther, reactivatedClaims } from "./pr-claims.ts";
 import { backfillProjectOrigins, originOfRow, originToRecord } from "./project-origins.ts";
 import { notePrivacy, noteReaders } from "../embedding/readable-by.ts";
@@ -161,7 +160,7 @@ import { makeThreadWordRows, type WordsAdded, wordsOfMessage } from "./thread-wo
 import { makeWaitRows } from "./wait-rows.ts";
 import { MergeFence, type PendingMerge } from "./merge-fence.ts";
 import { makeThreadList, rememberedRows } from "./thread-list.ts";
-import { DAY_MS } from "../zone-time.ts";
+import { afterStart } from "../platform/after-start.ts";
 import * as Predicate from "effect/Predicate";
 
 /**
@@ -410,8 +409,6 @@ export interface ActorEventEntry {
 export interface ActorEventRecord extends ActorEventEntry {
   readonly seq: number;
 }
-
-const RESOLVED_WAITS_KEPT_MS = 30 * DAY_MS;
 
 /** A thread's plan and the agent's latest todo list, as `thread_plans` keeps them. */
 export interface ThreadPlanRecord {
@@ -1557,14 +1554,14 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
           }
         });
 
-      yield* tx(
-        Effect.gen(function* () {
-          for (const cleanup of orphanCleanups(sql)) yield* cleanup;
-          yield* sql`DELETE FROM wait_items
-            WHERE resolved_at < ${Date.now() - RESOLVED_WAITS_KEPT_MS}`;
-        }),
+      const openedAt = Date.now();
+      const takenOut = new Set<string>();
+      yield* afterStart(
+        Effect.suspend(() => cleanUp(sql, { now: Date.now(), startedAt: openedAt, takenOut })).pipe(
+          Effect.provideService(SqlClient.SqlClient, sql),
+        ),
+        "1 minute",
       );
-      yield* pruneHistory(sql, Date.now());
 
       interface StoredMessageRow {
         readonly id: string;
@@ -2793,6 +2790,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
             for (const row of rows) {
               const decoded = decodeStored(Thread, row.data);
               if (!decoded.ok) continue;
+              takenOut.add(row.thread_id);
               yield* sql`DELETE FROM closed_threads WHERE thread_id = ${row.thread_id}`;
               const workers =
                 row.workers === null ? undefined : decodeStored(ClosedWorkers, row.workers);
@@ -2815,6 +2813,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
               if (row === undefined) return undefined;
               const decoded = decodeStored(Thread, row.data);
               if (!decoded.ok) return undefined;
+              takenOut.add(threadId);
               yield* sql`DELETE FROM closed_threads WHERE thread_id = ${threadId}`;
               const workers =
                 row.workers === null ? undefined : decodeStored(ClosedWorkers, row.workers);

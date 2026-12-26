@@ -37,7 +37,7 @@ describe("DataTable", () => {
     );
   });
 
-  it("opens a row with a click or Enter", () => {
+  it("opens a row with a click, or from the one control in its first cell", () => {
     const open = vi.fn();
     render(
       <DataTable
@@ -50,7 +50,26 @@ describe("DataTable", () => {
     );
     const [first] = screen.getAllByTestId("data-table-row");
     fireEvent.click(first!);
-    fireEvent.keyDown(first!, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: "Bea" }));
     expect(open.mock.calls.map(([row]) => row.id)).toEqual(["1", "1"]);
+    expect(first!.hasAttribute("tabindex")).toBe(false);
+  });
+
+  it("leaves a row's own link to open it", () => {
+    const open = vi.fn();
+    render(
+      <DataTable
+        label="People"
+        columns={COLUMNS}
+        rows={ROWS}
+        rowKey={(row) => row.id}
+        onRowOpen={open}
+        rowLink={(row, link) => <a href={`#${row.id}`} {...link} />}
+      />,
+    );
+    fireEvent.click(screen.getByRole("link", { name: "Bea" }));
+    expect(open).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("cell", { name: "5" }));
+    expect(open).toHaveBeenCalledOnce();
   });
 });

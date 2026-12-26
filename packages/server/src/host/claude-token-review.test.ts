@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import { waitFor } from "../runtime/test-harness.ts";
 import { HttpServerRequest, HttpServerResponse } from "../platform/unstable.ts";
 import {
   claudeTokenCaptureFor,
@@ -60,7 +61,11 @@ const SETUP_TOKEN = `sk-ant-oat01-${"SYNTHETICsetupTokenForGramReviewTests_".rep
 const STARTUP_TOKEN = `sk-ant-oat01-${"SYNTHETICstartupProfileTokenNotToSend_".repeat(2)}AA`;
 const ORIGIN = "https://main.example-tailnet.ts.net";
 
-const settle = (ms = 30) => Effect.promise(() => new Promise((resolve) => setTimeout(resolve, ms)));
+const waitForSend = (capture: ClaudeTokenCapture) =>
+  waitFor(
+    "capture to finish",
+    Effect.sync(() => !capture.busy()),
+  );
 
 /** A synthetic `claude setup-token` the test drives. */
 const fakeProcess = () => {
@@ -71,7 +76,11 @@ const fakeProcess = () => {
     write: () => {},
     kill: () => {},
   };
-  return { process, print: (chunk: string) => data.forEach((listener) => listener(chunk)) };
+  return {
+    process,
+    ready: () => data.length > 0,
+    print: (chunk: string) => data.forEach((listener) => listener(chunk)),
+  };
 };
 
 /** Machines joined through the real join flow, with keys, so a same-key rejoin is possible. */
@@ -163,6 +172,7 @@ const startRun = (hosts: RemoteHostsShape, ids: ReadonlyArray<string>) =>
     );
     expect(started.status, started.text).toBe(200);
     const { captureId } = JSON.parse(started.text) as { captureId: string };
+    yield* waitFor("capture listener", Effect.sync(fake.ready));
     return { capture, captureId, print: fake.print };
   });
 
@@ -185,7 +195,7 @@ describe("review finding 1: Remove after an uncertain or pending write", () => {
       });
       const { capture, print } = yield* startRun(hosts, [id]);
       print(`${SETUP_TOKEN}\r\n`);
-      yield* settle();
+      yield* waitForSend(capture);
       const removed = yield* post(hosts, MACHINES_REMOVE_PATH, { id }, capture);
       expect(removed.status).toBe(200);
       expect(events).toEqual(["written", "forgot"]);
@@ -197,10 +207,12 @@ describe("review finding 1: Remove after an uncertain or pending write", () => {
       const { machines, joinWith } = joinedMachines();
       const id = joinWith(generateHostKey());
       const events: Array<string> = [];
+      const sending = yield* Deferred.make<void>();
       const release = yield* Deferred.make<void>();
       const hosts = hostsOver(machines, {
         setToken: () =>
-          Deferred.await(release).pipe(
+          Deferred.succeed(sending, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
             Effect.andThen(Effect.sync(() => void events.push("written"))),
           ),
         forgetToken: Effect.sync(() => {
@@ -210,9 +222,13 @@ describe("review finding 1: Remove after an uncertain or pending write", () => {
       });
       const { capture, print } = yield* startRun(hosts, [id]);
       print(`${SETUP_TOKEN}\r\n`);
-      yield* settle();
+      yield* Deferred.await(sending);
       const removing = yield* Effect.forkScoped(post(hosts, MACHINES_REMOVE_PATH, { id }, capture));
-      yield* settle();
+      yield* waitFor(
+        "removal holding the machine",
+        Effect.sync(() => capture.held(id)),
+      );
+      expect(events).toEqual([]);
       yield* Deferred.succeed(release, undefined);
       const removed = yield* Fiber.join(removing);
       expect(removed.status).toBe(200);
@@ -240,7 +256,7 @@ describe("review finding 1: Remove after an uncertain or pending write", () => {
       const { capture, captureId, print } = yield* startRun(hosts, [id]);
       failWrites = true;
       print(`${SETUP_TOKEN}\r\n`);
-      yield* settle();
+      yield* waitForSend(capture);
       expect(sent).toEqual([]);
       const status = yield* post(hosts, MACHINES_TOKEN_STATUS_PATH, { captureId }, capture);
       expect(JSON.parse(status.text)).toMatchObject({
@@ -267,7 +283,7 @@ describe("review finding 2: consent is for one join", () => {
       expect((yield* post(hosts, MACHINES_REMOVE_PATH, { id }, capture)).status).toBe(200);
       expect(joinWith(key)).toBe(id);
       print(`${SETUP_TOKEN}\r\n`);
-      yield* settle();
+      yield* waitForSend(capture);
       expect(sent).toEqual([]);
       const status = yield* post(hosts, MACHINES_TOKEN_STATUS_PATH, { captureId }, capture);
       expect(JSON.parse(status.text)).toMatchObject({ results: [{ id, ok: false }] });
@@ -291,7 +307,6 @@ require("node:fs").writeFileSync(${JSON.stringify(report)}, JSON.stringify({
   risky: ["NODE_OPTIONS", "BASH_ENV", "SSLKEYLOGFILE", "NODE_DEBUG", "CLAUDE_CODE_OAUTH_TOKEN"].filter((k) => process.env[k] !== undefined),
 }));
 process.stdout.write("Your OAuth token (valid for 1 year):\\r\\n\\r\\n${SETUP_TOKEN}\\r\\n\\r\\nStore this token securely.\\r\\n");
-setTimeout(() => process.exit(0), 50);
 `,
   );
   chmodSync(claude, 0o755);
@@ -335,8 +350,13 @@ const launchUnder = (fixture: ReturnType<typeof shellFixture>) =>
     const { machines, joinWith: joinOne } = joinedMachines();
     const id = joinOne(generateHostKey());
     const got: Array<string> = [];
+    const received = yield* Deferred.make<void>();
     const hosts = hostsOver(machines, {
-      setToken: (token) => Effect.sync(() => void got.push(Redacted.value(token))),
+      setToken: (token) =>
+        Effect.sync(() => void got.push(Redacted.value(token))).pipe(
+          Effect.andThen(Deferred.succeed(received, undefined)),
+          Effect.asVoid,
+        ),
       forgetToken: Effect.succeed(true),
     });
     const capture = yield* claudeTokenCaptureFor(hosts);
@@ -347,13 +367,14 @@ const launchUnder = (fixture: ReturnType<typeof shellFixture>) =>
       capture,
     );
     const { captureId } = JSON.parse(started.text) as { captureId: string };
-    let view: { state?: string } = {};
-    for (let i = 0; i < 100 && view.state !== "done" && view.state !== "failed"; i++) {
-      yield* settle(50);
-      view = JSON.parse(
-        (yield* post(hosts, MACHINES_TOKEN_STATUS_PATH, { captureId }, capture)).text,
-      ) as { state?: string };
-    }
+    // Keep the original five-second launch budget without polling the status route.
+    yield* Deferred.await(received).pipe(
+      Effect.andThen(waitForSend(capture)),
+      Effect.timeout("5 seconds"),
+    );
+    const view = JSON.parse(
+      (yield* post(hosts, MACHINES_TOKEN_STATUS_PATH, { captureId }, capture)).text,
+    ) as { state?: string };
     return { view, got };
   });
 
@@ -481,9 +502,12 @@ describe("re-review R1: Remove holds the machine for the whole operation", () =>
           post(hosts, MACHINES_TOKEN_START_PATH, { ids: [id], consent: TOKEN_CONSENT }, capture);
         // Run A delivers.
         expect((yield* start()).status).toBe(200);
-        yield* settle();
+        yield* waitFor(
+          "run A listener",
+          Effect.sync(() => processes[0]?.ready()),
+        );
         processes[0]!.print(`${SETUP_TOKEN}\r\n`);
-        yield* settle();
+        yield* waitForSend(capture);
         // Remove is waiting on the machine's delete...
         const removing = yield* Effect.forkScoped(
           post(hosts, MACHINES_REMOVE_PATH, { id }, capture),
@@ -492,9 +516,12 @@ describe("re-review R1: Remove holds the machine for the whole operation", () =>
         // ...when another window starts run B for the same machine.
         const second = yield* start();
         if (second.status === 200) {
-          yield* settle();
+          yield* waitFor(
+            "run B listener",
+            Effect.sync(() => processes[1]?.ready()),
+          );
           processes[1]?.print(`${SETUP_TOKEN}\r\n`);
-          yield* settle();
+          yield* waitForSend(capture);
         }
         yield* Deferred.succeed(release, undefined);
         const removed = yield* Fiber.join(removing);

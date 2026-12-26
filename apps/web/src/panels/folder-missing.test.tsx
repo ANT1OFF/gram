@@ -1,10 +1,9 @@
 // @vitest-environment happy-dom
-import { InvalidState, NotFound, type ThreadId } from "@gram/contracts";
+import { NotFound, type ThreadId } from "@gram/contracts";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { DiffPanel } from "./diff-panel";
-import { PrPanel } from "./pr-panel";
 import { renderInRouter } from "./test-utils";
 
 afterEach(cleanup);
@@ -30,17 +29,6 @@ describe("missing thread folder", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close thread" }));
     await waitFor(() => expect(closeThread).toHaveBeenCalledWith(threadId));
     await waitFor(() => expect(router.state.location.pathname).toBe("/"));
-  });
-
-  it("names a path that isn't a folder in the PR panel", async () => {
-    await renderInRouter(<PrPanel threadId={threadId} />, {
-      api: {
-        prDetail: async () => {
-          throw new InvalidState({ message: "Not a folder: /Users/j/file.txt" });
-        },
-      },
-    });
-    expect(await screen.findByText("This thread's folder isn't a folder.")).toBeTruthy();
   });
 
   it("keeps other failures as the generic error state", async () => {

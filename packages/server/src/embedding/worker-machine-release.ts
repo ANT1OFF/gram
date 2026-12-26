@@ -694,7 +694,7 @@ export const WorkerMachineReleaseLive = Layer.effectDiscard(
         runtimes === undefined
           ? new Set(parked.map((thread) => thread.id))
           : yield* busyThreads(runtimes, parked);
-      yield* releaseForgotten(
+      const answered = yield* releaseForgotten(
         relayed,
         now.server,
         {
@@ -704,6 +704,7 @@ export const WorkerMachineReleaseLive = Layer.effectDiscard(
         },
         forgottenTold,
       );
+      if (!answered) reconcileAt = 0;
     });
     const asidePass = Effect.gen(function* () {
       const aside = signedIn?.setAside;

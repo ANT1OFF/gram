@@ -49,7 +49,8 @@ import { makeHeldSpawns } from "./service/held-spawns.ts";
 import { makeSpawning } from "./service/spawning.ts";
 import { makeWorkerAdmitting } from "./service/worker-admitting.ts";
 export { DELIVERY_RETRY_DELAYS, DELIVERY_FAILURES_BEFORE_PAUSE } from "./service/digests.ts";
-export { RECOVERY_DELAYS, PAUSE_RESUME_KEY } from "./service/pauses.ts";
+export { PAUSE_RESUME_KEY } from "./service/pauses.ts";
+export { RECOVERY_DELAYS } from "./service/recovery.ts";
 export { MAX_WORKER_REPOS } from "./service/worker-repos.ts";
 export { HANDOFF_KEY, HANDOFF_RETRY, HANDOFF_GIVE_UP_MS } from "./service/handoff.ts";
 export { LEDGER_WATCH_DEBOUNCE } from "./service/ledger-watch.ts";
@@ -61,6 +62,7 @@ export {
   DIGEST_KEY,
   IN_ERROR_DETAIL,
   CHARTER_MOVED,
+  userCanPause,
 } from "./service/kit.ts";
 export type { Signal } from "./service/kit.ts";
 export type {
@@ -143,6 +145,8 @@ export const OrchestrationLive = Layer.effect(
       switch (event.type) {
         case "thread.upsert":
           return onUpsert(event.thread);
+        case "profiles.changed":
+          return recoverAll;
         case "thread.removed":
           return onRemoved(event.threadId);
         case "thread.request":
@@ -498,9 +502,10 @@ export const OrchestrationLive = Layer.effect(
     const {
       quarantineOutbox,
       pause,
-      armRecovery,
+      resumeRecovery,
       endRecovery,
       onRecoveryDue,
+      recoverAll,
       recoverAtHeadroom,
       armPauseResumes,
       forgetStopped,
@@ -634,7 +639,7 @@ export const OrchestrationLive = Layer.effect(
       followPark,
       resumeHandoff,
       wake,
-      armRecovery,
+      resumeRecovery,
       resumeIdleCompact: idleCompactor.resume,
     });
 

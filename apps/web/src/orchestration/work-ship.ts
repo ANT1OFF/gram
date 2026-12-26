@@ -34,22 +34,35 @@ interface ShipRun {
 interface ShipStore {
   readonly open: WorkspaceId | undefined;
   readonly runs: Readonly<Record<string, ShipRun>>;
-  show: (workspaceId: WorkspaceId) => void;
+  readonly only: string | undefined;
+  show: (workspaceId: WorkspaceId, only?: string) => void;
   close: () => void;
 }
 
 export const useShipStore = create<ShipStore>()((set) => ({
   open: undefined,
   runs: {},
-  show: (open) =>
+  only: undefined,
+  show: (open, only) =>
     set((s) => {
       const run = s.runs[open];
-      if (run === undefined || run.running) return { open };
+      if (run === undefined || run.running) return { open, only };
       const { [open]: _done, ...runs } = s.runs;
-      return { open, runs };
+      return { open, runs, only };
     }),
-  close: () => set({ open: undefined }),
+  close: () => set({ open: undefined, only: undefined }),
 }));
+
+/** A handoff from review names exactly one approved PR at one commit. A new push
+ * or a withdrawn review leaves the sheet empty until it is reviewed again. */
+export function forShipment(
+  items: readonly ShipItem[],
+  only: string | undefined,
+): readonly ShipItem[] {
+  if (only === undefined) return items;
+  const item = items.find((each) => each.pr.key === only && each.stage === "ship");
+  return item === undefined ? [] : [item];
+}
 
 /** What the orchestrator is told once they are merged, with the person's own instructions. */
 export const shippedMessage = (items: readonly ShipItem[], after: string): string =>

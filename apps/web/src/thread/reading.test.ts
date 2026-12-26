@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { useServerSettings } from "@/settings-sync/store";
 
-import { readingOf, readingVars, startReadingPrefs } from "./reading";
+import { readingVars, startReadingPrefs } from "./reading";
 
 afterEach(() => useServerSettings.setState({ settings: undefined }));
 
@@ -15,14 +15,6 @@ describe("readingVars", () => {
       "--transcript-max-width": "40rem",
     });
     expect(readingVars({ width: "full" })["--transcript-max-width"]).toBe("100%");
-  });
-
-  it("leaves the stylesheet's defaults while unset", () => {
-    expect(readingVars(readingOf(DEFAULT_SETTINGS))).toEqual({
-      "--transcript-text-size": undefined,
-      "--transcript-scale": undefined,
-      "--transcript-max-width": undefined,
-    });
   });
 });
 

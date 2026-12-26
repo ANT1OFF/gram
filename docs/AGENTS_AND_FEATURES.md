@@ -378,6 +378,10 @@ under the routine's id:
   under way doesn't bring it back. A run missed while Gram was closed runs once, a minute after the next start, never
   once per miss. A paused workspace pauses its routines: a run that falls due waits and runs once
   on the resume. An orchestrator routine's note goes into the digest once per occurrence.
+- On a hosted server, a due run whose orchestrator's machine is stopped has it started and waits for
+  it, up to 10 minutes, before it claims anything (`routines/machine-wait.ts`); then it is recorded
+  as failed. After a run that had the machine started and failed, no run starts it for an hour, then
+  two, up to 12, until one goes through. Run now has it started and says to try again.
 - Times are read in the machine's time zone, so a daylight-saving change keeps 09:00 at 09:00; a
   time the change skips runs once that night.
 
@@ -537,6 +541,14 @@ Connector answers too long for Grok's context are saved whole in that home, in t
 a card, whether it reads or changes those answers. It still asks when the command names anything
 else in the home, enters or links to that folder, or spells a usual way out of it. A path computed
 from the folder at run time can hide its target here too.
+Auto also lets a command only list names in that home (`ls`, or a `find` that runs, writes and
+deletes nothing), when everything else in the line is known to do no more than print, such as
+`echo`, `head` and `grep`. Reading a file there still asks, and so does listing in a line that runs
+any other program, writes to a file, or has a substitution, a loop, a heredoc or a variable other
+than `HOME`.
+A Python script may use `ln` as a name of its own while it reads a saved answer, and in Auto a
+`node -e` script that only computes and prints may hold regular expressions such as `[a-z0-9]*`
+without a card. A script that could hand either to a shell or to the file system still asks.
 Grok can still write to its subagents' worktrees.
 Leaving Bypass does not undo configuration changes. Gram resets the configuration the next
 time Grok starts. Grok threads share that home, so a change by a Bypass thread can also affect

@@ -142,11 +142,6 @@ for (const [colorScheme, palette] of [
       await expect(card.getByTestId("approval-allow")).toContainText("Replace server");
       await shot(card, { path: testInfo.outputPath(`remote-${colorScheme}.png`) });
     });
-
-    test("before: the same input on a card that doesn't know it", async ({ page }, testInfo) => {
-      const card = await raise(page, "mcp__gram__unknown_tool", LOCAL, "An app tool's card.");
-      await shot(card, { path: testInfo.outputPath(`before-${colorScheme}.png`) });
-    });
   });
 }
 

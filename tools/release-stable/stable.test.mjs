@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { checksumLines } from "../release-rc/rc-lib.mjs";
 import { generateReleaseKey, signReleaseChecksums } from "../release-rc/release-key.mjs";
@@ -204,6 +204,12 @@ const seams = (overrides = {}) => ({
   ...overrides,
 });
 
+const closeGitHub = async () => {
+  const server = github;
+  github = undefined;
+  await server?.close();
+};
+
 /**
  * A synthetic GitHub holding `previous` (a published stable release, or none for a first release)
  * and this release's draft, and the work dir `release:rc --stable` would leave for it.
@@ -214,6 +220,7 @@ async function setUp({
   linuxPending = false,
   linux = !linuxPending,
 } = {}) {
+  await closeGitHub();
   github = await spawnFakeGitHub({
     [REPO]: { private: false, tokens: [LOGIN], head: SHA, ...repo },
   });
@@ -295,16 +302,8 @@ async function setUp({
   );
 }
 
-beforeEach(() => setUp());
-
-/** Starts again from `setUp(how)`, for a test that needs another repository. */
-const again = async (how) => {
-  await github.close();
-  await setUp(how);
-};
-
 afterEach(async () => {
-  await github.close();
+  await closeGitHub();
   for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -328,7 +327,7 @@ describe.skipIf(!hasBun)("release:stable against a synthetic GitHub", () => {
   });
 
   it("refuses a draft that records no Linux files, unless told to publish it Mac-only", async () => {
-    await again({ linux: false });
+    await setUp({ linux: false });
     for (const phase of ["validate", "update-check", "publish"])
       await expect(runPhase(options(phase), seams())).rejects.toThrow(
         /records no Linux files: .*Pass --without-linux/,
@@ -340,7 +339,7 @@ describe.skipIf(!hasBun)("release:stable against a synthetic GitHub", () => {
     const state = await github.state();
     expect(state.repos[REPO].releases.find((r) => r.tag_name === `v${VERSION}`).draft).toBe(false);
     // The flag never waves through a draft that has the Linux files, nor one missing some.
-    await again();
+    await setUp();
     await expect(runPhase(macOnly("validate"), seams())).rejects.toThrow(
       /--without-linux is for a draft without Linux files/,
     );
@@ -355,6 +354,7 @@ describe.skipIf(!hasBun)("release:stable against a synthetic GitHub", () => {
   }, 120_000);
 
   it("won't validate a release the pinned key didn't sign", async () => {
+    await setUp();
     const other = generateReleaseKey();
     await expect(
       runPhase(
@@ -365,6 +365,7 @@ describe.skipIf(!hasBun)("release:stable against a synthetic GitHub", () => {
   }, 120_000);
 
   it("validates, checks and publishes with your own login", async () => {
+    await setUp();
     await runPhase(options("validate"), seams());
     expect(appChecks).toHaveLength(1);
     expect(
@@ -415,7 +416,7 @@ describe.skipIf(!hasBun)("release:stable against a synthetic GitHub", () => {
   }, 120_000);
 
   it("validates, checks and publishes the Linux files in the same release", async () => {
-    await again({ linux: true });
+    await setUp({ linux: true });
     const attested = [];
     const linuxSeams = seams({
       // Sigstore's verdict needs a real attestation: a stand-in that names each file's digest.
@@ -462,7 +463,7 @@ describe.skipIf(!hasBun)("release:stable against a synthetic GitHub", () => {
   }, 120_000);
 
   it("refuses Linux files whose attestation, build record or manifest doesn't hold", async () => {
-    await again({ linux: true });
+    await setUp({ linux: true });
     const refusing = seams({
       verifyAttestation: () => ({
         problems: [`${DEB}'s attestation didn't verify: no attestations found`],
@@ -500,7 +501,7 @@ describe.skipIf(!hasBun)("release:stable against a synthetic GitHub", () => {
   }, 120_000);
 
   it("publishes a first release into an empty repository, checked as an install older than any", async () => {
-    await again({ previous: null });
+    await setUp({ previous: null });
     await runPhase(options("validate"), seams());
     const checked = await runPhase(options("update-check"), seams());
     expect(checked.as).toBe("0.0.0");
@@ -513,7 +514,7 @@ describe.skipIf(!hasBun)("release:stable against a synthetic GitHub", () => {
   }, 120_000);
 
   it("refuses a first release once the repository holds another release or tag", async () => {
-    await again({ previous: null });
+    await setUp({ previous: null });
     await runPhase(options("validate"), seams());
     await runPhase(options("update-check"), seams());
     await seedPrevious(REPO, "0.9.0");
@@ -525,6 +526,7 @@ describe.skipIf(!hasBun)("release:stable against a synthetic GitHub", () => {
   }, 120_000);
 
   it("refuses to publish when latest moved, the tag exists or the repository answers as another", async () => {
+    await setUp();
     await runPhase(options("validate"), seams());
     await runPhase(options("update-check"), seams());
     const draft = () =>
@@ -536,7 +538,7 @@ describe.skipIf(!hasBun)("release:stable against a synthetic GitHub", () => {
     );
     expect((await draft()).draft).toBe(true);
 
-    await again({ repo: { fullName: "ANT1OFF/gram-dev" } });
+    await setUp({ repo: { fullName: "ANT1OFF/gram-dev" } });
     await runPhase(options("validate"), seams());
     await runPhase(options("update-check"), seams());
     await expect(runPhase(options("publish"), seams())).rejects.toThrow(
@@ -546,6 +548,7 @@ describe.skipIf(!hasBun)("release:stable against a synthetic GitHub", () => {
   }, 120_000);
 
   it("takes hand-written notes only from the reviewed source, and refuses leaking ones", async () => {
+    await setUp();
     await runPhase(options("validate"), seams());
     await runPhase(options("update-check"), seams());
     const notes = join(root, "notes.md");
@@ -558,6 +561,7 @@ describe.skipIf(!hasBun)("release:stable against a synthetic GitHub", () => {
   }, 60_000);
 
   it("checks a release whose publish answer was lost", async () => {
+    await setUp();
     await runPhase(options("validate"), seams());
     await runPhase(options("update-check"), seams());
     env.FAKE_GH_DROP_RESPONSE = "PATCH repos/ANT1OFF/gram/releases/\\d+ ";
@@ -570,7 +574,7 @@ describe.skipIf(!hasBun)("release:stable against a synthetic GitHub", () => {
   }, 60_000);
 
   it("attaches the Linux files to a draft left with the Mac files, after a rerun, then publishes it all", async () => {
-    await again({ linuxPending: true });
+    await setUp({ linuxPending: true });
     // Nothing goes on while the Linux files are still to come.
     await expect(runPhase(options("validate"), seams())).rejects.toThrow(
       /no Linux files yet \(its build job is failure\); run release:stable linux first/,
@@ -624,7 +628,7 @@ describe.skipIf(!hasBun)("release:stable against a synthetic GitHub", () => {
   }, 120_000);
 
   it("keeps the run to pick up after a stop, and resumes an interrupted upload", async () => {
-    await again({ linuxPending: true });
+    await setUp({ linuxPending: true });
     const failing = linuxRun([failedRun(1), failedRun(1), failedRun(2)]);
     await expect(
       runPhase(options("linux"), seams({ linuxGh: failing.run, linuxWait })),
@@ -655,7 +659,7 @@ describe.skipIf(!hasBun)("release:stable against a synthetic GitHub", () => {
   }, 120_000);
 
   it("keeps an adopted replacement run across a failed upload, and resumes it", async () => {
-    await again({ linuxPending: true });
+    await setUp({ linuxPending: true });
     // Run 78, dispatched for this release by hand, passes; the .deb's upload answer is lost.
     env.FAKE_GH_DROP_RESPONSE = `name=${DEB.replaceAll(".", "\\.")} `;
     const replacement = () =>
@@ -679,14 +683,14 @@ describe.skipIf(!hasBun)("release:stable against a synthetic GitHub", () => {
   }, 120_000);
 
   it("dispatches a new Linux build only while main is still the release commit", async () => {
-    await again({ linuxPending: true, repo: { head: "b".repeat(40) } });
+    await setUp({ linuxPending: true, repo: { head: "b".repeat(40) } });
     const gh = linuxRun([passedRun(1)]);
     await expect(
       runPhase(options("linux", ["--dispatch"]), seams({ linuxGh: gh.run, linuxWait })),
     ).rejects.toThrow(/main is at b{40}, not the release commit/);
     expect(gh.calls.filter((call) => call.startsWith("workflow run"))).toEqual([]);
     // Nor does it touch a draft whose Mac files changed.
-    await again({ linuxPending: true });
+    await setUp({ linuxPending: true });
     const state = JSON.parse(readFileSync(join(work, "release.json"), "utf8"));
     state.assets[0].sha256 = "0".repeat(64);
     writeFileSync(join(work, "release.json"), JSON.stringify(state));
@@ -696,6 +700,7 @@ describe.skipIf(!hasBun)("release:stable against a synthetic GitHub", () => {
   }, 60_000);
 
   it("won't publish before validation, nor after the draft changed", async () => {
+    await setUp();
     await expect(runPhase(options("publish"), seams())).rejects.toThrow(
       /run release:stable validate first/,
     );

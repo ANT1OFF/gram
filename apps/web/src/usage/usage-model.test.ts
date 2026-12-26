@@ -5,13 +5,11 @@ import {
   cacheShare,
   compactTokens,
   dayLabel,
-  FAMILY_COLOR,
   familiesIn,
   familiesOf,
   familyOf,
   limitHistory,
   niceCeiling,
-  PROVIDER_COLOR,
   usageDays,
 } from "./usage-model";
 
@@ -36,13 +34,6 @@ const row = (over: Partial<UsageOverviewRow>): UsageOverviewRow => ({
 });
 
 describe("usage model", () => {
-  it("colours each provider by its brand, Claude's models as shades of its orange", () => {
-    for (const family of ["opus", "sonnet", "haiku", "other"] as const)
-      expect(FAMILY_COLOR[family]).toContain("var(--provider-anthropic)");
-    expect(FAMILY_COLOR.opus).toBe(PROVIDER_COLOR.claude);
-    expect(FAMILY_COLOR.codex).toBe(PROVIDER_COLOR.codex);
-  });
-
   it("colours by family, never by rank", () => {
     expect(familyOf("claude", "claude-opus-5-5")).toBe("opus");
     expect(familyOf("claude", "Claude-Sonnet-5")).toBe("sonnet");

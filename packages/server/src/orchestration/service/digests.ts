@@ -566,13 +566,19 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
           reason === "ended"
             ? "The orchestrator thread has ended. Close it and open a new orchestrator."
             : IN_ERROR_DETAIL,
+          undefined,
+          reason === "error",
         );
       }
-      if (failures >= DELIVERY_FAILURES_BEFORE_PAUSE) {
+      const wasRetry = selfResumed.has(workspaceId);
+      if (wasRetry || failures >= DELIVERY_FAILURES_BEFORE_PAUSE) {
+        const how = wasRetry ? "again" : `${failures} times in a row`;
         return yield* pause(
           workspaceId,
           "deliveryFailed",
-          `A digest failed to reach the orchestrator ${failures} times in a row (${reason}).`,
+          `A digest failed to reach the orchestrator ${how} (${reason}). Gram tries again by itself, at most 8 hours apart.`,
+          undefined,
+          true,
         );
       }
       const delay = DELIVERY_RETRY_DELAYS[failures - 1] ?? DELIVERY_RETRY_DELAYS.at(-1)!;

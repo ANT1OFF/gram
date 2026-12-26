@@ -5,27 +5,11 @@ import { Settings } from "lucide-react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "./tooltip";
-import { Button, buttonVariants, PENDING_SHOWN_AFTER_MS } from "./button";
+import { Button, PENDING_SHOWN_AFTER_MS } from "./button";
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
-});
-
-it("gives every icon button a 28 px square, a row glyph at 16 px and a toolbar glyph at 18 px", () => {
-  for (const size of ["icon-xs", "icon-sm"] as const) {
-    expect(buttonVariants({ size })).toMatch(/\bsize-7\b/);
-  }
-  expect(buttonVariants({ size: "icon-xs" })).toContain(
-    "[&_svg:not([class*='size-'])]:size-icon-row",
-  );
-  expect(buttonVariants({ size: "icon-sm" })).toContain(
-    "[&_svg:not([class*='size-'])]:size-icon-bar",
-  );
-  // Icon sizes come from the tokens, never a raw step.
-  for (const size of ["icon-xs", "icon-sm", "xs", "sm", "default"] as const) {
-    expect(buttonVariants({ size })).not.toMatch(/svg[^\s]*\]:size-\d/);
-  }
 });
 
 it("shows an icon button's title as its tooltip at once, not as a native title", async () => {

@@ -78,10 +78,10 @@ export const makeRepo = (tmp: string, branch = "main"): string => {
   const repo = nodePath.join(tmp, "repo");
   fs.mkdirSync(repo, { recursive: true });
   run(repo, "init", "-q", "-b", branch);
-  run(repo, "config", "user.email", "t@t");
-  run(repo, "config", "user.name", "t");
-  run(repo, "config", "commit.gpgsign", "false");
-  run(repo, "config", "core.autocrlf", "false");
+  fs.appendFileSync(
+    nodePath.join(repo, ".git", "config"),
+    "[user]\n\tname = t\n\temail = t@t\n[commit]\n\tgpgsign = false\n[core]\n\tautocrlf = false\n",
+  );
   write(nodePath.join(repo, "tracked.txt"), "tracked");
   run(repo, "add", "-A");
   run(repo, "commit", "-qm", "init");

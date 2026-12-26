@@ -244,6 +244,7 @@ const harness = Effect.gen(function* () {
           }),
         ),
       ),
+    keepRegistered: Effect.void,
   };
   const compactor = yield* makeIdleCompactor({
     runtimes: {

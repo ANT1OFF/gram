@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 import type { DiffChunk, DiffChunkRequest, DiffFile, ThreadId } from "@gram/contracts";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { MOCK_DEPS_TURN, mockDiff, mockDiffChunk } from "@/api/mock-git";
 
 import { DiffChunkSourceContext, MAX_LOADED_LINES, type DiffChunkSource } from "./diff-chunks";
 import { DiffFileList } from "./diff-files";
+import * as patchView from "./patch-view";
 import { renderWithApi } from "./test-utils";
 
 afterEach(cleanup);
@@ -163,6 +164,12 @@ describe("a diff file too large for the list", () => {
         };
       },
     );
+    // Exercise pagination with every line. The two-chunk test above checks the real
+    // hunk rows, so this one can display the patch without building 10,000 table rows.
+    const view = vi
+      .spyOn(patchView, "PatchView")
+      .mockImplementation(({ file }) => <pre>{file.patch}</pre>);
+    onTestFinished(() => view.mockRestore());
     const huge: DiffFile = { ...LOCKFILE, path: "huge.txt" };
     renderList(gitDiffChunk, [huge]);
     fireEvent.click(within(note()).getByRole("button", { name: "Load first 20 hunks" }));
@@ -176,7 +183,10 @@ describe("a diff file too large for the list", () => {
     expect(within(note()).queryByRole("button", { name: "Load more" })).toBeNull();
     expect(note().textContent).toContain("the most loaded here at once");
     expect(gitDiffChunk).toHaveBeenCalledTimes(MAX_LOADED_LINES / 1000);
-    // happy-dom draws ten thousand rows slowly; a browser skips the chunks off screen.
+    const loaded = within(note()).getByRole("group", { name: "Loaded hunks of huge.txt" });
+    expect(loaded.textContent).toEqual(
+      Array.from({ length: MAX_LOADED_LINES / 1000 }, (_, index) => thousandLines(index)).join(""),
+    );
   }, 60_000);
 
   it("offers nothing to load where the list doesn't know the diff's source", () => {

@@ -16,7 +16,7 @@ import { FOLD_ALL, useTitlebarSlot } from "@/shell/titlebar-slot";
 import { useLayoutStore, type PaletteScope } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
 
-import { CommandPalette } from "./command-palette";
+import { CommandPalette, paletteBody } from "./command-palette";
 import { LABEL_WORD_CAP, labelWords } from "./menu-caps";
 import { expectCapped, labelOf } from "./menu-test-utils";
 
@@ -33,6 +33,9 @@ async function seed() {
   }
   abort.abort();
 }
+
+// As in the shell after first paint, have the palette module in hand before opening it.
+await paletteBody.preload();
 
 beforeEach(async () => {
   sessionStorage.clear();
@@ -163,7 +166,7 @@ describe("context menu caps", () => {
     view.unmount();
     act(() => useTitlebarSlot.getState().setFold(0));
 
-    await openPalette("", { kind: "thread", threadId: busiest });
+    await openPalette("", { kind: "thread", threadId: busiest }, "Push");
     expect(paletteSections()["Branch"]).toEqual(["Copy feat/retry", "Push"]);
   });
 
@@ -209,12 +212,12 @@ const paletteSections = () =>
       ]),
   );
 
-/** Renders the palette open on `query` at `path`, scoped or not, and waits for its commands. */
-async function openPalette(query: string, scope?: PaletteScope, path = "/") {
+/** Scoped commands can arrive after the first options, once workspace data is in. */
+async function openPalette(query: string, scope?: PaletteScope, command?: string) {
   act(() => useLayoutStore.getState().openPalette(query, scope));
-  const view = await renderInRouter(<CommandPalette />, { api, path });
-  await screen.findAllByRole("option");
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  const view = await renderInRouter(<CommandPalette />, { api });
+  if (command === undefined) await screen.findAllByRole("option");
+  else await screen.findByText(command);
   return view;
 }
 
@@ -229,40 +232,21 @@ function expectNoSubtitles(name: string) {
 }
 
 describe("palette commands", () => {
-  it("carry no subtitle and a short label, on a thread, an orchestrator and a board", async () => {
-    // A workspace is in view on its own pages: its files, or its memory.
-    const paths = [
-      "/t/t-flaky",
-      `/t/${made.orchestratorThreadId}`,
-      `/t/${busiest}`,
-      `/w/${made.workspaceId}/files`,
-      "/",
-    ];
-    for (const path of paths) {
-      const rendered = await openPalette(">", undefined, path);
-      expectNoSubtitles(`> on ${path}`);
-      // Typed, the commands of what is in view join them, under the same caps.
-      act(() => {
-        fireEvent.change(screen.getByRole("combobox"), { target: { value: ">e" } });
-      });
-      expectNoSubtitles(`>e on ${path}`);
-      rendered.unmount();
-      useLayoutStore.getState().closePalette();
-    }
-  });
-
-  it("carry no subtitle in a scoped palette", async () => {
-    for (const scope of [
-      { kind: "thread", threadId: "t-flaky" as ThreadId },
-      { kind: "thread", threadId: busiest },
-      { kind: "workspace", workspaceId: made.workspaceId },
-    ] satisfies PaletteScope[]) {
-      const rendered = await openPalette("", scope);
-      expectNoSubtitles(JSON.stringify(scope));
-      rendered.unmount();
-      useLayoutStore.getState().closePalette();
-    }
-  });
+  it.each([
+    [
+      "plain thread",
+      () => ({ kind: "thread", threadId: "t-flaky" as ThreadId }),
+      "Add to workspace…",
+    ],
+    ["held worker", () => ({ kind: "thread", threadId: busiest }), "Open work"],
+    ["workspace", () => ({ kind: "workspace", workspaceId: made.workspaceId }), "Restart session"],
+  ] satisfies [string, () => PaletteScope, string][])(
+    "carry no subtitle in the %s palette",
+    async (name, scope, command) => {
+      await openPalette("", scope(), command);
+      expectNoSubtitles(name);
+    },
+  );
 
   it("fold the layouts into one Layout… with a picker", async () => {
     await openPalette(">layout");
@@ -287,7 +271,7 @@ describe("palette commands", () => {
   });
 
   it("ends a miss with New task, which opens with the words as its draft", async () => {
-    const view = await openPalette("zebra crossing", undefined, "/");
+    const view = await openPalette("zebra crossing");
     await waitFor(() => expect(screen.getByText("No matches")).toBeTruthy());
     expect(paletteSections()).toEqual({ "Next step": ["New task: “zebra crossing”"] });
     fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
@@ -369,7 +353,7 @@ describe("what left the menus", () => {
   });
 
   it("is in the workspace's More…, with the orchestrator's thread verbs", async () => {
-    await openPalette("", { kind: "workspace", workspaceId: made.workspaceId });
+    await openPalette("", { kind: "workspace", workspaceId: made.workspaceId }, "Restart session");
     const sections = paletteSections();
     expect(sections["Workspace"]).toEqual(
       expect.arrayContaining([

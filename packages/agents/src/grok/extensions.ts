@@ -13,7 +13,9 @@ import { APP_TOOLS_SERVER_NAME } from "../app-tools.ts";
 import { BUILT_IN_TOGGLE_REASON, type ConnectorStatus, type OutwardGate } from "../host.ts";
 import { commandsOf, transcriptOf as acpTranscriptOf } from "../acp/content.ts";
 import { type Json, record, text } from "../acp/json.ts";
+import { besideListings } from "../acp/listings.ts";
 import { answerItself, asShellJoins, globsGuarded } from "../acp/permissions.ts";
+import { besidePythonNames } from "../acp/scripts.ts";
 import { grokToolName, toolFor } from "./mapper.ts";
 
 export { promptOf } from "../acp/content.ts";
@@ -113,7 +115,8 @@ export const permissionParams = (permission: "ask" | "auto" | "always-approve"):
  * The answer Gram gives a permission request itself, without a card (`answerItself`): Gram's own
  * app tools are the calls Grok names `gram__…`. A change under one of `guarded` (Gram's home for
  * Grok, by name, and `GROK_HOME`) shows its card outside Bypass; the session's own `saved` results
- * in there (`savedResults`) are none of its config, so a command naming only those doesn't.
+ * in there (`savedResults`) are none of its config, so a command naming only those doesn't, nor
+ * does one that only lists names there (`besideListings`).
  */
 export const autoAnswer = (
   mode: PermissionMode,
@@ -131,8 +134,7 @@ export const autoAnswer = (
     command,
     guarded,
     ...(guarded.length === 0 ? {} : { guardedSpelling: wildcardToGrokFolder }),
-    guardedLine:
-      command === undefined || saved === undefined ? undefined : besideSaved(command, saved),
+    guardedLine: command === undefined ? undefined : besideHarmless(command, saved),
   });
 };
 
@@ -165,7 +167,13 @@ const LEAVES_FOLDER = new RegExp(
 
 const besideSaved = (command: string, saved: RegExp): string => {
   const rest = command.replace(saved, "saved-result");
-  return [rest, asShellJoins(rest)].some((line) => LEAVES_FOLDER.test(line)) ? command : rest;
+  const read = besidePythonNames(rest);
+  return [read, asShellJoins(read)].some((line) => LEAVES_FOLDER.test(line)) ? command : rest;
+};
+
+const besideHarmless = (command: string, saved: RegExp | undefined): string => {
+  const rest = besideListings(command);
+  return saved === undefined ? rest : besideSaved(rest, saved);
 };
 
 const literally = (part: string) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

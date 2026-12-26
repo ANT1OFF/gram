@@ -209,6 +209,22 @@ describe("Timers", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.live("leaves every wait with the scheduler when the server goes down with it", () =>
+    Effect.gen(function* () {
+      const { told, url } = yield* scheduler;
+      yield* withTimers({ url }, (timers) =>
+        Effect.gen(function* () {
+          const wait = yield* Effect.forkScoped(timers.until("limit:t", Date.now() + 60_000));
+          yield* toldAt(told, 1);
+          yield* timers.keepRegistered;
+          yield* Fiber.interrupt(wait);
+          yield* quiet;
+          expect(told.map((each) => each.method)).toEqual(["PUT"]);
+        }),
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.live(
     "fires nothing it needn't wait for, and never loses a wait to a scheduler that is down",
     () =>

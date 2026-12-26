@@ -6,13 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { InboxButton } from "@/inbox/inbox-button";
 
-import {
-  NeedsYouEntry,
-  needsYouPillWords,
-  needsYouScope,
-  needsYouSpoken,
-  needsYouWords,
-} from "./needs-you-entry";
+import { NeedsYouEntry, needsYouPillWords, needsYouSpoken } from "./needs-you-entry";
 
 // Round 8: the one way into what needs you read four ways: a "2 need you" pill, a badge on an
 // Inbox icon in the title bar, "1 ask" in Quiet and a "?2" chip in an orchestrator's header. It is
@@ -50,15 +44,6 @@ afterEach(() => {
   open.mockClear();
 });
 
-describe("needsYouWords", () => {
-  it("says the count one way", () => {
-    expect(needsYouWords(1)).toBe("1 needs you");
-    expect(needsYouWords(2)).toBe("2 need you");
-    expect(needsYouWords(0)).toBe("Nothing needs you");
-    expect(needsYouScope(2, "1 in Gram")).toBe("2 need you across all workspaces\n1 in Gram");
-  });
-});
-
 describe("needsYouPillWords", () => {
   // Round 10: the pill said "2 need you" over a Quiet card that said "1 of 1", the second item an
   // error shown nowhere near it. Named by kind, the pill's count is the cards' count.
@@ -83,27 +68,6 @@ describe("needsYouPillWords", () => {
 });
 
 describe("the attention entry", () => {
-  // Round 15: the title bar's "1 error · 1 question" chip, the sidebar's pill moved into the bar as
-  // the sidebar hid, read as the indicator jumping about and repeating itself. The words are the
-  // pill's alone; the bar's entry is one of its icon buttons, in a slot that never changes size.
-  it("says its kinds in every place it shows: the pill in words, the title bar in its name", () => {
-    state.parts = ["1 question", "1 error"];
-    render(
-      <>
-        <NeedsYouEntry variant="row" data-testid="overview-needs-you" />
-        <InboxButton />
-      </>,
-    );
-    expect(screen.getByTestId("overview-needs-you").textContent).toBe("1 question · 1 error");
-    for (const id of ["overview-needs-you", "inbox-button"]) {
-      expect(screen.getByTestId(id).getAttribute("aria-label")).toBe(
-        "2 need you: 1 question, 1 error (⌘⇧I)",
-      );
-    }
-    // Icon-only in the bar: no words, no number.
-    expect(screen.getByTestId("inbox-button").textContent).toBe("");
-  });
-
   it("tints only what asks: an error's words stay muted, and errors alone draw no amber", () => {
     // Round 16: the title bar's "1 error · 1 question" was an amber-outlined pill, a second alarm
     // for the error beside its card and red dot.

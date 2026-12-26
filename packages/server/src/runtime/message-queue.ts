@@ -87,6 +87,7 @@ export interface MessageQueueDeps {
   readonly startIdleTimer: TurnLifecycle["startIdleTimer"];
   readonly failPendingDeliveries: TurnLifecycle["failPendingDeliveries"];
   readonly failUnavailable: TurnLifecycle["failUnavailable"];
+  readonly failUndelivered: TurnLifecycle["failUndelivered"];
   readonly waitWithAccount: LimitResume["waitWithAccount"];
   readonly endWaitForUser: LimitResume["endWaitForUser"];
   readonly queueHoldsFor: LimitResume["queueHoldsFor"];
@@ -132,6 +133,7 @@ export const makeMessageQueue = ({
   startIdleTimer,
   failPendingDeliveries,
   failUnavailable,
+  failUndelivered,
   waitWithAccount,
   endWaitForUser,
   queueHoldsFor,
@@ -289,7 +291,7 @@ export const makeMessageQueue = ({
       if (!rt.actors.has(kept)) rt.actors.set(kept, yield* storedActor);
       yield* finishTurn(rt, "interrupted", "sendFailed");
       yield* syncQueue(rt);
-      yield* setStatus(rt, "error", `${lost.message} Your message waits at the top of the queue.`);
+      yield* failUndelivered(rt, lost);
       return yield* lost;
     });
 

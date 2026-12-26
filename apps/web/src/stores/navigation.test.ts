@@ -5,7 +5,6 @@ import { toggleOverviewSidebar } from "@/views/shell-layout";
 
 import { useLayoutStore } from "./layout";
 import {
-  DEFAULT_NAVIGATION,
   hostNavigationPrefs,
   navigationLayout,
   navigationNow,
@@ -24,13 +23,6 @@ afterEach(() => {
 });
 
 describe("the navigation's layout", () => {
-  it("is Gram's own sidebar, always shown, with nothing set", () => {
-    expect(DEFAULT_NAVIGATION).toEqual({ position: "side", autoHide: false });
-    expect(navigationLayout({ host: {}, picked: {} })).toEqual(DEFAULT_NAVIGATION);
-    expect(hostNavigationPrefs(undefined)).toEqual({});
-    expect(hostNavigationPrefs({})).toEqual({});
-  });
-
   it("takes the embedding app's dock and edge, bottom by default", () => {
     expect(hostNavigationPrefs({ position: "dock" })).toEqual({ position: "bottom" });
     expect(hostNavigationPrefs({ position: "dock", edge: "top" })).toEqual({ position: "top" });

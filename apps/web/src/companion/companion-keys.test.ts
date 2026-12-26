@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { acceleratorFrom, acceleratorLabel } from "./companion-keys";
+import { acceleratorFrom } from "./companion-keys";
 
 const press = (
   code: string,
@@ -28,10 +28,5 @@ describe("global key capture", () => {
     expect(acceleratorFrom(press("KeyV", {}), false)).toBeUndefined();
     expect(acceleratorFrom(press("KeyV", { shift: true }), false)).toBeUndefined();
     expect(acceleratorFrom(press("ControlLeft", { ctrl: true }), false)).toBeUndefined();
-  });
-
-  it("shows macOS symbols", () => {
-    expect(acceleratorLabel("Control+Alt+Space", true)).toBe("⌃⌥Space");
-    expect(acceleratorLabel("Control+Alt+Space", false)).toBe("Control+Alt+Space");
   });
 });

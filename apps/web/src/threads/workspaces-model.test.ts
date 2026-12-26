@@ -2,7 +2,6 @@ import type { ThreadSummary } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 
 import {
-  emptyWords,
   lastWorkByWorkspace,
   outsideLine,
   prsByWorkspace,
@@ -121,14 +120,5 @@ describe("outsideLine", () => {
 
   it("says nothing with none", () => {
     expect(outsideLine({ total: 0, running: 0 }, PROJECT)).toBeUndefined();
-  });
-});
-
-describe("emptyWords", () => {
-  it("says what one is, in the app's word", () => {
-    const empty = emptyWords(PROJECT);
-    expect(empty.title).toBe("No project yet");
-    expect(empty.line).toMatch(/^A project is an orchestrator and its workers/);
-    expect(emptyWords({ noun: "Area", plural: "Areas" }).line).toMatch(/^An area is/);
   });
 });

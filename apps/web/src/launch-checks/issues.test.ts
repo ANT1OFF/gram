@@ -10,13 +10,7 @@ import {
   verdictTone,
 } from "./agent-runtime-model";
 import { isOlderVersion, launchIssues } from "./issues";
-import {
-  agentStatuses,
-  codexInheritsSummary,
-  HARNESSES,
-  toolSummary,
-  type Harness,
-} from "./tool-checks-model";
+import { agentStatuses, HARNESSES, toolSummary, type Harness } from "./tool-checks-model";
 
 const checks = (overrides: Partial<LaunchChecks> = {}): LaunchChecks => ({
   checkedAt: 0,
@@ -298,28 +292,6 @@ describe("toolSummary", () => {
     );
     expect(toolSummary(codex({ found: false }), value)).toBe(
       "not found on the login-shell PATH, tested with 0.154.0",
-    );
-  });
-});
-
-describe("codexInheritsSummary", () => {
-  it("names the skill folders and instructions gateway Codex threads use, or nothing", () => {
-    expect(codexInheritsSummary(checks())).toBeUndefined();
-    expect(codexInheritsSummary(checks({ codexGatewayInherits: { skills: [] } }))).toBeUndefined();
-    expect(
-      codexInheritsSummary(checks({ codexGatewayInherits: { skills: ["/h/.codex/skills"] } })),
-    ).toBe("gateway threads use your skills in /h/.codex/skills");
-    expect(
-      codexInheritsSummary(
-        checks({
-          codexGatewayInherits: {
-            skills: ["/h/.agents/skills", "/h/.codex/skills"],
-            instructions: "/h/.codex/AGENTS.md",
-          },
-        }),
-      ),
-    ).toBe(
-      "gateway threads use your skills in /h/.agents/skills and /h/.codex/skills, and instructions from /h/.codex/AGENTS.md",
     );
   });
 });

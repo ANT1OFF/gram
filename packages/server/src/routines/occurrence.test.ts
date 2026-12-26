@@ -2,7 +2,7 @@
 // facts it is read from, so no fact a crash or a release can leave is read the wrong way.
 import type { ThreadId } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
-import { occurrencePhase, type OccurrenceFacts } from "./routines.ts";
+import { occurrencePhase, type OccurrenceFacts } from "./occurrence.ts";
 
 const id = "t1" as ThreadId;
 const thread = (over: Partial<NonNullable<OccurrenceFacts["thread"]>> = {}) => ({

@@ -11,6 +11,9 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createServer } from "node:http";
 import { SharedProxyTokens } from "../connectors/shared-proxy-tokens.ts";
 import { ServerWork } from "../host/ownership.ts";
@@ -72,6 +75,34 @@ export const makeRuntimeTestLayer = (
   );
 
 export const RuntimeTestLayer = makeRuntimeTestLayer();
+
+export const runtimeTestDir = (prefix: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() => mkdtempSync(join(tmpdir(), prefix))),
+    (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
+  );
+
+/**
+ * For suites that repeatedly open a fresh store, migrate once and retain only the
+ * closed, empty database image. Every test still opens its own store and runs the
+ * normal startup checks. Keep large streaming fixtures on the in-memory layer.
+ */
+export const makeClonedRuntimeTestLayer = () => {
+  let image: Uint8Array | undefined;
+  const store = Layer.unwrap(
+    Effect.gen(function* () {
+      const file = join(yield* runtimeTestDir("gram-thread-"), "thread.sqlite");
+      if (image === undefined) {
+        yield* Layer.build(ThreadStore.layerSqlite(file)).pipe(Effect.scoped);
+        image = readFileSync(file);
+      } else {
+        writeFileSync(file, image);
+      }
+      return ThreadStore.layerSqlite(file);
+    }),
+  );
+  return makeRuntimeTestLayer(undefined, undefined, undefined, undefined, store);
+};
 
 /**
  * `RuntimeTestLayer` with an HTTP server on loopback and Gram's shared MCP proxy tokens, so a

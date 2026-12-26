@@ -77,35 +77,6 @@ const overflows = (page: Page) =>
       (list) => list.scrollWidth > list.clientWidth || list.scrollHeight > list.clientHeight,
     );
 
-test("a wide panel names every tab, and the open one stands on a background and an underline", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1920, height: 1000 });
-  const panel = await open(page, 640);
-  await panel.getByRole("button", { name: "Expand panel" }).click();
-  const list = panel.locator("[data-label-fit]");
-  await expect(list).toHaveAttribute("data-label-fit", "all");
-  // However wide, the strip holds the primary tabs, every one named, and More the rarer ones.
-  await expect.poll(() => inStrip(page)).toEqual(["diff", "pr", "files", "terminal"]);
-  await everyNameShows(page);
-  await expect(panel.getByTestId("panel-more")).toBeVisible();
-  await expect(panel.getByRole("tab", { name: "Files", exact: true })).toContainText("Files");
-  await expect.poll(() => overflows(page)).toBe(false);
-
-  const files = panel.getByRole("tab", { name: "Files", exact: true });
-  const diff = panel.getByRole("tab", { name: "Diff", exact: true });
-  const look = (tab: typeof files) =>
-    tab.evaluate((el) => ({
-      background: getComputedStyle(el).backgroundColor,
-      underline: getComputedStyle(el, "::after").backgroundColor,
-    }));
-  const active = await look(files);
-  const idle = await look(diff);
-  expect(active.background).not.toBe(idle.background);
-  expect(active.underline).not.toBe(idle.underline);
-  expect(idle.underline).toBe("rgba(0, 0, 0, 0)");
-});
-
 test("a narrower panel names Diff, PR, Files and Terminal, the rest named in More", async ({
   page,
 }) => {

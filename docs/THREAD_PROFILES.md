@@ -29,6 +29,7 @@ was applied that this version doesn't know. A profile that is refused leaves not
 | `input`      | The first message                                              | Sent once the thread exists. Without it the session opens and waits.                                                                                                              |
 | `role`       | `worker`, or `orchestrator` with the workspace's name          | `worker` when absent. `orchestrator` starts the orchestrator of a workspace made for it ([An orchestrator](#an-orchestrator)).                                                    |
 | `replies`    | `sent`, or absent                                              | The agent sends what it tells the person with `message_user` ([below](#answers-that-are-sent)).                                                                                   |
+| `unattended` | `true`, or absent                                              | Nobody is there to answer its cards: one left open for 30 minutes is declined, and the agent is told to go on without it. A form only a person can fill in stays.                 |
 
 ## Answers that are sent
 
@@ -316,8 +317,10 @@ Content-Type: application/json
 - **What moves.** A thread started from a profile whose workplace is a folder of its own (`none`
   or `scratch`) on a joined machine. A thread still waiting for its first machine is placed by
   the same call ([before its machine](#before-its-machine)), with none of the conditions below
-  about the machine it is leaving: it is on none. A thread in repositories has work only its machine holds,
-  and stays.
+  about the machine it is leaving: it is on none. A thread in its profile's repositories moves too,
+  when the call gives the profile: its checkouts are made again on the new machine, from the work
+  last saved for them or else from the branch it started on. What
+  was written since that save is lost with the machine.
 - **When it moves.** Only while its machine is away: it is asked before anything is made, and
   again just before the thread moves, so a machine that dials in meanwhile keeps its thread and
   what was made for it on the target is removed. `hostId` must be a joined machine, online now.
@@ -340,7 +343,7 @@ Content-Type: application/json
   deleted, not away for a while. A turn still counted as running there (the machine took it with
   it) is ended as interrupted, and the thread moves; what was queued behind it goes on the new
   machine. With `GRAM_CONTINUE_CUT_TURNS=1` ([cut-off turns](EMBEDDING.md#cut-off-turns)) and
-  nothing queued, the thread is asked to carry that turn on there, told to look before it repeats
+  nothing queued, the thread is asked, for up to three hours after the loss, to carry that turn on there, told to look before it repeats
   anything that reaches outside; `"continueTurn": false` leaves the turn to the thread's people.
   Without `lost`, a thread at work stays.
 - **The answer.** `{ "threadId": "...", "hostId": "...", "moved": true }`. `moved` is false for a

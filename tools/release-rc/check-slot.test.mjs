@@ -22,6 +22,9 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+const print = (text) => `printf '%s\\n' '${text.replaceAll("'", "'\\''")}'`;
+const json = (value) => print(JSON.stringify(value));
+
 /**
  * A source checkout and stub `git`, `gh`, `bun`, `security` and `xcrun` for running rc.mjs up to
  * its first check: the repository `gh repo view` describes, its latest release, its releases and
@@ -72,52 +75,84 @@ function releaseFixture({
     join(source, "packages/git/src/mac-signature.ts"),
     'export const GRAM_MAC_TEAM_ID="FAKETEAM01", SIGNED_MAC_BUILD_SCHEMA=1, SIGNED_MAC_BUNDLE_ID="fake", macRequirementSha256=()=>"", verifyMacCodeSignature=()=>{};',
   );
+  // rc.mjs runs in Node. Its CLI doubles only match arguments and print fixture data.
   const executable = (name, body) =>
-    writeFileSync(join(bin, name), `#!${process.execPath}\n${body}`, { mode: 0o755 });
+    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  const tree = "a".repeat(40);
+  const at = "b".repeat(40);
   executable(
     "git",
-    `const a=process.argv.slice(2).join(" ");
-if(a==="rev-parse --show-toplevel") console.log(${JSON.stringify(source)});
-else if(a.startsWith("rev-parse ")) console.log("a".repeat(40));
-else if(a==="remote get-url origin") console.log("https://github.com/ANT1OFF/gram.git");
-else if(a==="tag --list v*") console.log(${JSON.stringify(tags.join("\n"))});
-else if(!["status --porcelain --untracked-files=normal","fetch --quiet --tags origin main","ls-remote --tags --refs origin v*"].includes(a)) process.exit(99);`,
+    `case "$*" in
+  'rev-parse --show-toplevel') ${print(source)} ;;
+  'rev-parse '*) ${print(tree)} ;;
+  'remote get-url origin') echo https://github.com/ANT1OFF/gram.git ;;
+  'tag --list v*') ${print(tags.join("\n"))} ;;
+  'status --porcelain --untracked-files=normal'|'fetch --quiet --tags origin main'|'ls-remote --tags --refs origin v*') ;;
+  *) exit 99 ;;
+esac`,
   );
+  const push = { databaseId: 501, event: "push", headBranch: "main", headSha: tree };
+  const dispatch = { databaseId: 601, event: "workflow_dispatch", headBranch: manual, headSha: at };
+  const view = (run, status, conclusion) =>
+    json({
+      ...run,
+      workflowDatabaseId: 3,
+      status,
+      conclusion,
+      attempt: 1,
+      url: `https://github.com/ANT1OFF/gram/actions/runs/${run.databaseId}`,
+      jobs: ci,
+    });
+  const here = { full_name: "ANT1OFF/gram" };
+  const manualRun = {
+    id: dispatch.databaseId,
+    html_url: "https://github.com/ANT1OFF/gram/actions/runs/601",
+    event: dispatch.event,
+    head_branch: manual,
+    head_sha: at,
+    head_commit: { tree_id: tree },
+    repository: here,
+    head_repository: here,
+  };
+  const checks = ci
+    ? `'api repos/ANT1OFF/gram/actions/workflows/check.yml') ${json({ id: 3, path: ".github/workflows/check.yml" })} ;;
+  'run list --repo ANT1OFF/gram --workflow check.yml '*' --commit ${tree} '*) ${json(manual ? [] : [push])} ;;
+  'run view 501 '*) ${view(push, "in_progress", "")} ;;
+  'api repos/ANT1OFF/gram/actions/workflows/3/runs?event=workflow_dispatch'*) ${json({ workflow_runs: manual ? [manualRun] : [] })} ;;`
+    : "";
+  const dispatched = manual
+    ? `'api repos/ANT1OFF/gram/git/commits/${at}') ${json({ sha: at, tree: { sha: tree } })} ;;
+  'run view 601 '*) ${view(dispatch, "completed", "success")} ;;`
+    : "";
   executable(
     "gh",
-    `const a=process.argv.slice(2).join(" ");
-const ci=${JSON.stringify(ci ?? null)}, manual=${JSON.stringify(manual ?? null)};
-const url="https://github.com/ANT1OFF/gram/actions/runs/", here={full_name:"ANT1OFF/gram"}, at="b".repeat(40), tree="a".repeat(40);
-require("node:fs").appendFileSync(${JSON.stringify(join(root, "gh.log"))}, a + "\\n");
-if(a.startsWith("repo view ")) console.log(JSON.stringify(${JSON.stringify(repo)}));
-else if(ci && a==="api repos/ANT1OFF/gram/actions/workflows/check.yml") console.log(JSON.stringify({id:3,path:".github/workflows/check.yml"}));
-else if(ci && a.startsWith("run list --repo ANT1OFF/gram --workflow check.yml ") && a.includes(" --commit ${"a".repeat(40)} ")) console.log(JSON.stringify(manual ? [] : [{databaseId:501,event:"push",headBranch:"main",headSha:"${"a".repeat(40)}"}]));
-else if(ci && a.startsWith("run view 501 ")) console.log(JSON.stringify({databaseId:501,event:"push",headBranch:"main",headSha:"${"a".repeat(40)}",workflowDatabaseId:3,status:"in_progress",conclusion:"",attempt:1,url:"https://github.com/ANT1OFF/gram/actions/runs/501",jobs:ci}));
-else if(ci && a.startsWith("api repos/ANT1OFF/gram/actions/workflows/3/runs?event=workflow_dispatch")) console.log(JSON.stringify({workflow_runs:manual ? [{id:601,event:"workflow_dispatch",head_branch:manual,head_sha:at,head_commit:{tree_id:tree},repository:here,head_repository:here,html_url:url+601}] : []}));
-else if(manual && a==="api repos/ANT1OFF/gram/git/commits/"+at) console.log(JSON.stringify({sha:at,tree:{sha:tree}}));
-else if(manual && a.startsWith("run view 601 ")) console.log(JSON.stringify({databaseId:601,event:"workflow_dispatch",headBranch:manual,headSha:at,workflowDatabaseId:3,status:"completed",conclusion:"success",attempt:1,url:url+601,jobs:ci}));
-else if(a.includes("releases/latest")) { if (${JSON.stringify(latest)}) console.log(${JSON.stringify(latest)}); else { console.error("HTTP 404"); process.exit(1); } }
-else if(a.includes("releases?")) console.log(${JSON.stringify(releases.join("\n"))});
-else if(a.startsWith("workflow run release-linux.yml ")) require("node:fs").appendFileSync(${JSON.stringify(join(root, "dispatched.log"))}, a + "\\n");
-else if(a!=="auth status --hostname github.com") process.exit(99);`,
+    `printf '%s\\n' "$*" >> "${root}/gh.log"
+case "$*" in
+  'repo view '*) ${json(repo)} ;;
+  ${checks}
+  ${dispatched}
+  *releases/latest*) ${latest ? print(latest) : "echo 'HTTP 404' >&2; exit 1"} ;;
+  *'releases?'*) ${print(releases.join("\n"))} ;;
+  'workflow run release-linux.yml '*) printf '%s\\n' "$*" >> "${root}/dispatched.log" ;;
+  'auth status --hostname github.com') ;;
+  *) exit 99 ;;
+esac`,
   );
   const marker = join(root, "entered.json");
   executable(
     "bun",
-    `import {readFileSync,writeFileSync} from "node:fs";
-const a=process.argv.slice(2).join(" ");
-if(a==="--version") console.log("1.4.3");
-else if(a==="pm cache") console.log(${JSON.stringify(join(root, "bun-cache"))});
-else if(a==="install --frozen-lockfile") {
-writeFileSync(${JSON.stringify(marker)}, readFileSync(${JSON.stringify(join(dir, "slot-0/owner.json"))}));
-process.exit(42);
-} else process.exit(99);`,
+    `case "$*" in
+  --version) echo 1.4.3 ;;
+  'pm cache') ${print(join(root, "bun-cache"))} ;;
+  'install --frozen-lockfile') cp "${join(dir, "slot-0/owner.json")}" "${marker}" || exit 99; exit 42 ;;
+  *) exit 99 ;;
+esac`,
   );
   executable(
     "security",
-    `console.log('  1) ${"A".repeat(40)} "Developer ID Application: Example (FAKETEAM01)"');`,
+    print(`  1) ${"A".repeat(40)} "Developer ID Application: Example (FAKETEAM01)"`),
   );
-  executable("xcrun", 'console.log("{}");');
+  executable("xcrun", print("{}"));
   // Intercept only the two absolute macOS commands, before rc.mjs imports their ESM bindings.
   // Even on macOS this fixture cannot touch the actual keychain or xcrun.
   const bootstrap = join(root, "bootstrap.mjs");

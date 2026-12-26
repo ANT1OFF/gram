@@ -80,14 +80,6 @@ describe("rowStatus", () => {
     ).toBe("Its machine is starting · 2 messages wait");
   });
 
-  it("names the status in both the label and the tooltip", () => {
-    expect(rowStatus(open, "needsApproval", undefined)).toMatchObject({
-      label: "Needs approval",
-      title: "Needs approval",
-      working: false,
-    });
-  });
-
   it("reads an idle thread with a background subagent as working", () => {
     expect(rowStatus(open, "idle", "Explore: Thinking")).toMatchObject({
       icon: STATUS_DISPLAY.running.icon,

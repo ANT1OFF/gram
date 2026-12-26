@@ -115,6 +115,27 @@ const exportedFrom = (laptop: World) =>
   );
 
 describe.skipIf(!hasGit)("moving a workspace to another server", () => {
+  it.effect("a workspace that waits to try its orchestrator again stays paused where it was", () =>
+    Effect.gen(function* () {
+      const laptop = yield* makeWorld;
+      yield* onServer(
+        laptop,
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const { session, workspaceId } = yield* openOrchestrator(laptop);
+          yield* completeTurn(session);
+          yield* store.updateWorkspace(workspaceId, (current) => ({
+            ...current,
+            paused: { reason: "deliveryFailed", retries: true, at: 0 },
+          }));
+          yield* hostedFeatures(true);
+          yield* (yield* WorkspaceTransfer).exportWorkspace({ workspaceId });
+          expect((yield* store.getWorkspace(workspaceId)).paused?.reason).toBe("user");
+        }),
+      );
+    }),
+  );
+
   it.effect(
     "a workspace with history moves and its orchestrator carries on with its memory",
     () =>

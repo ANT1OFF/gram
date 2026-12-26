@@ -15,8 +15,8 @@ const clock = () => {
   return (ms: number) => Effect.sync(() => void (at += ms));
 };
 
-const ran = (ms: number) => {
-  for (const observe of statementObservers) observe({ sql: "SELECT 1", params: [], ms });
+const ran = (ms: number, sql = "SELECT 1", params: ReadonlyArray<unknown> = []) => {
+  for (const observe of statementObservers) observe({ sql, params: [...params], ms });
 };
 
 afterEach(() => vi.restoreAllMocks());
@@ -80,5 +80,19 @@ describe("start steps", () => {
     ran(100);
     expect(start.report()).toMatchObject({ statements: 2, statementsMs: 4 });
     expect(statementObservers.size).toBe(before);
+  });
+
+  it("names the statements that took longest in all, by their text and never a value", () => {
+    const start = makeStartSteps();
+    ran(99);
+    for (let time = 0; time < 3; time += 1)
+      ran(50, "SELECT data\n  FROM threads WHERE id = ?", ["a private title"]);
+    ran(400, `SELECT ${"x".repeat(300)}`);
+    const { slowStatements } = start.report();
+    expect(slowStatements).toEqual([
+      { sql: `SELECT ${"x".repeat(153)}`, times: 1, ms: 400 },
+      { sql: "SELECT data FROM threads WHERE id = ?", times: 3, ms: 150 },
+    ]);
+    expect(JSON.stringify(start.report())).not.toContain("private");
   });
 });

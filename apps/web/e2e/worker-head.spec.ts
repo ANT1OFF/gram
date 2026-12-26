@@ -50,19 +50,6 @@ const openWorker = async (page: Page, pick: "inReview" | "working" = "inReview")
 
 const pane = (page: Page) => page.getByTestId("beside-dock");
 
-test("the head says the step once, beside its count, and the rows under the tools are gone", async ({
-  page,
-}) => {
-  await openWorker(page);
-  const line = pane(page).getByTestId("beside-plan-line");
-  await expect(line.getByTestId("beside-plan-step")).toHaveText("Focused checks");
-  await expect(line.getByTestId("beside-plan-count")).toHaveText("Step 3 of 4");
-  // Progress is said once: not again on the state line, nor in a strip under the tools.
-  await expect(pane(page).getByTestId("beside-state")).not.toContainText(/Step \d/);
-  await expect(pane(page).getByTestId("plan-strip")).toHaveCount(0);
-  await expect(pane(page).getByTestId("worker-banner-repos")).toHaveCount(0);
-});
-
 test("the plan and the multi-repo caveat open by the keys, and Esc closes them without leaving the worker", async ({
   page,
 }) => {

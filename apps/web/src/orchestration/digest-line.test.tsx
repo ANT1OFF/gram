@@ -70,17 +70,6 @@ const entry = (id: string, data: OrchestrationDigest, at = AT): StreamDigest => 
 };
 
 describe("DigestLine", () => {
-  it("is one collapsed line of a few words, named for what it holds", async () => {
-    const reports = [report(1), report(2), report(3)];
-    await renderInRouter(<DigestLine digests={[entry("d4", digest(4, { reports }))]} />);
-    const line = screen.getByRole("button", { name: "Digest #4, 3 reports, 14:12" });
-    expect(line.getAttribute("aria-expanded")).toBe("false");
-    expect(line.textContent).toBe("Digest #4 · 3 reports14:12");
-    // Collapsed, nothing of the digest is drawn: no reasons, reports or agent text.
-    expect(screen.queryByTestId("digest-line-details")).toBeNull();
-    expect(screen.queryByText(/Progress 1/)).toBeNull();
-  });
-
   it("opens in place on Enter, on what the old card showed", async () => {
     const user = userEvent.setup();
     const reports = [

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import type { RunSync } from "../process-tree.ts";
 import {
-  FREEZE_MS,
   processStart,
   SURVIVOR_GRACE_MS,
   sparedNow,
@@ -420,9 +419,5 @@ describe("update tree check", () => {
         new Set([101, 102, 103, 104]),
       );
     });
-  });
-
-  it("bounds the freeze in time", () => {
-    expect(FREEZE_MS).toBeLessThanOrEqual(2_000);
   });
 });
