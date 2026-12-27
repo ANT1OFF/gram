@@ -339,6 +339,12 @@ paths to lanes, and [ci-lanes.test.mjs](../tools/check/ci-lanes.test.mjs) keeps 
 workspace graph. [.gram/merge-ci.json](../.gram/merge-ci.json) declares the jobs to Gram's merge
 gate. Pending, skipped, cancelled, failed or stale jobs are not passing CI.
 
+At 01:17 UTC daily, Application checks runs every lane on the default branch. This includes
+Linux and macOS Vitest without automatic file retries, bundle and package checks, all eight
+browser shards and the embedded app. A partial selection fails qualification. Scheduled runs
+skip uploading installers and have a separate queue from releases. Use **Run workflow** in
+Application checks for a manual sweep.
+
 No signing or notarization secret reaches CI: releases are signed on the publisher's Mac.
 Workflows keep same-repository guards, read-only token permissions, SHA-pinned actions,
 download-only caches and pinned frozen installs. They use synthetic agents; CI builds, installs

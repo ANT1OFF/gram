@@ -116,6 +116,7 @@ it("the Actions entrypoint uses actual base policy/diff and defaults main/manual
     expect(classify("pull_request", unpolicied)).toBe(FULL);
     expect(classify("push")).toBe(FULL);
     expect(classify("workflow_dispatch")).toBe(FULL);
+    expect(classify("schedule")).toBe(FULL);
     expect(classify("pull_request", "c".repeat(40))).toBe(FULL);
     expect(classify("pull_request", "--invalid")).toBe(FULL);
     expect(classify("pull_request", base, base)).toBe(FULL);
@@ -205,13 +206,22 @@ it("the qualification entrypoint passes only the lanes classify selected, every 
     ),
     ...override,
   });
-  const qualify = (value: unknown) =>
+  const qualify = (value: unknown, event = "pull_request") =>
     execFileSync(process.execPath, [script], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, CI_NEEDS: JSON.stringify(value) },
+      env: { ...process.env, CI_EVENT: event, CI_NEEDS: JSON.stringify(value) },
     });
   const all = ["static", "tests", "macos", "package", "e2e"];
+  expect(qualify(needs("code", all), "schedule")).toContain("Qualified");
+  expect(() => qualify(needs("docs", []), "schedule")).toThrow();
+  for (const omitted of all) {
+    const partial = needs(
+      "code",
+      all.filter((candidate) => candidate !== omitted),
+    );
+    expect(() => qualify(partial, "schedule")).toThrow();
+  }
   expect(qualify(needs("code", all))).toContain("Qualified");
   expect(qualify(needs("docs", []))).toContain("Qualified");
   expect(qualify(needs("code", ["static", "tests"]))).toContain("Qualified");

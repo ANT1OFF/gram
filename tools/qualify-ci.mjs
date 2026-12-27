@@ -1,4 +1,4 @@
-import { qualifiedCiResults } from "../packages/git/src/ci-policy.ts";
+import { CI_LANES, qualifiedCiResults } from "../packages/git/src/ci-policy.ts";
 
 /** Each job `qualification` needs, by its lane; `classify` is checked on its own. */
 const JOB_LANES = {
@@ -24,6 +24,7 @@ const jobs = Object.entries(needs)
   .map(([id, job]) => ({ lane: JOB_LANES[id] ?? `unknown job ${id}`, result: job?.result }));
 if (
   !Array.isArray(lanes) ||
+  (process.env.CI_EVENT === "schedule" && CI_LANES.some((lane) => !lanes.includes(lane))) ||
   Object.keys(JOB_LANES).some((id) => !(id in needs)) ||
   !qualifiedCiResults(needs.classify?.outputs?.kind ?? "", lanes, needs.classify?.result, jobs)
 )
