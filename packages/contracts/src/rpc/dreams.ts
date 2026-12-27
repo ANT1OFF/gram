@@ -18,6 +18,8 @@ import {
   MemoryFileInfo,
   MemoryVersionInfo,
 } from "../dreams.ts";
+import { DeviceNoGrant } from "../device-offer.ts";
+import { SignedTurnGrant } from "../device.ts";
 import { AgentUnavailable, FsError, InvalidState, NotFound, ThreadNotFound } from "../errors.ts";
 import { ProjectId, ThreadId, WorkspaceId } from "../ids.ts";
 import { MemoryWrite } from "../orchestration.ts";
@@ -141,7 +143,12 @@ export const DreamRpcs = RpcGroup.make(
     error: errors(NotFound, InvalidState, FsError),
   }),
   Rpc.make("question.answer", {
-    payload: AnswerQuestionInput,
+    payload: {
+      ...AnswerQuestionInput.fields,
+      /** As on `thread.steer`: the answer is this person's own message to the orchestrator. */
+      deviceGrant: Schema.optionalKey(SignedTurnGrant),
+      deviceNone: Schema.optionalKey(DeviceNoGrant),
+    },
     success: AnswerQuestionResult,
     error: errors(NotFound, InvalidState, FsError, ThreadNotFound, AgentUnavailable),
   }),

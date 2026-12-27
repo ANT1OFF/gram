@@ -350,6 +350,25 @@ it at sign-in and picks it in the companion's setup, Customize or tray.
   their browser. A page of the companion turned against it can read that conversation and send
   messages as the person, as it can to a workspace's threads.
 
+## A computer lent to a hosted server
+
+A person can lend folders and apps of their computer to a hosted server's workspace. Commands there
+run as them, with no sandbox. The computer's own app keeps the rules; the server is not trusted
+with them.
+
+- **Each request is asked on the computer**, by the app's main process, on a card no page can read,
+  click or draw. A yes holds for exactly what that card showed.
+- **An app that embeds this may let the person allow a folder beforehand.** That choice is the
+  computer's own record, which nothing a server says can make, widen or lengthen. The server's word
+  can only hold a request back: it says when another signed-in person wrote in the thread, or when
+  it can't tell who wrote part of it (`othersWrote`), and the person is then asked all the same.
+- **Text from GitHub, a chat, an event or a worker's report doesn't hold it back**, nor what the
+  agent reads by itself: files, web pages, command output. So under such a choice any of it can
+  steer an agent into running a command with nobody asked. An app that offers the choice has to say
+  so first.
+- **Does not.** Protect against a hosted server that was taken over while such a choice stands: it
+  decides what is sent and what it says of the thread.
+
 ## How to judge a finding
 
 Rate who could do it and what they would get:

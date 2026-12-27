@@ -74,7 +74,7 @@ import { turnsHere } from "./turns-here.ts";
 import { accountOf, type EarlyReleases, type ReleaseWave } from "./limit-wait.ts";
 import { makeRateLimitGate } from "./rate-limits.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
-import { RETRIES_EXHAUSTED, withoutModelError } from "./thread-error.ts";
+import { RETRIES_EXHAUSTED, restsOnModelUntil, withoutModelError } from "./thread-error.ts";
 import type { CloseThreadOptions, ThreadRuntimesShape } from "./thread-runtimes-shape.ts";
 import type { ThreadEdit, ThreadEditWrite } from "./thread-edit.ts";
 import { bootRecordsHere, closeAtBoot, endCutTurns } from "./cut-at-boot.ts";
@@ -104,6 +104,7 @@ import {
   makeTurnId,
   locked,
   evictable,
+  failedAtRest,
   NOTHING_RUNNING,
   guarded,
   replyOf,
@@ -114,7 +115,7 @@ import { makeFeedWriter, makeFeedMethods, unsettledIn } from "./feed-writer.ts";
 import { makeWorkingThreads } from "./working-threads.ts";
 import { makeLimitResume, makeLimitMethods } from "./limit-resume.ts";
 import { makeTurnLifecycle } from "./turn-lifecycle.ts";
-import { makeMessageQueue, makeQueueMethods } from "./message-queue.ts";
+import { makeMessageQueue, makeQueueMethods, sentSince } from "./message-queue.ts";
 import { unreadInputOf } from "./unread-input.ts";
 import { makeThreadLifecycle, makeCloseMethods } from "./thread-lifecycle.ts";
 import { checkFastSelection, resolveThreadModelSwitch } from "./model-slots.ts";
@@ -1391,11 +1392,14 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const rt = runtimes.get(threadId);
       if (rt === undefined) return "none";
-      const rested = yield* stopSession(
-        rt,
-        "evict",
-        () => evictable(rt) && rt.background.length === 0 && rt.queue.length === 0,
-      );
+      const { lastError } = yield* store.getThread(threadId).pipe(Effect.orDie);
+      const refused = restsOnModelUntil(lastError, yield* Clock.currentTimeMillis) !== undefined;
+      const rested = yield* stopSession(rt, "evict", () => {
+        if (rt.agentRunning) return false;
+        if (rt.queue.length === 0)
+          return (evictable(rt) && rt.background.length === 0) || failedAtRest(rt);
+        return refused && failedAtRest(rt) && !sentSince(rt, lastError!.at);
+      });
       if (rested) return "rested";
       return yield* locked(
         rt,
@@ -1413,7 +1417,8 @@ const make = Effect.gen(function* () {
       const rested = yield* stopSession(
         rt,
         "evict",
-        () => evictable(rt) && rt.background.length === 0 && rt.queue.length === 0,
+        () =>
+          !rt.agentRunning && evictable(rt) && rt.background.length === 0 && rt.queue.length === 0,
       );
       return yield* locked(
         rt,

@@ -3,6 +3,7 @@ import { WORKER_MACHINE_RELAYS_MOST } from "@gram/contracts/host";
 import * as Effect from "effect/Effect";
 import { isProvisioned, MAX_PROVISIONED } from "../host/paired-machines.ts";
 import type { RemoteHostsShape } from "../host/remote-hosts.ts";
+import { UPKEEP_FRESH_MS } from "../host/status-check.ts";
 import { stopsLetGo } from "./hosted-machine-use.ts";
 import type { StartsSent } from "./signed-in-calls.ts";
 import type { WorkerMachinePortShape } from "./signed-in-port.ts";
@@ -62,17 +63,17 @@ export const roomFor = (
   withinMs: number,
 ): Effect.Effect<string | undefined> =>
   Effect.gen(function* () {
-    const full = noRoomWords(hosts.list(), resting);
+    const full = noRoomWords(hosts.list(undefined, UPKEEP_FRESH_MS), resting);
     if (full === undefined || deps.asleep === undefined) return full;
     yield* forgetReclaimed(port, hosts, new Map(), deps.asleep, deps.sent).pipe(
       Effect.timeoutOption(Math.max(0, withinMs)),
     );
-    return noRoomWords(hosts.list(), resting);
+    return noRoomWords(hosts.list(undefined, UPKEEP_FRESH_MS), resting);
   });
 
 /** What `makeRoomToRegister` reads and changes. */
 export type RegisterRoomHosts = Pick<RemoteHostsShape, "remove"> & {
-  readonly list: () => ReadonlyArray<ProvidedMachine>;
+  readonly list: (tailscale?: undefined, freshMs?: number) => ReadonlyArray<ProvidedMachine>;
   readonly stops?: Parameters<typeof stopsLetGo>[0] | undefined;
   readonly machines: Partial<Pick<RemoteHostsShape["machines"], "list">>;
 };
@@ -98,7 +99,9 @@ export const makeRoomToRegister = (
   const provisioned = registered.filter(isProvisioned);
   const over = provisioned.length - MAX_PROVISIONED + 1;
   if (over <= 0) return [];
-  const live = new Map(hosts.list().map((machine) => [machine.id, machine]));
+  const live = new Map(
+    hosts.list(undefined, UPKEEP_FRESH_MS).map((machine) => [machine.id, machine]),
+  );
   const forgotten = provisioned
     .filter(
       (machine): machine is typeof machine & { readonly setAside: number } =>
@@ -117,7 +120,7 @@ export const makeRoomToRegister = (
 export const relaysOf = (hosts: Pick<RemoteHostsShape, "list" | "stops">, resting: Resting) =>
   firstRelayed(
     hosts
-      .list()
+      .list(undefined, UPKEEP_FRESH_MS)
       .filter(
         (machine) =>
           machine.via !== undefined && machine.onDemand === "worker" && !resting(machine),

@@ -8,6 +8,7 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import type { SystemDeliveryFailure } from "../runtime/system-delivery.ts";
 import { answer, EmbedInbound, refusal } from "./inbound.ts";
+import { PERSON } from "./thread-messages.ts";
 
 /** The longest note. */
 export const THREAD_NOTE_MAX = 4000;
@@ -15,15 +16,38 @@ export const THREAD_NOTE_MAX = 4000;
 /** How long a call waits for the agent to take its note before it answers `queued`. */
 export const THREAD_NOTE_WAIT = Duration.seconds(20);
 
+/** The most people one note may name. */
+export const THREAD_NOTE_PEOPLE_MOST = 100;
+
 const REMEMBERED = 1000;
 
 const KEY = /^[A-Za-z0-9_.:@-]{1,200}$/;
 const THREAD = /^[A-Za-z0-9_.:-]{1,200}$/;
 
-/** What the agent reads: the note, said to be the platform's. */
-export const threadNoteInput = (text: string) => ({
+/**
+ * What the agent reads: the note, said to be the platform's. `placed` is the platform's word that it
+ * has said which people signed in to it wrote any of the note, if anyone did, so what is left is text
+ * from outside (`fromOutside`). The people are counted by themselves, before the note goes.
+ */
+export const threadNoteInput = (text: string, placed = false) => ({
   text: `A note from the app this workspace runs in. It is not from a person in this thread.\n\n${text}`,
+  ...(placed ? { fromOutside: true as const } : {}),
 });
+
+const peopleNamed = (
+  body: Record<string, unknown> | undefined,
+): { readonly people: ReadonlyArray<string> } | "untold" | "malformed" => {
+  const people = body?.["people"];
+  const outside = body?.["fromOutside"] === true;
+  if (people === undefined) return outside ? { people: [] } : "untold";
+  return !outside &&
+    Array.isArray(people) &&
+    people.length > 0 &&
+    people.length <= THREAD_NOTE_PEOPLE_MOST &&
+    people.every((each): each is string => typeof each === "string" && PERSON.test(each))
+    ? { people }
+    : "malformed";
+};
 
 type Outcome = { readonly delivered: true } | { readonly failed: SystemDeliveryFailure };
 
@@ -57,6 +81,12 @@ export const ThreadNotesInboundLive = Layer.effectDiscard(
         if (typeof key !== "string" || !KEY.test(key)) return refusal(400, "`key` is a note's key");
         if (typeof text !== "string" || text.trim() === "" || text.length > THREAD_NOTE_MAX)
           return refusal(400, `\`text\` is 1 to ${THREAD_NOTE_MAX} characters`);
+        const writers = peopleNamed(body);
+        if (writers === "malformed")
+          return refusal(
+            400,
+            `\`people\` is 1 to ${THREAD_NOTE_PEOPLE_MOST} people's ids, without \`fromOutside\``,
+          );
         if (delivered.has(key)) return answer({ delivered: true });
         const already = waiting.get(key);
         if (already !== undefined)
@@ -68,6 +98,7 @@ export const ThreadNotesInboundLive = Layer.effectDiscard(
         const thread = yield* store.getThread(id).pipe(Effect.option);
         if (Option.isNone(thread)) return refusal(404, "there is no such thread");
 
+        if (writers !== "untold") yield* store.addThreadWords(id, { people: writers.people });
         const outcome = yield* Deferred.make<Outcome>();
         waiting.set(key, outcome);
         const settle = (result: Outcome) =>
@@ -77,7 +108,7 @@ export const ThreadNotesInboundLive = Layer.effectDiscard(
           }).pipe(Effect.andThen(Deferred.succeed(outcome, result)), Effect.asVoid);
         const asked = yield* runtimes
           .requestSystemDelivery(id, `embed-note:${key}`, {
-            build: () => Effect.succeed(threadNoteInput(text)),
+            build: () => Effect.succeed(threadNoteInput(text, writers !== "untold")),
             accepted: () => settle({ delivered: true }),
             failed: (_turnId, reason) => settle({ failed: reason }),
           })

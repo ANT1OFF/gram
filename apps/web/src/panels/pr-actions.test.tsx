@@ -250,6 +250,7 @@ describe("PrActions when blocked", () => {
       expect(send).toHaveBeenCalledWith(T, {
         text: expect.stringContaining("PR #412 has merge conflicts with main."),
         quotesOthers: true,
+        fromOutside: true,
       }),
     );
     expect((await screen.findByRole("status")).textContent).toBe("Sent to the agent");

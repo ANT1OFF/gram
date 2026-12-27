@@ -73,7 +73,6 @@ describe("pauseDecision", () => {
   });
 
   it.each<[string, Partial<PauseLook>, string]>([
-    ["a relayed machine", { kind: "relayed" }, "relayed"],
     ["one whose host can't tell what runs detached on it", { hostPauses: false }, "oldHost"],
     [
       "one blocked",
@@ -86,6 +85,11 @@ describe("pauseDecision", () => {
       "trigger",
     ],
     ["one waiting on a person", { span: eligible(T0, ["user"]) }, "trigger"],
+    [
+      "a relayed one blocked",
+      { kind: "relayed", span: { ...eligible(T0), state: "blocked", blockers: ["queued"] } },
+      "notEligible",
+    ],
     ["one with two workers", { atWork: [{ worker: true }, { worker: true }] }, "shared"],
     [
       "one whose worker was placed to share it",
@@ -99,6 +103,17 @@ describe("pauseDecision", () => {
     ["one asked lately", { againAt: at + 1 }, "askedLately"],
   ])("leaves up %s", (_name, extra, why) => {
     expect(pauseDecision(look(extra), streakSince(T0), at)).toEqual({ pause: false, why });
+  });
+
+  it("pauses a relayed machine whatever its worker waits on, as only this server keeps it up", () => {
+    for (const trigger of ["orchestrator", "user", "ciReview", "unknown"] as const)
+      expect(
+        pauseDecision(
+          look({ kind: "relayed", span: eligible(T0, [trigger]) }),
+          streakSince(T0),
+          at,
+        ),
+      ).toEqual({ pause: true });
   });
 
   it("leaves up one whose streak is under ten minutes, or that has none", () => {
@@ -268,13 +283,14 @@ const NAME = "worker-0123456789";
 const ID = "m-worker";
 
 /** A synthetic worker machine, its stop marks, a provider that answers each pause as told. */
-const world = (answers: PauseAnswer[] = []) => {
+const world = (answers: PauseAnswer[] = [], via?: string) => {
   let now = T0;
   let online = true;
   const stops = makeStopMarks(() => now);
   let pauses: ReadonlyArray<PauseRecord> = [];
   const asked: string[] = [];
   const askedBack: string[] = [];
+  const tookBack: string[] = [];
   const pauser = makeIdlePauser({
     hosts: makeOnDemandHosts({ url: "http://provider.test" }),
     remote: {
@@ -285,7 +301,7 @@ const world = (answers: PauseAnswer[] = []) => {
           {
             id: ID,
             name: NAME,
-            owner: "person_ada",
+            ...(via === undefined ? { owner: "person_ada" } : { via }),
             onDemand: "worker",
             ...(online ? { onlineSince: T0 - MIN } : {}),
           },
@@ -300,14 +316,21 @@ const world = (answers: PauseAnswer[] = []) => {
         asked.push(machine.name);
         return answers.shift() ?? { kind: "accepted" };
       }),
+    askRelayed: (machine) =>
+      Effect.sync(() => {
+        asked.push(`${machine.name} via ${machine.via} as ${machine.account}`);
+        return answers.shift() ?? { kind: "accepted" };
+      }),
+    stayed: (id) => Effect.sync(() => void tookBack.push(id)),
     askBack: (id, owing) => Effect.sync(() => void askedBack.push(`${id} ${owing.join(",")}`)),
     now: () => now,
   });
   const candidate = (extra: Partial<PauseCandidate> = {}): PauseCandidate => ({
     id: ID,
     name: NAME,
-    owner: "person_ada",
-    kind: "hosted",
+    ...(via === undefined
+      ? { owner: "person_ada", kind: "hosted" }
+      : { owner: undefined, kind: "relayed", via, viaAccount: "acct_12345678" }),
     online,
     incarnation: `${ID}@1`,
     hostPauses: true,
@@ -331,6 +354,7 @@ const world = (answers: PauseAnswer[] = []) => {
     stops,
     asked,
     askedBack,
+    tookBack,
     candidate,
     sampled,
     pauses: () => pauses,
@@ -516,6 +540,40 @@ describe("the idle pauser, with a synthetic worker", () => {
     expect(w.askedBack).toEqual([]);
     expect(asksBack(w.candidate({ owedSince, owing }), true, w.now())).toBe(false);
     expect(asksBack(w.candidate({ owedSince, owing }), false, w.now())).toBe(true);
+  });
+
+  it("asks a relayed machine's own server, and holds off only the server that pauses none", async () => {
+    const w = world([{ kind: "notOffered" }], "https://a.test");
+    await Effect.runPromise(w.sampled(10, { span: eligible(T0, ["orchestrator"]) }));
+    expect(w.asked).toEqual([`${NAME} via https://a.test as acct_12345678`]);
+    await Effect.runPromise(w.sampled(20));
+    expect(w.asked).toHaveLength(1);
+    await Effect.runPromise(w.sampled(11, { via: "https://b.test" }));
+    expect(w.asked.at(-1)).toContain("https://b.test");
+  });
+
+  it("asks a relayed machine back for work owed it only once it paused it", async () => {
+    const owing = [ThreadId.make("t1")];
+    const w = world([], "https://a.test");
+    await pausedAway(w);
+    const owedSince = w.now() - ASK_BACK_AFTER_MS;
+    await Effect.runPromise(w.pauser.consider([w.candidate({ owedSince, owing })]));
+    expect(w.askedBack).toEqual([`${ID} t1`]);
+    expect(asksBack(w.candidate({ owedSince, owing }), false, w.now())).toBe(false);
+  });
+
+  it("gives a relayed machine its work again when its accepted pause never took it away", async () => {
+    for (const [via, back] of [
+      ["https://a.test", [ID]],
+      [undefined, []],
+    ] as const) {
+      const w = world([], via);
+      await Effect.runPromise(w.sampled(10));
+      w.advance(PAUSE_SETTLE_MS);
+      await Effect.runPromise(w.pauser.follow);
+      await Effect.runPromise(w.pauser.follow);
+      expect(w.tookBack).toEqual(back);
+    }
   });
 
   it("takes a wake wanted while its machine was stopping as the pause's own", async () => {

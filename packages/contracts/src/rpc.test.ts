@@ -1168,6 +1168,13 @@ describe("GramRpcs", () => {
     expect(
       payloadOf("question.answer")({ workspaceId: "w1", question: "Keep both?", answer: "yes" }),
     ).toEqual({ workspaceId: "w1", question: "Keep both?", answer: "yes" });
+    const fromApp = {
+      workspaceId: "w1",
+      question: "Keep both?",
+      answer: "yes",
+      deviceNone: { why: "not-lent" },
+    };
+    expect(payloadOf("question.answer")(fromApp)).toEqual(fromApp);
     expect(() =>
       payloadOf("question.answer")({ workspaceId: "w1", question: "Keep both?", answer: "" }),
     ).toThrow();

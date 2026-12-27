@@ -8,6 +8,20 @@ export interface ShellSlotProps {
   readonly placement: ShellPlacement;
 }
 
+/** The workspace a `ShellWorkspaceAction` stands for, as the app knows it now. */
+export interface ShellWorkspaceActionProps {
+  /** `titlebar` beside the bar's other icons, `phone` where every target is 44 px. */
+  readonly placement: "titlebar" | "phone";
+  readonly workspace: { readonly id: string; readonly name: string };
+  /** The ids of the workspace's threads that this window knows: its orchestrator's, its workers'. */
+  readonly threads: readonly string[];
+  /**
+   * The names, as they registered, of the machines that run this workspace's threads and no other
+   * thread this window knows.
+   */
+  readonly machines: readonly string[];
+}
+
 /** An icon for a destination: any component that draws at the size its `className` sets. */
 export type ShellIcon = ComponentType<{
   className?: string;
@@ -885,6 +899,12 @@ export interface ShellContributions {
   readonly repositories?: ShellRepositories;
   /** The environments a workspace's machine may start in. Read once, when the app mounts. */
   readonly environments?: ShellEnvironments;
+  /**
+   * A control of the embedding app's for one workspace, among the title bar's icons on its
+   * orchestrator's thread, its workers' and its Memory, and beside the "…" on a phone. Read once,
+   * when the app mounts.
+   */
+  readonly workspaceAction?: ComponentType<ShellWorkspaceActionProps>;
   /** Which of Gram's Settings pages stay, and the app's own. Read once, when the app mounts. */
   readonly settings?: ShellSettings;
   /**

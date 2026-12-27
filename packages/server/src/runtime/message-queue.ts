@@ -39,8 +39,7 @@ import {
   authored,
   sendResultOf,
   typedInput,
-  clientInput,
-  serverSetOf,
+  editedInput,
   withSender,
   inputForAgent,
 } from "./user-input.ts";
@@ -58,6 +57,7 @@ import type { TurnLifecycle } from "./turn-lifecycle.ts";
 import type { LimitResume } from "./limit-resume.ts";
 import { type Outlive, putFirst, stopsForInput } from "./steer-landed.ts";
 import { makeSteerNow } from "./steer-now.ts";
+import { restsOnModelUntil } from "./thread-error.ts";
 import { TurnAnswers } from "./turn-answers.ts";
 import { makeSteerDeliveries, supersedeSteered } from "./steered-delivery.ts";
 import { isUndelivered } from "./undelivered.ts";
@@ -837,6 +837,15 @@ const queueFirst = (
     yield* syncQueue(rt);
   });
 
+/** Whether something was sent to a thread after `at`, or is on its way to its agent. */
+export const sentSince = (live: Runtime | undefined, at: number): boolean =>
+  live !== undefined &&
+  (live.launch !== undefined ||
+    live.queue.some(({ id }) => {
+      const known = live.queuedAt.get(id);
+      return known !== undefined && (known.at === undefined || known.at > at);
+    }));
+
 /** The `ThreadRuntimes` methods that queue, edit, steer or deliver a thread's input. */
 export const makeQueueMethods = ({
   store,
@@ -886,11 +895,17 @@ export const makeQueueMethods = ({
       }
     }
     let unplaced = 0;
+    let resting = 0;
+    const now = yield* Clock.currentTimeMillis;
     for (const thread of threads) {
       const queued = yield* store.listQueue(thread.id);
       if (thread.parked || queued.length === 0) continue;
       if (thread.awaitingMachine === undefined && !paired(sessionHostOf(thread))) {
         unplaced++;
+        continue;
+      }
+      if (restsOnModelUntil(thread.lastError, now) !== undefined) {
+        resting++;
         continue;
       }
       sent++;
@@ -913,10 +928,16 @@ export const makeQueueMethods = ({
         Effect.annotateLogs({ threads: unplaced }),
       );
     }
+    if (resting > 0) {
+      yield* Effect.logInfo("left queued: the threads' agents can't run their models").pipe(
+        Effect.annotateLogs({ threads: resting }),
+      );
+    }
   }),
   sendQueuedOn: (hostId) =>
     Effect.gen(function* () {
       const threads = yield* store.listThreads;
+      const now = yield* Clock.currentTimeMillis;
       for (const thread of threads) {
         if (thread.parked) continue;
         if (
@@ -931,6 +952,13 @@ export const makeQueueMethods = ({
             ? (yield* store.listQueue(thread.id)).length > 0
             : live.queue.length > 0 || live.launch !== undefined;
         if (!waiting) continue;
+        const { lastError } = thread;
+        if (
+          lastError !== undefined &&
+          restsOnModelUntil(lastError, now) !== undefined &&
+          !sentSince(live, lastError.at)
+        )
+          continue;
         yield* (live === undefined ? getRuntime(thread.id) : Effect.succeed(live)).pipe(
           Effect.flatMap((rt) => locked(rt, drainQueue(rt))),
           Effect.catchCause((cause) =>
@@ -1041,7 +1069,7 @@ export const makeQueueMethods = ({
         Effect.map(({ index, actor }) => {
           rt.queue[index] = {
             id: itemId,
-            input: { ...clientInput(input), ...serverSetOf(rt.queue[index]!.input) },
+            input: editedInput(input, rt.queue[index]!.input),
           };
           rt.actors.set(itemId, actor);
           rt.noticeKeys.delete(itemId);

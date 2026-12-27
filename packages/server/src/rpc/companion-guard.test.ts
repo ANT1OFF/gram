@@ -57,6 +57,10 @@ describe("the companion's reach", () => {
     for (const action of ["thread.send", "thread.steer"])
       for (const key of ["deviceGrant", "deviceNone"])
         expect(companionMay(action, { ...base, input: { text: "hi" }, [key]: {} })).toBe(false);
+    const answer = { workspaceId: "w1", question: "Keep both?", answer: "yes" };
+    expect(companionMay("question.answer", answer)).toBe(true);
+    for (const key of ["deviceGrant", "deviceNone"])
+      expect(companionMay("question.answer", { ...answer, [key]: {} })).toBe(false);
     for (const action of ["thread.deviceWanted", "thread.deviceAnswer"])
       expect(companionMay(action, base)).toBe(false);
   });

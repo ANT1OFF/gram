@@ -143,6 +143,16 @@ const stopTree = (child: ChildProcess, signal: NodeJS.Signals): void => {
   } catch (_alreadyGone) {}
 };
 
+const running = new Set<ChildProcess>();
+
+export const killRunningCommands = (): void => {
+  for (const child of running) stopTree(child, "SIGKILL");
+};
+
+const forget = (child: ChildProcess) => {
+  if (running.delete(child) && running.size === 0) process.off("exit", killRunningCommands);
+};
+
 export const runCommand = (
   request: CommandRequest,
   timing: Timing = { killAfterMs: KILL_AFTER_MS, drainAfterExitMs: DRAIN_AFTER_EXIT_MS },
@@ -173,6 +183,8 @@ export const runCommand = (
       fail(error instanceof Error ? error : new Error(String(error)));
       return;
     }
+    if (running.size === 0) process.once("exit", killRunningCommands);
+    running.add(child);
     const tail = makeTail(DEVICE_OUTPUT_MAX_BYTES);
     let timedOut = false;
     let stopped = false;
@@ -229,6 +241,7 @@ export const runCommand = (
     };
     let exit: { code: number | null; signal: NodeJS.Signals | null } | undefined;
     child.on("error", (error) => {
+      forget(child);
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -236,6 +249,7 @@ export const runCommand = (
       fail(error);
     });
     child.on("exit", (code, signal) => {
+      forget(child);
       exit = { code, signal };
       stopTree(child, "SIGKILL");
       exited = true;

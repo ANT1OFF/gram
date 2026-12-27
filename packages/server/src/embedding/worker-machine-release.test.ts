@@ -608,4 +608,13 @@ describe("a release told of a machine", () => {
     expect(due(now + TOLD_STOPPED_FOR_MS - 1)).toEqual(["aaaa"]);
     expect(due(now + TOLD_STOPPED_FOR_MS)).toEqual(["aaaa", "bbbb"]);
   });
+
+  it("is taken back again as rarely while its machine is stopped with work on it", () => {
+    const stopped = relayed("aaaa", { onlineSince: undefined }) as ReleaseMachine;
+    const told = new Map([[toldKey(stopped), { released: false, at: now }]]);
+    const due = (at: number) =>
+      releaseDecisions([stopped], [on("t1", "aaaa")], new Set(), at, told);
+    expect(due(now + TOLD_FOR_MS)).toEqual([]);
+    expect(due(now + TOLD_STOPPED_FOR_MS)).toEqual([{ machine: stopped, released: false }]);
+  });
 });

@@ -1,6 +1,6 @@
 import { homedir, hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
-import type { HostedDevice } from "@gram/shell/modules/device";
+import { type HostedDevice, killRunningCommands } from "@gram/shell/modules/device";
 import {
   type AgyPlaces,
   agyPlaces,
@@ -124,11 +124,13 @@ export const createDeviceHost = (options: DeviceHostOptions): DeviceHost => {
     stop: async () => {
       wanted = false;
       making?.abort();
+      killRunningCommands();
       await turn();
     },
     close: async () => {
       closed = true;
       making?.abort();
+      killRunningCommands();
       await turn();
     },
   };

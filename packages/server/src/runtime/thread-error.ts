@@ -12,6 +12,7 @@ import {
   type TurnId,
 } from "@gram/contracts";
 import { redactText } from "../logging/redact.ts";
+import { DAY_MS } from "../zone-time.ts";
 
 /** What the sentence for a failure may name: the thread's model, and whether it runs on a gateway. */
 export interface FailureContext {
@@ -203,6 +204,20 @@ export const withoutModelError = (thread: Thread): Thread => {
   if (thread.lastError?.kind !== "modelUnavailable") return thread;
   const { lastError: _, ...rest } = thread;
   return rest;
+};
+
+/**
+ * How long a thread whose agent can't run its model is left alone before this server tries it again
+ * by itself. Another try starts the agent, and the machine it runs on, only to be refused the same
+ * way, until someone picks another model or the model is granted.
+ */
+export const MODEL_ERROR_REST_MS = DAY_MS;
+
+/** Until when a thread that stopped with `error` is left alone (`MODEL_ERROR_REST_MS`), if it is. */
+export const restsOnModelUntil = (error: Thread["lastError"], now: number): number | undefined => {
+  if (error?.kind !== "modelUnavailable" || error.retryable) return undefined;
+  const until = error.at + MODEL_ERROR_REST_MS;
+  return now < until ? until : undefined;
 };
 
 /** Preserve the selected agent's own startup/authentication advice. */

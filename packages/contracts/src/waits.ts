@@ -124,6 +124,12 @@ export const WaitItem = Schema.Struct({
    */
   revision: Schema.optionalKey(Schema.Int),
   /**
+   * How many times it was opened again after it ended, absent at none: each time it waits as an ask
+   * of its own, since a receiver never opens a settled one (`docs/EMBEDDING.md`, "Waiting on you as
+   * asks").
+   */
+  reopened: Schema.optionalKey(Schema.Int),
+  /**
    * The signed-in person it waits on, where the server knew one when it was added: who typed the
    * thread's latest message for an item the agent or the helper added, who added it for the
    * user's own. Absent, it waits on anyone, which is every item of a server nobody signs in to.

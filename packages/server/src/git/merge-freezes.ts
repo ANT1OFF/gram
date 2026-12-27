@@ -216,6 +216,7 @@ export const MergeFreezesLive = Layer.effect(
       runtimes
         .sendNotice(owner.id, `merge-freeze:${ended.repo}#${number}`, {
           text: `The merge freeze on ${ended.repo} ${ended.branch} ended, and Gram left the GitHub auto-merge it turned off on ${ended.repo}#${number} off: ${why.replace(/\.$/, "")}. Gram arms an auto-merge again only on the head it stood on. If the PR's head now is one to merge, arm its auto-merge again (set_auto_merge) or ask the user to.`,
+          fromOutside: true,
         })
         .pipe(
           Effect.catch((e) =>

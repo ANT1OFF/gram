@@ -112,7 +112,7 @@ export function SettingsGroup({
               className={cn(
                 "min-w-0",
                 plainOnPhone && PLAIN.description,
-                action !== undefined && "phone:order-last phone:-mt-2 phone:basis-full!",
+                action !== undefined && "phone:order-last phone:basis-full!",
               )}
             >
               <SettingDescription>{description}</SettingDescription>

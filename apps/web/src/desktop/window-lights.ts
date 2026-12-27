@@ -19,7 +19,8 @@ export const useWindowLights = create<{ inset: number }>(() => ({ inset: 0 }));
 
 /**
  * Keeps `useWindowLights` and the root's `--window-lights-inset` current as this window zooms and
- * enters or leaves full screen. Returns the cleanup.
+ * enters or leaves full screen. Returns the cleanup, which leaves the room as it stands: the page
+ * around an embedded app may be drawing by it.
  */
 export function watchWindowLights(
   bridge: Pick<DesktopBridge, "platform" | "zoomFactor" | "fullScreen">,
@@ -33,7 +34,7 @@ export function watchWindowLights(
     useWindowLights.setState({ inset });
   };
   sync();
-  if (!mac) return () => root.style.removeProperty("--window-lights-inset");
+  if (!mac) return () => {};
   window.addEventListener("resize", sync);
   const off = bridge.fullScreen?.onChange((next) => {
     fullScreen = next;
@@ -50,6 +51,5 @@ export function watchWindowLights(
   return () => {
     window.removeEventListener("resize", sync);
     off?.();
-    root.style.removeProperty("--window-lights-inset");
   };
 }

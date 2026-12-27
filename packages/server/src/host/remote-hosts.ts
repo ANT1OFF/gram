@@ -34,7 +34,6 @@ import {
   HOST_FENCED_REASON,
   type HostConnection,
   helloMismatch,
-  UNKNOWN_STATUS,
 } from "./protocol.ts";
 import { makeMachineUpdates, RETRY_MS, type UpdateRequest } from "./machine-updates.ts";
 import * as Schedule from "effect/Schedule";
@@ -58,22 +57,17 @@ import {
   type MarksStore,
 } from "./remote-hosts-stores.ts";
 
+import { type Asked, makeStatusCheck, SIGN_IN_FRESH_MS } from "./status-check.ts";
 import { makeOfflineWords, type SignedOut } from "./offline-words.ts";
 
 export type { AutomaticStore, MarksStore } from "./remote-hosts-stores.ts";
 export { sameWord, type SignedOut } from "./offline-words.ts";
 
-interface Online {
-  readonly connection: HostConnection;
+interface Online extends Asked {
   readonly since: number;
   readonly origin: string;
   readonly close: () => void;
-  status?: { readonly status: HostStatus; readonly at: number };
-  checking?: Promise<HostStatus | undefined> | undefined;
 }
-
-/** How old a status check may be before a listing asks the machine again. */
-export const SIGN_IN_FRESH_MS = 60_000;
 
 /**
  * A dial the route let through, pinned to the access it was let through under: the machine's
@@ -115,8 +109,10 @@ export interface RemoteHostsShape {
   /**
    * The joined machines as the settings page lists them, each offline one with why: `tailscale`
    * says whether access over Tailscale is on, off, or on but down, so none of them can dial.
+   * Listing asks a machine again what it can run when its answer is older than `freshMs`
+   * (`SIGN_IN_FRESH_MS`; `UPKEEP_FRESH_MS` for upkeep).
    */
-  readonly list: (tailscale?: DialAccess) => ReadonlyArray<ListedMachine>;
+  readonly list: (tailscale?: DialAccess, freshMs?: number) => ReadonlyArray<ListedMachine>;
   /**
    * The confirmed machines as a thread that runs on one shows it: its name, how it got in and
    * whether it is dialled in, with why not. What every client is sent, so far less than `list`.
@@ -599,37 +595,7 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
             );
           }).pipe(Effect.ensuring(cleanUp));
         });
-      const checkSignIn = (id: HostId): Promise<HostStatus | undefined> => {
-        const live = online.get(id);
-        if (live === undefined || live.connection.gone()) return Promise.resolve(undefined);
-        if (live.checking !== undefined) return live.checking;
-        const check = live.connection.status ?? Effect.succeed(UNKNOWN_STATUS);
-        const checking = runPromise(
-          check.pipe(
-            Effect.tap((status) =>
-              Effect.sync(() => {
-                live.status = { status, at: now() };
-              }),
-            ),
-            Effect.tap((status) => {
-              const missing = status.tools.filter((tool) => !tool.found).map((tool) => tool.tool);
-              return status.claudeSignIn === "signedIn" && missing.length === 0
-                ? Effect.void
-                : Effect.logInfo("machines: a joined machine can't run every session").pipe(
-                    Effect.annotateLogs({
-                      hostId: id,
-                      claudeSignIn: status.claudeSignIn,
-                      missing: missing.join(","),
-                    }),
-                  );
-            }),
-          ),
-        ).finally(() => {
-          if (live.checking === checking) live.checking = undefined;
-        });
-        live.checking = checking;
-        return checking;
-      };
+      const checkSignIn = makeStatusCheck({ online, now, runPromise });
       const offlineSince = (machine: PairedMachine): number => {
         const word = words.providerWord(machine.id);
         const stopped =
@@ -638,9 +604,13 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
             : 0;
         return Math.max(machine.joinedAt, stops.lastThere(machine.id) ?? 0, stopped);
       };
-      const view = (machine: PairedMachine, tailscale: DialAccess | undefined): ListedMachine => {
+      const view = (
+        machine: PairedMachine,
+        tailscale: DialAccess | undefined,
+        freshMs: number,
+      ): ListedMachine => {
         const live = online.get(machine.id);
-        if (live !== undefined && (live.status?.at ?? 0) + SIGN_IN_FRESH_MS <= now())
+        if (live !== undefined && (live.status?.at ?? 0) + freshMs <= now())
           void checkSignIn(machine.id);
         const seen = machineView(
           machine,
@@ -679,7 +649,8 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
               : Effect.succeed(live.connection);
           }),
         origin: (id) => online.get(id)?.origin,
-        list: (tailscale) => machines.list().map((machine) => view(machine, tailscale)),
+        list: (tailscale, freshMs = SIGN_IN_FRESH_MS) =>
+          machines.list().map((machine) => view(machine, tailscale, freshMs)),
         states: () =>
           machines
             .list()

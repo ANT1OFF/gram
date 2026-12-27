@@ -66,7 +66,7 @@ function QuestionPager({
   threadId: ThreadId;
   questions: readonly MemoryQuestion[];
 }) {
-  const answer = useMemoryQuestionAnswer(workspaceId);
+  const answer = useMemoryQuestionAnswer(workspaceId, threadId);
   const { folded, id: picked } = useQuestionInView();
   const fold = (next: boolean) => useQuestionInView.setState({ folded: next });
   const body = useId();

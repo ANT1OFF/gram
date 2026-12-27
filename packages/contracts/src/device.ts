@@ -254,11 +254,14 @@ const whoAsks = {
   thread: Schema.Struct({ id: Id, title: Text(256) }),
   actor: Schema.Struct({ id: Id, name: Text(128) }),
   othersWrote: Schema.optionalKey(Schema.Boolean),
+  anotherPerson: Schema.optionalKey(Schema.Boolean),
 };
 /**
- * What every request in a lent folder says about itself. `thread.title`, `actor.name` and
- * `othersWrote` are the server's word: shown, labelled as such, and never what allows a request.
- * `othersWrote`: someone else's words are in the thread, or may be. `thread.id` is checked against the grant and `actor.id` against the person signed in.
+ * What every request in a lent folder says about itself. `thread.title`, `actor.name`,
+ * `othersWrote` and `anotherPerson` are the server's word: shown, labelled as such, and never what
+ * allows a request. `othersWrote`: another person wrote in the thread, or may have. With
+ * `anotherPerson` it is known that one did; without it, the server can't tell who wrote part of it.
+ * `thread.id` is checked against the grant and `actor.id` against the person signed in.
  */
 export const DeviceRequestBy = {
   ...whoAsks,

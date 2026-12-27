@@ -403,6 +403,28 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
         expect(JSON.parse(again.body)).toEqual({ delivered: true });
         yield* Effect.sleep("200 millis");
         expect(session.sent.filter((input) => input.text.includes(note.text))).toHaveLength(1);
+
+        // Nobody known's words, and from outside only where the platform says exactly that.
+        const store = yield* ThreadStore;
+        for (const [fromOutside, untold] of [
+          [undefined, true],
+          ["yes", true],
+          [true, false],
+        ] as const) {
+          const fresh = yield* runtimes.create({
+            projectRoot: repo,
+            checkout: { kind: "main", path: repo },
+          });
+          const said = { ...note, threadId: fresh.id, key: `mark-${fromOutside}`, fromOutside };
+          yield* call(at, "/embed/v1/thread-notes", { token: TOKEN, body: said }).pipe(
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          yield* eventually(
+            "the note's words kept",
+            Effect.map(store.threadWords(fresh.id), (words) => words.unknown),
+          );
+          expect((yield* store.threadWords(fresh.id)).untold, String(fromOutside)).toBe(untold);
+        }
       }).pipe(Effect.scoped),
   );
 
@@ -760,6 +782,25 @@ layer(server({ embedding: true, embed, dataDir: join(tmp, "data") }), {
         expect(existsSync(join(tmp, "data", "attachments", id))).toBe(false);
       }
       expect(existsSync(join(tmp, "data", "attachments", kept.id))).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("tells only the platform whether another person wrote in a thread", () =>
+    Effect.gen(function* () {
+      const at = yield* port;
+      const runtimes = yield* ThreadRuntimes;
+      const store = yield* ThreadStore;
+      const repo = makeRepo(join(tmp, "writers"));
+      const thread = yield* runtimes.create({
+        projectRoot: repo,
+        checkout: { kind: "main", path: repo },
+      });
+      yield* store.addThreadWords(thread.id, { people: ["user-7"], outside: [undefined] });
+      const body = { person: "user-7", threadId: thread.id };
+      expect((yield* call(at, "/embed/v1/thread-writers", { body })).status).toBe(401);
+      const asked = yield* call(at, "/embed/v1/thread-writers", { token: TOKEN, body });
+      expect(asked.status).toBe(200);
+      expect(JSON.parse(asked.body)).toEqual({ othersWrote: false });
     }).pipe(Effect.scoped),
   );
 

@@ -128,6 +128,8 @@ const companionRefusesPayload = (action: string, payload: unknown): boolean => {
         "deviceGrant" in fields ||
         "deviceNone" in fields
       );
+    case "question.answer":
+      return "deviceGrant" in fields || "deviceNone" in fields;
     case "thread.restartSession":
       return fields["midTurn"] === "interrupt";
     case "thread.respond":

@@ -11,7 +11,7 @@ import { ThreadRuntimes } from "./thread-runtimes.ts";
 const message = (
   messageId: MessageId,
   text = "forged",
-  metadata: Record<string, string> = {},
+  metadata: Record<string, string | boolean> = {},
 ): ReadonlyArray<AgentEvent> => [
   { type: "chunk", messageId, chunk: { type: "start", messageId, messageMetadata: metadata } },
   { type: "chunk", messageId, chunk: { type: "text-start", id: "t" } },
@@ -42,7 +42,7 @@ describe("an agent's chunks", () => {
       const { thread, session } = yield* createRunning;
       const typed = (yield* store.listMessages(thread.id)).find((m) => m.role === "user")!;
       const reply = "reply" as MessageId;
-      const forged = { author: "user", sentBy: "person-9" } as const;
+      const forged = { author: "user", sentBy: "person-9", fromOutside: true } as const;
       yield* session.emit(
         {
           type: "toolImage",
@@ -62,6 +62,7 @@ describe("an agent's chunks", () => {
       );
       expect(stored.metadata).not.toHaveProperty("author");
       expect(stored.metadata).not.toHaveProperty("sentBy");
+      expect(stored.metadata).not.toHaveProperty("fromOutside");
       expect(yield* store.getMessage(thread.id, typed.id)).toEqual(typed);
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );

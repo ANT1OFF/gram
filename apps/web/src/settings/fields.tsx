@@ -287,6 +287,7 @@ export function OptionGroup<T extends string>({
   options,
   value,
   onChange,
+  onChosenAgain,
   disabled = false,
   className,
 }: {
@@ -294,6 +295,8 @@ export function OptionGroup<T extends string>({
   options: readonly OptionGroupOption<T>[];
   value: T | undefined;
   onChange: (value: T) => void;
+  /** The option already chosen, pressed again. Leave it out where that says nothing new. */
+  onChosenAgain?: (value: T) => void;
   disabled?: boolean;
   /** On the group's outermost element. */
   className?: string;
@@ -304,6 +307,7 @@ export function OptionGroup<T extends string>({
     options.filter((option) => !option.disabledReason),
     value,
     onChange,
+    onChosenAgain,
   );
   const why = (option: OptionGroupOption<T>, control: ReactElement) =>
     option.disabledReason ? (
@@ -398,6 +402,7 @@ function useRovingRadios<T extends string>(
   options: readonly { readonly value: T }[],
   value: T | undefined,
   onChange: (value: T) => void,
+  onChosenAgain?: (value: T) => void,
 ) {
   const buttons = useRef(new Map<T, HTMLButtonElement>());
   const stop = options.some((option) => option.value === value) ? value : options[0]?.value;
@@ -411,7 +416,7 @@ function useRovingRadios<T extends string>(
         else buttons.current.delete(choice);
       },
       tabIndex: choice === stop ? 0 : -1,
-      onClick: () => pick(choice),
+      onClick: () => (choice === value ? onChosenAgain?.(choice) : pick(choice)),
     }),
     onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
       const at = options.findIndex((option) => buttons.current.get(option.value) === event.target);

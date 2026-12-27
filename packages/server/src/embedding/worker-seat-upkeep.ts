@@ -30,7 +30,15 @@ export interface SeatedMachine {
   readonly owner?: string | undefined;
   readonly via?: string | undefined;
   readonly viaAccount?: string | undefined;
+  readonly onlineSince?: number | undefined;
 }
+
+const waitsUntilOnline = (
+  machine: SeatedMachine,
+  live: ReadonlySet<string>,
+  idle: boolean,
+): boolean =>
+  machine.via !== undefined && machine.onlineSince === undefined && (live.size > 0 || idle);
 
 type Placed = Pick<Thread, "id" | "checkout" | "currentCheckout" | "spawnedBy" | "parked" | "jobs">;
 
@@ -170,7 +178,10 @@ export const seatAsker = (
  * The upkeep of every worker machine's seats, pass by pass. `look` asks a machine's provider who
  * it holds seats for and gives up the stale ones (`staleSeats`); it asks only a machine some
  * worker here has a seat on, or one whose release the provider held back for its seats
- * (`occupied`), and no more often than `SEAT_LOOK_EVERY_MS` unless such a release is pending.
+ * (`occupied`), and no more often than `SEAT_LOOK_EVERY_MS` unless such a release is pending. A
+ * stopped machine of a hosted server's is left until it is back, since asking wakes a server that
+ * sleeps. Once its last worker is done its seats are given up though it is stopped, so its server
+ * can release it.
  */
 export const makeSeatUpkeep = (
   ask: NonNullable<ReturnType<typeof seatAsker>>,
@@ -199,6 +210,7 @@ export const makeSeatUpkeep = (
         const at = now();
         const resumed = before?.idle === true && seats.live.size > 0;
         if (before?.pending !== true && !resumed) {
+          if (waitsUntilOnline(machine, seats.live, before?.idle === true)) return "skipped";
           if (!seats.any && (before === undefined || before.stale.size === 0)) return "skipped";
           if (before?.none === true && at - before.lookedAt < NO_SEATS_FOR_MS) return "skipped";
           if (before !== undefined && at - before.lookedAt < SEAT_LOOK_EVERY_MS) return "skipped";

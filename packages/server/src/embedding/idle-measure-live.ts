@@ -5,6 +5,9 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import { ServerConfig } from "../config.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
+import { UPKEEP_FRESH_MS } from "../host/status-check.ts";
+import { SharedFolders } from "../shared/shared-folders.ts";
+import { cancelStop, prepareStop } from "../host/stop-resume.ts";
 import { privateJsonFile } from "../http/remote-sessions.ts";
 import { Orchestration } from "../orchestration/service.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -30,6 +33,8 @@ import { type Machine, makeSampler, onDemandWorkerKind } from "./idle-sampler.ts
 import { OnDemand } from "./on-demand.ts";
 import { type PauseRecord, summarizePauses } from "./idle-pause.ts";
 import { makeFirstSeen, makeIdlePauser } from "./idle-pause-live.ts";
+import { pauseRelayed } from "./signed-in-pause.ts";
+import { SignedInWorkers } from "./signed-in-workers.ts";
 import * as FiberMap from "effect/FiberMap";
 
 const FILE = "idle-measure.json";
@@ -126,9 +131,34 @@ export const IdleMeasureLive = Layer.effectDiscard(
           yield* Effect.sleep("1 second");
         }
       });
+    const signedIn = Option.getOrUndefined(yield* Effect.serviceOption(SignedInWorkers));
+    const sharedFlush = Option.getOrUndefined(yield* Effect.serviceOption(SharedFolders))?.flush;
+    const stopDeps = {
+      hosts: remote,
+      store,
+      runtimes,
+      ...(sharedFlush === undefined ? {} : { sharedFlush }),
+    };
+    const { stops } = remote;
+    const takeBack = (id: HostId) => cancelStop(stopDeps, id).pipe(Effect.ignore);
+    const port = signedIn?.port.available === true ? signedIn.port : undefined;
     const pauser = makeIdlePauser({
       hosts,
       remote,
+      askRelayed:
+        port === undefined
+          ? undefined
+          : (machine) =>
+              pauseRelayed(
+                {
+                  port,
+                  prepare: (id) => prepareStop(stopDeps, id, { force: false }),
+                  readied: (id) => stops.holding(id) && !stops.wanted(id),
+                  takeBack,
+                },
+                machine,
+              ),
+      stayed: takeBack,
       store: {
         get: () => kept.get().pauses,
         set: (pauses) => kept.set({ ...kept.get(), pauses }, Date.now()),
@@ -150,7 +180,7 @@ export const IdleMeasureLive = Layer.effectDiscard(
         ),
     });
     const measured = () =>
-      remote.list().flatMap((machine) => {
+      remote.list(undefined, UPKEEP_FRESH_MS).flatMap((machine) => {
         const kind = onDemandWorkerKind(machine);
         return kind === undefined ? [] : [{ machine, kind }];
       });
@@ -247,7 +277,9 @@ export const IdleMeasureLive = Layer.effectDiscard(
             const now = Date.now();
             const id = hostOf(effectiveCheckout(thread));
             open.delete(id);
-            const onlineSince = remote.list().find((machine) => machine.id === id)?.onlineSince;
+            const onlineSince = remote
+              .list(undefined, UPKEEP_FRESH_MS)
+              .find((machine) => machine.id === id)?.onlineSince;
             const ready = lookAtWake(
               wake,
               {

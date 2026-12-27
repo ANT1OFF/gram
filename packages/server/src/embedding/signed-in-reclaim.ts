@@ -2,6 +2,7 @@ import { HostId } from "@gram/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type { RemoteHostsShape } from "../host/remote-hosts.ts";
+import { UPKEEP_FRESH_MS } from "../host/status-check.ts";
 import {
   parseMachineStatus,
   providerWordOf,
@@ -58,12 +59,13 @@ const askedRarely = (rest: Rest, now: number) =>
  * Forgets each relayed worker machine that is offline and that its server answers it doesn't know
  * (`…/status` 404 `not_found`, `RECLAIMED_AFTER_MISSES` passes in a row): reclaimed there once
  * released, or removed. Online ones aren't asked, and with `atRest`, one at rest
- * is asked rarely (`RESTED_ASKED_EVERY`). Nothing else forgets one a server started.
+ * is asked rarely (`RESTED_ASKED_EVERY`), and none while nothing here uses its server (`ifHeld`):
+ * a later pass asks. Nothing else forgets one a server started.
  */
 export const forgetReclaimed = (
   port: WorkerMachinePortShape,
   hosts: Pick<RemoteHostsShape, "remove" | "providerSaid"> & {
-    readonly list: () => ReadonlyArray<ProvidedMachine>;
+    readonly list: (tailscale?: undefined, freshMs?: number) => ReadonlyArray<ProvidedMachine>;
   },
   misses: Map<string, number> = new Map(),
   asleep?: Set<string>,
@@ -72,7 +74,7 @@ export const forgetReclaimed = (
   now: () => number = Date.now,
 ) =>
   Effect.gen(function* () {
-    for (const machine of hosts.list()) {
+    for (const machine of hosts.list(undefined, UPKEEP_FRESH_MS)) {
       if (machine.via === undefined || machine.onDemand !== "worker") continue;
       if (machine.onlineSince !== undefined) {
         misses.delete(machine.id);
@@ -93,7 +95,7 @@ export const forgetReclaimed = (
         machine.via,
         "status",
         { name: machine.name },
-        { account: machine.viaAccount },
+        { account: machine.viaAccount, ifHeld: atRest !== undefined },
       );
       if (!settledSince(sent, machine.name, before)) continue;
       const status =
@@ -144,7 +146,7 @@ export const claimedHere =
   (hosts: Pick<RemoteHostsShape, "list">) =>
   (name: string, origin: string, stop: OwedStop): boolean | "other" => {
     const holders = hosts
-      .list()
+      .list(undefined, UPKEEP_FRESH_MS)
       .filter((machine) => machine.name === name && machine.via === origin);
     if (holders.length === 0) return false;
     return stop.legacy !== true &&

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { HostedDevice } from "@gram/shell/modules/device";
+import { type HostedDevice, runCommand } from "@gram/shell/modules/device";
 import {
   agentHomes,
   createDeviceHost,
@@ -20,6 +20,29 @@ const fakeDevice = (log: Array<string>, name: string, ended?: () => void): MadeD
 });
 
 describe("the personal device in the main process", () => {
+  it.skipIf(process.platform === "win32").each(["stop", "close"] as const)(
+    "kills running commands on %s without waiting for the grace timer",
+    async (action) => {
+      const host = createDeviceHost({
+        ready: async () => {},
+        make: async () => fakeDevice([], "device"),
+        failed: (error) => {
+          throw error;
+        },
+      });
+      const running = runCommand({
+        command: "trap '' TERM; sleep 15",
+        cwd: process.cwd(),
+        env: { PATH: "/usr/bin:/bin" },
+        secrets: [],
+        timeoutMs: 10000,
+        signal: new AbortController().signal,
+      });
+      await host[action]();
+      expect(await running).toMatchObject({ signal: "SIGKILL", timedOut: false });
+    },
+  );
+
   it("reads only the server's embedding message", () => {
     expect(embeddingFromMessage({ type: "embedding", on: true })).toBe(true);
     expect(embeddingFromMessage({ type: "embedding", on: false })).toBe(false);

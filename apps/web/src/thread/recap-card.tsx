@@ -32,6 +32,7 @@ import { typeIntoField } from "@/composer/ghost";
 import { useDraftStore } from "@/stores/drafts";
 import { useLayoutStore, type RightPanelTab } from "@/stores/layout";
 import { useSuggestionsStore } from "@/stores/suggestions";
+import { notify } from "@/stores/notify";
 import { useThreadsStore } from "@/stores/threads";
 
 import { useTallerThanPaneShare } from "./pane-height";
@@ -446,9 +447,6 @@ function NextStep({ threadId, next }: { threadId: ThreadId; next: string }) {
     </>
   );
 }
-
-const notify = (kind: "info" | "error", title: string, body: string) =>
-  useThreadsStore.getState().applyEvent({ type: "notify", kind, title, body });
 
 function WrapUpBox({
   threadId,

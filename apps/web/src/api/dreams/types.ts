@@ -13,6 +13,8 @@ import type {
   WorkspaceId,
 } from "@gram/contracts";
 
+import type { HostedSiteWord } from "@/desktop/hosted-site-grant";
+
 import type { AdoptDreamInput, DreamPreviewInput, StartDreamInput } from "../types";
 
 /** `dream.*`, `memory.*` and `question.answer`: a workspace's memory, its questions and dreams. */
@@ -35,9 +37,10 @@ export interface DreamsApi {
   /**
    * The user's answer to an open question in `questions.md`: closes its entry as answered and sends
    * the answer to the orchestrator, steered while it runs. Rejects with `InvalidState` when the entry
-   * is closed already or gone, or there is no orchestrator open.
+   * is closed already or gone, or there is no orchestrator open. `word`: what the desktop app says of
+   * the answer, as of a message (`hostedSiteWord`).
    */
-  answerQuestion(input: AnswerQuestionInput): Promise<AnswerQuestionResult>;
+  answerQuestion(input: AnswerQuestionInput, word?: HostedSiteWord): Promise<AnswerQuestionResult>;
   /** What an import or a dream would read, counted before anything runs. */
   previewDream(workspaceId: WorkspaceId, input?: DreamPreviewInput): Promise<ImportPreview>;
   /** Starts a dream as a visible thread; one runs per workspace at a time. */

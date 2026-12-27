@@ -14,6 +14,7 @@ import type { RemoteHostsShape } from "../host/remote-hosts.ts";
 import type { Orchestration } from "../orchestration/service.ts";
 import type { ThreadStore } from "../persistence/thread-store.ts";
 import type { ThreadPorts } from "../ports/service.ts";
+import { restsOnModelUntil } from "../runtime/thread-error.ts";
 import type { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import {
   addSample,
@@ -49,6 +50,7 @@ const facts = (
   entry: WorkerLedgerEntry | undefined,
   plainWakes: ReadonlyArray<ThreadWake>,
   terminalBusy: boolean | undefined,
+  queued: number,
 ): IdleThreadFacts => {
   const atRest = summary.status !== "running" && summary.status !== "starting";
   const wakes = entry === undefined ? plainWakes : (entry.wakes ?? []);
@@ -60,7 +62,7 @@ const facts = (
     status: summary.status,
     compacting: summary.compaction !== undefined,
     subagents: atRest && summary.activity !== undefined,
-    queued: summary.queue.length,
+    queued,
     pendingRequests: summary.pendingRequests.length,
     background: (summary.background?.length ?? 0) + (thread.jobs?.filter(activeJob).length ?? 0),
     terminalBusy,
@@ -104,7 +106,9 @@ export interface SamplerDeps {
 /**
  * One sample of the worker machines (`IdleMeasureLive`, once a minute): each machine's span, from
  * its threads still at work, and its pause candidate, which the pauser considers. A queued item is
- * owed from the first sample that saw it (`queued`).
+ * owed from the first sample that saw it (`queued`), but not while its thread is left alone since
+ * its agent can't run its model (`restsOnModelUntil`): the machine would come back, or stay up, for
+ * nothing.
  */
 export const makeSampler = (deps: SamplerDeps) =>
   Effect.gen(function* () {
@@ -145,6 +149,10 @@ export const makeSampler = (deps: SamplerDeps) =>
       for (const thread of atWork) {
         const summary = yield* runtimes.summaryOf(thread.id);
         if (summary === undefined) continue;
+        const queue =
+          restsOnModelUntil(thread.lastError, now) === undefined
+            ? summary.queue.map((item) => item.id)
+            : [];
         const terminalBusy =
           !up || ports === undefined ? undefined : yield* ports.terminalBusyNow(thread.id);
         const fact = facts(
@@ -153,11 +161,12 @@ export const makeSampler = (deps: SamplerDeps) =>
           entries.get(thread.id),
           plainWakes.filter((wake) => wake.threadId === thread.id),
           terminalBusy,
+          queue.length,
         );
         read.push({
           thread,
           wakesAt: fact.wakes.flatMap((wake) => (wake.at === undefined ? [] : [wake.at])),
-          queued: summary.queue.map((item) => item.id),
+          queued: queue,
         });
         if (up) each.push(fact);
       }

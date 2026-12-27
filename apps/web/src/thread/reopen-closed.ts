@@ -2,6 +2,7 @@ import type { ReopenedClosedThread, Thread, ThreadId } from "@gram/contracts";
 
 import { errorMessage } from "@/api/errors";
 import type { Api } from "@/api/types";
+import { notify } from "@/stores/notify";
 import { flushServerEvents, useThreadsStore } from "@/stores/threads";
 
 const tagOf = (error: unknown): unknown =>
@@ -65,9 +66,6 @@ export function reopenNotice(
     ? undefined
     : { title: `Reopened “${thread.title}”`, body: lines.join(" ") };
 }
-
-const notify = (kind: "info" | "error", title: string, body: string) =>
-  useThreadsStore.getState().applyEvent({ type: "notify", kind, title, body });
 
 /**
  * ⌘⇧T: the server takes the most recently closed thread off its list and opens it again from its

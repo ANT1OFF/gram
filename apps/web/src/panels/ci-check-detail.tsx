@@ -200,6 +200,7 @@ function JobEvidence({
                 const result = await api.send(threadId, {
                   text: fixJobMessage(data),
                   quotesOthers: true,
+                  fromOutside: true,
                 });
                 return result.queued ? "Queued for the agent" : "Sent to the agent";
               })

@@ -18,8 +18,9 @@ import {
  * and keeps it running when that finds work in hand or work that would be lost; otherwise its
  * compute goes and its disk stays. It comes back as any stopped machine does: a session that wants
  * it waits for it, and its provider starts it again (`StopMarks.wanting`), its scheduled wakes
- * asking for it early (`pre-wake.ts`). Relayed machines, whose wakes a desktop holds, are not
- * paused. Each pause is followed until its wake's first turn, for the hourly measurement.
+ * asking for it early (`pre-wake.ts`). A relayed machine, whose wakes a desktop holds, is paused by
+ * the desktop's own server (`signed-in-pause.ts`), whatever its worker waits on, since only that
+ * server's word keeps it up while the app is open. Each pause is followed until its wake's first turn, for the hourly measurement.
  */
 
 /**
@@ -27,7 +28,7 @@ import {
  * paused: a failed gate, a missed sample or another run starts the count again (`streakAfter`).
  */
 export const PAUSE_AFTER_MS = 10 * 60_000;
-/** What its worker may wait on: only what this server receives with the machine away. */
+/** What a hosted machine's worker may wait on: only what this server receives with the machine away. */
 export const PAUSE_TRIGGERS: ReadonlySet<WaitTrigger> = new Set(["ciReview", "scheduleWake"]);
 /** A machine with a timed wake due within this is left up: it would be asked back at once. */
 export const PAUSE_WAKE_SOON_MS = 10 * 60_000;
@@ -61,14 +62,7 @@ export interface PauseLook {
   readonly againAt?: number | undefined;
 }
 
-export type PauseHeld =
-  | "relayed"
-  | "oldHost"
-  | "notEligible"
-  | "trigger"
-  | "shared"
-  | "marked"
-  | "wakeSoon";
+export type PauseHeld = "oldHost" | "notEligible" | "trigger" | "shared" | "marked" | "wakeSoon";
 
 export type PauseDecision =
   | { readonly pause: true }
@@ -77,10 +71,12 @@ export type PauseDecision =
 /** The pilot's gate a machine fails at this sample, if it fails one: none but time is left. */
 export const pauseHeld = (look: PauseLook, now: number): PauseHeld | undefined => {
   const { span } = look;
-  if (look.kind !== "hosted") return "relayed";
   if (!look.hostPauses) return "oldHost";
   if (span === undefined || span.state !== "eligible") return "notEligible";
-  if (span.triggers.length === 0 || span.triggers.some((each) => !PAUSE_TRIGGERS.has(each)))
+  if (
+    look.kind === "hosted" &&
+    (span.triggers.length === 0 || span.triggers.some((each) => !PAUSE_TRIGGERS.has(each)))
+  )
     return "trigger";
   const [only, ...more] = look.atWork;
   if (only?.worker !== true || only.shared === true || more.length > 0 || look.reserved)

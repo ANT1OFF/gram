@@ -244,7 +244,7 @@ const placed = (id: string, machineId: string, seat: string | undefined, more: o
   }) as unknown as Thread;
 
 describe("the upkeep of a machine's seats", () => {
-  const machine = { id: "m-1", name: NAME, via: "https://hosted.example.test" };
+  const machine = { id: "m-1", name: NAME, via: "https://hosted.example.test", onlineSince: 1 };
 
   it.each([false, true])(
     "keeps a finished worker's seat until its job ends (parked %s)",
@@ -353,6 +353,39 @@ describe("the upkeep of a machine's seats", () => {
         expect(yield* upkeep.look(machine, seats)).toBe("skipped");
         now += 10 * 60_000;
         expect(yield* upkeep.look(machine, seats)).toBe("looked");
+      }),
+  );
+
+  it.effect(
+    "leaves a stopped machine of a hosted server's until it is back or its work is over",
+    () =>
+      Effect.gen(function* () {
+        let now = 0;
+        const asks: Array<Omit<WorkerSeatsAsk, "name">> = [];
+        let held = ["sa"];
+        const upkeep = makeSeatUpkeep(
+          (_machine, ask) =>
+            Effect.sync((): WorkerSeats => {
+              asks.push(ask);
+              held = held.filter((seat) => !(ask.detach ?? []).includes(seat));
+              return { kind: "seats", workers: held };
+            }),
+          () => now,
+        );
+        const online = machine;
+        const stopped = { ...machine, onlineSince: undefined };
+        const working = { live: new Set(["sa"]), any: true };
+        expect(yield* upkeep.look(online, working)).toBe("looked");
+        now += 60 * 60_000;
+        expect(yield* upkeep.look(stopped, working)).toBe("skipped");
+        expect(yield* upkeep.look(online, working)).toBe("looked");
+        const over = { live: new Set<string>(), any: true };
+        now += 60 * 60_000;
+        expect(yield* upkeep.look(stopped, over)).toBe("looked");
+        expect(yield* upkeep.look(stopped, over)).toBe("looked");
+        expect(held).toEqual([]);
+        now += 60 * 60_000;
+        expect(yield* upkeep.look(stopped, over)).toBe("skipped");
       }),
   );
 

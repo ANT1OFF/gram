@@ -36,6 +36,7 @@ import { useLayoutStore } from "@/stores/layout";
 import type { MemoryQuestion } from "./memory-model";
 import { SendAnswer } from "./ask-choices";
 import { memoryId, workerQuestionId } from "./ask-model";
+import { answerWord, sendMemoryAnswer } from "./memory-answer";
 import { useDerivedAsks } from "./needs-you-store";
 import {
   memoryQuestionCard,
@@ -448,18 +449,19 @@ function useAnswerIn(workspaceId: WorkspaceId) {
 }
 
 /** Answers an orchestrator's open question with these words, then reads its memory again. */
-export function useMemoryQuestionAnswer(workspaceId: WorkspaceId) {
+export function useMemoryQuestionAnswer(
+  workspaceId: WorkspaceId,
+  orchestratorId: ThreadId | undefined,
+) {
   const api = useApi();
   const queryClient = useQueryClient();
   return (question: MemoryQuestion) => (text: string) =>
-    api
-      .answerQuestion({
-        workspaceId,
-        ...(question.id === undefined ? {} : { questionId: question.id }),
-        question: question.text,
-        answer: text,
-      })
-      .then(() => queryClient.invalidateQueries({ queryKey: ["memory", workspaceId] }));
+    sendMemoryAnswer(
+      api,
+      { workspaceId, question, orchestratorId },
+      text,
+      answerWord(api, orchestratorId),
+    ).then(() => queryClient.invalidateQueries({ queryKey: ["memory", workspaceId] }));
 }
 
 /**

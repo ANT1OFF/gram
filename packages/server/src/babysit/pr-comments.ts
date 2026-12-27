@@ -390,7 +390,10 @@ export const PrCommentWakesLive = Layer.effectDiscard(
         const comments = ready.map((r) => r.comment);
         const text = commentNoticeText(bound.repo, bound.number, comments);
         const sent = yield* runtimes
-          .sendNotice(thread.id, `${PR_COMMENT_KEY}${watch.pr}:${comments[0]!.id}`, { text })
+          .sendNotice(thread.id, `${PR_COMMENT_KEY}${watch.pr}:${comments[0]!.id}`, {
+            text,
+            fromOutside: true,
+          })
           .pipe(
             Effect.as(true),
             Effect.catch((error) =>

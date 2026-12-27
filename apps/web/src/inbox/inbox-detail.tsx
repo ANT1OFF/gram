@@ -109,7 +109,7 @@ function MemoryQuestionFull({
   memory: NonNullable<Ask["memory"]>;
   orchestratorId: ThreadId | undefined;
 }) {
-  const answer = useMemoryQuestionAnswer(memory.workspaceId);
+  const answer = useMemoryQuestionAnswer(memory.workspaceId, orchestratorId);
   return (
     <OpenQuestion
       card={memoryQuestionCard(memory.question, 0, orchestratorId)}

@@ -22,7 +22,7 @@ import { defineAppTool, type AppToolDefinition } from "../app-tools/definition.t
 import { EventSink, type EventSinkShape } from "../embedding/event-sink.ts";
 import { ThreadStore, type ThreadStoreShape } from "../persistence/thread-store.ts";
 import { deviceAppTool } from "./app-tool.ts";
-import { othersIn } from "../persistence/thread-words.ts";
+import { anotherPersonWrote, othersWrote } from "../persistence/thread-words.ts";
 import type { Devices, OnlineDevice } from "./devices.ts";
 import { LentDevices } from "./service.ts";
 import {
@@ -246,6 +246,7 @@ interface RequestBy {
   readonly grant?: SignedTurnGrant;
   readonly standing?: true;
   readonly othersWrote?: true;
+  readonly anotherPerson?: true;
   readonly thread: { readonly id: string; readonly title: string };
   readonly actor: { readonly id: string; readonly name: string };
 }
@@ -421,12 +422,14 @@ export const deviceTools = (deps: DeviceToolsDeps): ReadonlyArray<AppToolDefinit
         Effect.map((thread) => thread.title ?? ""),
         Effect.orElseSucceed(() => ""),
       );
-      const othersWrote = othersIn(yield* deps.store.threadWords(threadId), turn.person);
+      const words = yield* deps.store.threadWords(threadId);
+      const others = othersWrote(words, turn.person);
       const grant = task?.grant ?? turn.grant;
       const asks = {
         ...(grant === undefined ? {} : { grant }),
-        ...(othersWrote ? { othersWrote: true as const } : {}),
-        ...(!othersWrote && kind !== "app" && device.hello.standing === true
+        ...(others ? { othersWrote: true as const } : {}),
+        ...(anotherPersonWrote(words, turn.person) ? { anotherPerson: true as const } : {}),
+        ...(!others && kind !== "app" && device.hello.standing === true
           ? { standing: true as const }
           : {}),
       };

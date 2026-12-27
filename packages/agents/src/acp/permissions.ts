@@ -145,36 +145,77 @@ const inGuarded = (path: string, guarded: ReadonlySet<string>) =>
 
 const GLOB = /[*?[{]/;
 
-const shellGlobAsPattern = (step: string): RegExp | undefined => {
+const MAX_GLOB_LENGTH = 4096;
+const MAX_GLOB_DEPTH = 32;
+const MAX_GLOB_CHOICES = 65_536;
+
+const matchesGuarded = (step: string, guarded: ReadonlySet<string>): boolean => {
+  const groups: {
+    before: number;
+    alternatives: number;
+    starsBefore: number;
+    mostStars: number;
+  }[] = [];
+  let choices = 1;
+  let stars = 0;
+  let longest = 0;
+  for (const name of guarded) longest = Math.max(longest, name.length);
   let source = "";
-  let depth = 0;
+
   for (let at = 0; at < step.length; at += 1) {
     const char = step[at]!;
-    if (char === "*") source += ".*";
-    else if (char === "?") source += ".";
+    if (at >= MAX_GLOB_LENGTH) return true;
+    if (char === "*") {
+      if (step[at - 1] === "*") continue;
+      stars += 1;
+      source += ".*";
+    } else if (char === "?") source += ".";
     else if (char === "[") {
       const end = step.indexOf("]", at + 2);
-      if (end < 0) return undefined;
+      if (end < 0) return false;
+      if (end >= MAX_GLOB_LENGTH) return true;
       const set = step
         .slice(at + 1, end)
         .replace(/^!/, "^")
         .replace(/[\\\]]/g, "\\$&");
-      source += `[${set}]`;
+      try {
+        source += new RegExp(`[${set}]`).source;
+      } catch {
+        source += ".";
+      }
       at = end;
     } else if (char === "{") {
-      depth += 1;
+      if (groups.length >= MAX_GLOB_DEPTH) return true;
+      groups.push({ before: choices, alternatives: 0, starsBefore: stars, mostStars: 0 });
+      choices = 1;
       source += "(?:";
-    } else if (char === "}" && depth > 0) {
-      depth -= 1;
+    } else if (char === "}" && groups.length > 0) {
+      const group = groups.pop()!;
+      stars = Math.max(stars, group.mostStars);
+      choices = group.before * (group.alternatives + choices);
       source += ")";
-    } else if (char === "," && depth > 0) source += "|";
-    else source += char.replace(/[.+^$()|\\]/g, "\\$&");
+    } else if (char === "," && groups.length > 0) {
+      const group = groups[groups.length - 1]!;
+      group.alternatives += choices;
+      group.mostStars = Math.max(group.mostStars, stars);
+      stars = group.starsBefore;
+      choices = 1;
+      source += "|";
+    } else source += char.replace(/[.+^$()|\\]/g, "\\$&");
+    if (choices > MAX_GLOB_CHOICES) return true;
   }
-  if (depth > 0) return undefined;
+  if (groups.length > 0) return false;
+  for (let count = 1; count <= stars; count += 1) {
+    choices = (choices * (longest + count)) / count;
+    if (choices > MAX_GLOB_CHOICES) return true;
+  }
   try {
-    return new RegExp(`^${source}$`, "is");
+    const pattern = new RegExp(`^${source}$`, "is");
+    return [...guarded].some(
+      (name) => (!name.startsWith(".") || step.startsWith(".")) && pattern.test(name),
+    );
   } catch {
-    return undefined;
+    return true;
   }
 };
 
@@ -189,15 +230,7 @@ export const globsGuarded = (line: string, guarded: ReadonlySet<string>, minSpel
     .flatMap((word) => word.split(/[\\/]/))
     .filter((step) => GLOB.test(step) && !/^[*?]+$/.test(step))
     .filter((step) => step.replace(/\[[^[\]]*\]|[*?{},]/g, "").length >= minSpelled)
-    .some((step) => {
-      const pattern = shellGlobAsPattern(step);
-      return (
-        pattern !== undefined &&
-        [...guarded].some(
-          (name) => pattern.test(name) && (!name.startsWith(".") || step.startsWith(".")),
-        )
-      );
-    });
+    .some((step) => matchesGuarded(step, guarded));
 
 const QUOTED =
   /\\(?:[^\n]#*|\n)|(?<![^\s;&|()])#[^\n]*|\$'(?:[^'\\]|\\[\s\S])*('?)|'[^']*('?)|\$?"(?:[^"\\]|\\[\s\S])*("?)/g;

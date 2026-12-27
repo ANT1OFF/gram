@@ -9,7 +9,7 @@ import type { OfferedModel, ProvidedMachine } from "./worker-machines.ts";
 export interface SignedInDeps {
   readonly port: WorkerMachinePortShape;
   readonly hosts: Pick<RemoteHostsShape, "remove" | "providerSaid"> & {
-    readonly list: () => ReadonlyArray<ProvidedMachine>;
+    readonly list: (tailscale?: undefined, freshMs?: number) => ReadonlyArray<ProvidedMachine>;
     /** Its host's hello once online, to refuse one that can't carry app tools; absent in fakes. */
     readonly connection?: RemoteHostsShape["connection"];
     readonly machines: Pick<RemoteHostsShape["machines"], "provision"> &

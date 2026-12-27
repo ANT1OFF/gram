@@ -144,7 +144,7 @@ export function withStartFrom(
 /** `text` from `withStartFrom` as input, which says so when it quotes an issue. */
 export const startFromInput = (pick: StartFromPick | undefined, text: string): UserInput => ({
   text,
-  ...(pick?.kind === "issue" ? { quotesOthers: true } : {}),
+  ...(pick?.kind === "issue" ? { quotesOthers: true, fromOutside: true } : {}),
 });
 
 /** The thread's title for a pick: `#42 <title>` for an issue or a PR, absent for a branch. */

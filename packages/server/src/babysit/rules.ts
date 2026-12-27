@@ -3,6 +3,10 @@ import {
   DEFAULT_BABYSIT_ROUNDS,
   type BabysitBudget,
   type Thread,
+  type HumanReviewNotice,
+  type UserInput,
+  serializeHumanReviewNotice,
+  serializeReviewNotice,
   mergeStateAllowsMerge,
   requiredChecksGreen,
   requiredChecksOf,
@@ -362,12 +366,12 @@ export const buildReport = (
 };
 
 /** The message that starts the loop once the user turns babysitting on. */
-export const kickoffText = (
+export const kickoffInput = (
   number: number,
   thread: Pick<Thread, "spawnedBy">,
   budget: BabysitBudget,
-): string =>
-  [
+): UserInput => ({
+  text: [
     `Babysit mode is on for #${number}. After each bot round or CI settle, Gram sends one review update into this thread, mid-turn when it can.`,
     "For each update: fix the findings that hold up, in one push per round, then answer each thread with pr_reply_to_thread: " +
       '"Fixed in <sha>: …" once the fix is pushed (that resolves the thread), or the concrete reason when you decline.',
@@ -376,4 +380,42 @@ export const kickoffText = (
     "Gram reruns a failing check once as a possible flake and requests a re-review when the bot stays quiet. Never merge, enable auto-merge, approve, or force-push.",
     "A bot review already on the PR comes as round 0: work through it the same way, but it doesn't count toward the round limit.",
     `It stops and hands the PR back after ${budget.rounds ?? DEFAULT_BABYSIT_ROUNDS} new bot rounds, two declined rounds on one thread, the same check failing twice, a force-push, or when the PR closes.`,
-  ].join("\n");
+  ].join("\n"),
+  fromOutside: true,
+});
+
+/** What a worker is told when babysitting stopped before its pull request was done. */
+export const stoppedInput = (number: number, why: string): UserInput => ({
+  text: `Babysitting stopped on #${number}: ${why}. Pick the PR up from here.`,
+  fromOutside: true,
+});
+
+/** What a worker is told when its pull request can be merged. */
+export const readyInput = (number: number): UserInput => ({
+  text: `#${number} is ready to merge: approved on head, required checks green, GitHub would merge it. Not merged.`,
+  fromOutside: true,
+});
+
+/** A review round as a thread reads it. */
+export const reviewInput = (
+  notice: ReviewNotice,
+  hasBot: boolean,
+  thread: Pick<Thread, "spawnedBy">,
+  failedWithoutDetails: boolean,
+): UserInput => ({
+  text:
+    serializeReviewNotice(notice, hasBot, agentOwnsPrEvents(thread)) +
+    (failedWithoutDetails ? "\nRequired CI checks failed. Check details are unavailable." : ""),
+  fromOutside: true,
+  notice,
+});
+
+/** People's reviews as a thread reads them. */
+export const humanReviewInput = (
+  notice: HumanReviewNotice,
+  thread: Pick<Thread, "spawnedBy">,
+): UserInput => ({
+  text: serializeHumanReviewNotice(notice, agentOwnsPrEvents(thread)),
+  fromOutside: true,
+  notice,
+});

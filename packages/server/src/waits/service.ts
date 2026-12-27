@@ -327,6 +327,7 @@ export class ThreadWaits extends Context.Service<ThreadWaits, ThreadWaitsShape>(
                 ...(previous === undefined
                   ? {}
                   : { updatedAt: now, revision: waitRevision(previous) + 1 }),
+                ...(previous?.reopened === undefined ? {} : { reopened: previous.reopened }),
                 ...(person === undefined ? {} : { person }),
                 ...(previous === undefined
                   ? {}

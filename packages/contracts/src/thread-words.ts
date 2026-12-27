@@ -22,6 +22,11 @@ export const WordsFields = {
    * the thread (`ThreadWords`).
    */
   quotesOthers: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * All it carries of nobody known's came from outside Gram: GitHub, a chat or an event. Whoever
+   * puts the text in says so. Without it those words count as `ThreadWords.untold` too.
+   */
+  fromOutside: Schema.optionalKey(Schema.Literal(true)),
 };
 
 /**
@@ -32,4 +37,11 @@ export const WordsFields = {
 export interface ThreadWords {
   readonly people: ReadonlyArray<string>;
   readonly unknown: boolean;
+  /** Those of `people` who wrote here signed in, not only from a chat outside. */
+  readonly writers: ReadonlyArray<string>;
+  /**
+   * Of some of it nobody can tell where it came from, so another signed-in person may have written
+   * it. What is known to come from outside (`WordsFields.fromOutside`) is `unknown` and not this.
+   */
+  readonly untold: boolean;
 }

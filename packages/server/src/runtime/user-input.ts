@@ -70,7 +70,17 @@ export const serverSetOf = (stored: UserInput): Partial<UserInput> => ({
   ...(stored.screen === undefined ? {} : { screen: stored.screen }),
   ...(stored.wordsFrom === undefined ? {} : { wordsFrom: stored.wordsFrom }),
   ...(stored.quotesOthers === true ? { quotesOthers: true } : {}),
+  ...(stored.fromOutside === true ? { fromOutside: true } : {}),
 });
+
+/**
+ * `stored`, a waiting message, as a client changed it. A client can't say then that what it holds of
+ * nobody known's came from outside (`fromOutside`): only what was said as it was sent stands.
+ */
+export const editedInput = (input: UserInput, stored: UserInput): UserInput => {
+  const { fromOutside: _outside, ...typed } = clientInput(input);
+  return { ...typed, ...serverSetOf(stored) };
+};
 
 const shownScreen = (screen: ScreenContext): ScreenContext =>
   screen.hidden === true ? { app: screen.app, hidden: true } : screen;
@@ -158,12 +168,13 @@ export const gramSays = (text: string): UserInput => ({ text, author: "server", 
 /** What a message's metadata says of who wrote `input` and whose words it carries. */
 export const writtenIn = (
   input: UserInput,
-): Pick<MessageMetadata, "author" | "quotesOthers" | "wordsFrom"> => {
+): Pick<MessageMetadata, "author" | "fromOutside" | "quotesOthers" | "wordsFrom"> => {
   const wordsFrom = input.origin === undefined ? input.wordsFrom : [input.origin.threadId];
   return {
     ...(input.author === undefined ? {} : { author: input.author }),
     ...(wordsFrom === undefined ? {} : { wordsFrom }),
     ...(input.quotesOthers === true ? { quotesOthers: true } : {}),
+    ...(input.fromOutside === true ? { fromOutside: true } : {}),
   };
 };
 
@@ -234,6 +245,7 @@ export const inputForAgent = (
     author: _,
     wordsFrom: _words,
     quotesOthers: _quotes,
+    fromOutside: _outside,
     writtenBy,
     screen,
     ...named

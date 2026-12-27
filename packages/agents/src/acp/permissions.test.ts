@@ -7,6 +7,34 @@ const names = (line: string) =>
   touchesGuarded({ kind: "execute" }, ["/work"], [], [".agents", "antigravity-owned-home"], line);
 
 describe("a guarded folder named in a command", () => {
+  it("guards a word with thousands of brace groups", () => {
+    expect(names(`cp x ${"{a,b}".repeat(10_000)}`)).toBe(true);
+  });
+
+  it("guards globs that exceed safe compilation or matching limits", () => {
+    for (const word of [
+      `${"x".repeat(150_000)}?`,
+      `${"{".repeat(100)}x${"}".repeat(100)}`,
+      `${"{,}".repeat(30)}x`,
+      `${"*?".repeat(12)}x`,
+      `${"{*,x}".repeat(8)}z`,
+      "{*,*,*,*,*,*,*,*}x*?*?*?*?*?*?*?*z",
+    ])
+      expect(names(`cp x ${word}`)).toBe(true);
+  });
+
+  it("treats a reversed range as one possible character", () => {
+    expect(names("ls [z-a]")).toBe(false);
+    expect(names("ls .[Z-a]gents")).toBe(true);
+  });
+
+  it("still distinguishes ordinary brace and wildcard matches", () => {
+    expect(names("cp x .{ag,{eg,ig}}en?s")).toBe(true);
+    expect(names("cp x .{og,{eg,ig}}en?s")).toBe(false);
+    expect(names("ls src/**/test****.ts")).toBe(false);
+    expect(names("ls *x{*y*z,*a*b}*q")).toBe(false);
+  });
+
   it("is found when the shell completes its name", () => {
     for (const line of [
       "echo x > .ag$'ents'/hooks.json",
@@ -49,6 +77,20 @@ const inAuto = (agent: "antigravity" | "grok", command: string) =>
         "gram",
         ["antigravity-owned-home"],
       );
+
+describe.each(["antigravity", "grok"] as const)("ordinary commands of %s in Auto", (agent) => {
+  it.each([
+    'python3 -c "print(x[n-1])"',
+    "awk '{print a[i-1]}' f",
+    'node -e "console.log(args[args.length-1])"',
+    'git commit -m "fix a[len-1]"',
+    "python3 <<'PY'\nprint(x[n-1])\nPY",
+    "grep -E 'foo.*bar.*baz.*qux.*'",
+    'echo "build-$A-$B-$C-$D"',
+  ])("allows %s without a card", (line) => {
+    expect(inAuto(agent, line)).toBe("allow");
+  });
+});
 
 describe.each(["antigravity", "grok"] as const)("a `case` in a command of %s in Auto", (agent) => {
   const home = `/data/${agent}-owned-home`;

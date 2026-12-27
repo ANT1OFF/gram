@@ -39,6 +39,48 @@ const bootWith = (threads: ReadonlyArray<Thread>, paired?: (id: HostId) => boole
     return drained;
   });
 
+const at = (time: number | undefined) => new Map([["q1", { at: time, messages: 1 }]]);
+
+/** Which of `live`'s threads, each stopped at 1000 on a model its agent can't run, a join drains. */
+const joinedWith = (live: Readonly<Record<string, object>>) =>
+  Effect.gen(function* () {
+    const drained: Array<ThreadId> = [];
+    const lock = yield* Semaphore.make(1);
+    const lastError = { kind: "modelUnavailable", retryable: false, text: "No.", at: 1000 };
+    const deps = {
+      store: {
+        listThreads: Effect.succeed(
+          Object.keys(live).map((id) => ({ ...placed(id, HERE), lastError })),
+        ),
+      },
+      runtimes: new Map(
+        Object.entries(live).map(([threadId, rt]) => [threadId, { threadId, lock, ...rt }]),
+      ),
+      drainQueue: (rt: { readonly threadId: ThreadId }) =>
+        Effect.sync(() => {
+          drained.push(rt.threadId);
+        }),
+    } as unknown as QueueMethodsDeps;
+    yield* makeQueueMethods(deps).sendQueuedOn(HERE);
+    return drained;
+  });
+
+describe("a machine's joining, for threads whose agent can't run their model", () => {
+  it.effect("sends only what was sent to them since", () =>
+    Effect.gen(function* () {
+      const queue = [{ id: "q1" }];
+      const drained = yield* joinedWith({
+        restored: { queue, queuedAt: new Map() },
+        before: { queue, queuedAt: at(999) },
+        since: { queue, queuedAt: at(1001) },
+        joined: { queue, queuedAt: at(undefined) },
+        launching: { queue: [], queuedAt: new Map(), launch: { id: "q2" } },
+      });
+      expect(drained).toEqual(["since", "joined", "launching"]);
+    }),
+  );
+});
+
 describe("the boot's send of what was left queued", () => {
   it.effect("leaves the queue of a thread whose machine is no longer paired", () =>
     Effect.gen(function* () {

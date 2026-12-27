@@ -55,7 +55,8 @@ export const STEER_TOLD_WITHIN_MS = 20_000;
 
 const THREAD = /^[A-Za-z0-9_.:-]{1,200}$/;
 const KEY = /^[A-Za-z0-9_-]{1,128}$/;
-const PERSON = /^[A-Za-z0-9_.:@|-]{1,200}$/;
+/** A person as the platform names them. */
+export const PERSON = /^[A-Za-z0-9_.:@|-]{1,200}$/;
 
 const sendRpc = [...ThreadRpcs.requests.values()].find((rpc) => rpc._tag === "thread.send")!;
 
@@ -139,12 +140,16 @@ export const ThreadMessagesInboundLive = Layer.effectDiscard(
       action: string,
       payload: Record<string, unknown>,
       effect: Effect.Effect<A, E>,
+      from: "here" | "outside" = "here",
     ): Effect.Effect<A | "not-yours", E> =>
       Effect.gen(function* () {
         if (!(yield* mayReachThread(store.getThread, ownerOf, threadId)))
           return "not-yours" as const;
         if (!readerMay({ subject: person.id }, readableByOf(threadId))) return "not-yours" as const;
-        yield* store.addThreadWords(threadId, { people: [person.id] });
+        yield* store.addThreadWords(
+          threadId,
+          from === "outside" ? { outside: [person.id] } : { people: [person.id] },
+        );
         const result = yield* effect;
         yield* store.appendActorEvents(actorEventsOf(person, action, payload, Date.now(), result));
         return result;
@@ -236,6 +241,7 @@ export const ThreadMessagesInboundLive = Layer.effectDiscard(
           mode === "queue" ? "thread.send" : "thread.steer",
           { threadId: id, clientMessageId: key },
           told,
+          conversation === undefined || body?.["typed"] === true ? "here" : "outside",
         ).pipe(
           Effect.map((result) =>
             result === "not-yours"

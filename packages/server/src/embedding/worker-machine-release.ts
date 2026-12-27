@@ -14,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { RemoteHosts } from "../host/remote-hosts.ts";
+import { UPKEEP_FRESH_MS } from "../host/status-check.ts";
 import { finishedWorkers, isLiveWorker } from "../orchestration/ledger.ts";
 import { Orchestration } from "../orchestration/service.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
@@ -172,8 +173,7 @@ export const releaseDecisions = (
       const fresh = (released: boolean) =>
         said !== undefined &&
         said.released === released &&
-        now - said.at <
-          (released && machine.onlineSince === undefined ? TOLD_STOPPED_FOR_MS : TOLD_FOR_MS);
+        now - said.at < (machine.onlineSince === undefined ? TOLD_STOPPED_FOR_MS : TOLD_FOR_MS);
       if (working) return fresh(false) ? [] : [{ machine, released: false }];
       const placed = threads.some((thread) => hostOf(effectiveCheckout(thread)) === machine.id);
       const since = machine.joinedAt ?? machine.onlineSince;
@@ -209,9 +209,9 @@ export const recordTold = (
 /** How long what was told of a machine is trusted before it is told again. */
 export const TOLD_FOR_MS = 60 * 60_000;
 /**
- * How long a release told of a machine not online is trusted: a released machine is stopped, so
- * one told every `TOLD_FOR_MS` would have the server asked once an hour for each machine kept
- * until it reclaims them, which rate-limits releases still owed.
+ * How long what was told of a machine not online is trusted: one released or paused is stopped, so
+ * telling it every `TOLD_FOR_MS` would have the server asked once an hour for each machine kept,
+ * which rate-limits releases still owed and wakes a server that sleeps.
  */
 export const TOLD_STOPPED_FOR_MS = 6 * TOLD_FOR_MS;
 
@@ -611,7 +611,9 @@ export const WorkerMachineReleaseLive = Layer.effectDiscard(
       return { finished, embeddedFinished };
     });
     const pass = Effect.gen(function* () {
-      const machines = remote.list().filter((machine) => machine.onDemand === "worker");
+      const machines = remote
+        .list(undefined, UPKEEP_FRESH_MS)
+        .filter((machine) => machine.onDemand === "worker");
       upkeep?.prune(new Set(machines.map((machine) => machine.id)));
       if (machines.length === 0) return;
       forgetUnregistered(state, new Set(machines.map(toldKey)));
@@ -630,7 +632,7 @@ export const WorkerMachineReleaseLive = Layer.effectDiscard(
       const threads = yield* store.listThreads;
       claims.prune(
         new Set([
-          ...remote.list().map((machine) => machine.name),
+          ...remote.list(undefined, UPKEEP_FRESH_MS).map((machine) => machine.name),
           ...threads.flatMap((thread) => thread.spawnedBy?.placement?.machine ?? []),
         ]),
         Date.now(),
@@ -698,7 +700,9 @@ export const WorkerMachineReleaseLive = Layer.effectDiscard(
         relayed,
         now.server,
         {
-          registered: new Set(remote.list().map((machine) => machine.name)),
+          registered: new Set(
+            remote.list(undefined, UPKEEP_FRESH_MS).map((machine) => machine.name),
+          ),
           threads,
           over: (thread) => !atWork(thread, finished, busy),
         },
@@ -709,7 +713,9 @@ export const WorkerMachineReleaseLive = Layer.effectDiscard(
     const asidePass = Effect.gen(function* () {
       const aside = signedIn?.setAside;
       if (aside === undefined || runtimes === undefined) return;
-      const machines = remote.list().filter((machine) => machine.onDemand === "worker");
+      const machines = remote
+        .list(undefined, UPKEEP_FRESH_MS)
+        .filter((machine) => machine.onDemand === "worker");
       const isAside = (machine: ReleaseMachine) =>
         remote.machines.get(machine.id)?.setAside !== undefined;
       const candidates = machines.filter(

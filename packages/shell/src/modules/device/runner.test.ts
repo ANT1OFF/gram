@@ -131,6 +131,40 @@ describe.skipIf(process.platform === "win32")("runCommand", () => {
     await vi.waitFor(() => expect(alive(pid)).toBe(false), { interval: 10 });
   });
 
+  it("kills the whole group if the host exits during the grace period", async () => {
+    const runner = new URL("./runner.ts", import.meta.url).href;
+    execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+      import { runCommand } from ${JSON.stringify(runner)};
+      import { existsSync } from "node:fs";
+      import { setTimeout as delay } from "node:timers/promises";
+      const controller = new AbortController();
+      void runCommand({
+        command: "trap '' TERM; sleep 15 & echo $$ $! > pending; mv pending ids; wait",
+        cwd: process.cwd(), env: { PATH: process.env.PATH }, secrets: [],
+        timeoutMs: 10000, signal: controller.signal,
+      });
+      while (!existsSync("ids")) await delay(10);
+      controller.abort();
+      process.exit(0);
+    `,
+      ],
+      { cwd, timeout: 4000 },
+    );
+    const ids = (await fs.readFile(join(cwd, "ids"), "utf8")).trim().split(" ").map(Number);
+    expect(ids).toHaveLength(2);
+    expect(ids.every((pid) => Number.isInteger(pid) && pid > 1)).toBe(true);
+    try {
+      await vi.waitFor(() => expect(ids.map(alive)).toEqual([false, false]));
+    } finally {
+      for (const pid of ids) if (alive(pid)) process.kill(pid, "SIGKILL");
+    }
+  });
+
   it("kills a command that ignores being asked to stop", async () => {
     const started = Date.now();
     const result = await run("trap '' TERM; echo ready; sleep 30", { timeoutMs: 300 });

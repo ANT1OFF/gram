@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import type { RemoteHostsShape } from "../host/remote-hosts.ts";
+import { UPKEEP_FRESH_MS } from "../host/status-check.ts";
 import { stopsLetGo } from "./hosted-machine-use.ts";
 import { parseMachineStatus, sentOf, settledSince, type StartsSent } from "./signed-in-calls.ts";
 import type { WorkerMachinePortShape } from "./signed-in-port.ts";
@@ -49,7 +50,7 @@ export const setAsideStoppedSignedIn = (
   final: FinalCheck,
 ): Effect.Effect<boolean> => {
   const free = () => {
-    const machine = hosts.list().find((each) => each.id === id);
+    const machine = hosts.list(undefined, UPKEEP_FRESH_MS).find((each) => each.id === id);
     return machine?.via === undefined ||
       machine.onDemand !== "worker" ||
       isLegacyRelayed(machine) ||
@@ -106,7 +107,7 @@ export const takeBackSetAside = (
   starting: ReadonlySet<string>,
   needed: (id: string) => boolean = () => false,
 ) => {
-  for (const machine of hosts.list()) {
+  for (const machine of hosts.list(undefined, UPKEEP_FRESH_MS)) {
     if (hosts.machines.get(machine.id)?.setAside === undefined) continue;
     if (
       machine.onlineSince !== undefined ||
@@ -121,6 +122,6 @@ export const takeBackSetAside = (
 /** The names of the machines set aside, as asleep from the start: none of them is relayed. */
 export const setAsideNames = (hosts: SetAsideHosts): ReadonlyArray<string> =>
   hosts
-    .list()
+    .list(undefined, UPKEEP_FRESH_MS)
     .filter((machine) => hosts.machines.get(machine.id)?.setAside !== undefined)
     .map((machine) => machine.name);

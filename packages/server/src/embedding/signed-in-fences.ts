@@ -75,7 +75,7 @@ export const fencedCalls = (port: WorkerMachinePortShape): WorkerMachinePortShap
       const name = body["name"];
       if (typeof name !== "string") return port.call(origin, call, body, options);
       const key = keyOf(origin, name, options?.account);
-      const fenced = call === "stop" || call === "release" || call === "move";
+      const fenced = call === "stop" || call === "release" || call === "move" || call === "pause";
       const pinned = fenced ? options?.run : undefined;
       if (pinned !== undefined && !sameRun(runs.get(key), pinned))
         return Effect.succeed(SUPERSEDED_HERE);
@@ -107,7 +107,8 @@ export const fencedCalls = (port: WorkerMachinePortShape): WorkerMachinePortShap
             answered.status < 300 &&
             refused === undefined &&
             ((call === "stop" && said.get("stopped") === true) ||
-              (call === "move" && said.get("moved") === true));
+              (call === "move" && said.get("moved") === true) ||
+              (call === "pause" && said.get("paused") === true));
           if (stopped && sameRun(runs.get(key), run)) runs.delete(key);
           return fenced && refused === "expired"
             ? Effect.logWarning(

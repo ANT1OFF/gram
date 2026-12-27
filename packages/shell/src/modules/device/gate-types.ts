@@ -45,7 +45,10 @@ export interface AskRequest {
   readonly thread: { readonly id: string; readonly title: string };
   readonly actorName: string;
   readonly reason?: string;
+  /** Another person wrote in the thread, or the server can't tell who wrote part of it. */
   readonly othersWrote: boolean;
+  /** With `othersWrote`: it is known that another person did. */
+  readonly anotherPerson?: boolean;
   /** When the person wrote to the thread from this machine: the grant, which the device vouches for. */
   readonly grantIssuedAt: number;
   /** For a read: the file's size. */

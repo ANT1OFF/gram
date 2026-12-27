@@ -41,6 +41,29 @@ describe("OptionGroup", () => {
   });
 });
 
+it("tells of the chosen option pressed again only where somebody asks", () => {
+  const onChange = vi.fn();
+  const onChosenAgain = vi.fn();
+  render(
+    <OptionGroup
+      label="Pick"
+      options={[
+        { value: "a", label: "A" },
+        { value: "b", label: "B" },
+      ]}
+      value="a"
+      onChange={onChange}
+      onChosenAgain={onChosenAgain}
+    />,
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "A" }));
+  expect(onChosenAgain).toHaveBeenCalledWith("a");
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("radio", { name: "B" }));
+  expect(onChange).toHaveBeenCalledWith("b");
+  expect(onChosenAgain).toHaveBeenCalledTimes(1);
+});
+
 function Harness({ described }: { described: boolean }) {
   const [value, setValue] = useState<"a" | "b" | "c">("b");
   return (

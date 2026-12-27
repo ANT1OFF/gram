@@ -20,5 +20,5 @@ export const briefInput = (
     role: "orchestrator",
     ...(askedBy === undefined ? {} : { askedBy }),
   },
-  ...(routine?.event === undefined ? {} : { quotesOthers: true }),
+  ...(routine?.event === undefined ? {} : { quotesOthers: true, fromOutside: true }),
 });

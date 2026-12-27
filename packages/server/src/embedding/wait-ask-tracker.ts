@@ -64,15 +64,15 @@ export interface WaitAsks {
   readonly removed: (threadId: ThreadId) => ReadonlyArray<WaitAskRecord>;
 }
 
-const opened = (threadId: ThreadId, item: WaitItem): WaitAskRecord => ({
+const opened = (threadId: ThreadId, item: WaitItem, undoneBy?: string): WaitAskRecord => ({
   type: "ask.opened",
   threadId,
-  data: waitAsk(threadId, item),
+  data: waitAsk(threadId, item, undoneBy),
 });
 
 /**
  * Tracks the open items `reader` reads, or none without one. `takeAnswer` hands over, once, a
- * person's Done noted for an ask (`EventSinkShape.noteAnswer`).
+ * person's Done noted for an ask (`EventSinkShape.noteAnswer`), or their Undo for the ask it opens.
  */
 export const makeWaitAsks = (
   reader: SinkWaits | undefined,
@@ -87,7 +87,7 @@ export const makeWaitAsks = (
       for (const { threadId, items } of yield* reader.open) {
         for (const item of items) {
           if (!waitIsKept(item)) continue;
-          open.set(waitAskId(threadId, item.id), { threadId, shown: waitShown(item) });
+          open.set(waitAskId(threadId, item), { threadId, shown: waitShown(item) });
           events.push(opened(threadId, item));
         }
       }
@@ -106,12 +106,13 @@ export const makeWaitAsks = (
         const now = new Set<string>();
         for (const item of items) {
           if (!waitIsKept(item)) continue;
-          const id = waitAskId(threadId, item.id);
+          const id = waitAskId(threadId, item);
           now.add(id);
           const shown = waitShown(item);
           if (open.get(id)?.shown === shown) continue;
+          const undoneBy = open.has(id) ? undefined : takeAnswer(id)?.answeredBy;
           open.set(id, { threadId, shown });
-          events.push(opened(threadId, item));
+          events.push(opened(threadId, item, undoneBy));
         }
         for (const [id, where] of open) {
           if (where.threadId !== threadId || now.has(id)) continue;
