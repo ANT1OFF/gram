@@ -8,6 +8,7 @@
 * keep each person's own look and shortcuts, let one yes cover several apps, and carry on by itself after a stop ([#1493](https://github.com/ANT1OFF/gram/issues/1493)) ([19518a3](https://github.com/ANT1OFF/gram/commit/19518a30f38eeb54ae2e7ea6de485f64caeaf298))
 * **agents:** let Grok in Auto list names and run scripts that only compute without asking ([#1493](https://github.com/ANT1OFF/gram/issues/1493)) ([19518a3](https://github.com/ANT1OFF/gram/commit/19518a30f38eeb54ae2e7ea6de485f64caeaf298))
 * **embedding:** let an app that mounts Gram's web app add a control for one workspace ([#1495](https://github.com/ANT1OFF/gram/issues/1495)) ([4ddb3a3](https://github.com/ANT1OFF/gram/commit/4ddb3a32c97a3e109434224d022c8d3c2238aa2e))
+* **embedding:** let a Done given through an embedding app be taken back ([#1495](https://github.com/ANT1OFF/gram/issues/1495)) ([4ddb3a3](https://github.com/ANT1OFF/gram/commit/4ddb3a32c97a3e109434224d022c8d3c2238aa2e))
 * **server:** try an orchestrator that can't be reached again at growing waits, at most 8 hours apart ([#1493](https://github.com/ANT1OFF/gram/issues/1493)) ([19518a3](https://github.com/ANT1OFF/gram/commit/19518a30f38eeb54ae2e7ea6de485f64caeaf298))
 * **web:** go from a reviewed change straight to Ship ([#1493](https://github.com/ANT1OFF/gram/issues/1493)) ([19518a3](https://github.com/ANT1OFF/gram/commit/19518a30f38eeb54ae2e7ea6de485f64caeaf298))
 
