@@ -12,6 +12,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: "17 1 * * *"
 
 concurrency:
   # A push to main that isn't a release commit gets a group of its own, so its empty run never
@@ -19,7 +21,7 @@ concurrency:
   group: >-
     ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'push'
     && !startsWith(github.event.head_commit.message, 'chore(main): release')
-    && format('-{0}', github.sha) || '' }}
+    && format('-{0}', github.sha) || '' }}${{ github.event_name == 'schedule' && '-daily' || '' }}
   # Superseded PR runs cancel. A run on main that starts finishes, and only the newest release
   # commit waits behind it.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -27,23 +29,26 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  GRAM_CHECK_RERUN: ${{ github.event_name == 'schedule' && '0' || '1' }}
+
 # GitHub-hosted arm64 runners. Every native dependency (sherpa-onnx, node-pty, Electron, the
 # oxc/rolldown/lightningcss/tailwind bindings, native TypeScript) and Playwright's Chromium ship
 # linux-arm64 builds.
 #
 # On a pull request, `classify` picks the lanes its diff can affect (packages/git/src/ci-policy.ts):
 # prose alone runs only `docs`; other changes run `check static` and whichever of the Vitest, macOS
-# package and e2e jobs they can reach. A release commit's push run and manual runs run every lane.
+# package and e2e jobs they can reach. Release pushes, daily and manual runs use every lane.
 # The macOS jobs start once `check static` has passed: macOS runners are the scarcest, and a run
 # that fails its static stages or is superseded in its first minutes never takes one. `qualification`
 # is the one stable result: a skipped job passes only when classification didn't select its lane.
 jobs:
   classify:
     timeout-minutes: 5
-    # Only same-repository PRs run CI, and on main only a release commit (see `on`).
+    # Only same-repository PRs run CI, and only release commits run on push.
     if: >-
       (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
-      || github.event_name == 'workflow_dispatch'
+      || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
       || (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'chore(main): release'))
     runs-on: ubuntu-24.04-arm
     outputs:
@@ -433,9 +438,11 @@ jobs:
       # signature before it opens). ditto keeps the frameworks' symlinks, which a plain upload
       # would turn into copies.
       - name: Zip the unsigned app
+        if: github.event_name != 'schedule'
         run: ditto -c -k --keepParent release/mac-arm64/Gram.app release/gram-mac-arm64.zip
         working-directory: apps/desktop
       - name: Upload the unsigned app
+        if: github.event_name != 'schedule'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gram-mac-arm64-${{ github.run_attempt }}
@@ -552,6 +559,7 @@ jobs:
       # about 265 MB a run a week of them fills the account's Actions storage, which every
       # repository's uploads then fail on. Releases build their own (release-linux.yml).
       - name: Upload the AppImage and .deb
+        if: github.event_name != 'schedule'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gram-linux-x64-${{ github.run_attempt }}
@@ -587,7 +595,8 @@ jobs:
     if: >-
       (github.event_name == 'pull_request' && always()
       && github.event.pull_request.head.repo.full_name == github.repository)
-      || (github.event_name != 'pull_request' && !cancelled() && needs.classify.result != 'skipped')
+      || (github.event_name != 'pull_request' && !cancelled()
+      && (github.event_name == 'schedule' || needs.classify.result != 'skipped'))
     timeout-minutes: 5
     runs-on: ubuntu-24.04-arm
     defaults:
@@ -602,4 +611,5 @@ jobs:
           node-version-file: .node-version
       - run: node tools/qualify-ci.mjs
         env:
+          CI_EVENT: ${{ github.event_name }}
           CI_NEEDS: ${{ toJSON(needs) }}
