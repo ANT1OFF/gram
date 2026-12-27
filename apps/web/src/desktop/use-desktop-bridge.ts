@@ -32,6 +32,7 @@ import { vibrancyAttribute } from "./vibrancy";
 import { watchWindowLights } from "./window-lights";
 import { windowZoomStep } from "./window-zoom-keys";
 import { startNewTask } from "@/shell/new-task";
+import { notify } from "@/stores/notify";
 import { useThreadsStore } from "@/stores/threads";
 import { themeStore } from "@/theme/store";
 import { systemSource } from "@/theme/system";
@@ -40,9 +41,6 @@ import { resolveMode } from "@/theme/theme";
 const isThreadId = Schema.is(ThreadId);
 
 type Notify = ReturnType<typeof useThreadsStore.getState>["notifications"][number];
-
-const toast = (title: string, body: string) =>
-  useThreadsStore.getState().applyEvent({ type: "notify", kind: "info", title, body });
 
 /**
  * Wires the Electron preload bridge: menu commands, the needs-you badge, native notifications while
@@ -103,7 +101,9 @@ export function useDesktopBridge() {
         case "openLogsFolder":
           void api
             .openLogsFolder()
-            .catch((error: unknown) => toast("Couldn't open the logs folder", errorMessage(error)));
+            .catch((error: unknown) =>
+              notify("info", "Couldn't open the logs folder", errorMessage(error)),
+            );
           return;
         case "copyDiagnostics":
           void api
@@ -111,11 +111,12 @@ export function useDesktopBridge() {
             .then((report) => copyText(report.text))
             .then(
               () =>
-                toast(
+                notify(
+                  "info",
                   "Diagnostics copied",
                   "Review them before sharing: paths can include project names.",
                 ),
-              (error: unknown) => toast("Couldn't copy diagnostics", errorMessage(error)),
+              (error: unknown) => notify("info", "Couldn't copy diagnostics", errorMessage(error)),
             );
           return;
         case "reportIssue": {

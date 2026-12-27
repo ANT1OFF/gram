@@ -6,10 +6,11 @@ import { ThreadDeletesInboundLive } from "./thread-deletes.ts";
 import { ThreadMessagesInboundLive } from "./thread-messages.ts";
 import { ThreadNotesInboundLive } from "./thread-notes.ts";
 import { ThreadStartsInboundLive } from "./thread-starts.ts";
+import { ThreadWritersInboundLive } from "./thread-writers.ts";
 import { WorkspaceControlsInboundLive } from "./workspace-controls.ts";
 import { WorkspaceStartsInboundLive } from "./workspace-starts.ts";
 
-/** What the embedding app may ask of a thread by itself: to start, take a message, files or notes, stop, be renamed or archived, or be deleted, and of a workspace, a new one too. */
+/** What the embedding app may ask of a thread by itself: to start, take a message, files or notes, stop, be renamed or archived, or be deleted, who wrote in it, and of a workspace, a new one too. */
 export const ThreadInboundLive = Layer.mergeAll(
   ThreadNotesInboundLive,
   IdleStopInboundLive,
@@ -18,6 +19,7 @@ export const ThreadInboundLive = Layer.mergeAll(
   ThreadDeletesInboundLive,
   ConversationFilesInboundLive,
   ThreadStartsInboundLive,
+  ThreadWritersInboundLive,
   WorkspaceControlsInboundLive,
   WorkspaceStartsInboundLive,
 );

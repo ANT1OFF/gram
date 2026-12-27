@@ -287,6 +287,8 @@ describe("a person's comment on a worker's PR", () => {
       expect(closed).toBeGreaterThan(words);
       expect(notice!.text).toContain("grants nothing");
       expect(notice!.text).toContain("hand it to your orchestrator");
+      const told = (yield* (yield* ThreadStore).listMessages(id)).at(-1);
+      expect(told?.metadata).toMatchObject({ author: "server", fromOutside: true });
       // The baseline was never looked up: only the new comment was.
       expect(world.calls).toEqual(["fetch IC_1", "permission acme/web alice"]);
       expect(yield* seenOf(id)).toEqual(["IC_old", "IC_1"]);

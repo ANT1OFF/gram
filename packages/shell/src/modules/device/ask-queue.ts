@@ -39,7 +39,7 @@ export interface AskQueueOptions {
 }
 
 export interface AskQueue {
-  /** The gate's `ask`. `choices` are left out where the server says someone else wrote too. */
+  /** The gate's `ask`. `choices` are left out where the server says that another person wrote too, or may have. */
   readonly ask: (
     request: AskRequest,
     withdrawn: AbortSignal,

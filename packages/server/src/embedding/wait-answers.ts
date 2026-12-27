@@ -1,4 +1,5 @@
 import type { ThreadId } from "@gram/contracts";
+import * as Effect from "effect/Effect";
 import { mayReachThread, ownersOf } from "../host/ownership.ts";
 import type { RemoteHostsShape } from "../host/remote-hosts.ts";
 import type { ThreadStoreShape } from "../persistence/thread-store.ts";
@@ -12,12 +13,16 @@ import type { AskAnswerDeps } from "./ask-answer.ts";
  */
 export const waitAnswers = (
   waits: ThreadWaitsShape | undefined,
-  store: Pick<ThreadStoreShape, "getThread"> | undefined,
+  store: Pick<ThreadStoreShape, "getThread" | "getWait"> | undefined,
   remoteHosts: Pick<RemoteHostsShape, "machines"> | undefined,
 ): AskAnswerDeps["waits"] =>
   waits === undefined || store === undefined
     ? undefined
     : {
+        get: (threadId, id) =>
+          store
+            .getWait(threadId, id)
+            .pipe(Effect.catchTag("NotFound", () => Effect.succeed(undefined))),
         resolve: waits.resolve,
         mayReach: (threadId: ThreadId) =>
           mayReachThread(store.getThread, ownersOf(remoteHosts?.machines), threadId),

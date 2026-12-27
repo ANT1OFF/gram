@@ -1,5 +1,5 @@
-// What a thread may ask of a computer whose person isn't there: only one that holds nobody else's
-// words, and only as a request the device decides about by its own record.
+// What a thread may ask of a computer whose person isn't there: only one no other person wrote in, as
+// far as can be told, and only as a request the device decides about by its own record.
 import { describe, expect, it } from "@effect/vitest";
 import type { ThreadId } from "@gram/contracts";
 import * as Deferred from "effect/Deferred";
@@ -39,6 +39,36 @@ const plain = () => {
   const key = deviceKey();
   return { key, ...fakeDevice(key, ADA) };
 };
+
+type World = Effect.Success<ReturnType<typeof woken>>;
+const outside: ReadonlyArray<
+  readonly [string, (w: World) => Effect.Effect<unknown, unknown, never>]
+> = [
+  [
+    "a comment on GitHub",
+    (w) =>
+      w.runtimes.sendNotice(w.thread.id, "review", {
+        text: "A comment on GitHub.",
+        fromOutside: true,
+      }),
+  ],
+  [
+    "somebody in a chat, whom the chat names",
+    (w) => w.store.addThreadWords(w.thread.id, { outside: ["slack:U7"] }),
+  ],
+  [
+    "a worker's report on such a comment",
+    (w) =>
+      Effect.gen(function* () {
+        const { id } = yield* w.runtimes.create({
+          projectRoot: "/work/repo",
+          checkout: { kind: "main", path: "/work/repo" },
+        });
+        yield* w.store.addThreadWords(id, { people: [ADA.id], outside: [undefined] });
+        yield* w.runtimes.sendNotice(w.thread.id, "report", { text: "A report.", wordsFrom: [id] });
+      }),
+  ],
+];
 
 /** A thread of Ada's that only she and Gram wrote in, in a turn that a wake began. */
 const woken = (devices: ReadonlyArray<ReturnType<typeof knows>>) =>
@@ -105,6 +135,34 @@ describe("a thread whose person is away", () => {
         refused: "nobody-there",
         message: expect.stringContaining("Ask them to write again from their desktop app"),
       });
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect.each(outside)("goes on asking after %s came in", ([, comes]) =>
+    Effect.gen(function* () {
+      const mac = knows();
+      const w = yield* woken([mac]);
+      yield* comes(w);
+      yield* w.run();
+      expect(mac.asked).toHaveLength(1);
+      expect(mac.asked[0]!.payload).toMatchObject({ standing: true });
+      expect(mac.asked[0]!.payload).not.toHaveProperty("othersWrote");
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("goes on asking in an orchestrator nobody started, by who wrote there", () =>
+    Effect.gen(function* () {
+      const mac = knows();
+      const w = yield* woken([mac]);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE threads SET thread_json =
+        json_set(json_remove(thread_json, '$.startedBy'), '$.role', 'orchestrator')`;
+      expect(yield* w.store.getThread(w.thread.id)).not.toHaveProperty("startedBy");
+      yield* w.store.addThreadWords(w.thread.id, { outside: ["slack:U7"] });
+      yield* w.run();
+      expect(mac.asked).toHaveLength(1);
+      yield* w.store.addThreadWords(w.thread.id, { people: [BO.id] });
+      expect(yield* w.run()).toMatchObject({ refused: "no-device-turn" });
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 
@@ -232,7 +290,10 @@ describe("a turn of the person's own messages", () => {
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 
-  it.effect("says when somebody else's words are in the thread from before", () =>
+  it.effect.each([
+    ["another person wrote", BO.id, true],
+    ["it can't be told who wrote part", undefined, false],
+  ] as const)("says that %s in the thread before", ([, writer, known]) =>
     Effect.gen(function* () {
       const mac = knows();
       const w = yield* setup([mac.device]);
@@ -240,11 +301,16 @@ describe("a turn of the person's own messages", () => {
       yield* w.as(ADA.id).send(grant);
       yield* sentCount(w.session, 2);
       yield* w.session.callTool(DEVICE_RUN, RUN);
-      yield* w.store.addThreadWords(w.thread.id, { people: [BO.id] });
+      yield* w.store.addThreadWords(w.thread.id, { outside: [undefined] });
       yield* w.session.callTool(DEVICE_RUN, RUN);
-      const [first, second] = mac.asked.map(({ payload }) => payload);
+      yield* w.store.addThreadWords(w.thread.id, { people: [writer] });
+      yield* w.session.callTool(DEVICE_RUN, RUN);
+      const [first, outsideText, second] = mac.asked.map(({ payload }) => payload);
       expect(first).toMatchObject({ grant, standing: true });
       expect(first).not.toHaveProperty("othersWrote");
+      expect(outsideText).toMatchObject({ grant, standing: true });
+      expect(outsideText).not.toHaveProperty("othersWrote");
+      expect(second?.["anotherPerson"]).toBe(known ? true : undefined);
       expect(second).toMatchObject({ grant, othersWrote: true });
       expect(second).not.toHaveProperty("standing");
     }).pipe(Effect.provide(RuntimeTestLayer)),

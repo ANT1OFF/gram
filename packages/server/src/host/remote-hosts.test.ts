@@ -21,6 +21,7 @@ import { generateHostKey, hostIdOf, privateKeyFrom, signedConnectHeaders } from 
 import { memoryMachineStore, type PairedMachine } from "./paired-machines.ts";
 import { HOST_CAPABILITIES, HOST_FENCED_CLOSE, type HostService, serveHost } from "./protocol.ts";
 import { type MarksStore, RemoteHosts } from "./remote-hosts.ts";
+import { SIGN_IN_FRESH_MS, UPKEEP_FRESH_MS } from "./status-check.ts";
 import type { MachineMarksByHost } from "./stop-marks.ts";
 import { noAgents, sessionsOnHost } from "./sessions.ts";
 import { terminalsOnHost } from "./terminals.ts";
@@ -72,9 +73,10 @@ const service = (
 const servedWith = (
   duringUpgrade?: (hosts: RemoteHosts["Service"]) => void,
   options: { readonly pingEveryMs?: number; readonly marks?: MarksStore } = {},
+  now?: () => number,
 ) =>
   Effect.gen(function* () {
-    const hosts = yield* RemoteHosts.make(memoryMachineStore(), undefined, undefined, options);
+    const hosts = yield* RemoteHosts.make(memoryMachineStore(), now, undefined, options);
     /** How many dials the route has finished with. */
     let finished = 0;
     const context = yield* Layer.build(
@@ -528,6 +530,34 @@ describe("joined machines over the network", () => {
       expect(hosts.list()[0]).not.toHaveProperty("claudeSignIn");
       expect(hosts.list()[0]).not.toHaveProperty("tools");
       expect(yield* Effect.promise(() => hosts.checkSignIn(HostId.make(hostId)))).toBeUndefined();
+    }).pipe(Effect.scoped, Effect.timeout("15 seconds")),
+  );
+
+  it.live("asks a machine what it can run each minute for a reader, each hour for upkeep", () =>
+    Effect.gen(function* () {
+      let ahead = 0;
+      const { hosts, base } = yield* servedWith(undefined, {}, () => Date.now() + ahead);
+      const { hostId, dial } = yield* joinedAndConfirmed(hosts, base);
+      let asked = 0;
+      const status = Effect.sync(() => {
+        asked += 1;
+        return { claudeSignIn: "signedIn" as const, tools: [] };
+      });
+      yield* Effect.forkScoped(dialOnce(dial, service(hostId, {}, { status })));
+      yield* online(hosts, hostId);
+      while (hosts.list(undefined, UPKEEP_FRESH_MS)[0]?.claudeSignIn === undefined)
+        yield* Effect.sleep("20 millis");
+      expect(asked).toBe(1);
+      ahead += SIGN_IN_FRESH_MS;
+      hosts.list(undefined, UPKEEP_FRESH_MS);
+      yield* Effect.sleep("100 millis");
+      expect(asked).toBe(1);
+      hosts.list();
+      yield* waitUntil("a reader's check", () => asked === 2);
+      ahead += UPKEEP_FRESH_MS;
+      yield* Effect.sleep("50 millis");
+      hosts.list(undefined, UPKEEP_FRESH_MS);
+      yield* waitUntil("upkeep's check", () => asked === 3);
     }).pipe(Effect.scoped, Effect.timeout("15 seconds")),
   );
 

@@ -2,13 +2,14 @@ import { HostId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
 import type { RemoteHostsShape } from "../host/remote-hosts.ts";
+import { UPKEEP_FRESH_MS } from "../host/status-check.ts";
 import { parseMachineStatus, providerIncidentOf, providerWordOf } from "./signed-in-calls.ts";
 import type { WorkerMachinePortShape } from "./signed-in-port.ts";
 
 const relayedOnline = (hosts: Pick<RemoteHostsShape, "list">): ReadonlySet<string> =>
   new Set(
     hosts
-      .list()
+      .list(undefined, UPKEEP_FRESH_MS)
       .filter(
         (machine) =>
           machine.via !== undefined &&
@@ -25,12 +26,12 @@ const askAfter = (
   id: string,
 ) =>
   Effect.gen(function* () {
-    const dropped = hosts.list().find((each) => each.id === id);
+    const dropped = hosts.list(undefined, UPKEEP_FRESH_MS).find((each) => each.id === id);
     if (dropped?.via === undefined) return;
     const { name, via, viaAccount } = dropped;
     const run = port.knownRun?.(via, name, viaAccount);
     yield* Effect.sleep(afterMs);
-    const machine = hosts.list().find((each) => each.id === id);
+    const machine = hosts.list(undefined, UPKEEP_FRESH_MS).find((each) => each.id === id);
     if (
       machine?.via !== via ||
       machine.viaAccount !== viaAccount ||
@@ -39,7 +40,7 @@ const askAfter = (
       return;
     const answered = yield* port.call(via, "status", { name }, { account: viaAccount });
     if (!answered.ok || answered.status >= 300) return;
-    const current = hosts.list().find((each) => each.id === id);
+    const current = hosts.list(undefined, UPKEEP_FRESH_MS).find((each) => each.id === id);
     if (current?.via !== via || current.viaAccount !== viaAccount) return;
     const incident = providerIncidentOf(answered.body, run);
     if (incident !== undefined) hosts.computeIncidentSaid?.(HostId.make(id), incident);

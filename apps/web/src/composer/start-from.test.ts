@@ -93,6 +93,7 @@ describe("startFromInput", () => {
     expect(startFromInput({ kind: "issue", issue: issue("Body") }, text)).toEqual({
       text,
       quotesOthers: true,
+      fromOutside: true,
     });
     expect(startFromInput({ kind: "branch", ref: "origin/feat/x" }, text)).toEqual({ text });
     expect(startFromInput(undefined, text)).toEqual({ text });

@@ -7,12 +7,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SqlClient } from "../platform/unstable.ts";
 import { ThreadStore } from "./thread-store.ts";
-import { othersIn, wordsOfMessage } from "./thread-words.ts";
+import { anotherPersonWrote, othersWrote, wordsOfMessage } from "./thread-words.ts";
 
 const T1 = "t1" as ThreadId;
 const T2 = "t2" as ThreadId;
-const CLEAN = { people: [], unknown: false };
-const UNKNOWN = { people: [], unknown: true };
+const CLEAN = { people: [], unknown: false, writers: [], untold: false };
+const UNKNOWN = { people: [], unknown: true, writers: [], untold: true };
+const by = (...people: string[]) => ({ people, unknown: false, writers: people, untold: false });
+const byAndUnknown = (...people: string[]) => ({ ...by(...people), unknown: true, untold: true });
 
 const said = (id: string, metadata: MessageMetadata, parts: ReadonlyArray<unknown> = []) =>
   ({ id, role: "user", parts, metadata }) as unknown as GramUIMessage;
@@ -68,8 +70,27 @@ describe("whose words a message brings", () => {
       "one from a conversation outside",
       { author: "user", sentBy: "ada" },
       [{ type: "data-conversation" }],
-      { people: [undefined] },
+      { outside: [undefined] },
     ],
+    [
+      "a person's own that quotes GitHub",
+      { author: "user", sentBy: "ada", quotesOthers: true, fromOutside: true },
+      [],
+      { people: ["ada"], outside: [undefined], threads: [] },
+    ],
+    [
+      "one nobody signed in for that quotes GitHub",
+      { author: "user", quotesOthers: true, fromOutside: true },
+      [],
+      { people: [undefined], outside: [undefined], threads: [] },
+    ],
+    [
+      "another thread's that quotes an event",
+      { wordsFrom: [T2], quotesOthers: true, fromOutside: true },
+      [],
+      { people: [], outside: [undefined], threads: [T2] },
+    ],
+    ["a notice from GitHub", { author: "server", fromOutside: true }, [], { outside: [undefined] }],
     ["a notice that says nothing of it", { author: "server" }, [], { people: [undefined] }],
     [
       "a notice of Gram's own words",
@@ -94,13 +115,13 @@ describe("whose words are in a thread", () => {
         yield* store.upsertMessage(T1, said("m1", { author: "user", sentBy: "ada" }));
         yield* store.upsertMessage(T1, said("m2", { author: "server", wordsFrom: [] }));
         const adas = yield* store.threadWords(T1);
-        expect(adas).toEqual({ people: ["ada"], unknown: false });
-        expect([othersIn(adas, "ada"), othersIn(adas, "bo")]).toEqual([false, true]);
+        expect(adas).toEqual(by("ada"));
+        expect([othersWrote(adas, "ada"), othersWrote(adas, "bo")]).toEqual([false, true]);
         yield* store.upsertMessage(T1, said("m3", { author: "user", sentBy: "bo" }));
         yield* store.truncateMessagesFrom(T1, "m1");
-        expect(yield* store.threadWords(T1)).toEqual({ people: ["ada", "bo"], unknown: false });
+        expect(yield* store.threadWords(T1)).toEqual(by("ada", "bo"));
         yield* store.addThreadWords(T1, { people: [undefined] });
-        expect(yield* store.threadWords(T1)).toEqual({ people: ["ada", "bo"], unknown: true });
+        expect(yield* store.threadWords(T1)).toEqual(byAndUnknown("ada", "bo"));
       }),
     ),
   );
@@ -115,9 +136,101 @@ describe("whose words are in a thread", () => {
         yield* store.upsertMessage(T1, said("m2", { wordsFrom: [T2] }));
         yield* store.addThreadWords(T2, { people: ["cy"] });
         yield* store.upsertMessage(T1, said("m2", { wordsFrom: [T2] }));
-        expect(yield* store.threadWords(T1)).toEqual({ people: ["bo"], unknown: false });
+        expect(yield* store.threadWords(T1)).toEqual(by("bo"));
         yield* store.upsertMessage(T1, said("m3", { wordsFrom: ["t-gone" as ThreadId] }));
-        expect(yield* store.threadWords(T1)).toEqual({ people: ["bo"], unknown: true });
+        expect(yield* store.threadWords(T1)).toEqual(byAndUnknown("bo"));
+      }),
+    ),
+  );
+
+  it.effect("tell a person who wrote here from what came from outside", () =>
+    withStore(
+      Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        yield* make(T1);
+        yield* store.upsertMessage(T1, said("m1", { author: "user", sentBy: "ada" }));
+        yield* store.addThreadWords(T1, { outside: [undefined, "slack:U7"] });
+        const outside = yield* store.threadWords(T1);
+        expect(outside).toEqual({
+          people: ["ada", "slack:U7"],
+          unknown: true,
+          writers: ["ada"],
+          untold: false,
+        });
+        expect(othersWrote(outside, "ada")).toBe(false);
+        expect(othersWrote(outside, "bo")).toBe(true);
+
+        yield* make(T2);
+        yield* store.upsertMessage(T2, said("m2", { wordsFrom: [T1] }));
+        expect(yield* store.threadWords(T2)).toEqual(outside);
+
+        yield* store.addThreadWords(T1, { people: ["slack:U7"] });
+        expect(othersWrote(yield* store.threadWords(T1), "ada")).toBe(true);
+        yield* store.addThreadWords(T2, { people: [undefined] });
+        const untold = yield* store.threadWords(T2);
+        expect(othersWrote(untold, "ada")).toBe(true);
+        expect(anotherPersonWrote(untold, "ada")).toBe(false);
+        expect(anotherPersonWrote(yield* store.threadWords(T1), "ada")).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect("may be another person's where a record from before that can't say", () =>
+    withStore(
+      Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        const sql = yield* SqlClient.SqlClient;
+        yield* make(T1);
+        yield* sql`UPDATE thread_words SET words = '{"people":["ada"],"unknown":true}'`;
+        expect(yield* store.threadWords(T1)).toEqual(byAndUnknown("ada"));
+        yield* sql`UPDATE thread_words SET words = '{"people":["ada"],"unknown":false}'`;
+        expect(yield* store.threadWords(T1)).toEqual(by("ada"));
+        yield* store.addThreadWords(T1, { outside: [undefined] });
+        yield* store.startTurn(T1, "now" as TurnId, 1);
+        expect(othersWrote(yield* store.threadWords(T1), "ada")).toBe(false);
+        yield* sql`INSERT INTO turns (id, thread_id, started_at) VALUES ('older', ${T1}, 2)`;
+        expect(othersWrote(yield* store.threadWords(T1), "ada")).toBe(true);
+      }),
+    ),
+  );
+
+  it.effect(
+    "may be another person's after a turn under a release that couldn't tell them apart",
+    () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* ThreadStore;
+          const sql = yield* SqlClient.SqlClient;
+          const others = Effect.map(store.threadWords(T1), (words) => othersWrote(words, "ada"));
+          const olderTurn = (id: string, at: number) =>
+            sql`INSERT INTO turns (id, thread_id, started_at, words_kept) VALUES (${id}, ${T1}, ${at}, 1)`;
+          yield* make(T1);
+          yield* olderTurn("before", 1);
+          yield* sql`UPDATE thread_words SET words = '{"people":["ada"],"unknown":false}'`;
+          yield* store.addThreadWords(T1, { outside: [undefined, "slack:U7"] });
+          yield* store.startTurn(T1, "now" as TurnId, 2);
+          expect(yield* others).toBe(false);
+          // It takes in what nobody can place, and leaves the record, which says unknown already.
+          yield* olderTurn("rolled-back", 3);
+          expect(yield* others).toBe(true);
+          yield* store.addThreadWords(T1, { people: ["ada"], outside: ["slack:U8"] });
+          expect(yield* others).toBe(true);
+        }),
+      ),
+  );
+
+  it.effect("may be another person's after such a turn in a thread that is closed now", () =>
+    withStore(
+      Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        const sql = yield* SqlClient.SqlClient;
+        yield* make(T1);
+        yield* store.addThreadWords(T1, { people: ["ada"], outside: [undefined] });
+        yield* sql`INSERT INTO turns (id, thread_id, started_at, words_kept)
+          VALUES ('rolled-back', ${T1}, 1, 1)`;
+        yield* store.closeThread(T1, 2);
+        expect(yield* store.listTurns(T1)).toEqual([]);
+        expect(othersWrote(yield* store.threadWords(T1), "ada")).toBe(true);
       }),
     ),
   );
@@ -131,7 +244,7 @@ describe("whose words are in a thread", () => {
         yield* store.upsertMessage(T1, said("m2", { author: "user", sentBy: "bo" }));
         yield* make(T2);
         yield* store.copyMessages(T1, T2, "m1");
-        expect(yield* store.threadWords(T2)).toEqual({ people: ["ada", "bo"], unknown: false });
+        expect(yield* store.threadWords(T2)).toEqual(by("ada", "bo"));
       }),
     ),
   );
@@ -156,7 +269,7 @@ describe("whose words are in a thread", () => {
         yield* store.closeThread(T1, 2);
         yield* store.insertThread(thread);
         yield* store.restoreClosedHistory(T1);
-        expect(yield* store.threadWords(T1)).toEqual({ people: ["bo"], unknown: false });
+        expect(yield* store.threadWords(T1)).toEqual(by("bo"));
       }),
     ),
   );
@@ -168,7 +281,7 @@ describe("whose words are in a thread", () => {
         yield* make(T1);
         yield* store.addThreadWords(T1, { people: ["bo"] });
         yield* store.eraseClosed(T1);
-        expect(yield* store.threadWords(T1)).toEqual({ people: ["bo"], unknown: false });
+        expect(yield* store.threadWords(T1)).toEqual(by("bo"));
         yield* store.closeThread(T1, 2);
         yield* store.eraseClosed(T1);
         expect(yield* store.threadWords(T1)).toEqual(UNKNOWN);
@@ -190,7 +303,7 @@ describe("whose words are in a thread", () => {
             expect(yield* store.threadWords(T1), broken).toEqual(UNKNOWN);
           }
           yield* store.addThreadWords(T1, { people: ["ada"] });
-          expect(yield* store.threadWords(T1)).toEqual({ people: ["ada"], unknown: true });
+          expect(yield* store.threadWords(T1)).toEqual(byAndUnknown("ada"));
 
           yield* sql`DELETE FROM thread_words`;
           yield* store.insertThread(thread);
@@ -231,7 +344,7 @@ describe("whose words are in a thread", () => {
       const words = yield* Effect.flatMap(ThreadStore, (store) => store.threadWords(T1)).pipe(
         Effect.provide(ThreadStore.layerSqlite(file)),
       );
-      expect(words).toEqual({ people: ["ada"], unknown: true });
+      expect(words).toEqual(byAndUnknown("ada"));
     }),
   );
 });

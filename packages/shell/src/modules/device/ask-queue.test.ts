@@ -2,7 +2,7 @@ import { displayCommand } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 import { ASK_ARM_MS } from "./ask-page.ts";
 import { type AskSurface, makeAskQueue } from "./ask-queue.ts";
-import { askView, looksAlike, offerView } from "./ask-view.ts";
+import { ANOTHER_PERSON, WRITER_UNKNOWN, askView, looksAlike, offerView } from "./ask-view.ts";
 import type { AskRequest } from "./gate.ts";
 
 const request = (requestId: string, command = "npm test"): AskRequest => ({
@@ -236,13 +236,32 @@ describe("what the ask says", () => {
     expect(view.warnings).toEqual(
       expect.arrayContaining([
         "This has characters you can't see, drawn as codes.",
-        "Someone else's words may be in this thread, so you are asked each time. A new thread starts clean.",
+        `${WRITER_UNKNOWN}, so you are asked each time here. A new thread isn't affected.`,
       ]),
     );
     expect(view.facts).toEqual(
       expect.arrayContaining(["Runs echo, ./run.sh", "Runs code from this folder (./run.sh)"]),
     );
     expect(view.allowLabel).toBe("Run once");
+  });
+
+  it("says that another person was there only where that is known, and what it means", () => {
+    const warned = (more: Partial<AskRequest>) =>
+      askView({ request: { ...request("r1"), ...more }, machine: "this Mac" }).warnings;
+    expect(warned({ othersWrote: false, anotherPerson: true })).toEqual([]);
+    const each = "so you are asked each time here. A new thread isn't affected.";
+    expect(warned({ othersWrote: true })).toEqual([`${WRITER_UNKNOWN}, ${each}`]);
+    expect(warned({ othersWrote: true, anotherPerson: true })).toEqual([
+      `${ANOTHER_PERSON}, ${each}`,
+    ]);
+    const { approval } = request("r1");
+    const app = { othersWrote: true, approval: { ...approval, kind: "app" } } as const;
+    const lasts = "That can steer what its agent does here, for as long as your yes lasts.";
+    expect(warned(app)).toEqual([`${WRITER_UNKNOWN}. ${lasts}`]);
+    expect(warned({ ...app, anotherPerson: true })).toEqual([`${ANOTHER_PERSON}. ${lasts}`]);
+    expect(warned({ ...app, othersWrote: false })).toEqual([]);
+    for (const said of [...warned(app), ...warned({ othersWrote: true })])
+      expect(said).not.toMatch(/command|running/);
   });
 
   it("shows a read's real path and size, and never a clean bill for a command", () => {

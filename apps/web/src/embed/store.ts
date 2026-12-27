@@ -26,6 +26,7 @@ import type {
   ShellThreadsPage,
   ShellToolCard,
   ShellToolCardProps,
+  ShellWorkspaceActionProps,
 } from "./contract";
 
 /**
@@ -72,6 +73,8 @@ export interface EmbedShellState {
   readonly environments: ShellEnvironments | undefined;
   /** Which of Gram's Settings pages stay and the app's own: all of Gram's while empty. Set once. */
   readonly settings: ShellSettings;
+  /** The embedding app's control for the workspace the window is on; none while undefined. */
+  readonly workspaceAction: ComponentType<ShellWorkspaceActionProps> | undefined;
   /**
    * `pane`: the app draws no navigation or title bar of its own, inside another app's window
    * (`MountOptions.chrome`). Set once, at mount, whether or not the server's hosted features are on.
@@ -105,6 +108,7 @@ export const useEmbedShell = create<EmbedShellState>()(() => ({
   repositories: undefined,
   environments: undefined,
   settings: {},
+  workspaceAction: undefined,
   chrome: "window",
   frame: undefined,
   pageFrame: undefined,
@@ -133,6 +137,7 @@ export const EMPTY_SHELL: EmbedShellState = {
   repositories: undefined,
   environments: undefined,
   settings: {},
+  workspaceAction: undefined,
   chrome: "window",
   frame: undefined,
   pageFrame: undefined,

@@ -12,6 +12,7 @@ import * as Duration from "effect/Duration";
 import { ServerConfig } from "../config.ts";
 import { makeKeyedLock } from "../git/keyed-lock.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
+import { UPKEEP_FRESH_MS } from "../host/status-check.ts";
 import { noAppToolsTunnel } from "../host/app-tools-tunnel.ts";
 import { CHOICES_TTL_MS, parseChoices } from "./on-demand.ts";
 import {
@@ -145,10 +146,11 @@ export const signedInSource = (
     machine.via === origin &&
     machine.owner === undefined &&
     (machine.viaAccount === undefined || ours(machine.viaAccount));
-  const named = (name: string) => hosts.list().find((each) => each.name === name && mine(each));
+  const named = (name: string) =>
+    hosts.list(undefined, UPKEEP_FRESH_MS).find((each) => each.name === name && mine(each));
   const frozen = (name: string) =>
     hosts
-      .list()
+      .list(undefined, UPKEEP_FRESH_MS)
       .find(
         (each) =>
           each.name === name &&
@@ -601,7 +603,7 @@ export const SignedInWorkersLive = Layer.effect(
     const wakeWanted = Effect.suspend(() => {
       takeBackSetAside(hosts, starting);
       return Effect.forEach(
-        hosts.list(),
+        hosts.list(undefined, UPKEEP_FRESH_MS),
         (machine) => {
           if (
             machine.via === undefined ||

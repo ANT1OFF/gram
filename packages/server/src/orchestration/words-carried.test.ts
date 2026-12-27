@@ -29,7 +29,7 @@ const inServer = <A, E>(body: (world: World) => Effect.Effect<A, E, Server | Sco
     return yield* withServer(world, body(world));
   });
 
-const onlyAda = { people: ["ada"], unknown: false };
+const onlyAda = { people: ["ada"], unknown: false, writers: ["ada"], untold: false };
 const holdsOnly = (threadId: ThreadId, person: string) =>
   Effect.flatMap(
     SqlClient.SqlClient,
@@ -91,6 +91,8 @@ describe.skipIf(!hasGit)("whose words an orchestrator holds", () => {
         expect(yield* store.threadWords(thread.id)).toEqual({
           people: ["ada", "bo"],
           unknown: false,
+          writers: ["ada", "bo"],
+          untold: false,
         });
       }),
     ),

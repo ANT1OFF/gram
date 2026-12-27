@@ -81,7 +81,7 @@ export interface ThreadSteerOptions extends SteerOptions {
    * `SteerUnconfirmed`, with Gram holding the message. The caller then never sends it again.
    */
   readonly keep?: boolean;
-  /** With `keep`, the id the message gets, so its sender knows it in the turn it reaches. */
+  /** The id the message gets, so its sender knows it in the turn it reaches. */
   readonly messageId?: QueueItemId;
 }
 
@@ -516,7 +516,8 @@ export interface ThreadRuntimesShape {
   /**
    * Sends what the previous run left queued in each thread that isn't archived, opening its
    * session. Run once at boot, after the session policy is set; an archived thread's queue waits
-   * for it to come back.
+   * for it to come back. So does the queue of one whose agent can't run its model, for a day after
+   * it last tried (`restsOnModelUntil`), here and in `sendQueuedOn`: a send by a person, or another model, tries at once.
    */
   readonly sendQueuedAtBoot: Effect.Effect<void>;
   /**
@@ -662,9 +663,10 @@ export interface ThreadRuntimesShape {
     askedBy?: CutOffBy,
   ): Effect.Effect<RestartSessionResult, ThreadNotFound | InvalidState>;
   /**
-   * Puts the thread's agent session to rest by the path an eviction takes, when it is idle with
-   * nothing running under it: the conversation stays, and its next message opens a session on it
-   * again: `rested`. `none` for a thread with no session open, and `working` for one that is at
+   * Puts the thread's agent session to rest by the path an eviction takes, when it is idle, or its
+   * last turn failed, with nothing running under it: the conversation stays, and its next message
+   * opens a session on it again: `rested`. What waited for an agent that can't run its model
+   * (`restsOnModelUntil`) stays queued. `none` for a thread with no session open, and `working` for one that is at
    * work, waits on the user, is starting or has something waiting to go, which is left as it is.
    */
   restSession(threadId: ThreadId): Effect.Effect<"rested" | "none" | "working">;

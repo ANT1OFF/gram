@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Option from "effect/Option";
 import { accountOf, limitClearedBy } from "../../runtime/limit-wait.ts";
+import { restsOnModelUntil } from "../../runtime/thread-error.ts";
 import type { WorkerFacts } from "../ledger.ts";
 import type { PendingReason } from "../rules.ts";
 import { recoverablePause, type OrchestrationKit } from "./kit.ts";
@@ -25,12 +26,6 @@ export const RECOVERY_DELAYS: ReadonlyArray<Duration.Duration> = [
   Duration.hours(4),
   Duration.hours(8),
 ];
-/**
- * How long an orchestrator whose agent can't run its model is left alone before a look tries it
- * again. Another try starts the agent only to be refused the same way, until someone picks another
- * model or the model is granted.
- */
-export const MODEL_ERROR_REST_MS = Duration.toMillis(Duration.days(1));
 
 const FORGET_TRY_AFTER_MS = Duration.toMillis(Duration.days(1));
 
@@ -50,12 +45,6 @@ export interface RecoveryDeps {
 
 const modelOf = ({ model }: Thread): string =>
   JSON.stringify([model.agent, model.model, model.profileId, model.variant]);
-
-const restsOnModelUntil = (error: Thread["lastError"], now: number): number | undefined => {
-  if (error?.kind !== "modelUnavailable" || error.retryable) return undefined;
-  const until = error.at + MODEL_ERROR_REST_MS;
-  return now < until ? until : undefined;
-};
 
 /** Lifting an in-error pause by itself: at growing waits, or once what stopped it has changed. */
 export const makeRecovery = (kit: OrchestrationKit, { wake, armAlarms }: RecoveryDeps) => {

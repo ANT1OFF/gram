@@ -20,7 +20,6 @@ import { TitlebarShip } from "@/orchestration/work-lazy";
 import { TitlebarPause } from "@/orchestration/workspace-pause-button";
 import { HostedMark } from "@/thread/machine-marker";
 import { FakeAgentBadge } from "@/shell/fake-agent-badge";
-import { PrivateScreenChip } from "@/shell/private-screen-chip";
 import { Foldable } from "@/shell/foldable";
 import { PhoneMenuButton } from "@/shell/phone-drawer";
 import { ROUND } from "@/shell/phone-button-style";
@@ -46,6 +45,7 @@ import {
   useTitlebarThread,
 } from "@/shell/titlebar-slot";
 import { SettingsTitle } from "@/shell/settings-title";
+import { EmbedWorkspaceAction, PrivateScreenChip } from "@/shell/titlebar-late";
 import { EmbedPageTitle, EmbedSwitcher, useEmbedPageTitle } from "@/embed/slots";
 import { TitlebarPath, TitlebarPathViews, usePathBar } from "@/shell/titlebar-path";
 import { TopLeftNav } from "@/shell/top-left-nav";
@@ -181,6 +181,7 @@ export function ShellTitlebar({
             <InboxButton />
           </div>
         )}
+        {!settings && <EmbedWorkspaceAction placement="phone" />}
         <div className="shrink-0 [&_button]:size-11">
           <FocusModeToggle />
         </div>
@@ -221,6 +222,7 @@ export function ShellTitlebar({
         >
           <InboxButton />
         </div>
+        {!settings && <EmbedWorkspaceAction placement="phone" />}
         <div className="shrink-0 [&_button]:size-11">
           <FocusModeToggle />
         </div>
@@ -320,6 +322,7 @@ export function ShellTitlebar({
         className="flex shrink-0 items-center gap-0.5"
       >
         {(!needsYouPill || beforeSetup) && <InboxButton />}
+        {!settings && <EmbedWorkspaceAction placement="titlebar" />}
         <LaunchIssuesChip className="[-webkit-app-region:no-drag]" />
         <PrivateScreenChip className="[-webkit-app-region:no-drag]" />
         {!soloBar && !settings && hostedShown === undefined && (

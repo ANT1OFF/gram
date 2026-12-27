@@ -7,6 +7,7 @@ import {
   RequestAnswer,
   RequestId,
   ThreadId,
+  WAIT_RESOLVE_UNDO_MS,
   type WaitId,
   type WaitItem,
   type WorkerQuestion,
@@ -41,7 +42,7 @@ import {
   orchestratorQuestionAskId,
   parseOrchestratorQuestionAskId,
 } from "./orchestrator-question-asks.ts";
-import { parseWaitAskId, revisionOfShown, waitAskId } from "./wait-asks.ts";
+import { type AskedWait, parseWaitAskId, revisionOfShown, waitAskId } from "./wait-asks.ts";
 import {
   ANSWER_OVER_HTTP,
   ASK_ANSWER_MAX_BYTES,
@@ -52,16 +53,16 @@ import {
 
 export { ANSWER_OVER_HTTP, ASK_ANSWER_PATH, type AnswerProof, AnswerProofRef };
 
-const WaitDoneAnswer = Schema.Struct({
+const WaitAnswer = Schema.Struct({
   kind: Schema.Literal("wait"),
-  ending: Schema.Literal("done"),
+  ending: Schema.Literals(["done", "undone"]),
 });
-type WaitDoneAnswer = typeof WaitDoneAnswer.Type;
+type WaitAnswer = typeof WaitAnswer.Type;
 
 const AnswerBody = Schema.Struct({
   threadId: ThreadId,
   requestId: RequestId,
-  answer: Schema.Union([RequestAnswer, WaitDoneAnswer]),
+  answer: Schema.Union([RequestAnswer, WaitAnswer]),
   shown: Schema.optionalKey(Schema.String),
 });
 const decodeBody = Schema.decodeUnknownOption(Schema.fromJsonString(AnswerBody));
@@ -129,10 +130,12 @@ export interface AskAnswerDeps {
    * refused.
    */
   readonly waits?: {
+    /** The item as stored, resolved or not; `undefined` when there is none. */
+    readonly get: (threadId: ThreadId, id: WaitId) => Effect.Effect<WaitItem | undefined>;
     readonly resolve: (
       threadId: ThreadId,
       id: WaitId,
-      resolution: WaitResolution,
+      resolution: WaitResolution | undefined,
       revision: number,
       person: string,
       changing: Effect.Effect<void>,
@@ -209,9 +212,9 @@ export const answerAsk = (
     if (waited !== undefined) {
       const failed = yield* answerWait(deps, waited, threadId, answer, shown, actor.id, proof);
       yield* record(failed);
-      return failed === undefined
-        ? json(200, {})
-        : refusal(failed.status, failed.tag, failed.message);
+      if (failed !== undefined) return refusal(failed.status, failed.tag, failed.message);
+      const undone = answer.kind === "wait" && answer.ending === "undone";
+      return json(200, undone ? {} : { undoMs: WAIT_RESOLVE_UNDO_MS });
     }
     if (answer.kind === "wait")
       return refusal(400, "BadRequest", "only an item of Waiting on you takes Done");
@@ -262,23 +265,38 @@ export const answerAsk = (
 
 const answering = makeKeyedLock<string>();
 
+const undoableDones = new Map<
+  string,
+  { readonly person: string; readonly at: number; readonly shown: string; readonly left: number }
+>();
+
+const mayTakeBack = (askId: string, person: string, shown: string | undefined) => {
+  const now = Date.now();
+  for (const [id, { at }] of undoableDones)
+    if (now - at > WAIT_RESOLVE_UNDO_MS) undoableDones.delete(id);
+  const done = undoableDones.get(askId);
+  return done?.person === person && done.shown === shown ? done : undefined;
+};
+
 /**
- * A person's Done to an item of Waiting on you, through its `wt:` ask: resolves it as theirs, as
- * the tray's Done does, only while it still reads as the card they answered (`shown`, its
- * revision), and keeps who and the request's proof for the ask's `ask.resolved`. `undefined` when
- * it was taken.
+ * A person's answer to an item of Waiting on you, through its `wt:` ask. Done resolves it as theirs,
+ * as the tray's Done does, only while it still reads as the card they answered (`shown`, its
+ * revision), and keeps who and the request's proof for the ask's `ask.resolved`. Undone takes that
+ * Done back, as the tray's Undo does and for as long (`WAIT_RESOLVE_UNDO_MS`): only for the person
+ * who gave it through this ask, and only while nothing else changed the item. The item then waits as
+ * an ask of its own. `undefined` when it was taken.
  */
 export const answerWait = (
   deps: AskAnswerDeps,
-  asked: { readonly threadId: string; readonly waitId: WaitId },
+  asked: AskedWait,
   threadId: ThreadId,
-  answer: RequestAnswer | WaitDoneAnswer,
+  answer: RequestAnswer | WaitAnswer,
   shown: string | undefined,
   person: string,
   proof: AnswerProof,
 ) =>
   answering.withLock(
-    waitAskId(threadId, asked.waitId),
+    `${threadId}:${asked.waitId}`,
     Effect.gen(function* () {
       const waits = deps.waits;
       if (waits === undefined || asked.threadId !== threadId)
@@ -287,8 +305,13 @@ export const answerWait = (
         return {
           status: 400,
           tag: "BadRequest",
-          message: "an item of Waiting on you takes Done",
+          message: "an item of Waiting on you takes Done, or Undo",
         } as const;
+      const undoes = answer.ending === "undone";
+      const askId = waitAskId(threadId, {
+        id: asked.waitId,
+        ...(asked.reopened === 0 ? {} : { reopened: asked.reopened }),
+      });
       const revision = shown === undefined ? undefined : revisionOfShown(shown);
       if (revision === undefined)
         return {
@@ -301,22 +324,55 @@ export const answerWait = (
         .pipe(Effect.provideService(RoutedFor, { person }));
       if (!reachable)
         return { status: 403, tag: "InvalidState", message: NOT_YOUR_MACHINE } as const;
-      const askId = waitAskId(threadId, asked.waitId);
+      const stored = yield* waits.get(threadId, asked.waitId);
+      const back = undoes ? mayTakeBack(askId, person, shown) : undefined;
+      if (
+        (undoes && back === undefined) ||
+        (stored !== undefined && (stored.reopened ?? 0) !== asked.reopened)
+      )
+        return {
+          status: 409,
+          tag: "InvalidState",
+          message: undoes
+            ? `${asked.waitId} can't be taken back now`
+            : `${asked.waitId} no longer waits on anyone`,
+        } as const;
       const note = deps.noteAnswer ?? (() => Effect.void);
+      const noted = undoes
+        ? waitAskId(threadId, { id: asked.waitId, reopened: asked.reopened + 1 })
+        : askId;
       const at = Date.now();
+      let ours = false;
       const outcome = yield* waits
         .resolve(
           threadId,
           asked.waitId,
-          { by: "user", at, ending: "done" },
-          revision,
+          undoes ? undefined : { by: "user", at, ending: "done" },
+          back?.left ?? revision,
           person,
-          note(askId, { answeredBy: person, proof, resolvedAt: at }),
+          Effect.suspend(() => {
+            ours = true;
+            return note(
+              noted,
+              undoes ? { answeredBy: person } : { answeredBy: person, proof, resolvedAt: at },
+            );
+          }),
         )
         .pipe(
           Effect.provideService(ActingPerson, person),
           Effect.provideService(RoutedFor, { person }),
-          Effect.map((done) => (done.changed ? undefined : done.item)),
+          Effect.map((done) => {
+            if (!done.changed) return done.item;
+            if (undoes) undoableDones.delete(askId);
+            else
+              undoableDones.set(askId, {
+                person,
+                at,
+                shown: shown!,
+                left: done.item.revision ?? 0,
+              });
+            return undefined;
+          }),
           Effect.catch((error) => Effect.succeed(error)),
           Effect.catchCause((cause) =>
             Effect.logError("a Done to an item of Waiting on you failed", cause).pipe(
@@ -325,7 +381,7 @@ export const answerWait = (
           ),
         );
       if (outcome === undefined) return undefined;
-      yield* note(askId, undefined);
+      if (ours) yield* note(noted, undefined);
       if ("_tag" in outcome)
         return outcome._tag === "NotFound"
           ? ({ status: 404, tag: "NotFound", message: "no such item" } as const)

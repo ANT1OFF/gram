@@ -81,6 +81,17 @@ export const looksAlike = (text: string): boolean => !LETTERS_NOBODY_MISTAKES.te
 const wordsOf = (display: CommandDisplay): string =>
   display.pieces.map((piece) => (piece.kind === "text" ? piece.text : "")).join("");
 
+/**
+ * What to know of who else is in the thread. Somebody who only approved a call there, stopped it or
+ * changed its plan counts too, so the sentence names both.
+ */
+export const ANOTHER_PERSON = "Another person wrote or did something in this thread";
+/** The same, where nobody is known to have. */
+export const WRITER_UNKNOWN = "Gram can't tell who wrote part of this thread";
+
+const ASKED_EACH_TIME = ", so you are asked each time here. A new thread isn't affected.";
+const STEERS_THE_APP = ". That can steer what its agent does here, for as long as your yes lasts.";
+
 export interface AskViewFor {
   readonly request: AskRequest;
   /** "this Mac" or "this computer". */
@@ -122,7 +133,8 @@ export const askView = ({ request, machine, local = time, folderChanged }: AskVi
     );
   if (request.othersWrote)
     warnings.push(
-      "Someone else's words may be in this thread, so you are asked each time. A new thread starts clean.",
+      (request.anotherPerson === true ? ANOTHER_PERSON : WRITER_UNKNOWN) +
+        (kind === "app" ? STEERS_THE_APP : ASKED_EACH_TIME),
     );
   if (says.some(({ display }) => display.hidden))
     warnings.push("What the server says has characters you can't see, drawn as codes.");

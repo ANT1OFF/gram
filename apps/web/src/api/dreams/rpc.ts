@@ -18,7 +18,7 @@ export const dreamsRpc = ({ client }: RpcContext): DreamsApi => ({
   deleteMemory: (workspaceId, path) => run(client["memory.delete"]({ workspaceId, path })),
   listMemoryVersions: (workspaceId) => run(client["memory.versions"]({ workspaceId })),
   restoreMemory: (workspaceId, version) => run(client["memory.restore"]({ workspaceId, version })),
-  answerQuestion: (input) => run(client["question.answer"](input)),
+  answerQuestion: (input, word) => run(client["question.answer"]({ ...input, ...word })),
   previewDream: (workspaceId, input = {}) =>
     run(
       client["dream.preview"]({

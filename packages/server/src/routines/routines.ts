@@ -340,7 +340,7 @@ export const RoutinesLive = Layer.effect(
         if (routine.target === "orchestrator") {
           const told = state.workspace.orchestratorThreadId;
           if (event !== undefined && told !== undefined)
-            yield* store.addThreadWords(told, { people: [undefined] });
+            yield* store.addThreadWords(told, { outside: [undefined] });
           yield* orchestration.addNote(
             workspaceId,
             routineNote(routine, event),

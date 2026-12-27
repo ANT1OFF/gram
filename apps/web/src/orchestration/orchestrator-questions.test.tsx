@@ -49,12 +49,15 @@ it("shows nothing without a question, and takes several in turn", async () => {
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "The new one" } });
   fireEvent.click(screen.getByTestId("question-send"));
   await waitFor(() =>
-    expect(answerQuestion).toHaveBeenCalledWith({
-      workspaceId: WORKSPACE,
-      questionId: "Q2",
-      question: "Which client?",
-      answer: "The new one",
-    }),
+    expect(answerQuestion).toHaveBeenCalledWith(
+      {
+        workspaceId: WORKSPACE,
+        questionId: "Q2",
+        question: "Which client?",
+        answer: "The new one",
+      },
+      {},
+    ),
   );
   asked("Which close?");
   await waitFor(() => expect(card()?.textContent).toContain("Question for you"));

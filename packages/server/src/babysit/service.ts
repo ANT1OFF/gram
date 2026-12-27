@@ -8,8 +8,6 @@ import {
   requiredChecksOf,
   reviewBotsOf,
   samePr,
-  serializeHumanReviewNotice,
-  serializeReviewNotice,
   type BabysitBudget,
   type BabysitState,
   type BoundPr,
@@ -69,7 +67,11 @@ import {
   isCiOnly,
   isCiReason,
   isReadyToMerge,
-  kickoffText,
+  humanReviewInput,
+  kickoffInput,
+  readyInput,
+  reviewInput,
+  stoppedInput,
   leavesWork,
   markDeclined,
   markedSnapshot,
@@ -223,9 +225,7 @@ export const BabysitLive = Layer.effect(
           const thread = yield* store.getThread(threadId).pipe(Effect.option);
           if (Option.isSome(thread) && agentOwnsPrEvents(thread.value)) {
             return yield* runtimes
-              .sendNotice(threadId, `babysit-stopped:${number}`, {
-                text: `Babysitting stopped on #${number}: ${halt.detail}. Pick the PR up from here.`,
-              })
+              .sendNotice(threadId, `babysit-stopped:${number}`, stoppedInput(number, halt.detail))
               .pipe(Effect.ignore);
           }
           yield* hub.publish({
@@ -257,9 +257,7 @@ export const BabysitLive = Layer.effect(
         yield* runtimes.markCompleted(found.thread.id, "agent").pipe(Effect.ignore);
         if (agentOwnsPrEvents(found.thread)) {
           return yield* runtimes
-            .sendNotice(found.thread.id, `babysit-ready:${badge.number}`, {
-              text: `#${badge.number} is ready to merge: approved on head, required checks green, GitHub would merge it. Not merged.`,
-            })
+            .sendNotice(found.thread.id, `babysit-ready:${badge.number}`, readyInput(badge.number))
             .pipe(Effect.ignore);
         }
         yield* hub.publish({
@@ -577,10 +575,7 @@ export const BabysitLive = Layer.effect(
           Effect.annotateLogs({ threadId, pr: bound.number, reviews: newReviewIds.length }),
         );
         const sent = yield* runtimes
-          .sendNotice(threadId, humanReviewKey(bound), {
-            text: serializeHumanReviewNotice(notice, agentOwnsPrEvents(found.thread)),
-            notice,
-          })
+          .sendNotice(threadId, humanReviewKey(bound), humanReviewInput(notice, found.thread))
           .pipe(
             Effect.catch((error) =>
               Effect.logWarning("person review notice not sent").pipe(
@@ -791,14 +786,11 @@ export const BabysitLive = Layer.effect(
           }),
         );
         const delivered = yield* runtimes
-          .sendNotice(threadId, reviewNoticeKey(bound), {
-            text:
-              serializeReviewNotice(notice, hasBot, agentOwnsPrEvents(thread)) +
-              (failedWithoutDetails
-                ? "\nRequired CI checks failed. Check details are unavailable."
-                : ""),
-            notice,
-          })
+          .sendNotice(
+            threadId,
+            reviewNoticeKey(bound),
+            reviewInput(notice, hasBot, thread, failedWithoutDetails),
+          )
           .pipe(
             Effect.as(true),
             Effect.catch((error) =>
@@ -862,9 +854,11 @@ export const BabysitLive = Layer.effect(
         const watched = updated.boundPr ?? found.bound;
         yield* refreshes.request(found.cwd, true);
         yield* runtimes
-          .sendNotice(threadId, kickoffKey(watched), {
-            text: kickoffText(watched.number, updated, babysit.budget),
-          })
+          .sendNotice(
+            threadId,
+            kickoffKey(watched),
+            kickoffInput(watched.number, updated, babysit.budget),
+          )
           .pipe(Effect.ignore);
         seen.delete(threadId);
         const state = yield* publisher.stateFor(found.cwd);

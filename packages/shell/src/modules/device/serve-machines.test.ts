@@ -519,6 +519,8 @@ describe("the codes a server's answers carry", () => {
       ["status", { phase: "running", moveRequested: "2027-01-15T08:00:00Z" }],
       ["move", { moved: true }],
       ["move", { moved: false, code: "not_movable" }],
+      ["pause", { paused: true }],
+      ["pause", { paused: false, code: "shared" }],
     ] as const) {
       const device = deviceFor([], { on: true }, body);
       expect(

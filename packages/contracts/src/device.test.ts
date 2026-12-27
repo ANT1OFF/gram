@@ -435,6 +435,19 @@ describe("the device's service", () => {
       expect(DeviceRpcs.requests.has(tag), tag).toBe(false);
   });
 
+  it("carries whether others wrote, and whether another person is known to have", () => {
+    const by = {
+      requestId: "r1",
+      thread: { id: "t1", title: "Build" },
+      actor: { id: "ada", name: "Ada" },
+      folderId: "f-0123456789abcdef",
+      othersWrote: true,
+      anotherPerson: true,
+    };
+    const decode = Schema.decodeUnknownSync(DeviceRpcs.requests.get("device.exec")!.payloadSchema);
+    expect(decode({ ...by, command: "ls", unknownYet: 1 })).toEqual({ ...by, command: "ls" });
+  });
+
   it("has a hello with no room for a path, a machine name or a release", () => {
     const hello = {
       protocol: 1,

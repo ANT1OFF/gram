@@ -23,22 +23,20 @@ import {
   scopedIds,
 } from "@/orchestration/ask-actions";
 import { holdAnswer } from "@/orchestration/ask-answer";
+import { readMemoryAgain } from "@/orchestration/memory-answer";
 import { useWorkspaceAsks, type WorkspaceAsks } from "@/orchestration/ask-stack";
 import { useServerSettings } from "@/settings-sync/store";
 import { useLayoutStore } from "@/stores/layout";
-import { useThreadsStore } from "@/stores/threads";
 
 import { buildNotice, buildSummary, SUMMARY_ID, type AwayNotice } from "./away-notice";
 import { scheduleChime } from "./chime";
 import { interrupts } from "./interrupt-policy";
+import { sayNothingSent } from "./nothing-sent";
 import { presence as windowPresence, usePresent, type Presence } from "./presence";
 
 const STARTUP_GRACE_MS = 5_000;
 const TITLE_TIMEOUT_MS = 4_000;
 const SEEN_LIMIT = 5_000;
-
-const toast = (title: string, body: string) =>
-  useThreadsStore.getState().applyEvent({ type: "notify", kind: "info", title, body });
 
 const notifies = (settings: Settings | undefined, workspaceId: WorkspaceId): settings is Settings =>
   settings !== undefined &&
@@ -227,12 +225,10 @@ export function AwayNotifications({
         !noticeActionsOn(prefs) ||
         !notifies(prefs, checked.workspace.workspaceId)
       ) {
-        toast("Nothing sent", "That ask changed or was answered. Open Gram to see it.");
+        sayNothingSent();
         return;
       }
-      holdAnswer(api, checked.ask, checked.done, checked.action, (workspaceId) => {
-        void queryClient.invalidateQueries({ queryKey: ["memory", workspaceId] });
-      });
+      holdAnswer(api, checked.ask, checked.done, checked.action, readMemoryAgain(queryClient));
     });
   }, [api, navigate, queryClient]);
 

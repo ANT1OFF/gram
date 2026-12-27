@@ -156,7 +156,13 @@ import {
   type StoredPrMergeDecision,
 } from "./pr-merge-decisions.ts";
 import { makeMessageReceipts } from "./message-receipts.ts";
-import { makeThreadWordRows, type WordsAdded, wordsOfMessage } from "./thread-words.ts";
+import { makeThreadWordRows, WORDS_KEPT, type WordsAdded, wordsOfMessage } from "./thread-words.ts";
+import {
+  closedRows,
+  makePlacedThreads,
+  type PlacedThreads,
+  type TakenRow,
+} from "./placed-threads.ts";
 import { makeWaitRows } from "./wait-rows.ts";
 import { MergeFence, type PendingMerge } from "./merge-fence.ts";
 import { makeThreadList, rememberedRows } from "./thread-list.ts";
@@ -555,6 +561,8 @@ export interface ThreadStoreShape extends PrCreationStore, SideChatStore {
     readonly unknown: ReadonlyArray<ThreadId>;
     readonly unknownParked: ReadonlyArray<ThreadId>;
   }>;
+  /** Every thread kept here, closed ones too, read at one moment. */
+  placedThreads: Effect.Effect<PlacedThreads>;
   updateThread(
     id: ThreadId,
     f: (thread: Thread, context?: ThreadUpdateContext) => Thread,
@@ -2216,6 +2224,25 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         ),
       );
 
+      const placed = makePlacedThreads(sql, claimRows, unreadable);
+
+      const takeFirst = (rows: ReadonlyArray<TakenRow>) =>
+        Effect.gen(function* () {
+          for (const { thread_id: id, data, closed_at: closedAt, workers: stored } of rows) {
+            const decoded = decodeStored(Thread, data);
+            if (!decoded.ok) continue;
+            takenOut.add(id);
+            placed.taken(decoded.value);
+            yield* sql`DELETE FROM closed_threads WHERE thread_id = ${id}`;
+            const workers = stored === null ? undefined : decodeStored(ClosedWorkers, stored);
+            return {
+              closed: { thread: decoded.value, closedAt: Number(closedAt) },
+              workers: workers?.ok === true ? workers.value : [],
+            };
+          }
+          return undefined;
+        });
+
       const otherThreadBindsPr = (
         excludeId: ThreadId,
         pr: { readonly repo: string; readonly number: number },
@@ -2563,26 +2590,29 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         forgetProject,
 
         insertThread: (thread) =>
-          tx(
-            Effect.gen(function* () {
-              const before = Option.getOrUndefined(
-                yield* readThread(thread.id).pipe(Effect.option),
-              );
-              const incoming = yield* admitted(sql, before, thread, Date.now());
-              if (before === undefined)
-                yield* wordRows.begin(thread.id, thread.agentSessionId !== undefined);
-              return yield* writeThread(
-                yield* holdForReservations(
-                  before,
-                  before === undefined ? incoming : keepReader(before, incoming),
-                ).pipe(
-                  Effect.flatMap((held) => holdForArmedFollowers(before, held)),
-                  Effect.flatMap((held) =>
-                    checkedDefaults(sql, [before, incoming], held, Date.now()),
+          placed.settling(
+            thread.id,
+            tx(
+              Effect.gen(function* () {
+                const before = Option.getOrUndefined(
+                  yield* readThread(thread.id).pipe(Effect.option),
+                );
+                const incoming = yield* admitted(sql, before, thread, Date.now());
+                if (before === undefined)
+                  yield* wordRows.begin(thread.id, thread.agentSessionId !== undefined);
+                return yield* writeThread(
+                  yield* holdForReservations(
+                    before,
+                    before === undefined ? incoming : keepReader(before, incoming),
+                  ).pipe(
+                    Effect.flatMap((held) => holdForArmedFollowers(before, held)),
+                    Effect.flatMap((held) =>
+                      checkedDefaults(sql, [before, incoming], held, Date.now()),
+                    ),
                   ),
-                ),
-              );
-            }),
+                );
+              }),
+            ),
           ),
         setThreadReaders: (ids, readers) =>
           tx(
@@ -2644,6 +2674,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         ),
         listThreads: run(listThreads),
         listThreadsForClaims: run(claimRows),
+        placedThreads: tx(placed.read),
         updateThread,
         removeThread: (id) =>
           tx(
@@ -2743,24 +2774,18 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
           ),
 
         listClosed: run(
-          sql<{
-            thread_id: string;
-            data: string;
-            closed_at: number;
-          }>`SELECT thread_id, data, closed_at FROM closed_threads
-            ORDER BY closed_at DESC, rowid DESC`.pipe(
+          closedRows(sql).pipe(
             Effect.flatMap((rows) =>
               readableRows(
                 unreadable,
                 "closed_threads",
                 rows,
-                (r) => r.thread_id,
-                (r) =>
-                  mapDecoded(decodeStored(Thread, r.data), (thread) => {
-                    notePrivacy(thread);
-                    return { thread, closedAt: Number(r.closed_at) };
-                  }),
+                (r) => r.id,
+                (r) => r.read,
               ),
+            ),
+            Effect.tap((closed) =>
+              Effect.sync(() => closed.forEach(({ thread }) => notePrivacy(thread))),
             ),
           ),
         ),
@@ -2777,70 +2802,43 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
             ),
           ),
         rememberClosed: (thread, closedAt, workers) =>
-          tx(keepClosed(thread.id, closedAt, toJson(Thread, thread), workers)),
+          placed.settling(
+            thread.id,
+            tx(keepClosed(thread.id, closedAt, toJson(Thread, thread), workers)),
+          ),
         takeNewestClosed: tx(
-          Effect.gen(function* () {
-            const rows = yield* sql<{
-              thread_id: string;
-              data: string;
-              closed_at: number;
-              workers: string | null;
-            }>`SELECT thread_id, data, closed_at, workers FROM closed_threads
-              ORDER BY closed_at DESC, rowid DESC`;
-            for (const row of rows) {
-              const decoded = decodeStored(Thread, row.data);
-              if (!decoded.ok) continue;
-              takenOut.add(row.thread_id);
-              yield* sql`DELETE FROM closed_threads WHERE thread_id = ${row.thread_id}`;
-              const workers =
-                row.workers === null ? undefined : decodeStored(ClosedWorkers, row.workers);
-              return {
-                closed: { thread: decoded.value, closedAt: Number(row.closed_at) },
-                workers: workers?.ok === true ? workers.value : [],
-              };
-            }
-            return undefined;
-          }),
+          sql<TakenRow>`SELECT thread_id, data, closed_at, workers FROM closed_threads
+            ORDER BY closed_at DESC, rowid DESC`.pipe(Effect.flatMap(takeFirst)),
         ),
         takeClosed: (threadId) =>
           tx(
-            Effect.gen(function* () {
-              const [row] = yield* sql<{
-                data: string;
-                closed_at: number;
-                workers: string | null;
-              }>`SELECT data, closed_at, workers FROM closed_threads WHERE thread_id = ${threadId}`;
-              if (row === undefined) return undefined;
-              const decoded = decodeStored(Thread, row.data);
-              if (!decoded.ok) return undefined;
-              takenOut.add(threadId);
-              yield* sql`DELETE FROM closed_threads WHERE thread_id = ${threadId}`;
-              const workers =
-                row.workers === null ? undefined : decodeStored(ClosedWorkers, row.workers);
-              return {
-                closed: { thread: decoded.value, closedAt: Number(row.closed_at) },
-                workers: workers?.ok === true ? workers.value : [],
-              };
-            }),
+            sql<TakenRow>`SELECT thread_id, data, closed_at, workers FROM closed_threads
+              WHERE thread_id = ${threadId}`.pipe(Effect.flatMap(takeFirst)),
           ),
         closedHolderOf: (workspaceId) => run(holderMachinesIn(sql, workspaceId)),
         forgetClosed: (threadId) =>
-          tx(
-            Effect.gen(function* () {
-              yield* rememberPrivate("closed_threads", [threadId]);
-              yield* sql`DELETE FROM closed_threads WHERE thread_id = ${threadId}`;
-              yield* sql`DELETE FROM message_receipts WHERE thread_id = ${threadId}
+          placed.settling(
+            threadId,
+            tx(
+              Effect.gen(function* () {
+                yield* rememberPrivate("closed_threads", [threadId]);
+                yield* sql`DELETE FROM closed_threads WHERE thread_id = ${threadId}`;
+                yield* sql`DELETE FROM message_receipts WHERE thread_id = ${threadId}
                 AND thread_id NOT IN (SELECT id FROM threads)`;
-            }),
+              }),
+            ),
           ),
         eraseClosed: (threadId) =>
-          tx(
-            Effect.gen(function* () {
-              yield* rememberPrivate("closed_threads", [threadId]);
-              yield* sql`DELETE FROM closed_threads WHERE thread_id = ${threadId}`;
-              yield* purgeHistory(threadId);
-              yield* wordRows.forget(threadId);
-            }),
+          placed.settling(
+            threadId,
+            tx(
+              Effect.gen(function* () {
+                yield* rememberPrivate("closed_threads", [threadId]);
+                yield* sql`DELETE FROM closed_threads WHERE thread_id = ${threadId}`;
+                yield* purgeHistory(threadId);
+                yield* wordRows.forget(threadId);
+              }),
+            ),
           ),
 
         listMessages: (threadId) =>
@@ -3143,7 +3141,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         startTurn: (threadId, turnId, startedAt) =>
           run(
             sql`INSERT INTO turns (id, thread_id, started_at, words_kept)
-              VALUES (${turnId}, ${threadId}, ${startedAt}, 1)`,
+              VALUES (${turnId}, ${threadId}, ${startedAt}, ${WORDS_KEPT})`,
           ),
         threadWords: (threadId) => run(wordRows.read(threadId)),
         addThreadWords: (threadId, added) =>

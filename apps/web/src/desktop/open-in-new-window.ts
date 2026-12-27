@@ -1,12 +1,9 @@
 import type { ThreadId } from "@gram/contracts";
 
-import { useThreadsStore } from "@/stores/threads";
+import { notify } from "@/stores/notify";
 
 import { currentWindow } from "./window-identity";
 import { otherWindowShowing, useWindowPlacements } from "./window-placements";
-
-const notify = (title: string, body: string) =>
-  useThreadsStore.getState().applyEvent({ type: "notify", kind: "info", title, body });
 
 /**
  * Brings forward the window already showing `threadId`. In a browser a tab can't be focused, so it
@@ -21,7 +18,7 @@ export async function focusWindowShowing(threadId: ThreadId): Promise<boolean> {
   if (!other) return false;
   const bridge = window.gram;
   if (bridge?.focusWindow) return bridge.focusWindow(other.windowId, threadId);
-  notify(`Open in ${other.name}`, "Switch to that tab to see it.");
+  notify("info", `Open in ${other.name}`, "Switch to that tab to see it.");
   return true;
 }
 

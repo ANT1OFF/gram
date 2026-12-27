@@ -59,9 +59,9 @@ const passes = (legacy = false) =>
         via: ORIGIN,
       });
     else provisionRelayed(hosts, NAME);
-    const at = { now: Date.parse("2026-01-02T00:00:00Z") };
+    const at = { now: Date.parse("2026-01-02T00:00:00Z"), held: true };
     const says = { status: 200, body: {} as unknown };
-    const app = fakeApp({ answer: () => ({ ...says }) });
+    const app = fakeApp({ answer: () => ({ ...says }), held: () => at.held });
     const asleep = new Set<string>();
     const sent = new Map<string, number>();
     const pass = forgetReclaimed(
@@ -1017,6 +1017,16 @@ describe("the relays a desktop's Gram asks the app to carry", () => {
         expect(unrelayed).toEqual([]);
         expect(hosts.list()).toHaveLength(1);
       }
+    }),
+  );
+
+  it.live("aren't asked after while nothing here uses their server, and are at a later pass", () =>
+    Effect.gen(function* () {
+      const { at, asks } = yield* passes();
+      at.held = false;
+      expect(yield* asks(AFTER)).toBe(0);
+      at.held = true;
+      expect(yield* asks()).toBe(1);
     }),
   );
 

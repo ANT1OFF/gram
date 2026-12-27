@@ -10,6 +10,8 @@ export const SUPERSEDED =
 /** Why a stop wasn't sent: it waited past the time it could go. */
 export const STOP_TOO_LATE = "The stop waited past the time it could be sent, so it wasn't.";
 
+const FENCED: ReadonlySet<string> = new Set(["start", "stop", "move", "pause"]);
+
 interface NameState {
   starts: number;
   onWire: number;
@@ -46,7 +48,7 @@ export const makeWorkerMachineFence = (
     /**
      * A call as the app receives it. A status or a release passes untouched; a start and a stop
      * are fenced against each other, by name. A move ends the run it names as a stop does (the
-     * server starts the next one itself), so it is fenced as one.
+     * server starts the next one itself), so it is fenced as one. So does a pause.
      */
     enter: (
       origin: string,
@@ -54,8 +56,7 @@ export const makeWorkerMachineFence = (
       name: unknown,
       sendBy: number | undefined,
     ): FencedCall | undefined => {
-      if (typeof name !== "string" || (call !== "start" && call !== "stop" && call !== "move"))
-        return undefined;
+      if (typeof name !== "string" || !FENCED.has(call)) return undefined;
       const state = stateOf(origin, name);
       if (call === "start") {
         state.starts += 1;

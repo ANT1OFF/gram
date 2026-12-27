@@ -7,6 +7,7 @@ export const WORKER_MACHINE_CALLS = [
   "stop",
   "resize",
   "move",
+  "pause",
   "workers",
   "machines",
 ] as const;

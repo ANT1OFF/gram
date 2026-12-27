@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { focusOtherWindow } from "@/desktop/open-thread";
 import { cn } from "@/lib/utils";
 import { useLayoutStore } from "@/stores/layout";
+import { notify } from "@/stores/notify";
 import { useThreadsStore } from "@/stores/threads";
 
 /** A worktree's short name: its folder. */
@@ -78,9 +79,6 @@ export function PrElsewhereChip({
     </span>
   );
 }
-
-const notify = (kind: "info" | "error", title: string, body: string) =>
-  useThreadsStore.getState().applyEvent({ type: "notify", kind, title, body });
 
 /** The PR panel's no-PR state: where the open PR is, with Open thread and Bind to this thread. */
 export function PrElsewhereNotice({ threadId }: { threadId: ThreadId }) {

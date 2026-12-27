@@ -126,6 +126,8 @@ const describe = (description: string | undefined): string | undefined =>
 export interface MemoryAsk {
   readonly workspaceId: WorkspaceId;
   readonly question: MemoryQuestion;
+  /** The orchestrator that asks, whose thread the answer goes to. */
+  readonly orchestratorId?: ThreadId | undefined;
 }
 
 /** A worker's question forwarded to the user (`ask_question`), as the stack answers it. */
@@ -438,7 +440,7 @@ export const memoryAskOf = (
     ...(visuals === undefined ? {} : { visuals }),
     key: id,
     ids: [id],
-    memory: { workspaceId, question },
+    memory: { workspaceId, question, orchestratorId },
     icon: "question" as const,
     lead: question.text,
     description: question.detail,

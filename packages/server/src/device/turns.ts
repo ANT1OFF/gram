@@ -20,7 +20,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { ServerConfig } from "../config.ts";
 import { ThreadStore, type ThreadStoreShape } from "../persistence/thread-store.ts";
-import { othersIn } from "../persistence/thread-words.ts";
+import { othersWrote } from "../persistence/thread-words.ts";
 import { makeQueueItemId } from "../runtime/runtime-state.ts";
 import { TurnAnswers } from "../runtime/turn-answers.ts";
 import type { Devices, OnlineDevice } from "./devices.ts";
@@ -192,7 +192,8 @@ const signerOf = (
  * the host asked for is a person answering a card.
  *
  * A turn with no such grant may still ask under a permission the person gave a folder beforehand,
- * whatever began it, where nobody else's words ever entered the thread (`ThreadStore.threadWords`).
+ * whatever began it, where no other person ever wrote in the thread, as far as the server can tell
+ * (`othersWrote`). Text from GitHub, a chat or an event is no person's who wrote there.
  * It is then sent as that (`DeviceRequestBy.standing`), to the one computer of theirs that is
  * dialled in and knows such requests, which goes by its own record of what they allowed.
  *
@@ -290,9 +291,9 @@ export const makeDeviceTurns = (options: DeviceTurnsOptions) => {
       const { spawnedBy, role, startedBy } = thread.value;
       if (spawnedBy !== undefined || role === "dream") return undefined;
       const words = yield* options.store.threadWords(threadId);
-      const [only, ...more] = words.people;
+      const [only, ...more] = words.writers;
       const person = startedBy ?? (role === "orchestrator" && more.length === 0 ? only : undefined);
-      if (person === undefined || othersIn(words, person)) return undefined;
+      if (person === undefined || othersWrote(words, person)) return undefined;
       const [device, ...others] = options.devices.standingOf(person);
       if (device === undefined || others.length > 0) return undefined;
       const { deviceId, workspace } = device;
@@ -424,13 +425,13 @@ export const makeDeviceTurns = (options: DeviceTurnsOptions) => {
      * workspace, out of time, a worker's thread) binds nothing and the message is sent as any
      * other; so is one the thread queues.
      */
-    sending: <E, R>(
+    sending: <A extends SendResult, E, R>(
       threadId: ThreadId,
       person: string | undefined,
       signed: SignedTurnGrant | undefined,
-      send: Effect.Effect<SendResult, E, R>,
+      send: Effect.Effect<A, E, R>,
       app?: DeviceNoGrant,
-    ): Effect.Effect<SendResult, E, R> =>
+    ): Effect.Effect<A, E, R> =>
       Effect.gen(function* () {
         if (person === undefined) return yield* send;
         const message = yield* written(threadId, person, signed, app);

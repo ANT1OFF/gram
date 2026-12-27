@@ -7,17 +7,15 @@ import { showInboxAsk } from "@/inbox/inbox-store";
 import { useExternalSync, useMountEffect } from "@/lib/effects";
 import { checkAwayAction } from "@/orchestration/ask-actions";
 import { holdAnswer } from "@/orchestration/ask-answer";
+import { readMemoryAgain } from "@/orchestration/memory-answer";
 import { useOpenThread, useWorkspaceAsks } from "@/orchestration/ask-stack";
 import { allWorkspacesPaused, setAllWorkspacesPaused } from "@/orchestration/pause-workspace";
 import { useWorkspaces } from "@/orchestration/use-orchestration";
-import { useThreadsStore } from "@/stores/threads";
 import { useQuietStrip } from "@/views/quiet-mode";
 import { useViewStore } from "@/views/view-store";
 
 import { shownIn, trayMenuOf, type BuiltTrayMenu } from "./menu-bar-model";
-
-const toast = (title: string, body: string) =>
-  useThreadsStore.getState().applyEvent({ type: "notify", kind: "info", title, body });
+import { sayNothingSent } from "./nothing-sent";
 
 function useTrayOn(): boolean {
   const keep = window.gram?.keepInTray;
@@ -89,7 +87,7 @@ function MenuBarAsks() {
     const shown = shownIn(sent.current, "asks", action.id);
     if (shown === undefined) {
       if (action.kind === "answer") {
-        toast("Nothing sent", "That ask changed or was answered. Open Gram to see it.");
+        sayNothingSent();
       }
       return;
     }
@@ -101,12 +99,10 @@ function MenuBarAsks() {
     }
     const allow = checkAwayAction(all, shown);
     if (allow === undefined) {
-      toast("Nothing sent", "That ask changed or was answered. Open Gram to see it.");
+      sayNothingSent();
       return;
     }
-    holdAnswer(api, allow.ask, allow.done, allow.action, (workspaceId) => {
-      void queryClient.invalidateQueries({ queryKey: ["memory", workspaceId] });
-    });
+    holdAnswer(api, allow.ask, allow.done, allow.action, readMemoryAgain(queryClient));
   });
   useEffect(() => window.gram?.tray?.onAction((action) => onAction(action)), []);
 

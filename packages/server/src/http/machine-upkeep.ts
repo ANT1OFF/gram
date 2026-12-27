@@ -9,6 +9,7 @@ import { EventHub } from "../events/event-hub.ts";
 import { makeMemoryNotices } from "../host/memory-notices.ts";
 import { startMemoryReports } from "../host/memory-reports.ts";
 import type { RemoteHostsShape } from "../host/remote-hosts.ts";
+import { UPKEEP_FRESH_MS } from "../host/status-check.ts";
 import { cancelStop, prepareStop, readyOnGoing, resumeOwedMachines } from "../host/stop-resume.ts";
 import { startThreadChanges } from "../host/thread-changes.ts";
 import { startWipKeeper } from "../host/wip-keeper.ts";
@@ -66,7 +67,7 @@ export const startMachineUpkeep = (deps: MachineUpkeepDeps) =>
     });
     yield* startMovingAsked({
       port: signedIn.port,
-      machines: () => deps.hosts.list(),
+      machines: () => deps.hosts.list(undefined, UPKEEP_FRESH_MS),
       turns: (id) =>
         Effect.zipWith(deps.runtimes.snapshot, Clock.currentTimeMillis, (threads, now) =>
           turns.of(id, threads, now),

@@ -1,10 +1,10 @@
-import type { ApprovalRequest, RequestId, ThreadId } from "@gram/contracts";
+import type { ApprovalRequest, RequestId, ThreadId, WorkspaceId } from "@gram/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Api } from "@/api/types";
 
 import { holdAnswer, holdOneAnswer } from "./ask-answer";
-import { askOf, asksOf } from "./ask-model";
+import { askOf, asksOf, memoryAskOf } from "./ask-model";
 import { hiddenIds, UNDO_MS, useAskStackStore } from "./ask-stack-store";
 import { groupInbox, type InboxEntry } from "./inbox-model";
 
@@ -28,7 +28,10 @@ beforeEach(() => {
   vi.useFakeTimers();
   useAskStackStore.setState({ held: [], sent: {}, problems: {}, replies: {} });
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe("answering an ask from outside the stack", () => {
   it("goes through the stack's hold: hidden at once, sent once after undo time", async () => {
@@ -88,5 +91,39 @@ describe("answering an ask from outside the stack", () => {
       "r-b",
     ]);
     expect(respondMany.mock.calls[0]![0][0]!.answer).toMatchObject({ decision: "deny" });
+  });
+});
+
+describe("answering an orchestrator's question", () => {
+  const ORCHESTRATOR = "t-o" as ThreadId;
+  const question = { id: "Q1", text: "Keep both?", options: [{ label: "Yes" }] };
+  const answered = async (site: object | undefined, orchestrator?: ThreadId) => {
+    vi.stubGlobal("window", { gramHostedSite: site });
+    const answerQuestion = vi.fn(async (..._sent: Parameters<Api["answerQuestion"]>) => ({}));
+    const ask = memoryAskOf("w1" as WorkspaceId, question as never, orchestrator);
+    const yes = ask.options[0]!;
+    if (yes.action.kind !== "memory") throw new Error("not an answer");
+    holdAnswer({ answerQuestion } as unknown as Api, ask, yes.done, yes.action, () => {});
+    return { answerQuestion, sent: () => vi.advanceTimersByTimeAsync(UNDO_MS) };
+  };
+  const plain = { workspaceId: "w1", questionId: "Q1", question: "Keep both?", answer: "Yes" };
+
+  it("asks the desktop app for its note at the click, and sends it with the answer", async () => {
+    const grant = { grant: {}, signature: "s" };
+    const turnNote = vi.fn(async () => ({ grant }));
+    const { answerQuestion, sent } = await answered({ turnNote }, ORCHESTRATOR);
+    // The app gives one only for a gesture just made, and the answer waits longer to be undone.
+    await vi.waitFor(() => expect(turnNote).toHaveBeenCalledWith(ORCHESTRATOR));
+    expect(useAskStackStore.getState().held).toHaveLength(1);
+    expect(answerQuestion).not.toHaveBeenCalled();
+    await sent();
+    expect(turnNote).toHaveBeenCalledTimes(1);
+    expect(answerQuestion.mock.calls).toEqual([[plain, { deviceGrant: grant }]]);
+  });
+
+  it("sends an answer from a browser with no such note", async () => {
+    const { answerQuestion, sent } = await answered(undefined, ORCHESTRATOR);
+    await sent();
+    expect(answerQuestion.mock.calls).toEqual([[plain, {}]]);
   });
 });

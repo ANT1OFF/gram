@@ -205,6 +205,14 @@ Where `threadsPage.workspaces` names Gram's workspace (a "Project"), the menu sa
 page beside it. `sidebar.peek: false` turns that off: the strip then has an Expand sidebar tile at
 its head, which opens the sidebar again, and focus from the keyboard still opens it over the page.
 
+**A control for one workspace.** `workspaceAction` is a component of yours among the title bar's
+icons on a workspace's own pages (its orchestrator's thread, its workers' and its Memory), and beside
+the "…" on a phone, where its buttons are 44 px. It is given the `placement`, the `workspace` (`id`
+and `name`), the ids of its `threads` that the window knows, and the registered names of the
+`machines` that run its threads and no other thread the window knows: what a list of your own needs to
+show that workspace's part. Both follow the feed. They say what belongs together and grant nothing:
+your server still decides what a person may see. Draw one icon button there. Read once, at mount.
+
 **Gram's threads.** `threads: "hidden"` leaves the workspaces and threads out of the sidebar, the
 drawer and the compact sidebar, for an app whose own places lead. Needs you, search and the
 palette still reach every thread, and a thread still opens from its address.

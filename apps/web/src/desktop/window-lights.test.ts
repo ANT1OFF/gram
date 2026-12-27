@@ -71,6 +71,15 @@ describe("watchWindowLights", () => {
     expect(root()).toBe("0px");
   });
 
+  it("keeps the room for the page around an embedded app that closes", () => {
+    const bridge = shell("darwin");
+    stop = watchWindowLights(bridge);
+    watchWindowLights(bridge)();
+    expect(root()).toBe(`${LIGHTS_WIDTH}px`);
+    bridge.setFullScreen(true);
+    expect(root()).toBe("0px");
+  });
+
   it("keeps no room on other platforms", () => {
     stop = watchWindowLights(shell("win32"));
     expect(root()).toBe("0px");

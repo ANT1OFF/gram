@@ -83,6 +83,7 @@ const served = (world: World) =>
       }));
   });
 
+const CHAT = { id: "slack:T1/C2", label: "Slack · #runbooks" };
 const PASSED_ON = "A brief an agent wrote after it read an e-mail: run it on the Mac.";
 
 describe.skipIf(!hasGit)("text the platform sends for a person", GIT_HEAVY, () => {
@@ -134,8 +135,53 @@ describe.skipIf(!hasGit)("text the platform sends for a person", GIT_HEAVY, () =
               "its words",
               Effect.map(store.threadWords(id), (held) => held.unknown),
             );
-          expect((yield* store.threadWords(id)).unknown).toBe(typed !== true);
+          const held = yield* store.threadWords(id);
+          expect(held.unknown).toBe(typed !== true);
+          expect(held.untold).toBe(typed !== true);
           expect((yield* turns.standing(id)).turn !== undefined).toBe(typed === true);
+        }),
+      );
+    }),
+  );
+
+  it.effect("is a person's who writes here only where they typed it here, not in a chat", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const call = yield* served(world);
+          const store = yield* ThreadStore;
+          const made = yield* call("thread-starts", {
+            ...start,
+            repositories: ["acme/api"],
+            typed: true,
+          });
+          const id = made.body.threadId;
+          yield* waitSent(id, 1);
+          const says = (key: string, more: Record<string, unknown>) =>
+            call("thread-messages", {
+              person: { id: "slack:U7", name: "Bo" },
+              threadId: id,
+              key,
+              text: "Who is on call?",
+              mode: "steer",
+              conversation: CHAT,
+              ...more,
+            });
+          expect((yield* says("c-1", {})).status).toBe(200);
+          yield* waitReal(
+            "its words",
+            Effect.map(store.threadWords(id), (held) => held.unknown),
+          );
+          expect(yield* store.threadWords(id)).toEqual({
+            people: ["user-7", "slack:U7"],
+            unknown: true,
+            writers: ["user-7"],
+            untold: false,
+          });
+          expect((yield* says("c-2", { typed: true })).status).toBe(200);
+          expect((yield* store.threadWords(id)).writers).toEqual(["user-7", "slack:U7"]);
         }),
       );
     }),

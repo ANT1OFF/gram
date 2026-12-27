@@ -8,6 +8,8 @@ import {
   keptAnswer,
   markAnswerPending,
   type AgentUnavailable,
+  type DeviceNoGrant,
+  type SignedTurnGrant,
   type ThreadNotFound,
   QUESTIONS_FILE,
   questionDate,
@@ -18,7 +20,10 @@ import {
 } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { randomUUID } from "node:crypto";
+import { type DeviceTurns, LentDeviceTurns } from "../device/turns.ts";
+import { ActingPerson } from "../embedding/person.ts";
 import { EventHub, type EventHubShape } from "../events/event-hub.ts";
 import { ThreadStore, type ThreadStoreShape } from "../persistence/thread-store.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
@@ -153,10 +158,19 @@ export const isQueuedAnswer = (input: UserInput): boolean =>
 
 const answerOnce = makeAnswerOnce();
 
+/** What the desktop app says of the computer an answer was given on, as on `thread.steer`. */
+export interface AppsWord {
+  readonly deviceGrant?: SignedTurnGrant;
+  readonly deviceNone?: DeviceNoGrant;
+}
+
 /**
  * The user's answer to one of a workspace orchestrator's questions: steered or sent to the
  * orchestrator once, then its entry closed (`makeAnswerOnce`). The socket's `question.answer` and
- * an embedder's `asks/answer` (`embedding/ask-answer.ts`) both answer through it.
+ * an embedder's `asks/answer` (`embedding/ask-answer.ts`) both answer through it. The answer is the
+ * person's message to the orchestrator, so with `deviceTurns` the grant their desktop app signed for
+ * it is checked and binds the turn as a typed message's does. Without one it gives the turn no
+ * computer.
  */
 export const questionAnswerer =
   (deps: {
@@ -164,6 +178,7 @@ export const questionAnswerer =
     readonly store: Pick<ThreadStoreShape, "getWorkspace" | "messagesWith">;
     readonly hub: Pick<EventHubShape, "publish">;
     readonly runtimes: Pick<ThreadRuntimesShape, "summaryOf" | "sendOrJoin" | "steer" | "send">;
+    readonly deviceTurns?: Pick<DeviceTurns, "sending" | "steering"> | undefined;
   }) =>
   (
     {
@@ -178,9 +193,12 @@ export const questionAnswerer =
       readonly answer: string;
     },
     options?: AnswerOnceOptions,
+    app: AppsWord = {},
   ) =>
     Effect.gen(function* () {
-      const { questions, store, hub, runtimes } = deps;
+      const { questions, store, hub, runtimes, deviceTurns } = deps;
+      const person = yield* ActingPerson;
+      const { deviceGrant, deviceNone } = app;
       const orchestrator = (yield* store.getWorkspace(workspaceId)).workspace.orchestratorThreadId;
       const summary =
         orchestrator === undefined ? undefined : yield* runtimes.summaryOf(orchestrator);
@@ -190,18 +208,33 @@ export const questionAnswerer =
         });
       }
       const delivery: AnswerDelivery<ThreadNotFound | InvalidState | AgentUnavailable> = {
-        deliver: (text) =>
-          steerOrSend(
-            runtimes,
+        deliver: (text) => {
+          const send = runtimes.sendOrJoin(
             orchestrator,
             { text },
-            runtimes.sendOrJoin(
-              orchestrator,
-              { text },
-              ({ input }, next) => ({ ...input, text: `${input.text}\n\n${next.text}` }),
-              isQueuedAnswer,
-            ),
-          ),
+            ({ input }, next) => ({ ...input, text: `${input.text}\n\n${next.text}` }),
+            isQueuedAnswer,
+          );
+          if (deviceTurns === undefined) return steerOrSend(runtimes, orchestrator, { text }, send);
+          const steer: ThreadRuntimesShape["steer"] = (threadId, input, steered) =>
+            deviceTurns.steering(
+              threadId,
+              person,
+              deviceGrant,
+              (messageId) =>
+                runtimes.steer(threadId, input, {
+                  ...steered,
+                  ...(messageId === undefined ? {} : { messageId }),
+                }),
+              deviceNone,
+            );
+          return steerOrSend(
+            { ...runtimes, steer },
+            orchestrator,
+            { text },
+            deviceTurns.sending(orchestrator, person, deviceGrant, send, deviceNone),
+          );
+        },
         holds: (tag) =>
           Effect.gen(function* () {
             const queued = (yield* runtimes.summaryOf(orchestrator))?.queue.some((item) =>
@@ -239,11 +272,13 @@ export const dreamHandlers = Effect.gen(function* () {
   const hub = yield* EventHub;
   const runtimes = yield* ThreadRuntimes;
   const { memoryQuestions } = yield* Orchestration;
+  const deviceTurns = Option.getOrUndefined(yield* Effect.serviceOption(LentDeviceTurns));
   const answerQuestionAsUser = questionAnswerer({
     questions: memoryQuestions,
     store,
     hub,
     runtimes,
+    deviceTurns,
   });
 
   const guard = (workspaceId: WorkspaceId) => Effect.asVoid(store.getWorkspace(workspaceId));
@@ -294,7 +329,11 @@ export const dreamHandlers = Effect.gen(function* () {
         Effect.andThen(memory.remove(workspaceId, path)),
         Effect.tap(() => changed(workspaceId)),
       ),
-    "question.answer": (input) => answerQuestionAsUser(input),
+    "question.answer": ({ deviceGrant, deviceNone, ...input }) =>
+      answerQuestionAsUser(input, undefined, {
+        ...(deviceGrant === undefined ? {} : { deviceGrant }),
+        ...(deviceNone === undefined ? {} : { deviceNone }),
+      }),
     "memory.versions": ({ workspaceId }) =>
       Effect.andThen(guard(workspaceId), memory.versions(workspaceId)).pipe(
         Effect.map((versions) =>

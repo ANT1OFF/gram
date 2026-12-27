@@ -15,9 +15,7 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { RequestId } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Schedule from "effect/Schedule";
 import * as Option from "effect/Option";
 import * as ByteSize from "effect/ByteSize";
@@ -116,12 +114,7 @@ import { deviceStatement, LentDevices, NOT_A_DEVICE } from "../device/service.ts
 import { LentDevicesLive } from "../device/tools.ts";
 import { asCaller } from "./as-caller.ts";
 import { bootRedirect } from "./boot-redirect.ts";
-import {
-  IDENTITY_HEADER,
-  SERVICE_ROLE,
-  SOCKET_LIFETIME_MS,
-  verifyIdentity,
-} from "./fronted-identity.ts";
+import { IDENTITY_HEADER, SOCKET_LIFETIME_MS, verifyIdentity } from "./fronted-identity.ts";
 import { PreviewFiles } from "../preview/files.ts";
 import { PageFiles } from "../pages/page-files.ts";
 import { Pages } from "../pages/pages.ts";
@@ -173,7 +166,6 @@ import {
   PROFILE_MOVE_PATH,
   PROFILE_START_PATH,
   PROFILE_WAIT_PATH,
-  profileStartRecordOf,
   THREAD_READERS_PATH,
   ProfileStartRoutes,
 } from "../thread-profiles/routes.ts";
@@ -205,6 +197,7 @@ import {
   SHARED_MCP_PREFIX,
 } from "./auth.ts";
 import { HOST_MCP_PATH } from "../host/machine-keys.ts";
+import { recordServiceCall } from "./service-record.ts";
 import {
   ProvisionedListener,
   ViaProvisionedListener,
@@ -434,7 +427,6 @@ export const AuthMiddleware = HttpRouter.middleware(
                 HttpServerResponse.text("forbidden: not for a service", { status: 403 }),
               );
             }
-            const { id: serviceId, name: serviceName } = stated.service;
             const asService = unmarkLocalApp(
               request.modify({ headers: Headers.remove(request.headers, IDENTITY_HEADER) }),
             );
@@ -459,30 +451,7 @@ export const AuthMiddleware = HttpRouter.middleware(
                         Effect.provideService(HttpServerRequest.HttpServerRequest, asService),
                       )
                   : asCaller(httpEffect, asService),
-            ).pipe(
-              Effect.onExit((exit) =>
-                store === undefined
-                  ? Effect.void
-                  : store
-                      .appendActorEvents([
-                        {
-                          at: Date.now(),
-                          actor: { id: serviceId, name: serviceName, role: SERVICE_ROLE },
-                          action: servicePath,
-                          data: Exit.isSuccess(exit)
-                            ? { status: exit.value.status, ...profileStartRecordOf(exit.value) }
-                            : Cause.hasInterruptsOnly(exit.cause)
-                              ? { interrupted: true }
-                              : { failed: true },
-                        },
-                      ])
-                      .pipe(
-                        Effect.catchCause((cause) =>
-                          Effect.logError("a service call went unrecorded", cause),
-                        ),
-                      ),
-              ),
-            );
+            ).pipe(Effect.onExit((exit) => recordServiceCall(store, stated.service, exit)));
             return secureResponse(answered);
           }
           if (

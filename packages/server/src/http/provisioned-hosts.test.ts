@@ -47,7 +47,7 @@ import {
 } from "./machine-routes.ts";
 import { IDENTITY_HEADER, SERVICE_TYP, type FrontedIdentityConfig } from "./fronted-identity.ts";
 import { makeTestProxy } from "./fronted-identity.testing.ts";
-import { MACHINES_STOP_STATUS_PATH } from "./host-stop-routes.ts";
+import { MACHINES_JOBS_GET_PATH, MACHINES_STOP_STATUS_PATH } from "./host-stop-routes.ts";
 import { ProvisionedListener } from "./provisioned-listener.ts";
 import { LaunchToken, SERVICE_PATHS, serverPort, ServerLayer } from "./server.ts";
 
@@ -743,7 +743,11 @@ layer(serverWith(join(temp, "data-fronted"), frontedPort, proxy.config), {
         for (const path of ["/", "/ws", "/machines/join-link", "/remote/status", "/mcp"])
           expect((yield* platform(path)).status).toBe(403);
 
-        // Each of its calls is on record as the platform's, with how it was answered.
+        // A read that is turned down: it names no job.
+        expect((yield* platform(MACHINES_JOBS_GET_PATH, {})).status).toBe(400);
+
+        // Each of its calls is on record as the platform's, with how it was answered, but for the
+        // reads that were answered: it polls those, and each would be a write.
         expect(
           (yield* store.listActorEvents()).map(({ actor, action, data }) => [
             actor.id,
@@ -753,10 +757,8 @@ layer(serverWith(join(temp, "data-fronted"), frontedPort, proxy.config), {
           ]),
         ).toEqual([
           ["platform", "service", MACHINES_PROVISION_PATH, 200],
-          ["platform", "service", MACHINES_LIST_PATH, 200],
           ["platform", "service", MACHINES_REMOVE_PATH, 200],
-          ["platform", "service", MACHINES_LIST_PATH, 200],
-          ["platform", "service", MACHINES_STOP_STATUS_PATH, 200],
+          ["platform", "service", MACHINES_JOBS_GET_PATH, 400],
         ]);
       }),
     60_000,

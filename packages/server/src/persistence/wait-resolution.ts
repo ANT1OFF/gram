@@ -64,7 +64,7 @@ export const resolvedWait = (
       : { ...rest, revision: (item.revision ?? 0) + 1 };
   if (resolution === undefined) {
     return {
-      next: open,
+      next: item.resolvedAt === undefined ? open : { ...open, reopened: (item.reopened ?? 0) + 1 },
       toldAt:
         item.resolvedAt !== undefined && told !== null && told >= item.resolvedAt
           ? null

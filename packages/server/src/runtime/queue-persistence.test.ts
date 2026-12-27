@@ -1,5 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
-import { fenceThreadMessage, hostOf, type HostId, type ThreadId } from "@gram/contracts";
+import {
+  fenceThreadMessage,
+  hostOf,
+  type HostId,
+  type ThreadError,
+  type ThreadId,
+} from "@gram/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -12,6 +19,7 @@ import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentAdapter, FakeAgentControl } from "./fake-agent.ts";
 import { CheckoutService, TurnHooks } from "./hooks.ts";
 import { TEST_CONFIG, waitFor } from "./test-harness.ts";
+import { MODEL_ERROR_REST_MS } from "./thread-error.ts";
 import { ThreadRuntimes, type JoinQueued } from "./thread-runtimes.ts";
 
 const layerAt = (file: string) =>
@@ -56,6 +64,13 @@ const delivered = (threadId: ThreadId, text: string) =>
     const sent = (yield* fake.latest(threadId)).sent.filter((input) => input.text === text);
     return { rows: rows.length, sent: sent.length };
   });
+
+const failed = (at: number, retryable = false): ThreadError => ({
+  kind: "modelUnavailable",
+  retryable,
+  text: "The provider can't serve this model.",
+  at,
+});
 
 describe("queue persistence", () => {
   it.effect("records no turn failure when a restart interrupts a running session", () =>
@@ -180,6 +195,65 @@ describe("queue persistence", () => {
         expect(byId.get(archived)?.status).toBe("cold");
       }).pipe(Effect.provide(layerAt(file)));
     }),
+  );
+
+  it.effect(
+    "leaves at boot, for a day, the queue of a thread whose agent can't run its model",
+    () =>
+      Effect.gen(function* () {
+        const dir = mkdtempSync(join(tmpdir(), "gram-queue-"));
+        yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dir, { recursive: true })));
+        const file = join(dir, "gram.db");
+
+        const ids = yield* Effect.gen(function* () {
+          const runtimes = yield* ThreadRuntimes;
+          const fake = yield* FakeAgentControl;
+          const stopped = (lastError: ThreadError) =>
+            Effect.gen(function* () {
+              const thread = yield* runtimes.create({
+                projectRoot: "/work/repo",
+                checkout: { kind: "main", path: "/work/repo" },
+                input: { text: "one" },
+              });
+              yield* waitFor(
+                "the first send",
+                fake.latest(thread.id).pipe(Effect.map((s) => s.sent.length === 1)),
+              );
+              yield* runtimes.send(thread.id, { text: "queued" });
+              yield* runtimes.updateThread(thread.id, (t) => ({ ...t, lastError }));
+              return thread.id;
+            });
+          const now = yield* Clock.currentTimeMillis;
+          return {
+            resting: yield* stopped(failed(now)),
+            dayOld: yield* stopped(failed(now - MODEL_ERROR_REST_MS)),
+            retryable: yield* stopped(failed(now, true)),
+            signedOut: yield* stopped({ ...failed(now), kind: "auth" }),
+          };
+        }).pipe(Effect.provide(layerAt(file)));
+
+        yield* Effect.gen(function* () {
+          const runtimes = yield* ThreadRuntimes;
+          const fake = yield* FakeAgentControl;
+          yield* runtimes.sendQueuedAtBoot;
+          const sent = (id: ThreadId, count: number) =>
+            waitFor(
+              "the queue's send",
+              fake.latest(id).pipe(Effect.map((s) => s.sent.length === count && s)),
+            );
+          for (const id of [ids.dayOld, ids.retryable, ids.signedOut])
+            expect((yield* sent(id, 1)).sent.map((i) => i.text)).toEqual(["queued"]);
+          // Nor does its machine joining send it, though any other queue there is sent.
+          yield* runtimes.sendQueuedOn(hostOf({}));
+          const resting = (yield* runtimes.snapshot).find((s) => s.thread.id === ids.resting);
+          expect(resting?.status).toBe("cold");
+          expect(resting?.queue.map((q) => q.input.text)).toEqual(["queued"]);
+
+          // A person's own send tries at once, with what was left queued ahead of it.
+          yield* runtimes.send(ids.resting, { text: "again" });
+          expect((yield* sent(ids.resting, 1)).sent.map((i) => i.text)).toEqual(["queued"]);
+        }).pipe(Effect.provide(layerAt(file)));
+      }),
   );
 
   it.effect.each(["message", "notice"] as const)("delivers a durable %s on reconnect", (kind) =>

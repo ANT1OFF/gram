@@ -671,7 +671,8 @@ hour after its host reports a memory kill (`orchestration/memory-kills.ts`).
 While a worker host is online with work, the server also measures, observe only, whether it could
 have been paused (`embedding/idle-measure.ts`): every minute, whether each thread on it is at rest
 with no queued send, open question, background task or busy terminal, no wake that reads the machine
-itself, and a last save that reached the remote; which of those held it when not; and what each
+itself, and a last save that reached the remote; which of those held it when not (what waits for an
+agent that can't run its model doesn't count, for a day after it was refused); and what each
 wait waited for (the user, the orchestrator, CI or review, a run monitor, `schedule_wake`, a
 provider limit, or unknown). Each cold wake is timed from what wanted the host to the host's
 return, its folders being ready and the first turn of the work that waited on it (a send or
@@ -720,7 +721,16 @@ The server asks `POST /hosts/pause` with `{ kind: "worker", owner, name, reason:
 The host comes back as any stopped host does: a session that wants it waits for it, and the
 provider starts it again on its disk. A hosted worker host that is away, whose threads have owed
 it work (a queued message, a wake past due) for 30 seconds with nothing wanting it, is asked for,
-however it went away and whatever its pause's record says. Relayed hosts are never paused.
+however it went away and whatever its pause's record says.
+
+In the desktop app, a worker host relayed from a server the app is signed in to is paused the same
+way, whatever its worker waits on (`embedding/signed-in-pause.ts`). Its provider can't reach the
+host, so the app's own server readies it, not forced, and takes the stop back unless the host says
+`idleChecked` with every folder safe. It then asks the provider to pause that run
+(`pause`, with `sandboxId`, `generation` and `notAfter`). The provider answers `{paused: true}`, or
+`{paused: false, code}` and the host works on; a `404` means it pauses none. When the answer is
+lost, the host stays readied until the ask can no longer act, and then takes work again if it still
+runs. An app that is closed asks nothing.
 
 Each pause is followed until its host is back, and its wake to the first turn. A host counts as
 paused only once it is away after its stop handshake readied it, so a connection that drops and
@@ -976,7 +986,8 @@ follows, and this Gram's own cap is all that bounds a machine.
   seats up (a seat that was nobody's on two looks in a row: a spawn takes its seat a moment
   before its worker exists), so the machine is released only after its last worker is done; when
   one is messaged back to work, each open worker's seat is taken again on the next pass, for the
-  orchestrator the machine was asked for.
+  orchestrator the machine was asked for. A stopped machine of a hosted server's isn't looked at
+  while its workers have work left, since asking would wake a server that sleeps.
 
 A hosted server the desktop is signed in to takes the same as `…/workers` and `…/machines`, with
 no `kind` or `owner`.
@@ -1115,6 +1126,10 @@ POST /embed/v1/thread-notes
 - The call waits up to 20 seconds for the agent to take the note, and answers `202` if it hasn't yet. The note goes on waiting.
 - `key` names the note. Sent again while it waits, it is not queued twice; sent again after the agent took it, it answers `delivered` and is not sent again. So a caller that sends until it hears `delivered` delivers it once. Neither is kept past the process: a note still waiting when the server stops is lost, and the caller, which never heard `delivered`, sends it to the server that starts.
 - The agent reads the text after a line saying it comes from the app the workspace runs in and not from a person in the thread. It grants nothing.
+- A note says whose words it carries, for [who wrote in a thread](#who-wrote-in-a-thread), in one of two ways. Without either, another person may have written it.
+  - `"people": ["person_ada"]` names every person signed in to the platform whose words or answers are in it, 1 to 100, by the ids the proxy's statements give them. They count as having written in the thread from before the note goes, and aren't shown in it. An app that answers for a person is that person.
+  - `"fromOutside": true` says that nobody signed in to the platform wrote any of it.
+  - What a note quotes beside that, such as a pull request's title, is text from outside in both.
 - `404` for a thread the server doesn't have, `409` when the thread couldn't take it (it ended, or its agent couldn't start), `400` for a body that isn't one. `text` is 1 to 4000 characters.
 
 ## Before an idle stop
@@ -1375,6 +1390,26 @@ POST /embed/v1/thread-deletes
 - It is the platform's own act, on no person's behalf, and whether it may is the platform's to decide. Asked again, and for a thread this server doesn't have, it answers the same. Anything else than `200` means that something may be left: ask again. A server that predates it answers `404` with `no such path`.
 - What it doesn't reach: files the agent wrote in its checkout or elsewhere, the platform's object store past the delete Gram asks of it when a thread closes, a reply's files, which go within 7 days, the record of who did what (`actor_events`), which holds no message, and copies made of the database before.
 
+### Who wrote in a thread
+
+A platform that lets a thread's agent do more while only its own person has written there asks this
+right before it does:
+
+```
+POST /embed/v1/thread-writers
+{ "person": "user-7", "threadId": "..." }
+{ "person": "user-7", "machineId": "..." }
+→ 200 { "othersWrote": false }
+```
+
+- `othersWrote` is `true` when a signed-in person other than `person` wrote in the thread, answered or changed something in it, or did so in a thread that sent it words. It is also `true` whenever that can't be told: a thread the server doesn't have, one moved here or from before this was kept, a record it can't read, and text the platform passed on without saying that the person typed it (`typed`).
+- **Text from outside doesn't count:** a comment, review or issue on GitHub, what an event routine saw, and a message from a [conversation](#conversations), unless its writer typed it at the platform (`typed`).
+- `machineId` asks it of every thread placed on a machine, archived and closed ones too, for a caller that can't tell which of them asks. It is `true` for a machine no thread is placed on, and while any thread's record here can't be read. A thread that has moved off the machine, or is no longer kept, isn't counted.
+- Never counted, since the agent fetched it: files, web pages, command output, other threads it looks up, memory, skills and settings, and the charter and routines a new orchestrator starts with, even where somebody else wrote them.
+- `person` is compared exactly with the id the proxy's statement and the platform's own calls gave each writer, so another id for the same person answers `true`. Don't ask it of a subject several people write as.
+- `400` for a body that isn't one. A server that predates it answers `404`: take that, and no answer, as `true`.
+- It is this server's word, not proof. Use it to hold an agent back, never as the only thing that lets it do something.
+
 ## Settings supplied from outside
 
 The deployment can set some of the settings for this server. A supplied setting reads as supplied to everything inside, and nothing inside can change it: the Settings page, a paired phone and an agent's `settings_propose` are each refused, with a message that says the service that runs this Gram set it.
@@ -1446,7 +1481,10 @@ an ask, as cards and questions are, so a receiver can list it with them. Only wh
 goes: never the thread's messages.
 
 - `ask.opened` `{id, kind: "wait", wait, shown, title, body?, copy?, link?, assignees?}`. `id` is
-  `wt:<threadId>:<itemId>`, the same for as long as the item lives. `wait` is what the person is
+  `wt:<threadId>:<itemId>`, the same until the item ends. An item opened again after that (Undo)
+  waits as an ask of its own, `wt:<threadId>:<itemId>.<n>` the `n`th time, so a receiver never opens
+  a settled ask again; `follows` names the settled one, and `undoneBy` the person who took their
+  Done back through it. `wait` is what the person is
   to do: `decision`, `review`, `action` or `draft`. `shown` is the item's card key, `r<revision>`:
   an edit in place opens the ask again under the same `id` with the new key and what the item says
   now. `copy` is the exact text the item's Copy copies, where it has one (a draft's message);
@@ -1456,14 +1494,16 @@ goes: never the thread's messages.
   that came about: the user's Done or Dismiss, the agent's `resolve_wait`, the helper's, its
   orchestrator's, a deletion, or its thread removed. `ending` is how it ended (`done`, `dismissed`,
   `withdrawn`), and `how` is the same, except `answered` for a person's Done given through
-  `asks/answer`, which carries who (`answeredBy`) and the request's `proof` as any answer does. An
-  item reopened after it ended is not opened again.
+  `asks/answer`, which carries who (`answeredBy`) and the request's `proof` as any answer does.
 - `sink.started`'s `openAsks` lists every item still open, with its `shown`, followed by its
   `ask.opened`: a restart keeps items, unlike cards.
 - `POST /asks/answer` with `{threadId, requestId: "wt:…", shown, answer: {kind: "wait", ending:
   "done"}}` marks the item done as the signed-in person's own Done, as the tray's would. `shown`
   is required, and an item revised since is refused (409), as is one no longer open. A Done to any
-  other ask is refused (400).
+  other ask is refused (400). The answer's `undoMs` is how long that person may take it back, with the
+  same body and `ending: "undone"`; a server that can't be asked to leaves it out. Later, from anyone
+  else, or once the item changed, that is refused (409). Both are recorded as the person's
+  `thread.respond`, under the same `requestId`.
 
 ### A desktop's asks for a hosted server
 

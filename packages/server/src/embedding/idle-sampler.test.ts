@@ -1,30 +1,36 @@
-import { HostId, type Thread, ThreadId } from "@gram/contracts";
+import { HostId, type Thread, type ThreadError, ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
 import { makeStopMarks } from "../host/stop-marks.ts";
 import type { IdleSpan } from "./idle-measure.ts";
 import { ASK_BACK_AFTER_MS, makeFirstSeen, makeIdlePauser } from "./idle-pause-live.ts";
 import type { PauseRecord } from "./idle-pause.ts";
+import { MODEL_ERROR_REST_MS } from "../runtime/thread-error.ts";
 import { type Machine, makeSampler, type SamplerDeps } from "./idle-sampler.ts";
 
 const ID = "m-worker";
 const THREAD = ThreadId.make("t-worker");
 
 /** A hosted machine away with a queued item, or online with a merged worker's job. */
-const world = (job?: "queued" | "running" | "exited" | "lost") => {
+const world = (
+  job?: "queued" | "running" | "exited" | "lost",
+  lastError?: (now: number) => ThreadError,
+  online = job !== undefined,
+) => {
   let now = 1_800_000_000_000;
   let spans: ReadonlyArray<IdleSpan> = [];
   let pauses: ReadonlyArray<PauseRecord> = [];
   const askedBack: string[] = [];
   const machine = {
     id: ID,
-    ...(job ? { onlineSince: now } : {}),
+    ...(online ? { onlineSince: now } : {}),
     name: "worker-0123456789",
     owner: "person_ada",
     onDemand: "worker",
   } as unknown as Machine;
   const thread = {
     id: THREAD,
+    ...(lastError === undefined ? {} : { lastError: lastError(now) }),
     ...(job
       ? {
           workspaceId: "workspace",
@@ -70,7 +76,7 @@ const world = (job?: "queued" | "running" | "exited" | "lost") => {
           pendingRequests: [],
         }),
     },
-    ports: job ? { terminalBusyNow: () => Effect.succeed(false) } : undefined,
+    ports: online ? { terminalBusyNow: () => Effect.succeed(false) } : undefined,
     spans: {
       get: () => spans,
       set: (next: ReadonlyArray<IdleSpan>) => Effect.sync(() => void (spans = next)),
@@ -87,6 +93,13 @@ const world = (job?: "queued" | "running" | "exited" | "lost") => {
     advance: (ms: number) => (now += ms),
   };
 };
+
+const refused = (at: number): ThreadError => ({
+  kind: "modelUnavailable",
+  retryable: false,
+  text: "The provider can't serve this model.",
+  at,
+});
 
 describe("a sample of the worker machines", () => {
   it("counts a merged worker's job as blocking the online machine until the job ends", async () => {
@@ -105,6 +118,28 @@ describe("a sample of the worker machines", () => {
     const w = world();
     await Effect.runPromise(w.sample);
     expect(w.askedBack).toEqual([]);
+    w.advance(ASK_BACK_AFTER_MS);
+    await Effect.runPromise(w.sample);
+    expect(w.askedBack).toEqual([`${ID} ${THREAD}`]);
+  });
+
+  it("counts what waits for an agent that can't run its model as work only after a day", async () => {
+    const w = world(undefined, refused, true);
+    await Effect.runPromise(w.sample);
+    expect(w.spans()).toMatchObject([{ state: "eligible", blockers: [] }]);
+    w.advance(MODEL_ERROR_REST_MS);
+    await Effect.runPromise(w.sample);
+    expect(w.spans().at(-1)).toMatchObject({ state: "blocked", blockers: ["queued"] });
+  });
+
+  it("leaves a machine away for a day when its thread's agent can't run its model", async () => {
+    const w = world(undefined, refused);
+    await Effect.runPromise(w.sample);
+    w.advance(ASK_BACK_AFTER_MS);
+    await Effect.runPromise(w.sample);
+    expect(w.askedBack).toEqual([]);
+    w.advance(MODEL_ERROR_REST_MS);
+    await Effect.runPromise(w.sample);
     w.advance(ASK_BACK_AFTER_MS);
     await Effect.runPromise(w.sample);
     expect(w.askedBack).toEqual([`${ID} ${THREAD}`]);

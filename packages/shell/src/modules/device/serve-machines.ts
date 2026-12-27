@@ -435,6 +435,7 @@ const ANSWER_FIELDS: Readonly<Record<WorkerMachineCall, ReadonlyArray<string>>> 
   stop: ["code", "stopped", "message", "workers"],
   resize: ["code", "state", "size", "start", "until", "message", "asked", "inUse", "total"],
   move: ["code", "moved", "message"],
+  pause: ["code", "paused", "message"],
   workers: ["code", "message", "workers", "cap", "size", "mode"],
   machines: ["code", "message", "machines"],
 };

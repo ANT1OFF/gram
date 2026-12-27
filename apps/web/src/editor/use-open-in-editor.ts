@@ -4,12 +4,9 @@ import { useApi } from "@/api/context";
 import { errorMessage, isNotImplemented } from "@/api/errors";
 import { isMac } from "@/keyboard/registry";
 import { useFeature } from "@/settings/use-diagnostics";
-import { useThreadsStore } from "@/stores/threads";
+import { notify } from "@/stores/notify";
 
 const baseName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
-
-const notify = (kind: "info" | "error", title: string, body: string) =>
-  useThreadsStore.getState().applyEvent({ type: "notify", kind, title, body });
 
 /** Whether local editor and file-manager actions are offered by runtime policy. */
 export function useOpensLocally(): boolean {

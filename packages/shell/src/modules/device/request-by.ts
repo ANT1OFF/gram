@@ -9,6 +9,7 @@ export interface RequestBy {
   readonly thread: { readonly id: string; readonly title: string };
   readonly actor: { readonly id: string; readonly name: string };
   readonly othersWrote?: boolean;
+  readonly anotherPerson?: boolean;
 }
 
 /** What an ask shows of who asks and why: the server's word, but for when the person wrote. */
@@ -17,6 +18,7 @@ export const askFields = (payload: RequestBy & { readonly reason?: string }) => 
   actorName: payload.actor.name,
   ...(payload.reason === undefined ? {} : { reason: payload.reason }),
   othersWrote: payload.othersWrote === true,
+  anotherPerson: payload.anotherPerson === true,
   grantIssuedAt: payload.grant?.grant.issuedAt ?? 0,
 });
 

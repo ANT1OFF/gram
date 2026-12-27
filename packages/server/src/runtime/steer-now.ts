@@ -1,4 +1,4 @@
-import type { AgentSession, SteerOptions } from "@gram/agents";
+import type { AgentSession } from "@gram/agents";
 import {
   type GramUIMessage,
   InvalidState,
@@ -84,7 +84,7 @@ export const makeSteerNow = ({
     session: AgentSession,
     turn: Turn,
     queued: UserInput | QueueItemId,
-    options?: SteerOptions,
+    { messageId: named, ...options }: ThreadSteerOptions = {},
     still = () => true,
   ) =>
     Effect.gen(function* () {
@@ -94,7 +94,7 @@ export const makeSteerNow = ({
           message:
             "Input is held for the orchestrator switch. Wait for it to finish or cancel it before steering.",
         });
-      if (options?.interrupt !== true && rt.capabilities?.steer !== true) return false;
+      if (options.interrupt !== true && rt.capabilities?.steer !== true) return false;
       const same = () => rt.turn === turn && rt.session === session && still();
       if (!(yield* steerSettled(rt, session, same))) return false;
       return yield* Effect.gen(function* () {
@@ -103,7 +103,7 @@ export const makeSteerNow = ({
         if (sent === undefined) return false;
         const before = rt.noteHeard;
         const input = yield* withWaitNote(rt, sent, turn.id);
-        const messageId = item?.item.id ?? randomUUID();
+        const messageId = item?.item.id ?? named ?? randomUUID();
         const now = yield* Clock.currentTimeMillis;
         const writer = item === undefined ? undefined : rt.actors.get(item.item.id);
         const stamped =
@@ -121,7 +121,7 @@ export const makeSteerNow = ({
             turnId: turn.id,
             createdAt: now,
             ...writtenIn(input),
-            delivery: options?.interrupt === true ? "interrupt" : "steer",
+            delivery: options.interrupt === true ? "interrupt" : "steer",
           },
         });
         yield* store.addThreadWords(rt.threadId, wordsOfMessage(message));

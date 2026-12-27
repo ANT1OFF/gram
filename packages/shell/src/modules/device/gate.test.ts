@@ -381,7 +381,7 @@ describe.skipIf(process.platform === "win32")("the device's gate", () => {
   it("shows the server's words as given, and draws the command for the window", async () => {
     const { exec, by, asks } = await setUp();
     await exec({
-      ...by("r1", { othersWrote: true }),
+      ...by("r1", { othersWrote: true, anotherPerson: true }),
       command: "echo a‮b",
       reason: "To check the build",
     });
@@ -390,6 +390,7 @@ describe.skipIf(process.platform === "win32")("the device's gate", () => {
       actorName: "Ada",
       reason: "To check the build",
       othersWrote: true,
+      anotherPerson: true,
       folderLabel: "app",
       display: { hidden: true },
     });

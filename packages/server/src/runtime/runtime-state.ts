@@ -511,6 +511,19 @@ export const evictable = (rt: Runtime) =>
   rt.status === "idle" && rt.session !== undefined && !rt.activity.subagentsRunning;
 
 /**
+ * Whether a session kept open after its last turn failed has nothing more to do: no turn, nothing
+ * running under it and nothing due to be delivered. Its queue is the caller's to weigh.
+ */
+export const failedAtRest = (rt: Runtime): boolean =>
+  rt.status === "error" &&
+  rt.session !== undefined &&
+  rt.turn === undefined &&
+  rt.launch === undefined &&
+  rt.deliveries.size === 0 &&
+  rt.background.length === 0 &&
+  !rt.activity.subagentsRunning;
+
+/**
  * How much longer than the idle timeout a background task (a `pnpm check` left running, say) keeps
  * an idle session, whose end would kill it and the turn the agent opens when it finishes. Bounded,
  * because a dev server or a `tail -f` never finishes.

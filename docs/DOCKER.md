@@ -217,7 +217,9 @@ nothing else, and a member or a viewer reaches none of those.
 - It removes only hosts registered this way, never a machine someone joined.
 - Never sign one for someone who signed in: whoever holds one can add a machine that threads
   then run on. The `typ` header is what marks it, so a role copied from your directory can't.
-- Its calls are recorded like a member's, under its `sub`, with how each was answered.
+- Its calls are recorded like a member's, under its `sub`, with how each was answered. The ones
+  that only read (`/machines/list`, `/machines/stop/status`, `/machines/jobs/get`) are recorded
+  only when they are refused or fail, so a platform can poll them.
 
 A statement whose header has `typ` `gram-device+jwt` is for a person's lent device, and for one
 path only: `/device/connect`, where the front forwards a device's dial once it has checked the

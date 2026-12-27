@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useApi } from "@/api/context";
 import { errorMessage } from "@/api/errors";
 import { Button } from "@/components/ui/button";
+import { notify } from "@/stores/notify";
 import { useThreadsStore } from "@/stores/threads";
 
 export { pushActionOf };
@@ -17,9 +18,6 @@ export function pushLabelOf(git: GitState | undefined): string | undefined {
   const ahead = git?.aheadUpstream;
   return ahead === undefined ? "Push" : `Push ${ahead} commit${ahead === 1 ? "" : "s"}`;
 }
-
-const notify = (kind: "info" | "error", title: string, body: string) =>
-  useThreadsStore.getState().applyEvent({ type: "notify", kind, title, body });
 
 /**
  * Publishing or pushing the thread's branch through `git.push`, with the server's refusals (behind,
