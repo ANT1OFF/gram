@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.4.0](https://github.com/ANT1OFF/gram/compare/v2.3.0...v2.4.0) (2026-12-27)
+
+
+### Features
+
+* keep each person's own look and shortcuts, let one yes cover several apps, and carry on by itself after a stop ([#1493](https://github.com/ANT1OFF/gram/issues/1493)) ([19518a3](https://github.com/ANT1OFF/gram/commit/19518a30f38eeb54ae2e7ea6de485f64caeaf298))
+
+
+### Bug Fixes
+
+* pause idle machines of a signed-in server, let machines rest after a failed turn, and read shell patterns more strictly ([#1495](https://github.com/ANT1OFF/gram/issues/1495)) ([4ddb3a3](https://github.com/ANT1OFF/gram/commit/4ddb3a32c97a3e109434224d022c8d3c2238aa2e))
+
 ## [2.3.0](https://github.com/ANT1OFF/gram/compare/v2.2.0...v2.3.0) (2026-12-23)
 
 
