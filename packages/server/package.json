@@ -16,7 +16,7 @@
     "build": "tsc -b"
   },
   "dependencies": {
-    "@ai-sdk/openai-compatible": "3.0.109",
+    "@ai-sdk/openai-compatible": "3.0.110",
     "@effect/platform-node": "catalog:",
     "@effect/sql-sqlite-node": "catalog:",
     "@gram/agents": "workspace:*",
