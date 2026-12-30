@@ -83,6 +83,6 @@ export const speechModelsBridge = (models: () => SpeechModels | undefined): Mode
   };
 };
 
-/** `speechModelsBridge` over this window's shell. */
+/** `speechModelsBridge` over this window's shell, or the app a hosted site is shown in. */
 export const shellSpeechModels = (): ModelsApi =>
-  speechModelsBridge(() => window.gram?.speech?.models);
+  speechModelsBridge(() => (window.gram?.speech ?? window.gramHostedSite?.speech)?.models);

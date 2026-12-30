@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ThreadId, type BoundPr, type Thread } from "@gram/contracts";
+import { ThreadId, type BoundPr, type Thread } from "@gram/contracts/core";
 import * as Schema from "effect/Schema";
 import type { PrWatch } from "./pr-watches.ts";
 import { REPO_WAITS_MAX, repoWaitsOf } from "./repo-waits.ts";

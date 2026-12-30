@@ -29,6 +29,7 @@ import { workerModelLabel } from "../orchestration/rules.ts";
 import { Orchestration } from "../orchestration/service.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { localZone } from "../zone-time.ts";
+import { ChangeHolds, wordsOfCaller } from "../persistence/words-sources.ts";
 import { Routines } from "./routines.ts";
 import { nextRunAfter } from "./schedule.ts";
 
@@ -171,6 +172,7 @@ export const RoutineAppToolsLive = Layer.effectDiscard(
 
     const editRoutines = (
       tool: string,
+      caller: ThreadId,
       state: WorkspaceState,
       edit: (
         current: ReadonlyArray<WorkspaceRoutine>,
@@ -188,6 +190,10 @@ export const RoutineAppToolsLive = Layer.effectDiscard(
             return next.length === 0 ? rest : { ...rest, routines: next };
           })
           .pipe(
+            Effect.provideService(
+              ChangeHolds,
+              yield* wordsOfCaller(store, caller, state.workspace.orchestratorThreadId),
+            ),
             Effect.mapError((e) => toolError(tool, e.message ?? "Couldn't save the routines.")),
           );
         return saved;
@@ -259,7 +265,7 @@ export const RoutineAppToolsLive = Layer.effectDiscard(
             ...(project === undefined ? {} : { project }),
             ...(model === undefined ? {} : { model }),
           };
-          const saved = yield* editRoutines(tool, state, (current) =>
+          const saved = yield* editRoutines(tool, caller, state, (current) =>
             current.some((each) => routineNameKey(each.name) === routineNameKey(routine.name))
               ? { error: `This workspace already has a routine named "${routine.name}".` }
               : [...current, routine],
@@ -361,7 +367,7 @@ export const RoutineAppToolsLive = Layer.effectDiscard(
           }
           const same = (each: WorkspaceRoutine) =>
             JSON.stringify(each) === JSON.stringify(pinned.before);
-          const saved = yield* editRoutines(tool, state, (current) => {
+          const saved = yield* editRoutines(tool, caller, state, (current) => {
             const now = current.find((each) => each.id === pinned.id);
             if (now === undefined || !same(now)) {
               return {

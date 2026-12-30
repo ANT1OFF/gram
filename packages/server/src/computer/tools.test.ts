@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import type { LiveScreen, ScreenDriver } from "./private-screen.ts";
+import type { ApprovalReach } from "../runtime/answer-reach.ts";
 import { RFB_BUTTONS } from "./rfb.ts";
 import { createComputerScreens } from "./screens.ts";
 import { computerTools } from "./tools.ts";
@@ -22,7 +23,7 @@ const harness = (options: {
 }) => {
   const world = {
     cards: [] as Omit<ApprovalRequest, "kind" | "id">[],
-    reaches: [] as string[],
+    reaches: [] as Array<ApprovalReach>,
     settings: { ...options.settings } as Partial<Settings["agents"]>,
     started: 0,
     stopped: 0,

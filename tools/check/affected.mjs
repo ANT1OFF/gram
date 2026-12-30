@@ -28,6 +28,7 @@ const NO_TESTS = [/\.md$/, /^docs\//, /^\.github\//, /^\.gram\//, /^\.agents\//,
  * this table lacks.
  */
 export const READS = [
+  { path: /^\.gram\/merge-ci\.json$/, by: ["packages/git"] },
   {
     path: /^apps\/web\/src\/thread\/[\w-]+\.fixture\.json$/,
     by: ["packages/server"],

@@ -143,11 +143,15 @@ describe("a client's input", () => {
         yield* runtimes.send(thread.id, { text: "from a thread", origin });
         yield* client["thread.send"]({
           threadId: thread.id,
-          input: { text: "typed", ...FORGED },
+          input: { text: "typed", ...FORGED, clientMessageId: "forged-inside" },
           clientMessageId: "forged-queue",
         });
         const [fromThread, typed] = yield* store.listQueue(thread.id);
-        expect(typed!.input).toEqual({ text: "typed", author: "user" });
+        expect(typed!.input).toEqual({
+          text: "typed",
+          author: "user",
+          clientMessageId: "forged-queue",
+        });
         // An edit says new words; who sent them is still the stored item's, whatever came back.
         yield* client["thread.queue.edit"]({
           threadId: thread.id,

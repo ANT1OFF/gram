@@ -348,7 +348,7 @@ export const makeServerApprovals = ({
       const byThread = yield* AnsweringThread;
       yield* store.addThreadWords(
         threadId,
-        byThread === undefined ? { people: [answeredBy] } : { threads: [byThread] },
+        byThread === undefined ? { people: [answeredBy] } : { own: [{ of: byThread }] },
       );
       if (eventSink === undefined) return;
       const proof = yield* AnswerProofRef;

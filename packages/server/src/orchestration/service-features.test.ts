@@ -40,7 +40,14 @@ import {
   waitStatus,
   watchedPr,
 } from "./test-harness.ts";
-import { inServer, sessionsOf, allSent, sentCount, baseBadge } from "./service-kit.ts";
+import {
+  inServer as withLiveCheckout,
+  sessionsOf,
+  allSent,
+  sentCount,
+  baseBadge,
+} from "./service-kit.ts";
+import { inLocalWorkerServer as inServer } from "./test-local-workers.ts";
 
 describe.skipIf(!hasGit)("orchestration service", () => {
   it.effect(
@@ -263,7 +270,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
   it.effect(
     "archives a feature over the RPC by parking its workers, never while one runs, and tells the orchestrator",
     () =>
-      inServer((world) =>
+      withLiveCheckout((world) =>
         Effect.gen(function* () {
           const store = yield* ThreadStore;
           const orchestration = yield* Orchestration;
@@ -452,7 +459,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
   it.effect(
     "renames a feature over the RPC everywhere it keys, refusing a bad or taken name, and tells the orchestrator",
     () =>
-      inServer((world) =>
+      withLiveCheckout((world) =>
         Effect.gen(function* () {
           const store = yield* ThreadStore;
           const orchestration = yield* Orchestration;
@@ -660,7 +667,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
   );
 
   it.effect("a retried spawn_worker after a pause gets back the worker it made", () =>
-    inServer((world) =>
+    withLiveCheckout((world) =>
       Effect.gen(function* () {
         const orchestration = yield* Orchestration;
         const { session, workspaceId } = yield* openOrchestrator(world);
@@ -821,7 +828,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
   );
 
   it.effect("a rename waits for a spawn under way, whose worker takes the new name", () =>
-    inServer((world) =>
+    withLiveCheckout((world) =>
       Effect.gen(function* () {
         const store = yield* ThreadStore;
         const orchestration = yield* Orchestration;

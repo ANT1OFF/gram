@@ -29,7 +29,8 @@ export const machineLostTitle = (at: number): string =>
  * A turn a lost machine cut off (`ThreadError.machineLost`), in the transcript: what happened, in a
  * sentence; what comes back (the folder as last saved, which is kept every few minutes while the
  * worker works); and one action, Resume worker, which brings the machine back and tells the same
- * conversation what was cut off. Once the thread has moved on it is a quiet receipt.
+ * conversation what was cut off. An archived worker isn't resumed, so its action is Unarchive, after
+ * which Resume worker is there. Once the thread has moved on it is a quiet receipt.
  */
 export function MachineLostCard({
   threadId,
@@ -46,6 +47,7 @@ export function MachineLostCard({
   const [viewing, setViewing] = useState(false);
   const canResume = useServes("thread.resumeAfterMachineLost");
   const canDiff = useServes("thread.savedDiff");
+  const archived = useThreadsStore((s) => s.byId[threadId]?.thread.parked === true);
   const saved = useThreadsStore((s) => savedBefore(s.byId[threadId]?.thread.savedWork, error));
   const count = saved === undefined ? 0 : saved.files.length + saved.more;
   const state = useThreadsStore((s): MachineLostState => {
@@ -71,6 +73,19 @@ export function MachineLostCard({
     } catch (e) {
       console.error("resume after machine lost", e);
       setFailed(`Couldn't resume the worker: ${errorMessage(e)}`);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const unarchive = async () => {
+    setPending(true);
+    setFailed(undefined);
+    try {
+      await api.park(threadId, false);
+    } catch (e) {
+      console.error("unarchive after machine lost", e);
+      setFailed(`Couldn't unarchive the thread: ${errorMessage(e)}`);
     } finally {
       setPending(false);
     }
@@ -151,22 +166,35 @@ export function MachineLostCard({
           </>
         )}
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <Hint
-            label={OLDER_SERVER}
-            disabled={canResume}
-            render={
-              <Button
-                size="sm"
-                data-testid="machine-lost-resume"
-                disabled={shown === "resuming" || !canResume}
-                focusableWhenDisabled
-                onClick={() => void resume()}
-              />
-            }
-          >
-            {shown !== "resuming" && <Play aria-hidden data-icon="inline-start" />}
-            {shown === "resuming" ? "Resuming…" : "Resume worker"}
-          </Hint>
+          {archived ? (
+            <Button
+              size="sm"
+              data-testid="machine-lost-unarchive"
+              pending={pending}
+              pendingLabel="Unarchiving…"
+              focusableWhenDisabled
+              onClick={() => void unarchive()}
+            >
+              Unarchive
+            </Button>
+          ) : (
+            <Hint
+              label={OLDER_SERVER}
+              disabled={canResume}
+              render={
+                <Button
+                  size="sm"
+                  data-testid="machine-lost-resume"
+                  disabled={shown === "resuming" || !canResume}
+                  focusableWhenDisabled
+                  onClick={() => void resume()}
+                />
+              }
+            >
+              {shown !== "resuming" && <Play aria-hidden data-icon="inline-start" />}
+              {shown === "resuming" ? "Resuming…" : "Resume worker"}
+            </Hint>
+          )}
           {saved !== undefined && count > 0 && (
             <Hint
               label={OLDER_SERVER}
@@ -187,11 +215,13 @@ export function MachineLostCard({
             </Hint>
           )}
           <span className="text-meta text-muted-foreground">
-            {shown === "resuming"
-              ? "Starting its machine and putting its folder back."
-              : saved !== undefined && count === 0
-                ? "Starts from the branch, with the conversation as it was."
-                : `Starts its machine, puts ${saved === undefined ? "its folder" : `the ${count === 1 ? "file" : filesWord(count)}`} back, and tells the worker what was cut off.`}
+            {archived
+              ? "This thread is archived. Unarchive it to resume its work."
+              : shown === "resuming"
+                ? "Starting its machine and putting its folder back."
+                : saved !== undefined && count === 0
+                  ? "Starts from the branch, with the conversation as it was."
+                  : `Starts its machine, puts ${saved === undefined ? "its folder" : `the ${count === 1 ? "file" : filesWord(count)}`} back, and tells the worker what was cut off.`}
           </span>
         </div>
         {viewing && saved !== undefined && (

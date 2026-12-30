@@ -11,7 +11,12 @@ import { join } from "node:path";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl } from "./fake-agent.ts";
 import { STEER_WAIT } from "./steer-landed.ts";
-import { makeRuntimeTestLayer, recordingObserver, waitFor } from "./test-harness.ts";
+import {
+  makeRuntimeTestLayer,
+  recordingObserver,
+  RuntimeTestLayer,
+  waitFor,
+} from "./test-harness.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
 
 const KEEP = { pastCard: true, keep: true } as const;
@@ -216,6 +221,26 @@ describe("a person's steer", () => {
           expect(yield* whereIsX(thread.id)).toMatchObject({ conversation: ["plain"] });
         }).pipe(Effect.scoped, Effect.provide(layerAt(live)));
       }),
+  );
+
+  it.effect("goes once through the queue when the turn ends while it waits to steer", () =>
+    Effect.gen(function* () {
+      const { runtimes, thread, session, asked, release } = yield* running;
+      const earlier = yield* Effect.forkScoped(runtimes.steer(thread.id, { text: "W" }, KEEP));
+      yield* asked;
+      const steering = yield* Effect.forkScoped(runtimes.steer(thread.id, { text: "X" }, KEEP));
+      yield* waitFor(
+        "the pending steer",
+        whereIsX(thread.id).pipe(Effect.map((x) => x.queue.includes("X"))),
+      );
+      yield* session.completeTurn();
+      yield* release;
+      yield* Fiber.join(earlier);
+      yield* Fiber.join(steering);
+      expect(session.steered.map((input) => input.text)).toEqual(["W"]);
+      expect(session.sent.map((input) => input.text)).toEqual(["one", "X"]);
+      expect(yield* whereIsX(thread.id)).toEqual({ conversation: ["plain"], queue: [] });
+    }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
   );
 
   it.effect("waits behind an earlier one the agent refused, so the two go in order", () =>

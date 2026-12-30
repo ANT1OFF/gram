@@ -68,13 +68,18 @@ export const resolveWorktreeHook = (
         Effect.map((out) => (out.status === 0 && !out.truncated ? out.stdout : undefined)),
         Effect.orElseSucceed(() => undefined),
       );
-    const top = yield* gitText(["rev-parse", "--show-toplevel"]);
+    const topAndRevision = (yield* gitText(["rev-parse", "--show-toplevel", "HEAD^{commit}"]))
+      ?.trimEnd()
+      .split("\n");
+    const known = topAndRevision?.length === 2 ? topAndRevision : undefined;
+    const top = known?.[0] ?? (yield* gitText(["rev-parse", "--show-toplevel"]));
     const atRoot = yield* Effect.tryPromise(async () =>
       top === undefined ? false : (await realPath(checkout)) === (await realPath(top.trimEnd())),
     ).pipe(Effect.orElseSucceed(() => false));
     if (!atRoot) return invalid("The worktree root is unavailable.");
 
-    const revision = (yield* gitText(["rev-parse", "--verify", "HEAD^{commit}"]))?.trim();
+    const revision =
+      known?.[1] ?? (yield* gitText(["rev-parse", "--verify", "HEAD^{commit}"]))?.trim();
     if (revision === undefined || !OID.test(revision))
       return invalid("The worktree has no readable committed revision.");
     if (expectedRevision !== undefined && expectedRevision !== revision)

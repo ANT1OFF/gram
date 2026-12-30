@@ -39,7 +39,7 @@ describe("gradients", () => {
         for (const depth of [auto, 1]) {
           const shown = gradientAt(gradient, palette.mode, depth);
           for (const leaned of [palette, withGradient(palette, shown)]) {
-            const { colors } = derivePalette(leaned);
+            const colors = leaned === palette ? base : derivePalette(leaned).colors;
             const text = { main: colors.fg, quiet: colors["fg-muted"] };
             const drawn = liftedForPageText(shown, calm, text);
             if (leaned === palette && depth === auto && auto > 0 && drawn !== shown)

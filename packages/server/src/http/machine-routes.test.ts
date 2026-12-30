@@ -15,6 +15,7 @@ import { fingerprintOf, generateHostKey, hostIdOf } from "../host/machine-keys.t
 import { type DialAccess, memoryMachineStore } from "../host/paired-machines.ts";
 import type { HostFolders } from "../host/folders.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
+import { SIGN_IN_FRESH_MS, UPKEEP_FRESH_MS } from "../host/status-check.ts";
 import { HttpServerRequest, HttpServerResponse } from "../platform/unstable.ts";
 import {
   MACHINES_FOLDERS_BROWSE_PATH,
@@ -50,6 +51,7 @@ const post = (
     readonly ssh?: string;
     readonly access?: DialAccess;
     readonly folders?: (id: HostId) => HostFolders;
+    readonly provisionedOnly?: boolean;
   } = {},
 ) =>
   machineManagement(
@@ -61,6 +63,8 @@ const post = (
     undefined,
     options.access,
     options.folders,
+    false,
+    options.provisionedOnly,
   ).pipe(
     Effect.provideService(
       HttpServerRequest.HttpServerRequest,
@@ -128,6 +132,25 @@ const fakeFolders =
       return Effect.succeed({ path: "/home/dev/scratch" });
     },
   });
+
+describe("listing the machines", () => {
+  it.effect("asks them again for the page, not for an embedder's service", () =>
+    Effect.gen(function* () {
+      const real = yield* RemoteHosts.make(memoryMachineStore());
+      const fresh: Array<number | undefined> = [];
+      const hosts: RemoteHosts["Service"] = {
+        ...real,
+        list: (access, freshMs) => {
+          fresh.push(freshMs);
+          return real.list(access, freshMs);
+        },
+      };
+      yield* post(hosts, MACHINES_LIST_PATH, {});
+      yield* post(hosts, MACHINES_LIST_PATH, {}, { provisionedOnly: true });
+      expect(fresh).toEqual([SIGN_IN_FRESH_MS, UPKEEP_FRESH_MS]);
+    }).pipe(Effect.scoped),
+  );
+});
 
 describe("a joined machine's folders, for the local app", () => {
   it.effect("are listed and checked by the machine's host, refusals as the contract's errors", () =>

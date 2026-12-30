@@ -13,6 +13,9 @@ export const ASK_WINDOW_MS = 10 * 60_000;
 /** This many asks in a row refused or left unanswered pause lending to the server. */
 export const REFUSALS_IN_A_ROW = 3;
 
+/** Commands of a server's that may run at once under a yes given beforehand, which no ask holds back. */
+export const RUNNING_UNASKED_MOST = 8;
+
 export type AskOutcome = "allowed" | "refused" | "unanswered" | "withdrawn" | "stopped" | "unasked";
 
 export interface Admitted {
@@ -25,6 +28,8 @@ export interface AskLimits {
    * `settle` it comes with says how it ended; only its first call counts.
    */
   readonly admit: (thread: string) => Admitted | "too-many-requests" | "paused";
+  /** Lets one more command run that nobody was asked about, until it is called; undefined when full. */
+  readonly runUnasked: () => (() => void) | undefined;
   /**
    * Counts a request that was refused before any ask, for its path. These tell a server a little
    * about the disk each time, so they come out of the same allowance as asks.
@@ -48,6 +53,7 @@ export const makeAskLimits = (
   let recent: Array<number> = [];
   let inARow = 0;
   let paused = start.paused;
+  const running = new Set<object>();
   const total = () => [...waiting.values()].reduce((sum, count) => sum + count, 0);
   const overRate = (): boolean => {
     const from = now() - ASK_WINDOW_MS;
@@ -81,6 +87,12 @@ export const makeAskLimits = (
           }
         },
       };
+    },
+    runUnasked: () => {
+      if (running.size >= RUNNING_UNASKED_MOST) return undefined;
+      const one = {};
+      running.add(one);
+      return () => void running.delete(one);
     },
     refusedUnasked: () => {
       if (paused) return "paused";

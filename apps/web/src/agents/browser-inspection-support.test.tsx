@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
-import {
-  BROWSER_INSPECTION_CAPABILITIES,
-  type DesktopPreview,
-  type PreviewState,
-  type SelectedHarnessSupport,
-  type ThreadId,
+import type {
+  DesktopPreview,
+  PreviewState,
+  SelectedHarnessSupport,
+  ThreadId,
 } from "@gram/contracts";
+import { BROWSER_INSPECTION_CAPABILITIES } from "@gram/contracts/link-trust";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 

@@ -30,6 +30,7 @@ const approval: AgentEvent = {
 /** The thread as a check made before its card was asked reads it: no card yet. */
 const before = (real: ThreadStoreShape) => ({
   addThreadWords: real.addThreadWords,
+  noteWorkspaceAct: real.noteWorkspaceAct,
   appendActorEvents: real.appendActorEvents,
   getWorkspace: real.getWorkspace,
   listRequests: () => Effect.succeed([]),

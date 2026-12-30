@@ -13,7 +13,6 @@ import { PR_PROVENANCE_QUERY } from "@gram/git";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import * as fs from "node:fs";
 import * as nodePath from "node:path";
@@ -33,7 +32,6 @@ import {
   atAutonomy,
   collectEvents,
   completeTurn,
-  makeWorld,
   openOrchestrator,
   openOrchestratorAcross,
   outboxOf,
@@ -45,16 +43,9 @@ import {
   waitReal,
   waitSent,
   waitStatus,
-  withServer,
-  type Server,
-  type World,
 } from "./test-harness.ts";
-
-const inServer = <A, E>(body: (world: World) => Effect.Effect<A, E, Server | Scope.Scope>) =>
-  Effect.gen(function* () {
-    const world = yield* makeWorld;
-    return yield* withServer(world, body(world));
-  });
+import { inServer } from "./service-kit.ts";
+import { inLocalWorkerServer } from "./test-local-workers.ts";
 
 /** A tool as the orchestrator's session is bound it, for asking what a gate would ask. */
 const orchestratorTool = (threadId: ThreadId, name: string) =>
@@ -596,9 +587,10 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
         yield* session.callTool("archive_thread", { threadId: made.thread.id });
         yield* settle;
         expect(yield* tool.needsApproval!(BRIEF)).toBe(true);
-        yield* completeTurn(second.session);
-        yield* completeTurn(made.session);
-        expect(yield* tool.needsApproval!(BRIEF)).toBe(false);
+        for (const { session: at } of [second, made]) yield* completeTurn(at);
+        // A session may reopen for a moment as its turn ends, and holds the place until it rests.
+        const rested = Effect.map(tool.needsApproval!(BRIEF), (asks) => !asks);
+        expect(yield* waitReal("their places back", rested)).toBe(true);
       }),
     ),
   );
@@ -606,7 +598,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
   it.effect(
     "stores a worker's report, shows it in the worker, and wakes the orchestrator with it",
     () =>
-      inServer((world) =>
+      inLocalWorkerServer((world) =>
         Effect.gen(function* () {
           const store = yield* ThreadStore;
           const { session, thread, workspaceId } = yield* openOrchestrator(world);
@@ -671,7 +663,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
   );
 
   it.effect("tells a worker nobody is listening once its orchestrator is gone", () =>
-    inServer((world) =>
+    inLocalWorkerServer((world) =>
       Effect.gen(function* () {
         const store = yield* ThreadStore;
         const runtimes = yield* ThreadRuntimes;
@@ -693,7 +685,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
   );
 
   it.effect("lets a worker read its orchestrator's memory while that orchestrator holds it", () =>
-    inServer((world) =>
+    inLocalWorkerServer((world) =>
       Effect.gen(function* () {
         const runtimes = yield* ThreadRuntimes;
         const { session, thread } = yield* openOrchestrator(world);
@@ -730,7 +722,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
   );
 
   it.effect("lets a worker write the memory it can see, from the revision it read", () =>
-    inServer((world) =>
+    inLocalWorkerServer((world) =>
       Effect.gen(function* () {
         const store = yield* ThreadStore;
         const { session } = yield* openOrchestrator(world);
@@ -897,7 +889,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
   );
 
   it.effect("carries a worker's learned fact in its report, within its limit", () =>
-    inServer((world) =>
+    inLocalWorkerServer((world) =>
       Effect.gen(function* () {
         const store = yield* ThreadStore;
         const { session, workspaceId } = yield* openOrchestrator(world);
@@ -1246,7 +1238,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
   );
 
   it.effect("keeps evidence valid when redaction expands a maximum-size field", () =>
-    inServer((world) =>
+    inLocalWorkerServer((world) =>
       Effect.gen(function* () {
         const { session, workspaceId } = yield* openOrchestrator(world);
         const worker = yield* spawn(session, { feature: "redaction" });
@@ -1269,7 +1261,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
   it.effect(
     "omits archived groups and stage notes even in detail unless explicitly requested",
     () =>
-      inServer((world) =>
+      inLocalWorkerServer((world) =>
         Effect.gen(function* () {
           const { session } = yield* openOrchestrator(world);
           const a = yield* spawn(session, { feature: "old" });
@@ -1298,7 +1290,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
   );
 
   it.effect("limits messages per worker, and broadcasts to every live one", () =>
-    inServer((world) =>
+    inLocalWorkerServer((world) =>
       Effect.gen(function* () {
         const { session } = yield* openOrchestrator(world);
         const a = yield* spawn(session, { feature: "mail-trigger", title: "Runner" });
@@ -1432,7 +1424,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
   );
 
   it.effect("queues what it asks to, and for a worker that can't be steered or is idle", () =>
-    inServer((world) =>
+    inLocalWorkerServer((world) =>
       Effect.gen(function* () {
         const fake = yield* FakeAgentControl;
         const { session } = yield* openOrchestrator(world);
@@ -1488,7 +1480,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
   );
 
   it.effect("sends a message with a clientRequestId once, however often the call comes", () =>
-    inServer((world) =>
+    inLocalWorkerServer((world) =>
       Effect.gen(function* () {
         const runtimes = yield* ThreadRuntimes;
         const { session, workspaceId } = yield* openOrchestrator(world);
@@ -1538,7 +1530,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
   );
 
   it.effect("joins a queued message to its earlier one, leaving the user's queued input be", () =>
-    inServer((world) =>
+    inLocalWorkerServer((world) =>
       Effect.gen(function* () {
         const runtimes = yield* ThreadRuntimes;
         const { session, workspaceId } = yield* openOrchestrator(world);
@@ -1593,7 +1585,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
   );
 
   it.effect("steers a message into a worker the user is talking to, without waiting for them", () =>
-    inServer((world) =>
+    inLocalWorkerServer((world) =>
       Effect.gen(function* () {
         const runtimes = yield* ThreadRuntimes;
         const orchestration = yield* Orchestration;
@@ -1935,7 +1927,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
   );
 
   it.effect("keeps a delegated model switch inside the charter's worker models", () =>
-    inServer((world) =>
+    inLocalWorkerServer((world) =>
       Effect.gen(function* () {
         const orchestration = yield* Orchestration;
         const store = yield* ThreadStore;
@@ -2035,7 +2027,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
   it.effect(
     "restart_session asks for another thread unless it is the orchestrator's own worker, never for its own",
     () =>
-      inServer((world) =>
+      inLocalWorkerServer((world) =>
         Effect.gen(function* () {
           const runtimes = yield* ThreadRuntimes;
           const fake = yield* FakeAgentControl;
@@ -2061,18 +2053,27 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
           // Coordination is not an autonomy matter: its own worker needs no card at any level.
           expect(yield* asks(worker.thread.id)).toBe(false);
           expect(yield* asks(stranger.id)).toBe(true);
+          const sessions = () =>
+            fake.sessions.filter((s) => s.options.threadId === worker.thread.id);
+          const prior = sessions().length;
           const full = yield* atAutonomy(thread, "full");
           expect(yield* asks(worker.thread.id)).toBe(false);
           expect(yield* asks(stranger.id)).toBe(true);
 
-          const before = fake.sessions.filter((s) => s.options.threadId === worker.thread.id);
+          // Changing autonomy reloads the worker independently of its orchestrator.
+          yield* waitReal(
+            "worker reloaded at full autonomy",
+            Effect.sync(() => sessions().length > prior),
+          );
+          yield* waitStatus(worker.thread.id, "idle");
+          const before = sessions();
           expect(
             yield* full.callTool("restart_session", { threadId: worker.thread.id }),
           ).toMatchObject({ threadId: worker.thread.id, outcome: "restarting" });
           const restarted = yield* waitReal(
             "the worker's restarted session",
             Effect.sync(() => {
-              const opened = fake.sessions.filter((s) => s.options.threadId === worker.thread.id);
+              const opened = sessions();
               return opened.length > before.length ? opened.at(-1) : undefined;
             }),
           );
@@ -2368,7 +2369,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
   it.effect(
     "answers a worker's question at any autonomy level, and shows the answer in both threads",
     () =>
-      inServer((world) =>
+      inLocalWorkerServer((world) =>
         Effect.gen(function* () {
           const runtimes = yield* ThreadRuntimes;
           const store = yield* ThreadStore;
@@ -2521,7 +2522,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
   );
 
   it.effect("sets stages and groups through the tools, and reads them back in the ledger", () =>
-    inServer((world) =>
+    inLocalWorkerServer((world) =>
       Effect.gen(function* () {
         const store = yield* ThreadStore;
         const { session, workspaceId } = yield* openOrchestrator(world);
@@ -2896,7 +2897,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
   it.effect.each([undefined, "queue", "steer"] as const)(
     "Full Auto sibling sends in mode %s need no card, retain delivery semantics and retry once",
     (mode) =>
-      inServer((world) =>
+      inLocalWorkerServer((world) =>
         Effect.gen(function* () {
           const store = yield* ThreadStore;
           const registry = yield* AppToolRegistry;
@@ -2979,7 +2980,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
   it.effect.each(["supervised", "publish"] as const)(
     "sibling messages at %s need no card: coordination is not an autonomy matter",
     (autonomy) =>
-      inServer((world) =>
+      inLocalWorkerServer((world) =>
         Effect.gen(function* () {
           const store = yield* ThreadStore;
           const registry = yield* AppToolRegistry;
@@ -3010,7 +3011,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
   );
 
   it.effect("Full Auto siblings retain steer fallback and the per-sender rate limit", () =>
-    inServer((world) =>
+    inLocalWorkerServer((world) =>
       Effect.gen(function* () {
         const registry = yield* AppToolRegistry;
         const store = yield* ThreadStore;
@@ -3055,7 +3056,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
   it.effect(
     "Full Auto sibling exemption rejects foreign/archived targets and preserves forced outside cards",
     () =>
-      inServer((world) =>
+      inLocalWorkerServer((world) =>
         Effect.gen(function* () {
           const store = yield* ThreadStore;
           const registry = yield* AppToolRegistry;
@@ -3148,7 +3149,7 @@ describe.skipIf(!hasGit)("orchestrator tools", () => {
   it.effect(
     "Full Auto sibling delivery refuses pauses, and steers into a user's exchange, without cards",
     () =>
-      inServer((world) =>
+      inLocalWorkerServer((world) =>
         Effect.gen(function* () {
           const store = yield* ThreadStore;
           const registry = yield* AppToolRegistry;

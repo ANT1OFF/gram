@@ -7,6 +7,7 @@
     "**/out/**",
     "**/release/**",
     "**/routeTree.gen.ts",
+    "apps/web/src/lib/cn-tables.gen.ts",
     "packages/agents/src/codex/protocol/**",
     "pnpm-lock.yaml",
     "CHANGELOG.md"

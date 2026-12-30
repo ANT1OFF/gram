@@ -18,7 +18,7 @@ export interface AskView {
   /** Vouched for by this app. */
   readonly server: string;
   readonly folderPath: string;
-  /** "You wrote to this thread from this computer at 14:02." */
+  /** "You wrote to this thread from this computer at 14:02.", or that they haven't just now. */
   readonly grantLine: string;
   /**
    * The server's word, each drawn so nothing in it hides. `behind` ones wait under Details; what
@@ -29,6 +29,8 @@ export interface AskView {
     readonly display: CommandDisplay;
     readonly behind?: boolean;
   }>;
+  /** Why the agent says it wants this: its own words, drawn as the server's are and marked as its. */
+  readonly agentSays?: CommandDisplay;
   /** The command, whole; for a read or a listing, the real path; for apps, their names and identities. */
   readonly target: CommandDisplay;
   readonly targetLabel: string;
@@ -89,8 +91,7 @@ export const ANOTHER_PERSON = "Another person wrote or did something in this thr
 /** The same, where nobody is known to have. */
 export const WRITER_UNKNOWN = "Gram can't tell who wrote part of this thread";
 
-const ASKED_EACH_TIME = ", so you are asked each time here. A new thread isn't affected.";
-const STEERS_THE_APP = ". That can steer what its agent does here, for as long as your yes lasts.";
+const STEERS = ". That can steer what its agent does here, for as long as your yes lasts.";
 
 export interface AskViewFor {
   readonly request: AskRequest;
@@ -114,11 +115,18 @@ export const askView = ({ request, machine, local = time, folderChanged }: AskVi
   const { approval } = request;
   const kind = approval.kind;
   const says = [
-    ...(request.reason === undefined || request.reason === ""
-      ? []
-      : [{ label: "Why", display: saying(request.reason) }]),
-    { label: "Thread", display: saying(request.thread.title) },
+    {
+      label: "Thread",
+      display: saying(request.thread.title),
+      ...(request.inChat === true ? { behind: true } : {}),
+    },
     { label: "Workspace", display: saying(approval.workspace), behind: true },
+  ];
+  const agentSays =
+    request.reason === undefined || request.reason === "" ? undefined : saying(request.reason);
+  const heard = [
+    ...says.map(({ display }) => display),
+    ...(agentSays === undefined ? [] : [agentSays]),
   ];
   const where = kind === "exec" ? displayCommand(approval.target) : undefined;
   const warnings: Array<string> = [];
@@ -132,13 +140,10 @@ export const askView = ({ request, machine, local = time, folderChanged }: AskVi
       "The folder's name has letters outside plain English, which can look like others.",
     );
   if (request.othersWrote)
-    warnings.push(
-      (request.anotherPerson === true ? ANOTHER_PERSON : WRITER_UNKNOWN) +
-        (kind === "app" ? STEERS_THE_APP : ASKED_EACH_TIME),
-    );
-  if (says.some(({ display }) => display.hidden))
+    warnings.push((request.anotherPerson === true ? ANOTHER_PERSON : WRITER_UNKNOWN) + STEERS);
+  if (heard.some((display) => display.hidden))
     warnings.push("What the server says has characters you can't see, drawn as codes.");
-  if (says.some(({ display }) => looksAlike(wordsOf(display))))
+  if (heard.some((display) => looksAlike(wordsOf(display))))
     warnings.push("What the server says has letters that can look like others.");
   for (const label of request.use?.commands ?? [])
     warnings.push(
@@ -183,8 +188,12 @@ export const askView = ({ request, machine, local = time, folderChanged }: AskVi
     kind,
     server: approval.origin,
     folderPath: approval.folder,
-    grantLine: `You wrote to this thread from ${machine} at ${local(request.grantIssuedAt)}.`,
+    grantLine:
+      request.grantIssuedAt === 0
+        ? "You haven't written to this thread from here in the last few minutes."
+        : `You wrote to this thread from ${machine} at ${local(request.grantIssuedAt)}.`,
     says,
+    ...(agentSays === undefined ? {} : { agentSays }),
     ...(where === undefined ? {} : { where }),
     target: kind === "exec" || kind === "app" ? request.display : displayCommand(approval.target),
     targetLabel: several ? "The apps" : WORDS[kind].target,

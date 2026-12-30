@@ -30,7 +30,8 @@ import {
   waitSent,
   waitStatus,
 } from "./test-harness.ts";
-import { inServer, texts, sessionsOf } from "./service-kit.ts";
+import { texts, sessionsOf } from "./service-kit.ts";
+import { inLocalWorkerServer as inServer } from "./test-local-workers.ts";
 
 /** A kind outside the contract, for the guards that must refuse one. */
 const UNADMITTED = "unadmitted" as string as AgentKind;

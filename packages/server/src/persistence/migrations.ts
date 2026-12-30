@@ -1,5 +1,7 @@
 import { sideAnswers, sideChats } from "./side-chats.ts";
+import { ownStages } from "./own-stages.ts";
 import { threadWords } from "./thread-words.ts";
+import { wordsSources } from "./words-sources.ts";
 import { withdrawalOutcomes } from "./withdrawal-outcomes.ts";
 import { defaultPeriods } from "./default-period.ts";
 import { defaultAttempts } from "./default-attempt.ts";
@@ -603,6 +605,8 @@ export const migrations = {
   "0032_side_chats": sideChats,
   "0033_side_answers": sideAnswers,
   "0034_thread_words": threadWords,
+  "0035_words_sources": wordsSources,
+  "0036_own_stages": ownStages,
 };
 
 const MOVED: ReadonlyArray<{ readonly from: number; readonly name: string }> = [

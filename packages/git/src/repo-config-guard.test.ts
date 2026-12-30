@@ -1,9 +1,10 @@
+import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import * as nodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { git, STRICT_STATUS_ARGS } from "./exec.ts";
-import { Proc, ProcLive } from "./proc.ts";
+import { MAX_OUTPUT_BYTES, Proc, ProcLive } from "./proc.ts";
 import {
   benignGuardGlobals,
   gitVersionProblem,
@@ -65,6 +66,32 @@ const withSubmodules = () => {
     );
   return { repo, root, ran, modules, plantIn };
 };
+
+/** A repository named `name` with one nested in it as a gitlink, at `inner`, and a folder `sub`. */
+const withNested = (name: string) => {
+  const { repo: made, root, ran, marker } = setup();
+  const repo = nodePath.join(root, name);
+  if (repo !== made) fs.renameSync(made, repo);
+  const inner = nodePath.join(repo, "inner");
+  const sub = nodePath.join(repo, "sub");
+  fs.mkdirSync(inner);
+  fs.mkdirSync(sub);
+  fs.writeFileSync(nodePath.join(sub, "s.md"), "one\n");
+  run(inner, "init", "-q", "-b", "main");
+  fs.writeFileSync(nodePath.join(inner, ".gitattributes"), "*.txt filter=nested\n");
+  fs.writeFileSync(nodePath.join(inner, "n.txt"), "one\n");
+  run(inner, "add", "-A");
+  run(inner, "-c", "user.email=t@example.invalid", "-c", "user.name=T", "commit", "-qm", "n");
+  run(repo, "add", "inner", "sub");
+  run(repo, "commit", "-qm", "gitlink");
+  run(inner, "config", "filter.nested.clean", `touch '${marker("nested-clean")}'; cat`);
+  // Same size, so git has to read the file, through its clean filter, to see the change.
+  fs.writeFileSync(nodePath.join(inner, "n.txt"), "two\n");
+  return { repo, inner, sub, ran, marker };
+};
+
+/** What a filter Gram switched off reads as. */
+const OFF = { status: 0, stdout: "\n" };
 
 describe.skipIf(!hasGit)("Gram's own git and the repository's config", () => {
   it.live("runs nothing the repository's config names, on status, add, diff and log", () =>
@@ -279,6 +306,143 @@ describe.skipIf(!hasGit)("Gram's own git and a submodule's config", () => {
       expect((yield* git(repo, STRICT_STATUS_ARGS)).stdout).toContain("inner");
       expect((yield* git(repo, ["status", "--porcelain"])).status).toBe(0);
       yield* git(repo, ["diff", "HEAD"]);
+      expect(ran()).toEqual([]);
+    }).pipe(provide),
+  );
+
+  it.live("covers the whole worktree from a folder in it", () =>
+    Effect.gen(function* () {
+      const { sub, ran } = withNested("repo");
+      const asked = ["config", "--get", "filter.nested.clean"];
+      expect(yield* git(sub, asked)).toMatchObject(OFF);
+      expect(yield* git(sub, ["--literal-pathspecs", ...asked])).toMatchObject(OFF);
+      const env = { GIT_LITERAL_PATHSPECS: "1" };
+      expect(yield* git(sub, asked, { env })).toMatchObject(OFF);
+      expect((yield* git(sub, STRICT_STATUS_ARGS)).stdout).toContain("inner");
+      expect(ran()).toEqual([]);
+    }).pipe(provide),
+  );
+
+  it.live.skipIf(process.platform === "win32")(
+    "covers a worktree whose name ends in white space",
+    () =>
+      Effect.gen(function* () {
+        for (const name of ["repo ", "repo\t", "repo\r", "repo\n"]) {
+          const { repo, sub, ran } = withNested(name);
+          for (const cwd of [repo, sub]) {
+            const filter = yield* git(cwd, ["config", "--get", "filter.nested.clean"]);
+            expect(filter).toMatchObject(OFF);
+            expect((yield* git(cwd, STRICT_STATUS_ARGS)).stdout).toContain("inner");
+          }
+          expect(ran()).toEqual([]);
+        }
+      }).pipe(provide),
+  );
+
+  it.live("reads each nested repository's own files when the caller names the outer one's", () =>
+    Effect.gen(function* () {
+      const { repo, inner, marker } = withNested("repo");
+      const deep = nodePath.join(inner, "deep");
+      fs.mkdirSync(deep);
+      run(deep, "init", "-q", "-b", "main");
+      run(deep, "config", "user.email", "t@example.invalid");
+      run(deep, "config", "user.name", "T");
+      run(deep, "commit", "-qm", "d", "--allow-empty");
+      run(inner, "add", "deep");
+      run(deep, "config", "filter.deep.clean", `touch '${marker("deep-clean")}'; cat`);
+      const gitDir = nodePath.join(repo, ".git");
+      for (const env of [
+        { GIT_INDEX_FILE: nodePath.join(gitDir, "index") },
+        { GIT_DIR: gitDir, GIT_COMMON_DIR: gitDir, GIT_WORK_TREE: repo },
+      ])
+        for (const filter of ["nested", "deep"])
+          expect(
+            yield* git(repo, ["config", "--get", `filter.${filter}.clean`], { env }),
+          ).toMatchObject(OFF);
+    }).pipe(provide),
+  );
+
+  it.live("answers in a repository whose list of files is longer than a command's usual cap", () =>
+    Effect.gen(function* () {
+      const { repo, sub } = withNested("repo");
+      const blob = run(repo, "rev-parse", "HEAD:sub/s.md").trim();
+      const folder = "f".repeat(200);
+      const lines = Array.from(
+        { length: Math.ceil(MAX_OUTPUT_BYTES / folder.length) },
+        (_, i) => `100644 ${blob}\t${folder}/${i}\n`,
+      );
+      execFileSync("git", ["update-index", "--index-info"], { cwd: repo, input: lines.join("") });
+      for (const cwd of [repo, sub])
+        expect(yield* git(cwd, ["config", "--get", "filter.nested.clean"])).toMatchObject(OFF);
+    }).pipe(provide),
+  );
+
+  it.live("checks past the first 2 MB of a large repository's file list", () =>
+    Effect.gen(function* () {
+      const { repo, ran, marker } = setup();
+      const blob = run(repo, "rev-parse", "HEAD:a.txt").trim();
+      const long = "f".repeat(200);
+      execFileSync("git", ["update-index", "--index-info"], {
+        cwd: repo,
+        input: Array.from({ length: 9_000 }, (_, i) => `100644 ${blob}\tb/${long}${i}\n`).join(""),
+      });
+      // Last in the list, so a list cut short would miss it.
+      const inner = nodePath.join(repo, "z-inner");
+      fs.mkdirSync(inner);
+      run(inner, "init", "-q", "-b", "main");
+      fs.writeFileSync(nodePath.join(inner, ".gitattributes"), "*.txt filter=nested\n");
+      fs.writeFileSync(nodePath.join(inner, "n.txt"), "one\n");
+      run(inner, "add", "-A");
+      run(inner, "-c", "user.email=t@example.invalid", "-c", "user.name=T", "commit", "-qm", "n");
+      run(repo, "add", "z-inner");
+      run(inner, "config", "filter.nested.clean", `touch '${marker("nested-clean")}'; cat`);
+      // Same size, so git has to read the file, through its clean filter, to see the change.
+      fs.writeFileSync(nodePath.join(inner, "n.txt"), "two\n");
+
+      expect((yield* git(repo, STRICT_STATUS_ARGS)).status).toBe(0);
+      expect(ran()).toEqual([]);
+    }).pipe(provide),
+  );
+
+  // Git's answers about a folder are told apart by line, so a line break in its name mixes them.
+  it.live.skipIf(process.platform === "win32")(
+    "runs nothing a nested repository's config names in a folder with a line break in its name",
+    () =>
+      Effect.gen(function* () {
+        const { repo: made, root, ran, marker } = setup();
+        const repo = nodePath.join(root, "re\npo");
+        fs.renameSync(made, repo);
+        const inner = nodePath.join(repo, "inner");
+        fs.mkdirSync(inner);
+        run(inner, "init", "-q", "-b", "main");
+        fs.writeFileSync(nodePath.join(inner, ".gitattributes"), "*.txt filter=nested\n");
+        fs.writeFileSync(nodePath.join(inner, "n.txt"), "one\n");
+        run(inner, "add", "-A");
+        run(inner, "-c", "user.email=t@example.invalid", "-c", "user.name=T", "commit", "-qm", "n");
+        run(repo, "add", "inner");
+        run(repo, "commit", "-qm", "gitlink");
+        run(inner, "config", "filter.nested.clean", `touch '${marker("nested-clean")}'; cat`);
+        fs.writeFileSync(nodePath.join(inner, "n.txt"), "two\n");
+        expect((yield* git(repo, STRICT_STATUS_ARGS)).stdout).toContain("inner");
+        expect(ran()).toEqual([]);
+      }).pipe(provide),
+  );
+
+  it.live("answers in a bare repository, and runs nothing its config names", () =>
+    Effect.gen(function* () {
+      const { repo, root, ran, marker } = setup();
+      const bare = nodePath.join(root, "bare.git");
+      run(root, "clone", "-q", "--bare", repo, bare);
+      run(bare, "config", "core.fsmonitor", `touch '${marker("bare-fsmonitor")}'; false`);
+      run(bare, "config", "diff.planted.command", `touch '${marker("bare-diff")}'; false`);
+      expect((yield* git(bare, ["rev-parse", "--is-bare-repository"])).stdout.trim()).toBe("true");
+      expect((yield* git(bare, ["show", "HEAD"])).stdout).toContain("one");
+      // A submodule's git folder in it: Gram's git has its filter switched off here too.
+      const modules = nodePath.join(bare, "modules", "sub");
+      run(root, "clone", "-q", "--bare", repo, modules);
+      run(modules, "config", "filter.nested.clean", `touch '${marker("bare-nested")}'; cat`);
+      const filter = yield* git(bare, ["config", "--get", "filter.nested.clean"]);
+      expect(filter).toMatchObject({ status: 0, stdout: "\n" });
       expect(ran()).toEqual([]);
     }).pipe(provide),
   );

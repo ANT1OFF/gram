@@ -288,9 +288,15 @@ connector calls gated, whatever the workspace's autonomy says, so that each of t
 the endpoint; turning it on or off takes effect in sessions opened afterwards. Like the outward
 gate, it reads command spellings: it is not a boundary against an agent that pushes by a route
 Gram can't see, which is for whatever holds the credentials to enforce. Not asked yet: a Codex
-agent's connector calls, a routine's own spawn, and the merge an armed `merge_when_ready` makes
+agent's connector calls and the merge an armed `merge_when_ready` makes
 later (it is asked when the merge is armed). A session that was already open when the hook came
 on keeps the gates it opened with until it is next opened.
+
+With hosted features on and both `GRAM_SCHEDULER_URL` and `GRAM_DECISION_HOOK_URL` set, automatic routines
+on owned machines also ask the hook for permission to start. Support the
+[`routineStart` question](EMBEDDING.md#routines) before updating the server. Only a
+200 response containing exactly `{ "mayRun": true }` permits a start. Without a
+hook or an owner, automatic routines run as before.
 
 ### Event sink
 
@@ -304,6 +310,11 @@ each turn's usage, and every decision the hook made.
   highest number the receiver holds, and the next POST starts at `n + 1`, forward or back.
 - Delivery is at least once: a receiver ignores a number it already holds. After a restart the
   server goes on from the last confirmed number, so nothing recorded is skipped.
+- A POST carries `x-gram-can-wait: 1` when all that is unsent happened with nobody at work: a
+  person's computer that came or went (`device.connected`, `device.disconnected`) or a feature's
+  card that moved. A front that holds calls for a sleeping receiver may drop such a POST instead of
+  waking it. The events go again within half a minute, and at once with the next event of any
+  other kind, in the same order.
 - Each start opens with `sink.started`, which lists every open thread, for a receiver to put
   right what a crash kept from being recorded.
   It also lists the cards open now (`openAsks`): any other card a receiver holds open was

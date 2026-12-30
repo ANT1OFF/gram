@@ -3,13 +3,11 @@ import {
   waitViewOf,
   type ThreadId,
   type WaitData,
-  type WaitId,
   type WaitItem,
   type WaitNoteData,
   type WaitView,
   type WaitViewKind,
 } from "@gram/contracts";
-import { useQuery } from "@tanstack/react-query";
 import {
   Check,
   ChevronDown,
@@ -34,6 +32,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 
 import { useApi } from "@/api/context";
+import { useActionStandsFor } from "@/embed/workspace-at";
 import { openContentUrl } from "@/api/open-external";
 import { Hint } from "@/components/hint";
 import { formatRelative, formatStamp } from "@/lib/time";
@@ -48,14 +47,13 @@ import { useRevealStore } from "@/stores/reveal";
 import { useThreadsStore } from "@/stores/threads";
 
 import { useTrayUnfold } from "./tray-unfold";
-import { DismissForm, Ended } from "./waiting-ended";
+import { DismissForm } from "./waiting-ended";
+import { ResolvedLine } from "./waiting-resolved";
 import {
   copyTextOf,
   keptWaits,
   noteShown,
   primaryAction,
-  recentlyResolved,
-  resolvedAs,
   trayLabel,
   trayNames,
   trayViews,
@@ -322,80 +320,21 @@ function useOpenWait(): (threadId: ThreadId, messageId?: string | undefined) => 
   };
 }
 
-function ResolvedLine({
-  threadId,
-  openKey,
-  hidden,
-  now,
-  onReopen,
-}: {
-  threadId: ThreadId;
-  openKey: string;
-  hidden: ReadonlySet<WaitId>;
-  now: number;
-  onReopen: (item: WaitItem) => void;
-}) {
-  const api = useApi();
-  const [open, setOpen] = useState(false);
-  const all = useQuery({
-    queryKey: ["thread.listWaits", threadId, "all", openKey],
-    queryFn: () => api.listWaits(threadId, "all"),
-    placeholderData: (previous) => previous,
-  });
-  const resolved = recentlyResolved(all.data ?? [], now).filter((item) => !hidden.has(item.id));
-  if (resolved.length === 0) return null;
-  return (
-    <li data-testid="waiting-resolved" className="flex flex-col">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="flex items-center gap-1 px-2 py-1 text-meta text-muted-foreground hover:text-foreground"
-      >
-        <ChevronRight
-          aria-hidden
-          className={cn(
-            "size-icon-chip transition-transform duration-(--dur-fast)",
-            open && "rotate-90",
-          )}
-        />
-        Resolved ({resolved.length})
-      </button>
-      {open && (
-        <ul className="flex flex-col">
-          {resolved.map((item) => (
-            <li
-              key={item.id}
-              data-testid="waiting-resolved-item"
-              data-ending={resolvedAs(item)?.ending}
-              className="flex items-center gap-2 px-2 py-1 pl-6 text-meta text-muted-foreground"
-            >
-              <Ended item={item} now={now} />
-              <button
-                type="button"
-                data-testid="waiting-reopen"
-                onClick={() => onReopen(item)}
-                className="ml-auto flex shrink-0 items-center gap-1 hover:text-foreground"
-              >
-                Reopen
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </li>
-  );
-}
-
 /**
  * Under the pane header, above the plan strip: what this thread waits
  * on the user for, on one line with a light attention tint, folded until clicked. Opened, each item
  * has its kind, title, preview and age, with Copy, Open or Answer by kind, Jump to and Done; a row's
  * text expands it in place. Done offers Undo for a while, and once that has passed the agent hears
  * of it; the last day's resolved items can be reopened from the Resolved line. What the helper
- * resolved has an Undo of its own for ten minutes. Absent while nothing waits.
+ * resolved has an Undo of its own for ten minutes. Absent while nothing waits, and where an app in
+ * front of Gram has its own control for the workspace, which lists these.
  */
 export function WaitingTray({ threadId }: { threadId: ThreadId }) {
+  const listed = useActionStandsFor(useThreadsStore((s) => s.byId[threadId]?.thread.workspaceId));
+  return listed ? null : <Tray threadId={threadId} />;
+}
+
+function Tray({ threadId }: { threadId: ThreadId }) {
   const api = useApi();
   const summary = useThreadsStore((s) => s.byId[threadId]);
   const [open, setOpen] = useState(false);

@@ -3,6 +3,7 @@
 // takes up what waited once its worker is done or its workspace resumes.
 import { describe, expect, it } from "@effect/vitest";
 import type { RoutineEvent, RoutineTriggerState } from "@gram/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
@@ -23,12 +24,20 @@ import {
   withServer,
   type World,
 } from "../orchestration/test-harness.ts";
+import { preWakesOf, setMachinesAway } from "../orchestration/test-pre-wake.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { releaseLookOf } from "./events.ts";
 import { lookedElsewhere, outsideLookAt, routineWatchOf } from "./outside-looks.ts";
 import { Routines } from "./routines.ts";
-import { addRoutine, editRoutine, routineNow } from "./test-kit.ts";
+import {
+  addRoutine,
+  editRoutine,
+  ranAfter,
+  routineNow,
+  runNow,
+  workerRoutine,
+} from "./test-kit.ts";
 
 const SLOW = { timeout: 90_000 } as const;
 const MINUTE = 60_000;
@@ -58,6 +67,7 @@ const makeRegistry = () => {
   });
   const shape: RoutineRegistryShape = {
     outside: Effect.succeed(true),
+    mayRun: () => Effect.succeed(true),
     watchedSince: (key: string, watch: RoutineWatch) => {
       const found = since.get(key);
       return found?.watch === JSON.stringify(watch) ? found.at : undefined;
@@ -323,6 +333,180 @@ describe.skipIf(!hasGit)("a release's look across a restart", () => {
 });
 
 describe.skipIf(!hasGit)("a routine whose person is gone", () => {
+  it.effect(
+    "skips manual wakes, asks once during a machine wait and rechecks at dispatch",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        let checks = 0;
+        const shape = {
+          ...makeRegistry().shape,
+          mayRun: () =>
+            Effect.sync(() => {
+              checks++;
+              return true;
+            }),
+        };
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const { workspaceId, project } = yield* openOrchestrator(world);
+            world.owners = new Map([["local", "ada"]]);
+            const { id } = yield* workerRoutine(workspaceId, project.id);
+            yield* setMachinesAway(world, true);
+            yield* Effect.flip(runNow(id));
+            expect(checks).toBe(0);
+            yield* TestClock.adjust("1 hour");
+            yield* waitReal(
+              "the machine wait",
+              routineNow(id).pipe(Effect.map((each) => each.machine?.askedAt)),
+            );
+            yield* TestClock.adjust("20 seconds");
+            expect(checks).toBe(1);
+            yield* setMachinesAway(world, false);
+            yield* TestClock.adjust("5 seconds");
+            yield* workersAt(id, 1);
+            expect(checks).toBe(2);
+          }),
+        ).pipe(Effect.provideService(RoutineRegistry, shape));
+      }),
+    SLOW,
+  );
+
+  it.effect(
+    "keeps an unanswered run due without blocking Run now or another check",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const waiting = yield* Deferred.make<void>();
+        let checks = 0;
+        const shape = {
+          ...makeRegistry().shape,
+          mayRun: () =>
+            Effect.gen(function* () {
+              checks++;
+              if (checks === 1) {
+                yield* Deferred.await(waiting);
+                return undefined;
+              }
+              return true;
+            }),
+        };
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const { workspaceId, project } = yield* openOrchestrator(world);
+            world.owners = new Map([["local", "ada"]]);
+            const nightly = yield* workerRoutine(workspaceId, project.id);
+            const manual = yield* workerRoutine(
+              workspaceId,
+              project.id,
+              { every: "hours", hours: 2 },
+              "Manual",
+            );
+            yield* TestClock.adjust("1 hour");
+            yield* waitReal(
+              "the host asked",
+              Effect.sync(() => (checks === 1 ? true : undefined)),
+            );
+            const sent = yield* runNow(manual.id);
+            expect(sent.lastRun?.outcome).toBe("started");
+            expect(checks).toBe(1);
+            yield* Deferred.succeed(waiting, undefined);
+            yield* settle;
+            expect((yield* routineNow(nightly.id)).lastRun).toBeUndefined();
+            expect(yield* workersOf(nightly.id)).toEqual([]);
+            yield* TestClock.adjust("1 minute");
+            expect((yield* ranAfter(nightly.id, nightly.nextRunAt!)).lastRun?.outcome).toBe(
+              "started",
+            );
+            expect(checks).toBe(2);
+          }),
+        ).pipe(Effect.provideService(RoutineRegistry, shape));
+      }),
+    SLOW,
+  );
+
+  it.effect(
+    "gives up after ten minutes without an answer and leaves the next slot armed",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        let checks = 0;
+        const shape = {
+          ...makeRegistry().shape,
+          mayRun: () =>
+            Effect.sync(() => {
+              checks++;
+              return undefined;
+            }),
+        };
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const { workspaceId, project } = yield* openOrchestrator(world);
+            world.owners = new Map([["local", "ada"]]);
+            const nightly = yield* workerRoutine(workspaceId, project.id);
+            yield* TestClock.adjust("69 minutes");
+            yield* settle;
+            expect((yield* routineNow(nightly.id)).lastRun).toBeUndefined();
+            yield* TestClock.adjust("1 minute");
+            const missed = yield* ranAfter(nightly.id, nightly.nextRunAt!);
+            expect(missed.lastRun?.outcome).toBe("failed");
+            expect(missed.lastRun?.detail).toContain("host didn't answer");
+            expect(missed.nextRunAt).toBeGreaterThan(missed.lastRun!.at);
+            expect(yield* workersOf(nightly.id)).toEqual([]);
+            expect(checks).toBe(10);
+          }),
+        ).pipe(Effect.provideService(RoutineRegistry, shape));
+      }),
+    SLOW,
+  );
+
+  it.effect(
+    "records a failed run before the outside list has turned it off, then checks again next time",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        const registry = makeRegistry();
+        let allowed = false;
+        const checked: Array<string | undefined> = [];
+        const shape = {
+          ...registry.shape,
+          mayRun: (_threadId: string, person: string | undefined) =>
+            Effect.sync(() => {
+              checked.push(person);
+              return allowed;
+            }),
+        };
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const { workspaceId, project } = yield* openOrchestrator(world);
+            world.owners = new Map([["local", "run/digest"]]);
+            world.machinePeople = new Map([["local", "person-1"]]);
+            const nightly = yield* workerRoutine(workspaceId, project.id);
+            yield* TestClock.adjust("1 hour");
+            const missed = yield* ranAfter(nightly.id, nightly.nextRunAt!);
+            expect(missed.lastRun?.outcome).toBe("failed");
+            expect(missed.lastRun?.detail).toContain("no longer has access");
+            expect(yield* workersOf(nightly.id)).toEqual([]);
+            yield* setMachinesAway(world, true);
+            yield* TestClock.adjust("1 hour");
+            const blocked = yield* ranAfter(nightly.id, missed.nextRunAt!);
+            expect(blocked.lastRun?.outcome).toBe("failed");
+            expect(preWakesOf(world).filter((ask) => ask.why === "routine")).toEqual([]);
+            yield* setMachinesAway(world, false);
+            allowed = true;
+            yield* TestClock.adjust("1 hour");
+            yield* workersAt(nightly.id, 1);
+            expect(checked).toEqual(["person-1", "person-1", "person-1"]);
+          }),
+        ).pipe(Effect.provideService(RoutineRegistry, shape));
+      }),
+    SLOW,
+  );
+
   it.effect(
     "is told of with its person, and once turned off runs for neither its time nor its event",
     () =>

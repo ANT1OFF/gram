@@ -1,4 +1,10 @@
-import { InvalidState, ThreadNotFound, type ThreadId } from "@gram/contracts";
+import {
+  fieldsOf,
+  InvalidState,
+  type MessageStatus,
+  ThreadNotFound,
+  type ThreadId,
+} from "@gram/contracts";
 import { createHash } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -25,7 +31,8 @@ interface ReceiptRow {
  * Reserve before touching the agent, finish before acknowledging. Work belongs to the store
  * scope, so a dropped socket cannot cancel it; shutting down the server still can. A crash can
  * leave an uncertain reservation: refuse its retry instead of guessing that an external agent
- * didn't take the input. Completed results survive boot.
+ * didn't take the input. Completed results survive boot. `standing` says where the message sent
+ * under an id stands, without sending it (`MessageStatus`).
  */
 export const makeMessageReceipts = (
   sql: SqlClient.SqlClient,
@@ -33,7 +40,7 @@ export const makeMessageReceipts = (
   commitReservation: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E | SqlError, R>,
 ) => {
   const locks = new Map<string, { semaphore: Semaphore.Semaphore; refs: number }>();
-  return <A, E, R>(
+  const receipt = <A, E, R>(
     threadId: ThreadId,
     clientMessageId: string,
     request: unknown,
@@ -113,4 +120,22 @@ export const makeMessageReceipts = (
         ),
       );
     }).pipe(Effect.forkIn(scope), Effect.flatMap(Fiber.join));
+
+  const standing = (threadId: ThreadId, clientMessageId: string): Effect.Effect<MessageStatus> =>
+    Effect.gen(function* () {
+      const [row] = yield* sql<ReceiptRow>`SELECT fingerprint, outcome FROM message_receipts
+        WHERE thread_id = ${threadId} AND client_message_id = ${clientMessageId}`;
+      const underWay = locks.has(JSON.stringify([threadId, clientMessageId]));
+      if (row === undefined) return { state: underWay ? "underWay" : "none" } as const;
+      if (row.outcome === null) return { state: underWay ? "underWay" : "unfinished" } as const;
+      const outcome = decodeOutcome(row.outcome);
+      const refusal = fieldsOf(outcome.value);
+      if (outcome.ok || refusal.get("kept") !== undefined) return { state: "taken" } as const;
+      const message = refusal.get("message");
+      return {
+        state: "refused",
+        ...(typeof message === "string" ? { message } : {}),
+      } as const;
+    }).pipe(Effect.orDie);
+  return Object.assign(receipt, { standing });
 };

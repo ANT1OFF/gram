@@ -7,7 +7,6 @@ import {
   type OrchestratorCharter,
   PauseAtLimitPct,
   WorkerPackingDefault,
-  workerPackingOf,
   WorkersPerMachine,
 } from "./workspaces.ts";
 
@@ -27,8 +26,7 @@ const SCALARS: Readonly<
   },
   "workspace.workerPacking": {
     schema: WorkerPackingDefault,
-    expected: `expected one of ${WorkerPackingDefault.literals.join(", ")}, or null for orchestrator`,
-    unset: "orchestrator",
+    expected: `expected one of ${WorkerPackingDefault.literals.join(", ")}, or null for the provider default`,
   },
   "workspace.workersPerMachine": {
     schema: WorkersPerMachine,
@@ -74,7 +72,8 @@ export const PACKING_ROWS: ReadonlyArray<{
   {
     key: "workspace.workerPacking",
     label: "Where workers run by default",
-    read: (charter) => (charter === undefined ? undefined : workerPackingOf(charter)),
+    read: (charter) => charter?.workerPacking,
+    unset: "provider default",
   },
   {
     key: "workspace.workersPerMachine",

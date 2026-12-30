@@ -25,6 +25,8 @@ export interface AskSurface {
 /** A longer yes the app offers beside the plain one. */
 export interface AskChoice {
   readonly label: string;
+  /** What it allows from now on, for the record of this request. */
+  readonly as?: "hour" | "always";
   /** Has the person confirm it, and answers whether it holds: then this ask is allowed too. */
   readonly take: () => Promise<boolean>;
 }
@@ -39,7 +41,7 @@ export interface AskQueueOptions {
 }
 
 export interface AskQueue {
-  /** The gate's `ask`. `choices` are left out where the server says that another person wrote too, or may have. */
+  /** The gate's `ask`, with the longer yeses to offer beside it. */
   readonly ask: (
     request: AskRequest,
     withdrawn: AbortSignal,
@@ -167,7 +169,11 @@ export const makeAskQueue = (options: AskQueueOptions): AskQueue => {
   const take = async (show: string, item: Waiting, choice: AskChoice) => {
     const taken = await choice.take().catch(() => false);
     if (onScreen?.state !== "asking" || onScreen.show !== show) return;
-    if (taken) return settle(item, item.yes);
+    if (taken)
+      return settle(
+        item,
+        item.yes.allowed && choice.as !== undefined ? { ...item.yes, as: choice.as } : item.yes,
+      );
     onScreen = { state: "asking", show, item, shownAt: options.elapsed() };
     options.surface.again(show);
   };
@@ -182,12 +188,11 @@ export const makeAskQueue = (options: AskQueueOptions): AskQueue => {
 
   return {
     ask: (request, withdrawn, choices = []) => {
-      const offered = request.othersWrote ? [] : choices;
       const view = () => ({
         ...options.view(request),
-        ...(offered.length === 0 ? {} : { choices: offered.map(({ label }) => label) }),
+        ...(choices.length === 0 ? {} : { choices: choices.map(({ label }) => label) }),
       });
-      return wait(view, { allowed: true, hash: request.hash }, withdrawn, offered);
+      return wait(view, { allowed: true, hash: request.hash }, withdrawn, choices);
     },
     offer: async (view, withdrawn) =>
       (await wait(() => view, { allowed: true, hash: "" }, withdrawn)).allowed,

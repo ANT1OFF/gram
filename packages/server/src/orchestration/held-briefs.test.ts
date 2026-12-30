@@ -14,8 +14,10 @@ import * as Fiber from "effect/Fiber";
 import type * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import { AppToolRegistry } from "../app-tools/registry.ts";
+import { ActingPerson } from "../embedding/person.ts";
 import { hasGit } from "../git/test-repo.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
+import { SqlClient } from "../platform/unstable.ts";
 import { ThreadPlans } from "../plans/service.ts";
 import { FakeAgentControl, type FakeSession } from "../runtime/fake-agent.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
@@ -457,6 +459,57 @@ describe.skipIf(!hasGit)("holding low-priority briefs near a limit", () => {
         }),
       ),
     { timeout: 90_000 },
+  );
+
+  it.effect.each([
+    ["as it was held", true, { writers: ["bo", "dee"], untold: false }],
+    // A release from before this kept nothing of it, so all of it counts, as of when it starts.
+    ["held by an older release", false, { writers: ["ada", "cy"], untold: true }],
+  ] as const)("starts one with the words in it, %s", ([, kept, besides]) =>
+    inServer((world) =>
+      Effect.gen(function* () {
+        const [orchestration, store, sql] = [
+          yield* Orchestration,
+          yield* ThreadStore,
+          yield* SqlClient.SqlClient,
+        ];
+        const { thread, workspaceId } = yield* openOrchestrator(world);
+        const holds = (writers: ReadonlyArray<string>, untold: boolean) =>
+          sql`UPDATE thread_words
+            SET words = ${JSON.stringify({ people: writers, unknown: untold, writers, untold })}
+            WHERE thread_id = ${thread.id}`;
+        const charter = { ...DEFAULT_CHARTER, pauseAtLimitPct: 80, workerBriefFooter: "Bo's." };
+        const session = yield* rechartered(thread.id, workspaceId, charter).pipe(
+          Effect.provideService(ActingPerson, "bo"),
+        );
+        yield* report(session, 0.85);
+        const runtimes = yield* ThreadRuntimes;
+        yield* runtimes
+          .send(thread.id, { text: "Dee's." })
+          .pipe(Effect.provideService(ActingPerson, "dee"));
+        yield* waitReal("her message", store.messagesWith(thread.id, ["Dee's."], "user"));
+        yield* holds(["ada"], false);
+        const { id } = (yield* lowCall(session, "docs", { userMessages: 1 })) as HeldSpawn;
+        // Then his footer goes, and others write to the orchestrator before it starts.
+        yield* rechartered(thread.id, workspaceId, { ...charter, workerBriefFooter: "" }).pipe(
+          Effect.provideService(ActingPerson, "ada"),
+        );
+        yield* holds(["ada", "cy"], true);
+        if (!kept)
+          yield* sql`UPDATE orchestration_outbox
+            SET data = json_remove(data, '$.heldBriefs[0].input.briefWords')`;
+        yield* orchestration.releaseHeldBrief(workspaceId, id);
+        const [worker] = yield* waitReal(
+          "its worker",
+          Effect.map(workersOn(workspaceId, "docs"), (found) => found.length > 0 && found),
+        );
+        yield* waitSent(worker!.id, 1);
+        expect(yield* store.threadWords(worker!.id, thread.id)).toMatchObject(besides);
+        expect((yield* store.threadWords(worker!.id)).writers.toSorted()).toEqual(
+          kept ? ["ada", "bo", "dee"] : ["ada", "cy"],
+        );
+      }),
+    ),
   );
 
   it.effect(

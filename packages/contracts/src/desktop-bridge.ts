@@ -1136,6 +1136,10 @@ export interface DesktopBridge extends DesktopWindows {
  * confirms it in a dialog the app draws itself, and answers only how that ended, never the login.
  * Absent from shells older than it.
  *
+ * `speech` is local dictation for the page, with the same calls as the app's own page has. The app
+ * decides what each needs: opening a session may be refused without a key or button the person just
+ * pressed, and fetching or deleting a model may be asked about by the app itself. Absent where the app has no dictation for it.
+ *
  * `window` is there when the page draws up to the window's top edge, under macOS's window buttons,
  * and has to keep room for them. Absent where the window has a title bar of its own.
  */
@@ -1144,7 +1148,31 @@ export interface HostedSiteBridge {
   turnNote?(threadId: string): Promise<HostedSiteTurnNote | null>;
   turnGrantLater?(threadId: string): Promise<HostedSiteTurnNote | null>;
   sendAgentLogin?(request: { readonly agent: HostedSiteAgent }): Promise<HostedSiteAgentLogin>;
+  readonly speech?: DesktopSpeech;
   readonly window?: Pick<DesktopBridge, "platform" | "zoomFactor" | "fullScreen">;
+  readonly asks?: HostedSiteAsks;
+}
+
+/**
+ * Where a thread's page keeps the place of something this computer asks its person
+ * (`ApprovalRequest.onDevice`). The app draws the ask there itself, over the page, which can't read,
+ * cover or answer it. The page says where the place is and hears how tall to make it, no more.
+ */
+export interface HostedSiteAsks {
+  /** The keys that move the focus into the ask, which only the app does ("mod+shift+j"). */
+  readonly keys: string;
+  /** Said once, as the page loads: without it the app draws its asks where it did before. */
+  keepsPlaces(): void;
+  /**
+   * The place's box in the page's pixels, while it is whole in sight and still, said again at least
+   * once a second; `null` while it isn't. Answers how tall the ask wants to be, 0 before it is known,
+   * and `null` where this computer isn't asking that.
+   */
+  place(
+    requestId: string,
+    box: { x: number; y: number; width: number; height: number } | null,
+  ): Promise<number | null>;
+  onTall(told: (ask: { readonly requestId: string; readonly height: number }) => void): () => void;
 }
 
 /** What `turnNote` and `turnGrantLater` answer: a grant, or why there is none. */

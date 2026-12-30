@@ -214,7 +214,10 @@ export const sharedFolderTools = (
             : {
                 ...(state.checkedAt === undefined
                   ? { compared: "not yet: this machine's first round is still under way" }
-                  : { comparedAt: iso(state.checkedAt) }),
+                  : {
+                      comparedAt: iso(state.checkedAt),
+                      note: "Counts are from the last comparison. Files written since then may still be unsent, even when both counts are zero.",
+                    }),
                 ...(state.arrived === undefined ? {} : { arrived: state.arrived }),
                 ...(state.standIns === undefined || state.standIns === 0
                   ? {}

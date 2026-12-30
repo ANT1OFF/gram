@@ -10,6 +10,7 @@ import {
 } from "@gram/contracts";
 import type { ProcShape } from "@gram/git";
 import * as Clock from "effect/Clock";
+import { ChangeHolds } from "../persistence/words-sources.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
@@ -98,6 +99,8 @@ export const listedForOrchestrator = (
 };
 
 export interface WorkerMachineToolsDeps {
+  /** The turns heavy steps take (`makeWorkerHeavyTurns`), shared with `start_job`. */
+  readonly heavyTurns?: Effect.Success<ReturnType<typeof makeHeavyTurns>> | undefined;
   readonly sandbox: WorkerSandboxDeps;
   readonly runtimes: Pick<ThreadRuntimesShape, "status" | "sendNotice"> &
     Partial<Pick<ThreadRuntimesShape, "relocate" | "startSession" | "updateThread">>;
@@ -119,12 +122,47 @@ export interface WorkerMachineToolsDeps {
   };
 }
 
+/** The turns heavy steps take on the machines `sandbox` knows (`heavy-turns-coordinator.ts`). */
+export const makeWorkerHeavyTurns = ({
+  sandbox,
+  runtimes,
+  fallbackWake,
+}: Pick<WorkerMachineToolsDeps, "sandbox" | "runtimes" | "fallbackWake">) => {
+  const { store, joined } = sandbox;
+  return makeHeavyTurns({
+    machineOf: (caller) =>
+      store.getThread(caller).pipe(
+        Effect.map((thread) => {
+          const host = hostOf(effectiveCheckout(thread));
+          const machine = joined().find((each) => each.id === host);
+          return machine?.onDemand === undefined
+            ? undefined
+            : { name: machine.name, fixed: machine.onDemand !== "worker" };
+        }),
+        Effect.orElseSucceed(() => undefined),
+      ),
+    charterOf: (caller) =>
+      charterOf(store, caller, "request_resources").pipe(Effect.orElseSucceed(() => undefined)),
+    resize: (caller, input) => requestWorkerResize(sandbox, caller, input),
+    runtimes,
+    fallbackWake,
+    titleOf: (thread, reader) =>
+      Effect.all([store.getThread(thread), store.getThread(reader)]).pipe(
+        Effect.map(([holder, asking]) =>
+          holder.spawnedBy?.threadId === asking.spawnedBy?.threadId ? holder.title : undefined,
+        ),
+        Effect.orElseSucceed(() => undefined),
+      ),
+  });
+};
+
 /**
  * The tools an orchestrator and its workers look after hosted machines with: `request_resources`
  * (a worker's machine holds more for a heavy step), `worker_machines` (which machines, who is
  * on each, how much room) and `move_worker` (one of its workers, to another machine).
  */
 export const makeWorkerMachineTools = ({
+  heavyTurns: given,
   sandbox,
   runtimes,
   workerSandbox,
@@ -144,26 +182,7 @@ export const makeWorkerMachineTools = ({
         .pipe(Effect.mapError(() => failWith(tool)(`No thread ${id} can be read.`)));
     const atRestOrNot = statusReader(runtimes);
 
-    const heavyTurns = yield* makeHeavyTurns({
-      machineOf: (caller) =>
-        store.getThread(caller).pipe(
-          Effect.map((thread) => {
-            const host = hostOf(effectiveCheckout(thread));
-            return joined().find((each) => each.id === host && each.onDemand === "worker")?.name;
-          }),
-          Effect.orElseSucceed(() => undefined),
-        ),
-      charterOf: (caller) =>
-        charterOf(store, caller, "request_resources").pipe(Effect.orElseSucceed(() => undefined)),
-      resize: (caller, input) => requestWorkerResize(sandbox, caller, input),
-      runtimes,
-      fallbackWake,
-      titleOf: (thread) =>
-        store.getThread(thread).pipe(
-          Effect.map((each) => each.title),
-          Effect.orElseSucceed(() => undefined),
-        ),
-    });
+    const heavyTurns = given ?? (yield* makeWorkerHeavyTurns({ sandbox, runtimes, fallbackWake }));
 
     const view = (caller: ThreadId) =>
       Effect.gen(function* () {
@@ -292,7 +311,8 @@ export const makeWorkerMachineTools = ({
           ...(asWorker
             ? {}
             : {
-                default: workerPackingOf(charter),
+                default:
+                  source === undefined ? "orchestrator" : workerPackingOf(charter, offer?.packing),
                 ...(charter?.workersPerMachine === undefined
                   ? {}
                   : { workersPerMachine: charter.workersPerMachine }),
@@ -348,7 +368,10 @@ export const makeWorkerMachineTools = ({
                 heavyStepsSet: { value, by: "orchestrator", at, reason },
               };
             })
-            .pipe(Effect.mapError((error) => failWith(tool)(error.message)));
+            .pipe(
+              Effect.provideService(ChangeHolds, []),
+              Effect.mapError((error) => failWith(tool)(error.message)),
+            );
           return {
             heavySteps: value,
             said:

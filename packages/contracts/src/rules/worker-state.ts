@@ -112,15 +112,12 @@ const turnLive = (live: WorkerLive): boolean =>
 
 /**
  * A worker's state from its base and its thread's status and requests, the last half of
- * `workerState`. Live activity and a request waiting on the user both beat parking: a parked
- * worker reads `archived` only at rest with nothing waiting on the user.
+ * `workerState`. A parked worker reads `archived` whatever its session does: the row's status and
+ * pending requests say what goes on in it.
  */
 export const withLive = (base: WorkerStateBase, live: WorkerLive): WorkerState => {
+  if (base.parked === true) return "archived";
   const waiting = waitsOnUser(live);
-  if (base.parked === true) {
-    if (waiting) return "needsUser";
-    if (!turnLive(live)) return "archived";
-  }
   if (base.state === "merged") return waiting ? "needsUser" : "merged";
   if (live.status === "error") return "error";
   if (base.failureStands === true && (live.status === "cold" || live.status === "idle"))
@@ -133,9 +130,9 @@ export const withLive = (base: WorkerStateBase, live: WorkerLive): WorkerState =
 /**
  * Where a worker stands. The first rule that holds wins, most specific first:
  *
- * 1. `archived`: the thread is parked and at rest, and nothing waits on the user. A request it
- *    raises reads `needsUser`, and a turn it runs reads as it would unparked: live activity is
- *    never hidden by parking.
+ * 1. `archived`: the thread is parked. A session that starts, runs or asks in it doesn't bring it
+ *    back, so it reads the same meanwhile; the status and requests beside it say what goes on, and
+ *    it counts as live work while they do (`workerHasOngoingWork`).
  * 2. `merged`: its PRs are merged, or the thread was completed because its PR merged, and none of
  *    its PRs is open: an open PR wins over a completion (`anyPrOpen`), as it does in the sidebar.
  *    Nor is it merged once reopened since those merges: it falls through to what it does now.

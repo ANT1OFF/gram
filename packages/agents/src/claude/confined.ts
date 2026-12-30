@@ -1,3 +1,5 @@
+import type { OpenSessionOptions } from "../host.ts";
+import { withPeerMessaging } from "./env.ts";
 import type { HookJSONOutput } from "@anthropic-ai/claude-agent-sdk";
 
 /**
@@ -39,4 +41,16 @@ export const deniedCall = (reason: string): HookJSONOutput => ({
     permissionDecision: "deny",
     permissionDecisionReason: reason,
   },
+});
+
+/** The child's variables for a session opened with `o`; `baseUrl` is an operator's model address. */
+export const sessionEnv = (
+  childEnv: Readonly<Record<string, string>>,
+  o: Pick<OpenSessionOptions, "peerMessaging" | "pinCwd" | "confineWrites">,
+  baseUrl: string | undefined,
+): Record<string, string> => ({
+  ...(o.peerMessaging === true ? withPeerMessaging(childEnv) : childEnv),
+  ...(o.pinCwd === true ? { CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: "1" } : {}),
+  ...(baseUrl === undefined ? {} : { ANTHROPIC_BASE_URL: baseUrl }),
+  ...(o.confineWrites === true ? CONFINED_MCP.env : {}),
 });

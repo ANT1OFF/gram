@@ -14,6 +14,7 @@ import { StrictMode, useMemo } from "react";
 import { createRoot } from "react-dom/client";
 
 import { ApiProvider, createApi } from "@/api/context";
+import { setPagePerson } from "@/api/page-person";
 import { setServerBase } from "@/api/server-base";
 import type { Api } from "@/api/types";
 import { installKeyboard } from "@/keyboard/registry";
@@ -25,6 +26,7 @@ import { createAppRouter } from "@/router";
 import { TranscriptViewContext } from "@/thread/transcript-view";
 import { routeTree } from "@/routeTree.gen";
 import { whenIdleAfterPaint } from "@/shell/preload-after-paint";
+import { useDraftStore } from "@/stores/drafts";
 
 import type {
   GramHandle,
@@ -36,6 +38,8 @@ import type {
   UseShellLocation,
 } from "./contract";
 import { carryMessages } from "./carried-messages";
+import { forgetUnsent } from "./forget-unsent";
+import { keepVoiceOnDevice } from "./device-voice";
 import { ChatScreen, preloadChatScreen } from "./chat-screen";
 import { hearOpenThread } from "./open-thread";
 import { EMPTY_SHELL, routeProblem, shellFor, useEmbedShell } from "./store";
@@ -104,6 +108,8 @@ export const mountGram: MountGram = async (options) => {
   let opened: Api | undefined;
   try {
     setServerBase(mock ? undefined : options.server?.base);
+    setPagePerson(options.person);
+    void useDraftStore.persist.rehydrate();
     setAppBasePath(options.basePath);
     installHostTheme(document, options.theme);
     installLookDefaults(options.defaults);
@@ -132,7 +138,8 @@ export const mountGram: MountGram = async (options) => {
     const hosted = embeddingOn(settings);
     const shell: ShellContributions = shellFor(settings, options.shell);
     installHostedSkins(shell.companionSkins, options.defaults?.companion);
-    const api = shell.messages === undefined ? gram : carryMessages(gram, shell.messages);
+    const heard = options.voice === "device" ? keepVoiceOnDevice(gram) : gram;
+    const api = shell.messages === undefined ? heard : carryMessages(heard, shell.messages);
 
     const queryClient = new QueryClient();
     const router = createAppRouter(queryClient, {
@@ -149,6 +156,7 @@ export const mountGram: MountGram = async (options) => {
       attention: shell.attention,
       threadsPage: shell.threadsPage ?? {},
       machines: shell.machines ?? {},
+      signedInAs: shell.signedInAs,
       models: shell.models ?? {},
       palette: shell.palette ?? {},
       newEntry: shell.newEntry,
@@ -160,6 +168,7 @@ export const mountGram: MountGram = async (options) => {
       repositories: shell.repositories,
       environments: shell.environments,
       settings: shell.settings ?? {},
+      voice: shell.voice,
       workspaceAction: shell.workspaceAction,
       chrome: options.chrome === "pane" ? "pane" : "window",
       frame: shell.frame,
@@ -213,6 +222,7 @@ export const mountGram: MountGram = async (options) => {
         if (hosted) setThreadNotice(threadId, notice);
       },
       clearThreadNotice,
+      forgetUnsent,
       look: personLook(themeStore),
       navigate: (to) => router.navigate({ to }),
       unmount: () => {

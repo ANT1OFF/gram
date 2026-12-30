@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import * as Predicate from "effect/Predicate";
 import { branchTipPath } from "./branch-tip.ts";
 import { ghApi, git } from "./exec.ts";
-import { CI_LANES, ciDiffArgs, ciLanes, DOCUMENTATION_POLICY } from "./ci-policy.ts";
+import { CI_LANES, ciDiffArgs, ciPlan, focusedBrowser, DOCUMENTATION_POLICY } from "./ci-policy.ts";
 import { remoteGit } from "./remote-git.ts";
 
 const Names = Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(100));
@@ -18,6 +18,7 @@ const Policy = Schema.Struct({
         Schema.isMinLength(1),
         Schema.isMaxLength(100),
       ),
+      focusedBrowser: Schema.optionalKey(Schema.Boolean),
       docsJobs: Schema.optionalKey(
         Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1), Schema.isMaxLength(100)),
       ),
@@ -173,7 +174,7 @@ type DeclaredPolicy = typeof Policy.Type;
 const laneDiff = (dir: string, base: string, head: string) =>
   Effect.gen(function* () {
     const diff = git(dir, ciDiffArgs(base, head)).pipe(
-      Effect.map((out) => (out.status === 0 && !out.truncated ? ciLanes(out.stdout) : undefined)),
+      Effect.map((out) => (out.status === 0 && !out.truncated ? ciPlan(out.stdout) : undefined)),
       Effect.catchDefect(() => Effect.succeed(undefined)),
       Effect.orElseSucceed(() => undefined),
     );
@@ -191,7 +192,7 @@ const laneDiff = (dir: string, base: string, head: string) =>
       Effect.catchDefect(() => Effect.void),
       Effect.ignore,
     );
-    return (yield* diff) ?? new Set(CI_LANES);
+    return (yield* diff) ?? { lanes: new Set(CI_LANES), focused: false };
   });
 
 const verifyAgainst = (
@@ -203,10 +204,10 @@ const verifyAgainst = (
 ) =>
   Effect.gen(function* () {
     if (policy === undefined && badge.requiredChecks !== undefined) return "passing" as const;
-    const lanes =
+    const { lanes, focused } =
       policy?.documentationPolicy === DOCUMENTATION_POLICY
         ? yield* laneDiff(laneDir, badge.baseRefOid, badge.headRefOid)
-        : new Set(CI_LANES);
+        : { lanes: new Set(CI_LANES), focused: false };
     const docs = lanes === "docs";
     const latest = yield* latestRuns(cwd, repo, badge);
     const required =
@@ -299,6 +300,7 @@ const verifyAgainst = (
         requiredJobs = workflow.docsJobs;
         usedDocs = true;
       }
+      const partial = focused && focusedBrowser(badge.headRef, workflow);
       for (const name of requiredJobs) {
         const matches = jobs.filter((job) => job["name"] === name);
         if (matches.length === 0) {
@@ -309,6 +311,8 @@ const verifyAgainst = (
           if (!jobIdentityMatches(job, run, badge.headRefOid))
             throw new Error("Merge CI job identity mismatch");
           if (job["status"] !== "completed") result = "pending";
+          else if (partial && /^e2e [2-8]\/8$/.test(name) && job["conclusion"] === "skipped")
+            continue;
           else if (job["conclusion"] !== "success") return "failing" as const;
         }
       }

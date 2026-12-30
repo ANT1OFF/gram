@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { ThreadId } from "@gram/contracts";
+import { ThreadId } from "@gram/contracts/core";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 

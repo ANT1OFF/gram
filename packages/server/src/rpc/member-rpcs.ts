@@ -190,6 +190,7 @@ export const MEMBER_RPCS: ReadonlySet<string> = new Set([
   "thread.resumeAfterMachineLost",
   "thread.resumeLimitWait",
   "thread.rewind",
+  "thread.messageStatus",
   "thread.send",
   "thread.setBabysit",
   "thread.setBrowser",

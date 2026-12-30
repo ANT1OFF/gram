@@ -211,7 +211,7 @@ export const questionAnswerer =
         deliver: (text) => {
           const send = runtimes.sendOrJoin(
             orchestrator,
-            { text },
+            { text, author: "user" },
             ({ input }, next) => ({ ...input, text: `${input.text}\n\n${next.text}` }),
             isQueuedAnswer,
           );
@@ -220,6 +220,7 @@ export const questionAnswerer =
             deviceTurns.steering(
               threadId,
               person,
+              input,
               deviceGrant,
               (messageId) =>
                 runtimes.steer(threadId, input, {
@@ -232,7 +233,7 @@ export const questionAnswerer =
             { ...runtimes, steer },
             orchestrator,
             { text },
-            deviceTurns.sending(orchestrator, person, deviceGrant, send, deviceNone),
+            deviceTurns.sending(orchestrator, person, { text }, deviceGrant, send, deviceNone),
           );
         },
         holds: (tag) =>

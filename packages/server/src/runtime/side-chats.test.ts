@@ -14,7 +14,7 @@ import { EventHub } from "../events/event-hub.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl } from "./fake-agent.ts";
 import { SIDE_CHAT_IDLE } from "./side-chats.ts";
-import { RuntimeTestLayer, waitFor } from "./test-harness.ts";
+import { ClonedRuntimeTestLayer as RuntimeTestLayer, waitFor } from "./test-harness.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
 
 const answered = Effect.gen(function* () {

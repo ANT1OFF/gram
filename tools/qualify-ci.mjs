@@ -18,8 +18,23 @@ try {
 } catch {
   lanes = undefined;
 }
+const focused = needs.classify?.outputs?.browser === "focused";
+if (
+  focused &&
+  (process.env.CI_EVENT !== "pull_request" ||
+    !process.env.CI_HEAD_REF ||
+    process.env.CI_HEAD_REF.startsWith("release-please--") ||
+    !Array.isArray(lanes) ||
+    !lanes.includes("e2e"))
+)
+  throw new Error("Unexpected focused browser selection");
 const jobs = Object.entries(needs)
   .filter(([id]) => id !== "classify")
+  .filter(([id, job]) => {
+    if (!focused || !/^e2e-[2-8]$/.test(id)) return true;
+    if (job?.result !== "skipped") throw new Error(`Unexpected browser result for ${id}`);
+    return false;
+  })
   // A job missing from this table has no lane, so it can never qualify.
   .map(([id, job]) => ({ lane: JOB_LANES[id] ?? `unknown job ${id}`, result: job?.result }));
 if (

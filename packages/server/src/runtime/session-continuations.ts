@@ -11,6 +11,26 @@ import {
 import type { ContinuationBudgetShape } from "./continuation-budget.ts";
 import type { Runtime } from "./runtime-state.ts";
 
+const parked = (store: Pick<ThreadStoreShape, "getThread">, rt: Runtime) =>
+  store.getThread(rt.threadId).pipe(
+    Effect.map((thread) => thread.parked),
+    Effect.orElseSucceed(() => false),
+  );
+
+/**
+ * Whether the thread is archived with nothing for its agent but Gram's own notices, which an
+ * archived thread holds until it is brought back: nothing to open its session for. A message
+ * somebody sent it opens it all the same.
+ */
+export const leftArchived = (store: Pick<ThreadStoreShape, "getThread">, rt: Runtime) => {
+  const head = rt.queue[0];
+  return rt.launch !== undefined ||
+    rt.deliveries.size > 0 ||
+    (head !== undefined && !rt.noticeKeys.has(head.id))
+    ? Effect.succeed(false)
+    : parked(store, rt);
+};
+
 /** Automatic continuations after a session ends, under one per-thread budget. */
 export const makeSessionContinuations = (
   store: Pick<ThreadStoreShape, "getThread" | "listRequests">,
@@ -56,6 +76,7 @@ export const makeSessionContinuations = (
           turn !== undefined && (rt.stopAsked === turn.id || rt.stopAtBoundary === turn.id),
         queued: rt.queue.length > 0 || rt.deliveries.size > 0,
         waitingOnUser: yield* waitingOnUser(rt),
+        archived: turnCut ? yield* parked(store, rt) : yield* leftArchived(store, rt),
         recent: budget.recent(rt.threadId, now),
         now,
       });

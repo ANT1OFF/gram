@@ -4,6 +4,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { ThreadStore } from "../persistence/thread-store.ts";
+import { othersWrote } from "../persistence/thread-words.ts";
 import { RuntimeTestLayer, waitFor } from "../runtime/test-harness.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { EmbedInbound, type EmbedHandler } from "./inbound.ts";
@@ -62,6 +63,14 @@ describe("a note from the platform", () => {
         untold: false,
       });
       expect(messages).not.toContain("u-ada");
+    }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.live("that the thread's own person answered leaves nobody else as having written", () =>
+    Effect.gen(function* () {
+      const { words } = yield* wordsAfter({ people: ["u-ada"] });
+      expect(othersWrote(words, "u-ada")).toBe(false);
+      expect(othersWrote(words, "u-bo")).toBe(true);
     }).pipe(Effect.scoped, Effect.provide(RuntimeTestLayer)),
   );
 

@@ -121,6 +121,7 @@ writeFileSync(
           types: "./gram-web-command-words.d.ts",
           default: "./gram-web-command-words.js",
         },
+        "./dictation": { types: "./gram-web-dictation.d.ts", default: "./gram-web-dictation.js" },
         "./follow": { types: "./gram-web-follow.d.ts", default: "./gram-web-follow.js" },
         "./kit": { types: "./gram-web-kit.d.ts", default: "./gram-web-kit.js" },
         "./kit-lite": { types: "./gram-web-kit-lite.d.ts", default: "./gram-web-kit-lite.js" },

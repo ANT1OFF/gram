@@ -184,6 +184,8 @@ export const Dream = Schema.Struct({
   status: DreamStatus,
   /** Present on a `failed` or `canceled` dream, which keeps its partial output for inspection. */
   failure: Schema.optionalKey(DreamFailure),
+  /** On a failed one, what to do about it, as a sentence to show. */
+  nextStep: Schema.optionalKey(Schema.String),
   inputs: DreamInputs,
   /** Synthesis guidance for the whole pass, not a line editor. */
   instructions: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(DREAM_INSTRUCTIONS_MAX))),

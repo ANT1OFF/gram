@@ -30,10 +30,6 @@ export const isKept = (error: unknown): boolean =>
   "kept" in error &&
   error.kept !== undefined;
 
-/** Why a steer didn't land, for the UI: where the message is now, or that it couldn't go. */
-export const steerFailure = (error: unknown): string =>
-  isKept(error) ? errorMessage(error) : `Couldn't steer: ${errorMessage(error)}`;
-
 /** Where a refusal says the person can put it right: an https page and its words, when it says. */
 export function errorHelp(error: unknown): { url: string; label: string } | undefined {
   if (tagOf(error) !== "InvalidState" || typeof error !== "object" || error === null)

@@ -26,6 +26,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import { copyFileSync } from "node:fs";
 import * as nodePath from "node:path";
 import { Pr, ProcLive, ProcSpawnError, samePath } from "@gram/git";
 import { OrchestrationAppToolsLive } from "../app-tools/orchestration-tools.ts";
@@ -48,6 +49,7 @@ import {
   type PrWatch,
 } from "../git/publisher.ts";
 import { makeRepo, removeDir, run, tempDir } from "../git/test-repo.ts";
+import { seedWorldDatabase } from "../persistence/test-database.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import type { SqlClient } from "../platform/unstable.ts";
 import { FakeAgentAdapter, FakeAgentControl, type FakeSession } from "../runtime/fake-agent.ts";
@@ -80,10 +82,12 @@ import type { CiState } from "../wakes/ci-stuck.ts";
 import type { DiskSpace } from "../wakes/machine.ts";
 import { wakeConditionsLayer } from "../wakes/condition-sources.ts";
 import type { UpstreamRelease } from "../wakes/upstream-releases.ts";
-import { setTimeout as sleep } from "node:timers/promises";
+import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promises";
 import { recordingPreWake } from "./test-pre-wake.ts";
 import { fakeGh } from "./test-gh.ts";
-import { countedProc, ghOf, gitActivity, relayedGit, worldRepo } from "./test-git.ts";
+import { worldRepo } from "../git/test-template.ts";
+import { type RuntimeHooks, runtimesOf } from "./test-runtimes.ts";
+import { countedProc, ghOf, gitActivity, relayedGit } from "./test-git.ts";
 import {
   fakeAutoMerges,
   fakeBranchHeads,
@@ -98,7 +102,8 @@ import {
 export { autoMergeHead } from "./world-fakes.ts";
 
 /** What outlives a layer: the temp dir with the repo, the database and the memory, and the fake git states. */
-export interface World {
+export interface World extends RuntimeHooks {
+  checkouts?: typeof GitCheckoutLive;
   /** `gh` is the real one and nothing about GitHub is faked: the test runs a relay for it. */
   relayed?: boolean;
   readonly dir: string;
@@ -150,12 +155,6 @@ export interface World {
   onPublish?: ((event: ServerEvent) => Effect.Effect<void>) | undefined;
   /** As `onPublish`, for what only the server's own consumers hear. */
   onPublishOwn?: ((event: OwnEvent) => Effect.Effect<void>) | undefined;
-  /**
-   * Runs once `ThreadRuntimes.create` has made a thread (and sent its first input), before it
-   * returns to its caller: a test holds it to act between a thread's creation and what the caller
-   * records of it.
-   */
-  afterCreate?: ((thread: Thread) => Effect.Effect<void>) | undefined;
   /**
    * What GitHub says of a PR some thread waits on, by `owner/repo#N` lower-cased: `lookupPr` and
    * `watchedBadge` answer from it, and `watchedPr` publishes a new one to the observers.
@@ -267,6 +266,7 @@ export interface World {
    * to place a thread on a machine someone owns.
    */
   owners?: Map<string, string> | undefined;
+  machinePeople?: Map<string, string>;
   joinedMachine?:
     | {
         readonly id: HostId;
@@ -300,13 +300,19 @@ export const watchedPr = (
     }
   });
 
-/** A temp dir holding a git repo on `main`, removed when the scope closes. */
-export const makeWorld = Effect.gen(function* () {
+/** A fresh database and GitHub state. A checkpoint can reference an existing read-only checkout. */
+export const worldFrom = Effect.fnUntraced(function* (checkpoint?: {
+  readonly repo: string;
+  readonly path: string;
+}) {
   const dir = tempDir();
   yield* Effect.addFinalizer(() => Effect.sync(() => removeDir(dir)));
+  const file = nodePath.join(dir, "gram.db");
+  if (checkpoint) copyFileSync(checkpoint.path, file);
+  else yield* seedWorldDatabase(file);
   const world: World = {
     dir,
-    repo: worldRepo(dir),
+    repo: checkpoint?.repo ?? worldRepo(dir),
     states: new Map(),
     refreshed: [],
     branchPrs: new Map(),
@@ -340,6 +346,12 @@ export const makeWorld = Effect.gen(function* () {
   return world;
 });
 
+/** A temp dir holding a git repo on `main`, removed when the scope closes. */
+export const makeWorld = worldFrom();
+
+let publishedEvents = 0;
+const countPublication = Effect.sync(() => void publishedEvents++);
+
 const hubOf = (world: World) =>
   Layer.effect(
     EventHub,
@@ -350,33 +362,16 @@ const hubOf = (world: World) =>
         publish: (event) =>
           Effect.suspend(() => world.onPublish?.(event) ?? Effect.void).pipe(
             Effect.andThen(hub.publish(event)),
+            Effect.tap(() => countPublication),
           ),
         publishOwn: (event) =>
           Effect.suspend(() => world.onPublishOwn?.(event) ?? Effect.void).pipe(
             Effect.andThen(hub.publishOwn(event)),
+            Effect.tap(() => countPublication),
           ),
       });
     }),
   ).pipe(Layer.provide(EventHub.layer));
-
-const runtimesOf = (world: World) =>
-  Layer.effect(
-    ThreadRuntimes,
-    Effect.gen(function* () {
-      const runtimes = yield* ThreadRuntimes;
-      return ThreadRuntimes.of({
-        ...runtimes,
-        create: (input) =>
-          runtimes
-            .create(input)
-            .pipe(
-              Effect.tap((thread) =>
-                Effect.suspend(() => world.afterCreate?.(thread) ?? Effect.void),
-              ),
-            ),
-      });
-    }),
-  );
 
 const fakePublisher = (world: World) =>
   Layer.sync(GitStatePublisher, () => {
@@ -528,7 +523,7 @@ export const serverLayer = (
       Layer.provideMerge(
         ThreadRuntimes.layerOnLocalHost.pipe(Layer.provideMerge(UsageLimitReadings.layer)),
       ),
-      Layer.provideMerge(GitCheckoutLive),
+      Layer.provideMerge(world.checkouts ?? GitCheckoutLive),
       Layer.provideMerge(
         Layer.merge(hubOf(world), Layer.succeed(EventSink)(world.eventSink ?? EventSink.off)),
       ),
@@ -537,7 +532,11 @@ export const serverLayer = (
       Layer.provideMerge(
         Layer.mergeAll(
           TurnHooks.layerNoop,
-          Layer.succeed(MachineOwnersForTests)({ ownerOf: (id: HostId) => world.owners?.get(id) }),
+          Layer.succeed(MachineOwnersForTests)({
+            ownerOf: Object.assign((id: HostId) => world.owners?.get(id), {
+              personOf: (id: HostId) => world.machinePeople?.get(id),
+            }),
+          }),
         ),
       ),
       Layer.provideMerge(
@@ -654,17 +653,23 @@ const REAL_WAIT_MS = 20_000;
  * real git processes, so yielding alone would look before it got there. Nor would a fixed pause
  * do: a Windows runner takes several times as long over a git process, and a test that moves the
  * clock on while the service is still in one moves it past a timer that isn't armed yet, which
- * then never fires. So it returns after two rounds in a row in which no git process ran, and never
- * before three rounds.
+ * then never fires. Wait for two rounds without git or newly published events, never fewer
+ * than three rounds in total. Each round gives I/O an event loop turn. Back off only while git is
+ * actually running, so idle servers never pay three fixed sleeps.
  */
 export const settle = Effect.gen(function* () {
   const deadline = Date.now() + REAL_WAIT_MS;
   let quiet = 0;
-  for (let round = 0; (round < 3 || quiet < 2) && Date.now() < deadline; round++) {
+  for (let round = 0; round < 3 || quiet < 2; round++) {
+    if (Date.now() >= deadline) return yield* Effect.die(new Error("orchestration did not settle"));
     const started = gitActivity.started;
+    const events = publishedEvents;
     for (let i = 0; i < 50; i++) yield* Effect.yieldNow;
-    yield* realPause(15);
-    quiet = gitActivity.running === 0 && gitActivity.started === started ? quiet + 1 : 0;
+    yield* gitActivity.running === 0 ? Effect.promise(() => nextTurn()) : realPause(15);
+    quiet =
+      gitActivity.running === 0 && gitActivity.started === started && publishedEvents === events
+        ? quiet + 1
+        : 0;
   }
 });
 
@@ -687,6 +692,13 @@ export const waitReal = <A, E, R>(
     }
     return yield* Effect.die(new Error(`timed out waiting for ${label}`));
   });
+
+/** `settle` once the server's start is over, so "the start sent nothing" means something. */
+export const settleBoot = (world: World) =>
+  waitReal(
+    "the server's start",
+    Effect.sync(() => world.booted),
+  ).pipe(Effect.andThen(settle));
 
 export const waitStatus = (threadId: ThreadId, status: string) =>
   Effect.gen(function* () {

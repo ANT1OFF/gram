@@ -203,6 +203,10 @@ const WAKE_LOOK = "500 millis";
 export const MACHINE_FORGOTTEN =
   "The machine this thread ran on was removed, so it can't go on there. Start a new thread to carry on.";
 
+/** What a session is told that may not have its machine started (`Thread.startsNoMachine`). */
+export const MACHINE_NOT_STARTED =
+  "Its machine was off or being stopped, and an update on a schedule doesn't start it.";
+
 /**
  * A joined machine's host for a session about to open. With the hosted features on, a machine
  * that is joined but away is waited for, for `waitMs`: whoever runs the machines stops idle ones
@@ -221,6 +225,9 @@ export const MACHINE_FORGOTTEN =
  * restore. Its queued work retries once the folders are ready. Nor does one whose start was refused
  * during the wait as this computer is signed out of the machine's server (`signedOutOf`): it ends
  * at once with the app's words, and its queued work retries once signed in there again.
+ *
+ * A thread that `startsNone` (`Thread.startsNoMachine`) waits for nothing and never says it wants
+ * the machine: one that isn't there and ready is unavailable at once.
  */
 export const awaitedMachines =
   (
@@ -228,6 +235,7 @@ export const awaitedMachines =
     remote: Pick<RemoteHostsShape, "machines" | "stops" | "signedOutOf">,
     store: Pick<ThreadStore["Service"], "getSettings">,
     waitMs: number = WAKE_WAIT_MS,
+    startsNone: (threadId: ThreadId) => Effect.Effect<boolean> = () => Effect.succeed(false),
   ) =>
   (id: HostId, threadId?: ThreadId): Effect.Effect<WorkerHost, HostUnavailable> =>
     Effect.gen(function* () {
@@ -245,6 +253,8 @@ export const awaitedMachines =
         (!remote.stops.resuming(id) ||
           (threadId !== undefined && remote.stops.isThreadBack(id, threadId)));
       if (first.host !== undefined && settled()) return first.host;
+      if (threadId !== undefined && (yield* startsNone(threadId)))
+        return yield* new HostUnavailable({ hostId: id, message: MACHINE_NOT_STARTED });
       const asIs = first.host === undefined ? Effect.fail(first.away) : Effect.succeed(first.host);
       const machine = remote.machines.get(id) ?? remote.machines.awayOf(id);
       if (machine === undefined && first.host === undefined)
@@ -404,7 +414,15 @@ const joinedMachines = Effect.gen(function* () {
   const ownerOf = ownersOf(remote.machines);
   return {
     get: ownedMachines(ownerOf, get),
-    forSession: ownedMachines(ownerOf, awaitedMachines(get, remote, store, config?.machineWaitMs)),
+    forSession: ownedMachines(
+      ownerOf,
+      awaitedMachines(get, remote, store, config?.machineWaitMs, (threadId) =>
+        store.getThread(threadId).pipe(
+          Effect.map((thread) => thread.startsNoMachine === true),
+          Effect.orElseSucceed(() => false),
+        ),
+      ),
+    ),
     any: () => placedBefore || remote.machines.known().length > 0,
     ownerOf,
     paired: (id: HostId) =>

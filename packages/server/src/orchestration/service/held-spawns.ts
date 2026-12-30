@@ -16,6 +16,7 @@ import {
   type AppToolError,
 } from "@gram/contracts";
 import * as Cause from "effect/Cause";
+import { PERMISSION_RETRY_MS, PERMISSION_WAIT_MS } from "../../routines/permission.ts";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -52,6 +53,7 @@ import {
 } from "../limit-pause.ts";
 import {
   heldDueAt,
+  withoutPermissionWait,
   withNotes,
   workerThreadId,
   type LimitHold,
@@ -101,6 +103,7 @@ export interface HeldSpawnsDeps {
   readonly spawnFor: (
     callerId: ThreadId,
     input: SpawnWorkerInput,
+    held?: StoredHeldBrief,
   ) => Effect.Effect<SpawnedWorker, AppToolError>;
   readonly survey: LedgerWatch["survey"];
   readonly spawnBreaker: Effect.Success<ReturnType<typeof makeSpawnBreaker>>;
@@ -584,7 +587,7 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
     Effect.gen(function* () {
       const state = yield* store.getWorkspace(workspaceId);
       const callerId = state.workspace.orchestratorThreadId ?? stored.callerId;
-      const spawned = yield* spawnFor(callerId, stored.input);
+      const spawned = yield* spawnFor(callerId, stored.input, stored);
       const plan = stored.input.plan;
       if (plan !== undefined && Option.isSome(plans)) {
         const now = yield* Clock.currentTimeMillis;
@@ -617,6 +620,17 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
 
   const putBackHeld = (workspaceId: WorkspaceId, brief: StoredHeldBrief) =>
     updateOutbox(workspaceId, (outbox) => [heldAgain(outbox, brief), undefined]);
+
+  const retryPermission = (workspaceId: WorkspaceId, brief: StoredHeldBrief) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const permissionSince = brief.permissionSince ?? now;
+      yield* updateHeld(workspaceId, brief.id, (current) => ({
+        ...current,
+        permissionSince,
+        retryAt: Math.min(now + PERMISSION_RETRY_MS, permissionSince + PERMISSION_WAIT_MS),
+      }));
+    });
 
   const slotFree = (state: WorkspaceState) =>
     survey(state, false).pipe(
@@ -659,7 +673,7 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
         if (!slot.ok) {
           if (due.waitsForSlot !== true) notes.push(slotWaitNote(due, slot.live, slot.cap));
           yield* updateHeld(workspaceId, due.id, (brief) => ({
-            ...brief,
+            ...withoutPermissionWait(brief),
             waitsForSlot: true,
             retryAt: now + HELD_RETRY_MS,
           }));
@@ -683,6 +697,10 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
           continue;
         }
         yield* spawnBreaker.abandoned(claimed);
+        if (spawned.error.startsWith("routine_unanswered: ")) {
+          yield* retryPermission(workspaceId, claimed);
+          continue;
+        }
         if (spawned.error.startsWith("unattended_cap: ")) {
           const live = /(\d+) workers are live/.exec(spawned.error)?.[1];
           if (claimed.waitsForSlot !== true) {
@@ -812,7 +830,9 @@ export const makeHeldSpawns = (kit: OrchestrationKit, deps: HeldSpawnsDeps) => {
         Effect.catch((error) =>
           (error.message.startsWith("routine_changed: ")
             ? dropHeld(workspaceId, claimed.id)
-            : putBackHeld(workspaceId, claimed)
+            : error.message.startsWith("routine_unanswered: ")
+              ? retryPermission(workspaceId, claimed)
+              : putBackHeld(workspaceId, claimed)
           ).pipe(
             Effect.andThen(armLimitResume(workspaceId)),
             Effect.andThen(orchestrationChanged(workspaceId)),

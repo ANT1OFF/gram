@@ -1,3 +1,4 @@
+import { contextNote } from "../context-note.ts";
 import {
   autonomyOf,
   prioritizeDigestReports,
@@ -14,7 +15,9 @@ import {
 } from "@gram/contracts";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
-import { digestInput } from "../digest-input.ts";
+import { ofThread, wakeWords } from "../../persistence/words-sources.ts";
+import { tellNotes } from "./tell-notes.ts";
+import { tellDigest } from "../digest-input.ts";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Option from "effect/Option";
@@ -37,7 +40,6 @@ import { digestQuestions, withCopiesTold } from "../worker-questions.ts";
 import { bootContext } from "../prompt.ts";
 import { switchBootNote } from "./switch-boot.ts";
 import {
-  contextNote,
   digestDiff,
   newDigestReports,
   digestGroups,
@@ -293,7 +295,7 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
       const context =
         variant === "boot"
           ? { note: undefined, noted: outbox.contextNoted === true }
-          : contextNote(found.ownContextPct, outbox.contextNoted === true);
+          : contextNote(found.ownUsage, outbox.contextNoted === true);
       const tidy = tidyNotes({
         snapshot: outbox.snapshot,
         features: found.features,
@@ -419,11 +421,19 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
         ...(questions === undefined ? {} : { questions }),
       };
       const settled = new Set(waiting?.resolved);
-      const { input, told } = digestInput(digest, outbox.wordsTold, [
+      const wakesHold = yield* Effect.forEach(outbox.dueWakes ?? [], (due) =>
+        Effect.map(
+          store.wordsKeptFor(wakeWords(due.id)),
+          (kept) => kept ?? [ofThread(due.threadId)],
+        ),
+      );
+      const { input, told } = yield* tellDigest(store, state, digest, outbox.wordsTold, [
         ...waitItems
           .filter(({ items }) => items.some((item) => settled.has(item.title)))
-          .map(({ threadId }) => threadId),
-        ...(outbox.liveRemovals ?? []).map((removal) => removal.threadId),
+          .map(({ threadId }) => ofThread(threadId)),
+        ...(outbox.liveRemovals ?? []).map((removal) => ofThread(removal.threadId)),
+        ...wakesHold.flat(),
+        ...(variant === "boot" && orchestratorId !== undefined ? [ofThread(orchestratorId)] : []),
       ]);
       yield* updateOutbox(workspaceId, (current) => [
         {
@@ -623,8 +633,9 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
         .pipe(Effect.catchTag("ThreadNotFound", () => Effect.void));
     });
 
-  const addNote: OrchestrationShape["addNote"] = (workspaceId, note, reason, key) =>
+  const addNote: OrchestrationShape["addNote"] = (workspaceId, note, reason, key, holds = []) =>
     Effect.gen(function* () {
+      yield* store.noteWorkspaceAct(workspaceId, holds);
       const added = yield* updateOutbox(workspaceId, (outbox) => {
         if (key === undefined) return [withNotes(outbox, [note]), true];
         const keys = outbox.noteKeys ?? [];
@@ -635,11 +646,14 @@ export const makeDigests = (kit: OrchestrationKit, deps: DigestsDeps) => {
         ];
       });
       if (!added) return;
+      yield* store.noteWorkspaceAct(workspaceId, holds);
       yield* wake(workspaceId, reason ?? "memory consolidated", true);
     });
 
-  const noteQuietly: OrchestrationShape["noteQuietly"] = (workspaceId, note) =>
-    updateOutbox(workspaceId, (outbox) => [withNotes(outbox, [note]), undefined]);
+  const noteQuietly: OrchestrationShape["noteQuietly"] = (workspaceId, text, tells) =>
+    tellNotes(kit, workspaceId, [{ text, tells }]).pipe(
+      Effect.catchTag("NotFound", () => Effect.void),
+    );
 
   const orchestratorLimitNote = (
     state: WorkspaceState,

@@ -78,7 +78,7 @@ export const makeRequestResources = (
     descriptor: {
       name: "request_resources",
       class: "self",
-      description: `On a hosted machine of your own or one you share, which runs small: before a heavy step (full checks, a big build, many tests) ask for \`size\` \`large\` (\`xlarge\` where allowed) for \`minutes\` (at most 120) with a \`reason\`, and give it back with \`default\` after. Asking again extends it. On a shared machine the hold is yours: the machine holds the largest any worker on it asked for.`,
+      description: `For a heavy step in your shell on a hosted machine, ask for \`size\` \`large\` (\`xlarge\` where allowed) for \`minutes\` (at most 120) with a \`reason\`, and give it back with \`default\` after. Asking again extends it. A shared machine holds the largest size a worker there asked for; your orchestrator's gives a turn, no more memory.`,
     },
     audience: ["worker"],
     input: Schema.Struct({
@@ -106,18 +106,27 @@ export const makeRequestResources = (
                   said: answered.said,
                   until: new Date(answered.until).toISOString(),
                 })
-              : answered.kind === "refused"
-                ? Effect.fail(
-                    new AppToolError({ tool: "request_resources", message: answered.message }),
-                  )
-                : Effect.succeed({
+              : answered.kind === "turn"
+                ? Effect.succeed({
                     machine: answered.machine,
-                    ...resizeAnswer(answered, input.size.trim() === "default"),
-                    ...(answered.size === undefined ? {} : { size: answered.size }),
+                    state: answered.until === undefined ? "released" : "turn",
+                    said: answered.said,
                     ...(answered.until === undefined
                       ? {}
                       : { until: new Date(answered.until).toISOString() }),
-                  }),
+                  })
+                : answered.kind === "refused"
+                  ? Effect.fail(
+                      new AppToolError({ tool: "request_resources", message: answered.message }),
+                    )
+                  : Effect.succeed({
+                      machine: answered.machine,
+                      ...resizeAnswer(answered, input.size.trim() === "default"),
+                      ...(answered.size === undefined ? {} : { size: answered.size }),
+                      ...(answered.until === undefined
+                        ? {}
+                        : { until: new Date(answered.until).toISOString() }),
+                    }),
         ),
       ),
   });

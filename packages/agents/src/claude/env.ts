@@ -4,6 +4,7 @@ const STRIP_EXACT = new Set([
   "ANTHROPIC_AUTH_TOKEN",
   "ANTHROPIC_BASE_URL",
   "ANTHROPIC_PROFILE",
+  "CLAUDE_AGENT_SDK_CLIENT_APP",
   "CLAUDECODE",
   "CLAUDE_PID",
   "CLAUDE_EFFORT",
@@ -49,16 +50,18 @@ export const PEER_MESSAGING_SWITCH = "CLAUDE_CODE_HARBOR_KITE";
 export const REFUSE_PEER_MESSAGES = { crossSessionInbound: "refuse" } as const;
 
 /**
- * What Gram's `claude` children report as `CLAUDE_CODE_ENTRYPOINT`, in place of the Agent SDK's
- * `sdk-ts`. Claude Code 2.1.316 sends it in its `User-Agent` (`claude-cli/<ver> (external, gram)`)
- * and reads it only from the process env, not from its settings `env`. Gram has no per-profile env
- * of its own, so nothing overrides it; a `claude` run in Gram's terminal keeps its own.
+ * What Gram's `claude` children report as `CLAUDE_AGENT_SDK_CLIENT_APP`, the Agent SDK's setting for
+ * naming the app that uses it: Claude Code adds it to its `User-Agent` (`client-app/gram`).
+ *
+ * `CLAUDE_CODE_ENTRYPOINT` is left for the SDK to set. Claude Code picks its defaults by it, and one
+ * it doesn't know misses them: named `gram`, 2.1.354 compacted at its full 1M window in place of its
+ * own default near 400K (`compact-window.cli.test.ts`).
  */
-export const GRAM_ENTRYPOINT = "gram";
+export const GRAM_CLIENT_APP = "gram";
 
 /**
  * The `claude` child environment: the probed login-shell env minus API-key auth and parent-session
- * leakage, named as Gram's (`GRAM_ENTRYPOINT`), with session-state events and the Artifact tool
+ * leakage, named as Gram's (`GRAM_CLIENT_APP`), with session-state events and the Artifact tool
  * switched on and cross-session messaging off (`PEER_MESSAGING_SWITCH`). A user's own `CLAUDE_CODE_ARTIFACT` wins, so `0` keeps artifacts
  * off. The SDK's `env` replaces the environment entirely, so this must be complete.
  */
@@ -70,7 +73,7 @@ export const buildChildEnv = (
     if (value === undefined || isStrippedEnvVar(name)) continue;
     env[name] = value;
   }
-  env["CLAUDE_CODE_ENTRYPOINT"] = GRAM_ENTRYPOINT;
+  env["CLAUDE_AGENT_SDK_CLIENT_APP"] = GRAM_CLIENT_APP;
   env["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"] = "1";
   env[PEER_MESSAGING_SWITCH] = "0";
   if (!Object.keys(env).some((name) => name.toUpperCase() === ARTIFACT_OPT_IN)) {

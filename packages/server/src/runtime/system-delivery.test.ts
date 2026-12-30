@@ -24,7 +24,7 @@ import {
   recordingDelivery,
   recordingObserver,
   replyStart,
-  RuntimeTestLayer,
+  ClonedRuntimeTestLayer as RuntimeTestLayer,
   TEST_CONFIG,
   waitFor,
 } from "./test-harness.ts";

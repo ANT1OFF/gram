@@ -11,6 +11,8 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
+import { voiceAppName } from "./speech-place";
+
 type DictationErrorCode =
   | SpeechErrorCode
   | "microphone-denied"
@@ -137,7 +139,7 @@ const captureError = (error: unknown): { code: DictationErrorCode; message: stri
   if (name === "NotAllowedError" || name === "SecurityError")
     return {
       code: "microphone-denied",
-      message: "Microphone access is off for Gram.",
+      message: `Microphone access is off for ${voiceAppName()}.`,
     };
   return {
     code: "microphone-unavailable",

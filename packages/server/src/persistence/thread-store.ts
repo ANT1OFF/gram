@@ -77,7 +77,6 @@ import {
   ThreadId,
   ThreadNotFound,
   ThreadPlan,
-  type ThreadWords,
   ThreadWake,
   TurnEndReason,
   TurnId,
@@ -156,7 +155,9 @@ import {
   type StoredPrMergeDecision,
 } from "./pr-merge-decisions.ts";
 import { makeMessageReceipts } from "./message-receipts.ts";
-import { makeThreadWordRows, WORDS_KEPT, type WordsAdded, wordsOfMessage } from "./thread-words.ts";
+import * as Kept from "./thread-words.ts";
+import * as Words from "./words-sources.ts";
+import { makeWorkspaceTextRows, type WorkspaceTextStore } from "./workspace-texts.ts";
 import {
   closedRows,
   makePlacedThreads,
@@ -165,7 +166,7 @@ import {
 } from "./placed-threads.ts";
 import { makeWaitRows } from "./wait-rows.ts";
 import { MergeFence, type PendingMerge } from "./merge-fence.ts";
-import { makeThreadList, rememberedRows } from "./thread-list.ts";
+import { storedThreadList, summaryItems, type SummaryItems } from "./thread-list.ts";
 import { afterStart } from "../platform/after-start.ts";
 import * as Predicate from "effect/Predicate";
 
@@ -470,7 +471,8 @@ const StoredActorJson = Schema.Union([
   Schema.Struct({ person: Schema.optionalKey(Schema.String) }),
 ]);
 
-export interface ThreadStoreShape extends PrCreationStore, SideChatStore {
+export interface ThreadStoreShape
+  extends PrCreationStore, SideChatStore, Words.WordsSourceStore, WorkspaceTextStore {
   readonly messageReceipt: ReturnType<typeof makeMessageReceipts>;
   usageOverview(
     query: UsageOverviewQuery,
@@ -551,6 +553,8 @@ export interface ThreadStoreShape extends PrCreationStore, SideChatStore {
     authorized: (thread: Thread | undefined, context: ThreadUpdateContext | undefined) => boolean,
   ): Effect.Effect<boolean>;
   listThreads: Effect.Effect<ReadonlyArray<Thread>>;
+  /** Stored queues and waits for the snapshot. */
+  readonly summaryItems: Effect.Effect<ReadonlyMap<string, SummaryItems>>;
   /**
    * Every thread as a claim check reads them, failing closed: the rows that decode, and the ids of
    * unparked rows that don't (`unknown`), which a conflict check must count as a claim. Parked rows
@@ -561,8 +565,8 @@ export interface ThreadStoreShape extends PrCreationStore, SideChatStore {
     readonly unknown: ReadonlyArray<ThreadId>;
     readonly unknownParked: ReadonlyArray<ThreadId>;
   }>;
-  /** Every thread kept here, closed ones too, read at one moment. */
-  placedThreads: Effect.Effect<PlacedThreads>;
+  /** Every thread kept here, read at one moment: of the closed ones, those closed since then. */
+  placedThreads(closedSince?: number): Effect.Effect<PlacedThreads>;
   updateThread(
     id: ThreadId,
     f: (thread: Thread, context?: ThreadUpdateContext) => Thread,
@@ -853,16 +857,6 @@ export interface ThreadStoreShape extends PrCreationStore, SideChatStore {
   ): Effect.Effect<ReadonlyArray<GramUIMessage>>;
 
   startTurn(threadId: ThreadId, turnId: TurnId, startedAt: number): Effect.Effect<void>;
-  /**
-   * Whose words ever entered the thread. A thread from before this was kept, one that had a turn
-   * under a release that doesn't keep it, and a record that can't be read count as `unknown`.
-   */
-  threadWords(threadId: ThreadId): Effect.Effect<ThreadWords>;
-  /**
-   * Records words before the agent can read them. `upsertMessage` does it for a message's own. A
-   * record only grows, whatever a rewind or an undo removes.
-   */
-  addThreadWords(threadId: ThreadId, added: WordsAdded | undefined): Effect.Effect<void>;
   endTurn(
     turnId: TurnId,
     end: { endedAt: number; reason: TurnEndReason; usage?: UsageSummary },
@@ -1594,7 +1588,9 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         );
 
       const waitRows = makeWaitRows({ sql, unreadable, run, tx });
-      const wordRows = makeThreadWordRows(sql);
+      const wordRows = Kept.makeThreadWordRows(sql);
+      const sourceRows = Words.makeWordsSourceRows(sql);
+      const textRows = makeWorkspaceTextRows(sql, sourceRows);
 
       const readPlan = (threadId: string) =>
         Effect.gen(function* () {
@@ -1808,20 +1804,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
           return thread;
         });
 
-      const threadRows = rememberedRows((text) => decodeStored(Thread, text));
-      const listThreads = makeThreadList(sql, (rows) =>
-        readableRows(unreadable, "threads", rows, (r) => r.id, threadRows.decode).pipe(
-          Effect.tap((threads) =>
-            Effect.sync(() => {
-              threadRows.keepOnly(rows);
-              for (const thread of threads) {
-                noteForeignCheckouts(thread);
-                notePrivacy(thread);
-              }
-            }),
-          ),
-        ),
-      );
+      const { listThreads, threadRows } = storedThreadList(sql, unreadable);
 
       const readThread = (id: ThreadId) =>
         sql<{ data: string }>`SELECT thread_json AS data FROM threads WHERE id = ${id}`.pipe(
@@ -1882,6 +1865,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
               ? stamped
               : ((yield* decideRevoking(sql, decided, Date.now(), storedThreads, stamped)) ??
                 stamped);
+          yield* wordRows.changes(thread, written);
           return yield* writeThread(yield* checkedDefaults(sql, thread, written, Date.now()));
         });
       const updateThread: ThreadStoreShape["updateThread"] = (id, f, authorityCaller, claimScan) =>
@@ -1933,7 +1917,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
           Effect.gen(function* () {
             const rev = yield* takeRev(threadId);
             const pending = options?.streaming === true ? rev : null;
-            const words = wordsOfMessage(message);
+            const words = Kept.wordsOfMessage(message);
             if (words !== undefined) {
               const known = yield* sql`SELECT 1 FROM messages
                 WHERE thread_id = ${threadId} AND id = ${message.id}`;
@@ -2154,6 +2138,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         Effect.gen(function* () {
           const id = state.workspace.id;
           yield* noteWithdrawals(sql, state);
+          yield* textRows.writing(state);
           yield* sql`INSERT INTO workspaces (id, orchestrator_thread_id, created_at, data)
           VALUES (${id}, ${state.workspace.orchestratorThreadId ?? null},
             ${state.workspace.createdAt}, ${toJson(WorkspaceState, state)})
@@ -2598,8 +2583,9 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                   yield* readThread(thread.id).pipe(Effect.option),
                 );
                 const incoming = yield* admitted(sql, before, thread, Date.now());
-                if (before === undefined)
-                  yield* wordRows.begin(thread.id, thread.agentSessionId !== undefined);
+                yield* before === undefined
+                  ? wordRows.begin(thread)
+                  : wordRows.changes(before, incoming);
                 return yield* writeThread(
                   yield* holdForReservations(
                     before,
@@ -2673,8 +2659,9 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
           ),
         ),
         listThreads: run(listThreads),
+        summaryItems: run(summaryItems(sql)),
         listThreadsForClaims: run(claimRows),
-        placedThreads: tx(placed.read),
+        placedThreads: (closedSince) => tx(placed.read(closedSince)),
         updateThread,
         removeThread: (id) =>
           tx(
@@ -3141,11 +3128,11 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
         startTurn: (threadId, turnId, startedAt) =>
           run(
             sql`INSERT INTO turns (id, thread_id, started_at, words_kept)
-              VALUES (${turnId}, ${threadId}, ${startedAt}, ${WORDS_KEPT})`,
+              VALUES (${turnId}, ${threadId}, ${startedAt}, ${Kept.BESIDES_KEPT})`,
           ),
-        threadWords: (threadId) => run(wordRows.read(threadId)),
-        addThreadWords: (threadId, added) =>
-          added === undefined ? Effect.void : tx(wordRows.add(threadId, added)),
+        ...Words.makeWordsSourceStore(sql, sourceRows, wordRows),
+        textWriters: (state, keys) => run(textRows.writers(state, keys)),
+        textsWithWriters: (state) => run(textRows.textsWithWriters(state)),
         endTurn: (turnId, { endedAt, reason, usage }) =>
           run(
             sql`UPDATE turns SET ended_at = ${endedAt}, reason = ${reason},
@@ -3570,6 +3557,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
               ]) {
                 yield* sql`DELETE FROM ${sql(table)} WHERE workspace_id = ${id}`;
               }
+              yield* textRows.forget(id);
               yield* sql`DELETE FROM workspaces WHERE id = ${id}`;
             }),
           ),
@@ -3587,7 +3575,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                     moved.orchestrator?.turns.map((turn) => turn.id) ?? [],
                   );
                   if (conflict !== undefined) return yield* alreadyHere(conflict);
-                  yield* writeWorkspace(moved.state);
+                  yield* writeWorkspace(moved.state).pipe(Words.byNobodyKnown);
                   for (const card of moved.featureCards) {
                     yield* sql`INSERT INTO feature_cards
                         (workspace_id, feature, version, created_at, data)
@@ -4038,7 +4026,7 @@ export class ThreadStore extends Context.Service<ThreadStore, ThreadStoreShape>(
                   new Error(`workspace ${workspaceId} cannot change its id`),
                 );
               }
-              yield* writeWorkspace(next);
+              yield* textRows.renaming(state, from, to, writeWorkspace(next));
               const rows =
                 holder === undefined
                   ? []

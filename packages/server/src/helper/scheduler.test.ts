@@ -42,6 +42,7 @@ import { makeSuggestions, SuggestOutput } from "./suggest.ts";
 import { makeAskReplies } from "./ask-replies.ts";
 import { AgentHosts } from "../runtime/agent-hosts.ts";
 import { localHelperTransport, type LocalHelperTransport } from "./local.ts";
+import { clonedTestStore } from "../persistence/test-database.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { SqlClient } from "../platform/unstable.ts";
 import { fenceConversation } from "./material.ts";
@@ -109,7 +110,7 @@ const apiError = (statusCode: number, responseBody = "", retryAfter?: string) =>
 type Reply = HelperTextResult | Error | "hang" | (() => Promise<HelperTextResult>);
 
 /**
- * A scheduler on an in-memory store with the EXAMPLE profile and one thread, whose calls answer from
+ * A scheduler on a fresh store with the EXAMPLE profile and one thread, whose calls answer from
  * `replies` in turn (the last one repeats).
  */
 const harness = (
@@ -207,7 +208,7 @@ const ok = (text: string, inputTokens = 1_000, outputTokens = 200): HelperTextRe
 
 const provide = <A, E>(
   effect: Effect.Effect<A, E, ThreadStore | SqlClient.SqlClient | Scope.Scope>,
-) => effect.pipe(Effect.provide(ThreadStore.layerSqlite(":memory:")), Effect.scoped);
+) => effect.pipe(Effect.provide(clonedTestStore), Effect.scoped);
 
 const localModels = (provider: "claude" | "codex"): HelperProviderStatus => ({
   provider,

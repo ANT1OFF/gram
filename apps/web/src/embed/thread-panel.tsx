@@ -30,7 +30,9 @@ export const ShellThreadPanel: ShellThreadPanelComponent = ({ threadId, tab, onT
   const [own, setOwn] = useState<ShellThreadPanelTab>("diff");
   const shown = tab ?? own;
   const id = isThreadId(threadId) ? threadId : undefined;
-  const known = useThreadsStore((s) => id !== undefined && (!s.ready || s.byId[id] !== undefined));
+  const known = useThreadsStore(
+    (s) => id !== undefined && (!s.current || s.byId[id] !== undefined),
+  );
   return (
     <Tabs
       value={shown}

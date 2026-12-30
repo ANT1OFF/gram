@@ -1,10 +1,14 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { request as httpsRequest, type RequestOptions } from "node:https";
 import { join } from "node:path";
+import { Readable } from "node:stream";
+import type { ConnectionOptions } from "node:tls";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { markGhRouted } from "@gram/git";
 import { embeddingOn, type ThreadId } from "@gram/contracts";
+import { CAN_WAIT_HEADER } from "@gram/contracts/server";
 import { ENDPOINT_UNUSABLE, type EndpointConfig, ServerConfig } from "../config.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { bytesOf } from "../shared/bytes.ts";
@@ -23,6 +27,7 @@ export const NO_THREAD =
 
 const PLACEHOLDER = "gram-relay";
 const THREAD_PREFIX = "gram-thread:";
+const AWAITED_PREFIX = "gram-awaited:";
 const THREAD_ID = /^[A-Za-z0-9_.:-]{1,200}$/;
 
 const ROUTES: Readonly<Record<string, string>> = {
@@ -45,6 +50,7 @@ const DROPPED_REQUEST = new Set([
   "content-length",
   "x-gram-thread",
   "x-gram-upstream-host",
+  CAN_WAIT_HEADER,
 ]);
 const DROPPED_RESPONSE = new Set([
   "connection",
@@ -69,6 +75,14 @@ let relaying = false;
 export const ghThreadEnv = (threadId: ThreadId | string): Readonly<Record<string, string>> =>
   relaying && THREAD_ID.test(threadId) ? { GH_TOKEN: `${THREAD_PREFIX}${threadId}` } : {};
 
+/** `env`, a `gh` call's, saying that none of its reads can wait. As it is where it names no thread. */
+export const ghAwaitedEnv = (
+  env: Readonly<Record<string, string>>,
+): Readonly<Record<string, string>> =>
+  env["GH_TOKEN"]?.startsWith(THREAD_PREFIX) === true
+    ? { ...env, GH_TOKEN: `${AWAITED_PREFIX}${env["GH_TOKEN"].slice(THREAD_PREFIX.length)}` }
+    : env;
+
 /** Whether this server's `gh` goes through a relay: true once one started. */
 export const githubRelayed = (): boolean => relaying;
 
@@ -81,13 +95,16 @@ export const markGithubRelayed = (on: boolean): void => {
   markGhRouted(on);
 };
 
-/** The thread a request's `Authorization` names, if it names one. */
-export const threadOfAuthorization = (value: string | undefined): string | undefined => {
+/** The thread a request's `Authorization` names, if it names one, and whether its reads can wait. */
+export const callerOfAuthorization = (
+  value: string | undefined,
+): { readonly thread: string; readonly canWait: boolean } | undefined => {
   const match = /^(?:token|bearer)\s+(\S+)$/i.exec(value?.trim() ?? "");
   const credential = match?.[1];
-  if (credential === undefined || !credential.startsWith(THREAD_PREFIX)) return undefined;
-  const id = credential.slice(THREAD_PREFIX.length);
-  return THREAD_ID.test(id) ? id : undefined;
+  const prefix = [THREAD_PREFIX, AWAITED_PREFIX].find((each) => credential?.startsWith(each));
+  if (credential === undefined || prefix === undefined) return undefined;
+  const thread = credential.slice(prefix.length);
+  return THREAD_ID.test(thread) ? { thread, canWait: prefix === THREAD_PREFIX } : undefined;
 };
 
 const bearerOf = async (endpoint: EndpointConfig): Promise<string | undefined> => {
@@ -97,10 +114,26 @@ const bearerOf = async (endpoint: EndpointConfig): Promise<string | undefined> =
   return token;
 };
 
-const answer = (res: ServerResponse, status: number, message: string) => {
+/** What a host's route, or this relay, says in `code` of a merge that never reached GitHub. */
+export const MERGE_NOT_MADE = "merge_not_made";
+
+const NEVER_CONNECTED: ReadonlySet<unknown> = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN"]);
+const neverConnected = (error: unknown) =>
+  error instanceof Error &&
+  typeof error.cause === "object" &&
+  error.cause !== null &&
+  "code" in error.cause &&
+  NEVER_CONNECTED.has(error.cause.code);
+
+const answer = (res: ServerResponse, status: number, message: string, code?: string) => {
   if (res.headersSent) return void res.destroy();
   res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
-  res.end(JSON.stringify({ message: `Gram's GitHub relay: ${message}` }));
+  res.end(
+    JSON.stringify({
+      message: `Gram's GitHub relay: ${message}`,
+      ...(code === undefined ? {} : { code }),
+    }),
+  );
 };
 
 const bodyOf = async (req: IncomingMessage): Promise<Buffer | undefined> => {
@@ -114,9 +147,76 @@ const bodyOf = async (req: IncomingMessage): Promise<Buffer | undefined> => {
   return Buffer.concat(parts);
 };
 
+/**
+ * Whether a request only reads GitHub. Gram makes its reads again by itself, so the route may leave
+ * one unanswered. GraphQL that can't be read, or that names a mutation anywhere, isn't one.
+ */
+export const onlyReads = (method: string | undefined, path: string, body: Buffer): boolean => {
+  if (method === "GET" || method === "HEAD") return true;
+  if (method !== "POST" || path.split("?", 1)[0] !== "/graphql") return false;
+  try {
+    const asked: unknown = JSON.parse(body.toString("utf8"));
+    if (typeof asked !== "object" || asked === null || !("query" in asked)) return false;
+    return typeof asked.query === "string" && !/\bmutation\b/.test(asked.query);
+  } catch {
+    return false;
+  }
+};
+
+export interface RouteCall {
+  readonly method: string;
+  readonly headers: Record<string, string>;
+  readonly body?: Uint8Array<ArrayBuffer>;
+  readonly signal: AbortSignal;
+}
+
+const SAYS_IT_CAN_WAIT: ConnectionOptions = { ALPNProtocols: ["http/1.1", CAN_WAIT_HEADER] };
+
+/** Sends a call that can wait over TLS that says so, on a connection of its own. */
+export const sendWaiting = (
+  url: string,
+  { method, headers, body, signal }: RouteCall,
+  tls: RequestOptions = {},
+): Promise<Response> =>
+  new Promise((resolve, reject) => {
+    const sent = httpsRequest(
+      url,
+      {
+        method,
+        headers: { ...headers, "accept-encoding": "identity" },
+        signal,
+        agent: false,
+        ...SAYS_IT_CAN_WAIT,
+        ...tls,
+      },
+      (reply) => {
+        const status = reply.statusCode ?? 502;
+        const answered = new Headers();
+        for (const [name, value] of Object.entries(reply.headers))
+          for (const each of [value ?? []].flat()) answered.append(name, each);
+        const empty = method === "HEAD" || [204, 205, 304].includes(status);
+        if (empty) reply.resume();
+        try {
+          const content = empty ? null : (Readable.toWeb(reply) as ReadableStream<Uint8Array>);
+          resolve(new Response(content, { status, headers: answered }));
+        } catch (error) {
+          sent.destroy();
+          reject(error);
+        }
+      },
+    );
+    sent.once("error", reject);
+    sent.end(body);
+  });
+
+const send = (url: string, call: RouteCall): Promise<Response> =>
+  CAN_WAIT_HEADER in call.headers && url.startsWith("https:")
+    ? sendWaiting(url, call)
+    : fetch(url, { ...call, redirect: "manual" });
+
 /** One request from `gh`, sent on to the route; exported for its tests. */
 export const relayRequest =
-  (endpoint: EndpointConfig, fetchImpl: typeof fetch = fetch) =>
+  (endpoint: EndpointConfig, sendOn: typeof send = send) =>
   async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const host = (req.headers.host ?? "").toLowerCase().replace(/:443$/, "");
     const kind = ROUTES[host];
@@ -132,8 +232,8 @@ export const relayRequest =
       if (value === undefined || DROPPED_REQUEST.has(name)) continue;
       headers[name] = Array.isArray(value) ? value.join(", ") : value;
     }
-    const thread = threadOfAuthorization(req.headers.authorization);
-    if (thread === undefined) return answer(res, 403, NO_THREAD);
+    const caller = callerOfAuthorization(req.headers.authorization);
+    if (caller === undefined) return answer(res, 403, NO_THREAD);
     let token: string | undefined;
     try {
       token = await bearerOf(endpoint);
@@ -142,18 +242,20 @@ export const relayRequest =
     }
     if (token !== undefined) headers.authorization = `Bearer ${token}`;
     headers["x-gram-upstream-host"] = host;
-    headers["x-gram-thread"] = thread;
+    headers["x-gram-thread"] = caller.thread;
+    if (caller.canWait && kind === "api" && onlyReads(req.method, path, body))
+      headers[CAN_WAIT_HEADER] = "1";
     let response: Response;
     try {
-      response = await fetchImpl(`${endpoint.url.replace(/\/+$/, "")}/${kind}${path}`, {
+      response = await sendOn(`${endpoint.url.replace(/\/+$/, "")}/${kind}${path}`, {
         method: req.method ?? "GET",
         headers,
         ...(body.length > 0 ? { body: new Uint8Array(body) } : {}),
-        redirect: "manual",
         signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
       });
-    } catch {
-      return answer(res, 502, "the route did not answer");
+    } catch (error) {
+      const code = neverConnected(error) ? MERGE_NOT_MADE : undefined;
+      return answer(res, 502, "the route did not answer", code);
     }
     const out: Record<string, string> = {};
     response.headers.forEach((value, name) => {

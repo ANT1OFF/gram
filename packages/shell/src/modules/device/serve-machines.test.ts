@@ -22,7 +22,7 @@ const HEADERS = {
 };
 
 /** A relay socket the test drives: what the app sent on it, and the events it fires. */
-const fakeSocket = () => {
+const fakeSocket = (answersClose = true) => {
   const listeners = new Map<string, Array<(event: never) => void>>();
   const sent: Array<string | Uint8Array> = [];
   const closed: Array<{ code?: number; reason?: string }> = [];
@@ -41,7 +41,7 @@ const fakeSocket = () => {
         ...(code === undefined ? {} : { code }),
         ...(reason === undefined ? {} : { reason }),
       });
-      fire("close", { code, reason });
+      if (answersClose) fire("close", { code, reason });
     },
     addEventListener: (type, listener) => {
       listeners.set(type, [...(listeners.get(type) ?? []), listener]);
@@ -130,6 +130,44 @@ describe("a worker machine's relay", () => {
     expect(opened[1]!.closed).toEqual([{ code: 1000, reason: "no longer relayed" }]);
     await vi.advanceTimersByTimeAsync(120_000);
     expect(dials).toHaveLength(2);
+  });
+
+  it("dials again when the server went silent, and hears nothing more from that connection", async () => {
+    vi.useFakeTimers();
+    const dials: Array<{ origin: string; name: string }> = [];
+    const opened: Array<ReturnType<typeof fakeSocket>> = [];
+    const posted: Array<{ type: string }> = [];
+    const covered = { on: true };
+    const relays = makeWorkerMachineRelays({
+      watch: false,
+      device: () => deviceFor(dials, covered),
+      post: (message) => message.type === "machines.signins" || posted.push(message),
+      open: () => {
+        const made = fakeSocket(false);
+        opened.push(made);
+        return made.socket;
+      },
+    });
+    const dial = { data: JSON.stringify({ dial: { headers: HEADERS } }) };
+    relays.relay(ORIGIN, NAME);
+    await vi.advanceTimersByTimeAsync(0);
+    opened[0]!.fire("open", {});
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(opened[0]!.closed).toEqual([{ code: 4408, reason: "no dial came through" }]);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(dials).toHaveLength(2);
+
+    opened[1]!.fire("open", {});
+    opened[1]!.fire("message", dial);
+    covered.on = false;
+    relays.revalidate();
+    covered.on = true;
+    opened[1]!.fire("message", { data: "late" });
+    opened[1]!.fire("close", { code: 1006 });
+    expect(posted.map(({ type }) => type)).toEqual(["machines.relay.dial", "machines.relay.end"]);
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(dials).toHaveLength(3);
+    relays.close();
   });
 
   it("closes a relay whose first frame isn't a host's dial, and passes nothing from it", async () => {

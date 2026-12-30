@@ -1,6 +1,6 @@
 import { WAIT_BODY_MAX, type WaitItem } from "@gram/contracts";
 import { Check, CircleSlash, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -66,9 +66,18 @@ export function DismissForm({
 
 /**
  * How a resolved row says it ended (`resolvedAs`): a tick and the title struck through when done,
- * else what ended it and who, by you, the agent or the orchestrator by name, with why.
+ * else what ended it. Under the title: who, by you, the agent or the orchestrator by name, when and
+ * why, and `children`, what the row offers.
  */
-export function Ended({ item, now }: { item: WaitItem; now: number }) {
+export function Ended({
+  item,
+  now,
+  children,
+}: {
+  item: WaitItem;
+  now: number;
+  children?: ReactNode;
+}) {
   const as = resolvedAs(item);
   const orchestrator = useThreadsStore((s) =>
     item.resolverThread === undefined ? undefined : s.byId[item.resolverThread]?.thread.title,
@@ -90,21 +99,23 @@ export function Ended({ item, now }: { item: WaitItem; now: number }) {
     <>
       <Icon
         aria-hidden
-        className={cn("size-icon-row shrink-0", as.ending === "done" && "text-success")}
+        className={cn("mt-0.5 size-icon-row shrink-0", as.ending === "done" && "text-success")}
       />
-      <span
-        className={cn("min-w-0 truncate", as.ending === "done" && "line-through")}
-        title={item.note}
-      >
-        {item.title}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <span className={cn("wrap-anywhere", as.ending === "done" && "line-through")}>
+          {item.title}
+        </span>
         {item.note !== undefined && as.ending !== "done" && (
-          <span className="text-muted-foreground"> · {item.note}</span>
+          <span className="wrap-anywhere">{item.note}</span>
         )}
-      </span>
-      <span className="shrink-0 tabular-nums">
-        {said}
-        {formatRelative(item.resolvedAt!, now)}
-      </span>
+        <span className="flex items-center gap-2">
+          <span className="min-w-0 truncate tabular-nums">
+            {said}
+            {formatRelative(item.resolvedAt!, now)}
+          </span>
+          {children}
+        </span>
+      </div>
     </>
   );
 }

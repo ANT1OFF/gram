@@ -6,6 +6,7 @@ import type {
   SpeechCrashPayload,
   SpeechHostMessage,
   SpeechModelPaths,
+  SpeechSessionLimits,
 } from "../../speech-process/protocol.ts";
 import { createSpeechHost, type SpeechChild, type SpeechSender } from "./host.ts";
 import {
@@ -81,7 +82,11 @@ const ACCURATE_PATHS = {
   vad: "/v",
 };
 
-const setup = (resolved: "ok" | "missing" = "ok", accurate: boolean = true) => {
+const setup = (
+  resolved: "ok" | "missing" = "ok",
+  accurate: boolean = true,
+  limits?: SpeechSessionLimits,
+) => {
   const children: ReturnType<typeof fakeChild>[] = [];
   const timers: { callback: () => void; ms: number; cleared: boolean }[] = [];
   let channels = 0;
@@ -109,6 +114,7 @@ const setup = (resolved: "ok" | "missing" = "ok", accurate: boolean = true) => {
       (timer as { cleared: boolean }).cleared = true;
     },
     log: () => {},
+    ...(limits === undefined ? {} : { limits }),
   });
   const liveTimers = () => timers.filter((t) => !t.cleared);
   return { host, children, liveTimers };
@@ -132,6 +138,21 @@ describe("speech host", () => {
     expect(page.ports).toEqual([{ sessionId: "s-1", port: "page-1" }]);
     await host.open({ sessionId: "s-2", modelId: "m" }, page.sender);
     expect(children).toHaveLength(1);
+  });
+
+  it("gives each session the shell's limits, and says why it shuts down", async () => {
+    const limits = { maxMs: 1_000, aheadMs: 100 };
+    const { host, children } = setup("ok", false, limits);
+    await host.open(
+      { sessionId: "s-1", modelId: "m", limits: { maxMs: 9e9 } },
+      fakeSender().sender,
+    );
+    expect(children[0]!.posted[0]!.message).toMatchObject({ type: "open", limits });
+    void host.shutdown("the computer went to sleep");
+    expect(children[0]!.posted.at(-1)!.message).toEqual({
+      type: "shutdown",
+      why: "the computer went to sleep",
+    });
   });
 
   it("runs each performance stop at its thread count, the default's for anything else", async () => {

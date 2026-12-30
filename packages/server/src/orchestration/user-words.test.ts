@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { ThreadNotFound, type GramUIMessage, type Thread, type ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
+import { NOBODY_KNOWN, ofPerson, ofThread } from "../persistence/words-sources.ts";
 import { pathToFileURL } from "node:url";
 import type { UserMessagePage, UserMessagesRead } from "../persistence/thread-store.ts";
 import {
@@ -27,6 +28,10 @@ const message = (
   }) as unknown as GramUIMessage;
 
 const typed = (id: string, text: string) => message(id, "user", [{ type: "text", text }], "user");
+const by = (id: string, more: object): GramUIMessage => ({
+  ...typed(id, id),
+  metadata: { ...typed(id, id).metadata, author: "user", ...more },
+});
 
 const transcript: ReadonlyArray<GramUIMessage> = [
   typed("u1", "Set up the repo."),
@@ -196,7 +201,7 @@ describe("attachUserWords", () => {
 
   it.effect("attaches the latest ones the orchestrator asked for", () =>
     Effect.gen(function* () {
-      const text = yield* attachUserWords(
+      const { copied, text } = yield* attachUserWords(
         storeOf("orchestrator", transcript),
         "spawn_worker",
         caller,
@@ -205,6 +210,22 @@ describe("attachUserWords", () => {
       );
       expect(text).toContain("Everything below this line is the user's:\n\nHere is the log:");
       expect(text).not.toContain("Set up the repo.");
+      expect(copied).toEqual([NOBODY_KNOWN]);
+    }),
+  );
+
+  it.effect("says whose each one is that it attaches, and of no other", () =>
+    Effect.gen(function* () {
+      const said = [
+        by("earlier", { sentBy: "cy" }),
+        by("m1", { sentBy: "ada", wordsFrom: ["t-card" as ThreadId] }),
+        by("m2", { sentBy: "bo", quotesOthers: true }),
+        by("m3", { sentBy: "dee", quotesOthers: true, fromOutside: true }),
+      ];
+      const store = storeOf("orchestrator", said);
+      const { copied } = yield* attachUserWords(store, "send_message", caller, "Hi.", 3);
+      const [ada, card] = [ofPerson("ada"), ofThread("t-card")];
+      expect(copied).toEqual([ada, card, ofPerson("bo"), NOBODY_KNOWN, ofPerson("dee")]);
     }),
   );
 
@@ -212,7 +233,7 @@ describe("attachUserWords", () => {
     Effect.gen(function* () {
       expect(
         yield* attachUserWords(storeOf(undefined, []), "send_message", caller, "Hi.", undefined),
-      ).toBe("Hi.");
+      ).toEqual({ text: "Hi.", copied: [] });
     }),
   );
 

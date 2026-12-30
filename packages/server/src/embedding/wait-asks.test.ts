@@ -9,6 +9,7 @@ import {
   WAIT_RESOLVE_UNDO_MS,
   type WaitId,
   type WaitItem,
+  waitAskId,
 } from "@gram/contracts";
 import type { SinkBatch, SinkEvent } from "@gram/contracts/server";
 import * as Duration from "effect/Duration";
@@ -21,7 +22,7 @@ import { answerAsk } from "./ask-answer.ts";
 import { notifyRepeatsAsk } from "./ask-notices.ts";
 import { EventSink, makeEventSink } from "./event-sink.ts";
 import { ActingPerson } from "./person.ts";
-import { waitAskId, waitResolution } from "./wait-asks.ts";
+import { waitResolution } from "./wait-asks.ts";
 
 const receiver = Effect.gen(function* () {
   const held: Array<SinkEvent> = [];

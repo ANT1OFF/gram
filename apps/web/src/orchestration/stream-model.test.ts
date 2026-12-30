@@ -216,6 +216,23 @@ describe("the calm stream", () => {
     expect(plan.extras.get("d2")?.cards).toEqual([]);
   });
 
+  it("anchors a worker row at the first spawn call before later calls in the same reply", () => {
+    const spawn = spawning("spawn", 2, "mail-trigger");
+    const message = {
+      ...spawn,
+      parts: [
+        ...said("before", 1).parts,
+        ...spawn.parts,
+        ...said("after", 3).parts,
+        ...spawn.parts,
+      ],
+    };
+    const plan = planStream([message], [card("mail-trigger"), card("loose")]);
+    const extras = plan.extras.get(message.id)!;
+    expect(extras.afterPart).toEqual(new Map([[1, "mail-trigger"]]));
+    expect(extras.cards).toEqual(["loose", "mail-trigger"]);
+  });
+
   it("anchors a card at the first digest naming it when its spawn isn't loaded", () => {
     const features = [feature("rate-headers")];
     const plan = planStream(

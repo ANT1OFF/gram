@@ -13,14 +13,12 @@ import {
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { AppToolRegistry } from "../app-tools/registry.ts";
 import { ServerConfig } from "../config.ts";
 import { EventHub } from "../events/event-hub.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
 import * as TestClock from "effect/testing/TestClock";
+import { clonedTestDatabase } from "../persistence/test-database.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentAdapter, FakeAgentControl } from "./fake-agent.ts";
 import { CheckoutService, TurnHooks } from "./hooks.ts";
@@ -36,7 +34,12 @@ import {
   LIMIT_UNKNOWN_RESET_MS,
   LIMIT_RESUME_TEXT,
 } from "./limit-wait.ts";
-import { recordingDelivery, RuntimeTestLayer, TEST_CONFIG, waitFor } from "./test-harness.ts";
+import {
+  recordingDelivery,
+  ClonedRuntimeTestLayer as RuntimeTestLayer,
+  TEST_CONFIG,
+  waitFor,
+} from "./test-harness.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
 
 import {
@@ -1355,18 +1358,12 @@ const layerOnFile = (file: string) =>
     Layer.orDie,
   );
 
-const databaseFile = Effect.gen(function* () {
-  const dir = mkdtempSync(join(tmpdir(), "gram-limit-wait-"));
-  yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dir, { recursive: true })));
-  return join(dir, "gram.db");
-});
-
 describe("limit wait across a restart", () => {
   it.effect(
     "restores a Gemini quota wait and preserves deliveries through a later weekly reset",
     () =>
       Effect.gen(function* () {
-        const file = yield* databaseFile;
+        const file = yield* clonedTestDatabase;
         yield* TestClock.setTime(NOW);
         const origin = { threadId: "orch" as ThreadId, title: "Orchestrator", depth: 1 };
         const id = yield* Effect.gen(function* () {
@@ -1430,7 +1427,7 @@ describe("limit wait across a restart", () => {
   );
   it.effect("keeps the batches when the app opens again after the reset", () =>
     Effect.gen(function* () {
-      const file = yield* databaseFile;
+      const file = yield* clonedTestDatabase;
       yield* TestClock.setTime(NOW);
       const { workers, orchestrator } = yield* Effect.gen(function* () {
         const made: Array<ThreadId> = [];
@@ -1463,7 +1460,7 @@ describe("limit wait across a restart", () => {
 
   it.effect("sends nothing a cancelled wait held when the app opens again", () =>
     Effect.gen(function* () {
-      const file = yield* databaseFile;
+      const file = yield* clonedTestDatabase;
       yield* TestClock.setTime(NOW);
       const id = yield* Effect.gen(function* () {
         const runtimes = yield* ThreadRuntimes;

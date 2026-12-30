@@ -2,6 +2,8 @@ import { fieldsOf, type MessageId, type ThreadId } from "@gram/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import { pagePerson } from "@/api/page-person";
+
 interface EditTarget {
   messageId: MessageId;
   files: boolean;
@@ -16,6 +18,8 @@ interface DraftState {
 }
 
 const storedText = (persisted: unknown): Record<string, string> => {
+  const person = fieldsOf(persisted).get("person");
+  if (person !== undefined && person !== pagePerson()) return {};
   const text = fieldsOf(persisted).get("text");
   if (typeof text !== "object" || text === null) return {};
   return Object.fromEntries(
@@ -25,7 +29,7 @@ const storedText = (persisted: unknown): Record<string, string> => {
 
 /**
  * The text outlives a reload of the window in session storage, so a message waiting for the
- * connection stays in the composer.
+ * connection stays in the composer. Another person signed in to the tab finds none of it.
  */
 export const useDraftStore = create<DraftState>()(
   persist(
@@ -48,7 +52,7 @@ export const useDraftStore = create<DraftState>()(
       name: "gram.drafts",
       version: 1,
       storage: createJSONStorage(() => globalThis.sessionStorage),
-      partialize: ({ text }) => ({ text }),
+      partialize: ({ text }) => ({ text, person: pagePerson() }),
       merge: (persisted, current) => ({ ...current, text: storedText(persisted) }),
     },
   ),

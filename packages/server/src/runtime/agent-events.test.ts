@@ -31,7 +31,7 @@ import { makeRateLimitGate } from "./rate-limits.ts";
 import {
   CheckoutsOnDisk,
   makeRuntimeTestLayer,
-  RuntimeTestLayer,
+  ClonedRuntimeTestLayer as RuntimeTestLayer,
   waitFor,
 } from "./test-harness.ts";
 import { MessageAccumulator } from "./message-accumulator.ts";

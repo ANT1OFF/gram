@@ -1,4 +1,4 @@
-import { InvalidState, NotFound } from "@gram/contracts";
+import { InvalidState, NotFound } from "@gram/contracts/core";
 import { describe, expect, it } from "vitest";
 
 import { errorMessage, folderProblem, isNotImplemented } from "./errors";

@@ -134,6 +134,7 @@ export function DreamRow({
       {failed && (
         <p data-testid="dream-next-step" className="text-body text-description">
           Memory is unchanged.
+          {dream.nextStep === undefined ? "" : ` ${dream.nextStep}`}
           {threadId === undefined ? "" : " Its thread shows what it did."}
         </p>
       )}

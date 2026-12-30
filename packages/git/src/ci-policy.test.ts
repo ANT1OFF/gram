@@ -3,7 +3,15 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CI_LANES, ciDiffArgs, ciLanes, classifyCiDiff, qualifiedCiResults } from "./ci-policy.ts";
+import {
+  CI_LANES,
+  ciDiffArgs,
+  ciLanes,
+  ciPlan,
+  focusedBrowser,
+  classifyCiDiff,
+  qualifiedCiResults,
+} from "./ci-policy.ts";
 
 const oid = "a".repeat(40);
 const raw = (path: string, status = "M", before = "100644", after = "100644", target?: string) =>
@@ -254,4 +262,42 @@ describe("always-running qualification gate", () => {
       expect(qualifiedCiResults("docs", [], "success", docs)).toBe(false);
     },
   );
+});
+
+it("focuses the browser only on ordinary source changes with a validated diff", () => {
+  const source = raw("apps/web/src/app.tsx");
+  expect(ciPlan(source + raw("docs/example.md")).focused).toBe(true);
+  expect(ciPlan(raw("apps/web/src/app.test.tsx")).focused).toBe(false);
+  for (const other of [
+    raw(".github/workflows/check.yml"),
+    raw("apps/web/e2e/gateways.spec.ts"),
+    raw("apps/web/src/../playwright.config.ts"),
+    raw("packages/git/src/ci-policy.ts"),
+    raw("unknown/thing.ts"),
+    raw("package.json", "R100", "100644", "100644", "apps/web/src/pkg.json"),
+    raw("apps/web/src/linked.ts", "M", "120000", "120000"),
+    "truncated",
+  ])
+    expect(ciPlan(source + other).focused, other).toBe(false);
+});
+
+it("requires the base to opt in to exactly the expected browser jobs", () => {
+  const jobs = Array.from({ length: 8 }, (_, index) => `e2e ${index + 1}/8`);
+  const workflow = {
+    focusedBrowser: true,
+    path: ".github/workflows/check.yml",
+    event: "pull_request",
+    jobs,
+    laneJobs: { e2e: jobs },
+  };
+  expect(focusedBrowser("feat/web", workflow)).toBe(true);
+  expect(focusedBrowser("release-please--branches--main", workflow)).toBe(false);
+  for (const change of [
+    { event: "push" },
+    { focusedBrowser: false },
+    { laneJobs: { e2e: jobs.toReversed() } },
+    { jobs: jobs.slice(1) },
+    { jobs: jobs.join(",") as unknown as string[] },
+  ])
+    expect(focusedBrowser("feat/web", { ...workflow, ...change })).toBe(false);
 });

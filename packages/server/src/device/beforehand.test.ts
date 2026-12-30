@@ -133,7 +133,7 @@ describe("a thread whose person is away", () => {
       const w = yield* woken([mac]);
       expect(yield* w.run()).toMatchObject({
         refused: "nobody-there",
-        message: expect.stringContaining("Ask them to write again from their desktop app"),
+        message: expect.stringContaining("Ask them to write from their desktop app"),
       });
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );

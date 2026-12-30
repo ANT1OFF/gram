@@ -36,6 +36,8 @@ const acting = (
         addThreadWords ??
         ((id: ThreadId, added: WordsAdded | undefined) =>
           Effect.sync(() => void events.push([id, added]))),
+      noteWorkspaceAct: (id: WorkspaceId, sources: ReadonlyArray<string>) =>
+        Effect.sync(() => void events.push([id, ...sources].join(" "))),
       getWorkspace: (id: WorkspaceId) =>
         Effect.succeed({ workspace: { id, orchestratorThreadId: "t-orchestrator" } }),
       appendActorEvents: () => Effect.succeed(1),
@@ -112,7 +114,9 @@ describe("the words of a person who acts in a thread", () => {
     ([action, payload]) =>
       Effect.gen(function* () {
         const { events } = yield* acting(action, sent(action, payload));
-        expect(events).toEqual([["t-orchestrator", BO], "done"]);
+        // Again once it is done: a digest taken in between hasn't heard of it.
+        const changed = "w1 person:bo";
+        expect(events).toEqual([changed, ["t-orchestrator", BO], "done", changed]);
       }),
   );
 

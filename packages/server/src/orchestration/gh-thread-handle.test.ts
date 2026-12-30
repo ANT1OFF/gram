@@ -51,7 +51,10 @@ describe.skipIf(!hasGit)("GitHub calls made for a thread", () => {
               .slice(from)
               .filter(({ call }) => call.includes("acme/app"));
             expect(calls.some(({ call }) => call.startsWith("gh pr merge"))).toBe(true);
-            for (const { token } of calls) expect(token).toBe(`gram-thread:${worker.thread.id}`);
+            for (const { call, token } of calls)
+              expect(token).toBe(
+                `${call.startsWith("gh pr merge") ? "gram-awaited" : "gram-thread"}:${worker.thread.id}`,
+              );
           }),
         );
       }).pipe(Effect.scoped),

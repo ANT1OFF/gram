@@ -533,15 +533,16 @@ describe("joined machines over the network", () => {
     }).pipe(Effect.scoped, Effect.timeout("15 seconds")),
   );
 
-  it.live("asks a machine what it can run each minute for a reader, each hour for upkeep", () =>
+  it.live("asks a signed-in machine what it can run each hour, each minute for the page", () =>
     Effect.gen(function* () {
       let ahead = 0;
       const { hosts, base } = yield* servedWith(undefined, {}, () => Date.now() + ahead);
       const { hostId, dial } = yield* joinedAndConfirmed(hosts, base);
       let asked = 0;
+      let state: "notSignedIn" | "signedIn" = "signedIn";
       const status = Effect.sync(() => {
         asked += 1;
-        return { claudeSignIn: "signedIn" as const, tools: [] };
+        return { claudeSignIn: state, tools: [] };
       });
       yield* Effect.forkScoped(dialOnce(dial, service(hostId, {}, { status })));
       yield* online(hosts, hostId);
@@ -549,15 +550,25 @@ describe("joined machines over the network", () => {
         yield* Effect.sleep("20 millis");
       expect(asked).toBe(1);
       ahead += SIGN_IN_FRESH_MS;
+      hosts.list();
       hosts.list(undefined, UPKEEP_FRESH_MS);
       yield* Effect.sleep("100 millis");
       expect(asked).toBe(1);
-      hosts.list();
-      yield* waitUntil("a reader's check", () => asked === 2);
+      hosts.list(undefined, SIGN_IN_FRESH_MS);
+      yield* waitUntil("the page's check", () => asked === 2);
       ahead += UPKEEP_FRESH_MS;
       yield* Effect.sleep("50 millis");
+      state = "notSignedIn";
+      hosts.list();
+      yield* waitUntil("the hour's check", () => asked === 3);
+      while (hosts.list(undefined, UPKEEP_FRESH_MS)[0]?.claudeSignIn !== "notSignedIn")
+        yield* Effect.sleep("20 millis");
+      ahead += SIGN_IN_FRESH_MS;
       hosts.list(undefined, UPKEEP_FRESH_MS);
-      yield* waitUntil("upkeep's check", () => asked === 3);
+      yield* Effect.sleep("100 millis");
+      expect(asked).toBe(3);
+      hosts.list();
+      yield* waitUntil("a signed-out machine's check", () => asked === 4);
     }).pipe(Effect.scoped, Effect.timeout("15 seconds")),
   );
 

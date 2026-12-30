@@ -9,10 +9,12 @@ import { renderInRouter } from "@/panels/test-utils";
 import { useDiffCommentsStore, type DiffComment } from "@/stores/diff-comments";
 import { useServerSettings } from "@/settings-sync/store";
 import { useDraftStore } from "@/stores/drafts";
+import { useOutgoingStore } from "@/stores/outgoing";
 import { useSuggestionsStore } from "@/stores/suggestions";
 import { useThreadsStore } from "@/stores/threads";
 
 import { Composer } from "./composer";
+import { INTERRUPTS, notSent, PLAIN, putBack, resetOutgoing } from "./outgoing-kit";
 
 const THREAD = "t-steer" as ThreadId;
 
@@ -24,7 +26,7 @@ const setup = async ({
 }: {
   steers?: boolean;
   interrupts?: boolean;
-  status?: "running" | "needsApproval" | "needsInput";
+  status?: "starting" | "running" | "needsApproval" | "needsInput";
   /** Its folder reads missing (`GitState.missing`). */
   missing?: boolean;
 } = {}) => {
@@ -55,6 +57,7 @@ const steerNow = () => fireEvent.click(screen.getByRole("button", { name: "Steer
 
 afterEach(() => {
   cleanup();
+  resetOutgoing();
   useThreadsStore.setState({ byId: {} });
   useDraftStore.setState({ text: {} });
   useDiffCommentsStore.setState({ byThread: {} });
@@ -96,25 +99,25 @@ describe("Composer hint lifetime", () => {
     });
     expect(screen.getByText("Steering…")).toBeTruthy();
 
-    steer.mockRejectedValueOnce(new Error("turn finished"));
+    steer.mockRejectedValueOnce(new InvalidState({ message: "turn finished", kept: "queue" }));
     fireEvent.change(textarea, { target: { value: "second direction" } });
     await act(async () => steerNow());
     expect(screen.queryByText("Steering…")).toBeNull();
-    expect(screen.getByText("Couldn't steer: turn finished")).toBeTruthy();
-    expect(textarea.value).toBe("second direction");
+    expect(screen.getByText("turn finished")).toBeTruthy();
+    expect(textarea.value).toBe("");
     act(() => {
       vi.advanceTimersByTime(500);
     });
     expect(expired).not.toHaveBeenCalled();
-    expect(screen.getByText("Couldn't steer: turn finished")).toBeTruthy();
+    expect(screen.getByText("turn finished")).toBeTruthy();
     act(() => {
       vi.advanceTimersByTime(1999);
     });
-    expect(screen.getByText("Couldn't steer: turn finished")).toBeTruthy();
+    expect(screen.getByText("turn finished")).toBeTruthy();
     act(() => {
       vi.advanceTimersByTime(1);
     });
-    expect(screen.queryByText("Couldn't steer: turn finished")).toBeNull();
+    expect(screen.queryByText("turn finished")).toBeNull();
     expect(expired).toHaveBeenCalledTimes(1);
   });
 
@@ -139,7 +142,7 @@ describe("Composer hint lifetime", () => {
     steer.mockReturnValueOnce(inFlight.promise);
     fireEvent.change(textarea, { target: { value: "use vitest" } });
     await act(async () => steerNow());
-    expect(steer).toHaveBeenCalledWith(THREAD, { text: "use vitest" });
+    expect(steer).toHaveBeenCalledWith(THREAD, { text: "use vitest" }, PLAIN);
     expect(screen.queryByText("Steering…")).toBeNull();
     unmount();
     await act(async () => inFlight.resolve());
@@ -156,18 +159,20 @@ describe("Composer steer", () => {
     const { steer, textarea } = await setup();
     fireEvent.change(textarea, { target: { value: "use vitest" } });
     steerNow();
-    await waitFor(() => expect(steer).toHaveBeenCalledWith(THREAD, { text: "use vitest" }));
+    await waitFor(() => expect(steer).toHaveBeenCalledWith(THREAD, { text: "use vitest" }, PLAIN));
     expect(textarea.value).toBe("");
     expect(screen.getByText("Steering…")).toBeTruthy();
   });
 
   it("gives the draft back when the steer is rejected", async () => {
     const { steer, textarea } = await setup();
-    steer.mockRejectedValueOnce(new Error("nothing to steer"));
+    steer.mockRejectedValueOnce(new Error("the thread is closing"));
     fireEvent.change(textarea, { target: { value: "too late" } });
     steerNow();
-    await waitFor(() => expect(textarea.value).toBe("too late"));
-    expect(screen.getByText(/Couldn't steer/)).toBeTruthy();
+    expect(textarea.value).toBe("");
+    await putBack("the thread is closing");
+    expect(textarea.value).toBe("too late");
+    expect(notSent()).toEqual([]);
   });
 
   it.each([
@@ -185,7 +190,7 @@ describe("Composer steer", () => {
     },
   );
 
-  it("waits for a dropped connection with the draft still in the box, saying so, then steers", async () => {
+  it("takes a message off the box while the connection is down, and steers it once when it is back", async () => {
     const { api, steer, textarea } = await setup();
     // The mock's monitor is the full control the feeds report through.
     const connection = api.connection;
@@ -194,73 +199,45 @@ describe("Composer steer", () => {
     connection.failed(feed, 1, Date.now() + 60_000);
     fireEvent.change(textarea, { target: { value: "after the wake" } });
     steerNow();
-    await waitFor(() => expect(screen.getByText(/Waiting for the connection/)).toBeTruthy());
-    // A second press while it waits queues nothing, and the notice stays past a flash's 2.5 s.
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    steerNow();
-    await act(async () => {
-      vi.advanceTimersByTime(3000);
-    });
-    vi.useRealTimers();
-    expect(screen.getByText(/Waiting for the connection/)).toBeTruthy();
-    // Kept where a reload of the window keeps it.
-    expect(textarea.value).toBe("after the wake");
-    expect(useDraftStore.getState().text[THREAD]).toBe("after the wake");
-    expect(steer).not.toHaveBeenCalled();
-    connection.opened(feed);
-    await waitFor(() => expect(steer).toHaveBeenCalledWith(THREAD, { text: "after the wake" }));
     expect(textarea.value).toBe("");
-    expect(screen.queryByText(/Waiting for the connection/)).toBeNull();
-  });
-
-  it("sends nothing by itself once the draft changed while it waited, nor after the composer went", async () => {
-    const { api, steer, textarea } = await setup();
-    const connection = api.connection;
-    const feed = Symbol("feed");
-    connection.opened(feed);
-    connection.failed(feed, 1, Date.now() + 60_000);
-    fireEvent.change(textarea, { target: { value: "first thought" } });
+    expect(useOutgoingStore.getState().all).toMatchObject([
+      { state: "sending", input: { text: "after the wake" } },
+    ]);
+    // Kept where a reload of the window keeps it.
+    expect(sessionStorage.getItem("gram.outgoing")).toContain("after the wake");
+    // It goes on after the thread is left, and what is written next goes after it.
+    fireEvent.change(textarea, { target: { value: "and then this" } });
     steerNow();
-    await waitFor(() => expect(screen.getByText(/Waiting for the connection/)).toBeTruthy());
-    fireEvent.change(textarea, { target: { value: "second thought" } });
-    connection.opened(feed);
-    await waitFor(() => expect(screen.getByText(/Connected again/)).toBeTruthy());
-    expect(steer).not.toHaveBeenCalled();
-    expect(textarea.value).toBe("second thought");
-
-    // Pressed, then the thread left and opened again, pressed again: one steer, the new mount's.
-    connection.failed(feed, 1, Date.now() + 60_000);
-    steerNow();
-    await waitFor(() => expect(screen.getByText(/Waiting for the connection/)).toBeTruthy());
     cleanup();
-    await renderInRouter(<Composer threadId={THREAD} focused />, { api, path: `/t/${THREAD}` });
-    // The ended wait lets go of the thread a tick later, long before a person presses again.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    steerNow();
+    await act(async () => {});
+    expect(steer).not.toHaveBeenCalled();
     connection.opened(feed);
-    await waitFor(() => expect(steer).toHaveBeenCalledTimes(1));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(steer).toHaveBeenCalledTimes(1);
-    expect(steer).toHaveBeenCalledWith(THREAD, { text: "second thought" });
+    await waitFor(() => expect(steer).toHaveBeenCalledTimes(2));
+    expect(steer.mock.calls.map(([, input]) => input.text)).toEqual([
+      "after the wake",
+      "and then this",
+    ]);
   });
 
-  it("sends nothing by itself when a file pasted while it waited is still uploading", async () => {
+  it("leaves a draft typed while an earlier message waits alone, with its uploading file", async () => {
     const { api, steer, textarea } = await setup();
     vi.spyOn(api, "uploadAttachment").mockReturnValue(new Promise(() => {}));
     const connection = api.connection;
     const feed = Symbol("feed");
     connection.opened(feed);
     connection.failed(feed, 1, Date.now() + 60_000);
-    fireEvent.change(textarea, { target: { value: "with a screenshot" } });
+    fireEvent.change(textarea, { target: { value: "first thought" } });
     steerNow();
-    await waitFor(() => expect(screen.getByText(/Waiting for the connection/)).toBeTruthy());
+    fireEvent.change(textarea, { target: { value: "second thought" } });
     const file = new File(["x"], "shot.txt", { type: "text/plain" });
     fireEvent.paste(textarea, { clipboardData: { files: [file], getData: () => "" } });
     await waitFor(() => expect(screen.getByText("shot.txt")).toBeTruthy());
     connection.opened(feed);
-    await waitFor(() => expect(screen.getByText(/Connected again/)).toBeTruthy());
-    expect(steer).not.toHaveBeenCalled();
-    expect(textarea.value).toBe("with a screenshot");
+    await waitFor(() =>
+      expect(steer).toHaveBeenCalledWith(THREAD, { text: "first thought" }, PLAIN),
+    );
+    expect(steer).toHaveBeenCalledTimes(1);
+    expect(textarea.value).toBe("second thought");
     expect(screen.getByText("shot.txt")).toBeTruthy();
   });
 
@@ -326,14 +303,16 @@ describe("Composer steer", () => {
     const interrupt = vi.spyOn(api, "interrupt").mockResolvedValue(undefined);
     fireEvent.change(textarea, { target: { value: "skip e2e" } });
     fireEvent.keyDown(textarea, { key: "Enter" });
-    await waitFor(() => expect(steer).toHaveBeenCalledWith(THREAD, { text: "skip e2e" }));
+    await waitFor(() => expect(steer).toHaveBeenCalledWith(THREAD, { text: "skip e2e" }, PLAIN));
     fireEvent.change(textarea, { target: { value: "then the changelog" } });
     fireEvent.keyDown(textarea, { key: "Enter", altKey: true });
-    await waitFor(() => expect(send).toHaveBeenCalledWith(THREAD, { text: "then the changelog" }));
+    await waitFor(() =>
+      expect(send).toHaveBeenCalledWith(THREAD, { text: "then the changelog" }, PLAIN),
+    );
     fireEvent.change(textarea, { target: { value: "wrong branch" } });
     fireEvent.keyDown(textarea, { key: ".", code: "Period", ctrlKey: true });
     await waitFor(() =>
-      expect(steer).toHaveBeenLastCalledWith(THREAD, { text: "wrong branch" }, { interrupt: true }),
+      expect(steer).toHaveBeenLastCalledWith(THREAD, { text: "wrong branch" }, INTERRUPTS),
     );
     // With a draft, ⌘. stops the turn for it in one step; it never stops it bare.
     expect(interrupt).not.toHaveBeenCalled();
@@ -366,9 +345,7 @@ describe("Composer steer", () => {
     fireEvent.click(await screen.findByTestId("delivery-interrupt"));
     fireEvent.change(textarea, { target: { value: "stop" } });
     fireEvent.click(screen.getByRole("button", { name: "Interrupt" }));
-    await waitFor(() =>
-      expect(steer).toHaveBeenCalledWith(THREAD, { text: "stop" }, { interrupt: true }),
-    );
+    await waitFor(() => expect(steer).toHaveBeenCalledWith(THREAD, { text: "stop" }, INTERRUPTS));
   });
 
   it.each(["needsApproval", "needsInput"] as const)(
@@ -387,16 +364,14 @@ describe("Composer steer", () => {
       fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
       fireEvent.change(textarea, { target: { value: "and the docs" } });
       fireEvent.keyDown(textarea, { key: "Enter" });
-      await waitFor(() => expect(steer).toHaveBeenCalledWith(THREAD, { text: "and the docs" }));
+      await waitFor(() =>
+        expect(steer).toHaveBeenCalledWith(THREAD, { text: "and the docs" }, PLAIN),
+      );
       expect(await screen.findByText(/reads it once the card is answered/)).toBeTruthy();
       fireEvent.change(textarea, { target: { value: "stop, do this" } });
       fireEvent.keyDown(textarea, { key: ".", code: "Period", ctrlKey: true });
       await waitFor(() =>
-        expect(steer).toHaveBeenLastCalledWith(
-          THREAD,
-          { text: "stop, do this" },
-          { interrupt: true },
-        ),
+        expect(steer).toHaveBeenLastCalledWith(THREAD, { text: "stop, do this" }, INTERRUPTS),
       );
       expect(await screen.findByText("Stopping the turn, then sending…")).toBeTruthy();
     },
@@ -412,7 +387,7 @@ describe("Composer steer", () => {
     fireEvent.change(textarea, { target: { value: "wrong branch" } });
     fireEvent.keyDown(textarea, { key: ".", code: "Period", ctrlKey: true });
     await waitFor(() =>
-      expect(steer).toHaveBeenCalledWith(THREAD, { text: "wrong branch" }, { interrupt: true }),
+      expect(steer).toHaveBeenCalledWith(THREAD, { text: "wrong branch" }, INTERRUPTS),
     );
     expect(await screen.findByText("Stopping the turn, then sending…")).toBeTruthy();
   });
@@ -421,8 +396,19 @@ describe("Composer steer", () => {
     const { steer, textarea } = await setup({ interrupts: false });
     fireEvent.change(textarea, { target: { value: "wrong branch" } });
     fireEvent.keyDown(textarea, { key: ".", code: "Period", ctrlKey: true });
-    await waitFor(() => expect(steer).toHaveBeenCalledWith(THREAD, { text: "wrong branch" }));
+    await waitFor(() =>
+      expect(steer).toHaveBeenCalledWith(THREAD, { text: "wrong branch" }, PLAIN),
+    );
     expect(await screen.findByText(/can't be interrupted for a message/)).toBeTruthy();
+  });
+
+  it("queues during startup even when the previous session could steer", async () => {
+    const { textarea, steer, api } = await setup({ status: "starting" });
+    const send = vi.spyOn(api, "send").mockResolvedValue({ queued: true });
+    fireEvent.change(textarea, { target: { value: "after startup" } });
+    fireEvent.click(screen.getByRole("button", { name: "Queue" }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(steer).not.toHaveBeenCalled();
   });
 
   it("queues rather than steers for an agent that takes no input mid-turn", async () => {
@@ -444,7 +430,7 @@ describe("Composer steer", () => {
     expect(steer).not.toHaveBeenCalled();
   });
 
-  it("sends rather than steers into a turn whose folder is gone, keeping the draft with why", async () => {
+  it("sends rather than steers into a turn whose folder is gone, keeping the message with why", async () => {
     useServerSettings.setState({ settings: DEFAULT_SETTINGS });
     const { api, steer, textarea } = await setup({ missing: true });
     // As the server refuses any send to a thread whose folder is gone, mid-turn too.
@@ -454,10 +440,10 @@ describe("Composer steer", () => {
     expect(screen.queryByRole("button", { name: "Steer" })).toBeNull();
     fireEvent.change(textarea, { target: { value: "carry on" } });
     fireEvent.keyDown(textarea, { key: "Enter" });
-    await waitFor(() => expect(send).toHaveBeenCalledWith(THREAD, { text: "carry on" }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith(THREAD, { text: "carry on" }, PLAIN));
     expect(steer).not.toHaveBeenCalled();
-    await waitFor(() => expect(textarea.value).toBe("carry on"));
-    expect(screen.getByText(/Couldn't send: This thread's folder no longer exists/)).toBeTruthy();
+    await putBack(/^This thread's folder no longer exists/);
+    expect(textarea.value).toBe("carry on");
     expect(screen.queryByText("Steering…")).toBeNull();
   });
 
@@ -507,10 +493,10 @@ describe("Composer diff comments", () => {
   it("sends comments alone, and gives them back apart from the text when rejected", async () => {
     useDiffCommentsStore.getState().add(THREAD, comment);
     const { steer, textarea } = await setup();
-    steer.mockRejectedValueOnce(new Error("nothing to steer"));
+    steer.mockRejectedValueOnce(new Error("the thread is closing"));
     // Comments alone are enough to send.
     steerNow();
-    await waitFor(() => expect(screen.getByText(/Couldn't steer/)).toBeTruthy());
+    await putBack("the thread is closing");
     expect(textarea.value).toBe("");
     expect(useDiffCommentsStore.getState().byThread[THREAD]).toEqual([comment]);
   });
@@ -522,7 +508,8 @@ describe("Composer diff comments", () => {
     fireEvent.change(textarea, { target: { value: "then rerun" } });
     fireEvent.click(screen.getByRole("button", { name: /^(Send|Queue|Steer)$/ }), { altKey: true });
     await waitFor(() => expect(send).toHaveBeenCalled());
-    await waitFor(() => expect(textarea.value).toBe("then rerun"));
+    await putBack("offline");
+    expect(textarea.value).toBe("then rerun");
     expect(useDiffCommentsStore.getState().byThread[THREAD]).toEqual([comment]);
   });
 
@@ -535,7 +522,8 @@ describe("Composer diff comments", () => {
     await waitFor(() => expect(textarea.value).toBe(""));
     fireEvent.change(textarea, { target: { value: "second" } });
     inFlight.reject(new Error("offline"));
-    await waitFor(() => expect(textarea.value).toBe("first\n\nsecond"));
+    await putBack("offline");
+    expect(textarea.value).toBe("first\n\nsecond");
   });
 
   it("gives a slash command Gram failed at back the same way", async () => {
@@ -607,6 +595,7 @@ describe("Composer suggestion ghost", () => {
       byId: {
         [GHOSTED]: {
           status: "idle",
+          queue: [],
           thread: { id: GHOSTED, checkout: { path: "/work/repo" }, lastActivityAt: 1 },
         },
       } as never,
@@ -635,7 +624,7 @@ describe("Composer suggestion ghost", () => {
     fireEvent.change(textarea, { target: { value: "merge it" } });
     expect(screen.queryByTestId("composer-ghost")).toBeNull();
     fireEvent.keyDown(textarea, { key: "Enter" });
-    await waitFor(() => expect(send).toHaveBeenCalledWith(GHOSTED, { text: "merge it" }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith(GHOSTED, { text: "merge it" }, PLAIN));
     expect(send).toHaveBeenCalledTimes(1);
   });
 
@@ -645,7 +634,7 @@ describe("Composer suggestion ghost", () => {
     fireEvent.keyDown(textarea, { key: "ArrowRight" });
     expect(textarea.value).toBe(REPLY);
     fireEvent.keyDown(textarea, { key: "Enter" });
-    await waitFor(() => expect(send).toHaveBeenCalledWith(GHOSTED, { text: REPLY }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith(GHOSTED, { text: REPLY }, PLAIN));
     expect(textarea.value).toBe("");
     expect(screen.queryByTestId("composer-ghost")).toBeNull();
     // → and Enter again, as on a box that looks as it did before the send: nothing goes.

@@ -31,10 +31,11 @@
 import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { affected, workspaces } from "./affected.mjs";
+import { webReferences, focusedFiles, shadowResult } from "./focus.mjs";
 import { failedFiles, flakyReport, shouldRerun } from "./rerun.mjs";
 import { slowFiles } from "./timings.mjs";
 import { vitestArgs } from "./vitest-args.mjs";
@@ -169,6 +170,22 @@ function changedPaths(base) {
   return { mergeBase, paths: [...new Set(lines.filter((line) => line !== ""))] };
 }
 
+const shadow = flag("--shadow");
+let selection;
+if (flag("--focus") || shadow) {
+  if (only !== "tests" || affectedMode || (flag("--focus") && (shard || named || shadow)))
+    throw new Error("Invalid focused or shadow test arguments");
+  const paths = (options) => git(options).split("\0").filter(Boolean);
+  selection = focusedFiles(
+    paths(["diff", "--name-only", "--relative", "--no-renames", "-z", "HEAD^1", "HEAD", "--"]),
+    paths(["ls-files", "-z"]),
+    (names) => webReferences(root, names),
+  );
+  if (!selection) throw new Error("The focused PR selection no longer matches the plan");
+  say(`▸ ${shadow ? "Shadow" : "Focused"} PR check: ${selection.length} files`);
+}
+const focus = shadow ? undefined : selection;
+
 const startedAt = new Date();
 const results = [];
 let free = noop;
@@ -257,13 +274,18 @@ if (
   const tests = await run(
     "tests",
     "node",
-    ["node_modules/vitest/vitest.mjs", ...vitestArgs({ workers, projects, shard, reportFile })],
+    [
+      "node_modules/vitest/vitest.mjs",
+      ...vitestArgs({ workers, projects, shard, reportFile }),
+      ...(focus ?? []),
+    ],
     { stream: true },
   );
   free();
   free = noop;
   results.push(tests);
   let failed = [];
+  let comparison;
   try {
     const json = JSON.parse(readFileSync(reportFile, "utf8"));
     tests.summary =
@@ -273,10 +295,21 @@ if (
     for (const { file, ms } of slowFiles(json, root)) {
       say(`  ${seconds(ms).padStart(6)}s  ${file}`);
     }
+    if (focus) {
+      const reported = new Set(json.testResults.map((file) => file.name));
+      const missing = focus.filter((path) => !reported.has(join(root, path)));
+      if (missing.length) throw new Error(`Missing test files: ${missing.join(", ")}`);
+    }
     if (!tests.ok) failed = failedFiles(json, root);
-  } catch {
+    if (shadow)
+      comparison = shadowResult(
+        selection,
+        json.testResults.map((file) => relative(root, file.name).split("\\").join("/")),
+        failed.map(({ file }) => file),
+      );
+  } catch (error) {
     tests.ok = false;
-    tests.summary = "no Vitest report";
+    tests.summary = `Incomplete Vitest report: ${error.message}`;
   }
   report(tests);
   // On CI, a few failed files run once more, alone: a flake then costs this, not a rerun of the
@@ -304,6 +337,19 @@ if (
       tests.summary += `; ${failed.length} flaky ${failed.length === 1 ? "file" : "files"} passed alone`;
     }
     report(rerun);
+  }
+  if (comparison) {
+    const missed = comparison.missed.length;
+    const summary = `Gram focus shadow at ${process.env["GITHUB_SHA"] ?? "local"} selected ${comparison.matched} files in this shard and omitted ${missed} first-run failing files.`;
+    say(summary);
+    if (process.env["GITHUB_STEP_SUMMARY"])
+      appendFileSync(process.env["GITHUB_STEP_SUMMARY"], summary + "\n");
+    if (!tests.ok && missed) {
+      say(
+        `::warning title=Gram focus missed failure::${missed} failing files outside proposed PR selection. Keep affected checks enabled.`,
+      );
+      say(JSON.stringify(comparison.missed));
+    }
   }
   rmSync(reportDir, { recursive: true, force: true });
 }

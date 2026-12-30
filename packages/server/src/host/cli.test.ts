@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, statSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as Effect from "effect/Effect";
@@ -120,6 +120,23 @@ describe("gram-host provision", () => {
         "already provisioned",
       );
       expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      removeDir(dir);
+    }
+  });
+
+  it("stays the machine its key makes it when only the key is left", () => {
+    const dir = tempDir();
+    try {
+      const home = join(dir, "host");
+      const made = provisionHere(home, { origin: HOSTS, name: "sandbox-1" });
+      rmSync(join(home, "host.json"));
+      expect(provisionHere(home, { origin: HOSTS, name: "sandbox-1" })).toEqual(made);
+      // One that left is another machine when it is provisioned again.
+      forgetJoined(home);
+      expect(provisionHere(home, { origin: HOSTS, name: "sandbox-1" }).hostId).not.toBe(
+        made.hostId,
+      );
     } finally {
       removeDir(dir);
     }

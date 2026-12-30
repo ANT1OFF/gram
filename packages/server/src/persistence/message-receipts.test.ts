@@ -35,6 +35,45 @@ const seed = Effect.gen(function* () {
 const memory = ThreadStore.layerSqlite(":memory:").pipe(Layer.orDie);
 
 describe("durable message receipts", () => {
+  it.effect("says where a message stands by its id, and sends nothing", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const store = yield* ThreadStore;
+      const { standing } = store.messageReceipt;
+      const entered = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<void>();
+      const send = <E extends InvalidState>(
+        id: string,
+        action: Effect.Effect<{ queued: boolean }, E>,
+      ) => store.messageReceipt(T, id, ["send"], SendResult, InvalidState, action);
+      expect(yield* standing(T, "a")).toEqual({ state: "none" });
+      const sending = yield* Effect.forkScoped(
+        send(
+          "a",
+          Deferred.succeed(entered, undefined).pipe(
+            Effect.andThen(Deferred.await(finish)),
+            Effect.as({ queued: false }),
+          ),
+        ),
+      );
+      yield* Deferred.await(entered);
+      expect(yield* standing(T, "a")).toEqual({ state: "underWay" });
+      yield* Deferred.succeed(finish, undefined);
+      yield* Fiber.join(sending);
+      expect(yield* standing(T, "a")).toEqual({ state: "taken" });
+      expect(yield* standing("t2" as ThreadId, "a")).toEqual({ state: "none" });
+      yield* send("b", Effect.fail(new InvalidState({ message: "no folder" }))).pipe(Effect.flip);
+      expect(yield* standing(T, "b")).toEqual({ state: "refused", message: "no folder" });
+      const kept = new InvalidState({ message: "it waits", kept: "queue" });
+      yield* send("c", Effect.fail(kept)).pipe(Effect.flip);
+      expect(yield* standing(T, "c")).toEqual({ state: "taken" });
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO message_receipts (thread_id, client_message_id, fingerprint)
+        VALUES (${T}, 'cut', 'x')`;
+      expect(yield* standing(T, "cut")).toEqual({ state: "unfinished" });
+    }).pipe(Effect.provide(memory), Effect.scoped),
+  );
+
   it.effect("joins concurrent retries, isolates threads, and rejects changed input", () =>
     Effect.gen(function* () {
       yield* seed;

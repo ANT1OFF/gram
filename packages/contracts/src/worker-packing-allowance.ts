@@ -14,7 +14,7 @@ export type ProviderPackingMode = typeof ProviderPackingMode.Type;
 
 /**
  * What a person's provider allows for packing their workers, as its policy says it: the modes
- * (never empty), the one it packs by when nothing says, and the most workers on one machine.
+ * (empty when neither is offered), the default and the most workers on one machine.
  */
 export const WorkerPackingAllowance = /* @__PURE__ */ Schema.Struct({
   modes: Schema.Array(ProviderPackingMode),

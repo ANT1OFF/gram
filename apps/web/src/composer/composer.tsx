@@ -11,7 +11,6 @@ import {
   type SuggestEvent,
   type ThreadId,
   type ThreadStatus,
-  type UserInput,
 } from "@gram/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -39,11 +38,10 @@ import {
 } from "react";
 
 import { AgentIcon, agentLabel } from "@/agents/agent-display";
-import { RECONNECT_WAIT_MS, whenReconnected } from "@/api/connection";
 import { useApi } from "@/api/context";
 import { hostedSiteWord } from "@/desktop/hosted-site-grant";
 import { useWindowAttended } from "@/desktop/use-window-attended";
-import { errorMessage, isKept, steerFailure } from "@/api/errors";
+import { errorMessage } from "@/api/errors";
 import { Hint } from "@/components/hint";
 import { worktreeMissing } from "@/components/worktree-missing";
 import {
@@ -55,7 +53,7 @@ import {
 import { shortcutPressed } from "@/keyboard/bindings";
 import { runShortcut, useShortcut } from "@/keyboard/registry";
 import { useShortcutHint, withHint } from "@/keyboard/use-shortcut-hint";
-import { useLatest, useMountEffect, useSubscription } from "@/lib/effects";
+import { useSubscription } from "@/lib/effects";
 import { listIndexForKey } from "@/lib/list-keys";
 import { usePhone } from "@/lib/use-phone";
 import { cn } from "@/lib/utils";
@@ -114,6 +112,7 @@ import type { PickerOption } from "./picker";
 import { shownModels } from "./shown-models";
 import { useSwitchGroups } from "./switch-groups";
 import { inOpenFence } from "./mention";
+import { sendOut, type Sent } from "./outbox";
 import { sendAction, type SendAction } from "./send-action";
 import { enterSends, imeComposing } from "./send-key";
 import { prefillDraftProject } from "./draft-prefill";
@@ -156,8 +155,6 @@ const BUSY: ReadonlySet<ThreadStatus> = new Set([
 ]);
 const WAITING_ON_YOU: ReadonlySet<ThreadStatus> = new Set(["needsApproval", "needsInput"]);
 const HINT_MS = 2500;
-const waitingThreads = new Set<string>();
-const RECONNECT_HINT = "Waiting for the connection — sends once it's back";
 
 type ComposerProps = {
   threadId: ThreadId;
@@ -220,14 +217,17 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
   const waitingOnYou = WAITING_ON_YOU.has(status) && !background;
   const atCard = WAITING_ON_YOU.has(status);
   const folderGone = worktreeMissing(summary?.git);
-  const steerable = busy && summary?.capabilities?.steer === true && !folderGone;
+  const steerable =
+    busy && status !== "starting" && summary?.capabilities?.steer === true && !folderGone;
   const interruptible = steerable && (atCard || summary?.capabilities?.steerInterrupt === true);
   const steerRefusal =
     !busy || steerable
       ? undefined
       : folderGone
         ? "This thread's folder is gone, so its turn takes nothing more"
-        : "This agent can't take a message mid-turn, so it waits for the turn to end";
+        : status === "starting"
+          ? "The agent is starting. You can queue a message now."
+          : "This agent can't take a message mid-turn, so it waits for the turn to end";
   const [picked, setPicked] = useState<Delivery>("steer");
   if (!steerable && picked !== "steer") setPicked("steer");
   const agent = summary?.thread.model?.agent ?? "claude";
@@ -409,15 +409,9 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
     hintTimer.current = setTimeout(() => setHint(undefined), HINT_MS);
   };
 
-  const take = ():
-    | {
-        input: UserInput;
-        giveBack: (error: unknown) => void;
-        release: () => void;
-        active: () => boolean;
-      }
-    | undefined => {
+  const sendOff = async (how: "send" | "steer" | "interrupt"): Promise<Sent | undefined> => {
     if (!canSend) return undefined;
+    const word = hostedSiteWord(threadId, api);
     const files = attachments.capture();
     const typed = (useDraftStore.getState().text[threadId] ?? "").trim();
     if (
@@ -438,143 +432,67 @@ function ThreadComposer({ threadId, focused, placeholder, toWorker = false }: Co
       accepted.current = undefined;
     }
     const tray = takeTray(threadId);
-    const input: UserInput = {
-      text: tray.message(typed),
-      ...(files.ready.length > 0 ? { attachments: files.ready } : {}),
-    };
+    const sent = sendOut(
+      api,
+      {
+        threadId,
+        input: {
+          text: tray.message(typed),
+          ...(files.ready.length > 0 ? { attachments: files.ready } : {}),
+        },
+        typed,
+        how,
+        edit: how === "send" ? editing : undefined,
+      },
+      word,
+      {
+        restore: () => {
+          if (!files.restore()) return false;
+          tray.restore();
+          return true;
+        },
+        release: files.release,
+      },
+    );
     history.push(typed);
     setText("");
+    if (how === "send") useDraftStore.getState().cancelEdit(threadId);
     useSuggestionsStore.getState().dismiss(threadId);
     attachments.clear();
     setSlashDismissed(false);
     mentions.reset();
-    const giveBack = (error: unknown) => {
-      if (isKept(error) || !files.restore()) return;
-      const since = (useDraftStore.getState().text[threadId] ?? "").trim();
-      setText([typed, since].filter(Boolean).join("\n\n"));
-      tray.restore();
-    };
-    return {
-      input,
-      giveBack,
-      release: files.release,
-      active: () => files.active,
-    };
-  };
-
-  const waitAborts = useRef(new Set<AbortController>());
-  useMountEffect(() => {
-    const aborts = waitAborts.current;
-    return () => {
-      for (const abort of aborts) abort.abort();
-    };
-  });
-  const latestDraft = useLatest({ text, items: attachments.items });
-  const connected = async (): Promise<boolean> => {
-    if (!attachments.active) return false;
-    if (api.connection.get().status !== "reconnecting") return true;
-    if (waitingThreads.has(threadId)) {
-      clearTimeout(hintTimer.current);
-      setHint(RECONNECT_HINT);
-      return false;
-    }
-    waitingThreads.add(threadId);
-    const abort = new AbortController();
-    waitAborts.current.add(abort);
-    clearTimeout(hintTimer.current);
-    setHint(RECONNECT_HINT);
-    try {
-      const back = await whenReconnected(api.connection, RECONNECT_WAIT_MS, abort.signal);
-      if (abort.signal.aborted || !attachments.active) return false;
-      if (!back) {
-        flash("Couldn't send: not connected to the server. Your message is still here.");
-        return false;
-      }
-      const now = latestDraft.current;
-      const same =
-        now.text === text &&
-        now.items.length === attachments.items.length &&
-        now.items.every(
-          (each, i) =>
-            each.key === attachments.items[i]?.key && each.status === attachments.items[i]?.status,
-        );
-      if (!same) {
-        flash("Connected again: send your message when it's ready");
-        return false;
-      }
-      setHint((current) => (current === RECONNECT_HINT ? undefined : current));
-      return true;
-    } finally {
-      waitAborts.current.delete(abort);
-      waitingThreads.delete(threadId);
-    }
+    return sent;
   };
 
   const send = async (newDraft = false) => {
     if (intercept()) return;
-    const granting = hostedSiteWord(threadId, api);
-    if (!(await connected())) return;
-    const taken = take();
-    if (!taken) return;
-    const { input, giveBack, release, active } = taken;
-    try {
-      const word = await granting;
-      if (editing) {
-        await api.rewind(threadId, editing.messageId, editing.files);
-        if (!active()) return;
-        useDraftStore.getState().cancelEdit(threadId);
-      }
-      const result = await (Object.keys(word).length === 0
-        ? api.send(threadId, input)
-        : api.send(threadId, input, word));
-      if (!active()) return;
-      if (result.queued) {
-        const waits =
-          useThreadsStore.getState().byId[threadId]?.thread.awaitingMachine !== undefined;
-        flash(waits ? WAIT_WORDS.queued : "Queued — sends when the turn ends");
-      }
-    } catch (error) {
-      giveBack(error);
-      if (active()) flash(`Couldn't send: ${errorMessage(error)}`);
-      return;
-    } finally {
-      release();
+    const sent = await sendOff("send");
+    if (sent?.state !== "taken") return;
+    if (sent.said !== undefined) flash(sent.said);
+    else if (sent.queued) {
+      const waits = useThreadsStore.getState().byId[threadId]?.thread.awaitingMachine !== undefined;
+      flash(waits ? WAIT_WORDS.queued : "Queued — sends when the turn ends");
     }
     if (newDraft && attachments.active) void navigate({ to: "/new" });
   };
 
   const steer = async (interrupt = false) => {
     if (intercept()) return;
-    const granting = hostedSiteWord(threadId, api);
-    if (!(await connected())) return;
-    const taken = take();
-    if (!taken) return;
-    const { input, giveBack, release, active } = taken;
     const stops = interrupt && interruptible;
-    try {
-      const options = { ...(await granting), ...(stops ? { interrupt: true } : {}) };
-      await (Object.keys(options).length === 0
-        ? api.steer(threadId, input)
-        : api.steer(threadId, input, options));
-      if (active()) {
-        flash(
-          stops
-            ? atCard
-              ? "Stopping the turn, then sending…"
-              : "Interrupting…"
-            : interrupt
-              ? "This agent can't be interrupted for a message, so it was steered in"
-              : atCard
-                ? "Steered: the agent reads it once the card is answered"
-                : "Steering…",
-        );
-      }
-    } catch (error) {
-      giveBack(error);
-      if (active()) flash(steerFailure(error));
-    } finally {
-      release();
-    }
+    const sent = await sendOff(stops ? "interrupt" : "steer");
+    if (sent?.state !== "taken") return;
+    flash(
+      sent.said ??
+        (stops
+          ? atCard
+            ? "Stopping the turn, then sending…"
+            : "Interrupting…"
+          : interrupt
+            ? "This agent can't be interrupted for a message, so it was steered in"
+            : atCard
+              ? "Steered: the agent reads it once the card is answered"
+              : "Steering…"),
+    );
   };
 
   const deliver = (action: Exclude<SendAction, "stop">) => {

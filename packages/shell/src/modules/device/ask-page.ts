@@ -5,7 +5,10 @@
  * Allow, like each longer yes beside it, takes a pointer click, and only once the content has been on screen for a full second;
  * any new content, the ask moving or changing size, or it going out of sight or losing focus,
  * re-arms that second. The pointer must also have moved since, and pressed on Allow after it, so a
- * steady click on a spot the ask then appears under counts for nothing. They also stay off until
+ * steady click on a spot the ask then appears under counts for nothing. By keyboard it takes Enter or
+ * Space, pressed anew once that second is over, on the button that has the focus: the app alone moves
+ * the focus into the ask, by a shortcut the person presses, and it starts on none of the buttons. One that is off keeps its
+ * place in the Tab order, so the same keys always reach the same button. They also stay off until
  * the ends of the command and of the rest have been in sight, at the size the ask has now. The main
  * process checks the second again.
  */
@@ -83,7 +86,7 @@ const script = `
   };
   const yeses = () => [$("allow"), ...$("choices").children];
   const enable = (on) => {
-    for (const button of yeses()) button.disabled = !on;
+    for (const button of yeses()) button.setAttribute("aria-disabled", String(!on));
   };
   const atEnd = (box) => box.scrollHeight - box.scrollTop - box.clientHeight < 4;
   const ready = () => armed && commandRead && restRead;
@@ -127,7 +130,10 @@ const script = `
     line("grant", view.grantLine);
     fill("where", view.where ? [drawn(view.where, true)] : []);
     fill("warnings", view.warnings.map((each) => text("li", "", each)));
-    fill("notable", view.notable.map((each) => text("li", "", each)));
+    const touches = view.kind === "exec";
+    line("touches", touches ? view.notable.map((each) => each.replace(/[.]$/, "") + ".").join(" ") : "");
+    fill("notable", touches ? [] : view.notable.map((each) => text("li", "", each)));
+    fill("agent", view.agentSays ? ["\u201c", drawn(view.agentSays, true), "\u201d"] : []);
     fill("facts", view.facts.map((each) => text("li", "", each)));
     fill("says", rows(view.says.filter((item) => !item.behind)));
     fill("says-more", rows(view.says.filter((item) => item.behind)));
@@ -153,6 +159,7 @@ const script = `
   window.rearmAsk = () => {
     if (document.body.dataset.state === "asking") arm();
   };
+  window.focusAsk = () => $("card").focus();
   window.withdrawAsk = (id, why) => {
     if (id !== current) return;
     disarm();
@@ -194,12 +201,18 @@ const script = `
       disarm();
       answer(kind);
     });
-    button.addEventListener("keydown", (event) => event.preventDefault());
+    button.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      if (!event.isTrusted || event.repeat || !ready()) return;
+      if (performance.now() - shownAt < ${ASK_ARM_MS}) return;
+      disarm();
+      answer(kind);
+    });
   };
   const choice = (label, at) => {
     const button = text("button", "", label);
     button.type = "button";
-    button.tabIndex = -1;
     guard(button, "choice-" + at);
     return button;
   };
@@ -241,7 +254,7 @@ export const askPage = (
   #body { margin: 0; }
   ul { margin: 8px 0 0; padding-left: 18px; }
   .row { display: flex; gap: 12px; }
-  .label { color: ${colors.muted}; min-width: 68px; flex: none; }
+  .label { color: ${colors.muted}; min-width: 108px; flex: none; }
   .value { overflow-wrap: anywhere; min-width: 0; }
   .title { color: ${colors.muted}; font-size: 13px; }
   .command {
@@ -256,8 +269,6 @@ export const askPage = (
   #warnings { color: ${colors.warning}; margin: 0 0 8px; }
   #notable { font-size: 13px; }
   .server { border-left: 2px solid ${colors.border}; padding-left: 12px; margin-top: 10px; }
-  .server .label { min-width: 54px; }
-  details .label { min-width: 74px; }
   details { margin-top: 10px; font-size: 13px; }
   summary { color: ${colors.muted}; cursor: pointer; width: max-content; }
   summary:hover { color: ${colors.foreground}; }
@@ -279,15 +290,15 @@ export const askPage = (
     #choices { flex-basis: 100%; margin-left: 0; }
     #more { order: 1; }
   }
-  #choices button:enabled:hover { color: ${colors.foreground}; }
-  #allow:disabled, #choices button:disabled { opacity: 0.5; cursor: default; }
+  #choices button[aria-disabled="false"]:hover { color: ${colors.foreground}; }
+  #allow[aria-disabled="true"], #choices button[aria-disabled="true"] { opacity: 0.5; cursor: default; }
   button:focus-visible, summary:focus-visible { outline: 2px solid ${colors.accent}; outline-offset: 2px; }
   #status { color: ${colors.warning}; font-weight: 600; }
   body[data-state="withdrawn"] #content { opacity: 0.5; }
 </style>
 </head>
 <body data-state="idle">
-<div id="card">
+<div id="card" role="group" aria-labelledby="heading" tabindex="-1">
 <div id="content">
   <h1 id="heading"></h1>
   <div data-section><ul id="warnings"></ul></div>
@@ -297,6 +308,8 @@ export const askPage = (
   </div>
   <div class="row in" data-section><span class="label">In folder</span><span class="value" id="where"></span></div>
   <div class="row in" data-section><span class="label">Size</span><span class="value" id="size"></span></div>
+  <div class="row" data-section><span class="label">Touches</span><span class="value" id="touches"></span></div>
+  <div class="row" data-section><span class="label">The agent says</span><span class="value" id="agent"></span></div>
   <div data-section><ul id="notable"></ul></div>
   <div class="server" data-section><div class="title">The server says</div><div id="says"></div></div>
   <details id="details">
@@ -309,11 +322,11 @@ export const askPage = (
   </details>
 </div>
 <div id="actions">
-  <button id="allow" type="button" tabindex="-1" disabled></button>
+  <button id="allow" type="button" aria-disabled="true"></button>
   <button id="refuse" type="button">Don't run</button>
   <button id="dismiss" type="button" hidden>Dismiss</button>
-  <span id="more" hidden>Scroll to read all of it first.</span>
-  <span id="status"></span>
+  <span id="more" role="status" hidden>Scroll to read all of it first.</span>
+  <span id="status" role="status"></span>
   <div id="choices" hidden></div>
 </div>
 </div>

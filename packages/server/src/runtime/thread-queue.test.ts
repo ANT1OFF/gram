@@ -1,3 +1,4 @@
+import { ARCHIVED_FIRST } from "./archived-words.ts";
 import { describe, expect, it } from "@effect/vitest";
 import {
   fenceThreadMessage,
@@ -21,7 +22,12 @@ import { EventHub } from "../events/event-hub.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { AgentHosts } from "./agent-hosts.ts";
 import { FAKE_CAPABILITIES, FakeAgentAdapter, FakeAgentControl } from "./fake-agent.ts";
-import { makeRuntimeTestLayer, RuntimeTestLayer, waitFor, respondAsShown } from "./test-harness.ts";
+import {
+  makeRuntimeTestLayer,
+  ClonedRuntimeTestLayer as RuntimeTestLayer,
+  waitFor,
+  respondAsShown,
+} from "./test-harness.ts";
 import { ThreadRuntimes, type JoinQueued } from "./thread-runtimes.ts";
 
 /** What the agent is sent after the user's message past a card stopped the turn. */
@@ -669,7 +675,7 @@ describe("ThreadRuntimes queue", () => {
         const refused = yield* runtimes
           .sendNotice(thread.id, "ci:o/r#7", { text: "CI failed on #7" })
           .pipe(Effect.flip);
-        expect(refused).toMatchObject({ _tag: "InvalidState", message: "the thread is archived" });
+        expect(refused).toMatchObject({ _tag: "InvalidState", message: ARCHIVED_FIRST });
         expect(session.sent).toHaveLength(4);
       }).pipe(Effect.provide(RuntimeTestLayer)),
   );
@@ -708,6 +714,42 @@ describe("ThreadRuntimes queue", () => {
       expect(session.sent.map((i) => i.text)).toEqual(["one", "run 9 finished"]);
       const [after] = yield* runtimes.snapshot;
       expect(after?.queue).toEqual([]);
+    }).pipe(Effect.provide(RuntimeTestLayer)),
+  );
+
+  it.effect("opens no session of an archived thread for a notice it holds, until it is back", () =>
+    Effect.gen(function* () {
+      const runtimes = yield* ThreadRuntimes;
+      const fake = yield* FakeAgentControl;
+      const thread = yield* runtimes.create({
+        projectRoot: "/work/repo",
+        checkout: { kind: "main", path: "/work/repo" },
+        input: { text: "one" },
+      });
+      const session = yield* waitFor(
+        "the first send",
+        fake.latest(thread.id).pipe(Effect.map((s) => s.sent.length === 1 && s)),
+      );
+      yield* runtimes.sendNotice(thread.id, "run:o/r#9", { text: "run 9" }, { steer: false });
+      yield* runtimes.updateThread(thread.id, (t) => ({ ...t, parked: true }));
+      yield* session.completeTurn();
+      const rests = (status: string) =>
+        waitFor(status, runtimes.status(thread.id).pipe(Effect.map((now) => now === status)));
+      yield* rests("idle");
+      yield* session.end({ type: "ended", reason: "gone" });
+      yield* waitFor(
+        "no session",
+        runtimes.status(thread.id).pipe(Effect.map((now) => now === "cold" || now === "error")),
+      );
+      yield* runtimes.releaseQueue(thread.id);
+      expect(fake.sessions).toHaveLength(1);
+
+      yield* runtimes.updateThread(thread.id, (t) => ({ ...t, parked: false }));
+      yield* waitFor(
+        "the notice, once it is back",
+        Effect.sync(() => fake.sessions[1]?.sent.length === 1),
+      );
+      expect(fake.sessions[1]?.sent[0]?.text).toBe("run 9");
     }).pipe(Effect.provide(RuntimeTestLayer)),
   );
 

@@ -29,11 +29,20 @@ export const SAME_STEP_MS = 2 * 60_000;
 /** How long a hold Gram asks for itself (a turn come, or an escalation) lasts, in minutes. */
 export const GRANTED_MINUTES = 30;
 
+/** How long a turn that came for a job waits for the job to start, in minutes. */
+export const JOB_START_MINUTES = 5;
+/** The longest a job holds its turn, in minutes, should its end never be seen. */
+export const JOB_TURN_MINUTES = 120;
+
 export interface HeavyHold {
   readonly thread: ThreadId;
   readonly size: string;
+  /** The size this worker asked for. The machine may hold more for another worker. */
+  readonly requestedSize?: string;
   /** Epoch ms it ends at. */
   readonly until: number;
+  /** The job it was taken for (`start_job` with `heavy`): the hold ends when the job does. */
+  readonly job?: string;
 }
 
 export interface HeavyAsk {
@@ -43,6 +52,8 @@ export interface HeavyAsk {
   readonly reason?: string | undefined;
   /** Epoch ms it was asked at. */
   readonly at: number;
+  /** Asked by `start_job`, which is called again once the turn comes. */
+  readonly forJob?: boolean | undefined;
 }
 
 export interface MachineTurns {

@@ -23,8 +23,17 @@ export const PendingMerge = Schema.Struct({
    * dropped or replaced the launch is stale, whatever else contends for it. Absent in older records.
    */
   setAt: Schema.optionalKey(Schema.Number),
-  /** Only a definitive provider rejection, never a timeout or an arbitrary nonzero exit. */
+  /**
+   * Refused in GitHub's words for what comes before any merge (`refusalOf`), never a timeout or an
+   * arbitrary nonzero exit. It counts only while the pull request is still open at `head`.
+   */
   confirmedFailure: Schema.optionalKey(Schema.Literal(true)),
+  /** The host's route said that it sent GitHub no merge at all. */
+  neverSent: Schema.optionalKey(Schema.Literal(true)),
+  /** Since when the merge had waited for a person's approval as it was tried. */
+  waitingSince: Schema.optionalKey(Schema.Number),
+  /** An earlier try of it may have gone through, so no refusal of a later one frees the base. */
+  triedBefore: Schema.optionalKey(Schema.Literal(true)),
 });
 export type PendingMerge = typeof PendingMerge.Type;
 

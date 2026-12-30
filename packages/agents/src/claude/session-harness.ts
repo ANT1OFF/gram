@@ -8,6 +8,7 @@ import type {
   SDKMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
+import type { OperatorSignIn } from "./operator-sign-in.ts";
 import type { AgentUnavailable } from "@gram/contracts";
 import { ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
@@ -31,6 +32,8 @@ export class FakeQuery {
   closed = false;
   initFails = false;
   initError = "the CLI exited";
+  /** The size `getContextUsage` says the CLI compacts at; it rejects without one. */
+  compactWindow: number | undefined;
   /** What `mcpServerStatus` answers. */
   mcpStatuses: Array<McpServerStatus> = [];
   interruptResult: Promise<undefined> = Promise.resolve(undefined);
@@ -84,6 +87,15 @@ export class FakeQuery {
     return Promise.resolve(this.mcpStatuses);
   }
 
+  getContextUsage() {
+    return this.compactWindow === undefined
+      ? Promise.reject(new Error("no context report"))
+      : Promise.resolve({
+          rawMaxTokens: this.compactWindow,
+          autoCompactThreshold: this.compactWindow - 33_000,
+        });
+  }
+
   interrupt() {
     this.calls.push("interrupt");
     return this.interruptResult;
@@ -133,6 +145,10 @@ export interface HarnessOptions {
   readonly warnings?: ReadonlyArray<string>;
   readonly versionNotice?: VersionNotice;
   readonly auth?: Effect.Effect<void, AgentUnavailable>;
+  /** The machine's operator chose Claude Code's own key auth. */
+  readonly keyAuth?: boolean;
+  /** The sign-in that operator gave the host at its start. */
+  readonly operatorSignIn?: OperatorSignIn;
   /** Registers a gateway key provider, as the server does. */
   readonly gateway?: GatewayKeyProviderShape;
   /** The CLI writes this to stderr and exits during startup. */
@@ -239,6 +255,10 @@ export const harness = (options: HarnessOptions = {}) => {
               authChecks.count += 1;
               return options.auth ?? Effect.void;
             }),
+          ...(options.keyAuth === undefined ? {} : { keyAuth: options.keyAuth }),
+          ...(options.operatorSignIn === undefined
+            ? {}
+            : { operatorSignIn: options.operatorSignIn }),
         }),
         ...(options.gateway === undefined
           ? []

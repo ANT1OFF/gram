@@ -28,7 +28,8 @@ import {
   waitStatus,
   withServer,
 } from "./test-harness.ts";
-import { inServer, sessionsOf, notifications, wakeAlsoOn } from "./service-kit.ts";
+import { sessionsOf, notifications, wakeAlsoOn } from "./service-kit.ts";
+import { inLocalWorkerServer as inServer } from "./test-local-workers.ts";
 
 const HOUR = 3_600_000;
 
@@ -288,7 +289,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
         const orchestration = yield* Orchestration;
         const { session, workspaceId } = yield* openOrchestrator(world);
         const sent = session.sent.length;
-        yield* orchestration.noteQuietly(workspaceId, "Cleaned 3 worktrees, 1.2 GB.");
+        yield* orchestration.noteQuietly(workspaceId, "Cleaned 3 worktrees, 1.2 GB.", []);
         yield* TestClock.adjust("10 minutes");
         yield* settle;
         expect(session.sent).toHaveLength(sent);

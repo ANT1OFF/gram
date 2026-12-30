@@ -28,6 +28,7 @@ import {
 import { samePath } from "@gram/git";
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
+import { ChangeHolds } from "../../persistence/words-sources.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as FiberMap from "effect/FiberMap";
@@ -628,7 +629,7 @@ export const makeWorkspaces = (kit: OrchestrationKit, deps: WorkspacesDeps) => {
             },
             charter: input.charter,
           };
-          yield* store.putWorkspace(state);
+          yield* store.putWorkspace(state).pipe(Effect.provideService(ChangeHolds, []));
           return { state, created: true };
         }),
       );

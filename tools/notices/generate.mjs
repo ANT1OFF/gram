@@ -252,8 +252,8 @@ export function readComponents(packages) {
   return manifest.components;
 }
 
-/** The notices file's text. */
-export function renderNotices({ packages, components, kept }) {
+/** The notices file's text, for Gram or for another `app` that ships parts of it. */
+export function renderNotices({ packages, components, kept, app = "Gram" }) {
   const referenced = new Set();
   const packageSections = packages.map((pkg) => packageSection(pkg, referenced));
   const componentSections = components.map((component) => componentSection(component, referenced));
@@ -263,17 +263,17 @@ export function renderNotices({ packages, components, kept }) {
   );
 
   const parts = [
-    "GRAM THIRD-PARTY NOTICES",
+    `${app.toUpperCase()} THIRD-PARTY NOTICES`,
     rule("="),
     "",
-    "Gram includes the third-party software listed below. Each component remains under",
+    `${app} includes the third-party software listed below. Each component remains under`,
     "its own license, and nothing here changes those terms.",
     "",
     "Electron's license and Chromium's notices ship beside this file as LICENSE.electron.txt",
-    "and LICENSES.chromium.html (Gram.app/Contents/Resources on macOS; next to the",
+    `and LICENSES.chromium.html (${app}.app/Contents/Resources on macOS; next to the`,
     "executable on Windows and Linux).",
     "",
-    "This file is generated when Gram is built, from the packages in its production bundles",
+    `This file is generated when ${app} is built, from the packages in its production bundles`,
     "and native modules.",
     "",
     "Contents",

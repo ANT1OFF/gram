@@ -1,5 +1,4 @@
 import { errnoCode } from "@gram/contracts";
-import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as nodePath from "node:path";
 import * as Effect from "effect/Effect";
@@ -17,72 +16,35 @@ import { samePath } from "./paths.ts";
 import { MAX_DIFF_READ_BYTES, parseGitDiffCapped, type DiffFile, withinViewCap } from "./diff.ts";
 import { localBaseRef } from "./refs.ts";
 import { remoteGit } from "./remote-git.ts";
+import { carrierRefused, carryWip, workflowRefused, workflowUnsaved } from "./wip-carry.ts";
 import {
+  carriedBy,
   fail,
+  isAncestor,
   isPushRemote,
   keptAt,
   network,
   networkGit,
   OID,
   QUIET,
+  remoteRef,
   WIP_PUSH_PROTOCOLS,
   type WipKept,
 } from "./wip-kept.ts";
 
+import {
+  fetchedRef,
+  isOwnWipRef,
+  isWipRefOf,
+  leaseRef,
+  WIP_REF_PREFIX,
+  wipRef,
+  withoutFolder,
+} from "./wip-refs.ts";
+
+export { isWipRefOf, WIP_NAMESPACE_ENV, WIP_REF_PREFIX, wipRef } from "./wip-refs.ts";
+export { isWorkflowUnsaved, workflowRefused } from "./wip-carry.ts";
 export { fetchKeptCommit, isPushRemote, WIP_PUSH_PROTOCOLS, type WipKept } from "./wip-kept.ts";
-
-export const WIP_REF_PREFIX = "refs/gram/wip";
-
-/**
- * The host's own name under `refs/gram/wip`, when it has one: `GRAM_HOST_WIP_NAMESPACE`. A host
- * whose remote lets each machine write only refs under its own name (a hosted sandbox behind a
- * git proxy, say) keeps its threads' work at `refs/gram/wip/<namespace>/<thread>`, and reads it
- * back from there. Unset, or not a plain name, the ref is `refs/gram/wip/<thread>`.
- */
-export const WIP_NAMESPACE_ENV = "GRAM_HOST_WIP_NAMESPACE";
-const NAMESPACE = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
-const hostNamespace = (): string | undefined => {
-  const value = process.env[WIP_NAMESPACE_ENV];
-  return value !== undefined && NAMESPACE.test(value) ? value : undefined;
-};
-
-const FOLDER_KEY = /--[0-9a-f]{16}$/;
-const folderKey = (folder: string) =>
-  createHash("sha256").update(folder).digest("hex").slice(0, 16);
-
-/**
- * Where this host keeps the thread's work of `folder`, its path as Gram names it:
- * `refs/gram/wip/<thread>--<folder>`, under the host's namespace when it has one. Without
- * `folder`, the thread's one ref from before each folder had its own: `refs/gram/wip/<thread>`.
- */
-export const wipRef = (threadId: string, folder?: string): string => {
-  const namespace = hostNamespace();
-  const name = folder === undefined ? threadId : `${threadId}--${folderKey(folder)}`;
-  return namespace === undefined
-    ? `${WIP_REF_PREFIX}/${name}`
-    : `${WIP_REF_PREFIX}/${namespace}/${name}`;
-};
-
-const withoutFolder = (ref: string) => ref.replace(FOLDER_KEY, "");
-
-/**
- * Whether `ref` is where a host keeps `threadId`'s work, of one folder or the thread's one ref from
- * before: with no namespace, or under one.
- */
-export const isWipRefOf = (ref: string, threadId: string): boolean => {
-  const bare = withoutFolder(ref);
-  if (bare === `${WIP_REF_PREFIX}/${threadId}`) return true;
-  const start = `${WIP_REF_PREFIX}/`;
-  const end = `/${threadId}`;
-  if (!bare.startsWith(start) || !bare.endsWith(end)) return false;
-  return NAMESPACE.test(bare.slice(start.length, bare.length - end.length));
-};
-
-const isOwnWipRef = (ref: string, threadId: string) =>
-  ref === wipRef(threadId) || (FOLDER_KEY.test(ref) && withoutFolder(ref) === wipRef(threadId));
-
-const leaseRef = (ref: string) => `refs/gram/wip-lease/${ref.slice(WIP_REF_PREFIX.length + 1)}`;
-const fetchedRef = (ref: string) => `refs/gram/wip-fetched/${ref.slice(WIP_REF_PREFIX.length + 1)}`;
 
 /** Why a push left the remote's ref as it was: it holds work this folder didn't come from. */
 export const WIP_LEASE_REFUSED =
@@ -97,6 +59,8 @@ export interface WipSnapshot {
   /**
    * The commit the ref named in this repository before, when it named another: what this
    * repository last kept or put back of the thread, which the working tree has moved on from.
+   * Absent, as `lease` is, while work fetched for this folder hasn't been put back in it: what the
+   * remote holds is then not known to be in any folder.
    */
   readonly previous?: string;
   /**
@@ -104,20 +68,40 @@ export interface WipSnapshot {
    * kept or put back there. Absent: the remote must have no such ref.
    */
   readonly lease?: string;
+  /** The commit that carried this very snapshot to the remote before (`carryWip`), when one did. */
+  readonly carrier?: string;
 }
 
-const isAncestor = (top: string, ancestor: string, commit: string) =>
-  git(top, ["merge-base", "--is-ancestor", ancestor, commit]).pipe(
-    Effect.map((out) => out.status === 0),
-    Effect.mapError((e) => new CheckpointError({ message: e.message })),
-  );
+const carriedHere = (top: string, threadId: string, oid: string) =>
+  carriedBy(top, threadId, oid).pipe(Effect.orElseSucceed(() => undefined));
 
-const leaseOf = (top: string, ref: string, kept: string | undefined) =>
+const ownSaves = (top: string, ref: string, kept: string | undefined) =>
   Effect.gen(function* () {
+    const notPutBack = (yield* readRef(top, fetchedRef(ref))).kind === "commit";
+    if (notPutBack) return { lease: undefined, previous: undefined };
     const lease = yield* readRef(top, leaseRef(ref));
-    if (lease.kind === "commit") return lease.oid;
-    if ((yield* readRef(top, fetchedRef(ref))).kind === "commit") return undefined;
-    return kept;
+    return { lease: lease.kind === "commit" ? lease.oid : kept, previous: kept };
+  });
+
+/**
+ * Notes, before a folder that isn't there is made again, that its last save hasn't been put back in
+ * it: whatever fails from here on, a folder made there without that save can't take it for its own
+ * (`ownSaves`). `restoreWip` lifts it. Nothing is noted where nothing was saved, nor for a folder
+ * last seen `caughtUpAt` that commit: its branch held all of it, and an older save is out of date.
+ */
+export const noteNotPutBack = (
+  repo: string,
+  threadId: string,
+  folder: string,
+  caughtUpAt?: string,
+) =>
+  Effect.gen(function* () {
+    const top = yield* repoTopOrFail(repo);
+    const ref = wipRef(threadId, folder);
+    const seen = yield* readRef(top, ref);
+    if (seen.kind === "commit" && seen.oid === caughtUpAt) return;
+    const { lease } = yield* ownSaves(top, ref, seen.kind === "commit" ? seen.oid : undefined);
+    if (lease !== undefined) yield* run(top, ["update-ref", "--no-deref", fetchedRef(ref), lease]);
   });
 
 /**
@@ -167,14 +151,20 @@ export const snapshotWip = (repo: string, threadId: string, folder?: string) =>
               IDENTITY_ENV,
             )).stdout.trim();
     }
-    const lease = yield* leaseOf(top, ref, kept.kind === "commit" ? kept.oid : undefined);
+    const { lease, previous } = yield* ownSaves(
+      top,
+      ref,
+      kept.kind === "commit" ? kept.oid : undefined,
+    );
+    const carried = lease === undefined ? undefined : yield* carriedHere(top, threadId, lease);
     yield* run(top, ["update-ref", "--no-deref", ref, commit]);
     return {
       ref,
       commit,
       uncommitted,
-      ...(kept.kind === "commit" && kept.oid !== commit ? { previous: kept.oid } : {}),
+      ...(previous !== undefined && previous !== commit ? { previous } : {}),
       ...(lease === undefined ? {} : { lease }),
+      ...(lease === undefined || carried !== commit ? {} : { carrier: lease }),
     } satisfies WipSnapshot;
   });
 
@@ -195,21 +185,27 @@ const threadOfWipRef = (ref: string): string | undefined => {
  * that loses nothing. A push that took becomes the repository's lease. Only that ref is
  * written, whatever the user's config says of tags, submodules and signing; no pre-push hook runs,
  * since nothing a person reviews is published, and credentials are never prompted for. Only over
- * `protocols` (`GIT_ALLOW_PROTOCOL`), so a remote can't name a helper to run.
+ * `protocols` (`GIT_ALLOW_PROTOCOL`), so a remote can't name a helper to run. Answers the commit
+ * the remote's ref names: the snapshot's, or, with `carry`, the one that takes it to a remote that
+ * refuses the workflow files its branch fell behind on (`carryWip`).
  */
 export const pushWip = (
   repo: string,
   snapshot: WipSnapshot,
   remote = "origin",
   protocols: string = WIP_PUSH_PROTOCOLS,
+  options: { readonly carry?: boolean } = {},
 ) =>
   Effect.gen(function* () {
     if (!isPushRemote(remote)) return yield* fail("invalid remote");
-    if (threadOfWipRef(snapshot.ref) === undefined || !OID.test(snapshot.commit))
+    const thread = threadOfWipRef(snapshot.ref);
+    if (thread === undefined || !OID.test(snapshot.commit))
       return yield* fail("not a work-in-progress snapshot");
     if (snapshot.lease !== undefined && !OID.test(snapshot.lease))
       return yield* fail("not a work-in-progress snapshot");
     const top = yield* repoTopOrFail(repo);
+    let commit = (options.carry === true ? snapshot.carrier : undefined) ?? snapshot.commit;
+    let held = snapshot.lease;
     const push = (lease: string | undefined) =>
       networkGit(
         remoteGit(
@@ -223,34 +219,38 @@ export const pushWip = (
             `--force-with-lease=${snapshot.ref}:${lease ?? ""}`,
             "--end-of-options",
             remote,
-            `${snapshot.commit}:${snapshot.ref}`,
+            `${commit}:${snapshot.ref}`,
           ],
           network(protocols),
         ),
       );
-    let out = yield* push(snapshot.lease);
+    let out = yield* push(held);
     if (out.status !== 0 && /\(stale info\)/.test(`${out.stdout}\n${out.stderr}`)) {
       const theirs = yield* remoteRef(top, remote, snapshot.ref, protocols);
-      if (theirs === undefined) out = yield* push(undefined);
-      else if (theirs !== snapshot.commit && !(yield* isAncestor(top, theirs, snapshot.commit)))
+      const work =
+        theirs === undefined ? undefined : ((yield* carriedHere(top, thread, theirs)) ?? theirs);
+      if (
+        work !== undefined &&
+        work !== snapshot.commit &&
+        !(yield* isAncestor(top, work, snapshot.commit))
+      )
         return yield* fail(WIP_LEASE_REFUSED);
-      else out = yield* push(theirs);
+      held = theirs;
+      out = yield* push(held);
+    }
+    const refused = out.status === 0 ? undefined : workflowRefused(out.stderr);
+    if (refused !== undefined && options.carry === true) {
+      const carrier = yield* carryWip(top, thread, snapshot.commit, remote, protocols);
+      if (carrier === undefined) return yield* fail(workflowUnsaved(refused));
+      commit = carrier;
+      out = yield* push(held);
+      const again = out.status === 0 ? undefined : workflowRefused(out.stderr);
+      if (again !== undefined) return yield* fail(carrierRefused(again));
     }
     if (out.status !== 0) return yield* fail(gitFailMsg(out, "git push failed"));
-    yield* run(top, ["update-ref", "--no-deref", leaseRef(snapshot.ref), snapshot.commit]);
-  });
-
-const remoteRef = (top: string, remote: string, ref: string, protocols: string) =>
-  Effect.gen(function* () {
-    const out = yield* networkGit(
-      remoteGit(top, ["ls-remote", "--end-of-options", remote, ref], network(protocols)),
-    );
-    if (out.status !== 0) return yield* fail(gitFailMsg(out, "git ls-remote failed"));
-    for (const line of out.stdout.split("\n")) {
-      const [oid, name] = line.trim().split(/\s+/);
-      if (name === ref && oid !== undefined && OID.test(oid)) return oid;
-    }
-    return undefined;
+    yield* run(top, ["update-ref", "--no-deref", leaseRef(snapshot.ref), commit]);
+    yield* run(top, ["update-ref", "--no-deref", "-d", fetchedRef(snapshot.ref)]);
+    return commit;
   });
 
 /**
@@ -258,7 +258,9 @@ const remoteRef = (top: string, remote: string, ref: string, protocols: string) 
  * ref, and says what it holds; `undefined` when the remote kept nothing. Only that ref is fetched:
  * no tags, no submodules, and only over `protocols`. A commit this module made on top of the
  * branch (`snapshotWip`'s, by its message, its committer and its single parent) holds uncommitted
- * files; any other is the branch's own tip, kept as it was.
+ * files; any other is the branch's own tip, kept as it was. The ref here names the work itself,
+ * never the commit that carried it (`carryWip`), and is written only once the fetch is noted as
+ * not put back yet.
  *
  * Whoever can push to the remote can write the ref. Given `expected`, the commit a stop said it
  * kept, the remote's ref must name exactly that commit: any other is refused, before anything of
@@ -301,22 +303,24 @@ export const fetchWip = (
           "--no-write-fetch-head",
           "--end-of-options",
           remote,
-          `+${ref}:${ref}`,
+          `+${ref}:${fetchedRef(ref)}`,
         ],
         network(protocols),
       ),
     );
     if (fetched.status !== 0) return yield* fail(gitFailMsg(fetched, "git fetch failed"));
-    const kept = yield* readRef(top, ref);
-    if (kept.kind !== "commit")
-      return yield* fail(kept.kind === "refused" ? kept.message : `${ref} didn't arrive`);
-    if (expected !== undefined && kept.oid !== expected) {
+    const arrived = yield* readRef(top, fetchedRef(ref));
+    if (arrived.kind !== "commit")
+      return yield* fail(arrived.kind === "refused" ? arrived.message : `${ref} didn't arrive`);
+    if (expected !== undefined && arrived.oid !== expected) {
       yield* run(top, ["update-ref", "--no-deref", "-d", ref]);
       return yield* fail(unexpected);
     }
-    if (isOwnWipRef(ref, threadId))
-      yield* run(top, ["update-ref", "--no-deref", fetchedRef(ref), kept.oid]);
-    return yield* keptAt(top, threadId, ref, kept.oid);
+    const kept = yield* keptAt(top, threadId, ref, arrived.oid);
+    yield* run(top, ["update-ref", "--no-deref", ref, kept.commit]);
+    if (!isOwnWipRef(ref, threadId))
+      yield* run(top, ["update-ref", "--no-deref", "-d", fetchedRef(ref)]);
+    return kept;
   });
 
 const isBranchName = (top: string, branch: string) =>
@@ -448,7 +452,12 @@ export const restoreWip = (
         const thread = threadOfWipRef(kept.ref);
         if (thread !== undefined && isOwnWipRef(kept.ref, thread)) {
           if (!again || (yield* readRef(top, leaseRef(kept.ref))).kind !== "commit")
-            yield* run(top, ["update-ref", "--no-deref", leaseRef(kept.ref), kept.commit]);
+            yield* run(top, [
+              "update-ref",
+              "--no-deref",
+              leaseRef(kept.ref),
+              kept.carrier ?? kept.commit,
+            ]);
           yield* run(top, ["update-ref", "--no-deref", "-d", fetchedRef(kept.ref)]);
         }
       });

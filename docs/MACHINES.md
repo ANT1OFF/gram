@@ -414,7 +414,7 @@ itself either: rerun the installer there.
 
 ## Sign in on a machine
 
-A joined machine runs Claude Code on its own sign-in. While it is online, its host checks two things when it connects, and again when a listing finds the answer more than a minute old. The lists this Gram makes for its own upkeep of the machines ask again only after an hour, since each check starts the machine's agents:
+A joined machine runs Claude Code on its own sign-in. While it is online, its host checks two things when it connects, and again when Settings → Machines finds the answer more than a minute old. Every other listing asks again after an hour, since each check starts the machine's agents, or after a minute where Claude Code wasn't signed in. A worker refused on what a machine said, or an agent there that couldn't list its models, has it asked again too, for the next try:
 
 - **Its sign-in.** The host runs that machine's own `claude auth status --json`, through the same readiness check its sessions use. It tells this Gram only the result: signed in, not signed in, an API key, a third-party provider, or unknown. Unknown covers an older `gram-host` or a status it couldn't read.
 - **Its tools.** It looks for `claude` and `git` in a non-interactive login shell (`$SHELL -lc 'command -v …'`) and reads their versions.
@@ -753,6 +753,34 @@ the local app, as the other `/machines/*` routes are.
   with "The thread's work saved at the remote didn't come from this folder", the snapshot stays
   in the folder's own ref, and the thread's saved line says the last save failed. A remote that
   has no such ref any more, or one the commit holds, is written as before.
+- A save that a resume set out to put back in a folder and didn't (it refused, the remote couldn't
+  be reached, or the host died in between) isn't taken for the folder's own: it stays at the remote
+  until it is put back, also when the folder is made again by hand.
+- A folder beside such other work is answered `caughtUp` all the same when its files hold nothing
+  uncommitted, as a save reads them, and its HEAD is among the commits of the remote's branch of
+  its own name. The other work stays where it is, and a resume on another disk makes the folder
+  from that branch as it is then. Anything else, a branch the remote doesn't have included, leaves
+  it `pushed: false`. This looks at the files and at HEAD alone, as every keep does: a stash,
+  commits on other local branches, what is staged but no longer in the files, ignored files and
+  files marked `assume-unchanged` are not seen, not saved, and don't hold a stop. Once a folder is
+  answered so, the thread's saved line no longer says that older work is still under the hidden
+  ref; the keep's `note` does.
+- GitHub refuses a push from an app without its workflow permission when the pushed commit's files
+  under `.github/workflows` aren't the default branch's as they are now, also when only the default
+  branch changed them. The host then saves the work under one more commit, with the default
+  branch's own workflow files in it and the work as its parent, unchanged; a resume puts back the
+  work and drops that commit. It is made only when neither the folder nor any commit of its own,
+  merges included, changed a workflow file since it left the default branch. Otherwise the keep is
+  answered `pushed: false` with why. A host from before this doesn't know that commit: put back by
+  one, as after a rollback, uncommitted files come back committed, and the person's branch has one
+  or two commits of Gram's on top (`work in progress …`), the last with the default branch's
+  workflow files. No content is lost; take those commits off before pushing the branch
+  (`git reset <the branch's own last commit>` leaves the files as they are, the default
+  branch's workflow files among them).
+- The person gets a notification of a folder that can't be saved until they act: other work in its
+  place at the remote, or workflow files GitHub refuses. It names the folder and says what to do,
+  whether a keep after a turn or a stop's readying found it, once for each folder and cause until
+  the folder is saved again.
 - On a Linux joined machine with cgroup v2, Gram watches the kernel's `oom_kill` counter for
   the host's cgroup. An increase records the number of processes killed. Threads whose commands
   ran there between the last two good samples get a notice, including a command that already
@@ -816,7 +844,9 @@ the local app, as the other `/machines/*` routes are.
   remembered here, and the machine is owed a resume when a host dials in as it again. The host
   holds its exit while this Gram does so, for up to 35 seconds, and goes at once when no Gram
   listens. The log says `a machine about to go was readied to stop`, with how many folders were
-  kept and missed. Give the host a grace period longer than that (60 seconds leaves room for
+  kept, how many it couldn't push but an earlier keep had already saved at the same commit
+  (`savedBefore`: whoever readied it first may have closed its way to the remote since), and how
+  many were missed. Give the host a grace period longer than that (60 seconds leaves room for
   what runs after it). A machine a person joined keeps its disk, and an update's restart is a
   SIGTERM too, so it doesn't do this.
 - `POST /machines/stop/status` lists each joined machine: `online`, `stoppedAt` when it was
@@ -888,6 +918,8 @@ the local app, as the other `/machines/*` routes are.
   or after it. Its session fails at once with the reason, and the thread shows it. A stop and the
   periodic keep leave that folder alone, so whatever is at its path never replaces the kept work
   at the remote. The next resume asks the host about it again, even if the path is there now.
+  A folder with nothing kept at the remote, and none this Gram knows of, opens its thread as soon
+  as the user has it made again (**Restore worktree**), once the thread's other folders are back.
 - Resume asks the machine whether each folder is there once, before any is put back. A folder made
   from a clone is always the host's to decide: it puts it back or says it is there already. So a
   clone that another folder's restore made first doesn't count as restored, and a folder the machine

@@ -603,8 +603,10 @@ export const makeOrchestrationKit = Effect.gen(function* () {
   const conversations = Option.getOrUndefined(yield* Effect.serviceOption(Conversations));
   const headless = workerHosts?.headless;
   const ownerOf: OwnerOf = workerHosts?.ownerOf ?? (() => undefined);
-  const joinedMachines = () =>
-    Option.isSome(remoteHosts) ? remoteHosts.value.list().filter((m) => m.confirmed) : [];
+  const joinedMachines = (freshMs?: number) =>
+    Option.isSome(remoteHosts)
+      ? remoteHosts.value.list(undefined, freshMs).filter((m) => m.confirmed)
+      : [];
   const appActivity = yield* Effect.serviceOption(AppActivity);
   const limitPoller = yield* Effect.serviceOption(UsageLimitPoller);
   const localChecks = Option.getOrUndefined(yield* Effect.serviceOption(LocalChecks));

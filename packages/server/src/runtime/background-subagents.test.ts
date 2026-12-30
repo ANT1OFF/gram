@@ -18,7 +18,7 @@ import { makeDiagnostics } from "../rpc/handlers/app.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl, type FakeSession } from "./fake-agent.ts";
 import { MessageAccumulator } from "./message-accumulator.ts";
-import { RuntimeTestLayer, waitFor } from "./test-harness.ts";
+import { ClonedRuntimeTestLayer as RuntimeTestLayer, waitFor } from "./test-harness.ts";
 import { BACKGROUND_OUTPUT_CHARS, ThreadRuntimes } from "./thread-runtimes.ts";
 
 const waitStatus = (threadId: ThreadId, status: string) =>

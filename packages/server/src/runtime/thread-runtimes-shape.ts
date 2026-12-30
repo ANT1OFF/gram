@@ -46,7 +46,7 @@ import type {
 import type { HistoryRewind, ThreadStoreShape } from "../persistence/thread-store.ts";
 import type * as Effect from "effect/Effect";
 import type * as Stream from "effect/Stream";
-import type { ResumeHold, QueueHold, TurnHold } from "./turn-holds.ts";
+import type { ResumeHold, QueueHold, SteerHold, TurnHold } from "./turn-holds.ts";
 import type * as Scope from "effect/Scope";
 import type { SideChatsShape } from "./side-chats.ts";
 import type { ThreadReplay } from "../events/event-hub.ts";
@@ -125,6 +125,7 @@ export interface CreateThreadInput {
   readonly role?: NonNullable<Thread["role"]>;
   /** A memory update's machine on a server that runs nothing itself (`Thread.dreamHost`). */
   readonly dreamHost?: NonNullable<Thread["dreamHost"]>;
+  readonly startsNoMachine?: NonNullable<Thread["startsNoMachine"]>;
   /** Machine the caller placed this thread on, for resolving family aliases when checkout lacks hostId. */
   readonly modelHostId?: HostId;
   readonly workspaceId?: NonNullable<Thread["workspaceId"]>;
@@ -347,6 +348,8 @@ export interface ThreadRuntimesShape {
   holdQueues(hold: QueueHold): Effect.Effect<void, never, Scope.Scope>;
   /** Adds a hold a turn the agent opens by itself asks, for as long as the scope lasts. */
   holdAgentTurns(hold: TurnHold): Effect.Effect<void, never, Scope.Scope>;
+  /** Adds a hold a system delivery asks before it joins a running turn, for as long as the scope lasts. */
+  holdSteers(hold: SteerHold): Effect.Effect<void, never, Scope.Scope>;
   /** Sends what a queue hold kept waiting, now that it lets go; nothing when the queue is empty. */
   releaseQueue(threadId: ThreadId): Effect.Effect<void>;
   /**
@@ -429,6 +432,11 @@ export interface ThreadRuntimesShape {
     threadId: ThreadId,
     itemId: QueueItemId,
   ): Effect.Effect<void, ThreadNotFound | NotFound>;
+  /**
+   * Takes back the one message `itemId` (`QueuedAs`) if the agent wasn't given it yet, queued or
+   * waiting for the session to open. Nothing else in the queue is touched.
+   */
+  withdrawUnsent(threadId: ThreadId, itemId: QueueItemId): Effect.Effect<void, ThreadNotFound>;
   /**
    * Injects a queued item into the running turn instead of waiting for the turn to end. The item
    * leaves the queue only once the agent has taken it, so a rejected steer loses nothing. With

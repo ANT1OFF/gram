@@ -17,6 +17,7 @@ afterEach(() => {
   cleanup();
   resetDerivedAsks();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const asked = (...texts: string[]) =>
@@ -62,6 +63,22 @@ it("shows nothing without a question, and takes several in turn", async () => {
   asked("Which close?");
   await waitFor(() => expect(card()?.textContent).toContain("Question for you"));
   expect(card()?.textContent).toContain("Which close?");
+});
+
+it("asks the desktop app for its note at the click, and sends it with the answer", async () => {
+  const grant = { grant: {}, signature: "s" };
+  const turnNote = vi.fn(async () => ({ grant }));
+  vi.stubGlobal("gramHostedSite", { turnNote });
+  const answerQuestion = vi.fn(async (..._sent: unknown[]) => ({}) as never);
+  await renderInRouter(<OrchestratorQuestions workspaceId={WORKSPACE} threadId={ORCHESTRATOR} />, {
+    api: { answerQuestion },
+  });
+  asked("Which client?");
+  fireEvent.change(await screen.findByRole("textbox"), { target: { value: "The new one" } });
+  fireEvent.click(screen.getByTestId("question-send"));
+  await waitFor(() => expect(answerQuestion).toHaveBeenCalledTimes(1));
+  expect(turnNote.mock.calls).toEqual([[ORCHESTRATOR]]);
+  expect(answerQuestion.mock.calls[0]![1]).toEqual({ deviceGrant: grant });
 });
 
 it("draws the card in the chat once a question comes in", async () => {

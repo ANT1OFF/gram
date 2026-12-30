@@ -97,12 +97,20 @@ const folderLines = (paths: ReadonlyArray<string>): Array<string> => {
 const resumesReadOnly = (workspace: Workspace): boolean =>
   workspace.readOnly || workspace.policy === "read";
 
-/** The dialog that confirms the folders the person picked, and whether commands may run. */
+const ALLOWED =
+  "What you allowed beforehand there goes on without asking you, in these folders too and when " +
+  "you aren't here. The rest asks you first.";
+
+/**
+ * The dialog that confirms the folders the person picked, and whether commands may run. `allowed`:
+ * the person said yes beforehand to requests there.
+ */
 export const lendDialog = (
   origin: string,
   workspace: Workspace,
   paths: ReadonlyArray<string>,
   machine: string,
+  allowed = false,
 ): MessageBoxOptions & { detail: string } => ({
   type: "question",
   title: `Lend ${machine}`,
@@ -113,9 +121,8 @@ export const lendDialog = (
     ...folderLines(paths),
     "",
     workspace.policy === "read"
-      ? "The organisation allows reading files here, not commands. Each read asks you first."
-      : "Threads there can ask to run commands and read files in these folders. Each asks you " +
-        "first, while you are at this computer.",
+      ? `The organisation allows reading files here, not commands. ${allowed ? ALLOWED : "Each read asks you first."}`
+      : `Threads there can ask to run commands and read files in these folders. ${allowed ? ALLOWED : "Each asks you first, while you are at this computer."}`,
   ].join("\n"),
   buttons: ["Lend", "Cancel"],
   defaultId: 1,
@@ -131,6 +138,7 @@ export const resumeDialog = (
   origin: string,
   workspace: Workspace,
   machine: string,
+  allowed = false,
 ): MessageBoxOptions & { detail: string } => ({
   type: "question",
   title: `Resume lending ${machine}`,
@@ -140,9 +148,7 @@ export const resumeDialog = (
     "",
     ...folderLines(workspace.folders.map((folder) => folder.path)),
     "",
-    resumesReadOnly(workspace)
-      ? "Reads only. Each asks you first."
-      : "Commands and reads. Each asks you first.",
+    `${resumesReadOnly(workspace) ? "Reads only." : "Commands and reads."} ${allowed ? ALLOWED : "Each asks you first."}`,
   ].join("\n"),
   buttons: ["Resume", "Cancel"],
   defaultId: 1,
@@ -250,11 +256,15 @@ const text = (value: unknown, most: number): string | undefined =>
 const field = (arg: unknown, name: string, most: number): string | undefined =>
   text(fieldsOf(arg).get(name), most);
 
-/** The device's decisions, put to the person: each answers only what they chose. */
+/**
+ * The device's decisions, put to the person: each answers only what they chose. `allowed`: whether
+ * they said yes beforehand to requests in a workspace, which the dialogs then say.
+ */
 export const deviceDecisionsFor = (
   device: HostedDevice,
   decisions: DeviceDecisions,
   machine: string,
+  allowed: (workspace: string) => boolean = () => false,
 ) => {
   const workspaceOf = (origin: string, id: string) =>
     device
@@ -285,7 +295,9 @@ export const deviceDecisionsFor = (
       } catch {
         return { ok: false, why: "Gram can't open a folder you chose." };
       }
-      const answer = await decisions.ask(lendDialog(origin, workspace, paths, machine));
+      const answer = await decisions.ask(
+        lendDialog(origin, workspace, paths, machine, allowed(id)),
+      );
       if (answer.response !== 0) return CANCELLED;
       const choice: LendChoice = {
         folders: paths.map((path, index) => ({
@@ -301,7 +313,7 @@ export const deviceDecisionsFor = (
       const workspace = workspaceOf(origin, id);
       if (workspace === undefined || workspace.lending !== "resume")
         return { ok: false, why: "Nothing to resume." };
-      const answer = await decisions.ask(resumeDialog(origin, workspace, machine));
+      const answer = await decisions.ask(resumeDialog(origin, workspace, machine, allowed(id)));
       return answer.response === 0
         ? device.resume(origin, id, {
             folders: workspace.folders.map((folder) => folder.id),

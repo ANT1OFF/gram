@@ -82,6 +82,7 @@ import {
 } from "./protocol.ts";
 import { foregroundOf } from "../ports/pure.ts";
 import { runCli } from "./cli.ts";
+import { operatorSignInFrom } from "./operator-sign-in-env.ts";
 import { HOST_AGENTS_ENV, hostAgentsFrom, limitedAgentHosts } from "./host-agents.ts";
 import { MACHINE_MCP_SERVER_ENV, machineMcpServerFrom } from "./machine-mcp-server.ts";
 import type { HostId } from "@gram/contracts";
@@ -148,7 +149,7 @@ const hostAgents = (
           ClaudeHostLive({
             environment: {
               ...(oauthToken === undefined ? {} : { oauthToken }),
-              ...(keyAuth ? { keyAuth } : {}),
+              ...(keyAuth ? { keyAuth, ...operatorSignInFrom(process.env) } : {}),
             },
           }),
         ),

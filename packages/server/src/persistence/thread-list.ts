@@ -1,9 +1,11 @@
-import type { Thread } from "@gram/contracts";
+import { noteForeignCheckouts } from "../host/foreign-paths.ts";
+import { notePrivacy } from "../embedding/readable-by.ts";
+import { Thread } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { SqlClient } from "../platform/unstable.ts";
 import { sharedRead } from "./shared-read.ts";
-import type { Decoded } from "./stored.ts";
+import { decodeStored, readableRows, type UnreadableLog, type Decoded } from "./stored.ts";
 
 /** A `threads` row as the lists read it. */
 export interface ThreadRow {
@@ -75,3 +77,33 @@ export const makeThreadList = (
     return yield* inTransaction ? threadsNow : shared;
   });
 };
+
+export const storedThreadList = (sql: SqlClient.SqlClient, unreadable: UnreadableLog) => {
+  const threadRows = rememberedRows((text) => decodeStored(Thread, text));
+  const listThreads = makeThreadList(sql, (rows) =>
+    readableRows(unreadable, "threads", rows, (r) => r.id, threadRows.decode).pipe(
+      Effect.tap((threads) =>
+        Effect.sync(() => {
+          threadRows.keepOnly(rows);
+          for (const thread of threads) {
+            noteForeignCheckouts(thread);
+            notePrivacy(thread);
+          }
+        }),
+      ),
+    ),
+  );
+  return { listThreads, threadRows };
+};
+
+/** Stored items a cold thread can contribute to the list. */
+export interface SummaryItems {
+  readonly queued: number;
+  readonly waits: number;
+}
+
+export const summaryItems = (sql: SqlClient.SqlClient) =>
+  sql<SummaryItems & { id: string }>`SELECT t.id,
+    EXISTS(SELECT 1 FROM queue_items WHERE thread_id = t.id) AS queued,
+    EXISTS(SELECT 1 FROM wait_items WHERE thread_id = t.id) AS waits
+    FROM threads AS t`.pipe(Effect.map((rows) => new Map(rows.map((row) => [row.id, row]))));

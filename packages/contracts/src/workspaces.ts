@@ -23,6 +23,7 @@ import {
   unknownTierWhy,
 } from "./recommended.ts";
 import { FeatureStage, OrchestrationPause } from "./orchestration.ts";
+import { sharingAllowed, type WorkerPackingAllowance } from "./worker-packing-allowance.ts";
 import { WORKERS_PER_MACHINE_DEFAULT, WORKERS_PER_MACHINE_MAX } from "./worker-packing.ts";
 import { ResourceName } from "./wake-conditions.ts";
 import { WorkspaceRoutines } from "./routines.ts";
@@ -370,7 +371,11 @@ export const memoryUpdateRuleOf = (charter: {
         minItems: charter.automaticDreamThreshold ?? DEFAULT_MEMORY_UPDATE_MIN_ITEMS,
       };
 
-/** A charter's memory update mode; absent is review. */
+/**
+ * A charter's memory update mode. Absent is review, for a workspace made before new ones started
+ * in Auto (`NEW_WORKSPACE_CHOICES`): Review was what it showed, and picking it there saved nothing,
+ * so absent can't be told from a choice.
+ */
 export const memoryUpdateModeOf = (
   charter: { readonly memoryUpdateMode?: MemoryUpdateMode | undefined } | undefined,
 ): MemoryUpdateMode => charter?.memoryUpdateMode ?? "review";
@@ -441,11 +446,14 @@ export const OrchestratorCharter = Schema.Struct({
   /**
    * The new items (reports that say what they learned, merges, answered questions, finished
    * threads) an automatic memory update waits for, alongside `memoryUpdateEveryHours`. Read both
-   * through `memoryUpdateRuleOf`; with both absent, updates run only when asked. New workspaces
-   * start with both at their defaults (`NEW_WORKSPACE_CHOICES`).
+   * through `memoryUpdateRuleOf`; with both absent, as in a new workspace, updates run only when
+   * asked.
    */
   automaticDreamThreshold: Schema.optionalKey(AutomaticDreamThreshold),
-  /** How memory updates land; absent is review. Read it through `memoryUpdateModeOf`. */
+  /**
+   * How memory updates land; absent is review. Read it through `memoryUpdateModeOf`. New
+   * workspaces start in Auto (`NEW_WORKSPACE_CHOICES`).
+   */
   memoryUpdateMode: Schema.optionalKey(MemoryUpdateMode),
   /**
    * The hours an automatic memory update waits after the last began, alongside
@@ -455,9 +463,8 @@ export const OrchestratorCharter = Schema.Struct({
   /** Spawning beyond this asks the user first. */
   maxConcurrentWorkers: AtLeastOne,
   /**
-   * Where a worker runs when its spawn names no `sandbox`. Absent is `orchestrator`: nothing is
-   * packed onto a machine another worker is on unless a spawn or this says so. Read it through
-   * `workerPackingOf`.
+   * Where a worker runs when its spawn names no `sandbox`. A missing value follows the provider's
+   * default or shares a worker machine. Read it through `workerPackingOf`.
    */
   workerPacking: Schema.optionalKey(WorkerPackingDefault),
   /** The most workers on one machine here; it only lowers what the machine's provider allows. */
@@ -563,10 +570,19 @@ export const OrchestratorCharter = Schema.Struct({
 });
 export type OrchestratorCharter = typeof OrchestratorCharter.Type;
 
-/** A charter's default packing; absent is the orchestrator's own machine. */
+/** A saved choice takes precedence over the provider's default within the allowed modes. */
 export const workerPackingOf = (
   charter: Pick<OrchestratorCharter, "workerPacking"> | undefined,
-): WorkerPackingDefault => charter?.workerPacking ?? "orchestrator";
+  allowance?: WorkerPackingAllowance,
+): WorkerPackingDefault => {
+  const saved = charter?.workerPacking;
+  if (allowance !== undefined && !sharingAllowed(allowance)) {
+    if (allowance.modes.length === 0) return "orchestrator";
+    return saved === "own" ? "own" : "dedicated";
+  }
+  if (saved === "dedicated" && allowance && !allowance.modes.includes("dedicated")) return "own";
+  return saved ?? (allowance?.default === "dedicated" ? "dedicated" : "shared");
+};
 
 /**
  * What heavy steps do on a shared machine here: the workspace's choice, `takeTurns` when it made
@@ -642,22 +658,17 @@ export const DEFAULT_CHARTER: OrchestratorCharter = {
 /**
  * What a new workspace starts with on beside `DEFAULT_CHARTER`, kept out of it so a charter that
  * never wrote them down (one made before they existed) keeps them off: going beyond the roster,
- * offering models clear of a limit, watching the default branch's CI, and memory updates on the
- * default schedule (landing for review, `memoryUpdateModeOf`).
+ * offering models clear of a limit, watching the default branch's CI, and memory updates that
+ * apply themselves (Auto). They run when asked: no schedule (`memoryUpdateRuleOf`).
  */
 export const NEW_WORKSPACE_CHOICES: Pick<
   OrchestratorCharter,
-  | "otherWorkerModels"
-  | "routeAtLimit"
-  | "watchDefaultBranch"
-  | "memoryUpdateEveryHours"
-  | "automaticDreamThreshold"
+  "otherWorkerModels" | "routeAtLimit" | "watchDefaultBranch" | "memoryUpdateMode"
 > = {
   otherWorkerModels: true,
   routeAtLimit: true,
   watchDefaultBranch: true,
-  memoryUpdateEveryHours: DEFAULT_MEMORY_UPDATE_EVERY_HOURS,
-  automaticDreamThreshold: DEFAULT_MEMORY_UPDATE_MIN_ITEMS,
+  memoryUpdateMode: "auto",
 };
 
 /** What a new workspace's orchestrator runs on until the user saves another: Claude's Opus, high effort. */

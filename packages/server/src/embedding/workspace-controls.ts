@@ -1,5 +1,6 @@
 import {
   InvalidState,
+  type NotFound,
   OrchestratorCharter,
   RoutineId,
   routineNameKey,
@@ -7,7 +8,7 @@ import {
   WorkspaceRoutine,
   type WorkspaceState,
 } from "@gram/contracts";
-import { noteActed } from "../rpc/acted-words.ts";
+import { noteActed, noteChanged } from "../rpc/acted-words.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -257,7 +258,13 @@ export const WorkspaceControlsInboundLive = Layer.effectDiscard(
         if (holder !== undefined && !(yield* mayReachThread(store.getThread, ownerOf, holder)))
           return refusal(409, NOT_YOUR_MACHINE);
         yield* noteActed(store, person.id, { workspaceId: state.workspace.id });
-        yield* changeOne(state, decoded.value);
+        const change: Effect.Effect<unknown, InvalidState | NotFound> = changeOne(
+          state,
+          decoded.value,
+        );
+        yield* change.pipe(
+          Effect.ensuring(noteChanged(store, person.id, { workspaceId: state.workspace.id })),
+        );
         yield* store.appendActorEvents(
           actorEventsOf(
             person,

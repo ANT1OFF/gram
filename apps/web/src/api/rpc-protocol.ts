@@ -9,7 +9,7 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import type * as Socket from "effect/socket/Socket";
 
 import type { ConnectionControl } from "./connection";
-import { type PageVisibility, visibleTimeClock } from "./visible-clock";
+import { patientClock, type PageVisibility, visibleTimeClock } from "./visible-clock";
 
 /**
  * The first redial is at once: a socket that drops on a phone changing networks or waking is
@@ -28,6 +28,8 @@ const FIRST_REDIAL_MS = 50;
  */
 export const PING_INTERVAL = Duration.seconds(5);
 export const PING_TIMEOUT = Duration.seconds(20);
+/** How much longer the window waits while an older server sends it the whole thread list at once. */
+export const LONG_FRAME_MS = 100_000;
 
 /**
  * Calls `back` when the window says the network or the person is back: the browser's `online`, or
@@ -67,13 +69,14 @@ const redialWait = (ms: number, wake: WakeSource) =>
  * The window's RPC transport, waking failed feeds as soon as a socket reconnects. A redial's wait
  * ends early on `wake`: after a long outage the backoff is 5 s, and the network coming back is the
  * moment to dial, not up to 5 s later. Its heartbeat counts only the time `page` is shown, so a
- * hidden tab's late timers never drop the socket.
+ * hidden tab's late timers never drop the socket. `silent` is called as one is dropped for silence.
  */
 export const rpcProtocolLayer = (
   socket: Layer.Layer<Socket.Socket>,
   connection: ConnectionControl,
   wake: WakeSource = backInTouch,
   page: PageVisibility | undefined = typeof document === "undefined" ? undefined : document,
+  silent: () => void = () => {},
 ) =>
   Layer.effect(RpcClient.Protocol)(
     Effect.gen(function* () {
@@ -83,11 +86,13 @@ export const rpcProtocolLayer = (
       });
       const scope = yield* Effect.scope;
       yield* Scope.addFinalizer(scope, Effect.sync(unsubscribe));
-      const visible = page === undefined ? undefined : visibleTimeClock(yield* Clock.Clock, page);
+      const clock = yield* Clock.Clock;
+      const visible = page === undefined ? undefined : visibleTimeClock(clock, page);
       if (visible !== undefined) yield* Scope.addFinalizer(scope, Effect.sync(visible.stop));
       return yield* RpcClient.makeProtocolSocket({
         pingInterval: PING_INTERVAL,
         pingTimeout: PING_TIMEOUT,
+        onPingTimeout: Effect.sync(silent),
         retryPolicy: Schedule.fromStep(
           Effect.succeed(() =>
             Effect.suspend(() => {
@@ -100,9 +105,10 @@ export const rpcProtocolLayer = (
           ),
         ),
       }).pipe(
-        visible === undefined
-          ? (protocol) => protocol
-          : Effect.provideService(Clock.Clock, visible.clock),
+        Effect.provideService(
+          Clock.Clock,
+          patientClock(visible?.clock ?? clock, connection.awaitingLongFrame, LONG_FRAME_MS),
+        ),
       );
     }),
   ).pipe(

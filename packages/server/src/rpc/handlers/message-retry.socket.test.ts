@@ -2,10 +2,11 @@ import { mkdtempSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, describe, expect, layer } from "@effect/vitest";
-import { GramRpcs, type SendResult } from "@gram/contracts";
+import { afterAll, describe, expect, it as test, layer } from "@effect/vitest";
+import { GramRpcs, type SendResult, ThreadId } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import { ServerConfig } from "../../config.ts";
 import { gitPlatformTest } from "../../git/platform.ts";
 import { removeDir } from "../../git/test-repo.ts";
@@ -13,10 +14,11 @@ import { LaunchToken, serverPort, ServerLayer } from "../../http/server.ts";
 import { HttpServer, RpcClient, RpcSerialization, Socket } from "../../platform/unstable.ts";
 import { FakeAgentAdapter, FakeAgentControl } from "../../runtime/fake-agent.ts";
 import { TurnHooks } from "../../runtime/hooks.ts";
-import { TEST_CONFIG, waitFor } from "../../runtime/test-harness.ts";
+import { RuntimeTestLayer, TEST_CONFIG, waitFor } from "../../runtime/test-harness.ts";
 import { ThreadStore } from "../../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../../runtime/thread-runtimes.ts";
 import { ORIGIN_KEY_HEADER } from "../../http/auth.ts";
+import { messageHandlers } from "./messages.ts";
 
 const TestServer = ServerLayer.pipe(
   Layer.provideMerge(FakeAgentAdapter),
@@ -95,13 +97,49 @@ const makeClient = (dropTag?: string) =>
     return yield* RpcClient.make(GramRpcs).pipe(Effect.provideContext(protocol));
   });
 
+test.effect("a late steer wakes a cold thread and another waits behind its launch", () =>
+  Effect.gen(function* () {
+    const runtimes = yield* ThreadRuntimes;
+    const fake = yield* FakeAgentControl;
+    const store = yield* ThreadStore;
+    const thread = yield* runtimes.create({
+      projectRoot: "/work/repo",
+      checkout: { kind: "main", path: "/work/repo" },
+      deferOpen: true,
+    });
+    const steer = (text: string) =>
+      messageHandlers(runtimes, store, undefined)["thread.steer"]({
+        threadId: thread.id,
+        input: { text },
+        clientMessageId: text,
+      });
+    yield* fake.setOpenDelay("1 second");
+    yield* steer("first");
+    expect(yield* runtimes.status(thread.id)).toBe("starting");
+    yield* steer("second");
+    expect((yield* runtimes.snapshot)[0]?.queue.map((q) => q.input.text)).toEqual(["second"]);
+    yield* TestClock.adjust("1 second");
+    const session = yield* waitFor(
+      "the first send",
+      fake.latest(thread.id).pipe(Effect.map((s) => s.sent.length === 1 && s)),
+    );
+    yield* session.completeTurn();
+    yield* waitFor(
+      "the second send",
+      Effect.sync(() => session.sent.length === 2),
+    );
+    expect(session.sent.map((input) => input.text)).toEqual(["first", "second"]);
+    expect(session.steered).toEqual([]);
+  }).pipe(Effect.provide(RuntimeTestLayer)),
+);
+
 describe("message retry after a lost acknowledgement", () => {
   const dirs: string[] = [];
   afterAll(() => {
     for (const dir of dirs) removeDir(dir);
   });
   layer(TestServer, { excludeTestServices: true })("over a real socket", (it) => {
-    for (const mode of ["send", "queue", "steer", "queueSteer"] as const) {
+    for (const mode of ["send", "queue", "steer", "lateSteer", "queueSteer"] as const) {
       it.effect(`does not dispatch ${mode} twice`, () =>
         Effect.gen(function* () {
           const folder = mkdtempSync(join(tmpdir(), "gram-message-retry-"));
@@ -109,7 +147,7 @@ describe("message retry after a lost acknowledgement", () => {
           const tag =
             mode === "queueSteer"
               ? "thread.queue.steer"
-              : mode === "steer"
+              : mode === "steer" || mode === "lateSteer"
                 ? "thread.steer"
                 : "thread.send";
           const client = yield* makeClient(tag);
@@ -128,6 +166,14 @@ describe("message retry after a lost acknowledgement", () => {
             ),
           );
           if (mode !== "send") yield* runtimes.send(thread.id, { text: "hold the turn" });
+          const session = control.sessions.at(-1)!;
+          if (mode === "lateSteer") {
+            yield* session.completeTurn();
+            yield* waitFor(
+              "idle before steering",
+              runtimes.status(thread.id).pipe(Effect.map((status) => status === "idle")),
+            );
+          }
           const input = { text: "exactly once" };
           const clientMessageId = `lost-${mode}`;
           if (mode === "queueSteer") yield* runtimes.send(thread.id, input);
@@ -139,13 +185,12 @@ describe("message retry after a lost acknowledgement", () => {
                   itemId: queued[0]!.id,
                   clientMessageId,
                 })
-              : mode === "steer"
+              : mode === "steer" || mode === "lateSteer"
                 ? rpc["thread.steer"]({ threadId: thread.id, input, clientMessageId })
                 : rpc["thread.send"]({ threadId: thread.id, input, clientMessageId });
           const lost = yield* dispatch(client).pipe(Effect.exit);
           expect(lost._tag).toBe("Failure");
-          const session = control.sessions.at(-1)!;
-          if (mode === "send") {
+          if (mode === "send" || mode === "lateSteer") {
             yield* session.completeTurn();
             yield* waitFor(
               "idle before retry",
@@ -153,6 +198,16 @@ describe("message retry after a lost acknowledgement", () => {
             );
           }
           const retry = yield* makeClient();
+          // What the page asks before it sends anything again.
+          const standing = (id: string) =>
+            retry["thread.messageStatus"]({ threadId: thread.id, clientMessageId: id });
+          expect(yield* standing(clientMessageId)).toEqual({ state: "taken" });
+          expect(yield* standing("never-sent")).toEqual({ state: "none" });
+          const elsewhere = yield* retry["thread.messageStatus"]({
+            threadId: ThreadId.make("no-such-thread"),
+            clientMessageId,
+          }).pipe(Effect.flip);
+          expect(elsewhere).toMatchObject({ _tag: "ThreadNotFound" });
           const result = yield* dispatch(retry);
           if (mode === "send" || mode === "queue")
             expect(result).toMatchObject({ queued: mode === "queue" });
@@ -168,6 +223,28 @@ describe("message retry after a lost acknowledgement", () => {
             ).toHaveLength(1);
             expect(yield* store.listQueue(thread.id)).toHaveLength(0);
           }
+          if (mode === "lateSteer") expect(session.steered).toEqual([]);
+          if (mode === "queueSteer") return;
+          // The one copy carries the id it was sent under, which the agent never reads.
+          const ids =
+            mode === "queue"
+              ? (yield* store.listQueue(thread.id)).map(({ input: kept }) => kept.clientMessageId)
+              : (yield* store.listMessages(thread.id)).flatMap(
+                  ({ metadata }) => metadata?.clientMessageId ?? [],
+                );
+          expect(ids).toEqual([clientMessageId]);
+          expect(JSON.stringify([session.sent, session.steered])).not.toContain(clientMessageId);
+          if (mode !== "queue") return;
+          const [item] = yield* store.listQueue(thread.id);
+          yield* retry["thread.queue.edit"]({
+            threadId: thread.id,
+            itemId: item!.id,
+            input: { text: "edited", clientMessageId: "another" },
+          });
+          expect((yield* store.listQueue(thread.id))[0]!.input).toMatchObject({
+            text: "edited",
+            clientMessageId,
+          });
         }).pipe(Effect.scoped),
       );
     }

@@ -226,7 +226,12 @@ changes into events that wake the thread that cares:
   the PR's `checksSettled` and calls again. It is an outward action: at `full` autonomy on its own
   worker it needs no card, below `full` or in a paused workspace the user approves it.
 - **Digests.** Worker reports, finished turns, errors, long-open requests and pull request changes
-  wake the orchestrator with one digest built from the current ledger.
+  wake the orchestrator with one digest built from the current ledger. While its turn may use the
+  computer you lend it, a digest waits: until that turn ends or can no longer ask your computer, and
+  at most until 20 minutes after your last message from the desktop app. Each such message starts the
+  20 minutes again; nothing the agent does moves them. It doesn't
+  wait where your app takes requests from any of your threads and you lend it no apps, since a digest
+  ends nothing there.
 - **Routines.** A workspace's [routines](#routines) start a fresh worker (or brief the orchestrator)
   on a schedule: every day, every weekday or once a week at a time you set, or every few hours.
 
@@ -2043,8 +2048,10 @@ Source: [helper settings/model policy](../packages/contracts/src/helper.ts),
 ## Memory updates and selected-harness support
 
 A memory update prepares a candidate. Each workspace chooses how it lands (Memory → Memory
-updates, `memoryUpdateMode` in the charter): **Review**, the default, drafts it for the user to
-adopt or discard; **Auto** applies each valid run at once as a new memory version. Auto keeps
+updates, `memoryUpdateMode` in the charter): **Auto**, where a new workspace starts, applies each
+valid run at once as a new memory version, which Revert undoes; **Review** drafts it for the user
+to adopt or discard. A workspace made before Auto was the start, and that never saved a mode, stays
+in Review until someone picks Auto. Auto keeps
 native permissions and adopts only validated, bounded output. It is a separate
 transport and permission decision from helper generation and ordinary coding.
 Claude Code supports bounded file-tool memory updates on macOS/Linux with
@@ -2125,13 +2132,16 @@ stand for them. Gram counts them from its own store, checking the time first, an
 decide, so a workspace where little happens spends nothing on memory updates. Either field turns
 automatic updates on and the other takes its default (`memoryUpdateRuleOf`), so a charter saved
 with only the old schedule or only the old completed-thread threshold keeps running, now behind
-both; with neither, updates run when asked. A new workspace starts with both at their defaults, so
-its updates run on their own, landing for review; one made before that has neither until set.
+both; with neither, updates run when asked. A new workspace starts with neither; one that has them
+saved keeps them.
 Settings → Workspaces → Advanced edits both, the
 Memory page's Run picks the hours, and both show where each condition stands ("Next update after
 24 h and 50 new items: 7 h left, 38 of 50 so far"). A pause, a parked orchestrator, a worker the
 user is talking to, a run under way or an unavailable model holds it; in Review a draft waiting
 for review holds it too, so drafts don't pile up. The schedule is checked every 10 minutes.
+
+An update that failed counts for the time, and the Memory page says so, with what to do about it
+(sign the agent in, have a spending limit raised, let Update now pick a model again).
 Source: [what it reads](../packages/server/src/orchestration/dream-recent.ts),
 [memory update service](../packages/server/src/orchestration/dreams.ts).
 
@@ -2166,7 +2176,7 @@ Source: [memory update support](../packages/agents/src/dream-support.ts),
 [support service](../packages/server/src/agent-support/service.ts),
 [memory update service](../packages/server/src/orchestration/dreams.ts).
 
-Automatic memory updates are off by default; turning them on in a workspace's settings starts
+Automatic memory updates start off; turning them on in a workspace's settings starts
 with 24 hours and 50 new items. Source: [schedule](../packages/server/src/orchestration/dream-schedule.ts),
 [what it counts](../packages/server/src/orchestration/dream-recent-items.ts).
 

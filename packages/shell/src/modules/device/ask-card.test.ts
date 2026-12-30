@@ -11,82 +11,7 @@ import { offerView } from "./ask-view.ts";
 
 const fake = vi.hoisted(() => ({ height: 200, views: [] as unknown[], windows: [] as unknown[] }));
 
-vi.mock("electron", async () => {
-  const { EventEmitter: Emitter } = await import("node:events");
-  class Contents extends Emitter {
-    closed = false;
-    readonly ran: string[] = [];
-    setVisualZoomLevelLimits = async () => {};
-    setWindowOpenHandler = () => {};
-    isDestroyed = () => this.closed;
-    isFocused = () => false;
-    focus = () => {};
-    getZoomFactor = () => 1;
-    close = () => {
-      this.closed = true;
-    };
-    loadURL = async () => void this.emit("did-finish-load");
-    executeJavaScript = async (script: string) => {
-      this.ran.push(script);
-      return fake.height;
-    };
-  }
-  class WebContentsView {
-    readonly webContents = new Contents();
-    visible = true;
-    bounds = { x: 0, y: 0, width: 0, height: 0 };
-    readonly options: { webPreferences: Electron.WebPreferences };
-    constructor(options: { webPreferences: Electron.WebPreferences }) {
-      this.options = options;
-      fake.views.push(this);
-    }
-    setVisible = (visible: boolean) => {
-      this.visible = visible;
-    };
-    setBorderRadius = () => {};
-    setBackgroundColor = () => {};
-    getBounds = () => this.bounds;
-    setBounds = (bounds: Electron.Rectangle) => {
-      this.bounds = bounds;
-    };
-  }
-  class Window extends Emitter {
-    readonly webContents = new Contents();
-    readonly children: unknown[] = [];
-    readonly contentView = {
-      addChildView: (view: unknown) => this.children.push(view),
-      removeChildView: (view: unknown) => this.children.splice(this.children.indexOf(view), 1),
-    };
-    size = [1200, 800];
-    destroyed = false;
-    constructor() {
-      super();
-      fake.windows.push(this);
-    }
-    getContentSize = () => this.size;
-    getSize = () => this.size;
-    setContentSize = () => {};
-    setPosition = () => {};
-    showInactive = () => {};
-    hide = () => {};
-    isVisible = () => false;
-    isDestroyed = () => this.destroyed;
-    loadURL = () => this.webContents.loadURL();
-    destroy = () => {
-      this.destroyed = true;
-      this.emit("closed");
-    };
-  }
-  return {
-    app: new Emitter(),
-    BrowserWindow: Window,
-    screen: {
-      getCursorScreenPoint: () => ({ x: 0, y: 0 }),
-      getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1200, height: 800 } }),
-    },
-    WebContentsView,
-  };
-});
+vi.mock("electron", async () => (await import("./ask-electron.testing.ts")).fakeElectron(fake));
 
 const { BrowserWindow: FakeWindow } = await import("electron");
 const { makeAskCard } = await import("./ask-card.ts");
@@ -180,6 +105,28 @@ describe("the ask's card", () => {
       expect(answers).toEqual(["allow"]);
     },
   );
+
+  it("starts its second again while the page has the pointer over it, and lets go with it", async () => {
+    const { clock, answers, host, say, view } = await setUp();
+    const { x, y } = view.bounds;
+    const page = (host as unknown as { webContents: EventEmitter }).webContents;
+    const pointAt = (left: number, top: number) =>
+      page.emit(
+        "before-mouse-event",
+        {},
+        { type: "mouseDown", x: 1, y: 1, globalX: 300 + left, globalY: 50 + top },
+      );
+    clock.at = ASK_ARM_MS;
+    pointAt(x + 5, y + 5);
+    say(view, "allow");
+    expect(answers).toEqual([]);
+    clock.at += ASK_ARM_MS;
+    pointAt(x + 5, y - 5);
+    say(view, "allow");
+    expect(answers).toEqual(["allow"]);
+    host.emit("closed");
+    expect(page.listenerCount("before-mouse-event")).toBe(0);
+  });
 
   it("holds a longer yes to the same second, and starts it again when nothing came of it", async () => {
     const { clock, answers, card, say, view } = await setUp();

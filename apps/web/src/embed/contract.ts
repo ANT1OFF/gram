@@ -8,6 +8,42 @@ export interface ShellSlotProps {
   readonly placement: ShellPlacement;
 }
 
+/** What a workspace's control may do with its threads' Waiting on you, as Gram's own strip would. */
+export interface ShellWaiting {
+  /**
+   * Every open item of the workspace's threads that this window knows, as Gram has it now. Each is an
+   * ask on your server too, by the same `askId`; one whose ask is late, or was settled before the
+   * item was opened again, is only here.
+   */
+  readonly items: readonly ShellWaitingItem[];
+  /**
+   * What the thread the window is on (on Memory, the orchestrator's) resolved in the last day, on one
+   * line that unfolds, each with Reopen. It draws nothing while there is none.
+   */
+  readonly Resolved: ComponentType;
+}
+export interface ShellWaitingItem {
+  readonly askId: string;
+  /** The asks it had before it was opened again. They have ended, also where your list still has one. */
+  readonly endedAskIds: readonly string[];
+  readonly threadId: string;
+  /** The key of its card now, as the ask's `shown`. */
+  readonly shown: string;
+  readonly kind: "draft" | "review" | "decision" | "action";
+  readonly title: string;
+  readonly body?: string;
+  readonly copy?: string;
+  readonly link?: string;
+  /** The signed-in person it waits on, where Gram knows one. */
+  readonly person?: string;
+  /** Epoch ms. */
+  readonly createdAt: number;
+  /** The text Copy copies: the item's own, or what its message quotes where it has none. */
+  readonly copyText: () => Promise<string>;
+  /** Takes it off as no longer making sense; its thread hears of it, with `note`. */
+  readonly dismiss: (note?: string) => Promise<void>;
+}
+
 /** The workspace a `ShellWorkspaceAction` stands for, as the app knows it now. */
 export interface ShellWorkspaceActionProps {
   /** `titlebar` beside the bar's other icons, `phone` where every target is 44 px. */
@@ -20,6 +56,7 @@ export interface ShellWorkspaceActionProps {
    * thread this window knows.
    */
   readonly machines: readonly string[];
+  readonly waiting: ShellWaiting;
 }
 
 /** An icon for a destination: any component that draws at the size its `className` sets. */
@@ -726,6 +763,38 @@ export interface ShellSettings {
 }
 
 /**
+ * Dictation in an app whose pages some people see in its own desktop app, which gives the page a
+ * speech process (`window.gramHostedSite.speech`), and others in a browser, which has none.
+ */
+export interface ShellVoice {
+  /** The desktop app's name, as in "Microphone access is off for <app>." */
+  readonly app: string;
+  /**
+   * What Settings → Voice says, in place of its rows, where the window has no speech process: one
+   * or two sentences on where dictation is. The prompt box has no microphone button there.
+   */
+  readonly elsewhere: string;
+  /**
+   * What Settings says of "Use this project's names", in place of Gram's own words: which of the
+   * app's boxes know a thread's project, and where its names are read.
+   */
+  readonly projectNames?: string;
+}
+
+/** Dictation into a prompt box of the embedding app's own (`@gram/web/dictation`). */
+export interface PromptDictationProps {
+  /** The box: a text area, best inside a form, whose Enter and submit finish a dictation first. */
+  readonly field: { readonly current: HTMLTextAreaElement | null };
+  /** What is in it, and how it is set where the browser can't type into it. */
+  readonly value: string;
+  readonly onValue: (value: string) => void;
+  /** Where the words being heard and what dictation has to say are drawn; nowhere while null. */
+  readonly under: HTMLElement | null;
+  /** As the app is mounted with; keep it the same object between renders. */
+  readonly voice: ShellVoice;
+}
+
+/**
  * A message a person sends or steers into a thread (with its prompt box, or a card's button), as
  * Gram offers it to the embedding app before its own server (`ShellMessages`).
  */
@@ -736,6 +805,21 @@ export interface ShellMessage {
   readonly mode: "queue" | "steer" | "interrupt";
   /** How many files the person attached. An app that carries none refuses a message with any. */
   readonly files: number;
+  /**
+   * What the message is known by, the same each time it is sent again after a lost answer: an app
+   * that hands it on as the message's key delivers it once, and Gram knows its copy in the thread
+   * by it. Absent for a message a button sends.
+   */
+  readonly id?: string;
+}
+
+/** What an app that carries a message can tell Gram of it as it goes. */
+export interface ShellMessageNote {
+  /**
+   * The key the message reaches the thread's server under, where it isn't its `id`, or `undefined`
+   * where the app can't say which; tell it first.
+   */
+  readonly arrivesAs: (id: string | undefined) => void;
 }
 
 /**
@@ -748,10 +832,13 @@ export interface ShellMessages {
    * Offered each message a person writes, before Gram's server. Answer `{ queued }` once the app
    * has taken it to the thread (`queued` when it waits behind a running turn), or `undefined` to
    * leave it to Gram's server, as without the option. A rejection's message is shown where Gram's
-   * own refusal would be, and the person's draft is given back. The message is shown once the
+   * own refusal would be. The message is shown at once, as being sent, until the
    * thread's feed has it. A notice, or a message another thread sent, is never offered.
    */
-  readonly send: (message: ShellMessage) => Promise<{ readonly queued: boolean } | undefined>;
+  readonly send: (
+    message: ShellMessage,
+    note: ShellMessageNote,
+  ) => Promise<{ readonly queued: boolean } | undefined>;
   /**
    * Offered each Stop a person clicks on a thread's turn, before Gram's server. Answer `true` once
    * the app has stopped it, or `undefined` to leave it to Gram's server. A rejection's message is
@@ -880,6 +967,13 @@ export interface ShellContributions {
   readonly threadsPage?: ShellThreadsPage;
   /** What New starts, in place of Gram's menu. Replaceable through `GramHandle.update`. */
   readonly newEntry?: ShellNewEntry;
+  /**
+   * Who is signed in, by the id your proxy signs them as (`X-Gram-Actor`'s subject). What only one
+   * person may answer, as what their own computer asks, is then shown to anyone else as theirs, with
+   * nothing to press. It is a word on the page alone: the server checks each answer. Read once, when
+   * the app mounts.
+   */
+  readonly signedInAs?: string;
   /** How machines started on demand are worded. Read once, when the app mounts. */
   readonly machines?: ShellMachines;
   /** The prompt box's model list, narrowed. Replaceable through `GramHandle.update`. */
@@ -901,12 +995,15 @@ export interface ShellContributions {
   readonly environments?: ShellEnvironments;
   /**
    * A control of the embedding app's for one workspace, among the title bar's icons on its
-   * orchestrator's thread, its workers' and its Memory, and beside the "…" on a phone. Read once,
-   * when the app mounts.
+   * orchestrator's thread, its workers' and its Memory, and beside the "…" on a phone. Where it
+   * shows, those threads have no "waiting on you" strip: the control is to list what waits. Read
+   * once, when the app mounts.
    */
   readonly workspaceAction?: ComponentType<ShellWorkspaceActionProps>;
   /** Which of Gram's Settings pages stay, and the app's own. Read once, when the app mounts. */
   readonly settings?: ShellSettings;
+  /** Dictation in the app's own words. Read once, when the app mounts. */
+  readonly voice?: ShellVoice;
   /**
    * Messages, and the stops, fresh sessions and resumes, the app carries to threads itself. Read
    * once, when the app mounts.
@@ -1178,6 +1275,11 @@ export interface MountOptions {
    * `/w/acme` puts a thread at `/w/acme/t/<id>`.
    */
   readonly basePath?: string;
+  /**
+   * Who is signed in, by any id of theirs that stays the same: what they write and haven't sent is
+   * kept over a reload of the tab for them alone. Left out, whoever opens the tab next finds it.
+   */
+  readonly person?: string;
   readonly shell?: ShellContributions;
   /**
    * The app's look in this page: a palette for each mode that takes the place of Gram's default
@@ -1200,6 +1302,12 @@ export interface MountOptions {
    * people share. The server's saved look is then neither read nor changed.
    */
   readonly appearance?: "server" | "device";
+  /**
+   * Where a person's voice settings and their own words for dictation (Settings → Voice) are kept.
+   * `server`, the default, saves them with the server's settings. `device` keeps them in this
+   * browser alone and never reads or changes the server's: for a server several people share.
+   */
+  readonly voice?: "server" | "device";
   /**
    * How much of the app's own frame it draws. `window`, the default, is the whole app: its
    * navigation (the sidebar, the compact strip, a dock or a phone's drawer) and the title bar over
@@ -1320,6 +1428,11 @@ export interface GramHandle {
   setThreadNotice(threadId: string, notice: ShellThreadNotice): void;
   /** Takes the thread's notice away, if it has one. */
   clearThreadNotice(threadId: string): void;
+  /**
+   * Forgets what the person wrote and hasn't sent, in the page and in the tab, for when they sign
+   * out. The page keeps nothing over a reload after it.
+   */
+  forgetUnsent(): void;
   /**
    * The person's mode and palette, for an app that keeps them with its own account. Use it with
    * `appearance: "device"`, so Gram's server does not keep them as well.

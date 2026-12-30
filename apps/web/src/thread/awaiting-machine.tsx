@@ -13,6 +13,7 @@ import { formatClockTime } from "@/lib/time";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
 import { Spinner } from "@/motion/spinner";
+import type { Outgoing } from "@/stores/outgoing";
 import { useThreadsStore } from "@/stores/threads";
 
 import { threadHost } from "./machine-mark";
@@ -26,6 +27,7 @@ import {
   type AskedAgain,
   type MachineWait,
 } from "./awaiting-machine-model";
+import { OutgoingLine } from "./outgoing-line";
 
 const EMPTY: readonly QueuedInput[] = [];
 
@@ -272,9 +274,17 @@ function FailedCard({
  * written and that it isn't sent yet, then how the wait stands. The messages after the first stay
  * in the queue over the prompt box.
  */
-export function AwaitingMachine({ thread }: { thread: Thread }) {
+export function AwaitingMachine({
+  thread,
+  sending,
+}: {
+  thread: Thread;
+  /** The first message this window is sending to it, which stands here until the queue has one. */
+  sending?: Outgoing | undefined;
+}) {
   const wait = useMachineWait(thread);
-  const first = useThreadsStore((s) => (s.byId[thread.id]?.queue ?? EMPTY)[0]);
+  const queued = useThreadsStore((s) => (s.byId[thread.id]?.queue ?? EMPTY)[0]);
+  const first = queued ?? sending;
   if (wait === undefined) return null;
   const failed = wait.state === "failed";
   const files = first?.input.attachments?.length ?? 0;
@@ -294,14 +304,18 @@ export function AwaitingMachine({ thread }: { thread: Thread }) {
               </span>
             )}
           </MessageContent>
-          <span
-            data-testid="machine-wait-held"
-            className="inline-flex items-center gap-1.5 text-meta text-muted-foreground"
-          >
-            <Clock aria-hidden className="size-icon-chip shrink-0" />
-            {formatClockTime(thread.createdAt)} ·{" "}
-            {failed ? WAIT_WORDS.heldFailed : WAIT_WORDS.heldStarting}
-          </span>
+          {queued === undefined && sending !== undefined ? (
+            <OutgoingLine id={sending.id} className="justify-end" />
+          ) : (
+            <span
+              data-testid="machine-wait-held"
+              className="inline-flex items-center gap-1.5 text-meta text-muted-foreground"
+            >
+              <Clock aria-hidden className="size-icon-chip shrink-0" />
+              {formatClockTime(thread.createdAt)} ·{" "}
+              {failed ? WAIT_WORDS.heldFailed : WAIT_WORDS.heldStarting}
+            </span>
+          )}
         </Message>
       )}
       {failed ? (

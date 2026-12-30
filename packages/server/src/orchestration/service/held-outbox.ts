@@ -19,6 +19,7 @@ import {
 } from "../limit-pause.ts";
 import {
   NOTE_KEYS_KEPT,
+  withoutPermissionWait,
   withNotes,
   type LimitHold,
   type OutboxState,
@@ -66,7 +67,8 @@ export const claimedHeld = (
 };
 
 /** The outbox with `brief` held again: in place of its claimed self, or added when it is gone. */
-export const heldAgain = (outbox: OutboxState, brief: StoredHeldBrief): OutboxState => {
+export const heldAgain = (outbox: OutboxState, stored: StoredHeldBrief): OutboxState => {
+  const brief = withoutPermissionWait(stored);
   const held = outbox.heldBriefs ?? [];
   return {
     ...outbox,
@@ -118,7 +120,15 @@ export const withLiftedHolds = (
 
 /** Updates a held brief after re-checking its limit at release time. */
 export const refreshedHeldBrief = (brief: StoredHeldBrief, limit: LimitRecord): StoredHeldBrief => {
-  const { retryAt: _r, waitsForSlot: _w, releasedEarly: _e, quota: _q, scope: _s, ...rest } = brief;
+  const {
+    permissionSince: _since,
+    retryAt: _r,
+    waitsForSlot: _w,
+    releasedEarly: _e,
+    quota: _q,
+    scope: _s,
+    ...rest
+  } = brief;
   return {
     ...rest,
     agent: limit.agent,
@@ -138,6 +148,7 @@ export const retargetedHeldBrief = (
   limit: LimitRecord | undefined,
 ): StoredHeldBrief => {
   const {
+    permissionSince: _since,
     retryAt: _r,
     waitsForSlot: _w,
     breaker: _b,

@@ -1,12 +1,5 @@
 import { Menu } from "@base-ui/react/menu";
-import {
-  hasJobActivity,
-  FEATURE_STATIONS,
-  STATION_LABELS,
-  workerHasOngoingWork,
-  type ThreadId,
-  type WorkspaceId,
-} from "@gram/contracts";
+import { FEATURE_STATIONS, STATION_LABELS, type ThreadId, type WorkspaceId } from "@gram/contracts";
 import { ChevronRight, Ellipsis, Pencil } from "lucide-react";
 import { useMemo, useState, type MouseEvent } from "react";
 
@@ -18,13 +11,10 @@ import { ExpandPresence } from "@/motion";
 import { useOpenThread } from "@/shell/thread-switcher";
 import { useLayoutStore } from "@/stores/layout";
 import { useThreadsStore } from "@/stores/threads";
-import { useSame } from "@/stores/use-same";
 import { Dialog, DialogShell, SheetHeader } from "@/thread/dialog-shell";
 
 import { keepBeside } from "./beside-store";
-import { useAnsweredWorkers } from "./needs-you-store";
 import { startOrchestratorMessage } from "./ask-about";
-import { useWorkspaceAsks } from "./ask-stack";
 import { PrChip } from "./feature-card";
 import { openFeatureSheet, useFeatureSheet } from "./feature-sheet-store";
 import {
@@ -35,106 +25,18 @@ import {
   type FeatureMenuItem,
   type FeatureMenuState,
 } from "./feature-sheet-model";
-import { askKeysByThread } from "./ask-model";
 import { featureQuestions } from "./question-card-model";
 import { WorkerQuestionHistory, WorkerQuestionList } from "./question-entry";
-import { groupNames, type RailFacts, type RailRow } from "./rail-model";
+import { groupNames, type RailRow } from "./rail-model";
 import { RAIL_TONES } from "./rail-tones";
 import { StageEditor } from "./stage-editor";
 import { groupSlug } from "./stage-model";
 import { StageStepper } from "./stage-stepper";
 import { useSetGroup, useSetStage } from "./use-board-actions";
+import { useRailFacts } from "./use-rail-facts";
 import { useFeatureCards, useFeatureSummary } from "./use-feature-cards";
 import { useOrchestratorLedger, useWorkspaces } from "./use-orchestration";
 import { StatusDot } from "./status-dot";
-import { useWorkerWaitings } from "./use-waiting-on";
-import { workingWorkerThreads } from "./tree-model";
-import { ledgerWorkersOver, workerActivities, workerTones } from "./workers-model";
-
-/** Who has an open ask in the workspace's stack, and each thread's live status. */
-export function useRailFacts(workspaceId: WorkspaceId | undefined): RailFacts {
-  const all = useWorkspaceAsks();
-  const cards = useFeatureCards(workspaceId);
-  const workers = useMemo(
-    () => cards.flatMap((card) => card.workers.map((worker) => worker.threadId)),
-    [cards],
-  );
-  const jobs = useThreadsStore(
-    useSame((s) => new Set(workers.filter((id) => hasJobActivity(s.byId[id]?.thread)))),
-  );
-  const statuses = useThreadsStore(
-    useSame((s) =>
-      Object.fromEntries(workers.map((threadId) => [threadId, s.byId[threadId]?.status])),
-    ),
-  );
-  const ledger = useOrchestratorLedger(workspaceId).data;
-  const activity = useThreadsStore(
-    useSame((s) => workerActivities(ledger, s.byId, s.statusDetail)),
-  );
-  const over = useThreadsStore(
-    useSame((s) => (ledger === undefined ? undefined : ledgerWorkersOver(ledger, s.byId))),
-  );
-  const running = useThreadsStore(
-    useSame(
-      (s) =>
-        new Set(
-          workspaceId === undefined
-            ? []
-            : workingWorkerThreads(s.byId, s.statusDetail, workspaceId).map((t) => t.thread.id),
-        ),
-    ),
-  );
-  const ongoing = useMemo(
-    () =>
-      new Set(
-        (ledger?.features ?? []).flatMap((feature) =>
-          feature.workers.flatMap((worker) =>
-            workerHasOngoingWork(worker) ? [worker.threadId] : [],
-          ),
-        ),
-      ),
-    [ledger],
-  );
-  const asking = useMemo(
-    () =>
-      new Set(
-        askKeysByThread(all.find((each) => each.workspaceId === workspaceId)?.asks ?? []).keys(),
-      ),
-    [all, workspaceId],
-  );
-  const answered = useAnsweredWorkers();
-  const tones = useThreadsStore(
-    useSame(
-      (s) =>
-        workerTones(
-          ledger,
-          workspaceId === undefined
-            ? []
-            : workingWorkerThreads(s.byId, s.statusDetail, workspaceId).map((t) => t.thread.id),
-          { byId: s.byId, statusDetail: s.statusDetail, asking, answered },
-        ).tones,
-    ),
-  );
-  const waiting = useWorkerWaitings(ledger, asking);
-  return useMemo(
-    () => ({
-      asking,
-      answered,
-      jobs,
-      ongoing,
-      activity,
-      tones,
-      over,
-      running,
-      waiting,
-      status: (threadId) =>
-        Object.hasOwn(statuses, threadId)
-          ? statuses[threadId]
-          : useThreadsStore.getState().byId[threadId]?.status,
-    }),
-    [asking, answered, jobs, ongoing, activity, tones, over, running, waiting, statuses],
-  );
-}
 
 /** A worker's name opens it; ⌘-click opens it beside its orchestrator's chat, as ⌘\ does. */
 export function useOpenWorker() {

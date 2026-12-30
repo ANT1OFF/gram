@@ -16,6 +16,12 @@ import {
 import { PositiveInt } from "./shared.ts";
 
 /**
+ * What `device.asked` answers: `true` once the device asks the person about the request, `false` once
+ * it is over with nobody asked, or was never one. Only for a device whose hello says `asks`.
+ */
+export const DeviceAsked = Schema.Struct({ asking: Schema.Boolean });
+
+/**
  * Everything a personal device serves, and all of it. This is its own group, not `HostRpcs` with
  * calls removed: a call that isn't here doesn't exist on a device's connection, and a new host
  * call never appears on one by default. The control plane is the client; the desktop app's main
@@ -51,6 +57,10 @@ export const DeviceRpcs = RpcGroup.make(
       reason: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1024))),
     },
     success: DeviceAppResult,
+  }),
+  Rpc.make("device.asked", {
+    payload: { requestId: DeviceRequestBy.requestId },
+    success: DeviceAsked,
   }),
   Rpc.make("device.cancel", { payload: { requestId: DeviceRequestBy.requestId } }),
   Rpc.make("device.token", {

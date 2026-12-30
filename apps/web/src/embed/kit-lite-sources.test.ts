@@ -53,6 +53,9 @@ function reached(entry: string): Set<string> {
 const CLASSY =
   /["'`][^"'`\n]*(?<![-\w])(?:flex|grid|text-|bg-|border|rounded|p[xy]?-\d|gap-|size-)/;
 
+/** Class merging's tables spell classes and draw none; `globals.css` keeps them out of its scan. */
+const TABLES = join(src, "lib", "cn-tables.gen.ts");
+
 /** A module's code without its comments, which name classes without drawing any. */
 const code = (file: string) =>
   readFileSync(file, "utf8")
@@ -66,7 +69,7 @@ describe("the light kit's stylesheet", () => {
       [...css.matchAll(/@source\s+"([^"]+)"/g)].map(([, path]) => join(here, path!)),
     );
     const files = [...reached(join(here, "kit-lite.ts"))].filter(
-      (file) => file.endsWith(".tsx") || CLASSY.test(code(file)),
+      (file) => file !== TABLES && (file.endsWith(".tsx") || CLASSY.test(code(file))),
     );
     expect(files.length).toBeGreaterThan(5);
     const missing = files.filter((file) => !named.has(file)).map((file) => relative(src, file));

@@ -25,10 +25,13 @@ test("a thread whose worktree was deleted says so, and refuses a send with why",
 
   await composer.fill("carry on");
   await composer.press("ControlOrMeta+Enter");
-  await expect(page.getByTestId("composer-toolbar")).toContainText(
-    "This thread's folder no longer exists",
-  );
+  // The words stand in the conversation with why they weren't sent, to be put back in the box.
+  const refused = page.locator("[data-index]").filter({ hasText: "carry on" });
+  await expect(refused).toContainText("This thread's folder no longer exists");
+  await expect(composer).toHaveValue("");
+  await refused.getByRole("button", { name: "Put back in the box" }).click();
   await expect(composer).toHaveValue("carry on");
+  await expect(refused).toHaveCount(0);
   if (process.env["GRAM_SCREENSHOTS"] !== undefined) {
     await page.screenshot({ path: `${process.env["GRAM_SCREENSHOTS"]}/missing-banner.png` });
   }

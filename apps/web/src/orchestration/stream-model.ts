@@ -29,6 +29,7 @@ export interface TimedLine {
 }
 
 interface StreamExtras {
+  readonly afterPart?: ReadonlyMap<number, string>;
   readonly lines: readonly TimedLine[];
   readonly cards: readonly string[];
   readonly digests: readonly StreamDigest[];
@@ -62,17 +63,18 @@ export const digestOf = (message: GramUIMessage): OrchestrationDigest | undefine
   return undefined;
 };
 
-/** The features the orchestrator spawned workers for in `message` (`spawn_worker` calls). */
-export const spawnedFeatures = (message: GramUIMessage): readonly string[] => {
-  if (message.role !== "assistant") return [];
-  const features: string[] = [];
-  for (const part of message.parts) {
+function* spawns(message: GramUIMessage) {
+  if (message.role !== "assistant") return;
+  for (const [index, part] of message.parts.entries()) {
     if (!isToolPart(part) || !toolNameOf(part).endsWith("spawn_worker")) continue;
     const feature = Predicate.hasProperty(part.input, "feature") ? part.input.feature : undefined;
-    if (typeof feature === "string" && feature !== "") features.push(feature);
+    if (typeof feature === "string" && feature !== "") yield { feature, index };
   }
-  return features;
-};
+}
+
+/** The features the orchestrator spawned workers for in `message` (`spawn_worker` calls). */
+export const spawnedFeatures = (message: GramUIMessage): readonly string[] =>
+  [...spawns(message)].map(({ feature }) => feature);
 
 const NOTHING: StreamExtras = { lines: [], cards: [], digests: [] };
 
@@ -146,15 +148,19 @@ export function planStream(
     const digest = digestOf(message);
     const here: string[] = [];
     const anchor = (feature: string) => {
-      if (!known.has(feature) || anchored.has(feature)) return;
+      if (!known.has(feature) || anchored.has(feature)) return false;
       anchored.add(feature);
       here.push(feature);
+      return true;
     };
     if (digest === undefined) {
       closeRun();
-      for (const feature of spawnedFeatures(message)) anchor(feature);
+      const afterPart = new Map<number, string>();
+      for (const { feature, index } of spawns(message)) {
+        if (anchor(feature)) afterPart.set(index, feature);
+      }
       kept.push(message);
-      if (here.length > 0) extras.set(message.id, { ...NOTHING, cards: here });
+      if (here.length > 0) extras.set(message.id, { ...NOTHING, cards: here, afterPart });
       continue;
     }
     const at = message.metadata?.createdAt;

@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS } from "@gram/contracts";
+import { DEFAULT_SETTINGS } from "@gram/contracts/settings";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { useServerSettings } from "@/settings-sync/store";

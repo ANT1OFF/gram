@@ -6,6 +6,7 @@ import type {
   SpeechHostMessage,
   SpeechModelPaths,
   SpeechProcessMessage,
+  SpeechSessionLimits,
 } from "./protocol.ts";
 
 const RATE = 16_000;
@@ -15,6 +16,24 @@ const tailSilence = (chunkMs: number) =>
   new Float32Array(Math.round((RATE * Math.max(600, chunkMs + 100)) / 1000));
 
 const ACCURATE_BUDGET_MS = 4_000;
+
+const ENGINE_FAILED = "The speech engine couldn't start.";
+
+const SMALLEST_FRAME_COUNTED = RATE / 100;
+
+const typeOf = (data: unknown): unknown =>
+  typeof data === "object" && data !== null && "type" in data ? data.type : undefined;
+
+const samplesOf = (data: unknown): Float32Array | undefined => {
+  if (typeOf(data) !== "audio" || typeof data !== "object" || data === null) return undefined;
+  const samples: unknown = "samples" in data ? data.samples : undefined;
+  return samples instanceof Float32Array && samples.length > 0 && samples.length <= MAX_FRAME
+    ? samples
+    : undefined;
+};
+
+const spokenMsAtLeast = (data: unknown): number =>
+  (Math.max(samplesOf(data)?.length ?? RATE, SMALLEST_FRAME_COUNTED) / RATE) * 1000;
 
 /** One utterance stream on a loaded model. */
 export interface RecogniserStream {
@@ -165,12 +184,14 @@ export function createSpeechService(options: SpeechServiceOptions) {
     threads: number,
     language: string | undefined,
     accuratePaths: SpeechAccuratePaths | undefined,
+    limits: SpeechSessionLimits | undefined,
   ) => {
     active?.end("superseded", "another dictation session took over");
     const startedAt = options.now();
     const recogniser = recogniserFor(model, threads);
     if ("ok" in recogniser) {
-      port.postMessage({ type: "error", code: recogniser.code, message: recogniser.message });
+      const message = limits === undefined ? recogniser.message : ENGINE_FAILED;
+      port.postMessage({ type: "error", code: recogniser.code, message });
       port.close();
       options.send({ type: "ended", sessionId });
       return;
@@ -185,10 +206,13 @@ export function createSpeechService(options: SpeechServiceOptions) {
     let frames = 0;
     let decodeMs = 0;
     let live = true;
+    let longest: ReturnType<typeof setTimeout> | undefined;
+    let countedSoFar = 0;
 
     const end = (code?: SpeechErrorCode, message = "") => {
       if (!live) return;
       live = false;
+      clearTimeout(longest);
       if (code !== undefined) port.postMessage({ type: "error", code, message });
       port.close();
       if (active === session) active = null;
@@ -271,16 +295,9 @@ export function createSpeechService(options: SpeechServiceOptions) {
     };
 
     const handle = (data: unknown): Promise<void> | undefined => {
-      const type: unknown =
-        typeof data === "object" && data !== null && "type" in data ? data.type : undefined;
-      const samples: unknown =
-        type === "audio" && typeof data === "object" && data !== null && "samples" in data
-          ? data.samples
-          : undefined;
-      if (samples instanceof Float32Array && samples.length > 0 && samples.length <= MAX_FRAME) {
-        return onAudio(samples);
-      }
-      if (type === "stop") return onStop();
+      const samples = samplesOf(data);
+      if (samples !== undefined) return onAudio(samples);
+      if (typeOf(data) === "stop") return onStop();
       end("invalid-message", "expected an audio frame of 1 to 16000 samples, stop or cancel");
       return undefined;
     };
@@ -302,9 +319,12 @@ export function createSpeechService(options: SpeechServiceOptions) {
 
     port.on("message", ({ data }) => {
       if (!live) return;
-      const type: unknown =
-        typeof data === "object" && data !== null && "type" in data ? data.type : undefined;
-      if (type === "cancel") return end();
+      if (typeOf(data) === "cancel") return end();
+      if (limits !== undefined) {
+        countedSoFar += spokenMsAtLeast(data);
+        if (countedSoFar > options.now() - startedAt + limits.aheadMs)
+          return end("invalid-message", "audio came faster than anyone speaks");
+      }
       queue.push(data);
       pump();
     });
@@ -313,6 +333,11 @@ export function createSpeechService(options: SpeechServiceOptions) {
     active = session;
     port.postMessage({ type: "ready", loadMs: Math.round(options.now() - startedAt) });
     port.start();
+    if (limits !== undefined)
+      longest = setTimeout(() => {
+        queue.push({ type: "stop" });
+        pump();
+      }, limits.maxMs);
   };
 
   return {
@@ -326,7 +351,7 @@ export function createSpeechService(options: SpeechServiceOptions) {
           result: "error" in native ? failure("unavailable", native.error) : { ok: true },
         });
       } else if (message.type === "shutdown") {
-        active?.end("stopped", "voice input was turned off");
+        active?.end("stopped", message.why ?? "voice input was turned off");
         options.exit();
       } else if (message.type === "release") {
         active?.end("stopped", "voice input was turned off");
@@ -359,6 +384,7 @@ export function createSpeechService(options: SpeechServiceOptions) {
           message.threads,
           message.language,
           message.accurate,
+          message.limits,
         );
       }
     },

@@ -351,10 +351,10 @@ describe("board columns", () => {
       ["working", "needsApproval", "needsUser"],
       ["inReview", "needsInput", "needsUser"],
       ["working", "error", "error"],
-      // An archived worker's old child error is history; an actual later turn revives the work.
+      // An archived worker stays archived, whatever its session does.
       ["archived", "error", "archived"],
-      ["archived", "running", "working"],
-      ["archived", "needsApproval", "needsUser"],
+      ["archived", "running", "archived"],
+      ["archived", "needsApproval", "archived"],
       // Answered a moment ago: the ledger still says it waits, the thread says it runs.
       ["needsUser", "running", "working"],
       ["error", "running", "working"],
@@ -991,15 +991,18 @@ describe("workspace tree", () => {
       pendingRequests: [{ kind: "question", requestId: request.id, ageMin: 3, askedAt: 0 }],
     });
     const live = liveWorkerEntry(archived, { status: "error", pendingRequests: [request] });
-    expect(live.state).toBe("needsUser");
-    expect(liveWorkerEntry(archived, undefined).state).toBe("needsUser");
+    const shown = (entry: typeof live) => workerWait(entry, entry.state, entry.status).bucket;
+    expect(live.state).toBe("archived");
+    expect(shown(live)).toBe("person");
+    expect(shown(liveWorkerEntry(archived, undefined))).toBe("person");
     const answered = liveWorkerEntry(archived, { status: "error", pendingRequests: [] });
     expect(answered.state).toBe("archived");
+    expect(shown(answered)).toBe("done");
     const different = liveWorkerEntry(archived, {
       status: "starting",
       pendingRequests: [{ ...request, id: "q-new" as RequestId }],
     });
-    expect(different.state).toBe("needsUser");
+    expect(different.pendingRequests).toMatchObject([{ requestId: "q-new" }]);
   });
 
   it("keeps a live request visible before the archived ledger refreshes", () => {

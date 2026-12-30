@@ -14,7 +14,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
-import { digestInput } from "../digest-input.ts";
+import { tellDigest } from "../digest-input.ts";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Option from "effect/Option";
@@ -198,7 +198,8 @@ export const makeHandoff = (kit: OrchestrationKit, deps: HandoffDeps) => {
           ],
           ...(state.paused === undefined ? {} : { paused: state.paused }),
         };
-        return digestInput(digest, (yield* readOutbox(workspaceId)).wordsTold).input;
+        const { wordsTold } = yield* readOutbox(workspaceId);
+        return (yield* tellDigest(store, state, digest, wordsTold)).input;
       }),
     accepted: () => Effect.void,
     failed: (_turnId, reason) =>

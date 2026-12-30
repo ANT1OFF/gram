@@ -4,7 +4,6 @@ import {
   WORKER_REPORT_SUMMARY_MAX,
   type ThreadId,
   type QuestionDelivery,
-  type WorkerQuestion,
   askQuestionProblem,
   forwardContextProblem,
   isOpenQuestion,
@@ -28,7 +27,6 @@ import type { OutboxState, StoredWorkerQuestion } from "../outbox.ts";
 import {
   addQuestion,
   answeredByOrchestrator,
-  answeredFromMessage,
   closedByUser,
   findQuestion as findStoredQuestion,
   forwarded,
@@ -50,9 +48,12 @@ import { NOT_YOUR_MACHINE, recordActor } from "../../host/ownership.ts";
 import {
   LEFT_REASON,
   closedQuestionText,
+  copiedAnswers,
   questionTimerKey,
   questionWords,
+  recordedFrom,
   withClosedFor,
+  withClosedIn,
   userRefusal,
   withdrawReason,
 } from "./question-words.ts";
@@ -532,7 +533,7 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
       const claimed = yield* moveQuestion(workspaceId, input.questionId, (question) => {
         before = question;
         const moved = answeredByOrchestrator(question, answer, redactText(source), at);
-        return moved === question ? question : withClosedFor(moved, closedFor);
+        return moved === question ? question : withClosedFor(moved, closedFor, callerId);
       });
       if (isRefusal(claimed)) return yield* toolError(tool, refusal(claimed.code, claimed.refused));
       if (claimed === before) {
@@ -695,10 +696,9 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
       const answer = redactText(latest.text.trim());
       const by = asWorker ? ("worker" as const) : ("orchestrator" as const);
       const at = yield* Clock.currentTimeMillis;
+      const revises = answered ? { closedAt: found.closedAt } : undefined;
       const moved = yield* moveQuestion(workspaceId, found.id, (question) =>
-        answered
-          ? revisedByUser(question, answer, at, { closedAt: found.closedAt }, by)
-          : answeredFromMessage(question, answer, by, at),
+        recordedFrom(question, message, answer, by, at, revises),
       );
       if (isRefusal(moved)) return yield* toolError(tool, refusal(moved.code, moved.refused));
       if (answered && moved.closedAt === found.closedAt) return publicQuestion(moved);
@@ -842,7 +842,9 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
       }
       const at = yield* Clock.currentTimeMillis;
       const claimed = yield* moveQuestion(workspaceId, input.questionId, (question) =>
-        withdrawn(question, { by: "orchestrator", how: input.how }, reason, at),
+        withClosedIn(withdrawn(question, { by: "orchestrator", how: input.how }, reason, at), {
+          wordsOf: callerId,
+        }),
       );
       if (isRefusal(claimed)) return yield* toolError(tool, refusal(claimed.code, claimed.refused));
       const final = yield* afterClose(
@@ -864,7 +866,7 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
           `\`userAnswers\` names 1 to ${USER_ANSWERS_MAX} worker questions by id, such as WQ7. Nothing was sent.`,
         );
       }
-      const answers: Array<WorkerQuestion> = [];
+      const closed: Array<StoredWorkerQuestion> = [];
       for (const id of ids) {
         const found = findStoredQuestion(outbox, id);
         if (found === undefined) {
@@ -886,9 +888,9 @@ export const makeWorkerQuestions = (kit: OrchestrationKit, deps: WorkerQuestions
                   : `${found.id} is still open, so the user hasn't answered it. Nothing was sent.`,
           );
         }
-        answers.push(publicQuestion(found));
+        closed.push(found);
       }
-      return answers;
+      return copiedAnswers(closed);
     });
 
   const onQuestionDue = (workspaceId: WorkspaceId, questionId: string) =>

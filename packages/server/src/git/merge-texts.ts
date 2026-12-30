@@ -29,9 +29,24 @@ export const waitingText = (bound: Pick<BoundPr, "repo" | "number">, why: string
 export const uncertaintyText = (pending: PendingMerge) =>
   `merge outcome for ${prName(pending.pr)} at ${pending.head.slice(0, 7)} isn't known; its base is fenced across restarts. Inspect the PR on GitHub. Automatic reconciliation requires that head merged, or a confirmed rejection with it still open. For a terminal PR at another head, the user or owning orchestrator must explicitly call resolve_merge_fence with pr=${prName(pending.pr)}; Gram re-reads GitHub, retires old passes and verifies the base`;
 
+/** How `refusedText` starts. A fence from before Gram kept why is read back from it. */
+export const refusedAt = (bound: Pick<BoundPr, "repo" | "number">, head: string) =>
+  `merge_when_ready couldn't merge ${prName(bound)} at ${head.slice(0, 7)}: `;
+
+/** Why an armed merge waits that a person was asked to approve. */
+export const APPROVAL_WAIT =
+  "a person has been asked to approve this merge, and it goes through by itself once they have";
+
+/** What the thread is told, once, of a merge that waits for a person's approval. */
+export const approvalWaitText = (bound: Pick<BoundPr, "repo" | "number">) =>
+  `merge_when_ready on ${prName(bound)} stays armed: ${APPROVAL_WAIT}. Nothing was merged, and there is nothing to try again.`;
+
+/** Why a merge nobody approved in time is given up. */
+export const NOT_APPROVED = "nobody approved it within a day";
+
 /** What the thread is told when GitHub refused the merge; it is tried again on a new head. */
 export const refusedText = (bound: BoundPr, head: string, why: string) =>
-  `merge_when_ready couldn't merge ${prName(bound)} at ${head.slice(0, 7)}: ${why.split("\n")[0]!.slice(0, 300)}. It tries again once the head moves; call merge_when_ready again to retry this head.`;
+  `${refusedAt(bound, head)}${why.split("\n")[0]!.slice(0, 300)}. It tries again once the head moves; call merge_when_ready again to retry this head.`;
 
 /** Why a merge launch held the PR at its fresh read, and asks again. */
 export const launchHeldText = (

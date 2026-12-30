@@ -13,7 +13,7 @@ const MACHINE = "build-box";
 const MIN = 60_000;
 
 /**
- * One shared machine: every resize is granted for 30 minutes from now, and what was asked is
+ * One shared machine: each resize lasts the minutes asked (default 30), and what was asked is
  * kept. `refuse` sizes the provider refuses; `unreachable` threads a note can't be sent to.
  */
 const world = (
@@ -21,12 +21,14 @@ const world = (
     readonly heavySteps?: HeavySteps;
     readonly refuse?: ReadonlyArray<string>;
     readonly unreachable?: ReadonlyArray<ThreadId>;
-    /** How long the provider says it holds a size, in minutes; 30 unless said. */
+    /** How long the provider says it holds a size, overriding the minutes asked. */
     readonly providerHolds?: number;
     /** Sizes the provider answers `waiting` for. */
     readonly waitingFor?: ReadonlyArray<string>;
     /** The provider's answer to a give-back fails. */
     readonly failGiveBack?: boolean;
+    /** The machine keeps the size it has (an orchestrator's own). */
+    readonly fixed?: boolean;
   } = {},
 ) => {
   const resized: Array<{ readonly thread: ThreadId; readonly input: ResizeInput }> = [];
@@ -35,7 +37,7 @@ const world = (
   const kills = makeMemoryKills();
   const wakes = new Map<ThreadId, number>();
   const turns = makeHeavyTurns({
-    machineOf: () => Effect.succeed(MACHINE),
+    machineOf: () => Effect.succeed({ name: MACHINE, fixed: options.fixed === true }),
     charterOf: () =>
       Effect.succeed(options.heavySteps === undefined ? {} : { heavySteps: options.heavySteps }),
     resize: (thread, input) =>
@@ -58,7 +60,7 @@ const world = (
           kind: "resized" as const,
           state: "grown" as const,
           size: input.size,
-          until: now + (options.providerHolds ?? 30) * MIN,
+          until: now + (options.providerHolds ?? input.minutes ?? 30) * MIN,
           machine: MACHINE,
         };
       }),
@@ -268,6 +270,160 @@ describe("a step killed for memory twice", () => {
       expect(yield* turns.ask(B, heavy)).toMatchObject({ kind: "queued" });
       yield* TestClock.adjust("61 minutes");
       expect(yield* turns.killsOn(MACHINE)).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("takes turns on a machine of a fixed size, asking its provider nothing", () =>
+    Effect.gen(function* () {
+      const { turns: make, resized, told } = world({ fixed: true, heavySteps: "grow" });
+      const turns = yield* make;
+      const first = yield* turns.ask(A, heavy);
+      expect(first).toMatchObject({ kind: "turn", machine: MACHINE, until: 30 * MIN });
+      expect(yield* turns.ask(B, heavy)).toMatchObject({ kind: "queued", position: 1 });
+
+      const back = yield* turns.ask(A, { size: "default" });
+      expect(back).toMatchObject({ kind: "turn", machine: MACHINE });
+      expect(back).not.toHaveProperty("until");
+      expect(told.map((each) => each.thread)).toEqual([B]);
+      expect(told[0]?.text).toContain("run it at the size it has");
+      expect(resized).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("tells a worker killed twice on a machine of a fixed size that it can't grow", () =>
+    Effect.gen(function* () {
+      const { turns: make, resized, told } = world({ fixed: true });
+      const turns = yield* make;
+      yield* turns.ask(A, { ...heavy, minutes: 60 });
+      yield* turns.memoryKilled(MACHINE, 0, [A]);
+      yield* TestClock.adjust("5 minutes");
+      yield* turns.memoryKilled(MACHINE, 5 * MIN, [A]);
+      expect(told.map((each) => each.thread)).toEqual([A]);
+      expect(told[0]?.text).toContain("its size is fixed");
+      expect(resized).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("turns taken for jobs", () => {
+  it.effect("holds the machine's room for the full turn of a job that starts at once", () =>
+    Effect.gen(function* () {
+      const { turns: make, resized } = world();
+      const turns = yield* make;
+      expect(yield* turns.jobs.take(A, "job", "lint")).toEqual({ kind: "run" });
+      expect(resized.at(-1)).toMatchObject({ thread: A, input: { size: "large", minutes: 120 } });
+      yield* TestClock.adjust("45 minutes");
+      yield* turns.jobs.ended(A, "job");
+      expect(resized.at(-1)).toMatchObject({ thread: A, input: { size: "default" } });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("renews a short manual hold at its requested size when the job starts", () =>
+    Effect.gen(function* () {
+      const { turns: make, resized } = world();
+      const turns = yield* make;
+      yield* turns.ask(A, { ...heavy, size: "xlarge", minutes: 10 });
+      yield* TestClock.adjust("3 minutes");
+      expect(yield* turns.jobs.take(A, "job", "lint")).toEqual({ kind: "run" });
+      expect(resized.at(-1)).toMatchObject({ thread: A, input: { size: "xlarge", minutes: 120 } });
+      yield* turns.jobs.ended(A, "job");
+      expect(resized.at(-1)).toMatchObject({ thread: A, input: { size: "default" } });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("renews the room when a job starts after waiting in line", () =>
+    Effect.gen(function* () {
+      const { turns: make, resized } = world();
+      const turns = yield* make;
+      yield* turns.ask(A, heavy);
+      expect(yield* turns.jobs.take(B, "queued", "lint")).toMatchObject({ kind: "queued" });
+      yield* turns.ask(C, heavy);
+      yield* turns.ask(A, { size: "default" });
+      yield* TestClock.adjust("4 minutes");
+      expect(yield* turns.jobs.take(B, "job", "lint")).toEqual({ kind: "run" });
+      expect(resized.at(-1)).toMatchObject({ thread: B, input: { size: "large", minutes: 120 } });
+      yield* turns.jobs.ended(B, "job");
+      expect(resized.at(-2)).toMatchObject({ thread: B, input: { size: "default" } });
+      expect(resized.at(-1)).toMatchObject({ thread: C, input: { size: "large" } });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("drops pending growth when a job still has to wait in line", () =>
+    Effect.gen(function* () {
+      const { turns: make, resized } = world({ heavySteps: "grow", waitingFor: ["xlarge"] });
+      const turns = yield* make;
+      yield* turns.ask(A, heavy);
+      expect(yield* turns.jobs.take(B, "queued", "lint")).toMatchObject({ kind: "queued" });
+      expect(resized.at(-1)).toMatchObject({ thread: B, input: { size: "default" } });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "keeps the remaining minutes of a running job when a memory kill grows its machine",
+    () =>
+      Effect.gen(function* () {
+        const { turns: make, resized } = world();
+        const turns = yield* make;
+        yield* turns.jobs.take(A, "job", "lint");
+        yield* turns.memoryKilled(MACHINE, 0, [A]);
+        yield* TestClock.adjust("10 minutes");
+        yield* turns.memoryKilled(MACHINE, 10 * MIN, [A]);
+        expect(resized.at(-1)).toMatchObject({
+          thread: A,
+          input: { size: "xlarge", minutes: 110 },
+        });
+        yield* turns.jobs.ended(A, "job");
+        expect(resized.at(-1)).toMatchObject({ thread: A, input: { size: "default" } });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("holds a job's turn until the job ends, however long it runs", () =>
+    Effect.gen(function* () {
+      // Even if the provider caps the resize, don't admit another job beside one still running.
+      const { turns: make, told } = world({ providerHolds: 30 });
+      const turns = yield* make;
+      expect(yield* turns.jobs.take(A, "job-1", "lint")).toEqual({ kind: "run" });
+      expect(yield* turns.ask(B, heavy)).toMatchObject({ kind: "queued" });
+      yield* TestClock.adjust("45 minutes");
+      expect(told).toEqual([]);
+      // Neither another ask nor a give-back by hand ends it, and another job's end doesn't.
+      expect(yield* turns.ask(A, heavy)).toMatchObject({ kind: "notExtended" });
+      expect(yield* turns.ask(A, { size: "default" })).toMatchObject({ kind: "notExtended" });
+      expect(yield* turns.jobs.take(A, "job-2", "tests")).toMatchObject({ kind: "refused" });
+      yield* turns.jobs.ended(A, "job-2");
+      expect(told).toEqual([]);
+
+      yield* turns.jobs.ended(A, "job-1");
+      expect(told.map((each) => each.thread)).toEqual([B]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("passes on a turn that came for a job nobody started within five minutes", () =>
+    Effect.gen(function* () {
+      const { turns: make, told, resized } = world();
+      const turns = yield* make;
+      yield* turns.jobs.take(A, "job-1", "lint");
+      expect(yield* turns.jobs.take(B, "job-2", "tests")).toMatchObject({ kind: "queued" });
+      yield* turns.ask(C, heavy);
+      yield* turns.jobs.ended(A, "job-1");
+      expect(told.map((each) => each.thread)).toEqual([B]);
+      expect(told[0]?.text).toContain("start_job with heavy again");
+      expect(resized.at(-1)).toMatchObject({ thread: B, input: { size: "large", minutes: 5 } });
+      yield* TestClock.adjust("6 minutes");
+      expect(told.map((each) => each.thread)).toEqual([B, C]);
+      expect(yield* turns.jobs.take(B, "job-3", "tests")).toMatchObject({ kind: "queued" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("starts a job in the turn its worker already has, and gives that back at its end", () =>
+    Effect.gen(function* () {
+      const { turns: make, told } = world({ fixed: true });
+      const turns = yield* make;
+      yield* turns.ask(A, heavy);
+      yield* turns.ask(B, heavy);
+      expect(yield* turns.jobs.take(A, "job-1", "lint")).toEqual({ kind: "run" });
+      yield* turns.jobs.ended(A, "job-1");
+      expect(told.map((each) => each.thread)).toEqual([B]);
     }).pipe(Effect.scoped),
   );
 });

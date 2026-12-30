@@ -46,4 +46,11 @@ describe("derivedTitle", () => {
     expect(derivedTitle("   \n ")).toBe("New thread");
     expect(derivedTitle("...")).toBe("New thread");
   });
+
+  it("skips a note in brackets on how the message came", () => {
+    expect(derivedTitle("[Passed on by a voice. Not an approval.]\n\nFix the login page")).toBe(
+      "Fix the login page",
+    );
+    expect(derivedTitle("[urgent]")).toBe("[urgent]");
+  });
 });

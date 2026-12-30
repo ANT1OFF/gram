@@ -15,7 +15,8 @@ import type * as Scope from "effect/Scope";
 import { randomUUID } from "node:crypto";
 import { defineAppTool, type AppToolDefinition } from "../app-tools/definition.ts";
 import type { OnlineDevice } from "./devices.ts";
-import type { AskWhileBound, DeviceReached, DeviceRefused, DeviceToolRefusal } from "./tools.ts";
+import type { DeviceRefused, DeviceToolRefusal } from "./refusals.ts";
+import type { AskWhileBound, DeviceReached } from "./tools.ts";
 import type { AppTask, DeviceTurn } from "./turns.ts";
 
 export const DEVICE_APP = "device_app";
@@ -28,7 +29,9 @@ const REFUSALS_THAT_LET_GO: ReadonlySet<string> = new Set([
   "app-not-open",
   "app-stopped",
   "away",
+  "cut-off",
   "no-grant",
+  "renewed",
 ]);
 
 const STEPS = ["apps", "open", "look", "click", "type", "key", "scroll", "close"] as const;
@@ -164,8 +167,8 @@ export const deviceAppTool = ({
       description:
         "Use apps on the computer of the person who sent this turn's message. The step `apps` names " +
         "the ones they lent, asking nothing. `open` every one the task needs at once, in `apps`, " +
-        "with a short `reason`: they are asked once on their computer, within ten minutes of their " +
-        "message, and a yes covers those apps until this turn ends, two hours at most, or they " +
+        "with a short `reason`: they are asked once on their computer, within ten minutes of when " +
+        "this turn took their message, and a yes covers those apps until this turn ends, two hours at most, or they " +
         "press Stop. Then, naming the `app`, `click` an `element` number or `x`, `y` in its last " +
         "picture's pixels, `type` `text`, press a `key` (return, tab, s) with `modifiers`, " +
         "`scroll`, or `look`. Each step gives the window's elements and a picture. `close` lets " +
@@ -269,6 +272,14 @@ export const deviceAppTool = ({
                   : ({ kind: "answered", value: answer } as const),
               ),
             ),
+          {
+            tool: DEVICE_APP,
+            call: { step: input.step, app: input.app },
+            does: apps.length > 1 ? "Use some apps" : "Use an app",
+            input: { apps: apps.map(({ label }) => label).join(", ") },
+            reason: input.reason,
+            unasked: action.kind !== "open",
+          },
           task,
         ).pipe(Effect.onInterrupt(() => closeUnheard));
         if (outcome.kind === "not-sent") return outcome.result;

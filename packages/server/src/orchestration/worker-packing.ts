@@ -7,7 +7,6 @@ import {
   type WorkerLedgerEntry,
   WORKERS_PER_MACHINE_MAX,
   type WorkerPacking,
-  workerPackingOf,
   workersPerMachineOf,
 } from "@gram/contracts";
 import {
@@ -412,26 +411,20 @@ export const seatRefusedWords = (
 ): string =>
   `No worker was placed on ${name}: ${SEAT_WORDS[code]} (${message}). Spawn again on another machine: sandbox: {"shared": true} for one with room, {"own": true} for one of its own, or {"own": false} for yours.${elsewhere}`;
 
-/**
- * The charter's line on where workers run by default, for the orchestrator's digest and for the
- * note it gets when the user changes it. Undefined while neither is set: nothing differs from a
- * workspace that never heard of packing.
- */
+/** The charter's worker placement preference, before applying provider policy. */
 export const packingLine = (
   charter: Pick<OrchestratorCharter, "workerPacking" | "workersPerMachine">,
-): string | undefined => {
-  const packing = workerPackingOf(charter);
+): string => {
   const cap = charter.workersPerMachine;
-  if (packing === "orchestrator" && cap === undefined) return undefined;
   const where =
-    packing === "shared"
-      ? 'a spawn with no `sandbox` goes onto one of your shared hosted machines, where one is offered (`sandbox: {"own": false}` keeps one on your machine, `{"own": true}` gives one its own)'
-      : packing === "own"
-        ? 'a spawn with no `sandbox` gets a hosted machine of its own, where one is offered (`sandbox: {"own": false}` keeps one on your machine, `{"shared": true}` packs one)'
-        : packing === "dedicated"
-          ? 'a spawn with no `sandbox` gets a dedicated hosted machine, one worker at a time, where one is offered (`sandbox: {"own": false}` keeps one on your machine, `{"shared": true}` packs one)'
-          : "a spawn with no `sandbox` runs on your machine";
-  return `where workers run: ${where}${cap === undefined ? "" : `; at most ${cap} worker${cap === 1 ? "" : "s"} on one machine`}`;
+    charter.workerPacking === undefined
+      ? "share a hosted worker machine where offered, subject to personal defaults and organisation rules"
+      : charter.workerPacking === "shared"
+        ? "share hosted worker machines where allowed"
+        : charter.workerPacking === "orchestrator"
+          ? "on your machine where allowed"
+          : "a separate hosted machine for each worker where offered";
+  return `where workers run by default: ${where}${cap === undefined ? "" : `; at most ${cap} worker${cap === 1 ? "" : "s"} on one machine`}`;
 };
 
 /**

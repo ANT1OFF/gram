@@ -35,7 +35,8 @@ import {
   noChangedPaths,
   type RootMark,
 } from "../git-facts.ts";
-import { contextPct, finishedWorkers, waitingOnAutomation, workerErrorOf } from "../ledger.ts";
+import { contextNote } from "../context-note.ts";
+import { finishedWorkers, waitingOnAutomation, workerErrorOf } from "../ledger.ts";
 import {
   memoAtTurnEnd,
   outboxContextRearmed,
@@ -45,7 +46,6 @@ import {
   type StoredHeldBrief,
 } from "../outbox.ts";
 import {
-  contextNote,
   restartNote,
   type RestartCost,
   modeAfterDowngrade,
@@ -228,8 +228,8 @@ export const makeObservers = (kit: OrchestrationKit, deps: ObserversDeps) => {
 
   const observeContext = (workspaceId: WorkspaceId, threadId: ThreadId) =>
     Effect.gen(function* () {
-      const pct = contextPct(yield* store.lastTurnUsage(threadId));
-      if (!contextNote(pct, true).noted) yield* rearmContextNote(workspaceId);
+      const usage = yield* store.lastTurnUsage(threadId);
+      if (!contextNote(usage, true).noted) yield* rearmContextNote(workspaceId);
     });
 
   const heldAgentTookTurn = (agent: string) =>

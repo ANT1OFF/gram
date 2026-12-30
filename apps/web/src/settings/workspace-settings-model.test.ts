@@ -33,6 +33,7 @@ import {
   withDefaultWorker,
   withOrchestratorModel,
   withWorkerCap,
+  withWorkerPacking,
   withWorkerMode,
   withWorkerModels,
   withWorkerNote,
@@ -48,6 +49,12 @@ import { SOL_ROSTER } from "./roster-test-fixtures";
 
 const api = "p-api" as ProjectId;
 const web = "p-web" as ProjectId;
+
+it("changes where workers run without dropping a saved cap or growth choice", () => {
+  const saved = { ...DEFAULT_CHARTER, workersPerMachine: 2, heavySteps: "grow" as const };
+  expect(withWorkerPacking(saved, "shared")).toEqual({ ...saved, workerPacking: "shared" });
+  expect(withWorkerPacking(saved, "dedicated")).toEqual({ ...saved, workerPacking: "dedicated" });
+});
 
 describe("parseNumberDraft", () => {
   const whole = { min: 1, integer: true };

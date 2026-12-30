@@ -1,11 +1,13 @@
 import type { AgentHost } from "@gram/agents";
 import {
+  HostUnavailable,
   InvalidState,
   NotFound,
   type AgentSessionSummary,
   type Dream,
   type DreamId,
   type DreamMode,
+  type HostId,
   type ServerEvent,
   type SessionTranscript,
   type ThreadId,
@@ -22,6 +24,7 @@ import { EventHub } from "../events/event-hub.ts";
 import type * as Scope from "effect/Scope";
 import * as fs from "node:fs";
 import * as nodePath from "node:path";
+import { RemoteHosts } from "../host/remote-hosts.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { AgentHosts } from "../runtime/agent-hosts.ts";
 import { FakeAgentControl, type FakeSession } from "../runtime/fake-agent.ts";
@@ -85,12 +88,17 @@ const lister =
         })),
     );
 
-const historyHosts = (history: History, modelGate?: () => Effect.Effect<boolean>) =>
+const historyHosts = (
+  history: History,
+  modelGate?: () => Effect.Effect<boolean>,
+  elsewhere?: boolean,
+) =>
   Layer.effect(
     AgentHosts,
     Effect.gen(function* () {
       const inner = yield* AgentHosts;
       return AgentHosts.of({
+        ...(elsewhere === true ? { elsewhere } : {}),
         get: (kind) =>
           inner.get(kind).pipe(
             Effect.map((host): AgentHost => {
@@ -126,7 +134,46 @@ const historyHosts = (history: History, modelGate?: () => Effect.Effect<boolean>
     }),
   );
 
+/** The machine the orchestrator is on, for a server that runs nothing itself, as it is now. */
+export interface DreamMachine {
+  readonly id: HostId;
+  online: boolean;
+  signIn: "signedIn" | "notSignedIn";
+  /** Told after each look at whether it is connected. */
+  looked?: () => void;
+}
+
+const onMachine = (machine: DreamMachine) =>
+  Layer.mergeAll(
+    Layer.succeed(RemoteHosts)({
+      list: () => [
+        {
+          id: machine.id,
+          name: "synthetic box",
+          claudeSignIn: machine.signIn,
+          ...(machine.online ? { onlineSince: 1 } : {}),
+        },
+      ],
+      connection: (hostId: HostId) =>
+        Effect.suspend(() =>
+          machine.online
+            ? Effect.succeed({} as never)
+            : Effect.fail(new HostUnavailable({ hostId, message: "That machine is offline." })),
+        ).pipe(Effect.ensuring(Effect.sync(() => machine.looked?.()))),
+      stops: { holding: () => false },
+    } as never),
+    Layer.effect(
+      ThreadRuntimes,
+      Effect.map(ThreadRuntimes, (runtimes) => ({
+        ...runtimes,
+        create: ({ dreamHost: _dreamHost, ...input }: Parameters<typeof runtimes.create>[0]) =>
+          runtimes.create(input),
+      })),
+    ),
+  );
+
 export interface DreamWorld {
+  readonly machine?: DreamMachine;
   readonly modelGate?: () => Effect.Effect<boolean>;
   readonly onListDreams?: (rows: ReadonlyArray<Dream>) => Effect.Effect<void>;
   readonly beforePrepare?: (workspaceId: WorkspaceId) => Effect.Effect<void, never, ThreadStore>;
@@ -145,7 +192,14 @@ export const noValidation = () => Effect.void;
 const dreamLayer = (world: World, options: DreamWorld) =>
   Layer.mergeAll(
     makeDreamsLive({ claudeConfigDirs: options.claudeConfigDirs ?? [] }).pipe(
-      Layer.provide(historyHosts(options.history ?? NO_HISTORY, options.modelGate)),
+      Layer.provide(
+        historyHosts(
+          options.history ?? NO_HISTORY,
+          options.modelGate,
+          options.machine !== undefined,
+        ),
+      ),
+      Layer.provide(options.machine === undefined ? Layer.empty : onMachine(options.machine)),
       Layer.provide(
         options.onListDreams === undefined
           ? Layer.empty

@@ -33,6 +33,10 @@ export const STOP_HELP: Readonly<Record<SpeechPerformance, string>> = {
 export const LOCAL_HINTS_HELP =
   "The local models recognise English; audio and transcripts stay on this computer.";
 
+/** `LOCAL_HINTS_HELP` in an embedding app, which may keep a draft's text on its server. */
+export const LOCAL_HINTS_HELP_EMBEDDED =
+  "The local models recognise English; the audio stays on this computer.";
+
 export const LOCAL_HINTS_MORE =
   "They are NVIDIA's models. Names they mishear are spelled by Vocabulary below.";
 

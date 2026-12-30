@@ -475,6 +475,8 @@ export const makeHostedDevice = async (options: HostedDeviceOptions): Promise<Ho
           (options.presence.awake ?? options.presence.unlocked ?? options.presence.present)(),
         beforehand: options.beforehand,
         ask: options.ask,
+        machineName: options.machineName,
+        asksInPages: options.asksInPages,
         appHost: options.apps,
         environment: options.environment,
         log: logLine,

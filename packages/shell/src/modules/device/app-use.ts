@@ -12,7 +12,7 @@ import {
   type SignedTurnGrant,
 } from "@gram/contracts";
 import type { AskRequest } from "./gate.ts";
-import { approvalHash } from "./keys.ts";
+import { approvalHash, waitCounted } from "./keys.ts";
 import type { Admitted } from "./limits.ts";
 import type { DeviceLogEntry } from "./log.ts";
 import { askFields, type RequestBy } from "./request-by.ts";
@@ -231,7 +231,8 @@ export const makeAppUse = (deps: AppUseDeps) => {
       const each = [...apps.values()];
       const commands = each.filter((app) => app.commands === true).map(({ label }) => label);
       const mostMs = commands.length > 0 ? DEVICE_COMMAND_APP_MOST_MS : DEVICE_APP_TASK_MOST_MS;
-      const until = task ? issuedAt + mostMs : expiresAt;
+      const byMessage = expiresAt + waitCounted(payload.waitedMs);
+      const until = task ? Math.max(issuedAt + mostMs, byMessage) : byMessage;
       const identities = each.map(({ identity }) => identity);
       const approval: DeviceApproval = {
         origin: deps.origin,
@@ -315,7 +316,7 @@ export const makeAppUse = (deps: AppUseDeps) => {
         apps,
         session,
         until,
-        stepsMost: APP_STEPS_MOST * Math.ceil((until - issuedAt) / DEVICE_GRANT_TTL_MS),
+        stepsMost: APP_STEPS_MOST * Math.ceil(lastsMs / DEVICE_GRANT_TTL_MS),
         timer: setTimeout(end, Math.max(0, until - deps.now())),
         steps: 0,
       };

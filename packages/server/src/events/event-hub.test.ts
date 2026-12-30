@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { MessageId, ServerEvent, ThreadId, WaitItem } from "@gram/contracts";
+import type { MessageId, PendingRequest, ServerEvent, ThreadId, WaitItem } from "@gram/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -9,7 +9,7 @@ import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { BACKLOG_LOG_FLOOR, type Coalescing, makeCoalescingQueue } from "./backlog.ts";
-import { EventHub, isThreadRemoved, type ThreadFeedItem } from "./event-hub.ts";
+import { eventFor, EventHub, isThreadRemoved, type ThreadFeedItem } from "./event-hub.ts";
 
 const T1 = "t1" as ThreadId;
 const T2 = "t2" as ThreadId;
@@ -24,6 +24,20 @@ const chunk = (threadId: ThreadId, seq: number): ThreadFeedItem => ({
     chunk: { type: "text-delta", id: "t", delta: String(seq) },
   },
 });
+
+const asked = (person: string) =>
+  ({
+    kind: "approval",
+    id: `of-${person}`,
+    onDevice: { requestId: "r1", place: true, person, machine: "Mac", name: "Ada's Studio" },
+  }) as PendingRequest;
+const namesIn = (event: ServerEvent) =>
+  (event.type === "threads.snapshot"
+    ? event.threads.flatMap(({ pendingRequests }) => pendingRequests)
+    : event.type === "thread.request"
+      ? [event.request]
+      : []
+  ).map((each) => each.kind === "approval" && [each.onDevice?.person, each.onDevice?.name]);
 
 const user = { id: "u2", role: "user", parts: [{ type: "text", text: "next" }] } as never;
 
@@ -97,7 +111,7 @@ describe("EventHub.serverEvents", () => {
         const snapshot = hub.publish(waits).pipe(
           Effect.as<ServerEvent>({
             type: "threads.snapshot",
-            threads: [{ thread: { id: T1 }, waits: all } as never],
+            threads: [{ thread: { id: T1 }, pendingRequests: [], waits: all } as never],
           }),
         );
         const titles = (person?: string) =>
@@ -131,6 +145,25 @@ describe("EventHub.serverEvents", () => {
         }
       }).pipe(Effect.provide(EventHub.layer)),
   );
+
+  it("names a person's computer to nobody else who reads the thread", () => {
+    const request: ServerEvent = { type: "thread.request", threadId: T1, request: asked("ada") };
+    const snapshot: ServerEvent = {
+      type: "threads.snapshot",
+      threads: [
+        { thread: { id: T1 }, pendingRequests: [asked("ada"), asked("grace")] },
+        { thread: { id: T2 }, pendingRequests: [] },
+      ] as never,
+    };
+    expect(namesIn(eventFor(request, "id:grace"))).toEqual([["ada", undefined]]);
+    expect(eventFor(request, "id:ada")).toBe(request);
+    expect(namesIn(eventFor(snapshot, "id:grace"))).toEqual([
+      ["ada", undefined],
+      ["grace", "Ada's Studio"],
+    ]);
+    expect(eventFor(snapshot, "local")).toBe(snapshot);
+    expect(namesIn(snapshot)[0]).toEqual(["ada", "Ada's Studio"]);
+  });
 });
 
 /** Pulls until an item matches, returning everything pulled. */

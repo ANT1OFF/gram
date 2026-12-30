@@ -11,7 +11,6 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -36,6 +35,7 @@ import {
   type SharedStatus,
 } from "./copy-status.ts";
 import { pendingStoreNotices } from "./store-pending.ts";
+import { sharedMirrors, comparisonStep, type RoundProgress } from "./shared-mirrors.ts";
 import { sharedTrees, sideOf } from "./host-shared.ts";
 import { foldCopyLevels } from "./limit-levels.ts";
 import {
@@ -80,7 +80,6 @@ export const SHARED_ROUND_WAIT = Duration.seconds(30);
  * and recent files first, so notes are there in moments and large files follow.
  */
 export const SHARED_FIRST_COPY_WAIT = Duration.seconds(3);
-const AWAY_ROUNDS = 60;
 /**
  * How long a message to a thread on another machine waits for the shared-folder files it names to
  * reach that machine before it is delivered without them.
@@ -268,7 +267,6 @@ export const makeSharedFolders = (
     );
     const basesDir = join(dataDir, "shared-sync");
     const rounds = makeKeyedLock<string>();
-    const mirrors = yield* FiberMap.make<string>();
     const mirrored = new Map<HostId, Set<WorkspaceId>>();
     const refusalLastSaid = new Map<string, string>();
     const lastRound: SharedRoundsSeen = new Map();
@@ -433,7 +431,8 @@ export const makeSharedFolders = (
       return dropped;
     });
 
-    const round = (
+    const runRound = (
+      progress: RoundProgress,
       hostId: HostId,
       workspaceId: WorkspaceId,
       kind: { readonly flushUntil: number } | undefined = undefined,
@@ -444,9 +443,11 @@ export const makeSharedFolders = (
         Effect.gen(function* () {
           const key = keyOf(hostId, workspaceId);
           if (kind === undefined && isFlushing(key)) return { cut: false, unsent: undefined };
+          progress.step = () => "host lookup";
           const host = yield* hosts.get(hostId).pipe(Effect.option);
           if (host._tag === "None" || host.value.shared === undefined) return undefined;
           const started = yield* Clock.currentTimeMillis;
+          progress.step = () => "store preparation";
           const tree = yield* treeOf(workspaceId);
           const shared = sideOf(host.value.shared, workspaceId);
           const kept = yield* store === undefined
@@ -455,9 +456,22 @@ export const makeSharedFolders = (
                 counting: kind === undefined,
                 enough: () => kind === undefined && isFlushing(key),
               });
-          const own = sideThatNotes(kept.server);
-          const there = sideThatNotes(kept.host);
+          const wrote = () => {
+            progress.writes++;
+          };
+          const own = sideThatNotes(kept.server, wrote);
+          const there = sideThatNotes(kept.host, wrote);
+          progress.step = () => "reading last agreement";
           const base = yield* readBaseNoneIfUnnamed(hostId, workspaceId);
+          progress.step = () => comparisonStep(own.seen, there.seen);
+          const planned: typeof kept.planned = (...args) =>
+            kept.planned(...args).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  progress.step = () => "transferring files";
+                }),
+              ),
+            );
           const done = yield* (
             kind === undefined
               ? syncRound(
@@ -470,7 +484,7 @@ export const makeSharedFolders = (
                     ...(until === undefined ? {} : { until }),
                   },
                   {
-                    planned: kept.planned,
+                    planned,
                     ...(store === undefined ? {} : { intended: store.intended(workspaceId) }),
                     lazy: {
                       pinned: new Set(pinned.get(key)?.keys()),
@@ -490,11 +504,12 @@ export const makeSharedFolders = (
                   },
                   {
                     upOnly: true,
-                    planned: kept.planned,
+                    planned,
                     ...(store === undefined ? {} : { intended: store.intended(workspaceId) }),
                   },
                 )
           ).pipe(Effect.ensuring(kept.ended));
+          progress.step = () => "replacement notices";
           if (done.replacedUnseen.length > 0) {
             const writer = soleThreadOf(
               yield* (versions?.threads ?? Effect.succeed([])).pipe(Effect.orElseSucceed(() => [])),
@@ -507,8 +522,10 @@ export const makeSharedFolders = (
           for (const path of done.evicted)
             if ((pinned.get(key)?.get(path) ?? Number.POSITIVE_INFINITY) < started)
               pinned.get(key)?.delete(path);
+          progress.step = () => "saving agreement";
           if (JSON.stringify(done.base) !== JSON.stringify(base))
             yield* writeBase(hostId, workspaceId, done.base);
+          progress.step = () => "limit notices";
           yield* speak(hostId, workspaceId, own.seen, there.seen, done.refused, host.value.name);
           const said = done.refused.map((r) => `${r.on}: ${r.why}`).join("; ");
           if (said === "") refusalLastSaid.delete(key);
@@ -550,9 +567,10 @@ export const makeSharedFolders = (
               }),
             );
           }
+          progress.step = () => "counting stored changes";
           const ended = yield* Clock.currentTimeMillis;
           rememberRound(lastRound, key, done, own.seen, there.seen, ended, yield* kept.counted);
-          return { cut: done.cut, unsent: done.unsent };
+          return { cut: done.cut, unsent: done.unsent, completed: true };
         }).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("shared folder: a round failed").pipe(
@@ -563,31 +581,7 @@ export const makeSharedFolders = (
         ),
       );
 
-    const mirror = (hostId: HostId, workspaceId: WorkspaceId) =>
-      Effect.gen(function* () {
-        let away = 0;
-        let cut = false;
-        while (away < AWAY_ROUNDS) {
-          if (!cut) yield* Effect.sleep(every);
-          const done = yield* round(hostId, workspaceId);
-          away = done === undefined ? away + 1 : 0;
-          cut = done?.cut === true;
-        }
-        mirrored.get(hostId)?.delete(workspaceId);
-      });
-
-    const keep = (hostId: HostId, workspaceId: WorkspaceId) =>
-      Effect.gen(function* () {
-        let set = mirrored.get(hostId);
-        if (set === undefined) {
-          set = new Set();
-          mirrored.set(hostId, set);
-        }
-        set.add(workspaceId);
-        yield* FiberMap.run(mirrors, keyOf(hostId, workspaceId), mirror(hostId, workspaceId), {
-          onlyIfMissing: true,
-        });
-      });
+    const { round, keep, comparing } = yield* sharedMirrors(mirrored, every, runRound);
 
     const folderOf: SharedFoldersShape["folderOf"] = (workspaceId) =>
       treeOf(workspaceId).pipe(
@@ -698,6 +692,9 @@ export const makeSharedFolders = (
           .pipe(Effect.timeoutOption(SHARED_OPEN_WAIT));
         if (opened._tag === "None") return { here, there: undefined, inStep: Effect.void };
         const { path } = opened.value;
+        const key = keyOf(hostId, workspaceId);
+        if (lastRound.has(key) && !comparing(key) && thread.role !== "dream")
+          yield* keep(hostId, workspaceId);
         const inStep = round(hostId, workspaceId).pipe(
           Effect.timeoutOption(waits.round),
           Effect.asVoid,

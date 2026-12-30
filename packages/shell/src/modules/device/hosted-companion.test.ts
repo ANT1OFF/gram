@@ -151,6 +151,15 @@ describe("a hosted companion, as main reaches it", () => {
     ]);
   });
 
+  it("says which messages a new chat took over", async () => {
+    const body = { ...conversation, takenOver: [KEY] };
+    const { companions } = setup({ answers: { "/companion/said": { body } } });
+    expect(await companions.readCompanion(ORIGIN, "hw-1")).toMatchObject({
+      ok: true,
+      conversation: { takenOver: [KEY] },
+    });
+  });
+
   it("says where a message came from, unless that is here", async () => {
     expect(await originsOn("desk")).toEqual([undefined, undefined]);
     expect(await originsOn("laptop")).toEqual([{ kind: "app", name: "Gram on desk" }, undefined]);

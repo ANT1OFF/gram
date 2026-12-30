@@ -43,8 +43,10 @@ import { pagesRpc } from "./pages/rpc";
 import { worktreesRpc } from "./worktrees/rpc";
 import { createConnectionMonitor, withSessionProbe } from "./connection";
 import { callsAnswered, run, type RpcContext } from "./rpc-client";
+import { resumeUnsent } from "./resume-unsent";
 import { createServed, gateClient, HANDSHAKE_TAG, startHandshake } from "./served";
 import { rpcProtocolLayer } from "./rpc-protocol";
+import { silenceReport } from "./silence-report";
 import type { Api } from "./types";
 import { originKeyProtocols } from "./origin-key";
 
@@ -55,14 +57,23 @@ import { originKeyProtocols } from "./origin-key";
  */
 export async function createRpcApi(url: string, session?: GramServer["session"]): Promise<Api> {
   const connection = withSessionProbe(createConnectionMonitor(), undefined, session);
+  const report = silenceReport(url);
   const scope = await Effect.runPromise(Scope.make());
   const context = await Effect.runPromise(
     Layer.buildWithScope(
       rpcProtocolLayer(
-        Socket.layerWebSocket(url, { protocols: originKeyProtocols() }).pipe(
-          Layer.provide(Socket.layerWebSocketConstructorGlobal),
+        Layer.effect(Socket.Socket)(Effect.map(Socket.Socket, report.counting)).pipe(
+          Layer.provide(
+            Socket.layerWebSocket(Effect.sync(report.address), {
+              protocols: originKeyProtocols(),
+            }),
+          ),
+          Layer.provide(report.sockets),
         ),
         connection,
+        undefined,
+        undefined,
+        report.dropped,
       ),
       scope,
     ),
@@ -98,7 +109,7 @@ export async function createRpcApi(url: string, session?: GramServer["session"])
 
   const domain: RpcContext = { client, connection };
 
-  return {
+  const api: Api = {
     kind: "rpc",
     connection,
     served,
@@ -137,4 +148,6 @@ export async function createRpcApi(url: string, session?: GramServer["session"])
     ...waitsRpc(domain),
     ...worktreesRpc(domain),
   };
+  void resumeUnsent(api).catch((error: unknown) => console.warn("unsent messages", error));
+  return api;
 }

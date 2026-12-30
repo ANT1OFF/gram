@@ -162,7 +162,7 @@ export const makeWorkerSandbox = ({
         if (waited && !joined().some((each) => each.name === name))
           return yield* new AppToolError({
             tool: "spawn_worker",
-            message: `${name} was given back as this worker was placed, so it isn't there to place it on. Spawn again on a machine of its own, or leave out sandbox to run the worker on your machine.`,
+            message: `${name} was given back as this worker was placed, so it isn't there to place it on. Spawn again on a machine of its own, or pass sandbox: {"own": false} to run the worker on your machine.`,
           });
         return {};
       });
@@ -215,33 +215,44 @@ export const makeWorkerSandbox = ({
         const named = placesNamed(asked);
         const misasked = sandboxMisasked(asked, named);
         if (misasked !== undefined) return yield* fail(misasked);
-        const defaulted = named === 0 && asked?.own !== false;
-        const byDefault = defaulted
-          ? workerPackingOf(yield* charterOf(store, caller, tool))
-          : "orchestrator";
-        if (named === 0 && byDefault === "orchestrator") {
+        if (asked?.own === false) {
           if (picksNamed(asked)) return yield* fail(PICKS_ARE_FOR_OWN);
           return undefined;
         }
-        const sandbox = named > 0 ? (asked ?? {}) : { ...asked, ...sandboxOfDefault(byDefault) };
-        const yours = defaulted
-          ? ' Pass sandbox: {"own": false} to run this one on your machine.'
-          : " Leave out sandbox, and the worker runs on your machine.";
+        const defaulted = named === 0;
+        const charter = charterOf(store, caller, tool);
+        const defaults = defaulted ? yield* charter : undefined;
+        const yours = ' Pass sandbox: {"own": false} to run this one on your machine.';
         const found = yield* workerMachineSourceFor(
           { store, onDemand, signedIn, workerHosts, joined },
           caller,
           tool,
         );
-        if (found === undefined && defaulted) return undefined;
+        if (
+          defaulted &&
+          (found === undefined ||
+            ("refused" in found &&
+              (defaults?.workerPacking === undefined || defaults.workerPacking === "orchestrator")))
+        ) {
+          if (picksNamed(asked)) return yield* fail(PICKS_ARE_FOR_OWN);
+          return undefined;
+        }
         if (found === undefined || "refused" in found)
           return yield* fail(
             found === undefined
               ? "Workers can't have machines of their own here: leave out sandbox, and the worker runs on your machine."
               : defaulted
                 ? `This workspace puts workers on hosted machines by default, and none can be asked for now: ${found.refused}.${yours}`
-                : `Workers can't have machines of their own here: ${found.refused}. Leave out sandbox, and the worker runs on your machine.`,
+                : `Workers can't have machines of their own here: ${found.refused}. Leave out sandbox for the workspace default.${yours}`,
           );
         const source = found;
+        const offer = yield* source.sharing;
+        const byDefault = workerPackingOf(defaults, offer?.packing);
+        if (defaulted && byDefault === "orchestrator") {
+          if (picksNamed(asked)) return yield* fail(PICKS_ARE_FOR_OWN);
+          return undefined;
+        }
+        const sandbox = defaulted ? { ...asked, ...sandboxOfDefault(byDefault) } : (asked ?? {});
         const theirs = source.theirs;
         const models = yield* source.models;
         if (models !== undefined) {
@@ -265,7 +276,6 @@ export const makeWorkerSandbox = ({
         const resolved = resolveWorkerPicks(offered?.choices, sandbox);
         if ("refused" in resolved) return yield* fail(resolved.refused);
         const picks = resolved.picks;
-        const offer = yield* source.sharing;
         const pick = packingPickOf(sandbox);
         if (pick !== undefined && !packingAllowed(offer?.packing, pick))
           return yield* fail(
@@ -277,7 +287,6 @@ export const makeWorkerSandbox = ({
         const rows = offer === undefined ? undefined : yield* source.machines;
         const identity = source.identity ?? "";
         const mine = (name: string) => joined().find((each) => each.name === name && theirs(each));
-        const charter = charterOf(store, caller, tool);
         const ownName = workerMachineName(
           caller,
           input.clientRequestId ?? `${input.project}\n${input.feature}\n${input.title}`,
@@ -418,8 +427,8 @@ export const makeWorkerSandbox = ({
                 if (already !== undefined && source.givesBack)
                   return yield* fail(
                     arrived.failed === "timeout"
-                      ? `The machine ${name} is registered here from an earlier spawn of this request and didn't come online, so it was left as it is: it may hold that spawn's work. Wait for it to come back, spawn with another clientRequestId for a new machine, or leave out sandbox to run the worker on your machine.`
-                      : `${arrived.failed} It is registered here from an earlier spawn of this request and was left as it is, since it may hold that spawn's work. Spawn with another clientRequestId for a new machine, or leave out sandbox to run the worker on your machine.`,
+                      ? `The machine ${name} is registered here from an earlier spawn of this request and didn't come online, so it was left as it is: it may hold that spawn's work. Wait for it to come back, spawn with another clientRequestId for a new machine, or pass sandbox: {"own": false} to run the worker on your machine.`
+                      : `${arrived.failed} It is registered here from an earlier spawn of this request and was left as it is, since it may hold that spawn's work. Spawn with another clientRequestId for a new machine, or pass sandbox: {"own": false} to run the worker on your machine.`,
                   );
                 if (arrived.failed === "timeout") return yield* fail(yield* source.timedOut(name));
                 yield* source.abandon(name).pipe(Effect.annotateLogs({ reason: "it didn't join" }));
@@ -470,7 +479,7 @@ export const makeWorkerSandbox = ({
             const prepare = Effect.gen(function* () {
               if (otherFlight(identity, name))
                 return yield* fail(
-                  `The machine ${name} for this request is being brought up under another sign-in to ${source.label}, so this one leaves it alone. Spawn again with another clientRequestId for a new machine, or leave out sandbox to run the worker on your machine.`,
+                  `The machine ${name} for this request is being brought up under another sign-in to ${source.label}, so this one leaves it alone. Spawn again with another clientRequestId for a new machine, or pass sandbox: {"own": false} to run the worker on your machine.`,
                 );
               const { flight } = yield* holdFlight(name, identity, bringUp);
               if (flight === undefined) return {};
@@ -601,7 +610,7 @@ export const makeWorkerSandbox = ({
             machine = joined().find((each) => each.id === host && theirs(each));
             if (machine === undefined)
               return yield* fail(
-                `${worker.title} runs on your machine, not one of its own: leave out sandbox to put this worker there too.`,
+                `${worker.title} runs on your machine, not one of its own: pass sandbox: {"own": false} to put this worker there too.`,
               );
           }
           const chosen = machine;

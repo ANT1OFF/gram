@@ -1,4 +1,4 @@
-import { DEVICE_GRANT_TTL_MS } from "@gram/contracts";
+import { DEVICE_GRANT_TTL_MS, DEVICE_QUEUE_WAIT_MOST_MS } from "@gram/contracts";
 import { describe, expect, it } from "vitest";
 import { GRANTS_MOST, makeGrantLedger } from "./grants.ts";
 import { devicePrivateKeyFrom, generateDeviceKey, mintTurnGrant } from "./keys.ts";
@@ -34,7 +34,43 @@ describe("the grants a device still honours", () => {
     clock.now = START + DEVICE_GRANT_TTL_MS;
     clock.elapsed = DEVICE_GRANT_TTL_MS;
     expect(grants.holds(signed, to)).toBe(false);
+    clock.elapsed += DEVICE_QUEUE_WAIT_MOST_MS;
+    expect(grants.holds(signed, to)).toBe(false);
     expect(grants.size()).toBe(0);
+  });
+
+  it("counts the ten minutes of a message that waited from when its turn took it", () => {
+    const { grants, clock } = ledger();
+    const signed = grants.mint(to);
+    const waited = 45 * 60_000;
+    clock.now = START + waited + DEVICE_GRANT_TTL_MS - 1;
+    clock.elapsed = waited + DEVICE_GRANT_TTL_MS - 1;
+    expect(grants.holds(signed, to, waited)).toBe(true);
+    expect(grants.holds(signed, { ...to, thread: "t2" }, waited)).toBe(false);
+    for (const none of [undefined, 0, waited - 1])
+      expect(grants.holds(signed, to, none)).toBe(false);
+    clock.elapsed += 1;
+    expect(grants.holds(signed, to, waited)).toBe(false);
+    clock.elapsed -= 1;
+    clock.now += 1;
+    expect(grants.holds(signed, to, waited)).toBe(false);
+  });
+
+  it("counts an hour's wait at the most, whatever the server says", () => {
+    const { grants, clock } = ledger();
+    const signed = grants.mint(to);
+    const most = DEVICE_GRANT_TTL_MS + DEVICE_QUEUE_WAIT_MOST_MS;
+    const claims = [Number.MAX_SAFE_INTEGER, DEVICE_QUEUE_WAIT_MOST_MS + 1];
+    // Each clock alone, so that both have the limit.
+    clock.elapsed = most - 1;
+    clock.now = START + most;
+    for (const claim of claims) expect(grants.holds(signed, to, claim)).toBe(false);
+    clock.now = START + most - 1;
+    for (const claim of claims) expect(grants.holds(signed, to, claim)).toBe(true);
+    for (const junk of [Number.NaN, Infinity, -1, 0.5, "3600000" as never])
+      expect(grants.holds(signed, to, junk)).toBe(false);
+    clock.elapsed = most;
+    for (const claim of claims) expect(grants.holds(signed, to, claim)).toBe(false);
   });
 
   it("counts a late grant's ten minutes from the message", () => {

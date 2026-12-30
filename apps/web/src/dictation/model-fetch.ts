@@ -3,14 +3,20 @@ import {
   SpeechRefused,
   type SpeechMode,
   type SpeechModelId,
+  type SpeechModels,
   type SpeechStatus,
 } from "@gram/contracts";
 
 import type { Api } from "@/api/types";
 import { accurateFits, combinedProgress, type ModelProgress } from "@/settings/voice-input-model";
 
+import { saveSettings } from "@/settings/use-save-settings";
+
 import type { SpeechFetch } from "./fetch-state";
 import { inOrder } from "./lifecycle";
+
+/** What to say when the app saw no press of the person's behind a question it was to ask. */
+export const UNPRESSED = "Click it, or press Enter on it, so the app can ask you.";
 
 type FetchApi = Pick<
   Api,
@@ -32,6 +38,31 @@ export const firstUseModels = async (
   for (const id of wanted)
     if ((await api.speechStatus(id)).installed === undefined) accurate.push(id);
   return status.installed === undefined ? { model, accurate } : { accurate };
+};
+
+/**
+ * Has the app ask the person before a first use's download, in its own window (`SpeechModels.ask`).
+ * Answers the mode to fetch for: `live` when they took the streaming model alone, which is then
+ * kept as their mode, or `undefined` when they said no.
+ */
+export const askFirst = async (
+  api: Pick<Api, "speechStatus" | "updateSettings">,
+  ask: NonNullable<SpeechModels["ask"]>,
+  model: SpeechModelId,
+  mode: SpeechMode,
+): Promise<SpeechMode | undefined> => {
+  const plan = await firstUseModels(api, model, mode);
+  const wanted =
+    plan.model === undefined
+      ? { models: plan.accurate }
+      : { models: [plan.model], optional: plan.accurate };
+  if (wanted.models.length === 0) return mode;
+  const answer = await ask({ to: "download", ...wanted });
+  if (answer === "unpressed") throw new Error(UNPRESSED);
+  if (answer === "none") return undefined;
+  if (answer === "all" || plan.accurate.length === 0) return mode;
+  await saveSettings(api, { voice: { mode: "live" } });
+  return "live";
 };
 
 type InstallsStarted =

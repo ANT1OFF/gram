@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { withActivity } from "./activity";
 import type { SelectedHarnessSupport } from "@gram/contracts";
@@ -532,6 +532,13 @@ test("an import is previewed before it starts, runs as a thread, and is offered 
   await expect(page.getByTestId("dream-start")).toHaveAttribute("data-kind", "import");
 });
 
+/** A new workspace starts in Auto; this one's person picks Review. */
+const pickReview = async (panel: Locator) => {
+  await expect(panel).toHaveAttribute("data-mode", "auto");
+  await panel.getByTestId("memory-update-mode").getByText("Review", { exact: true }).click();
+  await expect(panel).toHaveAttribute("data-mode", "review");
+};
+
 test("an update with options says what happened since the last one and starts in the workspace's mode", async ({
   page,
 }) => {
@@ -541,7 +548,7 @@ test("an update with options says what happened since the last one and starts in
   const running = dreams.locator('[data-testid="dream-row"][data-status="running"]');
   await running.getByTestId("dream-cancel").click();
   const panel = dreams.getByTestId("memory-updates");
-  await expect(panel).toHaveAttribute("data-mode", "review");
+  await pickReview(panel);
   await expect(panel.getByTestId("memory-update-last")).toContainText("waits for your review");
   await shot(page, { path: test.info().outputPath("memory-updates-review.png") });
   await expect(dreams.getByTestId("dream-now")).toBeEnabled();
@@ -581,7 +588,7 @@ test("Auto discards the waiting drafts once confirmed, runs on a schedule, and R
   await openMemoryWithDreamHarness(page);
   const dreams = page.getByTestId("dreams");
   const panel = dreams.getByTestId("memory-updates");
-  await expect(panel).toHaveAttribute("data-mode", "review");
+  await pickReview(panel);
   const modes = panel.getByTestId("memory-update-mode");
 
   // A draft waits, so Auto asks first; cancelling keeps Review.

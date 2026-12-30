@@ -112,17 +112,17 @@ const shopWorker = (over: Partial<WorkerFacts>, thread: object = {}): WorkerFact
 const workerOf = (worker: WorkerFacts) => featuresOf([worker])[0]!.workers[0]!;
 
 describe("worker state on the ledger row", () => {
-  it("shows a parked worker's request and running turn, and carries the base the Work list overlays", () => {
+  it("keeps a parked worker archived while its session works, which its status and requests say", () => {
     const request = { kind: "approval", ageMin: 0 };
     const asking = workerOf(shopWorker({ pendingRequests: [request] }, { parked: true }));
-    expect(asking.state).toBe("needsUser");
+    expect(asking).toMatchObject({ state: "archived", pendingRequests: [request] });
     expect(asking.stateBase).toEqual({ state: "merged", parked: true });
     // The board, laying the same row's status over it, lands where the ledger did.
-    expect(liveWorkerState(asking)).toBe("needsUser");
+    expect(liveWorkerState(asking)).toBe("archived");
     expect(liveWorkerState(asking, { status: "idle", pendingRequestCount: 0 })).toBe("archived");
     expect(workerOf(shopWorker({}, { parked: true })).state).toBe("archived");
     const open = { badge: shopBadge(204, "OPEN"), status: "running" as const };
-    expect(workerOf(shopWorker(open, { parked: true })).state).toBe("inReview");
+    expect(workerOf(shopWorker(open, { parked: true })).state).toBe("archived");
     expect(workerOf(shopWorker({ ...open, status: "idle" }, { parked: true })).state).toBe(
       "archived",
     );

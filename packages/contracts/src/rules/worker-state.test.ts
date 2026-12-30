@@ -115,8 +115,8 @@ describe("liveWorkerState", () => {
     expect(liveWorkerState(oldRow("error"), liveAs("running"))).toBe("working");
     expect(liveWorkerState(oldRow("error"), liveAs("cold"))).toBe("error");
     expect(liveWorkerState(oldRow("archived"), liveAs("error"))).toBe("archived");
-    expect(liveWorkerState(oldRow("archived"), liveAs("running"))).toBe("working");
-    expect(liveWorkerState(oldRow("archived"), liveAs("error", 1))).toBe("needsUser");
+    expect(liveWorkerState(oldRow("archived"), liveAs("running"))).toBe("archived");
+    expect(liveWorkerState(oldRow("archived"), liveAs("error", 1))).toBe("archived");
   });
 });
 
@@ -129,16 +129,17 @@ describe("workerState for a parked worker", () => {
     pr: pr({ checksGreen: true, approvedOnHead: true, mergeable: true }),
   };
 
-  it("is archived only at rest with nothing waiting on the user", () => {
+  it("is archived whatever its session does", () => {
     expect(workerState(parked)).toBe("archived");
     expect(workerState({ ...parked, status: "cold" })).toBe("archived");
     expect(workerState({ ...parked, status: "error" })).toBe("archived");
-    expect(workerState({ ...parked, pendingRequestCount: 1 })).toBe("needsUser");
-    expect(workerState({ ...parked, status: "error", pendingRequestCount: 1 })).toBe("needsUser");
-    expect(workerState({ ...parked, status: "needsApproval" })).toBe("needsUser");
-    // A turn it runs shows where it stands.
-    expect(workerState({ ...parked, status: "running" })).toBe("readyToMerge");
-    expect(workerState({ ...parked, status: "starting", pr: undefined })).toBe("working");
+    for (const status of ThreadStatus.literals)
+      for (const pendingRequestCount of [0, 1])
+        expect(workerState({ ...parked, status, pendingRequestCount }), status).toBe("archived");
+    // A merged worker whose session starts again on a replaced machine is archived still.
+    const merged = { ...parked, pr: pr({ state: "merged" }) };
+    expect(workerState({ ...merged, status: "starting" })).toBe("archived");
+    expect(workerState({ ...merged, parked: false, status: "starting" })).toBe("merged");
   });
 
   it("puts a merged worker's request in front of its merge", () => {

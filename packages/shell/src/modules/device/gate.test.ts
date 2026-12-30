@@ -22,6 +22,7 @@ import {
   ASKS_WAITING_PER_THREAD,
   makeAskLimits,
   REFUSALS_IN_A_ROW,
+  RUNNING_UNASKED_MOST,
 } from "./limits.ts";
 import type { DeviceLogEntry } from "./log.ts";
 
@@ -235,6 +236,7 @@ describe.skipIf(process.platform === "win32")("the device's gate", () => {
     const read = await gate.read({ ...by("r1"), path: "README.md", maxBytes: 100 });
     expect(read).toEqual({
       kind: "read",
+      allowed: "once",
       data: Buffer.from("hello").toString("base64"),
       truncated: false,
     });
@@ -243,6 +245,7 @@ describe.skipIf(process.platform === "win32")("the device's gate", () => {
     const listed = await gate.list({ ...by("r2"), path: "", limit: 10 });
     expect(listed).toEqual({
       kind: "listed",
+      allowed: "once",
       entries: [
         { name: "README.md", kind: "file", size: 5 },
         { name: "src", kind: "folder" },
@@ -395,6 +398,21 @@ describe.skipIf(process.platform === "win32")("the device's gate", () => {
       display: { hidden: true },
     });
     expect(asks.shown[0]?.grantIssuedAt).toBe(1_800_000_000_000);
+  });
+
+  it("asks for a message that waited in the queue, by when its turn took it", async () => {
+    const { exec, by, asks, clock } = await setUp();
+    const waitedMs = 30 * 60_000;
+    clock.now += waitedMs + 60_000;
+    expect(await exec({ ...by("r1"), command: "pwd" })).toEqual([
+      { kind: "refused", why: "no-grant" },
+    ]);
+    expect(asks.shown).toHaveLength(0);
+    expect((await exec({ ...by("r2", { waitedMs }), command: "pwd" })).at(-1)).toMatchObject({
+      kind: "exit",
+      code: 0,
+    });
+    expect(asks.shown).toHaveLength(1);
   });
 
   it("answers no for a grant that isn't one", async () => {
@@ -612,6 +630,7 @@ describe.skipIf(process.platform === "win32")("the device's gate", () => {
     });
     expect(await gate.read({ ...by("r1"), path: "empty.txt", maxBytes: 10 })).toEqual({
       kind: "read",
+      allowed: "once",
       data: "",
       truncated: true,
     });
@@ -663,7 +682,9 @@ type Away = Awaited<ReturnType<typeof personAway>>;
 const running = async (w: Away, command = "echo on; exec sleep 60") => {
   const events: Array<DeviceExecEvent> = [];
   const over = w.gate.exec({ ...w.by("r1"), command }, (event) => events.push(event));
-  await vi.waitFor(() => expect(events).toContainEqual({ kind: "started", standing: true }));
+  await vi.waitFor(() =>
+    expect(events).toContainEqual({ kind: "started", standing: true, allowed: "beforehand" }),
+  );
   return { events, over };
 };
 
@@ -671,12 +692,39 @@ describe.skipIf(process.platform === "win32")("a folder allowed beforehand", () 
   it("runs a command with nobody there and no grant, asks nobody, and says so", async () => {
     const { exec, by, asks, log, beforehand, folder } = await personAway();
     const events = await exec({ ...by("r1"), command: "pwd" });
-    expect(events[0]).toEqual({ kind: "started", standing: true });
+    expect(events[0]).toEqual({ kind: "started", standing: true, allowed: "beforehand" });
     expect(outputOf(events).trim()).toBe(folder.path);
     expect(asks.shown).toEqual([]);
-    expect(beforehand.asked).toEqual([[WORKSPACE, { id: FOLDER_ID, path: folder.path }]]);
+    expect(beforehand.asked).toEqual([
+      [WORKSPACE, { id: FOLDER_ID, path: folder.path }, { id: "t1" }],
+    ]);
     expect(beforehand.state.released).toBe(1);
     expect(log).toMatchObject([{ answer: "allowed", standing: true, exitCode: 0 }]);
+  });
+
+  it("runs only so many commands at once, and another once one is over", async () => {
+    const { gate, by, beforehand } = await personAway();
+    const sleeps = Array.from({ length: RUNNING_UNASKED_MOST }, (_, index) => {
+      const events: Array<DeviceExecEvent> = [];
+      const command = "exec sleep 60";
+      const over = gate.exec({ ...by(`s${index}`), command }, (event) => events.push(event));
+      return { events, over };
+    });
+    await vi.waitFor(() =>
+      expect(sleeps.every(({ events }) => events[0]?.kind === "started")).toBe(true),
+    );
+    const next: Array<DeviceExecEvent> = [];
+    await gate.exec({ ...by("r1"), command: "pwd" }, (event) => next.push(event));
+    expect(next).toEqual([{ kind: "refused", why: "too-many-requests" }]);
+    expect(beforehand.state.released).toBe(1);
+    expect(await gate.list({ ...by("r2"), path: "", limit: 9 })).toMatchObject({ kind: "listed" });
+    gate.cancel("s0");
+    await sleeps[0]!.over;
+    const last: Array<DeviceExecEvent> = [];
+    await gate.exec({ ...by("r3"), command: "pwd" }, (event) => last.push(event));
+    expect(last[0]?.kind).toBe("started");
+    gate.stopAll("paused");
+    await gate.idle();
   });
 
   it("reads and lists there the same way", async () => {
@@ -703,7 +751,6 @@ describe.skipIf(process.platform === "win32")("a folder allowed beforehand", () 
       },
     ],
     ["the server doesn't say the thread may", nobody, { standing: false }, () => {}],
-    ["someone else wrote in the thread", nobody, { othersWrote: true }, () => {}],
     [
       "it is for someone else",
       "not-for-this-person",
@@ -756,8 +803,16 @@ describe.skipIf(process.platform === "win32")("a folder allowed beforehand", () 
     ]);
   });
 
-  it("runs nothing where nothing keeps such permissions", async () => {
+  it("runs where someone else wrote in the thread too", async () => {
+    const { exec, by, asks } = await personAway();
+    const events = await exec({ ...by("r1", { othersWrote: true }), command: "true" });
+    expect(events[0]).toEqual({ kind: "started", standing: true, allowed: "beforehand" });
+    expect(asks.shown).toEqual([]);
+  });
+
+  it("runs nothing where nothing keeps such permissions and nobody is there", async () => {
     const plain = await setUp();
+    plain.state.present = false;
     const { grant: _, ...by } = plain.by("r1");
     expect(await plain.exec({ ...by, standing: true, command: "pwd" })).toEqual([
       { kind: "refused", why: "nobody-there" },
@@ -772,12 +827,31 @@ describe.skipIf(process.platform === "win32")("a folder allowed beforehand", () 
     });
   });
 
-  it("counts towards how much a server may ask", async () => {
-    const { exec, by } = await personAway();
-    for (let index = 0; index < ASKS_PER_WINDOW; index += 1)
-      await exec({ ...by(`r${index}`), command: "true" });
-    expect(await exec({ ...by("one-more"), command: "true" })).toEqual([
-      { kind: "refused", why: "too-many-requests" },
+  it("doesn't count towards how much a server may ask, and a request that is asked about does", async () => {
+    const { exec, by, beforehand, state } = await personAway();
+    const run = (id: string) => exec({ ...by(id), command: "true" });
+    for (let index = 0; index <= ASKS_PER_WINDOW; index += 1)
+      expect((await run(`r${index}`)).at(-1)).toMatchObject({ kind: "exit", code: 0 });
+    beforehand.state.allowed = false;
+    state.present = true;
+    for (let index = 0; index < ASKS_PER_WINDOW; index += 1) await run(`asked${index}`);
+    expect(await run("one-more")).toEqual([{ kind: "refused", why: "too-many-requests" }]);
+  });
+
+  it("asks the person who is there with no grant, or one out of time, where they allowed nothing", async () => {
+    const w = await personAway();
+    w.beforehand.state.allowed = false;
+    w.state.present = true;
+    const over = { othersWrote: true };
+    expect(await w.exec({ ...w.by("r1", over), command: "true" })).toContainEqual({
+      kind: "started",
+      allowed: "once",
+    });
+    w.clock.now += 60 * 60_000;
+    await w.exec({ ...w.by("r2", over), grant: w.grant, command: "true" });
+    expect(w.asks.shown).toMatchObject([
+      { grantIssuedAt: 0, othersWrote: true },
+      { grantIssuedAt: 0, othersWrote: true },
     ]);
   });
 
@@ -798,7 +872,7 @@ describe.skipIf(process.platform === "win32")("a folder allowed beforehand", () 
     w.state.present = true;
     const events = await w.exec({ ...w.by("r1"), grant: w.grant, command: "true" });
     expect(w.asks.shown).toHaveLength(1);
-    expect(events).toContainEqual({ kind: "started" });
+    expect(events).toContainEqual({ kind: "started", allowed: "once" });
     expect(w.log).toMatchObject([{ answer: "allowed" }]);
     expect(w.log[0]).not.toHaveProperty("standing");
   });
@@ -884,5 +958,49 @@ describe.skipIf(process.platform === "win32")("a folder allowed beforehand", () 
     await over;
     expect(outputOf(events)).toBe("through\n");
     expect(events.at(-1)).toMatchObject({ kind: "exit", code: 0 });
+  });
+});
+
+describe("whether the person is asked", () => {
+  it("is told only where the app asks them, and how it came to be allowed", async () => {
+    const asked: Array<boolean> = [];
+    let asks = true;
+    const set = await setUp({
+      ask: async (request, _withdrawn, asking) => {
+        if (!asks) return { allowed: true, hash: request.hash, as: "beforehand" };
+        asking();
+        asked.push(await set.gate.asked(request.approval.requestId));
+        return { allowed: true, hash: request.hash, as: "hour" };
+      },
+    });
+    const run = async (id: string) => {
+      const told = set.gate.asked(id);
+      const events = await set.exec({ ...set.by(id), command: "echo ran" });
+      return { told: await told, started: events.find(({ kind }) => kind === "started") };
+    };
+    expect(await run("r1")).toEqual({ told: true, started: { kind: "started", allowed: "hour" } });
+    expect(asked).toEqual([true]);
+    expect(await set.gate.asked("r1")).toBe(false);
+    asks = false;
+    expect(await run("r2")).toEqual({
+      told: false,
+      started: { kind: "started", allowed: "beforehand" },
+    });
+  });
+
+  it("isn't told of an ask that comes up only once the request was taken back", async () => {
+    let late: (() => void) | undefined;
+    const set = await setUp({
+      ask: (_request, _withdrawn, asking) => {
+        late = asking;
+        return new Promise(() => {});
+      },
+    });
+    const events = set.exec({ ...set.by("r1"), command: "echo ran" });
+    await vi.waitFor(() => expect(late).toBeDefined());
+    set.gate.stepAway({ appsGoOn: true });
+    expect((await events).at(-1)).toMatchObject({ kind: "refused" });
+    late!();
+    expect(await set.gate.asked("r1")).toBe(false);
   });
 });

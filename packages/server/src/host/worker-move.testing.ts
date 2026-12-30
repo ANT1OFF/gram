@@ -23,6 +23,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
+import { copyRepo } from "../git/test-template.ts";
 import { removeDir, run, tempDir, write } from "../git/test-repo.ts";
 import { AppToolRegistry } from "../app-tools/registry.ts";
 import { ServerConfig } from "../config.ts";
@@ -58,9 +59,7 @@ export const ORIGIN = "https://gram.tailnet.ts.net";
 export const REMOTE = "https://git.example.test/acme/widgets.git";
 export const BRANCH = "feat-move";
 
-/** The repository's remote: a bare repository on disk that `REMOTE` is rewritten to. */
-export const makeRemote = () => {
-  const dir = tempDir();
+const copyRemote = copyRepo((dir) => {
   const seed = join(dir, "seed");
   mkdirSync(seed);
   run(seed, "init", "--quiet", "--initial-branch=main");
@@ -73,7 +72,13 @@ export const makeRemote = () => {
   const bare = join(dir, "widgets.git");
   run(dir, "init", "--bare", "--quiet", bare);
   run(seed, "push", "--quiet", bare, "HEAD:refs/heads/main");
-  return { dir, bare };
+  return bare;
+});
+
+/** Each machine clones from this world's own remote on disk. */
+export const makeRemote = () => {
+  const dir = tempDir();
+  return { dir, bare: copyRemote(dir) };
 };
 
 /** A machine's disk: its host's own folder, where its clones go, and its agents' sessions folder. */
@@ -89,11 +94,21 @@ type Disk = ReturnType<typeof makeDisk>;
 export const cloneOn = (disk: Disk, bare: string) => {
   if (!existsSync(disk.clone)) {
     mkdirSync(join(disk.home, "repos"), { recursive: true });
-    run(disk.home, "clone", "--quiet", "--branch", "main", bare, disk.clone);
+    run(
+      disk.home,
+      "clone",
+      "--quiet",
+      "--branch",
+      "main",
+      "-c",
+      "user.email=test@example.test",
+      "-c",
+      "user.name=Test",
+      bare,
+      disk.clone,
+    );
     run(disk.clone, "remote", "set-url", "origin", REMOTE);
     run(disk.clone, "config", `url.${bare}.insteadOf`, REMOTE);
-    run(disk.clone, "config", "user.email", "test@example.test");
-    run(disk.clone, "config", "user.name", "Test");
     write(join(disk.clone, ".git", "info", "exclude"), "/.worktrees/\n");
   }
   return tryRealPathSync(disk.clone)!;

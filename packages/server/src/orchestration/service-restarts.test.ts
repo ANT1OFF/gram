@@ -861,7 +861,7 @@ describe.skipIf(!hasGit)("orchestration service", () => {
           });
           const worker = yield* spawn(session, { feature: "mail-trigger", title: "Mail trigger" });
 
-          // Past 90 %: the next digest says so once, asks for memory to be current, and leaves it
+          // Short of 90 %, but near where the agent compacts: the next digest says so once, asks for memory to be current, and leaves it
           // at that.
           yield* runtimes.send(thread.id, { text: "How is it going?" });
           yield* waitSent(thread.id, 2);
@@ -869,14 +869,15 @@ describe.skipIf(!hasGit)("orchestration service", () => {
             type: "usage",
             tokens: { inputTokens: 10, outputTokens: 10 },
             contextWindow: 200_000,
-            contextTokens: 184_000,
+            compactsAt: 167_000,
+            contextTokens: 140_000,
           });
           yield* completeTurn(session);
           yield* stopSilently(worker.session);
           yield* TestClock.adjust("60 seconds");
           yield* waitSent(thread.id, 3);
           expect(session.sent[2]?.text).toContain(
-            "Your context is 92 % full; write anything unsaved to memory.",
+            "Your context is 70 % full; write anything unsaved to memory.",
           );
           expect(session.sent[2]?.text).not.toContain("ask the user for a handoff");
           yield* completeTurn(session);

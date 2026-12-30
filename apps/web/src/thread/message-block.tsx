@@ -18,12 +18,13 @@ import {
 } from "@/components/ai-elements/message";
 import { DocCard } from "@/docs/doc-card";
 import { boardRequestOf } from "@/orchestration/board-model";
-import { useOrchestratorStreamContext } from "@/orchestration/stream-context";
+import { StreamExtrasView, useOrchestratorStreamContext } from "@/orchestration/stream-context";
 import { checkoutRelative } from "@/panels/files/files-store";
 import { formatMessageTime } from "@/lib/time";
 import { imageDataUrl, useAttachmentImage } from "@/panels/files/image-preview";
 import { copyText } from "@/settings/copy-text";
 import { useLayoutStore } from "@/stores/layout";
+import { outgoingIdOf } from "@/stores/outgoing";
 import { useThreadsStore } from "@/stores/threads";
 import { useTurnFolds } from "@/stores/turn-folds";
 
@@ -35,7 +36,13 @@ import { CompactionMarker, IdleCompactRequest } from "./compaction-marker";
 import { SessionRestartMarker } from "./session-restart-marker";
 import { AttachmentLightbox } from "./attachment-lightbox";
 import { MockCard } from "./mock-visuals";
-import { ConversationLine, DeliveryLine, MessageActions, messageText } from "./message-actions";
+import {
+  ConversationLine,
+  DeliveryLine,
+  MessageActions,
+  messageText,
+  OutgoingActions,
+} from "./message-actions";
 import { FILE_REF_COMPONENTS } from "./file-ref-link";
 import { rehypeFileRefs } from "./file-refs";
 import { PR_REF_COMPONENTS } from "./pr-ref-link";
@@ -222,6 +229,7 @@ export interface MessageBlockProps {
   closing?: number | undefined;
   /** Its calls stay as they were while it streamed, each its own row (`keepRows`). */
   ungrouped?: boolean | undefined;
+  workerCards?: ReadonlyMap<number, string> | undefined;
 }
 
 export const MessageBlock = memo(function MessageBlock({
@@ -237,6 +245,7 @@ export const MessageBlock = memo(function MessageBlock({
   foldOpen = false,
   closing,
   ungrouped = false,
+  workerCards,
 }: MessageBlockProps) {
   const topLevel = message.metadata?.parentToolUseId === undefined;
   const refPlugins = useRefPlugins();
@@ -307,6 +316,7 @@ export const MessageBlock = memo(function MessageBlock({
         </Message>
       );
     }
+    const onItsWay = outgoingIdOf(message);
     const besideBubble = floating && !notice && !humanReview && !digest;
     const boardRequest =
       notice || humanReview || digest ? undefined : boardRequestOf(messageText(message));
@@ -338,7 +348,12 @@ export const MessageBlock = memo(function MessageBlock({
             {attached}
           </MessageContent>
         )}
-        {besideBubble && <MessageActions threadId={threadId} message={message} floating />}
+        {besideBubble &&
+          (onItsWay === undefined ? (
+            <MessageActions threadId={threadId} message={message} floating />
+          ) : (
+            <OutgoingActions id={onItsWay} floating />
+          ))}
       </div>
     );
     return (
@@ -354,7 +369,13 @@ export const MessageBlock = memo(function MessageBlock({
         {waitNote && <WaitNoteLine note={waitNote.data} />}
         <ConversationLine message={message} />
         <DeliveryLine message={message} />
-        {topLevel && !besideBubble && <MessageActions threadId={threadId} message={message} />}
+        {topLevel &&
+          !besideBubble &&
+          (onItsWay === undefined ? (
+            <MessageActions threadId={threadId} message={message} />
+          ) : (
+            <OutgoingActions id={onItsWay} />
+          ))}
       </Message>
     );
   }
@@ -379,10 +400,15 @@ export const MessageBlock = memo(function MessageBlock({
     />
   );
 
+  const apart = folded ? fold.apart : undefined;
   const runs =
     streaming || ungrouped
       ? NO_RUNS
-      : toolRuns(message.parts, folded ? fold.apart : undefined, hasCard);
+      : toolRuns(
+          message.parts,
+          workerCards ? new Set([...(apart ?? []), ...workerCards.keys()]) : apart,
+          hasCard,
+        );
   const reasoningIndex = message.parts.findLastIndex((part) => part.type === "reasoning");
   const reasoningOpen =
     streaming &&
@@ -450,7 +476,12 @@ export const MessageBlock = memo(function MessageBlock({
                   ) : null;
                 }
                 if (runs.absorbed.has(i) || fold?.under.has(i)) return null;
-                if (folded && fold.hidden.has(i)) return null;
+                const card = workerCards?.get(i);
+                const worker =
+                  card === undefined ? null : (
+                    <StreamExtrasView key={`${key}:worker`} messageId={message.id} cards={[card]} />
+                  );
+                if (folded && fold.hidden.has(i)) return worker;
                 const run = runs.starts.get(i);
                 if (run) {
                   return (
@@ -465,7 +496,7 @@ export const MessageBlock = memo(function MessageBlock({
                   );
                 }
                 if (isToolPart(part)) {
-                  return (
+                  const tool = (
                     <ToolCard
                       key={key}
                       part={part}
@@ -475,6 +506,7 @@ export const MessageBlock = memo(function MessageBlock({
                       renderSubagent={renderSubagent}
                     />
                   );
+                  return worker === null ? tool : [tool, worker];
                 }
                 switch (part.type) {
                   case "text":

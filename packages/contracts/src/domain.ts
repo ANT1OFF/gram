@@ -21,16 +21,7 @@ import { ConversationRef, OwnedConversation } from "./conversations.ts";
 import { ScreenContext } from "./companion-awareness.ts";
 import { SavedWork } from "./saved-work.ts";
 import { ChecksRollup, PrState } from "./git.ts";
-import {
-  HostId,
-  LabelId,
-  ProfileId,
-  ProjectId,
-  RequestId,
-  ThreadId,
-  TurnId,
-  WorkspaceId,
-} from "./ids.ts";
+import { HostId, LabelId, ProfileId, ProjectId, ThreadId, TurnId, WorkspaceId } from "./ids.ts";
 import { InputAuthor, WordsFields } from "./thread-words.ts";
 import {
   MessageOrigin,
@@ -42,6 +33,7 @@ import {
   SwitchNoteMode,
 } from "./orchestration.ts";
 import { LockWait, WorkerJob } from "./worker-job.ts";
+import { AllowElsewhereFields, RequestFields } from "./request-fields.ts";
 import { RunWatch } from "./run-watch.ts";
 import { ReviewVerdict } from "./review.ts";
 import { CompactionActivity, ThreadStatus } from "./thread-status.ts";
@@ -1130,6 +1122,12 @@ export const Thread = Schema.Struct({
    */
   dreamHost: Schema.optionalKey(HostId),
   /**
+   * A session of this thread never has its machine started: one that is off, or being stopped,
+   * refuses the session at once. A memory update nobody asked for has it, from its first row, so it
+   * holds after a restart of the server too.
+   */
+  startsNoMachine: Schema.optionalKey(Schema.Literal(true)),
+  /**
    * The one person who may see the thread, by the subject fronted sign-in names them with: set by
    * an embedding host when it starts the thread from a profile (`ProfileStartRequest.readableBy`)
    * and never changed or cleared after. Every thread it spawns has the same. Nobody else, and no
@@ -1392,15 +1390,9 @@ export type PermissionUpdate = typeof PermissionUpdate.Type;
 export const ApprovalScope = Schema.Literals(["once", "session", "always"]);
 export type ApprovalScope = typeof ApprovalScope.Type;
 
-const requestFields = {
-  id: RequestId,
-  toolUseId: Schema.optionalKey(Schema.String),
-  shown: Schema.optionalKey(Schema.String),
-};
-
 export const ApprovalRequest = Schema.Struct({
   kind: Schema.Literal("approval"),
-  ...requestFields,
+  ...RequestFields,
   toolName: Schema.String,
   /** The SDK has no `title`; the card is built from `displayName` + `input`. */
   displayName: Schema.String,
@@ -1432,11 +1424,7 @@ export const ApprovalRequest = Schema.Struct({
    * host", whose `always` answer adds it to Settings → Agent may browse.
    */
   browseHost: Schema.optionalKey(Schema.String),
-  /**
-   * Why no Allow is offered, when what would run isn't known exactly (a Codex command approval
-   * that came without its `command`): the card says this and offers Deny, and elsewhere Open.
-   */
-  allowWithheld: Schema.optionalKey(Schema.String),
+  ...AllowElsewhereFields,
 });
 export type ApprovalRequest = typeof ApprovalRequest.Type;
 
@@ -1457,7 +1445,7 @@ export type Question = typeof Question.Type;
 
 export const QuestionRequest = Schema.Struct({
   kind: Schema.Literal("question"),
-  ...requestFields,
+  ...RequestFields,
   questions: Schema.Array(Question),
   /**
    * A form the agent asked the person to fill in (an ACP elicitation): only a person's own answer
@@ -1476,7 +1464,7 @@ export type QuestionRequest = typeof QuestionRequest.Type;
 
 export const PlanRequest = Schema.Struct({
   kind: Schema.Literal("plan"),
-  ...requestFields,
+  ...RequestFields,
   plan: Schema.String,
   planFilePath: Schema.optionalKey(Schema.String),
 });
@@ -1554,7 +1542,13 @@ export const UsageSummary = Schema.Struct({
   telemetryVersion: Schema.optionalKey(
     Schema.Literals(["codex-request-delta-v1", "codex-last-request-v1"]),
   ),
+  /** The model's window, or the smaller size the agent compacts at where it reports one (Claude). */
   contextWindow: Schema.optionalKey(Schema.Int),
+  /**
+   * The context size at which the agent compacts by itself, somewhat below `contextWindow`. Absent
+   * where it doesn't report one (all but Claude) or never compacts by itself.
+   */
+  compactsAt: Schema.optionalKey(Schema.Int),
   /**
    * The latest request's whole prompt (input plus cache read and write), what the context meter
    * compares to `contextWindow`. Absent for agents that don't report per request.

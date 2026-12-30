@@ -216,11 +216,14 @@ export const writeJoined = (home: string, config: HostConfig, privateKeyPem: str
   writePrivate(home, CONFIG, `${JSON.stringify(config, null, 2)}\n`);
 };
 
-/** Forgets the join: the config, the key and any Claude token. The folder and its logs stay. */
+/**
+ * Forgets the join: the key, the config and any Claude token. The folder and its logs stay. The key
+ * goes first: one left alone would be taken up again by the next `gram-host provision`.
+ */
 export const forgetJoined = (home: string) => {
   forgetClaudeToken(home);
-  rmSync(join(home, CONFIG), { force: true });
   rmSync(join(home, KEY), { force: true });
+  rmSync(join(home, CONFIG), { force: true });
 };
 
 /**

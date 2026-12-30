@@ -21,6 +21,7 @@ import {
   WorkerQuiet,
   type WorkspaceId,
   MergeHoldAtSpawn,
+  OwnWords,
 } from "@gram/contracts";
 import { StoredMemoryQuestions } from "@gram/contracts/server";
 import * as Schema from "effect/Schema";
@@ -42,6 +43,7 @@ const SnapshotEntry = Schema.Struct({
   turnEnds: Schema.optionalKey(Schema.Int),
   quietKey: Schema.optionalKey(Schema.String),
   worktreeMissing: Schema.optionalKey(Schema.Literal(true)),
+  atWork: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 
 const Snapshot = Schema.Record(Schema.String, SnapshotEntry);
@@ -58,6 +60,7 @@ export const storedSnapshot = (snapshot: DigestSnapshot): typeof Snapshot.Type =
           turnEnds,
           quietKey,
           worktreeMissing,
+          atWork,
           actionKey,
           reportKey,
           ...entry
@@ -73,6 +76,7 @@ export const storedSnapshot = (snapshot: DigestSnapshot): typeof Snapshot.Type =
           ...(turnEnds === undefined ? {} : { turnEnds }),
           ...(quietKey === undefined ? {} : { quietKey }),
           ...(worktreeMissing === undefined ? {} : { worktreeMissing }),
+          ...(atWork === undefined ? {} : { atWork }),
         },
       ],
     ),
@@ -321,6 +325,13 @@ export const StoredWorkerQuestion = Schema.Struct({
    * for a decision the server made, and in records written before this was kept.
    */
   closedFor: Schema.optionalKey(Schema.Struct({ person: Schema.optionalKey(Schema.String) })),
+  /**
+   * Whose words closed it: the orchestrator thread's own agent's, or a person's, wherever they wrote
+   * them. Absent where nobody can tell, and in records written before this was kept.
+   */
+  closedIn: Schema.optionalKey(
+    Schema.Union([Schema.Struct({ wordsOf: ThreadId }), Schema.Struct({ wordsBy: Schema.String })]),
+  ),
 });
 export type StoredWorkerQuestion = typeof StoredWorkerQuestion.Type;
 
@@ -392,6 +403,14 @@ export const PauseResume = Schema.Struct({
 export type PauseResume = typeof PauseResume.Type;
 
 /**
+ * Whose words a brief held as its orchestrator's agent wrote it, which may be long before a worker
+ * gets it: that thread's own, and whose words Gram put in then (`WordsSource`), as the footer's
+ * writers and whoever wrote the user's messages it quotes.
+ */
+export const BriefWords = Schema.Struct({ own: OwnWords, copied: Schema.Array(Schema.String) });
+export type BriefWords = typeof BriefWords.Type;
+
+/**
  * A low-priority `spawn_worker` held near a subscription limit (`HeldBrief`): the call as it would
  * have spawned, kept until the limit resets or the user releases it.
  */
@@ -424,6 +443,8 @@ export const StoredHeldBrief = Schema.Struct({
     clientRequestId: Schema.optionalKey(Schema.String),
     group: Schema.optionalKey(Schema.String),
     identities: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+    /** Absent on one held by a release from before it: all of it then counts as anybody's would. */
+    briefWords: Schema.optionalKey(BriefWords),
     plan: Schema.optionalKey(Schema.Array(Schema.String)),
     browser: Schema.optionalKey(Schema.Boolean),
     mergeHold: Schema.optionalKey(MergeHoldAtSpawn),
@@ -465,12 +486,18 @@ export const StoredHeldBrief = Schema.Struct({
    * refused for now (rate limited, paused). Absent until a release has been tried.
    */
   retryAt: Schema.optionalKey(Schema.Number),
+  permissionSince: Schema.optionalKey(Schema.Number),
   /** Releases the spawn refused for now, given up after `HELD_RETRIES_MAX`. */
   attempts: Schema.optionalKey(Schema.Int),
   /** The last release found every worker slot taken (`maxConcurrentWorkers`). */
   waitsForSlot: Schema.optionalKey(Schema.Literal(true)),
 });
 export type StoredHeldBrief = typeof StoredHeldBrief.Type;
+
+export const withoutPermissionWait = (brief: StoredHeldBrief): StoredHeldBrief => {
+  const { permissionSince: _since, ...rest } = brief;
+  return rest;
+};
 
 /** When a held brief is next tried: its reset, or the later retry a release set. */
 export const heldDueAt = (brief: Pick<StoredHeldBrief, "until" | "retryAt">): number =>

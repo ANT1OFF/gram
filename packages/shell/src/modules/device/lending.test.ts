@@ -35,6 +35,8 @@ import {
 } from "./keys.ts";
 import { type LentWorkspace, makeServerLending } from "./lending.ts";
 import { makeAskLimits } from "./limits.ts";
+import type { DeviceLogEntry } from "./log.ts";
+import { DEVICE_SILENT_MS } from "./serve.ts";
 
 const ORIGIN = "https://gram.example.com";
 const FOLDER_ID = "f-0123456789abcdef";
@@ -55,10 +57,14 @@ const discovery: HostedDiscovery = {
 const socketPair = () =>
   Effect.gen(function* () {
     const ends: Array<TransformStreamDefaultController<Uint8Array>> = [];
+    let dead = false;
     const pipe = () =>
       new TransformStream<Uint8Array, Uint8Array>({
         start: (controller) => {
           ends.push(controller);
+        },
+        transform: (chunk, controller) => {
+          if (!dead) controller.enqueue(chunk);
         },
       });
     const there = pipe();
@@ -75,7 +81,11 @@ const socketPair = () =>
       closed = true;
       for (const end of ends) end.terminate();
     };
-    return { device, server, close, closed: () => closed };
+    /** Nothing passes any more, and neither end is told. */
+    const goDead = () => {
+      dead = true;
+    };
+    return { device, server, close, closed: () => closed, goDead };
   });
 
 /** A keeper whose tokens last as long as the test says. */
@@ -130,6 +140,7 @@ beforeEach(async () => {
   };
 });
 afterEach(async () => {
+  vi.useRealTimers();
   await fs.rm(base, { recursive: true, force: true });
 });
 
@@ -162,7 +173,7 @@ const setUp = async (
     workspaces: [
       { id: "w1", folders: new Map([[FOLDER_ID, folder]]), capabilities: ["read", "exec"] },
     ] as Array<LentWorkspace>,
-    answer: (request: AskRequest): Promise<AskAnswer> =>
+    answer: (request: AskRequest, _withdrawn: AbortSignal): Promise<AskAnswer> =>
       Promise.resolve({ allowed: true, hash: request.hash }),
   };
   const dials: Array<{
@@ -171,6 +182,7 @@ const setUp = async (
     pair: Effect.Success<ReturnType<typeof socketPair>>;
   }> = [];
   const connections: Array<string> = [];
+  const logged: Array<DeviceLogEntry> = [];
   const using: Array<AbortController> = [];
   const scope = await Effect.runPromise(Scope.make());
   const lending = await Effect.runPromise(
@@ -189,6 +201,7 @@ const setUp = async (
       unlocked: () => state.unlocked,
       awake: () => state.awake,
       ...(options.beforehand === undefined ? {} : { beforehand: options.beforehand }),
+      machineName: `Studio ${"o".repeat(80)}`,
       appHost: {
         lent: () => new Map(),
         open: async () => {
@@ -201,9 +214,9 @@ const setUp = async (
           };
         },
       },
-      ask: (request) => state.answer(request),
+      ask: (request, withdrawn) => state.answer(request, withdrawn),
       environment: () => ({ env: { PATH: process.env.PATH ?? "/bin" }, secrets: [] }),
-      log: async () => undefined,
+      log: async (entry) => void logged.push(entry),
       now: () => Date.now(),
       elapsed,
       retryFirstMs: options.retryFirstMs ?? 20,
@@ -251,6 +264,7 @@ const setUp = async (
     limits,
     lasts,
     connections,
+    logged,
     using,
     close,
     deviceId,
@@ -276,7 +290,13 @@ describe.skipIf(process.platform === "win32")("lending to a hosted server", () =
     await Effect.runPromise(
       Effect.gen(function* () {
         const rpc = yield* client();
-        expect(yield* rpc["device.hello"]()).toMatchObject({ standing: true });
+        expect(yield* rpc["device.hello"]()).toMatchObject({
+          standing: true,
+          anyThread: true,
+          waits: true,
+          // As much as a hello may hold: a longer one would fail it whole.
+          name: `Studio ${"o".repeat(57)}`,
+        });
         const { grant: _, ...withoutGrant } = request("r1");
         const asked = yield* rpc["device.files.read"]({
           ...request("r2"),
@@ -547,6 +567,43 @@ describe.skipIf(process.platform === "win32")("lending to a hosted server", () =
     expect(connections.slice(0, 2)).toEqual(["w1 connected", "w1 closed"]);
     expect(dials[1]?.headers.authorization).toBe("DPoP token-2");
     expect(dials[0]?.headers[DEVICE_NONCE_HEADER]).not.toBe(dials[1]?.headers[DEVICE_NONCE_HEADER]);
+    await close();
+  });
+
+  it("dials again by itself once a connection falls silent, ending what waited on the person", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const { lending, state, dials, client, request, connections, logged, close } = await setUp();
+    let asks = 0;
+    // The person says yes just as the ask is taken off their screen.
+    state.answer = ({ hash }, withdrawn) => {
+      asks += 1;
+      return new Promise((resolve) => {
+        withdrawn.addEventListener("abort", () => resolve({ allowed: true, hash }));
+      });
+    };
+    lending.sync();
+    await until(() => dials.length === 1, "a dial");
+    const events: Array<DeviceExecEvent> = [];
+    const asked = Effect.runPromise(
+      Effect.gen(function* () {
+        const rpc = yield* client();
+        yield* rpc["device.exec"]({ ...request("r1"), command: "ls" }).pipe(
+          Stream.runForEach((event) => Effect.sync(() => events.push(event))),
+        );
+      }).pipe(Effect.scoped),
+    ).catch(() => undefined);
+    await until(() => asks === 1, "the ask");
+    dials[0]!.pair.goDead();
+    await vi.advanceTimersByTimeAsync(DEVICE_SILENT_MS - 5_000);
+    expect(connections).toEqual(["w1 connected"]);
+    expect(logged).toEqual([]);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await until(() => dials.length === 2, "the next dial");
+    expect(connections).toEqual(["w1 connected", "w1 closed", "w1 connected"]);
+    expect(logged).toMatchObject([{ what: "ls", answer: "away" }]);
+    dials[0]!.pair.close();
+    await asked;
+    expect(events).toEqual([{ kind: "asked" }]);
     await close();
   });
 

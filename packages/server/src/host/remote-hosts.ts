@@ -57,7 +57,7 @@ import {
   type MarksStore,
 } from "./remote-hosts-stores.ts";
 
-import { type Asked, makeStatusCheck, SIGN_IN_FRESH_MS } from "./status-check.ts";
+import { type Asked, freshFor, makeStatusCheck } from "./status-check.ts";
 import { makeOfflineWords, type SignedOut } from "./offline-words.ts";
 
 export type { AutomaticStore, MarksStore } from "./remote-hosts-stores.ts";
@@ -110,7 +110,7 @@ export interface RemoteHostsShape {
    * The joined machines as the settings page lists them, each offline one with why: `tailscale`
    * says whether access over Tailscale is on, off, or on but down, so none of them can dial.
    * Listing asks a machine again what it can run when its answer is older than `freshMs`
-   * (`SIGN_IN_FRESH_MS`; `UPKEEP_FRESH_MS` for upkeep).
+   * (`SIGN_IN_FRESH_MS` for the page, `UPKEEP_FRESH_MS` for upkeep, else `freshFor`).
    */
   readonly list: (tailscale?: DialAccess, freshMs?: number) => ReadonlyArray<ListedMachine>;
   /**
@@ -607,10 +607,10 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
       const view = (
         machine: PairedMachine,
         tailscale: DialAccess | undefined,
-        freshMs: number,
+        freshMs: number | undefined,
       ): ListedMachine => {
         const live = online.get(machine.id);
-        if (live !== undefined && (live.status?.at ?? 0) + freshMs <= now())
+        if (live !== undefined && (live.status?.at ?? 0) + (freshMs ?? freshFor(live)) <= now())
           void checkSignIn(machine.id);
         const seen = machineView(
           machine,
@@ -649,7 +649,7 @@ export class RemoteHosts extends Context.Service<RemoteHosts, RemoteHostsShape>(
               : Effect.succeed(live.connection);
           }),
         origin: (id) => online.get(id)?.origin,
-        list: (tailscale, freshMs = SIGN_IN_FRESH_MS) =>
+        list: (tailscale, freshMs) =>
           machines.list().map((machine) => view(machine, tailscale, freshMs)),
         states: () =>
           machines

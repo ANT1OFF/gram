@@ -30,7 +30,7 @@ import { closeAtRest } from "./close-at-rest.ts";
 import { FakeAgentControl, type FakeSession } from "./fake-agent.ts";
 import {
   RuntimeTestLayer as InMemoryRuntimeTestLayer,
-  makeClonedRuntimeTestLayer,
+  ClonedRuntimeTestLayer as RuntimeTestLayer,
   runtimeTestDir,
   waitFor,
   respondAsShown,
@@ -39,8 +39,6 @@ import { failureText, requestHost, unavailableError } from "./thread-error.ts";
 import { RETRY_DEADLINE, retryFacts, ThreadRuntimes } from "./thread-runtimes.ts";
 import { machineAwayEnded } from "./host-agent-sessions.ts";
 import { resumeAfterMachineLost } from "./machine-lost.ts";
-
-const RuntimeTestLayer = makeClonedRuntimeTestLayer();
 
 const createRunning = (text = "one") =>
   Effect.gen(function* () {

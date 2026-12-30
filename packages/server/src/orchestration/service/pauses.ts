@@ -13,6 +13,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
+import { ofThread } from "../../persistence/words-sources.ts";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import { clockText, pauseResumePlan, spanText } from "../../runtime/limit-wait.ts";
@@ -308,7 +309,12 @@ export const makePauses = (kit: OrchestrationKit, deps: PausesDeps) => {
         parts.push(`Input held for other workers goes in the same batches: ${when(waiting)}.`);
       }
       parts.push("Don't message them to resume; it happens by itself.");
-      yield* noteForNextDigest(workspaceId, parts.join(" "));
+      yield* noteForNextDigest(
+        workspaceId,
+        parts.join(" "),
+        [],
+        [...stopped, ...waiting].map((worker) => ofThread(worker.id)),
+      );
       for (const worker of free) yield* runtimes.releaseQueue(worker.id);
       yield* armPauseResumes(workspaceId);
     });

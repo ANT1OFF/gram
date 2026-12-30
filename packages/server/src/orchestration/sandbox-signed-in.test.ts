@@ -25,7 +25,14 @@ import { workerMachineName } from "../embedding/worker-machines.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { Orchestration } from "./service.ts";
-import { makeWorld, openOrchestrator, outboxOf, serverLayer, waitReal } from "./test-harness.ts";
+import {
+  makeWorld,
+  openOrchestrator,
+  outboxOf,
+  serverLayer,
+  spawn,
+  waitReal,
+} from "./test-harness.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
 
 const SERVER = { origin: "https://hosted.example.test", server: "Example hosted" };
@@ -233,6 +240,9 @@ describe("sandbox from a signed-in hosted server", () => {
             },
           });
           expect(yield* store.listThreads).toEqual(before);
+          const local = yield* spawn(session, { feature: "local" });
+          expect(local.thread.checkout.kind).toBe("worktree");
+          expect(local.thread.spawnedBy?.placement).toBeUndefined();
         }).pipe(Effect.provide(context));
       }).pipe(Effect.scoped),
   );

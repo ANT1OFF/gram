@@ -37,7 +37,8 @@ export const machineRestartToolText = (machine: string, moved?: true): string =>
 /**
  * What a session's end on a restarted machine leaves the thread to do:
  * - `continue`: open the same conversation there again and carry on the cut turn, or the queue;
- * - `rest`: nothing was going on, or the user had stopped the turn, so the thread just rests;
+ * - `rest`: nothing was going on, the user had stopped the turn, or the thread is archived, so it
+ *   just rests;
  * - `fail`: the turn waited on the user, or the machine restarted too often, so it fails as any
  *   session that ended under a turn does, saying why.
  */
@@ -78,6 +79,8 @@ export interface RestartFacts {
   readonly queued: boolean;
   /** The turn waited on the user: an approval, a question or a plan. */
   readonly waitingOnUser: boolean;
+  /** The thread is archived, and nobody sent it anything since (`leftArchived`). */
+  readonly archived: boolean;
   /** When the thread's work was last carried on after a machine restart, epoch ms. */
   readonly recent: ReadonlyArray<number>;
   readonly now: number;
@@ -110,6 +113,7 @@ export const afterMachineRestart = (
     ...(facts.moved === true ? { moved: true as const } : {}),
   };
   const recent = recentContinuations(facts.recent, now);
+  if (facts.archived) return { next: { kind: "rest", ...machine }, recent };
   if (facts.turnOpen && facts.stopAsked) return { next: { kind: "rest", ...machine }, recent };
   if (!facts.turnOpen && !facts.queued) return { next: { kind: "rest", ...machine }, recent };
   const hold = continuationHold({

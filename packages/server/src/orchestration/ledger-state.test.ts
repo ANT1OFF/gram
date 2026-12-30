@@ -60,6 +60,21 @@ describe("a merged worker whose PR badge isn't looked up yet", () => {
   });
 });
 
+const live = (over: Partial<WorkerFacts>) => {
+  const archived = row(facts(over, { parked: true }));
+  expect(archived.state).toBe("archived");
+  return isLiveWorker(archived);
+};
+
+describe("an archived worker", () => {
+  it("holds its place and its machine while its session works or asks, and not at rest", () => {
+    expect(live({ status: "running" })).toBe(true);
+    expect(live({ status: "starting" })).toBe(true);
+    expect(live({ pendingRequests: [{ kind: "approval", ageMin: 0 }] })).toBe(true);
+    for (const status of ["idle", "cold", "error"] as const) expect(live({ status })).toBe(false);
+  });
+});
+
 const step = (status: "todo" | "done") => ({
   id: `s-${status}`,
   text: status,

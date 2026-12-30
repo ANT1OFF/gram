@@ -7,20 +7,25 @@ import { formatClockTime } from "@/lib/time";
 import { useThreadsStore } from "@/stores/threads";
 import { CopyButton } from "./copy-command";
 import { JobSummary, useJobRequest } from "./job-card";
+import { useWholeThread } from "./use-whole-thread";
 import { currentJob } from "./worker-jobs";
 
 export function JobsPanel({ threadId }: { threadId: ThreadId }) {
   const jobs = useThreadsStore((s) => s.byId[threadId]?.thread.jobs);
   const request = useJobRequest((s) => (s?.threadId === threadId ? s : null));
-  return jobs?.length ? <WorkerJobs jobs={jobs} request={request} /> : null;
+  const partial = useWholeThread(threadId);
+  return jobs?.length ? <WorkerJobs jobs={jobs} request={request} partial={partial} /> : null;
 }
 
 export function WorkerJobs({
   jobs,
   request,
+  partial = false,
 }: {
   jobs: readonly WorkerJob[];
   request: { id: string } | null;
+  /** The jobs' commands and output aren't all here yet. */
+  partial?: boolean;
 }) {
   const [manual, setManual] = useState<{ id: string | undefined }>();
   const selected = request?.id ?? (manual ? manual.id : currentJob(jobs)?.id);
@@ -60,7 +65,7 @@ export function WorkerJobs({
                 <div className="mb-2 wrap-anywhere">
                   {job.host} · Started {formatClockTime(job.startedAt)}
                 </div>
-                {job.command && (
+                {!partial && job.command && (
                   <div className="mb-2 flex items-start gap-2">
                     <code className="min-w-0 flex-1 font-mono whitespace-pre-wrap text-foreground wrap-anywhere">
                       {job.command}
@@ -68,7 +73,13 @@ export function WorkerJobs({
                     <CopyButton command={job.command} testId="job-command-copy" />
                   </div>
                 )}
-                {job.tail ? <JobOutput output={job.tail} /> : <p>No output</p>}
+                {partial ? (
+                  <p role="status">Loading the output…</p>
+                ) : job.tail ? (
+                  <JobOutput output={job.tail} />
+                ) : (
+                  <p>No output</p>
+                )}
               </div>
             )}
           </details>

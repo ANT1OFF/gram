@@ -18,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import { RoutineRegistry, type RoutineRegistryShape } from "../embedding/routine-registry.ts";
 import { hasGit } from "../git/test-repo.ts";
 import { workerThreadId } from "../orchestration/outbox.ts";
 import { Orchestration } from "../orchestration/service.ts";
@@ -971,4 +972,143 @@ describe.skipIf(!hasGit)("routines: seventh review, recovery as admitted", () =>
       }),
     SLOW,
   );
+});
+
+const heldRelease = (scenario: "denied" | "restart" | "retry" | "late" | "timeout" | "slot") =>
+  Effect.gen(function* () {
+    const restart = scenario === "restart" || scenario === "late";
+    const outage = scenario !== "denied" && scenario !== "restart";
+    const world = yield* makeWorld;
+    world.owners = new Map([["local", "person-1"]]);
+    let allowed: boolean | undefined = true;
+    let asked = 0;
+    const shape: RoutineRegistryShape = {
+      outside: Effect.succeed(true),
+      mayRun: () =>
+        Effect.sync(() => {
+          asked++;
+          return allowed;
+        }),
+      watchedSince: () => undefined,
+      changed: Effect.void,
+      serve: () => Effect.void,
+    };
+    let id = "";
+    let workspace!: WorkspaceId;
+    yield* withServer(
+      world,
+      Effect.gen(function* () {
+        const opened = yield* openOrchestrator(world);
+        workspace = opened.workspaceId;
+        const session = yield* atAutonomy(opened.thread, "full", {
+          maxConcurrentWorkers: scenario === "slot" ? 3 : 8,
+          workerModels: [{ agent: "claude", model: "fake-opus", default: true }],
+        });
+        const healthy = yield* spawn(session, { feature: "healthy" });
+        yield* output(healthy.session, "early");
+        const routine = yield* workerRoutine(workspace, opened.project.id);
+        id = routine.id;
+        yield* TestClock.adjust("55 minutes");
+        const failed = yield* spawn(session, { feature: "failed" });
+        yield* failBeforeOutput(failed.session, failed.thread.id);
+        yield* TestClock.adjust("5 minutes");
+        const held = yield* ranAfter(id, 0);
+        expect(held.lastRun?.outcome).toBe("held");
+        expect(asked).toBe(1);
+        allowed = outage ? undefined : false;
+        if (scenario !== "restart") {
+          yield* output(healthy.session, "later");
+          yield* settle;
+          if (outage) {
+            yield* waitReal(
+              "release checked",
+              Effect.sync(() => (asked === 2 ? true : undefined)),
+            );
+            expect(yield* workersOf(id)).toHaveLength(0);
+            if (scenario === "late") return;
+            if (scenario === "slot") {
+              yield* spawn(session, { feature: "busy" });
+              yield* TestClock.adjust("1 minute");
+              yield* waitReal(
+                "waiting for a slot",
+                outboxOf(workspace).pipe(Effect.map((o) => o.heldBriefs?.[0]?.waitsForSlot)),
+              );
+              expect((yield* outboxOf(workspace)).heldBriefs?.[0]?.permissionSince).toBeUndefined();
+              return;
+            }
+            if (scenario === "timeout") {
+              for (let minute = 1; minute <= 10; minute++) {
+                yield* TestClock.adjust("1 minute");
+                yield* settle;
+                expect(asked).toBe(2 + minute);
+              }
+              expect((yield* routineNow(id)).lastRun?.detail).toContain("host didn't answer");
+              expect(yield* workersOf(id)).toHaveLength(0);
+              expect((yield* outboxOf(workspace)).heldBriefs ?? []).toHaveLength(0);
+              return;
+            }
+            allowed = true;
+            yield* TestClock.adjust("1 minute");
+          }
+          yield* waitReal(
+            "released",
+            outboxOf(workspace).pipe(Effect.map((o) => (o.heldBriefs ?? []).length === 0)),
+          );
+          expect(asked).toBe(outage ? 3 : 2);
+          expect(yield* workersOf(id)).toHaveLength(outage ? 1 : 0);
+          if (!outage)
+            expect((yield* routineNow(id)).lastRun?.detail).toContain("no longer has access");
+        }
+      }),
+    ).pipe(Effect.provideService(RoutineRegistry, shape));
+    if (scenario === "late") {
+      yield* TestClock.adjust("15 minutes");
+      allowed = true;
+    }
+    if (restart)
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          if (scenario === "late")
+            yield* waitReal(
+              "the overdue release before advancing the clock",
+              outboxOf(workspace).pipe(Effect.map((o) => (o.heldBriefs ?? []).length === 0)),
+            );
+          yield* TestClock.adjust("11 minutes");
+          yield* settle;
+          yield* waitReal(
+            "released",
+            outboxOf(workspace).pipe(Effect.map((o) => (o.heldBriefs ?? []).length === 0)),
+          );
+          if (scenario === "late") {
+            expect(asked).toBe(3);
+            expect(yield* workersOf(id)).toHaveLength(1);
+            return;
+          }
+          expect(asked).toBe(2);
+          expect((yield* routineNow(id)).lastRun?.outcome).toBe("failed");
+          expect(yield* workersOf(id)).toHaveLength(0);
+        }),
+      ).pipe(Effect.provideService(RoutineRegistry, shape));
+  });
+
+describe("a held automatic run", () => {
+  it.effect(
+    "asks again after fifteen minutes offline and starts once on yes",
+    () => heldRelease("late"),
+    SLOW,
+  );
+  it.effect(
+    "asks each minute through the tenth before failing without an answer",
+    () => heldRelease("timeout"),
+    SLOW,
+  );
+  it.effect(
+    "clears the permission wait while waiting for a worker slot",
+    () => heldRelease("slot"),
+    SLOW,
+  );
+  it.effect("tries again after a missing answer", () => heldRelease("retry"), SLOW);
+  it.effect("is not released when its model recovers", () => heldRelease("denied"), SLOW);
+  it.effect("is not released after a restart", () => heldRelease("restart"), SLOW);
 });

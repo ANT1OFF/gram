@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import { fileURLToPath } from "node:url";
 import { isCaptureFile } from "../attachments/attachments.ts";
 import { findUserMessages, type ThreadStoreShape } from "../persistence/thread-store.ts";
+import { sourcesOfMessage, type WordsSource } from "../persistence/words-sources.ts";
 
 /** How many of the user's answers to worker questions one call may attach. */
 export const USER_ANSWERS_MAX = 5;
@@ -131,7 +132,7 @@ export const withBriefFooter = (brief: string, footer: string | undefined): stri
 /**
  * `text` with the latest `count` of the user's messages in `caller`'s transcript after it, for
  * `tool`. Refused for a caller that isn't an orchestrator, when it has none, and when they are
- * longer together than `USER_WORDS_MAX`.
+ * longer together than `USER_WORDS_MAX`. `copied` are whose they are.
  */
 export const attachUserWords = (
   store: Pick<ThreadStoreShape, "getThread" | "userMessagePage">,
@@ -139,9 +140,12 @@ export const attachUserWords = (
   caller: ThreadId,
   text: string,
   count: number | undefined,
-): Effect.Effect<string, AppToolError> =>
+): Effect.Effect<
+  { readonly text: string; readonly copied: ReadonlyArray<WordsSource> },
+  AppToolError
+> =>
   Effect.gen(function* () {
-    if (count === undefined || count === 0) return text;
+    if (count === undefined || count === 0) return { text, copied: [] };
     const thread = yield* store
       .getThread(caller)
       .pipe(Effect.mapError(() => new AppToolError({ tool, message: "Your thread is gone." })));
@@ -152,13 +156,14 @@ export const attachUserWords = (
           "`userMessages` attaches the user's messages from an orchestrator's conversation; this thread isn't one. Quote what the recipient needs in `text`.",
       });
     }
-    const words = userMessagesOf(
-      yield* findUserMessages(store, caller, {
-        from: "newest",
-        count,
-        keep: (message) => userMessagesOf([message]).length > 0,
-      }),
-    ).slice(-count);
+    const messages = (yield* findUserMessages(store, caller, {
+      from: "newest",
+      count,
+      keep: (message) => userMessagesOf([message]).length > 0,
+    }))
+      .filter((message) => userMessagesOf([message]).length > 0)
+      .slice(-count);
+    const words = userMessagesOf(messages);
     if (words.length === 0) {
       return yield* new AppToolError({
         tool,
@@ -173,5 +178,5 @@ export const attachUserWords = (
         message: `The user's latest ${words.length === 1 ? "message is" : `${words.length} messages are`} ${length} characters, more than the ${USER_WORDS_MAX} one call attaches. Attach fewer, or tell the worker what it needs from them.`,
       });
     }
-    return withUserWords(text, words);
+    return { text: withUserWords(text, words), copied: messages.flatMap(sourcesOfMessage) };
   });

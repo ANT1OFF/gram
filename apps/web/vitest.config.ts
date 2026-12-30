@@ -2,6 +2,8 @@ import { fileURLToPath } from "node:url";
 import type { Plugin } from "vite";
 import { defineProject } from "vitest/config";
 
+import { nodeUnits } from "../../tools/check/node-units.mjs";
+
 /**
  * Keeps modules that call `import.meta.glob` out of Vitest's on-disk module cache. The cache keys
  * a module on its own source, but a glob expands to whichever files match when it is transformed,
@@ -26,7 +28,9 @@ export default defineProject({
   test: {
     name: "web",
     environment: "node",
-    include: ["src/**/*.test.{ts,tsx}", "scripts/**/*.test.mjs"],
-    setupFiles: ["./src/test-setup.ts"],
+    projects: nodeUnits(import.meta.dirname, {
+      include: ["src/**/*.test.{ts,tsx}", "scripts/**/*.test.mjs"],
+      setupFiles: ["./src/test-setup.ts"],
+    }),
   },
 });

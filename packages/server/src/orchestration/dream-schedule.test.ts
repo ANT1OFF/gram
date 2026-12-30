@@ -1,7 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_CHARTER,
+  type Dream,
   type DreamId,
+  InvalidState,
   type OrchestratorCharter,
   type ThreadId,
   type WorkspaceId,
@@ -39,15 +41,20 @@ const fixture = (charter: Partial<OrchestratorCharter>) =>
     };
     yield* store.putWorkspace(state);
     const started: Array<number> = [];
+    const told: Array<number> = [];
     let refuse: string | undefined;
+    let refuseForGood: string | undefined;
     const schedule = makeMemoryUpdateSchedule({
       store,
       discard: () => Effect.void,
+      changed: () => Effect.sync(() => void told.push(told.length)),
       gate: () => Effect.succeed(undefined),
       start: () =>
         Effect.gen(function* () {
           if (refuse !== undefined)
             return yield* Effect.fail(new AutomaticDreamDeferred({ message: refuse }));
+          if (refuseForGood !== undefined)
+            return yield* Effect.fail(new InvalidState({ message: refuseForGood }));
           started.push(started.length);
         }),
     });
@@ -100,6 +107,10 @@ const fixture = (charter: Partial<OrchestratorCharter>) =>
       began,
       count,
       pass,
+      told: () => told.length,
+      refuseForGoodWith: (why: string | undefined) => {
+        refuseForGood = why;
+      },
       refuseWith: (why: string | undefined) => {
         refuse = why;
       },
@@ -228,8 +239,63 @@ describe("automatic memory updates wait for both time and activity", () => {
         f.refuseWith("Waiting for the selected memory update model to become available.");
         expect(yield* f.pass).toBe(false);
         expect((yield* f.schedule.status(WS)).detail).toContain("model");
+        // An open page hears of it once, not at every check.
+        expect(f.told()).toBe(1);
+        expect(yield* f.pass).toBe(false);
+        expect(f.told()).toBe(1);
         f.refuseWith(undefined);
         expect(yield* f.pass).toBe(true);
+      }),
+    ),
+  );
+});
+
+const failed = (id: string, at: number, extra: Partial<Dream> = {}): Dream => ({
+  ...syntheticDream(id as DreamId, WS),
+  status: "failed",
+  failure: "agent_error",
+  createdAt: at,
+  endedAt: at,
+  ...extra,
+});
+
+describe("the status line after an update that didn't work", () => {
+  it.effect("says a failed one counts for the time, with what to do", () =>
+    withStore(
+      Effect.gen(function* () {
+        const f = yield* fixture({ automaticDreamThreshold: 1 });
+        yield* f.learned();
+        yield* TestClock.setTime(30 * HOUR);
+        yield* f.store.putDream(failed("dream-failed", 29 * HOUR));
+        expect(yield* f.pass).toBe(false);
+        expect((yield* f.schedule.status(WS)).detail).toBe(
+          "The last update failed, and counts for the time until the next one. Update now tries it sooner.",
+        );
+        yield* f.store.putDream(
+          failed("dream-signed-out", 29 * HOUR + 1, { nextStep: "Check its sign-in." }),
+        );
+        expect((yield* f.schedule.status(WS)).detail).toContain("next one. Check its sign-in.");
+        yield* f.began(29 * HOUR + 2);
+        expect((yield* f.schedule.status(WS)).detail).toBe("Each update waits for your review.");
+      }),
+    ),
+  );
+
+  it.effect("says a refused start counts, until a newer update has more to say", () =>
+    withStore(
+      Effect.gen(function* () {
+        const f = yield* fixture({ automaticDreamThreshold: 1 });
+        yield* f.learned();
+        yield* TestClock.setTime(25 * HOUR);
+        f.refuseForGoodWith("Synthetic refusal.");
+        yield* f.pass;
+        expect((yield* f.schedule.status(WS)).detail).toBe(
+          "Synthetic refusal. That counts as this update, so the next one waits.",
+        );
+        f.refuseForGoodWith(undefined);
+        expect(yield* f.pass).toBe(false);
+        yield* f.store.putDream(failed("dream-failed", 26 * HOUR));
+        expect((yield* f.schedule.status(WS)).detail).toContain("The last update failed");
       }),
     ),
   );

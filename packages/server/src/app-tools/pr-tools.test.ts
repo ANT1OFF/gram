@@ -14,6 +14,7 @@ import { EventHub } from "../events/event-hub.ts";
 import { GitStatePublisher } from "../git/publisher.ts";
 import { RunMonitor } from "../git/run-monitor.ts";
 import { eventually, hasGit, removeDir, run } from "../git/test-repo.ts";
+import { markGithubRelayed } from "../embedding/github-relay.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
@@ -22,6 +23,7 @@ import {
   current,
   ghCalls,
   ghDirs,
+  ghTokens,
   type GhReply,
   ok,
   gh,
@@ -626,9 +628,13 @@ describe.skipIf(!hasGit)("run_monitor", () => {
       gh.answer = () => ({ ...ok, stdout: JSON.stringify(runJson(99, "completed", "success")) });
       ghCalls.length = 0;
       ghDirs.length = 0;
-      yield* monitor.poll;
+      ghTokens.length = 0;
+      markGithubRelayed(true);
+      yield* monitor.poll.pipe(Effect.ensuring(Effect.sync(() => markGithubRelayed(false))));
       expect(viewsOf(99)).toBe(1);
       expect(ghDirs).toEqual([kept.thread.checkout.path]);
+      // Nothing else tells Gram that the run ended, so a front may not drop the read.
+      expect(ghTokens).toEqual([`gram-awaited:${kept.thread.id}`]);
       const told = yield* eventually(
         "the run's message",
         Effect.sync(() => sentTo(fake, kept.thread.id).find((text) => text.includes("#99"))),

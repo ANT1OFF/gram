@@ -1,8 +1,8 @@
-import { SPEECH_MODEL_FOR_STOP, type SpeechPerformance } from "@gram/contracts";
+import { SPEECH_MODEL_FOR_STOP, SpeechRefused, type SpeechPerformance } from "@gram/contracts";
 import { describe, expect, it, vi } from "vitest";
 
 import { inOrder } from "./lifecycle";
-import { committedText, rememberedTarget } from "./use-dictation";
+import { committedText, installedTarget, rememberedTarget } from "./use-dictation";
 
 const api = (installed: () => readonly SpeechPerformance[]) => {
   const speechStatus = vi.fn(async (model: string) => ({
@@ -48,6 +48,35 @@ describe("the remembered target", () => {
     installed = [];
     target.forget();
     expect(await target.check("balanced")).toMatchObject({ ok: false });
+  });
+});
+
+const knowing = (known: readonly SpeechPerformance[], installed: readonly SpeechPerformance[]) =>
+  ({
+    speechStatus: async (model: string) => {
+      const stop = (["responsive", "balanced", "efficient"] as const).find(
+        (each) => SPEECH_MODEL_FOR_STOP[each] === model,
+      )!;
+      if (!known.includes(stop))
+        throw new SpeechRefused({ model, reason: "unknown-model", message: "Update the app." });
+      return { installed: installed.includes(stop) ? {} : undefined };
+    },
+  }) as unknown as Parameters<typeof installedTarget>[0];
+
+describe("an app older than the page it shows", () => {
+  it("says what the app says when it doesn't know the page's model", async () => {
+    expect(await installedTarget(knowing([], []), "balanced")).toEqual({
+      ok: false,
+      code: "unavailable",
+      message: "Update the app.",
+    });
+  });
+
+  it("dictates with an installed model the app does know", async () => {
+    expect(await installedTarget(knowing(["efficient"], ["efficient"]), "balanced")).toMatchObject({
+      ok: true,
+      target: { performance: "efficient" },
+    });
   });
 });
 

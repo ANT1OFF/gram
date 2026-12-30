@@ -140,6 +140,7 @@ const conversationOf = (
           }
         : message,
     ),
+    ...(Array.isArray(answer["takenOver"]) ? { takenOver: answer["takenOver"] } : {}),
   });
 };
 

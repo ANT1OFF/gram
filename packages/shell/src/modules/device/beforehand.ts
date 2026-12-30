@@ -13,11 +13,15 @@ export interface Allowance {
  * it. Nothing a server says makes one, widens it or lengthens it.
  */
 export interface AllowedBeforehand {
-  /** Whether a folder lent to the workspace has one: it then stays connected while they are away. */
+  /** Whether anything in the workspace has one: it then stays connected while they are away. */
   readonly any: (workspace: string) => boolean;
-  /** Asked for each request. `undefined` allows nothing, and so does a failure. */
+  /**
+   * Asked for each request, with the thread that makes it by the server's word. `undefined` allows
+   * nothing, and so does a failure.
+   */
   readonly allow: (
     workspace: string,
     folder: Pick<GateFolder, "path"> & { readonly id: string },
+    thread: { readonly id: string },
   ) => Promise<Allowance | undefined>;
 }

@@ -183,6 +183,7 @@ const dialAsDevice = (port: number, path: string, headers: Record<string, string
               "device.files.list": () => Effect.die("not in this test"),
               "device.files.read": () => Effect.die("not in this test"),
               "device.app": () => Effect.die("not in this test"),
+              "device.asked": () => Effect.succeed({ asking: false }),
               "device.cancel": () => Effect.void,
               "device.token": () => Effect.die("not in this test"),
             }),
@@ -252,7 +253,7 @@ describe("a device's dial", () => {
       }),
     );
 
-    it.effect("lists the device's tools to sessions that aren't a worker's", () =>
+    it.effect("lists the device's tools to every session, and apps to all but a worker's", () =>
       Effect.gen(function* () {
         const registry = yield* AppToolRegistry;
         const names = (audience: "plain" | "orchestrator" | "worker") =>
@@ -263,7 +264,7 @@ describe("a device's dial", () => {
         const all = ["device_app", "device_list_files", "device_read_file", "device_run"];
         expect(names("plain")).toEqual(all);
         expect(names("orchestrator")).toEqual(all);
-        expect(names("worker")).toEqual([]);
+        expect(names("worker")).toEqual(all.slice(1));
       }),
     );
   });

@@ -1,5 +1,13 @@
 // @vitest-environment happy-dom
-import { DEFAULT_SETTINGS, DEFAULT_SPEECH_MODEL, SPEECH_ACCURATE_MODELS } from "@gram/contracts";
+import {
+  DEFAULT_SETTINGS,
+  DEFAULT_SPEECH_MODEL,
+  type DesktopSpeech,
+  SPEECH_ACCURATE_MODELS,
+  type SpeechModels,
+  type SpeechModelsAnswer,
+  type SpeechModelsRequest,
+} from "@gram/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -9,6 +17,7 @@ import { ApiProvider } from "@/api/context";
 import { createMockApi } from "@/api/mock";
 import { useServerSettings } from "@/settings-sync/store";
 
+import { microphone } from "./capture";
 import { useDictation } from "./use-dictation";
 
 const setup = (voice: { readonly mode: "live" | "accurate" } = { mode: "live" }) => {
@@ -51,6 +60,110 @@ afterEach(() => {
   cleanup();
   delete window.gramMock;
   useServerSettings.setState({ settings: undefined });
+});
+
+/** The page of a hosted site, whose app asks the person itself and answers `said`. */
+const onHostedSite = (mode: "live" | "accurate", said: SpeechModelsAnswer) => {
+  const made = setup({ mode });
+  const ask = vi.fn(async (_request: SpeechModelsRequest) => said);
+  const letGo = new Set<() => void>();
+  const bridge = made.api.speechBridge;
+  const speech: DesktopSpeech = {
+    open: (request) => bridge.open(request),
+    prewarm: (model, performance) => bridge.prewarm(model, performance),
+    microphoneAccess: () => bridge.microphoneAccess(),
+    requestMicrophoneAccess: () => bridge.requestMicrophoneAccess(),
+    openMicrophoneSettings: () => bridge.openMicrophoneSettings(),
+    models: { ask } as unknown as SpeechModels,
+    onLetGo: (told) => {
+      letGo.add(told);
+      return () => letGo.delete(told);
+    },
+  };
+  Object.assign(window, { gramHostedSite: { speech } });
+  made.hook.rerender();
+  return { ...made, ask, letGo };
+};
+
+describe("a hosted site's dictation", () => {
+  afterEach(() => Reflect.deleteProperty(window, "gramHostedSite"));
+
+  const every = {
+    to: "download",
+    models: [DEFAULT_SPEECH_MODEL],
+    optional: SPEECH_ACCURATE_MODELS,
+  };
+
+  it("has the app ask before the first download, and downloads nothing on a no", async () => {
+    const { ask, install, hook } = onHostedSite("accurate", "none");
+    act(() => hook.result.current.toggle());
+    await waitFor(() => expect(ask).toHaveBeenCalledExactlyOnceWith(every));
+    await act(async () => {});
+    expect(install).not.toHaveBeenCalled();
+    expect(hook.result.current.fetch).toBeUndefined();
+  });
+
+  it("has it asked for a held key too, only once the hold is one", async () => {
+    const { ask, install, hook, startProvisionally } = onHostedSite("accurate", "none");
+    await startProvisionally();
+    expect(ask).not.toHaveBeenCalled();
+    act(() => hook.result.current.confirm());
+    await waitFor(() => expect(ask).toHaveBeenCalledOnce());
+    expect(install).not.toHaveBeenCalled();
+  });
+
+  it("fetches Live alone when that is chosen, and keeps to it", async () => {
+    const { install, hook } = onHostedSite("accurate", "models");
+    act(() => hook.result.current.toggle());
+    await waitFor(() => expect(hook.result.current.fetch).toEqual({ stage: "ready" }));
+    expect(install.mock.calls.map(([id]) => id)).toEqual([DEFAULT_SPEECH_MODEL]);
+    expect(useServerSettings.getState().settings?.voice?.mode).toBe("live");
+  });
+
+  it("fetches both when both are chosen", async () => {
+    const { install, hook } = onHostedSite("accurate", "all");
+    act(() => hook.result.current.toggle());
+    await waitFor(() =>
+      expect(install.mock.calls.map(([id]) => id)).toEqual([
+        DEFAULT_SPEECH_MODEL,
+        ...SPEECH_ACCURATE_MODELS,
+      ]),
+    );
+  });
+
+  it("lets the microphone go when the app says so, with no composer left on the page", async () => {
+    const { hook, letGo } = onHostedSite("live", "all");
+    const released = vi.spyOn(microphone, "letGo");
+    hook.unmount();
+    expect(letGo.size).toBe(1);
+    for (const told of letGo) told();
+    expect(released).toHaveBeenCalledOnce();
+    released.mockRestore();
+  });
+
+  it("leaves the microphone alone on a composer's focus, which is no press", async () => {
+    const { api, hook } = setup();
+    const ready = vi.spyOn(microphone, "ready").mockImplementation(() => undefined);
+    const access = vi.spyOn(api.speechBridge, "microphoneAccess");
+    act(() =>
+      useServerSettings.setState({
+        settings: { ...DEFAULT_SETTINGS, voice: { mode: "live", keepMicrophoneReady: true } },
+      }),
+    );
+    act(() => hook.result.current.prewarm());
+    await waitFor(() => expect(ready).toHaveBeenCalledOnce());
+
+    Object.assign(window, { gramHostedSite: { speech: api.speechBridge } });
+    try {
+      access.mockClear();
+      act(() => hook.result.current.prewarm());
+      expect(access).not.toHaveBeenCalled();
+      expect(ready).toHaveBeenCalledOnce();
+    } finally {
+      Reflect.deleteProperty(window, "gramHostedSite");
+      ready.mockRestore();
+    }
+  });
 });
 
 describe("dictation used before its model is here", () => {

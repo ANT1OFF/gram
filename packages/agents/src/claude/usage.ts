@@ -81,6 +81,8 @@ export const makeUsageLedger = (
   let sessionModel: string | undefined;
   const contextWindows = new Map<string, number>();
   let anyWindow: number | undefined;
+  let compactWindow: number | undefined;
+  let compactsAt: number | undefined;
   const requests = new Map<string, TokenUsage>();
   const splits = new Map<string, CacheWriteSplit>();
   let turnTokens: TokenUsage | undefined;
@@ -120,7 +122,11 @@ export const makeUsageLedger = (
     costUsd?: number,
     cacheWrites: CacheWriteSplit | undefined = turnSplit(),
   ): UsageEvent => {
-    const contextWindow = mainModel === undefined ? anyWindow : ofMainModel(contextWindows);
+    const modelWindow = mainModel === undefined ? anyWindow : ofMainModel(contextWindows);
+    const contextWindow =
+      compactWindow === undefined
+        ? modelWindow
+        : Math.min(compactWindow, modelWindow ?? compactWindow);
     const rate =
       costUsd !== undefined || mainModel === undefined
         ? undefined
@@ -135,6 +141,7 @@ export const makeUsageLedger = (
       type: "usage",
       tokens,
       ...(contextWindow === undefined ? {} : { contextWindow }),
+      ...(compactsAt === undefined ? {} : { compactsAt }),
       ...(contextTokens === undefined ? {} : { contextTokens }),
       ...cost,
       ...(cacheWrites === undefined ? {} : { cacheWrites }),
@@ -205,7 +212,16 @@ export const makeUsageLedger = (
       mainModel = model ?? mainModel;
     },
     setSessionModel: (model: string) => {
+      if (model !== sessionModel) {
+        compactWindow = undefined;
+        compactsAt = undefined;
+      }
       sessionModel = model;
+    },
+    setCompactWindow: (model: string, window: number, threshold?: number) => {
+      if (model !== sessionModel || !(window > 0)) return;
+      compactWindow = Math.trunc(window);
+      compactsAt = threshold !== undefined && threshold > 0 ? Math.trunc(threshold) : undefined;
     },
     setAdvertisedRate: (rate: number | undefined) => {
       advertised = rate;

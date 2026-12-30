@@ -228,7 +228,8 @@ describe("what the ask says", () => {
     expect(view.server).toBe("https://gram.example.com");
     expect(view.folderPath).toBe("/home/ada/code/app");
     expect(view.grantLine).toBe("You wrote to this thread from this Mac at 14:02.");
-    expect(view.says.map((item) => item.label)).toEqual(["Why", "Thread", "Workspace"]);
+    expect(view.says.map((item) => item.label)).toEqual(["Thread", "Workspace"]);
+    expect(view.agentSays?.pieces).toEqual([{ kind: "text", text: "To check" }]);
     expect(view.says.filter((item) => item.behind).map((item) => item.label)).toEqual([
       "Workspace",
     ]);
@@ -236,7 +237,7 @@ describe("what the ask says", () => {
     expect(view.warnings).toEqual(
       expect.arrayContaining([
         "This has characters you can't see, drawn as codes.",
-        `${WRITER_UNKNOWN}, so you are asked each time here. A new thread isn't affected.`,
+        `${WRITER_UNKNOWN}. That can steer what its agent does here, for as long as your yes lasts.`,
       ]),
     );
     expect(view.facts).toEqual(
@@ -249,19 +250,25 @@ describe("what the ask says", () => {
     const warned = (more: Partial<AskRequest>) =>
       askView({ request: { ...request("r1"), ...more }, machine: "this Mac" }).warnings;
     expect(warned({ othersWrote: false, anotherPerson: true })).toEqual([]);
-    const each = "so you are asked each time here. A new thread isn't affected.";
-    expect(warned({ othersWrote: true })).toEqual([`${WRITER_UNKNOWN}, ${each}`]);
+    const lasts = "That can steer what its agent does here, for as long as your yes lasts.";
+    expect(warned({ othersWrote: true })).toEqual([`${WRITER_UNKNOWN}. ${lasts}`]);
     expect(warned({ othersWrote: true, anotherPerson: true })).toEqual([
-      `${ANOTHER_PERSON}, ${each}`,
+      `${ANOTHER_PERSON}. ${lasts}`,
     ]);
     const { approval } = request("r1");
     const app = { othersWrote: true, approval: { ...approval, kind: "app" } } as const;
-    const lasts = "That can steer what its agent does here, for as long as your yes lasts.";
     expect(warned(app)).toEqual([`${WRITER_UNKNOWN}. ${lasts}`]);
     expect(warned({ ...app, anotherPerson: true })).toEqual([`${ANOTHER_PERSON}. ${lasts}`]);
     expect(warned({ ...app, othersWrote: false })).toEqual([]);
     for (const said of [...warned(app), ...warned({ othersWrote: true })])
       expect(said).not.toMatch(/command|running/);
+  });
+
+  it("says when they wrote there only where this app vouches for it", () => {
+    const view = askView({ request: { ...request("r1"), grantIssuedAt: 0 }, machine: "this Mac" });
+    expect(view.grantLine).toBe(
+      "You haven't written to this thread from here in the last few minutes.",
+    );
   });
 
   it("shows a read's real path and size, and never a clean bill for a command", () => {
@@ -451,12 +458,12 @@ describe("a longer yes beside the plain one", () => {
     }
   });
 
-  it("isn't offered, or taken, when someone else wrote in the thread too", async () => {
-    const { queue, fake, clock, confirms, show } = await offeredChoices(true);
-    expect(fake.choices).toEqual([undefined]);
+  it("is offered, and taken, when someone else wrote in the thread too", async () => {
+    const { queue, fake, clock, confirms, answer, show } = await offeredChoices(true);
+    expect(fake.choices).toEqual([["For an hour", "Always"]]);
     clock.at = ASK_ARM_MS;
     queue.answered(show, "choice-0");
-    expect(confirms).toHaveLength(0);
-    expect(queue.waiting()).toBe(1);
+    confirms[0]!(true);
+    expect(await answer).toMatchObject({ allowed: true });
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ThreadId } from "@gram/contracts";
+import { ThreadId } from "@gram/contracts/core";
 import { withInterruptNote } from "./cut-off.ts";
 
 describe("an interrupting steer's note", () => {

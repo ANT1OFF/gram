@@ -51,6 +51,23 @@ const plain = (res: ServerResponse, status: number, text: string) => {
   res.end(text);
 };
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
+
+const listsThreads = (body: string) => {
+  try {
+    const call: unknown = JSON.parse(body);
+    return (
+      isRecord(call) &&
+      call["method"] === "tools/call" &&
+      isRecord(call["params"]) &&
+      call["params"]["name"] === "list_threads"
+    );
+  } catch {
+    return false;
+  }
+};
+
 interface Waiting {
   readonly res: ServerResponse;
   delivered: boolean;
@@ -97,19 +114,33 @@ export const makeAppToolsTunnel: Effect.Effect<HostAppTools, never, Scope.Scope>
         }
         const id = randomUUID();
         waiting.set(id, { res, delivered: false });
-        res.once("close", () => {
+        const body = Buffer.concat(chunks).toString("utf8");
+        const cancel = () => {
           const each = waiting.get(id);
           waiting.delete(id);
           if (each === undefined || res.writableFinished) return;
           if (each.delivered)
             Queue.offerUnsafe(calls, { id, method: "POST", headers: {}, body: "", cancel: true });
           else dropped.add(id);
-        });
+        };
+        if (method === "POST" && listsThreads(body)) {
+          const deadline = setTimeout(() => {
+            if (!waiting.has(id)) return;
+            cancel();
+            plain(
+              res,
+              504,
+              "list_threads received no answer from Gram within 15 seconds. Try again.",
+            );
+          }, 15_000);
+          res.once("close", () => clearTimeout(deadline));
+        }
+        res.once("close", cancel);
         Queue.offerUnsafe(calls, {
           id,
           method: method,
           headers,
-          body: Buffer.concat(chunks).toString("utf8"),
+          body,
         });
       });
     };

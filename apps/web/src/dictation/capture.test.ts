@@ -393,6 +393,27 @@ describe("the microphone", () => {
     expect(track.stop).toHaveBeenCalledOnce();
   });
 
+  it("lets go at once when it is told to, ready or in use, and stays shut", async () => {
+    const audio = await fakeWebAudio();
+    const microphone = createMicrophone();
+    microphone.keepReady(true);
+    const ready = await microphone.start(() => {});
+    ready.stop();
+    expect(audio.track.stop).not.toHaveBeenCalled();
+    microphone.letGo();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(audio.track.stop).toHaveBeenCalledOnce();
+
+    const heard: Float32Array[] = [];
+    const used = await microphone.start((samples) => heard.push(samples));
+    microphone.letGo();
+    used.stop();
+    await vi.advanceTimersByTimeAsync(KEEP_READY_MS);
+    expect(audio.track.stop).toHaveBeenCalledTimes(2);
+    expect(audio.getUserMedia).toHaveBeenCalledTimes(2);
+    expect(heard).toEqual([]);
+  });
+
   it("doesn't time out under a dictation, and reopens a stream that ended while held", async () => {
     const { track, getUserMedia } = await fakeWebAudio();
     const microphone = createMicrophone();

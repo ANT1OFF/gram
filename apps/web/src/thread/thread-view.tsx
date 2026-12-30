@@ -23,6 +23,7 @@ import { Hint } from "@/components/hint";
 import { Button } from "@/components/ui/button";
 import { Composer } from "@/composer/composer";
 import { EditBanner } from "@/composer/edit-banner";
+import { PutBackNote } from "@/composer/put-back-note";
 import { UndoLine } from "@/inbox/inbox-line";
 import { useShortcut } from "@/keyboard/registry";
 import { targetBadge } from "@/panels/pr-identity";
@@ -106,6 +107,9 @@ import { SnoozeChip } from "./snooze-chip";
 import { BrowserChip } from "./browser-chip";
 import { ThreadHydrationProvider } from "./thread-hydration";
 import { HeaderWakeChip } from "./wake-chip";
+import { UnsentWords } from "./unsent-words";
+import { useResumeOutgoing } from "./use-outgoing";
+import { useThreadBeforeList } from "./use-thread-before-list";
 
 const SentNotice = lazy(async () => ({
   default: (await import("./sent-notice")).SentNotice,
@@ -179,7 +183,8 @@ function ThreadPane({
   const titlebarThread = useTitlebarThread();
   const titlebarSlot = useTitlebarSlot((s) => s.slot);
   const detail = useThreadsStore((s) => s.statusDetail[threadId]);
-  const ready = useThreadsStore((s) => s.ready);
+  const current = useThreadsStore((s) => s.current);
+  useThreadBeforeList(threadId);
   const phase = useThreadFeed(threadId, (s) => s.phase);
   const tracing = useTraceViewStore((s) => (beside === undefined ? s.open[threadId] : undefined));
   const trace = traceBody.useModule(tracing !== undefined);
@@ -213,6 +218,7 @@ function ThreadPane({
     [threadId],
   );
 
+  useResumeOutgoing();
   useBackToOrchestrator(threadId, focused && beside === undefined);
 
   const scope = useActivityScope(threadId);
@@ -275,7 +281,13 @@ function ThreadPane({
     focused,
   );
 
-  if (phase === "gone" || (!summary && ready)) return <ThreadGone threadId={threadId} />;
+  if (current && (phase === "gone" || !summary))
+    return (
+      <>
+        <ThreadGone threadId={threadId} />
+        <UnsentWords threadId={threadId} />
+      </>
+    );
   if (!summary) {
     return (
       <div className="flex flex-1 items-center justify-center text-reading text-muted-foreground">
@@ -594,6 +606,7 @@ function ThreadPane({
             <MergedCleanupNotice threadId={threadId} />
             <LapsedConnectorsNotice threadId={threadId} />
             <EditBanner threadId={threadId} />
+            <PutBackNote threadId={threadId} />
             <PinnedDocChip threadId={threadId} />
             {beside?.readOnly !== true && !simple && (
               <PrStrip threadId={threadId} focused={focused} />

@@ -23,10 +23,11 @@ import {
   profileModelRefusal,
 } from "@gram/contracts";
 import * as Cause from "effect/Cause";
+import { changeHolds } from "../../persistence/words-sources.ts";
+import { FOOTER, routineText, type TextKey, textsOf } from "../../persistence/workspace-texts.ts";
 import * as Effect from "effect/Effect";
 import type { SettingsAuditEntry } from "../../persistence/thread-store.ts";
 import { holdsNoGate, orchestratorGateRefusal } from "../gate-needs.ts";
-import { withNotes } from "../outbox.ts";
 import {
   admittedForRole,
   gateNeedsReason,
@@ -46,6 +47,7 @@ import {
   underKeysOf,
 } from "./kit.ts";
 import type { OrchestrationShape } from "./shape.ts";
+import { tellNotes, type ToldNote } from "./tell-notes.ts";
 import type { Digests } from "./digests.ts";
 import { randomUUID } from "node:crypto";
 import type { OutboxState } from "../outbox.ts";
@@ -126,51 +128,59 @@ const charterChangeNotes = (
     | "heavySteps"
   >,
   after: OrchestratorCharter,
-): ReadonlyArray<string> => {
-  const notes: Array<string> = [];
+): ReadonlyArray<ToldNote> => {
+  const notes: Array<ToldNote> = [];
+  const say = (tells: ReadonlyArray<TextKey>, text: string) => void notes.push({ text, tells });
   const footer = briefFooterOf(after);
   if (briefFooterOf(before) !== footer) {
-    notes.push(
+    say(
+      [FOOTER],
       footer === undefined
         ? "The user removed the worker brief footer: Gram appends nothing to briefs now, so put what a worker needs in its brief."
         : `The user changed your charter's ${footerLine(footer)}`,
     );
   }
   if ((before.routeAtLimit === true) !== (after.routeAtLimit === true)) {
-    notes.push(
+    say(
+      [],
       after.routeAtLimit === true
         ? `The user turned on your charter's ${ROUTE_AT_LIMIT_LINE}.`
         : "The user turned off offering another worker model at a limit: spawns stop at limits as before, with no alternatives.",
     );
   }
   if (packingLine(before) !== packingLine(after)) {
-    notes.push(
-      `The user changed your charter's line on where workers run: ${packingLine(after) ?? "a spawn with no `sandbox` runs on your machine, and a machine's own cap applies"}. Workers already running stay where they are.`,
+    say(
+      [],
+      `The user changed your charter's line on where workers run: ${packingLine(after)}. Workers already running stay where they are.`,
     );
   }
   const setByOrchestrator = heavyStepsSetOf(after)?.by === "orchestrator";
   if (heavyStepsOf(before) !== heavyStepsOf(after) && !setByOrchestrator) {
-    notes.push(
+    say(
+      [],
       heavyStepsOf(after) === "grow"
         ? "The user set heavy steps on shared machines to grow: when more workers ask for room than a machine runs, it is asked for the next size up."
         : "The user set heavy steps on shared machines to take turns: when more workers ask for room than a machine runs, the rest wait and are told when it is their turn.",
     );
   }
   if ((before.otherWorkerModels === true) !== (after.otherWorkerModels === true)) {
-    notes.push(
+    say(
+      [],
       after.otherWorkerModels === true
         ? `The user turned on your charter's ${OTHER_WORKER_MODELS_LINE}.`
         : "The user turned off other worker models: spawn workers only on the charter's worker models now.",
     );
   }
   if ((before.mergeDefault === "whenReady") !== (after.mergeDefault === "whenReady"))
-    notes.push(
+    say(
+      [],
       after.mergeDefault === "whenReady"
         ? "At full autonomy, Gram can now queue new main pull requests opened in the Create PR dialog for workers. Use spawn_worker holdMerge for work that must wait for your release."
         : "The user turned off automatic merging for worker pull requests. Gram removed automatically queued pull requests. Manual merges stay queued. Earlier pull requests need manual arming even if the setting is turned back on.",
     );
   if ((before.watchDefaultBranch === true) !== (after.watchDefaultBranch === true)) {
-    notes.push(
+    say(
+      [],
       after.watchDefaultBranch === true
         ? `The user turned on your charter's ${WATCH_DEFAULT_BRANCH_LINE}.`
         : "The user turned off watching the default branch after merges: you are no longer told when it turns red.",
@@ -178,7 +188,8 @@ const charterChangeNotes = (
   }
   if (routinesKey(before) !== routinesKey(after)) {
     const on = (after.routines ?? []).filter((routine) => routine.off !== true);
-    notes.push(
+    say(
+      on.flatMap(({ id }) => (id === undefined ? [] : [routineText(id)])),
       on.length === 0
         ? "The workspace's routines changed: none runs now."
         : `The workspace's routines changed. Now: ${on.map((routine) => `"${routine.name}" ${routineWhenText(routine)}`).join("; ")}.`,
@@ -356,7 +367,8 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
             here.unavailable,
             here.catalogue,
           );
-          yield* updateOutbox(workspaceId, (outbox) => [withNotes(outbox, [note]), undefined]);
+          const tells = [...textsOf(state).keys()].filter((key) => key.startsWith("model:"));
+          yield* tellNotes(kit, workspaceId, [{ text: note, tells }]);
           yield* wake(workspaceId, "the user changed the worker models", true);
         }
       }
@@ -369,7 +381,7 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
       }
       const changed = charterChangeNotes(prior, charter);
       if (holder !== undefined && changed.length > 0) {
-        yield* updateOutbox(workspaceId, (outbox) => [withNotes(outbox, changed), undefined]);
+        yield* tellNotes(kit, workspaceId, changed);
         yield* wake(workspaceId, "the user changed how workers are briefed or routed", true);
       }
       const connectorsChanged =
@@ -432,6 +444,8 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
           message: "Wait for the orchestrator switch before editing this workspace's charter.",
         });
 
+      const holds = yield* changeHolds;
+      yield* store.noteWorkspaceAct(workspaceId, holds);
       const computeWithIds = withIdsOf(compute);
       const { state, auditSeq, prior } = yield* underKeysOf(
         taskStartupLock,
@@ -471,6 +485,7 @@ export const makeCharter = (kit: OrchestrationKit, deps: CharterDeps) => {
       yield* workspacesChanged;
       yield* orchestrationChanged(workspaceId);
       yield* afterCharter(workspaceId, state, prior);
+      yield* store.noteWorkspaceAct(workspaceId, holds);
       return { state, auditSeq };
     }).pipe(Effect.uninterruptible);
 

@@ -13,7 +13,7 @@ import {
   type HostStopKept,
   hostServes,
 } from "@gram/contracts/host";
-import { isWipRefOf } from "@gram/git";
+import { isWipRefOf, WIP_LEASE_REFUSED } from "@gram/git";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -23,6 +23,8 @@ import type { RemoteHostsShape } from "./remote-hosts.ts";
 import type { HostGitConnection } from "./protocol.ts";
 import { SHARED_FLUSH_MS, STOP_CANCEL_MS } from "./budgets.ts";
 import type { HeardChanges } from "./stop-marks.ts";
+import { LEFT_OTHER_WORK } from "./stop.ts";
+import { unsavedCause } from "./unsaved-notices.ts";
 
 const TAKEN_BACK = "The stop was taken back meanwhile.";
 const SHARED_UNSENT =
@@ -173,6 +175,11 @@ export const remember = (
 ) => {
   const heard = new Map<ThreadId, Array<HeardChanges["folders"][number]>>();
   for (const work of kept) {
+    const cause = work.pushed ? undefined : unsavedCause(work.note);
+    if (cause !== undefined)
+      deps.hosts.stops.unsaved(id, { threadId: work.threadId, cwd: work.cwd, cause });
+    if (work.pushed && work.note !== LEFT_OTHER_WORK)
+      deps.hosts.stops.savedAgain(id, work.threadId, work.cwd);
     if (work.commit === undefined) continue;
     const saved = said.find(
       (answer) => answer.threadId === work.threadId && answer.cwd === work.cwd,
@@ -201,6 +208,32 @@ export const remember = (
     });
   }
   for (const [threadId, folders] of heard) deps.hosts.stops.changesHeard({ threadId, folders });
+};
+
+/**
+ * How a keep of a machine's folders went, as a log says it. `savedBefore` counts work it couldn't
+ * push that an earlier keep did, at the very commit: whoever stops a machine readies it first, and
+ * may have closed its way to the remote by the time its host is told to go. Work whose place at the
+ * remote holds other work now (`WIP_LEASE_REFUSED`) is missed.
+ */
+export const howKept = (
+  deps: Pick<StopResumeDeps, "hosts">,
+  id: HostId,
+  kept: ReadonlyArray<KeptWork>,
+) => {
+  const failed = kept.filter((work) => !work.pushed);
+  const savedBefore = failed.filter(
+    (work) =>
+      work.commit !== undefined &&
+      work.note !== WIP_LEASE_REFUSED &&
+      deps.hosts.stops.keptOf(id, work.threadId, work.cwd)?.commit === work.commit,
+  );
+  return {
+    kept: kept.length - failed.length,
+    savedBefore: savedBefore.length,
+    missed: failed.length - savedBefore.length,
+    ...(failed.length > 0 ? { notes: failed.map((work) => work.note) } : {}),
+  };
 };
 
 /**

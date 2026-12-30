@@ -1,15 +1,13 @@
-import { type ThreadId, type WaitItem, WaitId, waitEndingOf } from "@gram/contracts";
+import {
+  type ThreadId,
+  type WaitItem,
+  WaitId,
+  waitEndingOf,
+  WAIT_ASK_PREFIX,
+  waitAskId,
+} from "@gram/contracts";
 import * as Schema from "effect/Schema";
 import type { AnswerNote } from "./event-sink.ts";
-
-const PREFIX = "wt:";
-
-/**
- * The ask id of `item` of `threadId`'s Waiting on you: `wt:<threadId>:w-1a2b3c4d`, and with
- * `.<n>` after it once the item was opened again `n` times (`WaitItem.reopened`).
- */
-export const waitAskId = (threadId: ThreadId, item: Pick<WaitItem, "id" | "reopened">): string =>
-  `${PREFIX}${threadId}:${item.id}${item.reopened === undefined ? "" : `.${item.reopened}`}`;
 
 const decodeWaitId = Schema.decodeUnknownOption(WaitId);
 
@@ -22,8 +20,8 @@ export interface AskedWait {
 
 /** The thread and item an ask id names, or `undefined` for any other ask's id. */
 export const parseWaitAskId = (id: string): AskedWait | undefined => {
-  if (!id.startsWith(PREFIX)) return undefined;
-  const rest = id.slice(PREFIX.length);
+  if (!id.startsWith(WAIT_ASK_PREFIX)) return undefined;
+  const rest = id.slice(WAIT_ASK_PREFIX.length);
   const at = rest.lastIndexOf(":");
   if (at <= 0 || at === rest.length - 1) return undefined;
   const [, item = "", times] = /^(.*?)(?:\.([1-9]\d{0,8}))?$/su.exec(rest.slice(at + 1)) ?? [];

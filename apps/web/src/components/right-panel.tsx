@@ -259,7 +259,7 @@ export function RightPanel() {
       ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [tab]);
   const known = useThreadsStore(
-    (s) => routeThreadId !== undefined && (!s.ready || s.byId[routeThreadId] !== undefined),
+    (s) => routeThreadId !== undefined && (!s.current || s.byId[routeThreadId] !== undefined),
   );
   const threadId = known ? routeThreadId : undefined;
   const busyTerminals = useThreadsStore((s) =>

@@ -78,7 +78,7 @@ export const decodeWakeCondition = Schema.decodeUnknownEffect(WakeCondition);
  * orchestrator already has (`shareWith`, by its name or a worker's thread id on it), on any of its
  * orchestrator's shared machines with room (`shared`), or on its orchestrator's own (`own: false`).
  * Left out, or naming none of them: where the workspace puts workers by default
- * (`OrchestratorCharter.workerPacking`), which unset is its orchestrator's own.
+ * (`OrchestratorCharter.workerPacking`), which follows the provider's default or shares a worker machine.
  */
 export const WorkerSandbox = Schema.Struct({
   own: Schema.optionalKey(Schema.Boolean),

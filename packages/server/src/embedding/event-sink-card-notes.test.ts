@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import type { RequestId, Thread, ThreadId } from "@gram/contracts";
+import type { FeatureCard, RequestId, Thread, ThreadId } from "@gram/contracts";
 import type { SinkBatch, SinkEvent } from "@gram/contracts/server";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -114,6 +114,49 @@ describe("the event sink's notes on a card", () => {
         actor: { kind: "person", id: "ada" },
         data: { id, how: "answered", answeredBy: "ada" },
       });
+    }),
+  );
+});
+
+describe("a feature card the event sink sends", () => {
+  it.live("says a pull request is open only while GitHub has one open", () =>
+    Effect.gen(function* () {
+      const to = yield* receiver;
+      const sink = yield* makeEventSink({
+        endpoint: { url: to.url, token: "sink-token" },
+        file: ":memory:",
+        on: Effect.succeed(true),
+        threads: Effect.succeed([thread(threadA)]),
+        events: Stream.never,
+        retryBase: Duration.millis(5),
+        retryMax: Duration.millis(20),
+        recheck: Duration.millis(5),
+      });
+      const card = (feature: string, states: ReadonlyArray<string | undefined>) =>
+        ({
+          workspaceId: "w1",
+          feature,
+          station: "review",
+          version: 1,
+          workers: states.map((state) => ({ threadId: threadA, prs: [{ state }] })),
+        }) as unknown as FeatureCard;
+      yield* sink.featureCards([
+        card("open", ["merged", "open"]),
+        card("closed", ["merged", "closed"]),
+        card("unread", [undefined]),
+      ]);
+      const sent = yield* eventually(
+        "the cards",
+        Effect.sync(() => {
+          const cards = to.held.filter((event) => event.type === "featureCard.upsert");
+          return cards.length === 3 && cards;
+        }),
+      );
+      expect(sent.map(({ data }) => [data["title"], data["openPr"]])).toEqual([
+        ["open", true],
+        ["closed", undefined],
+        ["unread", undefined],
+      ]);
     }),
   );
 });

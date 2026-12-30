@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { AppToolRegistry } from "../app-tools/registry.ts";
+import { ActingPerson } from "../embedding/person.ts";
 import { EventHub } from "../events/event-hub.ts";
 import { hasGit } from "../git/test-repo.ts";
 import {
@@ -18,6 +19,7 @@ import {
   openOrchestrator,
   spawn,
   settle,
+  waitReal,
   waitSent,
   withServer,
   type World,
@@ -28,6 +30,7 @@ import { Orchestration } from "../orchestration/service.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { threadWaitHandlers } from "../rpc/handlers/thread-waits.ts";
 import { FakeAgentControl, type FakeSession } from "../runtime/fake-agent.ts";
+import { SPEND_CAP_WAIT_TITLE } from "../runtime/thread-error.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { ThreadWaits } from "../waits/service.ts";
 import {
@@ -163,6 +166,26 @@ const settledWhereNothingOpens = <E>(
       }),
     );
   });
+
+const CAP = { spendCapUrl: "https://portal.example/runs?thread=$threadId" };
+const refusedAt = (session: FakeSession, cap: string, streams: boolean) => {
+  const reply = MessageId.make(`refused-${session.sent.length}`);
+  return session.emit(
+    ...(streams
+      ? ([
+          { type: "chunk", messageId: reply, chunk: { type: "start", messageId: reply } },
+          { type: "chunk", messageId: reply, chunk: { type: "finish" } },
+        ] as const)
+      : []),
+    {
+      type: "turnEnd",
+      reason: "error",
+      error: `API Error: 402 Paused at its spend cap (${cap} of ${cap} at list price).`,
+      failure: { kind: "costGuard", retryable: false, httpStatus: 402, code: "unknown" },
+    },
+    { type: "status", status: "idle" },
+  );
+};
 
 describe.skipIf(!hasGit)("Waiting on you wakes", () => {
   it.effect("a Done wakes the thread once Undo has lapsed, and only once", () =>
@@ -406,6 +429,142 @@ describe.skipIf(!hasGit)("Waiting on you wakes", () => {
           expect(yield* newsSent(threadId)).toHaveLength(1);
           expect(yield* owed(threadId)).toEqual([]);
         }),
+      );
+    }),
+  );
+
+  for (const streams of [true, false])
+    it.effect(
+      `a spend cap's item marked done stays done when the cap still stands (${streams ? "after" : "before"} a reply began)`,
+      () =>
+        Effect.gen(function* () {
+          yield* TestClock.setTime(Date.now());
+          const world = yield* makeWorld;
+          yield* withServer(
+            world,
+            Effect.gen(function* () {
+              const store = yield* ThreadStore;
+              const waits = yield* ThreadWaits;
+              const runtimes = yield* ThreadRuntimes;
+              const fake = yield* FakeAgentControl;
+              const { threadId, session } = yield* raised(world, []);
+              yield* runtimes.send(threadId, { text: "go on" });
+              yield* waitSent(threadId, 2);
+              yield* refusedAt(session, "$0.48", streams);
+              yield* settle;
+              const [item, ...more] = yield* waits.open(threadId);
+              expect(item).toMatchObject({ kind: "action", title: SPEND_CAP_WAIT_TITLE });
+              expect(more).toEqual([]);
+
+              // Done tells the thread once, in case the cap was raised. It wasn't.
+              yield* userResolves(threadId, item!.id);
+              yield* after(WAIT_RESOLVE_UNDO_MS * 2);
+              expect(yield* newsSent(threadId)).toHaveLength(1);
+              yield* refusedAt(session, "$0.48", streams);
+              yield* settle;
+              expect(yield* waits.open(threadId)).toEqual([]);
+              expect((yield* store.getThread(threadId)).lastError).toMatchObject({
+                httpStatus: 402,
+              });
+              for (const wait of WAIT_WAKE_RETRIES) {
+                yield* catchUp;
+                yield* after(Duration.toMillis(wait));
+              }
+              expect(yield* newsSent(threadId)).toHaveLength(1);
+              expect(yield* owed(threadId)).toEqual([]);
+
+              // A higher cap reached in its turn is news to the user again.
+              yield* runtimes.send(threadId, { text: "The cap is $1.00 now." });
+              const resumed = yield* waitReal(
+                "the message after the cap was raised",
+                Effect.sync(() =>
+                  fake.sessions.find(
+                    (each) =>
+                      each.options.threadId === threadId &&
+                      each.sent.at(-1)?.text.includes("The cap is $1.00"),
+                  ),
+                ),
+              );
+              // Words of the user's the agent never began on go with it again.
+              if (!streams)
+                expect(resumed.sent.at(-1)?.text).toContain(
+                  `The user marked done: "${SPEND_CAP_WAIT_TITLE}"`,
+                );
+              yield* refusedAt(resumed, "$1.00", streams);
+              yield* settle;
+              expect(yield* waits.open(threadId)).toEqual([
+                expect.objectContaining({ title: SPEND_CAP_WAIT_TITLE }),
+              ]);
+            }),
+            CAP,
+          );
+        }),
+    );
+
+  it.effect(
+    "a wake that couldn't be sent is tried again, though a cap refused the turn before",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.now());
+        const world = yield* makeWorld;
+        yield* withServer(
+          world,
+          Effect.gen(function* () {
+            const waits = yield* ThreadWaits;
+            const fake = yield* FakeAgentControl;
+            const { threadId, session } = yield* raised(world, []);
+            yield* (yield* ThreadRuntimes).send(threadId, { text: "go on" });
+            yield* waitSent(threadId, 2);
+            yield* refusedAt(session, "$0.48", true);
+            yield* settle;
+            const [item] = yield* waits.open(threadId);
+            // The cap was raised, and the agent's machine was away as the thread was to be told.
+            yield* fake.setSendRefusal(() => {
+              throw new Error("the machine is away");
+            });
+            yield* userResolves(threadId, item!.id);
+            yield* after(WAIT_RESOLVE_UNDO_MS * 2);
+            expect(yield* owed(threadId)).toHaveLength(1);
+            yield* fake.setSendRefusal(undefined);
+            yield* after(2 * 60_000);
+            const news = yield* newsSent(threadId);
+            expect(news.at(-1)?.text).toContain(`The user marked done: "${SPEND_CAP_WAIT_TITLE}"`);
+            expect(yield* owed(threadId)).toEqual([]);
+          }),
+          CAP,
+        );
+      }),
+  );
+
+  it.effect("a spend cap's item one person settled is raised for the next one refused there", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.now());
+      const world = yield* makeWorld;
+      yield* withServer(
+        world,
+        Effect.gen(function* () {
+          const waits = yield* ThreadWaits;
+          const runtimes = yield* ThreadRuntimes;
+          const { threadId, session } = yield* raised(world, []);
+          const refusedFor = (person: string, sends: number) =>
+            Effect.gen(function* () {
+              yield* runtimes
+                .send(threadId, { text: "go on" })
+                .pipe(Effect.provideService(ActingPerson, person));
+              yield* waitSent(threadId, sends);
+              yield* refusedAt(session, "$0.48", true);
+              yield* settle;
+              return yield* waits.open(threadId);
+            });
+          const [adas] = yield* refusedFor("person_ada", 2);
+          expect(adas).toMatchObject({ person: "person_ada" });
+          yield* userResolves(threadId, adas!.id);
+          expect(yield* refusedFor("person_ada", 3)).toEqual([]);
+          expect(yield* refusedFor("person_bo", 4)).toEqual([
+            expect.objectContaining({ title: SPEND_CAP_WAIT_TITLE, person: "person_bo" }),
+          ]);
+        }),
+        CAP,
       );
     }),
   );

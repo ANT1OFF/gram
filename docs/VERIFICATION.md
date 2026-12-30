@@ -329,6 +329,16 @@ Preserve failed-before regressions and honest old-head results; a focused repair
 all-green combined run. Keep permission/consent, credential isolation, confinement refusal and
 signing/pin assertions meaningful. Never remove an assertion simply to obtain a pass.
 
+### Vitest workers
+
+Run the same file and project filters from the repository root. For example,
+`bun run test --project=server` covers both kinds of server worker. The split in
+[the project helper](../tools/check/node-units.mjs) keeps DOM tests and files that mock
+modules or change the process in their own workers. Selected Node files reuse a worker,
+with a fresh workspace module graph and new fixture cleanup hooks for each file. Native
+dependencies stay loaded. If a helper changes native state, put its caller in the isolated
+group and verify the affected files together as well as alone.
+
 ### CI
 
 [check.yml](../.github/workflows/check.yml) classifies each pull request by its diff against the
@@ -337,7 +347,13 @@ actual base and runs only the lanes it can affect: prose gets a docs job, and ev
 check.yml's header says when every lane runs, [ci-policy.ts](../packages/git/src/ci-policy.ts) maps
 paths to lanes, and [ci-lanes.test.mjs](../tools/check/ci-lanes.test.mjs) keeps that map true to the
 workspace graph. [.gram/merge-ci.json](../.gram/merge-ci.json) declares the jobs to Gram's merge
-gate. Pending, skipped, cancelled, failed or stale jobs are not passing CI.
+gate. A selected job must succeed. Qualification checks that every unselected job was skipped.
+
+For ordinary source PRs with a browser lane, the first browser job checks helper consent, approvals,
+folder access, gateway opt-in and subscription credentials. Each case must pass on its first attempt.
+The other seven slots are skipped. The eight job names stay stable for the merge gate. Release
+qualification, manual runs and changes to the browser harness keep all eight shards and the
+embedded app check.
 
 At 01:17 UTC daily, Application checks runs every lane on the default branch. This includes
 Linux and macOS Vitest without automatic file retries, bundle and package checks, all eight

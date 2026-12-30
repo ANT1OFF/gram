@@ -16,7 +16,7 @@ import {
   type Thread,
   type ThreadId,
 } from "@gram/contracts";
-import { branchInPath, gh, gitFailMsg, invalidatePrBadges, Pr, Proc } from "@gram/git";
+import { gh, gitFailMsg, invalidatePrBadges, Pr, Proc } from "@gram/git";
 import { autoMergeControls } from "./github-auto-merge-off.ts";
 import {
   userMergeApproverIsOrchestrator,
@@ -30,10 +30,9 @@ import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Cause from "effect/Cause";
-import { forThread } from "../embedding/gh-thread.ts";
+import { awaited, forThread } from "../embedding/gh-thread.ts";
 import { EventHub } from "../events/event-hub.ts";
 import { ghFolderOf } from "../fs/folders.ts";
 import { Orchestration } from "../orchestration/service.ts";
@@ -79,6 +78,8 @@ import {
   prName,
 } from "./check-texts.ts";
 import {
+  APPROVAL_WAIT,
+  approvalWaitText,
   launchHeldText,
   mergedText,
   notYetMergedText,
@@ -86,6 +87,17 @@ import {
   uncertaintyText,
   waitingText,
 } from "./merge-texts.ts";
+import {
+  afterFailure,
+  failedAsItRead,
+  keptOfWait,
+  pauseAfter,
+  tellWaitEnded,
+  triedWhileWaiting,
+  waitingSince,
+} from "./merge-approval-wait.ts";
+import { makeMergeReads } from "./merge-reads.ts";
+import { afterRefusal, markOf, refusalOf, refusedEarlier } from "./merge-refusals.ts";
 import { BASE_UNREAD, orUnread } from "./pr-unread.ts";
 export { parsePrRef } from "./pr-ref.ts";
 export { localCheckFailedText, prName } from "./check-texts.ts";
@@ -293,30 +305,21 @@ export const MergeWhenReadyLive = Layer.effect(
     }
     const turns = new Map<string, BaseTurn>();
     const aftermath = yield* FiberMap.make<string>();
+    const movedOnFrom = (key: string, tip: string | undefined) => {
+      const moved = movedBases.get(key) ?? [];
+      return tip === undefined
+        ? moved
+        : [...moved.filter((each) => each !== tip), tip].slice(-MOVED_BASES_KEPT);
+    };
     const baseMoved = (key: string, oid: string) => {
-      const moved = (movedBases.get(key) ?? []).filter((each) => each !== oid);
-      movedBases.set(key, [...moved, oid].slice(-MOVED_BASES_KEPT));
+      movedBases.set(key, movedOnFrom(key, oid));
       turns.delete(key);
     };
 
     const run = (cwd: string, args: ReadonlyArray<string>) =>
       gh(cwd, args).pipe(Effect.provideService(Proc, proc));
 
-    const readBase = (cwd: string, repo: string, branch: string) =>
-      run(cwd, ["api", `repos/${repo}/branches/${branchInPath(branch)}`]).pipe(
-        Effect.flatMap((out) =>
-          Effect.try({
-            try: () =>
-              out.status === 0 && !out.truncated
-                ? Schema.decodeUnknownSync(
-                    Schema.Struct({ commit: Schema.Struct({ sha: Schema.NonEmptyString }) }),
-                  )(JSON.parse(out.stdout)).commit.sha
-                : undefined,
-            catch: () => undefined,
-          }),
-        ),
-        Effect.orElseSucceed(() => undefined),
-      );
+    const { readBase, stateOf, tipMovedOnFrom, unmerged } = makeMergeReads(run);
 
     const writeFence = (
       key: string,
@@ -370,67 +373,26 @@ export const MergeWhenReadyLive = Layer.effect(
         }),
       );
 
-    const observedMerge = Schema.Struct({ state: Schema.String, headRefOid: Schema.String });
     const settle = (key: string, cwd: string) =>
       Effect.gen(function* () {
         const merge = unsettled.get(key);
         if (merge === undefined) return undefined;
-        const state = yield* run(cwd, [
-          "pr",
-          "view",
-          String(merge.pr.number),
-          "--repo",
-          merge.pr.repo,
-          "--json",
-          "state,headRefOid",
-        ]).pipe(
-          forThread(merge.threadId),
-          Effect.flatMap((out) =>
-            Effect.try(() =>
-              out.status === 0
-                ? Schema.decodeUnknownSync(observedMerge)(JSON.parse(out.stdout))
-                : undefined,
-            ),
-          ),
-          Effect.orElseSucceed(() => undefined),
-        );
-        if (state?.headRefOid !== merge.head) return merge;
-        if (state.state === "MERGED") {
-          const moved =
-            merge.tip === undefined
-              ? (movedBases.get(key) ?? [])
-              : [
-                  ...(movedBases.get(key) ?? []).filter((tip) => tip !== merge.tip),
-                  merge.tip,
-                ].slice(-MOVED_BASES_KEPT);
+        const state = yield* stateOf(cwd, merge.pr).pipe(forThread(merge.threadId));
+        const now = afterRefusal(merge, state);
+        if (now === "merged") {
+          const from = yield* tipMovedOnFrom(cwd, merge).pipe(forThread(merge.threadId));
+          if (from === undefined) return merge;
+          const moved = movedOnFrom(key, from.tip);
           yield* writeFence(key, undefined, moved, merge.pr);
           yield* clearFenceWait(merge);
-          if (merge.tip !== undefined) baseMoved(key, merge.tip);
+          turns.delete(key);
           return "merged" as const;
         }
-        if (state.state !== "OPEN" || merge.confirmedFailure !== true) return merge;
+        if (now === "unknown") return merge;
         yield* writeFence(key);
         yield* clearFenceWait(merge);
         return undefined;
       });
-
-    const unmerged = (cwd: string, after: ReadonlyArray<Pick<BoundPr, "repo" | "number">>) =>
-      Effect.filter(after, (pr) =>
-        run(cwd, [
-          "pr",
-          "view",
-          String(pr.number),
-          "--repo",
-          pr.repo,
-          "--json",
-          "state",
-          "--jq",
-          ".state",
-        ]).pipe(
-          Effect.map((out) => out.status !== 0 || out.stdout.trim() !== "MERGED"),
-          Effect.orElseSucceed(() => true),
-        ),
-      );
 
     const setIntent = (
       threadId: ThreadId,
@@ -531,7 +493,11 @@ export const MergeWhenReadyLive = Layer.effect(
         const owner = yield* store
           .getThread(pending.threadId)
           .pipe(Effect.orElseSucceed(() => undefined));
-        if (owner !== undefined) yield* noteWait(owner, pending.pr, undefined);
+        if (
+          owner !== undefined &&
+          bindingOf(owner, pending.pr)?.mergeWaiting?.why === uncertaintyText(pending)
+        )
+          yield* noteWait(owner, pending.pr, undefined);
       });
 
     const watchFence = (key: string): Effect.Effect<void> =>
@@ -560,10 +526,18 @@ export const MergeWhenReadyLive = Layer.effect(
         { onlyIfMissing: true },
       ).pipe(Effect.asVoid);
 
-    const attempt = (threadId: ThreadId, pr: PrRef, head: string, tries = 0): Effect.Effect<void> =>
+    const attempt = (
+      threadId: ThreadId,
+      pr: PrRef,
+      head: string,
+      tries = 0,
+      asked = 0,
+    ): Effect.Effect<void> =>
       Effect.gen(function* () {
         const again = (next: number) =>
-          recheck.pipe(Effect.andThen(Effect.suspend(() => attempt(threadId, pr, head, next))));
+          recheck.pipe(
+            Effect.andThen(Effect.suspend(() => attempt(threadId, pr, head, next, asked))),
+          );
         const thread = yield* store.getThread(threadId).pipe(Effect.option);
         if (
           Option.isNone(thread) ||
@@ -599,6 +573,9 @@ export const MergeWhenReadyLive = Layer.effect(
           );
           return yield* again(0);
         }
+        const isEarlierTry = (pending: PendingMerge) =>
+          triedWhileWaiting(pending, { thread: thread.value, pr: bound, head, intent });
+        const since = waitingSince(bound, [...unsettled.values()].find(isEarlierTry));
         let launchedLocalCheck: LocalCheck | undefined;
         let foundMerged = false;
         const launched = yield* serial(
@@ -730,7 +707,8 @@ export const MergeWhenReadyLive = Layer.effect(
                     if (fresh.baseRef !== baseRef) return { retarget: fresh.baseRef } as const;
                     const settled = yield* settle(key, ghCwd);
                     if (settled === "merged") foundMerged = true;
-                    else if (settled !== undefined) return { unsettled: settled.pr } as const;
+                    else if (settled !== undefined && !isEarlierTry(settled))
+                      return { unsettled: settled.pr } as const;
                     if (verificationAfter.has(key)) {
                       const verified = baseRef && (yield* readBase(ghCwd, bound.repo, baseRef));
                       if (!verified || currentBaseOf(fresh) !== verified) return BASE_UNREAD;
@@ -865,6 +843,7 @@ export const MergeWhenReadyLive = Layer.effect(
                           ...(tip === undefined ? {} : { tip }),
                           at: yield* Clock.currentTimeMillis,
                           ...launchedUnder(intent),
+                          ...keptOfWait(since, typeof settled === "object" ? settled : undefined),
                         },
                         stillAuthorized,
                         intent.userAuthorization?.reused === true
@@ -882,23 +861,28 @@ export const MergeWhenReadyLive = Layer.effect(
                         "--repo",
                         bound.repo,
                       ]).pipe(
+                        awaited,
                         Effect.map((out) => ({ out })),
                         Effect.catch((e) => Effect.succeed({ lost: e.message })),
                         Effect.tap((result) =>
                           Effect.uninterruptible(
                             Effect.gen(function* () {
-                              if (
-                                "out" in result &&
-                                result.out.status !== 0 &&
-                                result.out.stderr.trim() ===
-                                  "GraphQL: Pull Request is not mergeable (mergePullRequest)"
-                              ) {
+                              const refused =
+                                "out" in result && result.out.status !== 0
+                                  ? refusalOf(result.out.stderr)
+                                  : undefined;
+                              if (refused !== undefined)
                                 yield* writeFence(key, {
                                   ...unsettled.get(key)!,
-                                  confirmedFailure: true,
+                                  ...markOf(refused),
                                 });
-                              }
-                              if ("out" in result && result.out.status === 0 && tip !== undefined) {
+                              const triedBefore = unsettled.get(key)?.triedBefore === true;
+                              if (
+                                "out" in result &&
+                                result.out.status === 0 &&
+                                tip !== undefined &&
+                                !triedBefore
+                              ) {
                                 baseMoved(key, tip);
                                 yield* writeFence(key, unsettled.get(key));
                               }
@@ -988,53 +972,61 @@ export const MergeWhenReadyLive = Layer.effect(
         }
         if (
           "lagging" in launched ||
-          "unread" in launched ||
+          ("unread" in launched && since === undefined) ||
           "unsettled" in launched ||
           "blocked" in launched
         ) {
           yield* noteWait(thread.value, bound, launchHeldText(launched, badge.baseRef), true);
           return yield* again(tries);
         }
-        yield* noteWait(thread.value, bound, undefined);
-        if ("lost" in launched) {
-          invalidatePrBadges();
-          yield* refreshes.request(cwd, true, { expectChange: true });
-          yield* Effect.logWarning("merge_when_ready launch failed").pipe(
-            Effect.annotateLogs({ threadId, error: launched.lost, tries }),
+        const failed =
+          "unread" in launched
+            ? { said: launched.unread, lost: false, unread: true }
+            : "lost" in launched
+              ? { said: launched.lost, lost: true }
+              : launched.out.status !== 0
+                ? { said: gitFailMsg(launched.out, "gh pr merge failed"), lost: false }
+                : undefined;
+        const next =
+          failed &&
+          afterFailure(failed, { since, faults: tries, now: yield* Clock.currentTimeMillis });
+        if (next === "asked" || next === "fault") {
+          if (since === undefined) yield* tell(thread.value, bound, approvalWaitText(bound));
+          if (next === "asked") yield* noteWait(thread.value, bound, APPROVAL_WAIT);
+          const read = failed !== undefined && failedAsItRead(failed);
+          const faults = read ? tries : next === "fault" ? tries + 1 : 0;
+          return yield* pauseAfter(asked, recheckMs).pipe(
+            Effect.andThen(Effect.suspend(() => attempt(threadId, pr, head, faults, asked + 1))),
           );
-          if (tries + 1 >= LAUNCH_TRIES) {
-            yield* setIntent(
-              threadId,
-              bound,
-              (current) => ({ ...current, failedOn: head }),
-              intent.setAt,
-            );
-            return yield* tell(
-              thread.value,
-              bound,
-              refusedText(bound, head, `gh failed ${LAUNCH_TRIES} times (${launched.lost})`),
-            );
-          }
-          return yield* again(tries + 1);
         }
-        const out = launched.out;
+        yield* noteWait(thread.value, bound, undefined);
         invalidatePrBadges();
         yield* refreshes.request(cwd, true, { expectChange: true });
-        if (out.status !== 0) {
-          const why = gitFailMsg(out, "gh pr merge failed");
+        if (next !== undefined) {
+          yield* Effect.logWarning("merge_when_ready launch failed").pipe(
+            Effect.annotateLogs({ threadId, pr: prName(bound), error: next.why, tries }),
+          );
+          if ("lost" in launched && since === undefined && tries + 1 < LAUNCH_TRIES)
+            return yield* again(tries + 1);
           yield* setIntent(
             threadId,
             bound,
             (current) => ({ ...current, failedOn: head }),
             intent.setAt,
           );
-          yield* Effect.logInfo("merge_when_ready refused").pipe(
-            Effect.annotateLogs({ threadId, pr: prName(bound) }),
+          const text = refusedText(
+            bound,
+            head,
+            "lost" in launched && since === undefined
+              ? `gh failed ${LAUNCH_TRIES} times (${next.why})`
+              : next.why,
           );
-          return yield* tell(thread.value, bound, refusedText(bound, head, why));
+          if (since !== undefined)
+            yield* tellWaitEnded({ store, runtimes, hub }, thread.value, bound, text);
+          return yield* tell(thread.value, bound, text);
         }
         yield* setIntent(threadId, bound, () => undefined, intent.setAt);
-        if (!launched.merged)
+        if (!("merged" in launched && launched.merged))
           return yield* tell(thread.value, bound, notYetMergedText(bound, head));
         yield* Effect.logInfo("merge_when_ready merged").pipe(
           Effect.annotateLogs({ threadId, pr: prName(bound), head }),
@@ -1358,7 +1350,12 @@ export const MergeWhenReadyLive = Layer.effect(
           );
       });
 
-    for (const key of unsettled.keys()) yield* watchFence(key);
+    for (const key of Array.from(unsettled.keys())) {
+      const pending = unsettled.get(key)!;
+      if (pending.confirmedFailure !== true && (yield* refusedEarlier(store, pending)))
+        yield* writeFence(key, { ...pending, confirmedFailure: true });
+      yield* watchFence(key);
+    }
 
     yield* publisher.observe(
       {
@@ -1576,26 +1573,7 @@ export const MergeWhenReadyLive = Layer.effect(
           Effect.gen(function* () {
             if (unsettled.get(key) !== pending)
               return yield* refuse("The fence changed during the call; inspect it again.");
-            const observed = yield* run(cwd, [
-              "pr",
-              "view",
-              String(pending.pr.number),
-              "--repo",
-              pending.pr.repo,
-              "--json",
-              "state,headRefOid",
-            ]).pipe(
-              Effect.flatMap((out) =>
-                Effect.try({
-                  try: () =>
-                    out.status === 0
-                      ? Schema.decodeUnknownSync(observedMerge)(JSON.parse(out.stdout))
-                      : undefined,
-                  catch: () => undefined,
-                }),
-              ),
-              Effect.orElseSucceed(() => undefined),
-            );
+            const observed = yield* stateOf(cwd, pending.pr);
             if (
               observed === undefined ||
               (observed.state !== "MERGED" && observed.state !== "CLOSED") ||

@@ -86,8 +86,9 @@ import { appendEntry, editPassage, memoryRevision, OrchestrationMemory } from ".
 import { isQuestionsFile, questionsFileRefusal, readQuestions } from "./question-edits.ts";
 import { prWakeEventOf, prWatchSeenOf, refusal } from "./rules.ts";
 import { MAX_WORKER_REPOS, Orchestration } from "./service.ts";
-import { attachUserWords, USER_MESSAGES_MAX, withBriefFooter } from "./user-words.ts";
-import { makeWorkerMachineTools } from "./worker-machines-tool.ts";
+import { writtenBrief } from "./brief-input.ts";
+import { USER_MESSAGES_MAX } from "./user-words.ts";
+import { makeWorkerHeavyTurns, makeWorkerMachineTools } from "./worker-machines-tool.ts";
 import { waitingWorkerWakes } from "./waiting-worker-wakes.ts";
 import {
   givingBack,
@@ -210,13 +211,8 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
           const placed = yield* workerSandbox(caller, { ...asked, repositories }, sandbox);
           const input = withPlaced(asked, placed);
           if (placed?.arrives !== true) yield* orchestration.checkSpawnMachine(caller, input);
-          const brief = yield* attachUserWords(
-            store,
-            "spawn_worker",
-            caller,
-            withBriefFooter(input.brief, yield* orchestration.briefFooter(caller)),
-            userMessages,
-          );
+          const footer = yield* orchestration.briefFooter(caller);
+          const written = yield* writtenBrief(store, caller, input.brief, footer, userMessages);
           const {
             pins: [project = input.project, ...alsoIn],
             identities,
@@ -226,7 +222,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
           ]);
           const resolved = {
             ...input,
-            brief,
+            ...written,
             project,
             ...(input.alsoIn === undefined ? {} : { alsoIn }),
             identities,
@@ -281,7 +277,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
                     : `Its held brief couldn't be let go (${cancelled.failure.message}): cancel it with manage_held_spawn ${spawned.id}.`;
                 return yield* new AppToolError({
                   tool: "spawn_worker",
-                  message: `${spawned.note} A worker on a machine from a hosted server isn't held, since the machine wouldn't be there for it. ${machine} ${kept} Spawn again once it is allowed (schedule_wake for ${new Date(spawned.until).toISOString()}), or without sandbox to hold it for your machine.`,
+                  message: `${spawned.note} A worker on a machine from a hosted server isn't held, since the machine wouldn't be there for it. ${machine} ${kept} Spawn again once it is allowed (schedule_wake for ${new Date(spawned.until).toISOString()}), or pass sandbox: {"own": false} to hold it for your machine.`,
                 });
               }),
             );
@@ -576,13 +572,16 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
     });
 
     const dependsOn = yield* makeDependsOn;
+    const fallbackWake = waitingWorkerWakes({ orchestration, threadWakes, lock: wakeScheduleLock });
+    const heavyTurns = yield* makeWorkerHeavyTurns({ sandbox: planning, runtimes, fallbackWake });
     const machineTools = yield* makeWorkerMachineTools({
+      heavyTurns,
       sandbox: planning,
       runtimes,
       workerSandbox,
       moves: { hosts: remoteHosts, proc, dataDir },
       setAside: (id) => remoteHosts?.machines.get(id)?.setAside !== undefined,
-      fallbackWake: waitingWorkerWakes({ orchestration, threadWakes, lock: wakeScheduleLock }),
+      fallbackWake,
     });
 
     const setStage = defineAppTool({
@@ -1120,7 +1119,7 @@ export const OrchestratorAppToolsLive = Layer.effectDiscard(
       forwardQuestionTool,
       recordUserAnswerTool,
       report,
-      ...(yield* makeJobTools),
+      ...(yield* makeJobTools(heavyTurns.jobs)),
       scheduleWake,
       cancelWake,
       dependsOn,

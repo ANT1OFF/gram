@@ -1,4 +1,5 @@
 import type {
+  DeviceAllowedAs,
   DeviceAppResult,
   DeviceApproval,
   DeviceCapability,
@@ -49,7 +50,12 @@ export interface AskRequest {
   readonly othersWrote: boolean;
   /** With `othersWrote`: it is known that another person did. */
   readonly anotherPerson?: boolean;
-  /** When the person wrote to the thread from this machine: the grant, which the device vouches for. */
+  /** The server shows it as a row of the thread, whose page can keep a place for the ask. */
+  readonly inChat?: boolean;
+  /**
+   * When the person wrote to the thread from this machine: the grant, which the device vouches for.
+   * Zero without one, as from a worker's thread.
+   */
   readonly grantIssuedAt: number;
   /** For a read: the file's size. */
   readonly size?: number;
@@ -65,8 +71,13 @@ export interface AskRequest {
   };
 }
 
+/** `as`: how it is allowed, where that isn't this one yes alone. */
 export type AskAnswer =
-  | { readonly allowed: true; readonly hash: string }
+  | {
+      readonly allowed: true;
+      readonly hash: string;
+      readonly as?: Exclude<DeviceAllowedAs, "once">;
+    }
   | { readonly allowed: false };
 
 export interface DeviceGateOptions {
@@ -103,9 +114,14 @@ export interface DeviceGateOptions {
   /**
    * Shows the ask in a window the main process owns and answers with what the person chose.
    * `withdrawn` aborts when the server takes the request back, it times out or lending stops:
-   * the window then shows it as withdrawn, and the answer is ignored.
+   * the window then shows it as withdrawn, and the answer is ignored. `asking` is called as the
+   * person is asked, and not where the app answers for them.
    */
-  readonly ask: (request: AskRequest, withdrawn: AbortSignal) => Promise<AskAnswer>;
+  readonly ask: (
+    request: AskRequest,
+    withdrawn: AbortSignal,
+    asking: () => void,
+  ) => Promise<AskAnswer>;
   /** The environment a command gets, already filtered, and the values to redact. */
   readonly environment: () => {
     readonly env: Readonly<Record<string, string>>;
@@ -135,6 +151,11 @@ export interface DeviceGate {
   readonly app: (payload: AppPayload, left?: AbortSignal) => Promise<DeviceAppResult>;
   /** Whether a thread is using an app now. */
   readonly usingAnApp: () => boolean;
+  /**
+   * Whether the person is asked about a request, once they are, or once it is over without. An id
+   * that never comes answers no.
+   */
+  readonly asked: (requestId: string, left?: AbortSignal) => Promise<boolean>;
   /** Takes a request back. An id the gate doesn't know is already over. */
   readonly cancel: (requestId: string) => void;
   /**

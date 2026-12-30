@@ -11,7 +11,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
@@ -22,6 +22,7 @@ import { ServerConfig, type ServerConfigShape } from "../config.ts";
 import { UsageLimitReadings } from "../usage/limit-readings.ts";
 import { EventHub } from "../events/event-hub.ts";
 import { folderExists } from "../fs/folders.ts";
+import { clonedTestStore } from "../persistence/test-database.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import type { SqlClient } from "../platform/unstable.ts";
 import { AgentHosts } from "./agent-hosts.ts";
@@ -82,27 +83,14 @@ export const runtimeTestDir = (prefix: string) =>
     (path) => Effect.sync(() => rmSync(path, { recursive: true, force: true })),
   );
 
-/**
- * For suites that repeatedly open a fresh store, migrate once and retain only the
- * closed, empty database image. Every test still opens its own store and runs the
- * normal startup checks. Keep large streaming fixtures on the in-memory layer.
- */
-export const makeClonedRuntimeTestLayer = () => {
-  let image: Uint8Array | undefined;
-  const store = Layer.unwrap(
-    Effect.gen(function* () {
-      const file = join(yield* runtimeTestDir("gram-thread-"), "thread.sqlite");
-      if (image === undefined) {
-        yield* Layer.build(ThreadStore.layerSqlite(file)).pipe(Effect.scoped);
-        image = readFileSync(file);
-      } else {
-        writeFileSync(file, image);
-      }
-      return ThreadStore.layerSqlite(file);
-    }),
-  );
-  return makeRuntimeTestLayer(undefined, undefined, undefined, undefined, store);
-};
+/** Reuse an empty schema in large suites. Keep streaming tests on the in-memory layer. */
+export const ClonedRuntimeTestLayer = makeRuntimeTestLayer(
+  undefined,
+  undefined,
+  undefined,
+  undefined,
+  clonedTestStore,
+);
 
 /**
  * `RuntimeTestLayer` with an HTTP server on loopback and Gram's shared MCP proxy tokens, so a

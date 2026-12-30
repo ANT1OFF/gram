@@ -18,19 +18,22 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { AppToolRegistry } from "../app-tools/registry.ts";
 import { ServerConfig } from "../config.ts";
 import { EventHub } from "../events/event-hub.ts";
+import { clonedTestDatabase } from "../persistence/test-database.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
 import { AgentHosts } from "./agent-hosts.ts";
 import { FakeAgentAdapter, FakeAgentControl, type FakeSession } from "./fake-agent.ts";
 import { CheckoutService, TurnHooks } from "./hooks.ts";
 import { LIMIT_RESUME_TEXT, accountOf, machineAccountScope } from "./limit-wait.ts";
 import { notePrompt } from "./switch-handoff.ts";
-import { makeRuntimeTestLayer, RuntimeTestLayer, TEST_CONFIG, waitFor } from "./test-harness.ts";
+import {
+  makeRuntimeTestLayer,
+  ClonedRuntimeTestLayer as RuntimeTestLayer,
+  TEST_CONFIG,
+  waitFor,
+} from "./test-harness.ts";
 import { ThreadRuntimes } from "./thread-runtimes.ts";
 
 /** The runtime over a database file, so a second layer is the app after a restart. */
@@ -439,9 +442,7 @@ describe("switchAgent", () => {
 
   it.effect("settles at boot the switches a restart cut off, each by how far it got", () =>
     Effect.gen(function* () {
-      const dir = mkdtempSync(join(tmpdir(), "gram-switch-"));
-      yield* Effect.addFinalizer(() => Effect.sync(() => rmSync(dir, { recursive: true })));
-      const file = join(dir, "gram.db");
+      const file = yield* clonedTestDatabase;
 
       const ids = yield* Effect.gen(function* () {
         const store = yield* ThreadStore;
@@ -1070,11 +1071,7 @@ describe("switchAgent's handoff, as the review of #433 reproduced it", () => {
         : "at boot gives a ready switch its handoff before the queue it held",
       () =>
         Effect.gen(function* () {
-          const dir = mkdtempSync(join(tmpdir(), "gram-switch-boot-"));
-          yield* Effect.addFinalizer(() =>
-            Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
-          );
-          const file = join(dir, "gram.db");
+          const file = yield* clonedTestDatabase;
           const id = yield* Effect.gen(function* () {
             const runtimes = yield* ThreadRuntimes;
             const store = yield* ThreadStore;
@@ -1210,11 +1207,8 @@ const seedOwed = (options: { wait?: string; mode?: "auto"; parked?: boolean } = 
 /** A database file for two runtimes in turn: the app, then the app after a restart. */
 const onDisk = <A, E, R>(work: (file: string) => Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
-    const dir = mkdtempSync(join(tmpdir(), "gram-switch-rev2-"));
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => rmSync(dir, { recursive: true, force: true })),
-    );
-    return yield* work(join(dir, "gram.db"));
+    const file = yield* clonedTestDatabase;
+    return yield* work(file);
   });
 
 /** The thread's first session with input, once there is one. */

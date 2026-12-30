@@ -1,7 +1,9 @@
 import {
   DISMISS_REASON_MAX,
+  type GramUIMessage,
   InvalidState,
   NotFound,
+  type ThreadId,
   workerAnswerMessage,
   workerDismissMessage,
   workerRevisedAnswerMessage,
@@ -11,7 +13,21 @@ import {
 import * as Effect from "effect/Effect";
 import { redactText } from "../../logging/redact.ts";
 import type { StoredWorkerQuestion } from "../outbox.ts";
-import { isRefusal, type QuestionRefusal } from "../worker-questions.ts";
+import { onlyWriterOf } from "../../persistence/thread-words.ts";
+import {
+  NOBODY_KNOWN,
+  ofOwn,
+  ofPerson,
+  ofThread,
+  type WordsSource,
+} from "../../persistence/words-sources.ts";
+import {
+  answeredFromMessage,
+  isRefusal,
+  publicQuestion,
+  type QuestionRefusal,
+  revisedByUser,
+} from "../worker-questions.ts";
 import { toolError } from "./kit.ts";
 
 /** A worker's words for a question, trimmed and with secrets redacted. */
@@ -53,15 +69,73 @@ export const withdrawReason = (tool: string, reason: string | undefined) => {
   return Effect.succeed(words);
 };
 
+/** Whose words a closed question holds: its worker's, who asked, and whose closed it. */
+export const sourcesOfAnswer = ({
+  closedIn,
+  threadId,
+}: StoredWorkerQuestion): ReadonlyArray<WordsSource> => [
+  ofThread(threadId),
+  closedIn === undefined
+    ? NOBODY_KNOWN
+    : "wordsBy" in closedIn
+      ? ofPerson(closedIn.wordsBy)
+      : ofOwn(closedIn.wordsOf),
+];
+
+/** The questions `userAnswers` copies into a message, and whose words come with them. */
+export const copiedAnswers = (closed: ReadonlyArray<StoredWorkerQuestion>) => ({
+  answers: closed.map(publicQuestion),
+  copied: closed.flatMap(sourcesOfAnswer),
+});
+
 /** One question's key for its triage timer and its owed notice. */
 export const questionTimerKey = (workspaceId: WorkspaceId, questionId: string) =>
   `${workspaceId}\u0000${questionId}`;
 
-/** The move, with who it was decided for when there is someone. */
+/** The move, with whose words it closed the question with; without, nobody can tell. */
+export const withClosedIn = (
+  moved: StoredWorkerQuestion | QuestionRefusal,
+  closedIn: StoredWorkerQuestion["closedIn"],
+) => {
+  if (isRefusal(moved)) return moved;
+  const { closedIn: _, ...rest } = moved;
+  return closedIn === undefined ? rest : { ...rest, closedIn };
+};
+
+const inWordsBy = (person: string | undefined): StoredWorkerQuestion["closedIn"] =>
+  person === undefined ? undefined : { wordsBy: person };
+
+/**
+ * The move, with who it was decided for when there is someone, whose words then closed it unless they
+ * are an agent's, in the thread `agentIn`.
+ */
 export const withClosedFor = (
   moved: StoredWorkerQuestion | QuestionRefusal,
   closedFor: StoredWorkerQuestion["closedFor"],
-) => (isRefusal(moved) || closedFor === undefined ? moved : { ...moved, closedFor });
+  agentIn?: ThreadId,
+) => {
+  const next = withClosedIn(
+    moved,
+    agentIn === undefined ? inWordsBy(closedFor?.person) : { wordsOf: agentIn },
+  );
+  return isRefusal(next) || closedFor === undefined ? next : { ...next, closedFor };
+};
+
+/** The move an agent makes as it records what its user wrote in `message`, as `by`. */
+export const recordedFrom = (
+  question: StoredWorkerQuestion,
+  message: GramUIMessage | undefined,
+  answer: string,
+  by: "worker" | "orchestrator",
+  at: number,
+  revises: { readonly closedAt: number | undefined } | undefined,
+) => {
+  const next =
+    revises === undefined
+      ? answeredFromMessage(question, answer, by, at)
+      : revisedByUser(question, answer, at, revises, by);
+  return next === question ? question : withClosedIn(next, inWordsBy(onlyWriterOf(message)));
+};
 
 /** A move refused to the user, as the error their surface shows. */
 export const userRefusal = (questionId: string, refused: QuestionRefusal) =>

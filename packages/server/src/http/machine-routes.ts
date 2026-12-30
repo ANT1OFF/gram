@@ -40,6 +40,7 @@ import type { DialAccess, DialRoute } from "../host/paired-machines.ts";
 import { type HostFolders, MAX_LISTED } from "../host/folders.ts";
 import type { RemoteHostsShape } from "../host/remote-hosts.ts";
 import { offlineTooLong } from "../host/stale-machines.ts";
+import { SIGN_IN_FRESH_MS, UPKEEP_FRESH_MS } from "../host/status-check.ts";
 import type { McpTokens } from "../app-tools/mcp-tokens.ts";
 import type { ThreadStore } from "../persistence/thread-store.ts";
 import { bearerToken } from "./auth.ts";
@@ -321,11 +322,12 @@ const machinesStatus = (
   remote: RemoteAccess | undefined,
   release: string | undefined,
   access: DialAccess | undefined,
+  freshMs = SIGN_IN_FRESH_MS,
 ) => {
   const joinLink = hosts.machines.joinOpen();
   return {
     machines: hosts
-      .list(access ?? (remote !== undefined ? "on" : "off"))
+      .list(access ?? (remote !== undefined ? "on" : "off"), freshMs)
       .filter(
         (machine) =>
           hosts.machines.get(machine.id)?.setAside === undefined && !offlineTooLong(machine),
@@ -369,7 +371,8 @@ export const machineManagement = (
       return refuse("forbidden");
     switch (path) {
       case MACHINES_LIST_PATH: {
-        const status = machinesStatus(hosts, remote, appVersion, access);
+        const freshMs = provisionedOnly ? UPKEEP_FRESH_MS : SIGN_IN_FRESH_MS;
+        const status = machinesStatus(hosts, remote, appVersion, access, freshMs);
         return (yield* jsonBody(256))?.["putAway"] === true
           ? json({ ...status, putAway: hosts.machines.putAwayNow() })
           : json(status);

@@ -7,7 +7,8 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { affected, READS, workspaces } from "./affected.mjs";
-import { SHARDS, checkParts, testSeconds } from "./parts.mjs";
+import { checkParts, testSeconds } from "./parts.mjs";
+import { SHARDS } from "./shards.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const graph = workspaces(root);
@@ -117,6 +118,14 @@ describe("affected projects", () => {
     ).toEqual(["desktop", "server", "web"]);
   });
 
+  it("runs the Git classifier for the merge policy alone", () => {
+    expect(affected([".gram/merge-ci.json"], graph)).toMatchObject({
+      all: false,
+      projects: expect.arrayContaining(["git"]),
+    });
+    expect(affected([".gram/other.json"], graph).projects).toEqual([]);
+  });
+
   it("knows every file a workspace reads outside those it uses", () => {
     const missing = [];
     let reads = 0;
@@ -142,7 +151,7 @@ describe("affected projects", () => {
 
 describe("the check's CI jobs", () => {
   const seconds = new Map([
-    ["web", 1500],
+    ["web", 2500],
     ["server", 5800],
     ["desktop", 100],
     ["tools", 90],

@@ -118,6 +118,9 @@ export const makeSessionPolicy = (kit: OrchestrationKit) => {
       if (audience === "worker" && thread.spawnedBy !== undefined) {
         const orchestrator = yield* findThread(thread.spawnedBy.threadId);
         const extras = thread.extraCheckouts ?? [];
+        const machine = joinedMachines().find(
+          (each) => each.id === hostOf(effectiveCheckout(thread)),
+        );
         return {
           audience,
           outwardGate,
@@ -141,10 +144,10 @@ export const makeSessionPolicy = (kit: OrchestrationKit) => {
             ...(state !== undefined && mergesWhenReadyByDefault(state.charter)
               ? { mergesWhenReady: true }
               : {}),
-            ...(joinedMachines().some(
-              (machine) =>
-                machine.onDemand === "worker" && machine.id === hostOf(effectiveCheckout(thread)),
-            )
+            ...(machine?.onDemand !== undefined && machine.onDemand !== "worker"
+              ? { orchestratorsMachine: true }
+              : {}),
+            ...(machine?.onDemand === "worker"
               ? {
                   ownMachine: true,
                   ...(thread.spawnedBy.placement?.packing === "shared" ||

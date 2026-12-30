@@ -61,7 +61,7 @@ import type {
   TurnId,
   TurnUndoData,
 } from "@gram/contracts";
-import { userNoteParts } from "./mock-user-parts";
+import { authoredInput, sentAs, userNoteParts } from "./mock-user-parts";
 import {
   AWAITED_HOST_ID,
   browserUseAllowed,
@@ -229,7 +229,7 @@ import {
   type ThreadRuntime,
 } from "./mock-thread-runtime";
 import { createSideChatsMock } from "./side-chats/mock";
-import type { ThreadsApi } from "./threads/types";
+import { takenOnce, type TakenThreads } from "./mock-receipts";
 import { createWorktreesMock, PENDING_RULES } from "./worktrees/mock";
 import type { DataPart, MockWorld } from "./mock-world";
 import {
@@ -351,7 +351,7 @@ const adoptDraft = (
 };
 
 /** The mock's own state and the threads slice; `createMockApi` adds every other domain's slice. */
-export class MockCore implements Pick<Api, "kind" | "connection" | "served">, ThreadsApi {
+export class MockCore implements Pick<Api, "kind" | "connection" | "served">, TakenThreads {
   readonly kind = "mock";
   /** Everything, or all but what `MOCK_SERVER_LACKS_KEY` names, as a server older than this build. */
   readonly served = servedAllBut(mockServerLacks());
@@ -856,7 +856,7 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Th
     this.#putMessage(runtime, {
       id,
       role: "user",
-      metadata: { createdAt: Date.now(), delivery: "steer" },
+      metadata: { createdAt: Date.now(), ...sentAs(steered, "steer") },
       parts: [{ type: "text", text: steered.text }],
     });
     runtime.steeredInTurn = [...(runtime.steeredInTurn ?? []), steered];
@@ -939,7 +939,7 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Th
     this.#putMessage(runtime, {
       id,
       role: "user",
-      metadata: { createdAt: Date.now(), ...(delivery === undefined ? {} : { delivery }) },
+      metadata: { createdAt: Date.now(), ...sentAs(input, delivery) },
       parts: [
         { type: "text", text: input.text },
         ...(input.attachments ?? []).map((attachment) => ({
@@ -1094,9 +1094,9 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Th
     }
   }
 
-  events(signal: AbortSignal): AsyncIterable<ApiServerEvent> {
+  events(signal: AbortSignal, dropped?: () => void): AsyncIterable<ApiServerEvent> {
     if (mockSessionExpired()) this.#connection.expire();
-    return resubscribing((s) => this.#openEvents(s), this.#connection, signal);
+    return resubscribing((s) => this.#openEvents(s), this.#connection, signal, { dropped });
   }
 
   threadFeed(
@@ -1435,7 +1435,8 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Th
     const runtime = this.#runtime(threadId);
     const { thread, status } = runtime.summary;
     this.#refuseMissingFolder(runtime);
-    if (thread.parked) throw new MockInvalidState("the thread is archived");
+    if (thread.parked)
+      throw new MockInvalidState("This thread is archived. Unarchive it first, then try again.");
     if (thread.role === "dream")
       throw new MockInvalidState("a memory update's session opens only for its run");
     if (status !== "cold" && status !== "error") return "open";
@@ -1767,9 +1768,12 @@ export class MockCore implements Pick<Api, "kind" | "connection" | "served">, Th
     this.#replaceThread({ ...runtime.summary.thread, savedWork: savedWorkOf(diff, at) });
   }
 
+  threadSummary = async (threadId: ThreadId) => this.#runtime(threadId).summary;
+
+  wholeThread = async (threadId: ThreadId) => this.#runtime(threadId).summary.thread;
+
   async savedDiff(threadId: ThreadId) {
-    this.#runtime(threadId);
-    const saved = this.#savedDiffs.get(threadId);
+    const saved = this.#runtime(threadId) && this.#savedDiffs.get(threadId);
     return saved === undefined ? {} : { saved };
   }
 
@@ -3083,6 +3087,7 @@ export function createMockApi(options: MockApiOptions = {}) {
   );
   const owned = core.ownedApis();
   const slices = {
+    ...takenOnce(core),
     ...owned,
     ...createAgentRuntimeMock(world),
     ...agentSupportMock(),
@@ -3117,9 +3122,3 @@ export type MockApi = ReturnType<typeof createMockApi>;
 
 /** What `window.gramMock` offers beyond `Api`: the dev and e2e scenario controls. */
 export type MockControls = Omit<MockApi, keyof Api>;
-
-function authoredInput(input: UserInput): UserInput {
-  if (input.author !== undefined) return input;
-  if (input.notice !== undefined) return { ...input, author: "server" };
-  return input.origin === undefined ? { ...input, author: "user" } : input;
-}

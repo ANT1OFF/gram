@@ -31,6 +31,11 @@ export const DEVICE_TIMEOUT_MOST_MS = 10 * 60_000;
 export const DEVICE_ASK_WAIT_MS = 5 * 60_000;
 /** How long after the person writes to a thread from this machine that thread may ask. */
 export const DEVICE_GRANT_TTL_MS = 10 * 60_000;
+/**
+ * How long after the person wrote it, by the time their computer signed, a turn may take a message
+ * from the queue and still have their word. After it they may have forgotten what they asked for.
+ */
+export const DEVICE_QUEUE_WAIT_MOST_MS = 60 * 60_000;
 /** How far a signed time may be from the verifier's clock. */
 export const DEVICE_CLOCK_SKEW_MS = 2 * 60_000;
 
@@ -246,6 +251,20 @@ export const DeviceHello = Schema.Struct({
    * whether any folder has one.
    */
   standing: Schema.optionalKey(Schema.Boolean),
+  /**
+   * It takes requests in a lent folder from any thread that works for its person, a worker's too,
+   * with no grant: it goes by what they allowed there, or asks them.
+   */
+  anyThread: Schema.optionalKey(Schema.Boolean),
+  /**
+   * It says when it starts to ask the person (`device.asked`), and can draw the ask in the place a
+   * thread's page keeps for it.
+   */
+  asks: Schema.optionalKey(Schema.Boolean),
+  /** It counts a message's time from when its turn took it (`DeviceRequestBy.waitedMs`). */
+  waits: Schema.optionalKey(Schema.Boolean),
+  /** What it is called, for a person who has several. Its own word: it tells them apart, no more. */
+  name: Schema.optionalKey(Text(64)),
 });
 export type DeviceHello = typeof DeviceHello.Type;
 
@@ -255,22 +274,30 @@ const whoAsks = {
   actor: Schema.Struct({ id: Id, name: Text(128) }),
   othersWrote: Schema.optionalKey(Schema.Boolean),
   anotherPerson: Schema.optionalKey(Schema.Boolean),
+  inChat: Schema.optionalKey(Schema.Boolean),
+  waitedMs: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 };
 /**
  * What every request in a lent folder says about itself. `thread.title`, `actor.name`,
  * `othersWrote` and `anotherPerson` are the server's word: shown, labelled as such, and never what
  * allows a request. `othersWrote`: another person wrote in the thread, or may have. With
  * `anotherPerson` it is known that one did; without it, the server can't tell who wrote part of it.
- * `thread.id` is checked against the grant and `actor.id` against the person signed in.
+ * `inChat`: the thread shows the request as a row, whose page can keep a place for the ask; sent
+ * only to a device whose hello says `asks`.
+ * `waitedMs`: how long the person's message waited in the thread's queue before its turn took it,
+ * which the grant's time is counted from; the device adds `DEVICE_QUEUE_WAIT_MOST_MS` at most, and it
+ * is sent only to one whose hello says `waits`. `thread.id` is checked against the grant and
+ * `actor.id` against the person signed in.
  */
 export const DeviceRequestBy = {
   ...whoAsks,
-  /** Absent only with `standing`, where the person hasn't just written from this device. */
+  /** Absent only with `standing`: the person hasn't just written to the thread from this device. */
   grant: Schema.optionalKey(SignedTurnGrant),
   /**
-   * The server's word that the thread may ask under a permission the person gave this folder
-   * beforehand, for when they are away. It allows nothing: the device goes by its own record of
-   * that. Sent only to a device whose hello says `standing`.
+   * The server's word that the thread works for this person, so it may ask under a permission they
+   * gave beforehand. It allows nothing: the device goes by its own record of that, and one whose
+   * hello says `anyThread` asks the person where it has none. Sent only to a device whose hello says
+   * `standing` or `anyThread`.
    */
   standing: Schema.optionalKey(Schema.Boolean),
   folderId: DeviceFolder.fields.id,
@@ -282,7 +309,17 @@ export const DeviceAppRequestBy = {
   appId: DeviceApp.fields.id,
 };
 
-const allowedBeforehand = { standing: Schema.optionalKey(Schema.Boolean) };
+/**
+ * How a request came to be allowed: by its own yes, one for its folder from now on, or one from
+ * before. The device's word, for the record and the thread; absent from a device older than it.
+ */
+export const DeviceAllowedAs = Schema.Literals(["once", "hour", "always", "beforehand"]);
+export type DeviceAllowedAs = typeof DeviceAllowedAs.Type;
+
+const allowedBeforehand = {
+  standing: Schema.optionalKey(Schema.Boolean),
+  allowed: Schema.optionalKey(DeviceAllowedAs),
+};
 
 /** A path inside a lent folder: relative, with `/` between names. Checked again on the device. */
 export const DeviceRelativePath = Text(4096);

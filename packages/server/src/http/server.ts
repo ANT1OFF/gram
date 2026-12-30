@@ -12,13 +12,14 @@ import { waitAnswers } from "../embedding/wait-answers.ts";
 import { UsageLimitPoller } from "../usage/limit-poller.ts";
 import { PlanPrFactsLive } from "../plans/pr-facts.ts";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import { RequestId } from "@gram/contracts";
+import { AFTER_SILENCE, RequestId, silenceFrom } from "@gram/contracts";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Option from "effect/Option";
 import * as ByteSize from "effect/ByteSize";
+import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import { mkdirSync } from "node:fs";
 import { createServer } from "node:http";
@@ -112,6 +113,7 @@ import { FrontedSignIn } from "../rpc/actor-guard.ts";
 import { DEVICE_CONNECT_PATH } from "../device/devices.ts";
 import { deviceStatement, LentDevices, NOT_A_DEVICE } from "../device/service.ts";
 import { LentDevicesLive } from "../device/tools.ts";
+import { LentDeviceTurns } from "../device/turns.ts";
 import { asCaller } from "./as-caller.ts";
 import { bootRedirect } from "./boot-redirect.ts";
 import { IDENTITY_HEADER, SOCKET_LIFETIME_MS, verifyIdentity } from "./fronted-identity.ts";
@@ -125,6 +127,7 @@ import { WorkerHosts } from "../host/worker-host.ts";
 import { mayReachThread, ownersOf, ServerWork } from "../host/ownership.ts";
 import { AppShell, StaticRoutes } from "./app-shell.ts";
 import { markLocalApp, unmarkLocalApp } from "./local-app.ts";
+import { windowSocket } from "./window-socket.ts";
 import { CompanionSignIn, untilSignedOut } from "./companion-sign-in.ts";
 import { CompanionRpcRoutes, RpcRoutes } from "./rpc-routes.ts";
 import { ProcessRoots, ThreadPorts } from "../ports/service.ts";
@@ -290,7 +293,13 @@ export const AuthMiddleware = HttpRouter.middleware(
       store === undefined ||
       runtimes === undefined
         ? undefined
-        : questionAnswerer({ questions: orchestration.memoryQuestions, store, hub, runtimes });
+        : questionAnswerer({
+            questions: orchestration.memoryQuestions,
+            store,
+            hub,
+            runtimes,
+            deviceTurns: Option.getOrUndefined(yield* Effect.serviceOption(LentDeviceTurns)),
+          });
     const sharedFolders = Option.getOrUndefined(yield* Effect.serviceOption(SharedFolders));
     const machineJobs = yield* makeMachineJobs();
     const stopDeps =
@@ -564,6 +573,12 @@ export const AuthMiddleware = HttpRouter.middleware(
           )
             return secureResponse(
               HttpServerResponse.text("forbidden: not available behind a proxy", { status: 403 }),
+            );
+          const silence =
+            target.path === "/ws" ? silenceFrom(target.searchParams.get(AFTER_SILENCE)) : undefined;
+          if (silence !== undefined)
+            yield* Effect.logInfo("window socket: a window dropped its last one for silence").pipe(
+              Effect.annotateLogs({ ...silence }),
             );
           const served = asCaller(
             httpEffect,
@@ -966,13 +981,20 @@ export const ServerCore = Layer.unwrap(
   }),
 );
 
-const websocketOptions: NodeHttpServer.Options["websocket"] & { readonly closeTimeout: number } = {
-  closeTimeout: 1_000,
-  perMessageDeflate: {
-    threshold: 1024,
-    zlibDeflateOptions: { level: 3 },
-  },
-};
+const websocketOptions = Effect.gen(function* () {
+  const run = yield* FiberSet.makeRuntime<never>();
+  const options: NodeHttpServer.Options["websocket"] & { readonly closeTimeout: number } = {
+    closeTimeout: 1_000,
+    perMessageDeflate: {
+      threshold: 1024,
+      zlibDeflateOptions: { level: 3 },
+    },
+    WebSocket: windowSocket((closed) =>
+      run(Effect.logInfo("window socket: closed").pipe(Effect.annotateLogs({ ...closed }))),
+    ),
+  };
+  return options;
+});
 
 export { rpcRoutes } from "./rpc-routes.ts";
 
@@ -1033,7 +1055,7 @@ export const ServerLayer: Layer.Layer<
           host: listenHost ?? LOOPBACK_HOST,
           port,
           disablePreemptiveShutdown: true,
-          websocket: websocketOptions,
+          websocket: yield* websocketOptions,
         }),
       ),
     );

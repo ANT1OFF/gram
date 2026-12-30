@@ -1,3 +1,4 @@
+import type { Thread } from "@gram/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -9,6 +10,8 @@ import { EventHub } from "../events/event-hub.ts";
 import { Orchestration } from "../orchestration/service.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import type { ThreadRuntimesShape } from "../runtime/thread-runtimes-shape.ts";
+import { ThreadStore } from "../persistence/thread-store.ts";
+import { ofThread } from "../persistence/words-sources.ts";
 import { SharedFolders, type SharedNotice } from "../shared/shared-folders.ts";
 
 /**
@@ -24,6 +27,7 @@ export const tellSharedNotice = (
   hub: Pick<EventHub["Service"], "publish" | "publishTo">,
   notice: SharedNotice,
   runtimes?: Pick<ThreadRuntimesShape, "sendNotice">,
+  threads: Effect.Effect<ReadonlyArray<Pick<Thread, "id" | "workspaceId">>> = Effect.succeed([]),
 ) =>
   Effect.gen(function* () {
     if (notice.threadId !== undefined && notice.toThread !== undefined && runtimes !== undefined)
@@ -39,9 +43,23 @@ export const tellSharedNotice = (
       (candidate) => candidate.workspace.id === notice.workspaceId,
     );
     if (state === undefined) return;
-    yield* orchestration.addNote(notice.workspaceId, notice.text, notice.title);
-    if (notice.kind === "tidy") return;
     const holder = state.workspace.orchestratorThreadId;
+    const writers =
+      notice.threadId === undefined
+        ? (yield* threads).filter((each) => each.workspaceId === notice.workspaceId)
+        : [{ id: notice.threadId }];
+    const mayHaveNamedItsFiles =
+      notice.kind === "bytes"
+        ? []
+        : [...(holder === undefined ? [] : [holder]), ...writers.map(({ id }) => id)].map(ofThread);
+    yield* orchestration.addNote(
+      notice.workspaceId,
+      notice.text,
+      notice.title,
+      undefined,
+      mayHaveNamedItsFiles,
+    );
+    if (notice.kind === "tidy") return;
     const event = {
       type: "notify" as const,
       kind: notice.level === "limit" ? ("error" as const) : ("info" as const),
@@ -60,9 +78,10 @@ export const SharedNoticesLive = Layer.effectDiscard(
     const orchestration = yield* Orchestration;
     const hub = yield* EventHub;
     const runtimes = Option.getOrUndefined(yield* Effect.serviceOption(ThreadRuntimes));
+    const { listThreads } = yield* ThreadStore;
     yield* folders.notices.pipe(
       Stream.runForEach((notice) =>
-        tellSharedNotice(orchestration, hub, notice, runtimes).pipe(
+        tellSharedNotice(orchestration, hub, notice, runtimes, listThreads).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("shared folder: a notice wasn't told").pipe(
               Effect.annotateLogs({

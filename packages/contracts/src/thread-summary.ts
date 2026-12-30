@@ -89,5 +89,11 @@ export const ThreadSummary = Schema.Struct({
    * absent while there are none.
    */
   helperResolved: Schema.optionalKey(Schema.Array(WaitItem)),
+  /**
+   * `thread` came in the list of all threads without long texts: the profile charter, setup logs, and of
+   * each job the output but its last line and a long command. `thread.whole` has them, as has the next
+   * `thread.upsert`. A client says they are missing rather than show what is here as all of it.
+   */
+  light: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ThreadSummary = typeof ThreadSummary.Type;

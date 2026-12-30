@@ -27,6 +27,7 @@ import { heldReadingPlace, holdReadingPlace, releaseReadingPlace } from "@/setti
 import { cn } from "@/lib/utils";
 import { useOrchestratorStreamContext } from "@/orchestration/stream-context";
 import { lazyPart } from "@/lib/lazy-part";
+import { rowKey } from "@/stores/outgoing";
 import { useThreadsStore } from "@/stores/threads";
 import { isFoldOpen, useTurnFolds } from "@/stores/turn-folds";
 
@@ -208,6 +209,7 @@ export function Transcript({
   onLoadEarlier,
   live = false,
   unreadFrom,
+  outgoing = NO_MESSAGES,
 }: {
   threadId: ThreadId;
   loading: boolean;
@@ -246,6 +248,8 @@ export function Transcript({
    * and scrolling up turns it into "Jump to live".
    */
   live?: boolean | undefined;
+  /** Messages this window is sending, drawn after the rest (`outgoingMessage`). */
+  outgoing?: readonly GramUIMessage[] | undefined;
   /** The first message the user hasn't seen, which a "New" line goes over; see `firstUnseen`. */
   unreadFrom?: string | undefined;
 }) {
@@ -255,6 +259,10 @@ export function Transcript({
     markdown.module === undefined && markdown.failed === undefined && markdown.plain === undefined;
   const loading = loadingMessages || markdownPending;
   const messages = markdownPending ? NO_MESSAGES : loadedMessages;
+  const rows = useMemo(
+    () => (outgoing.length === 0 || loading ? messages : [...messages, ...outgoing]),
+    [messages, outgoing, loading],
+  );
   const scrollRef = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const [isFollowing, setIsFollowing] = useState(true);
@@ -447,10 +455,10 @@ export function Transcript({
   // oxlint-disable-next-line react/incompatible-library -- opted out of memoization above
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     measureElement: measureRow,
-    count: messages.length,
+    count: rows.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: (index) => {
-      const message = messages[index];
+      const message = rows[index];
       if (message !== undefined && retryHidden.has(message.id)) return 0;
       if (message !== undefined && !drawsRow(message)) return 0;
       return message ? estimateRowHeight(message, closedFold(message.id)) : 96;
@@ -459,7 +467,7 @@ export function Transcript({
     anchorTo: "end",
     followOnAppend: false,
     scrollEndThreshold: following.current && held.current === undefined ? 1 : -1,
-    getItemKey: (index) => messages[index]?.id ?? index,
+    getItemKey: (index) => (rows[index] === undefined ? index : rowKey(rows[index])),
     paddingStart: earlier ? EARLIER_ROW : 0,
     paddingEnd: endRoom,
     scrollPaddingEnd: endRoom,
@@ -488,27 +496,26 @@ export function Transcript({
   };
 
   const pendingJump = useRef<JumpRequest>(undefined);
-  const previousMessages = useRef(messages);
+  const previousMessages = useRef(rows);
   useLayoutEffect(() => {
     const previous = previousMessages.current;
     if (
-      previous.length !== messages.length ||
-      previous.some((message, index) => message.id !== messages[index]?.id)
+      previous.length !== rows.length ||
+      previous.some((message, index) => rowKey(message) !== rowKey(rows[index]!))
     ) {
       manualGesture.current = undefined;
       layoutRevision.current++;
-      const keys = new Set(messages.map((message) => message.id));
+      const keys = new Set(rows.map(rowKey));
       for (const key of measuredWidths.current.keys()) {
         if (typeof key !== "string" || !keys.has(key)) measuredWidths.current.delete(key);
       }
       virtualizer.cancelScroll();
       const target = pendingJump.current?.messageId;
-      const index =
-        target === undefined ? -1 : messages.findIndex((message) => message.id === target);
+      const index = target === undefined ? -1 : rows.findIndex((message) => message.id === target);
       if (index >= 0) virtualizer.scrollToIndex(index, { align: "start" });
     }
-    previousMessages.current = messages;
-  }, [messages, virtualizer]);
+    previousMessages.current = rows;
+  }, [rows, virtualizer]);
 
   const wantEarlier = (scroller: HTMLElement) => {
     if (!earlier || loadingEarlier || earlierFailed || onLoadEarlier === undefined) return;
@@ -516,7 +523,7 @@ export function Transcript({
     if (short || scroller.scrollTop < EARLIER_THRESHOLD) onLoadEarlier();
   };
 
-  const count = messages.length;
+  const count = rows.length;
   useEffect(() => {
     const scroller = scrollRef.current;
     if (!earlier || loading || loadingEarlier || earlierFailed || !scroller || count === 0) return;
@@ -524,7 +531,8 @@ export function Transcript({
   }, [earlier, loading, loadingEarlier, earlierFailed, count, onLoadEarlier]);
 
   const compactingSince = compaction?.startedAt;
-  const lastMessageId = messages.at(-1)?.id;
+  const lastRow = rows.at(-1);
+  const lastMessageId = lastRow === undefined ? undefined : rowKey(lastRow);
   useEffect(() => {
     if (following.current && held.current === undefined && count > 0) {
       virtualizer.scrollToIndex(count - 1, { align: "end" });
@@ -679,7 +687,7 @@ export function Transcript({
   useEffect(() => {
     if (comingBack !== undefined) releaseReadingPlace(threadId);
   }, [comingBack, threadId]);
-  const hasMessages = messages.length > 0;
+  const hasMessages = rows.length > 0;
   useLayoutEffect(() => {
     if (comingBack === undefined || !hasMessages) return;
     const rowOf = () =>
@@ -730,14 +738,14 @@ export function Transcript({
   };
   const step = (delta: 1 | -1) => {
     const scroller = scrollRef.current;
-    if (!scroller || messages.length === 0) return;
+    if (!scroller || rows.length === 0) return;
     const current = document.activeElement?.closest<HTMLElement>("[data-index]");
     const from =
       current && scroller.contains(current)
         ? Number(current.dataset.index) + delta
         : (virtualizer.getVirtualItems().find((item) => item.end > scroller.scrollTop)?.index ??
             0) + (delta === 1 ? 0 : -1);
-    const index = Math.min(messages.length - 1, Math.max(0, from));
+    const index = Math.min(rows.length - 1, Math.max(0, from));
     pendingJump.current = undefined;
     virtualizer.cancelScroll();
     manualGesture.current = undefined;
@@ -812,13 +820,14 @@ export function Transcript({
   const holdUnder = (target: EventTarget | null) => {
     const card = target instanceof Element ? target.closest(`[${HOLD_UNDER_POINTER}]`) : null;
     const row = card?.closest<HTMLElement>("[data-index]");
-    const key = row ? messages[Number(row.dataset["index"])]?.id : undefined;
+    const under = row ? rows[Number(row.dataset["index"])] : undefined;
+    const key = under === undefined ? undefined : rowKey(under);
     if (key === held.current) return;
     const released = held.current !== undefined && key === undefined;
     held.current = key;
     virtualizer.options.scrollEndThreshold = following.current && key === undefined ? 1 : -1;
-    if (released && following.current && messages.length > 0)
-      virtualizer.scrollToIndex(messages.length - 1, { align: "end" });
+    if (released && following.current && rows.length > 0)
+      virtualizer.scrollToIndex(rows.length - 1, { align: "end" });
   };
 
   const jumpToLatest = () => {
@@ -852,7 +861,7 @@ export function Transcript({
         />
       ) : null}
       {virtualizer.getVirtualItems().map((item) => {
-        const message = messages[item.index]!;
+        const message = rows[item.index]!;
         const id = message.id;
         const closed = closedFold(id);
         const retried = retryHidden.has(id);
@@ -943,7 +952,7 @@ export function Transcript({
       ) : (
         !isFollowing &&
         !quietAtEnd &&
-        messages.length > 0 && (
+        rows.length > 0 && (
           <button
             type="button"
             className={cn(JUMP_PILL, pressing && "pointer-events-none")}
@@ -1108,7 +1117,7 @@ export function Transcript({
               ? "Loading conversation… The server is slow to answer; still trying."
               : "Loading conversation…"}
           </p>
-        ) : messages.length === 0 ? (
+        ) : rows.length === 0 ? (
           <>
             <EmptyThread threadId={threadId} />
             {cards && !!jobs?.length && (

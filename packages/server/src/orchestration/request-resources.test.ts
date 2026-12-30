@@ -94,6 +94,14 @@ describe.skipIf(!hasGit)("request_resources on a machine from an embedder's host
               onDemand: "worker",
               onlineSince: 1,
             },
+            {
+              id: ORCHESTRATORS,
+              name: "grace-machine",
+              confirmed: true,
+              owner: "grace",
+              onDemand: "personal",
+              onlineSince: 1,
+            },
           ],
         } as unknown as RemoteHostsShape);
         const context = yield* Layer.build(
@@ -107,8 +115,8 @@ describe.skipIf(!hasGit)("request_resources on a machine from an embedder's host
         yield* Effect.gen(function* () {
           const { thread } = yield* openOrchestrator(world);
           const session = yield* atAutonomy(thread, "full", { maxConcurrentWorkers: 8 });
-          const onIts = yield* spawn(session, { feature: "heavy" });
-          const local = yield* spawn(session, { feature: "light" });
+          const onIts = yield* spawn(session, { feature: "heavy", sandbox: { own: false } });
+          const local = yield* spawn(session, { feature: "light", sandbox: { own: false } });
           yield* onHost(thread.id, ORCHESTRATORS);
           yield* onHost(onIts.thread.id, MACHINE);
 
@@ -137,7 +145,22 @@ describe.skipIf(!hasGit)("request_resources on a machine from an embedder's host
           expect(back).toMatchObject({ machine: NAME, state: "released" });
           expect(provider.asked.at(-1)?.body).toMatchObject({ name: NAME, size: null });
 
-          // A worker on its orchestrator's machine has nothing to resize.
+          // On its orchestrator's hosted machine a worker gets a turn, and nothing is resized.
+          const beside = yield* spawn(session, { feature: "beside", sandbox: { own: false } });
+          const other = yield* spawn(session, { feature: "other", sandbox: { own: false } });
+          yield* onHost(beside.thread.id, ORCHESTRATORS);
+          yield* onHost(other.thread.id, ORCHESTRATORS);
+          expect(
+            yield* beside.session.callTool("request_resources", { size: "large" }),
+          ).toMatchObject({ machine: "grace-machine", state: "turn" });
+          const queued = yield* other.session.callTool("request_resources", { size: "large" });
+          expect(queued).toMatchObject({ machine: "grace-machine", state: "queued", position: 1 });
+          expect(JSON.stringify(queued)).toContain(beside.thread.title);
+          expect(
+            yield* beside.session.callTool("request_resources", { size: "default" }),
+          ).toMatchObject({ machine: "grace-machine", state: "released" });
+
+          // A worker on a machine nobody hosts has neither.
           const refused = yield* local.session
             .callTool("request_resources", { size: "large" })
             .pipe(Effect.flip);

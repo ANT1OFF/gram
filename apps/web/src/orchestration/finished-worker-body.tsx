@@ -13,6 +13,7 @@ import { useThreadsStore } from "@/stores/threads";
 import { splitSubagents } from "@/thread/parts";
 import { ReadOnlyTranscript } from "@/thread/read-only-transcript";
 import { Transcript } from "@/thread/transcript";
+import { useWholeThread } from "@/thread/use-whole-thread";
 
 import { aboutFinishedWorker, startOrchestratorMessage } from "./ask-about";
 import { useWorkspaces } from "./use-orchestration";
@@ -40,6 +41,7 @@ export function FinishedWorkerBody({
   bare?: boolean;
 }) {
   const { worker } = detail;
+  useWholeThread(worker.threadId);
   const now = useNow(true, undefined, 60_000);
   const row = finishedRow(worker, now);
   const workspaces = useWorkspaces();

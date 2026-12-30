@@ -426,6 +426,36 @@ describe("a joined machine's worker host", () => {
     }).pipe(Effect.scoped, Effect.provide(Live)),
   );
 
+  it.live("says a folder was made again for a person only when it was", () =>
+    Effect.gen(function* () {
+      const dir = tempDir();
+      yield* Effect.addFinalizer(() => Effect.sync(() => removeDir(dir)));
+      const { root, env } = project(dir);
+      const repos = join(dir, "repos");
+      const { connection } = yield* machine(repos, env);
+      const told: Array<string> = [];
+      const madeAgain = ({ id }: Thread, cwd: string) =>
+        Effect.sync(() => void told.push(`${id} ${cwd}`));
+      const host = yield* machineWorkerHost({ ...MACHINE, madeAgain }, connection, yield* deps());
+      const checkout = yield* host.checkouts.prepare(
+        { kind: "newWorktree", branch: "feat/lost" },
+        [],
+        root,
+      );
+      const lost = thread(checkout);
+      removeDir(checkout.path);
+      expect((yield* host.checkouts.restore(lost, undefined)).kind).toBe("restored");
+      expect(told).toEqual([`t-on-machine ${checkout.path}`]);
+      removeDir(checkout.path);
+      const clone = cloneAt(repos);
+      execFileSync("git", ["-C", clone, "worktree", "prune"]);
+      execFileSync("git", ["-C", clone, "branch", "-D", "feat/lost"]);
+      execFileSync("git", ["-C", clone, "remote", "set-url", "origin", join(dir, "widgets.git")]);
+      expect((yield* host.checkouts.restore(lost, undefined)).kind).toBe("branchGone");
+      expect(told).toHaveLength(1);
+    }).pipe(Effect.scoped, Effect.provide(Live)),
+  );
+
   it.live("keeps an explicitly selected host branch's additional work", () =>
     Effect.gen(function* () {
       const dir = tempDir();

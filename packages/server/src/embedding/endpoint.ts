@@ -44,6 +44,7 @@ export const postJson = (
   endpoint: EndpointConfig,
   body: unknown,
   timeoutMs: number,
+  headers: Readonly<Record<string, string>> = {},
 ): Effect.Effect<unknown, EndpointFailed> =>
   Effect.tryPromise({
     try: async (signal) => {
@@ -51,6 +52,7 @@ export const postJson = (
       const response = await fetch(endpoint.url, {
         method: "POST",
         headers: {
+          ...headers,
           "content-type": "application/json",
           ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
         },

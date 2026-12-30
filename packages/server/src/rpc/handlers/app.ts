@@ -5,7 +5,6 @@ import {
   type ServerEvent,
   type ServerHandshake,
   type ThreadStatus,
-  type ThreadSummary,
 } from "@gram/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -14,7 +13,7 @@ import { sharedRead } from "../../persistence/shared-read.ts";
 import { ServerConfig } from "../../config.ts";
 import { ActingPerson, personKey } from "../../embedding/person.ts";
 import { EventHub } from "../../events/event-hub.ts";
-import { GitStatePublisher } from "../../git/publisher.ts";
+import { threadsInParts } from "../../events/threads-in-parts.ts";
 import { publishMachineStates, sendQueuedOnJoin } from "../../host/machine-events.ts";
 import { RemoteHosts } from "../../host/remote-hosts.ts";
 import { logFileName } from "../../logging/daily-file.ts";
@@ -28,6 +27,7 @@ import { UsageLimitReadings } from "../../usage/limit-readings.ts";
 import { CompanionReach, companionEvents } from "../companion-reach.ts";
 import type { Handlers } from "./common.ts";
 import { keybindingsFor } from "./keybindings.ts";
+import { summaryAsShown } from "./thread-summary.ts";
 
 const LIVE_STATUSES: ReadonlySet<ThreadStatus> = new Set([
   "starting",
@@ -93,7 +93,6 @@ export const appHandlers = Effect.gen(function* () {
   const config = yield* ServerConfig;
   const log = yield* ServerLog;
   const ports = yield* ThreadPorts;
-  const publisher = yield* Effect.serviceOption(GitStatePublisher);
   const store = yield* ThreadStore;
   const limits = yield* Effect.serviceOption(UsageLimitReadings);
   const machines = yield* Effect.serviceOption(RemoteHosts);
@@ -104,37 +103,14 @@ export const appHandlers = Effect.gen(function* () {
     yield* sendQueuedOnJoin(runtimes, machines.value);
   }
 
-  const withPorts = (summary: ThreadSummary): ThreadSummary => {
-    const listening = ports.portsOf(summary.thread.id);
-    const processes = ports.terminalProcessesOf(summary.thread.id);
-    return {
-      ...summary,
-      ...(listening.length === 0 ? {} : { ports: listening }),
-      ...(processes.length === 0 ? {} : { terminalProcesses: processes }),
-    };
-  };
-
-  const withGit = (summary: ThreadSummary) =>
-    Option.match(publisher, {
-      onNone: () => Effect.succeed(summary),
-      onSome: (git) =>
-        git
-          .stateForThread(summary.thread)
-          .pipe(
-            Effect.map((state): ThreadSummary =>
-              state === undefined ? summary : { ...summary, git: state },
-            ),
-          ),
-    });
+  const asShown = yield* summaryAsShown;
 
   const snapshot = sharedRead(
     Effect.gen(function* () {
       const threads = yield* runtimes.snapshot.pipe(
-        Effect.flatMap((all) => Effect.forEach(all, withGit)),
+        Effect.flatMap((all) => Effect.forEach(all, asShown)),
       );
-      const events: Array<ServerEvent> = [
-        { type: "threads.snapshot", threads: threads.map(withPorts) },
-      ];
+      const events: Array<ServerEvent> = [{ type: "threads.snapshot", threads }];
       if (Option.isSome(machines))
         events.push({ type: "machines.snapshot", machines: machines.value.states() });
       if (Option.isSome(limits))
@@ -142,6 +118,30 @@ export const appHandlers = Effect.gen(function* () {
       return events;
     }),
   );
+
+  const subscribed = () =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const acting = yield* ActingPerson;
+        const person = personKey(acting);
+        const reach = yield* Effect.serviceOption(CompanionReach);
+        const sent = hub.serverEvents(snapshot, person);
+        const events =
+          acting === undefined
+            ? sent
+            : Stream.mapEffect(sent, (event) =>
+                event.type === "keybindings.changed"
+                  ? Effect.map(
+                      keybindingsFor(store, person, event.keybindings),
+                      (keybindings): ServerEvent => ({ ...event, keybindings }),
+                    )
+                  : Effect.succeed(event),
+              );
+        return Option.isNone(reach)
+          ? events
+          : events.pipe(Stream.mapEffect(companionEvents(reach.value)), Stream.flattenIterable);
+      }),
+    );
 
   const handshake: ServerHandshake = {
     version: config.appVersion ?? DEV_VERSION,
@@ -155,28 +155,7 @@ export const appHandlers = Effect.gen(function* () {
 
     "app.openExternal": ({ url }) => openExternal(url, config.shellOpensLinks === true),
 
-    "events.subscribe": () =>
-      Stream.unwrap(
-        Effect.gen(function* () {
-          const acting = yield* ActingPerson;
-          const person = personKey(acting);
-          const reach = yield* Effect.serviceOption(CompanionReach);
-          const sent = hub.serverEvents(snapshot, person);
-          const events =
-            acting === undefined
-              ? sent
-              : Stream.mapEffect(sent, (event) =>
-                  event.type === "keybindings.changed"
-                    ? Effect.map(
-                        keybindingsFor(store, person, event.keybindings),
-                        (keybindings): ServerEvent => ({ ...event, keybindings }),
-                      )
-                    : Effect.succeed(event),
-                );
-          return Option.isNone(reach)
-            ? events
-            : events.pipe(Stream.mapEffect(companionEvents(reach.value)), Stream.flattenIterable);
-        }),
-      ),
+    "events.subscribe": subscribed,
+    "events.subscribeInParts": (asked) => threadsInParts(subscribed(), asked?.held),
   } satisfies Partial<Handlers>;
 });

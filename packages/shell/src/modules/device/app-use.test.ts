@@ -1,6 +1,7 @@
 import {
   DEVICE_APP_TASK_MOST_MS,
   DEVICE_COMMAND_APP_MOST_MS,
+  DEVICE_QUEUE_WAIT_MOST_MS,
   type DeviceAppAction,
   type DeviceAppRefused,
   type DeviceCapability,
@@ -200,6 +201,20 @@ describe("a yes for as long as the task lasts", () => {
     }
   });
 
+  it("ends no later for a message that waited, but has the ten minutes left at the least", async () => {
+    const from = at.clock.now;
+    const waitedMs = DEVICE_QUEUE_WAIT_MOST_MS;
+    at.clock.now += waitedMs;
+    const until = from + DEVICE_APP_TASK_MOST_MS;
+    expect(await at.use(task(NUMBERS), { waitedMs })).toMatchObject({ kind: "seen", until });
+    at = setUp();
+    at.state.apps.set(NOTES, { label: "Shell", identity: "com.example.shell", commands: true });
+    at.clock.now += waitedMs;
+    expect(await at.use(task(NOTES), { waitedMs, appId: NOTES })).toMatchObject({
+      until: from + waitedMs + 600_000,
+    });
+  });
+
   it("says which app can run any command, and lasts an hour at most with one", async () => {
     at.state.apps.set(NOTES, { label: "Shell", identity: "com.example.shell", commands: true });
     const until = at.clock.now + DEVICE_COMMAND_APP_MOST_MS;
@@ -391,6 +406,18 @@ describe("a thread's use of a lent app", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("lasts ten minutes from when the turn took a message that waited", async () => {
+    const waitedMs = 30 * 60_000;
+    const until = at.clock.now + waitedMs + 600_000;
+    at.clock.now += waitedMs;
+    expect(await at.use(OPEN)).toMatchObject({ why: "no-grant" });
+    expect(await at.use(OPEN, { waitedMs })).toMatchObject({ kind: "seen", until });
+    expect(at.asked[0]?.use).toMatchObject({ until });
+    expect(at.opened[0]?.lastsMs).toBe(600_000);
+    for (let step = 1; step < APP_STEPS_MOST; step++) await at.use(LOOK, { waitedMs });
+    expect(await at.use(LOOK, { waitedMs })).toMatchObject({ why: "too-many-requests" });
   });
 
   it("covers a bounded number of steps", async () => {

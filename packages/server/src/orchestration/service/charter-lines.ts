@@ -61,7 +61,7 @@ export const charterLines = (
         ),
       ]),
   ...(charter.routeAtLimit === true ? [ROUTE_AT_LIMIT_LINE] : []),
-  ...(packingLine(charter) === undefined ? [] : [packingLine(charter)!]),
+  packingLine(charter),
   ...(here.mergeUnavailable !== true && mergesWhenReadyByDefault(charter)
     ? [
         "Gram queues eligible main pull requests opened in the Create PR dialog for workers. Drafts wait until ready for review. Reviews, checks, holds and dependencies still apply. Use spawn_worker holdMerge to require a release from you. Shell-created pull requests need manual arming.",

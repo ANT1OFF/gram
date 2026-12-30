@@ -1,3 +1,4 @@
+import { ARCHIVED_FIRST } from "./archived-words.ts";
 import { recentTurnsOf } from "./recent-turns.ts";
 import { renderFreshOn } from "./switch-handoff.ts";
 import {
@@ -431,7 +432,7 @@ export const makeRestartMethods = ({
             return yield* refuse("a message waits to be sent; sending it starts the session");
           }
           const thread = yield* store.getThread(threadId);
-          if (thread.parked) return yield* refuse("the thread is archived");
+          if (thread.parked) return yield* refuse(ARCHIVED_FIRST);
           yield* openSession(rt, thread).pipe(
             Effect.catchTag("AgentUnavailable", (e) => failUnavailable(rt, e)),
           );

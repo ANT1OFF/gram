@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -144,7 +144,17 @@ describe.runIf(linux)("what a dead server left behind", () => {
       stdio: "ignore",
     });
     try {
-      await vi.waitFor(() => expect(markedPids(token).length).toBeGreaterThanOrEqual(2));
+      // Both sleeps, not a shell or `setsid` about to become one: a process has no environment to
+      // be found by while it changes programs, and one started after the look is missed.
+      await vi.waitFor(
+        () =>
+          expect(
+            markedPids(token).filter(
+              (pid) => readFileSync(`/proc/${pid}/comm`, "utf8").trim() === "sleep",
+            ),
+          ).toHaveLength(2),
+        10_000,
+      );
       const removed: string[] = [];
       expect(await reapStaleScreens(env, async (output) => void removed.push(output))).toEqual([
         token,

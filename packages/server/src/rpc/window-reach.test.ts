@@ -160,6 +160,7 @@ const WINDOW_OPEN = new Set([
   "thread.label",
   "thread.markCompleted",
   "thread.markUnread",
+  "thread.messageStatus",
   "thread.pin",
   "thread.promptHistory",
   "thread.queue.edit",

@@ -44,6 +44,44 @@ const closeSafely = (socket: RelaySocket, code: number, reason: string) => {
   } catch (_alreadyClosed) {}
 };
 
+const overOnceAskedToClose = (socket: RelaySocket): RelaySocket => {
+  const ends: Array<(event: never) => void> = [];
+  let over = false;
+  const end = (event: { readonly code?: number }) => {
+    if (over) return;
+    over = true;
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a socket's listeners take `never`, as `RelaySocket` types them
+    for (const told of ends) told(event as never);
+  };
+  socket.addEventListener("close", end);
+  return {
+    get binaryType() {
+      return socket.binaryType;
+    },
+    set binaryType(type) {
+      socket.binaryType = type;
+    },
+    get readyState() {
+      return socket.readyState;
+    },
+    send: (data) => socket.send(data),
+    close: (code, reason) => {
+      try {
+        socket.close(code, reason);
+      } finally {
+        end({});
+      }
+    },
+    addEventListener: (type, listener) => {
+      if (type === "close") ends.push(listener);
+      else
+        socket.addEventListener(type, (event) => {
+          if (!over) listener(event);
+        });
+    },
+  };
+};
+
 const isRequest = Schema.is(
   Schema.Struct({
     type: Schema.Literal("machines.request"),
@@ -159,7 +197,8 @@ interface Wanted {
 }
 
 /**
- * The relays the app carries. Each dials again whenever it ends, after a wait that grows while
+ * The relays the app carries. Each dials again whenever it ends, or once the app has asked for its
+ * close, which a server that went silent never answers, after a wait that grows while
  * dials keep failing, until the server says to stop or the app quits. One that carried a host's
  * dial and that the relay server closed as it stopped (`RELAY_STOPPING_CLOSE_CODE`) dials again at
  * once, its wait back to its first.
@@ -213,7 +252,7 @@ export const makeWorkerMachineRelays = (options: {
     }
     let socket: RelaySocket;
     try {
-      socket = open(prepared.url, prepared.headers);
+      socket = overOnceAskedToClose(open(prepared.url, prepared.headers));
     } catch {
       again(name, entry, undefined);
       return;

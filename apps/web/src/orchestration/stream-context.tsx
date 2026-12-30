@@ -5,7 +5,7 @@ import { createContext, use, useMemo, type ReactNode } from "react";
 import { lazyPart } from "@/lib/lazy-part";
 
 import { CardFactsContext } from "./card-tones";
-import { useRailFacts } from "./feature-sheet";
+import { useRailFacts } from "./use-rail-facts";
 import { planClean, planStream, type StreamPlan } from "./stream-model";
 import { useFeatureCards } from "./use-feature-cards";
 
@@ -101,10 +101,22 @@ export function OrchestratorStreamProvider({
  * The update and cards that go with one message of the orchestrator's stream; nothing elsewhere.
  * A run of digests is one update block, its live cards beneath it.
  */
-export function StreamExtrasView({ messageId }: { messageId: string }) {
+export function StreamExtrasView({
+  messageId,
+  cards,
+}: {
+  messageId: string;
+  cards?: readonly string[] | undefined;
+}) {
   const stream = useOrchestratorStreamContext();
   const extras = stream?.plan.extras.get(messageId);
   const mod = streamExtrasBody.useModule(stream !== undefined && extras !== undefined);
   if (stream === undefined || extras === undefined || mod === undefined) return null;
-  return <mod.StreamExtrasBody stream={stream} extras={extras} />;
+  if (cards?.length === 0 && extras.lines.length === 0 && extras.digests.length === 0) return null;
+  return (
+    <mod.StreamExtrasBody
+      stream={stream}
+      extras={cards === undefined ? extras : { ...extras, cards }}
+    />
+  );
 }

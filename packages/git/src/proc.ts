@@ -370,31 +370,54 @@ const GUARD_CACHE_LIMIT = 512;
 
 const NESTED_LIMIT = 64;
 
+const MAX_INDEX_LISTING_BYTES = 64 * 1024 * 1024;
+
+const FROM_WORKTREE_ROOT = ["--full-name", "--", ":/"];
+
+const NAMES_OUTER_REPOSITORY_PARTS = new Set(["GIT_COMMON_DIR", "GIT_INDEX_FILE"]);
+
+const withoutFinalLineFeed = (stdout: string): string => stdout.replace(/\n$/, "");
+
 const gitlinkedGitDirs = (
-  read: (more: ReadonlyArray<string>) => Effect.Effect<ProcOutput, ProcError>,
+  top: string,
+  list: (
+    more: ReadonlyArray<string>,
+    nested: boolean,
+    maxOutputBytes: number,
+  ) => Effect.Effect<ProcOutput, ProcError>,
 ): Effect.Effect<
   { readonly dirs: ReadonlyArray<string>; readonly dotGits: ReadonlyArray<string> } | undefined,
   ProcError
 > =>
   Effect.gen(function* () {
-    const top = yield* read(["rev-parse", "--show-toplevel"]);
-    if (top.status !== 0 || top.stdout.trim() === "") return { dirs: [], dotGits: [] };
+    if (top === "") return { dirs: [], dotGits: [] };
     const found: Array<string> = [];
     const dotGits: Array<string> = [];
+    let bytesLeftForAllListings = MAX_INDEX_LISTING_BYTES;
     const queue: Array<{ readonly worktree: string; readonly gitDir: string | undefined }> = [
-      { worktree: top.stdout.trim(), gitDir: undefined },
+      { worktree: top, gitDir: undefined },
     ];
     while (queue.length > 0) {
       const { worktree, gitDir } = queue.shift()!;
-      const listing = yield* read([
-        "-c",
-        "core.fsmonitor=false",
-        ...(gitDir === undefined ? [] : ["--git-dir", gitDir, "--work-tree", worktree]),
-        "ls-files",
-        "--stage",
-        "-z",
-      ]);
-      if (listing.status !== 0 || listing.truncated) return undefined;
+      const listing = yield* list(
+        [
+          "-c",
+          "core.fsmonitor=false",
+          "--no-literal-pathspecs",
+          ...(gitDir === undefined ? [] : ["--git-dir", gitDir, "--work-tree", worktree]),
+          "ls-files",
+          "--stage",
+          "-z",
+          ...FROM_WORKTREE_ROOT,
+        ],
+        gitDir !== undefined,
+        bytesLeftForAllListings,
+      );
+      if (listing.status !== 0 || listing.truncated)
+        return yield* Effect.fail(
+          new ProcSpawnError({ bin: "git", message: "couldn't list the repository's files" }),
+        );
+      bytesLeftForAllListings -= Buffer.byteLength(listing.stdout);
       for (const path of gitlinkPaths(listing.stdout)) {
         const at = nodePath.join(worktree, path);
         dotGits.push(nodePath.join(at, ".git"));
@@ -495,20 +518,30 @@ const makeRepoConfigGuard = (runner: CommandRunner["Service"]) => {
         const listEnv = Object.fromEntries(
           Object.entries(env).filter(([name]) => name.toUpperCase() !== "GIT_CONFIG"),
         );
-        const read = (more: ReadonlyArray<string>) =>
+        const nestedEnv = withoutEnv(listEnv, (name) =>
+          NAMES_OUTER_REPOSITORY_PARTS.has(name.toUpperCase()),
+        );
+        const read = (more: ReadonlyArray<string>, maxOutputBytes?: number, readEnv = listEnv) =>
           runner.run(
             exe,
             "git",
             [...globals, ...more],
-            { cwd: options.cwd, tier: "local" },
-            listEnv,
+            { cwd: options.cwd, tier: "local", maxOutputBytes },
+            readEnv,
           );
-        const dirs = yield* read([
-          "rev-parse",
-          "--path-format=absolute",
-          "--git-dir",
-          "--git-common-dir",
-        ]);
+        const where = (...asked: ReadonlyArray<string>) =>
+          read(["rev-parse", "--path-format=absolute", ...asked]).pipe(
+            Effect.map((out) => (out.status === 0 ? withoutFinalLineFeed(out.stdout) : "")),
+          );
+        const lines = (yield* where("--git-dir", "--git-common-dir", "--show-toplevel")).split(
+          "\n",
+        );
+        const onePathPerLine = lines.length === 3;
+        const gitDir = onePathPerLine ? lines[0]! : yield* where("--git-dir");
+        const inRepository = gitDir !== "";
+        const alone = (asked: string) => (inRepository ? where(asked) : Effect.succeed(""));
+        const commonDir = onePathPerLine ? lines[1]! : yield* alone("--git-common-dir");
+        const top = onePathPerLine ? lines[2]! : yield* alone("--show-toplevel");
         const listing = yield* read(["config", "--list", "--show-scope", "-z"]);
         if (listing.status !== 0 || listing.truncated)
           return yield* Effect.fail(
@@ -517,13 +550,14 @@ const makeRepoConfigGuard = (runner: CommandRunner["Service"]) => {
               message: "couldn't read the repository's git config",
             }),
           );
-        const [gitDir, commonDir] = dirs.stdout.trim().split("\n");
         const nested: Array<ConfigEntry> = [];
         const nestedDirs: Array<string> = [];
         let dotGits: ReadonlyArray<string> = [];
-        if (dirs.status === 0 && commonDir) {
+        if (commonDir !== "") {
           const modules = submoduleGitDirs(commonDir);
-          const linked = yield* gitlinkedGitDirs(read);
+          const linked = yield* gitlinkedGitDirs(top, (more, inNested, maxOutputBytes) =>
+            read(more, maxOutputBytes, inNested ? nestedEnv : listEnv),
+          );
           if (modules === undefined || linked === undefined)
             return yield* Effect.fail(
               new ProcSpawnError({
@@ -552,7 +586,7 @@ const makeRepoConfigGuard = (runner: CommandRunner["Service"]) => {
               "git",
               ["--git-dir", sub, "config", "--list", "--show-scope", "-z"],
               { cwd: options.cwd, tier: "local" },
-              listEnv,
+              nestedEnv,
             );
             if (own.status !== 0 || own.truncated)
               return yield* Effect.fail(
@@ -567,7 +601,7 @@ const makeRepoConfigGuard = (runner: CommandRunner["Service"]) => {
         }
         const guard = guardFor(parseConfigList(listing.stdout), nested);
         if (!cacheable || guard.includes) return guard;
-        if (dirs.status === 0 && gitDir && commonDir) {
+        if (commonDir !== "") {
           keep(key, {
             signature: discoverySignature(
               options.cwd,
@@ -583,7 +617,7 @@ const makeRepoConfigGuard = (runner: CommandRunner["Service"]) => {
             gitlinkDotGits: dotGits,
             guard,
           });
-        } else if (dirs.status !== 0 && !namesGitDir(env) && outsideRepositories(options.cwd)) {
+        } else if (!inRepository && !namesGitDir(env) && outsideRepositories(options.cwd)) {
           keep(key, { outside: true, guard });
         }
         return guard;

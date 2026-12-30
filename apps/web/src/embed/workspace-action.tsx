@@ -1,15 +1,30 @@
-import type { HostId, ThreadId, ThreadSummary, WorkspaceId } from "@gram/contracts";
+import {
+  waitAskId,
+  type HostId,
+  ThreadId,
+  type ThreadSummary,
+  type WaitId,
+  type WaitItem,
+  type WorkspaceId,
+} from "@gram/contracts";
 import { useParams } from "@tanstack/react-router";
 import { createElement, useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 
+import { useApi } from "@/api/context";
+import type { Api } from "@/api/types";
+import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
+import { readMessage } from "@/stores/feeds";
 import { useMachines, type ShownMachine } from "@/stores/machines";
 import { useThreadsStore } from "@/stores/threads";
 import { threadHost } from "@/thread/machine-mark";
-import { useViewWorkspace } from "@/views/view-workspace";
+import { copyTextOf, keptWaits } from "@/thread/waiting-model";
+import { ResolvedLine } from "@/thread/waiting-resolved";
 
+import type { ShellWaitingItem } from "./contract";
 import { useEmbedShell } from "./store";
+import { useWorkspaceAt } from "./workspace-at";
 
 type ThreadsById = Readonly<Record<string, ThreadSummary | undefined>>;
 
@@ -40,20 +55,77 @@ export const registeredNames = (
     return machine === undefined ? [] : [machine.machineId ?? machine.name];
   });
 
-/**
- * The embedding app's control for a workspace, on that workspace's own pages alone. On any other
- * page the window still has a workspace for its lists (`useViewWorkspace`), but is not on it.
- */
+/** A thread's open items, as `ShellWaiting.items` has them. */
+export const waitingItems = (
+  api: Api,
+  threadId: ThreadId,
+  waits: readonly WaitItem[],
+): ShellWaitingItem[] =>
+  keptWaits({ waits }).map((item) => {
+    const { id, kind, title, body, copy, link, person, createdAt, messageId, revision } = item;
+    const { reopened = 0 } = item;
+    return {
+      askId: waitAskId(threadId, item),
+      endedAskIds: Array.from({ length: reopened }, (_, times) =>
+        waitAskId(threadId, times === 0 ? { id } : { id, reopened: times }),
+      ),
+      threadId,
+      shown: `r${revision ?? 0}`,
+      kind,
+      title,
+      ...(body === undefined ? {} : { body }),
+      ...(copy === undefined ? {} : { copy }),
+      ...(link === undefined ? {} : { link }),
+      ...(person === undefined ? {} : { person }),
+      createdAt,
+      copyText: async () =>
+        copyTextOf(
+          item,
+          copy === undefined && messageId !== undefined
+            ? await readMessage(api, threadId, messageId)
+            : undefined,
+        ),
+      dismiss: async (note) => void (await api.dismissWait(threadId, id, note)),
+    };
+  });
+
+const NO_WAITS: readonly WaitItem[] = [];
+
+function ResolvedHere() {
+  const api = useApi();
+  const params: { threadId?: ThreadId } = useParams({ strict: false });
+  const orchestrator = useWorkspaceAt()?.orchestratorThreadId;
+  const threadId = params.threadId ?? orchestrator;
+  const openKey = useThreadsStore((s) =>
+    (threadId === undefined ? [] : (s.byId[threadId]?.waits ?? []))
+      .map((item) => `${item.id}:${item.revision ?? 0}`)
+      .join(","),
+  );
+  const now = useNow(true, undefined, 60_000);
+  if (threadId === undefined) return null;
+  return (
+    <ul>
+      <ResolvedLine
+        threadId={threadId}
+        openKey={openKey}
+        hidden={NONE_HIDDEN}
+        now={now}
+        onReopen={(item) =>
+          void api
+            .resolveWait(threadId, item.id, true)
+            .catch((error: unknown) => console.error("waiting on you: reopen", error))
+        }
+      />
+    </ul>
+  );
+}
+const NONE_HIDDEN: ReadonlySet<WaitId> = new Set();
+
+/** The embedding app's control for a workspace, on that workspace's own pages alone. */
 export function EmbedWorkspaceAction({ placement }: { placement: "titlebar" | "phone" }) {
   const action = useEmbedShell((s) => s.workspaceAction);
-  const params: { threadId?: ThreadId; workspaceId?: WorkspaceId } = useParams({ strict: false });
-  const at = useThreadsStore((s) =>
-    params.threadId === undefined
-      ? params.workspaceId
-      : s.byId[params.threadId]?.thread.workspaceId,
-  );
-  const workspace = useViewWorkspace()?.workspace;
-  if (action === undefined || workspace === undefined || workspace.id !== at) return null;
+  const workspace = useWorkspaceAt();
+  if (action === undefined || workspace === undefined) return null;
   return (
     <Action
       key={workspace.id}
@@ -81,6 +153,19 @@ function Action({
   const known = useMachines((s) => s.machines);
   const machines = useMemo(() => registeredNames(hosts, known), [hosts, known]);
   const workspace = useMemo(() => ({ id, name }), [id, name]);
+  const api = useApi();
+  const waits = useThreadsStore(
+    useShallow((s) => threads.map((each) => s.byId[each]?.waits ?? NO_WAITS)),
+  );
+  const waiting = useMemo(
+    () => ({
+      items: threads.flatMap((each, at) =>
+        waitingItems(api, ThreadId.make(each), waits[at] ?? NO_WAITS),
+      ),
+      Resolved: ResolvedHere,
+    }),
+    [api, threads, waits],
+  );
   return (
     <div
       data-testid="embed-workspace-action"
@@ -89,7 +174,7 @@ function Action({
         placement === "phone" && "[&_button]:size-11",
       )}
     >
-      {createElement(action, { placement, workspace, threads, machines })}
+      {createElement(action, { placement, workspace, threads, machines, waiting })}
     </div>
   );
 }

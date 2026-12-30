@@ -46,6 +46,18 @@ export type CheckoutRequest = typeof CheckoutRequest.Type;
 export const checkoutRequestHost = (request: CheckoutRequest): HostId | undefined =>
   request.kind === "existingWorktree" ? undefined : request.hostId;
 
+/**
+ * Where a message its caller sent stands, by the id it was sent under (`thread.messageStatus`), asked
+ * when the answer to `thread.send` or `thread.steer` was lost. Asking sends nothing. `none` when the server never had it;
+ * `underWay` while it is being taken; `taken` once it is in the thread's queue or conversation;
+ * `refused`, with why; `unfinished` when the server stopped halfway, so it may have been taken.
+ */
+export const MessageStatus = Schema.Struct({
+  state: Schema.Literals(["none", "underWay", "taken", "refused", "unfinished"]),
+  message: Schema.optionalKey(Schema.String),
+});
+export type MessageStatus = typeof MessageStatus.Type;
+
 export const SendResult = Schema.Struct({
   /** True when a turn was running and the input joined the queue. */
   queued: Schema.Boolean,

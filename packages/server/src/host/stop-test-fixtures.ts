@@ -15,6 +15,14 @@ export const THREAD = ThreadId.make("thread-1");
 export const FILE = "file";
 export const live = Effect.provide(WorktreesLive.pipe(Layer.provideMerge(ProcLive)));
 
+/** Clones `origin`'s main at `into`, with an identity to commit there: a clone has none of its own. */
+export const cloneTo = (origin: string, into: string) => {
+  run(join(origin, ".."), "clone", "--quiet", "--branch", "main", origin, into);
+  run(into, "config", "user.name", "t");
+  run(into, "config", "user.email", "t@t");
+  return into;
+};
+
 /** A repository with uncommitted work and a bare `origin` beside it, removed with the scope. */
 export const worktree = Effect.gen(function* () {
   const dir = tempDir();

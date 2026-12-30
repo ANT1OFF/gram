@@ -24,6 +24,7 @@ import { actionGuard } from "../embedding/guard.ts";
 import { requestActions } from "../embedding/hooked-requests.ts";
 import { outwardGateFor, toolAudience } from "../orchestration/rules.ts";
 import { Orchestration } from "../orchestration/service.ts";
+import type { JobTurns } from "../orchestration/heavy-turns-coordinator.ts";
 import { pausedFeatureOf } from "../orchestration/service/kit.ts";
 import { RemoteHosts } from "../host/remote-hosts.ts";
 import { WorkerHosts } from "../host/worker-host.ts";
@@ -47,6 +48,7 @@ const input = Schema.Struct({
   logPath: Schema.optionalKey(Schema.NonEmptyString),
   label: Schema.NonEmptyString.check(Schema.isMaxLength(100)),
   expectedMinutes: Schema.optionalKey(Schema.Number.check(Schema.isGreaterThan(0))),
+  heavy: Schema.optionalKey(Schema.Boolean),
 });
 
 export const jobNotice = (job: WorkerJob) => {
@@ -69,7 +71,7 @@ export const jobNotice = (job: WorkerJob) => {
   ].join("\n");
 };
 
-export const makeJobTools = Effect.gen(function* () {
+export const makeJobTools = Effect.fnUntraced(function* (turns: JobTurns) {
   const scope = yield* Effect.scope;
   const remote = Option.getOrUndefined(yield* Effect.serviceOption(RemoteHosts));
   const machines = Option.getOrUndefined(yield* Effect.serviceOption(WorkerHosts));
@@ -140,6 +142,8 @@ export const makeJobTools = Effect.gen(function* () {
         (args.pid !== undefined && !args.logPath)
       )
         return yield* refuse("Supply a command or an existing PID and its logPath.");
+      if (args.heavy === true && args.command === undefined)
+        return yield* refuse("heavy is for a command this starts, not one that already runs.");
       const gate = withProfile(
         { audience: "worker", outwardGate: outwardGateFor(facts) },
         thread,
@@ -231,7 +235,7 @@ export const makeJobTools = Effect.gen(function* () {
       name,
       class: "outwardGated",
       description:
-        "Run command in your checkout on your host (optional new .log/.out/.txt logPath), or adopt pid + logPath (unknown exit means lost). No secrets. Exit wakes you with status, duration and scrubbed tail. A held lock releases on exit or loss.",
+        "Run command in your checkout on your host (optional new .log/.out/.txt logPath), or adopt pid + logPath (unknown exit means lost). No secrets. Exit wakes you with status, duration and scrubbed tail. A held lock releases on exit or loss. `heavy: true` takes the hosted machine's turn for a heavy step until exit; on `queued` nothing ran: call again when told.",
     },
     audience: ["worker"],
     input,
@@ -281,7 +285,20 @@ export const makeJobTools = Effect.gen(function* () {
           tail: "",
           ...(args.expectedMinutes === undefined ? {} : { expectedMinutes: args.expectedMinutes }),
         };
-        const launched = yield* orchestration.launchUnlessPaused(
+        const heavy = args.heavy === true;
+        if (heavy) {
+          const turn = yield* turns.take(thread, job.id, job.label);
+          if (turn.kind === "refused") return yield* refuse(turn.said);
+          if (turn.kind === "queued")
+            return {
+              state: "queued",
+              position: turn.position,
+              said: turn.said,
+              askAgainAt: new Date(turn.askAgainAt).toISOString(),
+            };
+        }
+        const letGo = heavy ? turns.ended(thread, job.id) : Effect.void;
+        const launching = orchestration.launchUnlessPaused(
           workspaceId,
           Effect.uninterruptible(
             Effect.gen(function* () {
@@ -382,7 +399,10 @@ export const makeJobTools = Effect.gen(function* () {
               }).pipe(Effect.ignore);
               yield* Effect.forkIn(
                 Effect.interruptible(
-                  process.ended.pipe(Effect.flatMap((result) => finish(thread, job.id, result))),
+                  process.ended.pipe(
+                    Effect.ensuring(letGo),
+                    Effect.flatMap((result) => finish(thread, job.id, result)),
+                  ),
                 ),
                 scope,
               );
@@ -396,6 +416,8 @@ export const makeJobTools = Effect.gen(function* () {
             }),
           ),
         );
+        const launched = yield* launching.pipe(Effect.onError(() => letGo));
+        if (!launched) yield* letGo;
         if (!launched) return yield* refuse("The workspace is paused or gone.");
         return launched;
       }),

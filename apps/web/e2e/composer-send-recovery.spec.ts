@@ -74,7 +74,7 @@ const queue = async (page: Page) => {
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
-test("failed queue restores sent files beside a draft typed during streaming and retry keeps references", async ({
+test("a failed queued message goes back with its files beside a newer draft, and a retry keeps references", async ({
   page,
 }, testInfo) => {
   const errors: string[] = [];
@@ -112,8 +112,12 @@ test("failed queue restores sent files beside a draft typed during streaming and
     ]);
     window.composerRecovery.reject();
   });
+  // It says so where it stands, and leaves what is being written alone until it is asked back.
+  await expect(page.getByRole("alert")).toHaveText("Not sent: synthetic offline refusal");
+  await expect(field).toHaveValue("Newer direction");
+  await page.getByRole("button", { name: "Put back in the box" }).click();
   await expect(field).toHaveValue("First direction\n\nNewer direction");
-  await expect(page.getByText("Couldn't send: synthetic offline refusal")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
   const receipt = {
     draft: await field.inputValue(),
     chips: await page.getByTestId("attachment-chip").evaluateAll((chips) =>
@@ -199,6 +203,7 @@ test("failed Send and start a new draft stays on its thread, successful retry op
     });
   }
   await expect(page).toHaveURL(/\/t\/t-flaky$/);
+  await page.getByRole("button", { name: "Put back in the box" }).click();
   await expect(field).toHaveValue("Keep this draft");
   await expect(page.getByRole("button", { name: "Remove keep.txt" })).toBeVisible();
   await page.getByTestId("send-menu-trigger").click({ button: "right" });

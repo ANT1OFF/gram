@@ -136,7 +136,8 @@ const isScanned = (file) =>
   !file.startsWith(`${ROOT}api/mock`) &&
   !/\/mock(?:-[\w-]+)?\.tsx?$/.test(file) &&
   !file.startsWith(`${ROOT}styles/generated/`) &&
-  !file.endsWith("routeTree.gen.ts");
+  !file.endsWith("routeTree.gen.ts") &&
+  !file.endsWith("cn-tables.gen.ts");
 
 /** Line comments and block comments, blanked so a token named in prose isn't counted. */
 const stripComments = (source) =>

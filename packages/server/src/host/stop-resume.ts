@@ -26,8 +26,10 @@ import { cloneUrlOf } from "./repos.ts";
 import { HOST_RESTORE_MS, REOPEN_MS, STOP_CANCEL_MS } from "./budgets.ts";
 import type { JobReport } from "./machine-jobs.ts";
 import { cutHostText, FOLDER_THERE, KEPT_WORK_GONE_REASON, keptWorkGone } from "./stop.ts";
+import { blockedInLog } from "./resume-log.ts";
 import {
   checkoutsOf,
+  howKept,
   type KeptBefore,
   type KeptWork,
   keptOf,
@@ -70,15 +72,13 @@ export const readyOnGoing =
             Effect.fail(new HostFailed({ message: "The machine went before its stop was ready." })),
         }),
       );
-      const missed = prepared.kept.filter((work) => !work.pushed);
-      yield* (missed.length > 0 ? Effect.logWarning : Effect.logInfo)(
+      const how = howKept(deps, id, prepared.kept);
+      yield* (how.missed > 0 ? Effect.logWarning : Effect.logInfo)(
         "a machine about to go was readied to stop",
       ).pipe(
         Effect.annotateLogs({
           hostId: id,
-          kept: prepared.kept.length - missed.length,
-          missed: missed.length,
-          ...(missed.length > 0 ? { notes: missed.map((work) => work.note) } : {}),
+          ...how,
           ...(prepared.note === undefined ? {} : { note: prepared.note }),
         }),
       );
@@ -677,6 +677,7 @@ export const resumeHost = (
           blocked: notBack.size,
           ...(missing.length === 0 ? {} : { missingWhy: counted(missing) }),
           ...(refused.length === 0 ? {} : { refusedWhy: counted(refused) }),
+          ...blockedInLog(id, stops, placed, notBack),
         }),
       );
       return {

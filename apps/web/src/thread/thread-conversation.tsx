@@ -24,6 +24,7 @@ import { incrementalTurnEndMessages } from "@/panels/turn-diff";
 import { useTitlebarOutline } from "@/shell/titlebar-outline";
 import { useActivity } from "@/stores/activity";
 import { loadEarlier, useThreadFeed } from "@/stores/feeds";
+import { outgoingMessage } from "@/stores/outgoing";
 import { useRevealStore } from "@/stores/reveal";
 
 import { AwaitingMachine, MachineStarting } from "./awaiting-machine";
@@ -49,6 +50,7 @@ import { showsRowInSimple } from "./simple-view";
 import { TranscriptViewContext, useTranscriptView } from "./transcript-view";
 import { incrementalTurnUndos } from "./turn-undo-marker";
 import { useUnseenFrom } from "./unread";
+import { useOutgoing } from "./use-outgoing";
 import { useSplitSubagents } from "./use-split-subagents";
 import { useStopTask } from "./use-stop-task";
 
@@ -366,6 +368,9 @@ export function ThreadConversation({
     focused,
   );
 
+  const { conversation, queue: waiting } = useOutgoing(threadId);
+  const outgoing = useMemo(() => conversation.map(outgoingMessage), [conversation]);
+
   const transcript = !(awaiting && shownEmpty) ? (
     <Transcript
       threadId={threadId}
@@ -391,6 +396,7 @@ export function ThreadConversation({
       onLoadEarlier={onLoadEarlier}
       live={thread.spawnedBy !== undefined}
       unreadFrom={unreadFrom}
+      outgoing={outgoing}
     />
   ) : null;
 
@@ -401,7 +407,7 @@ export function ThreadConversation({
           data-testid="machine-wait-scroll"
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
         >
-          <AwaitingMachine thread={thread} />
+          <AwaitingMachine thread={thread} sending={waiting[0]} />
         </div>
       )}
       {stream !== undefined ? (
@@ -409,7 +415,7 @@ export function ThreadConversation({
       ) : (
         transcript
       )}
-      {awaiting && !shownEmpty && <AwaitingMachine thread={thread} />}
+      {awaiting && !shownEmpty && <AwaitingMachine thread={thread} sending={waiting[0]} />}
       {!awaiting && <MachineStarting thread={thread} />}
     </>
   );

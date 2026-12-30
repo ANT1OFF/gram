@@ -6,6 +6,7 @@ import { applyOverrideChanges, bindingRows } from "@/keyboard/bindings";
 import { useBindingsStore } from "@/keyboard/bindings-store";
 import { SHORTCUT_CATALOG } from "@/keyboard/catalog";
 import { formatKeys, isLoneModifier, isMac } from "@/keyboard/registry";
+import { voiceAppName } from "@/dictation/speech-place";
 import { useSaveBindings } from "@/keyboard/use-save-bindings";
 
 import { SettingRow } from "./fields";
@@ -17,7 +18,7 @@ const ID = "composer.dictate";
 export function dictateKeyHelp(keys: string | undefined): string {
   if (keys === undefined) return "Off: dictate with the composer's mic button.";
   return isLoneModifier(keys)
-    ? "Hold it anywhere in Gram while you talk, or double-tap it to keep listening."
+    ? `Hold it anywhere in ${voiceAppName()} while you talk, or double-tap it to keep listening.`
     : "In a composer, tap it to start and stop, or hold it while you talk.";
 }
 

@@ -54,6 +54,7 @@ jobs:
     outputs:
       kind: ${{ steps.classify.outputs.kind }}
       lanes: ${{ steps.classify.outputs.lanes }}
+      browser: ${{ steps.classify.outputs.browser }}
     defaults:
       run:
         shell: bash
@@ -62,8 +63,9 @@ jobs:
         with:
           persist-credentials: false
           # The event's merge commit, the same source the jobs' conditions come from: a branch's own
-          # copy of the classifier never decides its lanes. Full history reaches base and head.
-          fetch-depth: 0
+          # copy of the classifier never decides its lanes. The classifier compares the two
+          # parent trees directly and reads the policy from the first parent.
+          fetch-depth: 2
           ref: ${{ github.sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -140,7 +142,7 @@ jobs:
         with:
           path: ~/.bun/install/cache
           key: gram-bun-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock', '.bun-version', '.node-version') }}
-      - run: bun install --frozen-lockfile
+      # The static check starts with bun install --frozen-lockfile.
       - run: node tools/check/run.mjs --only static
       - run: bun run build:bundles
 
@@ -178,9 +180,8 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: node tools/check/run.mjs --only tests --shard "${{ matrix.shard }}/2"
 
-  # The whole mock-API Playwright suite, in shards that run beside `check`. It includes the
-  # subscription/onboarding smoke set, which no longer needs a job of its own. Each shard spends
-  # about a minute and a half on setup and its preview build, so more shards cost little. The shards
+  # Ordinary source PRs run the critical checks in the first slot. Keep every job name stable
+  # for the base merge policy. Full runs also mount the package in an independent app. The shards
   # are separate jobs sharing one step list, not a matrix: a skipped matrix reports one job under its
   # unexpanded name, and the merge policy's `alwaysJobs` name each shard.
   e2e-1:
@@ -217,15 +218,24 @@ jobs:
           path: ~/.cache/ms-playwright
           key: gram-chromium-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
       # --with-deps installs Chromium's system libraries even when the browser came from cache.
-      - run: bun run playwright install --with-deps chromium
+      - run: bun run playwright install --with-deps ${{ needs.classify.outputs.browser == 'focused' && '--only-shell' || '' }} chromium
         working-directory: apps/web
-      - run: bun run --filter @gram/web e2e --shard="$SHARD/8" --workers=1
+      - if: needs.classify.outputs.browser == 'focused'
+        working-directory: apps/web
+        run: |
+          bun run e2e --workers=1 --forbid-only --retries=0 \
+            --reporter=dot,./scripts/e2e-critical.mjs,./scripts/e2e-timings.mjs \
+            'e2e/(ai-helpers|approval-states|folder-access|gateways|subscription-agents)\.spec\.ts$'
+        env:
+          GRAM_E2E_SERVER: preview
+      - if: needs.classify.outputs.browser != 'focused'
+        run: bun run --filter @gram/web e2e --shard="$SHARD/8" --workers=1
         env:
           GRAM_E2E_SERVER: preview
       # The embeddable package's acceptance run, in one shard: the package is built as it ships and
       # mounted by a separate app that adds pages of its own (docs/EMBEDDED_WEB_APP.md).
       - name: Mount the embeddable package in another app
-        if: env.SHARD == '1'
+        if: env.SHARD == '1' && needs.classify.outputs.browser != 'focused'
         run: bun run --filter @gram/web e2e:embed
       - name: Upload the Playwright report and traces
         if: failure()
@@ -251,7 +261,7 @@ jobs:
   e2e-2:
     needs: classify
     name: e2e 2/8
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'e2e')
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'e2e') && needs.classify.outputs.browser != 'focused'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     defaults:
@@ -266,7 +276,7 @@ jobs:
   e2e-3:
     needs: classify
     name: e2e 3/8
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'e2e')
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'e2e') && needs.classify.outputs.browser != 'focused'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     defaults:
@@ -281,7 +291,7 @@ jobs:
   e2e-4:
     needs: classify
     name: e2e 4/8
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'e2e')
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'e2e') && needs.classify.outputs.browser != 'focused'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     defaults:
@@ -296,7 +306,7 @@ jobs:
   e2e-5:
     needs: classify
     name: e2e 5/8
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'e2e')
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'e2e') && needs.classify.outputs.browser != 'focused'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     defaults:
@@ -311,7 +321,7 @@ jobs:
   e2e-6:
     needs: classify
     name: e2e 6/8
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'e2e')
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'e2e') && needs.classify.outputs.browser != 'focused'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     defaults:
@@ -326,7 +336,7 @@ jobs:
   e2e-7:
     needs: classify
     name: e2e 7/8
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'e2e')
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'e2e') && needs.classify.outputs.browser != 'focused'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     defaults:
@@ -341,7 +351,7 @@ jobs:
   e2e-8:
     needs: classify
     name: e2e 8/8
-    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'e2e')
+    if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && contains(fromJSON(needs.classify.outputs.lanes), 'e2e') && needs.classify.outputs.browser != 'focused'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     defaults:
@@ -612,4 +622,5 @@ jobs:
       - run: node tools/qualify-ci.mjs
         env:
           CI_EVENT: ${{ github.event_name }}
+          CI_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           CI_NEEDS: ${{ toJSON(needs) }}

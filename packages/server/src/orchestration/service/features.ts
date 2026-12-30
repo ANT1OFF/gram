@@ -9,6 +9,8 @@ import {
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { redactText } from "../../logging/redact.ts";
+import { ChangeHolds, wordsOfCaller, type WordsSource } from "../../persistence/words-sources.ts";
+import { featureText, groupText, type TextKey } from "../../persistence/workspace-texts.ts";
 import {
   encodeOutbox,
   outboxWithFeatureRenamed,
@@ -26,6 +28,7 @@ import {
 } from "../rules.ts";
 import { threadOwner } from "../../host/ownership.ts";
 import { workersOf, toolError, type OrchestrationKit } from "./kit.ts";
+import { tellNotes } from "./tell-notes.ts";
 import type { StageInput, GroupInput, OrchestrationShape, WorkspaceStage } from "./shape.ts";
 
 type Refused = { readonly code: RefusalCode; readonly reason: string };
@@ -85,7 +88,6 @@ export const makeFeatures = (kit: OrchestrationKit, deps: FeaturesDeps) => {
     store,
     workspacesChanged,
     orchestrationChanged,
-    updateOutbox,
     runtimes,
     publisher,
     readOutbox,
@@ -127,7 +129,11 @@ export const makeFeatures = (kit: OrchestrationKit, deps: FeaturesDeps) => {
     input: StageInput,
     setBy: WorkspaceStage["setBy"],
   ): Effect.Effect<
-    | { readonly state: WorkspaceState; readonly target: string; readonly stage: WorkspaceStage }
+    | {
+        readonly state: WorkspaceState;
+        readonly target: string;
+        readonly stage: WorkspaceStage;
+      }
     | Refused,
     NotFound
   > =>
@@ -246,8 +252,12 @@ export const makeFeatures = (kit: OrchestrationKit, deps: FeaturesDeps) => {
       return { state: next, feature, moved, ...(group === undefined ? {} : { group }) };
     });
 
-  const noteForNextDigest = (workspaceId: WorkspaceId, note: string) =>
-    updateOutbox(workspaceId, (outbox) => [withNotes(outbox, [note]), undefined]);
+  const noteForNextDigest = (
+    workspaceId: WorkspaceId,
+    text: string,
+    tells: ReadonlyArray<TextKey>,
+    holds?: ReadonlyArray<WordsSource>,
+  ) => tellNotes(kit, workspaceId, [{ text, tells }], holds);
 
   const setStage: OrchestrationShape["setStage"] = (workspaceId, input) =>
     Effect.gen(function* () {
@@ -258,6 +268,7 @@ export const makeFeatures = (kit: OrchestrationKit, deps: FeaturesDeps) => {
         `The user moved ${input.feature === undefined ? "group" : "feature"} ${done.target} to stage "${done.stage.stage}"${
           done.stage.note === undefined ? "" : ` (${done.stage.note})`
         }. Their word stands; work from there.`,
+        [input.feature === undefined ? groupText(done.target) : featureText(done.target)],
       );
       return done.state;
     });
@@ -272,6 +283,7 @@ export const makeFeatures = (kit: OrchestrationKit, deps: FeaturesDeps) => {
           done.group === undefined
             ? `The user took feature ${done.feature} out of its group.`
             : `The user put feature ${done.feature} in group ${done.group}.`,
+          [featureText(done.feature), ...(done.group === undefined ? [] : [groupText(done.group)])],
         );
       }
       return done.state;
@@ -320,6 +332,7 @@ export const makeFeatures = (kit: OrchestrationKit, deps: FeaturesDeps) => {
       yield* noteForNextDigest(
         workspaceId,
         `The user archived feature ${feature}: its ${workers.length === 1 ? "worker is" : `${workers.length} workers are`} parked. Leave it unless they bring it back.`,
+        [featureText(feature)],
       );
       yield* orchestrationChanged(workspaceId);
       return workers.map((worker) => worker.id);
@@ -386,6 +399,7 @@ export const makeFeatures = (kit: OrchestrationKit, deps: FeaturesDeps) => {
                 : `, stopping ${stopped === 1 ? "its running worker" : `its ${stopped} running workers`}`
             }. Until they resume it, don't message its workers or spawn for it; its news waits for your next digest.`
           : `The user resumed feature ${feature}. Pick it up where it stands: its workers wait until you write to them.`,
+        [featureText(feature)],
       );
       yield* workspacesChanged;
       yield* orchestrationChanged(workspaceId);
@@ -425,6 +439,8 @@ export const makeFeatures = (kit: OrchestrationKit, deps: FeaturesDeps) => {
           }
           return cards.some((card) => card.feature === slug && cardShown(card));
         });
+      const writers = yield* store.textWriters(state, [featureText(from)]);
+      yield* store.noteWorkspaceAct(workspaceId, writers);
       const renamed = yield* heldLock.withLock(
         workspaceId,
         spawnLock.withLock(
@@ -490,6 +506,7 @@ export const makeFeatures = (kit: OrchestrationKit, deps: FeaturesDeps) => {
           ),
         ),
       );
+      yield* store.noteWorkspaceAct(workspaceId, writers);
       for (const thread of renamed) {
         yield* runtimes
           .updateThread(thread.id, (current) => current)
@@ -509,7 +526,9 @@ export const makeFeatures = (kit: OrchestrationKit, deps: FeaturesDeps) => {
     Effect.gen(function* () {
       const tool = "set_stage";
       const { state } = yield* requireAuthority(tool, callerId);
+      const by = yield* wordsOfCaller(store, callerId, state.workspace.orchestratorThreadId);
       const done = yield* applyStage(state.workspace.id, input, "orchestrator").pipe(
+        Effect.provideService(ChangeHolds, by),
         Effect.mapError((e) => toolError(tool, e.message)),
       );
       if ("code" in done) return yield* toolError(tool, refusal(done.code, done.reason));
@@ -523,7 +542,9 @@ export const makeFeatures = (kit: OrchestrationKit, deps: FeaturesDeps) => {
     Effect.gen(function* () {
       const tool = "set_group";
       const { state } = yield* requireAuthority(tool, callerId);
+      const by = yield* wordsOfCaller(store, callerId, state.workspace.orchestratorThreadId);
       const done = yield* applyGroup(state.workspace.id, input).pipe(
+        Effect.provideService(ChangeHolds, by),
         Effect.mapError((e) => toolError(tool, e.message)),
       );
       if ("code" in done) return yield* toolError(tool, refusal(done.code, done.reason));

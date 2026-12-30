@@ -27,7 +27,9 @@ import {
   type Server,
   type World,
 } from "../orchestration/test-harness.ts";
+import { ActingPerson } from "../embedding/person.ts";
 import { ThreadStore } from "../persistence/thread-store.ts";
+import { NOBODY_KNOWN } from "../persistence/words-sources.ts";
 import { FakeAgentControl } from "../runtime/fake-agent.ts";
 import { ThreadRuntimes } from "../runtime/thread-runtimes.ts";
 import { scrubbed } from "./scrubbed.ts";
@@ -175,9 +177,13 @@ describe.skipIf(!hasGit)("moving a workspace to another server", () => {
             const here = yield* openProject(hosted);
             expect(here.root).not.toBe(bundle.projects[0].root);
 
-            const result = yield* transfer.importWorkspace(
-              overTheWire(bundle, { [bundle.projects[0].id]: { root: hosted.repo } }),
-            );
+            const result = yield* transfer
+              .importWorkspace(
+                overTheWire(bundle, { [bundle.projects[0].id]: { root: hosted.repo } }),
+              )
+              .pipe(Effect.provideService(ActingPerson, "u-ada"));
+            // Whoever brought it here didn't write all of it.
+            expect(yield* store.workspaceActs(moved.workspaceId)).toHaveProperty([NOBODY_KNOWN]);
             expect(result.orchestrator).toBe("restored");
             expect(result.orchestratorThreadId).toBe(moved.orchestratorId);
             expect(result.workspace.workspace).toMatchObject({

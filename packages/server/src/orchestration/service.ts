@@ -9,10 +9,11 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { withOwnedBranch } from "../git/worker-pr.ts";
-import { contextPct, workerErrorOf } from "./ledger.ts";
+import { contextNote } from "./context-note.ts";
+import { workerErrorOf } from "./ledger.ts";
 import { wakesOf } from "./outbox.ts";
 import { makeIdleCompactor, workerAwaitsOf } from "./idle-compact.ts";
-import { contextNote, rosterOf, userHoldLapsesAt } from "./rules.ts";
+import { rosterOf, userHoldLapsesAt } from "./rules.ts";
 import { sameTaskModel } from "./task-selection.ts";
 import type { OrchestrationShape } from "./service/shape.ts";
 import {
@@ -43,7 +44,7 @@ import { makeTaskStartup } from "./service/task-startup.ts";
 import { makeCharter, withRoutineRun } from "./service/charter.ts";
 import { makeWorkspacesHere } from "./service/workspaces.ts";
 import { makeStartNew } from "./service/start-new.ts";
-import { makeObservers } from "./service/observers.ts";
+import { makeObservers } from "./service/archived-watch.ts";
 import { makeBoot } from "./service/boot.ts";
 import { makeHeldSpawns } from "./service/held-spawns.ts";
 import { makeSpawning } from "./service/spawning.ts";
@@ -753,7 +754,7 @@ export const OrchestrationLive = Layer.effect(
       Stream.runForEach((event) => {
         if (event.type !== "thread.usage") return Effect.void;
         const workspaceId = orchestrators.get(event.threadId);
-        if (workspaceId === undefined || contextNote(contextPct(event.usage), true).noted) {
+        if (workspaceId === undefined || contextNote(event.usage, true).noted) {
           return Effect.void;
         }
         return signals.offer({ type: "contextLow", workspaceId }).pipe(Effect.asVoid);

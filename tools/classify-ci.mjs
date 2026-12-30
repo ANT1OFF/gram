@@ -4,13 +4,15 @@ import { appendFileSync } from "node:fs";
 import {
   CI_LANES,
   ciDiffArgs,
-  ciLanes,
+  ciPlan,
+  focusedBrowser,
   DOCUMENTATION_POLICY,
 } from "../packages/git/src/ci-policy.ts";
 
 // Main pushes, manual runs and anything this can't classify run every lane.
 let selected = new Set(CI_LANES);
 let kind = "code";
+let focused = false;
 const { CI_EVENT, CI_BASE, CI_HEAD, CI_MERGE, CI_HEAD_REF, CI_DRAFT, GITHUB_OUTPUT } = process.env;
 const git = (args) =>
   execFileSync("git", ["--no-replace-objects", ...args], { encoding: "utf8" }).trim();
@@ -32,16 +34,21 @@ if (
       }),
     );
     if (policy.documentationPolicy === DOCUMENTATION_POLICY) {
-      const lanes = ciLanes(
+      const plan = ciPlan(
         execFileSync("git", ciDiffArgs(CI_BASE, CI_HEAD), {
           encoding: "utf8",
           maxBuffer: 2 * 1024 * 1024,
         }),
       );
-      if (lanes === "docs") {
+      if (plan.lanes === "docs") {
         kind = "docs";
         selected = new Set();
-      } else selected = new Set(lanes);
+      } else {
+        selected = new Set(plan.lanes);
+        focused =
+          plan.focused &&
+          policy.workflows?.some((workflow) => focusedBrowser(CI_HEAD_REF, workflow)) === true;
+      }
     }
   } catch {
     // Missing objects/policy, command errors and output limits never authorize skipping tests.
@@ -62,3 +69,4 @@ if (
 const lanes = CI_LANES.filter((lane) => selected.has(lane));
 console.log(`CI qualification: ${kind}${kind === "docs" ? "" : ` (${lanes.join(", ")})`}`);
 if (GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, `kind=${kind}\nlanes=${JSON.stringify(lanes)}\n`);
+if (focused && GITHUB_OUTPUT) appendFileSync(GITHUB_OUTPUT, "browser=focused\n");

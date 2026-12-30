@@ -59,6 +59,8 @@ import type { HostConnection } from "./protocol.ts";
 import { noAppToolsTunnel } from "./app-tools-tunnel.ts";
 import type { RemoteHostsShape } from "./remote-hosts.ts";
 import { redactUrlCredentials } from "./remote-url.ts";
+import { repoOf, restoreOnMachine } from "./machine-restore.ts";
+import { folderMadeAgain } from "./restored-folder.ts";
 import { olderHost } from "./folders.ts";
 import { recordedCloneIdentity } from "../git/recorded-clone.ts";
 import { cloneFolderOf, cloneIdentityOf } from "./repos.ts";
@@ -114,6 +116,8 @@ export interface Machine {
   readonly wanting?: <A, E>(wait: Effect.Effect<A, E>) => Effect.Effect<A, E>;
   /** Why a thread's session mustn't open there now, asked as it goes (`followingSessions`). */
   readonly admit?: (threadId: ThreadId) => string | undefined;
+  /** The thread's folder `cwd` there was made again for a person (`folderMadeAgain`). */
+  readonly madeAgain?: (thread: Thread, cwd: string) => Effect.Effect<void>;
 }
 
 const offline = (machine: Machine) => `${machine.name} is offline.`;
@@ -148,8 +152,6 @@ const ownCheckouts = (thread: Thread, machine: Machine) =>
   [thread.checkout, ...(thread.extraCheckouts ?? [])].filter(
     (checkout) => hostOf(checkout) === machine.id,
   );
-
-const repoOf = (checkout: Checkout) => checkout.repoRoot ?? checkout.path;
 
 const onMachine = (threads: ReadonlyArray<Thread>, machine: Machine) =>
   threads.filter((thread) => hostOf(effectiveCheckout(thread)) === machine.id);
@@ -369,31 +371,9 @@ export const machineCheckouts = (
       }),
     present: (path) => connection.git.present(path),
     restore: (thread, fromPr) =>
-      Effect.gen(function* () {
-        const checkout = effectiveCheckout(thread);
-        if (checkout.kind !== "worktree" || checkout.branch === undefined)
-          return yield* new InvalidState({
-            message: "Only a worktree with a recorded branch can be restored.",
-          });
-        return yield* connection.worktrees
-          .restore({
-            repoPath: repoOf(checkout),
-            worktreeDir: checkout.path,
-            branch: checkout.branch,
-            fromPr,
-            ...(checkout.untrusted === true ? { untrusted: true } : {}),
-            openCheckouts: yield* others(thread),
-          })
-          .pipe(
-            Effect.mapError((error) =>
-              error.reason === "conflict"
-                ? new CheckoutInUse({ path: checkout.path, message: error.message })
-                : error.reason === "invalidRequest"
-                  ? new InvalidState({ message: error.message })
-                  : new GitError({ message: redactUrlCredentials(error.message) }),
-            ),
-          );
-      }),
+      Effect.flatMap(others(thread), (openCheckouts) =>
+        restoreOnMachine(machine, connection, { thread, fromPr, openCheckouts }),
+      ),
   };
 };
 
@@ -750,6 +730,8 @@ export const machineHosts = (
               (remote.stops.resuming(id) && !remote.stops.isThreadBack(id, threadId)
                 ? "That machine's threads are being put back."
                 : undefined),
+            madeAgain: (thread: Thread, cwd: string) =>
+              folderMadeAgain(remote.stops, id, thread, cwd, connection.git.present),
           };
           const host = yield* machineWorkerHost(machine, connection, deps).pipe(
             Scope.provide(scope),

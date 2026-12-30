@@ -1,4 +1,4 @@
-import { type ModelRef, ThreadId, WorkspaceId, type UserInput } from "@gram/contracts";
+import { type ModelRef, ThreadId, WorkspaceId, type UserInput } from "@gram/contracts/core";
 import { describe, expect, it, vi } from "vitest";
 
 import type { Api } from "@/api/types";
@@ -69,6 +69,51 @@ describe("messages the embedding app carries", () => {
     ]);
     expect(server.send).not.toHaveBeenCalled();
     expect(server.steer).not.toHaveBeenCalled();
+  });
+
+  it("names the message by the id it is sent under, and passes on the one its copy will carry", async () => {
+    const server = serverApi();
+    const ids: (string | undefined)[] = [];
+    const api = carryMessages(server.api, {
+      send: async (message, { arrivesAs }) => {
+        ids.push(message.id);
+        arrivesAs("app-m-1");
+        return { queued: false };
+      },
+    });
+    const arrivesAs = vi.fn();
+    await api.send(thread, { text: "Continue." }, { clientMessageId: "m-1", arrivesAs });
+    await api.steer(thread, { text: "Look." }, { clientMessageId: "m-2", interrupt: true });
+    await api.send(thread, { text: "From a button." });
+    expect(ids).toEqual(["m-1", "m-2", undefined]);
+    expect(arrivesAs).toHaveBeenCalledExactlyOnceWith("app-m-1");
+  });
+
+  it("offers a thread's messages one at a time, in order, and holds back what waits behind a failed one", async () => {
+    const answers: PromiseWithResolvers<{ queued: boolean }>[] = [];
+    const offered: string[] = [];
+    const api = carryMessages(serverApi().api, {
+      send: (message) => {
+        offered.push(message.text);
+        const answer = Promise.withResolvers<{ queued: boolean }>();
+        answers.push(answer);
+        return answer.promise;
+      },
+    });
+    const both = [api.send(thread, { text: "One." }), api.send(thread, { text: "Two." })];
+    const other = api.send(ThreadId.make("other"), { text: "Elsewhere." });
+    await Promise.resolve();
+    expect(offered).toEqual(["One.", "Elsewhere."]);
+    answers[1]!.resolve({ queued: false });
+    await other;
+    answers[0]!.reject(new Error("refused"));
+    await expect(both[0]).rejects.toThrow("refused");
+    await expect(both[1]).rejects.toMatchObject({ _tag: "RpcClientError" });
+    expect(offered).toEqual(["One.", "Elsewhere."]);
+    const next = api.send(thread, { text: "Three." });
+    await vi.waitFor(() => expect(offered).toContain("Three."));
+    answers[2]!.resolve({ queued: true });
+    expect(await next).toEqual({ queued: true });
   });
 
   it("leaves to Gram's server what the app leaves, and never offers a notice or a thread's message", async () => {
