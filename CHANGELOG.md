@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.5.0](https://github.com/ANT1OFF/gram/compare/v2.4.0...v2.5.0) (2026-12-30)
+
+
+### Features
+
+* show a sent message at once, keep it through a dropped connection, and open long thread lists faster ([#1499](https://github.com/ANT1OFF/gram/issues/1499)) ([f590039](https://github.com/ANT1OFF/gram/commit/f5900390cc53688b45a09adec53c8e9472dad92b))
+
 ## [2.4.0](https://github.com/ANT1OFF/gram/compare/v2.3.0...v2.4.0) (2026-12-27)
 
 
